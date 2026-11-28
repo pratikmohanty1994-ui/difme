@@ -156,6 +156,12 @@ cluster run; if green, delete payment-hub.**
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 37 (46184857755, 2026-11-28)
+Green; Mojaloop ok; restarts 0. The acquirer works: straight through a port-forward, HTTP 200 in 0.015 s; from a pod in
+rails (the mesh), 200 in 0.65 s. The scheme authorised both (0200, rc=00), and those were its only two transactions,
+so the router's own connector calls never reached iso-adapter. Next: the base URL the router process actually has, and
+a raw TCP request to iso-adapter from the router's container.
+
 ### Run 36 (46180694427, 2026-11-28)
 Green; Mojaloop ok; restarts 0; scheme 0 transactions. The first request's steps show the payment reaching the
 connector: SEND_REQUEST to the test processor at 19:56:46.843, and CALL_CONNECTOR_API returning at 19:57:16.845,

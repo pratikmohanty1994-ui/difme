@@ -253,6 +253,11 @@ c={"name":"acq-mesh-probe","image":"curlimages/curl:8.11.1","args":["-s","-m","2
 print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[c]}}))')
     timeout 150 kubectl -n rails run acq-mesh-probe --rm -i --restart=Never --quiet --image=curlimages/curl:8.11.1 --labels=difme/team=rails \
       --overrides="$ovr" --pod-running-timeout=90s 2>&1 | tail -2 | sed 's/^/  acquirer via mesh (pod in rails): /' | cut -c1-300
+    # From the router's own container (run 37: iso-adapter answers in <1 s directly and from another rails pod, yet the
+    # router's connector call never reaches it): the base URL the router process actually has, and a raw TCP + HTTP
+    # request to iso-adapter from that pod (bash /dev/tcp, no curl in the image).
+    echo "  router env: $(kubectl -n rails exec deploy/hyperswitch -c router -- bash -c 'tr "\0" "\n" < /proc/1/environ | grep -E "DUMMYCONNECTOR|_PROXY|NO_PROXY" | sed "s/=.*KEY.*/=<redacted>/"' 2>&1 | tr '\n' ' ' | cut -c1-300)"
+    echo "  router -> iso-adapter (tcp): $(timeout 20 kubectl -n rails exec deploy/hyperswitch -c router -- bash -c 'exec 3<>/dev/tcp/iso-adapter.rails.svc/8080 || exit 7; printf "GET /healthz HTTP/1.0\r\nHost: iso-adapter\r\n\r\n" >&3; timeout 8 head -c 120 <&3' 2>&1 | tr '\r\n' '  ' | cut -c1-200) (exit $?)"
     # The test processor's calls land on DIFME's acquirer (iso-adapter -> ISO 8583 -> scheme-sim).
     # What the scheme decided (masked PANs): MTI, response code, state (run 31: a charge declined 05, cause unknown).
     kubectl -n rails port-forward svc/scheme-sim 18283:8080 >/dev/null 2>&1 & spf=$!; sleep 3
