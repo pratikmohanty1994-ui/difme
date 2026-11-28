@@ -265,7 +265,7 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
       | python3 -c 'import json,sys; ts=json.load(sys.stdin).get("transactions") or []; print("  scheme txn: %d processed" % len(ts)); [print("  scheme txn: %s %s %s rc=%s %s %s" % (t.get("at","")[:19], t.get("mti"), t.get("pan"), t.get("responseCode"), t.get("state"), t.get("amountMinor"))) for t in ts[-8:]]' 2>/dev/null \
       || echo "  scheme txn: not readable"
     kill $spf 2>/dev/null
-    kubectl -n rails logs deploy/iso-adapter --tail=300 2>/dev/null | tail -6 | sed 's/^/  iso-adapter: /' | cut -c1-300
+    kubectl -n rails logs deploy/iso-adapter --tail=2000 2>/dev/null | tail -14 | sed 's/^/  iso-adapter: /' | cut -c1-300
     kill $hpf 2>/dev/null
   fi
   # D3 (c): card checkout on PH-EE (DifmeCardCheckout/DifmeCardRefund answered by the rails-worker).

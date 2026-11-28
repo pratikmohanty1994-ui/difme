@@ -156,6 +156,15 @@ cluster run; if green, delete payment-hub.**
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 38 (46189230650, 2026-11-28)
+Green; Mojaloop ok. The router has ROUTER__CONNECTORS__DUMMYCONNECTOR__BASE_URL=http://iso-adapter.rails.svc:8080/dummy-connector
+and no proxy variables, and a raw HTTP request from the router's own container gets "200 OK" from iso-adapter. The
+acquirer again answered direct (0.005 s) and via the mesh (0.63 s); the scheme authorised only those two. So the
+router's connector request leaves, but iso-adapter never answers it. iso-adapter logged no requests, so I couldn't
+tell whether it arrived. Change (scheme image): iso-adapter logs each request on arrival and on completion (method,
+path, length, transfer encoding, status, time; no card data), and the server gets read/write timeouts so a stalled
+body fails instead of hanging.
+
 ### Run 37 (46184857755, 2026-11-28)
 Green; Mojaloop ok; restarts 0. The acquirer works: straight through a port-forward, HTTP 200 in 0.015 s; from a pod in
 rails (the mesh), 200 in 0.65 s. The scheme authorised both (0200, rc=00), and those were its only two transactions,
