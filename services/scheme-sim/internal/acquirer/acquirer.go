@@ -45,7 +45,7 @@ type refund struct {
 // Acquirer keeps the payments it acquired (in memory: a simulator; the network holds the authoritative card ledger).
 type Acquirer struct {
 	net      Network
-	apiKey   string // when set, Hyperswitch's connector api-key header must match
+	apiKey   string // when set, the connector account's key must match (Authorization header, as Hyperswitch sends it)
 	mu       sync.Mutex
 	payments map[string]*payment
 	refunds  map[string]*refund
@@ -75,8 +75,15 @@ func (a *Acquirer) Handler(prefix string) http.Handler {
 
 func (a *Acquirer) auth(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if a.apiKey != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("api-key")), []byte(a.apiKey)) != 1 {
-			fail(w, 401, "IR_01", "Unauthorised", "api-key does not match")
+		// Hyperswitch's test processor sends the connector account's key as the raw Authorization header value (its
+		// dummy connector's get_auth_header; cluster run 39 got 401 here while checking only "api-key"). "Bearer <key>"
+		// and an api-key header are accepted too.
+		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if got == "" {
+			got = r.Header.Get("api-key")
+		}
+		if a.apiKey != "" && subtle.ConstantTimeCompare([]byte(got), []byte(a.apiKey)) != 1 {
+			fail(w, 401, "IR_01", "Unauthorised", "connector key does not match")
 			return
 		}
 		h(w, r)

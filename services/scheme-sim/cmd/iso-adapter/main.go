@@ -1,6 +1,6 @@
 // iso-adapter: JSON over HTTP (:8080) in, ISO 8583 to the card network (NETWORK_ADDR, default the scheme simulator) out.
 // It also serves the acquirer for the PSP simulator under /dummy-connector (Hyperswitch's test-processor contract);
-// ACQUIRER_API_KEY, when set, is the api-key Hyperswitch must send.
+// ACQUIRER_API_KEY, when set, is the connector key Hyperswitch must send (Authorization header).
 package main
 
 import (

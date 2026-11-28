@@ -52,7 +52,7 @@ func call(t *testing.T, method, url, key string, body any) (int, map[string]any)
 	req, _ := http.NewRequest(method, url, bytes.NewReader(b))
 	req.Header.Set("Content-Type", "application/json")
 	if key != "" {
-		req.Header.Set("api-key", key)
+		req.Header.Set("Authorization", key) // as Hyperswitch's test processor sends the connector key
 	}
 	r, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -77,6 +77,19 @@ func TestAcquirerServesThePSPProcessorContract(t *testing.T) {
 	base := srv.URL + "/dummy-connector"
 	if code, _ := call(t, "POST", base+"/payment", "wrong", payBody("4375510000000001", 1000)); code != 401 {
 		t.Fatalf("wrong api-key accepted: %d", code)
+	}
+	// Also accepted: "Bearer <key>" and an api-key header (cluster run 39: Hyperswitch sends Authorization).
+	for _, h := range [][2]string{{"Authorization", "Bearer k1"}, {"api-key", "k1"}} {
+		req, _ := http.NewRequest("POST", base+"/payment", bytes.NewReader([]byte(`{"amount":1,"currency":"INR","payment_method_data":{"card":{"number":"4375510000000001","expiry_month":"12","expiry_year":"2099"}}}`)))
+		req.Header.Set(h[0], h[1])
+		r, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		if r.StatusCode == 401 {
+			t.Fatalf("key in %s refused", h[0])
+		}
 	}
 	code, p := call(t, "POST", base+"/payment", "k1", payBody("4375510000000001", 600_000))
 	if code != 200 || p["status"] != "succeeded" || p["payment_method_type"] != "card" || p["currency"] != "INR" {

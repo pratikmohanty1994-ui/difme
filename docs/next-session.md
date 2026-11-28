@@ -156,6 +156,15 @@ cluster run; if green, delete payment-hub.**
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 39 (46195174148, 2026-11-28): cause found
+Green; Mojaloop ok. iso-adapter's new request log shows the router's connector call arriving
+("<- POST /dummy-connector/payment len=330 proto=HTTP/1.1") and refused at once: "-> 401 in 4ms". Hyperswitch's
+dummy connector sends the connector account's key as the raw Authorization header (get_auth_header), while the
+acquirer checked only an "api-key" header (which my probes used, so they passed). Fix (scheme image): the acquirer
+takes the key from Authorization (raw or "Bearer"), falling back to api-key; the test sends it the way Hyperswitch
+does and covers both. Still open: why the router then waited 30 s on a 401 that came back in 4 ms. Watch it on the
+next run once payments succeed.
+
 ### Run 38 (46189230650, 2026-11-28)
 Green; Mojaloop ok. The router has ROUTER__CONNECTORS__DUMMYCONNECTOR__BASE_URL=http://iso-adapter.rails.svc:8080/dummy-connector
 and no proxy variables, and a raw HTTP request from the router's own container gets "200 OK" from iso-adapter. The
