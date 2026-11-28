@@ -235,6 +235,24 @@ if [ "$rc" -eq 0 ] && kubectl -n rails get deploy hyperswitch >/dev/null 2>&1; t
     kubectl -n rails logs deploy/hyperswitch -c router --tail=20000 2>/dev/null | grep '"flow":"PaymentsCreate"' | grep -v 'Lock busy by other request' \
       | sed -E 's/\\"//g; s/.*"level":"([A-Z]+)".*"time":"([^"]+)".*"message":"([^"]{0,240}).*/\2 \1 \3/' \
       | tail -70 | sed 's/^/  hyperswitch payment step: /' | cut -c1-320
+    # The acquirer leg on its own (run 36: the router's connector call to iso-adapter ran into its 30 s timeout, and the
+    # scheme saw nothing). (1) straight to iso-adapter through a port-forward: the app; (2) from a pod in rails: the
+    # router's path through the mesh. The same body Hyperswitch's test processor sends.
+    acq=$(kubectl -n rails get secret hyperswitch -o jsonpath='{.data.acquirer-api-key}' 2>/dev/null | base64 -d)
+    body='{"amount":100,"currency":"INR","payment_method_data":{"card":{"number":"4375510000000007","expiry_month":"12","expiry_year":"2030","cvc":"123"}}}'
+    kubectl -n rails port-forward svc/iso-adapter 18284:8080 >/dev/null 2>&1 & ipf=$!; sleep 3
+    curl -s -m 20 -o /tmp/acq.json -w '  acquirer direct: HTTP %{http_code} in %{time_total}s' -X POST -H "api-key: $acq" -H 'Content-Type: application/json' \
+      -d "$body" http://127.0.0.1:18284/dummy-connector/payment; echo " $(head -c 200 /tmp/acq.json 2>/dev/null)"
+    kill $ipf 2>/dev/null
+    ovr=$(ACQ="$acq" BODY="$body" python3 -c 'import json,os
+c={"name":"acq-mesh-probe","image":"curlimages/curl:8.11.1","args":["-s","-m","20","-o","/dev/null","-w","HTTP %{http_code} in %{time_total}s",
+   "-X","POST","-H","api-key: "+os.environ["ACQ"],"-H","Content-Type: application/json","-d",os.environ["BODY"],
+   "http://iso-adapter.rails.svc:8080/dummy-connector/payment"],
+   "resources":{"requests":{"cpu":"10m","memory":"16Mi"},"limits":{"memory":"32Mi"}},
+   "securityContext":{"allowPrivilegeEscalation":False,"readOnlyRootFilesystem":True,"capabilities":{"drop":["ALL"]}}}
+print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[c]}}))')
+    timeout 150 kubectl -n rails run acq-mesh-probe --rm -i --restart=Never --quiet --image=curlimages/curl:8.11.1 --labels=difme/team=rails \
+      --overrides="$ovr" --pod-running-timeout=90s 2>&1 | tail -2 | sed 's/^/  acquirer via mesh (pod in rails): /' | cut -c1-300
     # The test processor's calls land on DIFME's acquirer (iso-adapter -> ISO 8583 -> scheme-sim).
     # What the scheme decided (masked PANs): MTI, response code, state (run 31: a charge declined 05, cause unknown).
     kubectl -n rails port-forward svc/scheme-sim 18283:8080 >/dev/null 2>&1 & spf=$!; sleep 3

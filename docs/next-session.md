@@ -156,6 +156,14 @@ cluster run; if green, delete payment-hub.**
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 36 (46180694427, 2026-11-28)
+Green; Mojaloop ok; restarts 0; scheme 0 transactions. The first request's steps show the payment reaching the
+connector: SEND_REQUEST to the test processor at 19:56:46.843, and CALL_CONNECTOR_API returning at 19:57:16.845,
+exactly the router's 30 s connector timeout. So iso-adapter (the acquirer, /dummy-connector/payment) never answers the
+router, although its own ISO timeout is 5 s and its handler answers every case quickly. The report now calls the
+acquirer two ways with the same body: straight through a port-forward (the app), and from a pod in rails (the mesh
+path the router takes).
+
 ### Run 35 (46176545613, 2026-11-28)
 Green; Mojaloop ok; router restarts 0; scheme 0 transactions; the probe payment hung 60 s. The PaymentsCreate lines
 were all "Lock busy by other request" every 500 ms. That lock is Hyperswitch's per-payment-id Redis lock, so the
