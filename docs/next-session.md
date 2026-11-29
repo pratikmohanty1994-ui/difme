@@ -156,6 +156,21 @@ cluster run; if green, delete payment-hub.**
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 42 (46208751959, 2026-11-29): card checkout through PH-EE works
+Green; Mojaloop ok; router restarts 0. Root cause of runs 36-41: the router's telemetry export. Traces and metrics
+went to alloy.observability.svc, which isn't deployed outside the observability profile, and every connector call
+blocked a worker thread until the 30 s request timeout. With telemetry off when the collector doesn't resolve:
+- probe payment: HTTP 200 in 0.038 s, status succeeded;
+- three auction charges: DifmeCardCheckout → rails-worker → Hyperswitch → acquirer (iso-adapter) → scheme, each
+  "succeeded" (0200, rc=00, 1 600 000);
+- tazama-check: verdict UNKNOWN → "review" (fraud isn't in this run, so the payment is held, fail closed), and the
+  live buy answered 96. Expected.
+Follow-up: the charges come back "succeeded", not "requires_capture". The acquirer always sends a 0200 purchase, and
+Hyperswitch's test processor reports it captured, so the "authorise, then capture after the fraud check" split
+doesn't hold: a held or interdicted payment is already captured. Fix: the acquirer honours manual capture (0100
+authorisation, then capture through the processor's capture call) or the checkout refunds instead of cancelling.
+Next: run core,security,streaming,process,rails,fraud for the Tazama verdict, capture and merchant credit.
+
 ### Run 41 (46204757184, 2026-11-29)
 Green; Mojaloop ok. With 1 router worker the router was killed again (Error/137), so after the connector call its
 worker thread is *blocked*, not awaiting. The control is decisive: the router's request shape over raw TCP from its
