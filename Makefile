@@ -18,6 +18,12 @@ help:            ## List targets
 
 registries:      ## Pull-through image caches on the Codespace's 118 GB /tmp disk (survive `make destroy`; a Codespace
                  ## restart empties /tmp and they refill from upstream). Keeps ~5 GB off the 32 GB root disk.
+	@# The caches' own image, before k3d pulls it: retried, with Google's Docker Hub mirror as fallback (cluster run
+	@# 59: Docker Hub refused registry:2 and no cluster was built).
+	@docker image inspect registry:2 >/dev/null 2>&1 || for i in 1 2 3; do \
+	  docker pull -q registry:2 >/dev/null 2>&1 && break; \
+	  docker pull -q mirror.gcr.io/library/registry:2 >/dev/null 2>&1 && docker tag mirror.gcr.io/library/registry:2 registry:2 && echo "registry:2 from mirror.gcr.io" && break; \
+	  sleep 15; done
 	@for r in dockerio=https://registry-1.docker.io ghcr=https://ghcr.io quay=https://quay.io k8s=https://registry.k8s.io; do \
 	  name=difme-$${r%%=*}; url=$${r#*=}; \
 	  if k3d registry list -o json 2>/dev/null | grep -q "k3d-$$name\""; then echo "registry cache: $$name (exists)"; \
