@@ -74,6 +74,20 @@ def main():
 
 def run(adm):
     admin = {"Authorization": "admin-api-key=" + adm}
+    # The rails-worker creates the merchant and its card connector on its first card payment. When this check runs
+    # first (cluster run 61: "no API key (HTTP 401)", the merchant didn't exist yet), it creates them the same way.
+    if call("GET", f"accounts/{MERCHANT}", headers=admin)[0] != 200:
+        code, m = call("POST", "accounts", {"merchant_id": MERCHANT, "merchant_name": "DIFME marketplace",
+                                            "return_url": "https://difme.local/return"}, admin)
+        print(f"  network tokens: merchant {MERCHANT} created -> HTTP {code} {'' if code == 200 else str(m)[:160]}")
+        acq = base64.b64decode(kubectl("-n", "rails", "get", "secret", "hyperswitch", "-o", "jsonpath={.data.acquirer-api-key}") or b"").decode()
+        types = [{"payment_method_type": t, "minimum_amount": 1, "maximum_amount": 1_000_000_000,
+                  "recurring_enabled": True, "installment_payment_enabled": False} for t in ("credit", "debit")]
+        code, c = call("POST", f"account/{MERCHANT}/connectors", {
+            "connector_type": "payment_processor", "connector_name": "stripe_test", "test_mode": True, "disabled": False,
+            "connector_account_details": {"auth_type": "HeaderKey", "api_key": acq},
+            "payment_methods_enabled": [{"payment_method": "card", "payment_method_types": types}]}, admin)
+        print(f"  network tokens: card connector stripe_test -> HTTP {code} {'' if code == 200 else str(c)[:160]}")
     code, k = call("POST", f"api_keys/{MERCHANT}", {"name": "nt-check", "expiration": "never"}, admin)
     key = k.get("api_key") if isinstance(k, dict) else None
     if not key:

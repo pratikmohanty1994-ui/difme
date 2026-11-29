@@ -157,6 +157,17 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 61 (46317519469, 2026-11-29; core,security,process,rails): inbound one step further; NT ran too early
+Green (TEE separation ok, LMK drill ok, cross-bank ok). **Inbound:** the domain fix worked; the connector failed
+next on "Party with dfspId: null". The switch's GET /parties carries no FSPIOP-Destination, and upstream looks the
+payee tenant up by it. Fix: patch ph-ee-mojaloop/0007 falls back to the tenant the Host header picked (builds).
+**Network tokens:** the check ran before any card checkout, so merchant difme_marketplace didn't exist yet ("no API
+key (HTTP 401)"). Reading the rails-worker's bootstrap showed the real reason charges on saved cards fail: it
+creates the card connector with recurring_enabled false for credit and debit. That is why saved cards came back
+"recurring_enabled: False" and the off-session charge found "No eligible connector" (run 60). Fixes: rails-worker
+sets recurring_enabled true (unit tests 7/7); the NT check creates the merchant and connector the same way when they
+don't exist yet. Needs images core (rails-worker) and phee (0007).
+
 ### Run 60 (46311558285, 2026-11-29; core,security,process,rails): both open legs now have a named cause
 Green (TEE separation ok, LMK drill ok, cross-bank ok). **Inbound Mojaloop:** the SDK answered 504 "Timeout resolving
 payee". The switch's GET /parties/MSISDN/919800000001 to DIFME got 400. The connector threw "Party with domain:

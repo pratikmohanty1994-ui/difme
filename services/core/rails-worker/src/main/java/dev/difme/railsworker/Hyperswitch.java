@@ -75,7 +75,9 @@ public final class Hyperswitch {
             var pm = c.putArray("payment_methods_enabled").addObject().put("payment_method", "card").putArray("payment_method_types");
             for (String t : new String[] {"credit", "debit"}) {
                 pm.addObject().put("payment_method_type", t).put("minimum_amount", 1).put("maximum_amount", 1_000_000_000)
-                        .put("recurring_enabled", false).put("installment_payment_enabled", false);
+                        // recurring: saved cards can be charged off-session (network token / mandate); with false the
+                        // router finds "No eligible connector" for a merchant-initiated charge (cluster run 61, IR_39)
+                        .put("recurring_enabled", true).put("installment_payment_enabled", false);
             }
             Reply created = call("POST", "account/" + MERCHANT + "/connectors", c, "admin-api-key=" + adminKey, "Authorization");
             if (created.status() == 401) created = call("POST", "account/" + MERCHANT + "/connectors", c, key, "api-key");

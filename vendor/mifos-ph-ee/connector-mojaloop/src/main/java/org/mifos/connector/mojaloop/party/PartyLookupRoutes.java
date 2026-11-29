@@ -92,7 +92,11 @@ public class PartyLookupRoutes extends ErrorHandlerRouteBuilder {
                                                 variables.put(HEADER_DATE, e.getIn().getHeader(HEADER_DATE));
                                                 variables.put(HEADER_TRACEPARENT, e.getIn().getHeader(HEADER_TRACEPARENT));
                                                 variables.put(FSPIOP_SOURCE.headerName(), e.getIn().getHeader(FSPIOP_SOURCE.headerName()));
-                                                variables.put(PAYEE_TENANT_ID, partyProperties.getPartyByDfsp(payeeFsp).getTenantId());
+                                                // DIFME: a switch's lookup often carries no FSPIOP-Destination (the
+                                                // switch doesn't know the payee's FSP yet); the tenant then is the one
+                                                // the Host header picked (cluster run 61: "Party with dfspId: null").
+                                                variables.put(PAYEE_TENANT_ID, payeeFsp == null || payeeFsp.isBlank()
+                                                        ? tenantId : partyProperties.getPartyByDfsp(payeeFsp).getTenantId());
                                                 variables.put(PARTY_ID_TYPE, e.getIn().getHeader(PARTY_ID_TYPE));
                                                 variables.put(PARTY_ID, e.getIn().getHeader(PARTY_ID));
                                                 variables.put(TENANT_ID, tenantId);

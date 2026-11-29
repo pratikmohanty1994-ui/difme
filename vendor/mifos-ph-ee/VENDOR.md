@@ -55,6 +55,9 @@ Local changes to the Mifos source: two patches to connector-mojaloop (`vendor/pa
   /transfers/{id}) from an in-memory history kept for a day, or PUT .../error 3208 for a transfer it doesn't know (e.g.
   after a connector restart; the hub's transfer state stays authoritative).
 
+- `0007` an inbound GET /parties without FSPIOP-Destination (a switch's lookup before it knows the payee's FSP) uses
+  the tenant its Host header picked; upstream failed with "Party with dfspId: null".
+
 - `0005` keys only in the emulated TEE: the ILP fulfilment HMAC comes from the security module (`connector.hsm-url`,
   key `ilp-<connector.ilp-institution>`, POST /v1/ilp/&lt;institution&gt;/hmac); the connector holds no ILP secret. Without
   `connector.hsm-url` (local runs, upstream tests) the in-process `connector.ilp-secret` is used, with a warning; DIFME's
