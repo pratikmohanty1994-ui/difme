@@ -77,6 +77,7 @@ kind: Job
 metadata: { name: polaris-catalog }
 spec:
   backoffLimit: 20
+  activeDeadlineSeconds: 1200
   template:
     metadata: { labels: { istio.io/dataplane-mode: ambient } }
     spec:
@@ -91,12 +92,18 @@ spec:
             - |
               set -e
               P=http://polaris:8181
-              until curl -s -o /dev/null -w '%{http_code}' -X POST $P/api/catalog/v1/oauth/tokens | grep -qE '^[24]'; do sleep 5; done
-              T=$(curl -sf $P/api/catalog/v1/oauth/tokens -u "$POLARIS_CREDENTIAL" -d grant_type=client_credentials -d scope=PRINCIPAL_ROLE:ALL | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')
-              [ -n "$T" ] || { echo "no token"; exit 1; }
-              code=$(curl -s -o /tmp/r -w '%{http_code}' -X POST $P/api/management/v1/catalogs -H "Authorization: Bearer $T" -H 'Content-Type: application/json' -d '{"catalog":{"name":"difme","type":"INTERNAL","properties":{"default-base-location":"s3://lakehouse/warehouse"},"storageConfigInfo":{"storageType":"S3","allowedLocations":["s3://lakehouse/"],"region":"us-east-1","endpoint":"http://seaweedfs-s3.lakehouse.svc:8333","pathStyleAccess":true,"stsUnavailable":true}}}')
+              # Every call has a timeout and every wait is bounded and logged: run 54's attempt hung silently for 41 min.
+              i=0
+              until c=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST $P/api/catalog/v1/oauth/tokens); echo "$c" | grep -qE '^[24]'; do
+                i=$((i+1)); echo "waiting for polaris: token endpoint HTTP $c (try $i)"; [ $i -lt 60 ] || exit 1; sleep 5
+              done
+              echo "polaris token endpoint answers HTTP $c"
+              r=$(curl -s -m 20 -w '\n%{http_code}' $P/api/catalog/v1/oauth/tokens -u "$POLARIS_CREDENTIAL" -d grant_type=client_credentials -d scope=PRINCIPAL_ROLE:ALL)
+              T=$(echo "$r" | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')
+              [ -n "$T" ] || { echo "no token: HTTP $(echo "$r" | tail -1) $(echo "$r" | head -1 | head -c 200)"; exit 1; }
+              code=$(curl -s -m 30 -o /tmp/r -w '%{http_code}' -X POST $P/api/management/v1/catalogs -H "Authorization: Bearer $T" -H 'Content-Type: application/json' -d '{"catalog":{"name":"difme","type":"INTERNAL","properties":{"default-base-location":"s3://lakehouse/warehouse"},"storageConfigInfo":{"storageType":"S3","allowedLocations":["s3://lakehouse/"],"region":"us-east-1","endpoint":"http://seaweedfs-s3.lakehouse.svc:8333","pathStyleAccess":true,"stsUnavailable":true}}}')
               echo "create catalog difme: HTTP $code $(head -c 200 /tmp/r)"
               case $code in 201|409) ;; *) exit 1;; esac
-              curl -s -o /dev/null -w 'catalog_admin -> service_admin: HTTP %{http_code}\n' -X PUT $P/api/management/v1/principal-roles/service_admin/catalog-roles/difme -H "Authorization: Bearer $T" -H 'Content-Type: application/json' -d '{"catalogRole":{"name":"catalog_admin"}}'
-              curl -s -o /dev/null -w 'CATALOG_MANAGE_CONTENT -> catalog_admin: HTTP %{http_code}\n' -X PUT $P/api/management/v1/catalogs/difme/catalog-roles/catalog_admin/grants -H "Authorization: Bearer $T" -H 'Content-Type: application/json' -d '{"grant":{"type":"catalog","privilege":"CATALOG_MANAGE_CONTENT"}}'
+              curl -s -m 20 -o /dev/null -w 'catalog_admin -> service_admin: HTTP %{http_code}\n' -X PUT $P/api/management/v1/principal-roles/service_admin/catalog-roles/difme -H "Authorization: Bearer $T" -H 'Content-Type: application/json' -d '{"catalogRole":{"name":"catalog_admin"}}'
+              curl -s -m 20 -o /dev/null -w 'CATALOG_MANAGE_CONTENT -> catalog_admin: HTTP %{http_code}\n' -X PUT $P/api/management/v1/catalogs/difme/catalog-roles/catalog_admin/grants -H "Authorization: Bearer $T" -H 'Content-Type: application/json' -d '{"grant":{"type":"catalog","privilege":"CATALOG_MANAGE_CONTENT"}}'
           resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { memory: 64Mi } }

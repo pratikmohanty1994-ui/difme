@@ -157,6 +157,14 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 54 (46265776290 attempt 2, 2026-11-29; core,security,streaming,lakehouse): Polaris up, catalog job hung
+Attempt 1 never got a cluster: port 443 was already taken on the runner. Attempt 2: the polaris-bootstrap init container
+fixed the schema, and Polaris 1.8 started and synced. But job polaris-catalog sat "Running" for 41 min, its wait
+loop's curl had no timeout, and its log never reached the report. So there is still no warehouse; dbt again got "Unable
+to find warehouse difme". Trino itself is reachable ("trino ready after 3s"). Fix: every curl in the job has a timeout;
+waits are bounded and log each try; the job has activeDeadlineSeconds 1200. The failure report now prints the log of
+any unhealthy Job.
+
 ### Run 53 (46260582818, 2026-11-29; core,security,streaming,lakehouse): Polaris 1.8 bootstrap has no schema
 Failed fast after 924 s: polaris-bootstrap crash-looped on "ERROR: no schema has been selected to create in". Polaris
 1.8's schema-v6.sql creates unqualified tables in polaris_schema but, unlike 1.0, no longer creates that schema. Fix: an

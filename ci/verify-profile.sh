@@ -82,6 +82,9 @@ if [ $rc -ne 0 ]; then
         if [ "$kind" = DaemonSet ]; then           # node agents (istio-cni, ztunnel): their own log says why they aren't ready
           kubectl -n "$ns" logs "ds/$name" --all-containers --tail=60 2>&1 | grep -viE 'ip6?tables|^-A |^-N |^\*|COMMIT' | tail -25 | cut -c1-300
         fi
+        if [ "$kind" = Job ]; then                 # a Job still running or failing: its own log says where (polaris-catalog, run 54)
+          kubectl -n "$ns" logs "job/$name" --all-containers --tail=20 2>&1 | tail -20 | cut -c1-300
+        fi
         if [ "$kind" = FlinkDeployment ]; then
           kubectl -n "$ns" logs "deploy/$name" --tail=40 2>&1 | grep -iE 'exception|error|caused by|failed' | tail -15 | cut -c1-300
         fi
