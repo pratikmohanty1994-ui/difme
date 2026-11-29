@@ -297,6 +297,11 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
       done
     fi
   fi
+  # LMK rotation drill with the live Trustee KBS and OpenBao (informational; last, because it restarts the hsm 3x).
+  if kubectl -n rails get deploy hsm >/dev/null 2>&1 && kubectl -n argocd get application card-security >/dev/null 2>&1; then
+    echo "== security module LMK rotation drill"
+    timeout 1200 bash ci/hsm-rotation-drill.sh 2>&1 | cut -c1-300
+  fi
 fi
 # Scale-to-zero (ADR-029, informational): KEDA's view and the replicas it set.
 if [ "$rc" -eq 0 ] && kubectl get crd scaledobjects.keda.sh >/dev/null 2>&1; then
