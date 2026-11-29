@@ -156,6 +156,19 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 43 (46212584916, 2026-11-29; core,security,streaming,process,rails,fraud)
+Green: every profile converged, streaming and fraud included; swap peaked near 4.2 GB with 3 GB still available.
+Mojaloop ok; probe payment 200 in 0.04 s; router restarts 0. In the rails section (Tazama not yet deployed, since
+fraud comes last) the charge succeeded and tazama-check returned UNKNOWN → review. With fraud deployed, the Tazama end-to-end check returned a real verdict, ALRT (typologies
+difme-901-902=200), and the live buy after the fraud profile got 96: Tazama alerted, so the payment is held for review
+(policy: ALERT → review), as designed. So card checkout on PH-EE is proven from authorisation through Tazama's
+verdict to the hold. Capture after NALT is covered by unit tests, not yet seen on the cluster: the test partners trip
+the velocity typologies. New finding: Tazama's TMS has no pain.001 route (404), so the 3DS-data evaluation path
+fails; follow-up.
+Then the payment-hub deletion went in (96ba31de, rebased from 6da25714): the exchange-rails conflict was resolved,
+keeping the restart Job and the Luhn partner cards and dropping the CARD_FLOWS/OPEN_ACCOUNTS flags. exchange-rails 17,
+exchange-svc 31 and rails-worker 7 tests pass, and all 65 kustomizations render.
+
 ### Run 42 (46208751959, 2026-11-29): card checkout through PH-EE works
 Green; Mojaloop ok; router restarts 0. Root cause of runs 36-41: the router's telemetry export. Traces and metrics
 went to alloy.observability.svc, which isn't deployed outside the observability profile, and every connector call
