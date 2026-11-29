@@ -156,6 +156,16 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 51 (46250624602, 2026-11-29; core,security,process,rails): Trustee per-resource separation works
+Green. **Trustee per-resource separation proven:** the hsm image presenting the notary's measurement (svn 2) asked for
+difme/hsm/lmk and got "HTTP 403 PolicyDeny: Access denied by policy". The hsm (svn 1) still got its keys, and the
+notary (now svn 2) still released its seed and witnesses (published keys exchange-svc, notary-1; witness yes).
+**LMK drill passed again** (generation 2, from the store, rollback, all the same keys). Both checks are gating now.
+Card checkout, the probe payment (200) and Mojaloop were ok.
+Network tokens: tokenization is now on for the profile (HTTP 200, true), and the save-card payment succeeded, but no
+payment_method_id came back and the scheme saw 0 tokenisations, so the card wasn't saved. The check now prints the
+save fields and the customer's saved payment methods.
+
 ### Run 50 (46245484038, 2026-11-29; core,security,streaming,ml,fraud)
 Green: every profile converged, ml and fraud together. **§11.1 FAIL path with the server-side scorer works**: "server-side
 scoring: ok (auction ..., server:fraud-gbt-0.1.0)", i.e. the exchange scored the intent with onnx-serving. Tazama end

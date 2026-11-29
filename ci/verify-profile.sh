@@ -297,15 +297,18 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
       done
     fi
   fi
-  # Per-resource separation in Trustee (informational): the hsm's keys must be refused to the notary's measurement.
+  # Per-resource separation in Trustee: the hsm's keys must be refused to the notary's measurement (gating since run 51).
   if kubectl -n rails get deploy hsm >/dev/null 2>&1 && kubectl -n security get svc trustee-kbs >/dev/null 2>&1; then
     echo "== tee resource separation"
     timeout 200 bash ci/tee-separation-check.sh 2>&1 | cut -c1-300
+    [ "${PIPESTATUS[0]}" -eq 0 ] || { rc=1; echo "  tee separation: FAILED (gating)"; }
   fi
-  # LMK rotation drill with the live Trustee KBS and OpenBao (informational; last, because it restarts the hsm 3x).
+  # LMK rotation drill with the live Trustee KBS and OpenBao (last, because it restarts the hsm 3x).
   if kubectl -n rails get deploy hsm >/dev/null 2>&1 && kubectl -n argocd get application card-security >/dev/null 2>&1; then
     echo "== security module LMK rotation drill"
+    # Gating since run 51 (passed in runs 49 and 51): a drill that changes or loses a key fails the profile.
     timeout 1200 bash ci/hsm-rotation-drill.sh 2>&1 | cut -c1-300
+    [ "${PIPESTATUS[0]}" -eq 0 ] || { rc=1; echo "  lmk drill: FAILED (gating)"; }
   fi
 fi
 # Scale-to-zero (ADR-029, informational): KEDA's view and the replicas it set.

@@ -95,8 +95,13 @@ def run(adm):
         "amount": 100, "currency": "INR", "confirm": True, "customer_id": cust, "setup_future_usage": "off_session",
         "payment_method": "card", "payment_method_type": "credit", "authentication_type": "no_three_ds",
         "customer_acceptance": {"acceptance_type": "offline"}, "payment_method_data": {"card": CARD}}, api)
-    print(f"  network tokens: save-card payment -> HTTP {code} {short(pay, ['status', 'payment_method_id', 'error_code', 'error_message'])}")
-    pm = pay.get("payment_method_id") if isinstance(pay, dict) else None
+    print(f"  network tokens: save-card payment -> HTTP {code} {short(pay, ['status', 'payment_method_id', 'customer_id', 'setup_future_usage', 'mandate_id', 'payment_method_status', 'error_code', 'error_message'])}")
+    # Run 51: no payment_method_id came back and nothing was tokenised: list what the customer has saved.
+    code, pms = call("GET", f"customers/{cust}/payment_methods", headers=api)
+    saved = pms.get("customer_payment_methods", []) if isinstance(pms, dict) else []
+    print(f"  network tokens: customer's saved payment methods -> HTTP {code} {len(saved)}: "
+          f"{[short(x, ['payment_method_id', 'payment_method', 'recurring_enabled', 'requires_cvv']) for x in saved][:3]} {'' if code == 200 else str(pms)[:160]}")
+    pm = (pay.get("payment_method_id") if isinstance(pay, dict) else None) or (saved[0].get("payment_method_id") if saved else None)
     if pm:
         code, m = call("GET", f"payment_methods/{pm}", headers=api)
         print(f"  network tokens: payment method {pm} -> HTTP {code} {short(m, ['payment_method', 'recurring_enabled', 'network_token', 'network_transaction_id'])}")
