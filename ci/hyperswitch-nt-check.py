@@ -20,8 +20,11 @@ import urllib.request
 import uuid
 
 PORT, MERCHANT = 18285, "difme_marketplace"
+# card_network: Hyperswitch tokenises only cards whose network is in network_tokenization_supported_card_networks
+# (Visa, AmericanExpress, Mastercard). It normally derives the network from its BIN table, which doesn't know the test
+# BIN 437551, so without it no token was ever requested (cluster run 51).
 CARD = {"card_number": "4375510000000015", "card_exp_month": "12", "card_exp_year": "2030",
-        "card_holder_name": "nt check", "card_cvc": "123"}
+        "card_holder_name": "nt check", "card_cvc": "123", "card_network": "Visa"}
 
 
 def kubectl(*args):
@@ -97,8 +100,14 @@ def run(adm):
         "customer_acceptance": {"acceptance_type": "offline"}, "payment_method_data": {"card": CARD}}, api)
     print(f"  network tokens: save-card payment -> HTTP {code} {short(pay, ['status', 'payment_method_id', 'customer_id', 'setup_future_usage', 'mandate_id', 'payment_method_status', 'error_code', 'error_message'])}")
     # Run 51: no payment_method_id came back and nothing was tokenised: list what the customer has saved.
-    code, pms = call("GET", f"customers/{cust}/payment_methods", headers=api)
-    saved = pms.get("customer_payment_methods", []) if isinstance(pms, dict) else []
+    # Without a mandate the payment method is saved in the background after the response: poll for it.
+    saved, code, pms = [], 0, {}
+    for _ in range(10):
+        code, pms = call("GET", f"customers/{cust}/payment_methods", headers=api)
+        saved = pms.get("customer_payment_methods", []) if isinstance(pms, dict) else []
+        if saved:
+            break
+        time.sleep(2)
     print(f"  network tokens: customer's saved payment methods -> HTTP {code} {len(saved)}: "
           f"{[short(x, ['payment_method_id', 'payment_method', 'recurring_enabled', 'requires_cvv']) for x in saved][:3]} {'' if code == 200 else str(pms)[:160]}")
     pm = (pay.get("payment_method_id") if isinstance(pay, dict) else None) or (saved[0].get("payment_method_id") if saved else None)
