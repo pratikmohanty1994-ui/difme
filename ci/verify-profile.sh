@@ -310,6 +310,29 @@ if [ "$rc" -eq 0 ] && kubectl get crd scaledobjects.keda.sh >/dev/null 2>&1; the
     kubectl get scaledobject -A --no-headers 2>/dev/null | awk '{printf "  %s/%s target=%s ready=%s active=%s\n", $1, $2, $4, $7, $8}'
   fi
 fi
+# Trino cold start (ADR-029): Trino scaled to zero, then a dbt run (its wait-for-trino init container carries
+# difme/wakes-trino=true) must wake it through KEDA and finish its Iceberg models through Polaris (the oauth scope fix).
+if [ "$rc" -eq 0 ] && [ "$P" = lakehouse ] && kubectl -n lakehouse get scaledobject trino >/dev/null 2>&1 && kubectl -n lakehouse get cronjob dbt-run >/dev/null 2>&1; then
+  echo "== trino cold start"
+  kubectl -n lakehouse scale deploy/trino-coordinator --replicas=0 >/dev/null 2>&1
+  for _ in $(seq 36); do kubectl -n lakehouse get pods --no-headers 2>/dev/null | grep -q '^trino-coordinator' || break; sleep 5; done
+  echo "  trino pods before: $(kubectl -n lakehouse get pods --no-headers 2>/dev/null | grep -c '^trino-coordinator')"
+  kubectl -n lakehouse delete job trino-wake-check --ignore-not-found >/dev/null 2>&1
+  t0=$(date +%s)
+  if kubectl -n lakehouse create job --from=cronjob/dbt-run trino-wake-check >/dev/null 2>&1; then
+    up=""
+    for _ in $(seq 60); do
+      [ -z "$up" ] && [ "$(kubectl -n lakehouse get deploy trino-coordinator -o jsonpath='{.status.readyReplicas}' 2>/dev/null)" = 1 ] && up=$(( $(date +%s)-t0 ))
+      st=$(kubectl -n lakehouse get job trino-wake-check -o jsonpath='{.status.succeeded}{.status.failed}' 2>/dev/null)
+      [ -n "$st" ] && break; sleep 10
+    done
+    echo "  trino woke and turned ready after ${up:-never} s; dbt job: $(kubectl -n lakehouse get job trino-wake-check -o jsonpath='succeeded={.status.succeeded} failed={.status.failed}' 2>/dev/null) after $(( $(date +%s)-t0 )) s"
+    kubectl -n lakehouse logs job/trino-wake-check --all-containers --tail=400 2>/dev/null | grep -E "trino ready|Completed successfully|Done\. PASS|ERROR|Error|FAIL" | tail -6 | sed 's/^/  dbt: /' | cut -c1-260
+    kubectl -n lakehouse logs deploy/trino-coordinator --tail=2000 2>/dev/null | grep -iE "polaris|oauth|401|403|unauthori" | grep -viE "^\s*at " | tail -4 | sed 's/^/  trino: /' | cut -c1-260
+  else
+    echo "  could not create the dbt job"
+  fi
+fi
 # Tazama end to end: a payment and a 3-D Secure pain.001 through the deployed fraud engine, verdicts read
 # from its evaluation database (ci/tazama-cluster-check.py; the cluster counterpart of ci/tazama-e2e.sh). Once per run,
 # with the fraud profile.

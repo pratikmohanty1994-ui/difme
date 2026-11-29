@@ -156,6 +156,14 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 48 (46236528975, 2026-11-29; core,security,streaming,lakehouse)
+Green: all profiles converged, lakehouse included. KEDA's ScaledObjects are ready: trino (target trino-coordinator,
+idle), superset (idle, outside its window), projection-svc and rehydration-svc. A Trino wake wasn't exercised: the
+dbt lineage smoke runs only with Marquez (governance profile), and Trino was still within its 600 s cool-down at
+report time. Added to the lakehouse report: "trino cold start" scales Trino to 0, starts a dbt run (its
+wait-for-trino carries difme/wakes-trino=true), and reports the time until Trino is ready, the dbt result (Iceberg
+models through Polaris: the oauth scope fix) and any Polaris/401/403 lines in Trino's log.
+
 ### Run 47 (46232995739, 2026-11-29; core,security,streaming,fraud): Tazama end to end ok, gating
 Green. Payment: ALRT (difme-901-902=200, fraud model=0). The ACS's 3-D Secure pain.001: typologies
 difme-3ds-risk@1.0.0=0 only (no double counting; 0 because the fraud scorer isn't in these profiles, so D01 gives
