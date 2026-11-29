@@ -51,6 +51,10 @@ Local changes to the Mifos source: two patches to connector-mojaloop (`vendor/pa
   condition on record (connector restarted in between) makes the transfer failed: the flow releases the block instead
   of booking (fail closed). A real Mojaloop switch checks this too; DIFME's dev switch (Testing Toolkit) does not.
 
+- `0006` (D4) the payee answers the switch's GET /transfers/{id}: 202, then its COMMITTED callback again (PUT
+  /transfers/{id}) from an in-memory history kept for a day, or PUT .../error 3208 for a transfer it doesn't know (e.g.
+  after a connector restart; the hub's transfer state stays authoritative).
+
 - `0005` keys only in the emulated TEE: the ILP fulfilment HMAC comes from the security module (`connector.hsm-url`,
   key `ilp-<connector.ilp-institution>`, POST /v1/ilp/&lt;institution&gt;/hmac); the connector holds no ILP secret. Without
   `connector.hsm-url` (local runs, upstream tests) the in-process `connector.ilp-secret` is used, with a warning; DIFME's

@@ -1,0 +1,178 @@
+# DIFME (D4): the payee answers the switch's GET /transfers/{id}: 202, then its COMMITTED callback again (PUT
+# /transfers/{id}) from an in-memory history of a day, or PUT .../error 3208 for a transfer it doesn't know.
+diff --git a/src/main/java/org/mifos/connector/mojaloop/transfer/TransferHistory.java b/src/main/java/org/mifos/connector/mojaloop/transfer/TransferHistory.java
+new file mode 100644
+index 00000000..38f6461d
+--- /dev/null
++++ b/src/main/java/org/mifos/connector/mojaloop/transfer/TransferHistory.java
+@@ -0,0 +1,58 @@
++package org.mifos.connector.mojaloop.transfer;
++
++import com.ilp.conditions.models.pdp.Transaction;
++import org.mifos.connector.common.mojaloop.dto.TransferSwitchResponseDTO;
++
++import java.time.Instant;
++import java.util.Iterator;
++import java.util.Map;
++import java.util.concurrent.ConcurrentHashMap;
++
++/**
++ * DIFME (D4): the transfers this connector committed as the payee, so it can answer the switch's GET /transfers/{id}
++ * (FSPIOP: the payee repeats its PUT /transfers/{id} callback, or PUT .../error 3208 when it has no such transfer).
++ * Kept for a day, in memory: after a connector restart an earlier transfer is answered "not found" and the switch's
++ * own record (the hub's transfer state) stays authoritative; the payee's ledger holds the booking either way.
++ */
++public final class TransferHistory {
++    public record Committed(TransferSwitchResponseDTO response, Transaction transaction, String callbackHost, Instant at) {}
++
++    static final int MAX = 100_000;
++    static final long KEEP_SECONDS = 24 * 3600;
++    private static final Map<String, Committed> COMMITTED = new ConcurrentHashMap<>();
++
++    private TransferHistory() {}
++
++    /** Called when the payee's COMMITTED callback goes to the switch. */
++    public static void committed(String transferId, TransferSwitchResponseDTO response, Transaction transaction, String callbackHost) {
++        if (transferId == null || response == null || transaction == null) return;
++        Instant now = Instant.now();
++        if (COMMITTED.size() >= MAX) prune(now);
++        COMMITTED.put(transferId, new Committed(response, transaction, callbackHost, now));
++    }
++
++    /** The committed transfer, or null when unknown or older than a day. */
++    public static Committed find(String transferId) {
++        if (transferId == null) return null;
++        Committed c = COMMITTED.get(transferId);
++        if (c == null) return null;
++        if (c.at().plusSeconds(KEEP_SECONDS).isBefore(Instant.now())) {
++            COMMITTED.remove(transferId, c);
++            return null;
++        }
++        return c;
++    }
++
++    static void prune(Instant now) {
++        for (Iterator<Committed> it = COMMITTED.values().iterator(); it.hasNext(); ) {
++            if (it.next().at().plusSeconds(KEEP_SECONDS).isBefore(now)) it.remove();
++        }
++        // still full of recent transfers: drop the oldest tenth rather than grow without bound
++        if (COMMITTED.size() >= MAX) {
++            COMMITTED.entrySet().stream().sorted(Map.Entry.comparingByValue((a, b) -> a.at().compareTo(b.at())))
++                    .limit(MAX / 10).map(Map.Entry::getKey).toList().forEach(COMMITTED::remove);
++        }
++    }
++
++    static void clear() { COMMITTED.clear(); }
++}
+diff --git a/src/main/java/org/mifos/connector/mojaloop/transfer/TransferRoutes.java b/src/main/java/org/mifos/connector/mojaloop/transfer/TransferRoutes.java
+index f3f29543..a1f64ecd 100644
+--- a/src/main/java/org/mifos/connector/mojaloop/transfer/TransferRoutes.java
++++ b/src/main/java/org/mifos/connector/mojaloop/transfer/TransferRoutes.java
+@@ -117,6 +117,42 @@ public class TransferRoutes extends ErrorHandlerRouteBuilder {
+                 .setHeader(Exchange.HTTP_RESPONSE_CODE, constant(202));
+         //@formatter:on
+ 
++        // DIFME (D4): the switch asks the payee for a transfer's state (FSPIOP GET /transfers/{id}): 202 now, then the
++        // committed callback again (PUT /transfers/{id}), or PUT .../error 3208 when this connector has no such transfer.
++        from("rest:GET:/switch/transfers/{"+TRANSACTION_ID+"}")
++                .setProperty(TRANSACTION_ID, header(TRANSACTION_ID))
++                .log(LoggingLevel.INFO, "######## SWITCH -> PAYEE - transfer state requested ${exchangeProperty."+TRANSACTION_ID+"}")
++                .wireTap("direct:answer-transfer-state")
++                .setBody(constant(null))
++                .setHeader(Exchange.HTTP_RESPONSE_CODE, constant(202));
++
++        from("direct:answer-transfer-state")
++                .id("answer-transfer-state")
++                .process(e -> {
++                    String id = e.getProperty(TRANSACTION_ID, String.class);
++                    TransferHistory.Committed c = TransferHistory.find(id);
++                    e.setProperty(HOST, c != null && c.callbackHost() != null ? c.callbackHost() : transferHost);
++                    if (c != null) {
++                        e.getIn().setBody(objectMapper.writeValueAsString(c.response()));
++                        mojaloopUtil.setTransferHeadersResponse(e, c.transaction());
++                        e.setProperty(ENDPOINT, "transfers/" + id);
++                    } else {
++                        Map<String, Object> h = new HashMap<>();
++                        Object asker = e.getIn().getHeader(FSPIOP_SOURCE.headerName()), self = e.getIn().getHeader(FSPIOP_DESTINATION.headerName());
++                        h.put(FSPIOP_SOURCE.headerName(), self);
++                        h.put(FSPIOP_DESTINATION.headerName(), asker);
++                        h.put(HEADER_DATE, e.getIn().getHeader(HEADER_DATE));
++                        h.put("Content-Type", "application/vnd.interoperability.transfers+json;version=1.0");
++                        e.getIn().removeHeaders("*");
++                        e.getIn().setHeaders(h);
++                        e.getIn().setBody("{\"errorInformation\":{\"errorCode\":\"3208\",\"errorDescription\":\"Transfer ID not found\"}}");
++                        e.setProperty(ENDPOINT, "transfers/" + id + "/error");
++                    }
++                })
++                .log(LoggingLevel.INFO, "######## PAYEE -> SWITCH - transfer state ${exchangeProperty."+ENDPOINT+"}")
++                .setHeader(Exchange.HTTP_METHOD, constant("PUT"))
++                .to("direct:external-api-call");
++
+         from("rest:PUT:/switch/transfers/{"+TRANSACTION_ID+"}")
+                 .setProperty(CLASS_TYPE, constant(TransferSwitchResponseDTO.class))
+                 .to("direct:body-unmarshling")
+@@ -175,6 +211,9 @@ public class TransferRoutes extends ErrorHandlerRouteBuilder {
+                             TransferState.COMMITTED,
+                             null);
+ 
++                    // DIFME (D4): kept so a later GET /transfers/{id} from the switch can be answered (TransferHistory)
++                    TransferHistory.committed(exchange.getProperty(TRANSACTION_ID, String.class), response, ilp.getTransaction(),
++                            exchange.getProperty(HOST, String.class));
+                     exchange.getIn().setBody(response);
+                     mojaloopUtil.setTransferHeadersResponse(exchange, ilp.getTransaction());
+                 })
+diff --git a/src/test/java/org/mifos/connector/mojaloop/transfer/TransferHistoryTest.java b/src/test/java/org/mifos/connector/mojaloop/transfer/TransferHistoryTest.java
+new file mode 100644
+index 00000000..6d32d86e
+--- /dev/null
++++ b/src/test/java/org/mifos/connector/mojaloop/transfer/TransferHistoryTest.java
+@@ -0,0 +1,49 @@
++package org.mifos.connector.mojaloop.transfer;
++
++import static org.junit.jupiter.api.Assertions.assertEquals;
++import static org.junit.jupiter.api.Assertions.assertNotNull;
++import static org.junit.jupiter.api.Assertions.assertNull;
++
++import com.ilp.conditions.models.pdp.Transaction;
++import java.time.Instant;
++import java.time.LocalDateTime;
++import org.junit.jupiter.api.BeforeEach;
++import org.junit.jupiter.api.Test;
++import org.mifos.connector.common.mojaloop.dto.TransferSwitchResponseDTO;
++import org.mifos.connector.common.mojaloop.type.TransferState;
++
++class TransferHistoryTest {
++    @BeforeEach
++    void reset() { TransferHistory.clear(); }
++
++    private static TransferSwitchResponseDTO committed() {
++        return new TransferSwitchResponseDTO("ful", LocalDateTime.now(), TransferState.COMMITTED, null);
++    }
++
++    @Test
++    void aCommittedTransferIsAnsweredAgain() {
++        TransferHistory.committed("tr-1", committed(), new Transaction(), "http://switch");
++        TransferHistory.Committed c = TransferHistory.find("tr-1");
++        assertNotNull(c);
++        assertEquals("ful", c.response().getFulfilment());
++        assertEquals("http://switch", c.callbackHost());
++        assertNotNull(TransferHistory.find("tr-1"), "asking twice is fine");
++    }
++
++    @Test
++    void anUnknownTransferIsNotFound() {
++        assertNull(TransferHistory.find("nope"));
++        assertNull(TransferHistory.find(null));
++        TransferHistory.committed(null, committed(), new Transaction(), null);
++        TransferHistory.committed("tr-2", null, new Transaction(), null);
++        assertNull(TransferHistory.find("tr-2"));
++    }
++
++    @Test
++    void pruningKeepsTheMapBounded() {
++        for (int i = 0; i < TransferHistory.MAX; i++) TransferHistory.committed("t" + i, committed(), new Transaction(), null);
++        TransferHistory.prune(Instant.now());
++        assertNull(TransferHistory.find("t0"), "the oldest go first when the map is full of recent transfers");
++        assertNotNull(TransferHistory.find("t" + (TransferHistory.MAX - 1)));
++    }
++}

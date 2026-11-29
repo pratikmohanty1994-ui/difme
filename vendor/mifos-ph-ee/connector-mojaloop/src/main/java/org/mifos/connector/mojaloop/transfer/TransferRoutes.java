@@ -117,6 +117,42 @@ public class TransferRoutes extends ErrorHandlerRouteBuilder {
                 .setHeader(Exchange.HTTP_RESPONSE_CODE, constant(202));
         //@formatter:on
 
+        // DIFME (D4): the switch asks the payee for a transfer's state (FSPIOP GET /transfers/{id}): 202 now, then the
+        // committed callback again (PUT /transfers/{id}), or PUT .../error 3208 when this connector has no such transfer.
+        from("rest:GET:/switch/transfers/{"+TRANSACTION_ID+"}")
+                .setProperty(TRANSACTION_ID, header(TRANSACTION_ID))
+                .log(LoggingLevel.INFO, "######## SWITCH -> PAYEE - transfer state requested ${exchangeProperty."+TRANSACTION_ID+"}")
+                .wireTap("direct:answer-transfer-state")
+                .setBody(constant(null))
+                .setHeader(Exchange.HTTP_RESPONSE_CODE, constant(202));
+
+        from("direct:answer-transfer-state")
+                .id("answer-transfer-state")
+                .process(e -> {
+                    String id = e.getProperty(TRANSACTION_ID, String.class);
+                    TransferHistory.Committed c = TransferHistory.find(id);
+                    e.setProperty(HOST, c != null && c.callbackHost() != null ? c.callbackHost() : transferHost);
+                    if (c != null) {
+                        e.getIn().setBody(objectMapper.writeValueAsString(c.response()));
+                        mojaloopUtil.setTransferHeadersResponse(e, c.transaction());
+                        e.setProperty(ENDPOINT, "transfers/" + id);
+                    } else {
+                        Map<String, Object> h = new HashMap<>();
+                        Object asker = e.getIn().getHeader(FSPIOP_SOURCE.headerName()), self = e.getIn().getHeader(FSPIOP_DESTINATION.headerName());
+                        h.put(FSPIOP_SOURCE.headerName(), self);
+                        h.put(FSPIOP_DESTINATION.headerName(), asker);
+                        h.put(HEADER_DATE, e.getIn().getHeader(HEADER_DATE));
+                        h.put("Content-Type", "application/vnd.interoperability.transfers+json;version=1.0");
+                        e.getIn().removeHeaders("*");
+                        e.getIn().setHeaders(h);
+                        e.getIn().setBody("{\"errorInformation\":{\"errorCode\":\"3208\",\"errorDescription\":\"Transfer ID not found\"}}");
+                        e.setProperty(ENDPOINT, "transfers/" + id + "/error");
+                    }
+                })
+                .log(LoggingLevel.INFO, "######## PAYEE -> SWITCH - transfer state ${exchangeProperty."+ENDPOINT+"}")
+                .setHeader(Exchange.HTTP_METHOD, constant("PUT"))
+                .to("direct:external-api-call");
+
         from("rest:PUT:/switch/transfers/{"+TRANSACTION_ID+"}")
                 .setProperty(CLASS_TYPE, constant(TransferSwitchResponseDTO.class))
                 .to("direct:body-unmarshling")
@@ -175,6 +211,9 @@ public class TransferRoutes extends ErrorHandlerRouteBuilder {
                             TransferState.COMMITTED,
                             null);
 
+                    // DIFME (D4): kept so a later GET /transfers/{id} from the switch can be answered (TransferHistory)
+                    TransferHistory.committed(exchange.getProperty(TRANSACTION_ID, String.class), response, ilp.getTransaction(),
+                            exchange.getProperty(HOST, String.class));
                     exchange.getIn().setBody(response);
                     mojaloopUtil.setTransferHeadersResponse(exchange, ilp.getTransaction());
                 })

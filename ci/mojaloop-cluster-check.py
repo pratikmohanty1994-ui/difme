@@ -24,7 +24,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
-CHANNEL, FLUX, FINERACT, KEYCLOAK, SDK = 18180, 18188, 18191, 18192, 18193
+CHANNEL, FLUX, FINERACT, KEYCLOAK, SDK, CONNECTOR = 18180, 18188, 18191, 18192, 18193, 18194
 PAYEE_DIFME_MSISDN, PAYER_OTHER_MSISDN, INBOUND_MINOR = "919800000001", "919900000001", 120
 PAYER, PAYEE_MSISDN, AMOUNT_MINOR = "xbank-check", "919900000001", 150
 SUCCESS_END = "EndEvent_1y60c95"   # PayerFundTransfer: "Transfer successfully completed"
@@ -242,6 +242,38 @@ def inbound(start):
         time.sleep(2)
     ok = state == "COMPLETED" and after is not None and after - start == INBOUND_MINOR
     print(f"  mojaloop inbound: DIFME account {start} -> {after} (expected +{INBOUND_MINOR}): {'ok' if ok else 'FAILED (informational)'}")
+    if state == "COMPLETED" and isinstance(r, dict):
+        transfer_state(r.get("transferId"))
+
+
+def transfer_state(transfer_id):
+    """D4 (informational): the switch asks DIFME, the payee, for the committed transfer's state. FSPIOP GET
+    /transfers/{id} to the connector: 202, then the connector repeats its COMMITTED callback to the switch (PUT
+    /transfers/{id}); an unknown id gets PUT .../error 3208. Evidence: the connector's "transfer state" log line."""
+    if not transfer_id:
+        print("  mojaloop transfer state: no transferId in the SDK's answer")
+        return
+    pf = forward("rails", "svc/ph-ee-connector-mojaloop", CONNECTOR, 5000)
+    try:
+        hdr = {"FSPIOP-Source": "payeefsp", "FSPIOP-Destination": "difme",
+               "Date": time.strftime("%a, %d %b %Y %H:%M:%S GMT", time.gmtime()),
+               "Accept": "application/vnd.interoperability.transfers+json;version=1.0",
+               "Content-Type": "application/vnd.interoperability.transfers+json;version=1.0"}
+        answers = {}
+        for tid in (transfer_id, "unknown-" + uuid.uuid4().hex[:8]):
+            code, _ = call("GET", f"http://127.0.0.1:{CONNECTOR}/switch/transfers/{tid}", headers=hdr)
+            answers[tid] = code
+        time.sleep(4)
+        logs = [l for l in kubectl("-n", "rails", "logs", "deploy/ph-ee-connector-mojaloop", "--tail=2000").splitlines() if "transfer state" in l]
+        known = any(f"transfers/{transfer_id}" in l and "/error" not in l and "PAYEE -> SWITCH" in l for l in logs)
+        unknown = any("/error" in l and "unknown-" in l for l in logs)
+        print(f"  mojaloop transfer state: GET {transfer_id} -> HTTP {answers[transfer_id]}, unknown id -> HTTP "
+              f"{list(answers.values())[1]}; committed callback repeated: {'yes' if known else 'no'}, unknown -> 3208: "
+              f"{'yes' if unknown else 'no'}: {'ok' if known and unknown else 'FAILED (informational)'}")
+        for l in logs[-4:]:
+            print("    " + l[:220])
+    finally:
+        pf.terminate()
 
 
 if __name__ == "__main__":

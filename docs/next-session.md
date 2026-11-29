@@ -143,7 +143,8 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
   payment-hub deletion) runs it.
 - replay-engine image: its manifest's signing step hit a ghcr.io timeout (images run 45302041542); rebuild with the next
   core build.
-- D4 GET /transfers after commit: the connector has no route for it; needs Fluxnova history lookups from the connector.
+- D4 GET /transfers after commit: patch ph-ee-mojaloop/0006 answers it (in-memory history of a day; unit-tested).
+  The cluster check (mojaloop transfer state, after the inbound leg) is not yet run: needs a rails run with the new image.
 - **Least privilege (fixed 2026-11-24):** client `rails-worker` → Fineract user `rails-worker`, role "Account opening".
   Was: the rails-worker opened accounts with Keycloak client `fineract-admin`,
   which maps to Fineract's superuser `mifos` (component-reuse said: bootstrap job and the interim hub only). Fix: a
