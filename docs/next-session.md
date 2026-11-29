@@ -156,6 +156,11 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 53 (46260582818, 2026-11-29; core,security,streaming,lakehouse): Polaris 1.8 bootstrap has no schema
+Failed fast after 924 s: polaris-bootstrap crash-looped on "ERROR: no schema has been selected to create in". Polaris
+1.8's schema-v6.sql creates unqualified tables in polaris_schema but, unlike 1.0, no longer creates that schema. Fix: an
+init container on the bootstrap job, running as the database owner, creates polaris_schema (IF NOT EXISTS) first.
+
 ### Run 52 (46255421497, 2026-11-29; core,security,streaming,lakehouse): Trino cold start works; no warehouse
 Green. **Trino's scale-to-zero wake works:** with Trino scaled to 0, a dbt run woke it through KEDA (its
 wait-for-trino pod carries difme/wakes-trino=true) and it was ready in 43 s ("trino ready after 36s" in dbt). Trino now

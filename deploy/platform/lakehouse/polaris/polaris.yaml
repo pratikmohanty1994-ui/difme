@@ -43,6 +43,19 @@ spec:
     metadata: { labels: { istio.io/dataplane-mode: ambient } }   # mTLS to postgres-docdb, like the server
     spec:
       restartPolicy: OnFailure
+      # Polaris 1.8's schema script creates unqualified tables in the session's schema, polaris_schema, but no longer
+      # creates that schema (1.0 did): cluster run 53, "no schema has been selected to create in". The database's owner
+      # creates it here, idempotently. The image is postgres-docdb's own (psql), already on the node.
+      initContainers:
+        - name: schema
+          image: ghcr.io/ferretdb/postgres-documentdb:17-0.107.0-ferretdb-2.7.0
+          command: [sh, -c, 'until pg_isready -q; do sleep 3; done; psql -v ON_ERROR_STOP=1 -c "CREATE SCHEMA IF NOT EXISTS polaris_schema"']
+          env:
+            - { name: PGHOST, value: postgres-docdb.database-tier.svc }
+            - { name: PGDATABASE, value: polaris }
+            - { name: PGUSER, value: polaris }
+            - { name: PGPASSWORD, valueFrom: { secretKeyRef: { name: polaris-db, key: password } } }
+          resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 128Mi } }
       containers:
         - name: bootstrap
           image: apache/polaris-admin-tool:1.8.0
