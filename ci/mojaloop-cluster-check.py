@@ -24,7 +24,8 @@ import urllib.parse
 import urllib.request
 import uuid
 
-CHANNEL, FLUX, FINERACT, KEYCLOAK = 18180, 18188, 18191, 18192
+CHANNEL, FLUX, FINERACT, KEYCLOAK, SDK = 18180, 18188, 18191, 18192, 18193
+PAYEE_DIFME_MSISDN, PAYER_OTHER_MSISDN, INBOUND_MINOR = "919800000001", "919900000001", 120
 PAYER, PAYEE_MSISDN, AMOUNT_MINOR = "xbank-check", "919900000001", 150
 SUCCESS_END = "EndEvent_1y60c95"   # PayerFundTransfer: "Transfer successfully completed"
 
@@ -157,7 +158,8 @@ def main():
         return 1
     flux_auth = "Basic " + base64.b64encode(base64.b64decode(basic)).decode()
     pfs = [forward("rails", "deploy/ph-ee-connector-channel", CHANNEL, 8080), forward("process", "svc/fluxnova", FLUX, 8080),
-           forward("rails", "svc/fineract", FINERACT, 8080), forward("security", "svc/keycloak", KEYCLOAK, 8080)]
+           forward("rails", "svc/fineract", FINERACT, 8080), forward("security", "svc/keycloak", KEYCLOAK, 8080),
+           forward("rails", "svc/payeefsp-sdk", SDK, 4001)]
     try:
         return run(flux_auth)
     finally:
@@ -206,7 +208,40 @@ def run(flux_auth):
     print(f"  mojaloop cross-bank: payer balance {before} -> {after} (expected -{AMOUNT_MINOR})")
     ok = end == SUCCESS_END and after is not None and before - after == AMOUNT_MINOR
     print("  mojaloop cross-bank: " + ("ok" if ok else "FAILED"))
+    try:   # informational: never changes the gating result above
+        inbound(before - AMOUNT_MINOR if after is None else after)
+    except Exception as e:  # noqa: BLE001
+        print(f"  mojaloop inbound: check error {e!r}"[:300])
     return 0 if ok else 1
+
+
+def inbound(start):
+    """The other direction (informational): the other bank pays a DIFME party. The switch looks up MSISDN
+    919800000001 at DIFME (PH-EE PayeePartyLookup -> Fineract interop party), quotes (PayeeQuoteTransfer) and transfers;
+    the DIFME account is credited. Needed before DIFME can answer GET /transfers as the payee (D4)."""
+    try:
+        h = {"Authorization": fineract_token(), "Fineract-Platform-TenantId": "default"}
+    except OSError as e:
+        print(f"  mojaloop inbound: no Fineract token: {e}")
+        return
+    code, r = call("POST", f"http://127.0.0.1:{FINERACT}/fineract-provider/api/v1/interoperation/parties/MSISDN/{PAYEE_DIFME_MSISDN}",
+                   {"accountId": PAYER}, h)
+    print(f"  mojaloop inbound: MSISDN {PAYEE_DIFME_MSISDN} -> account {PAYER}: HTTP {code} {'' if code // 100 == 2 else str(r)[:160]}")
+    code, r = call("POST", f"http://127.0.0.1:{SDK}/transfers", {
+        "homeTransactionId": uuid.uuid4().hex, "from": {"idType": "MSISDN", "idValue": PAYER_OTHER_MSISDN},
+        "to": {"idType": "MSISDN", "idValue": PAYEE_DIFME_MSISDN}, "amountType": "SEND", "currency": "INR",
+        "amount": f"{INBOUND_MINOR / 100:.2f}", "transactionType": "TRANSFER", "note": "cluster inbound check"})
+    state = r.get("currentState") if isinstance(r, dict) else None
+    err = (r.get("lastError") or r.get("transferState") or {}) if isinstance(r, dict) else r
+    print(f"  mojaloop inbound: other bank -> DIFME transfer: HTTP {code} state {state} {'' if state == 'COMPLETED' else str(err)[:300]}")
+    after = None
+    for _ in range(10):
+        after = balance()
+        if after is not None and after - start == INBOUND_MINOR:
+            break
+        time.sleep(2)
+    ok = state == "COMPLETED" and after is not None and after - start == INBOUND_MINOR
+    print(f"  mojaloop inbound: DIFME account {start} -> {after} (expected +{INBOUND_MINOR}): {'ok' if ok else 'FAILED (informational)'}")
 
 
 if __name__ == "__main__":
