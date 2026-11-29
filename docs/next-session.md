@@ -156,6 +156,14 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 47 (46232995739, 2026-11-29; core,security,streaming,fraud): Tazama end to end ok, gating
+Green. Payment: ALRT (difme-901-902=200, fraud model=0). The ACS's 3-D Secure pain.001: typologies
+difme-3ds-risk@1.0.0=0 only (no double counting; 0 because the fraud scorer isn't in these profiles, so D01 gives
+.err). The pain.001 path works end to end on the cluster for the first time. It took three fixes:
+1. TMS routing without QUOTING;
+2. the typology processor taking pain.001;
+3. the adjudicator taking pain.001.
+
 ### Run 46 (46228040728, 2026-11-29; core,security,streaming,fraud): cause of the missing 3DS evaluation
 The new stage logs show TMS handling the pain.001 ("Handle Pain001 request ... End") and rule D01 scoring it. D01
 reported "Fraud scorer unavailable: fetch failed": the scorer isn't in these profiles, so it gives .err, weighted 0.
