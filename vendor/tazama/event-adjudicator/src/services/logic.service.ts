@@ -2,7 +2,7 @@
 import apm from '../apm';
 
 import { CalculateDuration } from '@tazama-lf/frms-coe-lib/lib/helpers/calculatePrcg';
-import { isBaseMessageTransaction, isPacs002Transaction, isStructuredTransaction } from '@tazama-lf/frms-coe-lib';
+import { isBaseMessageTransaction, isPacs002Transaction, isPain001Transaction, isStructuredTransaction } from '@tazama-lf/frms-coe-lib';
 import type { DataCache } from '@tazama-lf/frms-coe-lib/lib/interfaces';
 import type { Alert } from '@tazama-lf/frms-coe-lib/lib/interfaces/processor-files/Alert';
 import type { CMSRequest } from '@tazama-lf/frms-coe-lib/lib/interfaces/processor-files/CMSRequest';
@@ -27,6 +27,9 @@ export const handleExecute = async (req: unknown): Promise<void> => {
     if (isStructuredTransaction(transaction)) {
       if (isPacs002Transaction(transaction)) {
         transactionID = transaction.FIToFIPmtSts.GrpHdr.MsgId;
+      } else if (isPain001Transaction(transaction)) {
+        // DIFME: pain.001 (the ACS's 3-D Secure authentication, typology difme-3ds-risk) is evaluated like pacs.002
+        transactionID = transaction.CstmrCdtTrfInitn.GrpHdr.MsgId;
       } else {
         loggerService.error('Unsupported structured transaction type', new Error('Unsupported structured transaction type'), functionName);
         return;

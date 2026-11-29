@@ -156,6 +156,14 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 46 (46228040728, 2026-11-29; core,security,streaming,fraud): cause of the missing 3DS evaluation
+The new stage logs show TMS handling the pain.001 ("Handle Pain001 request ... End") and rule D01 scoring it. D01
+reported "Fraud scorer unavailable: fetch failed": the scorer isn't in these profiles, so it gives .err, weighted 0.
+Then the typology processor dropped it with "Unsupported structured transaction type". Upstream Tazama v4's typology
+processor and event adjudicator (two places) only take pacs.002 through. Fix: both evaluate pain.001 like pacs.002,
+keyed by CstmrCdtTrfInitn.GrpHdr.MsgId (as rule D01 does). The change is in the vendored source and recorded as
+vendor/patches/tazama-typology-processor/0002 and tazama-event-adjudicator/0002.
+
 ### Run 45 (46223202095, 2026-11-29; with fraud): failed on the new Tazama gate
 Every profile converged and Mojaloop was ok. The Tazama payment evaluation worked (ALRT, 901-902=200, fraud model=0).
 TMS now accepts the ACS's pain.001 (no more 404), but no evaluation came back for it within 60 s ("typologies none"),
