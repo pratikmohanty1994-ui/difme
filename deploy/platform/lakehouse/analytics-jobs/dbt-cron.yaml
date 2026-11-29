@@ -31,8 +31,15 @@ spec:
           containers:
             - name: dbt
               image: ghcr.io/pratikmohanty1994-ui/difme-dbt:0.1.0
-              command: [dbt-ol]     # lineage wrapper; runs dbt and posts OpenLineage events (failures are logged, the run continues)
-              args: [build, --profiles-dir, /dbt, --project-dir, /dbt]
+              # dbt-ol: the lineage wrapper (runs dbt, posts OpenLineage events to Marquez). Without the governance
+              # profile there is no Marquez and dbt-ol fails the job after the models ran (cluster run 57: "Failed to
+              # resolve marquez.governance.svc"), so then plain dbt runs.
+              command: [sh, -c]
+              args:
+                - |
+                  if getent hosts marquez.governance.svc >/dev/null; then exec dbt-ol build --profiles-dir /dbt --project-dir /dbt; fi
+                  echo "lineage off: no Marquez (governance profile not deployed)"
+                  exec dbt build --profiles-dir /dbt --project-dir /dbt
               env:
                 - { name: OPENLINEAGE_URL, value: "http://marquez.governance.svc:5000" }
                 - { name: OPENLINEAGE_NAMESPACE, value: difme }

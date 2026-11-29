@@ -157,6 +157,14 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 57 (46288531796, 2026-11-29; core,security,streaming,lakehouse): warehouse created; Trino wake 43 s
+Green. **The Iceberg warehouse exists:** polaris-catalog went "polaris ready", "create catalog difme: HTTP 201",
+"catalog_admin -> service_admin: HTTP 201", "CATALOG_MANAGE_CONTENT -> catalog_admin: HTTP 201". The Flink
+event-archive runs and writes (about 1.4 GB written in the I/O report). Trino's scale-to-zero wake again took 43 s.
+The dbt job then failed only on lineage: dbt-ol couldn't resolve marquez.governance.svc (the governance profile
+wasn't deployed). Fix: the dbt job runs dbt-ol only when Marquez resolves, otherwise plain dbt build ("lineage
+off"); the report prints dbt's "Done. PASS=" line ahead of errors.
+
 ### Run 56 (46280408010, 2026-11-29; core,security,streaming,lakehouse): catalog job's wait never ended
 Timed out. polaris-catalog backed off until its 1200 s deadline, which deleted the pod and its log; dbt and the Flink
 archive still had no warehouse. Reproduced locally against apache/polaris:1.8.0: the job's readiness probe, an

@@ -339,7 +339,9 @@ if [ "$rc" -eq 0 ] && [ "$P" = lakehouse ] && kubectl -n lakehouse get scaledobj
       [ -n "$st" ] && break; sleep 10
     done
     echo "  trino woke and turned ready after ${up:-never} s; dbt job: $(kubectl -n lakehouse get job trino-wake-check -o jsonpath='succeeded={.status.succeeded} failed={.status.failed}' 2>/dev/null) after $(( $(date +%s)-t0 )) s"
-    kubectl -n lakehouse logs job/trino-wake-check --all-containers --tail=400 2>/dev/null | grep -E "trino ready|Completed successfully|Done\. PASS|ERROR|Error|FAIL" | tail -6 | sed 's/^/  dbt: /' | cut -c1-260
+    wl=$(kubectl -n lakehouse logs job/trino-wake-check --all-containers --tail=400 2>/dev/null)
+    grep -E "Done\. PASS|lineage off|Completed successfully" <<<"$wl" | tail -3 | sed 's/^/  dbt: /' | cut -c1-260
+    grep -E "ERROR|Error|FAIL" <<<"$wl" | grep -v "Done\. PASS" | tail -6 | sed 's/^/  dbt: /' | cut -c1-260
     kubectl -n lakehouse logs deploy/trino-coordinator --tail=2000 2>/dev/null | grep -iE "polaris|oauth|401|403|unauthori" | grep -viE "^\s*at " | tail -4 | sed 's/^/  trino: /' | cut -c1-260
   else
     echo "  could not create the dbt job"
