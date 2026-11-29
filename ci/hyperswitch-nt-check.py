@@ -71,20 +71,22 @@ def main():
 
 def run(adm):
     admin = {"Authorization": "admin-api-key=" + adm}
-    # 1. network tokenization on for the merchant's business profile
-    code, profiles = call("GET", f"account/{MERCHANT}/business_profile", headers=admin)
-    if code != 200 or not profiles:
-        print(f"  network tokens: business profiles -> HTTP {code} {str(profiles)[:200]}")
-        return 0 if code else 1
-    pid = profiles[0]["profile_id"]
-    code, p = call("POST", f"account/{MERCHANT}/business_profile/{pid}", {"is_network_tokenization_enabled": True}, admin)
-    print(f"  network tokens: profile {pid} is_network_tokenization_enabled -> HTTP {code} {p.get('is_network_tokenization_enabled') if isinstance(p, dict) else p}")
     code, k = call("POST", f"api_keys/{MERCHANT}", {"name": "nt-check", "expiration": "never"}, admin)
     key = k.get("api_key") if isinstance(k, dict) else None
     if not key:
         print(f"  network tokens: no API key (HTTP {code})")
         return 0
     api = {"api-key": key}
+    # 1. network tokenization on for the merchant's business profile (v1 profile routes take the merchant's API key;
+    #    run 49: the admin key got 401)
+    code, profiles = call("GET", f"account/{MERCHANT}/business_profile", headers=api)
+    if code != 200 or not profiles:
+        print(f"  network tokens: business profiles -> HTTP {code} {str(profiles)[:200]}")
+        return 0 if code else 1
+    pid = profiles[0]["profile_id"]
+    code, p = call("POST", f"account/{MERCHANT}/business_profile/{pid}", {"is_network_tokenization_enabled": True}, api)
+    print(f"  network tokens: profile {pid} is_network_tokenization_enabled -> HTTP {code} "
+          f"{p.get('is_network_tokenization_enabled') if isinstance(p, dict) else p} {str(p)[:160] if code != 200 else ''}")
     cust = "nt-check-" + uuid.uuid4().hex[:10]
     code, c = call("POST", "customers", {"customer_id": cust, "name": "nt check"}, api)
     print(f"  network tokens: customer {cust} -> HTTP {code}")

@@ -156,6 +156,17 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 49 (46240924860, 2026-11-29; core,security,process,rails): LMK rotation drill ok
+Green. **LMK rotation drill with the live Trustee KBS and OpenBao passed** (ci/hsm-rotation-drill.sh):
+- the hsm logged "LMK rotated to generation 2 (10 DES keys translated, 11 key blocks re-wrapped); old keys erased";
+- it then restarted on generation 2, released by attestation;
+- Argo CD restored the manifest, which rolled it back to generation 1.
+
+DES check values, CVV2, AES-CMAC and the scheme CA certificate were identical at all four points, as hashes.
+Card checkout charges succeeded, the probe payment was 200 and Mojaloop was ok. The network-token check stopped at its
+first call: v1 business profile routes take the merchant's API key, not the admin key (401). Fixed in
+ci/hyperswitch-nt-check.py; it runs again in the next rails run.
+
 ### Run 48 (46236528975, 2026-11-29; core,security,streaming,lakehouse)
 Green: all profiles converged, lakehouse included. KEDA's ScaledObjects are ready: trino (target trino-coordinator,
 idle), superset (idle, outside its window), projection-svc and rehydration-svc. A Trino wake wasn't exercised: the
