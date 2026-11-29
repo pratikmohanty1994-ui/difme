@@ -157,6 +157,16 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 58 (46293906844, 2026-11-29; core,security,process,rails): off_session sticks; still no network token
+Green. TEE separation ok, LMK drill ok, cross-bank ok. **Network tokens:** the mandate-connector fix works: the
+save-card payment kept setup_future_usage off_session (payment method active). But still 0 tokenisations, and the
+off-session charge got 400 (the check printed only the empty filter, now the raw error). Cause: this Hyperswitch
+asks for a network token before the connector call only when the profile also has is_pre_network_tokenization_enabled
+(payments.rs is_pre_network_tokenization_enabled: both flags, customer acceptance, connector in
+network_transaction_id_supported_connectors). The check now sets both flags. **Inbound Mojaloop:** the SDK's POST
+/transfers didn't answer within the check's 20 s. Now it gets 90 s, and on failure the check prints the tails of the
+SDK, switch and connector logs.
+
 ### Run 57 (46288531796, 2026-11-29; core,security,streaming,lakehouse): warehouse created; Trino wake 43 s
 Green. **The Iceberg warehouse exists:** polaris-catalog went "polaris ready", "create catalog difme: HTTP 201",
 "catalog_admin -> service_admin: HTTP 201", "CATALOG_MANAGE_CONTENT -> catalog_admin: HTTP 201". The Flink

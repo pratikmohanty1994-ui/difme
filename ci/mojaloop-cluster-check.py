@@ -15,6 +15,7 @@ from Secret rails/fineract-admin-oauth). Port-forwards: PH-EE channel, Fluxnova 
 rails/fluxnova), Fineract, Keycloak. Exit 1 on a failed check."""
 import base64
 import json
+import re
 import socket
 import subprocess
 import sys
@@ -46,12 +47,12 @@ def forward(ns, target, local, remote):
     return p
 
 
-def call(method, url, body=None, headers=None):
+def call(method, url, body=None, headers=None, timeout=20):
     data = None if body is None else json.dumps(body).encode()
     req = urllib.request.Request(url, data=data, method=method,
                                  headers={"Content-Type": "application/json", "Accept": "application/json", **(headers or {})})
     try:
-        with urllib.request.urlopen(req, timeout=20) as r:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
             txt = r.read().decode()
             return r.status, json.loads(txt) if txt.strip() else None
     except urllib.error.HTTPError as e:
@@ -236,7 +237,7 @@ def inbound(start):
     code, r = call("POST", f"http://127.0.0.1:{SDK}/transfers", {
         "homeTransactionId": uuid.uuid4().hex, "from": {"idType": "MSISDN", "idValue": PAYER_OTHER_MSISDN},
         "to": {"idType": "MSISDN", "idValue": PAYEE_DIFME_MSISDN}, "amountType": "SEND", "currency": "INR",
-        "amount": fspiop_amount(INBOUND_MINOR), "transactionType": "TRANSFER", "note": "cluster inbound check"})
+        "amount": fspiop_amount(INBOUND_MINOR), "transactionType": "TRANSFER", "note": "cluster inbound check"}, timeout=90)
     state = r.get("currentState") if isinstance(r, dict) else None
     err = (r.get("lastError") or r.get("transferState") or {}) if isinstance(r, dict) else r
     print(f"  mojaloop inbound: other bank -> DIFME transfer: HTTP {code} state {state} {'' if state == 'COMPLETED' else str(err)[:300]}")
@@ -247,6 +248,13 @@ def inbound(start):
             break
         time.sleep(2)
     ok = state == "COMPLETED" and after is not None and after - start == INBOUND_MINOR
+    if not ok:   # where it stopped: the other bank's adapter, the switch and DIFME's connector (run 58: timed out)
+        for target, pat in (("deploy/payeefsp-sdk", r"error|fail|timeout|party|quote|transfer"),
+                            ("deploy/mojaloop-switch", r"919800000001|error|fail"),
+                            ("deploy/ph-ee-connector-mojaloop", r"919800000001|SWITCH|error|Exception")):
+            lines = [l for l in kubectl("-n", "rails", "logs", target, "--tail=400").splitlines() if re.search(pat, l, re.I)]
+            for l in lines[-5:]:
+                print(f"    {target.split('/')[1]}: {l[:220]}")
     print(f"  mojaloop inbound: DIFME account {start} -> {after} (expected +{INBOUND_MINOR}): {'ok' if ok else 'FAILED (informational)'}")
     if state == "COMPLETED" and isinstance(r, dict):
         transfer_state(r.get("transferId"))

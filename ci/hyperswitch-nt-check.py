@@ -87,9 +87,13 @@ def run(adm):
         print(f"  network tokens: business profiles -> HTTP {code} {str(profiles)[:200]}")
         return 0 if code else 1
     pid = profiles[0]["profile_id"]
-    code, p = call("POST", f"account/{MERCHANT}/business_profile/{pid}", {"is_network_tokenization_enabled": True}, api)
-    print(f"  network tokens: profile {pid} is_network_tokenization_enabled -> HTTP {code} "
-          f"{p.get('is_network_tokenization_enabled') if isinstance(p, dict) else p} {str(p)[:160] if code != 200 else ''}")
+    # Both flags: this Hyperswitch asks the token service for a network token before the connector call only when
+    # is_pre_network_tokenization_enabled is also on (payments.rs is_pre_network_tokenization_enabled; cluster run 58:
+    # card saved off_session, 0 tokenisations with only the first flag).
+    code, p = call("POST", f"account/{MERCHANT}/business_profile/{pid}",
+                   {"is_network_tokenization_enabled": True, "is_pre_network_tokenization_enabled": True}, api)
+    print(f"  network tokens: profile {pid} network tokenization -> HTTP {code} "
+          f"{short(p, ['is_network_tokenization_enabled', 'is_pre_network_tokenization_enabled'])} {str(p)[:160] if code != 200 else ''}")
     cust = "nt-check-" + uuid.uuid4().hex[:10]
     code, c = call("POST", "customers", {"customer_id": cust, "name": "nt check"}, api)
     print(f"  network tokens: customer {cust} -> HTTP {code}")
@@ -118,7 +122,7 @@ def run(adm):
         code, mit = call("POST", "payments", {
             "amount": 100, "currency": "INR", "confirm": True, "customer_id": cust, "off_session": True,
             "recurring_details": {"type": "payment_method_id", "data": pm}}, api)
-        print(f"  network tokens: off-session payment -> HTTP {code} {short(mit, ['status', 'error_code', 'error_message'])}")
+        print(f"  network tokens: off-session payment -> HTTP {code} {short(mit, ['status', 'error_code', 'error_message']) or str(mit)[:300]}")
     nts = [l for l in kubectl("-n", "rails", "logs", "deploy/scheme-sim", "--tail=3000").splitlines() if "nts:" in l]
     print(f"  network tokens: scheme token service saw {sum('token issued' in l for l in nts)} tokenisation(s), "
           f"{sum('cryptogram' in l for l in nts)} cryptogram fetch(es)")
