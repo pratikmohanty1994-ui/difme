@@ -188,6 +188,7 @@ if [ "$rc" -eq 0 ] && kubectl -n rails get deploy hyperswitch >/dev/null 2>&1; t
   else
     echo "  hyperswitch: network tokenization NOT on: public.env $(kubectl -n rails exec deploy/hyperswitch -c router -- bash -c 'test -s /nts/public.env && echo present || echo missing' 2>&1 | tail -1), secrets $(kubectl -n rails exec deploy/hyperswitch -c router -- bash -c 'grep -q PRIVATE_KEY /vault/secrets/nts.env && echo present || echo missing' 2>&1 | tail -1)"
   fi
+  echo "  hyperswitch: telemetry $(kubectl -n rails exec deploy/hyperswitch -c router -- bash -c 'tr "\0" "\n" < /proc/1/environ | grep -E "TELEMETRY__(TRACES|METRICS)_ENABLED" | tr "\n" " "' 2>&1 | cut -c1-160)"
   kubectl -n rails logs job/ph-ee-deploy-flows -c deploy --tail=2 2>&1 | sed 's/^/  ph-ee flows: /' | cut -c1-240
   kubectl -n rails logs deploy/hsm --tail=400 2>/dev/null | grep -iE "key release|attest|bootstrap|listening" | tail -4 | sed 's/^/  hsm: /' | cut -c1-200
   # D3: escrow movements through PH-EE (exchange-svc's PhEePaymentHub); booking failures are retried and logged.

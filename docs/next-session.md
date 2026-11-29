@@ -156,6 +156,15 @@ cluster run; if green, delete payment-hub.**
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 41 (46204757184, 2026-11-29)
+Green; Mojaloop ok. With 1 router worker the router was killed again (Error/137), so after the connector call its
+worker thread is *blocked*, not awaiting. The control is decisive: the router's request shape over raw TCP from its
+own pod (an HTTP/1.1 keep-alive POST with the Authorization key) got "200 OK in 5 ms", and iso-adapter answered the
+router's charges in 1-6 ms (the scheme authorised 1 600 000). The block is inside the router's connector-call path.
+Suspect: telemetry. The router exports traces and metrics to alloy.observability.svc:4317, but Alloy is only in the
+observability profile, so it's absent from these runs. Fix: the router's start command turns traces and metrics off
+when that collector doesn't resolve, and logs it; workers back to 4. The report prints the router's telemetry flags.
+
 ### Run 40 (46200731554, 2026-11-29)
 Green; Mojaloop ok. The acquirer auth fix works: the router's charge reached iso-adapter (200 in 4 ms), and the scheme
 authorised it (0200, 1 600 000, rc=00). The router still returned only at its 30 s timeout, so the worker saw "request

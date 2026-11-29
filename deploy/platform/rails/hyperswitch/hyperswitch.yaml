@@ -94,7 +94,9 @@ spec:
           image: ghcr.io/pratikmohanty1994-ui/difme-hyperswitch:0.1.0
           # Network tokenization only with both halves (secret settings from OpenBao, public key and URLs from the init
           # container): a partial [network_tokenization_service] section would stop the router from starting.
-          command: [bash, -c, 'set -a; . /vault/secrets/router.env; if [ -s /nts/public.env ] && grep -q PRIVATE_KEY /vault/secrets/nts.env; then . /vault/secrets/nts.env; . /nts/public.env; echo "network tokenization on"; fi; set +a; exec /local/bin/router -f /local/config/docker_compose.toml']
+          command: [bash, -c, 'set -a; . /vault/secrets/router.env; if [ -s /nts/public.env ] && grep -q PRIVATE_KEY /vault/secrets/nts.env; then . /vault/secrets/nts.env; . /nts/public.env; echo "network tokenization on"; fi; if ! getent hosts alloy.observability.svc >/dev/null; then ROUTER__LOG__TELEMETRY__TRACES_ENABLED=false; ROUTER__LOG__TELEMETRY__METRICS_ENABLED=false; echo "telemetry off: no collector (observability profile not deployed)"; fi; set +a; exec /local/bin/router -f /local/config/docker_compose.toml']
+          # Telemetry only when the collector exists (cluster runs 36-41: with Alloy absent, every connector call blocked a
+          # worker thread for the 30 s request timeout, although iso-adapter answered in milliseconds).
           env:
             - { name: ROUTER__MASTER_DATABASE__HOST, value: postgres-docdb.database-tier.svc }
             - { name: ROUTER__MASTER_DATABASE__USERNAME, value: hyperswitch }
@@ -129,11 +131,7 @@ spec:
             - { name: ROUTER__LOG__TELEMETRY__OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://alloy.observability.svc:4317" }
             - { name: ROUTER__LOG__TELEMETRY__SAMPLING_RATE, value: "0.1" }
             - { name: ROUTER__LOG__TELEMETRY__IGNORE_ERRORS, value: "true" }     # collector down must not stop payments
-            - { name: ROUTER__SERVER__WORKERS, value: "1" }
-            # One actix worker = one async runtime (experiment, cluster run 41). Runs 36-40: iso-adapter answered the
-            # router's connector call in 4 ms, yet the router's request only returned at its 30 s timeout, while curl
-            # and raw sockets from the same pod got replies at once. The router's shared HTTP client (a global reqwest
-            # client used from every worker's single-threaded runtime) is the suspect.
+            - { name: ROUTER__SERVER__WORKERS, value: "4" }   # run 41 with 1: a blocked payment also blocked /health
             # Thread stacks: the router crate is built unoptimised (deploy/images/hyperswitch/Dockerfile: opt-level 0 to fit a
             # 16 GB build), and its payment path then overflowed the image's 6 MiB worker stacks: "fatal runtime error:
             # stack overflow, aborting" on every POST /payments (cluster run 28). Stack pages are only committed as used.
