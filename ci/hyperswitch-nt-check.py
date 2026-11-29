@@ -80,6 +80,12 @@ def run(adm):
         print(f"  network tokens: no API key (HTTP {code})")
         return 0
     api = {"api-key": key}
+    # Hyperswitch's BIN table doesn't know the test BIN 437551, and pre_payment_tokenization needs the card's network
+    # (Visa/Mastercard/Amex) after the BIN lookup: register it (admin cards_info API; a repeat is a duplicate).
+    code, ci = call("POST", "cards/create", {"card_iin": CARD["card_number"][:6], "card_network": "Visa",
+                                             "card_type": "CREDIT", "card_issuer": "DIFME TEST", "card_issuing_country": "INDIA"}, admin)
+    print(f"  network tokens: BIN {CARD['card_number'][:6]} as Visa in Hyperswitch's card info -> HTTP {code} "
+          f"{'' if code == 200 else str(ci)[:160]}")
     # 1. network tokenization on for the merchant's business profile (v1 profile routes take the merchant's API key;
     #    run 49: the admin key got 401)
     code, profiles = call("GET", f"account/{MERCHANT}/business_profile", headers=api)
@@ -123,6 +129,15 @@ def run(adm):
             "amount": 100, "currency": "INR", "confirm": True, "customer_id": cust, "off_session": True,
             "recurring_details": {"type": "payment_method_id", "data": pm}}, api)
         print(f"  network tokens: off-session payment -> HTTP {code} {short(mit, ['status', 'error_code', 'error_message']) or str(mit)[:300]}")
+    # Why no token was asked for (run 60: both flags on, 0 tokenisations): the router's own lines on network tokens.
+    # pre_payment_tokenization runs only for a card whose network (after Hyperswitch's BIN lookup) is supported.
+    import re
+    rl = [l for l in kubectl("-n", "rails", "logs", "deploy/hyperswitch", "-c", "router", "--tail=20000").splitlines()
+          if re.search(r"network.?token|tokeniz|card_network|pre_network|IR_39|eligible connector", l, re.I)]
+    print(f"  network tokens: router log lines on network tokens: {len(rl)}")
+    for l in rl[-8:]:
+        m = re.search(r'"message":"([^"]{0,240})', l)
+        print("    router: " + (m.group(1) if m else l[:240]))
     nts = [l for l in kubectl("-n", "rails", "logs", "deploy/scheme-sim", "--tail=3000").splitlines() if "nts:" in l]
     print(f"  network tokens: scheme token service saw {sum('token issued' in l for l in nts)} tokenisation(s), "
           f"{sum('cryptogram' in l for l in nts)} cryptogram fetch(es)")

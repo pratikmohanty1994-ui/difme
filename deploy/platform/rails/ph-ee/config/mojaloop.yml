@@ -18,7 +18,9 @@ switch:
 parties:
   - tenantId: default
     fspId: difme
-    domain: ""
+    # The host the switch calls (participants.json endpoint): an inbound GET /parties picks the tenant by its Host
+    # header (PartyLookupRoutes); "" matched nothing, so the switch got 400 (cluster run 60, inbound leg).
+    domain: "ph-ee-connector-mojaloop.rails.svc"
 logging:
   level: { root: INFO }
 server:

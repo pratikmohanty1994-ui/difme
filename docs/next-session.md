@@ -157,6 +157,17 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 60 (46311558285, 2026-11-29; core,security,process,rails): both open legs now have a named cause
+Green (TEE separation ok, LMK drill ok, cross-bank ok). **Inbound Mojaloop:** the SDK answered 504 "Timeout resolving
+payee". The switch's GET /parties/MSISDN/919800000001 to DIFME got 400. The connector threw "Party with domain:
+ph-ee-connector-mojaloop.rails.svc, not configured!": it picks the tenant by the request's Host header, and the
+DIFME config had domain "". Fix: domain = ph-ee-connector-mojaloop.rails.svc (only the inbound lookup uses it).
+**Network tokens:** both profile flags now on, but still 0 tokenisations. The off-session charge's real error: "No
+eligible connector was found for the current payment method configuration" (IR_39). Without a network token or
+mandate reference, nothing can charge the saved card. pre_payment_tokenization runs only if the card's network after
+Hyperswitch's BIN lookup is Visa/Mastercard/Amex, and the BIN table doesn't know 437551. Fix: the check registers BIN
+437551 as Visa credit (admin POST /cards/create) and prints the router's own log lines on network tokens.
+
 ### Run 59 (46299873301 attempt 2, 2026-11-29; core,security,streaming,ml,fraud): rule D01 scores for real
 Attempt 1 never got a cluster: Docker Hub refused registry:2. Fixed afterwards: make registries pre-pulls it with
 retries and falls back to mirror.gcr.io. Attempt 2 green. **Rule D01 answers with the model's own score:** "tazama
