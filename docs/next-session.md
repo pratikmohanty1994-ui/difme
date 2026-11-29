@@ -156,6 +156,14 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 50 (46245484038, 2026-11-29; core,security,streaming,ml,fraud)
+Green: every profile converged, ml and fraud together. **§11.1 FAIL path with the server-side scorer works**: "server-side
+scoring: ok (auction ..., server:fraud-gbt-0.1.0)", i.e. the exchange scored the intent with onnx-serving. Tazama end
+to end ok (payment ALRT; 3DS difme-3ds-risk only). D01 still shows 0 in both typologies, which is either a low score
+(.01) or the scorer not reached (.err); both weigh 0. The Tazama check now prints D01's own sub-rule and reason. The
+ml section's live buy got "no award" (standing bids 0), the known bid-window flake; the fraud section's retry was ok.
+Then the Trustee per-resource separation was pushed (f2c997d6).
+
 ### Run 49 (46240924860, 2026-11-29; core,security,process,rails): LMK rotation drill ok
 Green. **LMK rotation drill with the live Trustee KBS and OpenBao passed** (ci/hsm-rotation-drill.sh):
 - the hsm logged "LMK rotated to generation 2 (10 DES keys translated, 11 key blocks re-wrapped); old keys erased";

@@ -46,6 +46,14 @@ def psql(sql):
     return r.stdout.strip()
 
 
+def d01(e2e):
+    """Rule D01's own result in the evaluation: sub-rule and reason (.err = scorer not reached; .01/.02/.03 = scored)."""
+    sql = (f"select string_agg(distinct (r->>'subRuleRef') || ' ' || coalesce(r->>'reason', ''), '; ') from evaluation, "
+           f"jsonb_array_elements(evaluation->'report'->'tadpResult'->'typologyResult') t, "
+           f"jsonb_array_elements(t->'ruleResults') r where evaluation::text like '%{e2e}%' and r->>'id' like 'D01%'")
+    return psql(sql) or "-"
+
+
 def typologies(e2e, tries=30):
     """'cfg=result' per typology of the evaluation that mentions e2e, sorted; '' when none arrived."""
     sql = (f"select string_agg(t->>'cfg' || '=' || (t->>'result'), ' ' order by t->>'cfg') from evaluation, "
@@ -97,7 +105,7 @@ def run():
     got = typologies(e2e)
     cfgs = sorted(x.split("=")[0] for x in got.split()) if got else []
     want = ["difme-901-902@1.0.0", "difme-fraud-model@1.0.0"]
-    print(f"  tazama payment {e2e}: status {status(e2e) or '-'}, typologies {got or 'none'}")
+    print(f"  tazama payment {e2e}: status {status(e2e) or '-'}, typologies {got or 'none'}; rule D01: {d01(e2e)[:160]}")
     if cfgs != want:
         print(f"  tazama payment: FAILED - expected typologies {want}")
         ok = False
@@ -113,7 +121,7 @@ def run():
         return 1
     got3 = typologies(e3)
     cfgs3 = sorted(x.split("=")[0] for x in got3.split()) if got3 else []
-    print(f"  tazama 3DS {e3}: typologies {got3 or 'none'}")
+    print(f"  tazama 3DS {e3}: typologies {got3 or 'none'}; rule D01: {d01(e3)[:160]}")
     if cfgs3 != ["difme-3ds-risk@1.0.0"]:
         print("  tazama 3DS: FAILED - expected difme-3ds-risk only (no double counting of authentications)")
         ok = False
