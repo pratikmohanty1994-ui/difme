@@ -95,6 +95,7 @@ class CardTasksTest {
         });
         server.createContext("/refunds", x -> {
             JsonNode b = JSON.readTree(x.getRequestBody());
+            psp.add("refund " + b.path("payment_id").asText() + " " + b.path("refund_id").asText() + " " + b.path("amount").asLong());
             reply(x, 200, "{\"refund_id\":\"" + b.path("refund_id").asText() + "\",\"status\":\"succeeded\",\"amount\":" + b.path("amount").asLong() + "}");
         });
         server.start();
@@ -181,6 +182,15 @@ class CardTasksTest {
         assertEquals("declined", completed.get("x1").at("/chargeStatus/value").asText());
         assertEquals("59", completed.get("x1").at("/declineCode/value").asText());
         assertEquals(List.of("capture pa", "cancel pe"), psp);
+
+        // The test processor captures at authorisation: an interdicted payment that is already captured is refunded
+        // in full (cluster run 42), and the decline says so.
+        state.put("pf", "succeeded");
+        task("x2", CardTasks.CANCEL, Map.of("paymentId", "pf", "fraudDetail", "ALRT"));
+        Worker.runOnce(fx, tasks, 100);
+        assertEquals("declined", completed.get("x2").at("/chargeStatus/value").asText());
+        assertTrue(completed.get("x2").at("/declineMessage/value").asText().endsWith("(authorisation refunded)"));
+        assertEquals("refund pf fraud-pf 1", psp.get(psp.size() - 1));
     }
 
     @Test

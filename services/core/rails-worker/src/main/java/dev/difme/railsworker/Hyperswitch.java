@@ -118,6 +118,14 @@ public final class Hyperswitch {
     public Outcome cancel(String paymentId, String reason) {
         bootstrap();
         Outcome now = payment(paymentId);
+        // Already captured: Hyperswitch's test processor takes the money at authorisation (it sends no capture
+        // method, and its capture and void are not implemented; cluster run 42). A void can't undo that, so refund the
+        // full amount, under an id derived from the payment so that a retried task finds the same refund.
+        if (now.succeeded()) {
+            Outcome r = refund(reason + "-" + paymentId, paymentId, now.amountMinor(), reason);
+            boolean ok = "succeeded".equals(r.status()) || "pending".equals(r.status());
+            return new Outcome(paymentId, ok ? "refunded" : "refund " + r.status(), now.amountMinor(), r.errorCode(), r.errorMessage(), r.connectorRef());
+        }
         if (!now.authorised()) return now;
         ObjectNode b = JSON.createObjectNode().put("cancellation_reason", reason);
         return payment(ok(call("POST", "payments/" + paymentId + "/cancel", b, apiKey, "api-key"), "cancel"));

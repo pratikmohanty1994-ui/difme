@@ -170,6 +170,11 @@ Hyperswitch's test processor reports it captured, so the "authorise, then captur
 doesn't hold: a held or interdicted payment is already captured. Fix: the acquirer honours manual capture (0100
 authorisation, then capture through the processor's capture call) or the checkout refunds instead of cancelling.
 Next: run core,security,streaming,process,rails,fraud for the Tazama verdict, capture and merchant credit.
+Done (rails-worker, not yet deployed): Hyperswitch's test processor sends no capture_method, and its Capture and Void
+are NotImplemented (vendor/hyperswitch dummyconnector.rs), so charges are always captured. The worker's cancel now
+refunds an already captured payment in full (refund id "fraud-<paymentId>", safe to retry), and the decline says
+"(authorisation refunded)". Capture of a captured payment was already a no-op. Payments held for review stay
+captured until someone decides (owner item: held payments).
 
 ### Run 41 (46204757184, 2026-11-29)
 Green; Mojaloop ok. With 1 router worker the router was killed again (Error/137), so after the connector call its
