@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Network tokens through Hyperswitch on the deployed rails profile (master list item 11: tokenise -> fetch, TAVV).
+
+1. Turns network tokenization on for the marketplace merchant's business profile (admin API).
+2. Saves a card: a customer-initiated payment with setup_future_usage=off_session. Hyperswitch asks the scheme's token
+   service (scheme-sim /nts/generate) for a network token.
+3. Charges the saved card off-session (recurring_details = the payment method). Hyperswitch fetches a cryptogram
+   (scheme-sim /nts/token, TAVV) for the token.
+Evidence: Hyperswitch's answers, and scheme-sim's "nts:" log lines (last four digits only).
+Informational: prints what happened and exits 0 unless Hyperswitch can't be reached at all.
+Port-forward: svc/hyperswitch 18285 -> 8080. Keys from Secret rails/hyperswitch (admin-api-key)."""
+import base64
+import json
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+import uuid
+
+PORT, MERCHANT = 18285, "difme_marketplace"
+CARD = {"card_number": "4375510000000015", "card_exp_month": "12", "card_exp_year": "2030",
+        "card_holder_name": "nt check", "card_cvc": "123"}
+
+
+def kubectl(*args):
+    return subprocess.run(["kubectl", *args], capture_output=True, text=True).stdout.strip()
+
+
+def call(method, path, body=None, headers=None):
+    req = urllib.request.Request(f"http://127.0.0.1:{PORT}/{path}", method=method,
+                                 data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json", "Accept": "application/json", **(headers or {})})
+    try:
+        with urllib.request.urlopen(req, timeout=40) as r:
+            txt = r.read().decode()
+            return r.status, json.loads(txt) if txt.strip() else {}
+    except urllib.error.HTTPError as e:
+        txt = e.read().decode()
+        try:
+            return e.code, json.loads(txt)
+        except ValueError:
+            return e.code, {"raw": txt[:200]}
+    except OSError as e:
+        return 0, {"raw": str(e)}
+
+
+def short(d, keys):
+    return {k: d.get(k) for k in keys if isinstance(d, dict) and d.get(k) is not None}
+
+
+def main():
+    adm = base64.b64decode(kubectl("-n", "rails", "get", "secret", "hyperswitch", "-o", "jsonpath={.data.admin-api-key}") or b"").decode()
+    if not adm:
+        print("  network tokens: no admin key (Secret rails/hyperswitch)")
+        return 0
+    pf = subprocess.Popen(["kubectl", "-n", "rails", "port-forward", "svc/hyperswitch", f"{PORT}:8080"],
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        for _ in range(50):
+            try:
+                socket.create_connection(("127.0.0.1", PORT), timeout=1).close()
+                break
+            except OSError:
+                time.sleep(0.2)
+        return run(adm)
+    finally:
+        pf.terminate()
+
+
+def run(adm):
+    admin = {"Authorization": "admin-api-key=" + adm}
+    # 1. network tokenization on for the merchant's business profile
+    code, profiles = call("GET", f"account/{MERCHANT}/business_profile", headers=admin)
+    if code != 200 or not profiles:
+        print(f"  network tokens: business profiles -> HTTP {code} {str(profiles)[:200]}")
+        return 0 if code else 1
+    pid = profiles[0]["profile_id"]
+    code, p = call("POST", f"account/{MERCHANT}/business_profile/{pid}", {"is_network_tokenization_enabled": True}, admin)
+    print(f"  network tokens: profile {pid} is_network_tokenization_enabled -> HTTP {code} {p.get('is_network_tokenization_enabled') if isinstance(p, dict) else p}")
+    code, k = call("POST", f"api_keys/{MERCHANT}", {"name": "nt-check", "expiration": "never"}, admin)
+    key = k.get("api_key") if isinstance(k, dict) else None
+    if not key:
+        print(f"  network tokens: no API key (HTTP {code})")
+        return 0
+    api = {"api-key": key}
+    cust = "nt-check-" + uuid.uuid4().hex[:10]
+    code, c = call("POST", "customers", {"customer_id": cust, "name": "nt check"}, api)
+    print(f"  network tokens: customer {cust} -> HTTP {code}")
+    # 2. save the card (customer present): Hyperswitch tokenises it with the scheme
+    code, pay = call("POST", "payments", {
+        "amount": 100, "currency": "INR", "confirm": True, "customer_id": cust, "setup_future_usage": "off_session",
+        "payment_method": "card", "payment_method_type": "credit", "authentication_type": "no_three_ds",
+        "customer_acceptance": {"acceptance_type": "offline"}, "payment_method_data": {"card": CARD}}, api)
+    print(f"  network tokens: save-card payment -> HTTP {code} {short(pay, ['status', 'payment_method_id', 'error_code', 'error_message'])}")
+    pm = pay.get("payment_method_id") if isinstance(pay, dict) else None
+    if pm:
+        code, m = call("GET", f"payment_methods/{pm}", headers=api)
+        print(f"  network tokens: payment method {pm} -> HTTP {code} {short(m, ['payment_method', 'recurring_enabled', 'network_token', 'network_transaction_id'])}")
+        # 3. merchant-initiated charge on the saved card: Hyperswitch fetches a cryptogram for the network token
+        code, mit = call("POST", "payments", {
+            "amount": 100, "currency": "INR", "confirm": True, "customer_id": cust, "off_session": True,
+            "recurring_details": {"type": "payment_method_id", "data": pm}}, api)
+        print(f"  network tokens: off-session payment -> HTTP {code} {short(mit, ['status', 'error_code', 'error_message'])}")
+    nts = [l for l in kubectl("-n", "rails", "logs", "deploy/scheme-sim", "--tail=3000").splitlines() if "nts:" in l]
+    print(f"  network tokens: scheme token service saw {sum('token issued' in l for l in nts)} tokenisation(s), "
+          f"{sum('cryptogram' in l for l in nts)} cryptogram fetch(es)")
+    for l in nts[-4:]:
+        print("    " + l[:200])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

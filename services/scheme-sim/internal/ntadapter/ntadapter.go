@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -262,6 +263,8 @@ func (a *Adapter) generate(w http.ResponseWriter, r *http.Request) {
 		fail(w, 500, "ENCRYPTION_FAILED", "response encryption failed")
 		return
 	}
+	// Evidence for the cluster check (ci/hyperswitch-nt-check.py): last four digits only, never the PAN or cryptogram.
+	log.Printf("nts: token issued for card ...%s: token ...%s, card reference %s", card.CardNumber[len(card.CardNumber)-4:], tok.Number[len(tok.Number)-4:], cardRef)
 	ok(w, map[string]string{"payload": jwe})
 }
 
@@ -275,6 +278,7 @@ func (a *Adapter) fetch(w http.ResponseWriter, r *http.Request) {
 		fail(w, 409, "TOKEN_INACTIVE", err.Error())
 		return
 	}
+	log.Printf("nts: cryptogram (TAVV) issued for token ...%s", t.token[len(t.token)-4:])
 	ok(w, map[string]any{
 		"authentication_details": map[string]string{"cryptogram": strings.TrimPrefix(cg, "TAVV:"), "token": t.token},
 		"network":                network(t.token), "token_details": map[string]string{"exp_month": t.expMonth, "exp_year": t.expYear},
