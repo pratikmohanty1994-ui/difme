@@ -25,7 +25,6 @@
     <module>rehydration-svc</module>
     <module>replay-engine</module>
     <module>process-gateway</module>
-    <module>payment-hub</module>
     <module>rails-worker</module>
   </modules>
 

@@ -1,8 +1,8 @@
 package dev.difme.exchange.rails;
 
 /**
- * DIFME's payment hub (services/core/payment-hub): the exchange's way to the real rails, i.e. the PSP (card payments)
- * and the core banking system (escrow accounts). Every call carries the caller's id; repeating it returns the first
+ * The exchange's way to the real rails, i.e. the PSP (card payments) and the core banking system (escrow accounts):
+ * Mifos PH-EE (exchange-svc's PhEePaymentHub; the interim Temporal payment hub was retired, D3). Every call carries the caller's id; repeating it returns the first
  * result and moves no money twice.
  */
 public interface PaymentHub {

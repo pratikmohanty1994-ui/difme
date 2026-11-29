@@ -109,8 +109,8 @@ for DIFME's PH-EE flows: card checkout/refund + account opening; Fineract client
 The exchange runs it once per account before its first transfer (business key open-<name>;
 DIFME_EXCHANGE_PHEE_OPEN_ACCOUNTS=true). The cross-bank check opens and funds its payer through PH-EE alone (on-us from
 card-settlement) and reads balances from Fineract: nothing in the exchange's path or the checks needs payment-hub now.
-Tests: PhEePaymentHubTest 12, CardTasksTest 4, AccountTasksTest 2. **Next: core images (exchange + rails-worker), then the
-cluster run; if green, delete payment-hub.**
+Tests: PhEePaymentHubTest 12, CardTasksTest 4, AccountTasksTest 2. **payment-hub deleted** (after the green cluster run): code, image, manifests, Argo app; the exchange connects to the
+rails whenever the PH-EE channel is configured (card flows and account opening always on).
 
 ### Keys only in the emulated TEE + scheme-issued certificates (owner 2026-11-24)
 - **Mojaloop ILP keys** (`ilp-difme`, `ilp-payeefsp`) generated inside services/hsm; `/v1/ilp/<institution>/hmac`, one

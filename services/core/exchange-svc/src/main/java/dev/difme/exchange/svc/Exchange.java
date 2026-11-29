@@ -141,7 +141,6 @@ public class Exchange {
 
     // Real rails (owner 2026-11-21): card payments and escrow bookings through the payment hub. Off (simulator) unless
     // a hub URL is set. Partner cards: "partnerNode:PAN:MMYY", comma-separated (test cards on the scheme simulator).
-    @ConfigProperty(name = "difme.exchange.hub.url") java.util.Optional<String> hubUrl;
     @ConfigProperty(name = "difme.exchange.hub.partner-cards") java.util.Optional<List<String>> hubPartnerCards;
     // D3: escrow movements through Mifos PH-EE (PhEePaymentHub) instead of the hub when the channel URL is set; card
     // payments stay on the hub. Channel calls carry a Keycloak token (client difme-exchange); status from Fluxnova history.
@@ -152,8 +151,6 @@ public class Exchange {
     @ConfigProperty(name = "difme.exchange.phee.fluxnova-url") java.util.Optional<String> pheeFluxnovaUrl;
     @ConfigProperty(name = "difme.exchange.phee.fluxnova-basic") java.util.Optional<String> pheeFluxnovaBasic;   // user:password
     @ConfigProperty(name = "difme.exchange.phee.settlement-account", defaultValue = "card-settlement") String pheeSettlementAccount;
-    @ConfigProperty(name = "difme.exchange.phee.card-flows", defaultValue = "false") boolean pheeCardFlows;
-    @ConfigProperty(name = "difme.exchange.phee.open-accounts", defaultValue = "false") boolean pheeOpenAccounts;   // DifmeOpenAccount   // DifmeCardCheckout + hyperswitch-worker
     /** Dev only: keep the in-process evidence keys here so chains sealed before a restart still verify after it. */
     @ConfigProperty(name = "difme.evidence.local-keys-dir") java.util.Optional<String> localKeysDir;
     private StateStore store = StateStore.none();
@@ -1161,17 +1158,17 @@ public class Exchange {
     }
 
     private void connectRails() {
-        if (hubUrl.filter(u -> !u.isBlank()).isEmpty()) return;
+        // Real rails = Mifos PH-EE (D3; the interim Temporal payment hub was retired): escrow movements as on-us transfers,
+        // card payments through DifmeCardCheckout (rails-worker -> Hyperswitch, Tazama), accounts opened through
+        // DifmeOpenAccount. Without the channel URL (no rails profile) the exchange keeps its simulated rails.
+        if (pheeChannelUrl.filter(u -> !u.isBlank()).isEmpty()) return;
         Map<Long, dev.difme.exchange.rails.PaymentHub.CardOnFile> cards = partnerCards(hubPartnerCards.orElse(List.of()));
-        dev.difme.exchange.rails.PaymentHub hub = new HttpPaymentHub(hubUrl.get());
-        if (pheeChannelUrl.filter(u -> !u.isBlank()).isPresent()) {
-            var token = new ClientCredentials(pheeTokenUrl.orElseThrow(), pheeClientId.orElseThrow(), pheeClientSecret.orElseThrow());
-            String basic = "Basic " + java.util.Base64.getEncoder().encodeToString(pheeFluxnovaBasic.orElseThrow().getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            hub = new PhEePaymentHub(hub, pheeChannelUrl.get(), token::header, pheeFluxnovaUrl.orElseThrow(), () -> basic,
-                    pheeSettlementAccount, java.time.Duration.ofSeconds(20), pheeCardFlows).openAccounts(pheeOpenAccounts);
-            LOG.info("escrow movements through Mifos PH-EE (" + pheeChannelUrl.get() + "); card payments through "
-                    + (pheeCardFlows ? "PH-EE DifmeCardCheckout (hyperswitch-worker)" : "the hub"));
-        }
+        var token = new ClientCredentials(pheeTokenUrl.orElseThrow(), pheeClientId.orElseThrow(), pheeClientSecret.orElseThrow());
+        String basic = "Basic " + java.util.Base64.getEncoder().encodeToString(pheeFluxnovaBasic.orElseThrow().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        dev.difme.exchange.rails.PaymentHub hub = new PhEePaymentHub(null, pheeChannelUrl.get(), token::header, pheeFluxnovaUrl.orElseThrow(),
+                () -> basic, pheeSettlementAccount, java.time.Duration.ofSeconds(20), true).openAccounts(true);
+        LOG.info("rails: Mifos PH-EE (" + pheeChannelUrl.get() + "): escrow as on-us transfers, card payments through DifmeCardCheckout, "
+                + "accounts through DifmeOpenAccount");
         rails.useHub(hub, cards, m -> LOG.warn(m));
         // Journal every CBS booking in the durable state; those still PENDING from before a restart go out again.
         List<dev.difme.exchange.rails.hub.HubMirror.Move> pending = new ArrayList<>();
@@ -1192,7 +1189,7 @@ public class Exchange {
         rails.cbsMirror().resume(pending);
         metrics.gauge("difme_exchange_cbs_pending", rails, r -> r.cbsMirror() == null ? 0 : r.cbsMirror().pending());
         metrics.gauge("difme_exchange_cbs_refused", rails, r -> r.cbsMirror() == null ? 0 : r.cbsMirror().refused());
-        LOG.infof("rails: payment hub %s, %d partner cards on file", hubUrl.get(), cards.size());
+        LOG.infof("rails: %d partner cards on file", cards.size());
     }
 
     @PreDestroy

@@ -31,7 +31,7 @@ import java.util.function.Supplier;
  * on-us transfer from the card settlement account; if that is refused the card is refunded (DifmeCardRefund). Refunds:
  * the merchant is debited back to the settlement account first, then the card is refunded; a refused card refund undoes
  * the debit. The flows carry only the card's reference (CardOnFile.ref), never its number. Without {@code cardFlows},
- * card payments stay on the hub ({@code cards}).
+ * card payments go to {@code cards} (unit tests only: the interim hub that served them was retired).
  */
 final class PhEePaymentHub implements PaymentHub {
     static final String TENANT = "default";

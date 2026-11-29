@@ -33,7 +33,7 @@ A free Codespace has up to 4 cores and 16 GB of RAM, so run 1–2 profiles at a 
 | — | AI / ML plane | `ml` | `deploy/platform/ml-platform/`, `ml/` |
 | — | Back-Office UI | `backoffice` | `backoffice/` |
 | — | Forms + business processes (ADR-008) | `process` | `vendor/formio/`, `processes/`, `forms/`, `services/core/process-gateway/` |
-| — | Payment rails: PSP, CBS, payment hub, card scheme (ADR-022) | `rails` | `deploy/platform/rails/`, `services/scheme-sim/`, `services/core/payment-hub/`, `vendor/` |
+| — | Payment rails: PSP, CBS, payment hub, card scheme (ADR-022) | `rails` | `deploy/platform/rails/`, `services/scheme-sim/`, `services/core/rails-worker/`, `processes/ph-ee/`, `vendor/` |
 
 ## Coverage matrix — every component in the PDF
 
@@ -49,7 +49,7 @@ Strict OSI licensing applies. Where the PDF names a non-OSI or paid component, t
 | 4.3 | NLB / ALB / QUIC paths, WAF OWASP CRS 4.0 | MetalLB + Envoy Gateway (TLS 1.3) + **Coraza** CRS 4 · UDP 4443 → Quinn via UDPRoute | `deploy/platform/ingress-system/` | ✅ verified on a cluster |
 | 4.4 | Istio mTLS STRICT, VirtualService canary, circuit breaker, retries, egress allowlist | **Istio Ambient** (ztunnel + waypoints, ADR-005) with the same policies | `deploy/platform/istio-system/` | ✅ verified on a cluster |
 | 4.5 | Semgrep, Trivy, TLA+/TLC, Sigstore/cosign, SLSA L3, Karate, Newman, k6, Gatling, Locust, Playwright, Cypress, TestCafe, LLM test gen, Argo CD rollback, canary SLO gate, Pyroscope CI gate | Same gates in GitHub Actions + Argo Rollouts; testing consolidated to **Playwright, k6, Schemathesis** and the scheme simulator (ADR-014, ADR-022) | `.github/workflows/`, `tests/` | ✅ verified on a cluster (canary SLO gate: p99 ≤ 400 ms) |
-| 4.5 | Financial message / scenario simulators | Card scheme + ISO 8583 adapter + acquirer on **moov-io/iso8583**; PSP **Hyperswitch**; CBS **Fineract**; payment hub on Temporal (ADR-022) | `services/scheme-sim/`, `services/core/payment-hub/`, `deploy/platform/rails/` | 🟡 partial (verified locally; deployed and healthy on a cluster with all 14 profiles, 2026-11-23; PH-EE switch-over D3 in progress) |
+| 4.5 | Financial message / scenario simulators | Card scheme + ISO 8583 adapter + acquirer on **moov-io/iso8583**; PSP **Hyperswitch**; CBS **Fineract**; payment hub **Mifos PH-EE** on Fluxnova + Mojaloop switch (ADR-022) | `services/scheme-sim/`, `services/core/payment-hub/`, `deploy/platform/rails/` | 🟡 partial (verified locally; deployed and healthy on a cluster with all 14 profiles, 2026-11-23; PH-EE switch-over D3 in progress) |
 | 4.5 | Tekton | Tekton pipelines (on-cluster mirror of GitHub Actions) | `deploy/platform/tekton-pipelines/tekton/` | ✅ verified on a cluster |
 | 4.6 | Cilium eBPF kube-proxy replacement, Hubble | Same (k3d with flannel disabled) | `deploy/platform/kube-system/cilium/` | ✅ verified on a cluster |
 | 5.1 | Vue 3 + Rust (uniffi) app → **Tauri 2 mobile** (ADR-005), **Wasmtime** WASI P2 components (ADR-016) + ONNX, automerge-rs CRDT, StrongBox/KeyMint/Blake3, HCE HostApduService, WorkManager | Same | `edge/` | 🟡 Rust core (automerge CRDT, simulated TEE + EAT, Wasmtime rule host, HCE responder, hub sync) and Vue/Tauri 2 app built and tested; Android build, Kotlin HCE/WorkManager and StrongBox not yet (edge/README.md) |
