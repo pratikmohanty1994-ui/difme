@@ -156,6 +156,14 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 45 (46223202095, 2026-11-29; with fraud): failed on the new Tazama gate
+Every profile converged and Mojaloop was ok. The Tazama payment evaluation worked (ALRT, 901-902=200, fraud model=0).
+TMS now accepts the ACS's pain.001 (no more 404), but no evaluation came back for it within 60 s ("typologies none"),
+so the gating Tazama check failed the run, which is what it's for. The network map routes pain.001.001.11 to
+difme-3ds-risk (rule D01 only), and TMS's handlePain001 saves the message and notifies the event director, so the
+message is lost further down the pipeline. On a failed check the report now prints each stage's errors and pain
+lines (tms, event-director, rule-d01, typology-processor, event-adjudicator).
+
 ### Run 44 (46219525988, 2026-11-29; core,security,process,rails; first run after the hub deletion)
 Green. exchange-svc logs "rails: Mifos PH-EE (...): escrow as on-us transfers, card payments through
 DifmeCardCheckout, accounts through DifmeOpenAccount"; no payment hub anywhere. Charges succeeded, then tazama-check

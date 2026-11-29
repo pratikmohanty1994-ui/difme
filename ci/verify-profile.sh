@@ -309,7 +309,14 @@ fi
 if [ "$rc" -eq 0 ] && [ "$P" = fraud ] && kubectl -n fraud get svc tazama-tms >/dev/null 2>&1; then
   echo "== tazama end to end"
   # Gating since run 44: a payment verdict and the 3-D Secure pain.001 (difme-3ds-risk only) must come back.
-  python3 ci/tazama-cluster-check.py || { rc=1; echo "  tazama end to end: FAILED (gating)"; }
+  if ! python3 ci/tazama-cluster-check.py; then
+    rc=1; echo "  tazama end to end: FAILED (gating)"
+    # Where an evaluation stops (run 45: pain.001 accepted, no evaluation): each stage's errors and its pain.001 lines.
+    for d in tms event-director rule-d01 typology-processor event-adjudicator; do
+      kubectl -n fraud logs deploy/tazama-$d --tail=3000 2>/dev/null | grep -iE "pain|error|fail|reject|invalid|not found|no .*config" \
+        | grep -viE "health" | tail -6 | sed "s/^/    tazama-$d: /" | cut -c1-300
+    done
+  fi
 fi
 # Exchange restart smoke (informational): a mandate registered before the pod is replaced must still be there after
 # (StateStore in YugabyteDB). Runs only where exchange-svc has its store configured.
