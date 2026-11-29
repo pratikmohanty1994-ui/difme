@@ -156,6 +156,15 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 44 (46219525988, 2026-11-29; core,security,process,rails; first run after the hub deletion)
+Green. exchange-svc logs "rails: Mifos PH-EE (...): escrow as on-us transfers, card payments through
+DifmeCardCheckout, accounts through DifmeOpenAccount"; no payment hub anywhere. Charges succeeded, then tazama-check
+UNKNOWN → review (fraud isn't in the run; the live buy answered 96, as expected). Probe payment 200, router restarts
+0, Mojaloop ok. Since then:
+- Tazama TMS routes pain.001/pain.013 without QUOTING (9125c9a6, image built);
+- the Mojaloop and Tazama checks are gating. The Mojaloop check's exit code was masked by `| cut`, now read through
+  PIPESTATUS; the Tazama check was `|| true`.
+
 ### Run 43 (46212584916, 2026-11-29; core,security,streaming,process,rails,fraud)
 Green: every profile converged, streaming and fraud included; swap peaked near 4.2 GB with 3 GB still available.
 Mojaloop ok; probe payment 200 in 0.04 s; router restarts 0. In the rails section (Tazama not yet deployed, since

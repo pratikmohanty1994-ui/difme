@@ -281,10 +281,14 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
   sleep 20
   kubectl -n rails logs deploy/rails-worker --tail=2000 2>/dev/null | grep -E "flows worker|card task|hyperswitch-|tazama-check|fineract-open-account|Fluxnova poll|ERROR|Exception" \
     | tail -12 | sed 's/^/  card checkout: /' | cut -c1-240
-  # D3 (d/e): a cross-bank payment through the Mojaloop switch to the other bank (informational until it has passed once).
+  # D3 (d/e): a cross-bank payment through the Mojaloop switch to the other bank.
   if kubectl -n rails get deploy mojaloop-switch payeefsp-sdk >/dev/null 2>&1; then
-    if ! timeout 300 python3 ci/mojaloop-cluster-check.py 2>&1 | cut -c1-500; then
-      echo "  mojaloop cross-bank: FAILED (informational); errors from the parties involved:"
+    # Gating since run 44 (it has passed on every run since 20): a failed cross-bank payment fails the profile.
+    # PIPESTATUS: the check's own exit code, not cut's.
+    timeout 300 python3 ci/mojaloop-cluster-check.py 2>&1 | cut -c1-500
+    if [ "${PIPESTATUS[0]}" -ne 0 ]; then
+      rc=1
+      echo "  mojaloop cross-bank: FAILED (gating); errors from the parties involved:"
       for d in ph-ee-connector-ams-mifos ph-ee-connector-mojaloop ph-ee-connector-channel mojaloop-switch payeefsp-sdk payeefsp-simulator; do
         kubectl -n rails logs deploy/$d --tail=400 2>/dev/null | grep -iE "error|exception|fail|refus|denied|timeout" | grep -v "engine unreachable" \
           | tail -4 | sed "s/^/    $d: /" | cut -c1-260
@@ -299,12 +303,13 @@ if [ "$rc" -eq 0 ] && kubectl get crd scaledobjects.keda.sh >/dev/null 2>&1; the
     kubectl get scaledobject -A --no-headers 2>/dev/null | awk '{printf "  %s/%s target=%s ready=%s active=%s\n", $1, $2, $4, $7, $8}'
   fi
 fi
-# Tazama end to end (informational): a payment and a 3-D Secure pain.001 through the deployed fraud engine, verdicts read
+# Tazama end to end: a payment and a 3-D Secure pain.001 through the deployed fraud engine, verdicts read
 # from its evaluation database (ci/tazama-cluster-check.py; the cluster counterpart of ci/tazama-e2e.sh). Once per run,
 # with the fraud profile.
 if [ "$rc" -eq 0 ] && [ "$P" = fraud ] && kubectl -n fraud get svc tazama-tms >/dev/null 2>&1; then
   echo "== tazama end to end"
-  python3 ci/tazama-cluster-check.py || true
+  # Gating since run 44: a payment verdict and the 3-D Secure pain.001 (difme-3ds-risk only) must come back.
+  python3 ci/tazama-cluster-check.py || { rc=1; echo "  tazama end to end: FAILED (gating)"; }
 fi
 # Exchange restart smoke (informational): a mandate registered before the pod is replaced must still be there after
 # (StateStore in YugabyteDB). Runs only where exchange-svc has its store configured.
