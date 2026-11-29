@@ -157,6 +157,14 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 59 (46299873301 attempt 2, 2026-11-29; core,security,streaming,ml,fraud): rule D01 scores for real
+Attempt 1 never got a cluster: Docker Hub refused registry:2. Fixed afterwards: make registries pre-pulls it with
+retries and falls back to mirror.gcr.io. Attempt 2 green. **Rule D01 answers with the model's own score:** "tazama
+payment ...: status ALRT, typologies difme-901-902@1.0.0=200 difme-fraud-model@1.0.0=0; rule D01: .01", and the 3DS
+path "difme-3ds-risk@1.0.0=0; rule D01: .01". .01 is the scorer's ALLOW band (score < 150 on the x1000 scale);
+.err would mean onnx-serving didn't answer in time. Server-side scoring ok ("server:fraud-gbt-0.1.0"). Tazama end to
+end ok. Live buy: ok in the fraud section; the ml section's "no award" is the known bid-window flake.
+
 ### Run 58 (46293906844, 2026-11-29; core,security,process,rails): off_session sticks; still no network token
 Green. TEE separation ok, LMK drill ok, cross-bank ok. **Network tokens:** the mandate-connector fix works: the
 save-card payment kept setup_future_usage off_session (payment method active). But still 0 tokenisations, and the
