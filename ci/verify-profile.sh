@@ -322,6 +322,7 @@ fi
 # difme/wakes-trino=true) must wake it through KEDA and finish its Iceberg models through Polaris (the oauth scope fix).
 if [ "$rc" -eq 0 ] && [ "$P" = lakehouse ] && kubectl -n lakehouse get scaledobject trino >/dev/null 2>&1 && kubectl -n lakehouse get cronjob dbt-run >/dev/null 2>&1; then
   echo "== trino cold start"
+  kubectl -n lakehouse logs job/polaris-catalog --tail=5 2>/dev/null | sed 's/^/  polaris catalog: /' | cut -c1-240
   kubectl -n lakehouse scale deploy/trino-coordinator --replicas=0 >/dev/null 2>&1
   for _ in $(seq 36); do kubectl -n lakehouse get pods --no-headers 2>/dev/null | grep -q '^trino-coordinator' || break; sleep 5; done
   echo "  trino pods before: $(kubectl -n lakehouse get pods --no-headers 2>/dev/null | grep -c '^trino-coordinator')"

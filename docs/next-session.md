@@ -156,6 +156,19 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 52 (46255421497, 2026-11-29; core,security,streaming,lakehouse): Trino cold start works; no warehouse
+Green. **Trino's scale-to-zero wake works:** with Trino scaled to 0, a dbt run woke it through KEDA (its
+wait-for-trino pod carries difme/wakes-trino=true) and it was ready in 43 s ("trino ready after 36s" in dbt). Trino now
+authenticates to Polaris (no 401/403: the oauth scope fix holds). dbt then failed: "Unable to find warehouse difme".
+Nothing ever created the difme catalog that Trino, the Flink archive and dbt all use. Polaris 1.0 can't even describe
+S3-compatible storage: its management spec has no endpoint or path-style fields, and roleArn is required. Fix:
+- Polaris and its admin tool upgraded to 1.8.0, whose AwsStorageConfigInfo has endpoint, pathStyleAccess and
+  stsUnavailable;
+- the Polaris server gets static S3 keys;
+- a new job polaris-catalog creates "difme" on s3://lakehouse/ with SeaweedFS's endpoint, path style and no STS,
+  then grants catalog_admin to service_admin;
+- Trino turns vended credentials off and uses static S3 keys, as the Flink archive does.
+
 ### Run 51 (46250624602, 2026-11-29; core,security,process,rails): Trustee per-resource separation works
 Green. **Trustee per-resource separation proven:** the hsm image presenting the notary's measurement (svn 2) asked for
 difme/hsm/lmk and got "HTTP 403 PolicyDeny: Access denied by policy". The hsm (svn 1) still got its keys, and the

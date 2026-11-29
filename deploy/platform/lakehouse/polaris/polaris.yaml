@@ -13,13 +13,18 @@ spec:
     spec:
       containers:
         - name: polaris
-          image: apache/polaris:1.0.0-incubating
+          image: apache/polaris:1.8.0
           env:
             - { name: POLARIS_PERSISTENCE_TYPE, value: relational-jdbc }
             - { name: QUARKUS_DATASOURCE_JDBC_URL, value: "jdbc:postgresql://postgres-docdb.database-tier.svc:5432/polaris" }
             - { name: QUARKUS_DATASOURCE_USERNAME, value: polaris }
             - { name: QUARKUS_DATASOURCE_PASSWORD, valueFrom: { secretKeyRef: { name: polaris-db, key: password } } }
             - { name: POLARIS_BOOTSTRAP_CREDENTIALS, valueFrom: { secretKeyRef: { name: polaris-bootstrap, key: credentials } } }
+            # Polaris writes table metadata to SeaweedFS itself: static keys (SeaweedFS has no STS; the catalog sets
+            # stsUnavailable, so no credentials are vended to clients either). Region: required by the SDK, ignored.
+            - { name: AWS_REGION, value: us-east-1 }
+            - { name: AWS_ACCESS_KEY_ID, valueFrom: { secretKeyRef: { name: flink-s3, key: access-key } } }
+            - { name: AWS_SECRET_ACCESS_KEY, valueFrom: { secretKeyRef: { name: flink-s3, key: secret-key } } }
           ports: [{ name: api, containerPort: 8181 }, { name: mgmt, containerPort: 8182 }]
           resources: { requests: { cpu: 50m, memory: 256Mi }, limits: { memory: 512Mi } }
 ---
@@ -40,7 +45,7 @@ spec:
       restartPolicy: OnFailure
       containers:
         - name: bootstrap
-          image: apache/polaris-admin-tool:1.0.0-incubating
+          image: apache/polaris-admin-tool:1.8.0
           args: [bootstrap, --realm=POLARIS, "--credential=$(POLARIS_BOOTSTRAP_CREDENTIALS)"]
           env:
             - { name: POLARIS_PERSISTENCE_TYPE, value: relational-jdbc }
@@ -49,3 +54,36 @@ spec:
             - { name: QUARKUS_DATASOURCE_PASSWORD, valueFrom: { secretKeyRef: { name: polaris-db, key: password } } }
             - { name: POLARIS_BOOTSTRAP_CREDENTIALS, valueFrom: { secretKeyRef: { name: polaris-bootstrap, key: credentials } } }
           resources: { requests: { cpu: 50m, memory: 192Mi }, limits: { memory: 384Mi } }
+---
+# The "difme" warehouse that Trino, the Flink archive job and dbt use (iceberg warehouse=difme). Nothing created it
+# (cluster run 52: dbt "Unable to find warehouse difme"). Polaris 1.8 describes S3-compatible storage: SeaweedFS's
+# endpoint, path-style URLs, no STS. Idempotent: an existing catalog (409) is fine; then the root principal's role
+# service_admin gets the catalog's catalog_admin role, which may manage content.
+apiVersion: batch/v1
+kind: Job
+metadata: { name: polaris-catalog }
+spec:
+  backoffLimit: 20
+  template:
+    metadata: { labels: { istio.io/dataplane-mode: ambient } }
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: catalog
+          image: curlimages/curl:8.11.1
+          env:
+            - { name: POLARIS_CREDENTIAL, valueFrom: { secretKeyRef: { name: polaris-client, key: credential } } }
+          command: [sh, -c]
+          args:
+            - |
+              set -e
+              P=http://polaris:8181
+              until curl -s -o /dev/null -w '%{http_code}' -X POST $P/api/catalog/v1/oauth/tokens | grep -qE '^[24]'; do sleep 5; done
+              T=$(curl -sf $P/api/catalog/v1/oauth/tokens -u "$POLARIS_CREDENTIAL" -d grant_type=client_credentials -d scope=PRINCIPAL_ROLE:ALL | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')
+              [ -n "$T" ] || { echo "no token"; exit 1; }
+              code=$(curl -s -o /tmp/r -w '%{http_code}' -X POST $P/api/management/v1/catalogs -H "Authorization: Bearer $T" -H 'Content-Type: application/json' -d '{"catalog":{"name":"difme","type":"INTERNAL","properties":{"default-base-location":"s3://lakehouse/warehouse"},"storageConfigInfo":{"storageType":"S3","allowedLocations":["s3://lakehouse/"],"region":"us-east-1","endpoint":"http://seaweedfs-s3.lakehouse.svc:8333","pathStyleAccess":true,"stsUnavailable":true}}}')
+              echo "create catalog difme: HTTP $code $(head -c 200 /tmp/r)"
+              case $code in 201|409) ;; *) exit 1;; esac
+              curl -s -o /dev/null -w 'catalog_admin -> service_admin: HTTP %{http_code}\n' -X PUT $P/api/management/v1/principal-roles/service_admin/catalog-roles/difme -H "Authorization: Bearer $T" -H 'Content-Type: application/json' -d '{"catalogRole":{"name":"catalog_admin"}}'
+              curl -s -o /dev/null -w 'CATALOG_MANAGE_CONTENT -> catalog_admin: HTTP %{http_code}\n' -X PUT $P/api/management/v1/catalogs/difme/catalog-roles/catalog_admin/grants -H "Authorization: Bearer $T" -H 'Content-Type: application/json' -d '{"grant":{"type":"catalog","privilege":"CATALOG_MANAGE_CONTENT"}}'
+          resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { memory: 64Mi } }
