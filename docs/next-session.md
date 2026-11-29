@@ -157,6 +157,14 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 56 (46280408010, 2026-11-29; core,security,streaming,lakehouse): catalog job's wait never ended
+Timed out. polaris-catalog backed off until its 1200 s deadline, which deleted the pod and its log; dbt and the Flink
+archive still had no warehouse. Reproduced locally against apache/polaris:1.8.0: the job's readiness probe, an
+unauthenticated POST to /oauth/tokens, gets **HTTP 500** in 1.8, and the loop only accepted 2xx/4xx. Everything after
+it works on 1.8: token issued; catalog difme created (201) with the SeaweedFS endpoint, path style and stsUnavailable;
+catalog_admin assigned (201); CATALOG_MANAGE_CONTENT granted (201); /v1/config?warehouse=difme resolves. Fix: the job
+waits on the management port's /q/health/ready (200), and restartPolicy is Never, so a failed try's pod and log stay.
+
 ### Run 55 (46274502731, 2026-11-29; core,security,process,rails): green; TEE separation and LMK drill again
 Green. TEE separation ok (hsm keys refused to the notary's measurement: 403 PolicyDeny). LMK drill ok: rotate,
 store and rollback all with the same keys. Mojaloop cross-bank ok (10000 -> 9850). Card checkout runs through PH-EE

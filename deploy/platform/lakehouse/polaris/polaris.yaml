@@ -76,12 +76,12 @@ apiVersion: batch/v1
 kind: Job
 metadata: { name: polaris-catalog }
 spec:
-  backoffLimit: 20
+  backoffLimit: 6
   activeDeadlineSeconds: 1200
   template:
     metadata: { labels: { istio.io/dataplane-mode: ambient } }
     spec:
-      restartPolicy: OnFailure
+      restartPolicy: Never   # a failed try stays as a pod, so its log survives for the report (run 56 lost it)
       containers:
         - name: catalog
           image: curlimages/curl:8.11.1
@@ -94,10 +94,12 @@ spec:
               P=http://polaris:8181
               # Every call has a timeout and every wait is bounded and logged: run 54's attempt hung silently for 41 min.
               i=0
-              until c=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -X POST $P/api/catalog/v1/oauth/tokens); echo "$c" | grep -qE '^[24]'; do
-                i=$((i+1)); echo "waiting for polaris: token endpoint HTTP $c (try $i)"; [ $i -lt 60 ] || exit 1; sleep 5
+              # Polaris's readiness (management port). Not an unauthenticated token POST: 1.8 answers that with 500, so
+              # run 56's wait loop never ended (reproduced against apache/polaris:1.8.0; the calls below then give 201).
+              until c=$(curl -s -m 10 -o /dev/null -w '%{http_code}' http://polaris:8182/q/health/ready); [ "$c" = 200 ]; do
+                i=$((i+1)); echo "waiting for polaris: ready HTTP $c (try $i)"; [ $i -lt 60 ] || exit 1; sleep 5
               done
-              echo "polaris token endpoint answers HTTP $c"
+              echo "polaris ready"
               r=$(curl -s -m 20 -w '\n%{http_code}' $P/api/catalog/v1/oauth/tokens -u "$POLARIS_CREDENTIAL" -d grant_type=client_credentials -d scope=PRINCIPAL_ROLE:ALL)
               T=$(echo "$r" | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')
               [ -n "$T" ] || { echo "no token: HTTP $(echo "$r" | tail -1) $(echo "$r" | head -1 | head -c 200)"; exit 1; }
