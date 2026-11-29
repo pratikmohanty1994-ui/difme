@@ -258,6 +258,13 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
     # request to iso-adapter from that pod (bash /dev/tcp, no curl in the image).
     echo "  router env: $(kubectl -n rails exec deploy/hyperswitch -c router -- bash -c 'tr "\0" "\n" < /proc/1/environ | grep -E "DUMMYCONNECTOR|_PROXY|NO_PROXY" | sed "s/=.*KEY.*/=<redacted>/"' 2>&1 | tr '\n' ' ' | cut -c1-300)"
     echo "  router -> iso-adapter (tcp): $(timeout 20 kubectl -n rails exec deploy/hyperswitch -c router -- bash -c 'exec 3<>/dev/tcp/iso-adapter.rails.svc/8080 || exit 7; printf "GET /healthz HTTP/1.0\r\nHost: iso-adapter\r\n\r\n" >&3; timeout 8 head -c 120 <&3' 2>&1 | tr '\r\n' '  ' | cut -c1-200) (exit $?)"
+    # The router's request shape over raw TCP from its own container: HTTP/1.1 keep-alive POST with the key in
+    # Authorization. Time to the status line.
+    echo "  router -> iso-adapter (keep-alive POST): $(timeout 25 kubectl -n rails exec deploy/hyperswitch -c router -- env ACQ="$acq" bash -c '
+      b="{\"amount\":100,\"currency\":\"INR\",\"payment_method_data\":{\"card\":{\"number\":\"4375510000000007\",\"expiry_month\":\"12\",\"expiry_year\":\"2030\"}}}"
+      exec 3<>/dev/tcp/iso-adapter.rails.svc/8080 || exit 7; s=$(date +%s%N)
+      printf "POST /dummy-connector/payment HTTP/1.1\r\nHost: iso-adapter.rails.svc:8080\r\nAuthorization: %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: keep-alive\r\n\r\n%s" "$ACQ" ${#b} "$b" >&3
+      IFS= read -r -t 15 line <&3; echo "$line in $(( ($(date +%s%N)-s)/1000000 )) ms"' 2>&1 | tr -d '\r' | head -c 200)"
     # The test processor's calls land on DIFME's acquirer (iso-adapter -> ISO 8583 -> scheme-sim).
     # What the scheme decided (masked PANs): MTI, response code, state (run 31: a charge declined 05, cause unknown).
     kubectl -n rails port-forward svc/scheme-sim 18283:8080 >/dev/null 2>&1 & spf=$!; sleep 3

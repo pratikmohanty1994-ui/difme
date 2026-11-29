@@ -156,6 +156,15 @@ cluster run; if green, delete payment-hub.**
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 40 (46200731554, 2026-11-29)
+Green; Mojaloop ok. The acquirer auth fix works: the router's charge reached iso-adapter (200 in 4 ms), and the scheme
+authorised it (0200, 1 600 000, rc=00). The router still returned only at its 30 s timeout, so the worker saw "request
+timed out", and the probe payment hung 60 s. iso-adapter's reply is a normal HTTP/1.1 response with a Content-Length,
+and curl and raw sockets from the router's pod get replies at once, so the router process isn't acting on a reply that
+has arrived. Suspect: Hyperswitch's global reqwest client (a OnceCell static) shared by the actix workers, each on its
+own single-threaded runtime. Experiment: ROUTER__SERVER__WORKERS=1, plus a control from the router pod (an HTTP/1.1
+keep-alive POST with the Authorization key over raw TCP, timed to the status line).
+
 ### Run 39 (46195174148, 2026-11-28): cause found
 Green; Mojaloop ok. iso-adapter's new request log shows the router's connector call arriving
 ("<- POST /dummy-connector/payment len=330 proto=HTTP/1.1") and refused at once: "-> 401 in 4ms". Hyperswitch's
