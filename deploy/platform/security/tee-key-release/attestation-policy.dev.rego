@@ -408,16 +408,16 @@ container_uids_id := {"container_uids": container_uids} if {
 
 
 ##### DIFME development only (ADR-026): the emulated "sample" TEE. Its svn stands in for the security module's code
-##### measurement; affirmed only when it is a registered reference value (difme_hsm_measurement). Production policy
+##### measurement; affirmed only when it is a registered reference value (difme_tee_measurement). Production policy
 ##### omits these rules, so a software TEE can never be affirming there.
 executables := 2 if {
 	input.sample
-	input.sample.svn in query_reference_value("difme_hsm_measurement")
+	input.sample.svn in query_reference_value("difme_tee_measurement")
 }
 
 hardware := 2 if {
 	input.sample
-	input.sample.svn in query_reference_value("difme_hsm_measurement")
+	input.sample.svn in query_reference_value("difme_tee_measurement")
 }
 
 configuration := 2 if {

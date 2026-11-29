@@ -32,7 +32,7 @@ spec:
           env:
             - { name: NOTARY_NAME, value: notary-1 }
             - { name: NOTARY_KBS_URL, value: "http://trustee-kbs.security.svc:8080" }
-            - { name: NOTARY_TEE_SVN, value: "1" }        # emulated TEE: the measurement registered in Trustee (dev)
+            - { name: NOTARY_TEE_SVN, value: "2" }        # emulated TEE: the notary's measurement in Trustee (dev; hsm is 1)
             - { name: NOTARY_BOOTSTRAP_OPENBAO, value: "http://openbao.security.svc:8200" }
             - { name: NOTARY_LOG, value: /var/lib/notary/witness.log }
           ports: [{ containerPort: 8080 }]

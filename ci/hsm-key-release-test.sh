@@ -21,7 +21,7 @@ T=$(cat "$W/kbs/config/docker-compose/admin-token"); b64u() { base64 -w0 | tr '+
 adm() { curl -sf -o /dev/null -H "Authorization: Bearer $T" -H 'content-type: application/json' "$@"; }
 adm -d "{\"type\":\"rego\",\"policy_id\":\"default_cpu\",\"policy\":\"$(b64u <"$pol/attestation-policy.dev.rego")\"}" localhost:8080/kbs/v0/attestation-policy
 adm -d "{\"policy\":\"$(b64u <"$pol/resource-policy.rego")\"}" localhost:8080/kbs/v0/resource-policy
-adm -d "{\"version\":\"0.1.0\",\"type\":\"sample\",\"payload\":\"$(printf '{"difme_hsm_measurement":["1"]}' | base64 -w0)\"}" localhost:8080/kbs/v0/reference-value
+adm -d "{\"version\":\"0.1.0\",\"type\":\"sample\",\"payload\":\"$(printf '{"difme_tee_measurement":["1"]}' | base64 -w0)\"}" localhost:8080/kbs/v0/reference-value
 # OpenBao stand-in: Kubernetes login, then create-only writes under kbs/difme/hsm/*, stored into the KBS repository.
 cat >"$W/bao.py" <<P
 import http.server, json, urllib.request

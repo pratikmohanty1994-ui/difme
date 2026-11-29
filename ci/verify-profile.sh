@@ -297,6 +297,11 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
       done
     fi
   fi
+  # Per-resource separation in Trustee (informational): the hsm's keys must be refused to the notary's measurement.
+  if kubectl -n rails get deploy hsm >/dev/null 2>&1 && kubectl -n security get svc trustee-kbs >/dev/null 2>&1; then
+    echo "== tee resource separation"
+    timeout 200 bash ci/tee-separation-check.sh 2>&1 | cut -c1-300
+  fi
   # LMK rotation drill with the live Trustee KBS and OpenBao (informational; last, because it restarts the hsm 3x).
   if kubectl -n rails get deploy hsm >/dev/null 2>&1 && kubectl -n argocd get application card-security >/dev/null 2>&1; then
     echo "== security module LMK rotation drill"

@@ -42,8 +42,8 @@ get() { RUST_BACKTRACE=0 c get-resource --path difme/hsm/lmk 2>/dev/null | tail 
 c config set-attestation-policy --type rego --id default_cpu --policy-file "$pol/attestation-policy.dev.rego" >/dev/null
 c config set-resource-policy --policy-file "$pol/resource-policy.rego" >/dev/null
 [ -z "$(get)" ] && echo "ok: refused without a registered measurement" || { echo "FAIL: released without attestation"; exit 1; }
-c config set-sample-reference-value difme_hsm_measurement 1 >/dev/null
+c config set-sample-reference-value difme_tee_measurement 1 >/dev/null
 [ "$(get)" = "$lmk" ] && echo "ok: released to the attested TEE (matches OpenBao)" || { echo "FAIL: not released"; exit 1; }
-c config set-sample-reference-value difme_hsm_measurement 2 >/dev/null
+c config set-sample-reference-value difme_tee_measurement 2 >/dev/null
 [ -z "$(get)" ] && echo "ok: refused after the measurement changed" || { echo "FAIL: released to a changed build"; exit 1; }
 echo PASS
