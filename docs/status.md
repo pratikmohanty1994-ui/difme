@@ -1,8 +1,31 @@
 # Status and next steps
 
-Updated 2026-11-22 (late). **Start with docs/next-session.md** (handoff: A–F status, open asks, everything pending), then this file and CONTRIBUTING.md.
+Updated 2026-11-29. **Start with docs/next-session.md** (handoff: A–F status, open asks, everything pending), then this file and CONTRIBUTING.md.
 
 ## Where things stand
+**2026-11-29 (cluster runs 22-48):**
+- **Rails on PH-EE (D3):** card checkout works end to end on PH-EE: DifmeCardCheckout → rails-worker → Hyperswitch →
+  acquirer → scheme → Tazama → capture or review. Accounts are opened via DifmeOpenAccount, and escrow moves as PH-EE
+  on-us transfers. The interim Temporal payment hub is retired (96ba31de).
+- **Hyperswitch fixes:** the router is built at opt-level 1, with telemetry off when no collector exists. The acquirer
+  reads the connector key from the Authorization header, and the seeded cards are Luhn-valid.
+- **Tazama:** it evaluates payments and the ACS's 3-D Secure pain.001; TMS routing, the typology processor and the
+  adjudicator are patched.
+- **Gating checks:** the Mojaloop cross-bank and Tazama end-to-end checks now fail a run when they fail.
+- **Kyverno:** the admission controller gets 1 GiB, since the new runner image's kernel 7.0 OOM-killed it.
+
+**Open:**
+- **Capture on the cluster:** see a capture after a NALT verdict there; the test partners trip the velocity rules.
+- **Held card payments:** owner decision; Hyperswitch's test processor captures at authorisation, so a held payment is
+  already charged.
+- **Lakehouse:** the scale-to-zero run (run 48).
+- **Fraud scorer:** add it to the fraud runs.
+- **Full run:** one run with all profiles.
+- **Keys and cards:** OpenBao unseal and third-party keys into the TEE; Trustee per-resource separation; Mojaloop GET
+  /transfers; Hyperswitch network-token tokenise → fetch; ACS app push and 3DS device data; the LMK drill; card-issuer
+  credit features.
+- **Edge app:** the Tauri UI.
+
 ## Pending for completion (2026-11-22)
 **Done 2026-11-22 (later):** Hyperswitch image built and signed for both platforms (memory: `-j 1`, router opt-level 0;
 arm64: LLD linker); payment hub fraud check on Tazama before capture (verified against the real pipeline: INTERDICT);
@@ -21,8 +44,8 @@ manifests (PH-EE, Mojaloop); retire the interim Temporal hub.
 **Cluster (2026-11-23):** **all 14 profiles converge together** (run 45259101257: core, security, streaming, process, rails, fraud, observability, hub, backoffice, streaming-extra, lakehouse, lakehouse-extra, ml, platform-ops; memory requests halved on CI). Earlier (run 45173832405) core, streaming, security, rails and fraud converged: card security on attested keys (Trustee, hsm), Keycloak, Fineract, Hyperswitch, PH-EE, Tazama incl. D02.
 **Needs Actions runs:** a green all-profiles run with the fixes from run 13 (hub-mode partner card, summary step); dbt lineage smoke (crash-looped in run 13); ml + fraud scorer and the FAIL path
 on a cluster; dbt lineage; dev memory halving; scale-to-zero decision after run 5.
-**PDF gaps:** §5.1 edge app, §13 deployment scenarios, the rest of the §5.2 QUIC hub; README coverage matrix paths and
-a status column.
+**PDF gaps:** §5.1 edge app (the Tauri UI). Since done: §13 deployment scenarios (built), the §5.2 hub remainder, and
+the README coverage matrix paths and status column (all 74 paths checked against git, 2026-11-29).
 **Owner:** revoke the token pasted in the previous session; archive `pratikmohanty1294/difme`; Codespaces idle timeout
 30 min and delete when idle; retry the free arm64 VM.
 
