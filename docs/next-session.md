@@ -157,6 +157,18 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 55 (46274502731, 2026-11-29; core,security,process,rails): green; TEE separation and LMK drill again
+Green. TEE separation ok (hsm keys refused to the notary's measurement: 403 PolicyDeny). LMK drill ok: rotate,
+store and rollback all with the same keys. Mojaloop cross-bank ok (10000 -> 9850). Card checkout runs through PH-EE
+(charge succeeded; tazama-check "fraud UNKNOWN -> review" because fraud isn't in a rails run). Live buy "no award"
+is the known bid-window flake. Open, both fixed after the run:
+- **Inbound Mojaloop leg:** the SDK refused amount "1.20" (FSPIOP amounts have no trailing zeros). The check now
+  sends "1.2". So the D4 transfer-state check (it runs after inbound) didn't run yet.
+- **Network tokens:** the saved card came back "setup_future_usage: on_session", 0 tokenisations, and the off-session
+  charge got 400. Hyperswitch downgrades off_session to on_session unless the connector is a card mandate connector
+  (authorize_flow.rs). Fix: stripe_test added to mandates.supported_payment_methods.card.{credit,debit} and to
+  network_transaction_id_supported_connectors (env overrides, upstream lists kept).
+
 ### Run 54 (46265776290 attempt 2, 2026-11-29; core,security,streaming,lakehouse): Polaris up, catalog job hung
 Attempt 1 never got a cluster: port 443 was already taken on the runner. Attempt 2: the polaris-bootstrap init container
 fixed the schema, and Polaris 1.8 started and synced. But job polaris-catalog sat "Running" for 41 min, its wait

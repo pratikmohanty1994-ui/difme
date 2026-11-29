@@ -215,6 +215,12 @@ def run(flux_auth):
     return 0 if ok else 1
 
 
+def fspiop_amount(minor):
+    """FSPIOP amount: no trailing zeros in the fraction ("1.2", not "1.20"; run 55's SDK answered 400 to "1.20")."""
+    whole, frac = divmod(minor, 100)
+    return f"{whole}.{frac:02d}".rstrip("0").rstrip(".")
+
+
 def inbound(start):
     """The other direction (informational): the other bank pays a DIFME party. The switch looks up MSISDN
     919800000001 at DIFME (PH-EE PayeePartyLookup -> Fineract interop party), quotes (PayeeQuoteTransfer) and transfers;
@@ -230,7 +236,7 @@ def inbound(start):
     code, r = call("POST", f"http://127.0.0.1:{SDK}/transfers", {
         "homeTransactionId": uuid.uuid4().hex, "from": {"idType": "MSISDN", "idValue": PAYER_OTHER_MSISDN},
         "to": {"idType": "MSISDN", "idValue": PAYEE_DIFME_MSISDN}, "amountType": "SEND", "currency": "INR",
-        "amount": f"{INBOUND_MINOR / 100:.2f}", "transactionType": "TRANSFER", "note": "cluster inbound check"})
+        "amount": fspiop_amount(INBOUND_MINOR), "transactionType": "TRANSFER", "note": "cluster inbound check"})
     state = r.get("currentState") if isinstance(r, dict) else None
     err = (r.get("lastError") or r.get("transferState") or {}) if isinstance(r, dict) else r
     print(f"  mojaloop inbound: other bank -> DIFME transfer: HTTP {code} state {state} {'' if state == 'COMPLETED' else str(err)[:300]}")
