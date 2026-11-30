@@ -106,6 +106,23 @@ func (v *Vault) Cryptogram(token, requestor string, amountMinor int64) (string, 
 	return fmt.Sprintf("TAVV:%s:%d", mac(t, amountMinor, atc), atc), nil
 }
 
+// Resolve returns the card number behind an active token for its requestor, without a cryptogram: for a payment whose
+// credential another check already proved (the VIC role's one-time 3-digit code, ADR-030).
+func (v *Vault) Resolve(token, requestor string) (string, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	t, ok := v.tokens[token]
+	switch {
+	case !ok:
+		return "", ErrUnknown
+	case t.Status != "ACTIVE":
+		return "", ErrNotActive
+	case t.Requestor != requestor:
+		return "", ErrDomain
+	}
+	return t.PAN, nil
+}
+
 // Detokenize checks a token payment (status, requestor, cryptogram, counter) and returns the card number. A counter
 // is accepted once and must be newer than the last accepted one.
 func (v *Vault) Detokenize(token, requestor string, amountMinor int64, cryptogram string) (string, error) {

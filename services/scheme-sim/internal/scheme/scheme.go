@@ -88,6 +88,7 @@ type AgentInfo struct {
 	InstructionID string
 	Transaction   string // HUMAN_PRESENT | HUMAN_NOT_PRESENT | MACHINE
 	Intent        string // the mandate's description
+	Verified      bool   // the credential itself was the proof (a one-time code): the token vault checks no cryptogram
 }
 
 // TokenRequestorAIAgent is the token requestor type of a token requested by an AI agent.
@@ -271,7 +272,11 @@ func (n *Network) authorise(req *iso8583.Message, mti string) *Txn {
 				requestor = info.Requestor
 			}
 		}
-		if tokenErr == nil {
+		switch {
+		case tokenErr != nil:
+		case t.agent != nil && t.agent.Verified: // a one-time code, checked by the VIC role: status and requestor only
+			real, tokenErr = n.Tokens.Resolve(pan, requestor)
+		default:
 			real, tokenErr = n.Tokens.Detokenize(pan, requestor, amount, wire.Get(req, 48))
 		}
 		if tokenErr == nil {

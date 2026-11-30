@@ -33,10 +33,15 @@ const (
 	MaxTokensPerConsumer      = 50
 	CryptogramLifetime        = 72 * time.Hour
 	MaxCryptogramsPer24h      = 15
-	ReauthAfter               = 7 * 24 * time.Hour
-	DefaultInstructionExpiry  = 30 * 24 * time.Hour
-	MaxYearlyRecurrence       = 5 * 365 * 24 * time.Hour
-	OpenSourceAgentID         = "11111111111" // [VIC-API] agents without a registered signing key
+	// The one-time 3-digit code (DYNAMIC_CARD_SECURITY_CODE, browser channel, ADR-030): typed into a merchant's card
+	// form with the token number and expiry; valid for one purchase, for a shorter time, and a few wrong codes on a
+	// token void its outstanding codes (a 3-digit space can't take guessing).
+	DynamicCodeLifetime      = 24 * time.Hour
+	MaxWrongDynamicCodes     = 3
+	ReauthAfter              = 7 * 24 * time.Hour
+	DefaultInstructionExpiry = 30 * 24 * time.Hour
+	MaxYearlyRecurrence      = 5 * 365 * 24 * time.Hour
+	OpenSourceAgentID        = "11111111111" // [VIC-API] agents without a registered signing key
 )
 
 // Purchase types [VIC-API].

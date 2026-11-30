@@ -362,3 +362,64 @@ func TestApprovedPurchaseCompletesTheMandate(t *testing.T) {
 		t.Fatalf("after an approved purchase the one-off mandate is completed: %d", c)
 	}
 }
+
+// The browser channel (ADR-030): the agent asks for a one-time 3-digit code instead of a cryptogram, types token,
+// expiry and code into the merchant's card form, and the scheme checks the code at authorisation (field 48 "CVV2:nnn").
+func TestOneTimeCodeForACardForm(t *testing.T) {
+	w := newWorld(t)
+	tok, a := w.enrolled("4375510000000015", "cons-1")
+	shop := map[string]any{"declineThreshold": map[string]string{"amount": "500.00", "currencyCode": "INR"},
+		"effectiveUntilTime": w.now.Add(7 * 24 * time.Hour).Unix(), "preferredMerchantName": "Shop"}
+	first := txn("c1", "Shop", "100.00")
+	first["dynamicDataType"] = vic.DynamicCode
+	code, out := w.instruction(tok, a, shop, first)
+	if code != 200 {
+		t.Fatalf("instruction: %d %v", code, out)
+	}
+	id := out["instructionId"].(string)
+	token, c1 := cred(out)
+	dd := out["payload"].(map[string]any)["dynamicData"].(map[string]any)
+	if len(c1) != 3 || dd["dynamicDataType"] != vic.DynamicCode || int64(dd["dynamicDataExpiration"].(float64)) != w.now.Add(vic.DynamicCodeLifetime).Unix() {
+		t.Fatalf("one-time code payload %v", dd)
+	}
+	info, bound, err := w.svc.AgentAuthorize(token, "CVV2:"+c1, "Shop", "", 10000)
+	if !bound || err != nil || !info.Verified || info.Transaction != "HUMAN_NOT_PRESENT" {
+		t.Fatalf("code at authorisation: %v %v %+v", bound, err, info)
+	}
+	if _, bound, err := w.svc.AgentAuthorize(token, "CVV2:"+c1, "Shop", "", 10000); !bound || err == nil {
+		t.Fatal("a one-time code was accepted twice")
+	}
+	// guessing: three codes never issued void the outstanding ones
+	more := func(ref string) string {
+		td := txn(ref, "Shop", "10.00")
+		td["dynamicDataType"] = vic.DynamicCode
+		_, c := cred(w.ok("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"),
+			"transactionData": td, "clientReferenceId": "ref-" + ref}))
+		return c
+	}
+	c2 := more("c2")
+	wrong := 0
+	for g := 0; wrong < vic.MaxWrongDynamicCodes; g++ {
+		guess := fmt.Sprintf("%03d", g)
+		if guess == c1 || guess == c2 {
+			continue
+		}
+		if _, bound, err := w.svc.AgentAuthorize(token, "CVV2:"+guess, "Shop", "", 1000); !bound || err == nil {
+			t.Fatalf("wrong code %s: bound=%v err=%v", guess, bound, err)
+		}
+		wrong++
+	}
+	if _, _, err := w.svc.AgentAuthorize(token, "CVV2:"+c2, "Shop", "", 1000); err == nil {
+		t.Fatal("an outstanding code survived three wrong guesses")
+	}
+	// a fresh code works again, and the cryptogram channel is untouched
+	if _, _, err := w.svc.AgentAuthorize(token, "CVV2:"+more("c3"), "Shop", "", 1000); err != nil {
+		t.Fatalf("fresh code after lockout: %v", err)
+	}
+	bad := txn("c4", "Shop", "1.00")
+	bad["dynamicDataType"] = "STATIC"
+	if code, _ := w.call("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"),
+		"transactionData": bad, "clientReferenceId": "ref-c4"}); code != 400 {
+		t.Fatalf("unknown dynamicDataType: %d", code)
+	}
+}

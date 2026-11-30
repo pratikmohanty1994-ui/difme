@@ -4,6 +4,7 @@ import (
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
@@ -12,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"math/big"
 	"strconv"
 	"strings"
 	"time"
@@ -59,7 +61,16 @@ type TransactionData struct {
 	TransactionReferenceIDType string      `json:"transactionReferenceIdType,omitempty"`
 	DeliveryMethod             string      `json:"deliveryMethod,omitempty"`
 	MandateReferenceData       *MandateRef `json:"mandateReferenceData,omitempty"`
+	// DynamicDataType (DIFME extension; Visa's request field for it is not public) asks for the kind of credential:
+	// CARD_APPLICATION_CRYPTOGRAM_SHORT_FORM (default: a TAVV, API channel) or DYNAMIC_CARD_SECURITY_CODE (a one-time
+	// 3-digit code for a card form, browser channel).
+	DynamicDataType string `json:"dynamicDataType,omitempty"`
 }
+
+const (
+	DynamicCryptogram = "CARD_APPLICATION_CRYPTOGRAM_SHORT_FORM"
+	DynamicCode       = "DYNAMIC_CARD_SECURITY_CODE"
+)
 
 // UnixTime is Unix seconds sent as a JSON number or, as Visa's toolkit does, a string.
 type UnixTime int64
@@ -173,8 +184,9 @@ type instruction struct {
 
 type credential struct {
 	Token    string
-	byCrypto map[string]*binding
-	issued   []time.Time // for the 15-per-24h limit
+	byCrypto map[string]*binding // by field-48 value: "TAVV:…" for a cryptogram, "CVV2:nnn" for a one-time code
+	issued   []time.Time         // for the 15-per-24h limit
+	wrong    int                 // wrong one-time codes presented since the last right one
 }
 
 type binding struct {
@@ -186,6 +198,7 @@ type binding struct {
 	Currency                         string
 	Expires                          time.Time
 	Used                             bool
+	Code                             bool // a one-time 3-digit code (no cryptogram for the token vault to check)
 }
 
 type agentKey struct {
@@ -531,6 +544,14 @@ func (s *Service) issue(in *instruction, t *provisionedToken, td TransactionData
 	if td.TransactionReferenceIDType != "" && td.TransactionReferenceIDType != "ENCRYPTED" {
 		return nil, invalid("transactionReferenceIdType must be ENCRYPTED")
 	}
+	code := false
+	switch td.DynamicDataType {
+	case "", DynamicCryptogram:
+	case DynamicCode:
+		code = true
+	default:
+		return nil, invalid("transactionData.dynamicDataType must be " + DynamicCryptogram + " or " + DynamicCode)
+	}
 	amt, ok := minor(td.TransactionAmount.TransactionAmount)
 	if !ok || amt <= 0 {
 		return nil, invalid("transactionData.transactionAmount.transactionAmount")
@@ -596,9 +617,17 @@ func (s *Service) issue(in *instruction, t *provisionedToken, td TransactionData
 	if len(c.issued) >= MaxCryptogramsPer24h {
 		return nil, declined("CRYPTOGRAM_LIMIT", "15 cryptograms per token in 24 hours")
 	}
-	s.mu.Unlock() // the TAVV comes from the security module (a network call)
-	crypto, err := s.vault.Cryptogram(t.Token, t.Requestor, amt)
-	s.mu.Lock()
+	var crypto string
+	var err error
+	lifetime, dtype := CryptogramLifetime, DynamicCryptogram
+	if code {
+		lifetime, dtype = DynamicCodeLifetime, DynamicCode
+		crypto, err = c.newCode(now)
+	} else {
+		s.mu.Unlock() // the TAVV comes from the security module (a network call)
+		crypto, err = s.vault.Cryptogram(t.Token, t.Requestor, amt)
+		s.mu.Lock()
+	}
 	if _, dup := in.Txns[td.TransactionReferenceID]; dup { // a concurrent request with the same reference won
 		return nil, invalid("transactionReferenceId must be unique per instruction")
 	}
@@ -607,7 +636,7 @@ func (s *Service) issue(in *instruction, t *provisionedToken, td TransactionData
 	}
 	c.issued = append(c.issued, now)
 	c.byCrypto[crypto] = &binding{InstructionID: in.ID, MandateID: m.MandateID, TxnRef: td.TransactionReferenceID, Requestor: in.Requestor, Transaction: agentTransaction(in.PurchaseType), Intent: intent(m), MerchantName: td.MerchantName,
-		MerchantID: td.MerchantID, AmountMinor: amt, Currency: in.Currency, Expires: now.Add(CryptogramLifetime)}
+		MerchantID: td.MerchantID, AmountMinor: amt, Currency: in.Currency, Expires: now.Add(lifetime), Code: code}
 	in.Txns[td.TransactionReferenceID] = &txn{MandateID: m.MandateID, AmountMinor: amt, Status: "ISSUED"}
 	if p != "" {
 		m.periods[p] = true
@@ -623,7 +652,7 @@ func (s *Service) issue(in *instruction, t *provisionedToken, td TransactionData
 	return map[string]any{"network": "visa", "panLastFour": t.Last4, "panExpirationMonth": t.ExpMonth, "panExpirationYear": t.ExpYear,
 		"paymentAccountReference": s.par(t),
 		"token":                   map[string]any{"paymentToken": t.Token, "tokenExpirationMonth": t.ExpMonth, "tokenExpirationYear": t.ExpYear, "eci": "07"},
-		"dynamicData":             map[string]any{"dynamicDataValue": crypto, "dynamicDataType": "CARD_APPLICATION_CRYPTOGRAM_SHORT_FORM", "dynamicDataExpiration": now.Add(CryptogramLifetime).Unix()},
+		"dynamicData":             map[string]any{"dynamicDataValue": strings.TrimPrefix(crypto, "CVV2:"), "dynamicDataType": dtype, "dynamicDataExpiration": now.Add(lifetime).Unix()},
 		"mandateId":               m.MandateID, "transactionReferenceId": td.TransactionReferenceID}, nil
 }
 
@@ -733,13 +762,28 @@ func (s *Service) Authorize(token, cryptogram, merchantName, merchantID string, 
 	}
 	b, ok := c.byCrypto[cryptogram]
 	if !ok {
+		if strings.HasPrefix(cryptogram, "CVV2:") && c.outstandingCodes(s.cfg.Now()) > 0 {
+			// a card-form payment on an agent token with a code that was never issued: count it, and after
+			// MaxWrongDynamicCodes void every outstanding code on the token (the agent asks for a new one)
+			if c.wrong++; c.wrong >= MaxWrongDynamicCodes {
+				for _, x := range c.byCrypto {
+					if x.Code {
+						x.Used = true
+					}
+				}
+				log.Printf("vic: %d wrong one-time codes on token ...%s: its outstanding codes are void", c.wrong, token[len(token)-4:])
+				c.wrong = 0
+				return nil, fmt.Errorf("too many wrong one-time codes: outstanding codes void")
+			}
+			return nil, fmt.Errorf("one-time code not issued for this token")
+		}
 		return nil, ErrNotBound
 	}
 	switch {
 	case b.Used:
 		return nil, fmt.Errorf("VIC credential already used or cancelled")
 	case s.cfg.Now().After(b.Expires):
-		return nil, fmt.Errorf("VIC cryptogram expired (72 h)")
+		return nil, fmt.Errorf("VIC credential expired")
 	case amountMinor > b.AmountMinor:
 		return nil, fmt.Errorf("amount %d above the credential's %d", amountMinor, b.AmountMinor)
 	case b.MerchantID != "" && merchantID != "" && b.MerchantID != merchantID:
@@ -748,6 +792,9 @@ func (s *Service) Authorize(token, cryptogram, merchantName, merchantID string, 
 		return nil, fmt.Errorf("merchant %q is not the credential's %q", merchantName, b.MerchantName)
 	}
 	b.Used = true
+	if b.Code {
+		c.wrong = 0
+	}
 	if in, ok := s.instr[b.InstructionID]; ok {
 		if x, ok := in.Txns[b.TxnRef]; ok && x.Status == "ISSUED" {
 			x.Status = TxnPending // the merchant presented it; the agent confirms the outcome
@@ -767,7 +814,34 @@ func (s *Service) AgentAuthorize(token, cryptogram, merchantName, merchantID str
 	if err != nil {
 		return scheme.AgentInfo{}, true, err
 	}
-	return scheme.AgentInfo{Requestor: b.Requestor, InstructionID: b.InstructionID, Transaction: b.Transaction, Intent: b.Intent}, true, nil
+	return scheme.AgentInfo{Requestor: b.Requestor, InstructionID: b.InstructionID, Transaction: b.Transaction, Intent: b.Intent, Verified: b.Code}, true, nil
+}
+
+// newCode draws a one-time 3-digit code not outstanding on this token. Caller holds s.mu.
+func (c *credential) newCode(now time.Time) (string, error) {
+	if c.outstandingCodes(now) >= 900 {
+		return "", fmt.Errorf("no free one-time code on this token")
+	}
+	for {
+		n, err := rand.Int(rand.Reader, big.NewInt(1000))
+		if err != nil {
+			return "", err
+		}
+		k := fmt.Sprintf("CVV2:%03d", n.Int64())
+		if b, taken := c.byCrypto[k]; !taken || b.Used || now.After(b.Expires) {
+			return k, nil
+		}
+	}
+}
+
+func (c *credential) outstandingCodes(now time.Time) int {
+	n := 0
+	for _, b := range c.byCrypto {
+		if b.Code && !b.Used && !now.After(b.Expires) {
+			n++
+		}
+	}
+	return n
 }
 
 // agentTransaction: a purchase the cardholder confirmed in session (HITL) is human present; within a mandate,

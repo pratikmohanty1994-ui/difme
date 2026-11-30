@@ -48,6 +48,7 @@ var (
 	limit    = flag.String("limit", "500.00", "mandate declineThreshold")
 	currency = flag.String("currency", "INR", "currency")
 	purchase = flag.String("purchase-type", "PURCHASE_AUTONOMOUS", "PURCHASE_HITL | PURCHASE_AUTONOMOUS")
+	dynamic  = flag.String("dynamic-data-type", "", "CARD_APPLICATION_CRYPTOGRAM_SHORT_FORM (default; API channel) | DYNAMIC_CARD_SECURITY_CODE (one-time 3-digit code; browser channel)")
 )
 
 func main() {
@@ -154,7 +155,7 @@ func run() (map[string]any, error) {
 		"mandates": []any{map[string]any{"preferredMerchantName": *merchant, "description": "cluster check purchase",
 			"declineThreshold": map[string]string{"amount": *limit, "currencyCode": *currency}, "effectiveUntilTime": time.Now().Add(24 * time.Hour).Unix()}},
 		"transactionData": map[string]any{"merchantName": *merchant, "merchantId": *mid, "merchantUrl": "https://shop.difme.local", "transactionReferenceId": txRef,
-			"transactionAmount": map[string]string{"transactionAmount": *amount, "transactionCurrencyCode": *currency}},
+			"transactionAmount": map[string]string{"transactionAmount": *amount, "transactionCurrencyCode": *currency}, "dynamicDataType": *dynamic},
 		"clientReferenceId": ref, "appInstance": map[string]any{"userAgent": "vic-agent", "applicationName": "DIFME cluster check"}})
 	if err != nil {
 		return nil, err
@@ -162,7 +163,7 @@ func run() (map[string]any, error) {
 	p := res["payload"].(map[string]any)
 	tk, dd := p["token"].(map[string]any), p["dynamicData"].(map[string]any)
 	return map[string]any{"instructionId": res["instructionId"], "transactionReferenceId": txRef, "token": tk["paymentToken"], "tokenExpirationMonth": tk["tokenExpirationMonth"],
-		"tokenExpirationYear": tk["tokenExpirationYear"], "cryptogram": dd["dynamicDataValue"], "eci": tk["eci"], "panLastFour": p["panLastFour"],
+		"tokenExpirationYear": tk["tokenExpirationYear"], "cryptogram": dd["dynamicDataValue"], "dynamicDataType": dd["dynamicDataType"], "eci": tk["eci"], "panLastFour": p["panLastFour"],
 		"paymentAccountReference": p["paymentAccountReference"]}, nil
 }
 

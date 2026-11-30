@@ -9,6 +9,7 @@ import (
 type fakeVIC struct {
 	crypto string
 	used   bool
+	code   bool // the credential is a one-time code (Verified: no cryptogram for the token vault)
 }
 
 func (f *fakeVIC) AgentAuthorize(_, cryptogram, _, merchantID string, amount int64) (AgentInfo, bool, error) {
@@ -22,7 +23,7 @@ func (f *fakeVIC) AgentAuthorize(_, cryptogram, _, merchantID string, amount int
 		return AgentInfo{}, true, errors.New("outside the instruction")
 	}
 	f.used = true
-	return AgentInfo{Requestor: "AGENTPSP01", InstructionID: "vin_test", Transaction: "HUMAN_NOT_PRESENT", Intent: "running shoes at Nike"}, true, nil
+	return AgentInfo{Requestor: "AGENTPSP01", InstructionID: "vin_test", Transaction: "HUMAN_NOT_PRESENT", Intent: "running shoes at Nike", Verified: f.code}, true, nil
 }
 
 // An agent credential is the agent PSP's token (requestor AGENTPSP01) presented by a merchant under its own id: the
@@ -68,5 +69,31 @@ func TestIssuerSeesTheAgentTransaction(t *testing.T) {
 	if len(f.got) != 1 || f.got[0].TokenRequestorType != TokenRequestorAIAgent || f.got[0].AgentTransaction != "HUMAN_NOT_PRESENT" ||
 		f.got[0].OrderIntent != "running shoes at Nike" || f.got[0].PAN != "5299990000000017" {
 		t.Fatalf("issuer request %+v", f.got)
+	}
+}
+
+// The browser channel: the merchant's card form sends the agent PSP's token number with a one-time code in the CVV2
+// position. The VIC role proves the code, so the token vault checks status and requestor only (no TAVV).
+func TestOneTimeCodeTakesThePlaceOfTheCryptogram(t *testing.T) {
+	n := newNet(t)
+	tok, _ := n.Tokens.Provision("4375510000000001", "AGENTPSP01")
+	n.VIC = &fakeVIC{crypto: "CVV2:417", code: true}
+	code, pan := send(t, n, authReq(t, tok.Number, "MERCHANT02", 25_000, "CVV2:417"))
+	if code != Approved || pan != tok.Number {
+		t.Fatalf("one-time code at its merchant: %s", code)
+	}
+	if code, _ := send(t, n, authReq(t, tok.Number, "MERCHANT02", 25_000, "CVV2:417")); code == Approved {
+		t.Fatal("a one-time code was accepted twice")
+	}
+	// a code the VIC role does not know falls to the token vault, which wants a cryptogram: declined
+	n.VIC = &fakeVIC{crypto: "CVV2:417", code: true}
+	if code, _ := send(t, n, authReq(t, tok.Number, "MERCHANT02", 25_000, "CVV2:999")); code == Approved {
+		t.Fatal("an unknown code was approved")
+	}
+	// a suspended token stays declined even with a good code
+	_ = n.Tokens.SetStatus(tok.Number, "SUSPENDED")
+	n.VIC = &fakeVIC{crypto: "CVV2:418", code: true}
+	if code, _ := send(t, n, authReq(t, tok.Number, "MERCHANT02", 25_000, "CVV2:418")); code == Approved {
+		t.Fatal("approved on a suspended token")
 	}
 }

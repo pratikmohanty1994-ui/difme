@@ -8,6 +8,8 @@
    connector (patch hyperswitch/0001) -> DIFME's acquirer -> the scheme, which checks the credential against its
    instruction (merchant, amount, single use), detokenises it under the agent PSP's requestor and marks it agent-initiated.
 3. The same credential again must be refused (one-time).
+4. Browser channel: a one-time 3-digit code (DYNAMIC_CARD_SECURITY_CODE) instead of a cryptogram, charged as an
+   ordinary card (token number, expiry, code as CVC) the way an agent fills a merchant's card form; again once only.
 Evidence: Hyperswitch's answers and the scheme's transaction log (agent "VIC <instruction>"). Informational: exits 0
 unless something can't be reached at all. Needs the merchant to exist (ci/hyperswitch-nt-check.py runs first)."""
 import base64
@@ -55,14 +57,43 @@ def call(method, url, body=None, headers=None):
         return 0, {"raw": str(e)}
 
 
-def main():
+def agent(*extra):
     r = kubectl("-n", "rails", "exec", "deploy/scheme-sim", "-c", "scheme-sim", "--", "/usr/local/bin/vic-agent",
                 "-scheme", "http://127.0.0.1:8080", "-merchant", "DIFME marketplace", "-merchant-id", "HYPERSWITCH",
-                "-amount", "125.00", "-limit", "500.00", "-currency", "INR")
+                "-amount", "125.00", "-limit", "500.00", "-currency", "INR", *extra)
     if r.returncode != 0:
         print(f"  vic: vic-agent failed: {(r.stderr or r.stdout).strip()[-300:]}")
+        return None
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+def browser_channel(key):
+    """The agent types the token number, its expiry and the one-time code into the merchant's card form."""
+    cred = agent("-consumer", "check-consumer-browser", "-dynamic-data-type", "DYNAMIC_CARD_SECURITY_CODE")
+    if not cred:
+        return False
+    print(f"  vic: one-time code for instruction {cred['instructionId']}: token ...{cred['token'][-4:]}, "
+          f"{cred.get('dynamicDataType')}, {len(str(cred['cryptogram']))} digits")
+    body = {"amount": 12500, "currency": "INR", "confirm": True, "capture_method": "automatic", "payment_method": "card",
+            "payment_method_type": "credit", "authentication_type": "no_three_ds", "description": "agent purchase (card form)",
+            "payment_method_data": {"card": {"card_number": cred["token"], "card_exp_month": cred["tokenExpirationMonth"],
+                                             "card_exp_year": cred["tokenExpirationYear"], "card_holder_name": "Agent Buyer",
+                                             "card_cvc": cred["cryptogram"]}}}
+    code, p = call("POST", f"http://127.0.0.1:{PORT}/payments", body, {"api-key": key})
+    ok = code == 200 and isinstance(p, dict) and p.get("status") == "succeeded"
+    print(f"  vic: card form with the one-time code -> HTTP {code} {p.get('status') if isinstance(p, dict) else ''} "
+          f"{'' if ok else str({k: p.get(k) for k in ('error_code', 'error_message', 'error') if isinstance(p, dict) and p.get(k)})[:240]}")
+    code2, p2 = call("POST", f"http://127.0.0.1:{PORT}/payments", dict(body, description="replay (card form)"), {"api-key": key})
+    refused = not (code2 == 200 and isinstance(p2, dict) and p2.get("status") == "succeeded")
+    print(f"  vic: the same code again -> HTTP {code2} {p2.get('status') if isinstance(p2, dict) else ''}: "
+          f"{'refused (one-time)' if refused else 'ACCEPTED (should not be)'}")
+    return ok and refused
+
+
+def main():
+    cred = agent()
+    if not cred:
         return 0
-    cred = json.loads(r.stdout.strip().splitlines()[-1])
     print(f"  vic: credential for instruction {cred['instructionId']}: token ...{cred['token'][-4:]}, card ...{cred['panLastFour']}, "
           f"PAR {cred.get('paymentAccountReference', '')[:8]}..., eci {cred['eci']}")
     adm = base64.b64decode(kubectl("-n", "rails", "get", "secret", "hyperswitch", "-o", "jsonpath={.data.admin-api-key}").stdout or b"").decode()
@@ -88,14 +119,15 @@ def main():
         print(f"  vic: the same credential again -> HTTP {code2} {p2.get('status') if isinstance(p2, dict) else ''}: "
               f"{'refused (one-time)' if replay_refused else 'ACCEPTED (should not be)'}")
         code, txns = call("GET", f"http://127.0.0.1:{SCHEME}/v1/transactions?limit=20")
-        agent = [t for t in (txns if isinstance(txns, list) else txns.get("transactions", []) if isinstance(txns, dict) else [])
+        marked = [t for t in (txns if isinstance(txns, list) else txns.get("transactions", []) if isinstance(txns, dict) else [])
                  if str(t.get("agent", "")).startswith("VIC ")]
-        if agent:
-            t = agent[0]
+        if marked:
+            t = marked[0]
             print(f"  vic: scheme: {t.get('mti')} {t.get('pan')} {t.get('amountMinor')} rc={t.get('responseCode')} agent={t.get('agent')}")
         else:
             print(f"  vic: scheme: no agent-marked transaction in the last 20 (HTTP {code})")
-        print(f"  vic: {'ok' if ok and replay_refused and agent else 'FAILED (informational)'}")
+        print(f"  vic: {'ok' if ok and replay_refused and marked else 'FAILED (informational)'}")
+        print(f"  vic: browser channel {'ok' if browser_channel(key) else 'FAILED (informational)'}")
     finally:
         hs.terminate()
         sc.terminate()
