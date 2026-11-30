@@ -168,6 +168,18 @@ func (s *Service) Handler(apiKey string) http.Handler {
 		return map[string]any{"agentId": q.AgentID, "keyId": q.KeyID, "status": "REGISTERED"}, nil
 	})
 
+	// Message-level encryption: the token requestor's key for its credentials
+	h("POST /vars/v1/requestors/{id}/encryption-keys", func(r *http.Request, b []byte) (any, *Error) {
+		var q struct{ KeyID, PublicKey string }
+		if e := decode(b, &q); e != nil {
+			return nil, e
+		}
+		if e := s.RegisterEncryptionKey(r.PathValue("id"), q.KeyID, q.PublicKey); e != nil {
+			return nil, e
+		}
+		return map[string]any{"externalClientId": r.PathValue("id"), "keyId": q.KeyID, "status": "REGISTERED"}, nil
+	})
+
 	// VIC
 	h("POST /vacp/v2/credentials-for-instruction", func(_ *http.Request, b []byte) (any, *Error) {
 		var q InstructionRequest

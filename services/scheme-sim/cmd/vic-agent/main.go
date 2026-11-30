@@ -14,6 +14,7 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
@@ -31,6 +32,8 @@ import (
 
 	"github.com/go-webauthn/webauthn/protocol/webauthncbor"
 	"github.com/go-webauthn/webauthn/protocol/webauthncose"
+
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/ntadapter"
 )
 
 var (
@@ -48,6 +51,7 @@ var (
 	limit    = flag.String("limit", "500.00", "mandate declineThreshold")
 	currency = flag.String("currency", "INR", "currency")
 	purchase = flag.String("purchase-type", "PURCHASE_AUTONOMOUS", "PURCHASE_HITL | PURCHASE_AUTONOMOUS")
+	mle      = flag.Bool("mle", true, "register an RSA key and receive credentials encrypted to it (message-level encryption)")
 	dynamic  = flag.String("dynamic-data-type", "", "CARD_APPLICATION_CRYPTOGRAM_SHORT_FORM (default; API channel) | DYNAMIC_CARD_SECURITY_CODE (one-time 3-digit code; browser channel)")
 )
 
@@ -108,6 +112,14 @@ func run() (map[string]any, error) {
 		return map[string]any{"externalClientId": *trid, "agent": map[string]any{"agentId": *agentID,
 			"agentSignature": map[string]any{"signature": base64.StdEncoding.EncodeToString(ed25519.Sign(priv, in)), "signatureInput": json.RawMessage(in)}}}
 	}
+	var mleKey *rsa.PrivateKey
+	if *mle { // the agent PSP's message-level encryption key: credentials arrive only as a JWE to it
+		mleKey, _ = rsa.GenerateKey(rand.Reader, 2048)
+		der, _ := x509.MarshalPKIXPublicKey(&mleKey.PublicKey)
+		if _, err := call("POST", "/vars/v1/requestors/"+*trid+"/encryption-keys", map[string]any{"keyId": "mle-" + nonce()[:8], "publicKey": base64.StdEncoding.EncodeToString(der)}); err != nil {
+			return nil, err
+		}
+	}
 	y := time.Now().AddDate(3, 0, 0)
 	pt, err := call("POST", "/vts/provisionedTokens", map[string]any{"clientAppID": *trid, "consumerId": *consumer,
 		"encryptedPaymentInstrument": map[string]any{"accountNumber": *pan, "expirationDate": map[string]string{"month": y.Format("01"), "year": y.Format("2006")}}})
@@ -160,11 +172,25 @@ func run() (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := res["payload"].(map[string]any)
+	p, _ := res["payload"].(map[string]any)
+	encrypted := false
+	if jwe, ok := res["encryptedPayload"].(string); ok && mleKey != nil {
+		plain, err := ntadapter.DecryptJWE(mleKey, jwe)
+		if err != nil {
+			return nil, fmt.Errorf("encryptedPayload: %w", err)
+		}
+		if err := json.Unmarshal(plain, &p); err != nil {
+			return nil, err
+		}
+		encrypted = true
+	}
+	if p == nil {
+		return nil, fmt.Errorf("no payload in %v", res)
+	}
 	tk, dd := p["token"].(map[string]any), p["dynamicData"].(map[string]any)
 	return map[string]any{"instructionId": res["instructionId"], "transactionReferenceId": txRef, "token": tk["paymentToken"], "tokenExpirationMonth": tk["tokenExpirationMonth"],
 		"tokenExpirationYear": tk["tokenExpirationYear"], "cryptogram": dd["dynamicDataValue"], "dynamicDataType": dd["dynamicDataType"], "eci": tk["eci"], "panLastFour": p["panLastFour"],
-		"paymentAccountReference": p["paymentAccountReference"]}, nil
+		"paymentAccountReference": p["paymentAccountReference"], "encrypted": encrypted}, nil
 }
 
 // auth is a software WebAuthn authenticator (P-256), standing in for the consumer's device.

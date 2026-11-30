@@ -19,6 +19,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/ntadapter"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/scheme"
 )
 
@@ -205,6 +206,49 @@ type binding struct {
 type agentKey struct {
 	Alg string
 	Key any
+}
+
+// --- message-level encryption of credentials ---
+
+type mleKey struct {
+	ID  string
+	Key *rsa.PublicKey
+}
+
+// RegisterEncryptionKey files a token requestor's (agent PSP's) RSA public key for message-level encryption: from
+// then on its credentials come back only as encryptedPayload, a JWE (RSA-OAEP-256 + A128GCM, kid = keyId) of the
+// payload JSON, never as a clear payload. publicKey is PKIX DER, base64, RSA 2048 bits or more.
+func (s *Service) RegisterEncryptionKey(requestor, keyID, publicKey string) *Error {
+	der, err := base64.StdEncoding.DecodeString(publicKey)
+	if err != nil || requestor == "" || keyID == "" {
+		return invalid("keyId and a base64 PKIX publicKey are required")
+	}
+	k, err := x509.ParsePKIXPublicKey(der)
+	pub, ok := k.(*rsa.PublicKey)
+	if err != nil || !ok || pub.N.BitLen() < 2048 {
+		return invalid("publicKey must be an RSA key of at least 2048 bits")
+	}
+	s.mu.Lock()
+	s.mle[requestor] = mleKey{ID: keyID, Key: pub}
+	s.mu.Unlock()
+	return nil
+}
+
+// deliver puts the credential into the answer: encrypted to the requestor's key when it registered one. Caller holds
+// s.mu.
+func (s *Service) deliver(out map[string]any, requestor string, cred map[string]any) (map[string]any, *Error) {
+	k, ok := s.mle[requestor]
+	if !ok {
+		out["payload"] = cred
+		return out, nil
+	}
+	b, _ := json.Marshal(cred)
+	jwe, err := ntadapter.EncryptJWE(k.Key, b, k.ID)
+	if err != nil {
+		return nil, &Error{HTTP: 500, Reason: "processingError", Status: "INTERNAL_SERVER_ERROR", Message: "encryption: " + err.Error(), Code: "DECLINED", Category: "PROCESSING_ERROR", DetailCode: "PROCESSING_ERROR"}
+	}
+	out["encryptedPayload"] = jwe
+	return out, nil
 }
 
 // --- agent registry and signatures [VIC-CONCEPTS] ---
@@ -487,7 +531,7 @@ func (s *Service) CredentialsForInstruction(q InstructionRequest) (map[string]an
 		delete(s.instr, in.ID)
 		return nil, e
 	}
-	return map[string]any{"instructionId": in.ID, "clientReferenceId": q.ClientReference, "payload": cred, "mandates": in.mandateSummary()}, nil
+	return s.deliver(map[string]any{"instructionId": in.ID, "clientReferenceId": q.ClientReference, "mandates": in.mandateSummary()}, in.Requestor, cred)
 }
 
 // InstructionCredentials is POST /vacp/v2/instructions/{id}/credentials [VIC-API]: a further credential on a mandate,
@@ -516,7 +560,7 @@ func (s *Service) InstructionCredentials(id string, q CredentialRequest) (map[st
 	if e != nil {
 		return nil, e
 	}
-	return map[string]any{"instructionId": in.ID, "clientReferenceId": q.ClientReference, "payload": cred}, nil
+	return s.deliver(map[string]any{"instructionId": in.ID, "clientReferenceId": q.ClientReference}, in.Requestor, cred)
 }
 
 func (s *Service) active(id string) (*instruction, *Error) {

@@ -6,6 +6,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
+	"crypto/rsa"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/x509"
@@ -22,6 +23,7 @@ import (
 	"github.com/go-webauthn/webauthn/protocol/webauthncbor"
 	"github.com/go-webauthn/webauthn/protocol/webauthncose"
 
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/ntadapter"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/tokens"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/vic"
 )
@@ -495,5 +497,36 @@ func TestRiskDecidesEachCredentialInRealTime(t *testing.T) {
 	r.verdict = "ALERT"
 	if got := next("h2"); got != "STEP_UP_REQUIRED" {
 		t.Fatalf("ALERT on an attended purchase: %s", got)
+	}
+}
+
+// Message-level encryption: once the agent PSP registered its key, credentials come back only as a JWE to that key.
+func TestCredentialsEncryptedToTheAgentPSP(t *testing.T) {
+	w := newWorld(t)
+	priv, _ := rsa.GenerateKey(rand.Reader, 2048)
+	der, _ := x509.MarshalPKIXPublicKey(&priv.PublicKey)
+	small, _ := rsa.GenerateKey(rand.Reader, 1024)
+	sder, _ := x509.MarshalPKIXPublicKey(&small.PublicKey)
+	if code, _ := w.call("POST", "/vars/v1/requestors/"+trid+"/encryption-keys", map[string]any{"keyId": "mle-1", "publicKey": base64.StdEncoding.EncodeToString(sder)}); code != 400 {
+		t.Fatalf("a 1024-bit key was accepted: %d", code)
+	}
+	w.ok("POST", "/vars/v1/requestors/"+trid+"/encryption-keys", map[string]any{"keyId": "mle-1", "publicKey": base64.StdEncoding.EncodeToString(der)})
+	tok, a := w.enrolled("4375510000000015", "cons-1")
+	m := map[string]any{"declineThreshold": map[string]string{"amount": "500.00", "currencyCode": "INR"},
+		"effectiveUntilTime": w.now.Add(7 * 24 * time.Hour).Unix(), "preferredMerchantName": "Shop"}
+	code, out := w.instruction(tok, a, m, txn("e1", "Shop", "10.00"))
+	if code != 200 || out["payload"] != nil {
+		t.Fatalf("clear payload despite MLE: %d %v", code, out)
+	}
+	jwe, _ := out["encryptedPayload"].(string)
+	plain, err := ntadapter.DecryptJWE(priv, jwe)
+	if err != nil {
+		t.Fatalf("decrypt: %v", err)
+	}
+	var p map[string]any
+	_ = json.Unmarshal(plain, &p)
+	token, crypto := cred(map[string]any{"payload": p})
+	if _, err := w.svc.Authorize(token, crypto, "Shop", "", 1000); err != nil {
+		t.Fatalf("decrypted credential: %v", err)
 	}
 }

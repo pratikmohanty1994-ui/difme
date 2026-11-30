@@ -50,6 +50,7 @@ type Service struct {
 	cons   map[string][]string          // consumerId -> vProvisionedTokenIDs
 	instr  map[string]*instruction      // instructionId
 	agents map[string]agentKey          // agentId|keyId -> key (the Visa Agent Registry Service's part)
+	mle    map[string]mleKey            // token requestor id -> its message-level encryption key
 	nonces map[string]time.Time         // agentId|nonce -> expiry (an agent signature is used once)
 	creds  map[string]*credential       // network token -> credentials issued on it, by cryptogram
 	pars   map[string]string            // card number -> Payment Account Reference
@@ -60,7 +61,7 @@ func New(cfg Config, vault *tokens.Vault) *Service {
 		cfg.Now = time.Now
 	}
 	return &Service{cfg: cfg, vault: vault, enroll: map[string]*panEnrollment{}, tokens: map[string]*provisionedToken{},
-		cons: map[string][]string{}, instr: map[string]*instruction{}, agents: map[string]agentKey{}, nonces: map[string]time.Time{},
+		cons: map[string][]string{}, instr: map[string]*instruction{}, agents: map[string]agentKey{}, mle: map[string]mleKey{}, nonces: map[string]time.Time{},
 		creds: map[string]*credential{}, pars: map[string]string{}}
 }
 
