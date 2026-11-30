@@ -846,9 +846,8 @@ proprietary, so they are used only as background and not stored or quoted here. 
 - **India rails:** UPI Reserve Pay (a single upfront block mandate, then agent payments without a PIN each time) is
   how Razorpay with NPCI (agentic payments on Claude, pilot, Feb 2026) and Pine Labs (P3P, a UPI agent protocol, live
   June 2026) do it. Cashfree offers an agentic payments MCP for merchants' own agents. NPCI's own agent protocol was
-  reported as pending RBI approval. agent-psp therefore offers two credential types behind one mandate API: a card
-  credential (VIC role) and a UPI Reserve Pay mandate (the exchange's UPI Reserve rail, today a simulation). The
-  same intent rules apply to both.
+  reported as pending RBI approval. **Owner (2026-11-30): card rails only for now; UPI Reserve Pay is deferred.**
+  The mandate API is kept rail-neutral so a UPI Reserve Pay credential can be added later under the same intent rules.
 
 **Inputs pending:** the credential payload's field names and the error mapping, which neither the public pages nor
 the toolkit show. Hands-on
