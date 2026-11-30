@@ -1014,11 +1014,10 @@ Web Bot Auth (IETF drafts; Cloudflare) supplies the open key discovery TAP leave
   distribute implementations.
 - Conditions: strict conformance to the latest version, no modification of the spec, updates within six months of
   each Visa update. No fee seen.
-- It is not an OSI licence, and DIFME's rule is open source only. **Owner decision pending:** (a) implement TAP's
-  formats under those terms, or (b) implement only the open layer (RFC 9421 + Web Bot Auth) with DIFME's own
-  consumer and payment objects.
-- Default until decided: (b). The request-signature layer is identical in both, so merchants verifying (b) also
-  accept TAP agents' headers.
+- It is not an OSI licence, and DIFME's rule is open source only.
+- **Owner decision (2026-11-30): the open layer only.** DIFME implements RFC 9421 request signatures and the Web Bot
+  Auth key directory itself, with DIFME's own consumer and payment objects; it does not accept TAP's terms. The
+  request-signature layer has the same shape as TAP's, so DIFME merchants also verify TAP agents' headers.
 
 ### Out of scope and safeguards
 - UPI Reserve Pay (deferred).
