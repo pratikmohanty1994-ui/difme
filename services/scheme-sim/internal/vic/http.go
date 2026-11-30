@@ -110,6 +110,44 @@ func (s *Service) Handler(apiKey string) http.Handler {
 		}
 		return s.StepUpMethod(r.PathValue("id"), q.Identifier)
 	})
+	// Visa's toolkit (vts-client.ts): provision from the PAN in one call, PUT for the step-up method, token status, delete.
+	h("POST /vts/provisionedTokens", func(_ *http.Request, b []byte) (any, *Error) {
+		var q struct {
+			ClientAppID                string `json:"clientAppID"`
+			ConsumerID                 string `json:"consumerId"`
+			EncryptedPaymentInstrument struct {
+				AccountNumber  string                       `json:"accountNumber"`
+				ExpirationDate struct{ Month, Year string } `json:"expirationDate"`
+			} `json:"encryptedPaymentInstrument"`
+		}
+		if e := decode(b, &q); e != nil {
+			return nil, e
+		}
+		p := q.EncryptedPaymentInstrument
+		eid, e := s.EnrollPAN(p.AccountNumber, p.ExpirationDate.Month, p.ExpirationDate.Year)
+		if e != nil {
+			return nil, e
+		}
+		t, e := s.ProvisionToken(eid, q.ClientAppID, q.ConsumerID)
+		if e != nil {
+			return nil, e
+		}
+		return map[string]any{"vProvisionedTokenID": t.ID, "vPanEnrollmentID": eid, "status": t.Status,
+			"tokenInfo": map[string]any{"last4": t.Token[len(t.Token)-4:], "expirationDate": map[string]string{"month": t.ExpMonth, "year": t.ExpYear}}}, nil
+	})
+	h("PUT /vts/provisionedTokens/{id}/stepUpOptions/method", func(r *http.Request, b []byte) (any, *Error) {
+		var q struct{ Identifier string }
+		if e := decode(b, &q); e != nil {
+			return nil, e
+		}
+		return s.StepUpMethod(r.PathValue("id"), q.Identifier)
+	})
+	h("GET /vts/provisionedTokens/{id}", func(r *http.Request, _ []byte) (any, *Error) {
+		return s.TokenStatus(r.PathValue("id"))
+	})
+	h("PUT /vts/provisionedTokens/{id}/delete", func(r *http.Request, _ []byte) (any, *Error) {
+		return s.DeleteToken(r.PathValue("id"))
+	})
 	h("POST /vts/provisionedTokens/{id}/stepUpOptions/validateOTP", func(r *http.Request, b []byte) (any, *Error) {
 		var q struct{ OtpValue string }
 		if e := decode(b, &q); e != nil {

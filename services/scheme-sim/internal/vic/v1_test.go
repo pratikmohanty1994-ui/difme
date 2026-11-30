@@ -73,3 +73,17 @@ func TestV1FlowAsVisasToolkitSendsIt(t *testing.T) {
 		t.Fatalf("cancel: %v", out)
 	}
 }
+
+func TestVTSProvisionInOneCallStatusAndDelete(t *testing.T) {
+	w := newWorld(t)
+	pt := w.ok("POST", "/vts/provisionedTokens", map[string]any{"clientAppID": trid, "consumerId": "cons-7",
+		"encryptedPaymentInstrument": map[string]any{"accountNumber": "4375510000000015", "expirationDate": map[string]string{"month": "12", "year": "2030"}}})
+	id := pt["vProvisionedTokenID"].(string)
+	if st := w.ok("GET", "/vts/provisionedTokens/"+id, nil); st["status"] != "ACTIVE" || st["deviceBound"] != false {
+		t.Fatalf("status %v", st)
+	}
+	w.ok("PUT", "/vts/provisionedTokens/"+id+"/delete", nil)
+	if code, _ := w.call("POST", "/vts/provisionedTokens/"+id+"/deviceBinding", map[string]any{"intent": "FIDO"}); code != 404 {
+		t.Fatalf("deleted token still usable: %d", code)
+	}
+}

@@ -385,3 +385,40 @@ func luhn(s string) bool {
 	}
 	return sum%10 == 0
 }
+
+// TokenStatus is GET /vts/provisionedTokens/{id} [VTS-API].
+func (s *Service) TokenStatus(id string) (map[string]any, *Error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.tokens[id]
+	if !ok {
+		return nil, notFound("vProvisionedTokenID not found")
+	}
+	return map[string]any{"vProvisionedTokenID": t.ID, "status": t.Status, "deviceBound": t.Bound, "passkeyRegistered": t.Passkey != nil,
+		"tokenInfo":         map[string]any{"last4": t.Token[len(t.Token)-4:], "expirationDate": map[string]string{"month": t.ExpMonth, "year": t.ExpYear}},
+		"paymentInstrument": map[string]any{"last4": t.Last4}}, nil
+}
+
+// DeleteToken is PUT /vts/provisionedTokens/{id}/delete [VTS-API]: the token stops working at the network (the vault
+// marks it DELETED) and no longer counts against the consumer's 50.
+func (s *Service) DeleteToken(id string) (map[string]any, *Error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.tokens[id]
+	if !ok || t.Status == "DELETED" {
+		return nil, notFound("vProvisionedTokenID not found")
+	}
+	if err := s.vault.SetStatus(t.Token, "DELETED"); err != nil {
+		return nil, invalid(err.Error())
+	}
+	t.Status = "DELETED"
+	ids := s.cons[t.ConsumerID]
+	for i, x := range ids {
+		if x == id {
+			s.cons[t.ConsumerID] = append(ids[:i], ids[i+1:]...)
+			break
+		}
+	}
+	log.Printf("vic: token for card ...%s deleted", t.Last4)
+	return map[string]any{"vProvisionedTokenID": id, "status": "DELETED"}, nil
+}
