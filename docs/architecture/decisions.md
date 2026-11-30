@@ -950,7 +950,12 @@ Two independent axes:
 - **the credential the merchant sees:** raw card, virtual card, network agentic token;
 - **who holds the funds:** pass-through vs the platform.
 
-DIFME supports both money models:
+**Owner decision (2026-11-30): method 4, the network agentic token on the cardholder's own card (pass-through), is
+DIFME's model.** agent-psp provides only the consent and credential layer: no ledger, no stored balance, no issuing of
+its own cards for agents. The marketplace-as-merchant-of-record row applies only because DIFME's exchange is itself a
+seller with escrow; the agent still pays it with an agentic token. Stored balance + virtual card is deferred.
+
+The models:
 
 | Model | Money held by DIFME? | Credential at the merchant | Merchant of record | DIFME pieces | State |
 |---|---|---|---|---|---|
@@ -1000,4 +1005,4 @@ Notes:
 | 4 | agent-psp:<br>• agent registration and signing keys (HSM);<br>• cardholder wallet (card enrolment via VTS, passkey);<br>• mandates (consent page, SD-JWT AP2/VI mandates);<br>• credentials per purchase;<br>• confirmations;<br>• UCP payment handler, ACP delegate-payment and scoped tokens;<br>• MPP Client Enabler | |
 | 5 | Merchant side:<br>• DIFME PWAs verify RFC 9421 agent signatures and serve UCP checkout;<br>• Hyperswitch Server Enabler for MPP;<br>• order events | |
 | 6 | Browser agent (headless Chromium) buying on a DIFME PWA with a one-time 3-digit code. ShopBot buying autonomously inside a mandate (`AgentCredentialPort` → agent-psp) | |
-| 7 | Stored balance + virtual card: card-issuer issues per-task virtual cards (merchant, amount, expiry, single use) funded from a Fineract wallet; agent-psp offers it as a funding choice | |
+| 7 | Stored balance + virtual card (card-issuer per-task virtual cards funded from a wallet) | deferred (owner: method 4 is DIFME's model) |
