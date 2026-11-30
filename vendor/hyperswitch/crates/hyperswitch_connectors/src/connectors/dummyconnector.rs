@@ -233,10 +233,12 @@ impl<const T: u8> ConnectorIntegration<Authorize, PaymentsAuthorizeData, Payment
         connectors: &Connectors,
     ) -> CustomResult<String, ConnectorError> {
         match req.payment_method {
+            // DIFME (ADR-030): network tokens too (agent credentials), sent as the card by transformers.rs (patch 0001)
             PaymentMethod::Card
             | PaymentMethod::Upi
             | PaymentMethod::Wallet
-            | PaymentMethod::PayLater => Ok(format!("{}/payment", self.base_url(connectors))),
+            | PaymentMethod::PayLater
+            | PaymentMethod::NetworkToken => Ok(format!("{}/payment", self.base_url(connectors))),
             _ => Err(error_stack::report!(ConnectorError::NotSupported {
                 message: format!("The payment method {} is not supported", req.payment_method),
                 connector: Into::<transformers::DummyConnectors>::into(T)

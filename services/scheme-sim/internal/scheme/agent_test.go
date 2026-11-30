@@ -112,3 +112,20 @@ func TestIssuerNeverSeesTheOneTimeCode(t *testing.T) {
 		t.Fatalf("issuer request %+v", f.got)
 	}
 }
+
+// A token payment presents the token's expiry (field 14): the issuer must not see it as the card's.
+func TestTokenExpiryIsNotTheCards(t *testing.T) {
+	n := New()
+	f := &fakeIssuer{code: Approved}
+	n.Issuer = f
+	tok, _ := n.Tokens.Provision("5299990000000017", "AGENTPSP01")
+	n.VIC = &fakeVIC{crypto: "CVV2:417", code: true}
+	m := authReq(t, tok.Number, "MERCHANT02", 25_000, "CVV2:417")
+	_ = m.Field(14, "2911")
+	if code, _ := send(t, n, m); code != Approved {
+		t.Fatalf("token payment with the token's expiry: %s", code)
+	}
+	if len(f.got) != 1 || f.got[0].Expiry != "" {
+		t.Fatalf("issuer got expiry %q", f.got[0].Expiry)
+	}
+}

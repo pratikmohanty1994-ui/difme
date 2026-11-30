@@ -158,6 +158,18 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 70 (46502297404, 2026-11-30; core,security,streaming,fraud,process,rails): the agent's credential is issued
+- All six converged. Tazama now finds pain.001 evaluations (difme-evaluation.sql): the tazama 3DS check and the VIC
+  risk call got verdicts (D01 .err without the ml scorer, weight 0 -> NO_ALERT).
+- VIC: credential issued, ENCRYPTED to the agent PSP (JWE) and SIGNED by the network (hsm vic-sign), verified by the
+  agent; the merchant's agent-signature check ok.
+- Hyperswitch refused the charge: "network_token is not supported by stripe_test" (the test connector's get_url
+  routes only card/upi/wallet/pay_later). Fix: patch hyperswitch/0003.
+- Browser channel: the one-time code was declined 54: the scheme compared the token's expiry (field 14) with the
+  card's. Fix: on a token payment the network checks the token; field 14 is not the card's expiry (not compared, not
+  sent to the issuer).
+- Card checkout, network tokens (save-card + off-session), inbound Mojaloop, TEE separation, LMK drill: ok.
+
 ### Run 69 (46483178860, 2026-11-30; core,security,streaming,fraud,process,rails): card checkout and network tokens pass
 - All six converged.
 - Card checkout in real time with Tazama: charge -> tazama-check NO_ALERT -> capture succeeded (velocity weights fixed).

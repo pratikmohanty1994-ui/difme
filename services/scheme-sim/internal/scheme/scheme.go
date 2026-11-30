@@ -329,8 +329,8 @@ func (n *Network) authorise(req *iso8583.Message, mti string) *Txn {
 		t.ResponseCode = Restricted
 	case c.Expiry < n.now().Format("0601"):
 		t.ResponseCode = ExpiredCard
-	case wire.Get(req, 14) != "" && wire.Get(req, 14) != c.Expiry:
-		t.ResponseCode = ExpiredCard // expiry presented doesn't match the card
+	case wire.Get(req, 14) != "" && wire.Get(req, 14) != c.Expiry && !tokens.IsToken(t.pan):
+		t.ResponseCode = ExpiredCard // expiry presented doesn't match the card (a token payment carries the token's)
 	case c.LimitMinor-c.OutstandingMinor < amount:
 		t.ResponseCode = InsufficientFund
 	default:
@@ -355,6 +355,9 @@ var errNoHSM = errors.New("no security module for CAVV")
 // viaIssuer asks the issuer host for the decision (caller holds n.mu). 0200 purchases are cleared at once.
 func (n *Network) viaIssuer(t *Txn, key string, req *iso8583.Message, mti, pan string, amount int64, cavv *threeds.CAVV) *Txn {
 	ir := IssuerRequest{PAN: pan, Expiry: wire.Get(req, 14), AmountMinor: amount, Currency: wire.Get(req, 49), Merchant: wire.Get(req, 42)}
+	if tokens.IsToken(t.pan) {
+		ir.Expiry = "" // field 14 is the token's expiry, not the card's: the network checked the token, the issuer checks the card
+	}
 	if a := t.agent; a != nil { // agent-initiated (ADR-030): the issuer sees who asked and on what authority
 		ir.TokenRequestorType, ir.AgentTransaction, ir.OrderIntent = TokenRequestorAIAgent, a.Transaction, a.Intent
 	}

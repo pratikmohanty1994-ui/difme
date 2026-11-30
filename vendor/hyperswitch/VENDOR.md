@@ -14,6 +14,9 @@ compile with those features off, so it saved nothing.)
 the DIFME acquirer's network transaction id (`network_txn_id`) and sends it back on MITs (NTID card / network-token
 details as the card, no security code or cryptogram).
 
+`vendor/patches/hyperswitch/0003`: the test connector routes `payment_method` network_token to the processor (its
+`get_url` refused every method but card/upi/wallet/pay_later).
+
 How DIFME runs it:
 - Image: `deploy/images/hyperswitch/Dockerfile` builds `router` with the default features, one crate at a time, router at opt-level 0 (memory: docs/knowledge-base/build.md).
 - Config: the upstream `config/docker_compose.toml`, with DIFME's hosts and secrets as `ROUTER__*` environment

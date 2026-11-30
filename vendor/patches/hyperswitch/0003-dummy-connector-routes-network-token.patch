@@ -1,0 +1,19 @@
+# DIFME (ADR-030): the test connector routes payment_method network_token to the processor (its get_url refused
+# every method but card/upi/wallet/pay_later: cluster run 70 'network_token is not supported by stripe_test').
+diff --git a/crates/hyperswitch_connectors/src/connectors/dummyconnector.rs b/crates/hyperswitch_connectors/src/connectors/dummyconnector.rs
+--- a/crates/hyperswitch_connectors/src/connectors/dummyconnector.rs
++++ b/crates/hyperswitch_connectors/src/connectors/dummyconnector.rs
+@@ -233,10 +233,12 @@
+         connectors: &Connectors,
+     ) -> CustomResult<String, ConnectorError> {
+         match req.payment_method {
++            // DIFME (ADR-030): network tokens too (agent credentials), sent as the card by transformers.rs (patch 0001)
+             PaymentMethod::Card
+             | PaymentMethod::Upi
+             | PaymentMethod::Wallet
+-            | PaymentMethod::PayLater => Ok(format!("{}/payment", self.base_url(connectors))),
++            | PaymentMethod::PayLater
++            | PaymentMethod::NetworkToken => Ok(format!("{}/payment", self.base_url(connectors))),
+             _ => Err(error_stack::report!(ConnectorError::NotSupported {
+                 message: format!("The payment method {} is not supported", req.payment_method),
+                 connector: Into::<transformers::DummyConnectors>::into(T)
