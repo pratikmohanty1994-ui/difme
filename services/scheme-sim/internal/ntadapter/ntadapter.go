@@ -132,6 +132,8 @@ func (a *Adapter) authorised(r *http.Request) bool {
 }
 
 func fail(w http.ResponseWriter, status int, code, msg string) {
+	// Evidence for the cluster check: a refused call is visible, not silent (cluster runs 58-62 saw no "nts:" lines).
+	log.Printf("nts: refused %d %s: %s", status, code, msg)
 	w.Header().Set("content-type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(map[string]any{"error_message": msg, "error_info": map[string]string{"code": code, "developer_message": msg}})
@@ -157,7 +159,10 @@ func network(pan string) string {
 // Handler mounts the four calls under prefix (e.g. /nts).
 func (a *Adapter) Handler(prefix string) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST "+prefix+"/generate", a.generate)
+	mux.HandleFunc("POST "+prefix+"/generate", func(w http.ResponseWriter, r *http.Request) {
+		log.Printf("nts: generate request (%d bytes)", r.ContentLength)
+		a.generate(w, r)
+	})
 	mux.HandleFunc("POST "+prefix+"/token", a.fetch)
 	mux.HandleFunc("POST "+prefix+"/delete", a.del)
 	mux.HandleFunc("POST "+prefix+"/status", a.status)

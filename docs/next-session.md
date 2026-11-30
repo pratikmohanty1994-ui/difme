@@ -157,6 +157,17 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 62 (46327323696, 2026-11-30; core,security,process,rails): inbound lookup answered; NT still silent
+Green (TEE separation ok, LMK drill ok, cross-bank ok). **Inbound:** patch 0007 works: the switch logged the
+lookup's response from DIFME ("Response: get /parties/MSISDN/919800000001"). Then it logged "No forward rules are
+matched", and the SDK timed out 30 s after the start. DIFME's PUT /parties callback carries FSPIOP-Destination
+payeefsp, which has a rule, so the unmatched request is still unidentified. Changes: the check prints wider log tails
+(switch requests with FSPIOP headers, the connector's lookup lines). The switch gets the GET /transfers/{ID} rules
+D4 needs (regenerated from participants.json). **Network tokens:** BIN registered (200), both flags on, card saved
+off_session. Still 0 tokenisations and IR_39 on the off-session charge. The router lines were only generic span
+events (now filtered out). The scheme's token service now logs every generate request and every refusal, so a
+rejected call (JWE, key, eligibility) is no longer silent. Needs images scheme.
+
 ### Run 61 (46317519469, 2026-11-29; core,security,process,rails): inbound one step further; NT ran too early
 Green (TEE separation ok, LMK drill ok, cross-bank ok). **Inbound:** the domain fix worked; the connector failed
 next on "Party with dfspId: null". The switch's GET /parties carries no FSPIOP-Destination, and upstream looks the

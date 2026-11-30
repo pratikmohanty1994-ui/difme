@@ -16,7 +16,7 @@ import pathlib
 ROUTED = [  # (method, operationPath) forwarded by FSPIOP-Destination
     ("put", "/parties/{Type}/{ID}"), ("put", "/parties/{Type}/{ID}/error"),
     ("post", "/quotes"), ("put", "/quotes/{ID}"), ("put", "/quotes/{ID}/error"),
-    ("post", "/transfers"), ("put", "/transfers/{ID}"), ("put", "/transfers/{ID}/error"),
+    ("post", "/transfers"), ("get", "/transfers/{ID}"), ("put", "/transfers/{ID}"), ("put", "/transfers/{ID}/error"),
     ("post", "/transactionRequests"), ("put", "/transactionRequests/{ID}"), ("put", "/transactionRequests/{ID}/error"),
     ("get", "/authorizations/{ID}"), ("put", "/authorizations/{ID}"), ("put", "/authorizations/{ID}/error"),
 ]

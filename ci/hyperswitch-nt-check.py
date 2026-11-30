@@ -148,10 +148,15 @@ def run(adm):
     import re
     rl = [l for l in kubectl("-n", "rails", "logs", "deploy/hyperswitch", "-c", "router", "--tail=20000").splitlines()
           if re.search(r"network.?token|tokeniz|card_network|pre_network|IR_39|eligible connector", l, re.I)]
-    print(f"  network tokens: router log lines on network tokens: {len(rl)}")
-    for l in rl[-8:]:
-        m = re.search(r'"message":"([^"]{0,240})', l)
-        print("    router: " + (m.group(1) if m else l[:240]))
+    msgs = []
+    for l in rl:   # the message of each line, without the generic span events (run 62 printed only those)
+        m = re.search(r'"message":"((?:[^"\\]|\\.){0,300})', l)
+        t = m.group(1) if m else l[:300]
+        if not re.match(r"\[(SERVER_WRAP|HTTP REQUEST|API_CALL|.* - (START|END|EVENT))", t):
+            msgs.append(t)
+    print(f"  network tokens: router log lines on network tokens: {len(rl)}, with a message: {len(msgs)}")
+    for t in msgs[-8:]:
+        print("    router: " + t[:260])
     nts = [l for l in kubectl("-n", "rails", "logs", "deploy/scheme-sim", "--tail=3000").splitlines() if "nts:" in l]
     print(f"  network tokens: scheme token service saw {sum('token issued' in l for l in nts)} tokenisation(s), "
           f"{sum('cryptogram' in l for l in nts)} cryptogram fetch(es)")
