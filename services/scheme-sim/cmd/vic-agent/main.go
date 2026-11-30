@@ -159,9 +159,11 @@ func run() (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := res["payload"].(map[string]any)["credential"].(map[string]any)
-	return map[string]any{"instructionId": res["instructionId"], "transactionReferenceId": txRef, "token": c["token"], "tokenExpirationMonth": c["tokenExpirationMonth"],
-		"tokenExpirationYear": c["tokenExpirationYear"], "cryptogram": c["cryptogram"], "eci": c["eci"], "panLastFour": res["payload"].(map[string]any)["panLastFour"]}, nil
+	p := res["payload"].(map[string]any)
+	tk, dd := p["token"].(map[string]any), p["dynamicData"].(map[string]any)
+	return map[string]any{"instructionId": res["instructionId"], "transactionReferenceId": txRef, "token": tk["paymentToken"], "tokenExpirationMonth": tk["tokenExpirationMonth"],
+		"tokenExpirationYear": tk["tokenExpirationYear"], "cryptogram": dd["dynamicDataValue"], "eci": tk["eci"], "panLastFour": p["panLastFour"],
+		"paymentAccountReference": p["paymentAccountReference"]}, nil
 }
 
 // auth is a software WebAuthn authenticator (P-256), standing in for the consumer's device.

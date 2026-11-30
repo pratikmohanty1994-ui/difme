@@ -190,8 +190,8 @@ func (w *world) instruction(tokenID string, a *softAuth, mandate map[string]any,
 }
 
 func cred(out map[string]any) (token, cryptogram string) {
-	c := out["payload"].(map[string]any)["credential"].(map[string]any)
-	return c["token"].(string), c["cryptogram"].(string)
+	p := out["payload"].(map[string]any)
+	return p["token"].(map[string]any)["paymentToken"].(string), p["dynamicData"].(map[string]any)["dynamicDataValue"].(string)
 }
 
 func TestAutonomousPurchasesInsideAMandate(t *testing.T) {
@@ -205,7 +205,7 @@ func TestAutonomousPurchasesInsideAMandate(t *testing.T) {
 	}
 	id := first["instructionId"].(string)
 	token, crypto := cred(first)
-	if !tokens.IsToken(token) || first["payload"].(map[string]any)["panLastFour"] != "0015" {
+	if pl := first["payload"].(map[string]any); !tokens.IsToken(token) || pl["panLastFour"] != "0015" || len(pl["paymentAccountReference"].(string)) != 29 {
 		t.Fatalf("payload %v", first["payload"])
 	}
 	// the merchant presents it: right merchant and amount once; never again
@@ -228,7 +228,7 @@ func TestAutonomousPurchasesInsideAMandate(t *testing.T) {
 	if _, err := w.svc.Authorize(token, c2, "Nike", "", 6000); err == nil {
 		t.Fatal("authorised above the credential's amount")
 	}
-	if code, out := more("t3", "Nike", "40.00"); code != 403 || out["errorDetail"].(map[string]any)["details"].([]any)[0].(map[string]any)["code"] != "THRESHOLD_EXCEEDED" {
+	if code, out := more("t3", "Nike", "40.00"); code != 403 || out["errorDetail"].([]any)[0].(map[string]any)["reason"] != "THRESHOLD_EXCEEDED" {
 		t.Fatalf("40+50+40 > 120 must be declined: %d %v", code, out)
 	}
 	if code, _ := more("t4", "Adidas", "10.00"); code != 403 {
@@ -267,7 +267,7 @@ func TestCancelNeedsConfirmationFirst(t *testing.T) {
 	w.ok("POST", "/vacp/v2/instructions/"+id+"/confirmation", map[string]any{"client": w.client("confirmation-request"), "clientReferenceId": "f1",
 		"confirmationData": []any{map[string]any{"transactionReferenceId": "t1", "transactionStatus": "APPROVED", "transactionTimestamp": w.now.Unix(),
 			"transactionAmount": map[string]string{"transactionAmount": "100.00", "transactionCurrencyCode": "INR"}}}})
-	if code, out := cancel(); code != 200 || out["status"] != "CANCELLED" {
+	if code, out := cancel(); code != 200 || out["instructionId"] != id {
 		t.Fatalf("cancel: %d %v", code, out)
 	}
 	if code, _ := w.call("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"),
@@ -333,5 +333,32 @@ func TestFiftyTokensPerConsumer(t *testing.T) {
 	}
 	if code, _ := w.call("POST", path, map[string]any{"clientAppID": trid, "consumerId": "cons-9"}); code != 403 {
 		t.Fatalf("51st token: %d", code)
+	}
+}
+
+// An APPROVED purchase completes a one-off mandate; a DECLINED one leaves it ACTIVE for a new credential [VIC-API].
+func TestApprovedPurchaseCompletesTheMandate(t *testing.T) {
+	w := newWorld(t)
+	tok, a := w.enrolled("4375510000000015", "cons-1")
+	m := map[string]any{"declineThreshold": map[string]string{"amount": "300.00", "currencyCode": "INR"}}
+	_, first := w.instruction(tok, a, m, txn("t1", "Shop", "100.00"))
+	id := first["instructionId"].(string)
+	confirm := func(ref, status string) {
+		w.ok("POST", "/vacp/v2/instructions/"+id+"/confirmation", map[string]any{"client": w.client("confirmation-request"), "clientReferenceId": "f-" + ref,
+			"confirmationData": []any{map[string]any{"transactionReferenceId": ref, "transactionStatus": status, "transactionTimestamp": w.now.Unix(),
+				"transactionAmount": map[string]string{"transactionAmount": "100.00", "transactionCurrencyCode": "INR"}}}})
+	}
+	more := func(ref string) int {
+		c, _ := w.call("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"),
+			"transactionData": txn(ref, "Shop", "100.00"), "clientReferenceId": "r-" + ref})
+		return c
+	}
+	confirm("t1", "DECLINED")
+	if c := more("t2"); c != 200 {
+		t.Fatalf("after a decline the mandate stays active: %d", c)
+	}
+	confirm("t2", "APPROVED")
+	if c := more("t3"); c != 409 {
+		t.Fatalf("after an approved purchase the one-off mandate is completed: %d", c)
 	}
 }

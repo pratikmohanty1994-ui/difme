@@ -23,6 +23,7 @@ package vic
 import (
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 )
 
@@ -78,13 +79,14 @@ type Error struct {
 
 func (e *Error) Error() string { return e.Reason + ": " + e.Message }
 
-// Body is the JSON the API answers with.
+// Body is the JSON the API answers with: [VIC-API] {reason, status (the HTTP status as a string), message,
+// errorDetail: [{reason, message}]}. The BusinessError code/category travel as errorDetail entries.
 func (e *Error) Body() map[string]any {
-	d := map[string]any{"code": e.Code, "category": e.Category}
+	d := []map[string]string{{"reason": e.Category, "message": e.Code}}
 	if e.DetailCode != "" {
-		d["details"] = []map[string]string{{"code": e.DetailCode}}
+		d = append([]map[string]string{{"reason": e.DetailCode, "message": e.Message}}, d...)
 	}
-	return map[string]any{"reason": e.Reason, "status": e.Status, "message": e.Message, "errorDetail": d}
+	return map[string]any{"reason": e.Reason, "status": strconv.Itoa(e.HTTP), "message": e.Message, "errorDetail": d}
 }
 
 func invalid(msg string) *Error {

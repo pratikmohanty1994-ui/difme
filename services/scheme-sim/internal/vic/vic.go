@@ -148,6 +148,7 @@ type CancelRequest struct {
 
 type mandate struct {
 	Mandate
+	completed  bool // a non-recurring mandate is fulfilled by an APPROVED purchase [VIC-API]
 	limitMinor int64
 	until      time.Time
 	periods    map[string]bool // recurring: periods already charged
@@ -316,6 +317,8 @@ func minor(v string) (int64, bool) {
 
 func period(freq string, t time.Time) string {
 	switch freq {
+	case "DAILY":
+		return t.Format("2006-01-02")
 	case "WEEKLY":
 		y, w := t.ISOWeek()
 		return fmt.Sprintf("%d-W%02d", y, w)
@@ -415,12 +418,12 @@ func buildMandates(ms []Mandate, purchaseType string, now, defaultUntil time.Tim
 			if purchaseType == PurchaseRecurring {
 				return nil, invalid("a recurring instruction needs recurringFrequency on its mandates")
 			}
-		case "WEEKLY", "MONTHLY", "YEARLY":
+		case "DAILY", "WEEKLY", "MONTHLY", "YEARLY", "UNTIL_EXPIRY": // [VIC-API] RecurringFrequency
 			if until.Sub(now) > MaxYearlyRecurrence {
 				return nil, invalid("recurrence is limited to 5 years")
 			}
 		default:
-			return nil, invalid("recurringFrequency must be WEEKLY, MONTHLY or YEARLY")
+			return nil, invalid("recurringFrequency must be DAILY, WEEKLY, MONTHLY, YEARLY or UNTIL_EXPIRY")
 		}
 		if currency == "" {
 			currency = m.DeclineThreshold.CurrencyCode
@@ -525,6 +528,9 @@ func (s *Service) issue(in *instruction, t *provisionedToken, td TransactionData
 	if _, dup := in.Txns[td.TransactionReferenceID]; dup {
 		return nil, invalid("transactionReferenceId must be unique per instruction")
 	}
+	if td.TransactionReferenceIDType != "" && td.TransactionReferenceIDType != "ENCRYPTED" {
+		return nil, invalid("transactionReferenceIdType must be ENCRYPTED")
+	}
 	amt, ok := minor(td.TransactionAmount.TransactionAmount)
 	if !ok || amt <= 0 {
 		return nil, invalid("transactionData.transactionAmount.transactionAmount")
@@ -549,6 +555,9 @@ func (s *Service) issue(in *instruction, t *provisionedToken, td TransactionData
 	}
 	if now.After(m.until) {
 		return nil, expired("AUTHORIZATION_EXPIRED", "mandate past its effectiveUntilTime")
+	}
+	if m.completed {
+		return nil, conflict("mandate already completed by an approved purchase")
 	}
 	if m.PreferredMerchant != "" && !strings.EqualFold(strings.TrimSpace(m.PreferredMerchant), strings.TrimSpace(td.MerchantName)) {
 		return nil, declined("MERCHANT_MISMATCH", "merchant is not the mandate's preferred merchant")
@@ -606,12 +615,31 @@ func (s *Service) issue(in *instruction, t *provisionedToken, td TransactionData
 	in.Issued = true
 	log.Printf("vic: credential issued on instruction %s mandate %s for %s %d.%02d at %s (token ...%s)",
 		in.ID, m.MandateID, in.Currency, amt/100, amt%100, td.MerchantName, t.Token[len(t.Token)-4:])
-	// [VIC-API] payload: network, panLastFour, panExpirationYear/Month and the credential; the credential's field names
-	// are DIFME's choice (unverified). Returned in clear here; the agent PSP's channel is mTLS in the cluster mesh.
+	// [VIC-API] payload: network, panLastFour, panExpirationYear/Month, paymentAccountReference, and the credential. Visa
+	// returns the credential inside signedPayload (JWS) or encryptedSignedPayload (JWE); its claim names are not public,
+	// so DIFME uses those of Visa's v1 PaymentTokenExtended and the MPP card credential [MPP]: token {paymentToken,
+	// tokenExpirationMonth, tokenExpirationYear, eci}, dynamicData {dynamicDataValue, dynamicDataType,
+	// dynamicDataExpiration}. Returned in clear here (signing in the security module: ADR-030 step 3).
 	return map[string]any{"network": "visa", "panLastFour": t.Last4, "panExpirationMonth": t.ExpMonth, "panExpirationYear": t.ExpYear,
-		"credential": map[string]any{"token": t.Token, "tokenExpirationMonth": t.ExpMonth, "tokenExpirationYear": t.ExpYear,
-			"cryptogram": crypto, "eci": "07", "dynamicDataType": "CARD_APPLICATION_CRYPTOGRAM_SHORT_FORM",
-			"mandateId": m.MandateID, "transactionReferenceId": td.TransactionReferenceID, "expiresAt": now.Add(CryptogramLifetime).Unix()}}, nil
+		"paymentAccountReference": s.par(t),
+		"token":                   map[string]any{"paymentToken": t.Token, "tokenExpirationMonth": t.ExpMonth, "tokenExpirationYear": t.ExpYear, "eci": "07"},
+		"dynamicData":             map[string]any{"dynamicDataValue": crypto, "dynamicDataType": "CARD_APPLICATION_CRYPTOGRAM_SHORT_FORM", "dynamicDataExpiration": now.Add(CryptogramLifetime).Unix()},
+		"mandateId":               m.MandateID, "transactionReferenceId": td.TransactionReferenceID}, nil
+}
+
+// par is the Payment Account Reference of the card behind a token: stable across all its tokens (loyalty, velocity,
+// returns), random so it reveals nothing about the card number. Caller holds s.mu.
+func (s *Service) par(t *provisionedToken) string {
+	e := s.enroll[t.EnrollmentID]
+	if e == nil {
+		return ""
+	}
+	if p, ok := s.pars[e.PAN]; ok {
+		return p
+	}
+	p := "V001" + strings.ToUpper((newID("") + newID(""))[:25]) // 29 characters, as a PAR
+	s.pars[e.PAN] = p
+	return p
 }
 
 // Confirm is POST /vacp/v2/instructions/{id}/confirmation [VIC-API]: the outcome of each purchase. CANCELLED makes that
@@ -643,6 +671,13 @@ func (s *Service) Confirm(id string, q ConfirmationRequest) (map[string]any, *Er
 			return nil, invalid(fmt.Sprintf("confirmationData[%d].transactionStatus", i))
 		}
 		x.Status = c.TransactionStatus
+		if c.TransactionStatus == TxnApproved {
+			for _, m := range in.Mandates {
+				if m.MandateID == x.MandateID && m.RecurringFrequency == "" {
+					m.completed = true // fulfilled; a DECLINED purchase leaves the mandate ACTIVE for a new credential
+				}
+			}
+		}
 		if c.TransactionStatus == TxnCancelled {
 			if cr := s.creds[s.tokens[in.TokenID].Token]; cr != nil {
 				for _, b := range cr.byCrypto {
@@ -657,7 +692,7 @@ func (s *Service) Confirm(id string, q ConfirmationRequest) (map[string]any, *Er
 	if q.InstructionCompleted && in.Status == StatusActive {
 		in.Status = StatusCompleted
 	}
-	return map[string]any{"clientReferenceId": q.ClientReference, "instructionId": in.ID, "status": in.Status}, nil
+	return map[string]any{"clientReferenceId": q.ClientReference}, nil // [VIC-API] ConfirmationResponseV2
 }
 
 // Cancel is PUT /vacp/v2/instructions/{id}/cancel [VIC-API]: ACTIVE only; after a credential was issued, a
@@ -682,7 +717,7 @@ func (s *Service) Cancel(id string, q CancelRequest) (map[string]any, *Error) {
 		return nil, conflict("a credential was issued: confirm the transaction before cancelling")
 	}
 	in.Status = StatusCancelled
-	return map[string]any{"clientReferenceId": q.ClientReference, "instructionId": in.ID, "status": in.Status}, nil
+	return map[string]any{"instructionId": in.ID, "clientReferenceId": q.ClientReference}, nil
 }
 
 // Authorize is the scheme's check when an authorisation carries a VIC credential: the cryptogram must have been issued

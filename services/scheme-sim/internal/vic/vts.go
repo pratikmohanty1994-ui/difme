@@ -43,6 +43,7 @@ type Service struct {
 	agents map[string]agentKey          // agentId|keyId -> key (the Visa Agent Registry Service's part)
 	nonces map[string]time.Time         // agentId|nonce -> expiry (an agent signature is used once)
 	creds  map[string]*credential       // network token -> credentials issued on it, by cryptogram
+	pars   map[string]string            // card number -> Payment Account Reference
 }
 
 func New(cfg Config, vault *tokens.Vault) *Service {
@@ -51,7 +52,7 @@ func New(cfg Config, vault *tokens.Vault) *Service {
 	}
 	return &Service{cfg: cfg, vault: vault, enroll: map[string]*panEnrollment{}, tokens: map[string]*provisionedToken{},
 		cons: map[string][]string{}, instr: map[string]*instruction{}, agents: map[string]agentKey{}, nonces: map[string]time.Time{},
-		creds: map[string]*credential{}}
+		creds: map[string]*credential{}, pars: map[string]string{}}
 }
 
 type panEnrollment struct {

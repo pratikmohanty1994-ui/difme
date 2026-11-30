@@ -69,7 +69,7 @@ func TestV1FlowAsVisasToolkitSendsIt(t *testing.T) {
 		"confirmationData": []any{map[string]any{"transactionReferenceId": "r3", "paymentConfirmationData": map[string]any{"transactionStatus": "CANCELLED",
 			"transactionTimestamp": "1800000200", "transactionAmount": map[string]string{"transactionAmount": "100", "transactionCurrencyCode": "INR"}}}}})
 	if out := w.ok("PUT", "/vacp/v1/instructions/"+id+"/cancel", map[string]any{"client": w.client("cancel-request"), "clientReferenceId": "c-4",
-		"appInstance": app, "assuranceData": assurance()}); out["status"] != "CANCELLED" {
+		"appInstance": app, "assuranceData": assurance()}); out["instructionId"] != id {
 		t.Fatalf("cancel: %v", out)
 	}
 }
