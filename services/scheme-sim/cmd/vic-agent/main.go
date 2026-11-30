@@ -27,6 +27,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -36,6 +37,7 @@ import (
 	"github.com/go-webauthn/webauthn/protocol/webauthncose"
 
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/ntadapter"
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/vic"
 )
 
 var (
@@ -53,6 +55,7 @@ var (
 	limit    = flag.String("limit", "500.00", "mandate declineThreshold")
 	currency = flag.String("currency", "INR", "currency")
 	purchase = flag.String("purchase-type", "PURCHASE_AUTONOMOUS", "PURCHASE_HITL | PURCHASE_AUTONOMOUS")
+	probe    = flag.String("probe", "", "instead of buying: register the agent, then send an RFC 9421-signed GET to this URL and a tampered one; print both statuses")
 	mle      = flag.Bool("mle", true, "register an RSA key and receive credentials encrypted to it (message-level encryption)")
 	dynamic  = flag.String("dynamic-data-type", "", "CARD_APPLICATION_CRYPTOGRAM_SHORT_FORM (default; API channel) | DYNAMIC_CARD_SECURITY_CODE (one-time 3-digit code; browser channel)")
 )
@@ -108,6 +111,9 @@ func run() (map[string]any, error) {
 	der, _ := x509.MarshalPKIXPublicKey(pub)
 	if _, err := call("POST", "/vars/v1/agents", map[string]any{"agentId": *agentID, "keyId": "k1", "alg": "Ed25519", "publicKey": base64.StdEncoding.EncodeToString(der)}); err != nil {
 		return nil, err
+	}
+	if *probe != "" {
+		return probeMerchant(priv, *probe)
 	}
 	client := func(tag string) map[string]any {
 		in, _ := json.Marshal(map[string]any{"created": time.Now().Unix(), "expires": time.Now().Add(5 * time.Minute).Unix(), "keyId": "k1", "alg": "Ed25519", "nonce": nonce(), "tag": tag})
@@ -293,4 +299,39 @@ func verifyNetwork(jws string) ([]byte, error) {
 		return nil, fmt.Errorf("network signature: %w", err)
 	}
 	return base64.RawURLEncoding.DecodeString(parts[1])
+}
+
+// probeMerchant shows a merchant's agent check: one GET signed as RFC 9421 / Web Bot Auth (covered @authority and
+// @path, keyid = the key's thumbprint in the scheme's key directory, tag agent-browser-auth) and the same request with
+// the signature made for another host.
+func probeMerchant(priv ed25519.PrivateKey, target string) (map[string]any, error) {
+	u, err := url.Parse(target)
+	if err != nil {
+		return nil, err
+	}
+	send := func(signFor string) (int, error) {
+		now := time.Now().Unix()
+		list := `"@authority" "@path"`
+		params := fmt.Sprintf(`;created=%d;expires=%d;keyid="%s";alg="ed25519";nonce="%s";tag="agent-browser-auth"`, now, now+300,
+			vic.Thumbprint(priv.Public().(ed25519.PublicKey)), nonce())
+		base := `"@authority": ` + signFor + "\n" + `"@path": ` + u.EscapedPath() + "\n" + `"@signature-params": (` + list + ")" + params
+		req, _ := http.NewRequest("GET", target, nil)
+		req.Header.Set("Signature-Input", "sig1=("+list+")"+params)
+		req.Header.Set("Signature", "sig1=:"+base64.StdEncoding.EncodeToString(ed25519.Sign(priv, []byte(base)))+":")
+		r, err := (&http.Client{Timeout: 20 * time.Second}).Do(req)
+		if err != nil {
+			return 0, err
+		}
+		r.Body.Close()
+		return r.StatusCode, nil
+	}
+	good, err := send(u.Host)
+	if err != nil {
+		return nil, err
+	}
+	bad, err := send("evil.example")
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"signedStatus": good, "tamperedStatus": bad}, nil
 }

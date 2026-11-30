@@ -90,7 +90,22 @@ def browser_channel(key):
     return ok and refused
 
 
+def merchant_checks_agents():
+    """exchange-svc as a merchant: an RFC 9421-signed agent request passes, the same signed for another host is 401."""
+    r = kubectl("-n", "rails", "exec", "deploy/scheme-sim", "-c", "scheme-sim", "--", "/usr/local/bin/vic-agent",
+                "-scheme", "http://127.0.0.1:8080", "-agent", "agent-browser-check",
+                "-probe", "http://exchange-svc.core-platform.svc:8089/v1/exchange/orders")
+    if r.returncode != 0:
+        print(f"  vic: merchant agent check: vic-agent failed: {(r.stderr or r.stdout).strip()[-200:]}")
+        return
+    out = json.loads(r.stdout.strip().splitlines()[-1])
+    ok = out.get("signedStatus") not in (401, 0) and out.get("tamperedStatus") == 401
+    print(f"  vic: merchant (exchange-svc) checks agent signatures: signed -> HTTP {out.get('signedStatus')}, "
+          f"signed for another host -> HTTP {out.get('tamperedStatus')}: {'ok' if ok else 'FAILED (informational)'}")
+
+
 def main():
+    merchant_checks_agents()
     cred = agent()
     if not cred:
         return 0
