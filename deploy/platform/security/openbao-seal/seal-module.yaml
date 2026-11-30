@@ -1,0 +1,46 @@
+# seal-module (ADR-026, "OpenBao's seal without a cycle"): the security module image in seal mode (HSM_MODE=seal,
+# services/hsm SealServer). It attests to trustee-root, receives OpenBao's seal key as JWE to its TEE key, keeps it in
+# memory only, and answers the two Transit calls OpenBao's `seal "transit"` makes (encrypt/decrypt with key
+# openbao-seal); the key never leaves the process. Only OpenBao's server pods may reach it (network-policy.yaml).
+# TEE: Trustee's emulated "sample" TEE in development (svn 3 = this workload's measurement); production: a confidential
+# VM (runtimeClassName kata-cc) with its real measurement in trustee-root's resource policy.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: seal-module }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: seal-module, labels: { app: seal-module } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: seal-module } }
+  template:
+    metadata: { labels: { app: seal-module, difme/team: security, business.metric: openbao-seal, istio.io/dataplane-mode: none } }
+    spec:
+      serviceAccountName: seal-module
+      securityContext: { runAsNonRoot: true, runAsUser: 185, runAsGroup: 185, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: seal-module
+          image: ghcr.io/pratikmohanty1994-ui/difme-hsm:0.1.0
+          env:
+            - { name: HSM_MODE, value: seal }
+            - { name: HSM_KBS_URL, value: "http://trustee-root.security.svc:8080" }
+            - { name: HSM_TEE_SVN, value: "3" }          # emulated TEE: the measurement registered in trustee-root (dev)
+            - { name: HSM_ADDR, value: "0.0.0.0:8700" }
+            - { name: SEAL_KEY_NAME, value: openbao-seal }
+            - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70 -XX:+DisableAttachMechanism -XX:-CreateCoredumpOnCrash" }
+          ports: [{ name: http, containerPort: 8700 }]
+          readinessProbe: { httpGet: { path: /v1/auth/token/lookup-self, port: 8700 }, periodSeconds: 10 }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 10m, memory: 96Mi }, limits: { memory: 192Mi } }
+      volumes:
+        - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 8Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: seal-module }
+spec:
+  selector: { app: seal-module }
+  ports: [{ name: http, port: 8700 }]

@@ -1,0 +1,26 @@
+# Who may reach the seal chain (the security namespace is outside the mesh, so Cilium enforces it): seal-module only from
+# OpenBao's server pods; trustee-root only from seal-module. Kubelet probes come from the host.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: { name: seal-module }
+spec:
+  endpointSelector: { matchLabels: { app: seal-module } }
+  ingress:
+    - fromEndpoints: [{ matchLabels: { app.kubernetes.io/name: openbao, component: server } }]
+      toPorts: [{ ports: [{ port: "8700", protocol: TCP }] }]
+    - fromEntities: [host]
+  egress:
+    - toEndpoints: [{ matchLabels: { app: trustee-root } }]
+      toPorts: [{ ports: [{ port: "8080", protocol: TCP }] }]
+    - toEndpoints: [{ matchLabels: { "k8s:io.kubernetes.pod.namespace": kube-system, "k8s:k8s-app": kube-dns } }]
+      toPorts: [{ ports: [{ port: "53", protocol: ANY }] }]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: { name: trustee-root }
+spec:
+  endpointSelector: { matchLabels: { app: trustee-root } }
+  ingress:
+    - fromEndpoints: [{ matchLabels: { app: seal-module } }]
+      toPorts: [{ ports: [{ port: "8080", protocol: TCP }] }]
+    - fromEntities: [host]

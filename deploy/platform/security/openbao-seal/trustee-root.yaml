@@ -1,0 +1,152 @@
+# trustee-root (ADR-026, "OpenBao's seal without a cycle"): a second Trustee (KBS + AS + RVPS, Confidential Containers,
+# Apache-2.0) that depends on nothing else in DIFME. It holds exactly one resource, difme/seal/key (OpenBao's seal key:
+# 32 random bytes, generated on first start onto this app's own volume, not OpenBao); the configure container loads it
+# into the KBS (in-memory KvStorage) through the admin API on the pod's loopback.
+# The KBS releases it only to an affirming TEE with the seal module's measurement (sample-TEE svn 3 in development), as
+# JWE to that TEE's key. Only seal-module may reach it (network-policy.yaml). The volume is the one place the root key
+# rests: it stands in for a hardware root (TPM/HSM, cloud KMS, an operator-run KBS, sealed storage in a real TEE).
+# Not in the mesh: it starts before Istio and OpenBao (wave -5), and Cilium policies gate it instead.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: trustee-root }
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: trustee-root-repository }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 16Mi } }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: trustee-root-config }
+data:
+  as-config.json: |
+    {
+      "storage_backend": { "storage_type": "LocalFs", "backends": { "local_fs": { "dir_path": "/var/lib/attestation-service/storage" } } },
+      "rvps_config": { "type": "GrpcRemote", "address": "http://127.0.0.1:50003" },
+      "attestation_token_broker": { "duration_min": 5, "signer": {
+        "key_path": "/opt/confidential-containers/kbs/user-keys/token.key",
+        "cert_path": "/opt/confidential-containers/kbs/user-keys/token-cert-chain.pem" } }
+    }
+  rvps.json: |
+    { "storage": { "storage_type": "LocalFs", "backends": { "local_fs": { "dir_path": "/var/lib/rvps" } } } }
+  kbs-config.toml: |
+    [http_server]
+    sockets = ["0.0.0.0:8080"]
+    insecure_http = true   # pod network only; production: TLS or a confidential VM
+
+    [attestation_token]
+    trusted_certs_paths = ["/opt/confidential-containers/kbs/user-keys/ca-cert.pem"]
+
+    [attestation_service]
+    type = "coco_as_grpc"
+    as_addr = "http://127.0.0.1:50004"
+
+    [admin]
+    authorization_mode = "AuthenticatedAuthorization"
+
+    [admin.authentication.bearer_jwt]
+    identity_providers = [{ issuer = "TrusteeInDocker", public_key_uri = "/opt/confidential-containers/kbs/user-keys/public.pub" }]
+
+    [admin.authorization.regex_acl]
+    acls = [{ role = "admin", allowed_endpoints = "^/kbs/.+$" }]
+
+    [[plugins]]
+    name = "resource"
+    storage_backend_type = "KvStorage"   # this KBS build's built-in store (in memory); `configure` re-loads the key
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: trustee-root, labels: { app: trustee-root } }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }   # one pod on the key volume
+  selector: { matchLabels: { app: trustee-root } }
+  template:
+    metadata: { labels: { app: trustee-root, difme/team: security, business.metric: seal-key-release, istio.io/dataplane-mode: none } }
+    spec:
+      serviceAccountName: trustee-root
+      securityContext: { seccompProfile: { type: RuntimeDefault } }
+      initContainers:
+        - name: keys   # KBS admin key + token, AS token-signing CA (Trustee's own setup script), in memory
+          image: alpine/openssl@sha256:9698e7956c08e713265da24c4587205beba3eaa6af2b319d73575d30a6ff033e
+          command: [/bin/ash, /policies/trustee-setup.sh]
+          volumeMounts: [{ name: user-keys, mountPath: /opt/confidential-containers/kbs/user-keys }, { name: policies, mountPath: /policies }]
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+        - name: seal-key   # OpenBao's seal key, once: 32 random bytes (base64), created only if absent, never rewritten
+          image: alpine/openssl@sha256:9698e7956c08e713265da24c4587205beba3eaa6af2b319d73575d30a6ff033e
+          command: [/bin/ash, -c]   # alpine/openssl's entrypoint is openssl; `command` replaces it
+          args:
+            - |
+              set -eu
+              umask 022   # readable by configure (uid 100); only this pod mounts the volume (local-path ignores fsGroup)
+              D=/repository/difme/seal
+              mkdir -p "$D"
+              if [ -s "$D/key" ]; then echo "seal key present"; else openssl rand -base64 32 > "$D/key.tmp" && mv "$D/key.tmp" "$D/key" && echo "seal key generated"; fi
+          volumeMounts: [{ name: repository, mountPath: /repository }]
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+      containers:
+        - name: rvps
+          image: ghcr.io/confidential-containers/staged-images/rvps@sha256:16410d79f4f509dc604cc69ff2d42f7cde16252915fb3a6b155b40bc90dd97ba
+          command: [rvps, --address, "127.0.0.1:50003", --config, /config/rvps.json]
+          volumeMounts: [{ name: config, mountPath: /config }, { name: rvps, mountPath: /var/lib/rvps }]
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 128Mi } }
+        - name: as
+          image: ghcr.io/confidential-containers/staged-images/coco-as-grpc@sha256:b0b86ba68ad7aed28aba125a6f4119a9e05be1ed1be1bd3924e8f060397ef722
+          command: [grpc-as, --socket, "127.0.0.1:50004", --config-file, /config/as-config.json]
+          volumeMounts:
+            - { name: config, mountPath: /config }
+            - { name: user-keys, mountPath: /opt/confidential-containers/kbs/user-keys, readOnly: true }
+            - { name: as, mountPath: /var/lib/attestation-service }
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 10m, memory: 64Mi }, limits: { memory: 256Mi } }
+        - name: kbs
+          image: ghcr.io/confidential-containers/staged-images/kbs-grpc-as@sha256:c24e5fdaa53a2eeb04aa82712f9e9a22a592e6e2c33303efbbb49c9c4e4e1467
+          command: [/usr/local/bin/kbs, --config-file, /config/kbs-config.toml]
+          ports: [{ name: http, containerPort: 8080 }]
+          readinessProbe: { tcpSocket: { port: 8080 }, periodSeconds: 10 }
+          volumeMounts:
+            - { name: config, mountPath: /config }
+            - { name: user-keys, mountPath: /opt/confidential-containers/kbs/user-keys, readOnly: true }
+          securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 128Mi } }
+        - name: configure   # policies, the seal module's reference measurement and the seal key, re-applied every minute (all in memory)
+          image: curlimages/curl:8.11.1
+          env: [{ name: SEAL_MEASUREMENT, value: "3" }]
+          command: [sh, -c]
+          args:
+            - |
+              T=$(cat /opt/confidential-containers/kbs/user-keys/admin-token)
+              b64u() { base64 -w0 "$1" | tr '+/' '-_' | tr -d '='; }
+              adm() { curl -sf -o /dev/null -H "Authorization: Bearer $T" -H 'content-type: application/json' "$@"; }
+              while true; do
+                adm -d "{\"type\":\"rego\",\"policy_id\":\"default_cpu\",\"policy\":\"$(b64u /policies/attestation-policy.dev.rego)\"}" http://127.0.0.1:8080/kbs/v0/attestation-policy \
+                && adm -d "{\"policy\":\"$(b64u /policies/resource-policy.rego)\"}" http://127.0.0.1:8080/kbs/v0/resource-policy \
+                && adm -d "{\"version\":\"0.1.0\",\"type\":\"sample\",\"payload\":\"$(printf '{"difme_tee_measurement":["%s"]}' "$SEAL_MEASUREMENT" | base64 -w0)\"}" http://127.0.0.1:8080/kbs/v0/reference-value \
+                && curl -sf -o /dev/null -H "Authorization: Bearer $T" -H 'content-type: application/octet-stream' --data-binary @/repository/difme/seal/key http://127.0.0.1:8080/kbs/v0/resource/difme/seal/key \
+                && echo "policies, reference value and seal key applied" || echo "KBS not ready"
+                sleep 60
+              done
+          volumeMounts:
+            - { name: user-keys, mountPath: /opt/confidential-containers/kbs/user-keys, readOnly: true }
+            - { name: policies, mountPath: /policies }
+            - { name: repository, mountPath: /repository, readOnly: true }
+          securityContext: { runAsNonRoot: true, runAsUser: 100, allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 5m, memory: 8Mi }, limits: { memory: 32Mi } }
+      volumes:
+        - { name: user-keys, emptyDir: { medium: Memory, sizeLimit: 1Mi } }
+        - { name: as, emptyDir: { sizeLimit: 64Mi } }
+        - { name: rvps, emptyDir: { sizeLimit: 16Mi } }
+        - { name: repository, persistentVolumeClaim: { claimName: trustee-root-repository } }
+        - { name: config, configMap: { name: trustee-root-config } }
+        - { name: policies, configMap: { name: trustee-root-policies } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: trustee-root }
+spec:
+  selector: { app: trustee-root }
+  ports: [{ name: http, port: 8080 }]

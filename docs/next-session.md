@@ -121,7 +121,8 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
 - **Scheme CA:** key `scheme-ca` (RSA-CA, root "DIFME Card Scheme Root CA") in services/hsm, signed only by scheme-sim
   (`/v1/ca/scheme-ca/sign-digest`); scheme-sim issues on `POST /ca/acs-signing` (CSR made and signed in the module:
   `/v1/csr/<key>`); the ACS obtains its signing certificate at start (`ACS_SCHEME_CA_URL`) and presents [leaf, root].
-- Not in the TEE, by design or blocked (owner): OpenBao's unseal key (the root of the key-release chain; production:
+- OpenBao's seal key: now in the TEE (2026-11-30, security/openbao-seal: trustee-root -> seal-module -> transit seal; proven locally, cluster proof pending an hsm image build).
+- Not in the TEE, by design or blocked (owner): (formerly OpenBao's unseal key: the root of the key-release chain; production:
   cloud KMS / PKCS#11 auto-unseal), third-party apps' internal keys read from their own config (Hyperswitch master/hash
   keys: its key-manager API could be served by services/hsm, later; Superset, Harbor, Form.io, Grafana), and passwords /
   client secrets (credentials, not keys).

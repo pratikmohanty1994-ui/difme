@@ -1,14 +1,15 @@
 # PDF §5.8 — secrets management (OpenBao, ADR-001): dynamic DB creds TTL=1h, PKI CA, transit encryption-as-a-service.
 # Dev/verification (owner decision 2026-11-20): one Raft replica (the PDF's vault-0/1/2 HA belongs in production
-# overlays; three replicas can't schedule on one node). The static seal auto-unseals from a 32-byte dev key
-# (Secret openbao-unseal, made by dev-secrets.sh) after every restart, and self-initialization creates on first start
-# what SPIRE needs: the pki_int CA and a Kubernetes-auth role. The root token is revoked after self-init; production
-# replaces the static key with OpenBao's KMS/transit seal and gets recovery keys via `bao operator rotate-keys`.
+# overlays; three replicas can't schedule on one node). Seal (ADR-026, "OpenBao's seal without a cycle"): the transit
+# seal, answered by seal-module (security/openbao-seal), which holds the seal key in its emulated TEE after attested
+# release from trustee-root; no key in a Secret, env or file here, and nothing in that chain depends on OpenBao.
+# Self-initialization creates on first start what SPIRE needs: the pki_int CA and a Kubernetes-auth role; the root token
+# is revoked after self-init. Recovery keys (`bao operator rotate-keys`, split between operators) cover losing the seal.
+# An OpenBao still on the old static seal migrates once: keep its `seal "static"` block with `disabled = "true"` next to
+# this one and restart (seal migration), then drop it.
 server:
   resources: { requests: { cpu: 50m, memory: 128Mi }, limits: { memory: 256Mi } }
   dataStorage: { size: 2Gi }
-  extraSecretEnvironmentVars:
-    - { envName: BAO_UNSEAL_KEY, secretName: openbao-unseal, secretKey: key }
   ha:
     enabled: true
     replicas: 1
@@ -26,9 +27,12 @@ server:
           path = "/openbao/data"
         }
         service_registration "kubernetes" {}
-        seal "static" {
-          current_key_id = "dev-1"
-          current_key = "env://BAO_UNSEAL_KEY"
+        seal "transit" {
+          address = "http://seal-module.security.svc:8700"
+          key_name = "openbao-seal"
+          mount_path = "transit/"
+          token = "seal-module"      # not a secret: seal-module admits only OpenBao's pods (Cilium) and checks no token
+          disable_renewal = "true"
         }
         initialize "spire-ca" {
           request "mount-pki-int" {

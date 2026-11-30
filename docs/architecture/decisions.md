@@ -618,6 +618,20 @@ needing only the ones before it:
    removed. Recovery keys (`bao operator rotate-keys`), split between operators, cover losing the seal module.
 4. **Main Trustee, hsm, notary**: unchanged (they depend on OpenBao).
 
+**Built (2026-11-30)** in `deploy/platform/security/openbao-seal` (Argo app `openbao-seal`, wave -5, before OpenBao):
+- `trustee-root`: the same pinned Trustee images. This KBS build keeps resources in its built-in store (`KvStorage`, in
+  memory), so an init container writes the key once to the app's volume and the `configure` container loads it through
+  the admin API on the pod's loopback every minute, with the policies and the reference value (svn 3). The resource
+  policy releases only `difme/seal/*`, only to svn 3, and has no affirming-only fallback (fails closed).
+- `seal-module`: the hsm image with `HSM_MODE=seal`. Both pods are outside the mesh; Cilium policies admit only
+  OpenBao's server pods to `seal-module` and only `seal-module` to `trustee-root`.
+- OpenBao: `seal "transit"` at `seal-module`; `openbao-unseal` is gone from `dev-secrets.sh`.
+
+**Verified locally (2026-11-30)** with the pinned images and OpenBao 2.4: svn 1 refused the key and svn 3 received it.
+Wrap/unwrap round-trips. OpenBao initialised on the transit seal (recovery keys) and auto-unsealed after a restart.
+With `seal-module` down, OpenBao refuses to start ("Error parsing Seal configuration … connection refused"), and it
+unseals again once `seal-module` is back.
+
 **Trust anchor.** `trustee-root`'s volume is the one place the root key rests. It stands in for a hardware root: a
 TPM or HSM, cloud KMS, or a KBS run by the operator outside the cluster or in a real TEE with sealed storage. In
 production it is replaced by OpenBao's KMS/PKCS#11 seal, or `seal-module` and `trustee-root` move into confidential VMs.

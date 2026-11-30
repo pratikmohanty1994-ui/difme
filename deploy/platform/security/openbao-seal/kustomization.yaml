@@ -1,0 +1,8 @@
+resources: [trustee-root.yaml, seal-module.yaml, network-policy.yaml]
+namespace: security
+generatorOptions: { disableNameSuffixHash: true }
+configMapGenerator:
+  # Copies (Argo's kustomize loads nothing outside this directory): attestation policy and setup script as in
+  # tee-key-release; resource-policy.rego is this KBS's own (seal key only, fail closed).
+  - name: trustee-root-policies
+    files: [attestation-policy.dev.rego, resource-policy.rego, trustee-setup.sh]
