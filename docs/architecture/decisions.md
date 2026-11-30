@@ -981,6 +981,45 @@ Notes:
   - A stored balance is a prepaid payment instrument (PPI licence; KYC tiers, limits).
   - Pass-through needs neither, only the token requestor / enabler programme role.
 
+### Agent identity at the merchant (Trusted Agent Protocol and Web Bot Auth)
+Visa TAP (developer.visa.com/docs/trusted-agent-protocol, merchant specifications) defines three layers. Each can
+be verified by the merchant or by its site-protection provider.
+1. **Request signature (RFC 9421, "aligned with web-bot-auth").**
+   - Headers: `Signature-Input` / `Signature`, covering `@authority` and `@path`.
+   - Parameters `created`, `expires`, `keyid`, `alg` (Ed25519), `nonce` (a session id, shared by all signatures in
+     the request) and `tag` (`agent-browser-auth` while browsing, `agent-payer-auth` at checkout).
+   - Verification:
+     - a missing field → block;
+     - `expires − created` must be at most 8 minutes, `created` in the past and `expires` in the future;
+     - nonces are remembered for 8 minutes and a repeat → block;
+     - the key comes from a key store (`GET /keys?keyID=…`, JWK).
+2. **`agenticConsumer`** (body or query): `nonce`, `idToken` (JWT; for VIC issued by the network), `contextualData`
+   (`countryCode`, `zip`, `ipAddress`, `deviceData`), `kid`, `alg`, `signature`. A failed check means the data "may be
+   inaccurate"; the merchant decides.
+3. **`agenticPaymentContainer`:** `nonce`, `kid`, `alg`, `signature`, plus by payment type:
+   - **guest-checkout key entry:** a credential hash of card number, expiry month, expiry year and security code;
+   - **API / token:** a payload encrypted to the merchant (`paymentToken`, expiry, `cardholderName`, `dynamicData`,
+     addresses, contact);
+   - **HTTP 402:** a `browsingIOU` (`invoiceId`, `amount`, `cardAcceptorId`, `acquirerId`, `uri`, `sequenceCounter`,
+     `paymentService`, signed).
+
+   `cardMetadata` carries `lastFour`, `paymentAccountReference` and `shortDescription`. A failed check means it must
+   not be used for payment.
+
+Web Bot Auth (IETF drafts; Cloudflare) supplies the open key discovery TAP leaves unspecified: an Ed25519 JWKS at
+`/.well-known/http-message-signatures-directory`, a `Signature-Agent` header, and `keyid` as the JWK thumbprint.
+
+**Licence.**
+- TAP's Product Terms (Oct 2025) grant a revocable, non-sublicensable licence to read the spec and build and
+  distribute implementations.
+- Conditions: strict conformance to the latest version, no modification of the spec, updates within six months of
+  each Visa update. No fee seen.
+- It is not an OSI licence, and DIFME's rule is open source only. **Owner decision pending:** (a) implement TAP's
+  formats under those terms, or (b) implement only the open layer (RFC 9421 + Web Bot Auth) with DIFME's own
+  consumer and payment objects.
+- Default until decided: (b). The request-signature layer is identical in both, so merchants verifying (b) also
+  accept TAP agents' headers.
+
 ### Out of scope and safeguards
 - UPI Reserve Pay (deferred).
 - Card-present, P2P and funding.
