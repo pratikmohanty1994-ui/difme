@@ -158,6 +158,13 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 66 (46413984304, 2026-11-30; core,security,process,fraud,rails): OpenBao on the transit seal; fraud needs streaming
+- base, core, security (310 s, with openbao-seal: trustee-root -> seal-module -> OpenBao's transit seal; no unseal
+  Secret any more), process converged; the live buy passed.
+- fraud FAILED: every Tazama pod crash-looped on "Failed to resolve difme-kafka-bootstrap.streaming.svc": Tazama runs
+  on Kafka from the `streaming` profile. rails didn't run. Next: core,security,streaming,fraud,process,rails (ml left
+  out for memory: without the scorer rule D01 answers .err, weight 0, so Tazama still decides).
+
 ### Run 65 (46393666256, 2026-11-30; core,security,process,rails): green; three named causes
 - Converged: base 278 s, core 205 s, security 525 s, process 104 s, rails 316 s. TEE separation ok, LMK drill ok,
   cross-bank Mojaloop ok (payer 10000 -> 9850).
