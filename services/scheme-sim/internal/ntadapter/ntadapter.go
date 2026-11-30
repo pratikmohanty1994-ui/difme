@@ -131,6 +131,15 @@ func (a *Adapter) authorised(r *http.Request) bool {
 	return a.APIKey != "" && subtle.ConstantTimeCompare([]byte(got), []byte(a.APIKey)) == 1
 }
 
+// unquoteJSON returns the inner document when b is a JSON string (a JSON-encoded JSON document), else b unchanged.
+func unquoteJSON(b []byte) []byte {
+	var inner string
+	if len(b) > 0 && b[0] == '"' && json.Unmarshal(b, &inner) == nil {
+		return []byte(inner)
+	}
+	return b
+}
+
 func fail(w http.ResponseWriter, status int, code, msg string) {
 	// Evidence for the cluster check: a refused call is visible, not silent (cluster runs 58-62 saw no "nts:" lines).
 	log.Printf("nts: refused %d %s: %s", status, code, msg)
@@ -238,6 +247,9 @@ func (a *Adapter) generate(w http.ResponseWriter, r *http.Request) {
 		ExpMonth   string `json:"expMonth"`
 		ExpYear    string `json:"expYear"`
 	}
+	// Hyperswitch JSON-encodes the card data twice (network_tokenization.rs: encode_to_string_of_json, twice), so the
+	// plaintext is a JSON string holding the object (cluster run 63: "card data incomplete"). Accept both forms.
+	pt = unquoteJSON(pt)
 	if json.Unmarshal(pt, &card) != nil || len(card.CardNumber) < 13 {
 		fail(w, 400, "BAD_CARD", "card data incomplete")
 		return

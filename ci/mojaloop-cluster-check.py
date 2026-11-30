@@ -210,7 +210,7 @@ def run(flux_auth):
     ok = end == SUCCESS_END and after is not None and before - after == AMOUNT_MINOR
     print("  mojaloop cross-bank: " + ("ok" if ok else "FAILED"))
     try:   # informational: never changes the gating result above
-        inbound(before - AMOUNT_MINOR if after is None else after)
+        inbound(before - AMOUNT_MINOR if after is None else after, flux_auth)
     except Exception as e:  # noqa: BLE001
         print(f"  mojaloop inbound: check error {e!r}"[:300])
     return 0 if ok else 1
@@ -222,7 +222,7 @@ def fspiop_amount(minor):
     return f"{whole}.{frac:02d}".rstrip("0").rstrip(".")
 
 
-def inbound(start):
+def inbound(start, flux_auth=None):
     """The other direction (informational): the other bank pays a DIFME party. The switch looks up MSISDN
     919800000001 at DIFME (PH-EE PayeePartyLookup -> Fineract interop party), quotes (PayeeQuoteTransfer) and transfers;
     the DIFME account is credited. Needed before DIFME can answer GET /transfers as the payee (D4)."""
@@ -248,12 +248,28 @@ def inbound(start):
             break
         time.sleep(2)
     ok = state == "COMPLETED" and after is not None and after - start == INBOUND_MINOR
+    if not ok and flux_auth:   # run 63: PayeePartyLookup started, but no answer reached the other bank within 30 s
+        code, l = call("GET", f"http://127.0.0.1:{FLUX}/engine-rest/history/process-instance?processDefinitionKey=PayeePartyLookup-default"
+                       "&sortBy=startTime&sortOrder=desc&maxResults=1", headers={"Authorization": flux_auth})
+        if code == 200 and l:
+            pi = l[0]
+            print(f"  mojaloop inbound: PayeePartyLookup {pi['id']} {pi.get('state')} end {pi.get('endActivityId') or '-'}; "
+                  f"steps: {steps(flux_auth, pi['id'])[:300]}")
+            code, v = call("GET", f"http://127.0.0.1:{FLUX}/engine-rest/history/variable-instance?processInstanceId={pi['id']}",
+                           headers={"Authorization": flux_auth})
+            if code == 200 and v:
+                hints = {x["name"]: str(x.get("value"))[:140] for x in v
+                         if any(k in x["name"].lower() for k in ("error", "fail", "party", "account", "tenant", "fsp", "callback"))}
+                print(f"  mojaloop inbound: lookup variables: {hints}"[:700])
+        else:
+            print(f"  mojaloop inbound: no PayeePartyLookup instance in Fluxnova history (HTTP {code})")
     if not ok:   # where it stopped: the other bank's adapter, the switch and DIFME's connector (run 58: timed out)
         # run 62: the lookup reached DIFME and was answered, then the switch logged "No forward rules are matched":
         # which request, with which FSPIOP headers, and what DIFME's PayeePartyLookup did.
         for target, pat, n in (("deploy/payeefsp-sdk", r"error|fail|timeout|party|parties|quote|transfer", 6),
                                ("deploy/mojaloop-switch", r"919800000001|forward|fspiop-(source|destination)|parties|quotes|transfers|error", 16),
-                               ("deploy/ph-ee-connector-mojaloop", r"919800000001|part(y|ies)|lookup|PAYEE|SWITCH|ERROR|Exception", 10)):
+                               ("deploy/ph-ee-connector-mojaloop", r"919800000001|part(y|ies)|lookup|PAYEE|SWITCH|ERROR|Exception", 10),
+                               ("deploy/ph-ee-connector-ams-mifos", r"919800000001|part(y|ies)|lookup|interop|ERROR|Exception", 8)):
             lines = [l for l in kubectl("-n", "rails", "logs", target, "--tail=1500").splitlines() if re.search(pat, l, re.I)]
             for l in lines[-n:]:
                 print(f"    {target.split('/')[1]}: {l[:220]}")

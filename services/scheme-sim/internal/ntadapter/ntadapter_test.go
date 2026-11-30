@@ -181,3 +181,29 @@ func TestPublicKeyFromSecurityModule(t *testing.T) {
 		t.Fatalf("missing key: HTTP %d", r.StatusCode)
 	}
 }
+
+// Hyperswitch encodes the card data JSON twice (a JSON string holding the object): cluster run 63 refused it as
+// "card data incomplete".
+func TestGenerateAcceptsDoubleEncodedCardData(t *testing.T) {
+	_, srv, hs := setup(t)
+	twice, _ := json.Marshal(card) // "{\"cardNumber\":...}"
+	jweCard, err := EncryptJWE(&adapterKey.PublicKey, twice, "hs-key-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gen := map[string]any{"service": "NETWORK_TOKEN", "cardData": jweCard, "shouldSendToken": true, "keyId": "nts-1",
+		"orderData": map[string]string{"consentId": "c-2", "customerId": "cus_2"}}
+	code, out := post(t, srv.URL+"/nts/generate", "nts-key", gen)
+	if code != 200 {
+		t.Fatalf("%d %v", code, out)
+	}
+	pt, err := DecryptJWE(hs, out["payload"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p map[string]any
+	_ = json.Unmarshal(pt, &p)
+	if p["cardBrand"] != "Visa" || p["tokenStatus"] != "ACTIVE" {
+		t.Fatalf("payload %s", pt)
+	}
+}

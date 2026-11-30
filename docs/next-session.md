@@ -157,6 +157,18 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 63 (46337045080, 2026-11-30; core,security,process,rails): Hyperswitch does call the token service
+Green (TEE separation ok, LMK drill ok, cross-bank ok). **Network tokens: the call happens.** The new token-service
+logging shows "nts: generate request (800 bytes)" followed by "nts: refused 400 BAD_CARD: card data incomplete".
+Hyperswitch JSON-encodes the card data twice (network_tokenization.rs applies encode_to_string_of_json twice), so the
+decrypted plaintext is a JSON string holding the object. Fix: scheme-sim's token service unwraps that layer (new test
+TestGenerateAcceptsDoubleEncodedCardData; the response side is parsed once, so it's unchanged). Needs images scheme.
+**D4 answers for unknown transfers:** the switch asked DIFME GET /transfers/e9534d7a-... and DIFME's connector
+answered PUT .../error 3208 "Transfer ID not found" (that transfer was DIFME's own outbound one, not a payee
+transfer). **Inbound:** the connector started PayeePartyLookup-default 3 s after the switch's lookup, but no answer
+reached the SDK within 30 s. The check now prints that instance's steps and variables from Fluxnova history, and the
+ams connector's log lines.
+
 ### Run 62 (46327323696, 2026-11-30; core,security,process,rails): inbound lookup answered; NT still silent
 Green (TEE separation ok, LMK drill ok, cross-bank ok). **Inbound:** patch 0007 works: the switch logged the
 lookup's response from DIFME ("Response: get /parties/MSISDN/919800000001"). Then it logged "No forward rules are
