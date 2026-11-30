@@ -783,6 +783,52 @@ cancel, limits; unit tests on Visa's field names. (2) authorisation of VIC crede
 linking, consumer wallet, mandates with passkey, credentials, confirmations. (4) the exchange's `AgentCredentialPort`
 backed by agent-psp instead of the simulation. (5) the shop agent buys autonomously inside a mandate; exceptions step up.
 
-**Inputs pending:** the owner's VIC zip (uploaded in an earlier session; not in this container), to align field names
-and the parts the public pages don't show (credential payload fields, confirmation schema, error mapping). Hands-on
+**Update (owner files, 2026-11-30).** The owner shared Visa's open toolkit (visa/ai, MIT: VIC/VTS clients, payload
+builders, MCP tools) and Visa programme documents. Those marked Visa Confidential are used only as background and are
+not stored or quoted here (this repository is public). From the toolkit:
+- **VIC v1** paths as Visa's own client calls them: POST /vacp/v1/cards (enrol: consumer, appInstance,
+  enrollmentReferenceData {enrollmentReferenceId = the VTS token, TOKEN_REFERENCE_ID, VTS}, consentData), POST
+  /vacp/v1/instructions (consumerId, tokenId, assuranceData, mandates, consumerPrompt; no credential), PUT
+  /vacp/v1/instructions/{id} (update), PUT …/cancel, POST …/credentials (transactionData is an array: transactionType,
+  transactionReferenceId, transactionAmount, merchantName, merchantCountryCode, merchantUrl, shippingAddress), POST
+  …/confirmations (paymentConfirmationData: status, responseCode, authorizationCode, RRN, STAN; orderData;
+  shippingData). The scheme serves v1 alongside the v2 single-call form.
+- **VTS:** POST /vts/provisionedTokens (PAN in, token out), POST …/deviceBinding, PUT …/stepUpOptions/method, POST
+  …/stepUpOptions/validateOTP, GET /vts/provisionedTokens/{id}, PUT …/delete.
+- **Mandates:** mandateId, preferredMerchantName, merchantCategory, merchantCategoryCode, declineThreshold {amount,
+  currencyCode}, effectiveUntilTime (Unix seconds as a string), quantity, description, recurringFrequency.
+- **assuranceData:** verificationType (DEVICE | CARDHOLDER), verificationEntity, verificationEvents, verificationMethod
+  (02 app-based, 04 OTP, 23 FIDO2), verificationResults, verificationTimestamp. Visa accepts the agent's attestation of
+  device authentication. DIFME also accepts it, but only from a registered, signing agent; DIFME's own agent-psp sends
+  method 23 with the passkey assertion, which the scheme verifies itself.
+- **Message-level encryption:** {"encData": compact JWE, RSA-OAEP-256 / A128GCM, kid, iat}, the same JWE as the
+  token service (ADR-024).
+- **Authorisation:** a network can tell issuers that the token was requested by an AI agent (token requestor type
+  "AI agent", 08, already shown in the DiscountAI simulation). DIFME's scheme sends it to the issuer for agent
+  credentials.
+
+**Two ways an agent pays (both through Hyperswitch).**
+1. **API flow** (merchants on DIFME's PSP, and agent-ready checkouts such as ACP/UCP-style endpoints): the agent asks
+   agent-psp for a purchase. agent-psp obtains the VIC credential and creates the Hyperswitch payment itself
+   (payment_method_data.network_token), for the merchant's Hyperswitch account. Nothing card-like ever reaches the agent.
+   A Stripe-SPT-like **scoped payment token** (merchant, amount, expiry, single use) lets an agent-ready merchant redeem
+   it through Hyperswitch instead.
+2. **Browser flow** (any card form; Prava's and nekuda's model): agent-psp hands the agent a one-time credential for one
+   merchant and amount (token, expiry, cryptogram as the dynamic security code). The agent's browser (headless
+   Chromium, the Browserbase/Playwright pattern) checks out on the merchant site in the same session, so affiliate
+   attribution survives. Requests carry the agent's identity as **HTTP Message Signatures (RFC 9421)**, the basis of
+   Visa's Trusted Agent Protocol and Cloudflare's Web Bot Auth. DIFME's merchant PWAs verify them. The merchant's PSP
+   (Hyperswitch) sends the card payment through DIFME's acquirer; the scheme recognises the credential's instruction
+   binding and marks the payment as agent-initiated.
+   Click to Pay (EMV SRC) is a later third option where merchants offer it.
+
+**Players compared (public sources, 2026-11-30):** Prava (agent linking, sessions, mandates; API for credentials,
+browser for checkout); nekuda (wallet SDK, mandate first, just-in-time reveal); Rye (universal checkout: the agent
+submits the product, the service completes the merchant checkout; from general knowledge, unverified); Browserbase
+(headless browsers for agents, with Web Bot Auth identity); Stripe SPT/ACP, Adyen Agentic, Worldpay (PSP-side scoped
+tokens). DIFME's agent-psp combines them: agent-psp is the wallet and credential service, Hyperswitch the payment rail,
+and the scheme the network.
+
+**Inputs pending:** the credential payload's field names and the error mapping, which neither the public pages nor
+the toolkit show. Hands-on
 tests of Prava and nekuda need their sandbox accounts (Prava: CLI install + link by the owner; nekuda: API key).
