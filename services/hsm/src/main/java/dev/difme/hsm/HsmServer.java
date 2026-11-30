@@ -239,8 +239,12 @@ public final class HsmServer {
             case "/v1/perso/batch" -> out.put("file", java.util.Base64.getEncoder().encodeToString(persoBatch(in).getBytes(StandardCharsets.UTF_8)));
             case "/v1/sign/ps256" -> {
                 if (in.getOrDefault("key", "acs-sign").startsWith("scheme-ca")) throw new IllegalArgumentException("CA keys only through /v1/ca/<key>/sign-digest");
+                if (in.getOrDefault("key", "acs-sign").startsWith("vic-")) throw new IllegalArgumentException("vic-sign only through /v1/vic/sign");
                 out.put("signature", ISOUtil.hexString(hsm.signPs256(keys.rsa(in.getOrDefault("key", "acs-sign")), h(in, "data"))));
             }
+            // ADR-030: the card network's signature on agent credentials (PS256, key vic-sign); only the scheme simulator
+            // reaches this path (AuthorizationPolicy hsm-callers), so no other card caller can sign as the network
+            case "/v1/vic/sign" -> out.put("signature", ISOUtil.hexString(hsm.signPs256(keys.rsa("vic-sign"), h(in, "data"))));
             case "/v1/data/encrypt" -> out.put("ciphertext", ISOUtil.hexString(hsm.aesGcm(keys.aes(in.getOrDefault("key", "card-vault")), true,
                     h(in, "data"), in.containsKey("aad") ? h(in, "aad") : null)));
             case "/v1/data/decrypt" -> out.put("data", ISOUtil.hexString(hsm.aesGcm(keys.aes(in.getOrDefault("key", "card-vault")), false,

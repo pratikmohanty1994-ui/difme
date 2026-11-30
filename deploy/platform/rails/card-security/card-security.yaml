@@ -29,7 +29,7 @@ spec:
             - { name: HSM_TEE_SVN, value: "1" }          # emulated TEE: the measurement registered in Trustee (dev)
             - { name: HSM_TMPFS, value: /run/hsm }
             - { name: HSM_BOOTSTRAP_OPENBAO, value: "http://openbao.security.svc:8200" }
-            - { name: HSM_BOOTSTRAP_KEYS, value: "card-index=AES/M7;card-vault=AES/D0;cvk=CVK;dcvv2=CVK;zpk=ZPK;pvk=PVK;imk-ac=MK-AC;imk-smi=MK-SMI;imk-smc=MK-SMC;imk-cvc3=MK-CVC3;tak=TAK;aes-pin=AES/P0;aes-mac=AES/M7;acs-hmac=AES/M7;acs-sign=RSA;nts-jwe=RSA-ENC;issuer-rsa=RSA-EMV/1408;perso-kek=ZMK;ilp-difme=AES/M7;ilp-payeefsp=AES/M7;scheme-ca=RSA-CA" }
+            - { name: HSM_BOOTSTRAP_KEYS, value: "card-index=AES/M7;card-vault=AES/D0;cvk=CVK;dcvv2=CVK;zpk=ZPK;pvk=PVK;imk-ac=MK-AC;imk-smi=MK-SMI;imk-smc=MK-SMC;imk-cvc3=MK-CVC3;tak=TAK;aes-pin=AES/P0;aes-mac=AES/M7;acs-hmac=AES/M7;acs-sign=RSA;vic-sign=RSA;nts-jwe=RSA-ENC;issuer-rsa=RSA-EMV/1408;perso-kek=ZMK;ilp-difme=AES/M7;ilp-payeefsp=AES/M7;scheme-ca=RSA-CA" }
             - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70 -XX:+DisableAttachMechanism -XX:-CreateCoredumpOnCrash" }
           ports: [{ name: http, containerPort: 8700 }]
           readinessProbe: { httpGet: { path: /healthz, port: 8700 }, periodSeconds: 10 }
@@ -175,10 +175,13 @@ spec:
   action: ALLOW
   rules:
     - from: [{ source: { principals: ["difme.local/ns/rails/sa/acs", "difme.local/ns/rails/sa/scheme-sim", "difme.local/ns/rails/sa/card-issuer"] } }]
-      to: [{ operation: { notPaths: ["/v1/ilp/*", "/v1/ca/*"] } }]
+      to: [{ operation: { notPaths: ["/v1/ilp/*", "/v1/ca/*", "/v1/vic/*"] } }]
     # the card scheme's CA key (scheme-ca): only the scheme simulator signs certificates with it
     - from: [{ source: { principals: ["difme.local/ns/rails/sa/scheme-sim"] } }]
       to: [{ operation: { methods: ["POST"], paths: ["/v1/ca/scheme-ca/sign-digest"] } }]
+    # the network's signature on agent credentials (vic-sign, ADR-030): only the scheme simulator
+    - from: [{ source: { principals: ["difme.local/ns/rails/sa/scheme-sim"] } }]
+      to: [{ operation: { methods: ["POST"], paths: ["/v1/vic/sign"] } }]
     - from: [{ source: { principals: ["difme.local/ns/rails/sa/ph-ee-connector-mojaloop"] } }]
       to: [{ operation: { methods: ["POST"], paths: ["/v1/ilp/difme/hmac"] } }]
     - from: [{ source: { principals: ["difme.local/ns/rails/sa/payeefsp"] } }]

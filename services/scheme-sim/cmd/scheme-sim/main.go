@@ -3,17 +3,21 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rsa"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
 	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -90,6 +94,11 @@ func main() {
 			cfg.Risk = tazamaRisk{acs.NewTazama(tms, admin, time.Duration(ms)*time.Millisecond)}
 			log.Printf("vic: credentials are released after Tazama's verdict (%s)", tms)
 		}
+		if u := os.Getenv("HSM_URL"); u != "" && os.Getenv("VIC_SIGN") != "false" {
+			sg := &vicSigner{url: strings.TrimSuffix(u, "/"), http: &http.Client{Timeout: 5 * time.Second}}
+			cfg.Sign, cfg.SignChain = sg.sign, sg.chain
+			log.Printf("vic: credentials signed by the security module (key vic-sign)")
+		}
 		v := vic.New(cfg, n.Tokens)
 		n.VIC = v
 		mux := http.NewServeMux()
@@ -141,4 +150,46 @@ type tazamaRisk struct{ t *acs.Tazama }
 func (r tazamaRisk) Evaluate(ctx context.Context, id, payer, merchant string, amountMinor int64, currency string) (string, string) {
 	v, d := r.t.Evaluate(ctx, id, payer, merchant, amountMinor, currency)
 	return string(v), d
+}
+
+// vicSigner signs agent credentials in the security module (POST /v1/vic/sign, key vic-sign: only the scheme
+// simulator may call it) and serves its certificate (GET /v1/certs/vic-sign), fetched once the module has it.
+type vicSigner struct {
+	url  string
+	http *http.Client
+	mu   sync.Mutex
+	x5c  []string
+}
+
+func (v *vicSigner) chain() ([]string, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.x5c != nil {
+		return v.x5c, nil
+	}
+	r, err := v.http.Get(v.url + "/v1/certs/vic-sign")
+	if err != nil {
+		return nil, err
+	}
+	defer r.Body.Close()
+	var out struct{ X5c string }
+	if err := json.NewDecoder(r.Body).Decode(&out); err != nil || r.StatusCode != 200 || out.X5c == "" {
+		return nil, fmt.Errorf("security module: no certificate for vic-sign (HTTP %d)", r.StatusCode)
+	}
+	v.x5c = []string{out.X5c}
+	return v.x5c, nil
+}
+
+func (v *vicSigner) sign(in []byte) ([]byte, error) {
+	b, _ := json.Marshal(map[string]string{"data": strings.ToUpper(hex.EncodeToString(in))})
+	r, err := v.http.Post(v.url+"/v1/vic/sign", "application/json", bytes.NewReader(b))
+	if err != nil {
+		return nil, err
+	}
+	defer r.Body.Close()
+	var out struct{ Signature, Error string }
+	if err := json.NewDecoder(r.Body).Decode(&out); err != nil || r.StatusCode != 200 || out.Signature == "" {
+		return nil, fmt.Errorf("security module: vic sign HTTP %d %s", r.StatusCode, out.Error)
+	}
+	return hex.DecodeString(out.Signature)
 }

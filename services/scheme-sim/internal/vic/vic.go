@@ -234,20 +234,41 @@ func (s *Service) RegisterEncryptionKey(requestor, keyID, publicKey string) *Err
 	return nil
 }
 
-// deliver puts the credential into the answer: encrypted to the requestor's key when it registered one. Caller holds
-// s.mu.
+// deliver puts the credential into the answer [VIC-API names]: signed by the network when it signs (signedPayload, a
+// JWS PS256 with x5c), encrypted to the requestor's key when it registered one (encryptedPayload, or
+// encryptedSignedPayload: the JWS inside a JWE); a clear payload only when neither applies. Caller holds s.mu.
 func (s *Service) deliver(out map[string]any, requestor string, cred map[string]any) (map[string]any, *Error) {
+	fail := func(what string, err error) (map[string]any, *Error) {
+		return nil, &Error{HTTP: 500, Reason: "processingError", Status: "INTERNAL_SERVER_ERROR", Message: what + ": " + err.Error(), Code: "DECLINED", Category: "PROCESSING_ERROR", DetailCode: "PROCESSING_ERROR"}
+	}
+	body, _ := json.Marshal(cred)
+	name := "payload"
+	if s.cfg.Sign != nil {
+		chain, err := s.cfg.SignChain()
+		if err != nil {
+			return fail("signing certificate", err)
+		}
+		hdr, _ := json.Marshal(map[string]any{"alg": "PS256", "kid": "vic-sign", "x5c": chain})
+		in := base64.RawURLEncoding.EncodeToString(hdr) + "." + base64.RawURLEncoding.EncodeToString(body)
+		sig, err := s.cfg.Sign([]byte(in))
+		if err != nil {
+			return fail("signature", err)
+		}
+		body, name = []byte(in+"."+base64.RawURLEncoding.EncodeToString(sig)), "signedPayload"
+	}
 	k, ok := s.mle[requestor]
-	if !ok {
-		out["payload"] = cred
-		return out, nil
+	switch {
+	case ok:
+		jwe, err := ntadapter.EncryptJWE(k.Key, body, k.ID)
+		if err != nil {
+			return fail("encryption", err)
+		}
+		out[map[string]string{"payload": "encryptedPayload", "signedPayload": "encryptedSignedPayload"}[name]] = jwe
+	case name == "signedPayload":
+		out[name] = string(body)
+	default:
+		out[name] = cred
 	}
-	b, _ := json.Marshal(cred)
-	jwe, err := ntadapter.EncryptJWE(k.Key, b, k.ID)
-	if err != nil {
-		return nil, &Error{HTTP: 500, Reason: "processingError", Status: "INTERNAL_SERVER_ERROR", Message: "encryption: " + err.Error(), Code: "DECLINED", Category: "PROCESSING_ERROR", DetailCode: "PROCESSING_ERROR"}
-	}
-	out["encryptedPayload"] = jwe
 	return out, nil
 }
 

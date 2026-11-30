@@ -10,6 +10,7 @@ package main
 
 import (
 	"bytes"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -28,6 +29,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/go-webauthn/webauthn/protocol/webauthncbor"
@@ -172,17 +174,30 @@ func run() (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
+	// the credential as delivered: payload (clear), signedPayload (JWS), encryptedPayload / encryptedSignedPayload (JWE)
 	p, _ := res["payload"].(map[string]any)
-	encrypted := false
-	if jwe, ok := res["encryptedPayload"].(string); ok && mleKey != nil {
-		plain, err := ntadapter.DecryptJWE(mleKey, jwe)
-		if err != nil {
-			return nil, fmt.Errorf("encryptedPayload: %w", err)
+	encrypted, signed := false, false
+	var body []byte
+	for _, f := range []string{"encryptedSignedPayload", "encryptedPayload"} {
+		if jwe, ok := res[f].(string); ok && mleKey != nil {
+			if body, err = ntadapter.DecryptJWE(mleKey, jwe); err != nil {
+				return nil, fmt.Errorf("%s: %w", f, err)
+			}
+			encrypted, signed = true, f == "encryptedSignedPayload"
 		}
-		if err := json.Unmarshal(plain, &p); err != nil {
+	}
+	if jws, ok := res["signedPayload"].(string); ok {
+		body, signed = []byte(jws), true
+	}
+	if signed {
+		if body, err = verifyNetwork(string(body)); err != nil {
 			return nil, err
 		}
-		encrypted = true
+	}
+	if body != nil {
+		if err := json.Unmarshal(body, &p); err != nil {
+			return nil, err
+		}
 	}
 	if p == nil {
 		return nil, fmt.Errorf("no payload in %v", res)
@@ -190,7 +205,7 @@ func run() (map[string]any, error) {
 	tk, dd := p["token"].(map[string]any), p["dynamicData"].(map[string]any)
 	return map[string]any{"instructionId": res["instructionId"], "transactionReferenceId": txRef, "token": tk["paymentToken"], "tokenExpirationMonth": tk["tokenExpirationMonth"],
 		"tokenExpirationYear": tk["tokenExpirationYear"], "cryptogram": dd["dynamicDataValue"], "dynamicDataType": dd["dynamicDataType"], "eci": tk["eci"], "panLastFour": p["panLastFour"],
-		"paymentAccountReference": p["paymentAccountReference"], "encrypted": encrypted}, nil
+		"paymentAccountReference": p["paymentAccountReference"], "encrypted": encrypted, "signedByNetwork": signed}, nil
 }
 
 // auth is a software WebAuthn authenticator (P-256), standing in for the consumer's device.
@@ -246,4 +261,36 @@ func (s *auth) get(challenge string) json.RawMessage {
 	b, _ := json.Marshal(map[string]any{"id": b64u(s.id), "rawId": b64u(s.id), "type": "public-key", "clientExtensionResults": map[string]any{},
 		"response": map[string]string{"clientDataJSON": b64u(cdj), "authenticatorData": b64u(ad), "signature": b64u(sig)}})
 	return b
+}
+
+// verifyNetwork checks a signedPayload (JWS PS256) against the network's published signing certificate and returns
+// the payload JSON.
+func verifyNetwork(jws string) ([]byte, error) {
+	parts := strings.Split(jws, ".")
+	if len(parts) != 3 {
+		return nil, fmt.Errorf("signedPayload is not a compact JWS")
+	}
+	c, err := call("GET", "/vars/v1/signing-certificate", nil)
+	if err != nil {
+		return nil, err
+	}
+	x5c, _ := c["x5c"].([]any)
+	if len(x5c) == 0 {
+		return nil, fmt.Errorf("no network signing certificate")
+	}
+	der, _ := base64.StdEncoding.DecodeString(x5c[0].(string))
+	cert, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, fmt.Errorf("network certificate: %w", err)
+	}
+	pub, ok := cert.PublicKey.(*rsa.PublicKey)
+	if !ok {
+		return nil, fmt.Errorf("network certificate is not RSA")
+	}
+	sig, _ := base64.RawURLEncoding.DecodeString(parts[2])
+	d := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
+	if err := rsa.VerifyPSS(pub, crypto.SHA256, d[:], sig, &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthEqualsHash}); err != nil {
+		return nil, fmt.Errorf("network signature: %w", err)
+	}
+	return base64.RawURLEncoding.DecodeString(parts[1])
 }

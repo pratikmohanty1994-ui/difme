@@ -96,7 +96,8 @@ def main():
         return 0
     print(f"  vic: credential for instruction {cred['instructionId']}: token ...{cred['token'][-4:]}, card ...{cred['panLastFour']}, "
           f"PAR {cred.get('paymentAccountReference', '')[:8]}..., eci {cred['eci']}, "
-          f"{'encrypted to the agent PSP (JWE)' if cred.get('encrypted') else 'IN CLEAR'}")
+          f"{'encrypted to the agent PSP (JWE)' if cred.get('encrypted') else 'IN CLEAR'}, "
+          f"{'signed by the network (hsm vic-sign, verified)' if cred.get('signedByNetwork') else 'NOT signed'}")
     adm = base64.b64decode(kubectl("-n", "rails", "get", "secret", "hyperswitch", "-o", "jsonpath={.data.admin-api-key}").stdout or b"").decode()
     hs, sc = forward("svc/hyperswitch", PORT, 8080), forward("svc/scheme-sim", SCHEME, 8080)
     try:

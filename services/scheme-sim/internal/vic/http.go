@@ -168,6 +168,18 @@ func (s *Service) Handler(apiKey string) http.Handler {
 		return map[string]any{"agentId": q.AgentID, "keyId": q.KeyID, "status": "REGISTERED"}, nil
 	})
 
+	// The network's signing certificate for credentials (signedPayload): the agent PSP verifies with it
+	h("GET /vars/v1/signing-certificate", func(_ *http.Request, _ []byte) (any, *Error) {
+		if s.cfg.Sign == nil {
+			return nil, notFound("credentials are not signed here")
+		}
+		chain, err := s.cfg.SignChain()
+		if err != nil {
+			return nil, &Error{HTTP: 503, Reason: "serviceUnavailable", Status: "SERVICE_UNAVAILABLE", Message: err.Error(), Code: "DECLINED", Category: "PROCESSING_ERROR", DetailCode: "PROCESSING_ERROR"}
+		}
+		return map[string]any{"kid": "vic-sign", "alg": "PS256", "x5c": chain}, nil
+	})
+
 	// Message-level encryption: the token requestor's key for its credentials
 	h("POST /vars/v1/requestors/{id}/encryption-keys", func(r *http.Request, b []byte) (any, *Error) {
 		var q struct{ KeyID, PublicKey string }

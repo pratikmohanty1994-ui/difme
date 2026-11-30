@@ -3,11 +3,12 @@ package vic_test
 import (
 	"bytes"
 	"context"
+	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
-	"crypto/rsa"
 	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
@@ -17,6 +18,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -528,5 +530,64 @@ func TestCredentialsEncryptedToTheAgentPSP(t *testing.T) {
 	token, crypto := cred(map[string]any{"payload": p})
 	if _, err := w.svc.Authorize(token, crypto, "Shop", "", 1000); err != nil {
 		t.Fatalf("decrypted credential: %v", err)
+	}
+}
+
+// The network signs each credential (PS256, x5c) and, with MLE, encrypts the signed payload: the agent PSP decrypts
+// with its key and verifies with the network's certificate.
+func TestSignedAndEncryptedCredentials(t *testing.T) {
+	w := newWorld(t)
+	netKey, _ := rsa.GenerateKey(rand.Reader, 2048)
+	sign := func(in []byte) ([]byte, error) {
+		d := sha256.Sum256(in)
+		return rsa.SignPSS(rand.Reader, netKey, crypto.SHA256, d[:], &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthEqualsHash})
+	}
+	w.svc = vic.New(vic.Config{RPID: rpID, Origins: []string{origin}, EchoOTP: true, Now: func() time.Time { return w.now },
+		Sign: sign, SignChain: func() ([]string, error) { return []string{"Y2VydA=="}, nil }}, tokens.New())
+	w.srv.Config.Handler = w.svc.Handler("")
+	der, _ := x509.MarshalPKIXPublicKey(w.agent.Public().(ed25519.PublicKey))
+	w.ok("POST", "/vars/v1/agents", map[string]any{"agentId": agent, "keyId": "k1", "alg": "Ed25519", "publicKey": base64.StdEncoding.EncodeToString(der)})
+	if c := w.ok("GET", "/vars/v1/signing-certificate", nil); c["alg"] != "PS256" || c["kid"] != "vic-sign" {
+		t.Fatalf("signing certificate %v", c)
+	}
+	verify := func(jws string) map[string]any {
+		p := strings.Split(jws, ".")
+		if len(p) != 3 {
+			t.Fatalf("not a JWS: %q", jws)
+		}
+		sig, _ := base64.RawURLEncoding.DecodeString(p[2])
+		d := sha256.Sum256([]byte(p[0] + "." + p[1]))
+		if err := rsa.VerifyPSS(&netKey.PublicKey, crypto.SHA256, d[:], sig, &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthEqualsHash}); err != nil {
+			t.Fatalf("signature: %v", err)
+		}
+		body, _ := base64.RawURLEncoding.DecodeString(p[1])
+		var m map[string]any
+		_ = json.Unmarshal(body, &m)
+		return m
+	}
+	tok, a := w.enrolled("4375510000000015", "cons-1")
+	m := map[string]any{"declineThreshold": map[string]string{"amount": "500.00", "currencyCode": "INR"},
+		"effectiveUntilTime": w.now.Add(7 * 24 * time.Hour).Unix(), "preferredMerchantName": "Shop"}
+	code, out := w.instruction(tok, a, m, txn("s1", "Shop", "10.00"))
+	if code != 200 || out["payload"] != nil || out["signedPayload"] == nil {
+		t.Fatalf("signed delivery: %d %v", code, out)
+	}
+	if p := verify(out["signedPayload"].(string)); p["token"] == nil {
+		t.Fatalf("signed payload %v", p)
+	}
+	priv, _ := rsa.GenerateKey(rand.Reader, 2048)
+	pder, _ := x509.MarshalPKIXPublicKey(&priv.PublicKey)
+	w.ok("POST", "/vars/v1/requestors/"+trid+"/encryption-keys", map[string]any{"keyId": "mle-1", "publicKey": base64.StdEncoding.EncodeToString(pder)})
+	out = w.ok("POST", "/vacp/v2/instructions/"+out["instructionId"].(string)+"/credentials", map[string]any{"client": w.client("credential-request"),
+		"transactionData": txn("s2", "Shop", "10.00"), "clientReferenceId": "ref-s2"})
+	if out["signedPayload"] != nil || out["encryptedSignedPayload"] == nil {
+		t.Fatalf("signed and encrypted delivery: %v", out)
+	}
+	jws, err := ntadapter.DecryptJWE(priv, out["encryptedSignedPayload"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := verify(string(jws)); p["dynamicData"] == nil {
+		t.Fatalf("payload %v", p)
 	}
 }

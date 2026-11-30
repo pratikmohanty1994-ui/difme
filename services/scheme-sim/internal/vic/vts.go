@@ -32,6 +32,11 @@ type Config struct {
 	Now     func() time.Time
 	// Risk is asked before each credential is released (ADR-023 with ADR-030); nil releases without a risk check.
 	Risk Risk
+	// Sign signs a JWS signing input with the network's key (PS256, in the security module: key vic-sign); SignChain
+	// is its certificate chain (x5c, base64 DER, leaf first). With Sign, credentials are delivered as signedPayload
+	// (or encryptedSignedPayload with message-level encryption) instead of a clear payload.
+	Sign      func(signingInput []byte) ([]byte, error)
+	SignChain func() ([]string, error)
 }
 
 // Risk is fraud and risk management (Tazama in DIFME): a verdict NO_ALERT | ALERT | INTERDICT | UNKNOWN and a detail.
