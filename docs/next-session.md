@@ -157,6 +157,18 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 64 (46346822344, 2026-11-30; core,security,process,rails): network token issued; inbound cause found
+Green (TEE separation ok, LMK drill ok, cross-bank ok). **Network tokens through Hyperswitch work up to the charge:**
+the token service logged "token issued for card ...0015" and "cryptogram (TAVV) issued". Hyperswitch then sent the
+network token to its test connector, which answered 501 (not implemented). Patch hyperswitch/0001 (committed, compiles
+with the router's features) teaches that connector network tokens; it needs the hyperswitch image. **Inbound
+Mojaloop:** the PayeePartyLookup step stalled in the ams connector. Jackson failed on InteropAccountDTO["activatedOn"]
+(LocalDate): DIFME's ams.yml configures Camel's JSON format (ignore unknown fields), and that stops Camel from picking
+up the application's ObjectMapper with JavaTimeModule. Fix (config only): auto-discover-object-mapper plus
+module-class-names JavaTimeModule. Also on: the scheme's VIC role (VIC_RP_ID) and ci/vic-cluster-check.py (an agent's
+VIC credential charged through Hyperswitch, refused on replay, agent-marked at the scheme). Needs images scheme,
+hyperswitch, core (rails-worker: real-time fraud decision).
+
 ### Run 63 (46337045080, 2026-11-30; core,security,process,rails): Hyperswitch does call the token service
 Green (TEE separation ok, LMK drill ok, cross-bank ok). **Network tokens: the call happens.** The new token-service
 logging shows "nts: generate request (800 bytes)" followed by "nts: refused 400 BAD_CARD: card data incomplete".

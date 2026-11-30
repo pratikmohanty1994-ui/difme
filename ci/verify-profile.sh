@@ -286,6 +286,8 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
     | tail -12 | sed 's/^/  card checkout: /' | cut -c1-240
   # Network tokens through Hyperswitch (informational): tokenise on a saved card, cryptogram (TAVV) on the next charge.
   timeout 240 python3 ci/hyperswitch-nt-check.py 2>&1 | cut -c1-400
+  # ADR-030 step 2 (informational): an agent's VIC credential charged by the merchant through Hyperswitch, marked by the scheme.
+  timeout 240 python3 ci/vic-cluster-check.py 2>&1 | cut -c1-400
   # D3 (d/e): a cross-bank payment through the Mojaloop switch to the other bank.
   if kubectl -n rails get deploy mojaloop-switch payeefsp-sdk >/dev/null 2>&1; then
     # Gating since run 44 (it has passed on every run since 20): a failed cross-bank payment fails the profile.
