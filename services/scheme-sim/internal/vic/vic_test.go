@@ -1,0 +1,337 @@
+package vic_test
+
+import (
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/go-webauthn/webauthn/protocol/webauthncbor"
+	"github.com/go-webauthn/webauthn/protocol/webauthncose"
+
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/tokens"
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/vic"
+)
+
+const (
+	rpID   = "scheme.difme.test"
+	origin = "https://agent-psp.difme.test"
+	trid   = "40010000001" // the agent PSP's token requestor id
+	agent  = "agent-shopbot"
+)
+
+func b64u(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
+
+// softAuth is a software WebAuthn authenticator (the consumer's device holding the Visa Payment Passkey).
+type softAuth struct {
+	key   *ecdsa.PrivateKey
+	id    []byte
+	count uint32
+}
+
+func newSoftAuth() *softAuth {
+	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	id := make([]byte, 32)
+	_, _ = rand.Read(id)
+	return &softAuth{key: k, id: id}
+}
+
+func (s *softAuth) authData(attested bool) []byte {
+	h := sha256.Sum256([]byte(rpID))
+	flags := byte(0x01 | 0x04)
+	if attested {
+		flags |= 0x40
+	}
+	out := append(h[:], flags)
+	out = binary.BigEndian.AppendUint32(out, s.count)
+	if attested {
+		pub, _ := s.key.PublicKey.ECDH()
+		raw := pub.Bytes()
+		cose, _ := webauthncbor.Marshal(webauthncose.EC2PublicKeyData{PublicKeyData: webauthncose.PublicKeyData{KeyType: 2, Algorithm: -7},
+			Curve: 1, XCoord: raw[1:33], YCoord: raw[33:]})
+		out = append(out, make([]byte, 16)...)
+		out = binary.BigEndian.AppendUint16(out, uint16(len(s.id)))
+		out = append(out, s.id...)
+		out = append(out, cose...)
+	}
+	return out
+}
+
+func (s *softAuth) create(challenge string) json.RawMessage {
+	cdj, _ := json.Marshal(map[string]any{"type": "webauthn.create", "challenge": challenge, "origin": origin})
+	att, _ := webauthncbor.Marshal(map[string]any{"fmt": "none", "attStmt": map[string]any{}, "authData": s.authData(true)})
+	b, _ := json.Marshal(map[string]any{"id": b64u(s.id), "rawId": b64u(s.id), "type": "public-key",
+		"response": map[string]string{"clientDataJSON": b64u(cdj), "attestationObject": b64u(att)}})
+	return b
+}
+
+func (s *softAuth) get(challenge string) json.RawMessage {
+	s.count++
+	cdj, _ := json.Marshal(map[string]any{"type": "webauthn.get", "challenge": challenge, "origin": origin})
+	ad := s.authData(false)
+	h := sha256.Sum256(cdj)
+	d := sha256.Sum256(append(slices.Clone(ad), h[:]...))
+	sig, _ := ecdsa.SignASN1(rand.Reader, s.key, d[:])
+	b, _ := json.Marshal(map[string]any{"id": b64u(s.id), "rawId": b64u(s.id), "type": "public-key", "clientExtensionResults": map[string]any{},
+		"response": map[string]string{"clientDataJSON": b64u(cdj), "authenticatorData": b64u(ad), "signature": b64u(sig)}})
+	return b
+}
+
+type world struct {
+	t     *testing.T
+	srv   *httptest.Server
+	svc   *vic.Service
+	now   time.Time
+	agent ed25519.PrivateKey
+	nonce int
+}
+
+func newWorld(t *testing.T) *world {
+	w := &world{t: t, now: time.Unix(1_800_000_000, 0)}
+	w.svc = vic.New(vic.Config{RPID: rpID, Origins: []string{origin}, EchoOTP: true, Now: func() time.Time { return w.now }}, tokens.New())
+	w.srv = httptest.NewServer(w.svc.Handler(""))
+	t.Cleanup(w.srv.Close)
+	pub, priv, _ := ed25519.GenerateKey(rand.Reader)
+	w.agent = priv
+	der, _ := x509.MarshalPKIXPublicKey(pub)
+	w.ok("POST", "/vars/v1/agents", map[string]any{"agentId": agent, "keyId": "k1", "alg": "Ed25519", "publicKey": base64.StdEncoding.EncodeToString(der)})
+	return w
+}
+
+func (w *world) call(method, path string, body any) (int, map[string]any) {
+	w.t.Helper()
+	b, _ := json.Marshal(body)
+	req, _ := http.NewRequest(method, w.srv.URL+path, bytes.NewReader(b))
+	r, err := http.DefaultClient.Do(req)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	defer r.Body.Close()
+	var out map[string]any
+	_ = json.NewDecoder(r.Body).Decode(&out)
+	return r.StatusCode, out
+}
+
+func (w *world) ok(method, path string, body any) map[string]any {
+	w.t.Helper()
+	code, out := w.call(method, path, body)
+	if code != 200 {
+		w.t.Fatalf("%s %s: %d %v", method, path, code, out)
+	}
+	return out
+}
+
+// client is the [VIC-API] client object with a fresh agent signature for tag.
+func (w *world) client(tag string) map[string]any {
+	w.nonce++
+	in, _ := json.Marshal(map[string]any{"created": w.now.Unix(), "expires": w.now.Add(5 * time.Minute).Unix(), "keyId": "k1", "alg": "Ed25519",
+		"nonce": fmt.Sprintf("n-%d", w.nonce), "tag": tag})
+	return map[string]any{"externalClientId": trid, "agent": map[string]any{"agentId": agent,
+		"agentSignature": map[string]any{"signature": base64.StdEncoding.EncodeToString(ed25519.Sign(w.agent, in)), "signatureInput": json.RawMessage(in)}}}
+}
+
+// enrolled runs VTS enrollment, device binding with OTP step-up and passkey registration; returns the token id.
+func (w *world) enrolled(pan, consumer string) (string, *softAuth) {
+	e := w.ok("POST", "/vts/panEnrollments", map[string]any{"encryptedPaymentInstrument": map[string]any{"accountNumber": pan, "expirationDate": map[string]string{"month": "12", "year": "2030"}}})
+	pt := w.ok("POST", "/vts/panEnrollments/"+e["vPanEnrollmentID"].(string)+"/provisionedTokens", map[string]any{"clientAppID": trid, "consumerId": consumer})
+	id := pt["vProvisionedTokenID"].(string)
+	if a := w.ok("POST", "/vts/provisionedTokens/"+id+"/attestation/options", map[string]any{"type": "AUTHENTICATE", "reasonCode": "PAYMENT", "clientReferenceId": "dev-1"}); a["action"] != "REGISTER" {
+		w.t.Fatalf("no passkey yet: %v", a)
+	}
+	if code, _ := w.call("POST", "/vts/provisionedTokens/"+id+"/attestation/options", map[string]any{"type": "REGISTER", "clientReferenceId": "dev-1"}); code != 409 {
+		w.t.Fatalf("passkey before device binding: %d", code)
+	}
+	db := w.ok("POST", "/vts/provisionedTokens/"+id+"/deviceBinding", map[string]any{"intent": "FIDO", "clientReferenceId": "dev-1"})
+	if db["status"] != "CHALLENGE" {
+		w.t.Fatalf("device binding: %v", db)
+	}
+	ident := db["stepUpRequest"].([]any)[0].(map[string]any)["identifier"].(string)
+	sent := w.ok("POST", "/vts/provisionedTokens/"+id+"/stepUpOptions/method", map[string]any{"identifier": ident})
+	if code, _ := w.call("POST", "/vts/provisionedTokens/"+id+"/stepUpOptions/validateOTP", map[string]any{"otpValue": "000000x"}); code != 403 {
+		w.t.Fatalf("wrong OTP: %d", code)
+	}
+	w.ok("POST", "/vts/provisionedTokens/"+id+"/stepUpOptions/validateOTP", map[string]any{"otpValue": sent["simOtpValue"]})
+	reg := w.ok("POST", "/vts/provisionedTokens/"+id+"/attestation/options", map[string]any{"type": "REGISTER", "reasonCode": "DEVICE_BINDING", "clientReferenceId": "dev-1"})
+	a := newSoftAuth()
+	w.ok("POST", "/vts/provisionedTokens/"+id+"/attestation/result", map[string]any{"clientReferenceId": "dev-1",
+		"fidoBlob": a.create(reg["publicKey"].(map[string]any)["challenge"].(string))})
+	return id, a
+}
+
+// approve is the consumer's passkey approval for clientReferenceId (assuranceData).
+func (w *world) approve(tokenID, ref string, a *softAuth) []map[string]any {
+	opt := w.ok("POST", "/vts/provisionedTokens/"+tokenID+"/attestation/options", map[string]any{"type": "AUTHENTICATE", "reasonCode": "PAYMENT", "clientReferenceId": ref})
+	return []map[string]any{{"verificationMethod": "23", "verificationResults": a.get(opt["publicKey"].(map[string]any)["challenge"].(string)),
+		"verificationTimestamp": w.now.Unix()}}
+}
+
+func txn(ref, merchant, amount string) map[string]any {
+	return map[string]any{"merchantUrl": "https://" + merchant + ".example", "merchantName": merchant, "transactionReferenceId": ref,
+		"transactionAmount": map[string]string{"transactionAmount": amount, "transactionCurrencyCode": "INR"}}
+}
+
+func (w *world) instruction(tokenID string, a *softAuth, mandate map[string]any, first map[string]any) (int, map[string]any) {
+	return w.call("POST", "/vacp/v2/credentials-for-instruction", map[string]any{"client": w.client("credential-request"), "tokenId": tokenID,
+		"consumer": map[string]any{"consumerId": "cons-1", "countryCode": "IN"}, "purchaseType": "PURCHASE_AUTONOMOUS",
+		"mandates": []any{mandate}, "assuranceData": w.approve(tokenID, "ref-"+first["transactionReferenceId"].(string), a),
+		"transactionData": first, "clientReferenceId": "ref-" + first["transactionReferenceId"].(string), "appInstance": map[string]any{"userAgent": "shopbot"}})
+}
+
+func cred(out map[string]any) (token, cryptogram string) {
+	c := out["payload"].(map[string]any)["credential"].(map[string]any)
+	return c["token"].(string), c["cryptogram"].(string)
+}
+
+func TestAutonomousPurchasesInsideAMandate(t *testing.T) {
+	w := newWorld(t)
+	tok, a := w.enrolled("4375510000000015", "cons-1")
+	nike := map[string]any{"declineThreshold": map[string]string{"amount": "120.00", "currencyCode": "INR"},
+		"effectiveUntilTime": w.now.Add(7 * 24 * time.Hour).Unix(), "preferredMerchantName": "Nike"}
+	code, first := w.instruction(tok, a, nike, txn("t1", "Nike", "40.00"))
+	if code != 200 || first["instructionId"] == nil {
+		t.Fatalf("instruction: %d %v", code, first)
+	}
+	id := first["instructionId"].(string)
+	token, crypto := cred(first)
+	if !tokens.IsToken(token) || first["payload"].(map[string]any)["panLastFour"] != "0015" {
+		t.Fatalf("payload %v", first["payload"])
+	}
+	// the merchant presents it: right merchant and amount once; never again
+	if _, err := w.svc.Authorize(token, crypto, "Nike", "", 4000); err != nil {
+		t.Fatalf("authorise: %v", err)
+	}
+	if _, err := w.svc.Authorize(token, crypto, "Nike", "", 4000); err == nil {
+		t.Fatal("a VIC credential was accepted twice")
+	}
+	// later purchases on the same mandate: no consumer approval, a fresh agent signature each time
+	more := func(ref, merchant, amount string) (int, map[string]any) {
+		return w.call("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"),
+			"transactionData": txn(ref, merchant, amount), "clientReferenceId": "ref-" + ref})
+	}
+	code, second := more("t2", "Nike", "50.00")
+	if code != 200 {
+		t.Fatalf("second: %d %v", code, second)
+	}
+	_, c2 := cred(second)
+	if _, err := w.svc.Authorize(token, c2, "Nike", "", 6000); err == nil {
+		t.Fatal("authorised above the credential's amount")
+	}
+	if code, out := more("t3", "Nike", "40.00"); code != 403 || out["errorDetail"].(map[string]any)["details"].([]any)[0].(map[string]any)["code"] != "THRESHOLD_EXCEEDED" {
+		t.Fatalf("40+50+40 > 120 must be declined: %d %v", code, out)
+	}
+	if code, _ := more("t4", "Adidas", "10.00"); code != 403 {
+		t.Fatalf("another merchant: %d", code)
+	}
+	if code, _ := more("t2", "Nike", "1.00"); code != 400 {
+		t.Fatalf("transactionReferenceId reused: %d", code)
+	}
+	// replayed agent signature
+	c := w.client("credential-request")
+	body := map[string]any{"client": c, "transactionData": txn("t5", "Nike", "1.00"), "clientReferenceId": "r5"}
+	w.ok("POST", "/vacp/v2/instructions/"+id+"/credentials", body)
+	body["transactionData"] = txn("t6", "Nike", "1.00")
+	if code, _ := w.call("POST", "/vacp/v2/instructions/"+id+"/credentials", body); code != 401 {
+		t.Fatalf("agent signature reused: %d", code)
+	}
+	// 7 days later the consumer's approval has lapsed for a non-recurring instruction
+	w.now = w.now.Add(8 * 24 * time.Hour)
+	if code, _ := more("t7", "Nike", "1.00"); code != 403 && code != 409 {
+		t.Fatalf("after 7 days: %d", code)
+	}
+}
+
+func TestCancelNeedsConfirmationFirst(t *testing.T) {
+	w := newWorld(t)
+	tok, a := w.enrolled("4375510000000015", "cons-1")
+	m := map[string]any{"declineThreshold": map[string]string{"amount": "500.00", "currencyCode": "INR"}}
+	_, first := w.instruction(tok, a, m, txn("t1", "Shop", "100.00"))
+	id := first["instructionId"].(string)
+	cancel := func() (int, map[string]any) {
+		return w.call("PUT", "/vacp/v2/instructions/"+id+"/cancel", map[string]any{"client": w.client("cancel-request"), "appInstance": map[string]any{"userAgent": "x"}, "clientReferenceId": "c1"})
+	}
+	if code, _ := cancel(); code != 409 {
+		t.Fatalf("cancel before confirmation: %d", code)
+	}
+	w.ok("POST", "/vacp/v2/instructions/"+id+"/confirmation", map[string]any{"client": w.client("confirmation-request"), "clientReferenceId": "f1",
+		"confirmationData": []any{map[string]any{"transactionReferenceId": "t1", "transactionStatus": "APPROVED", "transactionTimestamp": w.now.Unix(),
+			"transactionAmount": map[string]string{"transactionAmount": "100.00", "transactionCurrencyCode": "INR"}}}})
+	if code, out := cancel(); code != 200 || out["status"] != "CANCELLED" {
+		t.Fatalf("cancel: %d %v", code, out)
+	}
+	if code, _ := w.call("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"),
+		"transactionData": txn("t2", "Shop", "1.00"), "clientReferenceId": "r2"}); code != 409 {
+		t.Fatalf("credential on a cancelled instruction: %d", code)
+	}
+}
+
+func TestInstructionNeedsTheConsumersPasskey(t *testing.T) {
+	w := newWorld(t)
+	tok, _ := w.enrolled("4375510000000015", "cons-1")
+	other := newSoftAuth() // not the registered passkey
+	m := map[string]any{"declineThreshold": map[string]string{"amount": "10.00", "currencyCode": "INR"}}
+	if code, out := w.instruction(tok, other, m, txn("t1", "Shop", "1.00")); code != 401 {
+		t.Fatalf("someone else's authenticator: %d %v", code, out)
+	}
+	many := make([]any, 11)
+	for i := range many {
+		many[i] = m
+	}
+	code, _ := w.call("POST", "/vacp/v2/credentials-for-instruction", map[string]any{"client": w.client("credential-request"), "tokenId": tok,
+		"purchaseType": "PURCHASE_AUTONOMOUS", "mandates": many, "assuranceData": []any{}, "transactionData": txn("t2", "Shop", "1.00"),
+		"clientReferenceId": "x", "appInstance": map[string]any{"userAgent": "x"}})
+	if code != 400 {
+		t.Fatalf("11 mandates: %d", code)
+	}
+}
+
+func TestRecurringOnePurchasePerPeriod(t *testing.T) {
+	w := newWorld(t)
+	tok, a := w.enrolled("4375510000000015", "cons-1")
+	m := map[string]any{"declineThreshold": map[string]string{"amount": "199.00", "currencyCode": "INR"}, "recurringFrequency": "MONTHLY",
+		"effectiveUntilTime": w.now.Add(365 * 24 * time.Hour).Unix(), "preferredMerchantName": "Streamly"}
+	code, first := w.call("POST", "/vacp/v2/credentials-for-instruction", map[string]any{"client": w.client("credential-request"), "tokenId": tok,
+		"purchaseType": "PURCHASE_RECURRING", "mandates": []any{m}, "assuranceData": w.approve(tok, "r1", a), "transactionData": txn("m1", "Streamly", "199.00"),
+		"clientReferenceId": "r1", "appInstance": map[string]any{"userAgent": "x"}})
+	if code != 200 {
+		t.Fatalf("recurring: %d %v", code, first)
+	}
+	id := first["instructionId"].(string)
+	again := func(ref string) int {
+		c, _ := w.call("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"),
+			"transactionData": txn(ref, "Streamly", "199.00"), "clientReferenceId": ref})
+		return c
+	}
+	if c := again("m1b"); c != 403 {
+		t.Fatalf("second charge in the same month: %d", c)
+	}
+	w.now = w.now.Add(32 * 24 * time.Hour) // next month; recurring instructions need no re-authentication
+	if c := again("m2"); c != 200 {
+		t.Fatalf("next month: %d", c)
+	}
+}
+
+func TestFiftyTokensPerConsumer(t *testing.T) {
+	w := newWorld(t)
+	e := w.ok("POST", "/vts/panEnrollments", map[string]any{"encryptedPaymentInstrument": map[string]any{"accountNumber": "4375510000000015", "expirationDate": map[string]string{"month": "12", "year": "30"}}})
+	path := "/vts/panEnrollments/" + e["vPanEnrollmentID"].(string) + "/provisionedTokens"
+	for i := range vic.MaxTokensPerConsumer {
+		if code, out := w.call("POST", path, map[string]any{"clientAppID": trid, "consumerId": "cons-9"}); code != 200 {
+			t.Fatalf("token %d: %d %v", i, code, out)
+		}
+	}
+	if code, _ := w.call("POST", path, map[string]any{"clientAppID": trid, "consumerId": "cons-9"}); code != 403 {
+		t.Fatalf("51st token: %d", code)
+	}
+}

@@ -1,0 +1,655 @@
+package vic
+
+import (
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// --- request shapes [VIC-API] ---
+
+type AgentSignature struct {
+	Signature      string          `json:"signature"`
+	SignatureInput json.RawMessage `json:"signatureInput"`
+}
+
+type Client struct {
+	Agent struct {
+		AgentID        string          `json:"agentId"`
+		AgentSignature *AgentSignature `json:"agentSignature,omitempty"`
+	} `json:"agent"`
+	Authorization    string `json:"authorization,omitempty"`
+	ExternalAppID    string `json:"externalAppId,omitempty"`
+	RelationshipID   string `json:"relationshipId,omitempty"`
+	ExternalClientID string `json:"externalClientId"` // the token requestor (TRID)
+}
+
+type Amount struct {
+	TransactionAmount       string `json:"transactionAmount"`
+	TransactionCurrencyCode string `json:"transactionCurrencyCode"`
+	SubTotal                string `json:"subTotal,omitempty"`
+	Tax                     string `json:"tax,omitempty"`
+	Discount                string `json:"discount,omitempty"`
+	ShippingAndHandling     string `json:"shippingAndHandling,omitempty"`
+}
+
+type MandateRef struct {
+	MandateID string `json:"mandateId"`
+}
+
+type TransactionData struct {
+	MerchantURL                string      `json:"merchantUrl"`
+	MerchantName               string      `json:"merchantName"`
+	MerchantID                 string      `json:"merchantId,omitempty"`
+	TransactionAmount          Amount      `json:"transactionAmount"`
+	TransactionReferenceID     string      `json:"transactionReferenceId"`
+	TransactionReferenceIDType string      `json:"transactionReferenceIdType,omitempty"`
+	DeliveryMethod             string      `json:"deliveryMethod,omitempty"`
+	MandateReferenceData       *MandateRef `json:"mandateReferenceData,omitempty"`
+}
+
+// Mandate: [VIC-CONCEPTS] names the terms; the JSON keys are DIFME's choice (unverified).
+type Mandate struct {
+	MandateID          string `json:"mandateId,omitempty"`
+	DeclineThreshold   Money  `json:"declineThreshold"`
+	EffectiveUntilTime int64  `json:"effectiveUntilTime"` // Unix seconds
+	RecurringFrequency string `json:"recurringFrequency,omitempty"`
+	PreferredMerchant  string `json:"preferredMerchantName,omitempty"`
+	Description        string `json:"description,omitempty"`
+}
+
+type Money struct {
+	Amount       string `json:"amount"`
+	CurrencyCode string `json:"currencyCode"`
+}
+
+type Assurance struct {
+	VerificationMethod    string          `json:"verificationMethod"` // 23 = FIDO2 [VIC-CONCEPTS]
+	VerificationResults   json.RawMessage `json:"verificationResults"`
+	VerificationTimestamp int64           `json:"verificationTimestamp,omitempty"`
+}
+
+type InstructionRequest struct {
+	Client          Client                                                 `json:"client"`
+	TokenID         string                                                 `json:"tokenId"`
+	Consumer        struct{ ConsumerID, CountryCode, LanguageCode string } `json:"consumer"`
+	Mandates        []Mandate                                              `json:"mandates"`
+	PurchaseType    string                                                 `json:"purchaseType"`
+	AssuranceData   []Assurance                                            `json:"assuranceData"`
+	TransactionData TransactionData                                        `json:"transactionData"`
+	ClientReference string                                                 `json:"clientReferenceId"`
+	AppInstance     json.RawMessage                                        `json:"appInstance"`
+}
+
+type CredentialRequest struct {
+	Client          Client          `json:"client"`
+	TransactionData TransactionData `json:"transactionData"`
+	ClientReference string          `json:"clientReferenceId"`
+}
+
+type Confirmation struct {
+	TransactionReferenceID string      `json:"transactionReferenceId"`
+	TransactionStatus      string      `json:"transactionStatus"`
+	TransactionAmount      Amount      `json:"transactionAmount"`
+	MandateReferenceData   *MandateRef `json:"mandateReferenceData"`
+	TransactionTimestamp   int64       `json:"transactionTimestamp"`
+}
+
+type ConfirmationRequest struct {
+	Client               Client         `json:"client"`
+	ConfirmationData     []Confirmation `json:"confirmationData"`
+	ClientReference      string         `json:"clientReferenceId"`
+	InstructionCompleted bool           `json:"instructionCompleted"`
+}
+
+type CancelRequest struct {
+	Client          Client          `json:"client"`
+	AppInstance     json.RawMessage `json:"appInstance"`
+	ClientReference string          `json:"clientReferenceId"`
+}
+
+// --- state ---
+
+type mandate struct {
+	Mandate
+	limitMinor int64
+	until      time.Time
+	periods    map[string]bool // recurring: periods already charged
+}
+
+type txn struct {
+	MandateID   string
+	AmountMinor int64
+	Status      string // ISSUED (credential out) | APPROVED | DECLINED | PENDING | ERROR | CANCELLED
+}
+
+type instruction struct {
+	ID, TokenID, ConsumerID, Requestor, PurchaseType string
+	Status                                           string
+	Currency                                         string
+	Mandates                                         []*mandate
+	Created, AssuredAt, Expires                      time.Time
+	Txns                                             map[string]*txn // transactionReferenceId
+	Issued, Confirmed                                bool
+}
+
+type credential struct {
+	Token    string
+	byCrypto map[string]*binding
+	issued   []time.Time // for the 15-per-24h limit
+}
+
+type binding struct {
+	InstructionID, MandateID, TxnRef string
+	Requestor                        string
+	MerchantName, MerchantID         string
+	AmountMinor                      int64
+	Currency                         string
+	Expires                          time.Time
+	Used                             bool
+}
+
+type agentKey struct {
+	Alg string
+	Key any
+}
+
+// --- agent registry and signatures [VIC-CONCEPTS] ---
+
+// RegisterAgent files an agent's signing key (the Visa Agent Registry Service's part). publicKey is PKIX DER, base64.
+func (s *Service) RegisterAgent(agentID, keyID, alg, publicKey string) *Error {
+	der, err := base64.StdEncoding.DecodeString(publicKey)
+	if err != nil || agentID == "" || keyID == "" {
+		return invalid("agentId, keyId and a base64 PKIX publicKey are required")
+	}
+	k, err := x509.ParsePKIXPublicKey(der)
+	if err != nil {
+		return invalid("publicKey: " + err.Error())
+	}
+	switch k.(type) {
+	case ed25519.PublicKey:
+		if alg != "Ed25519" {
+			return invalid("alg must match the key (Ed25519)")
+		}
+	case *ecdsa.PublicKey:
+		if alg != "ES256" {
+			return invalid("alg must match the key (ES256)")
+		}
+	case *rsa.PublicKey:
+		if alg != "RS256" {
+			return invalid("alg must match the key (RS256)")
+		}
+	default:
+		return invalid("unsupported key type")
+	}
+	s.mu.Lock()
+	s.agents[agentID+"|"+keyID] = agentKey{Alg: alg, Key: k}
+	s.mu.Unlock()
+	return nil
+}
+
+type sigInput struct {
+	Created int64  `json:"created"`
+	Expires int64  `json:"expires"`
+	KeyID   string `json:"keyId"`
+	Alg     string `json:"alg"`
+	Nonce   string `json:"nonce"`
+	Tag     string `json:"tag"`
+}
+
+// verifyAgent checks client.agent.agentSignature: a registered key, the expected tag, within created..expires, a nonce
+// never seen before, and the signature over the signatureInput bytes as sent. The open-source agent id carries none.
+// Caller holds s.mu.
+func (s *Service) verifyAgent(c Client, tag string) *Error {
+	if c.ExternalClientID == "" {
+		return invalid("client.externalClientId is required")
+	}
+	if c.Agent.AgentID == OpenSourceAgentID {
+		return nil
+	}
+	sig := c.Agent.AgentSignature
+	if c.Agent.AgentID == "" || sig == nil {
+		return unauthorised("client.agent.agentSignature is required for a registered agent")
+	}
+	var in sigInput
+	if err := json.Unmarshal(sig.SignatureInput, &in); err != nil {
+		return unauthorised("signatureInput")
+	}
+	now := s.cfg.Now().Unix()
+	switch {
+	case in.Tag != tag:
+		return unauthorised("signatureInput.tag must be " + tag)
+	case now < in.Created-60 || now > in.Expires:
+		return unauthorised("agent signature outside its validity")
+	case in.Nonce == "":
+		return unauthorised("signatureInput.nonce is required")
+	}
+	k, ok := s.agents[c.Agent.AgentID+"|"+in.KeyID]
+	if !ok || k.Alg != in.Alg {
+		return unauthorised("agent key not registered")
+	}
+	nk := c.Agent.AgentID + "|" + in.Nonce
+	if _, seen := s.nonces[nk]; seen {
+		return unauthorised("agent signature already used")
+	}
+	raw, err := base64.StdEncoding.DecodeString(sig.Signature)
+	if err != nil {
+		return unauthorised("signature encoding")
+	}
+	msg := []byte(sig.SignatureInput)
+	h := sha256.Sum256(msg)
+	valid := false
+	switch key := k.Key.(type) {
+	case ed25519.PublicKey:
+		valid = ed25519.Verify(key, msg, raw)
+	case *ecdsa.PublicKey:
+		valid = ecdsa.VerifyASN1(key, h[:], raw)
+	case *rsa.PublicKey:
+		valid = rsa.VerifyPKCS1v15(key, crypto.SHA256, h[:], raw) == nil
+	}
+	if !valid {
+		return unauthorised("agent signature does not verify")
+	}
+	for n, exp := range s.nonces { // keep the nonce set small
+		if time.Unix(now, 0).After(exp) {
+			delete(s.nonces, n)
+		}
+	}
+	s.nonces[nk] = time.Unix(in.Expires, 0)
+	return nil
+}
+
+// --- amounts ---
+
+func minor(v string) (int64, bool) {
+	v = strings.TrimSpace(v)
+	whole, frac, _ := strings.Cut(v, ".")
+	if whole == "" || len(frac) > 2 {
+		return 0, false
+	}
+	frac = (frac + "00")[:2]
+	w, err1 := strconv.ParseInt(whole, 10, 64)
+	f, err2 := strconv.ParseInt(frac, 10, 64)
+	if err1 != nil || err2 != nil || w < 0 {
+		return 0, false
+	}
+	return w*100 + f, true
+}
+
+func period(freq string, t time.Time) string {
+	switch freq {
+	case "WEEKLY":
+		y, w := t.ISOWeek()
+		return fmt.Sprintf("%d-W%02d", y, w)
+	case "MONTHLY":
+		return t.Format("2006-01")
+	case "YEARLY":
+		return t.Format("2006")
+	}
+	return ""
+}
+
+// --- VIC operations ---
+
+// CredentialsForInstruction is POST /vacp/v2/credentials-for-instruction [VIC-API]: consumer approval (passkey
+// assertion) is checked, the instruction and its mandates are created, and the first credential is issued.
+func (s *Service) CredentialsForInstruction(q InstructionRequest) (map[string]any, *Error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e := s.verifyAgent(q.Client, "credential-request"); e != nil {
+		return nil, e
+	}
+	if q.ClientReference == "" || len(q.AppInstance) == 0 {
+		return nil, invalid("clientReferenceId and appInstance are required")
+	}
+	t, e := s.token(q.TokenID)
+	if e != nil {
+		return nil, e
+	}
+	if t.Requestor != q.Client.ExternalClientID {
+		return nil, unauthorised("tokenId belongs to another token requestor")
+	}
+	if q.Consumer.ConsumerID != "" && q.Consumer.ConsumerID != t.ConsumerID {
+		return nil, invalid("consumerId must be the one the token was enrolled under")
+	}
+	switch q.PurchaseType {
+	case PurchaseHITL, PurchaseAutonomous, PurchaseRecurring:
+	default:
+		return nil, invalid("purchaseType must be PURCHASE_HITL, PURCHASE_AUTONOMOUS or PURCHASE_RECURRING")
+	}
+	if len(q.Mandates) == 0 || len(q.Mandates) > MaxMandatesPerInstruction {
+		return nil, invalid(fmt.Sprintf("1 to %d mandates per instruction", MaxMandatesPerInstruction))
+	}
+	// consumer approval: the passkey assertion on the AUTHENTICATE challenge of this clientReferenceId
+	if len(q.AssuranceData) == 0 || q.AssuranceData[0].VerificationMethod != "23" {
+		return nil, unauthorised("assuranceData with a FIDO2 (23) verification is required")
+	}
+	if e := s.verifyAssertion(t, q.ClientReference, q.AssuranceData[0].VerificationResults); e != nil {
+		return nil, e
+	}
+	now := s.cfg.Now()
+	in := &instruction{ID: newID("vin_"), TokenID: t.ID, ConsumerID: t.ConsumerID, Requestor: t.Requestor, PurchaseType: q.PurchaseType,
+		Status: StatusActive, Created: now, AssuredAt: now, Expires: now.Add(DefaultInstructionExpiry), Txns: map[string]*txn{}}
+	for i, m := range q.Mandates {
+		lim, ok := minor(m.DeclineThreshold.Amount)
+		if !ok || lim <= 0 || len(m.DeclineThreshold.CurrencyCode) != 3 {
+			return nil, invalid(fmt.Sprintf("mandates[%d].declineThreshold needs amount and currencyCode", i))
+		}
+		until := time.Unix(m.EffectiveUntilTime, 0)
+		if m.EffectiveUntilTime == 0 {
+			until = in.Expires
+		}
+		if !until.After(now) {
+			return nil, invalid(fmt.Sprintf("mandates[%d].effectiveUntilTime is in the past", i))
+		}
+		switch m.RecurringFrequency {
+		case "":
+			if q.PurchaseType == PurchaseRecurring {
+				return nil, invalid("a recurring instruction needs recurringFrequency on its mandates")
+			}
+		case "WEEKLY", "MONTHLY", "YEARLY":
+			if until.Sub(now) > MaxYearlyRecurrence {
+				return nil, invalid("recurrence is limited to 5 years")
+			}
+		default:
+			return nil, invalid("recurringFrequency must be WEEKLY, MONTHLY or YEARLY")
+		}
+		if in.Currency == "" {
+			in.Currency = m.DeclineThreshold.CurrencyCode
+		} else if in.Currency != m.DeclineThreshold.CurrencyCode {
+			return nil, declined("CURRENCY_MISMATCH", "all mandates of an instruction use one currency")
+		}
+		if m.MandateID == "" {
+			m.MandateID = newID("vmd_")
+		}
+		if until.After(in.Expires) {
+			in.Expires = until // recurring: the instruction lives as long as its mandates
+		}
+		in.Mandates = append(in.Mandates, &mandate{Mandate: m, limitMinor: lim, until: until, periods: map[string]bool{}})
+	}
+	s.instr[in.ID] = in
+	cred, e := s.issue(in, t, q.TransactionData)
+	if e != nil {
+		delete(s.instr, in.ID)
+		return nil, e
+	}
+	mandates := make([]map[string]any, 0, len(in.Mandates))
+	for _, m := range in.Mandates {
+		mandates = append(mandates, map[string]any{"mandateId": m.MandateID, "declineThreshold": m.DeclineThreshold, "effectiveUntilTime": m.until.Unix()})
+	}
+	log.Printf("vic: instruction %s (%s, %d mandate(s)) for card ...%s, requestor %s", in.ID, in.PurchaseType, len(in.Mandates), t.Last4, t.Requestor)
+	return map[string]any{"instructionId": in.ID, "clientReferenceId": q.ClientReference, "payload": cred, "mandates": mandates}, nil
+}
+
+// InstructionCredentials is POST /vacp/v2/instructions/{id}/credentials [VIC-API]: a further credential on a mandate,
+// with a fresh agent signature; no consumer approval (the mandate is the approval).
+func (s *Service) InstructionCredentials(id string, q CredentialRequest) (map[string]any, *Error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e := s.verifyAgent(q.Client, "credential-request"); e != nil {
+		return nil, e
+	}
+	in, e := s.active(id)
+	if e != nil {
+		return nil, e
+	}
+	if in.Requestor != q.Client.ExternalClientID {
+		return nil, unauthorised("instruction belongs to another token requestor")
+	}
+	if in.PurchaseType != PurchaseRecurring && s.cfg.Now().Sub(in.AssuredAt) > ReauthAfter {
+		return nil, expired("AUTHORIZATION_EXPIRED", "consumer authentication is older than 7 days: create a new instruction")
+	}
+	t, e := s.token(in.TokenID)
+	if e != nil {
+		return nil, e
+	}
+	cred, e := s.issue(in, t, q.TransactionData)
+	if e != nil {
+		return nil, e
+	}
+	return map[string]any{"instructionId": in.ID, "clientReferenceId": q.ClientReference, "payload": cred}, nil
+}
+
+func (s *Service) active(id string) (*instruction, *Error) {
+	in, ok := s.instr[id]
+	if !ok {
+		return nil, notFound("instructionId not found")
+	}
+	if in.Status == StatusActive && s.cfg.Now().After(in.Expires) {
+		in.Status = StatusExpired
+	}
+	if in.Status != StatusActive {
+		return nil, conflict("instruction is " + in.Status)
+	}
+	return in, nil
+}
+
+// issue checks the purchase against the chosen mandate and returns the credential payload. Caller holds s.mu.
+func (s *Service) issue(in *instruction, t *provisionedToken, td TransactionData) (map[string]any, *Error) {
+	now := s.cfg.Now()
+	if td.TransactionReferenceID == "" || td.MerchantName == "" || td.MerchantURL == "" {
+		return nil, invalid("transactionData needs merchantUrl, merchantName and transactionReferenceId")
+	}
+	if _, dup := in.Txns[td.TransactionReferenceID]; dup {
+		return nil, invalid("transactionReferenceId must be unique per instruction")
+	}
+	amt, ok := minor(td.TransactionAmount.TransactionAmount)
+	if !ok || amt <= 0 {
+		return nil, invalid("transactionData.transactionAmount.transactionAmount")
+	}
+	if td.TransactionAmount.TransactionCurrencyCode != in.Currency {
+		return nil, declined("CURRENCY_MISMATCH", "transaction currency differs from the mandate's")
+	}
+	var m *mandate
+	if ref := td.MandateReferenceData; ref != nil && ref.MandateID != "" {
+		for _, x := range in.Mandates {
+			if x.MandateID == ref.MandateID {
+				m = x
+			}
+		}
+		if m == nil {
+			return nil, notFound("mandateId not on this instruction")
+		}
+	} else if len(in.Mandates) == 1 {
+		m = in.Mandates[0]
+	} else {
+		return nil, invalid("transactionData.mandateReferenceData.mandateId is required with several mandates")
+	}
+	if now.After(m.until) {
+		return nil, expired("AUTHORIZATION_EXPIRED", "mandate past its effectiveUntilTime")
+	}
+	if m.PreferredMerchant != "" && !strings.EqualFold(strings.TrimSpace(m.PreferredMerchant), strings.TrimSpace(td.MerchantName)) {
+		return nil, declined("MERCHANT_MISMATCH", "merchant is not the mandate's preferred merchant")
+	}
+	if amt > m.limitMinor {
+		return nil, declined("THRESHOLD_EXCEEDED", "amount above the mandate's declineThreshold")
+	}
+	var p string
+	if m.RecurringFrequency != "" {
+		if p = period(m.RecurringFrequency, now); m.periods[p] {
+			return nil, declined("THRESHOLD_EXCEEDED", "the mandate's recurringFrequency allows one purchase per period")
+		}
+	} else {
+		var used int64 // [VIC-CONCEPTS] the threshold applies to the sum of the mandate's purchases
+		for _, x := range in.Txns {
+			if x.MandateID == m.MandateID && x.Status != TxnDeclined && x.Status != TxnCancelled && x.Status != TxnError {
+				used += x.AmountMinor
+			}
+		}
+		if used+amt > m.limitMinor {
+			return nil, declined("THRESHOLD_EXCEEDED", fmt.Sprintf("mandate has %d.%02d left", (m.limitMinor-used)/100, (m.limitMinor-used)%100))
+		}
+	}
+	c := s.creds[t.Token]
+	if c == nil {
+		c = &credential{Token: t.Token, byCrypto: map[string]*binding{}}
+		s.creds[t.Token] = c
+	}
+	recent := c.issued[:0]
+	for _, at := range c.issued {
+		if now.Sub(at) < 24*time.Hour {
+			recent = append(recent, at)
+		}
+	}
+	c.issued = recent
+	if len(c.issued) >= MaxCryptogramsPer24h {
+		return nil, declined("CRYPTOGRAM_LIMIT", "15 cryptograms per token in 24 hours")
+	}
+	s.mu.Unlock() // the TAVV comes from the security module (a network call)
+	crypto, err := s.vault.Cryptogram(t.Token, t.Requestor, amt)
+	s.mu.Lock()
+	if _, dup := in.Txns[td.TransactionReferenceID]; dup { // a concurrent request with the same reference won
+		return nil, invalid("transactionReferenceId must be unique per instruction")
+	}
+	if err != nil {
+		return nil, &Error{HTTP: 500, Reason: "processingError", Status: "INTERNAL_SERVER_ERROR", Message: "cryptogram: " + err.Error(), Code: "DECLINED", Category: "PROCESSING_ERROR", DetailCode: "PROCESSING_ERROR"}
+	}
+	c.issued = append(c.issued, now)
+	c.byCrypto[crypto] = &binding{InstructionID: in.ID, MandateID: m.MandateID, TxnRef: td.TransactionReferenceID, Requestor: in.Requestor, MerchantName: td.MerchantName,
+		MerchantID: td.MerchantID, AmountMinor: amt, Currency: in.Currency, Expires: now.Add(CryptogramLifetime)}
+	in.Txns[td.TransactionReferenceID] = &txn{MandateID: m.MandateID, AmountMinor: amt, Status: "ISSUED"}
+	if p != "" {
+		m.periods[p] = true
+	}
+	in.Issued = true
+	log.Printf("vic: credential issued on instruction %s mandate %s for %s %d.%02d at %s (token ...%s)",
+		in.ID, m.MandateID, in.Currency, amt/100, amt%100, td.MerchantName, t.Token[len(t.Token)-4:])
+	// [VIC-API] payload: network, panLastFour, panExpirationYear/Month and the credential; the credential's field names
+	// are DIFME's choice (unverified). Returned in clear here; the agent PSP's channel is mTLS in the cluster mesh.
+	return map[string]any{"network": "visa", "panLastFour": t.Last4, "panExpirationMonth": t.ExpMonth, "panExpirationYear": t.ExpYear,
+		"credential": map[string]any{"token": t.Token, "tokenExpirationMonth": t.ExpMonth, "tokenExpirationYear": t.ExpYear,
+			"cryptogram": crypto, "eci": "07", "dynamicDataType": "CARD_APPLICATION_CRYPTOGRAM_SHORT_FORM",
+			"mandateId": m.MandateID, "transactionReferenceId": td.TransactionReferenceID, "expiresAt": now.Add(CryptogramLifetime).Unix()}}, nil
+}
+
+// Confirm is POST /vacp/v2/instructions/{id}/confirmation [VIC-API]: the outcome of each purchase. CANCELLED makes that
+// credential unusable; instructionCompleted closes the instruction.
+func (s *Service) Confirm(id string, q ConfirmationRequest) (map[string]any, *Error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e := s.verifyAgent(q.Client, "confirmation-request"); e != nil {
+		return nil, e
+	}
+	in, ok := s.instr[id]
+	if !ok {
+		return nil, notFound("instructionId not found")
+	}
+	if in.Requestor != q.Client.ExternalClientID {
+		return nil, unauthorised("instruction belongs to another token requestor")
+	}
+	if len(q.ConfirmationData) == 0 || q.ClientReference == "" {
+		return nil, invalid("confirmationData (at least one) and clientReferenceId are required")
+	}
+	for i, c := range q.ConfirmationData {
+		x, ok := in.Txns[c.TransactionReferenceID]
+		if !ok {
+			return nil, notFound(fmt.Sprintf("confirmationData[%d].transactionReferenceId has no credential", i))
+		}
+		switch c.TransactionStatus {
+		case TxnApproved, TxnDeclined, TxnPending, TxnError, TxnCancelled:
+		default:
+			return nil, invalid(fmt.Sprintf("confirmationData[%d].transactionStatus", i))
+		}
+		x.Status = c.TransactionStatus
+		if c.TransactionStatus == TxnCancelled {
+			if cr := s.creds[s.tokens[in.TokenID].Token]; cr != nil {
+				for _, b := range cr.byCrypto {
+					if b.InstructionID == in.ID && b.TxnRef == c.TransactionReferenceID {
+						b.Used = true // unusable from now on
+					}
+				}
+			}
+		}
+	}
+	in.Confirmed = true
+	if q.InstructionCompleted && in.Status == StatusActive {
+		in.Status = StatusCompleted
+	}
+	return map[string]any{"clientReferenceId": q.ClientReference, "instructionId": in.ID, "status": in.Status}, nil
+}
+
+// Cancel is PUT /vacp/v2/instructions/{id}/cancel [VIC-API]: ACTIVE only; after a credential was issued, a
+// confirmation must come first. Issued credentials stay valid for their merchant.
+func (s *Service) Cancel(id string, q CancelRequest) (map[string]any, *Error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e := s.verifyAgent(q.Client, "cancel-request"); e != nil {
+		return nil, e
+	}
+	if q.ClientReference == "" || len(q.AppInstance) == 0 {
+		return nil, invalid("clientReferenceId and appInstance are required")
+	}
+	in, e := s.active(id)
+	if e != nil {
+		return nil, e
+	}
+	if in.Requestor != q.Client.ExternalClientID {
+		return nil, unauthorised("instruction belongs to another token requestor")
+	}
+	if in.Issued && !in.Confirmed {
+		return nil, conflict("a credential was issued: confirm the transaction before cancelling")
+	}
+	in.Status = StatusCancelled
+	return map[string]any{"clientReferenceId": q.ClientReference, "instructionId": in.ID, "status": in.Status}, nil
+}
+
+// Authorize is the scheme's check when an authorisation carries a VIC credential: the cryptogram must have been issued
+// for an instruction, be unused and unexpired, and the purchase must be at its merchant for at most its amount. It
+// returns the binding (the authorisation is then marked agent-initiated) or ErrNotBound for a token cryptogram that
+// isn't a VIC credential (ordinary network-token payments are checked by the vault alone).
+func (s *Service) Authorize(token, cryptogram, merchantName, merchantID string, amountMinor int64) (*binding, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.creds[token]
+	if c == nil {
+		return nil, ErrNotBound
+	}
+	b, ok := c.byCrypto[cryptogram]
+	if !ok {
+		return nil, ErrNotBound
+	}
+	switch {
+	case b.Used:
+		return nil, fmt.Errorf("VIC credential already used or cancelled")
+	case s.cfg.Now().After(b.Expires):
+		return nil, fmt.Errorf("VIC cryptogram expired (72 h)")
+	case amountMinor > b.AmountMinor:
+		return nil, fmt.Errorf("amount %d above the credential's %d", amountMinor, b.AmountMinor)
+	case b.MerchantID != "" && merchantID != "" && b.MerchantID != merchantID:
+		return nil, fmt.Errorf("merchant %s is not the credential's %s", merchantID, b.MerchantID)
+	case b.MerchantID == "" && merchantName != "" && !strings.EqualFold(strings.TrimSpace(merchantName), strings.TrimSpace(b.MerchantName)):
+		return nil, fmt.Errorf("merchant %q is not the credential's %q", merchantName, b.MerchantName)
+	}
+	b.Used = true
+	if in, ok := s.instr[b.InstructionID]; ok {
+		if x, ok := in.Txns[b.TxnRef]; ok && x.Status == "ISSUED" {
+			x.Status = TxnPending // the merchant presented it; the agent confirms the outcome
+		}
+	}
+	cp := *b
+	return &cp, nil
+}
+
+// AgentAuthorize is Authorize in the scheme's terms (scheme.AgentCredentials): bound reports whether the cryptogram is
+// a VIC credential at all; for one, requestor is the token requestor to detokenise under and err a refusal.
+func (s *Service) AgentAuthorize(token, cryptogram, merchantName, merchantID string, amountMinor int64) (requestor, instructionID string, bound bool, err error) {
+	b, err := s.Authorize(token, cryptogram, merchantName, merchantID, amountMinor)
+	if errors.Is(err, ErrNotBound) {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", true, err
+	}
+	return b.Requestor, b.InstructionID, true, nil
+}

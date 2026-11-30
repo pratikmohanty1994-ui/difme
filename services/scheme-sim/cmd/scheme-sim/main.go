@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/scheme"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/server"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/threeds"
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/vic"
 )
 
 func env(k, d string) string {
@@ -74,6 +76,20 @@ func main() {
 		mux.Handle("/", handler)
 		handler = mux
 		log.Printf("network tokenization service for Hyperswitch on /nts")
+	}
+	// Visa Intelligent Commerce's role (ADR-030): VTS enrollment, device binding and passkeys, purchase instructions,
+	// credentials, confirmations. Credentials are tokens in the same vault, with TAVVs from the security module.
+	if rp := os.Getenv("VIC_RP_ID"); rp != "" {
+		v := vic.New(vic.Config{RPID: rp, Origins: strings.Split(env("VIC_ORIGINS", "https://"+rp), ","), EchoOTP: os.Getenv("VIC_ECHO_OTP") == "true"}, n.Tokens)
+		n.VIC = v
+		mux := http.NewServeMux()
+		vh := v.Handler(os.Getenv("VIC_API_KEY"))
+		for _, p := range []string{"/vts/", "/vacp/", "/vars/"} {
+			mux.Handle(p, vh)
+		}
+		mux.Handle("/", handler)
+		handler = mux
+		log.Printf("visa intelligent commerce role on /vts /vacp /vars (relying party %s)", rp)
 	}
 	// The card scheme's certificate authority (owner 2026-11-24): issues the ACS signing certificate on /ca/acs-signing.
 	// Its key (SCHEME_CA_KEY, default scheme-ca) stays in the security module, which signs each certificate's digest.

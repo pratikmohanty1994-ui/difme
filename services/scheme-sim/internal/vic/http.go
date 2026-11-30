@@ -1,0 +1,169 @@
+package vic
+
+import (
+	"crypto/subtle"
+	"encoding/json"
+	"io"
+	"net/http"
+)
+
+// Handler serves the VTS and VIC paths [VTS-API][VIC-API] plus the agent registry. Visa authenticates callers with
+// mutual TLS; in the cluster the mesh does (ambient mTLS), and apiKey, when set, must also match the "apikey" query
+// parameter or the x-api-key header (the token requestor's key).
+func (s *Service) Handler(apiKey string) http.Handler {
+	mux := http.NewServeMux()
+	h := func(pattern string, f func(r *http.Request, body []byte) (any, *Error)) {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			if apiKey != "" {
+				k := r.Header.Get("x-api-key")
+				if k == "" {
+					k = r.URL.Query().Get("apikey")
+				}
+				if subtle.ConstantTimeCompare([]byte(k), []byte(apiKey)) != 1 {
+					write(w, unauthorised("invalid apiKey").HTTP, unauthorised("invalid apiKey").Body())
+					return
+				}
+			}
+			body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+			if err != nil {
+				write(w, 400, invalid("body").Body())
+				return
+			}
+			out, e := f(r, body)
+			if e != nil {
+				write(w, e.HTTP, e.Body())
+				return
+			}
+			write(w, http.StatusOK, out)
+		})
+	}
+	decode := func(body []byte, v any) *Error {
+		if err := json.Unmarshal(body, v); err != nil {
+			return invalid("JSON body: " + err.Error())
+		}
+		return nil
+	}
+
+	// VTS
+	h("POST /vts/panEnrollments", func(_ *http.Request, b []byte) (any, *Error) {
+		// Visa encrypts the instrument (field-level encryption); inside DIFME the channel is mesh mTLS (unverified shape).
+		var q struct {
+			EncryptedPaymentInstrument struct {
+				AccountNumber  string                       `json:"accountNumber"`
+				ExpirationDate struct{ Month, Year string } `json:"expirationDate"`
+			} `json:"encryptedPaymentInstrument"`
+		}
+		if e := decode(b, &q); e != nil {
+			return nil, e
+		}
+		p := q.EncryptedPaymentInstrument
+		id, e := s.EnrollPAN(p.AccountNumber, p.ExpirationDate.Month, p.ExpirationDate.Year)
+		if e != nil {
+			return nil, e
+		}
+		return map[string]any{"vPanEnrollmentID": id, "status": "ENROLLED"}, nil
+	})
+	h("POST /vts/panEnrollments/{id}/provisionedTokens", func(r *http.Request, b []byte) (any, *Error) {
+		var q struct {
+			ClientAppID string `json:"clientAppID"`
+			ConsumerID  string `json:"consumerId"`
+		}
+		if e := decode(b, &q); e != nil {
+			return nil, e
+		}
+		t, e := s.ProvisionToken(r.PathValue("id"), q.ClientAppID, q.ConsumerID)
+		if e != nil {
+			return nil, e
+		}
+		return map[string]any{"vProvisionedTokenID": t.ID, "status": t.Status,
+			"tokenInfo":         map[string]any{"last4": t.Token[len(t.Token)-4:], "expirationDate": map[string]string{"month": t.ExpMonth, "year": t.ExpYear}},
+			"paymentInstrument": map[string]any{"last4": t.Last4}}, nil
+	})
+	h("POST /vts/provisionedTokens/{id}/attestation/options", func(r *http.Request, b []byte) (any, *Error) {
+		var q struct{ Type, ReasonCode, ClientReferenceID string }
+		if e := decode(b, &q); e != nil {
+			return nil, e
+		}
+		return s.AttestationOptions(r.PathValue("id"), q.Type, q.ReasonCode, q.ClientReferenceID)
+	})
+	h("POST /vts/provisionedTokens/{id}/attestation/result", func(r *http.Request, b []byte) (any, *Error) {
+		var q struct {
+			ClientReferenceID string          `json:"clientReferenceId"`
+			FidoBlob          json.RawMessage `json:"fidoBlob"`
+		}
+		if e := decode(b, &q); e != nil {
+			return nil, e
+		}
+		return s.RegisterPasskey(r.PathValue("id"), q.ClientReferenceID, q.FidoBlob)
+	})
+	h("POST /vts/provisionedTokens/{id}/deviceBinding", func(r *http.Request, b []byte) (any, *Error) {
+		var q struct{ Intent string }
+		if e := decode(b, &q); e != nil {
+			return nil, e
+		}
+		return s.DeviceBinding(r.PathValue("id"), q.Intent)
+	})
+	h("POST /vts/provisionedTokens/{id}/stepUpOptions/method", func(r *http.Request, b []byte) (any, *Error) {
+		var q struct{ Identifier string }
+		if e := decode(b, &q); e != nil {
+			return nil, e
+		}
+		return s.StepUpMethod(r.PathValue("id"), q.Identifier)
+	})
+	h("POST /vts/provisionedTokens/{id}/stepUpOptions/validateOTP", func(r *http.Request, b []byte) (any, *Error) {
+		var q struct{ OtpValue string }
+		if e := decode(b, &q); e != nil {
+			return nil, e
+		}
+		return s.ValidateOTP(r.PathValue("id"), q.OtpValue)
+	})
+
+	// Agent registry (the Visa Agent Registry Service's part)
+	h("POST /vars/v1/agents", func(_ *http.Request, b []byte) (any, *Error) {
+		var q struct{ AgentID, KeyID, Alg, PublicKey string }
+		if e := decode(b, &q); e != nil {
+			return nil, e
+		}
+		if e := s.RegisterAgent(q.AgentID, q.KeyID, q.Alg, q.PublicKey); e != nil {
+			return nil, e
+		}
+		return map[string]any{"agentId": q.AgentID, "keyId": q.KeyID, "status": "REGISTERED"}, nil
+	})
+
+	// VIC
+	h("POST /vacp/v2/credentials-for-instruction", func(_ *http.Request, b []byte) (any, *Error) {
+		var q InstructionRequest
+		if e := decode(b, &q); e != nil {
+			return nil, e
+		}
+		return s.CredentialsForInstruction(q)
+	})
+	h("POST /vacp/v2/instructions/{id}/credentials", func(r *http.Request, b []byte) (any, *Error) {
+		var q CredentialRequest
+		if e := decode(b, &q); e != nil {
+			return nil, e
+		}
+		return s.InstructionCredentials(r.PathValue("id"), q)
+	})
+	h("POST /vacp/v2/instructions/{id}/confirmation", func(r *http.Request, b []byte) (any, *Error) {
+		var q ConfirmationRequest
+		if e := decode(b, &q); e != nil {
+			return nil, e
+		}
+		return s.Confirm(r.PathValue("id"), q)
+	})
+	h("PUT /vacp/v2/instructions/{id}/cancel", func(r *http.Request, b []byte) (any, *Error) {
+		var q CancelRequest
+		if e := decode(b, &q); e != nil {
+			return nil, e
+		}
+		return s.Cancel(r.PathValue("id"), q)
+	})
+	return mux
+}
+
+func write(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("content-type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}

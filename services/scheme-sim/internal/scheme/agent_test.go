@@ -1,0 +1,55 @@
+package scheme
+
+import (
+	"errors"
+	"testing"
+)
+
+// fakeVIC binds one cryptogram to an instruction: merchant MERCHANT02, at most 30 000 minor units, once.
+type fakeVIC struct {
+	crypto string
+	used   bool
+}
+
+func (f *fakeVIC) AgentAuthorize(_, cryptogram, _, merchantID string, amount int64) (string, string, bool, error) {
+	if cryptogram != f.crypto {
+		return "", "", false, nil
+	}
+	switch {
+	case f.used:
+		return "", "", true, errors.New("already used")
+	case merchantID != "MERCHANT02" || amount > 30_000:
+		return "", "", true, errors.New("outside the instruction")
+	}
+	f.used = true
+	return "AGENTPSP01", "vin_test", true, nil
+}
+
+// An agent credential is the agent PSP's token (requestor AGENTPSP01) presented by a merchant under its own id: the
+// scheme lets the instruction decide, detokenises under the PSP's requestor and marks the payment agent-initiated.
+func TestAgentCredentialIsAuthorisedByItsInstruction(t *testing.T) {
+	n := newNet(t)
+	tok, _ := n.Tokens.Provision("4375510000000001", "AGENTPSP01")
+	cg, _ := n.Tokens.Cryptogram(tok.Number, "AGENTPSP01", 25_000)
+	n.VIC = &fakeVIC{crypto: cg}
+	if code, _ := send(t, n, authReq(t, tok.Number, "MERCHANT09", 25_000, cg)); code == Approved {
+		t.Fatal("approved at a merchant outside the instruction")
+	}
+	n.VIC = &fakeVIC{crypto: cg}
+	if code, _ := send(t, n, authReq(t, tok.Number, "MERCHANT02", 40_000, cg)); code == Approved {
+		t.Fatal("approved above the instruction's amount")
+	}
+	n.VIC = &fakeVIC{crypto: cg}
+	code, pan := send(t, n, authReq(t, tok.Number, "MERCHANT02", 25_000, cg))
+	if code != Approved || pan != tok.Number {
+		t.Fatalf("agent credential at its merchant: %s", code)
+	}
+	if l := n.Transactions(1); len(l) == 0 || l[0].Agent != "VIC vin_test" {
+		t.Fatalf("not marked agent-initiated: %+v", l)
+	}
+	// without an instruction binding, the merchant can't use the PSP's token (requestor domain)
+	cg2, _ := n.Tokens.Cryptogram(tok.Number, "AGENTPSP01", 1000)
+	if code, _ := send(t, n, authReq(t, tok.Number, "MERCHANT02", 1000, cg2)); code == Approved {
+		t.Fatal("a plain token cryptogram crossed the requestor domain")
+	}
+}

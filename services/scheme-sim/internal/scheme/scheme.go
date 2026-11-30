@@ -57,6 +57,7 @@ type Txn struct {
 	Currency     string    `json:"currency"`
 	MCC          string    `json:"mcc,omitempty"`
 	Merchant     string    `json:"merchant,omitempty"`
+	Agent        string    `json:"agent,omitempty"` // agent-initiated (ADR-030): the VIC instruction
 	STAN         string    `json:"stan"`
 	RRN          string    `json:"rrn"`
 	AuthCode     string    `json:"authCode,omitempty"`
@@ -71,8 +72,16 @@ type Txn struct {
 }
 
 // Network is the simulated scheme plus issuers. Safe for concurrent use.
+// AgentCredentials is the Visa Intelligent Commerce role (ADR-030): for a token cryptogram it says whether it is an agent
+// credential issued for a purchase instruction and, if so, enforces the instruction (merchant, amount, single use) and
+// names the token requestor to detokenise under.
+type AgentCredentials interface {
+	AgentAuthorize(token, cryptogram, merchantName, merchantID string, amountMinor int64) (requestor, instructionID string, bound bool, err error)
+}
+
 type Network struct {
-	Tokens *tokens.Vault // network tokens (ADR-024): swapped for the card number before the issuer sees them
+	Tokens *tokens.Vault    // network tokens (ADR-024): swapped for the card number before the issuer sees them
+	VIC    AgentCredentials // agent credentials (ADR-030); nil: none issued
 	// Issuer is the issuer host for cards the network does not hold itself (card-issuer, ADR-024): it decides,
 	// holds the funds and clears; nil means only the simulator's own test cards exist.
 	Issuer Issuer
@@ -234,7 +243,23 @@ func (n *Network) authorise(req *iso8583.Message, mti string) *Txn {
 	var tokenErr error
 	if tokens.IsToken(pan) {
 		var real string
-		real, tokenErr = n.Tokens.Detokenize(pan, wire.Get(req, 42), amount, wire.Get(req, 48))
+		requestor := wire.Get(req, 42)
+		if n.VIC != nil {
+			// an agent credential is the agent PSP's token, presented by the merchant: the instruction decides
+			n.mu.Unlock()
+			r, instr, bound, err := n.VIC.AgentAuthorize(pan, wire.Get(req, 48), strings.TrimSpace(wire.Get(req, 43)), wire.Get(req, 42), amount)
+			n.mu.Lock()
+			if bound {
+				t.Agent = "VIC " + instr
+				if err != nil {
+					tokenErr = fmt.Errorf("%w: %v", tokens.ErrCryptogram, err)
+				}
+				requestor = r
+			}
+		}
+		if tokenErr == nil {
+			real, tokenErr = n.Tokens.Detokenize(pan, requestor, amount, wire.Get(req, 48))
+		}
 		if tokenErr == nil {
 			pan = real
 		}
