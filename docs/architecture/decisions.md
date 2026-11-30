@@ -945,6 +945,37 @@ DIFME is also the merchant's PSP.
   - **commerce events:** authorisation outcomes pushed to agent-psp per instruction;
   - **agent registration** (DPA-like): name, presentation name, domain, logo, key directory URL, models.
 
+### Who holds the money: pass-through and merchant of record (owner 2026-11-30)
+Two independent axes:
+- **the credential the merchant sees:** raw card, virtual card, network agentic token;
+- **who holds the funds:** pass-through vs the platform.
+
+DIFME supports both money models:
+
+| Model | Money held by DIFME? | Credential at the merchant | Merchant of record | DIFME pieces | State |
+|---|---|---|---|---|---|
+| **Pass-through** (agentic token on the cardholder's own card; the ChatGPT Wallet / VIC / Agent Pay model) | No: agent-psp has no ledger, BIN or MoR role | network token + one-time cryptogram or 3-digit code, with PAR | the seller | agent-psp (consent + credential), scheme VIC role, seller's PSP (Hyperswitch) | network side built; agent-psp next |
+| **DIFME marketplace as merchant of record** (agent buys from DIFME's catalogue) | Yes, in escrow until fulfilment: payment aggregator | the agentic token as above, presented to DIFME's own merchant account | DIFME marketplace | exchange checkout via PH-EE (DifmeCardCheckout → Hyperswitch merchant `difme_marketplace` → card-settlement), `EscrowPort` hold/release/refund, payouts to `merchant-<m>` in Fineract | card checkout + escrow proven on the cluster; agentic credential path is step 2 |
+| **Stored balance + virtual card** (the platform holds prefunded value; the agent spends it through a card issued per task) | Yes: a wallet ledger (Fineract savings) | a DIFME-issued virtual card (card-issuer, own BIN), capped to merchant, amount, expiry, single use | the seller | card-issuer (virtual card with controls), Fineract wallet as ledger | to build (card-issuer gains per-task virtual cards with controls) |
+
+Notes:
+- **Network rules.**
+  - The stored-balance/virtual-card model is the "two-credential" model. For Visa and Mastercard it is not an agentic
+    transaction under their programmes, because the agent spends its own credential.
+  - In DIFME it is an ordinary card payment on DIFME's own BIN: the issuer is DIFME, the controls are the issuer's.
+  - The marketplace-MoR model *is* an agentic transaction: the marketplace is the seller and receives the token.
+- **Evidence.** In both agentic models, PAR is the stable key across one-time tokens (loyalty, velocity, returns), so
+  the scheme returns it with every credential and in the issuer message.
+- **Fraud signals.** These travel with the purchase:
+  - RFC 9421 agent signatures;
+  - the consumer's IP, ASN, locale and time zone (`Forwarded`, as Cloudflare's transitive trust and TAP's
+    contextualData do);
+  - Tazama scores both models.
+- **Regulation (India).**
+  - Escrow as a payment aggregator needs RBI PA authorisation (nodal/escrow account), as `EscrowPort` notes.
+  - A stored balance is a prepaid payment instrument (PPI licence; KYC tiers, limits).
+  - Pass-through needs neither, only the token requestor / enabler programme role.
+
 ### Out of scope and safeguards
 - UPI Reserve Pay (deferred).
 - Card-present, P2P and funding.
@@ -969,3 +1000,4 @@ DIFME is also the merchant's PSP.
 | 4 | agent-psp:<br>• agent registration and signing keys (HSM);<br>• cardholder wallet (card enrolment via VTS, passkey);<br>• mandates (consent page, SD-JWT AP2/VI mandates);<br>• credentials per purchase;<br>• confirmations;<br>• UCP payment handler, ACP delegate-payment and scoped tokens;<br>• MPP Client Enabler | |
 | 5 | Merchant side:<br>• DIFME PWAs verify RFC 9421 agent signatures and serve UCP checkout;<br>• Hyperswitch Server Enabler for MPP;<br>• order events | |
 | 6 | Browser agent (headless Chromium) buying on a DIFME PWA with a one-time 3-digit code. ShopBot buying autonomously inside a mandate (`AgentCredentialPort` → agent-psp) | |
+| 7 | Stored balance + virtual card: card-issuer issues per-task virtual cards (merchant, amount, expiry, single use) funded from a Fineract wallet; agent-psp offers it as a funding choice | |
