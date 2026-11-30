@@ -76,7 +76,11 @@ final class CardTasks implements Tasks {
         return out;
     }
 
-    /** fraudAction: capture (no alert, or no fraud profile), review (alert; no verdict unless failOpen), cancel (interdiction). */
+    /**
+     * fraudAction, decided in real time (owner 2026-11-30: card payments are real time, nothing is held for a manual
+     * review): capture (no alert, or no fraud profile), cancel (interdiction, alert, or no verdict unless failOpen). The
+     * cancel voids the authorisation at once, so the cardholder's funds are never left on hold.
+     */
     private Map<String, Object> fraudCheck(Fluxnova.Task t) {
         Map<String, Object> out = new LinkedHashMap<>();
         if (fraud == null) {
@@ -90,16 +94,18 @@ final class CardTasks implements Tasks {
                 t.str("currency") == null ? "INR" : t.str("currency"));
         String action = switch (e.verdict()) {
             case NO_ALERT -> "capture";
-            case INTERDICT -> "cancel";
-            case ALERT -> "review";
-            case UNKNOWN -> failOpen ? "capture" : "review";
+            case INTERDICT, ALERT -> "cancel";
+            case UNKNOWN -> failOpen ? "capture" : "cancel";
         };
         out.put("fraudVerdict", e.verdict().name());
         out.put("fraudDetail", e.detail());
         out.put("fraudAction", action);
-        if ("review".equals(action)) {
-            out.put("chargeStatus", "review");
-            out.put("declineMessage", (e.verdict() == Tazama.Verdict.ALERT ? "fraud alert: " : "no fraud verdict: ") + e.detail());
+        if ("cancel".equals(action)) {
+            out.put("declineMessage", switch (e.verdict()) {
+                case INTERDICT -> "fraud interdiction: ";
+                case ALERT -> "fraud alert: ";
+                default -> "no fraud verdict: ";
+            } + e.detail());
         }
         return out;
     }

@@ -595,6 +595,33 @@ gets the same keys by attestation; a changed measurement and a missing KBS both 
   Not yet re-run end to end (`ci/tazama-e2e.sh` now includes D02; a first-time debtor gives `.x01`, so its expected
   scores are unchanged).
 
+### OpenBao's seal without a cycle (owner 2026-11-30: "avoid the circular flaw")
+**Problem.**
+- OpenBao auto-unseals with a static key from a Kubernetes Secret (`openbao-unseal`), against the rule that keys
+  live only in the emulated TEE.
+- Letting Trustee release that key is circular: Trustee's resources, and the security module's key blocks, live in
+  OpenBao.
+
+**Decision: a separate root of trust that depends on neither OpenBao nor the main Trustee.** Boot order, each step
+needing only the ones before it:
+1. **`trustee-root`**: a second Trustee (KBS + AS + RVPS) whose resource store is its own volume (`LocalFs`), not
+   OpenBao.
+   - It holds one secret, `difme/seal/key`: 32 random bytes generated inside its volume on first start.
+   - The resource policy releases it only to the seal module's measurement (sample-TEE svn 3).
+   - Only the seal module may reach it (NetworkPolicy).
+2. **`seal-module`**: the security module image in seal mode (`HSM_MODE=seal`, `SealServer`).
+   - It attests to `trustee-root`, keeps the seal key in memory only, and answers the part of OpenBao's Transit API
+     the transit seal uses: `POST /v1/transit/encrypt|decrypt/openbao-seal`, `GET /v1/auth/token/lookup-self`.
+   - AES-256-GCM, a fresh 96-bit nonce per wrap, the key name as additional data; no export path.
+   - Only OpenBao's pods may reach it (NetworkPolicy).
+3. **OpenBao**: `seal "transit"` pointing at `seal-module`; the static seal and the `openbao-unseal` Secret are
+   removed. Recovery keys (`bao operator rotate-keys`), split between operators, cover losing the seal module.
+4. **Main Trustee, hsm, notary**: unchanged (they depend on OpenBao).
+
+**Trust anchor.** `trustee-root`'s volume is the one place the root key rests. It stands in for a hardware root: a
+TPM or HSM, cloud KMS, or a KBS run by the operator outside the cluster or in a real TEE with sealed storage. In
+production it is replaced by OpenBao's KMS/PKCS#11 seal, or `seal-module` and `trustee-root` move into confidential VMs.
+
 ## ADR-027 — Lightweight 3-D Secure ACS (owner 2026-11-22)
 **Survey (2026-11-22, GitHub search + web):** there is no maintained open-source EMV 3DS 2.x ACS. What exists:
 EMVCo-approved ACSs named "Open ACS" (Seglan) and "open-acs" (PAYSYS Labs) are products without public code;

@@ -134,6 +134,10 @@ public final class HsmServer {
 
     public static void main(String[] args) throws Exception {
         var env = System.getenv();
+        if ("seal".equals(env.get("HSM_MODE"))) { // OpenBao's seal key only, from the root Trustee (ADR-026)
+            SealServer.start(env);
+            return;
+        }
         if (env.get("HSM_KBS_URL") != null) { // the only mode for clusters: keys through attested release (ADR-026)
             KeyRelease.Loaded l = KeyRelease.start(env);
             System.out.println("hsm: keys released by attestation" + (l.bootstrapped() ? " (first start: generated in the module, stored create-only)" : ""));

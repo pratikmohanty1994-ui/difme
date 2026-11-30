@@ -164,11 +164,11 @@ class CardTasksTest {
 
         task("f2", CardTasks.FRAUD, Map.of("paymentId", "pb", "merchant", "acme", "amountMinor", 100));
         Worker.runOnce(fx, withFraud(Tazama.Verdict.ALERT, true), 100);
-        assertEquals("review", completed.get("f2").at("/fraudAction/value").asText());
-        assertEquals("review", completed.get("f2").at("/chargeStatus/value").asText());
+        assertEquals("cancel", completed.get("f2").at("/fraudAction/value").asText());   // real time: an alert declines now
+        assertTrue(completed.get("f2").at("/declineMessage/value").asText().startsWith("fraud alert"));
         task("f3", CardTasks.FRAUD, Map.of("paymentId", "pc", "merchant", "acme", "amountMinor", 100));
         Worker.runOnce(fx, withFraud(Tazama.Verdict.UNKNOWN, false), 100);
-        assertEquals("review", completed.get("f3").at("/fraudAction/value").asText());   // fail closed
+        assertEquals("cancel", completed.get("f3").at("/fraudAction/value").asText());   // fail closed, in real time
         task("f4", CardTasks.FRAUD, Map.of("paymentId", "pd", "merchant", "acme", "amountMinor", 100));
         Worker.runOnce(fx, withFraud(Tazama.Verdict.UNKNOWN, true), 100);
         assertEquals("capture", completed.get("f4").at("/fraudAction/value").asText());  // fail open
