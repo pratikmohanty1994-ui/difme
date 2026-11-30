@@ -5,7 +5,9 @@ PSP (PA/PG) simulator for DIFME (owner decision 2026-11-21). Upstream https://gi
 
 Left out (not part of the Cargo workspace): `docs/`, `postman/`, `cypress-tests/`, `api-reference/`.
 
-Local changes: none. (A 2026-11-22 patch to build without payouts/frm/kv_store was dropped: upstream does not
+Local changes: `vendor/patches/hyperswitch/0001` (ADR-030): the dummy (test) connector accepts
+payment_method_data.network_token and sends it to the processor as the card (token number, token expiry, the
+cryptogram as the security code), so agent credentials are charged through DIFME's acquirer. Earlier: none. (A 2026-11-22 patch to build without payouts/frm/kv_store was dropped: upstream does not
 compile with those features off, so it saved nothing.)
 
 How DIFME runs it:

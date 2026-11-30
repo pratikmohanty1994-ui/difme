@@ -257,11 +257,11 @@ func (n *Network) authorise(req *iso8583.Message, mti string) *Txn {
 	var tokenErr error
 	if tokens.IsToken(pan) {
 		var real string
-		requestor := wire.Get(req, 42)
+		requestor := strings.TrimSpace(wire.Get(req, 42)) // field 42 is space-padded to 15 (the acquirer's merchant id)
 		if n.VIC != nil {
 			// an agent credential is the agent PSP's token, presented by the merchant: the instruction decides
 			n.mu.Unlock()
-			info, bound, err := n.VIC.AgentAuthorize(pan, wire.Get(req, 48), strings.TrimSpace(wire.Get(req, 43)), wire.Get(req, 42), amount)
+			info, bound, err := n.VIC.AgentAuthorize(pan, wire.Get(req, 48), strings.TrimSpace(wire.Get(req, 43)), strings.TrimSpace(wire.Get(req, 42)), amount)
 			n.mu.Lock()
 			if bound {
 				t.Agent, t.agent = "VIC "+info.InstructionID, &info

@@ -145,3 +145,31 @@ func TestReversalAfterPartialRefundReleasesTheRest(t *testing.T) {
 		t.Fatalf("outstanding after reversal: %d", card.OutstandingMinor)
 	}
 }
+
+// A network token payment as Hyperswitch's patched test connector sends it (hyperswitch/0001): the token as the card
+// number and its TAVV in the security code. The acquirer forwards the TAVV as the token cryptogram (field 48), so the
+// network detokenises and approves against the card; a plain card's security code is still not forwarded.
+func TestAcquirerForwardsTheTokenCryptogram(t *testing.T) {
+	n, srv := acq(t, "k1")
+	tok, err := n.Tokens.Provision("4375510000000001", "HYPERSWITCH")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cg, err := n.Tokens.Cryptogram(tok.Number, "HYPERSWITCH", 25_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := payBody(tok.Number, 25_000)
+	body["payment_method_data"].(map[string]any)["card"].(map[string]any)["cvc"] = cg
+	code, p := call(t, "POST", srv.URL+"/dummy-connector/payment", "k1", body)
+	if code != 200 || p["status"] != "succeeded" {
+		t.Fatalf("token payment: %d %v", code, p)
+	}
+	if c, _ := n.Card("4375510000000001"); c.OutstandingMinor != 25_000 {
+		t.Fatalf("hold on the card behind the token: %d", c.OutstandingMinor)
+	}
+	// the same cryptogram again: one-time
+	if code, _ := call(t, "POST", srv.URL+"/dummy-connector/payment", "k1", body); code == 200 {
+		t.Fatal("a token cryptogram was accepted twice")
+	}
+}

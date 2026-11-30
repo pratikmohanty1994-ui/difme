@@ -1,0 +1,32 @@
+# DIFME (ADR-030): the dummy (test) connector accepts payment_method_data.network_token: token number, token expiry and
+# the cryptogram sent as the card, so agent credentials (VIC) are charged through the DIFME acquirer.
+diff --git a/crates/hyperswitch_connectors/src/connectors/dummyconnector/transformers.rs b/crates/hyperswitch_connectors/src/connectors/dummyconnector/transformers.rs
+index b9db3a86..69ac941b 100644
+--- a/crates/hyperswitch_connectors/src/connectors/dummyconnector/transformers.rs
++++ b/crates/hyperswitch_connectors/src/connectors/dummyconnector/transformers.rs
+@@ -220,6 +220,25 @@ impl<const T: u8> TryFrom<&DummyConnectorRouterData<&PaymentsAuthorizeRouterData
+                 PaymentMethodData::PayLater(ref pay_later_data) => Ok(
+                     DummyPaymentMethodData::PayLater(pay_later_data.clone().try_into()?),
+                 ),
++                // DIFME (ADR-030): a network token with its cryptogram, e.g. a Visa Intelligent Commerce credential
++                // for an agent's purchase, goes to the processor as the card: token number, token expiry, and the
++                // cryptogram in place of the security code (the DIFME acquirer forwards a TAVV as the token cryptogram).
++                #[cfg(feature = "v1")]
++                PaymentMethodData::NetworkToken(ref nt) => {
++                    Ok(DummyPaymentMethodData::Card(DummyConnectorCard {
++                        name: item
++                            .router_data
++                            .get_optional_billing_full_name()
++                            .unwrap_or(Secret::new("".to_string())),
++                        number: nt.token_number.clone().into(),
++                        expiry_month: nt.token_exp_month.clone(),
++                        expiry_year: nt.token_exp_year.clone(),
++                        cvc: nt
++                            .token_cryptogram
++                            .clone()
++                            .unwrap_or(Secret::new("".to_string())),
++                    }))
++                }
+                 _ => Err(ConnectorError::NotImplemented("Payment methods".to_string()).into()),
+             };
+         Ok(Self {

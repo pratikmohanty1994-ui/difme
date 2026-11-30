@@ -61,6 +61,10 @@ type card struct {
 	Number      string `json:"number"`
 	ExpiryMonth string `json:"expiry_month"`
 	ExpiryYear  string `json:"expiry_year"`
+	// For a network token payment (Hyperswitch payment_method_data.network_token, vendored patch
+	// hyperswitch/0003) the token's cryptogram arrives here; a TAVV goes to the network as the token cryptogram (field
+	// 48). A plain card's security code is not forwarded (unchanged behaviour).
+	CVC string `json:"cvc"`
 }
 
 // Handler serves the processor contract under prefix (e.g. "/dummy-connector").
@@ -124,7 +128,8 @@ func (a *Acquirer) pay(w http.ResponseWriter, r *http.Request) {
 		month = "0" + month
 	}
 	res, err := a.net.Authorise(adapter.AuthRequest{PAN: strings.ReplaceAll(c.Number, " ", ""), Expiry: year + month,
-		AmountMinor: req.Amount, Currency: cur, MCC: "5999", MerchantID: "HYPERSWITCH", TerminalID: "PSP00001", Capture: true})
+		AmountMinor: req.Amount, Currency: cur, MCC: "5999", MerchantID: "HYPERSWITCH", TerminalID: "PSP00001", Capture: true,
+		Cryptogram: tokenCryptogram(c.CVC)})
 	if err != nil {
 		fail(w, 502, "91", reason["91"], err.Error())
 		return
@@ -226,4 +231,12 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(v)
+}
+
+// tokenCryptogram is the token cryptogram a network token payment carries ("TAVV:..."), else "".
+func tokenCryptogram(cvc string) string {
+	if strings.HasPrefix(cvc, "TAVV:") {
+		return cvc
+	}
+	return ""
 }
