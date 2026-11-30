@@ -2,6 +2,7 @@ package vic_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
 	"crypto/elliptic"
@@ -421,5 +422,78 @@ func TestOneTimeCodeForACardForm(t *testing.T) {
 	if code, _ := w.call("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"),
 		"transactionData": bad, "clientReferenceId": "ref-c4"}); code != 400 {
 		t.Fatalf("unknown dynamicDataType: %d", code)
+	}
+}
+
+// riskStub answers a fixed verdict and records what it was asked.
+type riskStub struct {
+	verdict string
+	payers  []string
+}
+
+func (r *riskStub) Evaluate(_ context.Context, _, payer, _ string, _ int64, _ string) (string, string) {
+	r.payers = append(r.payers, payer)
+	return r.verdict, "stub"
+}
+
+// Risk before every credential (ADR-023 with ADR-030): an ALERT passes only when the cardholder verified in that same
+// request (passkey: the step-up); later purchases on the mandate are refused, attended ones with STEP_UP_REQUIRED.
+// INTERDICT and no verdict refuse always. FRM gets the PAR, never the card number.
+func TestRiskDecidesEachCredentialInRealTime(t *testing.T) {
+	w := newWorld(t)
+	r := &riskStub{verdict: "ALERT"}
+	w.svc = vic.New(vic.Config{RPID: rpID, Origins: []string{origin}, EchoOTP: true, Now: func() time.Time { return w.now }, Risk: r}, tokens.New())
+	w.srv.Config.Handler = w.svc.Handler("")
+	pub := w.agent.Public().(ed25519.PublicKey)
+	der, _ := x509.MarshalPKIXPublicKey(pub)
+	w.ok("POST", "/vars/v1/agents", map[string]any{"agentId": agent, "keyId": "k1", "alg": "Ed25519", "publicKey": base64.StdEncoding.EncodeToString(der)})
+	tok, a := w.enrolled("4375510000000015", "cons-1")
+	m := map[string]any{"declineThreshold": map[string]string{"amount": "500.00", "currencyCode": "INR"},
+		"effectiveUntilTime": w.now.Add(7 * 24 * time.Hour).Unix(), "preferredMerchantName": "Shop"}
+	code, out := w.instruction(tok, a, m, txn("r1", "Shop", "100.00"))
+	if code != 200 {
+		t.Fatalf("ALERT with the passkey in the same request must pass (step-up): %d %v", code, out)
+	}
+	if len(r.payers) != 1 || len(r.payers[0]) != 29 || r.payers[0][:4] != "V001" {
+		t.Fatalf("FRM must get the PAR: %v", r.payers)
+	}
+	id := out["instructionId"].(string)
+	reason := func(code int, out map[string]any) string {
+		if code == 200 {
+			return "issued"
+		}
+		return out["errorDetail"].([]any)[0].(map[string]any)["reason"].(string)
+	}
+	next := func(ref string) string {
+		return reason(w.call("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"),
+			"transactionData": txn(ref, "Shop", "10.00"), "clientReferenceId": "ref-" + ref}))
+	}
+	if got := next("r2"); got != "RISK_DECLINED" {
+		t.Fatalf("ALERT on an autonomous purchase: %s", got)
+	}
+	r.verdict = "NO_ALERT"
+	if got := next("r3"); got != "issued" {
+		t.Fatalf("NO_ALERT: %s", got)
+	}
+	for _, v := range []string{"INTERDICT", "UNKNOWN"} {
+		r.verdict = v
+		if got := next("r-" + v); got != "RISK_DECLINED" {
+			t.Fatalf("%s: %s", v, got)
+		}
+	}
+	// an attended purchase (HITL) on an ALERT: the agent must bring the cardholder back
+	tok2, a2 := w.enrolled("4375510000000023", "cons-2")
+	r.verdict = "NO_ALERT"
+	code, out = w.call("POST", "/vacp/v2/credentials-for-instruction", map[string]any{"client": w.client("credential-request"), "tokenId": tok2,
+		"consumer": map[string]any{"consumerId": "cons-2", "countryCode": "IN"}, "purchaseType": "PURCHASE_HITL",
+		"mandates": []any{m}, "assuranceData": w.approve(tok2, "ref-h1", a2), "transactionData": txn("h1", "Shop", "50.00"),
+		"clientReferenceId": "ref-h1", "appInstance": map[string]any{"userAgent": "shopbot"}})
+	if code != 200 {
+		t.Fatalf("HITL instruction: %d %v", code, out)
+	}
+	id = out["instructionId"].(string)
+	r.verdict = "ALERT"
+	if got := next("h2"); got != "STEP_UP_REQUIRED" {
+		t.Fatalf("ALERT on an attended purchase: %s", got)
 	}
 }

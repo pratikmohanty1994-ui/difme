@@ -3,6 +3,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/json"
@@ -11,10 +12,12 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/acs"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/ca"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/ntadapter"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/scheme"
@@ -80,7 +83,14 @@ func main() {
 	// Visa Intelligent Commerce's role (ADR-030): VTS enrollment, device binding and passkeys, purchase instructions,
 	// credentials, confirmations. Credentials are tokens in the same vault, with TAVVs from the security module.
 	if rp := os.Getenv("VIC_RP_ID"); rp != "" {
-		v := vic.New(vic.Config{RPID: rp, Origins: strings.Split(env("VIC_ORIGINS", "https://"+rp), ","), EchoOTP: os.Getenv("VIC_ECHO_OTP") == "true"}, n.Tokens)
+		cfg := vic.Config{RPID: rp, Origins: strings.Split(env("VIC_ORIGINS", "https://"+rp), ","), EchoOTP: os.Getenv("VIC_ECHO_OTP") == "true"}
+		// risk before each credential (ADR-023): Tazama, as the ACS asks it; without it credentials are released unchecked
+		if tms, admin := os.Getenv("TAZAMA_TMS_URL"), os.Getenv("TAZAMA_ADMIN_URL"); tms != "" && admin != "" {
+			ms, _ := strconv.Atoi(env("TAZAMA_BUDGET_MS", "3000"))
+			cfg.Risk = tazamaRisk{acs.NewTazama(tms, admin, time.Duration(ms)*time.Millisecond)}
+			log.Printf("vic: credentials are released after Tazama's verdict (%s)", tms)
+		}
+		v := vic.New(cfg, n.Tokens)
 		n.VIC = v
 		mux := http.NewServeMux()
 		vh := v.Handler(os.Getenv("VIC_API_KEY"))
@@ -123,4 +133,12 @@ func main() {
 	srv := &http.Server{Addr: env("HTTP_LISTEN", ":8080"), Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	log.Printf("scheme-sim: ISO 8583 on %s, admin on %s", l.Addr(), srv.Addr)
 	log.Fatal(srv.ListenAndServe())
+}
+
+// tazamaRisk is the ACS's Tazama client in the VIC role's terms.
+type tazamaRisk struct{ t *acs.Tazama }
+
+func (r tazamaRisk) Evaluate(ctx context.Context, id, payer, merchant string, amountMinor int64, currency string) (string, string) {
+	v, d := r.t.Evaluate(ctx, id, payer, merchant, amountMinor, currency)
+	return string(v), d
 }

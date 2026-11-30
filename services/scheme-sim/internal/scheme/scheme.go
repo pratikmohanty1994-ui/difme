@@ -346,7 +346,9 @@ func (n *Network) viaIssuer(t *Txn, key string, req *iso8583.Message, mti, pan s
 	if a := t.agent; a != nil { // agent-initiated (ADR-030): the issuer sees who asked and on what authority
 		ir.TokenRequestorType, ir.AgentTransaction, ir.OrderIntent = TokenRequestorAIAgent, a.Transaction, a.Intent
 	}
-	if f48 := wire.Get(req, 48); strings.HasPrefix(f48, "CVV2:") {
+	// a one-time code in the CVV2 position is the network's own credential, already proved (like a token cryptogram):
+	// it is not the card's CVV2 and is never forwarded
+	if f48 := wire.Get(req, 48); strings.HasPrefix(f48, "CVV2:") && (t.agent == nil || !t.agent.Verified) {
 		ir.CVV2 = strings.TrimPrefix(f48, "CVV2:")
 	}
 	if pb := wire.Get(req, 52); pb != "" {

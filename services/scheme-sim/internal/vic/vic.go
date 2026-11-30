@@ -1,6 +1,7 @@
 package vic
 
 import (
+	"context"
 	"crypto"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -481,7 +482,7 @@ func (s *Service) CredentialsForInstruction(q InstructionRequest) (map[string]an
 	if e != nil {
 		return nil, e
 	}
-	cred, e := s.issue(in, t, q.TransactionData)
+	cred, e := s.issue(in, t, q.TransactionData, true) // the cardholder was just verified (assuranceData)
 	if e != nil {
 		delete(s.instr, in.ID)
 		return nil, e
@@ -511,7 +512,7 @@ func (s *Service) InstructionCredentials(id string, q CredentialRequest) (map[st
 	if e != nil {
 		return nil, e
 	}
-	cred, e := s.issue(in, t, q.TransactionData)
+	cred, e := s.issue(in, t, q.TransactionData, false)
 	if e != nil {
 		return nil, e
 	}
@@ -532,8 +533,10 @@ func (s *Service) active(id string) (*instruction, *Error) {
 	return in, nil
 }
 
-// issue checks the purchase against the chosen mandate and returns the credential payload. Caller holds s.mu.
-func (s *Service) issue(in *instruction, t *provisionedToken, td TransactionData) (map[string]any, *Error) {
+// issue checks the purchase against the chosen mandate, asks Risk, and returns the credential payload. verified: the
+// cardholder authenticated in this very request (a passkey assertion in assuranceData), which is the step-up an ALERT
+// needs. Caller holds s.mu.
+func (s *Service) issue(in *instruction, t *provisionedToken, td TransactionData, verified bool) (map[string]any, *Error) {
 	now := s.cfg.Now()
 	if td.TransactionReferenceID == "" || td.MerchantName == "" || td.MerchantURL == "" {
 		return nil, invalid("transactionData needs merchantUrl, merchantName and transactionReferenceId")
@@ -617,6 +620,12 @@ func (s *Service) issue(in *instruction, t *provisionedToken, td TransactionData
 	if len(c.issued) >= MaxCryptogramsPer24h {
 		return nil, declined("CRYPTOGRAM_LIMIT", "15 cryptograms per token in 24 hours")
 	}
+	if e := s.risk(in, t, td, amt, verified); e != nil {
+		return nil, e
+	}
+	if _, dup := in.Txns[td.TransactionReferenceID]; dup { // a concurrent request with the same reference won
+		return nil, invalid("transactionReferenceId must be unique per instruction")
+	}
 	var crypto string
 	var err error
 	lifetime, dtype := CryptogramLifetime, DynamicCryptogram
@@ -654,6 +663,38 @@ func (s *Service) issue(in *instruction, t *provisionedToken, td TransactionData
 		"token":                   map[string]any{"paymentToken": t.Token, "tokenExpirationMonth": t.ExpMonth, "tokenExpirationYear": t.ExpYear, "eci": "07"},
 		"dynamicData":             map[string]any{"dynamicDataValue": strings.TrimPrefix(crypto, "CVV2:"), "dynamicDataType": dtype, "dynamicDataExpiration": now.Add(lifetime).Unix()},
 		"mandateId":               m.MandateID, "transactionReferenceId": td.TransactionReferenceID}, nil
+}
+
+// risk asks FRM before a credential is released (real time, like a card checkout): INTERDICT, or no verdict (FRM
+// unreachable: fail closed), refuses; ALERT passes only with a step-up, the cardholder verified in this request.
+// Without one, an attended purchase (HITL) gets STEP_UP_REQUIRED (the agent brings the cardholder back for a passkey
+// approval: a new instruction) and an unattended one RISK_DECLINED (nobody to step up). Caller holds s.mu; it is
+// released during the call.
+func (s *Service) risk(in *instruction, t *provisionedToken, td TransactionData, amt int64, verified bool) *Error {
+	if s.cfg.Risk == nil {
+		return nil
+	}
+	payer, merchant := s.par(t), td.MerchantID
+	if merchant == "" {
+		merchant = td.MerchantName
+	}
+	s.mu.Unlock()
+	verdict, detail := s.cfg.Risk.Evaluate(context.Background(), "vic-"+in.ID+"-"+td.TransactionReferenceID, payer, merchant, amt, in.Currency)
+	s.mu.Lock()
+	log.Printf("vic: risk for instruction %s (%s, %s): %s %s", in.ID, in.PurchaseType, map[bool]string{true: "cardholder verified now", false: "on the mandate"}[verified], verdict, detail)
+	switch {
+	case verdict == "NO_ALERT":
+		return nil
+	case verdict == "ALERT" && verified:
+		return nil // stepped up: the cardholder approved this purchase with the passkey just now
+	case verdict == "ALERT" && in.PurchaseType == PurchaseHITL:
+		return declined("STEP_UP_REQUIRED", "risk alert: the cardholder must approve this purchase with the passkey")
+	case verdict == "ALERT":
+		return declined("RISK_DECLINED", "risk alert on a purchase without the cardholder")
+	case verdict == "INTERDICT":
+		return declined("RISK_DECLINED", "interdicted by fraud and risk management")
+	}
+	return declined("RISK_DECLINED", "no risk verdict (fail closed): "+detail)
 }
 
 // par is the Payment Account Reference of the card behind a token: stable across all its tokens (loyalty, velocity,

@@ -97,3 +97,18 @@ func TestOneTimeCodeTakesThePlaceOfTheCryptogram(t *testing.T) {
 		t.Fatal("approved on a suspended token")
 	}
 }
+
+// The issuer gets the card number and the agent fields, never the one-time code (it is not the card's CVV2).
+func TestIssuerNeverSeesTheOneTimeCode(t *testing.T) {
+	n := New()
+	f := &fakeIssuer{code: Approved}
+	n.Issuer = f
+	tok, _ := n.Tokens.Provision("5299990000000017", "AGENTPSP01")
+	n.VIC = &fakeVIC{crypto: "CVV2:417", code: true}
+	if code, _ := send(t, n, authReq(t, tok.Number, "MERCHANT02", 25_000, "CVV2:417")); code != Approved {
+		t.Fatalf("one-time code via the issuer: %s", code)
+	}
+	if len(f.got) != 1 || f.got[0].CVV2 != "" || f.got[0].PAN != "5299990000000017" || f.got[0].TokenRequestorType != TokenRequestorAIAgent {
+		t.Fatalf("issuer request %+v", f.got)
+	}
+}
