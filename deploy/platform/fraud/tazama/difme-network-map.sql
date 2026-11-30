@@ -1,3 +1,6 @@
+-- Velocity weights (cluster run 67): the public sample gave each rule's normal band (.01) weight 100, so 901 + 902 summed
+-- to the alert threshold (200) on every first payment, and real-time card checkout cancelled every purchase. Normal
+-- velocity weighs 0; elevated (.02) 100 each, high (.03) 200 each: both elevated alert, both high interdict.
 -- DIFME configuration (ADR-023): a typology from public rules 901 + 902 and one from DIFME's fraud-model rule D01, and a
 -- network map routing pacs.002.001.12 to both and pain.001.001.11 (3-D Secure risk) to the fraud model only. Loaded after vendor/tazama/stack-postgres/config/00-public-base.sql.
 \connect configuration;
@@ -5,8 +8,8 @@ insert into typology (configuration) values ('{
   "typology_name": "DIFME-test-901-902", "id": "typology-processor", "cfg": "difme-901-902@1.0.0", "tenantId": "DEFAULT",
   "workflow": {"alertThreshold": 200, "interdictionThreshold": 400},
   "rules": [
-    {"id": "901@4.0.0", "cfg": "4.0.0", "termId": "v901at400at400", "wghts": [{"ref": ".err", "wght": "0"}, {"ref": ".x00", "wght": "100"}, {"ref": ".01", "wght": "100"}, {"ref": ".02", "wght": "200"}, {"ref": ".03", "wght": "400"}]},
-    {"id": "902@4.0.0", "cfg": "4.0.0", "termId": "v902at400at400", "wghts": [{"ref": ".err", "wght": "0"}, {"ref": ".x00", "wght": "100"}, {"ref": ".01", "wght": "100"}, {"ref": ".02", "wght": "200"}, {"ref": ".03", "wght": "400"}]}
+    {"id": "901@4.0.0", "cfg": "4.0.0", "termId": "v901at400at400", "wghts": [{"ref": ".err", "wght": "0"}, {"ref": ".x00", "wght": "0"}, {"ref": ".01", "wght": "0"}, {"ref": ".02", "wght": "100"}, {"ref": ".03", "wght": "200"}]},
+    {"id": "902@4.0.0", "cfg": "4.0.0", "termId": "v902at400at400", "wghts": [{"ref": ".err", "wght": "0"}, {"ref": ".x00", "wght": "0"}, {"ref": ".01", "wght": "0"}, {"ref": ".02", "wght": "100"}, {"ref": ".03", "wght": "200"}]}
   ],
   "expression": ["Add", "v901at400at400", "v902at400at400"]
 }');

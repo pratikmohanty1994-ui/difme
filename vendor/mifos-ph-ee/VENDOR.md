@@ -62,6 +62,10 @@ Local changes to the Mifos source: two patches to connector-mojaloop (`vendor/pa
   convention); upstream passed the decimal amount to `Long.valueOf` and threw NumberFormatException for any
   non-integer amount (cluster run 65, inbound 1.20 INR).
 
+- `0009` the payee's COMMITTED answer to the switch carries the fulfilment (the packet's HMAC from the security
+  module, as when quoting); `parse()` carries none, so the answer had no `fulfilment` and the payer's SDK failed
+  validating it (cluster run 67: funds credited, payer side "Cannot read properties of undefined").
+
 - `0005` keys only in the emulated TEE: the ILP fulfilment HMAC comes from the security module (`connector.hsm-url`,
   key `ilp-<connector.ilp-institution>`, POST /v1/ilp/&lt;institution&gt;/hmac); the connector holds no ILP secret. Without
   `connector.hsm-url` (local runs, upstream tests) the in-process `connector.ilp-secret` is used, with a warning; DIFME's

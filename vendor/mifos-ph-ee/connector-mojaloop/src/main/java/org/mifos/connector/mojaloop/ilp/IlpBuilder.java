@@ -58,6 +58,15 @@ public class IlpBuilder {
         return amount.movePointRight(Math.max(scale, 0)).setScale(0, java.math.RoundingMode.UNNECESSARY).toPlainString();
     }
 
+    /**
+     * DIFME: the fulfilment of a packet this connector quoted, from its HMAC in the security module. parse() carries
+     * none, so the COMMITTED answer to the switch went out without a fulfilment and the payer's SDK failed checking it
+     * ("Cannot read properties of undefined (reading 'toString')", cluster run 67).
+     */
+    public String fulfilment(String packet) {
+        return ilpConditionHandlerImpl.fulfillmentFromMac(ilpMac.mac(packet));
+    }
+
     public Ilp parse(String packet, String condition)  {
         return new Ilp(packet, condition, ilpConditionHandlerImpl.getTransactionFromIlpPacket(packet));
     }

@@ -87,6 +87,9 @@ func (t *Tazama) Evaluate(ctx context.Context, id, payer, merchant string, amoun
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	var p1 obj
 	_ = json.Unmarshal(pain001, &p1)
+	// TMS's schema refuses a body carrying TenantId (it comes from the caller's authentication); the sample message has
+	// a placeholder one. Sending it made every evaluation HTTP 400 (cluster run 67).
+	delete(p1, "TenantId")
 	ci := at(p1, "CstmrCdtTrfInitn")
 	statusID := msgID()
 	grp := at(ci, "GrpHdr")

@@ -158,6 +158,22 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 67 (46427844838, 2026-11-30; core,security,streaming,fraud,process,rails): all six converged
+- Memory held: 3.1 GiB available after rails (earlyoom line 1.6), swap 3.9 GiB.
+- Network tokens: the save-card payment SUCCEEDED (acquirer TAVV-prefix fix). Off-session with the saved method: "No
+  eligible connector" (IR_39) though stripe_test is in the token connector list; the saved method shows
+  recurring_enabled false. Open.
+- Agent signatures: exchange-svc admitted the signed agent request (200) and refused the one signed for another host
+  (401).
+- VIC: the credential was refused by the real-time risk check, fail closed: TMS answered 400. Cause: the sample
+  pain.001 carries "TenantId", which TMS's schema forbids (it comes from authentication). The ACS's 3-D Secure risk
+  calls had the same fault (every evaluation UNKNOWN -> challenge). Fixed in acs.Tazama (shared).
+- Card checkout: Tazama answered ALERT -> cancel on every purchase. The 901/902 typology weighted each rule's normal
+  band (.01) 100, so two normal results reached the alert threshold. Fixed: normal 0, elevated 100, high 200.
+- Inbound Mojaloop: the transfer COMMITTED and DIFME's account was credited (9850 -> 9970, +120: the minor-units fix
+  works). The payer's SDK then failed: DIFME's answer had no fulfilment (parse() carries none). Fix: patch 0009.
+- TEE separation ok, LMK drill ok, cross-bank ok.
+
 ### Run 66 (46413984304, 2026-11-30; core,security,process,fraud,rails): OpenBao on the transit seal; fraud needs streaming
 - base, core, security (310 s, with openbao-seal: trustee-root -> seal-module -> OpenBao's transit seal; no unseal
   Secret any more), process converged; the live buy passed.

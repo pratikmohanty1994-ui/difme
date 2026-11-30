@@ -206,7 +206,7 @@ public class TransferRoutes extends ErrorHandlerRouteBuilder {
                     Ilp ilp = ilpBuilder.parse(request.getIlpPacket(), request.getCondition());
 
                     TransferSwitchResponseDTO response = new TransferSwitchResponseDTO(
-                            ilp.getFulfilment(),
+                            ilpBuilder.fulfilment(request.getIlpPacket()),   // DIFME: parse() carries no fulfilment
                             ContextUtil.parseMojaDate(exchange.getIn().getHeader(HEADER_DATE, String.class)), // there is a validation at fulfiltransfer: completedTimestamp.getTime() > now.getTime() + maxCallbackTimeLagDilation(200ms by default)
                             TransferState.COMMITTED,
                             null);
