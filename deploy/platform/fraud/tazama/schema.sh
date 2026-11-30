@@ -16,6 +16,11 @@ if [ "$(q -d tazama_configuration -tAc "select to_regclass('public.network_map')
   for f in 00-CREATE.sql 01-tcs-init.sql 02-trs-init.sql; do rewrite "$dir/$f" | q -d postgres; done
   echo "tazama schema applied"
 fi
+# DIFME: pain.001 evaluations findable by message id (difme-evaluation.sql), once
+if ! q -d tazama_evaluation -tAc "select generation_expression from information_schema.columns where table_name='evaluation' and column_name='messageid'" | grep -q CstmrCdtTrfInitn; then
+  rewrite "$dir/difme-evaluation.sql" | q -d postgres
+  echo "tazama evaluation: pain.001 message ids"
+fi
 if [ "$(q -d tazama_configuration -tAc 'select count(*) from rule')" = 0 ]; then
   for f in 00-public-base.sql difme-network-map.sql; do rewrite "$dir/$f" | q -d postgres; done
   echo "tazama configuration loaded"

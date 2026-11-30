@@ -25,7 +25,7 @@ done
 echo "images built"
 sql=$work/sql; mkdir -p "$sql"
 cp vendor/tazama/stack-postgres/base/{00-CREATE,01-tcs-init,02-trs-init}.sql vendor/tazama/stack-postgres/config/00-public-base.sql \
-   deploy/platform/fraud/tazama/difme-network-map.sql deploy/platform/fraud/tazama/schema.sh "$sql/"
+   deploy/platform/fraud/tazama/difme-network-map.sql deploy/platform/fraud/tazama/difme-evaluation.sql deploy/platform/fraud/tazama/schema.sh "$sql/"
 docker run -d --name tz-e2e-pg -p 5432:5432 -e POSTGRES_PASSWORD=$pw -v "$sql:/sql:ro" postgres:18 >/dev/null
 docker run -d --name tz-e2e-valkey -p 6379:6379 valkey/valkey:8 >/dev/null
 docker run -d --name tz-e2e-kafka -p 9092:9092 apache/kafka:4.1.1 >/dev/null

@@ -29,4 +29,5 @@ configMapGenerator:
       - ../../../../vendor/tazama/stack-postgres/base/02-trs-init.sql
       - ../../../../vendor/tazama/stack-postgres/config/00-public-base.sql
       - difme-network-map.sql
+      - difme-evaluation.sql
       - schema.sh

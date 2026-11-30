@@ -158,6 +158,18 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 69 (46483178860, 2026-11-30; core,security,streaming,fraud,process,rails): card checkout and network tokens pass
+- All six converged.
+- Card checkout in real time with Tazama: charge -> tazama-check NO_ALERT -> capture succeeded (velocity weights fixed).
+- Network tokens end to end: save-card payment succeeded (token issued + TAVV), and the OFF-SESSION payment on the
+  saved token SUCCEEDED (hyperswitch 0002: the acquirer's NTID kept and sent back; the scheme accepts a token MIT that
+  names an approved payment, field 62).
+- Inbound Mojaloop ok again (COMPLETED, +120); TEE separation ok; LMK drill ok; merchant agent-signature check ok.
+- VIC: still no risk verdict (8 s). Cause: Tazama's evaluation table derives messageid from pacs.002 only, so a
+  pain.001's evaluation has messageid NULL and getreportbymsgid never finds it (the ACS's 3-D Secure risk was never
+  answered either). Fix: deploy/platform/fraud/tazama/difme-evaluation.sql (schema.sh applies it once), tested on
+  Postgres 18.
+
 ### Run 68 (46454890967, 2026-11-30; core,security,streaming,fraud,process,rails): inbound Mojaloop passes
 - All six converged; 2.8 GiB available after rails.
 - Inbound Mojaloop end to end: other bank -> DIFME transfer HTTP 200, state COMPLETED, DIFME account 9850 -> 9970
