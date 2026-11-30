@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/adapter"
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/tokens"
 )
 
 // Network is what the acquirer needs from the ISO adapter client.
@@ -129,7 +130,7 @@ func (a *Acquirer) pay(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := a.net.Authorise(adapter.AuthRequest{PAN: strings.ReplaceAll(c.Number, " ", ""), Expiry: year + month,
 		AmountMinor: req.Amount, Currency: cur, MCC: "5999", MerchantID: "HYPERSWITCH", TerminalID: "PSP00001", Capture: true,
-		Cryptogram: tokenCryptogram(c.CVC)})
+		Cryptogram: tokenCryptogram(strings.ReplaceAll(c.Number, " ", ""), c.CVC)})
 	if err != nil {
 		fail(w, 502, "91", reason["91"], err.Error())
 		return
@@ -234,9 +235,28 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 }
 
 // tokenCryptogram is the token cryptogram a network token payment carries ("TAVV:..."), else "".
-func tokenCryptogram(cvc string) string {
-	if strings.HasPrefix(cvc, "TAVV:") {
+// tokenCryptogram: the cryptogram a token payment carries in the card's CVC position. Hyperswitch's network
+// tokenization hands the connector the token service's cryptogram value without its "TAVV:" prefix (ntadapter strips
+// it), so on a network token any CVC that isn't a 3–4 digit code is a TAVV. A 3–4 digit CVC on a token stays a CVV2:
+// an agent's one-time code (ADR-030), checked by the network.
+func tokenCryptogram(number, cvc string) string {
+	switch {
+	case strings.HasPrefix(cvc, "TAVV:"):
 		return cvc
+	case cvc != "" && tokens.IsToken(number) && !isCode(cvc):
+		return "TAVV:" + cvc
 	}
 	return ""
+}
+
+func isCode(s string) bool {
+	if len(s) < 3 || len(s) > 4 {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }

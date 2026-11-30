@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -171,5 +172,12 @@ func TestAcquirerForwardsTheTokenCryptogram(t *testing.T) {
 	// the same cryptogram again: one-time
 	if code, _ := call(t, "POST", srv.URL+"/dummy-connector/payment", "k1", body); code == 200 {
 		t.Fatal("a token cryptogram was accepted twice")
+	}
+	// as Hyperswitch's network tokenization sends it: the token service's value without the "TAVV:" prefix
+	cg2, _ := n.Tokens.Cryptogram(tok.Number, "HYPERSWITCH", 10_000)
+	body = payBody(tok.Number, 10_000)
+	body["payment_method_data"].(map[string]any)["card"].(map[string]any)["cvc"] = strings.TrimPrefix(cg2, "TAVV:")
+	if code, p := call(t, "POST", srv.URL+"/dummy-connector/payment", "k1", body); code != 200 || p["status"] != "succeeded" {
+		t.Fatalf("cryptogram without its prefix: %d %v", code, p)
 	}
 }

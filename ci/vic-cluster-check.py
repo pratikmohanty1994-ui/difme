@@ -67,6 +67,24 @@ def agent(*extra):
     return json.loads(r.stdout.strip().splitlines()[-1])
 
 
+def enable_network_token(adm):
+    """Hyperswitch takes payment_method_data.network_token only as payment_method network_token, which the merchant's
+    card connector (stripe_test -> DIFME's acquirer) must list among its enabled payment methods."""
+    admin = {"Authorization": "admin-api-key=" + adm}
+    code, mcas = call("GET", f"http://127.0.0.1:{PORT}/account/{MERCHANT}/connectors", None, admin)
+    for m in mcas if isinstance(mcas, list) else []:
+        if m.get("connector_name") != "stripe_test":
+            continue
+        pms = [x for x in (m.get("payment_methods_enabled") or []) if x.get("payment_method") != "network_token"]
+        pms.append({"payment_method": "network_token", "payment_method_types": [{"payment_method_type": "network_token",
+                    "minimum_amount": 1, "maximum_amount": 1_000_000_000, "recurring_enabled": True, "installment_payment_enabled": False}]})
+        code, r = call("POST", f"http://127.0.0.1:{PORT}/account/{MERCHANT}/connectors/{m['merchant_connector_id']}",
+                       {"connector_type": "payment_processor", "payment_methods_enabled": pms}, admin)
+        print(f"  vic: network_token enabled on the merchant's card connector -> HTTP {code} {'' if code == 200 else str(r)[:160]}")
+        return
+    print(f"  vic: no stripe_test connector for {MERCHANT} (HTTP {code})")
+
+
 def browser_channel(key):
     """The agent types the token number, its expiry and the one-time code into the merchant's card form."""
     cred = agent("-consumer", "check-consumer-browser", "-dynamic-data-type", "DYNAMIC_CARD_SECURITY_CODE")
@@ -122,8 +140,9 @@ def main():
         if not key:
             print(f"  vic: no Hyperswitch API key (HTTP {code}); the merchant is created by the network-token check")
             return 0
-        body = {"amount": 12500, "currency": "INR", "confirm": True, "capture_method": "automatic", "payment_method": "card",
-                "payment_method_type": "credit", "authentication_type": "no_three_ds", "description": "agent purchase (VIC)",
+        enable_network_token(adm)
+        body = {"amount": 12500, "currency": "INR", "confirm": True, "capture_method": "automatic", "payment_method": "network_token",
+                "payment_method_type": "network_token", "authentication_type": "no_three_ds", "description": "agent purchase (VIC)",
                 "payment_method_data": {"network_token": {"network_token": cred["token"], "token_exp_month": cred["tokenExpirationMonth"],
                                                           "token_exp_year": cred["tokenExpirationYear"], "token_cryptogram": cred["cryptogram"],
                                                           "eci": cred["eci"]}}}

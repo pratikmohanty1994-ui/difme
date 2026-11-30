@@ -58,6 +58,10 @@ Local changes to the Mifos source: two patches to connector-mojaloop (`vendor/pa
 - `0007` an inbound GET /parties without FSPIOP-Destination (a switch's lookup before it knows the payee's FSP) uses
   the tenant its Host header picked; upstream failed with "Party with dfspId: null".
 
+- `0008` the payee's quote builds the ILP packet with the amount in the currency's minor units (Mojaloop's SDK
+  convention); upstream passed the decimal amount to `Long.valueOf` and threw NumberFormatException for any
+  non-integer amount (cluster run 65, inbound 1.20 INR).
+
 - `0005` keys only in the emulated TEE: the ILP fulfilment HMAC comes from the security module (`connector.hsm-url`,
   key `ilp-<connector.ilp-institution>`, POST /v1/ilp/&lt;institution&gt;/hmac); the connector holds no ILP secret. Without
   `connector.hsm-url` (local runs, upstream tests) the in-process `connector.ilp-secret` is used, with a warning; DIFME's

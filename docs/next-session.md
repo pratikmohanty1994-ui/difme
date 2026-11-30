@@ -158,6 +158,21 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 65 (46393666256, 2026-11-30; core,security,process,rails): green; three named causes
+- Converged: base 278 s, core 205 s, security 525 s, process 104 s, rails 316 s. TEE separation ok, LMK drill ok,
+  cross-bank Mojaloop ok (payer 10000 -> 9850).
+- Card checkout decides in real time: Tazama wasn't deployed (no `fraud` profile), so every check was UNKNOWN ->
+  cancel (fail closed, as designed). The next rails run needs `fraud`.
+- Inbound Mojaloop: the lookup now completes (ams Jackson dates fixed). The payee's quote then threw
+  NumberFormatException: the ILP packet amount went to `Long.valueOf` as "1.2". Fix: patch ph-ee-mojaloop/0008
+  (minor units, Mojaloop SDK convention).
+- Network tokens: the save-card payment was declined 05. The token service hands Hyperswitch the cryptogram without
+  its "TAVV:" prefix, so the acquirer sent it as CVV2. Fix: on a token number, a CVC that isn't a 3–4 digit code is a
+  TAVV (acquirer.tokenCryptogram); a 3-digit CVC stays CVV2 (an agent's one-time code).
+- VIC: Hyperswitch answered 422 "payment_method_data doesn't correspond to the specified payment_method":
+  `network_token` data needs `payment_method`/`payment_method_type` `network_token`, enabled on the merchant's
+  connector. Fix in ci/vic-cluster-check.py.
+
 ### Run 64 (46346822344, 2026-11-30; core,security,process,rails): network token issued; inbound cause found
 Green (TEE separation ok, LMK drill ok, cross-bank ok). **Network tokens through Hyperswitch work up to the charge:**
 the token service logged "token issued for card ...0015" and "cryptogram (TAVV) issued". Hyperswitch then sent the

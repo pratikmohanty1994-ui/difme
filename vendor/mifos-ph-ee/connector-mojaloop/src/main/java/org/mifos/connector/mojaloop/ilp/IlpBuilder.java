@@ -36,12 +36,26 @@ public class IlpBuilder {
 
     public Ilp build(Transaction transaction, BigDecimal amount) throws IOException {
         String ilpAddress = buildIlpAddress(transaction);
-        String ilpPacket = ilpConditionHandlerImpl.getILPPacket(ilpAddress, ContextUtil.formatAmount(amount), transaction);
+        // DIFME: the ILP packet's amount is an integer in the currency's minor units (as Mojaloop's SDK builds and reads
+        // it); the decimal amount ("1.2") made Long.valueOf throw NumberFormatException for every non-integer quote.
+        String ilpPacket = ilpConditionHandlerImpl.getILPPacket(ilpAddress, minorUnits(amount, transaction), transaction);
         byte[] mac = ilpMac.mac(ilpPacket);
         String ilpCondition = ilpConditionHandlerImpl.conditionFromMac(mac);
         String fulfillment = ilpConditionHandlerImpl.fulfillmentFromMac(mac);
 
         return new Ilp(ilpPacket, ilpCondition, fulfillment, transaction);
+    }
+
+    static String minorUnits(BigDecimal amount, Transaction transaction) {
+        if (amount == null) return null;
+        int scale = 2;
+        try {
+            if (transaction.getAmount() != null && transaction.getAmount().getCurrency() != null)
+                scale = java.util.Currency.getInstance(transaction.getAmount().getCurrency()).getDefaultFractionDigits();
+        } catch (IllegalArgumentException e) {
+            // unknown currency code: two decimals
+        }
+        return amount.movePointRight(Math.max(scale, 0)).setScale(0, java.math.RoundingMode.UNNECESSARY).toPlainString();
     }
 
     public Ilp parse(String packet, String condition)  {

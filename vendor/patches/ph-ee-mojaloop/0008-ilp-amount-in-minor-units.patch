@@ -1,0 +1,35 @@
+# DIFME: the ILP packet amount in the currency's minor units (Mojaloop's SDK convention); the decimal amount
+# made Long.valueOf throw NumberFormatException at the payee's quote for any non-integer amount (cluster run 65).
+diff --git a/src/main/java/org/mifos/connector/mojaloop/ilp/IlpBuilder.java b/src/main/java/org/mifos/connector/mojaloop/ilp/IlpBuilder.java
+--- a/src/main/java/org/mifos/connector/mojaloop/ilp/IlpBuilder.java
++++ b/src/main/java/org/mifos/connector/mojaloop/ilp/IlpBuilder.java
+@@ -36,7 +36,9 @@
+ 
+     public Ilp build(Transaction transaction, BigDecimal amount) throws IOException {
+         String ilpAddress = buildIlpAddress(transaction);
+-        String ilpPacket = ilpConditionHandlerImpl.getILPPacket(ilpAddress, ContextUtil.formatAmount(amount), transaction);
++        // DIFME: the ILP packet's amount is an integer in the currency's minor units (as Mojaloop's SDK builds and reads
++        // it); the decimal amount ("1.2") made Long.valueOf throw NumberFormatException for every non-integer quote.
++        String ilpPacket = ilpConditionHandlerImpl.getILPPacket(ilpAddress, minorUnits(amount, transaction), transaction);
+         byte[] mac = ilpMac.mac(ilpPacket);
+         String ilpCondition = ilpConditionHandlerImpl.conditionFromMac(mac);
+         String fulfillment = ilpConditionHandlerImpl.fulfillmentFromMac(mac);
+@@ -44,6 +46,18 @@
+         return new Ilp(ilpPacket, ilpCondition, fulfillment, transaction);
+     }
+ 
++    static String minorUnits(BigDecimal amount, Transaction transaction) {
++        if (amount == null) return null;
++        int scale = 2;
++        try {
++            if (transaction.getAmount() != null && transaction.getAmount().getCurrency() != null)
++                scale = java.util.Currency.getInstance(transaction.getAmount().getCurrency()).getDefaultFractionDigits();
++        } catch (IllegalArgumentException e) {
++            // unknown currency code: two decimals
++        }
++        return amount.movePointRight(Math.max(scale, 0)).setScale(0, java.math.RoundingMode.UNNECESSARY).toPlainString();
++    }
++
+     public Ilp parse(String packet, String condition)  {
+         return new Ilp(packet, condition, ilpConditionHandlerImpl.getTransactionFromIlpPacket(packet));
+     }
