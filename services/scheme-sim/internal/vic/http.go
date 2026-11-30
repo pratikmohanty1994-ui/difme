@@ -168,6 +168,12 @@ func (s *Service) Handler(apiKey string) http.Handler {
 		return map[string]any{"agentId": q.AgentID, "keyId": q.KeyID, "status": "REGISTERED"}, nil
 	})
 
+	// Agent keys for merchants verifying RFC 9421 signatures (Web Bot Auth key directory)
+	mux.HandleFunc("GET /.well-known/http-message-signatures-directory", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("content-type", "application/http-message-signatures-directory+json")
+		_ = json.NewEncoder(w).Encode(s.KeyDirectory())
+	})
+
 	// The network's signing certificate for credentials (signedPayload): the agent PSP verifies with it
 	h("GET /vars/v1/signing-certificate", func(_ *http.Request, _ []byte) (any, *Error) {
 		if s.cfg.Sign == nil {

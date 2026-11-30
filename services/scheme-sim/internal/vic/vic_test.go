@@ -591,3 +591,18 @@ func TestSignedAndEncryptedCredentials(t *testing.T) {
 		t.Fatalf("payload %v", p)
 	}
 }
+
+// The agent registry as a key directory: the registered Ed25519 key, kid = its RFC 7638 thumbprint.
+func TestKeyDirectory(t *testing.T) {
+	w := newWorld(t)
+	d := w.ok("GET", "/.well-known/http-message-signatures-directory", nil)
+	keys := d["keys"].([]any)
+	if len(keys) != 1 {
+		t.Fatalf("directory %v", d)
+	}
+	k := keys[0].(map[string]any)
+	pub := w.agent.Public().(ed25519.PublicKey)
+	if k["kty"] != "OKP" || k["agentId"] != agent || k["x"] != base64.RawURLEncoding.EncodeToString(pub) || k["kid"] != vic.Thumbprint(pub) {
+		t.Fatalf("key %v", k)
+	}
+}

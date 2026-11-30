@@ -272,6 +272,31 @@ func (s *Service) deliver(out map[string]any, requestor string, cred map[string]
 	return out, nil
 }
 
+// KeyDirectory is the agent registry as a Web Bot Auth key directory (JWKS, IETF draft
+// "HTTP Message Signatures Directory"): every registered Ed25519 agent key as an OKP JWK whose kid is its RFC 7638
+// thumbprint (the keyid agents put in Signature-Input), with the agent's id. Merchants verify agent requests with it.
+func (s *Service) KeyDirectory() map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	keys := []map[string]any{}
+	for id, k := range s.agents {
+		pub, ok := k.Key.(ed25519.PublicKey)
+		if !ok {
+			continue
+		}
+		agentID, _, _ := strings.Cut(id, "|")
+		keys = append(keys, map[string]any{"kty": "OKP", "crv": "Ed25519", "x": base64.RawURLEncoding.EncodeToString(pub),
+			"kid": Thumbprint(pub), "use": "sig", "agentId": agentID})
+	}
+	return map[string]any{"keys": keys}
+}
+
+// Thumbprint is the RFC 7638 JWK thumbprint (SHA-256, base64url) of an Ed25519 key.
+func Thumbprint(pub ed25519.PublicKey) string {
+	d := sha256.Sum256([]byte(`{"crv":"Ed25519","kty":"OKP","x":"` + base64.RawURLEncoding.EncodeToString(pub) + `"}`))
+	return base64.RawURLEncoding.EncodeToString(d[:])
+}
+
 // --- agent registry and signatures [VIC-CONCEPTS] ---
 
 // RegisterAgent files an agent's signing key (the Visa Agent Registry Service's part). publicKey is PKIX DER, base64.

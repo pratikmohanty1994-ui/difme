@@ -103,7 +103,7 @@ func main() {
 		n.VIC = v
 		mux := http.NewServeMux()
 		vh := v.Handler(os.Getenv("VIC_API_KEY"))
-		for _, p := range []string{"/vts/", "/vacp/", "/vars/"} {
+		for _, p := range []string{"/vts/", "/vacp/", "/vars/", "/.well-known/http-message-signatures-directory"} {
 			mux.Handle(p, vh)
 		}
 		mux.Handle("/", handler)
