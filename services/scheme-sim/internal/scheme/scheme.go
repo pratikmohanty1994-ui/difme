@@ -58,13 +58,14 @@ type Txn struct {
 	MCC          string    `json:"mcc,omitempty"`
 	Merchant     string    `json:"merchant,omitempty"`
 	Agent        string    `json:"agent,omitempty"` // agent-initiated (ADR-030): the VIC instruction
-	STAN         string    `json:"stan"`
-	RRN          string    `json:"rrn"`
-	AuthCode     string    `json:"authCode,omitempty"`
-	ResponseCode string    `json:"responseCode"`
-	State        string    `json:"state"`                 // AUTHORISED, DECLINED, REVERSED, REFUNDED (a refund credit)
-	OriginalRRN  string    `json:"originalRrn,omitempty"` // refunds: the purchase they credit back
-	ECI          string    `json:"eci,omitempty"`         // 3-D Secure: 05 authenticated (CAVV verified), 06 attempt
+	agent        *AgentInfo
+	STAN         string `json:"stan"`
+	RRN          string `json:"rrn"`
+	AuthCode     string `json:"authCode,omitempty"`
+	ResponseCode string `json:"responseCode"`
+	State        string `json:"state"`                 // AUTHORISED, DECLINED, REVERSED, REFUNDED (a refund credit)
+	OriginalRRN  string `json:"originalRrn,omitempty"` // refunds: the purchase they credit back
+	ECI          string `json:"eci,omitempty"`         // 3-D Secure: 05 authenticated (CAVV verified), 06 attempt
 
 	pan           string // full PAN, never serialised: reversals and refunds find the card by it, not by the mask
 	issuerAuth    string // the issuer host's authorisation id (cards held by card-issuer)
@@ -76,8 +77,21 @@ type Txn struct {
 // credential issued for a purchase instruction and, if so, enforces the instruction (merchant, amount, single use) and
 // names the token requestor to detokenise under.
 type AgentCredentials interface {
-	AgentAuthorize(token, cryptogram, merchantName, merchantID string, amountMinor int64) (requestor, instructionID string, bound bool, err error)
+	AgentAuthorize(token, cryptogram, merchantName, merchantID string, amountMinor int64) (AgentInfo, bool, error)
 }
+
+// AgentInfo describes an agent credential's purchase (ADR-030), forwarded to the issuer: the token was requested by an
+// AI agent (token requestor type 08), whether the cardholder confirmed this purchase (HUMAN_PRESENT) or the agent
+// bought within a mandate (HUMAN_NOT_PRESENT), and the order intent.
+type AgentInfo struct {
+	Requestor     string // the agent PSP's token requestor id: the token is detokenised under it
+	InstructionID string
+	Transaction   string // HUMAN_PRESENT | HUMAN_NOT_PRESENT | MACHINE
+	Intent        string // the mandate's description
+}
+
+// TokenRequestorAIAgent is the token requestor type of a token requested by an AI agent.
+const TokenRequestorAIAgent = "08"
 
 type Network struct {
 	Tokens *tokens.Vault    // network tokens (ADR-024): swapped for the card number before the issuer sees them
@@ -247,14 +261,14 @@ func (n *Network) authorise(req *iso8583.Message, mti string) *Txn {
 		if n.VIC != nil {
 			// an agent credential is the agent PSP's token, presented by the merchant: the instruction decides
 			n.mu.Unlock()
-			r, instr, bound, err := n.VIC.AgentAuthorize(pan, wire.Get(req, 48), strings.TrimSpace(wire.Get(req, 43)), wire.Get(req, 42), amount)
+			info, bound, err := n.VIC.AgentAuthorize(pan, wire.Get(req, 48), strings.TrimSpace(wire.Get(req, 43)), wire.Get(req, 42), amount)
 			n.mu.Lock()
 			if bound {
-				t.Agent = "VIC " + instr
+				t.Agent, t.agent = "VIC "+info.InstructionID, &info
 				if err != nil {
 					tokenErr = fmt.Errorf("%w: %v", tokens.ErrCryptogram, err)
 				}
-				requestor = r
+				requestor = info.Requestor
 			}
 		}
 		if tokenErr == nil {
@@ -324,6 +338,9 @@ var errNoHSM = errors.New("no security module for CAVV")
 // viaIssuer asks the issuer host for the decision (caller holds n.mu). 0200 purchases are cleared at once.
 func (n *Network) viaIssuer(t *Txn, key string, req *iso8583.Message, mti, pan string, amount int64, cavv *threeds.CAVV) *Txn {
 	ir := IssuerRequest{PAN: pan, Expiry: wire.Get(req, 14), AmountMinor: amount, Currency: wire.Get(req, 49), Merchant: wire.Get(req, 42)}
+	if a := t.agent; a != nil { // agent-initiated (ADR-030): the issuer sees who asked and on what authority
+		ir.TokenRequestorType, ir.AgentTransaction, ir.OrderIntent = TokenRequestorAIAgent, a.Transaction, a.Intent
+	}
 	if f48 := wire.Get(req, 48); strings.HasPrefix(f48, "CVV2:") {
 		ir.CVV2 = strings.TrimPrefix(f48, "CVV2:")
 	}

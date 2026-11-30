@@ -279,6 +279,12 @@ type AuthRequest struct {
 	Merchant    string `json:"merchant"`
 	CVV2        string `json:"cvv2,omitempty"`     // static or dynamic (dCVV2)
 	PINBlock    string `json:"pinBlock,omitempty"` // ISO 9564 format 0 under the issuer ZPK (already translated by the network)
+	// Agent-initiated (ADR-030), from the network: token requestor type 08 (AI agent), HUMAN_PRESENT |
+	// HUMAN_NOT_PRESENT | MACHINE, and the cardholder's order intent. The network has already checked the purchase
+	// against the cardholder's mandate (merchant, amount, single use).
+	TokenRequestorType string `json:"tokenRequestorType,omitempty"`
+	AgentTransaction   string `json:"agentTransaction,omitempty"`
+	OrderIntent        string `json:"orderIntent,omitempty"`
 }
 
 // Authorise decides and, when approved, reserves the funds (debit hold / credit open-to-buy).
@@ -288,6 +294,10 @@ func (i *Issuer) Authorise(ctx context.Context, r AuthRequest) (Auth, error) {
 	sysErr := func(where string, err error) (Auth, error) {
 		slog.Error("authorisation: system error", "auth", a.ID, "step", where, "err", err)
 		return decline(SystemError)
+	}
+	if r.TokenRequestorType == "08" {
+		slog.InfoContext(ctx, "authorisation: agent-initiated", "auth", a.ID, "agentTransaction", r.AgentTransaction,
+			"intent", r.OrderIntent, "merchant", r.Merchant, "amountMinor", r.AmountMinor)
 	}
 	c, err := i.store.CardByPAN(ctx, r.PAN)
 	if errors.Is(err, ErrNotFound) {

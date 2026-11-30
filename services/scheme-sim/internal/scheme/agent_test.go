@@ -11,18 +11,18 @@ type fakeVIC struct {
 	used   bool
 }
 
-func (f *fakeVIC) AgentAuthorize(_, cryptogram, _, merchantID string, amount int64) (string, string, bool, error) {
+func (f *fakeVIC) AgentAuthorize(_, cryptogram, _, merchantID string, amount int64) (AgentInfo, bool, error) {
 	if cryptogram != f.crypto {
-		return "", "", false, nil
+		return AgentInfo{}, false, nil
 	}
 	switch {
 	case f.used:
-		return "", "", true, errors.New("already used")
+		return AgentInfo{}, true, errors.New("already used")
 	case merchantID != "MERCHANT02" || amount > 30_000:
-		return "", "", true, errors.New("outside the instruction")
+		return AgentInfo{}, true, errors.New("outside the instruction")
 	}
 	f.used = true
-	return "AGENTPSP01", "vin_test", true, nil
+	return AgentInfo{Requestor: "AGENTPSP01", InstructionID: "vin_test", Transaction: "HUMAN_NOT_PRESENT", Intent: "running shoes at Nike"}, true, nil
 }
 
 // An agent credential is the agent PSP's token (requestor AGENTPSP01) presented by a merchant under its own id: the
@@ -51,5 +51,22 @@ func TestAgentCredentialIsAuthorisedByItsInstruction(t *testing.T) {
 	cg2, _ := n.Tokens.Cryptogram(tok.Number, "AGENTPSP01", 1000)
 	if code, _ := send(t, n, authReq(t, tok.Number, "MERCHANT02", 1000, cg2)); code == Approved {
 		t.Fatal("a plain token cryptogram crossed the requestor domain")
+	}
+}
+
+// The issuer host is told the payment is agent-initiated: token requestor type 08, human not present, the intent.
+func TestIssuerSeesTheAgentTransaction(t *testing.T) {
+	n := New()
+	f := &fakeIssuer{code: Approved}
+	n.Issuer = f
+	tok, _ := n.Tokens.Provision("5299990000000017", "AGENTPSP01")
+	cg, _ := n.Tokens.Cryptogram(tok.Number, "AGENTPSP01", 25_000)
+	n.VIC = &fakeVIC{crypto: cg}
+	if code, _ := send(t, n, authReq(t, tok.Number, "MERCHANT02", 25_000, cg)); code != Approved {
+		t.Fatalf("agent payment via the issuer: %s", code)
+	}
+	if len(f.got) != 1 || f.got[0].TokenRequestorType != TokenRequestorAIAgent || f.got[0].AgentTransaction != "HUMAN_NOT_PRESENT" ||
+		f.got[0].OrderIntent != "running shoes at Nike" || f.got[0].PAN != "5299990000000017" {
+		t.Fatalf("issuer request %+v", f.got)
 	}
 }

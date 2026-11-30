@@ -19,6 +19,11 @@ type IssuerRequest struct {
 	Merchant    string `json:"merchant"`
 	CVV2        string `json:"cvv2,omitempty"`
 	PINBlock    string `json:"pinBlock,omitempty"`
+	// Agent-initiated payments (ADR-030): token requestor type 08 (AI agent), HUMAN_PRESENT | HUMAN_NOT_PRESENT |
+	// MACHINE, and the cardholder's order intent.
+	TokenRequestorType string `json:"tokenRequestorType,omitempty"`
+	AgentTransaction   string `json:"agentTransaction,omitempty"`
+	OrderIntent        string `json:"orderIntent,omitempty"`
 }
 
 // Issuer is an issuer host (services/card-issuer).

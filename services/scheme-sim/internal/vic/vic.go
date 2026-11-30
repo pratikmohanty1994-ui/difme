@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/scheme"
 )
 
 // --- request shapes [VIC-API] ---
@@ -153,6 +155,7 @@ type credential struct {
 type binding struct {
 	InstructionID, MandateID, TxnRef string
 	Requestor                        string
+	Transaction, Intent              string // HUMAN_PRESENT | HUMAN_NOT_PRESENT; the mandate's description
 	MerchantName, MerchantID         string
 	AmountMinor                      int64
 	Currency                         string
@@ -516,7 +519,7 @@ func (s *Service) issue(in *instruction, t *provisionedToken, td TransactionData
 		return nil, &Error{HTTP: 500, Reason: "processingError", Status: "INTERNAL_SERVER_ERROR", Message: "cryptogram: " + err.Error(), Code: "DECLINED", Category: "PROCESSING_ERROR", DetailCode: "PROCESSING_ERROR"}
 	}
 	c.issued = append(c.issued, now)
-	c.byCrypto[crypto] = &binding{InstructionID: in.ID, MandateID: m.MandateID, TxnRef: td.TransactionReferenceID, Requestor: in.Requestor, MerchantName: td.MerchantName,
+	c.byCrypto[crypto] = &binding{InstructionID: in.ID, MandateID: m.MandateID, TxnRef: td.TransactionReferenceID, Requestor: in.Requestor, Transaction: agentTransaction(in.PurchaseType), Intent: intent(m), MerchantName: td.MerchantName,
 		MerchantID: td.MerchantID, AmountMinor: amt, Currency: in.Currency, Expires: now.Add(CryptogramLifetime)}
 	in.Txns[td.TransactionReferenceID] = &txn{MandateID: m.MandateID, AmountMinor: amt, Status: "ISSUED"}
 	if p != "" {
@@ -643,13 +646,33 @@ func (s *Service) Authorize(token, cryptogram, merchantName, merchantID string, 
 
 // AgentAuthorize is Authorize in the scheme's terms (scheme.AgentCredentials): bound reports whether the cryptogram is
 // a VIC credential at all; for one, requestor is the token requestor to detokenise under and err a refusal.
-func (s *Service) AgentAuthorize(token, cryptogram, merchantName, merchantID string, amountMinor int64) (requestor, instructionID string, bound bool, err error) {
+func (s *Service) AgentAuthorize(token, cryptogram, merchantName, merchantID string, amountMinor int64) (scheme.AgentInfo, bool, error) {
 	b, err := s.Authorize(token, cryptogram, merchantName, merchantID, amountMinor)
 	if errors.Is(err, ErrNotBound) {
-		return "", "", false, nil
+		return scheme.AgentInfo{}, false, nil
 	}
 	if err != nil {
-		return "", "", true, err
+		return scheme.AgentInfo{}, true, err
 	}
-	return b.Requestor, b.InstructionID, true, nil
+	return scheme.AgentInfo{Requestor: b.Requestor, InstructionID: b.InstructionID, Transaction: b.Transaction, Intent: b.Intent}, true, nil
+}
+
+// agentTransaction: a purchase the cardholder confirmed in session (HITL) is human present; within a mandate,
+// autonomous or recurring, human not present.
+func agentTransaction(purchaseType string) string {
+	if purchaseType == PurchaseHITL {
+		return "HUMAN_PRESENT"
+	}
+	return "HUMAN_NOT_PRESENT"
+}
+
+func intent(m *mandate) string {
+	d := strings.TrimSpace(m.Description)
+	if m.PreferredMerchant != "" {
+		d = strings.TrimSpace(d + " at " + m.PreferredMerchant)
+	}
+	if len(d) > 99 {
+		d = d[:99]
+	}
+	return d
 }
