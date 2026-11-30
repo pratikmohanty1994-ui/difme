@@ -738,3 +738,51 @@ half on CI) so every profile can use it; it already owned rehydration-svc's repl
 Not chosen: KEDA's HTTP add-on (an interceptor that holds requests while scaling up). These tools are reached by
 port-forward and by in-cluster batch jobs, not through the gateway, so an interceptor would not see most callers; it
 remains the option for a future UI exposed through the gateway.
+
+## ADR-030 — Hyperswitch as an agent PSP, with the scheme simulator playing Visa Intelligent Commerce (owner 2026-11-30)
+
+**Owner:** "Mostly existing PA/PGs have extended their functionality to become agent PSPs. Extend our Hyperswitch to become an
+agent PSP like Prava: study Prava, nekuda and the other players, embed their functionality inside Hyperswitch, connect
+using VIC APIs to the scheme simulator (enhance it to perform the role VIC performs)." Also (same day): agent purchases
+must not need a passkey each time.
+
+**Studied (public material, 2026-11-30):**
+
+| Player | What it does | Taken into DIFME |
+|---|---|---|
+| Prava | Wallet for agents: the agent is linked once (passkey); a per-purchase session mints a single-use network token + dynamic CVV scoped to merchant, items and total; mandates (one-time ≤ 7 days, or recurring per merchant, one charge per period) charge without re-approval; free for users, paid for developers | agent linking, sessions, mandates, "remaining" as indicative (the network enforces) |
+| nekuda | Agent wallet SDK: front end collects the card (PCI off the agent developer), backend creates a mandate, then a one-time reveal token releases the credential just in time; network tokens; Visa VIC flagship partner | mandate first, then just-in-time credential; the agent never stores card data |
+| Visa Intelligent Commerce | Card enrolled in VTS (vProvisionedTokenID), device-bound Visa Payment Passkey (FIDO), ID&V step-up (OTP); POST /vacp/v2/credentials-for-instruction (consumer + purchase instruction with up to 10 mandates: declineThreshold, effectiveUntilTime, recurringFrequency, preferred merchant; first credential), POST /instructions/{id}/credentials, POST /instructions/{id}/confirmation, PUT /instructions/{id}/cancel; purchaseType HITL / AUTONOMOUS / RECURRING; responses as JWS/JWE; agent signature (Ed25519/ES256/RS256, VARS registry, fresh per call); 50 tokens per consumer, one-time cryptograms valid 72 h, 15 per token per 24 h; token requestor type AI_AGENT | the scheme simulator's VIC role, field names as documented |
+| Stripe Shared Payment Token / ACP, Adyen Agentic, Worldpay | PSP-issued scoped grants (usage and expiry limits) for agent checkouts | the PSP-side token API shape for merchants |
+| Mastercard Agent Pay, AP2 (Apache-2.0) | agentic tokens; intent/cart mandates, human-not-present | mandate vocabulary; HNP purchases |
+
+**Decision:**
+1. **Scheme simulator = Visa's role** (`services/scheme-sim/internal/vic`): the VTS endpoints (PAN enrollment, provisioned
+   tokens, attestation options, device binding, OTP step-up, passkey registration and assertion verified as real WebAuthn)
+   and the VIC endpoints above. Field names, statuses, limits and errors follow Visa's public reference. Credentials are real
+   tokens in the scheme's token vault with TAVV cryptograms from the security module (keys only in the emulated TEE). Each
+   is bound to its instruction and mandate. At authorisation the scheme detokenises, checks the mandate (merchant, amount
+   against declineThreshold on the instruction's total, frequency, expiry, one-time cryptogram), marks the message as
+   agent-initiated, and forwards it to the issuer.
+2. **Hyperswitch = the agent PSP.** The payment leg is native: Hyperswitch already accepts `payment_method_data.network_token`
+   (token, expiry, cryptogram), so a VIC credential is charged like any card through DIFME's acquirer. The agent-facing
+   layer (agent registration and linking, consumer wallet, instructions and mandates, credentials, confirmations) runs
+   in the Hyperswitch deployment as `services/rails/agent-psp`, on Hyperswitch's merchants, customers and API keys. It
+   calls the scheme's VIC API as a Visa token requestor would. It moves into Hyperswitch's Rust code only where a native
+   field is needed (agent indicator on the payment), as a vendored, documented patch.
+3. **Consent:** a passkey only at enrollment (device binding) and when a mandate is created, plus step-up on exceptions
+   (over the threshold, a new merchant, a risk score from Tazama). Purchases inside a mandate need no approval
+   (PURCHASE_AUTONOMOUS, human not present). This matches VIC, AP2 and RBI's e-mandate model: AFA at registration. Indian
+   card limits must be confirmed before real cards.
+4. **Real networks:** Visa VIC itself, Prava and nekuda are commercial. They may appear only as optional adapters behind
+   the same interfaces (`AgentCredentialPort`), off by default. The open implementation is DIFME's own.
+
+**Plan (each step has a cluster check):** (1) scheme VIC role: enrollment, step-up, instruction, credential, confirmation,
+cancel, limits; unit tests on Visa's field names. (2) authorisation of VIC credentials through Hyperswitch
+(network_token) → acquirer → scheme → issuer, with mandate enforcement. (3) agent-psp: agent registry and signatures,
+linking, consumer wallet, mandates with passkey, credentials, confirmations. (4) the exchange's `AgentCredentialPort`
+backed by agent-psp instead of the simulation. (5) the shop agent buys autonomously inside a mandate; exceptions step up.
+
+**Inputs pending:** the owner's VIC zip (uploaded in an earlier session; not in this container), to align field names
+and the parts the public pages don't show (credential payload fields, confirmation schema, error mapping). Hands-on
+tests of Prava and nekuda need their sandbox accounts (Prava: CLI install + link by the owner; nekuda: API key).
