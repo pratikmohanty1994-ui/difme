@@ -111,9 +111,11 @@ def run(adm):
     # is_pre_network_tokenization_enabled is also on (payments.rs is_pre_network_tokenization_enabled; cluster run 58:
     # card saved off_session, 0 tokenisations with only the first flag).
     code, p = call("POST", f"account/{MERCHANT}/business_profile/{pid}",
-                   {"is_network_tokenization_enabled": True, "is_pre_network_tokenization_enabled": True}, api)
+                   {"is_network_tokenization_enabled": True, "is_pre_network_tokenization_enabled": True,
+                    # off-session charges on the saved token by its network transaction id (patch hyperswitch/0002)
+                    "is_connector_agnostic_mit_enabled": True}, api)
     print(f"  network tokens: profile {pid} network tokenization -> HTTP {code} "
-          f"{short(p, ['is_network_tokenization_enabled', 'is_pre_network_tokenization_enabled'])} {str(p)[:160] if code != 200 else ''}")
+          f"{short(p, ['is_network_tokenization_enabled', 'is_pre_network_tokenization_enabled', 'is_connector_agnostic_mit_enabled'])} {str(p)[:160] if code != 200 else ''}")
     cust = "nt-check-" + uuid.uuid4().hex[:10]
     code, c = call("POST", "customers", {"customer_id": cust, "name": "nt check"}, api)
     print(f"  network tokens: customer {cust} -> HTTP {code}")
@@ -137,7 +139,7 @@ def run(adm):
     pm = (pay.get("payment_method_id") if isinstance(pay, dict) else None) or (saved[0].get("payment_method_id") if saved else None)
     if pm:
         code, m = call("GET", f"payment_methods/{pm}", headers=api)
-        print(f"  network tokens: payment method {pm} -> HTTP {code} {short(m, ['payment_method', 'recurring_enabled', 'network_token', 'network_transaction_id'])}")
+        print(f"  network tokens: payment method {pm} -> HTTP {code} {short(m, ['payment_method', 'recurring_enabled', 'network_token', 'network_transaction_id', 'network_token_requestor_reference_id'])}")
         # 3. merchant-initiated charge on the saved card: Hyperswitch fetches a cryptogram for the network token
         code, mit = call("POST", "payments", {
             "amount": 100, "currency": "INR", "confirm": True, "customer_id": cust, "off_session": True,

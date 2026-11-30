@@ -114,6 +114,9 @@ type AuthRequest struct {
 	CVV2        string `json:"cvv2,omitempty"`       // card security code (field 48 "CVV2:" when there is no CAVV)
 	Cryptogram  string `json:"cryptogram,omitempty"` // network token cryptogram ("TAVV:...", field 48 as is)
 	PINBlock    string `json:"pinBlock,omitempty"`   // ISO 9564 format 0 under the network ZPK, hex (field 52)
+	// OriginalTxnID: a merchant-initiated payment on stored credentials names the network transaction id (the RRN) of
+	// the first, customer-initiated payment (field 62)
+	OriginalTxnID string `json:"originalTxnId,omitempty"`
 }
 
 // AuthResult is the network's answer.
@@ -144,7 +147,7 @@ func (c *Client) Authorise(a AuthRequest) (AuthResult, error) {
 	for f, v := range map[int]string{
 		2: a.PAN, 3: "000000", 4: fmt.Sprintf("%012d", a.AmountMinor), 7: now.Format("0102150405"), 11: stan,
 		12: now.Format("150405"), 13: now.Format("0102"), 14: a.Expiry, 18: a.MCC, 22: "810", // 81x: e-commerce / agent-initiated
-		41: fmt.Sprintf("%-8.8s", a.TerminalID), 42: fmt.Sprintf("%-15.15s", a.MerchantID), 49: a.Currency, 48: f48(a.Cryptogram, a.CAVV, a.CVV2), 52: pinField(a.PINBlock),
+		41: fmt.Sprintf("%-8.8s", a.TerminalID), 42: fmt.Sprintf("%-15.15s", a.MerchantID), 49: a.Currency, 48: f48(a.Cryptogram, a.CAVV, a.CVV2), 52: pinField(a.PINBlock), 62: a.OriginalTxnID,
 	} {
 		if v != "" {
 			if err := m.Field(f, v); err != nil {

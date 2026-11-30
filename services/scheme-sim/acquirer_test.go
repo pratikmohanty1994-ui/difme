@@ -181,3 +181,32 @@ func TestAcquirerForwardsTheTokenCryptogram(t *testing.T) {
 		t.Fatalf("cryptogram without its prefix: %d %v", code, p)
 	}
 }
+
+// Stored credentials (Hyperswitch's network-transaction-id MIT): the first, customer-initiated payment on a token
+// returns the network transaction id; a later merchant-initiated one names it and carries no cryptogram.
+func TestMerchantInitiatedPaymentByNetworkTransactionID(t *testing.T) {
+	n, srv := acq(t, "k1")
+	tok, _ := n.Tokens.Provision("4375510000000001", "HYPERSWITCH")
+	cg, _ := n.Tokens.Cryptogram(tok.Number, "HYPERSWITCH", 1_000)
+	body := payBody(tok.Number, 1_000)
+	body["payment_method_data"].(map[string]any)["card"].(map[string]any)["cvc"] = cg
+	code, p := call(t, "POST", srv.URL+"/dummy-connector/payment", "k1", body)
+	ntid, _ := p["network_transaction_id"].(string)
+	if code != 200 || ntid == "" {
+		t.Fatalf("customer-initiated payment: %d %v", code, p)
+	}
+	mit := payBody(tok.Number, 2_000)
+	mit["payment_method_data"].(map[string]any)["card"].(map[string]any)["cvc"] = ""
+	mit["network_transaction_id"] = ntid
+	if code, p := call(t, "POST", srv.URL+"/dummy-connector/payment", "k1", mit); code != 200 || p["status"] != "succeeded" {
+		t.Fatalf("merchant-initiated payment: %d %v", code, p)
+	}
+	mit["network_transaction_id"] = "999999999999"
+	if code, _ := call(t, "POST", srv.URL+"/dummy-connector/payment", "k1", mit); code == 200 {
+		t.Fatal("a merchant-initiated payment with an unknown network transaction id was approved")
+	}
+	delete(mit, "network_transaction_id")
+	if code, _ := call(t, "POST", srv.URL+"/dummy-connector/payment", "k1", mit); code == 200 {
+		t.Fatal("a token payment without cryptogram or network transaction id was approved")
+	}
+}

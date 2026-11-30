@@ -10,6 +10,10 @@ payment_method_data.network_token and sends it to the processor as the card (tok
 cryptogram as the security code), so agent credentials are charged through DIFME's acquirer. Earlier: none. (A 2026-11-22 patch to build without payouts/frm/kv_store was dropped: upstream does not
 compile with those features off, so it saved nothing.)
 
+`vendor/patches/hyperswitch/0002`: merchant-initiated payments on stored credentials through the test connector: it keeps
+the DIFME acquirer's network transaction id (`network_txn_id`) and sends it back on MITs (NTID card / network-token
+details as the card, no security code or cryptogram).
+
 How DIFME runs it:
 - Image: `deploy/images/hyperswitch/Dockerfile` builds `router` with the default features, one crate at a time, router at opt-level 0 (memory: docs/knowledge-base/build.md).
 - Config: the upstream `config/docker_compose.toml`, with DIFME's hosts and secrets as `ROUTER__*` environment

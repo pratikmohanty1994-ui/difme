@@ -58,6 +58,7 @@ type Txn struct {
 	MCC          string    `json:"mcc,omitempty"`
 	Merchant     string    `json:"merchant,omitempty"`
 	Agent        string    `json:"agent,omitempty"` // agent-initiated (ADR-030): the VIC instruction
+	MIT          string    `json:"mit,omitempty"`   // merchant-initiated on stored credentials: the first payment's RRN
 	agent        *AgentInfo
 	STAN         string `json:"stan"`
 	RRN          string `json:"rrn"`
@@ -272,10 +273,21 @@ func (n *Network) authorise(req *iso8583.Message, mti string) *Txn {
 				requestor = info.Requestor
 			}
 		}
+		f62 := strings.TrimSpace(wire.Get(req, 62))
 		switch {
 		case tokenErr != nil:
 		case t.agent != nil && t.agent.Verified: // a one-time code, checked by the VIC role: status and requestor only
 			real, tokenErr = n.Tokens.Resolve(pan, requestor)
+		case wire.Get(req, 48) == "" && f62 != "":
+			// a merchant-initiated payment on stored credentials: no cryptogram, the network transaction id (RRN) of
+			// an earlier approved payment on this token, at this merchant
+			real, tokenErr = n.Tokens.Resolve(pan, requestor)
+			if orig, ok := n.byRRN[f62]; tokenErr == nil && (!ok || (orig.pan != pan && orig.pan != real) || strings.TrimSpace(orig.Merchant) != requestor) {
+				tokenErr = fmt.Errorf("%w: network transaction id %s does not name an approved payment on this token here", tokens.ErrCryptogram, f62)
+			}
+			if tokenErr == nil {
+				t.MIT = f62
+			}
 		default:
 			real, tokenErr = n.Tokens.Detokenize(pan, requestor, amount, wire.Get(req, 48))
 		}

@@ -1,6 +1,7 @@
 use common_enums::{AttemptStatus, Currency, RefundStatus};
 use common_utils::{pii, request::Method, types::MinorUnit};
 use hyperswitch_domain_models::{
+    mandates,
     payment_method_data::{
         Card, PayLaterData, PaymentMethodData, UpiCollectData, UpiData, WalletData,
     },
@@ -90,6 +91,10 @@ pub struct DummyConnectorPaymentsRequest<const T: u8> {
     payment_method_data: DummyPaymentMethodData,
     return_url: Option<String>,
     connector: DummyConnectors,
+    // DIFME: a merchant-initiated payment on stored credentials names the network transaction id of the first
+    // (customer-initiated) payment; the DIFME acquirer passes it to the scheme
+    #[serde(skip_serializing_if = "Option::is_none")]
+    network_transaction_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
@@ -239,14 +244,51 @@ impl<const T: u8> TryFrom<&DummyConnectorRouterData<&PaymentsAuthorizeRouterData
                             .unwrap_or(Secret::new("".to_string())),
                     }))
                 }
+                // DIFME: merchant-initiated payments on stored credentials (card or network token, with the network
+                // transaction id of the first payment): no security code, no cryptogram
+                #[cfg(feature = "v1")]
+                PaymentMethodData::CardDetailsForNetworkTransactionId(ref c) => {
+                    Ok(DummyPaymentMethodData::Card(DummyConnectorCard {
+                        name: c.card_holder_name.clone().unwrap_or(Secret::new("".to_string())),
+                        number: c.card_number.clone(),
+                        expiry_month: c.card_exp_month.clone(),
+                        expiry_year: c.card_exp_year.clone(),
+                        cvc: Secret::new("".to_string()),
+                    }))
+                }
+                #[cfg(feature = "v1")]
+                PaymentMethodData::NetworkTokenDetailsForNetworkTransactionId(ref nt) => {
+                    Ok(DummyPaymentMethodData::Card(DummyConnectorCard {
+                        name: item
+                            .router_data
+                            .get_optional_billing_full_name()
+                            .unwrap_or(Secret::new("".to_string())),
+                        number: nt.network_token.clone().into(),
+                        expiry_month: nt.token_exp_month.clone(),
+                        expiry_year: nt.token_exp_year.clone(),
+                        cvc: Secret::new("".to_string()),
+                    }))
+                }
                 _ => Err(ConnectorError::NotImplemented("Payment methods".to_string()).into()),
             };
+        let network_transaction_id = match item
+            .router_data
+            .request
+            .mandate_id
+            .clone()
+            .and_then(|m| m.mandate_reference_id)
+        {
+            Some(mandates::MandateReferenceId::NetworkMandateId(r)) => Some(r.network_transaction_id),
+            Some(mandates::MandateReferenceId::NetworkTokenWithNTI(r)) => Some(r.network_transaction_id),
+            _ => None,
+        };
         Ok(Self {
             amount: item.router_data.request.minor_amount,
             currency: item.router_data.request.currency,
             payment_method_data: payment_method_data?,
             return_url: item.router_data.request.router_return_url.clone(),
             connector: Into::<DummyConnectors>::into(T),
+            network_transaction_id,
         })
     }
 }
@@ -297,6 +339,9 @@ pub struct PaymentsResponse {
     created: String,
     payment_method_type: PaymentMethodType,
     next_action: Option<DummyConnectorNextAction>,
+    // DIFME: the scheme's id for this transaction, kept by Hyperswitch for later merchant-initiated payments
+    #[serde(default)]
+    network_transaction_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
@@ -332,7 +377,7 @@ impl<F, T> TryFrom<ResponseRouterData<F, PaymentsResponse, T, PaymentsResponseDa
                 redirection_data: Box::new(redirection_data),
                 mandate_reference: Box::new(None),
                 connector_metadata: None,
-                network_txn_id: None,
+                network_txn_id: item.response.network_transaction_id,
                 network_txn_link_id: None,
                 connector_response_reference_id: None,
                 incremental_authorization_allowed: None,

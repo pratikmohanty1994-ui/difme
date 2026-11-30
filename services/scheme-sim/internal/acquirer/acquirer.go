@@ -38,6 +38,15 @@ type payment struct {
 	AmountMinor, RefundedMinor      int64
 }
 
+// tokenCode: on a network token number, a 3–4 digit CVC is an agent's one-time code (ADR-030), sent as CVV2 for the
+// network to check. Card numbers keep today's behaviour (no CVV2 forwarded).
+func tokenCode(number, cvc string) string {
+	if tokens.IsToken(number) && isCode(cvc) {
+		return cvc
+	}
+	return ""
+}
+
 type refund struct {
 	ID, Currency, Created, Status string
 	PaymentMinor, RefundMinor     int64
@@ -102,6 +111,8 @@ func (a *Acquirer) pay(w http.ResponseWriter, r *http.Request) {
 		PaymentMethodData struct {
 			Card *card `json:"card"`
 		} `json:"payment_method_data"`
+		// a merchant-initiated payment on stored credentials: the network transaction id of the first payment
+		NetworkTransactionID string `json:"network_transaction_id"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil {
 		fail(w, 400, "30", reason["30"], "body is not the processor's payment request")
@@ -130,7 +141,8 @@ func (a *Acquirer) pay(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := a.net.Authorise(adapter.AuthRequest{PAN: strings.ReplaceAll(c.Number, " ", ""), Expiry: year + month,
 		AmountMinor: req.Amount, Currency: cur, MCC: "5999", MerchantID: "HYPERSWITCH", TerminalID: "PSP00001", Capture: true,
-		Cryptogram: tokenCryptogram(strings.ReplaceAll(c.Number, " ", ""), c.CVC)})
+		Cryptogram: tokenCryptogram(strings.ReplaceAll(c.Number, " ", ""), c.CVC), CVV2: tokenCode(strings.ReplaceAll(c.Number, " ", ""), c.CVC),
+		OriginalTxnID: req.NetworkTransactionID})
 	if err != nil {
 		fail(w, 502, "91", reason["91"], err.Error())
 		return
@@ -154,7 +166,7 @@ func (a *Acquirer) pay(w http.ResponseWriter, r *http.Request) {
 
 func paymentBody(p *payment) map[string]any {
 	return map[string]any{"status": "succeeded", "id": p.ID, "amount": p.AmountMinor, "currency": p.Currency, "created": p.Created,
-		"payment_method_type": "card", "next_action": nil}
+		"payment_method_type": "card", "next_action": nil, "network_transaction_id": p.RRN}
 }
 
 func (a *Acquirer) getPayment(w http.ResponseWriter, r *http.Request) {
