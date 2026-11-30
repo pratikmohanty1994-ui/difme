@@ -83,10 +83,13 @@ def run(adm):
         acq = base64.b64decode(kubectl("-n", "rails", "get", "secret", "hyperswitch", "-o", "jsonpath={.data.acquirer-api-key}") or b"").decode()
         types = [{"payment_method_type": t, "minimum_amount": 1, "maximum_amount": 1_000_000_000,
                   "recurring_enabled": True, "installment_payment_enabled": False} for t in ("credit", "debit")]
-        code, c = call("POST", f"account/{MERCHANT}/connectors", {
-            "connector_type": "payment_processor", "connector_name": "stripe_test", "test_mode": True, "disabled": False,
-            "connector_account_details": {"auth_type": "HeaderKey", "api_key": acq},
-            "payment_methods_enabled": [{"payment_method": "card", "payment_method_types": types}]}, admin)
+        mca = {"connector_type": "payment_processor", "connector_name": "stripe_test", "test_mode": True, "disabled": False,
+               "connector_account_details": {"auth_type": "HeaderKey", "api_key": acq},
+               "payment_methods_enabled": [{"payment_method": "card", "payment_method_types": types}]}
+        code, c = call("POST", f"account/{MERCHANT}/connectors", mca, admin)
+        if code == 401:   # as rails-worker: this route wants the merchant's own key (run 68: admin key refused)
+            _, k0 = call("POST", f"api_keys/{MERCHANT}", {"name": "nt-check-setup", "expiration": "never"}, admin)
+            code, c = call("POST", f"account/{MERCHANT}/connectors", mca, {"api-key": (k0 or {}).get("api_key", "")})
         print(f"  network tokens: card connector stripe_test -> HTTP {code} {'' if code == 200 else str(c)[:160]}")
     code, k = call("POST", f"api_keys/{MERCHANT}", {"name": "nt-check", "expiration": "never"}, admin)
     key = k.get("api_key") if isinstance(k, dict) else None

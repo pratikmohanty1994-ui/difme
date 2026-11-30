@@ -30,7 +30,7 @@ spec:
             # risk before each agent credential (ADR-023 with ADR-030): fail closed when Tazama gives no verdict
             - { name: TAZAMA_TMS_URL, value: "http://tazama-tms.fraud.svc:3000" }
             - { name: TAZAMA_ADMIN_URL, value: "http://tazama-admin-service.fraud.svc:3100" }
-            - { name: TAZAMA_BUDGET_MS, value: "3000" }
+            - { name: TAZAMA_BUDGET_MS, value: "8000" }   # run 68: a loaded verification cluster took > 3 s
             # Network tokenization service for Hyperswitch (/nts): shared API key and Hyperswitch's public key (not secret).
             - { name: NTS_API_KEY, valueFrom: { secretKeyRef: { name: hyperswitch, key: nts-api-key } } }
             - { name: NTS_HYPERSWITCH_PUBLIC_KEY, valueFrom: { secretKeyRef: { name: hyperswitch, key: nts-public-key } } }

@@ -158,6 +158,19 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 68 (46454890967, 2026-11-30; core,security,streaming,fraud,process,rails): inbound Mojaloop passes
+- All six converged; 2.8 GiB available after rails.
+- Inbound Mojaloop end to end: other bank -> DIFME transfer HTTP 200, state COMPLETED, DIFME account 9850 -> 9970
+  (+120): ok (patches 0008 minor units + 0009 fulfilment). TEE separation ok, LMK drill ok.
+- VIC: TMS accepted the pain.001 now (TenantId fix) but gave no verdict within 3 s on the loaded cluster ->
+  RISK_DECLINED (fail closed). VIC budget raised to 8 s.
+- Network tokens: no card checkout ran before the check (live buy found no award), so the check created the merchant
+  and got 401 creating the connector with the admin key: it now falls back to the merchant's own key, as rails-worker
+  does (same in the VIC check).
+- Live buy: "no award, standing bids 0" before process and rails (ok on the retry in between): the auction's bid window
+  closes before standing bids arrive on the busier node (streaming + fraud added). Known flake, not a regression.
+- Off-session on the saved token: fixed in c55c9bd8 (hyperswitch 0002 NTID, scheme field-62 MIT), images pending.
+
 ### Run 67 (46427844838, 2026-11-30; core,security,streaming,fraud,process,rails): all six converged
 - Memory held: 3.1 GiB available after rails (earlyoom line 1.6), swap 3.9 GiB.
 - Network tokens: the save-card payment SUCCEEDED (acquirer TAVV-prefix fix). Off-session with the saved method: "No

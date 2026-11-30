@@ -67,11 +67,14 @@ def agent(*extra):
     return json.loads(r.stdout.strip().splitlines()[-1])
 
 
-def enable_network_token(adm):
+def enable_network_token(adm, key=None):
     """Hyperswitch takes payment_method_data.network_token only as payment_method network_token, which the merchant's
     card connector (stripe_test -> DIFME's acquirer) must list among its enabled payment methods."""
     admin = {"Authorization": "admin-api-key=" + adm}
     code, mcas = call("GET", f"http://127.0.0.1:{PORT}/account/{MERCHANT}/connectors", None, admin)
+    if code == 401 and key:   # as rails-worker: the merchant's own key
+        admin = {"api-key": key}
+        code, mcas = call("GET", f"http://127.0.0.1:{PORT}/account/{MERCHANT}/connectors", None, admin)
     for m in mcas if isinstance(mcas, list) else []:
         if m.get("connector_name") != "stripe_test":
             continue
@@ -140,7 +143,7 @@ def main():
         if not key:
             print(f"  vic: no Hyperswitch API key (HTTP {code}); the merchant is created by the network-token check")
             return 0
-        enable_network_token(adm)
+        enable_network_token(adm, key)
         body = {"amount": 12500, "currency": "INR", "confirm": True, "capture_method": "automatic", "payment_method": "network_token",
                 "payment_method_type": "network_token", "authentication_type": "no_three_ds", "description": "agent purchase (VIC)",
                 "payment_method_data": {"network_token": {"network_token": cred["token"], "token_exp_month": cred["tokenExpirationMonth"],
