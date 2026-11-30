@@ -13,6 +13,7 @@ import (
 //	GET  /v1/cards/{id}                  card (masked)
 //	POST /v1/cards/{id}/renew            {"reason":"RENEWAL|REPLACEMENT|LOST_STOLEN","graceDays":45}: new card / expiry, PAN and CVV2 once
 //	PUT  /v1/cards/{id}/status           {"status":"BLOCKED"}
+//	PUT  /v1/cards/{id}/agent-controls   {"off":false,"attendedOnly":true,"perTxnMinor":…,"dailyMinor":…,"merchants":[…]} (null clears)
 //	POST /v1/cards/{id}/pin              {"pinBlock":"<ISO 9564 format 4, hex>"} (app PIN set)
 //	POST /v1/cards/{id}/pin/generate     random PIN (issuance / reset), kept for one reveal; returns no PIN data
 //	POST /v1/cards/{id}/pin/reveal       {"appPublicKey":"<SPKI, base64>"}: the generated PIN once, as a JWE to the app's key
@@ -55,6 +56,14 @@ func Handler(i *Issuer) http.Handler {
 		c, err := i.Renew(r.Context(), r.PathValue("id"), q)
 		w.Header().Set("cache-control", "no-store")
 		reply(w, 201, c, err)
+	})
+	mux.HandleFunc("PUT /v1/cards/{id}/agent-controls", func(w http.ResponseWriter, r *http.Request) {
+		var q *AgentControls
+		if !decode(w, r, &q) {
+			return
+		}
+		c, err := i.SetAgentControls(r.Context(), r.PathValue("id"), q)
+		reply(w, 200, c, err)
 	})
 	mux.HandleFunc("PUT /v1/cards/{id}/status", func(w http.ResponseWriter, r *http.Request) {
 		var q struct{ Status string }

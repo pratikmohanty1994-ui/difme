@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/big"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,6 +42,12 @@ type Card struct {
 	Status     string   `json:"status"`               // ACTIVE, BLOCKED, RESTRICTED
 	Holder     string   `json:"holder"`
 	Channels   []string `json:"channels,omitempty"` // 3-D Secure channels: sms, email, app
+	// Agent controls (ADR-030): the cardholder's own limits on AI-agent payments (token requestor type 08), on top of
+	// the mandate the network checks. Nil: agent payments are treated like any other card payment.
+	Agent *AgentControls `json:"agentControls,omitempty"`
+	// Today's agent spend (approved authorisations, UTC day YYYYMMDD) for AgentControls.DailyMinor.
+	AgentDay      string `json:"agentDay,omitempty"`
+	AgentDayMinor int64  `json:"agentDayMinor,omitempty"`
 	// Where 3-D Secure passcodes go (channels sms / email). Cardholder data: in the card document, in the CDE database.
 	Email      string    `json:"email,omitempty"`
 	Mobile     string    `json:"mobile,omitempty"` // E.164
@@ -270,6 +277,56 @@ func (i *Issuer) DynamicCVV2(ctx context.Context, id string) (string, error) {
 	return i.hsm.DCVV2(ctx, c.PAN)
 }
 
+// AgentControls are what a cardholder allows AI agents to spend on the card.
+type AgentControls struct {
+	Off          bool     `json:"off"`                   // no agent payments at all
+	AttendedOnly bool     `json:"attendedOnly"`          // only with the cardholder present (HUMAN_PRESENT)
+	PerTxnMinor  int64    `json:"perTxnMinor,omitempty"` // 0: no per-purchase cap
+	DailyMinor   int64    `json:"dailyMinor,omitempty"`  // 0: no daily cap
+	Merchants    []string `json:"merchants,omitempty"`   // allowed merchant ids (field 42); empty: any
+}
+
+// SetAgentControls replaces the card's agent controls (nil clears them).
+func (i *Issuer) SetAgentControls(ctx context.Context, id string, ac *AgentControls) (Card, error) {
+	if ac != nil && (ac.PerTxnMinor < 0 || ac.DailyMinor < 0) {
+		return Card{}, fmt.Errorf("%w: limits must not be negative", ErrInvalid)
+	}
+	i.mu.Lock() // the daily spend is updated under the same lock
+	defer i.mu.Unlock()
+	c, err := i.store.Card(ctx, id)
+	if err != nil {
+		return Card{}, err
+	}
+	c.Agent = ac
+	return c, i.store.PutCard(ctx, c)
+}
+
+// agentRefusal says why the card's agent controls refuse an agent-initiated payment ("" = allowed), and the UTC day.
+func (i *Issuer) agentRefusal(c Card, r AuthRequest) (why, day string) {
+	day = i.now().UTC().Format("20060102")
+	ac := c.Agent
+	if r.TokenRequestorType != "08" || ac == nil {
+		return "", day
+	}
+	spent := int64(0)
+	if c.AgentDay == day {
+		spent = c.AgentDayMinor
+	}
+	switch {
+	case ac.Off:
+		return "agent payments are off for this card", day
+	case ac.AttendedOnly && r.AgentTransaction != "HUMAN_PRESENT":
+		return "agent payments only with the cardholder present", day
+	case ac.PerTxnMinor > 0 && r.AmountMinor > ac.PerTxnMinor:
+		return "above the per-purchase agent limit", day
+	case ac.DailyMinor > 0 && spent+r.AmountMinor > ac.DailyMinor:
+		return "above the daily agent limit", day
+	case len(ac.Merchants) > 0 && !slices.Contains(ac.Merchants, strings.TrimSpace(r.Merchant)):
+		return "merchant not allowed for agent payments", day
+	}
+	return "", day
+}
+
 // AuthRequest is the switch's authorisation request to the issuer.
 type AuthRequest struct {
 	PAN         string `json:"pan"`
@@ -359,6 +416,16 @@ func (i *Issuer) Authorise(ctx context.Context, r AuthRequest) (Auth, error) {
 	}
 	i.mu.Lock() // one decision at a time per issuer: open-to-buy must not be spent twice
 	defer i.mu.Unlock()
+	if r.TokenRequestorType == "08" && c.Agent != nil {
+		if fresh, err := i.store.Card(ctx, c.ID); err == nil {
+			c = fresh // the daily spend as of now, under the lock
+		}
+	}
+	why, day := i.agentRefusal(c, r)
+	if why != "" {
+		slog.InfoContext(ctx, "authorisation: refused by the cardholder's agent controls", "auth", a.ID, "card", c.ID, "why", why)
+		return decline(Restricted)
+	}
 	switch c.Product {
 	case Debit:
 		avail, err := i.ledger.Available(ctx, c.Account)
@@ -385,6 +452,15 @@ func (i *Issuer) Authorise(ctx context.Context, r AuthRequest) (Auth, error) {
 	a.State, a.Code = "HELD", Approved
 	if err := i.store.PutAuth(ctx, a); err != nil {
 		return a, err
+	}
+	if r.TokenRequestorType == "08" && c.Agent != nil { // count today's agent spend (a reversal doesn't give it back)
+		if c.AgentDay != day {
+			c.AgentDay, c.AgentDayMinor = day, 0
+		}
+		c.AgentDayMinor += r.AmountMinor
+		if err := i.store.PutCard(ctx, c); err != nil {
+			slog.ErrorContext(ctx, "agent spend not recorded", "card", c.ID, "err", err)
+		}
 	}
 	if c.FirstUsedAt == nil || (newUsed && c.PrevExpiry != "") {
 		i.firstUse(ctx, c.ID, newUsed)
