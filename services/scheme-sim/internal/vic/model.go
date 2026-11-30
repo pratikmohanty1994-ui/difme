@@ -11,6 +11,7 @@
 //     instruction, re-authentication after 7 days for non-recurring instructions, 30-day default intent expiry, 5-year
 //     maximum for YEARLY recurrence), mandate terms (declineThreshold, effectiveUntilTime, recurringFrequency, preferred
 //     merchant name), instruction states, the agent signature (signatureInput: created, expires, keyId, alg, nonce, tag).
+//   - [VIC-V1] Visa's open toolkit (visa/ai, MIT): the v1 paths and payload shapes its client sends (v1.go).
 //   - [VTS-API] Visa Token Service paths named in the VIC workflows (panEnrollments, provisionedTokens, attestation
 //     options, deviceBinding, stepUpOptions method/validateOTP).
 //

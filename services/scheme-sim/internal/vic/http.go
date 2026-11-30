@@ -159,6 +159,49 @@ func (s *Service) Handler(apiKey string) http.Handler {
 		}
 		return s.Cancel(r.PathValue("id"), q)
 	})
+	// VIC v1 (Visa's own client: visa/ai packages/api-client)
+	h("POST /vacp/v1/cards", func(_ *http.Request, b []byte) (any, *Error) {
+		var q EnrollCardV1
+		if e := decode(b, &q); e != nil {
+			return nil, e
+		}
+		return s.EnrollCard(q)
+	})
+	h("POST /vacp/v1/instructions", func(_ *http.Request, b []byte) (any, *Error) {
+		var q InstructionV1
+		if e := decode(b, &q); e != nil {
+			return nil, e
+		}
+		return s.CreateInstruction(q)
+	})
+	h("PUT /vacp/v1/instructions/{id}", func(r *http.Request, b []byte) (any, *Error) {
+		var q InstructionV1
+		if e := decode(b, &q); e != nil {
+			return nil, e
+		}
+		return s.UpdateInstruction(r.PathValue("id"), q)
+	})
+	h("POST /vacp/v1/instructions/{id}/credentials", func(r *http.Request, b []byte) (any, *Error) {
+		var q CredentialsV1
+		if e := decode(b, &q); e != nil {
+			return nil, e
+		}
+		return s.CredentialsV1(r.PathValue("id"), q)
+	})
+	h("POST /vacp/v1/instructions/{id}/confirmations", func(r *http.Request, b []byte) (any, *Error) {
+		var q ConfirmationsV1
+		if e := decode(b, &q); e != nil {
+			return nil, e
+		}
+		return s.ConfirmationsV1(r.PathValue("id"), q)
+	})
+	h("PUT /vacp/v1/instructions/{id}/cancel", func(r *http.Request, b []byte) (any, *Error) {
+		var q CancelV1
+		if e := decode(b, &q); e != nil {
+			return nil, e
+		}
+		return s.CancelV1(r.PathValue("id"), q)
+	})
 	return mux
 }
 

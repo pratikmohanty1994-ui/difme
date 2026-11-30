@@ -63,6 +63,7 @@ type provisionedToken struct {
 	Last4, ExpMonth, ExpYear                       string
 	Status                                         string // ACTIVE | INACTIVE
 	Bound                                          bool   // device binding approved (step-up passed)
+	VICEnrolled                                    bool   // enrolled in VIC (v1 POST /vacp/v1/cards; v2 enrols inline)
 	Passkey                                        *passkey
 	challenges                                     map[string]challenge // clientReferenceId -> pending WebAuthn challenge
 	otp                                            *otp
