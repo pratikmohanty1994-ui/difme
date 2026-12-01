@@ -1,0 +1,78 @@
+# EMV 3DS around the ACS (ADR-027, services/scheme-sim): the card scheme's directory server (cmd/ds: routes AReqs by
+# card range to the issuer's ACS, relays RReqs, stands in with attempts when an ACS is down) and DIFME's 3DS Server
+# (cmd/threeds-server: the merchant side; browser and 3RI authentications, the challenge framed on the merchant's
+# checkout page, merchant-initiated SPC with fallback to the ACS's challenge). Browser hosts: 3ds.difme.local and
+# acs.difme.local (the cluster check port-forwards them to 18311 / 18310).
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: ds }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: ds, labels: { app: ds } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: ds } }
+  template:
+    metadata: { labels: { app: ds, difme/team: rails, business.metric: 3ds-directory } }
+    spec:
+      serviceAccountName: ds
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: ds
+          image: ghcr.io/pratikmohanty1994-ui/difme-scheme-sim:0.1.0
+          command: [/usr/local/bin/ds]
+          env:
+            - { name: DS_ADDR, value: ":8091" }
+            # card-issuer's BIN -> DIFME's ACS; other ranges get the DS's attempts stand-in
+            - { name: DS_CARD_RANGES, value: '[{"prefix":"437551","acsURL":"http://acs.rails.svc:8090/3ds/areq"}]' }
+            - { name: DS_URL, value: "http://ds.rails.svc:8091/3ds/rreq" }
+            - { name: HSM_URL, value: "http://hsm.rails.svc:8700" }   # attempts CAVVs (stand-in)
+          ports: [{ name: http, containerPort: 8091 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8091 }, periodSeconds: 10 }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 5m, memory: 16Mi }, limits: { memory: 64Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: ds }
+spec:
+  selector: { app: ds }
+  ports: [{ name: http, port: 8091 }]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: threeds-server }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: threeds-server, labels: { app: threeds-server } }
+spec:
+  replicas: 1                       # transactions live in this process (an hour)
+  selector: { matchLabels: { app: threeds-server } }
+  template:
+    metadata: { labels: { app: threeds-server, difme/team: rails, business.metric: 3ds-server } }
+    spec:
+      serviceAccountName: threeds-server
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: threeds-server
+          image: ghcr.io/pratikmohanty1994-ui/difme-scheme-sim:0.1.0
+          command: [/usr/local/bin/threeds-server]
+          env:
+            - { name: THREEDS_DS_URL, value: "http://ds.rails.svc:8091/3ds/areq" }
+            - { name: THREEDS_SELF_URL, value: "http://threeds-server.rails.svc:8080" }
+            - { name: THREEDS_PUBLIC_URL, value: "http://3ds.difme.local:18311" }
+          ports: [{ name: http, containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 10 }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 5m, memory: 16Mi }, limits: { memory: 64Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: threeds-server }
+spec:
+  selector: { app: threeds-server }
+  ports: [{ name: http, port: 8080 }]

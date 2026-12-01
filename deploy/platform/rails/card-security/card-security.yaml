@@ -93,7 +93,17 @@ spec:
             - { name: ACS_SCHEME_CA_URL, value: "http://scheme-sim.rails.svc:8080" }
             - { name: TAZAMA_TMS_URL, value: "http://tazama-tms.fraud.svc:3000" }
             - { name: TAZAMA_ADMIN_URL, value: "http://tazama-admin-service.fraud.svc:3100" }
-            - { name: ACS_CHALLENGE_URL, value: "https://acs.difme.local/3ds/challenge" }
+            # the challenge window and the issuer's passkey enrolment page, as browsers reach the ACS (the cluster check
+            # port-forwards acs.difme.local:18310); production: https://acs.<bank domain>
+            - { name: ACS_CHALLENGE_URL, value: "http://acs.difme.local:18310/3ds/challenge" }
+            - { name: ACS_DS_URL, value: "http://ds.rails.svc:8091/3ds/rreq" }   # RReqs through the directory server
+            # card passkeys (WebAuthn / SPC): relying party difme.local, created on the ACS's enrolment page
+            - { name: ACS_FIDO_RP_ID, value: difme.local }
+            - { name: ACS_FIDO_RP_NAME, value: "DIFME card security" }
+            - { name: ACS_FIDO_ORIGINS, value: "https://acs.difme.local,http://acs.difme.local:18310" }
+            - { name: ACS_ISSUER_TOKEN, valueFrom: { secretKeyRef: { name: acs, key: issuer-token } } }
+            # out-of-band challenges pushed to the cardholder's phone (ntfy topic difme-card-<BIN><last4>)
+            - { name: NTFY_URL, value: "http://ntfy.rails.svc:8080" }
             # Passcodes by email and email-to-SMS through Mailpit (development stand-in for the bank's mail relay and
             # SMS gateway): read them at http://mailpit.rails.svc:8025.
             - { name: ACS_SMTP_ADDR, value: "mailpit.rails.svc:1025" }
@@ -174,7 +184,7 @@ spec:
   targetRefs: [{ kind: Service, group: "", name: hsm }]   # enforced at the waypoint (paths are L7)
   action: ALLOW
   rules:
-    - from: [{ source: { principals: ["difme.local/ns/rails/sa/acs", "difme.local/ns/rails/sa/scheme-sim", "difme.local/ns/rails/sa/card-issuer"] } }]
+    - from: [{ source: { principals: ["difme.local/ns/rails/sa/acs", "difme.local/ns/rails/sa/scheme-sim", "difme.local/ns/rails/sa/card-issuer", "difme.local/ns/rails/sa/ds"] } }]
       to: [{ operation: { notPaths: ["/v1/ilp/*", "/v1/ca/*", "/v1/vic/*", "/v1/agent-psp/*"] } }]
     # the card scheme's CA key (scheme-ca): only the scheme simulator signs certificates with it
     - from: [{ source: { principals: ["difme.local/ns/rails/sa/scheme-sim"] } }]

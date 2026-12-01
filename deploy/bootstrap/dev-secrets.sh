@@ -73,6 +73,8 @@ secret rails         hyperswitch db-password="$HYPERSWITCH_PG" admin-api-key="$(
 unset NTS_PRIV
 # the agent PSP's admin token (registers agents; not a key: keys are in the security module)
 secret rails         agent-psp admin-token="$(rand 32)"
+# the ACS's issuer endpoints (out-of-band answer, passkey enrolment links): a bearer token besides the mesh identity
+secret rails         acs issuer-token="$(rand 32)"
 secret database-tier hyperswitch-db password="$HYPERSWITCH_PG"
 # Card checkout on PH-EE (D3 c): the cards on file the rails-worker charges, by the reference the flows carry
 # (ref:PAN:MMYY; scheme-sim's seeded test cards, the same as exchange-rails' partner cards).

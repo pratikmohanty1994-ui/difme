@@ -713,6 +713,16 @@ passcode delivery by email and email-to-SMS (SMTPSender; Mailpit on the developm
 from card-issuer); 3DS Method (POST /3ds/method iframe page and /3ds/method/collect) with browser data in risk: when
 the method ran, an AReq whose browser data does not match the collected device, or a device that has not passed a
 challenge for the card, is challenged instead of frictionless (method.go; device data in process memory).
+**Done 2026-12-01 (with ADR-030):** a **3DS Server** (`cmd/threeds-server`, the merchant side: browser and 3RI AReqs
+through the DS, the RReq, the challenge framed on the merchant's checkout page with `allow="payment; publickey-credentials-get"`,
+merchant-initiated SPC with AReq #2, and fallback to the ACS's own challenge when the browser has no SPC); the **directory
+server** deployed (card range 437551 → ACS, RReqs relayed); card passkeys on the cluster (relying party difme.local) with
+an **issuer enrolment link and page** (`POST /3ds/fido/enrolment-links`, the cardholder creates the passkey in their
+browser); **out-of-band push** through a self-hosted ntfy server (topic difme-card-<BIN><last4>; the app answers
+`POST /3ds/oob/{acsTransID}`). Verified locally in real Chromium (CDP virtual authenticator): enrolment, the ACS's
+passkey challenge (Y, CAVV, method 13), merchant SPC → fallback → passkey (Y), out-of-band push → approve → Y.
+Chromium on Linux has no SPC payment method (Windows, macOS, Android, ChromeOS only): there the ACS page and the
+merchant page fall back to WebAuthn / the issuer's challenge, by design. Cluster check `ci/threeds-check.py`.
 **Earlier "not yet" list (superseded where done above):** HTML browser challenge page and app-channel JWE (CReq/CRes are JSON today);
 other challenge methods (app push / biometric via the DIFME app, out-of-band); 3RI and non-payment categories;
 attempts CAVV by a scheme stand-in; directory-server simulator and a 3DS Server (Hyperswitch has 3DS connectors) for

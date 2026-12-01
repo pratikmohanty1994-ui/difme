@@ -304,6 +304,21 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
     kubectl -n rails logs deploy/agent-psp --tail=40 2>/dev/null | grep -E "agent-psp:" | tail -8 | sed 's/^/    /' | cut -c1-240
     kill $apf $npf $hspf 2>/dev/null
   fi
+  # ADR-027 (informational): 3-D Secure end to end through the 3DS Server, the directory server and the ACS, the
+  # cardholder in real Chromium: passkey enrolment, merchant SPC (falls back to the ACS's challenge where the browser
+  # has no SPC), the ACS's passkey challenge, an out-of-band challenge pushed through ntfy, frictionless, 3RI.
+  if kubectl -n rails get deploy threeds-server ds >/dev/null 2>&1; then
+    kubectl -n rails port-forward svc/card-issuer 18320:8080 >/dev/null 2>&1 & p1=$!
+    kubectl -n rails port-forward svc/acs 18310:8090 >/dev/null 2>&1 & p2=$!
+    kubectl -n rails port-forward svc/threeds-server 18311:8080 >/dev/null 2>&1 & p3=$!
+    kubectl -n rails port-forward svc/ntfy 18301:8080 >/dev/null 2>&1 & p4=$!
+    sleep 4
+    itok=$(kubectl -n rails get secret acs -o jsonpath='{.data.issuer-token}' | base64 -d)
+    timeout 300 python3 ci/threeds-check.py --card-issuer http://127.0.0.1:18320 --acs http://127.0.0.1:18310 --issuer-token "$itok" \
+      --threeds http://127.0.0.1:18311 --ntfy http://127.0.0.1:18301 --host acs.difme.local=127.0.0.1 --host 3ds.difme.local=127.0.0.1 \
+      --origin http://acs.difme.local:18310 --origin http://3ds.difme.local:18311 2>&1 | cut -c1-400
+    kill $p1 $p2 $p3 $p4 2>/dev/null
+  fi
   # D3 (d/e): a cross-bank payment through the Mojaloop switch to the other bank.
   if kubectl -n rails get deploy mojaloop-switch payeefsp-sdk >/dev/null 2>&1; then
     # Gating since run 44 (it has passed on every run since 20): a failed cross-bank payment fails the profile.

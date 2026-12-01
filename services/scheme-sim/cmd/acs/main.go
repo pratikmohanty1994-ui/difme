@@ -28,6 +28,7 @@
 //	ACS_FIDO_ORIGINS    comma-separated origins allowed in client data: the ACS challenge page origin, the issuer web
 //	                    app, opaque app origins (android:apk-key-hash:...)
 //	ACS_FIDO_TRUSTED_REQUESTOR_RP_IDS  comma-separated 3DS Requestor rpIds whose FIDO Authentication Data is trusted
+//	NTFY_URL            out-of-band challenges pushed to the cardholder through ntfy (empty: logged, development)
 //	ACS_ISSUER_TOKEN    optional bearer token required on the issuer endpoints (out-of-band answer, FIDO registration)
 //	                    in addition to the mesh policy
 package main
@@ -128,9 +129,14 @@ func main() {
 		otp = acs.SMTPSender{Addr: addr, From: env("ACS_SMTP_FROM", "3ds@difme.local"), SMSDomain: env("ACS_SMS_DOMAIN", "sms.difme.local")}
 		log.Printf("passcodes by email / email-to-SMS through %s", addr)
 	}
+	var oob acs.OOBNotifier = acs.LogOOB{}
+	if n := os.Getenv("NTFY_URL"); n != "" { // out-of-band challenges as a real push (ntfy topic difme-card-<BIN><last4>)
+		oob = acs.NtfyOOB{URL: n, HTTP: &http.Client{Timeout: 5 * time.Second}}
+		log.Printf("out-of-band challenges pushed through ntfy (%s)", n)
+	}
 	a := acs.New(cfg,
 		acs.NewCMSClient(env("ACS_CMS_URL", "http://127.0.0.1:8080")), frm, threeds.NewHSMClient(env("HSM_URL", "http://127.0.0.1:8700")),
-		otp, acs.LogOOB{}, acs.NewDSClient(os.Getenv("ACS_DS_URL")))
+		otp, oob, acs.NewDSClient(os.Getenv("ACS_DS_URL")))
 	if n, err := a.Recover(context.Background()); err != nil {
 		log.Fatalf("challenge store: %v", err)
 	} else if n > 0 {

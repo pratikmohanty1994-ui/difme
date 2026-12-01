@@ -1,2 +1,2 @@
-resources: [card-security.yaml]
+resources: [card-security.yaml, threeds.yaml]
 namespace: rails

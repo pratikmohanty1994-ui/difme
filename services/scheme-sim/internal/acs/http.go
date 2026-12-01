@@ -223,6 +223,7 @@ func (a *ACS) Handler() http.Handler {
 			reply(w, map[string]string{"status": "deleted"}, a.FIDODeregister(r.Context(), in.AcctNumber, r.PathValue("id")))
 		}
 	}))
+	a.enrolRoutes(mux)
 	mux.HandleFunc("POST /3ds/challenge", a.browserChallenge)
 	mux.HandleFunc("POST /3ds/method", a.methodHandler)
 	mux.HandleFunc("POST /3ds/method/collect", a.methodCollect)

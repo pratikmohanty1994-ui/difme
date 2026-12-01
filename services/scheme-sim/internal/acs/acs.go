@@ -247,6 +247,8 @@ type ACS struct {
 	creds   CredentialStore
 	apps    map[string]*AppSession // app-channel session keys by acsTransID: process memory only, never stored
 	devices *deviceRisk            // 3DS Method data and known devices (method.go)
+	enrolMu sync.Mutex
+	enrol   map[string]enrolLink // issuer-app passkey enrolment links (enrol.go)
 }
 
 func New(cfg Config, cards Cards, frm FRM, hsm threeds.HSM, otp OTPSender, oob OOBNotifier, results Results) *ACS {
