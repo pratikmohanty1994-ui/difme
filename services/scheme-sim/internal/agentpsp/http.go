@@ -22,16 +22,72 @@ import (
 //	DELETE /v1/mandates/{id}                      (agent) cancel
 //	POST /v1/mandates/{id}/credentials            (agent) CredentialRequest -> the credential; 409 + consentUrl on step-up
 //	POST /v1/credentials/{ref}/confirmation       (agent) {"status"}
-//	GET  /consent/passkey/{cardRef}, /consent/mandate/{id}   the cardholder's pages (WebAuthn in their browser)
+//	GET  /v1/approvals/{id}                       (agent) a purchase approval's status
+//	GET  /v1/cardholders/{cid}/controls           (owner) the cardholder's controls over their agents
+//	PUT  /v1/cardholders/{cid}/controls           (owner) {"dailyCapMinor"}
+//	PUT  /v1/cardholders/{cid}/agents/{agentId}/controls  (owner) AgentControls; 202 + confirmUrl when it loosens
+//	PUT  /v1/agents/{id}/status                   (admin token) {"status","reason"}: the agent in the network's registry
+//	GET  /consent/passkey/{cardRef}, /consent/mandate/{id}, /consent/purchase/{id}, /consent/controls/{id}
+//	                                              the cardholder's pages (WebAuthn in their browser)
 //	POST /consent/api/{kind}/{id}/options, /consent/api/{kind}/{id}
 //
-// Agents authenticate with "Authorization: Bearer <apiKey>".
+// Agents authenticate with "Authorization: Bearer <apiKey>". The owner endpoints take the admin token here: it stands
+// for the cardholder's signed-in session in the PSP's app; anything that loosens a control still needs their passkey.
+// A credential request may answer 202 APPROVAL_REQUIRED (approvalId, approvalUrl: the cardholder was asked; ask again
+// with approvalId once approved) or 403 with a code (agent_paused, agent_revoked, agent_total_limit, daily_cap).
 func (p *PSP) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
-	mux.HandleFunc("POST /v1/agents", func(w http.ResponseWriter, r *http.Request) {
+	admin := func(w http.ResponseWriter, r *http.Request) bool {
 		if p.cfg.AdminToken == "" || subtle.ConstantTimeCompare([]byte(bearer(r)), []byte(p.cfg.AdminToken)) != 1 {
 			reply(w, 401, nil, errors.New("admin token required"))
+			return false
+		}
+		return true
+	}
+	mux.HandleFunc("PUT /v1/agents/{id}/status", func(w http.ResponseWriter, r *http.Request) {
+		if !admin(w, r) {
+			return
+		}
+		var q struct{ Status, Reason string }
+		if !decode(w, r, &q) {
+			return
+		}
+		out, err := p.SetRegistryStatus(r.PathValue("id"), q.Status, q.Reason)
+		reply(w, 200, out, err)
+	})
+	mux.HandleFunc("GET /v1/cardholders/{cid}/controls", func(w http.ResponseWriter, r *http.Request) {
+		if !admin(w, r) {
+			return
+		}
+		reply(w, 200, p.Controls(r.PathValue("cid")), nil)
+	})
+	mux.HandleFunc("PUT /v1/cardholders/{cid}/controls", func(w http.ResponseWriter, r *http.Request) {
+		if !admin(w, r) {
+			return
+		}
+		var q struct {
+			DailyCapMinor int64 `json:"dailyCapMinor"`
+		}
+		if !decode(w, r, &q) {
+			return
+		}
+		c, err := p.SetDailyCap(r.PathValue("cid"), q.DailyCapMinor)
+		reply(w, 200, map[string]any{"dailyCapMinor": c}, err)
+	})
+	mux.HandleFunc("PUT /v1/cardholders/{cid}/agents/{agentId}/controls", func(w http.ResponseWriter, r *http.Request) {
+		if !admin(w, r) {
+			return
+		}
+		var q AgentControls
+		if !decode(w, r, &q) {
+			return
+		}
+		c, err := p.SetAgentControls(r.PathValue("cid"), r.PathValue("agentId"), q)
+		reply(w, 200, c, err)
+	})
+	mux.HandleFunc("POST /v1/agents", func(w http.ResponseWriter, r *http.Request) {
+		if !admin(w, r) {
 			return
 		}
 		var q struct{ Name string }
@@ -152,6 +208,13 @@ func (p *PSP) Handler() http.Handler {
 			"allowance": al, "payment_method": map[string]any{"type": "network_token", "token": c.Token, "exp_month": c.ExpMonth,
 				"exp_year": c.ExpYear, "cryptogram": c.Value, "eci": c.ECI, "display_last4": c.Last4}}, nil)
 	}))
+	mux.HandleFunc("GET /v1/approvals/{id}", agentOnly(func(w http.ResponseWriter, r *http.Request, a string) {
+		ap, _, err := p.Approval(r.PathValue("id"))
+		if err == nil && ap.AgentID != a {
+			err = ErrForbidden
+		}
+		reply(w, 200, map[string]any{"approvalId": ap.ID, "status": ap.Status, "mandateId": ap.MandateID, "amount": money(ap.AmountMinor), "merchant": ap.Merchant}, err)
+	}))
 	mux.HandleFunc("POST /v1/credentials/{ref}/confirmation", agentOnly(func(w http.ResponseWriter, r *http.Request, a string) {
 		var q struct{ Status string }
 		if !decode(w, r, &q) {
@@ -184,6 +247,35 @@ func (p *PSP) Handler() http.Handler {
 			"Agent: " + agentName(p, m.AgentID), "Merchant: " + m.Merchant, "Up to: " + money(m.LimitMinor) + " " + m.Currency,
 			"For: " + m.Description, "Until: " + m.Until.Format("2 Jan 2006"), "Each purchase: " + map[string]string{"PURCHASE_HITL": "you confirm in session", "PURCHASE_AUTONOMOUS": "the agent buys within these limits"}[m.PurchaseType]}})
 	})
+	mux.HandleFunc("GET /consent/purchase/{id}", func(w http.ResponseWriter, r *http.Request) {
+		a, m, err := p.Approval(r.PathValue("id"))
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		page(w, pageData{Kind: "purchase", ID: a.ID, Title: "Approve a purchase", Button: "Approve with passkey", Lines: []string{
+			"Agent: " + agentName(p, a.AgentID), "Pays: " + money(a.AmountMinor) + " " + m.Currency, "At: " + a.Merchant,
+			"Within your approval for " + m.Merchant + " (up to " + money(m.LimitMinor) + " " + m.Currency + ")"}})
+	})
+	mux.HandleFunc("GET /consent/controls/{id}", func(w http.ResponseWriter, r *http.Request) {
+		ch, ok := p.change(r.PathValue("id"))
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		lines := []string{}
+		if ch.Agent == nil {
+			lines = append(lines, "Daily limit for all your agents: "+limitText(ch.DailyCapMinor))
+		} else {
+			lines = append(lines, "Agent: "+agentName(p, ch.AgentID), "Status: "+ch.Agent.Status,
+				"Pays on its own: "+map[bool]string{true: "yes", false: "no, you approve each purchase"}[ch.Agent.Autonomous])
+			if ch.Agent.Autonomous {
+				lines = append(lines, "Ask you above: "+limitText(ch.Agent.AutoApproveUpToMinor))
+			}
+			lines = append(lines, "Total it may spend: "+limitText(ch.Agent.TotalLimitMinor))
+		}
+		page(w, pageData{Kind: "controls", ID: ch.ID, Title: "Confirm new limits", Button: "Confirm with passkey", Lines: lines})
+	})
 	mux.HandleFunc("POST /consent/api/{kind}/{id}/options", func(w http.ResponseWriter, r *http.Request) {
 		var o map[string]any
 		var err error
@@ -192,6 +284,10 @@ func (p *PSP) Handler() http.Handler {
 			o, err = p.PasskeyOptions(r.PathValue("id"))
 		case "mandate":
 			o, err = p.ApprovalOptions(r.PathValue("id"))
+		case "purchase":
+			o, err = p.PurchaseOptions(r.PathValue("id"))
+		case "controls":
+			o, err = p.ChangeOptions(r.PathValue("id"))
 		default:
 			err = ErrNotFound
 		}
@@ -209,6 +305,12 @@ func (p *PSP) Handler() http.Handler {
 		case "mandate":
 			m, err := p.Approve(r.PathValue("id"), b)
 			reply(w, 200, mandateView(p, m), err)
+		case "purchase":
+			out, err := p.ApprovePurchase(r.PathValue("id"), b)
+			reply(w, 200, out, err)
+		case "controls":
+			out, err := p.ConfirmChange(r.PathValue("id"), b)
+			reply(w, 200, out, err)
 		default:
 			http.NotFound(w, r)
 		}
@@ -217,6 +319,13 @@ func (p *PSP) Handler() http.Handler {
 }
 
 func money(m int64) string { return fmt.Sprintf("%d.%02d", m/100, m%100) }
+
+func limitText(m int64) string {
+	if m == 0 {
+		return "no limit"
+	}
+	return money(m)
+}
 
 func cardView(p *PSP, c *Card) map[string]any {
 	if c == nil {
@@ -263,7 +372,21 @@ func reply(w http.ResponseWriter, code int, v any, err error) {
 	w.Header().Set("cache-control", "no-store")
 	if err != nil {
 		var ne *netError
+		var le *LimitError
+		var ae *ApprovalError
+		var ce *ConfirmError
 		switch {
+		case errors.As(err, &ae):
+			code, v = 202, map[string]any{"status": "APPROVAL_REQUIRED", "code": CodeApprovalRequired, "approvalId": ae.ID, "approvalUrl": ae.URL,
+				"error": "the cardholder was asked to approve this purchase; ask again with approvalId once approved"}
+		case errors.As(err, &ce):
+			code, v = 202, map[string]any{"status": "CONFIRM_REQUIRED", "changeId": ce.ID, "confirmUrl": ce.URL, "error": err.Error()}
+		case errors.As(err, &le):
+			code, v = 403, map[string]any{"code": le.Code, "limit": money(le.LimitMinor), "used": money(le.Used), "error": err.Error()}
+		case errors.Is(err, ErrAgentPaused):
+			code, v = 403, map[string]any{"code": CodeAgentPaused, "error": err.Error()}
+		case errors.Is(err, ErrAgentRevoked):
+			code, v = 403, map[string]any{"code": CodeAgentRevoked, "error": err.Error()}
 		case errors.Is(err, ErrNotFound):
 			code = 404
 		case errors.Is(err, ErrForbidden):

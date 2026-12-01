@@ -25,14 +25,26 @@ let signed = 0;
 const browser = await chromium.launch({ args });
 const page = await browser.newPage();
 await page.route(u => u.host === target.host, async route => {
-  const u = new URL(route.request().url());
+  // DIFME's RFC 9421 profile (services/scheme-sim/internal/webbotauth): @method @scheme @authority @path @query,
+  // content-digest for a body, 60 s, keyid = thumbprint, a fresh nonce
+  const req = route.request(), u = new URL(req.url());
   const now = Math.floor(Date.now() / 1000);
-  const list = '"@authority" "@path"';
-  const params = `;created=${now};expires=${now + 300};keyid="${kid}";alg="ed25519";nonce="${crypto.randomBytes(12).toString('hex')}";tag="agent-browser-auth"`;
-  const base = `"@authority": ${u.host.toLowerCase()}\n"@path": ${u.pathname}\n"@signature-params": (${list})${params}`;
+  const comps = ['@method', '@scheme', '@authority', '@path', '@query'];
+  const vals = { '@method': req.method().toUpperCase(), '@scheme': u.protocol.replace(':', ''), '@authority': u.host.toLowerCase(),
+    '@path': u.pathname, '@query': '?' + u.search.replace(/^\?/, '') };
+  const extra = {};
+  const body = req.postDataBuffer();
+  if (body && body.length) {
+    extra['content-digest'] = 'sha-256=:' + crypto.createHash('sha256').update(body).digest('base64') + ':';
+    comps.push('content-digest');
+    vals['content-digest'] = extra['content-digest'];
+  }
+  const list = comps.map(c => `"${c}"`).join(' ');
+  const params = `;created=${now};expires=${now + 60};keyid="${kid}";alg="ed25519";nonce="${crypto.randomBytes(12).toString('hex')}";tag="agent-browser-auth"`;
+  const base = comps.map(c => `"${c}": ${vals[c]}`).join('\n') + `\n"@signature-params": (${list})${params}`;
   const sig = crypto.sign(null, Buffer.from(base), privateKey).toString('base64');
   signed++;
-  await route.continue({ headers: { ...route.request().headers(), 'signature-input': `sig1=(${list})${params}`, signature: `sig1=:${sig}:` } });
+  await route.continue({ headers: { ...req.headers(), ...extra, 'signature-input': `sig1=(${list})${params}`, signature: `sig1=:${sig}:` } });
 });
 let out;
 try {

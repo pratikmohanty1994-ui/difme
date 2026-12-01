@@ -56,6 +56,7 @@ type Service struct {
 	cons   map[string][]string          // consumerId -> vProvisionedTokenIDs
 	instr  map[string]*instruction      // instructionId
 	agents map[string]agentKey          // agentId|keyId -> key (the Visa Agent Registry Service's part)
+	status map[string]agentStatus       // agentId -> ACTIVE (absent), PAUSED or REVOKED
 	mle    map[string]mleKey            // token requestor id -> its message-level encryption key
 	nonces map[string]time.Time         // agentId|nonce -> expiry (an agent signature is used once)
 	creds  map[string]*credential       // network token -> credentials issued on it, by cryptogram
@@ -67,7 +68,7 @@ func New(cfg Config, vault *tokens.Vault) *Service {
 		cfg.Now = time.Now
 	}
 	return &Service{cfg: cfg, vault: vault, enroll: map[string]*panEnrollment{}, tokens: map[string]*provisionedToken{},
-		cons: map[string][]string{}, instr: map[string]*instruction{}, agents: map[string]agentKey{}, mle: map[string]mleKey{}, nonces: map[string]time.Time{},
+		cons: map[string][]string{}, instr: map[string]*instruction{}, agents: map[string]agentKey{}, status: map[string]agentStatus{}, mle: map[string]mleKey{}, nonces: map[string]time.Time{},
 		creds: map[string]*credential{}, pars: map[string]string{}}
 }
 
@@ -311,6 +312,16 @@ func (s *Service) RegisterPasskey(id, clientRef string, credential []byte) (map[
 		return nil, e
 	}
 	ch, ok := t.challenges[clientRef]
+	if ok && ch.Type == "AUTHENTICATE" {
+		// an assertion on its own: the cardholder proved presence with the token's passkey (an agent PSP confirming
+		// an owner's settings change, not a purchase)
+		if e := s.verifyAssertion(t, clientRef, credential); e != nil {
+			return nil, e
+		}
+		log.Printf("vic: passkey assertion verified for card ...%s (%s)", t.Last4, clientRef)
+		return map[string]any{"status": "APPROVED", "verified": "AUTHENTICATE", "verificationTimestamp": s.cfg.Now().Unix(),
+			"assuranceData": map[string]string{"identifier": b64u(t.Passkey.ID)}}, nil
+	}
 	if !ok || ch.Type != "REGISTER" || s.cfg.Now().After(ch.Expires) {
 		return nil, conflict("no registration challenge for clientReferenceId (call attestation/options type REGISTER)")
 	}

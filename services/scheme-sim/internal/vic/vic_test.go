@@ -617,3 +617,51 @@ func TestKeyDirectory(t *testing.T) {
 		t.Fatalf("key %v", k)
 	}
 }
+
+// Registry status: a paused agent gets no credentials (403 AGENT_PAUSED) and merchants see PAUSED in the key
+// directory; resumed it works again; revoked is final (no resume, no new keys); it may still cancel.
+func TestAgentStatus(t *testing.T) {
+	w := newWorld(t)
+	tok, a := w.enrolled("4111111111111111", "cons-1")
+	code, out := w.instruction(tok, a, map[string]any{"declineThreshold": map[string]string{"amount": "500.00", "currencyCode": "INR"}}, txn("t1", "grocer", "100.00"))
+	if code != 200 {
+		t.Fatalf("instruction %d %v", code, out)
+	}
+	id := out["instructionId"].(string)
+	more := func(ref string) (int, map[string]any) {
+		return w.call("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"), "transactionData": txn(ref, "grocer", "50.00")})
+	}
+	pub := w.agent.Public().(ed25519.PublicKey)
+	if k := w.ok("GET", "/vars/v1/keys/"+vic.Thumbprint(pub), nil); k["agentId"] != agent || k["status"] != "ACTIVE" {
+		t.Fatalf("key lookup %v", k)
+	}
+	if st := w.ok("PUT", "/vars/v1/agents/"+agent+"/status", map[string]any{"status": "PAUSED", "reason": "owner paused"}); st["status"] != "PAUSED" {
+		t.Fatalf("pause %v", st)
+	}
+	if code, out := more("t2"); code != 403 {
+		t.Fatalf("paused agent got a credential: %d %v", code, out)
+	}
+	d := w.ok("GET", "/.well-known/http-message-signatures-directory", nil)
+	if d["keys"].([]any)[0].(map[string]any)["status"] != "PAUSED" {
+		t.Fatalf("directory %v", d)
+	}
+	w.ok("PUT", "/vars/v1/agents/"+agent+"/status", map[string]any{"status": "ACTIVE"})
+	if code, out := more("t3"); code != 200 {
+		t.Fatalf("resumed: %d %v", code, out)
+	}
+	w.ok("PUT", "/vars/v1/agents/"+agent+"/status", map[string]any{"status": "REVOKED", "reason": "key compromised"})
+	if code, _ := w.call("PUT", "/vars/v1/agents/"+agent+"/status", map[string]any{"status": "ACTIVE"}); code != 409 {
+		t.Fatalf("revoked agent resumed: %d", code)
+	}
+	if code, _ := more("t4"); code != 403 {
+		t.Fatalf("revoked agent got a credential: %d", code)
+	}
+	pub2, _, _ := ed25519.GenerateKey(rand.Reader)
+	der, _ := x509.MarshalPKIXPublicKey(pub2)
+	if code, _ := w.call("POST", "/vars/v1/agents", map[string]any{"agentId": agent, "keyId": "k2", "alg": "Ed25519", "publicKey": base64.StdEncoding.EncodeToString(der)}); code != 409 {
+		t.Fatalf("revoked agent registered a key: %d", code)
+	}
+	if code, _ := w.call("PUT", "/vars/v1/agents/nobody/status", map[string]any{"status": "PAUSED"}); code != 404 {
+		t.Fatalf("unknown agent: %d", code)
+	}
+}

@@ -168,6 +168,16 @@ func (s *Service) Handler(apiKey string) http.Handler {
 		return map[string]any{"agentId": q.AgentID, "keyId": q.KeyID, "status": "REGISTERED"}, nil
 	})
 
+	h("GET /vars/v1/agents/{agentId}", func(r *http.Request, _ []byte) (any, *Error) { return s.Agent(r.PathValue("agentId")) })
+	h("PUT /vars/v1/agents/{agentId}/status", func(r *http.Request, b []byte) (any, *Error) {
+		var q struct{ Status, Reason string }
+		if e := decode(b, &q); e != nil {
+			return nil, e
+		}
+		return s.SetAgentStatus(r.PathValue("agentId"), q.Status, q.Reason)
+	})
+	h("GET /vars/v1/keys/{kid}", func(r *http.Request, _ []byte) (any, *Error) { return s.AgentKey(r.PathValue("kid")) })
+
 	// Agent keys for merchants verifying RFC 9421 signatures (Web Bot Auth key directory)
 	mux.HandleFunc("GET /.well-known/http-message-signatures-directory", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("content-type", "application/http-message-signatures-directory+json")

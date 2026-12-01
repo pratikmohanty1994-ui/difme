@@ -34,6 +34,7 @@ var (
 	shopURL  = flag.String("shop", "http://shop.rails.svc:8080", "the merchant")
 	merchant = flag.String("merchant", "DIFME shop", "merchant name (the mandate's)")
 	mid      = flag.String("merchant-id", "HYPERSWITCH", "merchant id as the acquirer presents it")
+	expect   = flag.String("expect-refused", "", "instead of buying: register the key, send one signed request and expect this refusal code (e.g. agent_paused)")
 	priv     ed25519.PrivateKey
 	client   = &http.Client{Timeout: 40 * time.Second}
 )
@@ -52,7 +53,7 @@ func do(method, url string, body any, sign bool, hdr map[string]string) (int, ma
 		req.Header.Set(k, v)
 	}
 	if sign {
-		webbotauth.Sign(req, priv, "agent-payer-auth", time.Now())
+		webbotauth.SignWith(req, priv, webbotauth.Options{Tag: "agent-payer-auth", SignatureAgent: *scheme + "/.well-known/http-message-signatures-directory"}, time.Now())
 	}
 	r, err := client.Do(req)
 	if err != nil {
@@ -84,6 +85,40 @@ func main() {
 		"publicKey": base64.StdEncoding.EncodeToString(der)}, false, nil)
 	out(map[string]any{"step": "agent key in the network's registry", "status": code})
 	ok := true
+	if *expect != "" {
+		// the merchant's key directory refreshes within 10 s of a status change in the registry
+		var got string
+		var st int
+		for i := 0; i < 8 && got != *expect; i++ {
+			var e map[string]any
+			st, e, _ = do("GET", *shopURL+"/ucp/checkout-sessions/none", nil, true, nil)
+			em, _ := e["error"].(map[string]any)
+			got = fmt.Sprint(em["code"])
+			if got != *expect {
+				time.Sleep(2 * time.Second)
+			}
+		}
+		out(map[string]any{"step": "signed request by a refused agent", "status": st, "code": got})
+		if got != *expect {
+			os.Exit(1)
+		}
+		return
+	}
+
+	// what the merchant offers agents: OpenAPI with x-payment-info
+	code, api, _ := do("GET", *shopURL+"/openapi.json", nil, true, nil)
+	paid := []string{}
+	if paths, _ := api["paths"].(map[string]any); paths != nil {
+		for path, ops := range paths {
+			for _, op := range ops.(map[string]any) {
+				if pi, _ := op.(map[string]any)["x-payment-info"].(map[string]any); pi != nil {
+					paid = append(paid, fmt.Sprintf("%s %v", path, pi["protocols"]))
+				}
+			}
+		}
+	}
+	out(map[string]any{"step": "OpenAPI (x-payment-info)", "status": code, "paid_operations": len(paid)})
+	ok = ok && code == 200 && len(paid) >= 3
 
 	// UCP
 	code, d, _ := do("GET", *shopURL+"/.well-known/ucp", nil, true, nil)
@@ -93,10 +128,16 @@ func main() {
 	out(map[string]any{"step": "UCP checkout session", "status": code, "id": s["id"], "checkout_status": s["status"], "totals": total})
 	cc, c := credential("125.00", "api")
 	out(map[string]any{"step": "credential from the agent PSP", "status": cc, "token_last4": last4(c["token"])})
-	code, done, _ := do("POST", fmt.Sprintf("%s/ucp/checkout-sessions/%v/complete", *shopURL, s["id"]), map[string]any{"payment_data": map[string]any{
-		"handler_id": "difme.network_token", "credential": instrument(c)}}, true, nil)
+	idem := map[string]string{"Idempotency-Key": "complete-" + fmt.Sprint(s["id"])}
+	payment := map[string]any{"payment_data": map[string]any{"handler_id": "difme.network_token", "credential": instrument(c)}}
+	code, done, _ := do("POST", fmt.Sprintf("%s/ucp/checkout-sessions/%v/complete", *shopURL, s["id"]), payment, true, idem)
 	out(map[string]any{"step": "UCP complete", "status": code, "checkout_status": done["status"], "order": done["order"], "error": done["error"]})
 	ok = ok && done["status"] == "completed"
+	// a retry (say the answer was lost) with the same Idempotency-Key: the same order, no second charge
+	code, again, h := do("POST", fmt.Sprintf("%s/ucp/checkout-sessions/%v/complete", *shopURL, s["id"]), payment, true, idem)
+	replayed := h != nil && h.Get("Idempotent-Replayed") == "true"
+	out(map[string]any{"step": "UCP complete retried (same Idempotency-Key)", "status": code, "replayed": replayed, "same_order": fmt.Sprint(again["order"]) == fmt.Sprint(done["order"])})
+	ok = ok && code == 200 && replayed && fmt.Sprint(again["order"]) == fmt.Sprint(done["order"])
 
 	// ACP delegate payment, completed through UCP
 	code, s2, _ := do("POST", *shopURL+"/ucp/checkout-sessions", map[string]any{"line_items": []any{map[string]any{"item": map[string]any{"id": "socks-03"}, "quantity": 1}}}, true, nil)

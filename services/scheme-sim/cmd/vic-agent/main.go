@@ -37,7 +37,7 @@ import (
 	"github.com/go-webauthn/webauthn/protocol/webauthncose"
 
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/ntadapter"
-	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/vic"
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/webbotauth"
 )
 
 var (
@@ -301,23 +301,20 @@ func verifyNetwork(jws string) ([]byte, error) {
 	return base64.RawURLEncoding.DecodeString(parts[1])
 }
 
-// probeMerchant shows a merchant's agent check: one GET signed as RFC 9421 / Web Bot Auth (covered @authority and
-// @path, keyid = the key's thumbprint in the scheme's key directory, tag agent-browser-auth) and the same request with
-// the signature made for another host.
+// probeMerchant shows a merchant's agent check: one GET signed as RFC 9421 / Web Bot Auth in DIFME's profile
+// (internal/webbotauth: @method @scheme @authority @path @query, keyid = the key's thumbprint in the scheme's key
+// directory, tag agent-browser-auth, 60 s) and the same request with the signature made for another host.
 func probeMerchant(priv ed25519.PrivateKey, target string) (map[string]any, error) {
 	u, err := url.Parse(target)
 	if err != nil {
 		return nil, err
 	}
 	send := func(signFor string) (int, error) {
-		now := time.Now().Unix()
-		list := `"@authority" "@path"`
-		params := fmt.Sprintf(`;created=%d;expires=%d;keyid="%s";alg="ed25519";nonce="%s";tag="agent-browser-auth"`, now, now+300,
-			vic.Thumbprint(priv.Public().(ed25519.PublicKey)), nonce())
-		base := `"@authority": ` + signFor + "\n" + `"@path": ` + u.EscapedPath() + "\n" + `"@signature-params": (` + list + ")" + params
-		req, _ := http.NewRequest("GET", target, nil)
-		req.Header.Set("Signature-Input", "sig1=("+list+")"+params)
-		req.Header.Set("Signature", "sig1=:"+base64.StdEncoding.EncodeToString(ed25519.Sign(priv, []byte(base)))+":")
+		forged := *u
+		forged.Host = signFor
+		req, _ := http.NewRequest("GET", forged.String(), nil)
+		webbotauth.Sign(req, priv, "agent-browser-auth", time.Now())
+		req.URL, req.Host = u, u.Host
 		r, err := (&http.Client{Timeout: 20 * time.Second}).Do(req)
 		if err != nil {
 			return 0, err

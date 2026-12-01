@@ -47,6 +47,8 @@ type Config struct {
 	// AllowUnsignedCredentials accepts credentials the network didn't sign (a network without a security module):
 	// local development only, never on the cluster.
 	AllowUnsignedCredentials bool
+	// Location is the cardholder's calendar for the daily cap (default UTC).
+	Location *time.Location
 	// Notify tells the cardholder that something waits for their passkey (mandate approval, risk step-up): app push.
 	Notify func(cardholderID, title, url string)
 }
@@ -70,6 +72,7 @@ type Mandate struct {
 	InstructionID                      string
 	Token                              string // the SD-JWT, once approved
 	ApprovedAt                         time.Time
+	coversNext                         bool // a passkey approval of the mandate itself, not yet used by a purchase
 }
 
 // Credential is one purchase's network credential, as handed to the agent.
@@ -79,22 +82,27 @@ type Credential struct {
 	ECI, PAR, Last4                           string
 	AmountMinor                               int64
 	Currency, Merchant, MerchantID, Confirmed string
+	cardholderID, agentID                     string
+	issued                                    time.Time
 }
 
 type agent struct{ ID, Name string }
 
 // PSP is the agent PSP.
 type PSP struct {
-	cfg     Config
-	http    *http.Client
-	mu      sync.Mutex
-	cards   map[string]*Card    // ref
-	mand    map[string]*Mandate // id
-	creds   map[string]*Credential
-	agents  map[string]*agent // id
-	keys    map[string]string // sha256(api key) -> agent id
-	reg     bool              // registered with the network (agent key, encryption key)
-	nonceID int
+	cfg       Config
+	http      *http.Client
+	mu        sync.Mutex
+	cards     map[string]*Card    // ref
+	mand      map[string]*Mandate // id
+	creds     map[string]*Credential
+	agents    map[string]*agent    // id
+	keys      map[string]string    // sha256(api key) -> agent id
+	ctl       map[string]*Controls // cardholder -> owner controls
+	approvals map[string]*approval // purchase approvals
+	changes   map[string]*change   // settings changes waiting for the passkey
+	reg       bool                 // registered with the network (agent key, encryption key)
+	nonceID   int
 }
 
 var (
@@ -114,7 +122,8 @@ func New(cfg Config) *PSP {
 		cfg.Notify = func(c, t, u string) { log.Printf("agent-psp: cardholder %s: %s %s", c, t, u) }
 	}
 	return &PSP{cfg: cfg, http: &http.Client{Timeout: 20 * time.Second}, cards: map[string]*Card{}, mand: map[string]*Mandate{},
-		creds: map[string]*Credential{}, agents: map[string]*agent{}, keys: map[string]string{}}
+		creds: map[string]*Credential{}, agents: map[string]*agent{}, keys: map[string]string{}, ctl: map[string]*Controls{},
+		approvals: map[string]*approval{}, changes: map[string]*change{}}
 }
 
 func newID(prefix string) string {
@@ -418,9 +427,11 @@ func agentName(p *PSP, id string) string {
 	return id
 }
 
+func (p *PSP) publicBase() string { return strings.TrimSuffix(p.cfg.PublicURL, "/") }
+
 // ConsentURL is where the cardholder approves (or re-approves) a mandate.
 func (p *PSP) ConsentURL(mandateID string) string {
-	return strings.TrimSuffix(p.cfg.PublicURL, "/") + "/consent/mandate/" + mandateID
+	return p.publicBase() + "/consent/mandate/" + mandateID
 }
 
 // Mandate returns a mandate (agent's own only, unless agentID is empty: the consent pages).
@@ -493,7 +504,7 @@ func (p *PSP) Approve(id string, assertion json.RawMessage) (*Mandate, error) {
 	if mm.InstructionID == "" {
 		mm.InstructionID, _ = out["instructionId"].(string)
 	}
-	mm.Status, mm.ApprovedAt, mm.Token = "ACTIVE", now, tok
+	mm.Status, mm.ApprovedAt, mm.Token, mm.coversNext = "ACTIVE", now, tok, true
 	cp := *mm
 	p.mu.Unlock()
 	log.Printf("agent-psp: mandate %s approved with the passkey (instruction %s, agent %s, %s up to %d.%02d %s)", id, cp.InstructionID, cp.AgentID, cp.Merchant, cp.LimitMinor/100, cp.LimitMinor%100, cp.Currency)
@@ -556,8 +567,9 @@ type CredentialRequest struct {
 	Merchant    string `json:"merchant"`
 	MerchantID  string `json:"merchantId,omitempty"`
 	MerchantURL string `json:"merchantUrl"`
-	Amount      string `json:"amount"`  // major units
-	Channel     string `json:"channel"` // "api" (token + cryptogram) or "browser" (one-time 3-digit code for a card form)
+	Amount      string `json:"amount"`               // major units
+	Channel     string `json:"channel"`              // "api" (token + cryptogram) or "browser" (one-time 3-digit code for a card form)
+	ApprovalID  string `json:"approvalId,omitempty"` // the cardholder's approval of this purchase, when one was asked for
 }
 
 // RequestCredential asks the network for one credential for this purchase. It comes back encrypted to the PSP and
@@ -567,12 +579,37 @@ func (p *PSP) RequestCredential(agentID, mandateID string, q CredentialRequest) 
 	if err != nil {
 		return nil, err
 	}
-	if m.Status != "ACTIVE" && m.Status != "STEP_UP_REQUIRED" {
+	p.mu.Lock()
+	st := p.agentControls(m.CardholderID, m.AgentID).Status
+	p.mu.Unlock()
+	switch {
+	case st == "REVOKED":
+		return nil, ErrAgentRevoked
+	case st == "PAUSED":
+		return nil, ErrAgentPaused
+	case m.Status != "ACTIVE" && m.Status != "STEP_UP_REQUIRED":
 		return nil, ErrState
 	}
-	if _, ok := minor(q.Amount); !ok || q.Merchant == "" {
+	amount, ok := minor(q.Amount)
+	if !ok || amount <= 0 || q.Merchant == "" {
 		return nil, fmt.Errorf("%w: merchant and amount", ErrInvalidInput)
 	}
+	if amount > m.LimitMinor {
+		return nil, fmt.Errorf("%w: above the mandate's limit", ErrInvalidInput)
+	}
+	used, err := p.authorise(m, amount, q.Merchant, q.ApprovalID)
+	if err != nil {
+		return nil, err
+	}
+	cr, err := p.requestCredential(m, q)
+	if err != nil {
+		p.giveBack(used)
+	}
+	return cr, err
+}
+
+func (p *PSP) requestCredential(m *Mandate, q CredentialRequest) (*Credential, error) {
+	mandateID := m.ID
 	if q.MerchantURL == "" {
 		q.MerchantURL = "https://" + strings.ToLower(strings.ReplaceAll(q.Merchant, " ", "-")) + ".difme.local"
 	}
@@ -607,7 +644,7 @@ func (p *PSP) RequestCredential(agentID, mandateID string, q CredentialRequest) 
 	dd, _ := payload["dynamicData"].(map[string]any)
 	amt, _ := minor(q.Amount)
 	cr := &Credential{Ref: newID("crd_"), MandateID: m.ID, InstructionID: m.InstructionID, TxnRef: ref, AmountMinor: amt, Currency: m.Currency,
-		Merchant: q.Merchant, MerchantID: q.MerchantID}
+		Merchant: q.Merchant, MerchantID: q.MerchantID, cardholderID: m.CardholderID, agentID: m.AgentID, issued: p.cfg.Now()}
 	cr.Token, _ = tk["paymentToken"].(string)
 	cr.ExpMonth, _ = tk["tokenExpirationMonth"].(string)
 	cr.ExpYear, _ = tk["tokenExpirationYear"].(string)
@@ -618,6 +655,7 @@ func (p *PSP) RequestCredential(agentID, mandateID string, q CredentialRequest) 
 	cr.Last4, _ = payload["panLastFour"].(string)
 	p.mu.Lock()
 	p.creds[cr.Ref] = cr
+	p.mand[mandateID].coversNext = false
 	if p.mand[mandateID].Status == "STEP_UP_REQUIRED" {
 		p.mand[mandateID].Status = "ACTIVE"
 	}

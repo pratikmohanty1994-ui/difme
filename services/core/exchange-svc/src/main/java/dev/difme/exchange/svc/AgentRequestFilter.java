@@ -27,7 +27,8 @@ import org.jboss.logging.Logger;
  * (Signature-Input) must verify against the agent registry's key directory, or it is refused with 401; a verified one
  * is marked with the agent's id (request property {@code difme.agent}). Requests without a signature (people, apps) pass
  * unchanged. The key directory is the card network's agent registry (scheme simulator), refreshed when a keyid is
- * unknown, at most once a minute.
+ * unknown (at most every 5 s) and when what is held is older than 10 s, so a pause or revocation in the registry is
+ * honoured within 10 s (403 with the code). The body is read to check Content-Digest and put back.
  */
 @Provider
 public class AgentRequestFilter implements ContainerRequestFilter {
@@ -47,7 +48,8 @@ public class AgentRequestFilter implements ContainerRequestFilter {
 
     Optional<AgentSignatures.AgentKey> key(String kid) {
         AgentSignatures.AgentKey k = keys.get(kid);
-        if (k == null && System.currentTimeMillis() - fetchedAt > 60_000) {
+        long age = System.currentTimeMillis() - fetchedAt;
+        if ((k == null && age > 5_000) || (k != null && age > 10_000)) {
             refresh();
             k = keys.get(kid);
         }
@@ -60,28 +62,34 @@ public class AgentRequestFilter implements ContainerRequestFilter {
             HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create(directoryUrl)).timeout(Duration.ofSeconds(3)).GET().build(),
                     HttpResponse.BodyHandlers.ofString());
             if (r.statusCode() != 200) { LOG.warnf("agent key directory: HTTP %d", r.statusCode()); return; }
+            Map<String, AgentSignatures.AgentKey> fresh = new HashMap<>();
             for (JsonNode k : JSON.readTree(r.body()).path("keys")) {
                 if (!"OKP".equals(k.path("kty").asText()) || !"Ed25519".equals(k.path("crv").asText())) continue;
-                keys.put(k.path("kid").asText(), new AgentSignatures.AgentKey(k.path("agentId").asText(),
-                        Base64.getUrlDecoder().decode(k.path("x").asText())));
+                fresh.put(k.path("kid").asText(), new AgentSignatures.AgentKey(k.path("agentId").asText(),
+                        Base64.getUrlDecoder().decode(k.path("x").asText()), k.path("status").asText("ACTIVE")));
             }
+            keys.keySet().retainAll(fresh.keySet());
+            keys.putAll(fresh);
         } catch (Exception e) {
             LOG.warnf("agent key directory unreachable: %s", e.getMessage());
         }
     }
 
     @Override
-    public void filter(ContainerRequestContext ctx) {
+    public void filter(ContainerRequestContext ctx) throws java.io.IOException {
         MultivaluedMap<String, String> in = ctx.getHeaders();
         if (!in.containsKey("Signature-Input")) return;
         Map<String, String> h = new HashMap<>();
         in.forEach((name, values) -> h.put(name.toLowerCase(java.util.Locale.ROOT), String.join(", ", values)));
         URI u = ctx.getUriInfo().getRequestUri();
         String authority = Optional.ofNullable(in.getFirst("Host")).orElse(u.getAuthority());
-        var res = signatures.verify(ctx.getMethod(), authority, u.getRawPath(), h, System.currentTimeMillis() / 1000);
+        byte[] body = ctx.hasEntity() ? ctx.getEntityStream().readNBytes(1 << 20) : new byte[0];
+        ctx.setEntityStream(new java.io.ByteArrayInputStream(body));
+        String scheme = Optional.ofNullable(in.getFirst("X-Forwarded-Proto")).orElse(u.getScheme());
+        var res = signatures.verify(ctx.getMethod(), scheme, authority, u.getRawPath(), u.getRawQuery(), h, body, System.currentTimeMillis() / 1000);
         if (!res.ok()) {
-            LOG.infof("agent request refused: %s %s: %s", ctx.getMethod(), u.getRawPath(), res.reason());
-            ctx.abortWith(Response.status(401).entity(Map.of("error", "agent signature: " + res.reason())).build());
+            LOG.infof("agent request refused: %s %s: %s %s", ctx.getMethod(), u.getRawPath(), res.code(), res.reason());
+            ctx.abortWith(Response.status(res.httpStatus()).entity(Map.of("error", Map.of("code", res.code(), "message", res.reason()))).build());
             return;
         }
         ctx.setProperty("difme.agent", res.agentId());

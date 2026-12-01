@@ -128,6 +128,9 @@ func TestAgentPSP(t *testing.T) {
 	if err := p.PasskeyResult(card.Ref, dev.create(o)); err != nil {
 		t.Fatalf("passkey: %v", err)
 	}
+	// the cardholder lets this agent pay on its own (loosening: confirmed with the passkey)
+	confirmControls(t, p, dev, "ch-1", agentID, agentpsp.AgentControls{Autonomous: true})
+	pu.got = nil
 	m, err := p.RequestMandate(agentID, agentpsp.MandateRequest{CardholderID: "ch-1", CardRef: card.Ref, Merchant: "Shop", Limit: "500.00", Currency: "INR", Attended: true})
 	if err != nil || m.Status != "PENDING_APPROVAL" || len(pu.got) != 1 || !strings.Contains(pu.got[0], "/consent/mandate/"+m.ID) {
 		t.Fatalf("mandate request: %v %+v %v", err, m, pu.got)
@@ -182,3 +185,33 @@ func TestAgentPSP(t *testing.T) {
 }
 
 func big1() *big.Int { return big.NewInt(1) }
+
+// confirmControls sets loosening controls: the PSP asks for the passkey, the cardholder confirms.
+func confirmControls(t *testing.T, p *agentpsp.PSP, dev *device, cardholder, agentID string, c agentpsp.AgentControls) {
+	t.Helper()
+	_, err := p.SetAgentControls(cardholder, agentID, c)
+	var ce *agentpsp.ConfirmError
+	if !errors.As(err, &ce) || !strings.Contains(ce.URL, "/consent/controls/"+ce.ID) {
+		t.Fatalf("loosening without the passkey: %v", err)
+	}
+	o, err := p.ChangeOptions(ce.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.ConfirmChange(ce.ID, dev.get(o)); err != nil {
+		t.Fatalf("confirm change: %v", err)
+	}
+	if got := p.Controls(cardholder).Agents[agentID]; got == nil || *got != withStatus(c) {
+		t.Fatalf("controls after confirmation: %+v", got)
+	}
+	if _, err := p.ConfirmChange(ce.ID, dev.get(o)); err == nil {
+		t.Fatal("a change confirmed twice")
+	}
+}
+
+func withStatus(c agentpsp.AgentControls) agentpsp.AgentControls {
+	if c.Status == "" {
+		c.Status = "ACTIVE"
+	}
+	return c
+}

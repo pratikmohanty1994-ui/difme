@@ -29,6 +29,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/idempotency"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/webbotauth"
 )
 
@@ -82,13 +83,14 @@ type Shop struct {
 	mu   sync.Mutex
 	sess map[string]*session
 	mpp  map[string]int64 // open 402 challenges: id -> amount
+	idem *idempotency.Store
 }
 
 func New(cfg Config) *Shop {
 	if cfg.Name == "" {
 		cfg.Name = "DIFME shop"
 	}
-	return &Shop{cfg: cfg, sess: map[string]*session{}, mpp: map[string]int64{}}
+	return &Shop{cfg: cfg, sess: map[string]*session{}, mpp: map[string]int64{}, idem: idempotency.New(24 * time.Hour)}
 }
 
 func rid(p string) string {
@@ -107,13 +109,37 @@ func (s *Shop) agent(r *http.Request, required bool) (string, error) {
 	signed, id, tag, err := s.cfg.Verifier.Verify(r)
 	switch {
 	case err != nil:
-		return "", fmt.Errorf("agent signature: %w", err)
+		slog.Info("shop: agent request refused", "code", webbotauth.CodeOf(err), "agent", id, "path", r.URL.Path, "why", err)
+		return "", err
 	case !signed && required:
-		return "", fmt.Errorf("agent signature required (RFC 9421 / Web Bot Auth)")
+		return "", &webbotauth.Refusal{Code: webbotauth.CodeRequired, Msg: "agent signature required (RFC 9421 / Web Bot Auth)"}
 	case signed:
 		slog.Info("shop: agent request verified", "agent", id, "tag", tag, "path", r.URL.Path)
 	}
 	return id, nil
+}
+
+// agentRoute checks the agent signature first, then (idem) makes the endpoint idempotent per Idempotency-Key in the
+// verified agent's own key space, then runs h with the agent's id ("" for an unsigned request where none is required).
+func (s *Shop) agentRoute(required, idem bool, h func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		a, err := s.agent(r, required)
+		if err != nil {
+			refuseAgent(w, err)
+			return
+		}
+		inner := func(w http.ResponseWriter, r *http.Request) { h(w, r, a) }
+		if idem {
+			s.idem.Wrap(func(*http.Request) string { return "agent:" + a }, inner)(w, r)
+			return
+		}
+		inner(w, r)
+	}
+}
+
+// refuseAgent answers a refused agent request: 401 (403 for an agent its registry paused or revoked) with the code.
+func refuseAgent(w http.ResponseWriter, err error) {
+	writeJSON(w, webbotauth.StatusOf(err), map[string]any{"error": map[string]string{"code": webbotauth.CodeOf(err), "message": err.Error()}})
 }
 
 func (s *Shop) view(se *session) map[string]any {
@@ -145,14 +171,10 @@ func (s *Shop) Handler() http.Handler {
 			"services":     map[string]any{"dev.ucp.shopping": map[string]any{"version": "2026-01-01", "rest": map[string]any{"endpoint": strings.TrimSuffix(s.cfg.PublicURL, "/") + "/ucp"}}},
 			"capabilities": []any{map[string]any{"name": "dev.ucp.shopping.checkout", "version": "2026-01-01"}}},
 			"payment": map[string]any{"handlers": []any{s.handler()}},
-			"signing": map[string]any{"agents": "RFC 9421 Web Bot Auth required; keys from the card network's agent registry"}})
+			"signing": map[string]any{"agents": "RFC 9421 Web Bot Auth required; keys from the card network's agent registry"},
+			"openapi": strings.TrimSuffix(s.cfg.PublicURL, "/") + "/openapi.json"})
 	})
-	mux.HandleFunc("POST /ucp/checkout-sessions", func(w http.ResponseWriter, r *http.Request) {
-		a, err := s.agent(r, s.cfg.RequireAgentSignature)
-		if err != nil {
-			writeJSON(w, 401, map[string]string{"error": err.Error()})
-			return
-		}
+	mux.HandleFunc("POST /ucp/checkout-sessions", s.agentRoute(s.cfg.RequireAgentSignature, true, func(w http.ResponseWriter, r *http.Request, a string) {
 		var q struct {
 			LineItems []struct {
 				Item     struct{ ID string } `json:"item"`
@@ -177,12 +199,8 @@ func (s *Shop) Handler() http.Handler {
 		v := s.view(se)
 		s.mu.Unlock()
 		writeJSON(w, 201, v)
-	})
-	mux.HandleFunc("GET /ucp/checkout-sessions/{id}", func(w http.ResponseWriter, r *http.Request) {
-		if _, err := s.agent(r, s.cfg.RequireAgentSignature); err != nil {
-			writeJSON(w, 401, map[string]string{"error": err.Error()})
-			return
-		}
+	}))
+	mux.HandleFunc("GET /ucp/checkout-sessions/{id}", s.agentRoute(s.cfg.RequireAgentSignature, false, func(w http.ResponseWriter, r *http.Request, _ string) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		se, ok := s.sess[r.PathValue("id")]
@@ -191,13 +209,8 @@ func (s *Shop) Handler() http.Handler {
 			return
 		}
 		writeJSON(w, 200, s.view(se))
-	})
-	mux.HandleFunc("POST /ucp/checkout-sessions/{id}/complete", func(w http.ResponseWriter, r *http.Request) {
-		a, err := s.agent(r, s.cfg.RequireAgentSignature)
-		if err != nil {
-			writeJSON(w, 401, map[string]string{"error": err.Error()})
-			return
-		}
+	}))
+	mux.HandleFunc("POST /ucp/checkout-sessions/{id}/complete", s.agentRoute(s.cfg.RequireAgentSignature, true, func(w http.ResponseWriter, r *http.Request, a string) {
 		var q struct {
 			Payment struct {
 				HandlerID  string     `json:"handler_id"`
@@ -233,11 +246,52 @@ func (s *Shop) Handler() http.Handler {
 		se.Status, se.OrderID, se.Payment = "completed", rid("ord_"), pay
 		slog.Info("shop: UCP order", "order", se.OrderID, "agent", a, "amount", total, "payment", pay)
 		writeJSON(w, 200, s.view(se))
-	})
+	}))
+	mux.HandleFunc("GET /openapi.json", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, s.openAPI()) })
 	mux.HandleFunc("GET /api/insights", s.mppResource)
 	mux.HandleFunc("GET /checkout", s.checkoutPage)
 	mux.HandleFunc("POST /checkout/pay", s.checkoutPay)
 	return mux
+}
+
+// openAPI describes the shop for agents: the endpoints, how agents authenticate (RFC 9421 in DIFME's profile, keys
+// from the card network's agent registry), Idempotency-Key on the POSTs, and x-payment-info on the operations that
+// take a payment (protocol, price, accepted payment handler or method).
+func (s *Shop) openAPI() map[string]any {
+	idem := map[string]any{"name": "Idempotency-Key", "in": "header", "required": false, "schema": map[string]any{"type": "string", "maxLength": 255},
+		"description": "Retries with the same key and request get the first answer (Idempotent-Replayed: true); another request with the key: 422; while the first runs: 409."}
+	sec := []any{map[string]any{"agentSignature": []any{}}}
+	refusal := map[string]any{"description": "agent signature refused: error.code agent_signature_* / agent_key_unknown / agent_content_digest_mismatch (401), agent_paused / agent_revoked (403)"}
+	ucpPay := map[string]any{"protocols": []any{"ucp"}, "intent": "charge", "price": map[string]any{"source": "checkout session totals", "currency": "INR"},
+		"handlers": []any{s.handler()}}
+	return map[string]any{
+		"openapi": "3.1.0",
+		"info":    map[string]any{"title": s.cfg.Name, "version": "2026-12-01", "description": "Demo merchant for AI agents (DIFME, ADR-030)."},
+		"servers": []any{map[string]any{"url": strings.TrimSuffix(s.cfg.PublicURL, "/")}},
+		"components": map[string]any{"securitySchemes": map[string]any{"agentSignature": map[string]any{"type": "apiKey", "in": "header", "name": "Signature",
+			"description": "RFC 9421 HTTP Message Signatures (Web Bot Auth): Signature-Input covering @method @authority @path, @query when present, " +
+				"content-digest for a body, signature-agent when sent; ed25519; at most 60 s; keyid = RFC 7638 thumbprint in the card network's key directory; " +
+				"tag web-bot-auth, agent-browser-auth or agent-payer-auth; nonce once.",
+			"x-key-directory": "/.well-known/http-message-signatures-directory (card network)"}}},
+		"paths": map[string]any{
+			"/.well-known/ucp": map[string]any{"get": map[string]any{"summary": "UCP discovery", "responses": map[string]any{"200": map[string]any{"description": "UCP profile"}}}},
+			"/ucp/checkout-sessions": map[string]any{"post": map[string]any{"summary": "Create a checkout session", "security": sec, "parameters": []any{idem},
+				"responses": map[string]any{"201": map[string]any{"description": "session"}, "401": refusal, "403": refusal}}},
+			"/ucp/checkout-sessions/{id}": map[string]any{"get": map[string]any{"summary": "A checkout session", "security": sec,
+				"responses": map[string]any{"200": map[string]any{"description": "session"}}}},
+			"/ucp/checkout-sessions/{id}/complete": map[string]any{"post": map[string]any{"summary": "Pay and complete", "security": sec, "parameters": []any{idem},
+				"x-payment-info": ucpPay,
+				"responses":      map[string]any{"200": map[string]any{"description": "completed, with the order"}, "402": map[string]any{"description": "payment declined"}, "409": map[string]any{"description": "not ready"}}}},
+			"/api/insights": map[string]any{"get": map[string]any{"summary": "Market insights report (paid per call)", "security": sec,
+				"x-payment-info": map[string]any{"protocols": []any{"mpp"}, "intent": "charge", "method": "card",
+					"price": map[string]any{"amount": money(insightsPrice), "currency": "INR"}, "source": "network_token", "challenge": "HTTP 402, WWW-Authenticate: Payment",
+					"credential": "Authorization: Payment <base64url JSON {challenge, source}>", "receipt": "Payment-Receipt"},
+				"responses": map[string]any{"200": map[string]any{"description": "the report, with Payment-Receipt"}, "402": map[string]any{"description": "payment required (challenge)"}}}},
+			"/checkout": map[string]any{"get": map[string]any{"summary": "Card form for people and browser agents",
+				"x-payment-info": map[string]any{"protocols": []any{"card-form"}, "intent": "charge", "method": "card", "price": map[string]any{"source": "item", "currency": "INR"}},
+				"responses":      map[string]any{"200": map[string]any{"description": "HTML form"}}}},
+		},
+	}
 }
 
 // --- MPP (HTTP 402) ---
@@ -251,7 +305,7 @@ const insightsPrice = 2500 // INR 25.00 per report
 func (s *Shop) mppResource(w http.ResponseWriter, r *http.Request) {
 	a, err := s.agent(r, s.cfg.RequireAgentSignature)
 	if err != nil {
-		writeJSON(w, 401, map[string]string{"error": err.Error()})
+		refuseAgent(w, err)
 		return
 	}
 	auth := r.Header.Get("Authorization")
@@ -314,7 +368,7 @@ var checkoutForm = template.Must(template.New("c").Parse(`<!doctype html><html l
 
 func (s *Shop) checkoutPage(w http.ResponseWriter, r *http.Request) {
 	if _, err := s.agent(r, false); err != nil {
-		http.Error(w, err.Error(), 401)
+		http.Error(w, err.Error(), webbotauth.StatusOf(err))
 		return
 	}
 	it, ok := item(r.URL.Query().Get("item"))
@@ -328,7 +382,7 @@ func (s *Shop) checkoutPage(w http.ResponseWriter, r *http.Request) {
 func (s *Shop) checkoutPay(w http.ResponseWriter, r *http.Request) {
 	a, err := s.agent(r, false)
 	if err != nil {
-		http.Error(w, err.Error(), 401)
+		http.Error(w, err.Error(), webbotauth.StatusOf(err))
 		return
 	}
 	_ = r.ParseForm()

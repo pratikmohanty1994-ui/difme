@@ -287,7 +287,7 @@ func (s *Service) KeyDirectory() map[string]any {
 		}
 		agentID, _, _ := strings.Cut(id, "|")
 		keys = append(keys, map[string]any{"kty": "OKP", "crv": "Ed25519", "x": base64.RawURLEncoding.EncodeToString(pub),
-			"kid": Thumbprint(pub), "use": "sig", "agentId": agentID})
+			"kid": Thumbprint(pub), "use": "sig", "agentId": agentID, "status": s.statusOf(agentID).Status})
 	}
 	return map[string]any{"keys": keys}
 }
@@ -299,6 +299,115 @@ func Thumbprint(pub ed25519.PublicKey) string {
 }
 
 // --- agent registry and signatures [VIC-CONCEPTS] ---
+
+// Agent statuses in the registry. A paused agent can be resumed; a revoked one cannot, and gets no new keys.
+const (
+	AgentActive  = "ACTIVE"
+	AgentPaused  = "PAUSED"
+	AgentRevoked = "REVOKED"
+)
+
+type agentStatus struct {
+	Status, Reason string
+	Updated        time.Time
+}
+
+// statusOf is an agent's status (ACTIVE when never set). Caller holds s.mu.
+func (s *Service) statusOf(agentID string) agentStatus {
+	if st, ok := s.status[agentID]; ok {
+		return st
+	}
+	return agentStatus{Status: AgentActive}
+}
+
+// SetAgentStatus pauses, resumes or revokes an agent: merchants' key directories carry the status (they refuse a
+// paused or revoked agent's signed requests), and VIC refuses its instructions, credentials and confirmations.
+func (s *Service) SetAgentStatus(agentID, status, reason string) (map[string]any, *Error) {
+	status = strings.ToUpper(status)
+	if status != AgentActive && status != AgentPaused && status != AgentRevoked {
+		return nil, invalid("status must be ACTIVE, PAUSED or REVOKED")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	known := false
+	for id := range s.agents {
+		known = known || strings.HasPrefix(id, agentID+"|")
+	}
+	if !known {
+		return nil, notFound("no such agent")
+	}
+	if cur := s.statusOf(agentID); cur.Status == AgentRevoked && status != AgentRevoked {
+		return nil, conflict("agent is revoked")
+	}
+	s.status[agentID] = agentStatus{Status: status, Reason: reason, Updated: s.cfg.Now().UTC()}
+	return s.agentView(agentID), nil
+}
+
+// Agent is an agent's registry entry: status and keys.
+func (s *Service) Agent(agentID string) (map[string]any, *Error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	v := s.agentView(agentID)
+	if len(v["keys"].([]map[string]any)) == 0 {
+		return nil, notFound("no such agent")
+	}
+	return v, nil
+}
+
+// AgentKey is the registry's answer for one key id (the agent's key id or the key's thumbprint): whose it is and the
+// agent's status, for a merchant that looks keys up one at a time.
+func (s *Service) AgentKey(kid string) (map[string]any, *Error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, k := range s.agents {
+		agentID, keyID, _ := strings.Cut(id, "|")
+		thumb := ""
+		if pub, ok := k.Key.(ed25519.PublicKey); ok {
+			thumb = Thumbprint(pub)
+		}
+		if kid == keyID || (thumb != "" && kid == thumb) {
+			st := s.statusOf(agentID)
+			return map[string]any{"agentId": agentID, "keyId": keyID, "thumbprint": thumb, "alg": k.Alg, "status": st.Status, "reason": st.Reason}, nil
+		}
+	}
+	return nil, notFound("no such key")
+}
+
+// agentView: caller holds s.mu.
+func (s *Service) agentView(agentID string) map[string]any {
+	keys := []map[string]any{}
+	for id, k := range s.agents {
+		a, keyID, _ := strings.Cut(id, "|")
+		if a != agentID {
+			continue
+		}
+		e := map[string]any{"keyId": keyID, "alg": k.Alg}
+		if pub, ok := k.Key.(ed25519.PublicKey); ok {
+			e["thumbprint"] = Thumbprint(pub)
+		}
+		keys = append(keys, e)
+	}
+	st := s.statusOf(agentID)
+	v := map[string]any{"agentId": agentID, "status": st.Status, "keys": keys}
+	if st.Reason != "" {
+		v["reason"] = st.Reason
+	}
+	if !st.Updated.IsZero() {
+		v["statusUpdated"] = st.Updated.Format(time.RFC3339)
+	}
+	return v
+}
+
+// agentRefused is VIC's answer to a paused or revoked agent (403). Caller holds s.mu.
+func (s *Service) agentRefused(agentID string) *Error {
+	switch st := s.statusOf(agentID); st.Status {
+	case AgentPaused:
+		return &Error{HTTP: 403, Reason: "agentPaused", Status: "FORBIDDEN", Message: "agent is paused in the registry", Code: "DECLINED", Category: "AUTHORIZATION_ERROR", DetailCode: "AGENT_PAUSED"}
+	case AgentRevoked:
+		return &Error{HTTP: 403, Reason: "agentRevoked", Status: "FORBIDDEN", Message: "agent is revoked in the registry", Code: "DECLINED", Category: "AUTHORIZATION_ERROR", DetailCode: "AGENT_REVOKED"}
+	}
+	return nil
+}
 
 // RegisterAgent files an agent's signing key (the Visa Agent Registry Service's part). publicKey is PKIX DER, base64.
 func (s *Service) RegisterAgent(agentID, keyID, alg, publicKey string) *Error {
@@ -327,8 +436,11 @@ func (s *Service) RegisterAgent(agentID, keyID, alg, publicKey string) *Error {
 		return invalid("unsupported key type")
 	}
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.statusOf(agentID).Status == AgentRevoked {
+		return conflict("agent is revoked")
+	}
 	s.agents[agentID+"|"+keyID] = agentKey{Alg: alg, Key: k}
-	s.mu.Unlock()
 	return nil
 }
 
@@ -350,6 +462,11 @@ func (s *Service) verifyAgent(c Client, tag string) *Error {
 	}
 	if c.Agent.AgentID == OpenSourceAgentID {
 		return nil
+	}
+	if tag != "cancel-request" { // a paused or revoked agent may still cancel what it holds
+		if e := s.agentRefused(c.Agent.AgentID); e != nil {
+			return e
+		}
 	}
 	sig := c.Agent.AgentSignature
 	if c.Agent.AgentID == "" || sig == nil {
@@ -636,6 +753,11 @@ func (s *Service) active(id string) (*instruction, *Error) {
 // needs. Caller holds s.mu.
 func (s *Service) issue(in *instruction, t *provisionedToken, td TransactionData, verified bool) (map[string]any, *Error) {
 	now := s.cfg.Now()
+	if in.AgentID != "" { // the agent the mandate was made for, whoever asks for the credential
+		if e := s.agentRefused(in.AgentID); e != nil {
+			return nil, e
+		}
+	}
 	if td.TransactionReferenceID == "" || td.MerchantName == "" || td.MerchantURL == "" {
 		return nil, invalid("transactionData needs merchantUrl, merchantName and transactionReferenceId")
 	}
