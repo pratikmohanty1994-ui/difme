@@ -3,7 +3,7 @@ package dev.difme.exchange.rails.hub;
 import dev.difme.exchange.rails.Iso8583;
 import dev.difme.exchange.rails.MerchantCheckoutPort;
 import dev.difme.exchange.rails.PaymentHub;
-import dev.difme.exchange.rails.sim.SimAgentCredential;
+import dev.difme.exchange.rails.AgentCredentials;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -19,13 +19,13 @@ public final class HubCheckout implements MerchantCheckoutPort {
     /** Card map key for the default card of partners without their own ("*" in the configuration; simulator setups). */
     public static final long ANY_PARTNER = -1L;
 
-    private final SimAgentCredential credentials;
+    private final AgentCredentials credentials;
     private final PaymentHub hub;
     private final Map<Long, PaymentHub.CardOnFile> cards;
     private final Map<String, Response> byStan = new ConcurrentHashMap<>();
     private final Map<String, Paid> paid = new ConcurrentHashMap<>();
 
-    public HubCheckout(SimAgentCredential credentials, PaymentHub hub, Map<Long, PaymentHub.CardOnFile> cards) {
+    public HubCheckout(AgentCredentials credentials, PaymentHub hub, Map<Long, PaymentHub.CardOnFile> cards) {
         this.credentials = credentials;
         this.hub = hub;
         this.cards = Map.copyOf(cards);
@@ -44,7 +44,9 @@ public final class HubCheckout implements MerchantCheckoutPort {
     private Response decide(Authorization a, long nowMs) {
         var instruction = credentials.instructionOf(a.token()).orElse(null);
         if (instruction == null) return new Response(a.stan(), Iso8583.DO_NOT_HONOUR, null, null);
-        PaymentHub.CardOnFile card = cards.getOrDefault(instruction.partnerId(), cards.get(ANY_PARTNER));
+        // an agent PSP credential (network token + one-time cryptogram, ADR-030) is charged itself; a simulated token
+        // charges the partner's card on file
+        PaymentHub.CardOnFile card = credentials.networkCard(a.token()).orElse(cards.getOrDefault(instruction.partnerId(), cards.get(ANY_PARTNER)));
         if (card == null) return new Response(a.stan(), "14", null, null);        // no card on file for this partner
         if (!credentials.redeem(a.token(), a.merchantId(), a.amountMinor(), nowMs)) {
             return new Response(a.stan(), Iso8583.DO_NOT_HONOUR, null, null);

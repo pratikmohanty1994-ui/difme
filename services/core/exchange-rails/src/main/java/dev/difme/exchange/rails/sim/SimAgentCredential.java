@@ -1,6 +1,6 @@
 package dev.difme.exchange.rails.sim;
 
-import dev.difme.exchange.rails.AgentCredentialPort;
+import dev.difme.exchange.rails.AgentCredentials;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -10,7 +10,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 /** Deterministic agentic-token issuer: same instruction, same token; single use; amount and merchant capped. */
-public final class SimAgentCredential implements AgentCredentialPort {
+public final class SimAgentCredential implements AgentCredentials {
     static final long TTL_MS = 15 * 60_000L;
     private final Map<String, Token> issued = Bounded.map();
     private final Map<String, Boolean> spent = Bounded.map();
@@ -34,6 +34,7 @@ public final class SimAgentCredential implements AgentCredentialPort {
     public void revoke(String token) { spent.put(token, Boolean.TRUE); }
 
     /** The instruction behind a token (the simulated issuer uses it to find the partner's card). */
+    @Override
     public Optional<Instruction> instructionOf(String token) {
         return Optional.ofNullable(issued.get(token)).map(Token::instruction);
     }

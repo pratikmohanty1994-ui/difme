@@ -35,8 +35,17 @@ final class CardsOnFile {
         return sum % 10 == 0;
     }
 
-    /** The card for a reference, or the "*" card, or null. */
+    /**
+     * The card for a reference, or the "*" card, or null. A reference "nt:TOKEN:MMYY:ECI:CRYPTOGRAM" is an agent's
+     * network credential from the agent PSP (ADR-030): a token (not a card number) and a one-time cryptogram (last: it
+     * may contain colons, e.g. "TAVV:..."), charged as a network token.
+     */
     Hyperswitch.Card card(String ref) {
+        if (ref != null && ref.startsWith("nt:")) {
+            String[] f = ref.split(":", 5);
+            if (f.length < 5 || !f[1].matches("\\d{12,19}") || !f[2].matches("\\d{4}") || f[4].isEmpty()) return null;
+            return new Hyperswitch.Card(f[1], f[2].substring(0, 2), "20" + f[2].substring(2), null, "Agent purchase", f[4], f[3].isEmpty() ? "07" : f[3]);
+        }
         Hyperswitch.Card c = cards.get(ref);
         return c != null ? c : cards.get("*");
     }

@@ -29,6 +29,18 @@ public final class SimRails {
 
     private volatile MerchantCheckoutPort cardCheckout = checkout;
     private volatile HubMirror mirror;
+    private volatile dev.difme.exchange.rails.AgentCredentials agentCredentials = credentials;
+    private PaymentHub hub;
+    private Map<Long, PaymentHub.CardOnFile> partnerCards;
+
+    /** Where agent credentials come from: the simulator, or DIFME's agent PSP after {@link #useAgentPsp} (ADR-030). */
+    public dev.difme.exchange.rails.AgentCredentials agentCredentials() { return agentCredentials; }
+
+    /** Agent credentials from the agent PSP for partners with a mandate there (the simulator for the others). */
+    public synchronized void useAgentPsp(dev.difme.exchange.rails.AgentCredentials c) {
+        agentCredentials = c;
+        if (hub != null) cardCheckout = new HubCheckout(c, hub, partnerCards);
+    }
 
     /** The checkout that charges the winning partner's card: the simulator, or the real rails after {@link #useHub}. */
     public MerchantCheckoutPort cardCheckout() { return cardCheckout; }
@@ -44,6 +56,8 @@ public final class SimRails {
         if (mirror != null) mirror.close();
         mirror = new HubMirror(hub, log);
         escrow.mirrorTo(mirror);
-        cardCheckout = new HubCheckout(credentials, hub, partnerCards);
+        this.hub = hub;
+        this.partnerCards = partnerCards;
+        cardCheckout = new HubCheckout(agentCredentials, hub, partnerCards);
     }
 }

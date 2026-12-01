@@ -20,7 +20,10 @@ public final class Hyperswitch {
     static final String CONNECTOR = "stripe_test";   // Hyperswitch's test processor; its base URL points at our acquirer
 
     /** The card, only ever passed through to the PSP: never logged, stored or put in a workflow. */
-    public record Card(String number, String expiryMonth, String expiryYear, String cvc, String holder) {
+    public record Card(String number, String expiryMonth, String expiryYear, String cvc, String holder, String cryptogram, String eci) {
+        public Card(String number, String expiryMonth, String expiryYear, String cvc, String holder) { this(number, expiryMonth, expiryYear, cvc, holder, null, null); }
+        /** An agentic credential (ADR-030): a network token with its one-time cryptogram, charged as payment_method network_token. */
+        public boolean networkToken() { return cryptogram != null; }
         @Override public String toString() { return "Card[****]"; }
     }
 
@@ -72,7 +75,11 @@ public final class Hyperswitch {
             ObjectNode c = JSON.createObjectNode();
             c.put("connector_type", "payment_processor").put("connector_name", CONNECTOR).put("test_mode", true).put("disabled", false);
             c.putObject("connector_account_details").put("auth_type", "HeaderKey").put("api_key", acquirerKey);
-            var pm = c.putArray("payment_methods_enabled").addObject().put("payment_method", "card").putArray("payment_method_types");
+            var pms = c.putArray("payment_methods_enabled");
+            // network tokens too: agents' credentials from the agent PSP (ADR-030), charged as payment_method network_token
+            pms.addObject().put("payment_method", "network_token").putArray("payment_method_types").addObject().put("payment_method_type", "network_token")
+                    .put("minimum_amount", 1).put("maximum_amount", 1_000_000_000).put("recurring_enabled", true).put("installment_payment_enabled", false);
+            var pm = pms.addObject().put("payment_method", "card").putArray("payment_method_types");
             for (String t : new String[] {"credit", "debit"}) {
                 pm.addObject().put("payment_method_type", t).put("minimum_amount", 1).put("maximum_amount", 1_000_000_000)
                         // recurring: saved cards can be charged off-session (network token / mandate); with false the
@@ -99,10 +106,16 @@ public final class Hyperswitch {
         bootstrap();
         ObjectNode p = JSON.createObjectNode();
         p.put("payment_id", paymentId).put("amount", amountMinor).put("currency", currency).put("confirm", true)
-                .put("capture_method", authoriseOnly ? "manual" : "automatic").put("payment_method", "card").put("payment_method_type", "credit")
-                .put("description", description).put("authentication_type", "no_three_ds");
-        p.putObject("payment_method_data").putObject("card").put("card_number", card.number()).put("card_exp_month", card.expiryMonth())
-                .put("card_exp_year", card.expiryYear()).put("card_holder_name", card.holder()).put("card_cvc", card.cvc());
+                .put("capture_method", authoriseOnly ? "manual" : "automatic").put("description", description).put("authentication_type", "no_three_ds");
+        if (card.networkToken()) { // an agent's network credential (agent PSP, ADR-030)
+            p.put("payment_method", "network_token").put("payment_method_type", "network_token");
+            p.putObject("payment_method_data").putObject("network_token").put("network_token", card.number()).put("token_exp_month", card.expiryMonth())
+                    .put("token_exp_year", card.expiryYear()).put("token_cryptogram", card.cryptogram()).put("eci", card.eci() == null ? "07" : card.eci());
+        } else {
+            p.put("payment_method", "card").put("payment_method_type", "credit");
+            p.putObject("payment_method_data").putObject("card").put("card_number", card.number()).put("card_exp_month", card.expiryMonth())
+                    .put("card_exp_year", card.expiryYear()).put("card_holder_name", card.holder()).put("card_cvc", card.cvc());
+        }
         Reply r = call("POST", "payments", p, apiKey, "api-key");
         if (r.status() >= 400 && duplicate(r.body())) return payment(paymentId);
         return payment(ok(r, "charge"));

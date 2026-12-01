@@ -93,6 +93,19 @@ public class Exchange {
     @ConfigProperty(name = "difme.exchange.return-window-override-ms", defaultValue = "-1") long returnWindowOverrideMs;
 
     @ConfigProperty(name = "difme.exchange.packs") List<String> packIds;
+    @ConfigProperty(name = "difme.exchange.agent-psp.url") java.util.Optional<String> agentPspUrl;
+    @ConfigProperty(name = "difme.exchange.agent-psp.api-key") java.util.Optional<String> agentPspKey;
+    @ConfigProperty(name = "difme.exchange.agent-psp.mandates") java.util.Optional<String> agentPspMandates;
+    private volatile dev.difme.exchange.rails.AgentPspCredential agentPsp;
+
+    /** A partner's mandate at the agent PSP (ADR-030); false when the agent PSP isn't configured. */
+    public boolean registerAgentMandate(long partnerId, String mandateId) {
+        var a = agentPsp;
+        if (a == null) return false;
+        a.registerMandate(partnerId, mandateId);
+        LOG.infof("agent PSP mandate %s registered for partner %d", mandateId, partnerId);
+        return true;
+    }
     @ConfigProperty(name = "difme.exchange.max-auctions") int maxAuctions;
     @ConfigProperty(name = "difme.exchange.bids-per-auction") int bidsPerAuction;
     @ConfigProperty(name = "difme.exchange.ring-bytes") int ringBytes;
@@ -765,7 +778,7 @@ public class Exchange {
                     .map(t -> new Failover.Candidate(t.nodeRef(), r.award().collateralMinor())).toList();
             Failover.Result f = Failover.run(ranked, s.a(),
                     new Failover.SlashingBps(settings(r.pack()).slashIso51Bps(), settings(r.pack()).slashOtherBps()), partner -> {
-                        var token = rails.credentials.issue(
+                        var token = rails.agentCredentials().issue(
                                 new AgentCredentialPort.Instruction(instruction, partner, merchantId, s.a(), "INR"), now);
                         String field11 = String.format("%06d", stan.incrementAndGet() % 1_000_000);
                         return rails.cardCheckout().authorize(new MerchantCheckoutPort.Authorization(field11, token.token(),
@@ -1170,6 +1183,13 @@ public class Exchange {
         LOG.info("rails: Mifos PH-EE (" + pheeChannelUrl.get() + "): escrow as on-us transfers, card payments through DifmeCardCheckout, "
                 + "accounts through DifmeOpenAccount");
         rails.useHub(hub, cards, m -> LOG.warn(m));
+        // ADR-030 step 6: ShopBot's credentials from DIFME's agent PSP, for partners who approved a mandate there
+        if (agentPspUrl.filter(u -> !u.isBlank()).isPresent() && agentPspKey.filter(k -> !k.isBlank()).isPresent()) {
+            agentPsp = new dev.difme.exchange.rails.AgentPspCredential(agentPspUrl.get(), agentPspKey.get(),
+                    dev.difme.exchange.rails.AgentPspCredential.parseMandates(agentPspMandates.orElse("")), "DIFME marketplace", "HYPERSWITCH", rails.credentials);
+            rails.useAgentPsp(agentPsp);
+            LOG.info("rails: agent credentials from the agent PSP (" + agentPspUrl.get() + ") for partners with a mandate there");
+        }
         // Journal every CBS booking in the durable state; those still PENDING from before a restart go out again.
         List<dev.difme.exchange.rails.hub.HubMirror.Move> pending = new ArrayList<>();
         for (var n : store.load("cbsmove")) {
