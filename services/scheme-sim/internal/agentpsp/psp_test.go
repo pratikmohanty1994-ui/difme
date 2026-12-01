@@ -78,7 +78,7 @@ func (d *device) get(o map[string]any) json.RawMessage {
 
 type risk struct{ verdict string }
 
-func (r *risk) Evaluate(context.Context, string, string, string, int64, string) (string, string) {
+func (r *risk) Evaluate(context.Context, string, string, string, int64, string, map[string]any) (string, string) {
 	return r.verdict, "stub"
 }
 

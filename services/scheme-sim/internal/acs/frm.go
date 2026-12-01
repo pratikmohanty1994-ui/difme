@@ -81,7 +81,19 @@ func (t *Tazama) post(ctx context.Context, path string, body obj) error {
 	return nil
 }
 
+// ContextFRM is an FRM that also takes DIFME's risk context (device data for 3-D Secure, the agent for agent
+// credentials): rule D03 reads it.
+type ContextFRM interface {
+	EvaluateContext(ctx context.Context, id, payer, merchant string, amountMinor int64, currency string, difme map[string]any) (Verdict, string)
+}
+
 func (t *Tazama) Evaluate(ctx context.Context, id, payer, merchant string, amountMinor int64, currency string) (Verdict, string) {
+	return t.EvaluateContext(ctx, id, payer, merchant, amountMinor, currency, nil)
+}
+
+// EvaluateContext sends the pain.001 with DIFME's context in CdtTrfTxInf.SplmtryData.Envlp.Doc.DifmeCtx (Tazama
+// rule D03, services/fraud-rules/rule-d03; the TMS schema allows the extra member).
+func (t *Tazama) EvaluateContext(ctx context.Context, id, payer, merchant string, amountMinor int64, currency string, difme map[string]any) (Verdict, string) {
 	ctx, cancel := context.WithTimeout(ctx, t.Budget)
 	defer cancel()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -111,6 +123,9 @@ func (t *Tazama) Evaluate(ctx context.Context, id, payer, merchant string, amoun
 	at(tx, "Cdtr", "Id", "PrvtId", "Othr")["Id"] = merchant
 	at(tx, "CdtrAcct", "Id", "Othr")["Id"] = merchant
 	at(tx, "Cdtr")["Nm"], at(tx, "CdtrAcct")["Nm"] = merchant, merchant
+	if difme != nil {
+		at(tx, "SplmtryData", "Envlp", "Doc")["DifmeCtx"] = difme
+	}
 	if err := t.post(ctx, "/v1/evaluate/iso20022/pain.001.001.11", p1); err != nil {
 		return Unknown, "TMS: " + err.Error()
 	}

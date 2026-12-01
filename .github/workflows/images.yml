@@ -194,6 +194,7 @@ jobs:
           - { image: rule-902,           service: rule-executer, rule: rule-902 }
           - { image: rule-d01,           service: rule-executer, rule: rule-d01 }   # DIFME: ONNX fraud model
           - { image: rule-d02,           service: rule-executer, rule: rule-d02 }   # DIFME: amount anomaly (§7.4)
+          - { image: rule-d03,           service: rule-executer, rule: rule-d03 }   # DIFME: authentication context (3DS device, agents)
     uses: ./.github/workflows/_image.yml
     with:
       name: difme-tazama-${{ matrix.image }}

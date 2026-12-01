@@ -87,6 +87,7 @@ type Request struct {
 	ThreeRIInd         string `json:"threeRIInd"`   // 3RI reason, e.g. 01 recurring, 02 instalment, 05 account verification
 	ChallengeInd       string `json:"challengeInd"` // threeDSRequestorChallengeInd
 	SPC                bool   `json:"spc"`
+	MessageCategory    string `json:"messageCategory"` // 01 payment (default), 02 non-payment (e.g. 3RI card verification)
 	Browser            struct {
 		UserAgent, Language, TZ, IP string
 	} `json:"browser"`
@@ -104,7 +105,11 @@ func (s *Server) Authenticate(q Request) (map[string]any, error) {
 		q.AcquirerMerchantID = "HYPERSWITCH"
 	}
 	t := &txn{ID: uuid(), Created: s.cfg.Now(), Amount: q.AmountMinor, Merchant: q.MerchantName}
-	areq := map[string]any{"messageType": "AReq", "messageVersion": "2.3.1", "messageCategory": "01", "threeDSServerTransID": t.ID,
+	cat := q.MessageCategory
+	if cat != "02" {
+		cat = "01"
+	}
+	areq := map[string]any{"messageType": "AReq", "messageVersion": "2.3.1", "messageCategory": cat, "threeDSServerTransID": t.ID,
 		"threeDSServerURL": strings.TrimSuffix(s.cfg.SelfURL, "/") + "/3dss/rreq", "threeDSServerRefNumber": "DIFME-3DSS-SIM",
 		"acctNumber": q.AcctNumber, "cardExpiryDate": q.CardExpiryDate, "purchaseAmount": fmt.Sprint(q.AmountMinor), "purchaseCurrency": q.Currency,
 		"purchaseExponent": "2", "purchaseDate": s.cfg.Now().UTC().Format("20060102150405"), "merchantName": q.MerchantName,

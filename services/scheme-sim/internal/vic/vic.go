@@ -175,6 +175,7 @@ type txn struct {
 
 type instruction struct {
 	ID, TokenID, ConsumerID, Requestor, PurchaseType string
+	AgentID                                          string // the agent that asked for the instruction
 	Prompt                                           string // consumerPrompt (v1)
 	Status                                           string
 	Currency                                         string
@@ -492,7 +493,8 @@ func (s *Service) newInstruction(c Client, tokenID, consumerID, purchaseType, cl
 		return nil, nil, e
 	}
 	now := s.cfg.Now()
-	in := &instruction{ID: newID("vin_"), TokenID: t.ID, ConsumerID: t.ConsumerID, Requestor: t.Requestor, PurchaseType: purchaseType,
+	agentID := c.Agent.AgentID
+	in := &instruction{ID: newID("vin_"), TokenID: t.ID, ConsumerID: t.ConsumerID, Requestor: t.Requestor, PurchaseType: purchaseType, AgentID: agentID,
 		Status: StatusActive, Created: now, AssuredAt: now, Expires: now.Add(DefaultInstructionExpiry), Txns: map[string]*txn{}}
 	ms, e := buildMandates(mandates, purchaseType, now, in.Expires)
 	if e != nil {
@@ -775,7 +777,17 @@ func (s *Service) risk(in *instruction, t *provisionedToken, td TransactionData,
 		merchant = td.MerchantName
 	}
 	s.mu.Unlock()
-	verdict, detail := s.cfg.Risk.Evaluate(context.Background(), "vic-"+in.ID+"-"+td.TransactionReferenceID, payer, merchant, amt, in.Currency)
+	newMerchant := true // has this card's token paid at this merchant before (an agent credential that was used)?
+	if c := s.creds[t.Token]; c != nil {
+		for _, b := range c.byCrypto {
+			if b.Used && strings.EqualFold(strings.TrimSpace(b.MerchantName), strings.TrimSpace(td.MerchantName)) {
+				newMerchant = false
+			}
+		}
+	}
+	difme := map[string]any{"channel": "agent", "attended": in.PurchaseType == PurchaseHITL, "verifiedNow": verified,
+		"agentId": in.AgentID, "purchaseType": in.PurchaseType, "newMerchant": newMerchant}
+	verdict, detail := s.cfg.Risk.Evaluate(context.Background(), "vic-"+in.ID+"-"+td.TransactionReferenceID, payer, merchant, amt, in.Currency, difme)
 	s.mu.Lock()
 	log.Printf("vic: risk for instruction %s (%s, %s): %s %s", in.ID, in.PurchaseType, map[bool]string{true: "cardholder verified now", false: "on the mandate"}[verified], verdict, detail)
 	switch {

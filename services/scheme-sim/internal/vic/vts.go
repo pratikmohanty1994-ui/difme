@@ -42,7 +42,8 @@ type Config struct {
 // Risk is fraud and risk management (Tazama in DIFME): a verdict NO_ALERT | ALERT | INTERDICT | UNKNOWN and a detail.
 // payer is an opaque card reference (the PAR), never the card number.
 type Risk interface {
-	Evaluate(ctx context.Context, id, payer, merchant string, amountMinor int64, currency string) (verdict, detail string)
+	// difme: DIFME's risk context for rule D03 (channel "agent", attended, agentId, newMerchant)
+	Evaluate(ctx context.Context, id, payer, merchant string, amountMinor int64, currency string, difme map[string]any) (verdict, detail string)
 }
 
 // Service is the scheme's VTS + VIC role. Its state is in memory (the scheme simulator's token vault is too).

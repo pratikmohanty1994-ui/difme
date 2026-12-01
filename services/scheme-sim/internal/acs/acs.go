@@ -357,7 +357,18 @@ func (a *ACS) Authenticate(ctx context.Context, q AReq) (ARes, error) {
 		slog.Error("3ds: security module", "err", err)
 		return no("U", ReasonSecurity)
 	}
-	verdict, detail := a.frm.Evaluate(ctx, "3ds-"+res.ACSTransID, ref, q.AcquirerMerchantID, amount, currencyAlpha(q.PurchaseCurrency))
+	// device data first: it is risk input (rule D03) as well as the ACS's own frictionless condition
+	device, deviceOK, deviceWhy := a.assessDevice(q, ref)
+	var verdict Verdict
+	var detail string
+	if cf, ok := a.frm.(ContextFRM); ok {
+		verdict, detail = cf.EvaluateContext(ctx, "3ds-"+res.ACSTransID, ref, q.AcquirerMerchantID, amount, currencyAlpha(q.PurchaseCurrency), map[string]any{
+			"channel": "3ds", "deviceChannel": q.DeviceChannel, "methodCompleted": q.ThreeDSCompInd == "Y",
+			"browserMatch": !strings.Contains(deviceWhy, "does not match") && deviceWhy != "threeDSCompInd Y but no collected data",
+			"deviceKnown":  deviceWhy == "known device", "threeRI": q.DeviceChannel == "03"})
+	} else {
+		verdict, detail = a.frm.Evaluate(ctx, "3ds-"+res.ACSTransID, ref, q.AcquirerMerchantID, amount, currencyAlpha(q.PurchaseCurrency))
+	}
 	slog.Info("3ds risk", "acsTransID", res.ACSTransID, "verdict", verdict, "detail", detail)
 	if verdict == Interdict {
 		return no("R", ReasonFraud)
@@ -402,7 +413,6 @@ func (a *ACS) Authenticate(ctx context.Context, q AReq) (ARes, error) {
 			}
 		}
 	}
-	device, deviceOK, deviceWhy := a.assessDevice(q, ref)
 	if !deviceOK {
 		slog.Info("3ds device risk: challenge", "acsTransID", res.ACSTransID, "why", deviceWhy)
 	}

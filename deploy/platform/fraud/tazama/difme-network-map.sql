@@ -45,6 +45,20 @@ insert into rule (configuration) values ('{
   }
 }');
 
+-- DIFME rule D03 (services/fraud-rules/rule-d03): the authentication's context from DIFME's ACS and agentic-commerce role
+-- (DifmeCtx in the pain.001's supplementary data): 3-D Secure device signals, agent purchases. Points, banded.
+insert into rule (configuration) values ('{
+  "id": "D03@1.0.0", "cfg": "1.0.0", "tenantId": "DEFAULT", "desc": "Authentication context: 3-D Secure device, agent purchases",
+  "config": {
+    "exitConditions": [{"subRuleRef": ".x01", "reason": "No DIFME authentication context"}],
+    "bands": [
+      {"subRuleRef": ".01", "upperLimit": 200, "reason": "Usual context"},
+      {"subRuleRef": ".02", "lowerLimit": 200, "upperLimit": 400, "reason": "Unusual context (device mismatch, unknown device without a method): step up"},
+      {"subRuleRef": ".03", "lowerLimit": 400, "reason": "Risky context"}
+    ]
+  }
+}');
+
 -- REVIEW alerts (200), BLOCK interdicts (400); no score (.err) carries no weight.
 insert into typology (configuration) values ('{
   "typology_name": "DIFME-fraud-model", "id": "typology-processor", "cfg": "difme-fraud-model@1.0.0", "tenantId": "DEFAULT",
@@ -62,9 +76,10 @@ insert into typology (configuration) values ('{
   "typology_name": "DIFME-3DS-risk", "id": "typology-processor", "cfg": "difme-3ds-risk@1.0.0", "tenantId": "DEFAULT",
   "workflow": {"alertThreshold": 200, "interdictionThreshold": 400},
   "rules": [
-    {"id": "D01@1.0.0", "cfg": "1.0.0", "termId": "vD01at100at100", "wghts": [{"ref": ".err", "wght": "0"}, {"ref": ".x00", "wght": "0"}, {"ref": ".01", "wght": "0"}, {"ref": ".02", "wght": "200"}, {"ref": ".03", "wght": "400"}]}
+    {"id": "D01@1.0.0", "cfg": "1.0.0", "termId": "vD01at100at100", "wghts": [{"ref": ".err", "wght": "0"}, {"ref": ".x00", "wght": "0"}, {"ref": ".01", "wght": "0"}, {"ref": ".02", "wght": "200"}, {"ref": ".03", "wght": "400"}]},
+    {"id": "D03@1.0.0", "cfg": "1.0.0", "termId": "vD03at100at100", "wghts": [{"ref": ".err", "wght": "0"}, {"ref": ".x01", "wght": "0"}, {"ref": ".01", "wght": "0"}, {"ref": ".02", "wght": "200"}, {"ref": ".03", "wght": "400"}]}
   ],
-  "expression": ["Add", "vD01at100at100"]
+  "expression": ["Add", "vD01at100at100", "vD03at100at100"]
 }');
 
 insert into network_map (configuration) values ('{
@@ -76,5 +91,5 @@ insert into network_map (configuration) values ('{
       "rules": [{"id": "D01@1.0.0", "cfg": "1.0.0"}, {"id": "D02@1.0.0", "cfg": "1.0.0"}]}]},
    {"id": "004@4.0.0", "cfg": "4.0.0", "txTp": "pain.001.001.11",
     "typologies": [{"id": "typology-processor", "cfg": "difme-3ds-risk@1.0.0",
-      "rules": [{"id": "D01@1.0.0", "cfg": "1.0.0"}]}]}]
+      "rules": [{"id": "D01@1.0.0", "cfg": "1.0.0"}, {"id": "D03@1.0.0", "cfg": "1.0.0"}]}]}]
 }');

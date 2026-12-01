@@ -147,8 +147,8 @@ func main() {
 // tazamaRisk is the ACS's Tazama client in the VIC role's terms.
 type tazamaRisk struct{ t *acs.Tazama }
 
-func (r tazamaRisk) Evaluate(ctx context.Context, id, payer, merchant string, amountMinor int64, currency string) (string, string) {
-	v, d := r.t.Evaluate(ctx, id, payer, merchant, amountMinor, currency)
+func (r tazamaRisk) Evaluate(ctx context.Context, id, payer, merchant string, amountMinor int64, currency string, difme map[string]any) (string, string) {
+	v, d := r.t.EvaluateContext(ctx, id, payer, merchant, amountMinor, currency, difme)
 	return string(v), d
 }
 

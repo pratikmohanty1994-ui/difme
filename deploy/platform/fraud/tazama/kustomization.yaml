@@ -18,6 +18,8 @@ configMapGenerator:
     envs: [env/rule-d01.env]
   - name: tazama-rule-d02
     envs: [env/rule-d02.env]
+  - name: tazama-rule-d03
+    envs: [env/rule-d03.env]
   - name: tazama-tms-service
     envs: [env/tms-service.env]
   - name: tazama-typology-processor

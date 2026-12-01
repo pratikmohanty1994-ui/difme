@@ -10,7 +10,8 @@ never charged). Then:
 2. Out-of-band: a card with the app channel; the ACS pushes the challenge (ntfy topic difme-card-<BIN><last4>), the
    "app" reads it and approves (POST /3ds/oob/{acsTransID}), the cardholder continues in the browser: Y.
 3. Frictionless: a small purchase on the passkey card: Y in the ARes (no challenge).
-4. 3RI (merchant-initiated, deviceChannel 03): an instalment on the passkey card; the ACS answers without a challenge.
+4. 3RI (merchant-initiated, deviceChannel 03): a card verification (non-payment) on the passkey card; the ACS answers
+   without a challenge (it takes 3RI for non-payment only).
 Informational: prints each step and "3ds: ok" or FAILED; exit 0 unless nothing can be reached.
 """
 import argparse
@@ -182,8 +183,8 @@ def main():
         if ar.get("transStatus") != "Y":
             fails.append("frictionless")
         # 4. 3RI
-        code, ar = auth(pan_a, exp_a, 25000, channel="3ri", spc=False, threeRIInd="02")
-        print(f"  3ds: 3RI (instalment, merchant-initiated) -> ARes {ar.get('transStatus')} {ar.get('transStatusReason', '')} ECI {ar.get('eci')} {'' if code == 200 else ar}")
+        code, ar = auth(pan_a, exp_a, 100, channel="3ri", spc=False, threeRIInd="04", messageCategory="02")
+        print(f"  3ds: 3RI (card verification, merchant-initiated, non-payment) -> ARes {ar.get('transStatus')} {ar.get('transStatusReason', '')} ECI {ar.get('eci')} {'' if code == 200 else ar}")
         if code != 200 or ar.get("transStatus") not in ("Y", "A", "N", "I"):
             fails.append("3RI")
     finally:

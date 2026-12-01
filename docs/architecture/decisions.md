@@ -320,6 +320,16 @@ lockfiles. MIT 933, Apache-2.0 62, ISC 53, BSD-3 47, BlueOak-1.0.0 13 (OSI), BSD
 time dependency only and never ships in an image. Kafka client for the NATS replacement: `@confluentinc/kafka-javascript`
 (MIT; librdkafka BSD-2), maintained; `kafkajs` (MIT) has been unmaintained since 2023.
 
+**Authentication context (2026-12-01, with ADR-027 / ADR-030):** DIFME rule **D03** (`services/fraud-rules/rule-d03`)
+scores the context only DIFME's own components know, sent in the pain.001's supplementary data
+(`CdtTrfTxInf.SplmtryData.Envlp.Doc.DifmeCtx`): from the ACS, the 3-D Secure device signals (3DS Method ran, browser
+data matching the collected device, device seen with the card before, 3RI); from the network's VIC role, the agent
+purchase (attended or not, cardholder verified in this request, agent id, first purchase at this merchant). Points
+(mismatching browser 300, unknown device after a method 100, no device data 50; unattended agent 100, new merchant
+50, verified now −100), banded .01 < 200 ≤ .02 < 400 ≤ .03, weighted 0 / 200 / 400 in typology difme-3ds-risk next to
+the fraud model (D01). Authentications stay pain.001 on that typology only, so velocity rules (pacs.002) and D02
+(pacs.008) never count them as payments (the ADR-027 caveat, fixed since run 59).
+
 **Hyperswitch FRM → Tazama (owner 2026-11-22: "make sure any rules from hyperswitch frm needs migrating"):** checked in
 v1.129.0. Hyperswitch holds **no fraud rules of its own**: its `frm` feature only forwards payments to external paid FRM
 services (Signifyd, Riskified, Cybersource Decision Manager, Sanlam Payshield, nSure; all excluded by ADR-001), and DIFME

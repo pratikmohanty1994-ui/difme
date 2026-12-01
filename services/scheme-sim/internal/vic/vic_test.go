@@ -433,9 +433,11 @@ func TestOneTimeCodeForACardForm(t *testing.T) {
 type riskStub struct {
 	verdict string
 	payers  []string
+	ctx     []map[string]any
 }
 
-func (r *riskStub) Evaluate(_ context.Context, _, payer, _ string, _ int64, _ string) (string, string) {
+func (r *riskStub) Evaluate(_ context.Context, _, payer, _ string, _ int64, _ string, difme map[string]any) (string, string) {
+	r.ctx = append(r.ctx, difme)
 	r.payers = append(r.payers, payer)
 	return r.verdict, "stub"
 }
