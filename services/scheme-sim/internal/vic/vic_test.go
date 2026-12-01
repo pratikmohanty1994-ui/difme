@@ -462,6 +462,7 @@ func TestRiskDecidesEachCredentialInRealTime(t *testing.T) {
 		t.Fatalf("FRM must get the PAR: %v", r.payers)
 	}
 	id := out["instructionId"].(string)
+	w.now = w.now.Add(vic.StepUpWindow + time.Minute) // the approval is no longer fresh
 	reason := func(code int, out map[string]any) string {
 		if code == 200 {
 			return "issued"
@@ -496,9 +497,17 @@ func TestRiskDecidesEachCredentialInRealTime(t *testing.T) {
 		t.Fatalf("HITL instruction: %d %v", code, out)
 	}
 	id = out["instructionId"].(string)
+	w.now = w.now.Add(vic.StepUpWindow + time.Minute)
 	r.verdict = "ALERT"
 	if got := next("h2"); got != "STEP_UP_REQUIRED" {
 		t.Fatalf("ALERT on an attended purchase: %s", got)
+	}
+	// the step-up: the cardholder re-approves the instruction with the passkey (PUT /vacp/v1/instructions/{id});
+	// the next credential within StepUpWindow passes the ALERT
+	w.ok("PUT", "/vacp/v1/instructions/"+id, map[string]any{"client": w.client("credential-request"), "clientReferenceId": "ref-su",
+		"appInstance": map[string]any{"userAgent": "shopbot"}, "assuranceData": w.approve(tok2, "ref-su", a2), "mandates": []any{m}})
+	if got := next("h3"); got != "issued" {
+		t.Fatalf("ALERT after the passkey step-up: %s", got)
 	}
 }
 

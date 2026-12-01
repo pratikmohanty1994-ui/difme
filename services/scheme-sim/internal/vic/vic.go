@@ -319,8 +319,8 @@ func (s *Service) RegisterAgent(agentID, keyID, alg, publicKey string) *Error {
 			return invalid("alg must match the key (ES256)")
 		}
 	case *rsa.PublicKey:
-		if alg != "RS256" {
-			return invalid("alg must match the key (RS256)")
+		if alg != "RS256" && alg != "PS256" { // PS256: an agent PSP signing in its security module (ADR-030)
+			return invalid("alg must match the key (RS256 or PS256)")
 		}
 	default:
 		return invalid("unsupported key type")
@@ -388,7 +388,11 @@ func (s *Service) verifyAgent(c Client, tag string) *Error {
 	case *ecdsa.PublicKey:
 		valid = ecdsa.VerifyASN1(key, h[:], raw)
 	case *rsa.PublicKey:
-		valid = rsa.VerifyPKCS1v15(key, crypto.SHA256, h[:], raw) == nil
+		if k.Alg == "PS256" {
+			valid = rsa.VerifyPSS(key, crypto.SHA256, h[:], raw, &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthEqualsHash}) == nil
+		} else {
+			valid = rsa.VerifyPKCS1v15(key, crypto.SHA256, h[:], raw) == nil
+		}
 	}
 	if !valid {
 		return unauthorised("agent signature does not verify")
@@ -602,7 +606,9 @@ func (s *Service) InstructionCredentials(id string, q CredentialRequest) (map[st
 	if e != nil {
 		return nil, e
 	}
-	cred, e := s.issue(in, t, q.TransactionData, false)
+	// a passkey approval of this instruction in the last StepUpWindow (instruction created or re-approved through
+	// PUT /vacp/v1/instructions) is the step-up an ALERT needs: the cardholder is there now
+	cred, e := s.issue(in, t, q.TransactionData, s.cfg.Now().Sub(in.AssuredAt) < StepUpWindow)
 	if e != nil {
 		return nil, e
 	}

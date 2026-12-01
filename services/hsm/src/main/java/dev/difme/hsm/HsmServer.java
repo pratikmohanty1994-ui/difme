@@ -240,6 +240,7 @@ public final class HsmServer {
             case "/v1/sign/ps256" -> {
                 if (in.getOrDefault("key", "acs-sign").startsWith("scheme-ca")) throw new IllegalArgumentException("CA keys only through /v1/ca/<key>/sign-digest");
                 if (in.getOrDefault("key", "acs-sign").startsWith("vic-")) throw new IllegalArgumentException("vic-sign only through /v1/vic/sign");
+                if (in.getOrDefault("key", "acs-sign").startsWith("agent-psp-")) throw new IllegalArgumentException("agent PSP keys only through /v1/agent-psp/*");
                 out.put("signature", ISOUtil.hexString(hsm.signPs256(keys.rsa(in.getOrDefault("key", "acs-sign")), h(in, "data"))));
             }
             // ADR-030: the card network's signature on agent credentials (PS256, key vic-sign); only the scheme simulator
@@ -249,7 +250,15 @@ public final class HsmServer {
                     h(in, "data"), in.containsKey("aad") ? h(in, "aad") : null)));
             case "/v1/data/decrypt" -> out.put("data", ISOUtil.hexString(hsm.aesGcm(keys.aes(in.getOrDefault("key", "card-vault")), false,
                     h(in, "ciphertext"), in.containsKey("aad") ? h(in, "aad") : null)));
-            case "/v1/rsa/decrypt" -> out.put("data", ISOUtil.hexString(hsm.rsaOaepDecrypt(keys.rsa(in.getOrDefault("key", "nts-jwe")), h(in, "data"))));
+            case "/v1/rsa/decrypt" -> {
+                if (in.getOrDefault("key", "nts-jwe").startsWith("agent-psp-")) throw new IllegalArgumentException("agent PSP keys only through /v1/agent-psp/*");
+                out.put("data", ISOUtil.hexString(hsm.rsaOaepDecrypt(keys.rsa(in.getOrDefault("key", "nts-jwe")), h(in, "data"))));
+            }
+            // ADR-030: the agent PSP's own keys, reachable only by the agent PSP (AuthorizationPolicy hsm-callers): its
+            // signature for its agents and on mandates (PS256, agent-psp-sign), and the content key of credentials the
+            // network encrypted to it (RSA-OAEP-256, agent-psp-mle)
+            case "/v1/agent-psp/sign" -> out.put("signature", ISOUtil.hexString(hsm.signPs256(keys.rsa("agent-psp-sign"), h(in, "data"))));
+            case "/v1/agent-psp/decrypt" -> out.put("data", ISOUtil.hexString(hsm.rsaOaepDecrypt(keys.rsa("agent-psp-mle"), h(in, "data"))));
             case "/v1/hmac" -> {
                 String label = in.getOrDefault("key", "acs-hmac");
                 // ILP fulfilment keys only through /v1/ilp/<institution>/hmac, whose AuthorizationPolicy names one caller each

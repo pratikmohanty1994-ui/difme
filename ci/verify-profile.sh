@@ -288,6 +288,22 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
   timeout 240 python3 ci/hyperswitch-nt-check.py 2>&1 | cut -c1-400
   # ADR-030 step 2 (informational): an agent's VIC credential charged by the merchant through Hyperswitch, marked by the scheme.
   timeout 240 python3 ci/vic-cluster-check.py 2>&1 | cut -c1-400
+  # ADR-030 step 4 + ADR-027 (informational): the agent PSP with a cardholder in a real browser (Chromium WebAuthn,
+  # virtual authenticator), push through ntfy, and the agent's credential charged through Hyperswitch.
+  if kubectl -n rails get deploy agent-psp >/dev/null 2>&1; then
+    (cd ci/browser && npm install --no-save --no-audit --no-fund --silent playwright@1.57.0 >/dev/null 2>&1 \
+      && npx --yes playwright install --with-deps chromium >/dev/null 2>&1) || echo "  agent-psp: browser setup failed"
+    kubectl -n rails port-forward svc/agent-psp 18300:8080 >/dev/null 2>&1 & apf=$!
+    kubectl -n rails port-forward svc/ntfy 18301:8080 >/dev/null 2>&1 & npf=$!
+    kubectl -n rails port-forward svc/hyperswitch 18302:8080 >/dev/null 2>&1 & hspf=$!
+    sleep 4
+    adm=$(kubectl -n rails get secret agent-psp -o jsonpath='{.data.admin-token}' | base64 -d)
+    hsadm=$(kubectl -n rails get secret hyperswitch -o jsonpath='{.data.admin-api-key}' | base64 -d)
+    timeout 300 python3 ci/agent-psp-check.py --psp http://agent-psp.difme.local:18300 --api http://127.0.0.1:18300 --admin "$adm" \
+      --host agent-psp.difme.local=127.0.0.1 --ntfy http://127.0.0.1:18301 --hyperswitch http://127.0.0.1:18302 --hs-admin "$hsadm" 2>&1 | cut -c1-400
+    kubectl -n rails logs deploy/agent-psp --tail=40 2>/dev/null | grep -E "agent-psp:" | tail -8 | sed 's/^/    /' | cut -c1-240
+    kill $apf $npf $hspf 2>/dev/null
+  fi
   # D3 (d/e): a cross-bank payment through the Mojaloop switch to the other bank.
   if kubectl -n rails get deploy mojaloop-switch payeefsp-sdk >/dev/null 2>&1; then
     # Gating since run 44 (it has passed on every run since 20): a failed cross-bank payment fails the profile.

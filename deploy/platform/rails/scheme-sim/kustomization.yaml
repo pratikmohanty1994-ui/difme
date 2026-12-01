@@ -1,2 +1,2 @@
-resources: [scheme-sim.yaml]
+resources: [scheme-sim.yaml, agent-psp.yaml]
 namespace: rails

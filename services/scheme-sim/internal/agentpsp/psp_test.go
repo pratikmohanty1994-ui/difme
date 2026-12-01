@@ -1,0 +1,184 @@
+package agentpsp_test
+
+import (
+	"context"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"math/big"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/go-webauthn/webauthn/protocol/webauthncbor"
+	"github.com/go-webauthn/webauthn/protocol/webauthncose"
+
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/agentpsp"
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/tokens"
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/vic"
+)
+
+const rp, origin = "difme.test", "https://agent-psp.difme.test"
+
+// device is a software passkey store (the cardholder's phone).
+type device struct {
+	key   *ecdsa.PrivateKey
+	id    []byte
+	count uint32
+}
+
+func b64u(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
+
+func (d *device) authData(att bool) []byte {
+	h := sha256.Sum256([]byte(rp))
+	fl := byte(0x05)
+	if att {
+		fl |= 0x40
+	}
+	out := binary.BigEndian.AppendUint32(append(h[:], fl), d.count)
+	if att {
+		raw, _ := d.key.PublicKey.ECDH()
+		pk := raw.Bytes()
+		cose, _ := webauthncbor.Marshal(webauthncose.EC2PublicKeyData{PublicKeyData: webauthncose.PublicKeyData{KeyType: 2, Algorithm: -7}, Curve: 1, XCoord: pk[1:33], YCoord: pk[33:]})
+		out = append(append(binary.BigEndian.AppendUint16(append(out, make([]byte, 16)...), uint16(len(d.id))), d.id...), cose...)
+	}
+	return out
+}
+
+func (d *device) create(o map[string]any) json.RawMessage {
+	ch := o["publicKey"].(map[string]any)["challenge"].(string)
+	cd, _ := json.Marshal(map[string]any{"type": "webauthn.create", "challenge": ch, "origin": origin})
+	att, _ := webauthncbor.Marshal(map[string]any{"fmt": "none", "attStmt": map[string]any{}, "authData": d.authData(true)})
+	b, _ := json.Marshal(map[string]any{"id": b64u(d.id), "rawId": b64u(d.id), "type": "public-key", "response": map[string]string{"clientDataJSON": b64u(cd), "attestationObject": b64u(att)}})
+	return b
+}
+
+func (d *device) get(o map[string]any) json.RawMessage {
+	d.count++
+	ch := o["publicKey"].(map[string]any)["challenge"].(string)
+	cd, _ := json.Marshal(map[string]any{"type": "webauthn.get", "challenge": ch, "origin": origin})
+	ad := d.authData(false)
+	h := sha256.Sum256(cd)
+	dg := sha256.Sum256(append(slices.Clone(ad), h[:]...))
+	sig, _ := ecdsa.SignASN1(rand.Reader, d.key, dg[:])
+	b, _ := json.Marshal(map[string]any{"id": b64u(d.id), "rawId": b64u(d.id), "type": "public-key", "clientExtensionResults": map[string]any{},
+		"response": map[string]string{"clientDataJSON": b64u(cd), "authenticatorData": b64u(ad), "signature": b64u(sig)}})
+	return b
+}
+
+type risk struct{ verdict string }
+
+func (r *risk) Evaluate(context.Context, string, string, string, int64, string) (string, string) {
+	return r.verdict, "stub"
+}
+
+type pushes struct{ got []string }
+
+func (p *pushes) notify(c, title, url string) { p.got = append(p.got, c+"|"+title+"|"+url) }
+
+// The agent PSP end to end against the network's VIC role: enrolment, passkey, mandate approval, credentials that
+// arrive encrypted to the PSP and signed by the network, and the risk step-up (push + passkey re-approval).
+func TestAgentPSP(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	clock := func() time.Time { return now }
+	netKey, _ := rsa.GenerateKey(rand.Reader, 2048)
+	r := &risk{verdict: "NO_ALERT"}
+	svc := vic.New(vic.Config{RPID: rp, Origins: []string{origin}, EchoOTP: true, Now: clock, Risk: r,
+		Sign: func(in []byte) ([]byte, error) {
+			d := sha256.Sum256(in)
+			return rsa.SignPSS(rand.Reader, netKey, crypto.SHA256, d[:], &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthEqualsHash})
+		},
+		SignChain: func() ([]string, error) {
+			tpl := &x509.Certificate{SerialNumber: big1(), NotBefore: now.Add(-time.Hour), NotAfter: now.AddDate(1, 0, 0)}
+			der, _ := x509.CreateCertificate(rand.Reader, tpl, tpl, &netKey.PublicKey, netKey)
+			return []string{base64.StdEncoding.EncodeToString(der)}, nil
+		}}, tokens.New())
+	net := httptest.NewServer(svc.Handler(""))
+	defer net.Close()
+	pu := &pushes{}
+	p := agentpsp.New(agentpsp.Config{SchemeURL: net.URL, TRID: "40010000002", PublicURL: origin, AdminToken: "adm", Keys: agentpsp.NewLocalKeys(), Now: clock, Notify: pu.notify})
+
+	agentID, apiKey, err := p.RegisterAgent("ShopBot")
+	if err != nil || len(apiKey) < 40 {
+		t.Fatalf("register agent: %v", err)
+	}
+	if got, ok := p.AgentFor(apiKey); !ok || got != agentID {
+		t.Fatal("API key does not resolve to the agent")
+	}
+	card, err := p.EnrollCard("ch-1", "4375510000000015", "12", "2030")
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	dev := &device{key: k, id: []byte("passkey-ch-1-000000000000000000")}
+	o, err := p.PasskeyOptions(card.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.PasskeyResult(card.Ref, dev.create(o)); err != nil {
+		t.Fatalf("passkey: %v", err)
+	}
+	m, err := p.RequestMandate(agentID, agentpsp.MandateRequest{CardholderID: "ch-1", CardRef: card.Ref, Merchant: "Shop", Limit: "500.00", Currency: "INR", Attended: true})
+	if err != nil || m.Status != "PENDING_APPROVAL" || len(pu.got) != 1 || !strings.Contains(pu.got[0], "/consent/mandate/"+m.ID) {
+		t.Fatalf("mandate request: %v %+v %v", err, m, pu.got)
+	}
+	if _, err := p.RequestCredential(agentID, m.ID, agentpsp.CredentialRequest{Merchant: "Shop", Amount: "10.00"}); !errors.Is(err, agentpsp.ErrState) {
+		t.Fatalf("credential before approval: %v", err)
+	}
+	if _, err := p.Mandate("agt_other", m.ID); !errors.Is(err, agentpsp.ErrForbidden) {
+		t.Fatal("another agent saw the mandate")
+	}
+	ao, _ := p.ApprovalOptions(m.ID)
+	m, err = p.Approve(m.ID, dev.get(ao))
+	if err != nil || m.Status != "ACTIVE" || m.InstructionID == "" || strings.Count(m.Token, "~") != 5 {
+		t.Fatalf("approve: %v %+v", err, m)
+	}
+	c, err := p.RequestCredential(agentID, m.ID, agentpsp.CredentialRequest{Merchant: "Shop", Amount: "100.00", Channel: "api"})
+	if err != nil || !tokens.IsToken(c.Token) || !strings.HasPrefix(c.Value, "TAVV:") || c.Last4 != "0015" {
+		t.Fatalf("credential: %v %+v", err, c)
+	}
+	if _, err := svc.Authorize(c.Token, c.Value, "Shop", "", 10000); err != nil {
+		t.Fatalf("the credential at the network: %v", err)
+	}
+	code, err := p.RequestCredential(agentID, m.ID, agentpsp.CredentialRequest{Merchant: "Shop", Amount: "40.00", Channel: "browser"})
+	if err != nil || len(code.Value) != 3 || code.Type != "DYNAMIC_CARD_SECURITY_CODE" {
+		t.Fatalf("one-time code: %v %+v", err, code)
+	}
+	// risk alert on an attended purchase, after the approval went stale: push to the cardholder, passkey again
+	now = now.Add(vic.StepUpWindow + time.Minute)
+	r.verdict = "ALERT"
+	if _, err := p.RequestCredential(agentID, m.ID, agentpsp.CredentialRequest{Merchant: "Shop", Amount: "20.00"}); !errors.Is(err, agentpsp.ErrStepUp) {
+		t.Fatalf("ALERT: %v", err)
+	}
+	if st, _ := p.Mandate(agentID, m.ID); st.Status != "STEP_UP_REQUIRED" || len(pu.got) != 2 {
+		t.Fatalf("after ALERT: %s, pushes %v", st.Status, pu.got)
+	}
+	ao, _ = p.ApprovalOptions(m.ID)
+	if _, err := p.Approve(m.ID, dev.get(ao)); err != nil {
+		t.Fatalf("step-up approval: %v", err)
+	}
+	last, err := p.RequestCredential(agentID, m.ID, agentpsp.CredentialRequest{Merchant: "Shop", Amount: "20.00"})
+	if err != nil {
+		t.Fatalf("after the step-up: %v", err)
+	}
+	// the outcome: APPROVED completes this one-time mandate at the network (VIC); later credentials are refused
+	// (re-approval replaced the network's mandate, so the purchase to confirm is the one after the step-up)
+	if err := p.Confirm(agentID, last.Ref, "APPROVED"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.RequestCredential(agentID, m.ID, agentpsp.CredentialRequest{Merchant: "Shop", Amount: "1.00"}); err == nil {
+		t.Fatal("a credential after the mandate was completed")
+	}
+}
+
+func big1() *big.Int { return big.NewInt(1) }

@@ -71,6 +71,8 @@ secret rails         hyperswitch db-password="$HYPERSWITCH_PG" admin-api-key="$(
                      nts-api-key="$(rand 32)" nts-webhook-key="$(rand 32)" nts-public-key="$NTS_PUB" \
                      nts-private-key-b64="$(printf '%s\n' "$NTS_PRIV" | base64 | tr -d '\n')"
 unset NTS_PRIV
+# the agent PSP's admin token (registers agents; not a key: keys are in the security module)
+secret rails         agent-psp admin-token="$(rand 32)"
 secret database-tier hyperswitch-db password="$HYPERSWITCH_PG"
 # Card checkout on PH-EE (D3 c): the cards on file the rails-worker charges, by the reference the flows carry
 # (ref:PAN:MMYY; scheme-sim's seeded test cards, the same as exchange-rails' partner cards).

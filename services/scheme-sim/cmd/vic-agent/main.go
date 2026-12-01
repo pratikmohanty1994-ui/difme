@@ -43,8 +43,8 @@ import (
 var (
 	base     = flag.String("scheme", "http://scheme-sim.rails.svc:8080", "scheme simulator base URL")
 	apiKey   = flag.String("api-key", os.Getenv("VIC_API_KEY"), "the scheme's VIC API key, if set")
-	rpID     = flag.String("rp", "scheme.difme.local", "passkey relying party (VIC_RP_ID)")
-	origin   = flag.String("origin", "", "WebAuthn origin (default https://<rp>)")
+	rpID     = flag.String("rp", "difme.local", "passkey relying party (VIC_RP_ID)")
+	origin   = flag.String("origin", "https://agent-psp.difme.local", "WebAuthn origin (one of VIC_ORIGINS)")
 	trid     = flag.String("trid", "40010000001", "token requestor id of the agent PSP")
 	agentID  = flag.String("agent", "agent-psp-check", "agent id")
 	pan      = flag.String("pan", "4375510000000015", "card number")

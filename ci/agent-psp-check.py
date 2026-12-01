@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""The agent PSP end to end (ADR-030 step 4 with ADR-027): a cardholder in a real browser, an agent through the API.
+
+1. An agent registers with the PSP (admin token) and gets an API key.
+2. A cardholder enrols a card (network token for the PSP, device binding, VIC enrolment) and creates a payment
+   passkey on the PSP's consent page: real Chromium WebAuthn (ci/browser/consent.mjs, CDP virtual authenticator).
+3. The agent asks for a mandate (merchant, limit); the cardholder is pushed (ntfy, when --ntfy) and approves it with
+   the passkey; the PSP returns the mandate as an SD-JWT, signed by the PSP (security module) and checked here.
+4. The agent gets one credential for an API checkout (token + cryptogram) and one for a card form (one-time code);
+   with --hyperswitch the merchant charges the first through Hyperswitch (payment_method network_token).
+5. The agent confirms the purchase; the cardholder re-approves the mandate (the step-up path) with the same passkey.
+Informational: prints each step and "agent-psp: ok" or FAILED; exit 0 unless the PSP can't be reached at all.
+
+  agent-psp-check.py --psp http://agent-psp.difme.local:18300 --admin <token> [--host agent-psp.difme.local=127.0.0.1]
+                     [--ntfy http://127.0.0.1:18301] [--hyperswitch http://127.0.0.1:18285 --hs-admin <key>]
+"""
+import argparse
+import base64
+import json
+import os
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+import uuid
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def call(method, url, body=None, headers=None):
+    req = urllib.request.Request(url, method=method, data=None if body is None else json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json", **(headers or {})})
+    try:
+        with urllib.request.urlopen(req, timeout=40) as r:
+            t = r.read().decode()
+            return r.status, json.loads(t) if t.strip() else {}
+    except urllib.error.HTTPError as e:
+        t = e.read().decode()
+        try:
+            return e.code, json.loads(t)
+        except ValueError:
+            return e.code, {"raw": t[:300]}
+    except OSError as e:
+        return 0, {"raw": str(e)}
+
+
+class Browser:
+    def __init__(self, hosts, origins):
+        args = ["node", os.path.join(HERE, "browser", "consent.mjs")]
+        for h in hosts:
+            args += ["--host", h]
+        self.p = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
+                                  env={**os.environ, "CONSENT_ORIGINS": ",".join(origins)}, cwd=os.path.join(HERE, "browser"))
+
+    def open(self, url):
+        self.p.stdin.write(url + "\n")
+        self.p.stdin.flush()
+        line = self.p.stdout.readline()
+        return json.loads(line) if line else {"done": "error", "text": "browser exited"}
+
+    def close(self):
+        self.p.stdin.close()
+        self.p.wait(timeout=30)
+
+
+def b64d(s):
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+def check_sd_jwt(tok):
+    """Structure and disclosures of the mandate (the signature is the PSP's: printed, checked by the PSP's key in tests)."""
+    jws, *disc = tok.split("~")
+    h, c, s = jws.split(".")
+    hdr, claims = json.loads(b64d(h)), json.loads(b64d(c))
+    disclosed = {json.loads(b64d(d))[1]: json.loads(b64d(d))[2] for d in disc if d}
+    import hashlib
+    digests = {base64.urlsafe_b64encode(hashlib.sha256(d.encode()).digest()).decode().rstrip("=") for d in disc if d}
+    ok = hdr.get("alg") == "PS256" and set(claims.get("_sd", [])) == digests and "merchant" in disclosed and len(b64d(s)) >= 256
+    return ok, hdr, claims, disclosed
+
+
+def main():
+    a = argparse.ArgumentParser()
+    a.add_argument("--psp", required=True)
+    a.add_argument("--api", help="base URL for the script's own calls (default --psp; --psp is what the browser opens)")
+    a.add_argument("--admin", required=True)
+    a.add_argument("--host", action="append", default=[])
+    a.add_argument("--ntfy")
+    a.add_argument("--hyperswitch")
+    a.add_argument("--hs-admin")
+    a.add_argument("--merchant-account", default="difme_marketplace")
+    a.add_argument("--pan", default="4375510000000015")
+    o = a.parse_args()
+    psp = o.psp.rstrip("/")
+    api = (o.api or o.psp).rstrip("/")
+    fails = []
+    code, ag = call("POST", f"{api}/v1/agents", {"name": "ShopBot check"}, {"Authorization": "Bearer " + o.admin})
+    if code != 201:
+        print(f"  agent-psp: agent registration -> HTTP {code} {ag}")
+        return 0
+    key = {"Authorization": "Bearer " + ag["apiKey"]}
+    print(f"  agent-psp: agent {ag['agentId']} registered (API key issued once)")
+    ch = "ch-" + uuid.uuid4().hex[:8]
+    code, card = call("POST", f"{api}/v1/cardholders/{ch}/cards", {"pan": o.pan, "expMonth": "12", "expYear": "2030"})
+    print(f"  agent-psp: card enrolled for {ch} -> HTTP {code} {card.get('status')} ...{card.get('last4')}")
+    if code != 201:
+        print(f"  agent-psp: FAILED (informational): {card}")
+        return 0
+    origin = psp if psp.startswith("http://") else ""
+    br = Browser(o.host, [origin] if origin else [])
+    try:
+        r = br.open(card["passkeyUrl"].replace("https://agent-psp.difme.local", psp))
+        print(f"  agent-psp: browser: passkey creation -> {r.get('done')} ({r.get('text')}), passkeys on the device: {r.get('passkeys')}")
+        if r.get("done") != "registered":
+            fails.append("passkey")
+        code, m = call("POST", f"{api}/v1/mandates", {"cardholderId": ch, "cardRef": card["cardRef"], "merchant": "DIFME marketplace",
+                                                      "merchantId": "HYPERSWITCH", "description": "running shoes", "limit": "500.00",
+                                                      "currency": "INR", "validDays": 7}, key)
+        print(f"  agent-psp: agent asks for a mandate -> HTTP {code} {m.get('status')}")
+        if o.ntfy:
+            import time
+            time.sleep(1)
+            nc, raw = 0, ""
+            try:
+                with urllib.request.urlopen(f"{o.ntfy.rstrip('/')}/difme-{ch}/json?poll=1", timeout=10) as resp:
+                    nc, raw = resp.status, resp.read().decode()
+            except OSError as e:
+                raw = str(e)
+            msgs = [json.loads(l) for l in raw.splitlines() if l.strip().startswith("{")]
+            got = [x for x in msgs if x.get("event") == "message"]
+            print(f"  agent-psp: push to the cardholder (ntfy topic difme-{ch}) -> {len(got)} message(s)"
+                  f"{': ' + got[0].get('message', '')[:90] + ' / click ' + got[0].get('click', '')[:60] if got else ' ' + raw[:120]}")
+            if not got:
+                fails.append("push")
+        r = br.open(m["consentUrl"].replace("https://agent-psp.difme.local", psp))
+        print(f"  agent-psp: browser: cardholder approves with the passkey -> {r.get('done')} ({r.get('text')})")
+        code, m2 = call("GET", f"{api}/v1/mandates/{m['mandateId']}", headers=key)
+        ok, hdr, claims, disc = check_sd_jwt(m2.get("mandate", "a.b.c~")) if m2.get("mandate") else (False, {}, {}, {})
+        print(f"  agent-psp: mandate {m2.get('status')} (instruction {m2.get('instructionId')}); SD-JWT {hdr.get('alg')} kid {hdr.get('kid')}, "
+              f"vct {claims.get('vct')}, disclosures {sorted(disc)}: {'ok' if ok else 'BAD'}")
+        if m2.get("status") != "ACTIVE" or not ok:
+            fails.append("mandate")
+        code, c1 = call("POST", f"{api}/v1/mandates/{m['mandateId']}/credentials",
+                        {"merchant": "DIFME marketplace", "merchantId": "HYPERSWITCH", "amount": "125.00", "channel": "api"}, key)
+        print(f"  agent-psp: credential (API checkout) -> HTTP {code} token ...{str(c1.get('token', ''))[-4:]} "
+              f"{'cryptogram' if c1.get('cryptogram') else 'NO cryptogram'} eci {c1.get('eci')} {'' if code == 200 else c1}")
+        if code != 200:
+            fails.append("credential")
+        code, c2 = call("POST", f"{api}/v1/mandates/{m['mandateId']}/credentials",
+                        {"merchant": "DIFME marketplace", "merchantId": "HYPERSWITCH", "amount": "40.00", "channel": "browser"}, key)
+        print(f"  agent-psp: credential (card form) -> HTTP {code} {c2.get('dynamicDataType')} {len(str(c2.get('oneTimeCode', '')))} digits {'' if code == 200 else c2}")
+        if code != 200:
+            fails.append("one-time code")
+        if o.hyperswitch and code == 200 and c1.get("token"):
+            charged = charge(o, c1)
+            print(f"  agent-psp: merchant charges the credential via Hyperswitch -> {charged}")
+            if not charged.startswith("succeeded"):
+                fails.append("charge")
+            st = "APPROVED" if charged.startswith("succeeded") else "DECLINED"
+        else:
+            st = "APPROVED"
+        if c1.get("credentialRef"):
+            code, cf = call("POST", f"{api}/v1/credentials/{c1['credentialRef']}/confirmation", {"status": st}, key)
+            print(f"  agent-psp: agent confirms the purchase ({st}) -> HTTP {code}")
+            if code != 200:
+                fails.append("confirmation")
+        r = br.open(m["consentUrl"].replace("https://agent-psp.difme.local", psp))
+        print(f"  agent-psp: browser: cardholder re-approves (step-up path) with the same passkey -> {r.get('done')}, passkeys {r.get('passkeys')}")
+        if r.get("done") != "ACTIVE":
+            fails.append("re-approval")
+    finally:
+        br.close()
+    print(f"  agent-psp: {'ok' if not fails else 'FAILED (informational): ' + ', '.join(fails)}")
+    return 0
+
+
+def charge(o, c):
+    hs = o.hyperswitch.rstrip("/")
+    admin = {"Authorization": "admin-api-key=" + (o.hs_admin or "")}
+    code, k = call("POST", f"{hs}/api_keys/{o.merchant_account}", {"name": "agent-psp-check", "expiration": "never"}, admin)
+    key = k.get("api_key") if isinstance(k, dict) else None
+    if not key:
+        return f"no Hyperswitch API key (HTTP {code})"
+    body = {"amount": 12500, "currency": "INR", "confirm": True, "capture_method": "automatic", "payment_method": "network_token",
+            "payment_method_type": "network_token", "authentication_type": "no_three_ds", "description": "agent purchase (agent PSP)",
+            "payment_method_data": {"network_token": {"network_token": c["token"], "token_exp_month": c["tokenExpirationMonth"],
+                                                      "token_exp_year": c["tokenExpirationYear"], "token_cryptogram": c["cryptogram"], "eci": c["eci"]}}}
+    code, p = call("POST", f"{hs}/payments", body, {"api-key": key})
+    return f"{p.get('status')} (HTTP {code}) {'' if code == 200 else str(p)[:200]}"
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -23,9 +23,11 @@ spec:
           env:
             - { name: HSM_URL, value: "http://hsm.rails.svc:8700" }   # CAVV and TAVV checks (ADR-026/027)
             - { name: ISSUER_URL, value: "http://card-issuer.rails.svc:8080" }   # issuer host for card-issuer's cards (ADR-024)
-            # Visa Intelligent Commerce's role (ADR-030): VTS/VIC on /vts /vacp /vars. Passkeys for relying party
-            # scheme.difme.local; the OTP is echoed in the step-up answer (development: no SMS gateway).
-            - { name: VIC_RP_ID, value: scheme.difme.local }
+            # Visa Intelligent Commerce's role (ADR-030): VTS/VIC on /vts /vacp /vars. Payment passkeys for relying party
+            # difme.local, created and used on the agent PSP's consent pages (a browser accepts an RP ID only if it is a
+            # suffix of the page's host); the OTP is echoed in the step-up answer (development: no SMS gateway).
+            - { name: VIC_RP_ID, value: difme.local }
+            - { name: VIC_ORIGINS, value: "https://agent-psp.difme.local,http://agent-psp.difme.local:18300" }
             - { name: VIC_ECHO_OTP, value: "true" }
             # risk before each agent credential (ADR-023 with ADR-030): fail closed when Tazama gives no verdict
             - { name: TAZAMA_TMS_URL, value: "http://tazama-tms.fraud.svc:3000" }

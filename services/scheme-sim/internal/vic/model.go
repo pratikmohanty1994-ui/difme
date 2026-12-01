@@ -39,6 +39,7 @@ const (
 	DynamicCodeLifetime      = 24 * time.Hour
 	MaxWrongDynamicCodes     = 3
 	ReauthAfter              = 7 * 24 * time.Hour
+	StepUpWindow             = 5 * time.Minute // a passkey approval this recent counts as the cardholder present (risk step-up)
 	DefaultInstructionExpiry = 30 * 24 * time.Hour
 	MaxYearlyRecurrence      = 5 * 365 * 24 * time.Hour
 	OpenSourceAgentID        = "11111111111" // [VIC-API] agents without a registered signing key
