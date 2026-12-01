@@ -161,7 +161,7 @@ def main():
         marked = [t for t in (txns if isinstance(txns, list) else txns.get("transactions", []) if isinstance(txns, dict) else [])
                  if str(t.get("agent", "")).startswith("VIC ")]
         if marked:
-            t = marked[0]
+            t = next((x for x in marked if x.get("responseCode") == "00"), marked[0])   # the approved charge, not the replay
             print(f"  vic: scheme: {t.get('mti')} {t.get('pan')} {t.get('amountMinor')} rc={t.get('responseCode')} agent={t.get('agent')}")
         else:
             print(f"  vic: scheme: no agent-marked transaction in the last 20 (HTTP {code})")

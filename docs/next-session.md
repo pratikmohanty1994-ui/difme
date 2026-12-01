@@ -158,6 +158,18 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 71 (46557610666, 2026-12-01; core,security,streaming,fraud,process,rails): everything green
+- All six converged. Every rails check passed:
+  - card checkout in real time: Tazama NO_ALERT -> capture;
+  - network tokens: save-card (token + TAVV) and the off-session payment on the saved token (NTID);
+  - agent payments (ADR-030): the merchant's agent-signature check (200 / 401); a VIC credential issued after a
+    real-time risk verdict, encrypted to the agent PSP and signed by the network (hsm vic-sign), verified; charged by
+    the merchant through Hyperswitch as payment_method network_token -> succeeded; the same credential again refused;
+    the scheme marks the transaction agent-initiated ("VIC <instruction>");
+  - browser channel: a one-time 3-digit code typed into a card form -> succeeded; the same code again refused;
+  - inbound Mojaloop (other bank -> DIFME, COMPLETED, +120), cross-bank, TEE separation, LMK drill.
+- Images: hyperswitch 46521250785 (attempt 2 after a runner loss), scheme-sim from the same run.
+
 ### Run 70 (46502297404, 2026-11-30; core,security,streaming,fraud,process,rails): the agent's credential is issued
 - All six converged. Tazama now finds pain.001 evaluations (difme-evaluation.sql): the tazama 3DS check and the VIC
   risk call got verdicts (D01 .err without the ml scorer, weight 0 -> NO_ALERT).
