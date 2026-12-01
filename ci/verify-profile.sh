@@ -10,7 +10,7 @@ t=$(date +%s); make up PROFILE="$P" > "/tmp/up-$P.log" 2>&1; up_rc=$?; echo "UP_
 # A rejected Application is absent, not unhealthy, so the app check below would not see it (run 3: no Keycloak, yet
 # "security: converged"). Fail fast instead.
 if grep -q "FAILFAST: Application" "/tmp/up-$P.log"; then grep "FAILFAST: Application" "/tmp/up-$P.log"; echo "FAILFAST $P: Application rejected"; exit 1; fi
-grep -E "⚠|error" "/tmp/up-$P.log" | head -5
+grep -E -A6 "⚠|error" "/tmp/up-$P.log" | head -40   # the apps a wave waited on (indented lines after ⚠)
 apps() { kubectl -n argocd get applications -o jsonpath='{range .items[*]}{.metadata.name} {.status.operationState.phase} {.status.sync.status} {.status.health.status}{"\n"}{end}'; }
 end=$(( $(date +%s) + DEADLINE )); firstfail=0; rc=1
 # Fail fast (owner request 2026-11-20): a pod that is clearly broken ends the wait instead of the full deadline.
