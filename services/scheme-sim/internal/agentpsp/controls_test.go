@@ -16,7 +16,8 @@ import (
 )
 
 // The cardholder's controls over their agents: no paying on its own by default (each purchase approved with the
-// passkey, pushed to the phone), an auto-pay threshold, a per-agent total, a daily cap across agents, pause and revoke.
+// passkey, pushed to the phone) unless the cardholder approved an autonomous mandate (a buying partner's standing
+// mandate for ShopBot), an auto-pay threshold, a per-agent total, a daily cap across agents, pause and revoke.
 func TestOwnerControls(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	clock := func() time.Time { return now }
@@ -38,8 +39,8 @@ func TestOwnerControls(t *testing.T) {
 	if err := p.PasskeyResult(card.Ref, dev.create(o)); err != nil {
 		t.Fatal(err)
 	}
-	mandate := func(agent string) *agentpsp.Mandate {
-		m, err := p.RequestMandate(agent, agentpsp.MandateRequest{CardholderID: "ch-1", CardRef: card.Ref, Merchant: "Shop", Limit: "500.00", Currency: "INR"})
+	mandate := func(agent string, autonomous bool) *agentpsp.Mandate {
+		m, err := p.RequestMandate(agent, agentpsp.MandateRequest{CardholderID: "ch-1", CardRef: card.Ref, Merchant: "Shop", Limit: "500.00", Currency: "INR", Autonomous: autonomous})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -71,8 +72,12 @@ func TestOwnerControls(t *testing.T) {
 		}
 	}
 
-	// 1. default: the mandate's own approval covers the first purchase; the next one is asked of the cardholder
-	m := mandate(agentID)
+	// 1. default (attended mandate): the mandate's own approval covers the first purchase; the next one is asked
+	m0 := mandate(agentID, false)
+	if m0.PurchaseType != "PURCHASE_HITL" {
+		t.Fatalf("default mandate: %s", m0.PurchaseType)
+	}
+	m := m0
 	if _, err := buy(agentID, m.ID, "100.00", ""); err != nil {
 		t.Fatalf("first purchase after approval: %v", err)
 	}
@@ -98,20 +103,36 @@ func TestOwnerControls(t *testing.T) {
 		t.Fatalf("after a purchase approval, another purchase went through unasked: %v", err)
 	}
 
-	// 2. paying on its own up to 50.00 (loosening: passkey); above that the cardholder is asked
-	confirmControls(t, p, dev, "ch-1", agentID, agentpsp.AgentControls{Autonomous: true, AutoApproveUpToMinor: 5000})
+	// 2. an autonomous mandate (a partner's standing mandate): the agent buys without asking, again and again
+	m = mandate(agentID, true)
+	for _, amt := range []string{"10.00", "10.00", "10.00"} {
+		if _, err := buy(agentID, m.ID, amt, ""); err != nil {
+			t.Fatalf("autonomous mandate: %v", err)
+		}
+	}
+	// an auto-pay threshold of 50.00 (setting one tightens: at once); above it the cardholder is asked
+	if _, err := p.SetAgentControls("ch-1", agentID, agentpsp.AgentControls{AutoApproveUpToMinor: 5000}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := buy(agentID, m.ID, "30.00", ""); err != nil {
 		t.Fatalf("under the threshold: %v", err)
 	}
 	approvalOf(func() error { _, err := buy(agentID, m.ID, "80.00", ""); return err }())
 	// tightening applies at once
-	if c, err := p.SetAgentControls("ch-1", agentID, agentpsp.AgentControls{Autonomous: true, AutoApproveUpToMinor: 2000}); err != nil || c.AutoApproveUpToMinor != 2000 {
+	if c, err := p.SetAgentControls("ch-1", agentID, agentpsp.AgentControls{AutoApproveUpToMinor: 2000}); err != nil || c.AutoApproveUpToMinor != 2000 {
 		t.Fatalf("lowering the threshold: %v %+v", err, c)
 	}
 	approvalOf(func() error { _, err := buy(agentID, m.ID, "30.00", ""); return err }())
 
-	// 3. a total for this agent (spent so far: 100 + 40 + 30 = 170.00)
-	if _, err := p.SetAgentControls("ch-1", agentID, agentpsp.AgentControls{Autonomous: true, AutoApproveUpToMinor: 2000, TotalLimitMinor: 18000}); err != nil {
+	// raising it back needs the passkey
+	confirmControls(t, p, dev, "ch-1", agentID, agentpsp.AgentControls{AutoApproveUpToMinor: 5000})
+	approvalOf(func() error { _, err := buy(agentID, m.ID, "60.00", ""); return err }())
+	if _, err := buy(agentID, m.ID, "20.00", ""); err != nil {
+		t.Fatalf("after raising the threshold: %v", err)
+	}
+
+	// 3. a total for this agent (spent so far: 100 + 40 + 3x10 + 30 + 20 = 220.00)
+	if _, err := p.SetAgentControls("ch-1", agentID, agentpsp.AgentControls{AutoApproveUpToMinor: 5000, TotalLimitMinor: 23000}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := buy(agentID, m.ID, "10.00", ""); err != nil {
@@ -121,14 +142,13 @@ func TestOwnerControls(t *testing.T) {
 	if _, err := buy(agentID, m.ID, "10.00", ""); !errors.As(err, &le) || le.Code != agentpsp.CodeAgentLimit {
 		t.Fatalf("over the agent's total: %v", err)
 	}
-	if _, err := p.SetAgentControls("ch-1", agentID, agentpsp.AgentControls{Autonomous: true, AutoApproveUpToMinor: 2000, TotalLimitMinor: 50000}); !errors.Is(err, agentpsp.ErrConfirmRequired) {
+	if _, err := p.SetAgentControls("ch-1", agentID, agentpsp.AgentControls{AutoApproveUpToMinor: 5000, TotalLimitMinor: 50000}); !errors.Is(err, agentpsp.ErrConfirmRequired) {
 		t.Fatalf("raising the total without the passkey: %v", err)
 	}
 
-	// 4. a daily cap across agents (today: 180.00 by ShopBot); TravelBot pays on its own
-	confirmControls(t, p, dev, "ch-1", other, agentpsp.AgentControls{Autonomous: true})
-	m2 := mandate(other)
-	if _, err := p.SetDailyCap("ch-1", 20000); err != nil {
+	// 4. a daily cap across agents (today: 230.00 by ShopBot); TravelBot pays on its own in its mandate
+	m2 := mandate(other, true)
+	if _, err := p.SetDailyCap("ch-1", 25000); err != nil {
 		t.Fatalf("setting a cap: %v", err)
 	}
 	if _, err := buy(other, m2.ID, "20.00", ""); err != nil {
@@ -146,13 +166,13 @@ func TestOwnerControls(t *testing.T) {
 	}
 
 	// 5. pause (at once), resume (passkey), revoke (final; the agent's mandates are cancelled)
-	if _, err := p.SetAgentControls("ch-1", other, agentpsp.AgentControls{Autonomous: true, Status: "PAUSED"}); err != nil {
+	if _, err := p.SetAgentControls("ch-1", other, agentpsp.AgentControls{Status: "PAUSED"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := buy(other, m2.ID, "1.00", ""); !errors.Is(err, agentpsp.ErrAgentPaused) {
 		t.Fatalf("paused: %v", err)
 	}
-	confirmControls(t, p, dev, "ch-1", other, agentpsp.AgentControls{Autonomous: true})
+	confirmControls(t, p, dev, "ch-1", other, agentpsp.AgentControls{})
 	if _, err := buy(other, m2.ID, "1.00", ""); err != nil {
 		t.Fatalf("resumed: %v", err)
 	}

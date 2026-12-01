@@ -22,6 +22,15 @@ class AgentPspCredentialTest {
         List<String> asked = new CopyOnWriteArrayList<>();
         HttpServer psp = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         psp.createContext("/v1/mandates/", x -> {
+            if (x.getRequestMethod().equals("GET")) {
+                String id = x.getRequestURI().getPath().substring("/v1/mandates/".length());
+                byte[] b = ("{\"mandateId\":\"" + id + "\",\"status\":\"ACTIVE\",\"purchaseType\":\"" + (id.equals("mdt_attended") ? "PURCHASE_HITL" : "PURCHASE_AUTONOMOUS") + "\"}")
+                        .getBytes(StandardCharsets.UTF_8);
+                x.sendResponseHeaders(200, b.length);
+                x.getResponseBody().write(b);
+                x.close();
+                return;
+            }
             asked.add(x.getRequestURI().getPath() + " " + x.getRequestHeaders().getFirst("Authorization") + " " + new String(x.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             byte[] b = "{\"token\":\"4895370000000012\",\"tokenExpirationMonth\":\"11\",\"tokenExpirationYear\":\"2029\",\"cryptogram\":\"TAVV:AAEC\",\"eci\":\"07\"}".getBytes(StandardCharsets.UTF_8);
             x.sendResponseHeaders(200, b.length);
@@ -32,6 +41,9 @@ class AgentPspCredentialTest {
         try {
             var cred = new AgentPspCredential("http://127.0.0.1:" + psp.getAddress().getPort(), "apk_shopbot", Map.of(1000002L, "mdt_p2"),
                     "DIFME marketplace", "HYPERSWITCH", new SimAgentCredential());
+            // ShopBot buys unattended: only an autonomous mandate will do
+            assertEquals(null, cred.checkMandate("mdt_p2"));
+            assertTrue(cred.checkMandate("mdt_attended").contains("attended"), cred.checkMandate("mdt_attended"));
             var in = new AgentCredentialPort.Instruction(new UUID(42, 0), 1000002L, "HYPERSWITCH", 25_000, "INR");
             var t = cred.issue(in, 1000);
             assertEquals("4895370000000012", t.token());

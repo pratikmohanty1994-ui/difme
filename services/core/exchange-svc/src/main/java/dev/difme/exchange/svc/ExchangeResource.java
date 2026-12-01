@@ -262,9 +262,10 @@ public class ExchangeResource {
     @Path("/agent-mandates")
     public Response agentMandate(AgentMandate m) {
         if (m == null || m.mandateId() == null || m.mandateId().isBlank()) return Response.status(400).entity(Map.of("error", "partnerId and mandateId")).build();
-        return exchange.registerAgentMandate(m.partnerId(), m.mandateId())
+        String why = exchange.registerAgentMandate(m.partnerId(), m.mandateId());
+        return why == null
                 ? Response.ok(Map.of("partnerId", m.partnerId(), "mandateId", m.mandateId())).build()
-                : Response.status(409).entity(Map.of("error", "the agent PSP is not configured")).build();
+                : Response.status(409).entity(Map.of("error", why)).build();
     }
 
     @GET

@@ -16,6 +16,11 @@ import java.util.regex.Pattern;
  * approved with their payment passkey; each purchase gets a network token and a one-time cryptogram from the card
  * network (through the PSP), and the checkout charges that network token. Partners without a mandate at the PSP get
  * the fallback's (simulated) credentials, so the exchange keeps working while partners enrol.
+ *
+ * <p>ShopBot buys unattended, so a partner's mandate must be autonomous (the partner approved, with the passkey, that
+ * the agent pays on its own within the mandate's limits): {@link #checkMandate} refuses an attended one, where the PSP
+ * would ask the partner to approve every purchase. The partner's own controls at the PSP (daily cap, total, pause)
+ * still apply: such a refusal fails that purchase with the PSP's code.
  */
 public final class AgentPspCredential implements AgentCredentials {
     private record Issued(Token token, PaymentHub.CardOnFile card) {}
@@ -39,6 +44,26 @@ public final class AgentPspCredential implements AgentCredentials {
     /** A partner approved a mandate at the agent PSP (their payment passkey): ShopBot buys for them with it from now on. */
     public void registerMandate(long partnerId, String mandateId) { mandates.put(partnerId, mandateId); }
 
+    /**
+     * Checks a partner's mandate at the PSP before ShopBot relies on it: it must be ShopBot's, ACTIVE and autonomous.
+     * Returns null when it is, otherwise why not.
+     */
+    public String checkMandate(String mandateId) {
+        try {
+            HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create(pspUrl + "/v1/mandates/" + mandateId)).timeout(Duration.ofSeconds(10))
+                    .header("Authorization", "Bearer " + apiKey).GET().build(), HttpResponse.BodyHandlers.ofString());
+            if (r.statusCode() != 200) return "agent PSP HTTP " + r.statusCode() + " for mandate " + mandateId + " (not ShopBot's, or unknown)";
+            String status = field(r.body(), "status"), type = field(r.body(), "purchaseType");
+            if (!"ACTIVE".equals(status)) return "mandate " + mandateId + " is " + status + " (the partner has not approved it)";
+            if (!"PURCHASE_AUTONOMOUS".equals(type))
+                return "mandate " + mandateId + " is attended (" + type + "): ShopBot buys unattended, so the partner must approve an autonomous mandate";
+            return null;
+        } catch (java.io.IOException | InterruptedException e) {
+            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
+            return "agent PSP unreachable: " + e.getMessage();
+        }
+    }
+
     /** Partner mandates from "partnerId=mandateId,…". */
     public static Map<Long, String> parseMandates(String spec) {
         Map<Long, String> m = new java.util.HashMap<>();
@@ -60,7 +85,10 @@ public final class AgentPspCredential implements AgentCredentials {
             HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create(pspUrl + "/v1/mandates/" + mandate + "/credentials"))
                     .timeout(Duration.ofSeconds(20)).header("Authorization", "Bearer " + apiKey).header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
-            if (r.statusCode() != 200) throw new IllegalStateException("agent PSP HTTP " + r.statusCode() + ": " + r.body());
+            if (r.statusCode() == 202)   // an attended purchase: should not happen with an autonomous mandate (threshold set by the partner)
+                throw new IllegalStateException("agent PSP: the partner must approve this purchase (" + field(r.body(), "code") + "); not bought");
+            if (r.statusCode() != 200)  // partner controls (daily_cap, agent_total_limit, agent_paused, agent_revoked) or the network
+                throw new IllegalStateException("agent PSP HTTP " + r.statusCode() + " " + Optional.ofNullable(field(r.body(), "code")).orElse("") + ": " + r.body());
             String token = field(r.body(), "token"), cryptogram = field(r.body(), "cryptogram");
             String mm = field(r.body(), "tokenExpirationMonth"), yyyy = field(r.body(), "tokenExpirationYear"), eci = field(r.body(), "eci");
             if (token == null || cryptogram == null || mm == null || yyyy == null) throw new IllegalStateException("agent PSP: incomplete credential");

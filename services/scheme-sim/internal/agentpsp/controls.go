@@ -8,12 +8,18 @@ import (
 	"time"
 )
 
-// Owner controls (the cardholder over their agents), checked on every credential request before the network is asked:
+// Owner controls (the cardholder over their agents), checked on every credential request before the network is asked.
 //
-//   - each agent, per cardholder: Autonomous (may it pay without the cardholder approving each purchase; off by
-//     default), AutoApproveUpToMinor (with Autonomous: purchases above it still need the cardholder's passkey; 0 = no
-//     threshold), TotalLimitMinor (everything this agent spends on this cardholder's cards; 0 = none) and Status
-//     (ACTIVE, PAUSED, REVOKED: revoked is final and cancels the agent's mandates);
+// Paying on its own is off by default and granted per mandate: a mandate is attended (each purchase approved by the
+// cardholder) unless the agent asks for an autonomous one and the cardholder approves that with the passkey, the
+// consent page saying the agent will pay without asking, within the mandate's limits. A buying partner's standing
+// mandate for ShopBot is such an autonomous mandate: approved once, then ShopBot buys inside it unattended.
+//
+// On top, whatever the mandate:
+//
+//   - each agent, per cardholder: AutoApproveUpToMinor (on autonomous mandates, purchases above it still need the
+//     cardholder's passkey; 0 = no threshold), TotalLimitMinor (everything this agent spends on this cardholder's
+//     cards; 0 = none) and Status (ACTIVE, PAUSED, REVOKED: revoked is final and cancels the agent's mandates);
 //   - per cardholder: DailyCapMinor across all their agents (calendar day in Config.Location; 0 = none).
 //
 // A purchase that needs approval is pushed to the cardholder (consent page, passkey); the agent gets
@@ -21,8 +27,8 @@ import (
 // at the network (fresh cardholder verification there too) and covers that one purchase, up to its amount, at that
 // merchant, within ApprovalLifetime. The passkey approval of a mandate likewise covers the first purchase after it.
 //
-// Changes that tighten (pause, revoke, lower a limit, autonomy off) apply at once; changes that loosen (resume,
-// autonomy on, raise or remove a limit) wait for the cardholder's passkey (ErrConfirmRequired with a consent page).
+// Changes that tighten (pause, revoke, lower or set a limit) apply at once; changes that loosen (resume, raise or
+// remove a limit) wait for the cardholder's passkey (ErrConfirmRequired with a consent page).
 
 const ApprovalLifetime = 10 * time.Minute
 
@@ -45,7 +51,6 @@ const (
 
 // AgentControls is what a cardholder allows one agent.
 type AgentControls struct {
-	Autonomous           bool   `json:"autonomous"`
 	AutoApproveUpToMinor int64  `json:"autoApproveUpToMinor"`
 	TotalLimitMinor      int64  `json:"totalLimitMinor"`
 	Status               string `json:"status"`
@@ -140,9 +145,7 @@ func looser(cur, next *AgentControls) bool {
 	switch {
 	case cur.Status == "PAUSED" && next.Status == "ACTIVE":
 		return true
-	case !cur.Autonomous && next.Autonomous:
-		return true
-	case next.Autonomous && limitLooser(cur.AutoApproveUpToMinor, next.AutoApproveUpToMinor):
+	case limitLooser(cur.AutoApproveUpToMinor, next.AutoApproveUpToMinor):
 		return true
 	case limitLooser(cur.TotalLimitMinor, next.TotalLimitMinor):
 		return true
@@ -382,7 +385,7 @@ func (p *PSP) authorise(m *Mandate, amount int64, merchant, approvalID string) (
 	}
 	mm := p.mand[m.ID]
 	switch {
-	case ac.Autonomous && (ac.AutoApproveUpToMinor == 0 || amount <= ac.AutoApproveUpToMinor):
+	case mm.PurchaseType == "PURCHASE_AUTONOMOUS" && (ac.AutoApproveUpToMinor == 0 || amount <= ac.AutoApproveUpToMinor):
 		p.mu.Unlock()
 		return nil, nil
 	case mm.coversNext && now.Sub(mm.ApprovedAt) <= ApprovalLifetime:

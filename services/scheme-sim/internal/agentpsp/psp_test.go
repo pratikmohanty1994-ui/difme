@@ -128,10 +128,8 @@ func TestAgentPSP(t *testing.T) {
 	if err := p.PasskeyResult(card.Ref, dev.create(o)); err != nil {
 		t.Fatalf("passkey: %v", err)
 	}
-	// the cardholder lets this agent pay on its own (loosening: confirmed with the passkey)
-	confirmControls(t, p, dev, "ch-1", agentID, agentpsp.AgentControls{Autonomous: true})
-	pu.got = nil
-	m, err := p.RequestMandate(agentID, agentpsp.MandateRequest{CardholderID: "ch-1", CardRef: card.Ref, Merchant: "Shop", Limit: "500.00", Currency: "INR", Attended: true})
+	// the agent asks to pay on its own inside the mandate; the cardholder approves that with the passkey
+	m, err := p.RequestMandate(agentID, agentpsp.MandateRequest{CardholderID: "ch-1", CardRef: card.Ref, Merchant: "Shop", Limit: "500.00", Currency: "INR", Autonomous: true})
 	if err != nil || m.Status != "PENDING_APPROVAL" || len(pu.got) != 1 || !strings.Contains(pu.got[0], "/consent/mandate/"+m.ID) {
 		t.Fatalf("mandate request: %v %+v %v", err, m, pu.got)
 	}
@@ -157,30 +155,43 @@ func TestAgentPSP(t *testing.T) {
 	if err != nil || len(code.Value) != 3 || code.Type != "DYNAMIC_CARD_SECURITY_CODE" {
 		t.Fatalf("one-time code: %v %+v", err, code)
 	}
-	// risk alert on an attended purchase, after the approval went stale: push to the cardholder, passkey again
+	// risk alert on an autonomous mandate: the network declines (nobody is there to step up)
 	now = now.Add(vic.StepUpWindow + time.Minute)
 	r.verdict = "ALERT"
-	if _, err := p.RequestCredential(agentID, m.ID, agentpsp.CredentialRequest{Merchant: "Shop", Amount: "20.00"}); !errors.Is(err, agentpsp.ErrStepUp) {
-		t.Fatalf("ALERT: %v", err)
+	if _, err := p.RequestCredential(agentID, m.ID, agentpsp.CredentialRequest{Merchant: "Shop", Amount: "20.00"}); err == nil || errors.Is(err, agentpsp.ErrStepUp) {
+		t.Fatalf("ALERT on an autonomous mandate: %v", err)
 	}
-	if st, _ := p.Mandate(agentID, m.ID); st.Status != "STEP_UP_REQUIRED" || len(pu.got) != 2 {
-		t.Fatalf("after ALERT: %s, pushes %v", st.Status, pu.got)
+	// an attended mandate (the default): each purchase is the cardholder's, pushed and approved with the passkey,
+	// which is also the step-up the network wants for an ALERT
+	ma, _ := p.RequestMandate(agentID, agentpsp.MandateRequest{CardholderID: "ch-1", CardRef: card.Ref, Merchant: "Shop", Limit: "300.00", Currency: "INR"})
+	ao, _ = p.ApprovalOptions(ma.ID)
+	if _, err := p.Approve(ma.ID, dev.get(ao)); err != nil {
+		t.Fatal(err)
 	}
-	ao, _ = p.ApprovalOptions(m.ID)
-	if _, err := p.Approve(m.ID, dev.get(ao)); err != nil {
-		t.Fatalf("step-up approval: %v", err)
+	if _, err := p.RequestCredential(agentID, ma.ID, agentpsp.CredentialRequest{Merchant: "Shop", Amount: "20.00"}); err != nil {
+		t.Fatalf("first attended purchase (the approval is fresh): %v", err)
 	}
-	last, err := p.RequestCredential(agentID, m.ID, agentpsp.CredentialRequest{Merchant: "Shop", Amount: "20.00"})
+	now = now.Add(vic.StepUpWindow + time.Minute)
+	pu.got = nil
+	_, err = p.RequestCredential(agentID, ma.ID, agentpsp.CredentialRequest{Merchant: "Shop", Amount: "30.00"})
+	var ae *agentpsp.ApprovalError
+	if !errors.As(err, &ae) || len(pu.got) != 1 {
+		t.Fatalf("second attended purchase: %v %v", err, pu.got)
+	}
+	po, _ := p.PurchaseOptions(ae.ID)
+	if _, err := p.ApprovePurchase(ae.ID, dev.get(po)); err != nil {
+		t.Fatal(err)
+	}
+	last, err := p.RequestCredential(agentID, ma.ID, agentpsp.CredentialRequest{Merchant: "Shop", Amount: "30.00", ApprovalID: ae.ID})
 	if err != nil {
-		t.Fatalf("after the step-up: %v", err)
+		t.Fatalf("approved purchase under ALERT: %v", err)
 	}
 	// the outcome: APPROVED completes this one-time mandate at the network (VIC); later credentials are refused
-	// (re-approval replaced the network's mandate, so the purchase to confirm is the one after the step-up)
 	if err := p.Confirm(agentID, last.Ref, "APPROVED"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.RequestCredential(agentID, m.ID, agentpsp.CredentialRequest{Merchant: "Shop", Amount: "1.00"}); err == nil {
-		t.Fatal("a credential after the mandate was completed")
+	if _, err := p.RequestCredential(agentID, ma.ID, agentpsp.CredentialRequest{Merchant: "Shop", Amount: "1.00"}); err == nil {
+		t.Fatal("a credential without the cardholder after the mandate was completed")
 	}
 }
 

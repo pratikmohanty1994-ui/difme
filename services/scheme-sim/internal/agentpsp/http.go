@@ -245,7 +245,7 @@ func (p *PSP) Handler() http.Handler {
 		}
 		page(w, pageData{Kind: "mandate", ID: m.ID, Title: title, Button: "Approve with passkey", Lines: []string{
 			"Agent: " + agentName(p, m.AgentID), "Merchant: " + m.Merchant, "Up to: " + money(m.LimitMinor) + " " + m.Currency,
-			"For: " + m.Description, "Until: " + m.Until.Format("2 Jan 2006"), "Each purchase: " + map[string]string{"PURCHASE_HITL": "you confirm in session", "PURCHASE_AUTONOMOUS": "the agent buys within these limits"}[m.PurchaseType]}})
+			"For: " + m.Description, "Until: " + m.Until.Format("2 Jan 2006"), "Each purchase: " + map[string]string{"PURCHASE_HITL": "you approve it with your passkey", "PURCHASE_AUTONOMOUS": "the agent pays on its own within these limits, without asking you"}[m.PurchaseType]}})
 	})
 	mux.HandleFunc("GET /consent/purchase/{id}", func(w http.ResponseWriter, r *http.Request) {
 		a, m, err := p.Approval(r.PathValue("id"))
@@ -268,11 +268,8 @@ func (p *PSP) Handler() http.Handler {
 			lines = append(lines, "Daily limit for all your agents: "+limitText(ch.DailyCapMinor))
 		} else {
 			lines = append(lines, "Agent: "+agentName(p, ch.AgentID), "Status: "+ch.Agent.Status,
-				"Pays on its own: "+map[bool]string{true: "yes", false: "no, you approve each purchase"}[ch.Agent.Autonomous])
-			if ch.Agent.Autonomous {
-				lines = append(lines, "Ask you above: "+limitText(ch.Agent.AutoApproveUpToMinor))
-			}
-			lines = append(lines, "Total it may spend: "+limitText(ch.Agent.TotalLimitMinor))
+				"Pays on its own (autonomous mandates) up to: "+limitText(ch.Agent.AutoApproveUpToMinor)+" per purchase",
+				"Total it may spend: "+limitText(ch.Agent.TotalLimitMinor))
 		}
 		page(w, pageData{Kind: "controls", ID: ch.ID, Title: "Confirm new limits", Button: "Confirm with passkey", Lines: lines})
 	})

@@ -99,12 +99,18 @@ public class Exchange {
     private volatile dev.difme.exchange.rails.AgentPspCredential agentPsp;
 
     /** A partner's mandate at the agent PSP (ADR-030); false when the agent PSP isn't configured. */
-    public boolean registerAgentMandate(long partnerId, String mandateId) {
+    /** Registers a partner's mandate at the agent PSP for ShopBot: null when done, otherwise why not. */
+    public String registerAgentMandate(long partnerId, String mandateId) {
         var a = agentPsp;
-        if (a == null) return false;
+        if (a == null) return "the agent PSP is not configured";
+        String why = a.checkMandate(mandateId);
+        if (why != null) {
+            LOG.infof("agent PSP mandate %s refused for partner %d: %s", mandateId, partnerId, why);
+            return why;
+        }
         a.registerMandate(partnerId, mandateId);
         LOG.infof("agent PSP mandate %s registered for partner %d", mandateId, partnerId);
-        return true;
+        return null;
     }
     @ConfigProperty(name = "difme.exchange.max-auctions") int maxAuctions;
     @ConfigProperty(name = "difme.exchange.bids-per-auction") int bidsPerAuction;

@@ -192,24 +192,21 @@ def shop_stage(o, api, psp, key, ag, ch, card, br, fails):
     form in a browser (one-time code)."""
     import shlex
     code, m = call("POST", f"{api}/v1/mandates", {"cardholderId": ch, "cardRef": card["cardRef"], "merchant": "DIFME shop", "merchantId": "HYPERSWITCH",
-                                                  "description": "kit for the run club", "limit": "1000.00", "currency": "INR", "validDays": 3}, key)
+                                                  "description": "kit for the run club", "limit": "1000.00", "currency": "INR", "validDays": 3,
+                                                  "autonomous": True}, key)
     r = br.open(m.get("consentUrl", "").replace("https://agent-psp.difme.local", psp))
     print(f"  agent-psp: shop mandate {m.get('mandateId')} -> cardholder approves: {r.get('done')}")
     if r.get("done") != "ACTIVE":
         fails.append("shop mandate")
         return
-    # the cardholder lets the agent pay on its own up to INR 200.00 per purchase (loosening: confirmed with the passkey)
+    # an autonomous mandate (the agent pays on its own, approved once with the passkey, as a partner does for ShopBot);
+    # the cardholder caps what it pays unasked at INR 200.00 per purchase (setting a cap tightens: applies at once)
     admin = {"Authorization": "Bearer " + o.admin}
     ctl = f"{api}/v1/cardholders/{ch}/agents/{ag['agentId']}/controls"
-    code, cc = call("PUT", ctl, {"autonomous": True, "autoApproveUpToMinor": 20000}, admin)
-    print(f"  agent-psp: controls: pays on its own up to INR 200.00 -> HTTP {code} {cc.get('status')}")
-    if code == 202 and cc.get("confirmUrl"):
-        r = br.open(cc["confirmUrl"].replace("https://agent-psp.difme.local", psp))
-        print(f"  agent-psp: browser: cardholder confirms the new limits with the passkey -> {r.get('done')}")
-        if r.get("done") != "applied":
-            fails.append("controls confirmation")
-    else:
-        fails.append("controls (no passkey confirmation asked)")
+    code, cc = call("PUT", ctl, {"autoApproveUpToMinor": 20000}, admin)
+    print(f"  agent-psp: shop mandate is {m.get('purchaseType')}; controls: asks above INR 200.00 -> HTTP {code}")
+    if m.get("purchaseType") != "PURCHASE_AUTONOMOUS" or code != 200:
+        fails.append("autonomous mandate / threshold")
     if o.shop_agent:
         cmd = shlex.split(o.shop_agent) + ["-psp-key", ag["apiKey"], "-agent", ag["agentId"], "-mandate", m["mandateId"]]
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
@@ -245,10 +242,10 @@ def shop_stage(o, api, psp, key, ag, ch, card, br, fails):
               f"one-time code -> {res.get('status')}: {str(res.get('text', ''))[:160]}")
         if res.get("status") != "succeeded":
             fails.append("browser agent")
-    controls_stage(o, api, key, ag, ch, m, fails)
+    controls_stage(o, api, psp, key, ag, ch, m, br, fails)
 
 
-def controls_stage(o, api, key, ag, ch, m, fails):
+def controls_stage(o, api, psp, key, ag, ch, m, br, fails):
     """Owner controls that tighten apply at once: above the auto-pay threshold the cardholder is asked; a total for the
     agent; pause. Then the PSP pauses the agent in the network's registry and the merchant refuses its signed requests."""
     import shlex
@@ -259,12 +256,23 @@ def controls_stage(o, api, key, ag, ch, m, fails):
     print(f"  agent-psp: controls: INR 300.00 above the auto-pay threshold -> HTTP {code} {c.get('status')}")
     if code != 202:
         fails.append("threshold")
-    code, cc = call("PUT", ctl, {"autonomous": True, "autoApproveUpToMinor": 20000, "totalLimitMinor": 1}, admin)
+    code, cc = call("PUT", ctl, {"autoApproveUpToMinor": 20000, "totalLimitMinor": 1}, admin)
     code2, c = buy("10.00")
     print(f"  agent-psp: controls: total for the agent lowered (applies at once: HTTP {code}) -> purchase HTTP {code2} {c.get('code')}")
     if code != 200 or code2 != 403 or c.get("code") != "agent_total_limit":
         fails.append("agent total limit")
-    code, cc = call("PUT", ctl, {"autonomous": True, "autoApproveUpToMinor": 20000, "totalLimitMinor": 1, "status": "PAUSED"}, admin)
+    # raising it again loosens: only with the cardholder's passkey
+    code, cc = call("PUT", ctl, {"autoApproveUpToMinor": 20000}, admin)
+    print(f"  agent-psp: controls: remove the total (loosens) -> HTTP {code} {cc.get('status')}")
+    if code == 202 and cc.get("confirmUrl"):
+        r = br.open(cc["confirmUrl"].replace("https://agent-psp.difme.local", psp))
+        code2, c = buy("10.00")
+        print(f"  agent-psp: browser: cardholder confirms with the passkey -> {r.get('done')}; purchase -> HTTP {code2}")
+        if r.get("done") != "applied" or code2 != 200:
+            fails.append("controls confirmation")
+    else:
+        fails.append("loosening without the passkey")
+    code, cc = call("PUT", ctl, {"autoApproveUpToMinor": 20000, "status": "PAUSED"}, admin)
     code2, c = buy("10.00")
     print(f"  agent-psp: controls: paused by the cardholder (HTTP {code}) -> purchase HTTP {code2} {c.get('code')}")
     if code2 != 403 or c.get("code") != "agent_paused":

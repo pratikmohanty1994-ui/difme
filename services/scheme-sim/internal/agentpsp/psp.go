@@ -385,7 +385,8 @@ type MandateRequest struct {
 	Limit        string `json:"limit"` // major units, e.g. "500.00"
 	Currency     string `json:"currency"`
 	ValidDays    int    `json:"validDays"`
-	Attended     bool   `json:"attended"` // the cardholder confirms each purchase in session (HITL)
+	Autonomous   bool   `json:"autonomous"` // the agent asks to pay on its own inside the mandate (the cardholder sees and approves that)
+	Attended     bool   `json:"attended"`   // kept for older callers: attended is the default anyway
 }
 
 // RequestMandate records a mandate awaiting the cardholder's approval and tells the cardholder (push).
@@ -404,9 +405,9 @@ func (p *PSP) RequestMandate(agentID string, q MandateRequest) (*Mandate, error)
 	if q.ValidDays <= 0 || q.ValidDays > 365 {
 		q.ValidDays = 7
 	}
-	pt := "PURCHASE_AUTONOMOUS"
-	if q.Attended {
-		pt = "PURCHASE_HITL"
+	pt := "PURCHASE_HITL" // paying on its own is off unless asked for and approved
+	if q.Autonomous && !q.Attended {
+		pt = "PURCHASE_AUTONOMOUS"
 	}
 	m := &Mandate{ID: newID("mdt_"), AgentID: agentID, CardholderID: q.CardholderID, CardRef: q.CardRef, Merchant: q.Merchant,
 		MerchantID: q.MerchantID, Description: q.Description, LimitMinor: limit, Currency: strings.ToUpper(q.Currency), PurchaseType: pt,
@@ -414,7 +415,11 @@ func (p *PSP) RequestMandate(agentID string, q MandateRequest) (*Mandate, error)
 	p.mu.Lock()
 	p.mand[m.ID] = m
 	p.mu.Unlock()
-	p.cfg.Notify(m.CardholderID, fmt.Sprintf("Approve %s paying up to %s %s at %s", agentName(p, agentID), q.Limit, m.Currency, m.Merchant), p.ConsentURL(m.ID))
+	how := "you approve each purchase"
+	if pt == "PURCHASE_AUTONOMOUS" {
+		how = "paying on its own"
+	}
+	p.cfg.Notify(m.CardholderID, fmt.Sprintf("Approve %s paying up to %s %s at %s (%s)", agentName(p, agentID), q.Limit, m.Currency, m.Merchant, how), p.ConsentURL(m.ID))
 	return m, nil
 }
 
