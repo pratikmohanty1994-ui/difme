@@ -90,6 +90,9 @@ def main():
     a.add_argument("--hs-admin")
     a.add_argument("--merchant-account", default="difme_marketplace")
     a.add_argument("--pan", default="4375510000000015")
+    a.add_argument("--shop-agent", help="command (prefix) that runs shop-agent; -psp-key, -agent and -mandate are appended")
+    a.add_argument("--shop-browser", help="DIFME shop as the browser reaches it (card form), e.g. http://shop.difme.local:18312")
+    a.add_argument("--scheme-api", help="the card network as this script reaches it (the browser agent registers its key)")
     o = a.parse_args()
     psp = o.psp.rstrip("/")
     api = (o.api or o.psp).rstrip("/")
@@ -168,10 +171,60 @@ def main():
         print(f"  agent-psp: browser: cardholder re-approves (step-up path) with the same passkey -> {r.get('done')}, passkeys {r.get('passkeys')}")
         if r.get("done") != "ACTIVE":
             fails.append("re-approval")
+        if o.shop_agent or o.shop_browser:
+            shop_stage(o, api, psp, key, ag, ch, card, br, fails)
     finally:
         br.close()
     print(f"  agent-psp: {'ok' if not fails else 'FAILED (informational): ' + ', '.join(fails)}")
     return 0
+
+
+def shop_stage(o, api, psp, key, ag, ch, card, br, fails):
+    """ADR-030 steps 5-6: agents buying at DIFME shop inside a second mandate: UCP, ACP, MPP (shop-agent) and the card
+    form in a browser (one-time code)."""
+    import shlex
+    code, m = call("POST", f"{api}/v1/mandates", {"cardholderId": ch, "cardRef": card["cardRef"], "merchant": "DIFME shop", "merchantId": "HYPERSWITCH",
+                                                  "description": "kit for the run club", "limit": "1000.00", "currency": "INR", "validDays": 3}, key)
+    r = br.open(m.get("consentUrl", "").replace("https://agent-psp.difme.local", psp))
+    print(f"  agent-psp: shop mandate {m.get('mandateId')} -> cardholder approves: {r.get('done')}")
+    if r.get("done") != "ACTIVE":
+        fails.append("shop mandate")
+        return
+    if o.shop_agent:
+        cmd = shlex.split(o.shop_agent) + ["-psp-key", ag["apiKey"], "-agent", ag["agentId"], "-mandate", m["mandateId"]]
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=180)
+        for line in p.stdout.splitlines():
+            try:
+                j = json.loads(line)
+            except ValueError:
+                continue
+            print("  agent-psp: shop-agent: " + ", ".join(f"{k}={v}" for k, v in j.items() if v not in (None, ""))[:300])
+        if p.returncode != 0:
+            fails.append("shop-agent (UCP/ACP/MPP)")
+            if p.stderr.strip():
+                print("    " + p.stderr.strip()[-300:])
+    if o.shop_browser and o.scheme_api:
+        code, c = call("POST", f"{api}/v1/mandates/{m['mandateId']}/credentials", {"merchant": "DIFME shop", "merchantId": "HYPERSWITCH", "amount": "25.00",
+                                                                                   "channel": "browser"}, key)
+        if code != 200:
+            print(f"  agent-psp: browser agent: no one-time code ({code} {c})")
+            fails.append("browser agent")
+            return
+        job = {"agentId": ag["agentId"], "url": o.shop_browser.rstrip("/") + "/checkout?item=bottle-750",
+               "card": {"number": c["token"], "exp_month": c["tokenExpirationMonth"], "exp_year": c["tokenExpirationYear"], "cvc": c["oneTimeCode"], "name": "Agent Buyer"}}
+        args = ["node", os.path.join(HERE, "browser", "agent.mjs")]
+        for h in o.host:
+            args += ["--host", h]
+        p = subprocess.run(args, input=json.dumps(job) + "\n", capture_output=True, text=True, timeout=120, cwd=os.path.join(HERE, "browser"),
+                           env={**os.environ, "SCHEME_URL": o.scheme_api.rstrip("/")})
+        try:
+            res = json.loads(p.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            res = {"status": "error", "text": (p.stderr or p.stdout)[-300:]}
+        print(f"  agent-psp: browser agent (Chromium, Web Bot Auth, {res.get('signedRequests')} signed requests) pays on the card form with the "
+              f"one-time code -> {res.get('status')}: {str(res.get('text', ''))[:160]}")
+        if res.get("status") != "succeeded":
+            fails.append("browser agent")
 
 
 def charge(o, c):

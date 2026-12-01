@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // Handler is the PSP's HTTP API:
@@ -103,6 +104,53 @@ func (p *PSP) Handler() http.Handler {
 			v["cryptogram"] = c.Value
 		}
 		reply(w, 200, v, nil)
+	}))
+	// ACP delegate payment (Agentic Commerce Protocol): the agent asks for a payment credential bound to an allowance
+	// (max amount, currency, merchant, checkout session, expiry) inside one of its mandates (mandate_id: DIFME); the
+	// answer carries the allowance-bound network credential the agent hands to the merchant.
+	mux.HandleFunc("POST /agentic_commerce/delegate_payment", agentOnly(func(w http.ResponseWriter, r *http.Request, a string) {
+		var q struct {
+			MandateID string `json:"mandate_id"`
+			Allowance struct {
+				Reason            string `json:"reason"`
+				MaxAmount         int64  `json:"max_amount"` // minor units
+				Currency          string `json:"currency"`
+				CheckoutSessionID string `json:"checkout_session_id"`
+				MerchantID        string `json:"merchant_id"`
+				MerchantName      string `json:"merchant_name"`
+				ExpiresAt         string `json:"expires_at"`
+			} `json:"allowance"`
+			Metadata map[string]any `json:"metadata"`
+		}
+		if !decode(w, r, &q) {
+			return
+		}
+		al := q.Allowance
+		if q.MandateID == "" || al.MaxAmount <= 0 || al.MerchantName == "" {
+			reply(w, 400, nil, fmt.Errorf("%w: mandate_id and allowance.max_amount, merchant_name", ErrInvalidInput))
+			return
+		}
+		m, err := p.Mandate(a, q.MandateID)
+		if err != nil {
+			reply(w, 0, nil, err)
+			return
+		}
+		if al.Currency != "" && !strings.EqualFold(al.Currency, m.Currency) {
+			reply(w, 400, nil, fmt.Errorf("%w: allowance currency is not the mandate's", ErrInvalidInput))
+			return
+		}
+		c, err := p.RequestCredential(a, q.MandateID, CredentialRequest{Merchant: al.MerchantName, MerchantID: al.MerchantID, Amount: money(al.MaxAmount), Channel: "api"})
+		if errors.Is(err, ErrStepUp) {
+			reply(w, 409, map[string]any{"error": err.Error(), "status": "STEP_UP_REQUIRED", "consentUrl": p.ConsentURL(q.MandateID)}, nil)
+			return
+		}
+		if err != nil {
+			reply(w, 0, nil, err)
+			return
+		}
+		reply(w, 201, map[string]any{"id": c.Ref, "created": time.Now().UTC().Format(time.RFC3339), "metadata": q.Metadata,
+			"allowance": al, "payment_method": map[string]any{"type": "network_token", "token": c.Token, "exp_month": c.ExpMonth,
+				"exp_year": c.ExpYear, "cryptogram": c.Value, "eci": c.ECI, "display_last4": c.Last4}}, nil)
 	}))
 	mux.HandleFunc("POST /v1/credentials/{ref}/confirmation", agentOnly(func(w http.ResponseWriter, r *http.Request, a string) {
 		var q struct{ Status string }

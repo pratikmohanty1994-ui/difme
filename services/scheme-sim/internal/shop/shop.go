@@ -1,0 +1,457 @@
+// Package shop is "DIFME shop", a demo merchant for agentic commerce (ADR-030 steps 5 and 6). It takes payments the
+// three ways AI agents buy, every agent request signed (RFC 9421 / Web Bot Auth, checked against the card network's
+// agent registry), and charges through the merchant's PSP (Hyperswitch) as an ordinary card payment:
+//
+//   - UCP checkout (API agents): GET /.well-known/ucp, POST /ucp/checkout-sessions, GET|PUT …/{id},
+//     POST …/{id}/complete with a network-token instrument from the agent's credential provider (DIFME's agent PSP).
+//   - MPP (HTTP 402, machine payments): GET /api/insights answers 402 with a Payment challenge; the agent retries with
+//     "Authorization: Payment <credential>" (a network token and cryptogram), the shop charges and answers 200 with
+//     a Payment-Receipt.
+//   - Card form (browser agents): GET /checkout renders a card form; the agent types the network token, its expiry and
+//     the one-time 3-digit code its PSP got from the network; POST /checkout/pay charges it.
+//
+// Orders and sessions are in memory.
+package shop
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"html/template"
+	"io"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/webbotauth"
+)
+
+type Item struct {
+	ID, Title string
+	Price     int64 // minor units, INR
+}
+
+var Catalog = []Item{{"shoes-run-01", "Running shoes", 12500}, {"socks-03", "Running socks (3 pairs)", 4000}, {"bottle-750", "Steel bottle 750 ml", 2500}}
+
+func item(id string) (Item, bool) {
+	for _, i := range Catalog {
+		if i.ID == id {
+			return i, true
+		}
+	}
+	return Item{}, false
+}
+
+type Config struct {
+	PublicURL string // e.g. http://shop.difme.local:18312
+	Name      string // the merchant name agents' mandates name ("DIFME shop")
+	PSP       *Hyperswitch
+	Verifier  *webbotauth.Verifier
+	// RequireAgentSignature refuses unsigned requests on the agent endpoints (UCP, MPP); the card form is for people
+	// too, so there a signature is checked when present and recorded.
+	RequireAgentSignature bool
+}
+
+type line struct {
+	Item     Item `json:"item"`
+	Quantity int  `json:"quantity"`
+}
+
+type session struct {
+	ID, Status, Agent, OrderID, Payment string
+	Lines                               []line
+	Created                             time.Time
+}
+
+func (s *session) total() int64 {
+	var t int64
+	for _, l := range s.Lines {
+		t += l.Item.Price * int64(l.Quantity)
+	}
+	return t
+}
+
+type Shop struct {
+	cfg  Config
+	mu   sync.Mutex
+	sess map[string]*session
+	mpp  map[string]int64 // open 402 challenges: id -> amount
+}
+
+func New(cfg Config) *Shop {
+	if cfg.Name == "" {
+		cfg.Name = "DIFME shop"
+	}
+	return &Shop{cfg: cfg, sess: map[string]*session{}, mpp: map[string]int64{}}
+}
+
+func rid(p string) string {
+	b := make([]byte, 10)
+	_, _ = rand.Read(b)
+	return p + hex.EncodeToString(b)
+}
+
+func money(m int64) string { return fmt.Sprintf("%d.%02d", m/100, m%100) }
+
+// agent checks the request's agent signature: ("", nil) when unsigned and not required.
+func (s *Shop) agent(r *http.Request, required bool) (string, error) {
+	if s.cfg.Verifier == nil {
+		return "", nil
+	}
+	signed, id, tag, err := s.cfg.Verifier.Verify(r)
+	switch {
+	case err != nil:
+		return "", fmt.Errorf("agent signature: %w", err)
+	case !signed && required:
+		return "", fmt.Errorf("agent signature required (RFC 9421 / Web Bot Auth)")
+	case signed:
+		slog.Info("shop: agent request verified", "agent", id, "tag", tag, "path", r.URL.Path)
+	}
+	return id, nil
+}
+
+func (s *Shop) view(se *session) map[string]any {
+	lines := []map[string]any{}
+	for i, l := range se.Lines {
+		lines = append(lines, map[string]any{"id": fmt.Sprintf("li_%d", i+1), "item": map[string]any{"id": l.Item.ID, "title": l.Item.Title, "price": l.Item.Price},
+			"quantity": l.Quantity, "totals": []any{map[string]any{"type": "subtotal", "amount": l.Item.Price * int64(l.Quantity)}}})
+	}
+	v := map[string]any{"id": se.ID, "status": se.Status, "currency": "INR", "line_items": lines,
+		"totals": []any{map[string]any{"type": "total", "amount": se.total()}}, "merchant": map[string]any{"name": s.cfg.Name, "id": "HYPERSWITCH"},
+		"payment": map[string]any{"handlers": []any{s.handler()}}}
+	if se.OrderID != "" {
+		v["order"] = map[string]any{"id": se.OrderID, "payment_id": se.Payment}
+	}
+	return v
+}
+
+// handler is the shop's UCP payment handler: network tokens from the buyer's agentic credential provider.
+func (s *Shop) handler() map[string]any {
+	return map[string]any{"id": "difme.network_token", "name": "Network token (agentic credential)", "version": "2026-01-01",
+		"config": map[string]any{"networks": []string{"visa"}, "requires": []string{"token", "exp_month", "exp_year", "cryptogram"}}}
+}
+
+func (s *Shop) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
+	mux.HandleFunc("GET /.well-known/ucp", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]any{"ucp": map[string]any{"version": "2026-01-01",
+			"services":     map[string]any{"dev.ucp.shopping": map[string]any{"version": "2026-01-01", "rest": map[string]any{"endpoint": strings.TrimSuffix(s.cfg.PublicURL, "/") + "/ucp"}}},
+			"capabilities": []any{map[string]any{"name": "dev.ucp.shopping.checkout", "version": "2026-01-01"}}},
+			"payment": map[string]any{"handlers": []any{s.handler()}},
+			"signing": map[string]any{"agents": "RFC 9421 Web Bot Auth required; keys from the card network's agent registry"}})
+	})
+	mux.HandleFunc("POST /ucp/checkout-sessions", func(w http.ResponseWriter, r *http.Request) {
+		a, err := s.agent(r, s.cfg.RequireAgentSignature)
+		if err != nil {
+			writeJSON(w, 401, map[string]string{"error": err.Error()})
+			return
+		}
+		var q struct {
+			LineItems []struct {
+				Item     struct{ ID string } `json:"item"`
+				Quantity int                 `json:"quantity"`
+			} `json:"line_items"`
+		}
+		if json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&q) != nil || len(q.LineItems) == 0 {
+			writeJSON(w, 400, map[string]string{"error": "line_items required"})
+			return
+		}
+		se := &session{ID: rid("cs_"), Status: "ready_for_complete", Agent: a, Created: time.Now()}
+		for _, li := range q.LineItems {
+			it, ok := item(li.Item.ID)
+			if !ok || li.Quantity <= 0 || li.Quantity > 10 {
+				writeJSON(w, 400, map[string]string{"error": "unknown item or quantity: " + li.Item.ID})
+				return
+			}
+			se.Lines = append(se.Lines, line{Item: it, Quantity: li.Quantity})
+		}
+		s.mu.Lock()
+		s.sess[se.ID] = se
+		v := s.view(se)
+		s.mu.Unlock()
+		writeJSON(w, 201, v)
+	})
+	mux.HandleFunc("GET /ucp/checkout-sessions/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if _, err := s.agent(r, s.cfg.RequireAgentSignature); err != nil {
+			writeJSON(w, 401, map[string]string{"error": err.Error()})
+			return
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		se, ok := s.sess[r.PathValue("id")]
+		if !ok {
+			writeJSON(w, 404, map[string]string{"error": "no such checkout"})
+			return
+		}
+		writeJSON(w, 200, s.view(se))
+	})
+	mux.HandleFunc("POST /ucp/checkout-sessions/{id}/complete", func(w http.ResponseWriter, r *http.Request) {
+		a, err := s.agent(r, s.cfg.RequireAgentSignature)
+		if err != nil {
+			writeJSON(w, 401, map[string]string{"error": err.Error()})
+			return
+		}
+		var q struct {
+			Payment struct {
+				HandlerID  string     `json:"handler_id"`
+				Credential Credential `json:"credential"`
+			} `json:"payment_data"`
+		}
+		if json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&q) != nil || q.Payment.HandlerID != "difme.network_token" {
+			writeJSON(w, 400, map[string]string{"error": "payment_data with handler_id difme.network_token required"})
+			return
+		}
+		s.mu.Lock()
+		se, ok := s.sess[r.PathValue("id")]
+		if ok && se.Status != "ready_for_complete" {
+			ok = false
+		}
+		var total int64
+		if ok {
+			se.Status, total = "complete_in_progress", se.total()
+		}
+		s.mu.Unlock()
+		if !ok {
+			writeJSON(w, 409, map[string]string{"error": "checkout not ready (unknown, completed or in progress)"})
+			return
+		}
+		pay, err := s.cfg.PSP.ChargeNetworkToken(total, "INR", q.Payment.Credential, "UCP checkout "+r.PathValue("id")+" agent "+a)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if err != nil {
+			se.Status = "ready_for_complete"
+			writeJSON(w, 402, map[string]any{"error": err.Error(), "checkout": s.view(se)})
+			return
+		}
+		se.Status, se.OrderID, se.Payment = "completed", rid("ord_"), pay
+		slog.Info("shop: UCP order", "order", se.OrderID, "agent", a, "amount", total, "payment", pay)
+		writeJSON(w, 200, s.view(se))
+	})
+	mux.HandleFunc("GET /api/insights", s.mppResource)
+	mux.HandleFunc("GET /checkout", s.checkoutPage)
+	mux.HandleFunc("POST /checkout/pay", s.checkoutPay)
+	return mux
+}
+
+// --- MPP (HTTP 402) ---
+
+const insightsPrice = 2500 // INR 25.00 per report
+
+// mppResource is a paid API resource. Without a payment: 402 with a Payment challenge (WWW-Authenticate: Payment id,
+// realm, method "card", intent "charge", request = base64url JSON {amount, currency, recipient}). With
+// "Authorization: Payment <base64url JSON {challenge, source: {type: network_token, token, exp_month, exp_year,
+// cryptogram, eci}}>": the shop charges the challenge's amount and answers with the resource and a Payment-Receipt.
+func (s *Shop) mppResource(w http.ResponseWriter, r *http.Request) {
+	a, err := s.agent(r, s.cfg.RequireAgentSignature)
+	if err != nil {
+		writeJSON(w, 401, map[string]string{"error": err.Error()})
+		return
+	}
+	auth := r.Header.Get("Authorization")
+	if !strings.HasPrefix(auth, "Payment ") {
+		id := rid("ch_")
+		s.mu.Lock()
+		s.mpp[id] = insightsPrice
+		s.mu.Unlock()
+		req, _ := json.Marshal(map[string]any{"amount": money(insightsPrice), "currency": "INR", "recipient": s.cfg.Name, "description": "Market insights report"})
+		w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Payment id="%s", realm="%s", method="card", intent="charge", request="%s"`, id, s.cfg.PublicURL,
+			base64.RawURLEncoding.EncodeToString(req)))
+		writeJSON(w, 402, map[string]any{"error": "payment required", "challenge": id})
+		return
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(strings.TrimPrefix(auth, "Payment "), "="))
+	var cred struct {
+		Challenge string     `json:"challenge"`
+		Source    Credential `json:"source"`
+	}
+	if err != nil || json.Unmarshal(raw, &cred) != nil {
+		writeJSON(w, 400, map[string]string{"error": "Authorization: Payment <base64url JSON credential>"})
+		return
+	}
+	s.mu.Lock()
+	amt, ok := s.mpp[cred.Challenge]
+	delete(s.mpp, cred.Challenge)
+	s.mu.Unlock()
+	if !ok {
+		writeJSON(w, 402, map[string]string{"error": "unknown or used challenge"})
+		return
+	}
+	pay, err := s.cfg.PSP.ChargeNetworkToken(amt, "INR", cred.Source, "MPP "+cred.Challenge+" agent "+a)
+	if err != nil {
+		writeJSON(w, 402, map[string]string{"error": err.Error()})
+		return
+	}
+	rc, _ := json.Marshal(map[string]any{"challenge": cred.Challenge, "status": "success", "reference": pay, "amount": money(amt), "currency": "INR",
+		"timestamp": time.Now().UTC().Format(time.RFC3339)})
+	w.Header().Set("Payment-Receipt", base64.RawURLEncoding.EncodeToString(rc))
+	slog.Info("shop: MPP payment", "challenge", cred.Challenge, "agent", a, "payment", pay)
+	writeJSON(w, 200, map[string]any{"report": "INR card spend up 4% week on week (demo data)", "paid": money(amt)})
+}
+
+// --- card form (browser agents) ---
+
+var checkoutForm = template.Must(template.New("c").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Checkout · {{.Shop}}</title>
+<style>body{font:16px system-ui,sans-serif;margin:16px;max-width:420px}input,button{font:inherit;padding:8px;width:100%;margin:4px 0;box-sizing:border-box}
+#result{font-weight:600}</style></head><body>
+{{if .Result}}<h1>{{.Shop}}</h1><p id="result" data-status="{{.Status}}">{{.Result}}</p>
+{{else}}<h1>{{.Shop}}</h1><p>{{.Title}} · INR {{.Amount}}</p>
+<form method="post" action="/checkout/pay"><input type="hidden" name="item" value="{{.Item}}">
+<label>Name on card<input name="name" autocomplete="cc-name"></label>
+<label>Card number<input name="number" inputmode="numeric" autocomplete="cc-number"></label>
+<label>Expiry month (MM)<input name="exp_month" inputmode="numeric" autocomplete="cc-exp-month"></label>
+<label>Expiry year (YYYY)<input name="exp_year" inputmode="numeric" autocomplete="cc-exp-year"></label>
+<label>Security code<input name="cvc" inputmode="numeric" autocomplete="cc-csc"></label>
+<button id="pay">Pay INR {{.Amount}}</button></form>{{end}}
+</body></html>`))
+
+func (s *Shop) checkoutPage(w http.ResponseWriter, r *http.Request) {
+	if _, err := s.agent(r, false); err != nil {
+		http.Error(w, err.Error(), 401)
+		return
+	}
+	it, ok := item(r.URL.Query().Get("item"))
+	if !ok {
+		it = Catalog[0]
+	}
+	w.Header().Set("content-type", "text/html; charset=utf-8")
+	_ = checkoutForm.Execute(w, map[string]any{"Shop": s.cfg.Name, "Item": it.ID, "Title": it.Title, "Amount": money(it.Price)})
+}
+
+func (s *Shop) checkoutPay(w http.ResponseWriter, r *http.Request) {
+	a, err := s.agent(r, false)
+	if err != nil {
+		http.Error(w, err.Error(), 401)
+		return
+	}
+	_ = r.ParseForm()
+	it, ok := item(r.PostFormValue("item"))
+	status, msg := "failed", ""
+	if !ok {
+		msg = "unknown item"
+	} else if pay, err := s.cfg.PSP.ChargeCard(it.Price, "INR", r.PostFormValue("number"), r.PostFormValue("exp_month"), r.PostFormValue("exp_year"),
+		r.PostFormValue("cvc"), r.PostFormValue("name"), "card form "+it.ID+" agent "+a); err != nil {
+		msg = "Payment failed: " + err.Error()
+	} else {
+		status, msg = "succeeded", "Paid INR "+money(it.Price)+" ("+pay+"). Thank you!"
+		slog.Info("shop: card-form order", "item", it.ID, "agent", a, "payment", pay)
+	}
+	w.Header().Set("content-type", "text/html; charset=utf-8")
+	_ = checkoutForm.Execute(w, map[string]any{"Shop": s.cfg.Name, "Result": msg, "Status": status})
+}
+
+// --- the merchant's PSP (Hyperswitch) ---
+
+// Credential is a network-token credential as agents present it.
+type Credential struct {
+	Type       string `json:"type"` // network_token
+	Token      string `json:"token"`
+	ExpMonth   string `json:"exp_month"`
+	ExpYear    string `json:"exp_year"`
+	Cryptogram string `json:"cryptogram"`
+	ECI        string `json:"eci"`
+}
+
+// Hyperswitch charges for the shop under merchant account Merchant (its own API key, made once with the admin key).
+type Hyperswitch struct {
+	URL, AdminKey, Merchant string
+	HTTP                    *http.Client
+	mu                      sync.Mutex
+	key                     string
+}
+
+func (h *Hyperswitch) call(method, path string, body any, hdr map[string]string) (int, map[string]any, error) {
+	b, _ := json.Marshal(body)
+	req, _ := http.NewRequest(method, strings.TrimSuffix(h.URL, "/")+path, bytes.NewReader(b))
+	req.Header.Set("Content-Type", "application/json")
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	r, err := h.HTTP.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer r.Body.Close()
+	var out map[string]any
+	_ = json.NewDecoder(r.Body).Decode(&out)
+	return r.StatusCode, out, nil
+}
+
+func (h *Hyperswitch) apiKey() (string, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.key != "" {
+		return h.key, nil
+	}
+	code, out, err := h.call("POST", "/api_keys/"+h.Merchant, map[string]any{"name": "difme-shop", "expiration": "never"}, map[string]string{"Authorization": "admin-api-key=" + h.AdminKey})
+	if err != nil {
+		return "", err
+	}
+	k, _ := out["api_key"].(string)
+	if k == "" {
+		return "", fmt.Errorf("no Hyperswitch API key for %s (HTTP %d)", h.Merchant, code)
+	}
+	h.key = k
+	return k, nil
+}
+
+func (h *Hyperswitch) pay(body map[string]any) (string, error) {
+	k, err := h.apiKey()
+	if err != nil {
+		return "", err
+	}
+	code, out, err := h.call("POST", "/payments", body, map[string]string{"api-key": k})
+	if err != nil {
+		return "", err
+	}
+	if code != 200 || out["status"] != "succeeded" {
+		return "", fmt.Errorf("Hyperswitch HTTP %d %v %v", code, out["status"], firstOf(out, "error_message", "error"))
+	}
+	id, _ := out["payment_id"].(string)
+	return id, nil
+}
+
+func firstOf(m map[string]any, ks ...string) any {
+	for _, k := range ks {
+		if v, ok := m[k]; ok && v != nil {
+			return v
+		}
+	}
+	return ""
+}
+
+// ChargeNetworkToken charges a network token with its cryptogram (payment_method network_token).
+func (h *Hyperswitch) ChargeNetworkToken(amount int64, currency string, c Credential, description string) (string, error) {
+	if c.Token == "" || c.Cryptogram == "" {
+		return "", fmt.Errorf("credential needs token and cryptogram")
+	}
+	return h.pay(map[string]any{"amount": amount, "currency": currency, "confirm": true, "capture_method": "automatic", "payment_method": "network_token",
+		"payment_method_type": "network_token", "authentication_type": "no_three_ds", "description": description,
+		"payment_method_data": map[string]any{"network_token": map[string]any{"network_token": c.Token, "token_exp_month": c.ExpMonth,
+			"token_exp_year": c.ExpYear, "token_cryptogram": c.Cryptogram, "eci": c.ECI}}})
+}
+
+// ChargeCard charges what was typed into the card form (a card, or an agent's network token with its one-time code).
+func (h *Hyperswitch) ChargeCard(amount int64, currency, number, expMonth, expYear, cvc, name, description string) (string, error) {
+	number = strings.ReplaceAll(number, " ", "")
+	if _, err := strconv.ParseUint(number, 10, 64); err != nil || len(number) < 12 {
+		return "", fmt.Errorf("card number")
+	}
+	return h.pay(map[string]any{"amount": amount, "currency": currency, "confirm": true, "capture_method": "automatic", "payment_method": "card",
+		"payment_method_type": "credit", "authentication_type": "no_three_ds", "description": description,
+		"payment_method_data": map[string]any{"card": map[string]any{"card_number": number, "card_exp_month": expMonth, "card_exp_year": expYear,
+			"card_holder_name": name, "card_cvc": cvc}}})
+}
+
+func writeJSON(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("content-type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
