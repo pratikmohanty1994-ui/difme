@@ -1,0 +1,42 @@
+# The buying partners' agents hosted inside DIFME (closed loop; ADR-031, services/scheme-sim cmd/partner-agent): one
+# agent identity per partner at the agent PSP, each with its own autonomous mandate; the agents' PSP keys are sealed by
+# the security module (partner-agent-vault, reachable only by this service account). OME (exchange-svc) asks it for one
+# credential per awarded purchase and never holds a partner agent's key. In production a partner runs its own agent
+# (open loop) and OME sends it the purchase order instead. State in memory (development and verification).
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: partner-agent }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: partner-agent, labels: { app: partner-agent } }
+spec:
+  replicas: 1                       # the partners' agents live in this process
+  selector: { matchLabels: { app: partner-agent } }
+  template:
+    metadata: { labels: { app: partner-agent, difme/team: rails, business.metric: agent-payments } }
+    spec:
+      serviceAccountName: partner-agent
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: partner-agent
+          image: ghcr.io/pratikmohanty1994-ui/difme-scheme-sim:0.1.0
+          command: [/usr/local/bin/partner-agent]
+          env:
+            - { name: AGENT_PSP_URL, value: "http://agent-psp.rails.svc:8080" }
+            - { name: HSM_URL, value: "http://hsm.rails.svc:8700" }
+            - { name: PARTNER_APP_TOKEN, valueFrom: { secretKeyRef: { name: partner-agent, key: partner-app-token } } }
+          ports: [{ name: http, containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 10 }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { memory: 64Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: partner-agent }
+spec:
+  selector: { app: partner-agent }
+  ports: [{ name: http, port: 8080 }]
+# Callers are not restricted by the mesh yet, like the agent PSP's API (ADR-031 rule 4: per-entity namespaces and
+# policies are an open gap); the partner-app calls need PARTNER_APP_TOKEN.

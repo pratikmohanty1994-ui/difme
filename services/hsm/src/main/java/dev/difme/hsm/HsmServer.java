@@ -246,9 +246,13 @@ public final class HsmServer {
             // ADR-030: the card network's signature on agent credentials (PS256, key vic-sign); only the scheme simulator
             // reaches this path (AuthorizationPolicy hsm-callers), so no other card caller can sign as the network
             case "/v1/vic/sign" -> out.put("signature", ISOUtil.hexString(hsm.signPs256(keys.rsa("vic-sign"), h(in, "data"))));
-            case "/v1/data/encrypt" -> out.put("ciphertext", ISOUtil.hexString(hsm.aesGcm(keys.aes(in.getOrDefault("key", "card-vault")), true,
+            // ADR-031: the buying partners' agents seal their agent PSP keys (AES-GCM, aad = partner) with their own key,
+            // only through these paths (AuthorizationPolicy: partner-agent only); /v1/data/* refuses it
+            case "/v1/partner-agent/seal" -> out.put("ciphertext", ISOUtil.hexString(hsm.aesGcm(keys.aes("partner-agent-vault"), true, h(in, "data"), h(in, "aad"))));
+            case "/v1/partner-agent/open" -> out.put("data", ISOUtil.hexString(hsm.aesGcm(keys.aes("partner-agent-vault"), false, h(in, "ciphertext"), h(in, "aad"))));
+            case "/v1/data/encrypt" -> out.put("ciphertext", ISOUtil.hexString(hsm.aesGcm(keys.aes(dataKey(in)), true,
                     h(in, "data"), in.containsKey("aad") ? h(in, "aad") : null)));
-            case "/v1/data/decrypt" -> out.put("data", ISOUtil.hexString(hsm.aesGcm(keys.aes(in.getOrDefault("key", "card-vault")), false,
+            case "/v1/data/decrypt" -> out.put("data", ISOUtil.hexString(hsm.aesGcm(keys.aes(dataKey(in)), false,
                     h(in, "ciphertext"), in.containsKey("aad") ? h(in, "aad") : null)));
             case "/v1/rsa/decrypt" -> {
                 if (in.getOrDefault("key", "nts-jwe").startsWith("agent-psp-")) throw new IllegalArgumentException("agent PSP keys only through /v1/agent-psp/*");
@@ -289,6 +293,13 @@ public final class HsmServer {
             }
         }
         return out;
+    }
+
+    /** The AES key of /v1/data/*: card-vault by default; never another entity's own key (partner-agent-vault). */
+    private static String dataKey(Map<String, String> in) {
+        String k = in.getOrDefault("key", "card-vault");
+        if (k.startsWith("partner-agent-")) throw new IllegalArgumentException("partner agent keys only through /v1/partner-agent/*");
+        return k;
     }
 
     private static final Pattern ILP = Pattern.compile("/v1/ilp/([a-z0-9][a-z0-9-]{0,30})/hmac");

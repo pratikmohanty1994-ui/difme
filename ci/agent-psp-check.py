@@ -93,6 +93,8 @@ def main():
     a.add_argument("--shop-agent", help="command (prefix) that runs shop-agent; -psp-key, -agent and -mandate are appended")
     a.add_argument("--shop-browser", help="DIFME shop as the browser reaches it (card form), e.g. http://shop.difme.local:18312")
     a.add_argument("--scheme-api", help="the card network as this script reaches it (the browser agent registers its key)")
+    a.add_argument("--partner-agent", help="the buying partners' agents module (ADR-031) as this script reaches it")
+    a.add_argument("--partner-app-token", help="the partner app's token for partner-agent mandate requests")
     o = a.parse_args()
     psp = o.psp.rstrip("/")
     api = (o.api or o.psp).rstrip("/")
@@ -181,10 +183,58 @@ def main():
             fails.append("re-approval")
         if o.shop_agent or o.shop_browser:
             shop_stage(o, api, psp, key, ag, ch, card, br, fails)
+        if o.partner_agent:
+            partner_stage(o, api, psp, br, fails)
     finally:
         br.close()
     print(f"  agent-psp: {'ok' if not fails else 'FAILED (informational): ' + ', '.join(fails)}")
     return 0
+
+
+def partner_stage(o, api, psp, br, fails):
+    """ADR-031: each buying partner's agent is its own identity at the agent PSP (enrolled through the partner-agent
+    module, its key sealed by the security module, never answered), with its own standing autonomous mandate for a list
+    of merchants and no address; OME asks the partner's agent for one credential per awarded purchase."""
+    pa = o.partner_agent.rstrip("/")
+    ids = {}
+    for pid in ("9000001", "9000002"):
+        code, a = call("POST", f"{pa}/v1/partners/{pid}/agent", {"name": f"Partner {pid} buying agent"}, {"Authorization": "Bearer " + o.admin})
+        ids[pid] = a.get("agentId")
+        print(f"  partner-agent: partner {pid} enrols its own agent at the PSP -> HTTP {code} {a.get('agentId')} (key in answer: {'apiKey' in a})")
+        if code != 201 or "apiKey" in a:
+            fails.append("partner agent enrolment")
+            return
+    if ids["9000001"] == ids["9000002"]:
+        fails.append("partner agents share an identity")
+    ch = "partner-9000001-" + uuid.uuid4().hex[:6]
+    code, card = call("POST", f"{api}/v1/cardholders/{ch}/cards", {"pan": o.pan, "expMonth": "12", "expYear": "2030"})
+    r = br.open(card.get("passkeyUrl", "").replace("https://agent-psp.difme.local", psp)) if code == 201 else {}
+    print(f"  partner-agent: partner's card at the PSP -> HTTP {code}; passkey {r.get('done')}")
+    if r.get("done") != "registered":
+        fails.append("partner card / passkey")
+        return
+    tok = {"Authorization": "Bearer " + (o.partner_app_token or "")}
+    code, m = call("POST", f"{pa}/v1/partners/9000001/mandate", {"cardholderId": ch, "cardRef": card["cardRef"], "merchants": ["DIFME marketplace", "DIFME shop"],
+                                                                 "limit": "50000.00", "currency": "INR", "validDays": 30}, tok)
+    print(f"  partner-agent: standing mandate {m.get('mandateId')} -> HTTP {code} {m.get('purchaseType')} merchants {m.get('merchants')}")
+    if code != 201 or m.get("purchaseType") != "PURCHASE_AUTONOMOUS":
+        fails.append("partner mandate")
+        return
+    r = br.open(m["consentUrl"].replace("https://agent-psp.difme.local", psp))
+    print(f"  partner-agent: browser: the partner approves once with the passkey -> {r.get('done')}")
+    if r.get("done") != "ACTIVE":
+        fails.append("partner mandate approval")
+        return
+    for amt in (16000, 9000):   # as OME asks for awarded purchases: unattended, no key from OME
+        code, c = call("POST", f"{pa}/v1/partners/9000001/credentials", {"merchant": "DIFME marketplace", "merchantId": "HYPERSWITCH", "amountMinor": amt, "instruction": "check"})
+        print(f"  partner-agent: OME asks for a credential (INR {amt // 100}.00) -> HTTP {code} token ...{str(c.get('token', ''))[-4:]} eci {c.get('eci')}")
+        if code != 200 or not c.get("cryptogram"):
+            fails.append("partner credential")
+    code, c = call("POST", f"{pa}/v1/partners/9000001/credentials", {"merchant": "Unlisted store", "amountMinor": 100})
+    code2, c2 = call("POST", f"{pa}/v1/partners/9000002/credentials", {"merchant": "DIFME marketplace", "amountMinor": 100})
+    print(f"  partner-agent: merchant outside the mandate -> HTTP {code} {c.get('code')}; partner without a mandate -> HTTP {code2} {c2.get('code')}")
+    if code != 403 or c.get("code") != "merchant_not_in_mandate" or code2 != 409:
+        fails.append("partner refusals")
 
 
 def shop_stage(o, api, psp, key, ag, ch, card, br, fails):

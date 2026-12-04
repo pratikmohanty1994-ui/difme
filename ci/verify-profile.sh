@@ -298,15 +298,19 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
     kubectl -n rails port-forward svc/hyperswitch 18302:8080 >/dev/null 2>&1 & hspf=$!
     kubectl -n rails port-forward svc/shop 18312:8080 >/dev/null 2>&1 & shpf=$!
     kubectl -n rails port-forward svc/scheme-sim 18288:8080 >/dev/null 2>&1 & sspf=$!
+    kubectl -n rails port-forward svc/partner-agent 18303:8080 >/dev/null 2>&1 & papf=$!
     sleep 4
     adm=$(kubectl -n rails get secret agent-psp -o jsonpath='{.data.admin-token}' | base64 -d)
     hsadm=$(kubectl -n rails get secret hyperswitch -o jsonpath='{.data.admin-api-key}' | base64 -d)
-    timeout 300 python3 ci/agent-psp-check.py --psp http://agent-psp.difme.local:18300 --api http://127.0.0.1:18300 --admin "$adm" \
+    patok=$(kubectl -n rails get secret partner-agent -o jsonpath='{.data.partner-app-token}' 2>/dev/null | base64 -d)
+    timeout 360 python3 ci/agent-psp-check.py --psp http://agent-psp.difme.local:18300 --api http://127.0.0.1:18300 --admin "$adm" \
       --host agent-psp.difme.local=127.0.0.1 --host shop.difme.local=127.0.0.1 --ntfy http://127.0.0.1:18301 --hyperswitch http://127.0.0.1:18302 --hs-admin "$hsadm" \
       --shop-agent "kubectl -n rails exec deploy/agent-psp -- /usr/local/bin/shop-agent -scheme http://scheme-sim.rails.svc:8080 -psp http://127.0.0.1:8080 -shop http://shop.rails.svc:8080" \
-      --shop-browser http://shop.difme.local:18312 --scheme-api http://127.0.0.1:18288 2>&1 | cut -c1-400
+      --shop-browser http://shop.difme.local:18312 --scheme-api http://127.0.0.1:18288 \
+      --partner-agent http://127.0.0.1:18303 --partner-app-token "$patok" 2>&1 | cut -c1-400
     kubectl -n rails logs deploy/agent-psp --tail=40 2>/dev/null | grep -E "agent-psp:" | tail -8 | sed 's/^/    /' | cut -c1-240
-    kill $apf $npf $hspf $shpf $sspf 2>/dev/null
+    kubectl -n rails logs deploy/partner-agent --tail=10 2>/dev/null | sed 's/^/    /' | cut -c1-240
+    kill $apf $npf $hspf $shpf $sspf $papf 2>/dev/null
   fi
   # ADR-027 (informational): 3-D Secure end to end through the 3DS Server, the directory server and the ACS, the
   # cardholder in real Chromium: passkey enrolment, merchant SPC (falls back to the ACS's challenge where the browser

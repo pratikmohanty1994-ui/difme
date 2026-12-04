@@ -96,25 +96,8 @@ public class Exchange {
     @ConfigProperty(name = "difme.exchange.return-window-override-ms", defaultValue = "-1") long returnWindowOverrideMs;
 
     @ConfigProperty(name = "difme.exchange.packs") List<String> packIds;
-    @ConfigProperty(name = "difme.exchange.agent-psp.url") java.util.Optional<String> agentPspUrl;
-    @ConfigProperty(name = "difme.exchange.agent-psp.api-key") java.util.Optional<String> agentPspKey;
-    @ConfigProperty(name = "difme.exchange.agent-psp.mandates") java.util.Optional<String> agentPspMandates;
-    private volatile dev.difme.exchange.rails.AgentPspCredential agentPsp;
-
-    /** A partner's mandate at the agent PSP (ADR-030); false when the agent PSP isn't configured. */
-    /** Registers a partner's mandate at the agent PSP for ShopBot: null when done, otherwise why not. */
-    public String registerAgentMandate(long partnerId, String mandateId) {
-        var a = agentPsp;
-        if (a == null) return "the agent PSP is not configured";
-        String why = a.checkMandate(mandateId);
-        if (why != null) {
-            LOG.infof("agent PSP mandate %s refused for partner %d: %s", mandateId, partnerId, why);
-            return why;
-        }
-        a.registerMandate(partnerId, mandateId);
-        LOG.infof("agent PSP mandate %s registered for partner %d", mandateId, partnerId);
-        return null;
-    }
+    /** The buying partners' agents inside DIFME (partner-agent module, ADR-031): OME asks them for credentials. */
+    @ConfigProperty(name = "difme.exchange.partner-agent.url") java.util.Optional<String> partnerAgentUrl;
     @ConfigProperty(name = "difme.exchange.max-auctions") int maxAuctions;
     @ConfigProperty(name = "difme.exchange.bids-per-auction") int bidsPerAuction;
     @ConfigProperty(name = "difme.exchange.ring-bytes") int ringBytes;
@@ -1201,12 +1184,10 @@ public class Exchange {
         LOG.info("rails: Mifos PH-EE (" + pheeChannelUrl.get() + "): escrow as on-us transfers, card payments through DifmeCardCheckout, "
                 + "accounts through DifmeOpenAccount");
         rails.useHub(hub, cards, m -> LOG.warn(m));
-        // ADR-030 step 6: ShopBot's credentials from DIFME's agent PSP, for partners who approved a mandate there
-        if (agentPspUrl.filter(u -> !u.isBlank()).isPresent() && agentPspKey.filter(k -> !k.isBlank()).isPresent()) {
-            agentPsp = new dev.difme.exchange.rails.AgentPspCredential(agentPspUrl.get(), agentPspKey.get(),
-                    dev.difme.exchange.rails.AgentPspCredential.parseMandates(agentPspMandates.orElse("")), "DIFME marketplace", "HYPERSWITCH", rails.credentials);
-            rails.useAgentPsp(agentPsp);
-            LOG.info("rails: agent credentials from the agent PSP (" + agentPspUrl.get() + ") for partners with a mandate there");
+        // ADR-031: each buying partner's own agent gets the purchase credential from its agent PSP; OME holds no agent key
+        if (partnerAgentUrl.filter(u -> !u.isBlank()).isPresent()) {
+            rails.useAgentPsp(new dev.difme.exchange.rails.PartnerAgentCredential(partnerAgentUrl.get(), "DIFME marketplace", "HYPERSWITCH", rails.credentials));
+            LOG.info("rails: purchase credentials from the buying partners' agents (" + partnerAgentUrl.get() + "); the simulator for partners without a mandate");
         }
         // Journal every CBS booking in the durable state; those still PENDING from before a restart go out again.
         List<dev.difme.exchange.rails.hub.HubMirror.Move> pending = new ArrayList<>();

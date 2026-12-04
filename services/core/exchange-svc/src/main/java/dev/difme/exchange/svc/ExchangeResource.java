@@ -255,19 +255,6 @@ public class ExchangeResource {
     }
 
     /** The operator's order list (newest first) with totals. Optional ?pack=, ?state=, ?limit= (1..500, default 100). */
-    public record AgentMandate(long partnerId, String mandateId) {}
-
-    /** A partner approved a mandate at DIFME's agent PSP: ShopBot buys for them with its credentials (ADR-030). */
-    @POST
-    @Path("/agent-mandates")
-    public Response agentMandate(AgentMandate m) {
-        if (m == null || m.mandateId() == null || m.mandateId().isBlank()) return Response.status(400).entity(Map.of("error", "partnerId and mandateId")).build();
-        String why = exchange.registerAgentMandate(m.partnerId(), m.mandateId());
-        return why == null
-                ? Response.ok(Map.of("partnerId", m.partnerId(), "mandateId", m.mandateId())).build()
-                : Response.status(409).entity(Map.of("error", why)).build();
-    }
-
     /** A buying partner runs its own agent (open loop): OME sends it the purchase orders it wins. DELETE: back inside DIFME. */
     @jakarta.ws.rs.PUT
     @Path("/partners/{partnerId}/agent")

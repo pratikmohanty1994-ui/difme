@@ -14,6 +14,9 @@ data:
   DIFME_EXCHANGE_PHEE_TOKEN_URL: "http://keycloak.security.svc:8080/realms/difme/protocol/openid-connect/token"
   DIFME_EXCHANGE_PHEE_FLUXNOVA_URL: "http://fluxnova.process.svc:8080/engine-rest"
   DIFME_EXCHANGE_HUB_PARTNER_CARDS: "1:4375510000000007:1230,2:4375510000000015:1230,3:4375510000000023:1230,*:4375510000000007:1230"
+  # the buying partners' own agents (ADR-031): a partner whose agent holds an approved autonomous mandate is charged with
+  # the network credential its agent gets; the others keep the card above
+  DIFME_EXCHANGE_PARTNER_AGENT_URL: "http://partner-agent.rails.svc:8080"
 ---
 # exchange-svc reads its environment at start: restart it once after the ConfigMap exists, so it actually uses PH-EE
 # (cluster-verify runs 15-17: the exchange kept its simulated rails, so no card checkout went through DifmeCardCheckout).
