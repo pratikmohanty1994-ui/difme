@@ -158,6 +158,23 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 73 (47406630375, 2026-12-04; core,security,streaming,fraud,process,rails): partner agents green
+- Base converged in ~3 min; all six converged. New, all passed:
+  - partner-agent module (ADR-031 gap a): partners 9000001 and 9000002 enrol their own agents at the agent PSP (two
+    identities, no key in any answer, keys sealed by the security module's partner-agent-vault through the mesh-guarded
+    paths); the partner's standing mandate (PURCHASE_AUTONOMOUS, merchants DIFME marketplace + DIFME shop) approved once
+    with the passkey; OME-style credential asks for INR 160.00 and 90.00 -> 200 unattended; a merchant outside the list
+    -> 403 merchant_not_in_mandate; a partner without a mandate -> 409 no_mandate;
+  - agent PSP mandate with a list of merchants: a merchant outside it -> 403 merchant_not_in_mandate;
+  - shop takes the shopper's shipping address per purchase: on the session (ready_for_complete) and at complete (ACP
+    path; the order carries ship_to);
+  - exchange-svc now asks the partner-agent module for credentials (log: "purchase credentials from the buying partners'
+    agents"); the live card checkout (partner 1000007, no agent there) kept the card on file: charge -> Tazama NO_ALERT
+    -> capture, as before.
+- Unchanged and green: VIC, browser agent, owner controls, registry pause, 3DS, network tokens, Mojaloop cross-bank and
+  inbound, TEE separation, LMK drill, exchange state survives a restart.
+- Images 47398403679 (scheme, core, hsm at ac6624c1).
+
 ### Run 72 (47368766517, 2026-12-04; core,security,streaming,fraud,process,rails): everything green, adoptions proven
 - Two earlier attempts (46609920181 cancelled, 46628741537 core timed out) failed because a `ci/browser/node_modules`
   symlink had been committed: Argo CD refuses a repo with out-of-bounds symlinks (`ComparisonError` on every app).
