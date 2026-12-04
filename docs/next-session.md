@@ -158,6 +158,25 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 72 (47368766517, 2026-12-04; core,security,streaming,fraud,process,rails): everything green, adoptions proven
+- Two earlier attempts (46609920181 cancelled, 46628741537 core timed out) failed because a `ci/browser/node_modules`
+  symlink had been committed: Argo CD refuses a repo with out-of-bounds symlinks (`ComparisonError` on every app).
+  Removed in 936321dd (`.gitignore` now `node_modules`, without the slash, so a symlink file is ignored too). Base
+  then converged in ~3 min.
+- All six converged. New in this run (ADR-030 6a), all passed:
+  - attended mandate (default PURCHASE_HITL): first purchase covered by the mandate approval; the second -> 202
+    APPROVAL_REQUIRED -> cardholder approves by passkey -> credential -> charged;
+  - shop mandate `autonomous` -> PURCHASE_AUTONOMOUS (the buying-partner case: no per-purchase approval);
+  - shop-agent: OpenAPI x-payment-info (3 paid ops), UCP checkout + complete, the retried complete with the same
+    Idempotency-Key replayed the same order, ACP delegate_payment, MPP 402 -> paid, unsigned request 401;
+  - owner controls: above the auto-pay threshold -> 202; total lowered (at once) -> 403 agent_total_limit; removing it
+    -> 202 CONFIRM_REQUIRED -> passkey -> applied; paused -> 403 agent_paused;
+  - registry: the PSP pauses the agent at the network -> the shop refuses its signed request 403 agent_paused;
+  - exchange-svc's verifier on the tighter RFC 9421 profile: signed 200, signed for another host 401.
+- Unchanged and green: VIC credential + one-time code, browser agent, 3DS (SPC, challenge, app, 3RI), card checkout,
+  network tokens, Mojaloop cross-bank and inbound, TEE separation, LMK drill, exchange state survives a restart.
+  Tazama D01 `.err Fraud scorer unavailable` is expected (no ml profile in this set).
+
 ### Run 71 (46557610666, 2026-12-01; core,security,streaming,fraud,process,rails): everything green
 - All six converged. Every rails check passed:
   - card checkout in real time: Tazama NO_ALERT -> capture;
