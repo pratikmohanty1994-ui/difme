@@ -244,8 +244,8 @@ func (p *PSP) Handler() http.Handler {
 			title = "Confirm it's you"
 		}
 		page(w, pageData{Kind: "mandate", ID: m.ID, Title: title, Button: "Approve with passkey", Lines: []string{
-			"Agent: " + agentName(p, m.AgentID), "Merchant: " + m.Merchant, "Up to: " + money(m.LimitMinor) + " " + m.Currency,
-			"For: " + m.Description, "Until: " + m.Until.Format("2 Jan 2006"), "Each purchase: " + map[string]string{"PURCHASE_HITL": "you approve it with your passkey", "PURCHASE_AUTONOMOUS": "the agent pays on its own within these limits, without asking you"}[m.PurchaseType]}})
+			"Agent: " + agentName(p, m.AgentID), "Merchants: " + m.Merchant, "Up to: " + money(m.LimitMinor) + " " + m.Currency,
+			"For: " + m.Description, "Delivery address: not part of this approval (the agent gives it to the merchant at each purchase)", "Until: " + m.Until.Format("2 Jan 2006"), "Each purchase: " + map[string]string{"PURCHASE_HITL": "you approve it with your passkey", "PURCHASE_AUTONOMOUS": "the agent pays on its own within these limits, without asking you"}[m.PurchaseType]}})
 	})
 	mux.HandleFunc("GET /consent/purchase/{id}", func(w http.ResponseWriter, r *http.Request) {
 		a, m, err := p.Approval(r.PathValue("id"))
@@ -341,8 +341,8 @@ func mandateView(p *PSP, m *Mandate) map[string]any {
 	if m == nil {
 		return nil
 	}
-	v := map[string]any{"mandateId": m.ID, "status": m.Status, "merchant": m.Merchant, "limit": money(m.LimitMinor), "currency": m.Currency,
-		"purchaseType": m.PurchaseType, "until": m.Until.Unix(), "consentUrl": p.ConsentURL(m.ID)}
+	v := map[string]any{"mandateId": m.ID, "status": m.Status, "merchant": m.Merchant, "merchants": m.Merchants, "limit": money(m.LimitMinor), "currency": m.Currency,
+		"spent": money(p.spentOn(m.ID)), "purchaseType": m.PurchaseType, "until": m.Until.Unix(), "consentUrl": p.ConsentURL(m.ID)}
 	if m.InstructionID != "" {
 		v["instructionId"] = m.InstructionID
 	}
@@ -380,6 +380,8 @@ func reply(w http.ResponseWriter, code int, v any, err error) {
 			code, v = 202, map[string]any{"status": "CONFIRM_REQUIRED", "changeId": ce.ID, "confirmUrl": ce.URL, "error": err.Error()}
 		case errors.As(err, &le):
 			code, v = 403, map[string]any{"code": le.Code, "limit": money(le.LimitMinor), "used": money(le.Used), "error": err.Error()}
+		case errors.Is(err, ErrMerchant):
+			code, v = 403, map[string]any{"code": CodeMerchant, "error": err.Error()}
 		case errors.Is(err, ErrAgentPaused):
 			code, v = 403, map[string]any{"code": CodeAgentPaused, "error": err.Error()}
 		case errors.Is(err, ErrAgentRevoked):

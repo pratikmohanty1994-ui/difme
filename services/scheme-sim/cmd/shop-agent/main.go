@@ -123,9 +123,13 @@ func main() {
 	// UCP
 	code, d, _ := do("GET", *shopURL+"/.well-known/ucp", nil, true, nil)
 	out(map[string]any{"step": "UCP discovery", "status": code, "handlers": d["payment"]})
-	code, s, _ := do("POST", *shopURL+"/ucp/checkout-sessions", map[string]any{"line_items": []any{map[string]any{"item": map[string]any{"id": "shoes-run-01"}, "quantity": 1}}}, true, nil)
+	// the shopper's address comes with the purchase (the buyer's mandate has none)
+	ship := map[string]any{"recipient": "DIFME shopper", "address_line": []string{"12 MG Road"}, "city": "Bengaluru", "postal_code": "560001", "country": "IN"}
+	code, s, _ := do("POST", *shopURL+"/ucp/checkout-sessions", map[string]any{"line_items": []any{map[string]any{"item": map[string]any{"id": "shoes-run-01"}, "quantity": 1}},
+		"shipping_address": ship}, true, nil)
 	total := fmt.Sprint(s["totals"])
-	out(map[string]any{"step": "UCP checkout session", "status": code, "id": s["id"], "checkout_status": s["status"], "totals": total})
+	out(map[string]any{"step": "UCP checkout session (shipping address of the shopper)", "status": code, "id": s["id"], "checkout_status": s["status"], "totals": total})
+	ok = ok && s["status"] == "ready_for_complete"
 	cc, c := credential("125.00", "api")
 	out(map[string]any{"step": "credential from the agent PSP", "status": cc, "token_last4": last4(c["token"])})
 	idem := map[string]string{"Idempotency-Key": "complete-" + fmt.Sprint(s["id"])}
@@ -147,9 +151,9 @@ func main() {
 	pm, _ := dp["payment_method"].(map[string]any)
 	out(map[string]any{"step": "ACP delegate_payment", "status": code, "id": dp["id"], "token_last4": last4(pm["token"])})
 	code, done2, _ := do("POST", fmt.Sprintf("%s/ucp/checkout-sessions/%v/complete", *shopURL, s2["id"]), map[string]any{"payment_data": map[string]any{
-		"handler_id": "difme.network_token", "credential": pm}}, true, nil)
-	out(map[string]any{"step": "UCP complete (ACP credential)", "status": code, "checkout_status": done2["status"], "error": done2["error"]})
-	ok = ok && done2["status"] == "completed"
+		"handler_id": "difme.network_token", "credential": pm}, "shipping_address": ship}, true, nil)
+	out(map[string]any{"step": "UCP complete (ACP credential, shipping address given at complete)", "status": code, "checkout_status": done2["status"], "ship_to": done2["shipping_address"], "error": done2["error"]})
+	ok = ok && done2["status"] == "completed" && done2["shipping_address"] != nil
 
 	// MPP (HTTP 402)
 	code, ch, hdr := do("GET", *shopURL+"/api/insights", nil, true, nil)

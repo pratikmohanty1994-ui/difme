@@ -68,10 +68,21 @@ func TestShop(t *testing.T) {
 		t.Fatalf("session %d %v", code, se)
 	}
 	id := se["id"].(string)
+	if se["status"] != "incomplete" {
+		t.Fatalf("a session without a shipping address: %v", se["status"])
+	}
 	pay := map[string]any{"payment_data": map[string]any{"handler_id": "difme.network_token", "credential": map[string]any{"type": "network_token",
 		"token": "4895370000000001", "exp_month": "12", "exp_year": "2030", "cryptogram": "TAVV:x", "eci": "07"}}}
+	if c0, d0, _ := call("POST", "/ucp/checkout-sessions/"+id+"/complete", pay, "pay-0", true); c0 != 409 || charges.Load() != 0 {
+		t.Fatalf("complete without a shipping address: %d %v", c0, d0)
+	}
+	// the shopper's address, given by the agent at this purchase (not part of the buyer's mandate)
+	pay["shipping_address"] = map[string]any{"recipient": "A Shopper", "address_line": []string{"12 MG Road"}, "city": "Bengaluru", "postal_code": "560001", "country": "IN"}
 	c1, d1, _ := call("POST", "/ucp/checkout-sessions/"+id+"/complete", pay, "pay-1", true)
 	c2, d2, h2 := call("POST", "/ucp/checkout-sessions/"+id+"/complete", pay, "pay-1", true)
+	if sa, _ := d1["shipping_address"].(map[string]any); sa == nil || sa["postal_code"] != "560001" {
+		t.Fatalf("order without the shipping address: %v", d1)
+	}
 	if c1 != 200 || c2 != 200 || d1["status"] != "completed" || h2.Get("Idempotent-Replayed") != "true" || charges.Load() != 1 {
 		t.Fatalf("idempotent complete: %d %v / %d %v replayed %q charges %d", c1, d1, c2, d2, h2.Get("Idempotent-Replayed"), charges.Load())
 	}

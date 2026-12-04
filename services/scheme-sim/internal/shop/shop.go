@@ -4,6 +4,8 @@
 //
 //   - UCP checkout (API agents): GET /.well-known/ucp, POST /ucp/checkout-sessions, GET|PUT …/{id},
 //     POST …/{id}/complete with a network-token instrument from the agent's credential provider (DIFME's agent PSP).
+//     The agent gives the shipping address (the shopper's) per purchase, on the session or at complete: it is not part
+//     of the buyer's mandate; without one the session stays "incomplete".
 //   - MPP (HTTP 402, machine payments): GET /api/insights answers 402 with a Payment challenge; the agent retries with
 //     "Authorization: Payment <credential>" (a network token and cryptogram), the shop charges and answers 200 with
 //     a Payment-Receipt.
@@ -64,10 +66,37 @@ type line struct {
 	Quantity int  `json:"quantity"`
 }
 
+// Address is where an order goes, given by the buying agent at each purchase (the shopper's address: it is not part
+// of the buyer's mandate). Fields as the W3C Payment Request ContactAddress, which AP2's PaymentRequest uses.
+type Address struct {
+	Recipient   string   `json:"recipient"`
+	AddressLine []string `json:"address_line"`
+	City        string   `json:"city"`
+	Region      string   `json:"region,omitempty"`
+	PostalCode  string   `json:"postal_code"`
+	Country     string   `json:"country"`
+	Phone       string   `json:"phone,omitempty"`
+}
+
+func (a *Address) valid() bool {
+	return a != nil && strings.TrimSpace(a.Recipient) != "" && len(a.AddressLine) > 0 && strings.TrimSpace(a.AddressLine[0]) != "" &&
+		strings.TrimSpace(a.City) != "" && strings.TrimSpace(a.PostalCode) != "" && len(a.Country) == 2
+}
+
 type session struct {
 	ID, Status, Agent, OrderID, Payment string
 	Lines                               []line
+	Ship                                *Address
 	Created                             time.Time
+}
+
+// status is ready_for_complete once the session has a shipping address, incomplete before.
+func (se *session) ready() {
+	if se.Ship.valid() {
+		se.Status = "ready_for_complete"
+	} else {
+		se.Status = "incomplete"
+	}
 }
 
 func (s *session) total() int64 {
@@ -151,6 +180,12 @@ func (s *Shop) view(se *session) map[string]any {
 	v := map[string]any{"id": se.ID, "status": se.Status, "currency": "INR", "line_items": lines,
 		"totals": []any{map[string]any{"type": "total", "amount": se.total()}}, "merchant": map[string]any{"name": s.cfg.Name, "id": "HYPERSWITCH"},
 		"payment": map[string]any{"handlers": []any{s.handler()}}}
+	if se.Ship != nil {
+		v["shipping_address"] = se.Ship
+	}
+	if se.Status == "incomplete" {
+		v["messages"] = []any{map[string]any{"type": "error", "code": "missing", "path": "$.shipping_address", "content": "a shipping address is needed (recipient, address_line, city, postal_code, country)"}}
+	}
 	if se.OrderID != "" {
 		v["order"] = map[string]any{"id": se.OrderID, "payment_id": se.Payment}
 	}
@@ -180,12 +215,14 @@ func (s *Shop) Handler() http.Handler {
 				Item     struct{ ID string } `json:"item"`
 				Quantity int                 `json:"quantity"`
 			} `json:"line_items"`
+			Ship *Address `json:"shipping_address"`
 		}
 		if json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&q) != nil || len(q.LineItems) == 0 {
 			writeJSON(w, 400, map[string]string{"error": "line_items required"})
 			return
 		}
-		se := &session{ID: rid("cs_"), Status: "ready_for_complete", Agent: a, Created: time.Now()}
+		se := &session{ID: rid("cs_"), Agent: a, Ship: q.Ship, Created: time.Now()}
+		se.ready()
 		for _, li := range q.LineItems {
 			it, ok := item(li.Item.ID)
 			if !ok || li.Quantity <= 0 || li.Quantity > 10 {
@@ -216,6 +253,7 @@ func (s *Shop) Handler() http.Handler {
 				HandlerID  string     `json:"handler_id"`
 				Credential Credential `json:"credential"`
 			} `json:"payment_data"`
+			Ship *Address `json:"shipping_address"`
 		}
 		if json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&q) != nil || q.Payment.HandlerID != "difme.network_token" {
 			writeJSON(w, 400, map[string]string{"error": "payment_data with handler_id difme.network_token required"})
@@ -223,6 +261,16 @@ func (s *Shop) Handler() http.Handler {
 		}
 		s.mu.Lock()
 		se, ok := s.sess[r.PathValue("id")]
+		if ok && se.Status == "incomplete" && q.Ship != nil {
+			se.Ship = q.Ship
+			se.ready()
+		}
+		if ok && se.Status == "incomplete" {
+			v := s.view(se)
+			s.mu.Unlock()
+			writeJSON(w, 409, map[string]any{"error": "shipping_address required", "checkout": v})
+			return
+		}
 		if ok && se.Status != "ready_for_complete" {
 			ok = false
 		}
@@ -244,7 +292,7 @@ func (s *Shop) Handler() http.Handler {
 			return
 		}
 		se.Status, se.OrderID, se.Payment = "completed", rid("ord_"), pay
-		slog.Info("shop: UCP order", "order", se.OrderID, "agent", a, "amount", total, "payment", pay)
+		slog.Info("shop: UCP order", "order", se.OrderID, "agent", a, "amount", total, "payment", pay, "ship_to", se.Ship.City+" "+se.Ship.PostalCode)
 		writeJSON(w, 200, s.view(se))
 	}))
 	mux.HandleFunc("GET /openapi.json", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, s.openAPI()) })

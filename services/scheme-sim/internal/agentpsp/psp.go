@@ -60,11 +60,14 @@ type Card struct {
 	pendingOTP                        string // device-binding step-up identifier, when the OTP is still to come
 }
 
-// Mandate is what a cardholder approved for one agent: merchant, limit, until when. Its network side is a VIC
-// instruction; its portable form is an SD-JWT signed by the PSP.
+// Mandate is what a cardholder approved for one agent: the merchants it may buy from, one limit across them, until
+// when. Like an intent mandate it carries no delivery address: the agent gives the merchant the shopper's address at
+// each purchase. Its network side is a VIC instruction with one mandate per merchant (preferredMerchantName); its
+// portable form is an SD-JWT signed by the PSP.
 type Mandate struct {
 	ID, AgentID, CardholderID, CardRef string
-	Merchant, MerchantID, Description  string
+	Merchant, MerchantID, Description  string   // Merchant: the merchants as one line (for pages and pushes)
+	Merchants                          []string // the merchants the agent may buy from (at least one)
 	LimitMinor                         int64
 	Currency, PurchaseType             string
 	Until                              time.Time
@@ -377,16 +380,17 @@ func (p *PSP) AgentFor(apiKey string) (string, bool) {
 
 // MandateRequest is an agent's request for a mandate on a cardholder's card.
 type MandateRequest struct {
-	CardholderID string `json:"cardholderId"`
-	CardRef      string `json:"cardRef"`
-	Merchant     string `json:"merchant"`
-	MerchantID   string `json:"merchantId,omitempty"`
-	Description  string `json:"description"`
-	Limit        string `json:"limit"` // major units, e.g. "500.00"
-	Currency     string `json:"currency"`
-	ValidDays    int    `json:"validDays"`
-	Autonomous   bool   `json:"autonomous"` // the agent asks to pay on its own inside the mandate (the cardholder sees and approves that)
-	Attended     bool   `json:"attended"`   // kept for older callers: attended is the default anyway
+	CardholderID string   `json:"cardholderId"`
+	CardRef      string   `json:"cardRef"`
+	Merchant     string   `json:"merchant,omitempty"`   // one merchant (older callers); same as merchants: [merchant]
+	Merchants    []string `json:"merchants,omitempty"`  // the merchants the agent may buy from; no address here
+	MerchantID   string   `json:"merchantId,omitempty"` // with a single merchant only
+	Description  string   `json:"description"`
+	Limit        string   `json:"limit"` // major units, e.g. "500.00"
+	Currency     string   `json:"currency"`
+	ValidDays    int      `json:"validDays"`
+	Autonomous   bool     `json:"autonomous"` // the agent asks to pay on its own inside the mandate (the cardholder sees and approves that)
+	Attended     bool     `json:"attended"`   // kept for older callers: attended is the default anyway
 }
 
 // RequestMandate records a mandate awaiting the cardholder's approval and tells the cardholder (push).
@@ -398,9 +402,16 @@ func (p *PSP) RequestMandate(agentID string, q MandateRequest) (*Mandate, error)
 	if c.CardholderID != q.CardholderID {
 		return nil, ErrForbidden
 	}
+	merchants, err := merchantList(q.Merchant, q.Merchants)
+	if err != nil {
+		return nil, err
+	}
+	if len(merchants) > 1 {
+		q.MerchantID = "" // a merchant id names one merchant
+	}
 	limit, ok := minor(q.Limit)
-	if !ok || limit <= 0 || q.Merchant == "" || len(q.Currency) != 3 {
-		return nil, fmt.Errorf("%w: merchant, limit (e.g. 500.00) and currency", ErrInvalidInput)
+	if !ok || limit <= 0 || len(q.Currency) != 3 {
+		return nil, fmt.Errorf("%w: merchants, limit (e.g. 500.00) and currency", ErrInvalidInput)
 	}
 	if q.ValidDays <= 0 || q.ValidDays > 365 {
 		q.ValidDays = 7
@@ -409,8 +420,8 @@ func (p *PSP) RequestMandate(agentID string, q MandateRequest) (*Mandate, error)
 	if q.Autonomous && !q.Attended {
 		pt = "PURCHASE_AUTONOMOUS"
 	}
-	m := &Mandate{ID: newID("mdt_"), AgentID: agentID, CardholderID: q.CardholderID, CardRef: q.CardRef, Merchant: q.Merchant,
-		MerchantID: q.MerchantID, Description: q.Description, LimitMinor: limit, Currency: strings.ToUpper(q.Currency), PurchaseType: pt,
+	m := &Mandate{ID: newID("mdt_"), AgentID: agentID, CardholderID: q.CardholderID, CardRef: q.CardRef, Merchant: strings.Join(merchants, ", "),
+		Merchants: merchants, MerchantID: q.MerchantID, Description: q.Description, LimitMinor: limit, Currency: strings.ToUpper(q.Currency), PurchaseType: pt,
 		Until: p.cfg.Now().AddDate(0, 0, q.ValidDays), Status: "PENDING_APPROVAL"}
 	p.mu.Lock()
 	p.mand[m.ID] = m
@@ -422,6 +433,43 @@ func (p *PSP) RequestMandate(agentID string, q MandateRequest) (*Mandate, error)
 	p.cfg.Notify(m.CardholderID, fmt.Sprintf("Approve %s paying up to %s %s at %s (%s)", agentName(p, agentID), q.Limit, m.Currency, m.Merchant, how), p.ConsentURL(m.ID))
 	return m, nil
 }
+
+// MaxMerchants is how many merchants one mandate may name (each becomes a mandate on the VIC instruction).
+const MaxMerchants = 20
+
+// merchantList is a mandate's merchants: trimmed, no duplicates (case-insensitive), 1..MaxMerchants.
+func merchantList(one string, many []string) ([]string, error) {
+	var out []string
+	seen := map[string]bool{}
+	for _, x := range append([]string{one}, many...) {
+		x = strings.TrimSpace(x)
+		if x == "" || seen[strings.ToLower(x)] {
+			continue
+		}
+		seen[strings.ToLower(x)] = true
+		out = append(out, x)
+	}
+	switch {
+	case len(out) == 0:
+		return nil, fmt.Errorf("%w: at least one merchant (merchants: [...])", ErrInvalidInput)
+	case len(out) > MaxMerchants:
+		return nil, fmt.Errorf("%w: at most %d merchants per mandate", ErrInvalidInput, MaxMerchants)
+	}
+	return out, nil
+}
+
+// merchantIndex is the position of a merchant in the mandate's list (case-insensitive), or -1.
+func (m *Mandate) merchantIndex(name string) int {
+	for i, x := range m.Merchants {
+		if strings.EqualFold(strings.TrimSpace(name), x) {
+			return i
+		}
+	}
+	return -1
+}
+
+// vicMandateID is the id of the VIC mandate for the mandate's i-th merchant.
+func (m *Mandate) vicMandateID(i int) string { return fmt.Sprintf("%s-%d", m.ID, i+1) }
 
 func agentName(p *PSP, id string) string {
 	p.mu.Lock()
@@ -489,8 +537,7 @@ func (p *PSP) Approve(id string, assertion json.RawMessage) (*Mandate, error) {
 	body := map[string]any{"client": cl, "clientReferenceId": m.ID, "appInstance": map[string]any{"applicationName": "DIFME agent PSP consent"},
 		"consumerId": m.CardholderID, "tokenId": c.TokenID, "purchaseType": m.PurchaseType,
 		"assuranceData": []any{map[string]any{"verificationType": "CARDHOLDER", "verificationMethod": "23", "verificationTimestamp": now.Unix(), "verificationResults": assertion}},
-		"mandates": []any{map[string]any{"preferredMerchantName": m.Merchant, "description": m.Description, "effectiveUntilTime": m.Until.Unix(),
-			"declineThreshold": map[string]string{"amount": fmt.Sprintf("%d.%02d", m.LimitMinor/100, m.LimitMinor%100), "currencyCode": m.Currency}}}}
+		"mandates":      vicMandates(m)}
 	var out map[string]any
 	if m.InstructionID == "" {
 		out, err = p.call("POST", "/vacp/v1/instructions", body)
@@ -516,12 +563,24 @@ func (p *PSP) Approve(id string, assertion json.RawMessage) (*Mandate, error) {
 	return &cp, nil
 }
 
+// vicMandates is the mandate on the network: one VIC mandate per merchant (preferredMerchantName), each with the whole
+// limit as its declineThreshold. The network keeps each purchase at a named merchant; the PSP keeps the sum across them
+// within the limit (RequestCredential).
+func vicMandates(m *Mandate) []any {
+	out := make([]any, 0, len(m.Merchants))
+	for i, name := range m.Merchants {
+		out = append(out, map[string]any{"mandateId": m.vicMandateID(i), "preferredMerchantName": name, "description": m.Description,
+			"effectiveUntilTime": m.Until.Unix(), "declineThreshold": map[string]string{"amount": money(m.LimitMinor), "currencyCode": m.Currency}})
+	}
+	return out
+}
+
 // mandateToken is the mandate as an SD-JWT (IETF SD-JWT; AP2's payment mandate in spirit): signed by the PSP in the
 // security module, merchant / limit / description / consent as selectively disclosable claims.
 func (p *PSP) mandateToken(m *Mandate, approved time.Time) (string, error) {
 	var sd []string
 	var disclosures []string
-	for _, c := range [][2]any{{"merchant", m.Merchant}, {"amount_limit", map[string]any{"value": fmt.Sprintf("%d.%02d", m.LimitMinor/100, m.LimitMinor%100), "currency": m.Currency}},
+	for _, c := range [][2]any{{"merchants", m.Merchants}, {"amount_limit", map[string]any{"value": fmt.Sprintf("%d.%02d", m.LimitMinor/100, m.LimitMinor%100), "currency": m.Currency}},
 		{"description", m.Description}, {"consent", map[string]any{"method": "passkey", "at": approved.Unix()}}} {
 		salt := make([]byte, 16)
 		_, _ = rand.Read(salt)
@@ -599,8 +658,14 @@ func (p *PSP) RequestCredential(agentID, mandateID string, q CredentialRequest) 
 	if !ok || amount <= 0 || q.Merchant == "" {
 		return nil, fmt.Errorf("%w: merchant and amount", ErrInvalidInput)
 	}
-	if amount > m.LimitMinor {
-		return nil, fmt.Errorf("%w: above the mandate's limit", ErrInvalidInput)
+	if m.merchantIndex(q.Merchant) < 0 {
+		return nil, ErrMerchant
+	}
+	p.mu.Lock()
+	left := m.LimitMinor - p.mandateSpent(m.ID)
+	p.mu.Unlock()
+	if amount > left {
+		return nil, &LimitError{Code: CodeMandateLimit, LimitMinor: m.LimitMinor, Used: m.LimitMinor - left}
 	}
 	used, err := p.authorise(m, amount, q.Merchant, q.ApprovalID)
 	if err != nil {
@@ -628,7 +693,7 @@ func (p *PSP) requestCredential(m *Mandate, q CredentialRequest) (*Credential, e
 	}
 	ref := newID("tx_")
 	out, err := p.call("POST", "/vacp/v2/instructions/"+m.InstructionID+"/credentials", map[string]any{"client": cl, "clientReferenceId": ref,
-		"transactionData": map[string]any{"merchantName": q.Merchant, "merchantId": q.MerchantID, "merchantUrl": q.MerchantURL, "transactionReferenceId": ref,
+		"transactionData": map[string]any{"mandateReferenceData": map[string]string{"mandateId": m.vicMandateID(m.merchantIndex(q.Merchant))}, "merchantName": q.Merchant, "merchantId": q.MerchantID, "merchantUrl": q.MerchantURL, "transactionReferenceId": ref,
 			"transactionAmount": map[string]string{"transactionAmount": q.Amount, "transactionCurrencyCode": m.Currency}, "dynamicDataType": dt}})
 	var ne *netError
 	if errors.As(err, &ne) && ne.Reason == "STEP_UP_REQUIRED" {

@@ -38,6 +38,7 @@ var (
 	ErrAgentPaused      = errors.New("the cardholder paused this agent")
 	ErrAgentRevoked     = errors.New("the cardholder revoked this agent")
 	ErrLimit            = errors.New("over the cardholder's limit")
+	ErrMerchant         = errors.New("the merchant is not one of the mandate's merchants")
 )
 
 // Refusal codes in the API's answers.
@@ -47,6 +48,8 @@ const (
 	CodeAgentRevoked     = "agent_revoked"
 	CodeAgentLimit       = "agent_total_limit"
 	CodeDailyCap         = "daily_cap"
+	CodeMandateLimit     = "mandate_limit"
+	CodeMerchant         = "merchant_not_in_mandate"
 )
 
 // AgentControls is what a cardholder allows one agent.
@@ -331,6 +334,29 @@ func (p *PSP) spent(cardholderID, agentID string, since time.Time) int64 {
 		n += c.AmountMinor
 	}
 	return n
+}
+
+// mandateSpent is what a mandate's credentials add up to, across its merchants (not declined, cancelled or failed).
+// Caller holds p.mu.
+func (p *PSP) mandateSpent(mandateID string) int64 {
+	var n int64
+	for _, c := range p.creds {
+		if c.MandateID != mandateID {
+			continue
+		}
+		switch c.Confirmed {
+		case "DECLINED", "CANCELLED", "ERROR":
+			continue
+		}
+		n += c.AmountMinor
+	}
+	return n
+}
+
+func (p *PSP) spentOn(mandateID string) int64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.mandateSpent(mandateID)
 }
 
 func (p *PSP) dayStart(t time.Time) time.Time {

@@ -75,7 +75,7 @@ def check_sd_jwt(tok):
     disclosed = {json.loads(b64d(d))[1]: json.loads(b64d(d))[2] for d in disc if d}
     import hashlib
     digests = {base64.urlsafe_b64encode(hashlib.sha256(d.encode()).digest()).decode().rstrip("=") for d in disc if d}
-    ok = hdr.get("alg") == "PS256" and set(claims.get("_sd", [])) == digests and "merchant" in disclosed and len(b64d(s)) >= 256
+    ok = hdr.get("alg") == "PS256" and set(claims.get("_sd", [])) == digests and "merchants" in disclosed and len(b64d(s)) >= 256
     return ok, hdr, claims, disclosed
 
 
@@ -191,7 +191,7 @@ def shop_stage(o, api, psp, key, ag, ch, card, br, fails):
     """ADR-030 steps 5-6: agents buying at DIFME shop inside a second mandate: UCP, ACP, MPP (shop-agent) and the card
     form in a browser (one-time code)."""
     import shlex
-    code, m = call("POST", f"{api}/v1/mandates", {"cardholderId": ch, "cardRef": card["cardRef"], "merchant": "DIFME shop", "merchantId": "HYPERSWITCH",
+    code, m = call("POST", f"{api}/v1/mandates", {"cardholderId": ch, "cardRef": card["cardRef"], "merchants": ["DIFME shop", "DIFME marketplace"],
                                                   "description": "kit for the run club", "limit": "1000.00", "currency": "INR", "validDays": 3,
                                                   "autonomous": True}, key)
     r = br.open(m.get("consentUrl", "").replace("https://agent-psp.difme.local", psp))
@@ -199,7 +199,13 @@ def shop_stage(o, api, psp, key, ag, ch, card, br, fails):
     if r.get("done") != "ACTIVE":
         fails.append("shop mandate")
         return
-    # an autonomous mandate (the agent pays on its own, approved once with the passkey, as a partner does for ShopBot);
+    # like an intent mandate: a list of merchants, one limit across them, no delivery address (given per purchase)
+    code, x = call("POST", f"{api}/v1/mandates/{m['mandateId']}/credentials", {"merchant": "Unlisted store", "amount": "10.00", "channel": "api"}, key)
+    print(f"  agent-psp: shop mandate merchants {m.get('merchants')}; a merchant outside the list -> HTTP {code} {x.get('code')}")
+    if m.get("merchants") != ["DIFME shop", "DIFME marketplace"] or code != 403 or x.get("code") != "merchant_not_in_mandate":
+        fails.append("mandate merchant list")
+    # an autonomous mandate (the agent pays on its own, approved once with the passkey, as a buying partner does for its
+    # own buying agent);
     # the cardholder caps what it pays unasked at INR 200.00 per purchase (setting a cap tightens: applies at once)
     admin = {"Authorization": "Bearer " + o.admin}
     ctl = f"{api}/v1/cardholders/{ch}/agents/{ag['agentId']}/controls"
