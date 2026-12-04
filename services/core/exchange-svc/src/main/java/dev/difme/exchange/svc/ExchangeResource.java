@@ -268,6 +268,18 @@ public class ExchangeResource {
                 : Response.status(409).entity(Map.of("error", why)).build();
     }
 
+    /** A buying partner runs its own agent (open loop): OME sends it the purchase orders it wins. DELETE: back inside DIFME. */
+    @jakarta.ws.rs.PUT
+    @Path("/partners/{partnerId}/agent")
+    public Response partnerAgent(@PathParam("partnerId") long partnerId, PartnerAgent a) {
+        try {
+            exchange.registerPartnerAgent(partnerId, a == null || a.url() == null || a.url().isBlank() ? null : java.net.URI.create(a.url()));
+        } catch (IllegalArgumentException e) {
+            return Response.status(400).entity(Map.of("error", "url must be an http(s) URL")).build();
+        }
+        return Response.ok(Map.of("partnerId", partnerId, "agent", a == null || a.url() == null || a.url().isBlank() ? "inside DIFME" : a.url())).build();
+    }
+
     @GET
     @Path("/orders")
     public Response orders(@jakarta.ws.rs.QueryParam("pack") String packId, @jakarta.ws.rs.QueryParam("state") String state,
@@ -529,7 +541,11 @@ public class ExchangeResource {
         return Response.ok(out).build();
     }
 
-    public record Execute(String merchantId) {}
+    /** shipTo: the shopper's delivery address, passed only to the partner's agent that buys (optional for now). */
+    public record Execute(String merchantId, dev.difme.exchange.rails.partner.PartnerAgentPort.ShipTo shipTo) {}
+
+    /** A buying partner's own agent (open loop): OME sends it the purchase orders it wins. */
+    public record PartnerAgent(String url) {}
 
     public record Party(String name, String publicKey) {}
 
@@ -615,7 +631,10 @@ public class ExchangeResource {
         if (req == null || req.merchantId() == null || req.merchantId().isBlank()) {
             return Response.status(400).entity(Map.of("error", "merchantId is required")).build();
         }
-        Exchange.Execution e = exchange.execute(auctionId, req.merchantId());
+        if (req.shipTo() != null && !req.shipTo().valid()) {
+            return Response.status(400).entity(Map.of("error", "shipTo needs recipient, addressLine, city, postalCode and a 2-letter country")).build();
+        }
+        Exchange.Execution e = exchange.execute(auctionId, req.merchantId(), req.shipTo());
         if (e != null) return Response.ok(e).build();
         return exchange.isOpen(auctionId) || exchange.result(auctionId) != null
                 ? Response.status(409).entity(Map.of("error", "auction has no award yet")).build()

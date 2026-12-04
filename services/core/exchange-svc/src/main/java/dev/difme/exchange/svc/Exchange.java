@@ -76,6 +76,9 @@ public class Exchange {
 
     /** Dev and verification clusters run a simulator on every rail (ADR-018); real providers register the same ports. */
     private final SimRails rails = new SimRails();
+    /** The buying partners' agents (consumer domain): inside DIFME by default, a partner's own URL once registered. */
+    private final dev.difme.exchange.rails.partner.HttpPartnerAgents partnerAgents =
+            new dev.difme.exchange.rails.partner.HttpPartnerAgents(new dev.difme.exchange.rails.partner.InDifmePartnerAgents(rails));
     private final AtomicLong stan = new AtomicLong();
     private Map<Long, Execution> executions;
 
@@ -767,8 +770,21 @@ public class Exchange {
         return rails;
     }
 
-    /** Carries out an awarded auction once; repeated calls return the first outcome. Null when there is no award yet. */
-    public Execution execute(long auctionId, String merchantId) {
+    /** A partner's own agent (open loop) at this URL; null url hands the partner back to the agents inside DIFME. */
+    public void registerPartnerAgent(long partnerId, java.net.URI url) {
+        if (url == null) partnerAgents.unregister(partnerId);
+        else partnerAgents.register(partnerId, url);
+        LOG.infof("partner %d: buying agent %s", partnerId, url == null ? "inside DIFME" : url);
+    }
+
+    public Execution execute(long auctionId, String merchantId) { return execute(auctionId, merchantId, null); }
+
+    /**
+     * Carries out an awarded auction once; repeated calls return the first outcome. Null when there is no award yet.
+     * The winning partner's agent (then each backup, on failover) gets the purchase order with the shopper's address,
+     * which the buyer's agent gives here; OME keeps it only for the call (not in the execution record or the evidence).
+     */
+    public Execution execute(long auctionId, String merchantId, dev.difme.exchange.rails.partner.PartnerAgentPort.ShipTo shipTo) {
         Result r = results.get(auctionId);
         if (r == null || r.award() == null) return null;
         synchronized (executions) {
@@ -783,13 +799,9 @@ public class Exchange {
             List<Failover.Candidate> ranked = r.top().stream()
                     .map(t -> new Failover.Candidate(t.nodeRef(), r.award().collateralMinor())).toList();
             Failover.Result f = Failover.run(ranked, s.a(),
-                    new Failover.SlashingBps(settings(r.pack()).slashIso51Bps(), settings(r.pack()).slashOtherBps()), partner -> {
-                        var token = rails.agentCredentials().issue(
-                                new AgentCredentialPort.Instruction(instruction, partner, merchantId, s.a(), "INR"), now);
-                        String field11 = String.format("%06d", stan.incrementAndGet() % 1_000_000);
-                        return rails.cardCheckout().authorize(new MerchantCheckoutPort.Authorization(field11, token.token(),
-                                merchantId, s.a(), "INR"), now).responseCode();
-                    });
+                    new Failover.SlashingBps(settings(r.pack()).slashIso51Bps(), settings(r.pack()).slashOtherBps()), partner -> partnerAgents.buy(
+                            new dev.difme.exchange.rails.partner.PartnerAgentPort.PurchaseOrder(instruction, auctionId, partner, merchantId, s.a(), "INR", shipTo), now)
+                            .responseCode());
             for (Failover.Attempt at : f.attempts()) {
                 if (at.slashMinor() > 0) {        // a decline the partner answers for (FR-15) is a failed task (FR-16)
                     learn(r.pack(), at.partnerId(), 0, s.a(), Reputation.PRIOR_UNVERIFIED);
