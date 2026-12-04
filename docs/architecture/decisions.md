@@ -1112,3 +1112,46 @@ Web Bot Auth (IETF drafts; Cloudflare) supplies the open key discovery TAP leave
 | 6a | Lessons from a public agent-wallet flow (owner 2026-12-01: "adopt") | **built** (unit tests Go and Java; cluster check in `ci/agent-psp-check.py`): (1) a tighter RFC 9421 profile in Go `internal/webbotauth` and Java `AgentSignatures` alike: `@method @authority @path` always, `@query` when there is one, `content-digest` (RFC 9530, checked against the body) for a body, `signature-agent` when sent, at most 60 s, stable refusal codes (`agent_signature_*`, `agent_key_unknown`, `agent_content_digest_mismatch`, `agent_paused`, `agent_revoked`; 401, 403 for paused/revoked); (2) agent status in the network's registry (ACTIVE / PAUSED / REVOKED, revoked final; `PUT /vars/v1/agents/{id}/status`, `GET /vars/v1/agents/{id}`, per-key `GET /vars/v1/keys/{kid}`; the key directory carries the status, merchants refresh it within 10 s; VIC refuses a paused or revoked agent's credentials, it may still cancel); (3) owner controls at the agent PSP: no paying on its own by default: a mandate is attended (each purchase pushed for a passkey approval; the mandate's own approval covers the first purchase) unless the agent asks for an autonomous mandate and the cardholder approves that with the passkey (the consent page says the agent pays without asking): a buying partner's standing mandate for ShopBot is autonomous, and exchange-svc refuses to register an attended one (`POST /v1/exchange/agent-mandates` → 409); on top, an auto-pay threshold, a total per agent, a daily cap across agents, pause and revoke (revoke cancels the agent's mandates); tightening applies at once, loosening only after the cardholder's passkey (`/consent/controls/{id}`, assertion verified by the network); (4) DIFME shop publishes `/openapi.json` with `x-payment-info` on paid operations, and POSTs take `Idempotency-Key` (internal/idempotency: replay, 422 on reuse for another request, 409 while running) in the verified agent's own key space |
 | 6b | Who pays, and what the mandate holds (owner 2026-12-04: ShopBot places the shopper's request; the winning buying partner's own AI agent buys with the partner's card and ships to the shopper's address) | **mandate built** (Go unit tests; cluster check in `ci/agent-psp-check.py`): checked against public sources: AP2's `IntentMandate` has `merchants: list[str] \| None` ("merchants allowed to fulfill the intent"), `user_cart_confirmation_required` (false = the agent buys once conditions are met), `intent_expiry`, and no address field; AP2 carries the shipping address in the W3C `PaymentRequest`/`PaymentResponse` (`shipping_address`, `request_shipping`) at purchase. VIC's public instruction takes `mandates[]`, each with one `preferredMerchantName`, and no address either. So the agent PSP's mandate now takes `merchants` (1–20; `merchant` kept as a one-item list), one limit across them (`mandate_limit`), and goes to the network as one VIC mandate per merchant (`mandateReferenceData` picks it per purchase); a merchant outside the list → 403 `merchant_not_in_mandate`. No address in the mandate: DIFME shop's UCP checkout takes `shipping_address` (W3C ContactAddress fields) per purchase, on the session or at complete, and stays `incomplete` (409 at complete) without one. **Domains (owner 2026-12-04)**: OME is DIFME's core; the buyer's agent (producer domain, ShopBot) and the buying partner's agent (consumer domain) are separate modules: inside DIFME today (closed loop), outside for open loop. **Built**: `PartnerAgentPort` in exchange-rails: on an award OME hands the winning partner's agent (then each backup on failover) a purchase order {instruction, auction, partner, merchant, amount, currency, shipTo}; `InDifmePartnerAgents` (closed loop: today's credential + checkout, moved out of OME's execute) and `HttpPartnerAgents` (open loop: `PUT /v1/exchange/partners/{id}/agent {url}` → OME POSTs `<url>/v1/purchases` with `Idempotency-Key`; unreachable / non-2xx = decline 91, the failover moves on). `POST /v1/exchange/auctions/{id}/execute` takes the shopper's `shipTo` from the buyer's agent and passes it only to the buying partner's agent (not kept in the execution record or the evidence). **Open**: (a) inside DIFME, the partners' agents still share one agent PSP identity (one API key, named ShopBot, held by exchange-svc): each partner's agent should be its own identity at the PSP with its own mandate, its key in the emulated TEE, and run in its own module rather than in OME; (b) a non-recurring VIC mandate completes on the first APPROVED confirmation, so a standing multi-purchase mandate needs a rule (the cluster flow does not confirm today); (c) the shopper's full delivery address has to travel from ShopBot's request to the winning partner's agent (exchange intents carry city and pincode only) |
 | 7 | Stored balance + virtual card (card-issuer per-task virtual cards funded from a wallet) | deferred (owner: method 4 is DIFME's model) |
+
+## ADR-031 — Every module is an entity: DIFME is the universe, each part can be run by someone else (owner 2026-12-04)
+
+**Decision.** DIFME hosts the whole payment universe today, but each component is a module that production can hand to
+a different entity. OME (DIFME's exchange, as payment aggregator / gateway) is DIFME's core business and stays DIFME's.
+The buyer's agent app (producer domain) and the investor / buying partner's agent app (consumer domain) stay inside
+DIFME for closed loop and move outside for open loop. So a module talks to another module only the way two companies
+would: over its published API (HTTP, ISO 8583, FSPIOP), with its own identity and its own keys, never by sharing a
+process, a database, a secret or another module's key.
+
+| Entity in production | DIFME module today |
+|---|---|
+| PA / PG running OME (DIFME) | `exchange-svc` (+ exchange-rails, exchange-evidence, notary as its witness) |
+| Buyer's agent app | ShopBot PWA (`pwa/discountai`), via its proxy to OME |
+| Investor / buying partner's agent app | investor PWA + the buying partner's agent (`PartnerAgentPort`: inside DIFME, or the partner's URL) |
+| Agent PSP (agent's credential provider) | `agent-psp` (scheme-sim image, own deployment) |
+| Merchant PSP / acquirer | Hyperswitch (+ `iso-adapter` to the network) |
+| Merchant | DIFME shop (`shop`), DIFME marketplace |
+| Card network | `scheme-sim` (switch, VTS / VIC, DS, agent registry, token service) |
+| Issuer: switch / authorisation host | `card-issuer` host behind the network; Mojaloop payee FSP for account-to-account |
+| Issuer: card management (CMS) | `card-issuer` (cards, limits, card-credit logic) + ACS (`threeds`) |
+| Issuer: accounts (CASA / CBS) | Fineract (via Mifos PH-EE) |
+| Issuer: lending (LOS / LMS) | `loan-origination` + Fineract loans |
+| Real-time switch (account-to-account) | Mojaloop |
+| Fraud / risk service | Tazama (+ fraud-scorer) |
+| Security module per entity | `hsm` + Trustee KBS (emulated TEE) |
+
+**Rules that follow.**
+1. A module never holds another entity's credential. OME does not hold a buying partner agent's PSP key; the partner's
+   agent does (ADR-030 6b).
+2. Personal data crosses a boundary only to the entity that needs it for that step (the shopper's address goes from the
+   buyer's agent through OME to the buying partner's agent that buys, and is not kept by OME).
+3. Each entity has its own key domain. Today one `hsm` instance serves the network (vic-sign, scheme-ca, CAVV/TAVV keys),
+   the issuer (card-security, ACS), the agent PSP and the Mojaloop payee FSP; the Trustee KBS already releases keys per
+   resource and measurement (run 51: the notary cannot get the hsm's keys). Target: one key domain per entity (a
+   separate hsm deployment, or at least a separate KBS resource path and LMK per entity), so no entity can use another's
+   keys even inside DIFME.
+4. Each entity reaches the others only through their published endpoints; namespaces and network policies follow the
+   entity map (today most of the payment entities share the `rails` namespace).
+
+**Known gaps (to close in this order).** (a) inside DIFME the partners' agents share one agent PSP identity held by
+exchange-svc: give each partner's agent its own identity, mandate and key, in its own module; (b) one hsm for many
+entities (rule 3); (c) one `rails` namespace for many entities (rule 4).
