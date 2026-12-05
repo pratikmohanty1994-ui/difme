@@ -483,7 +483,10 @@ the owner's rule that keys live only in the emulated TEE. card-issuer uses it wh
   (a signal), at `/v1/lending/collections` behind the edge route `back-office-lending` (JWT, groups `collections` /
   `ops`); the back-office shows it as a Collections tab in the settlements app. Test:
   `LendingTest.collectionsQueueIsMostUrgentFirstWithoutCuredLoans`. Not yet: co-lending wired to Fineract (a partner
-  ledger and escrow settlement).
+  ledger and escrow settlement). A review of the Mifos / Fineract repositories for reuse (`docs/architecture/mifos-reuse.md`,
+  2026-12-05) found most of the remaining work already in our vendored Fineract: delinquency ranges and COB
+  classification, charge-off with reasons, re-age / reschedule, loan originators and funds for co-lending partners,
+  external events to Kafka, built-in portfolio reports; the suggested order is in that document.
 - **Order:** debit/prepaid cards first; credit after the gate above. The Mifos web app is not deployed (DIFME's
   back office covers it); it can be added later if wanted.
 
