@@ -1,5 +1,6 @@
 # ADR-015: Envoy Gateway is the only L7 proxy. It replaces Kong (external API) and APISIX (back-office API):
-# routing, path rewrites, JWT verification (Keycloak), rate limits and timeouts are Gateway API / Envoy Gateway policy.
+# routing, path rewrites, JWT verification (Keycloak), rate limits, timeouts, circuit breaking, outlier ejection and
+# retries (ADR-017) are Gateway API / Envoy Gateway policy.
 
 # ── External API: api.difme.local ─────────────────────────────────────────────────────────────────────────────
 # Rate limits differ per API, so each API is its own route with its own policy.
@@ -20,7 +21,7 @@ spec:
   parentRefs: [{ name: difme-edge, sectionName: https }]
   hostnames: [api.difme.local]
   rules:
-    - matches: [{ path: { type: PathPrefix, value: /v1/accounts } }]
+    - matches: [{ path: { type: PathPrefix, value: /v1/accounts }, method: GET }]
       backendRefs: [{ name: quarkus-qry-svc, namespace: core-platform, port: 8081 }]
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1
@@ -47,6 +48,11 @@ spec:
     type: Local
     local: { rules: [{ limit: { requests: 100, unit: Second } }] }
   timeout: { http: { requestTimeout: 10s } }
+  # ADR-017: shed load instead of queueing (overflow answers 503 at once), and stop sending to a replica that keeps
+  # failing (outlier ejection; with one replica Envoy's panic threshold keeps routing to it).
+  circuitBreaker: { maxConnections: 256, maxPendingRequests: 128, maxParallelRequests: 256, maxParallelRetries: 8 }
+  healthCheck:
+    passive: { consecutive5XxErrors: 5, consecutiveGatewayErrors: 3, interval: 10s, baseEjectionTime: 30s, maxEjectionPercent: 50 }
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: BackendTrafficPolicy
@@ -58,6 +64,15 @@ spec:
     type: Local
     local: { rules: [{ limit: { requests: 500, unit: Second } }] }
   timeout: { http: { requestTimeout: 10s } }
+  circuitBreaker: { maxConnections: 512, maxPendingRequests: 256, maxParallelRequests: 512, maxParallelRetries: 16 }
+  healthCheck:
+    passive: { consecutive5XxErrors: 5, consecutiveGatewayErrors: 3, interval: 10s, baseEjectionTime: 30s, maxEjectionPercent: 50 }
+  # ADR-017: reads only (the route matches GET), so a retry can't repeat a side effect. Only failures before a response
+  # (connection refused or reset, stream refused) and gateway errors; bounded by maxParallelRetries.
+  retry:
+    numRetries: 2
+    retryOn: { triggers: [connect-failure, reset, refused-stream, gateway-error] }
+    perRetry: { timeout: 2s, backOff: { baseInterval: 50ms, maxInterval: 500ms } }
 ---
 # ── Back-office API: ops.difme.local/api (JWT) ───────────────────────────────────────────────────────────────
 # One match per rule: a prefix rewrite needs exactly one PathPrefix match (Gateway API validation).
@@ -104,6 +119,10 @@ spec:
     type: Local
     local: { rules: [{ limit: { requests: 50, unit: Second } }] }
   timeout: { http: { requestTimeout: 3600s } }
+  # No retries here: the route also carries process-gateway's writes and the settlements SSE stream.
+  circuitBreaker: { maxConnections: 256, maxPendingRequests: 64, maxParallelRequests: 256 }
+  healthCheck:
+    passive: { consecutive5XxErrors: 5, consecutiveGatewayErrors: 3, interval: 10s, baseEjectionTime: 30s, maxEjectionPercent: 50 }
 ---
 # Feature-flag evaluation (OFREP) for the browser: not sensitive, no auth.
 apiVersion: gateway.networking.k8s.io/v1

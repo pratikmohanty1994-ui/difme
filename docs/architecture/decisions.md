@@ -196,8 +196,15 @@ Kept on purpose:
 
 **Lifecycle:** 20 s graceful shutdown. Outbound HTTP clients have connect and read timeouts.
 
+**Gateway (done 2026-12-05):** `BackendTrafficPolicy` on the three API routes (gateway-config/routes.yaml): circuit
+breakers (overflow answers 503 at once instead of queueing), passive outlier ejection (5 consecutive 5xx or 3 gateway
+errors in 10 s → 30 s out, at most half the replicas; one replica stays in through Envoy's panic threshold), and
+retries only on `public-accounts`, whose route now matches GET only (2 retries on connect failure, reset, refused stream
+or gateway error, 2 s per try, 50–500 ms backoff). No retries on payments (idempotency by key, retried by the client) or
+on the back-office route (process writes and the settlements SSE stream). Validated against Envoy Gateway v1.4.0's CRD
+schema with unknown fields forbidden; cluster-verify's core profile fails unless all three are Accepted.
+
 **Still to do:**
-- **Gateway:** Envoy Gateway circuit breaking, outlier detection and retries for idempotent GETs, validated against the live CRDs.
 - **Tooling:** a DLQ inspect/replay API in replay-engine.
 - **Coverage:** the same treatment for the remaining consumers and services.
 

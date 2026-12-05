@@ -405,6 +405,17 @@ if [ "$rc" -eq 0 ] && [ "$P" = fraud ] && kubectl -n fraud get svc tazama-tms >/
     done
   fi
 fi
+# ADR-017: the gateway's circuit breakers, outlier ejection and read retries must be accepted by Envoy Gateway (a
+# policy it refuses is silently not applied). Gating.
+if [ "$rc" -eq 0 ] && [ "$P" = core ] && kubectl get crd backendtrafficpolicies.gateway.envoyproxy.io >/dev/null 2>&1; then
+  echo "== gateway resilience policies (ADR-017)"
+  for btp in public-payments-limits public-accounts-limits back-office-limits; do
+    acc=$(kubectl -n ingress-system get backendtrafficpolicy "$btp" \
+      -o jsonpath='{range .status.ancestors[*].conditions[?(@.type=="Accepted")]}{.status}:{.message}{"\n"}{end}' 2>/dev/null | head -1)
+    echo "  $btp: ${acc:-no status}" | cut -c1-220
+    case "$acc" in True:*) ;; *) rc=1 ;; esac
+  done
+fi
 # ADR-032: a buying partner bids over FIX 4.4 (Artio gateway in exchange-svc, bids to the matching engine over Aeron):
 # logon (a wrong password refused), QuoteRequest when an intent opens, Quote accepted, a second quote refused (a sealed
 # bid is final), the outcome at close. Counts: a failure fails the profile.
