@@ -12777,14 +12777,7 @@ impl<const T: u8>
 {
 }
 
-#[cfg(feature = "dummy_connector")]
-impl<const T: u8> PaymentExtendAuthorization for connectors::DummyConnector<T> {}
-#[cfg(feature = "dummy_connector")]
-impl<const T: u8>
-    ConnectorIntegration<ExtendAuthorization, PaymentsExtendAuthorizationData, PaymentsResponseData>
-    for connectors::DummyConnector<T>
-{
-}
+// DIFME (patch 0004): DummyConnector implements ExtendAuthorization itself (connectors/dummyconnector.rs)
 
 #[cfg(feature = "dummy_connector")]
 impl<const T: u8> UasPreAuthentication for connectors::DummyConnector<T> {}

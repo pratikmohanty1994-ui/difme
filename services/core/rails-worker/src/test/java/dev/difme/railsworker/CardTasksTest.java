@@ -29,6 +29,8 @@ class CardTasksTest {
     private volatile boolean merchantCreated;
     private final Map<String, String> state = new ConcurrentHashMap<>();   // Hyperswitch payment status by id
     private final List<String> psp = new CopyOnWriteArrayList<>();         // captures and cancels
+    private final Map<String, String> extendedAt = new ConcurrentHashMap<>();   // extended_authorization_last_applied_at
+    private final List<String> extendable = new CopyOnWriteArrayList<>();       // payments created with request_extended_authorization
     private Fluxnova fx;
     private CardTasks tasks;
 
@@ -80,14 +82,25 @@ class CardTasksTest {
             if (!path.equals("/payments")) {                       // GET /payments/{id}, POST .../capture, .../cancel
                 String[] seg = path.split("/");
                 String id = seg[2];
-                if (seg.length > 3) { psp.add(seg[3] + " " + id); state.put(id, seg[3].equals("capture") ? "succeeded" : "cancelled"); }
-                reply(x, 200, "{\"payment_id\":\"" + id + "\",\"status\":\"" + state.get(id) + "\",\"amount\":1}");
+                String err = "";
+                if (seg.length > 3 && seg[3].equals("extend_authorization")) {
+                    psp.add("extend " + id);
+                    if (id.contains("x05")) err = ",\"error_code\":\"05\",\"error_message\":\"Do not honour\"";   // the issuer declined
+                    else extendedAt.put(id, "2026-12-0" + psp.size() + "T00:00:00");
+                } else if (seg.length > 3) {
+                    JsonNode b = JSON.readTree(x.getRequestBody());
+                    psp.add(seg[3] + " " + id + (b.has("amount_to_capture") ? " " + b.path("amount_to_capture").asLong() : ""));
+                    state.put(id, seg[3].equals("capture") ? "succeeded" : "cancelled");
+                }
+                reply(x, 200, "{\"payment_id\":\"" + id + "\",\"status\":\"" + state.get(id) + "\",\"amount\":1"
+                        + (extendedAt.containsKey(id) ? ",\"extended_authorization_last_applied_at\":\"" + extendedAt.get(id) + "\"" : "") + err + "}");
                 return;
             }
             JsonNode b = JSON.readTree(x.getRequestBody());
             String pan = b.at("/payment_method_data/card/card_number").asText();
             String id = b.path("payment_id").asText();
             charged.add(id + " " + pan + " " + b.path("amount").asLong() + " " + b.path("capture_method").asText());
+            if (b.path("request_extended_authorization").asBoolean()) extendable.add(id);
             boolean ok = !pan.endsWith("0015");
             state.put(id, ok ? "requires_capture" : "failed");
             reply(x, 200, "{\"payment_id\":\"" + id + "\",\"status\":\"" + state.get(id)
@@ -129,6 +142,41 @@ class CardTasksTest {
         assertEquals(List.of("auc1-p1-000001 4375510000000007 1600000 manual", "auc2-p2-000002 4375510000000015 500 manual",
                 "auc3-p1000002-000003 4375510000000007 700 manual"), charged);
         assertTrue(completed.values().stream().noneMatch(v -> v.toString().contains("4375510000")), "no card number in process variables");
+    }
+
+    /** The buyer's pre-authorisation behind the escrow (DifmeCardHold): held, extended (or not), captured or voided. */
+    @Test
+    void holdsExtendsCapturesAndVoids() throws Exception {
+        task("h1", CardTasks.HOLD, Map.of("paymentId", "esc-auction-7", "holdAction", "preauth", "cardRef", "1", "amountMinor", 120000, "description", "escrow"));
+        task("h2", CardTasks.HOLD, Map.of("paymentId", "esc-auction-8", "holdAction", "preauth", "cardRef", "2", "amountMinor", 500));
+        task("h3", CardTasks.HOLD, Map.of("paymentId", "esc-auction-x05", "holdAction", "preauth", "cardRef", "1", "amountMinor", 900));
+        Worker.runOnce(fx, tasks, 100);
+        assertEquals("authorised", completed.get("h1").at("/holdStatus/value").asText());
+        assertEquals("declined", completed.get("h2").at("/holdStatus/value").asText());
+        assertEquals("51", completed.get("h2").at("/holdCode/value").asText());
+        assertEquals(List.of("esc-auction-7", "esc-auction-x05"), extendable.stream().filter(i -> !i.equals("esc-auction-8")).toList());
+        assertTrue(charged.get(0).endsWith(" manual"), "a hold is never captured at authorisation");
+
+        task("e1", CardTasks.HOLD, Map.of("paymentId", "esc-auction-7", "holdAction", "extend"));
+        task("e2", CardTasks.HOLD, Map.of("paymentId", "esc-auction-x05", "holdAction", "extend"));
+        task("e3", CardTasks.HOLD, Map.of("paymentId", "esc-auction-8", "holdAction", "extend"));   // nothing held
+        Worker.runOnce(fx, tasks, 100);
+        assertEquals("extended", completed.get("e1").at("/holdStatus/value").asText());
+        assertEquals("declined", completed.get("e2").at("/holdStatus/value").asText());
+        assertEquals("05", completed.get("e2").at("/holdCode/value").asText());
+        assertEquals("12", completed.get("e3").at("/holdCode/value").asText());
+        assertEquals("requires_capture", state.get("esc-auction-x05"), "a declined extension leaves the hold as it was");
+
+        task("c1", CardTasks.HOLD, Map.of("paymentId", "esc-auction-7", "holdAction", "capture", "amountMinor", 120000));
+        task("v1", CardTasks.HOLD, Map.of("paymentId", "esc-auction-x05", "holdAction", "void", "reason", "no partner could buy"));
+        Worker.runOnce(fx, tasks, 100);
+        assertEquals("captured", completed.get("c1").at("/holdStatus/value").asText());
+        assertEquals("voided", completed.get("v1").at("/holdStatus/value").asText());
+        assertTrue(psp.contains("capture esc-auction-7 120000"), psp.toString());
+        assertTrue(psp.stream().noneMatch(p -> p.startsWith("refund")), "a void never refunds");
+        task("v2", CardTasks.HOLD, Map.of("paymentId", "esc-auction-7", "holdAction", "void"));   // captured: stays captured
+        Worker.runOnce(fx, tasks, 100);
+        assertEquals("failed", completed.get("v2").at("/holdStatus/value").asText());
     }
 
     @Test

@@ -58,7 +58,7 @@ public class Worker {
             try {
                 Map<String, Object> out = tasks.handle(t);
                 fx.complete(t, out);
-                LOG.info("card task " + t.topic() + " " + (t.str("refundId") != null ? t.str("refundId") : t.str("paymentId") != null ? t.str("paymentId") : t.str("accountName")) + ": " + out.getOrDefault("chargeStatus", out.getOrDefault("refundStatus", out.getOrDefault("accountStatus", "")))
+                LOG.info("card task " + t.topic() + " " + (t.str("refundId") != null ? t.str("refundId") : t.str("paymentId") != null ? t.str("paymentId") : t.str("accountName")) + ": " + out.getOrDefault("chargeStatus", out.getOrDefault("refundStatus", out.getOrDefault("accountStatus", out.containsKey("holdStatus") ? t.str("holdAction") + " " + out.get("holdStatus") + " " + out.get("holdCode") : "")))
                         + (out.containsKey("fraudVerdict") ? " fraud " + out.get("fraudVerdict") + " -> " + out.get("fraudAction") : "")
                         + (out.containsKey("declineCode") ? " " + out.get("declineCode") : ""));
             } catch (RuntimeException ex) {

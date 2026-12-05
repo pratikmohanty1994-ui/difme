@@ -37,6 +37,7 @@ final class PhEePaymentHub implements PaymentHub {
     static final String TENANT = "default";
     static final String FLOW = "DifmeOnUsTransfer-" + TENANT;
     static final String CHECKOUT = "DifmeCardCheckout-" + TENANT, REFUND = "DifmeCardRefund-" + TENANT;
+    static final String HOLD = "DifmeCardHold-" + TENANT;
     static final String OPEN_ACCOUNT = "DifmeOpenAccount-" + TENANT;
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -152,6 +153,30 @@ final class PhEePaymentHub implements PaymentHub {
         if ("succeeded".equals(r.get("refundStatus"))) return new Outcome("REFUNDED", "card refund " + r.getOrDefault("refundMessage", ""));
         transfer(refundId + ":undo", settlementAccount, account, amountMinor, "refund " + refundId + " undone");
         return new Outcome("FAILED", "card refund refused (" + r.get("refundMessage") + "); merchant debit undone");
+    }
+
+    /**
+     * One step on the buyer's card hold behind the escrow (ADR-018): DifmeCardHold, business key = stepId so a retry
+     * finds the first instance. Carries only the card's reference. An unfinished flow throws (the escrow pass retries).
+     */
+    @Override
+    public Outcome holdCard(String stepId, String paymentId, String action, long amountMinor, CardOnFile card, String reason) {
+        if (!cardFlows) return cards.holdCard(stepId, paymentId, action, amountMinor, card, reason);
+        Map<String, Object> vars = new LinkedHashMap<>();
+        vars.put("paymentId", paymentId); vars.put("holdAction", action); vars.put("amountMinor", amountMinor); vars.put("currency", "INR");
+        if (card != null && card.ref() != null) vars.put("cardRef", card.ref());
+        if (reason != null) vars.put("reason", reason);
+        vars.put("description", "DIFME escrow hold " + paymentId);
+        Map<String, String> r = runFlow(HOLD, stepId, vars);
+        String detail = r.getOrDefault("holdCode", "05") + ": " + r.getOrDefault("holdMessage", "");
+        return switch (r.getOrDefault("holdStatus", "")) {
+            case "authorised" -> new Outcome("AUTHORISED", detail);
+            case "extended" -> new Outcome("EXTENDED", detail);
+            case "captured" -> new Outcome("CAPTURED", detail);
+            case "voided" -> new Outcome("VOIDED", detail);
+            case "declined" -> new Outcome("DECLINED", detail);
+            default -> new Outcome("FAILED", detail);
+        };
     }
 
     private static Map<String, Object> refundVars(String refundId, String paymentId, long amountMinor, String reason) {

@@ -17,6 +17,11 @@ data:
   # the buying partners' own agents (ADR-031): a partner whose agent holds an approved autonomous mandate is charged with
   # the network credential its agent gets; the others keep the card above
   DIFME_EXCHANGE_PARTNER_AGENT_URL: "http://partner-agent.partner-agent.svc:8080"
+  # the buyer's card hold behind the escrow (ADR-018 amendment 2026-12-05) is on the scheme's seeded buyer card
+  # (rails-worker card reference "buyer"). Verification clusters: the dispute window is 0 so a delivered order is captured
+  # and paid out on the next escrow pass, and the check may run a pass "as of" a later time to reach an extension.
+  DIFME_EXCHANGE_DISPUTE_TAT_OVERRIDE_MS: "0"
+  DIFME_EXCHANGE_ESCROW_RUN_AT_ALLOWED: "true"
 ---
 # exchange-svc reads its environment at start: restart it once after the ConfigMap exists, so it actually uses PH-EE
 # (cluster-verify runs 15-17: the exchange kept its simulated rails, so no card checkout went through DifmeCardCheckout).

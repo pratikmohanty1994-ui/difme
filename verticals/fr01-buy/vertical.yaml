@@ -38,6 +38,7 @@ settlement:
   trigger: signed merchant invoice + carrier tracking webhook (POE)
   split_release: principal A before the card due date; yield Y after the return window
   return_window_days: 10           # yield Y released this long after proof of delivery (covers 7–10-day return policies + confirmation lag)
+  dispute_tat_days: 7              # merchant dispute window from delivery; the buyer's card pre-authorisation is captured when it closes (ADR-018)
   guarantee_fund_bps_of_fee: 1000
   refunds: two-leg (merchant → buying partner card; exchange → buyer instrument)
 evidence:

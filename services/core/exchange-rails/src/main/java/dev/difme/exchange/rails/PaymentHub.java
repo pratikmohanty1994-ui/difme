@@ -24,4 +24,13 @@ public interface PaymentHub {
     Outcome payCard(String paymentId, String merchant, long amountMinor, CardOnFile card);
 
     Outcome refundCard(String refundId, String paymentId, String merchant, long amountMinor, String reason);
+
+    /**
+     * One step on the buyer's card hold behind the escrow (ADR-018): action preauth, extend, capture or void on the PSP
+     * payment paymentId; stepId names the step (a retry finds the first). status: AUTHORISED, EXTENDED, CAPTURED, VOIDED,
+     * DECLINED or FAILED; detail "code: reason" on a decline.
+     */
+    default Outcome holdCard(String stepId, String paymentId, String action, long amountMinor, CardOnFile card, String reason) {
+        return new Outcome("FAILED", "05: card holds are not served by this hub");
+    }
 }

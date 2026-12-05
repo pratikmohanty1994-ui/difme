@@ -11,8 +11,8 @@ import java.util.Map;
  */
 final class CardTasks implements Tasks {
     static final String CHARGE = "hyperswitch-charge", FRAUD = "tazama-check", CAPTURE = "hyperswitch-capture",
-            CANCEL = "hyperswitch-cancel", REFUND = "hyperswitch-refund";
-    static final java.util.List<String> TOPICS = java.util.List.of(CHARGE, FRAUD, CAPTURE, CANCEL, REFUND);
+            CANCEL = "hyperswitch-cancel", REFUND = "hyperswitch-refund", HOLD = "hyperswitch-hold";
+    static final java.util.List<String> TOPICS = java.util.List.of(CHARGE, FRAUD, CAPTURE, CANCEL, REFUND, HOLD);
 
     /** The fraud check (Tazama.evaluate); null when the fraud profile isn't installed: every payment is captured. */
     interface Fraud {
@@ -46,6 +46,7 @@ final class CardTasks implements Tasks {
             case CAPTURE -> capture(t);
             case CANCEL -> cancel(t);
             case REFUND -> refund(t);
+            case HOLD -> hold(t);
             default -> throw new IllegalArgumentException("unknown topic " + t.topic());
         };
     }
@@ -125,6 +126,57 @@ final class CardTasks implements Tasks {
         out.put("declineCode", "59");   // ISO 8583: suspected fraud
         out.put("declineMessage", "FRAUD: " + t.str("fraudDetail") + " (authorisation " + o.status() + ")");
         return out;
+    }
+
+    /**
+     * DifmeCardHold: the buyer's pre-authorisation behind the exchange's escrow (ADR-018). holdAction: preauth (needs
+     * cardRef, amountMinor), extend, capture (amountMinor), void. Out: holdStatus (authorised | declined | extended |
+     * captured | voided | failed), holdCode (the network's response code on a decline), holdMessage.
+     */
+    private Map<String, Object> hold(Fluxnova.Task t) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        String id = t.str("paymentId"), action = t.str("holdAction");
+        switch (action == null ? "" : action) {
+            case "preauth" -> {
+                Hyperswitch.Card card = cards.card(t.str("cardRef"));
+                if (card == null) return holdOut(out, "declined", "14", "no card on file for reference " + t.str("cardRef"));
+                Hyperswitch.Outcome o = psp.preAuth(id, t.num("amountMinor"), t.str("currency") == null ? "INR" : t.str("currency"), card, t.str("description"));
+                out.put("pspPaymentId", o.id());
+                if (o.authorised()) return holdOut(out, "authorised", "00", "held");
+                String msg = o.errorMessage() == null ? o.status() : o.errorMessage();
+                return holdOut(out, "declined", code(o.errorCode(), msg), msg);
+            }
+            case "extend" -> {
+                Hyperswitch.Extension e = psp.extend(id);
+                if (e.extended()) return holdOut(out, "extended", "00", "extended at " + e.lastAppliedAt());
+                String msg = e.errorMessage() == null ? e.status() : e.errorMessage();
+                return holdOut(out, "declined", code(e.errorCode(), msg), msg);
+            }
+            case "capture" -> {
+                Hyperswitch.Outcome o = psp.capture(id, t.num("amountMinor"));
+                return o.succeeded() ? holdOut(out, "captured", "00", "captured " + o.amountMinor())
+                        : holdOut(out, "failed", code(o.errorCode(), o.errorMessage()), "capture: " + o.status() + " " + o.errorMessage());
+            }
+            case "void" -> {
+                Hyperswitch.Outcome o = psp.voidHold(id, t.str("reason") == null ? "escrow released" : t.str("reason"));
+                return "cancelled".equals(o.status()) ? holdOut(out, "voided", "00", "released")
+                        : holdOut(out, "failed", code(o.errorCode(), o.errorMessage()), "void: " + o.status() + " " + o.errorMessage());
+            }
+            default -> throw new IllegalArgumentException("holdAction must be preauth, extend, capture or void: " + action);
+        }
+    }
+
+    private static Map<String, Object> holdOut(Map<String, Object> out, String status, String code, String message) {
+        out.put("holdStatus", status);
+        out.put("holdCode", code);
+        out.put("holdMessage", message == null ? "" : message);
+        return out;
+    }
+
+    /** The scheme's response code: the PSP's error code when it is one, else from the message ("51: ..."), else 05. */
+    private static String code(String errorCode, String msg) {
+        if (errorCode != null && errorCode.matches("\\d\\d")) return errorCode;
+        return msg != null && msg.length() >= 2 && Character.isDigit(msg.charAt(0)) && Character.isDigit(msg.charAt(1)) ? msg.substring(0, 2) : "05";
     }
 
     private Map<String, Object> refund(Fluxnova.Task t) {

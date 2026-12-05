@@ -1,15 +1,20 @@
-use common_enums::{AttemptStatus, Currency, RefundStatus};
+use common_enums::{AttemptStatus, CaptureMethod, Currency, RefundStatus};
 use common_utils::{pii, request::Method, types::MinorUnit};
 use hyperswitch_domain_models::{
     mandates,
     payment_method_data::{
         Card, PayLaterData, PaymentMethodData, UpiCollectData, UpiData, WalletData,
     },
-    router_data::{ConnectorAuthType, RouterData},
+    router_data::{
+        ConnectorAuthType, ConnectorResponseData, ExtendedAuthorizationResponseData, RouterData,
+    },
     router_flow_types::{Execute, RSync},
     router_request_types::ResponseId,
     router_response_types::{PaymentsResponseData, RedirectForm, RefundsResponseData},
-    types::{PaymentsAuthorizeRouterData, RefundsRouterData},
+    types::{
+        PaymentsAuthorizeRouterData, PaymentsCaptureRouterData,
+        PaymentsExtendAuthorizationRouterData, RefundsRouterData,
+    },
 };
 use hyperswitch_interfaces::errors::ConnectorError;
 use hyperswitch_masking::Secret;
@@ -17,7 +22,10 @@ use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::{
-    types::{RefundsResponseRouterData, ResponseRouterData},
+    types::{
+        PaymentsExtendAuthorizationResponseRouterData, RefundsResponseRouterData,
+        ResponseRouterData,
+    },
     utils::RouterData as _,
 };
 
@@ -95,6 +103,9 @@ pub struct DummyConnectorPaymentsRequest<const T: u8> {
     // (customer-initiated) payment; the DIFME acquirer passes it to the scheme
     #[serde(skip_serializing_if = "Option::is_none")]
     network_transaction_id: Option<String>,
+    // DIFME (patch 0004): "manual" asks the processor for a pre-authorisation, captured, voided or extended later
+    #[serde(skip_serializing_if = "Option::is_none")]
+    capture_method: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
@@ -289,6 +300,10 @@ impl<const T: u8> TryFrom<&DummyConnectorRouterData<&PaymentsAuthorizeRouterData
             return_url: item.router_data.request.router_return_url.clone(),
             connector: Into::<DummyConnectors>::into(T),
             network_transaction_id,
+            capture_method: match item.router_data.request.capture_method {
+                Some(CaptureMethod::Manual) => Some("manual".to_string()),
+                _ => None,
+            },
         })
     }
 }
@@ -318,6 +333,9 @@ pub enum DummyConnectorPaymentStatus {
     Failed,
     #[default]
     Processing,
+    // DIFME (patch 0004): a pre-authorisation holding the amount, and one released before capture
+    Authorized,
+    Cancelled,
 }
 
 impl From<DummyConnectorPaymentStatus> for AttemptStatus {
@@ -326,6 +344,8 @@ impl From<DummyConnectorPaymentStatus> for AttemptStatus {
             DummyConnectorPaymentStatus::Succeeded => Self::Charged,
             DummyConnectorPaymentStatus::Failed => Self::Failure,
             DummyConnectorPaymentStatus::Processing => Self::AuthenticationPending,
+            DummyConnectorPaymentStatus::Authorized => Self::Authorized,
+            DummyConnectorPaymentStatus::Cancelled => Self::Voided,
         }
     }
 }
@@ -342,6 +362,64 @@ pub struct PaymentsResponse {
     // DIFME: the scheme's id for this transaction, kept by Hyperswitch for later merchant-initiated payments
     #[serde(default)]
     network_transaction_id: Option<String>,
+}
+
+// DIFME (patch 0004): capture of a pre-authorisation, for at most the held amount
+#[derive(Debug, Serialize)]
+pub struct DummyConnectorCaptureRequest {
+    amount_to_capture: MinorUnit,
+}
+
+impl From<&PaymentsCaptureRouterData> for DummyConnectorCaptureRequest {
+    fn from(item: &PaymentsCaptureRouterData) -> Self {
+        Self {
+            amount_to_capture: item.request.minor_amount_to_capture,
+        }
+    }
+}
+
+// DIFME (patch 0004): an extension answered 200 restarted the hold's validity at the issuer (a zero-amount
+// pre-authorisation naming the original); the attempt stays authorised. A declined extension comes back as an error
+// response, which leaves the attempt as it was. (Its own type: the payment response's TryFrom covers every flow.)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ExtendResponse(pub PaymentsResponse);
+
+impl TryFrom<PaymentsExtendAuthorizationResponseRouterData<ExtendResponse>>
+    for PaymentsExtendAuthorizationRouterData
+{
+    type Error = error_stack::Report<ConnectorError>;
+    fn try_from(
+        item: PaymentsExtendAuthorizationResponseRouterData<ExtendResponse>,
+    ) -> Result<Self, Self::Error> {
+        let response = item.response.0;
+        let now = common_utils::date_time::now();
+        let extended = ExtendedAuthorizationResponseData {
+            extended_authentication_applied: Some(
+                common_types::primitive_wrappers::ExtendedAuthorizationAppliedBool::from(true),
+            ),
+            extended_authorization_last_applied_at: Some(now),
+            capture_before: None,
+        };
+        Ok(Self {
+            status: AttemptStatus::from(response.status),
+            connector_response: Some(ConnectorResponseData::new(None, None, Some(extended), None)),
+            response: Ok(PaymentsResponseData::TransactionResponse {
+                resource_id: ResponseId::ConnectorTransactionId(response.id),
+                redirection_data: Box::new(None),
+                mandate_reference: Box::new(None),
+                connector_metadata: None,
+                network_txn_id: response.network_transaction_id,
+                network_txn_link_id: None,
+                connector_response_reference_id: None,
+                incremental_authorization_allowed: None,
+                authentication_data: None,
+                charges: None,
+                payment_account_reference: None,
+            }),
+            ..item.data
+        })
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]

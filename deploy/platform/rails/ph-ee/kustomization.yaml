@@ -16,5 +16,6 @@ configMapGenerator:
       - DifmeOnUsTransfer-DFSPID.bpmn=../../../../processes/ph-ee/DifmeOnUsTransfer-DFSPID.bpmn
       - DifmeCardCheckout-DFSPID.bpmn=../../../../processes/ph-ee/DifmeCardCheckout-DFSPID.bpmn
       - DifmeCardRefund-DFSPID.bpmn=../../../../processes/ph-ee/DifmeCardRefund-DFSPID.bpmn
+      - DifmeCardHold-DFSPID.bpmn=../../../../processes/ph-ee/DifmeCardHold-DFSPID.bpmn
       - DifmeOpenAccount-DFSPID.bpmn=../../../../processes/ph-ee/DifmeOpenAccount-DFSPID.bpmn
       - zeebe-bpmn-to-fluxnova.py=../../../../ci/zeebe-bpmn-to-fluxnova.py

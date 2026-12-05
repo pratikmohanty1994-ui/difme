@@ -13,7 +13,8 @@ import org.yaml.snakeyaml.constructor.SafeConstructor;
 /** One vertical pack as served: its FR-17 weights and auction parameters from vertical.yaml, plus compiled rules. */
 public record VerticalPack(String id, Weights weights, long windowNanos, long latencyMaxMicros, int backups, PackRules rules,
                            Collateral collateral, int guaranteeFundBps, List<String> rails, Slashing slashing, int returnWindowDays,
-                           double reputationAlphaBase, long reputationReferenceMinor, int establishedAfterDeliveries) {
+                           double reputationAlphaBase, long reputationReferenceMinor, int establishedAfterDeliveries,
+                           int disputeTatDays) {
     /** FR-15 per-code bases from vertical.yaml {@code slashing:} (basis points of A). */
     public record Slashing(int fundsBps, int otherDeclineBps) {}
 
@@ -53,7 +54,10 @@ public record VerticalPack(String id, Weights weights, long windowNanos, long la
                 st.get("return_window_days") instanceof Number rw ? rw.intValue() : 0,
                 rep.get("alpha_base") instanceof Number ab ? ab.doubleValue() : 0.10,
                 rep.get("reference_minor") instanceof Number rm ? rm.longValue() : 5_000_000L,
-                rep.get("established_after_deliveries") instanceof Number ea ? ea.intValue() : 3);
+                rep.get("established_after_deliveries") instanceof Number ea ? ea.intValue() : 3,
+                // ADR-018 (owner 2026-12-05): the merchant dispute window, from the delivery confirmation; the buyer's
+                // card hold is captured once it closes
+                st.get("dispute_tat_days") instanceof Number dt ? dt.intValue() : 7);
     }
 
     /** γ_rev; a pack with several (FR-03: software / manufacturing) collateralises at the highest. */

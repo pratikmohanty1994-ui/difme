@@ -103,10 +103,23 @@ public final class Hyperswitch {
      * is taken (then {@link #capture} or {@link #cancel}).
      */
     public Outcome charge(String paymentId, long amountMinor, String currency, Card card, String description, boolean authoriseOnly) {
+        return charge(paymentId, amountMinor, currency, card, description, authoriseOnly, false);
+    }
+
+    /**
+     * A pre-authorisation held until captured, voided or lapsed (escrow leg, ADR-018): manual capture with extended
+     * authorisation requested, so that {@link #extend} may restart its validity at the issuer.
+     */
+    public Outcome preAuth(String paymentId, long amountMinor, String currency, Card card, String description) {
+        return charge(paymentId, amountMinor, currency, card, description, true, true);
+    }
+
+    private Outcome charge(String paymentId, long amountMinor, String currency, Card card, String description, boolean authoriseOnly, boolean extendable) {
         bootstrap();
         ObjectNode p = JSON.createObjectNode();
         p.put("payment_id", paymentId).put("amount", amountMinor).put("currency", currency).put("confirm", true)
                 .put("capture_method", authoriseOnly ? "manual" : "automatic").put("description", description).put("authentication_type", "no_three_ds");
+        if (extendable) p.put("request_extended_authorization", true);
         if (card.networkToken()) { // an agent's network credential (agent PSP, ADR-030)
             p.put("payment_method", "network_token").put("payment_method_type", "network_token");
             p.putObject("payment_method_data").putObject("network_token").put("network_token", card.number()).put("token_exp_month", card.expiryMonth())
@@ -127,6 +140,46 @@ public final class Hyperswitch {
         Outcome now = payment(paymentId);
         if (!now.authorised()) return now;
         return payment(ok(call("POST", "payments/" + paymentId + "/capture", JSON.createObjectNode(), apiKey, "api-key"), "capture"));
+    }
+
+    /** Captures part (or all) of an authorised payment; amountMinor never above what was authorised. Idempotent. */
+    public Outcome capture(String paymentId, long amountMinor) {
+        bootstrap();
+        Outcome now = payment(paymentId);
+        if (!now.authorised()) return now;
+        ObjectNode b = JSON.createObjectNode().put("amount_to_capture", amountMinor);
+        return payment(ok(call("POST", "payments/" + paymentId + "/capture", b, apiKey, "api-key"), "capture"));
+    }
+
+    /** Outcome of an extension: extended, or declined with the network's reason; the hold stays as it was either way. */
+    public record Extension(boolean extended, String status, String errorCode, String errorMessage, String lastAppliedAt) {}
+
+    /**
+     * Asks the issuer, through the scheme, to restart a pre-authorisation's validity (a zero-amount pre-authorisation
+     * naming the original). Extended when the payment's last extension time moved; a decline leaves the hold as it was.
+     */
+    public Extension extend(String paymentId) {
+        bootstrap();
+        JsonNode before = ok(call("GET", "payments/" + paymentId, null, apiKey, "api-key"), "payment");
+        if (!"requires_capture".equals(before.path("status").asText())) {
+            return new Extension(false, before.path("status").asText(), "12", "not a pre-authorisation holding its amount", text(before, "extended_authorization_last_applied_at"));
+        }
+        Reply r = call("POST", "payments/" + paymentId + "/extend_authorization", JSON.createObjectNode(), apiKey, "api-key");
+        if (r.status() >= 500 || r.status() == 429) ok(r, "extend");   // retryable
+        JsonNode n = r.status() < 300 ? r.body() : ok(call("GET", "payments/" + paymentId, null, apiKey, "api-key"), "payment");
+        String was = text(before, "extended_authorization_last_applied_at"), at = text(n, "extended_authorization_last_applied_at");
+        boolean extended = r.status() < 300 && at != null && !at.equals(was);
+        String why = r.status() < 300 ? text(n, "error_message") : r.body().path("error").path("message").asText("HTTP " + r.status());
+        return new Extension(extended, n.path("status").asText(), text(n, "error_code"), why, at);
+    }
+
+    /** Releases a pre-authorisation (void): never refunds, since nothing was captured. Idempotent. */
+    public Outcome voidHold(String paymentId, String reason) {
+        bootstrap();
+        Outcome now = payment(paymentId);
+        if (!now.authorised()) return now;
+        ObjectNode b = JSON.createObjectNode().put("cancellation_reason", reason);
+        return payment(ok(call("POST", "payments/" + paymentId + "/cancel", b, apiKey, "api-key"), "cancel"));
     }
 
     /** Releases an authorised payment without taking money (fraud interdiction, rejected review). Idempotent. */

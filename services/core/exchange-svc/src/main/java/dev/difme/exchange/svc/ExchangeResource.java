@@ -570,6 +570,32 @@ public class ExchangeResource {
         }
     }
 
+    /**
+     * Runs the escrow pass now (it also runs on a timer, difme.exchange.card-hold.tick-ms): extends buyers' card holds
+     * that are about to lapse, captures those whose dispute window has closed (or early, when an extension is declined),
+     * and pays out principal and fee after capture (ADR-018). Answers what it did.
+     */
+    @POST
+    @Path("/escrow/run")
+    public Response escrowPass(@jakarta.ws.rs.QueryParam("atMs") Long atMs) {
+        if (atMs != null && !escrowRunAtAllowed) {
+            return Response.status(403).entity(Map.of("error", "atMs is allowed only on dev and verification clusters")).build();
+        }
+        return Response.ok(Map.of("steps", exchange.escrowPass(atMs != null ? atMs : System.currentTimeMillis()))).build();
+    }
+
+    /** Dev and verification clusters: the escrow pass may run "as of" a later time (atMs), to reach an extension. */
+    @org.eclipse.microprofile.config.inject.ConfigProperty(name = "difme.exchange.escrow.run-at-allowed", defaultValue = "false")
+    boolean escrowRunAtAllowed;
+
+    /** The pay-out after capture (principal and fee), or 404 while the buyer's card is not captured and paid out. */
+    @GET
+    @Path("/auctions/{id}/payout")
+    public Response payout(@PathParam("id") long auctionId) {
+        var p = exchange.payout(auctionId);
+        return p == null ? Response.status(404).entity(Map.of("error", "not paid out yet")).build() : Response.ok(p).build();
+    }
+
     /** Releases the yield Y after the return window. */
     @POST
     @Path("/auctions/{id}/settle")

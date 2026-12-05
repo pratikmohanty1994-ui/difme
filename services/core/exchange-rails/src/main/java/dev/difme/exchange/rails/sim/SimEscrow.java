@@ -42,8 +42,34 @@ public final class SimEscrow implements EscrowPort {
     }
 
     @Override
+    public synchronized Hold holdPending(String holdId, String payer, long amountMinor) {
+        if (amountMinor <= 0) throw new IllegalArgumentException("hold must be positive");
+        Hold existing = holds.get(holdId);
+        if (existing != null) {
+            if (existing.heldMinor() != amountMinor || !existing.payer().equals(payer)) {
+                throw new IllegalStateException("hold " + holdId + " already exists with different terms");
+            }
+            return existing;
+        }
+        Hold h = new Hold(holdId, payer, amountMinor, 0, 0, State.PENDING_CAPTURE);
+        holds.put(holdId, h);                       // no money has moved: nothing to book until the card is captured
+        return h;
+    }
+
+    @Override
+    public synchronized Hold fund(String holdId) {
+        Hold h = require(holdId);
+        if (h.state() != State.PENDING_CAPTURE) return h;
+        Hold n = new Hold(holdId, h.payer(), h.heldMinor(), 0, h.refundedMinor(), State.HELD);
+        holds.put(holdId, n);
+        mirror.hold(holdId, h.payer(), h.remainingMinor());   // the captured amount (what refunds before capture left)
+        return n;
+    }
+
+    @Override
     public synchronized Hold release(String holdId, String releaseId, String payee, long amountMinor) {
         Hold h = require(holdId);
+        if (h.state() == State.PENDING_CAPTURE) throw new IllegalStateException(holdId + " is not captured yet: nothing to release");
         if (!releases.add(holdId + "|" + releaseId)) return h;   // retried release: already applied
         if (h.state() == State.REFUNDED || amountMinor <= 0 || amountMinor > h.remainingMinor()) {
             releases.remove(holdId + "|" + releaseId);
@@ -63,7 +89,7 @@ public final class SimEscrow implements EscrowPort {
         if (h.remainingMinor() == 0) return h;
         Hold n = new Hold(holdId, h.payer(), h.heldMinor(), h.releasedMinor(), h.refundedMinor() + h.remainingMinor(), State.REFUNDED);
         holds.put(holdId, n);
-        mirror.refund(holdId, "all", h.payer(), h.remainingMinor());
+        if (h.state() != State.PENDING_CAPTURE) mirror.refund(holdId, "all", h.payer(), h.remainingMinor());
         return n;
     }
 
@@ -80,7 +106,7 @@ public final class SimEscrow implements EscrowPort {
         Hold n = new Hold(holdId, h.payer(), h.heldMinor(), h.releasedMinor(), refunded,
                 done ? (h.releasedMinor() == 0 ? State.REFUNDED : State.SETTLED) : h.state());
         holds.put(holdId, n);
-        mirror.refund(holdId, refundId, h.payer(), amountMinor);
+        if (h.state() != State.PENDING_CAPTURE) mirror.refund(holdId, refundId, h.payer(), amountMinor);   // before capture: captured less
         return n;
     }
 

@@ -74,9 +74,11 @@ public class Exchange {
     public record Result(long auctionId, String pack, int ranked, List<Ranked> top, Award award, long closedAtMs) {}
 
     /**
-     * The award carried out over the rails: the buyer's B held in escrow, the winner and hot backups tried in rank
-     * order (silent failover, FR-15 slashing), principal A released to whoever bought. Yield Y and fee F stay held
-     * until the fulfilment proof (pack {@code settlement.split_release}); with nobody able to buy, B is refunded.
+     * The award carried out over the rails: the buyer's B pre-authorised on the buyer's card and recorded in escrow as
+     * pending capture (ADR-018, owner 2026-12-05), the winner and hot backups tried in rank order (silent failover, FR-15
+     * slashing). Nothing is paid out yet: the card is captured once the merchant dispute window after delivery has closed,
+     * and only then are principal A and fee F released (yield Y after the return window). With nobody able to buy, or the
+     * buyer's card declining the hold, the hold is voided and B refunded.
      */
     public record Execution(long auctionId, String merchantId, long boughtBy, boolean fulfilled, List<Failover.Attempt> attempts,
                             long slashedMinor, EscrowPort.Hold escrow) {}
@@ -89,8 +91,25 @@ public class Exchange {
     private final AtomicLong stan = new AtomicLong();
     private Map<Long, Execution> executions;
 
-    /** Proof of delivery accepted: fee F released, yield Y released at yieldReleaseAtMs (pack return window). */
-    public record Fulfilment(long auctionId, boolean verified, List<String> problems, EscrowPort.Hold escrow, long yieldReleaseAtMs) {}
+    /**
+     * Proof of delivery accepted: the dispute window runs until captureAtMs (pack dispute_tat_days from delivery), when
+     * the buyer's card is captured and A and F are paid out; yield Y is released at yieldReleaseAtMs (pack return window).
+     */
+    public record Fulfilment(long auctionId, boolean verified, List<String> problems, EscrowPort.Hold escrow, long yieldReleaseAtMs,
+                             long captureAtMs) {}
+
+    /** The pay-out after capture: principal A to the partner and fee F to the exchange, less what came back before it. */
+    public record Payout(long auctionId, long capturedMinor, long principalMinor, long feeMinor, long atMs) {}
+
+    private final Map<Long, Payout> payouts = new ConcurrentHashMap<>();
+    /** Overrides every pack's dispute window when >= 0 (tests can't wait days). */
+    @ConfigProperty(name = "difme.exchange.dispute-tat-override-ms", defaultValue = "-1") long disputeTatOverrideMs;
+    /** How long the issuer keeps a pre-authorisation (the simulated scheme: 30 days, card-issuer CARD_PREAUTH_VALIDITY). */
+    @ConfigProperty(name = "difme.exchange.card-hold.validity-ms", defaultValue = "2592000000") long cardHoldValidityMs;
+    /** A hold is extended this long before it would lapse while the dispute window is still open. */
+    @ConfigProperty(name = "difme.exchange.card-hold.extend-margin-ms", defaultValue = "172800000") long cardHoldExtendMarginMs;
+    /** How often the escrow pass runs (extend, capture, pay out); 0: only on demand (POST /v1/exchange/escrow/run). */
+    @ConfigProperty(name = "difme.exchange.card-hold.tick-ms", defaultValue = "60000") long cardHoldTickMs;
 
     /** Merchant and carrier signing keys ("merchant:<id>", "carrier:<name>"), registered at /v1/exchange/parties. */
     private final Map<String, PublicKey> partyKeys = new ConcurrentHashMap<>();
@@ -304,6 +323,19 @@ public class Exchange {
 
     @PostConstruct
     void start() {
+        rails.cardHolds.validity(cardHoldValidityMs);
+        if (cardHoldTickMs > 0) {
+            var ticker = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(
+                    t -> Thread.ofPlatform().daemon().name("escrow-card-holds").unstarted(t));
+            ticker.scheduleWithFixedDelay(() -> {
+                try {
+                    escrowPass(System.currentTimeMillis());
+                } catch (RuntimeException e) {
+                    LOG.warnf("escrow pass: %s", e.toString());
+                }
+            }, cardHoldTickMs, cardHoldTickMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+            beforeStop(ticker::shutdownNow);
+        }
         try {
             operator = "transit".equals(operatorMode)
                     ? EvidenceSigners.transit(OPERATOR, openbaoAddr, java.nio.file.Files.exists(java.nio.file.Path.of(openbaoTokenFile))
@@ -538,6 +570,8 @@ public class Exchange {
             for (var n : store.load("fulfilment")) { Fulfilment f = json.treeToValue(n, Fulfilment.class); fulfilments.put(f.auctionId(), f); }
             for (var n : store.load("return")) { Return r = json.treeToValue(n, Return.class); returns.put(r.auctionId(), r); }
             for (var n : store.load("escrow")) rails.escrow.restore(json.treeToValue(n, EscrowPort.Hold.class));
+            for (var n : store.load("cardhold")) rails.cardHolds.restore(json.treeToValue(n, dev.difme.exchange.rails.CardHoldPort.CardHold.class));
+            for (var n : store.load("payout")) { Payout p = json.treeToValue(n, Payout.class); payouts.put(p.auctionId(), p); }
             ids.accumulateAndGet(maxAuction, Math::max);
             LOG.infof("exchange state restored: %d mandates, %d results, %d executions, %d deliveries, %d returns",
                     mandates.size(), results.size(), executions.size(), fulfilments.size(), returns.size());
@@ -635,6 +669,10 @@ public class Exchange {
         if (f != null) store.put("fulfilment", auctionId, f);
         Return ret = returns.get(auctionId);
         if (ret != null) store.put("return", auctionId, ret);
+        var card = rails.cardHolds.get(cardHoldId(auctionId));
+        if (card != null) store.put("cardhold", card.holdId(), card);
+        Payout po = payouts.get(auctionId);
+        if (po != null) store.put("payout", auctionId, po);
         try {
             store.put("escrow", "auction-" + auctionId, rails.escrow.get("auction-" + auctionId));
         } catch (IllegalArgumentException noHold) {
@@ -1058,9 +1096,27 @@ public class Exchange {
             VerticalPack p = packs.get(r.pack());
             CommerceSplit s = r.award().split();
             String holdId = "auction-" + auctionId;
-            rails.escrow.hold(holdId, "buyer-" + auctionId, s.b());
-            UUID instruction = new UUID(auctionId, 0L);          // the buyer's delegated purchase instruction
             long now = System.currentTimeMillis();
+            // The buyer's B is held on the buyer's card (a pre-authorisation), captured after the dispute window (ADR-018)
+            var card = rails.cardHolds.preAuth(cardHoldId(auctionId), "buyer-" + auctionId, s.b(), now);
+            rails.escrow.holdPending(holdId, "buyer-" + auctionId, s.b());
+            if (!card.authorised()) {
+                EscrowPort.Hold refunded = rails.escrow.refund(holdId);
+                EvidenceChain chain = chains.get(auctionId);
+                if (chain != null) {
+                    Map<String, Object> refund = new LinkedHashMap<>();
+                    refund.put("reason", "the buyer's card declined the hold (" + card.code() + ": " + card.detail() + ")");
+                    refund.put("amount", refunded.refundedMinor());
+                    refund.put("currency", "INR");
+                    chain.append(EvidenceChain.Type.refund, EvidenceChain.Signal.Deterministic, refund);
+                }
+                metrics.counter("difme_exchange_executions_total", "pack", r.pack(), "fulfilled", "card-declined").increment();
+                Execution e = new Execution(auctionId, merchantId, 0, false, List.of(), 0, refunded);
+                executions.put(auctionId, e);
+                saveAuction(auctionId);
+                return e;
+            }
+            UUID instruction = new UUID(auctionId, 0L);          // the buyer's delegated purchase instruction
             List<Failover.Candidate> ranked = r.top().stream()
                     .map(t -> new Failover.Candidate(t.nodeRef(), r.award().collateralMinor())).toList();
             Failover.Result f = Failover.run(ranked, s.a(),
@@ -1072,9 +1128,9 @@ public class Exchange {
                     learn(r.pack(), at.partnerId(), 0, s.a(), Reputation.PRIOR_UNVERIFIED);
                 }
             }
-            EscrowPort.Hold hold = f.fulfilled()
-                    ? rails.escrow.release(holdId, "principal", "partner-" + f.winner(), s.a())
-                    : rails.escrow.refund(holdId);
+            // Bought: nothing is paid out until the card is captured (escrowPass). Nobody could buy: release the card.
+            if (!f.fulfilled()) rails.cardHolds.voidHold(cardHoldId(auctionId), "no partner could buy");
+            EscrowPort.Hold hold = f.fulfilled() ? rails.escrow.get(holdId) : rails.escrow.refund(holdId);
             if (!f.fulfilled()) {
                 EvidenceChain chain = chains.get(auctionId);
                 if (chain != null) {
@@ -1167,10 +1223,12 @@ public class Exchange {
             CommerceSplit s = r.award().split();
             String holdId = "auction-" + auctionId;
             List<String> problems = ProofOfDelivery.check(proof, auctionId, e.merchantId(), s.a(), partyKeys);
-            if (!problems.isEmpty()) return new Fulfilment(auctionId, false, problems, rails.escrow.get(holdId), 0);
-            EscrowPort.Hold hold = s.fee() > 0 ? rails.escrow.release(holdId, "fee", "exchange", s.fee()) : rails.escrow.get(holdId);
+            if (!problems.isEmpty()) return new Fulfilment(auctionId, false, problems, rails.escrow.get(holdId), 0, 0);
+            EscrowPort.Hold hold = rails.escrow.get(holdId);   // fee F is paid with principal A, after capture
             long window = returnWindowOverrideMs >= 0 ? returnWindowOverrideMs : settings(r.pack()).returnWindowDays() * 86_400_000L;
-            long yieldAt = proof.delivery().deliveredAtMs() + window;
+            long tat = disputeTatOverrideMs >= 0 ? disputeTatOverrideMs : packs.get(r.pack()).disputeTatDays() * 86_400_000L;
+            long captureAt = proof.delivery().deliveredAtMs() + tat;
+            long yieldAt = Math.max(proof.delivery().deliveredAtMs() + window, captureAt);
             EvidenceChain chain = chains.get(auctionId);
             if (chain != null) {
                 Map<String, Object> f = new LinkedHashMap<>();
@@ -1182,12 +1240,13 @@ public class Exchange {
                 f.put("trackingId", proof.delivery().trackingId());
                 f.put("deliveredAtMs", proof.delivery().deliveredAtMs());
                 f.put("yieldReleaseAtMs", yieldAt);
+                f.put("captureAtMs", captureAt);
                 chain.append(EvidenceChain.Type.fulfillment, EvidenceChain.Signal.Attested, f);
             }
             learn(r.pack(), e.boughtBy(), 100, s.a(), Reputation.PRIOR_UNVERIFIED);   // delivered: a successful task
             int delivered = deliveries.merge(r.pack() + ":" + e.boughtBy(), 1, Integer::sum);
             store.put("deliveries", r.pack() + ":" + e.boughtBy(), new CountRecord(r.pack() + ":" + e.boughtBy(), delivered));
-            Fulfilment ok = new Fulfilment(auctionId, true, List.of(), hold, yieldAt);
+            Fulfilment ok = new Fulfilment(auctionId, true, List.of(), hold, yieldAt, captureAt);
             fulfilments.put(auctionId, ok);
             saveAuction(auctionId);
             metrics.counter("difme_exchange_fulfilments_total", "pack", r.pack()).increment();
@@ -1220,8 +1279,13 @@ public class Exchange {
             long yieldBack = Math.round(s.yield() * (fractionBps / 10_000.0));
             long feeBack = Math.round(s.fee() * (fractionBps / 10_000.0));
             String holdId = "auction-" + auctionId;
-            EscrowPort.Hold hold = yieldBack > 0 ? rails.escrow.refund(holdId, "return", yieldBack) : rails.escrow.get(holdId);
-            Return ret = new Return(auctionId, fractionBps, merchant + yieldBack + feeBack, merchant, merchant, yieldBack, feeBack, hold);
+            // Before the pay-out (ADR-018) the buyer's whole share B·r comes back out of escrow (before capture: the card
+            // is captured for less), and the partner keeps the merchant's refund in place of that part of A: no clawback.
+            // After the pay-out, as before: the yield from escrow, A·r clawed back from the partner, F·r reversed.
+            boolean beforePayout = !payouts.containsKey(auctionId);
+            long fromEscrow = beforePayout ? merchant + yieldBack + feeBack : yieldBack;
+            EscrowPort.Hold hold = fromEscrow > 0 ? rails.escrow.refund(holdId, "return", fromEscrow) : rails.escrow.get(holdId);
+            Return ret = new Return(auctionId, fractionBps, merchant + yieldBack + feeBack, merchant, beforePayout ? 0 : merchant, yieldBack, feeBack, hold);
             EvidenceChain chain = chains.get(auctionId);
             if (chain != null) {
                 Map<String, Object> p = new LinkedHashMap<>();
@@ -1260,6 +1324,11 @@ public class Exchange {
         Execution e = executions.get(auctionId);
         if (f == null || r == null || e == null) return null;
         if (nowMs < f.yieldReleaseAtMs()) throw new IllegalStateException("return window open for another " + (f.yieldReleaseAtMs() - nowMs) + " ms");
+        if (!payouts.containsKey(auctionId)) {
+            EscrowPort.Hold h = rails.escrow.get("auction-" + auctionId);
+            if (h.state() != EscrowPort.State.REFUNDED) throw new IllegalStateException("the buyer's card is not captured and paid out yet");
+            return h;                                    // all of it came back before capture: nothing to settle
+        }
         Return ret = returns.get(auctionId);
         long y = r.award().split().yield() - (ret == null ? 0 : ret.yieldVoidedMinor());   // only the yield on what was kept
         String holdId = "auction-" + auctionId;
@@ -1348,7 +1417,10 @@ public class Exchange {
             row.put("failovers", Math.max(0, e.attempts().size() - 1));
             row.put("slashedMinor", e.slashedMinor());
         }
-        if (f != null && f.verified()) row.put("yieldReleaseAtMs", f.yieldReleaseAtMs());
+        if (f != null && f.verified()) { row.put("yieldReleaseAtMs", f.yieldReleaseAtMs()); row.put("captureAtMs", f.captureAtMs()); }
+        var card = rails.cardHolds.get(cardHoldId(id));
+        if (card != null) row.put("cardHold", Map.of("state", card.state().name(), "amountMinor", card.amountMinor(),
+                "capturedMinor", card.capturedMinor(), "validUntilMs", card.validUntilMs(), "extensions", card.extensions(), "code", card.code()));
         if (ret != null) row.put("refundedMinor", ret.buyerRefundMinor());
         if (hold != null) row.put("escrow", Map.of("state", hold.state().name(), "heldMinor", hold.heldMinor(),
                 "releasedMinor", hold.releasedMinor(), "refundedMinor", hold.refundedMinor()));
@@ -1389,6 +1461,114 @@ public class Exchange {
 
     public Execution execution(long auctionId) {
         return executions.get(auctionId);
+    }
+
+    static String cardHoldId(long auctionId) { return "escrow-auction-" + auctionId; }
+
+    /** What one escrow pass did to one order (for the operator and the cluster check). */
+    public record EscrowStep(long auctionId, String action, String code, String detail) {}
+
+    /**
+     * The buyers' card holds behind the escrow (ADR-018, owner 2026-12-05), once per pass for every bought order:
+     * <ol>
+     * <li>dispute window closed (captureAtMs after delivery): capture what is left of B, book it into escrow, pay
+     *     principal A (less any merchant refund the partner kept) to the partner and fee F to the exchange;</li>
+     * <li>window still open (or no delivery yet) and the hold about to lapse: the scheme's zero-amount extension; if the
+     *     issuer declines it, capture now while the hold is still valid: the money waits in escrow (no pay-out) until the
+     *     window closes;</li>
+     * <li>everything came back before capture (a full return): void the hold.</li>
+     * </ol>
+     * A step the card network or the hub cannot answer now is tried again on the next pass.
+     */
+    public List<EscrowStep> escrowPass(long nowMs) {
+        List<EscrowStep> done = new ArrayList<>();
+        for (Execution e : List.copyOf(executions.values())) {
+            if (!e.fulfilled()) continue;
+            long id = e.auctionId();
+            var card = rails.cardHolds.get(cardHoldId(id));
+            if (card == null || payouts.containsKey(id)) continue;
+            try {
+                synchronized (fulfilments) { escrowStep(e, card, nowMs, done); }
+            } catch (RuntimeException ex) {
+                done.add(new EscrowStep(id, "retry", "91", ex.getMessage()));
+                LOG.warnf("escrow %d: %s (next pass)", id, ex.toString());
+            }
+        }
+        return done;
+    }
+
+    private void escrowStep(Execution e, dev.difme.exchange.rails.CardHoldPort.CardHold card, long nowMs, List<EscrowStep> done) {
+        long id = e.auctionId();
+        String holdId = "auction-" + id, cardId = cardHoldId(id);
+        Fulfilment f = fulfilments.get(id);
+        Result r = results.get(id);
+        boolean windowClosed = f != null && f.verified() && nowMs >= f.captureAtMs();
+        EscrowPort.Hold escrow = rails.escrow.get(holdId);
+        if (card.authorised() && escrow.remainingMinor() == 0) {          // all of B came back before capture
+            var v = rails.cardHolds.voidHold(cardId, "returned before capture");
+            done.add(new EscrowStep(id, "void", v.code(), v.detail()));
+            saveAuction(id);
+            return;
+        }
+        if (card.authorised() && windowClosed) {
+            capture(id, cardId, escrow, nowMs, false, done);
+        } else if (card.authorised() && nowMs >= card.validUntilMs() - cardHoldExtendMarginMs) {
+            var x = rails.cardHolds.extend(cardId, nowMs);
+            done.add(new EscrowStep(id, "extend", x.code(), x.detail()));
+            evidence(id, "card hold extension", Map.of("approved", x.approved(), "code", x.code(), "extensions", x.extensions(),
+                    "validUntilMs", x.validUntilMs()));
+            if (!x.approved()) capture(id, cardId, escrow, nowMs, true, done);   // owner: capture early, keep it in escrow
+            else saveAuction(id);
+        }
+        card = rails.cardHolds.get(cardId);
+        if (card.state() == dev.difme.exchange.rails.CardHoldPort.State.CAPTURED && windowClosed) payOut(e, r, card, nowMs, done);
+    }
+
+    private void capture(long id, String cardId, EscrowPort.Hold escrow, long nowMs, boolean early, List<EscrowStep> done) {
+        var c = rails.cardHolds.capture(cardId, escrow.remainingMinor(), nowMs);
+        done.add(new EscrowStep(id, early ? "capture-early" : "capture", c.code(), c.detail()));
+        switch (c.state()) {
+            case CAPTURED -> {
+                rails.escrow.fund("auction-" + id);
+                evidence(id, "card hold captured", Map.of("amount", c.capturedMinor(), "early", early, "currency", "INR"));
+                metrics.counter("difme_exchange_card_holds_total", "outcome", early ? "captured-early" : "captured").increment();
+            }
+            case VOIDED -> {   // lapsed at the issuer before capture: the buyer was never charged; an operator must look
+                rails.escrow.refund("auction-" + id);
+                evidence(id, "card hold lapsed", Map.of("code", c.code(), "detail", c.detail()));
+                metrics.counter("difme_exchange_card_holds_total", "outcome", "lapsed").increment();
+                LOG.errorf("escrow %d: the buyer's card hold lapsed before capture; the partner is unpaid: operator action", id);
+            }
+            default -> metrics.counter("difme_exchange_card_holds_total", "outcome", "capture-declined").increment();
+        }
+        saveAuction(id);
+    }
+
+    private void payOut(Execution e, Result r, dev.difme.exchange.rails.CardHoldPort.CardHold card, long nowMs, List<EscrowStep> done) {
+        long id = e.auctionId();
+        String holdId = "auction-" + id;
+        CommerceSplit s = r.award().split();
+        Return ret = returns.get(id);
+        long principal = s.a() - (ret == null ? 0 : ret.merchantRefundMinor());     // the partner kept the merchant's refund
+        long fee = s.fee() - (ret == null ? 0 : ret.feeReversedMinor());
+        if (principal > 0) rails.escrow.release(holdId, "principal", "partner-" + e.boughtBy(), principal);
+        if (fee > 0) rails.escrow.release(holdId, "fee", "exchange", fee);
+        Payout p = new Payout(id, card.capturedMinor(), principal, fee, nowMs);
+        payouts.put(id, p);
+        done.add(new EscrowStep(id, "payout", "00", "principal " + principal + " to partner-" + e.boughtBy() + ", fee " + fee));
+        evidence(id, "pay-out after capture", Map.of("principal", principal, "fee", fee, "partner", e.boughtBy(), "currency", "INR"));
+        saveAuction(id);
+    }
+
+    public Payout payout(long auctionId) { return payouts.get(auctionId); }
+
+    private void evidence(long auctionId, String what, Map<String, Object> details) {
+        EvidenceChain chain = chains.get(auctionId);
+        if (chain == null) return;
+        Map<String, Object> p = new LinkedHashMap<>();
+        p.put("event", what);
+        p.putAll(details);
+        chain.append(EvidenceChain.Type.settlement, EvidenceChain.Signal.Deterministic, p);
     }
 
     private final SimParties simParties = new SimParties(this);

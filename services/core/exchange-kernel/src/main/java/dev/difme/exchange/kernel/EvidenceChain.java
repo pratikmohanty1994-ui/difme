@@ -30,7 +30,7 @@ import java.util.Objects;
 public final class EvidenceChain {
     public enum Kind { S, B, I }
 
-    public enum Type { intent, delegation, policy, cart, authorization, fulfillment, refund }
+    public enum Type { intent, delegation, policy, cart, authorization, fulfillment, refund, settlement }
 
     public enum Signal { Deterministic, Attested, Inferred, Asserted }
 

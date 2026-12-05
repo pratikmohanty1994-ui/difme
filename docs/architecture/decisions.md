@@ -224,6 +224,29 @@ Source documents: DIFME PRD/FRD v1.0 and DiscountAI E2E Architecture v4.1. The f
 - **External rails:** a port (interface) per rail, with an open-source simulator behind it. Covered rails: card-network agentic credentials (two networks), network tokenization services, RBI-licensed PA escrow, merchant PSP checkout (UCP/ACP), UPI. ISO 8583 0100/0110 runs through the card-scheme simulator (ADR-022). Real providers plug in later without changes elsewhere.
 - **Matching engine** (SBBA auction, CLOB, 50 ms window, < 5 ms p99): Java 25 with Aeron + SBE + Agrona (zero-GC hot path). Aeron Cluster provides a Raft-replicated, deterministic order book. This replaces the documents' Rust choice, because Aeron's first-class clients are Java and C.
 - **Licence swaps** (hard rule, see ADR-009): the documents name CockroachDB (source-available since 2024), DragonflyDB (BSL 1.1) and Redpanda (BSL). They map to **YugabyteDB**, **Valkey** and **Apache Kafka**, all already in the platform.
+- **Amendment (owner-approved 2026-12-05): the escrow leg is a pre-authorisation on the buyer's card.** Until now the
+  escrow "hold" was only a booking, and the buying partner was paid its principal at execution. Now:
+  - **At execution** the buyer's B is pre-authorised on the buyer's card (ISO 8583 0100 with field 25 = 06, through
+    PH-EE `DifmeCardHold`, the rails worker, Hyperswitch with manual capture and extended authorisation, the acquirer
+    and the scheme to the issuer). The escrow records B as `PENDING_CAPTURE`; nothing is booked on the core banking
+    system and nothing is paid out. If the card declines the hold, no partner is asked to buy. If nobody can buy, the
+    hold is voided (0400).
+  - **Merchant dispute window:** it starts at the delivery confirmation (proof of delivery) and lasts the pack's
+    `settlement.dispute_tat_days` (default 7). When it closes, the card is captured (0220 completion, at most the held
+    amount), the captured amount is booked into escrow, and only then are principal A paid to the partner and fee F to
+    the exchange (owner: "after capture"). Yield Y follows after the return window, as before.
+  - **Keeping the hold alive:** while the window is open, a hold about to lapse (the issuer keeps a pre-authorisation 30
+    days on the simulated scheme, `CARD_PREAUTH_VALIDITY`) is extended with the scheme's zero-amount pre-authorisation
+    naming the original (field 37 = its RRN, field 90 = its original data elements). If the issuer declines the
+    extension, the hold is captured at once while still valid; the money waits in escrow and is paid out only when
+    the window closes (owner: "capture early").
+  - **A return or dispute decided for the buyer before the pay-out:** the buyer's share comes off what is captured (a
+    full return voids the hold), and the partner keeps the merchant's refund in place of that part of A, so there is
+    no clawback. After the pay-out, the earlier two-leg return applies.
+  - Built in card-issuer (`preauth.go`), scheme-sim (`scheme/preauth.go`, adapter, acquirer `/capture`, `/void`,
+    `/extend`), Hyperswitch vendored patch 0004 (the test connector's manual capture, capture, void and
+    ExtendAuthorization), rails-worker (`hyperswitch-hold`), and exchange-rails/exchange-svc (`CardHolds`, escrow pass
+    `POST /v1/exchange/escrow/run`, which also runs every minute).
 
 ## ADR-019 — Temporal persists on the shared platform Postgres (owner-approved 2026-11-18)
 - **Why:** Temporal's visibility schema creates multi-column GIN indexes. YugabyteDB's `ybgin` doesn't support them (found live), and Temporal doesn't officially support YugabyteDB.

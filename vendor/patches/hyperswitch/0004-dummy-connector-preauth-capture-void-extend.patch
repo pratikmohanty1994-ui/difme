@@ -1,0 +1,420 @@
+# DIFME (ADR-018 amendment 2026-12-05): the test connector holds a pre-authorisation on the buyer's card. It sends
+# capture_method manual to the processor, maps authorized/cancelled, captures (POST {id}/capture), voids (POST {id}/void)
+# and extends (POST {id}/extend, ExtendAuthorization, replacing the empty default implementation).
+diff --git a/crates/hyperswitch_connectors/src/connectors/dummyconnector.rs b/crates/hyperswitch_connectors/src/connectors/dummyconnector.rs
+index d6fee362..a21d0726 100644
+--- a/crates/hyperswitch_connectors/src/connectors/dummyconnector.rs
++++ b/crates/hyperswitch_connectors/src/connectors/dummyconnector.rs
+@@ -13,17 +13,19 @@ use error_stack::{report, ResultExt};
+ use hyperswitch_domain_models::{
+     router_data::{AccessToken, ConnectorAuthType, ErrorResponse, RouterData},
+     router_flow_types::{
+-        AccessTokenAuth, Authorize, Capture, Execute, PSync, PaymentMethodToken, RSync, Session,
+-        SetupMandate, Void,
++        AccessTokenAuth, Authorize, Capture, Execute, ExtendAuthorization, PSync,
++        PaymentMethodToken, RSync, Session, SetupMandate, Void,
+     },
+     router_request_types::{
+         AccessTokenRequestData, PaymentMethodTokenizationData, PaymentsAuthorizeData,
+-        PaymentsCancelData, PaymentsCaptureData, PaymentsSessionData, PaymentsSyncData,
++        PaymentsCancelData, PaymentsCaptureData, PaymentsExtendAuthorizationData,
++        PaymentsSessionData, PaymentsSyncData,
+         RefundsData, SetupMandateRequestData,
+     },
+     router_response_types::{PaymentsResponseData, RefundsResponseData},
+     types::{
+-        PaymentsAuthorizeRouterData, PaymentsCaptureRouterData, PaymentsSyncRouterData,
++        PaymentsAuthorizeRouterData, PaymentsCancelRouterData, PaymentsCaptureRouterData,
++        PaymentsExtendAuthorizationRouterData, PaymentsSyncRouterData,
+         RefundSyncRouterData, RefundsRouterData,
+     },
+ };
+@@ -31,15 +33,16 @@ use hyperswitch_interfaces::{
+     api::{
+         ConnectorAccessToken, ConnectorCommon, ConnectorCommonExt, ConnectorIntegration,
+         ConnectorSpecifications, ConnectorValidation, MandateSetup, Payment, PaymentAuthorize,
+-        PaymentCapture, PaymentSession, PaymentSync, PaymentToken, PaymentVoid, Refund,
++        PaymentCapture, PaymentExtendAuthorization, PaymentSession, PaymentSync, PaymentToken,
++        PaymentVoid, Refund,
+         RefundExecute, RefundSync,
+     },
+     configs::Connectors,
+     errors::ConnectorError,
+     events::connector_api_logs::ConnectorEvent,
+     types::{
+-        PaymentsAuthorizeType, PaymentsCaptureType, PaymentsSyncType, RefundExecuteType,
+-        RefundSyncType, Response,
++        ExtendedAuthorizationType, PaymentsAuthorizeType, PaymentsCaptureType, PaymentsSyncType,
++        PaymentsVoidType, RefundExecuteType, RefundSyncType, Response,
+     },
+     webhooks::{IncomingWebhook, IncomingWebhookRequestDetails, WebhookContext},
+ };
+@@ -73,6 +76,7 @@ impl<const T: u8> PaymentAuthorize for DummyConnector<T> {}
+ impl<const T: u8> PaymentSync for DummyConnector<T> {}
+ impl<const T: u8> PaymentCapture for DummyConnector<T> {}
+ impl<const T: u8> PaymentVoid for DummyConnector<T> {}
++impl<const T: u8> PaymentExtendAuthorization for DummyConnector<T> {}
+ impl<const T: u8> Refund for DummyConnector<T> {}
+ impl<const T: u8> RefundExecute for DummyConnector<T> {}
+ impl<const T: u8> RefundSync for DummyConnector<T> {}
+@@ -407,20 +411,27 @@ impl<const T: u8> ConnectorIntegration<Capture, PaymentsCaptureData, PaymentsRes
+         self.common_get_content_type()
+     }
+ 
++    // DIFME (patch 0004): capture of a pre-authorisation (the processor sends the network a completion)
+     fn get_url(
+         &self,
+-        _req: &PaymentsCaptureRouterData,
+-        _connectors: &Connectors,
++        req: &PaymentsCaptureRouterData,
++        connectors: &Connectors,
+     ) -> CustomResult<String, ConnectorError> {
+-        Err(ConnectorError::NotImplemented("get_url method".to_string()).into())
++        Ok(format!(
++            "{}/{}/capture",
++            self.base_url(connectors),
++            req.request.connector_transaction_id
++        ))
+     }
+ 
+     fn get_request_body(
+         &self,
+-        _req: &PaymentsCaptureRouterData,
++        req: &PaymentsCaptureRouterData,
+         _connectors: &Connectors,
+     ) -> CustomResult<RequestContent, ConnectorError> {
+-        Err(ConnectorError::NotImplemented("get_request_body method".to_string()).into())
++        Ok(RequestContent::Json(Box::new(
++            transformers::DummyConnectorCaptureRequest::from(req),
++        )))
+     }
+ 
+     fn build_request(
+@@ -434,6 +445,9 @@ impl<const T: u8> ConnectorIntegration<Capture, PaymentsCaptureData, PaymentsRes
+                 .url(&PaymentsCaptureType::get_url(self, req, connectors)?)
+                 .attach_default_headers()
+                 .headers(PaymentsCaptureType::get_headers(self, req, connectors)?)
++                .set_body(PaymentsCaptureType::get_request_body(
++                    self, req, connectors,
++                )?)
+                 .build(),
+         ))
+     }
+@@ -467,9 +481,152 @@ impl<const T: u8> ConnectorIntegration<Capture, PaymentsCaptureData, PaymentsRes
+     }
+ }
+ 
++// DIFME (patch 0004): void of a pre-authorisation (the processor reverses it, releasing the hold)
+ impl<const T: u8> ConnectorIntegration<Void, PaymentsCancelData, PaymentsResponseData>
+     for DummyConnector<T>
+ {
++    fn get_headers(
++        &self,
++        req: &PaymentsCancelRouterData,
++        connectors: &Connectors,
++    ) -> CustomResult<Vec<(String, Maskable<String>)>, ConnectorError> {
++        self.build_headers(req, connectors)
++    }
++
++    fn get_content_type(&self) -> &'static str {
++        self.common_get_content_type()
++    }
++
++    fn get_url(
++        &self,
++        req: &PaymentsCancelRouterData,
++        connectors: &Connectors,
++    ) -> CustomResult<String, ConnectorError> {
++        Ok(format!(
++            "{}/{}/void",
++            self.base_url(connectors),
++            req.request.connector_transaction_id
++        ))
++    }
++
++    fn build_request(
++        &self,
++        req: &PaymentsCancelRouterData,
++        connectors: &Connectors,
++    ) -> CustomResult<Option<Request>, ConnectorError> {
++        Ok(Some(
++            RequestBuilder::new()
++                .method(Method::Post)
++                .url(&PaymentsVoidType::get_url(self, req, connectors)?)
++                .attach_default_headers()
++                .headers(PaymentsVoidType::get_headers(self, req, connectors)?)
++                .build(),
++        ))
++    }
++
++    fn handle_response(
++        &self,
++        data: &PaymentsCancelRouterData,
++        event_builder: Option<&mut ConnectorEvent>,
++        res: Response,
++    ) -> CustomResult<PaymentsCancelRouterData, ConnectorError> {
++        let response: transformers::PaymentsResponse = res
++            .response
++            .parse_struct("dummyconnector PaymentsVoidResponse")
++            .change_context(ConnectorError::ResponseDeserializationFailed)?;
++        event_builder.map(|i| i.set_response_body(&response));
++        router_env::logger::info!(connector_response=?response);
++        RouterData::try_from(ResponseRouterData {
++            response,
++            data: data.clone(),
++            http_code: res.status_code,
++        })
++        .change_context(ConnectorError::ResponseHandlingFailed)
++    }
++
++    fn get_error_response(
++        &self,
++        res: Response,
++        event_builder: Option<&mut ConnectorEvent>,
++    ) -> CustomResult<ErrorResponse, ConnectorError> {
++        self.build_error_response(res, event_builder)
++    }
++}
++
++// DIFME (patch 0004): extension of a pre-authorisation's validity (the processor sends the network a zero-amount
++// pre-authorisation naming the original). Hyperswitch allows it on payments created with request_extended_authorization.
++impl<const T: u8>
++    ConnectorIntegration<ExtendAuthorization, PaymentsExtendAuthorizationData, PaymentsResponseData>
++    for DummyConnector<T>
++{
++    fn get_headers(
++        &self,
++        req: &PaymentsExtendAuthorizationRouterData,
++        connectors: &Connectors,
++    ) -> CustomResult<Vec<(String, Maskable<String>)>, ConnectorError> {
++        self.build_headers(req, connectors)
++    }
++
++    fn get_content_type(&self) -> &'static str {
++        self.common_get_content_type()
++    }
++
++    fn get_url(
++        &self,
++        req: &PaymentsExtendAuthorizationRouterData,
++        connectors: &Connectors,
++    ) -> CustomResult<String, ConnectorError> {
++        Ok(format!(
++            "{}/{}/extend",
++            self.base_url(connectors),
++            req.request.connector_transaction_id
++        ))
++    }
++
++    fn build_request(
++        &self,
++        req: &PaymentsExtendAuthorizationRouterData,
++        connectors: &Connectors,
++    ) -> CustomResult<Option<Request>, ConnectorError> {
++        Ok(Some(
++            RequestBuilder::new()
++                .method(Method::Post)
++                .url(&ExtendedAuthorizationType::get_url(self, req, connectors)?)
++                .attach_default_headers()
++                .headers(ExtendedAuthorizationType::get_headers(
++                    self, req, connectors,
++                )?)
++                .build(),
++        ))
++    }
++
++    fn handle_response(
++        &self,
++        data: &PaymentsExtendAuthorizationRouterData,
++        event_builder: Option<&mut ConnectorEvent>,
++        res: Response,
++    ) -> CustomResult<PaymentsExtendAuthorizationRouterData, ConnectorError> {
++        let response: transformers::ExtendResponse = res
++            .response
++            .parse_struct("dummyconnector ExtendResponse")
++            .change_context(ConnectorError::ResponseDeserializationFailed)?;
++        event_builder.map(|i| i.set_response_body(&response));
++        router_env::logger::info!(connector_response=?response);
++        RouterData::try_from(ResponseRouterData {
++            response,
++            data: data.clone(),
++            http_code: res.status_code,
++        })
++        .change_context(ConnectorError::ResponseHandlingFailed)
++    }
++
++    fn get_error_response(
++        &self,
++        res: Response,
++        event_builder: Option<&mut ConnectorEvent>,
++    ) -> CustomResult<ErrorResponse, ConnectorError> {
++        self.build_error_response(res, event_builder)
++    }
+ }
+ 
+ impl<const T: u8> ConnectorIntegration<Execute, RefundsData, RefundsResponseData>
+diff --git a/crates/hyperswitch_connectors/src/connectors/dummyconnector/transformers.rs b/crates/hyperswitch_connectors/src/connectors/dummyconnector/transformers.rs
+index 3278acb4..4a9bba5e 100644
+--- a/crates/hyperswitch_connectors/src/connectors/dummyconnector/transformers.rs
++++ b/crates/hyperswitch_connectors/src/connectors/dummyconnector/transformers.rs
+@@ -1,15 +1,20 @@
+-use common_enums::{AttemptStatus, Currency, RefundStatus};
++use common_enums::{AttemptStatus, CaptureMethod, Currency, RefundStatus};
+ use common_utils::{pii, request::Method, types::MinorUnit};
+ use hyperswitch_domain_models::{
+     mandates,
+     payment_method_data::{
+         Card, PayLaterData, PaymentMethodData, UpiCollectData, UpiData, WalletData,
+     },
+-    router_data::{ConnectorAuthType, RouterData},
++    router_data::{
++        ConnectorAuthType, ConnectorResponseData, ExtendedAuthorizationResponseData, RouterData,
++    },
+     router_flow_types::{Execute, RSync},
+     router_request_types::ResponseId,
+     router_response_types::{PaymentsResponseData, RedirectForm, RefundsResponseData},
+-    types::{PaymentsAuthorizeRouterData, RefundsRouterData},
++    types::{
++        PaymentsAuthorizeRouterData, PaymentsCaptureRouterData,
++        PaymentsExtendAuthorizationRouterData, RefundsRouterData,
++    },
+ };
+ use hyperswitch_interfaces::errors::ConnectorError;
+ use hyperswitch_masking::Secret;
+@@ -17,7 +22,10 @@ use serde::{Deserialize, Serialize};
+ use url::Url;
+ 
+ use crate::{
+-    types::{RefundsResponseRouterData, ResponseRouterData},
++    types::{
++        PaymentsExtendAuthorizationResponseRouterData, RefundsResponseRouterData,
++        ResponseRouterData,
++    },
+     utils::RouterData as _,
+ };
+ 
+@@ -95,6 +103,9 @@ pub struct DummyConnectorPaymentsRequest<const T: u8> {
+     // (customer-initiated) payment; the DIFME acquirer passes it to the scheme
+     #[serde(skip_serializing_if = "Option::is_none")]
+     network_transaction_id: Option<String>,
++    // DIFME (patch 0004): "manual" asks the processor for a pre-authorisation, captured, voided or extended later
++    #[serde(skip_serializing_if = "Option::is_none")]
++    capture_method: Option<String>,
+ }
+ 
+ #[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
+@@ -289,6 +300,10 @@ impl<const T: u8> TryFrom<&DummyConnectorRouterData<&PaymentsAuthorizeRouterData
+             return_url: item.router_data.request.router_return_url.clone(),
+             connector: Into::<DummyConnectors>::into(T),
+             network_transaction_id,
++            capture_method: match item.router_data.request.capture_method {
++                Some(CaptureMethod::Manual) => Some("manual".to_string()),
++                _ => None,
++            },
+         })
+     }
+ }
+@@ -318,6 +333,9 @@ pub enum DummyConnectorPaymentStatus {
+     Failed,
+     #[default]
+     Processing,
++    // DIFME (patch 0004): a pre-authorisation holding the amount, and one released before capture
++    Authorized,
++    Cancelled,
+ }
+ 
+ impl From<DummyConnectorPaymentStatus> for AttemptStatus {
+@@ -326,6 +344,8 @@ impl From<DummyConnectorPaymentStatus> for AttemptStatus {
+             DummyConnectorPaymentStatus::Succeeded => Self::Charged,
+             DummyConnectorPaymentStatus::Failed => Self::Failure,
+             DummyConnectorPaymentStatus::Processing => Self::AuthenticationPending,
++            DummyConnectorPaymentStatus::Authorized => Self::Authorized,
++            DummyConnectorPaymentStatus::Cancelled => Self::Voided,
+         }
+     }
+ }
+@@ -344,6 +364,64 @@ pub struct PaymentsResponse {
+     network_transaction_id: Option<String>,
+ }
+ 
++// DIFME (patch 0004): capture of a pre-authorisation, for at most the held amount
++#[derive(Debug, Serialize)]
++pub struct DummyConnectorCaptureRequest {
++    amount_to_capture: MinorUnit,
++}
++
++impl From<&PaymentsCaptureRouterData> for DummyConnectorCaptureRequest {
++    fn from(item: &PaymentsCaptureRouterData) -> Self {
++        Self {
++            amount_to_capture: item.request.minor_amount_to_capture,
++        }
++    }
++}
++
++// DIFME (patch 0004): an extension answered 200 restarted the hold's validity at the issuer (a zero-amount
++// pre-authorisation naming the original); the attempt stays authorised. A declined extension comes back as an error
++// response, which leaves the attempt as it was. (Its own type: the payment response's TryFrom covers every flow.)
++#[derive(Debug, Clone, Serialize, Deserialize)]
++#[serde(transparent)]
++pub struct ExtendResponse(pub PaymentsResponse);
++
++impl TryFrom<PaymentsExtendAuthorizationResponseRouterData<ExtendResponse>>
++    for PaymentsExtendAuthorizationRouterData
++{
++    type Error = error_stack::Report<ConnectorError>;
++    fn try_from(
++        item: PaymentsExtendAuthorizationResponseRouterData<ExtendResponse>,
++    ) -> Result<Self, Self::Error> {
++        let response = item.response.0;
++        let now = common_utils::date_time::now();
++        let extended = ExtendedAuthorizationResponseData {
++            extended_authentication_applied: Some(
++                common_types::primitive_wrappers::ExtendedAuthorizationAppliedBool::from(true),
++            ),
++            extended_authorization_last_applied_at: Some(now),
++            capture_before: None,
++        };
++        Ok(Self {
++            status: AttemptStatus::from(response.status),
++            connector_response: Some(ConnectorResponseData::new(None, None, Some(extended), None)),
++            response: Ok(PaymentsResponseData::TransactionResponse {
++                resource_id: ResponseId::ConnectorTransactionId(response.id),
++                redirection_data: Box::new(None),
++                mandate_reference: Box::new(None),
++                connector_metadata: None,
++                network_txn_id: response.network_transaction_id,
++                network_txn_link_id: None,
++                connector_response_reference_id: None,
++                incremental_authorization_allowed: None,
++                authentication_data: None,
++                charges: None,
++                payment_account_reference: None,
++            }),
++            ..item.data
++        })
++    }
++}
++
+ #[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
+ #[serde(rename_all = "lowercase")]
+ pub enum PaymentMethodType {
+diff --git a/crates/hyperswitch_connectors/src/default_implementations.rs b/crates/hyperswitch_connectors/src/default_implementations.rs
+index c4c09546..77deb0bb 100644
+--- a/crates/hyperswitch_connectors/src/default_implementations.rs
++++ b/crates/hyperswitch_connectors/src/default_implementations.rs
+@@ -12777,14 +12777,7 @@ impl<const T: u8>
+ {
+ }
+ 
+-#[cfg(feature = "dummy_connector")]
+-impl<const T: u8> PaymentExtendAuthorization for connectors::DummyConnector<T> {}
+-#[cfg(feature = "dummy_connector")]
+-impl<const T: u8>
+-    ConnectorIntegration<ExtendAuthorization, PaymentsExtendAuthorizationData, PaymentsResponseData>
+-    for connectors::DummyConnector<T>
+-{
+-}
++// DIFME (patch 0004): DummyConnector implements ExtendAuthorization itself (connectors/dummyconnector.rs)
+ 
+ #[cfg(feature = "dummy_connector")]
+ impl<const T: u8> UasPreAuthentication for connectors::DummyConnector<T> {}

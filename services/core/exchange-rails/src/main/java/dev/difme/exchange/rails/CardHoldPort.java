@@ -1,0 +1,38 @@
+package dev.difme.exchange.rails;
+
+/**
+ * The buyer's card pre-authorisation behind the escrow (ADR-018, owner 2026-12-05): at execution the buyer's amount B is
+ * held on the buyer's card, not taken; it is captured once the merchant dispute window (pack settlement
+ * dispute_tat_days, from the delivery confirmation) has closed, and only then are the buying partner and the exchange
+ * paid out of escrow. While the window is open the hold is kept alive with the scheme's zero-amount extension; if the
+ * issuer declines an extension the hold is captured at once and the money waits in escrow for the window to close. A
+ * hold that must not go through (nobody could buy, a dispute decided for the buyer before capture) is voided.
+ *
+ * <p>Each step is idempotent by the hold id (and the extension's number), so a retried step never moves money twice.
+ */
+public interface CardHoldPort {
+    enum State { AUTHORISED, CAPTURED, VOIDED, DECLINED }
+
+    /**
+     * code: the network's answer to the last step ("00" approved; a declined extension leaves the state AUTHORISED).
+     * validUntilMs: when the issuer lets the hold lapse unless extended.
+     */
+    record CardHold(String holdId, String buyer, long amountMinor, long capturedMinor, State state, long createdAtMs,
+                    long validUntilMs, int extensions, String code, String detail) {
+        public boolean authorised() { return state == State.AUTHORISED; }
+        public boolean approved() { return "00".equals(code); }
+    }
+
+    CardHold preAuth(String holdId, String buyer, long amountMinor, long nowMs);
+
+    /** A zero-amount pre-authorisation naming the original: the issuer restarts the hold's validity, or declines. */
+    CardHold extend(String holdId, long nowMs);
+
+    /** Takes up to the held amount (a completion); the rest of the hold is released by the issuer. */
+    CardHold capture(String holdId, long amountMinor, long nowMs);
+
+    CardHold voidHold(String holdId, String reason);
+
+    /** The hold, or null when there is none. */
+    CardHold get(String holdId);
+}

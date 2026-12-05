@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  DIFME card hold for Mifos Payment Hub EE: the buyer's pre-authorisation behind the exchange's escrow (ADR-018). Written in
+  PH-EE's Zeebe dialect and converted for Fluxnova by ci/zeebe-bpmn-to-fluxnova.py, like the other flows.
+  One step on a hold through Hyperswitch, by holdAction: preauth (hold the amount on the card), extend (a zero-amount
+  pre-authorisation restarting the hold's validity at the issuer), capture (take up to the held amount), void (release it).
+  Variables in: paymentId (the hold's id at the PSP), holdAction, and for preauth cardRef, amountMinor, currency,
+  description; for capture amountMinor; for void reason. Business key: paymentId:holdAction[:n], so a retry finds the
+  same instance. Out: holdStatus (authorised | declined | extended | captured | voided | failed), holdCode, holdMessage.
+  Transient failures (PSP unreachable) are retried by the worker; when retries run out Fluxnova raises an incident.
+-->
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:zeebe="http://camunda.org/schema/zeebe/1.0"
+                  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" id="difme-cardhold" targetNamespace="http://bpmn.io/schema/bpmn">
+  <bpmn:process id="DifmeCardHold-DFSPID" name="DIFME card hold" isExecutable="true">
+    <bpmn:startEvent id="start" name="Request"><bpmn:outgoing>s1</bpmn:outgoing></bpmn:startEvent>
+    <bpmn:serviceTask id="psp" name="Hold step (Hyperswitch)">
+      <bpmn:extensionElements><zeebe:taskDefinition type="hyperswitch-hold" retries="5" /></bpmn:extensionElements>
+      <bpmn:incoming>s1</bpmn:incoming><bpmn:outgoing>s2</bpmn:outgoing>
+    </bpmn:serviceTask>
+    <bpmn:endEvent id="done" name="Answered"><bpmn:incoming>s2</bpmn:incoming></bpmn:endEvent>
+    <bpmn:sequenceFlow id="s1" sourceRef="start" targetRef="psp" />
+    <bpmn:sequenceFlow id="s2" sourceRef="psp" targetRef="done" />
+  </bpmn:process>
+</bpmn:definitions>

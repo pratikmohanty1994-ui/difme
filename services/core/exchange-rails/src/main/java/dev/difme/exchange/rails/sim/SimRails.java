@@ -4,6 +4,7 @@ import dev.difme.exchange.rails.AgentCredentialPort;
 import dev.difme.exchange.rails.EscrowPort;
 import dev.difme.exchange.rails.MerchantCheckoutPort;
 import dev.difme.exchange.rails.PaymentHub;
+import dev.difme.exchange.rails.hub.HubBuyerCard;
 import dev.difme.exchange.rails.hub.HubCheckout;
 import dev.difme.exchange.rails.hub.HubMirror;
 import java.util.Map;
@@ -21,6 +22,9 @@ public final class SimRails {
     public final SimUpiReserve upi = new SimUpiReserve();
     public final SimStablecoin stablecoin = new SimStablecoin();
     public final SimProviders providers = new SimProviders();
+    /** The buyers' card holds behind the escrow (ADR-018): a simulated card until {@link #useHub}; validity 30 days. */
+    public final SimBuyerCard buyerCard = new SimBuyerCard();
+    public final dev.difme.exchange.rails.CardHolds cardHolds = new dev.difme.exchange.rails.CardHolds(buyerCard, 30L * 86_400_000L);
     public final RailRegistry registry = new RailRegistry()
             .register(RailId.CARD_AGENT_CREDENTIAL, AgentCredentialPort.class, credentials)
             .register(RailId.MERCHANT_PSP_CHECKOUT, MerchantCheckoutPort.class, checkout)
@@ -66,5 +70,7 @@ public final class SimRails {
         this.hub = hub;
         this.partnerCards = partnerCards;
         cardCheckout = new HubCheckout(agentCredentials, hub, partnerCards);
+        // the buyer's card (reference "buyer" in the rails worker's cards on file; the PAN never comes here)
+        cardHolds.useCard(new HubBuyerCard(hub, new PaymentHub.CardOnFile(null, null, null, null, "buyer")));
     }
 }

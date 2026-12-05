@@ -216,10 +216,14 @@ class ExchangeResourceTest {
                 .body("attempts[1].responseCode", equalTo("00"))
                 // FR-15: β = iso_51_bps 200 (2 % of A), μ = 1.2 seamless failover: 8,000,000 × 0.02 × 1.2
                 .body("slashedMinor", equalTo(192_000))
-                // escrow: B = A + Y + F = 8,000,000 + 400,000 + 100,000 held; principal A released; Y + F stay held
+                // B = A + Y + F = 8,000,000 + 400,000 + 100,000 held on the buyer's card (ADR-018): pending capture,
+                // nothing paid out to the partner yet
                 .body("escrow.heldMinor", equalTo(8_500_000))
-                .body("escrow.releasedMinor", equalTo(8_000_000))
-                .body("escrow.state", equalTo("PARTLY_RELEASED"));
+                .body("escrow.releasedMinor", equalTo(0))
+                .body("escrow.state", equalTo("PENDING_CAPTURE"));
+        var card = exchange.rails().cardHolds.get("escrow-auction-" + id);
+        org.junit.jupiter.api.Assertions.assertEquals(dev.difme.exchange.rails.CardHoldPort.State.AUTHORISED, card.state());
+        org.junit.jupiter.api.Assertions.assertEquals(8_500_000, card.amountMinor());
         given().contentType(ContentType.JSON).body("{\"merchantId\": \"m-1\"}")
                 .post("/v1/exchange/auctions/" + id + "/execute").then().statusCode(200).body("boughtBy", equalTo(41));   // once only
         given().contentType(ContentType.JSON).body("{\"merchantId\": \"m-1\"}")
@@ -247,7 +251,16 @@ class ExchangeResourceTest {
         given().contentType(ContentType.JSON).body(proof(merchant, carrier, id, 8_000_000, delivered))
                 .post("/v1/exchange/auctions/" + id + "/fulfilment").then().statusCode(200)
                 .body("verified", equalTo(true))
-                .body("escrow.releasedMinor", equalTo(8_100_000));                               // A + fee F
+                .body("captureAtMs", equalTo(delivered))                                         // test profile: dispute window 0
+                .body("escrow.releasedMinor", equalTo(0));                                       // nothing before capture
+        given().post("/v1/exchange/auctions/" + id + "/settle").then().statusCode(409);          // not captured yet
+        given().get("/v1/exchange/auctions/" + id + "/payout").then().statusCode(404);
+        // the dispute window has closed: the card is captured, then A goes to the partner and F to the exchange
+        given().post("/v1/exchange/escrow/run").then().statusCode(200);
+        given().get("/v1/exchange/auctions/" + id + "/payout").then().statusCode(200)
+                .body("capturedMinor", equalTo(8_500_000)).body("principalMinor", equalTo(8_000_000)).body("feeMinor", equalTo(100_000));
+        org.junit.jupiter.api.Assertions.assertEquals(dev.difme.exchange.rails.CardHoldPort.State.CAPTURED,
+                exchange.rails().cardHolds.get("escrow-auction-" + id).state());
         given().post("/v1/exchange/auctions/" + id + "/settle").then().statusCode(200)
                 .body("state", equalTo("SETTLED"))
                 .body("releasedMinor", equalTo(8_500_000));                                      // A + F + Y = B
@@ -276,7 +289,7 @@ class ExchangeResourceTest {
                 .post("/v1/exchange/auctions/" + id + "/execute").then().statusCode(200).body("fulfilled", equalTo(true));
         given().post("/v1/exchange/auctions/" + id + "/sim/delivery").then().statusCode(200)
                 .body("verified", equalTo(true))
-                .body("escrow.releasedMinor", equalTo(8_100_000));                               // A + fee F
+                .body("escrow.releasedMinor", equalTo(0));                                       // paid out after capture
         given().post("/v1/exchange/auctions/" + id + "/sim/delivery").then().statusCode(200).body("verified", equalTo(true));
         given().get("/v1/exchange/auctions/" + id + "/evidence").then().statusCode(200)
                 .body("artifacts.type", hasItem("fulfillment"));
@@ -316,6 +329,66 @@ class ExchangeResourceTest {
                 .post("/v1/exchange/fr01-buy/intents").then().statusCode(202).body("riskSource", equalTo("edge"));
     }
 
+    /**
+     * ADR-018 (owner 2026-12-05): the buyer's card hold is extended while the dispute window is open; when the issuer
+     * declines an extension the hold is captured at once, but the partner is paid only once the window closes. A buyer
+     * whose card declines the hold gets no purchase; nobody able to buy voids the hold.
+     */
+    @Test
+    void buyersCardHoldIsExtendedCapturedEarlyOnDeclineAndPaidOutAfterTheWindow() throws Exception {
+        long id = given().contentType(ContentType.JSON).body(intent(900, 9_500_000))
+                .post("/v1/exchange/fr01-buy/intents").then().statusCode(202).extract().jsonPath().getLong("auctionId");
+        expect(place(id, bid(71, 400_000, 95, 5_000, 6_000_000)), 202, null);
+        long deadline = System.currentTimeMillis() + 10_000;
+        while (System.currentTimeMillis() < deadline && given().get("/v1/exchange/auctions/" + id).jsonPath().get("award") == null) {
+            Thread.sleep(20);
+        }
+        given().contentType(ContentType.JSON).body("{\"merchantId\": \"m-9\"}")
+                .post("/v1/exchange/auctions/" + id + "/execute").then().statusCode(200).body("fulfilled", equalTo(true));
+        String cardId = "escrow-auction-" + id;
+        var held = exchange.rails().cardHolds.get(cardId);
+        long validity = exchange.rails().cardHolds.validityMs();
+        // not delivered yet; a day before the hold lapses (inside the 2-day margin) the pass extends it
+        var steps = exchange.escrowPass(held.validUntilMs() - 86_400_000L);
+        org.junit.jupiter.api.Assertions.assertTrue(steps.stream().anyMatch(st -> st.auctionId() == id && st.action().equals("extend") && st.code().equals("00")), steps.toString());
+        var extended = exchange.rails().cardHolds.get(cardId);
+        org.junit.jupiter.api.Assertions.assertEquals(1, extended.extensions());
+        org.junit.jupiter.api.Assertions.assertEquals(held.validUntilMs() - 86_400_000L + validity, extended.validUntilMs());
+        // the issuer declines the next extension: captured early, but no pay-out (the order is not even delivered)
+        exchange.rails().buyerCard.declineExtensions(true);
+        try {
+            steps = exchange.escrowPass(extended.validUntilMs() - 3_600_000L);
+        } finally {
+            exchange.rails().buyerCard.declineExtensions(false);
+        }
+        org.junit.jupiter.api.Assertions.assertTrue(steps.stream().anyMatch(st -> st.auctionId() == id && st.action().equals("capture-early")), steps.toString());
+        org.junit.jupiter.api.Assertions.assertEquals(8_500_000, exchange.rails().cardHolds.get(cardId).capturedMinor());
+        given().get("/v1/exchange/auctions/" + id + "/payout").then().statusCode(404);
+        org.junit.jupiter.api.Assertions.assertEquals(dev.difme.exchange.rails.EscrowPort.State.HELD,
+                exchange.rails().escrow.get("auction-" + id).state());                         // the money waits in escrow
+        // delivered: the window (0 in tests) has closed, so the next pass pays out
+        given().post("/v1/exchange/auctions/" + id + "/sim/delivery").then().statusCode(200).body("verified", equalTo(true));
+        given().post("/v1/exchange/escrow/run").then().statusCode(200);
+        given().get("/v1/exchange/auctions/" + id + "/payout").then().statusCode(200)
+                .body("capturedMinor", equalTo(8_500_000)).body("principalMinor", equalTo(8_000_000));
+        given().get("/v1/exchange/auctions/" + id + "/evidence").then().statusCode(200).body("artifacts.type", hasItem("settlement"));
+
+        // a buyer whose card declines the hold: no partner is asked to buy, nothing is held
+        long id2 = given().contentType(ContentType.JSON).body(intent(900, 9_500_000))
+                .post("/v1/exchange/fr01-buy/intents").then().statusCode(202).extract().jsonPath().getLong("auctionId");
+        expect(place(id2, bid(72, 400_000, 95, 5_000, 6_000_000)), 202, null);
+        deadline = System.currentTimeMillis() + 10_000;
+        while (System.currentTimeMillis() < deadline && given().get("/v1/exchange/auctions/" + id2).jsonPath().get("award") == null) {
+            Thread.sleep(20);
+        }
+        exchange.rails().buyerCard.declinePreAuthFor("buyer-" + id2);
+        given().contentType(ContentType.JSON).body("{\"merchantId\": \"m-9\"}")
+                .post("/v1/exchange/auctions/" + id2 + "/execute").then().statusCode(200)
+                .body("fulfilled", equalTo(false)).body("attempts.size()", equalTo(0))
+                .body("escrow.state", equalTo("REFUNDED"));
+        org.junit.jupiter.api.Assertions.assertEquals("51", exchange.rails().cardHolds.get("escrow-auction-" + id2).code());
+    }
+
     /** FR-01 return: two-leg refund inside the window; the partner keeps only the yield on what was kept. */
     @Test
     void halfReturnRefundsTheBuyerAndVoidsHalfTheYield() throws Exception {
@@ -335,18 +408,24 @@ class ExchangeResourceTest {
                 .body("error", equalTo("the return window has closed"));
         given().contentType(ContentType.JSON).body("{\"fractionBps\": 0}").post("/v1/exchange/auctions/" + id + "/returns").then().statusCode(400);
         // ...so the half return is made at a time inside it. A = 8,000,000, Y = 400,000, F = 100,000, B = 8,500,000.
+        // It comes before the card is captured (ADR-018): the buyer's half of B comes off what will be captured, and the
+        // partner keeps the merchant's refund in place of half of A (no clawback).
         var ret = exchange.returnOrder(id, 5_000, 0);
         org.junit.jupiter.api.Assertions.assertEquals(4_000_000, ret.merchantRefundMinor());   // leg 1: merchant → partner card
-        org.junit.jupiter.api.Assertions.assertEquals(4_000_000, ret.partnerClawbackMinor());  // ...clawed back
-        org.junit.jupiter.api.Assertions.assertEquals(200_000, ret.yieldVoidedMinor());        // frozen yield, from escrow
+        org.junit.jupiter.api.Assertions.assertEquals(0, ret.partnerClawbackMinor());          // ...kept, paid less A later
+        org.junit.jupiter.api.Assertions.assertEquals(200_000, ret.yieldVoidedMinor());
         org.junit.jupiter.api.Assertions.assertEquals(50_000, ret.feeReversedMinor());
         org.junit.jupiter.api.Assertions.assertEquals(4_250_000, ret.buyerRefundMinor());      // leg 2: half of B
-        org.junit.jupiter.api.Assertions.assertEquals(200_000, ret.escrow().refundedMinor());
+        org.junit.jupiter.api.Assertions.assertEquals(4_250_000, ret.escrow().refundedMinor()); // never captured
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () -> exchange.returnOrder(id, 5_000, 0));
+        given().post("/v1/exchange/escrow/run").then().statusCode(200);                    // captures the half that was kept
+        org.junit.jupiter.api.Assertions.assertEquals(4_250_000, exchange.rails().cardHolds.get("escrow-auction-" + id).capturedMinor());
+        given().get("/v1/exchange/auctions/" + id + "/payout").then().statusCode(200)
+                .body("principalMinor", equalTo(4_000_000)).body("feeMinor", equalTo(50_000));
         // Settlement pays the partner only the yield on the half that was kept, and the hold balances exactly.
         given().post("/v1/exchange/auctions/" + id + "/settle").then().statusCode(200)
-                .body("releasedMinor", equalTo(8_000_000 + 100_000 + 200_000))
-                .body("refundedMinor", equalTo(200_000))
+                .body("releasedMinor", equalTo(4_000_000 + 50_000 + 200_000))
+                .body("refundedMinor", equalTo(4_250_000))
                 .body("state", equalTo("SETTLED"));
         given().get("/v1/exchange/auctions/" + id + "/evidence").then().statusCode(200).body("artifacts.type", hasItem("refund"));
         // The operator's order list shows where this order stands, from the exchange's own records.
