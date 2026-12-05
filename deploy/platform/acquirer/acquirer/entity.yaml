@@ -1,4 +1,4 @@
-# ADR-031 rule 4: the acquirer's own parts (iso-adapter to the network, the merchant-side 3DS Server, the acquirer's security module), its own entity. Its own waypoint (L7 caller rules) and a network-level fence under the mesh rules: only the
+# ADR-031 rule 4: the acquirer's own parts (iso-adapter to the network, the merchant-side 3DS Server, the acquirer's security module), and its PSP (Hyperswitch, deploy/platform/acquirer/hyperswitch), its own entity. Its own waypoint (L7 caller rules) and a network-level fence under the mesh rules: only the
 # namespaces that call this entity (and the mesh, metrics) may open connections into it. The Kyverno default-deny
 # already limits ingress to DIFME namespaces; this denies every other DIFME namespace too (deny wins over the default's
 # allow in Cilium). The kubelet's SNAT-ed ambient probes (169.254.7.127) have no namespace label and are not matched.

@@ -8,7 +8,7 @@
    (scheme-sim /nts/token, TAVV) for the token.
 Evidence: Hyperswitch's answers, and scheme-sim's "nts:" log lines (last four digits only).
 Informational: prints what happened and exits 0 unless Hyperswitch can't be reached at all.
-Port-forward: svc/hyperswitch 18285 -> 8080. Keys from Secret rails/hyperswitch (admin-api-key)."""
+Port-forward: svc/hyperswitch 18285 -> 8080. Keys from Secret acquirer/hyperswitch (admin-api-key)."""
 import base64
 import json
 import socket
@@ -54,11 +54,11 @@ def short(d, keys):
 
 
 def main():
-    adm = base64.b64decode(kubectl("-n", "rails", "get", "secret", "hyperswitch", "-o", "jsonpath={.data.admin-api-key}") or b"").decode()
+    adm = base64.b64decode(kubectl("-n", "acquirer", "get", "secret", "hyperswitch", "-o", "jsonpath={.data.admin-api-key}") or b"").decode()
     if not adm:
-        print("  network tokens: no admin key (Secret rails/hyperswitch)")
+        print("  network tokens: no admin key (Secret acquirer/hyperswitch)")
         return 0
-    pf = subprocess.Popen(["kubectl", "-n", "rails", "port-forward", "svc/hyperswitch", f"{PORT}:8080"],
+    pf = subprocess.Popen(["kubectl", "-n", "acquirer", "port-forward", "svc/hyperswitch", f"{PORT}:8080"],
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         for _ in range(50):
@@ -80,7 +80,7 @@ def run(adm):
         code, m = call("POST", "accounts", {"merchant_id": MERCHANT, "merchant_name": "DIFME marketplace",
                                             "return_url": "https://difme.local/return"}, admin)
         print(f"  network tokens: merchant {MERCHANT} created -> HTTP {code} {'' if code == 200 else str(m)[:160]}")
-        acq = base64.b64decode(kubectl("-n", "rails", "get", "secret", "hyperswitch", "-o", "jsonpath={.data.acquirer-api-key}") or b"").decode()
+        acq = base64.b64decode(kubectl("-n", "acquirer", "get", "secret", "hyperswitch", "-o", "jsonpath={.data.acquirer-api-key}") or b"").decode()
         types = [{"payment_method_type": t, "minimum_amount": 1, "maximum_amount": 1_000_000_000,
                   "recurring_enabled": True, "installment_payment_enabled": False} for t in ("credit", "debit")]
         mca = {"connector_type": "payment_processor", "connector_name": "stripe_test", "test_mode": True, "disabled": False,
@@ -151,7 +151,7 @@ def run(adm):
     # Why no token was asked for (run 60: both flags on, 0 tokenisations): the router's own lines on network tokens.
     # pre_payment_tokenization runs only for a card whose network (after Hyperswitch's BIN lookup) is supported.
     import re
-    rl = [l for l in kubectl("-n", "rails", "logs", "deploy/hyperswitch", "-c", "router", "--tail=20000").splitlines()
+    rl = [l for l in kubectl("-n", "acquirer", "logs", "deploy/hyperswitch", "-c", "router", "--tail=20000").splitlines()
           if re.search(r"network.?token|tokeniz|card_network|pre_network|IR_39|eligible connector", l, re.I)]
     msgs = []
     for l in rl:   # the message of each line, without the generic span events (run 62 printed only those)

@@ -478,7 +478,7 @@
  {
   "block": "rails-secrets",
   "data": {
-   "policy": "path \"secret/data/rails/hyperswitch\" { capabilities = [\"read\"] }"
+   "policy": "path \"secret/data/acquirer/hyperswitch\" { capabilities = [\"read\"] }"
   },
   "name": "hyperswitch-policy",
   "operation": "update",
@@ -492,7 +492,7 @@
     "hyperswitch"
    ],
    "bound_service_account_namespaces": [
-    "rails"
+    "acquirer"
    ],
    "token_policies": [
     "hyperswitch"
@@ -506,7 +506,7 @@
  {
   "block": "rails-secrets",
   "data": {
-   "policy": "path \"secret/data/rails/hyperswitch\" { capabilities = [\"create\"] }\npath \"secret/metadata/rails/hyperswitch\" { capabilities = [\"read\"] }"
+   "policy": "path \"secret/data/acquirer/hyperswitch\" { capabilities = [\"create\"] }\npath \"secret/metadata/acquirer/hyperswitch\" { capabilities = [\"read\"] }"
   },
   "name": "seeder-policy",
   "operation": "update",
@@ -520,7 +520,7 @@
     "hyperswitch-seeder"
    ],
    "bound_service_account_namespaces": [
-    "rails"
+    "acquirer"
    ],
    "token_policies": [
     "hyperswitch-seeder"

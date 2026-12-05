@@ -66,17 +66,20 @@ hex32() { head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n'; }   # Hyperswitch
 # master key, goes to OpenBao through the seeder; the token service's key stays in the security module (nts-jwe).
 NTS_PRIV=$(openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 2>/dev/null)
 NTS_PUB=$(printf '%s\n' "$NTS_PRIV" | openssl pkey -pubout)
-secret rails         hyperswitch db-password="$HYPERSWITCH_PG" admin-api-key="$(rand 32)" jwt-secret="$(rand 48)" \
+secret acquirer      hyperswitch db-password="$HYPERSWITCH_PG" admin-api-key="$(rand 32)" jwt-secret="$(rand 48)" \
                      master-enc-key="$(hex32)" api-key-hash-key="$(hex32)" acquirer-api-key="$(rand 32)" \
                      nts-api-key="$(rand 32)" nts-webhook-key="$(rand 32)" nts-public-key="$NTS_PUB" \
                      nts-private-key-b64="$(printf '%s\n' "$NTS_PRIV" | base64 | tr -d '\n')"
 unset NTS_PRIV
 # the card network's copy (its own namespace, ADR-031): the shared API key and Hyperswitch's public key, read back from
-# rails/hyperswitch so both sides always hold the same values (also when that Secret already existed)
-hs() { kubectl -n rails get secret hyperswitch -o jsonpath="{.data.$1}" | base64 -d; }
+# acquirer/hyperswitch (Hyperswitch is the acquirer's PSP, ADR-031) so both sides always hold the same values (also when that Secret already existed)
+hs() { kubectl -n acquirer get secret hyperswitch -o jsonpath="{.data.$1}" | base64 -d; }
 secret card-network  nts api-key="$(hs nts-api-key)" public-key="$(hs nts-public-key)"
 # the shop (a merchant, its own namespace): the key it creates its merchant account and API key with at Hyperswitch
 secret merchant      shop hyperswitch-admin-key="$(hs admin-api-key)"
+# the issuer bank's rails-worker (card checkout through the acquirer's PSP): the admin key it creates merchants with and
+# the acquirer key its connector setup uses
+secret rails         rails-worker-psp admin-api-key="$(hs admin-api-key)" acquirer-api-key="$(hs acquirer-api-key)"
 # the acquirer's ISO adapter (its own namespace): the API key Hyperswitch's connector calls it with
 secret acquirer      iso-adapter acquirer-api-key="$(hs acquirer-api-key)"
 # the agent PSP's admin token (registers agents; not a key: keys are in the security module)

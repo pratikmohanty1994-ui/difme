@@ -181,17 +181,17 @@ if [ "$rc" -eq 0 ] && kubectl -n core-platform get svc pwa-shopbot >/dev/null 2>
   python3 ci/live-buy.py || true
 fi
 # Rails checks (informational): settings that only show in healthy pods' logs, which the failing-pod report never sees.
-if [ "$rc" -eq 0 ] && kubectl -n rails get deploy hyperswitch >/dev/null 2>&1; then
+if [ "$rc" -eq 0 ] && kubectl -n acquirer get deploy hyperswitch >/dev/null 2>&1; then
   echo "== rails: network tokenization, PH-EE flows, security module"
-  kubectl -n rails logs deploy/hyperswitch -c nts-public-key --tail=3 2>&1 | sed 's/^/  hyperswitch init: /' | cut -c1-200
+  kubectl -n acquirer logs deploy/hyperswitch -c nts-public-key --tail=3 2>&1 | sed 's/^/  hyperswitch init: /' | cut -c1-200
   # The router enables network tokenization only with both halves present (hyperswitch.yaml); ask the container
   # rather than its log, whose first lines scroll away (run 13: "NOT on" read from a truncated log).
-  if kubectl -n rails exec deploy/hyperswitch -c router -- bash -c 'test -s /nts/public.env && grep -q PRIVATE_KEY /vault/secrets/nts.env' 2>/dev/null; then
+  if kubectl -n acquirer exec deploy/hyperswitch -c router -- bash -c 'test -s /nts/public.env && grep -q PRIVATE_KEY /vault/secrets/nts.env' 2>/dev/null; then
     echo "  hyperswitch: network tokenization on (public key and secrets present)"
   else
-    echo "  hyperswitch: network tokenization NOT on: public.env $(kubectl -n rails exec deploy/hyperswitch -c router -- bash -c 'test -s /nts/public.env && echo present || echo missing' 2>&1 | tail -1), secrets $(kubectl -n rails exec deploy/hyperswitch -c router -- bash -c 'grep -q PRIVATE_KEY /vault/secrets/nts.env && echo present || echo missing' 2>&1 | tail -1)"
+    echo "  hyperswitch: network tokenization NOT on: public.env $(kubectl -n acquirer exec deploy/hyperswitch -c router -- bash -c 'test -s /nts/public.env && echo present || echo missing' 2>&1 | tail -1), secrets $(kubectl -n acquirer exec deploy/hyperswitch -c router -- bash -c 'grep -q PRIVATE_KEY /vault/secrets/nts.env && echo present || echo missing' 2>&1 | tail -1)"
   fi
-  echo "  hyperswitch: telemetry $(kubectl -n rails exec deploy/hyperswitch -c router -- bash -c 'tr "\0" "\n" < /proc/1/environ | grep -E "TELEMETRY__(TRACES|METRICS)_ENABLED" | tr "\n" " "' 2>&1 | cut -c1-160)"
+  echo "  hyperswitch: telemetry $(kubectl -n acquirer exec deploy/hyperswitch -c router -- bash -c 'tr "\0" "\n" < /proc/1/environ | grep -E "TELEMETRY__(TRACES|METRICS)_ENABLED" | tr "\n" " "' 2>&1 | cut -c1-160)"
   kubectl -n rails logs job/ph-ee-deploy-flows -c deploy --tail=2 2>&1 | sed 's/^/  ph-ee flows: /' | cut -c1-240
   kubectl -n rails logs deploy/hsm --tail=400 2>/dev/null | grep -iE "key release|attest|bootstrap|listening" | tail -4 | sed 's/^/  hsm: /' | cut -c1-200
   # D3: escrow movements through PH-EE (exchange-svc's PhEePaymentHub); booking failures are retried and logged.
@@ -207,16 +207,16 @@ if [ "$rc" -eq 0 ] && kubectl -n rails get deploy hyperswitch >/dev/null 2>&1; t
     | tail -3 | sed 's/^/  scheme-sim: /' | cut -c1-240
   kubectl -n rails logs deploy/hsm --tail=400 2>/dev/null | grep -iE " 4[0-9][0-9] |denied|error|refus" | tail -3 | sed 's/^/  hsm: /' | cut -c1-200
   # Does Hyperswitch accept the admin key the rails-worker uses (Secret hyperswitch, admin-api-key)?
-  if adm=$(kubectl -n rails get secret hyperswitch -o jsonpath='{.data.admin-api-key}' 2>/dev/null | base64 -d) && [ -n "$adm" ]; then
-    kubectl -n rails port-forward svc/hyperswitch 18282:8080 >/dev/null 2>&1 & hpf=$!; sleep 3
+  if adm=$(kubectl -n acquirer get secret hyperswitch -o jsonpath='{.data.admin-api-key}' 2>/dev/null | base64 -d) && [ -n "$adm" ]; then
+    kubectl -n acquirer port-forward svc/hyperswitch 18282:8080 >/dev/null 2>&1 & hpf=$!; sleep 3
     code=$(curl -s -m 15 -o /dev/null -w '%{http_code}' -H "Authorization: admin-api-key=$adm" http://127.0.0.1:18282/accounts/difme_marketplace)
     echo "  hyperswitch admin key: GET /accounts/difme_marketplace -> HTTP $code (200 = key accepted; 401 = refused OR the merchant doesn't exist yet: the router answers a missing route merchant with 401)"
     dflt=$(curl -s -m 15 -o /dev/null -w '%{http_code}' -H "Authorization: admin-api-key=test_admin" http://127.0.0.1:18282/accounts/difme_marketplace)
-    rh=$(kubectl -n rails exec deploy/hyperswitch -c router -- bash -c '. /vault/secrets/router.env 2>/dev/null; printf %s "$ROUTER__SECRETS__ADMIN_API_KEY" | sha256sum | cut -c1-12' 2>&1 | tail -1)
+    rh=$(kubectl -n acquirer exec deploy/hyperswitch -c router -- bash -c '. /vault/secrets/router.env 2>/dev/null; printf %s "$ROUTER__SECRETS__ADMIN_API_KEY" | sha256sum | cut -c1-12' 2>&1 | tail -1)
     echo "  hyperswitch admin key: router's key (router.env) sha256 $rh, Secret's $(printf %s "$adm" | sha256sum | cut -c1-12); built-in default test_admin -> HTTP $dflt"
     # A payment straight to the router (run 27: the worker's POST payments got the connection closed with no reply,
     # twice). Status, time and body of a 1 INR manual-capture charge on a Luhn-valid test card; then the router's errors.
-    kubectl -n rails wait --for=condition=Ready pod -l app=hyperswitch --timeout=180s >/dev/null 2>&1
+    kubectl -n acquirer wait --for=condition=Ready pod -l app=hyperswitch --timeout=180s >/dev/null 2>&1
     pk=$(curl -s -m 20 --retry 6 --retry-delay 10 --retry-all-errors -X POST -H "Authorization: admin-api-key=$adm" -H 'Content-Type: application/json' \
       -d '{"name":"verify-probe","expiration":"never"}' http://127.0.0.1:18282/api_keys/difme_marketplace | sed -n 's/.*"api_key":"\([^"]*\)".*/\1/p')
     if [ -n "$pk" ]; then
@@ -227,22 +227,22 @@ if [ "$rc" -eq 0 ] && kubectl -n rails get deploy hyperswitch >/dev/null 2>&1; t
     else
       echo "  hyperswitch probe payment: no API key issued"
     fi
-    echo "  hyperswitch router restarts: $(kubectl -n rails get pods -l app=hyperswitch -o jsonpath='{range .items[*].status.containerStatuses[*]}{.name}={.restartCount} last={.lastState.terminated.reason}/{.lastState.terminated.exitCode} {end}' 2>/dev/null)"
+    echo "  hyperswitch router restarts: $(kubectl -n acquirer get pods -l app=hyperswitch -o jsonpath='{range .items[*].status.containerStatuses[*]}{.name}={.restartCount} last={.lastState.terminated.reason}/{.lastState.terminated.exitCode} {end}' 2>/dev/null)"
     # How the previous router died (run 29: a payment hung ~60 s, then the router restarted). Messages only.
-    kubectl -n rails logs deploy/hyperswitch -c router --previous --tail=20000 2>/dev/null | grep -viE 'superposition|LocalResolutionProvider' \
+    kubectl -n acquirer logs deploy/hyperswitch -c router --previous --tail=20000 2>/dev/null | grep -viE 'superposition|LocalResolutionProvider' \
       | sed -E 's/.*"level":"([A-Z]+)".*"time":"([^"]+)".*"message":"([^"]{0,180}).*"flow":"([^"]*)".*/\2 \1 [\4] \3/; s/.*"level":"([A-Z]+)".*"time":"([^"]+)".*"message":"([^"]{0,220}).*/\2 \1 \3/' \
       | tail -45 | sed 's/^/  hyperswitch router (previous): /' | cut -c1-330
-    kubectl -n rails logs deploy/hyperswitch -c router --tail=3000 2>/dev/null | grep -iE 'panic|"level":"(ERROR|WARN)"|ERROR|thread .* panicked' \
+    kubectl -n acquirer logs deploy/hyperswitch -c router --tail=3000 2>/dev/null | grep -iE 'panic|"level":"(ERROR|WARN)"|ERROR|thread .* panicked' \
       | grep -viE 'health' | tail -10 | sed 's/^/  hyperswitch router: /' | cut -c1-400
     # The probe's own payment, step by step (run 34: POST /payments hung 60 s with the router otherwise healthy and the
     # scheme untouched, so the flow waits on something before the connector). Time, level, message, last 40 lines.
-    kubectl -n rails logs deploy/hyperswitch -c router --tail=20000 2>/dev/null | grep '"flow":"PaymentsCreate"' | grep -v 'Lock busy by other request' \
+    kubectl -n acquirer logs deploy/hyperswitch -c router --tail=20000 2>/dev/null | grep '"flow":"PaymentsCreate"' | grep -v 'Lock busy by other request' \
       | sed -E 's/\\"//g; s/.*"level":"([A-Z]+)".*"time":"([^"]+)".*"message":"([^"]{0,240}).*/\2 \1 \3/' \
       | tail -70 | sed 's/^/  hyperswitch payment step: /' | cut -c1-320
     # The acquirer leg on its own (run 36: the router's connector call to iso-adapter ran into its 30 s timeout, and the
     # scheme saw nothing). (1) straight to iso-adapter through a port-forward: the app; (2) from a pod in rails: the
     # router's path through the mesh. The same body Hyperswitch's test processor sends.
-    acq=$(kubectl -n rails get secret hyperswitch -o jsonpath='{.data.acquirer-api-key}' 2>/dev/null | base64 -d)
+    acq=$(kubectl -n acquirer get secret hyperswitch -o jsonpath='{.data.acquirer-api-key}' 2>/dev/null | base64 -d)
     body='{"amount":100,"currency":"INR","payment_method_data":{"card":{"number":"4375510000000007","expiry_month":"12","expiry_year":"2030","cvc":"123"}}}'
     kubectl -n acquirer port-forward svc/iso-adapter 18284:8080 >/dev/null 2>&1 & ipf=$!; sleep 3
     curl -s -m 20 -o /tmp/acq.json -w '  acquirer direct: HTTP %{http_code} in %{time_total}s' -X POST -H "api-key: $acq" -H 'Content-Type: application/json' \
@@ -260,11 +260,11 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
     # From the router's own container (run 37: iso-adapter answers in <1 s directly and from another rails pod, yet the
     # router's connector call never reaches it): the base URL the router process actually has, and a raw TCP + HTTP
     # request to iso-adapter from that pod (bash /dev/tcp, no curl in the image).
-    echo "  router env: $(kubectl -n rails exec deploy/hyperswitch -c router -- bash -c 'tr "\0" "\n" < /proc/1/environ | grep -E "DUMMYCONNECTOR|_PROXY|NO_PROXY" | sed "s/=.*KEY.*/=<redacted>/"' 2>&1 | tr '\n' ' ' | cut -c1-300)"
-    echo "  router -> iso-adapter (tcp): $(timeout 20 kubectl -n rails exec deploy/hyperswitch -c router -- bash -c 'exec 3<>/dev/tcp/iso-adapter.acquirer.svc/8080 || exit 7; printf "GET /healthz HTTP/1.0\r\nHost: iso-adapter\r\n\r\n" >&3; timeout 8 head -c 120 <&3' 2>&1 | tr '\r\n' '  ' | cut -c1-200) (exit $?)"
+    echo "  router env: $(kubectl -n acquirer exec deploy/hyperswitch -c router -- bash -c 'tr "\0" "\n" < /proc/1/environ | grep -E "DUMMYCONNECTOR|_PROXY|NO_PROXY" | sed "s/=.*KEY.*/=<redacted>/"' 2>&1 | tr '\n' ' ' | cut -c1-300)"
+    echo "  router -> iso-adapter (tcp): $(timeout 20 kubectl -n acquirer exec deploy/hyperswitch -c router -- bash -c 'exec 3<>/dev/tcp/iso-adapter.acquirer.svc/8080 || exit 7; printf "GET /healthz HTTP/1.0\r\nHost: iso-adapter\r\n\r\n" >&3; timeout 8 head -c 120 <&3' 2>&1 | tr '\r\n' '  ' | cut -c1-200) (exit $?)"
     # The router's request shape over raw TCP from its own container: HTTP/1.1 keep-alive POST with the key in
     # Authorization. Time to the status line.
-    echo "  router -> iso-adapter (keep-alive POST): $(timeout 25 kubectl -n rails exec deploy/hyperswitch -c router -- env ACQ="$acq" bash -c '
+    echo "  router -> iso-adapter (keep-alive POST): $(timeout 25 kubectl -n acquirer exec deploy/hyperswitch -c router -- env ACQ="$acq" bash -c '
       b="{\"amount\":100,\"currency\":\"INR\",\"payment_method_data\":{\"card\":{\"number\":\"4375510000000007\",\"expiry_month\":\"12\",\"expiry_year\":\"2030\"}}}"
       exec 3<>/dev/tcp/iso-adapter.acquirer.svc/8080 || exit 7; s=$(date +%s%N)
       printf "POST /dummy-connector/payment HTTP/1.1\r\nHost: iso-adapter.acquirer.svc:8080\r\nAuthorization: %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: keep-alive\r\n\r\n%s" "$ACQ" ${#b} "$b" >&3
@@ -295,14 +295,14 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
       && npx --yes playwright install --with-deps chromium >/dev/null 2>&1) || echo "  agent-psp: browser setup failed"
     kubectl -n agent-psp port-forward svc/agent-psp 18300:8080 >/dev/null 2>&1 & apf=$!
     kubectl -n rails port-forward svc/ntfy 18301:8080 >/dev/null 2>&1 & npf=$!
-    kubectl -n rails port-forward svc/hyperswitch 18302:8080 >/dev/null 2>&1 & hspf=$!
+    kubectl -n acquirer port-forward svc/hyperswitch 18302:8080 >/dev/null 2>&1 & hspf=$!
     kubectl -n merchant port-forward svc/shop 18312:8080 >/dev/null 2>&1 & shpf=$!
     kubectl -n card-network port-forward svc/scheme-sim 18288:8080 >/dev/null 2>&1 & sspf=$!
     kubectl -n partner-agent port-forward svc/partner-agent 18303:8080 >/dev/null 2>&1 & papf=$!
     kubectl -n core-platform port-forward svc/exchange-svc 18389:8089 >/dev/null 2>&1 & expf=$!
     sleep 4
     adm=$(kubectl -n agent-psp get secret agent-psp -o jsonpath='{.data.admin-token}' | base64 -d)
-    hsadm=$(kubectl -n rails get secret hyperswitch -o jsonpath='{.data.admin-api-key}' | base64 -d)
+    hsadm=$(kubectl -n acquirer get secret hyperswitch -o jsonpath='{.data.admin-api-key}' | base64 -d)
     patok=$(kubectl -n partner-agent get secret partner-agent -o jsonpath='{.data.partner-app-token}' 2>/dev/null | base64 -d)
     timeout 360 python3 ci/agent-psp-check.py --psp http://agent-psp.difme.local:18300 --api http://127.0.0.1:18300 --admin "$adm" \
       --host agent-psp.difme.local=127.0.0.1 --host shop.difme.local=127.0.0.1 --ntfy http://127.0.0.1:18301 --hyperswitch http://127.0.0.1:18302 --hs-admin "$hsadm" \

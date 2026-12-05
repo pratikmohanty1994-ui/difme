@@ -332,14 +332,14 @@ server:
           request "hyperswitch-policy" {
             operation = "update"
             path = "sys/policies/acl/hyperswitch"
-            data = { policy = "path \"secret/data/rails/hyperswitch\" { capabilities = [\"read\"] }" }
+            data = { policy = "path \"secret/data/acquirer/hyperswitch\" { capabilities = [\"read\"] }" }
           }
           request "hyperswitch-role" {
             operation = "update"
             path = "auth/kubernetes/role/hyperswitch"
             data = {
               bound_service_account_names = ["hyperswitch"]
-              bound_service_account_namespaces = ["rails"]
+              bound_service_account_namespaces = ["acquirer"]
               audience = "vault"
               token_policies = ["hyperswitch"]
               token_ttl = "10m"
@@ -348,14 +348,14 @@ server:
           request "seeder-policy" {
             operation = "update"
             path = "sys/policies/acl/hyperswitch-seeder"
-            data = { policy = "path \"secret/data/rails/hyperswitch\" { capabilities = [\"create\"] }\npath \"secret/metadata/rails/hyperswitch\" { capabilities = [\"read\"] }" }
+            data = { policy = "path \"secret/data/acquirer/hyperswitch\" { capabilities = [\"create\"] }\npath \"secret/metadata/acquirer/hyperswitch\" { capabilities = [\"read\"] }" }
           }
           request "seeder-role" {
             operation = "update"
             path = "auth/kubernetes/role/hyperswitch-seeder"
             data = {
               bound_service_account_names = ["hyperswitch-seeder"]
-              bound_service_account_namespaces = ["rails"]
+              bound_service_account_namespaces = ["acquirer"]
               audience = "vault"
               token_policies = ["hyperswitch-seeder"]
               token_ttl = "5m"

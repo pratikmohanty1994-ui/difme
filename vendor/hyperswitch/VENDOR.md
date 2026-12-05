@@ -20,7 +20,7 @@ details as the card, no security code or cryptogram).
 How DIFME runs it:
 - Image: `deploy/images/hyperswitch/Dockerfile` builds `router` with the default features, one crate at a time, router at opt-level 0 (memory: docs/knowledge-base/build.md).
 - Config: the upstream `config/docker_compose.toml`, with DIFME's hosts and secrets as `ROUTER__*` environment
-  overrides (`deploy/platform/rails/hyperswitch/hyperswitch.yaml`).
+  overrides (`deploy/platform/acquirer/hyperswitch/hyperswitch.yaml`).
 - Schema: `deploy/images/hyperswitch/migrate.sh` applies `migrations/` with psql and records versions in diesel's
   `__diesel_schema_migrations`, so diesel_cli could take over unchanged.
 

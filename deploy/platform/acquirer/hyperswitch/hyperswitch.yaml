@@ -27,9 +27,9 @@ spec:
         vault.hashicorp.com/agent-requests-cpu: 10m
         vault.hashicorp.com/agent-requests-mem: 16Mi
         vault.hashicorp.com/agent-limits-mem: 64Mi
-        vault.hashicorp.com/agent-inject-secret-router.env: secret/data/rails/hyperswitch
+        vault.hashicorp.com/agent-inject-secret-router.env: secret/data/acquirer/hyperswitch
         vault.hashicorp.com/agent-inject-template-router.env: |
-          {{- with secret "secret/data/rails/hyperswitch" }}
+          {{- with secret "secret/data/acquirer/hyperswitch" }}
           PGPASSWORD='{{ .Data.data.db_password }}'
           ROUTER__MASTER_DATABASE__PASSWORD='{{ .Data.data.db_password }}'
           ROUTER__REPLICA_DATABASE__PASSWORD='{{ .Data.data.db_password }}'
@@ -43,9 +43,9 @@ spec:
           {{- end }}
         # Network tokenization (ADR-024): Hyperswitch's own JWE private key and the API key shared with the token service
         # (scheme-sim /nts). Empty when the values aren't in OpenBao; the router then runs without network tokens.
-        vault.hashicorp.com/agent-inject-secret-nts.env: secret/data/rails/hyperswitch
+        vault.hashicorp.com/agent-inject-secret-nts.env: secret/data/acquirer/hyperswitch
         vault.hashicorp.com/agent-inject-template-nts.env: |
-          {{- with secret "secret/data/rails/hyperswitch" }}{{- if .Data.data.nts_private_key_b64 }}
+          {{- with secret "secret/data/acquirer/hyperswitch" }}{{- if .Data.data.nts_private_key_b64 }}
           ROUTER__NETWORK_TOKENIZATION_SERVICE__TOKEN_SERVICE_API_KEY='{{ .Data.data.nts_api_key }}'
           ROUTER__NETWORK_TOKENIZATION_SERVICE__WEBHOOK_SOURCE_VERIFICATION_KEY='{{ .Data.data.nts_webhook_key }}'
           ROUTER__NETWORK_TOKENIZATION_SERVICE__PRIVATE_KEY='{{ base64Decode .Data.data.nts_private_key_b64 }}'
@@ -203,16 +203,16 @@ spec:
               LOGIN=$(curl -sf -X POST "$BAO_ADDR/v1/auth/kubernetes/login" -d "{\"role\":\"hyperswitch-seeder\",\"jwt\":\"$JWT\"}")
               TOKEN=$(printf '%s' "$LOGIN" | sed -n 's/.*"client_token":"\([^"]*\)".*/\1/p')
               [ -n "$TOKEN" ] || { echo "OpenBao login failed"; exit 1; }
-              if curl -sf -o /dev/null -H "X-Vault-Token: $TOKEN" "$BAO_ADDR/v1/secret/metadata/rails/hyperswitch"; then
-                echo "secret/rails/hyperswitch already in OpenBao: left as it is"; exit 0
+              if curl -sf -o /dev/null -H "X-Vault-Token: $TOKEN" "$BAO_ADDR/v1/secret/metadata/acquirer/hyperswitch"; then
+                echo "secret/acquirer/hyperswitch already in OpenBao: left as it is"; exit 0
               fi
               # cas=0: written only if nobody wrote it in between. Values are random letters/digits/hex (no JSON escaping needed).
-              code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "X-Vault-Token: $TOKEN" "$BAO_ADDR/v1/secret/data/rails/hyperswitch" \
+              code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "X-Vault-Token: $TOKEN" "$BAO_ADDR/v1/secret/data/acquirer/hyperswitch" \
                 -d "{\"options\":{\"cas\":0},\"data\":{\"db_password\":\"$DB_PASSWORD\",\"admin_api_key\":\"$ADMIN_API_KEY\",\
               \"jwt_secret\":\"$JWT_SECRET\",\"master_enc_key\":\"$MASTER_ENC_KEY\",\"api_key_hash_key\":\"$API_KEY_HASH_KEY\",\
               \"nts_api_key\":\"$NTS_API_KEY\",\"nts_webhook_key\":\"$NTS_WEBHOOK_KEY\",\"nts_private_key_b64\":\"$NTS_PRIVATE_KEY_B64\"}}")
               [ "$code" = 200 ] || { echo "write refused: HTTP $code"; exit 1; }
-              echo "secret/rails/hyperswitch written to OpenBao"
+              echo "secret/acquirer/hyperswitch written to OpenBao"
           volumeMounts: [{ name: openbao-token, mountPath: /var/run/secrets/openbao, readOnly: true }]
           securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
           resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { memory: 64Mi } }

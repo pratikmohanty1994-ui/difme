@@ -38,8 +38,8 @@ apply 'auth/kubernetes/role/hsm-possim-bootstrap' '{"audience":"vault","bound_se
 apply 'sys/policies/acl/notary-bootstrap' '{"policy":"path \"kbs/difme/notary/*\" { capabilities = [\"create\"] }"}'
 apply 'auth/kubernetes/role/notary-bootstrap' '{"audience":"vault","bound_service_account_names":["notary"],"bound_service_account_namespaces":["security"],"token_policies":["notary-bootstrap"],"token_ttl":"5m"}'
 apply 'sys/mounts/secret' '{"options":{"version":"2"},"type":"kv"}'
-apply 'sys/policies/acl/hyperswitch' '{"policy":"path \"secret/data/rails/hyperswitch\" { capabilities = [\"read\"] }"}'
-apply 'auth/kubernetes/role/hyperswitch' '{"audience":"vault","bound_service_account_names":["hyperswitch"],"bound_service_account_namespaces":["rails"],"token_policies":["hyperswitch"],"token_ttl":"10m"}'
-apply 'sys/policies/acl/hyperswitch-seeder' '{"policy":"path \"secret/data/rails/hyperswitch\" { capabilities = [\"create\"] }\npath \"secret/metadata/rails/hyperswitch\" { capabilities = [\"read\"] }"}'
-apply 'auth/kubernetes/role/hyperswitch-seeder' '{"audience":"vault","bound_service_account_names":["hyperswitch-seeder"],"bound_service_account_namespaces":["rails"],"token_policies":["hyperswitch-seeder"],"token_ttl":"5m"}'
+apply 'sys/policies/acl/hyperswitch' '{"policy":"path \"secret/data/acquirer/hyperswitch\" { capabilities = [\"read\"] }"}'
+apply 'auth/kubernetes/role/hyperswitch' '{"audience":"vault","bound_service_account_names":["hyperswitch"],"bound_service_account_namespaces":["acquirer"],"token_policies":["hyperswitch"],"token_ttl":"10m"}'
+apply 'sys/policies/acl/hyperswitch-seeder' '{"policy":"path \"secret/data/acquirer/hyperswitch\" { capabilities = [\"create\"] }\npath \"secret/metadata/acquirer/hyperswitch\" { capabilities = [\"read\"] }"}'
+apply 'auth/kubernetes/role/hyperswitch-seeder' '{"audience":"vault","bound_service_account_names":["hyperswitch-seeder"],"bound_service_account_namespaces":["acquirer"],"token_policies":["hyperswitch-seeder"],"token_ttl":"5m"}'
 [ "$fail" = 0 ] && echo "openbao configuration applied" || { echo "openbao configuration: $fail failed"; exit 1; }

@@ -1,2 +1,2 @@
 resources: [hyperswitch.yaml]
-namespace: rails
+namespace: acquirer

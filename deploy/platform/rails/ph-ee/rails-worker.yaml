@@ -26,9 +26,9 @@ spec:
           env:
             - { name: FLUXNOVA_ENGINE_URL, value: "http://fluxnova.process.svc:8080/engine-rest" }
             - { name: FLUXNOVA_BASIC, valueFrom: { secretKeyRef: { name: fluxnova, key: admin-basic } } }
-            - { name: HYPERSWITCH_URL, value: "http://hyperswitch.rails.svc:8080" }
-            - { name: HYPERSWITCH_ADMIN_KEY, valueFrom: { secretKeyRef: { name: hyperswitch, key: admin-api-key } } }
-            - { name: HYPERSWITCH_ACQUIRER_KEY, valueFrom: { secretKeyRef: { name: hyperswitch, key: acquirer-api-key } } }
+            - { name: HYPERSWITCH_URL, value: "http://hyperswitch.acquirer.svc:8080" }
+            - { name: HYPERSWITCH_ADMIN_KEY, valueFrom: { secretKeyRef: { name: rails-worker-psp, key: admin-api-key } } }
+            - { name: HYPERSWITCH_ACQUIRER_KEY, valueFrom: { secretKeyRef: { name: rails-worker-psp, key: acquirer-api-key } } }
             - { name: RAILSWORKER_CARDS, valueFrom: { secretKeyRef: { name: rails-worker-cards, key: cards } } }
             # Account opening (DifmeOpenAccount): Fineract through Keycloak client credentials (Fineract's OIDC federation).
             - { name: FINERACT_URL, value: "http://fineract.rails.svc:8080/fineract-provider" }

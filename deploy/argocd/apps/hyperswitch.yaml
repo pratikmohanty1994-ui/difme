@@ -5,7 +5,7 @@ metadata:
   namespace: argocd
   labels:
     difme/profile: rails
-    difme/pdf-section: rails
+    difme/pdf-section: ADR-031
   annotations:
     argocd.argoproj.io/sync-wave: '1'
   finalizers:
@@ -14,7 +14,7 @@ spec:
   project: difme
   destination:
     server: https://kubernetes.default.svc
-    namespace: rails
+    namespace: acquirer
   syncPolicy:
     automated:
       prune: true
@@ -31,4 +31,4 @@ spec:
   source:
     repoURL: https://github.com/pratikmohanty1994-ui/difme.git
     targetRevision: main
-    path: deploy/platform/rails/hyperswitch
+    path: deploy/platform/acquirer/hyperswitch
