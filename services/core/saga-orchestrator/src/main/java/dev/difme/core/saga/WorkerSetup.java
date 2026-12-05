@@ -30,12 +30,28 @@ public class WorkerSetup {
         factory.newWorker(dev.difme.core.common.process.LoanScreeningWorkflow.TASK_QUEUE).registerWorkflowImplementationTypes(
                 LoanWorkflowsImpl.Screening.class, LoanWorkflowsImpl.Booking.class);
         var env = System.getenv();
-        factory.newWorker(dev.difme.core.common.process.LoanActivities.TASK_QUEUE).registerActivitiesImplementations(new LoanActivitiesImpl(
+        LoanActivitiesImpl loans = new LoanActivitiesImpl(
                 env.getOrDefault("FINERACT_URL", "http://fineract.rails.svc:8080/fineract-provider"), env.get("FINERACT_TOKEN_URL"),
                 env.get("FINERACT_CLIENT_ID"), env.get("FINERACT_CLIENT_SECRET"), env.get("FINERACT_BASIC_AUTH"),
                 Long.parseLong(env.getOrDefault("LOAN_PRODUCT_ID", "0")), env.get("TAZAMA_TMS_URL"), env.get("TAZAMA_ADMIN_URL"))
-                .productNamed(env.getOrDefault("LOAN_PRODUCT_NAME", "DIFME term loan")));
+                .productNamed(env.getOrDefault("LOAN_PRODUCT_NAME", "DIFME term loan"));
+        factory.newWorker(dev.difme.core.common.process.LoanActivities.TASK_QUEUE).registerActivitiesImplementations(loans);
+        // Portfolio (ADR-025): the daily IRAC / provisioning / collections run over the Fineract book
+        var policy = dev.difme.core.saga.lending.LendingPolicy.load();
+        var portfolio = factory.newWorker(dev.difme.core.saga.lending.PortfolioWorkflow.TASK_QUEUE);
+        portfolio.registerWorkflowImplementationTypes(dev.difme.core.saga.lending.PortfolioWorkflowImpl.class);
+        portfolio.registerActivitiesImplementations(new dev.difme.core.saga.lending.PortfolioActivities(policy,
+                new dev.difme.core.saga.lending.FineractBook(loans::call, policy.gl()), env.getOrDefault("LOAN_CURRENCY", "INR")));
         factory.start();
+        if (Boolean.parseBoolean(env.getOrDefault("LENDING_PORTFOLIO_RUN", "true"))) {
+            try { // one run per namespace: an existing one is left alone
+                WorkflowClient.start(client.newWorkflowStub(dev.difme.core.saga.lending.PortfolioWorkflow.class, io.temporal.client.WorkflowOptions.newBuilder()
+                        .setTaskQueue(dev.difme.core.saga.lending.PortfolioWorkflow.TASK_QUEUE).setWorkflowId(dev.difme.core.saga.lending.PortfolioWorkflow.ID).build())::run,
+                        (dev.difme.core.saga.lending.PortfolioWorkflow.State) null);
+            } catch (io.temporal.client.WorkflowExecutionAlreadyStarted e) {
+                // already running
+            }
+        }
     }
 
     void stop(@Observes ShutdownEvent ev) {

@@ -15,7 +15,7 @@ ADR-001, 003–010, 013–015, 019, 021, 029.
 | 002 | The PDF's multi-region topology: only modelled as overlays (ADR-028), never brought up | no real site |
 | 011 | Bulk files at 10M records in ≤ 5 min: the YugabyteDB lookup throughput caveat is not re-measured | ADR text |
 | 012 | process-gateway's native-image revisit | ADR text |
-| 016 | Wasmtime is in the edge app only (`edge/core`); the **QUIC hub has no WASI plug-in host** | no `wasmtime` in `services/hub` |
+| 016 | Hub WASI plug-in host **done 2026-12-05** (`services/hub/wasi-host`: Wasmtime sandbox, Blake3 pin, capability grants, fuel / deadline / memory limits; payment-path plug-ins fail closed). Open: FR-01 shipped as a WASI component | code |
 | 017 | Same resilience treatment for the remaining consumers and services | ADR text |
 | **018** | **Aeron Cluster**: Raft-replicated, deterministic order book (ADR-032 step 3) | no `io.aeron.cluster` |
 | **018** | **CLOB** (continuous limit order book): only the SBBA sealed-bid auction exists | no order-book code; the name appears only in the PWA's simulation data |
@@ -25,9 +25,9 @@ ADR-001, 003–010, 013–015, 019, 021, 029.
 | 020 | ShopBot / Buying Partner PWAs embedded in the Tauri edge app | not embedded |
 | 020 / 016 | WASI wrapping of vertical packs for third parties | not built |
 | 022 | Interim payment-hub deletion and the remaining Mojaloop pieces listed in the ADR | ADR text |
-| 023 | Rule D02 not re-run end to end; ACS + payment both reported to Tazama, so velocity counts a purchase twice | ADR text |
+| 023 | **Done 2026-12-05**: the double-count claim was stale (ACS authentications go to typology `difme-3ds-risk`); count-once proven by `rule-d02` against PostgreSQL in the `fraud-rules` workflow and part 3 of `ci/tazama-cluster-check.py` | — |
 | 024 | Separate vault instance for the issuer (back-office card screens **done 2026-12-05**: `backoffice/apps/cards`) | ADR text |
-| 025 | LOS features: IRAC provisioning, co-lending, collections | no code |
+| 025 | IRAC classification / provisioning, collections and the co-lending arithmetic **done 2026-12-05** (`saga-orchestrator` `lending`, daily `PortfolioWorkflow` over Fineract). Open: co-lending wired to Fineract (partner ledger, escrow settlement); back-office collections queue screen | code |
 | 026 | **Card-present authorisation flow done 2026-12-05** (online ARQC → ARPC in the 0110, issuer scripts in tag 72, CVV/iCVV/dCVV/CVC3, PIN translation acquirer ZPK → issuer ZPK; `card-present` workflow against pyemv; cluster wiring check informational until it passes once). Issuer script results (9F5B: performed → done, failed → re-sent), PIN CHANGE (Visa and M/Chip formats) and PUT DATA (offline limits) scripts **done 2026-12-05**, equal to pyemv. Security-module side **done 2026-12-05** (`CardSideTest`): card GENERATE AC / ARPC / script MAC / PIN CHANGE, SDA (SSAD in perso) / DDA / CDA signing and terminal-side verification, RSA-OAEP key exchange between modules, terminal AES DUKPT key loading, PIN and P2PE, acquirer P2PE decryption. In progress: the POS/card simulator service (`services/pos-sim`), DSRP and the genuine-cryptogram end-to-end on the cluster. LMK rotation drill through KBS/OpenBao on the cluster; app off `appPinBlock`. Blocked (no public spec/vectors): Mastercard AAV/SPA2, Amex AEVV, AES chip cryptograms. **Done (ADR text was stale):** AES DUKPT (X9.24-3 vectors), weak-PIN refusal, PIN generation, ATC replay at clearing, field 55 at clearing | code checked 2026-12-05 |
 | 027 | Scheme-issued ACS signing certificate from OpenBao; FIDO/SPC with a real third-party 3DS Server; device data in Tazama's model; multi-select / information-only templates unused | ADR text |
 | 028 | Scenarios A–D never brought up on a real site (BGP, ClusterMesh, WireGuard untested) | ADR text |

@@ -1,0 +1,19 @@
+{
+  "_comment": "ADR-025 lending policy: RBI IRAC (Master Circular on Income Recognition, Asset Classification and Provisioning), co-lending (CLM, 2020) and collections. Rates in basis points of outstanding; days past due (DPD) inclusive upper bounds. Change here, not in code; LendingPolicyTest checks the shape.",
+  "irac": {
+    "sma0MaxDpd": 30, "sma1MaxDpd": 60, "sma2MaxDpd": 90,
+    "substandardMaxMonths": 12, "doubtful1MaxMonths": 24, "doubtful2MaxMonths": 48,
+    "provisionBps": {
+      "STANDARD": 40, "SUBSTANDARD_SECURED": 1500, "SUBSTANDARD_UNSECURED": 2500,
+      "DOUBTFUL_1_SECURED": 2500, "DOUBTFUL_2_SECURED": 4000, "DOUBTFUL_3_SECURED": 10000, "DOUBTFUL_UNSECURED": 10000, "LOSS": 10000
+    },
+    "borrowerLevel": true
+  },
+  "coLending": { "minOriginatorShareBps": 2000 },
+  "collections": {
+    "actions": { "SMA_0": "REMINDER", "SMA_1": "TELE_CALL", "SMA_2": "FIELD_VISIT", "NPA": "LEGAL" },
+    "ptpGraceDays": 2,
+    "sarfaesiMinOutstandingMinor": 10000000
+  },
+  "gl": { "provisionExpense": 0, "provisionReserve": 0, "officeId": 1 }
+}

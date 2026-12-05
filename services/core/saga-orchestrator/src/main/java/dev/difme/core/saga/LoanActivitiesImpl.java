@@ -154,7 +154,7 @@ public class LoanActivitiesImpl implements LoanActivities {
         return "Bearer " + t;
     }
 
-    private JsonNode call(String method, String path, JsonNode body) throws IOException, InterruptedException {
+    JsonNode call(String method, String path, JsonNode body) throws IOException, InterruptedException {
         HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(fineract + "/api/v1/" + path)).header("Fineract-Platform-TenantId", "default")
                 .header("content-type", "application/json").header("Authorization", auth());
         b = body == null ? b.GET() : b.method(method, HttpRequest.BodyPublishers.ofString(body.toString()));

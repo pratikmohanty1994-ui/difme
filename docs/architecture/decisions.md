@@ -457,6 +457,19 @@ Not used: `sebastianrm/cards-service` has no licence (all rights reserved), so i
   approval → disbursement; DMN for credit-decision rules; Tazama (ADR-023) for fraud screening; Fineract holds the
   application, approval and disbursement records. Frappe Lending is the checklist for steps and Indian regulatory
   features (IRAC classification and provisioning, co-lending, collections and dunning).
+- **Portfolio features (built 2026-12-05, `saga-orchestrator` package `lending`):** the rules are data in
+  `lending-policy.json` (or `LENDING_POLICY`): SMA-0/1/2 DPD bounds, NPA after the SMA-2 bound, sub-standard /
+  doubtful D1–D3 by months as an NPA, loss, and the provisioning rate of each class (secured and unsecured portions).
+  `Irac` classifies (borrower-level by default; an NPA is upgraded only when all arrears are paid; no interest accrues
+  on an NPA). `PortfolioWorkflow` is a long-lived Temporal workflow that runs daily at 01:00 IST: it reads the active
+  book from Fineract (`FineractBook`: outstanding, DPD from the overdue-since date, collateral), classifies it, and posts
+  only the provision delta as a balanced Fineract journal entry (expense / reserve GLs from the policy; reference
+  `IRAC-<date>` so a retry is visible). NPA-since dates, the provision held and promises to pay are workflow state,
+  carried across continue-as-new. `Collections` maps buckets to actions (reminder, tele-call, field visit, legal;
+  SARFAESI for secured NPAs over the policy amount), pauses contact while a promise to pay is open, escalates a broken
+  one and closes cured loans. `CoLending` validates an arrangement (originator keeps at least the policy share), splits
+  disbursements and repayments, gives the blended rate and each lender's interest at its own rate. Not yet: co-lending
+  wired to Fineract (a partner ledger and escrow settlement), and a back-office collections queue screen.
 - **Order:** debit/prepaid cards first; credit after the gate above. The Mifos web app is not deployed (DIFME's
   back office covers it); it can be added later if wanted.
 
