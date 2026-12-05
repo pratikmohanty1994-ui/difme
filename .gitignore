@@ -24,3 +24,4 @@ pwa/**/node_modules/
 pwa/**/dist/
 pwa/**/dist-*/
 services/zeebe-on-fluxnova/target/
+.claude/worktrees/
