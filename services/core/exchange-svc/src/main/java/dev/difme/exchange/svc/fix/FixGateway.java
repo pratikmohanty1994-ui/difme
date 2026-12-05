@@ -77,7 +77,13 @@ public class FixGateway {
      * FixArchivePrinter. Empty: no message log.
      */
     @ConfigProperty(name = "difme.exchange.fix.archive-dir") java.util.Optional<String> archiveDir;
+    /** How long FIX messages stay in the message log (ADR-033 retention); older segments are pruned hourly. */
+    @ConfigProperty(name = "difme.exchange.fix.log-retention-hours", defaultValue = "720") long retentionHours;
+    @ConfigProperty(name = "difme.exchange.fix.log-prune-minutes", defaultValue = "60") long pruneMinutes;
     private io.aeron.archive.Archive archive;
+    private FixLogRetention retention;
+    private java.util.concurrent.ScheduledExecutorService pruner;
+    private boolean stopped;
 
     @Inject Exchange exchange;
     @Inject BidAdmission admission;
@@ -149,9 +155,22 @@ public class FixGateway {
             ec.logInboundMessages(true).logOutboundMessages(true);
             ec.aeronArchiveContext().aeronDirectoryName(aeronDir).controlRequestChannel(ARCHIVE_CONTROL)
                     .controlRequestStreamId(archive.context().localControlStreamId()).controlResponseChannel(ARCHIVE_CONTROL);
-            LOG.infof("FIX message log: Aeron Archive in %s", dir);
+            retention = new FixLogRetention(java.nio.file.Path.of(dir, "retention-marks.json"),
+                    java.util.concurrent.TimeUnit.HOURS.toMillis(retentionHours));
+            LOG.infof("FIX message log: Aeron Archive in %s, kept %d h", dir, retentionHours);
         });
         engine = FixEngine.launch(ec);
+        exchange.beforeStop(this::stop);
+        if (retention != null && pruneMinutes > 0) {
+            pruner = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> Thread.ofPlatform().daemon().name("fix-log-prune").unstarted(r));
+            pruner.scheduleWithFixedDelay(() -> {
+                try {
+                    pruneMessageLog(System.currentTimeMillis());
+                } catch (RuntimeException e) {
+                    LOG.warnf("FIX message log not pruned: %s", e.toString());
+                }
+            }, pruneMinutes, pruneMinutes, java.util.concurrent.TimeUnit.MINUTES);
+        }
         exchange.addAuctionListener(new Exchange.AuctionListener() {
             @Override
             public void opened(long auctionId, String pack, Exchange.Context context, long closesAtMillis) {
@@ -198,10 +217,40 @@ public class FixGateway {
     }
 
     @PreDestroy
-    void stop() {
+    synchronized void stop() {   // from Exchange.beforeStop (before the media driver closes) and @PreDestroy
+        if (stopped) return;
+        stopped = true;
+        if (pruner != null) pruner.shutdownNow();
         if (runner != null) runner.close();
         if (engine != null) engine.close();
         if (archive != null) archive.close();   // after the engine: its recordings stop first
+    }
+
+    /**
+     * Samples every message-log recording's position and prunes what is older than the retention (never past what
+     * Artio needs for resends). Returns the recordings' new start positions (empty when nothing was pruned).
+     */
+    public synchronized java.util.Map<Long, Long> pruneMessageLog(long nowMillis) {
+        if (retention == null) return java.util.Map.of();
+        java.util.Map<Long, Long> positions = new java.util.TreeMap<>();
+        try (var a = io.aeron.archive.client.AeronArchive.connect(new io.aeron.archive.client.AeronArchive.Context()
+                .aeronDirectoryName(exchange.aeronDirectory()).controlRequestChannel(ARCHIVE_CONTROL)
+                .controlRequestStreamId(archive.context().localControlStreamId()).controlResponseChannel(ARCHIVE_CONTROL))) {
+            a.listRecordings(0, Integer.MAX_VALUE, (cs, corr, id, startTs, stopTs, start, stop, initialTermId, segLen, termLen,
+                    mtu, sessionId, streamId, channel, original, source) -> positions.put(id, stop));
+            for (var e : positions.entrySet()) {
+                long live = a.getRecordingPosition(e.getKey());   // active recordings: the stop position is not set yet
+                if (live >= 0) e.setValue(live);
+            }
+        }
+        retention.sample(nowMillis, positions);
+        var reply = uk.co.real_logic.artio.Reply.await(engine.pruneArchive(retention.caps(nowMillis, positions.keySet())));
+        if (reply.hasErrored()) throw new IllegalStateException("prune failed: " + reply.error(), reply.error());
+        java.util.Map<Long, Long> out = new java.util.TreeMap<>();
+        var result = reply.resultIfPresent();
+        if (result != null) result.forEach(out::put);
+        if (!out.isEmpty()) LOG.infof("FIX message log pruned: %s", out);
+        return out;
     }
 
     /** The archive directory when the FIX message log is on. */

@@ -49,6 +49,7 @@ spec:
             - { name: DIFME_ENGINE_PACKS, value: "9" }
             - { name: DIFME_ENGINE_MAX_AUCTIONS, value: "1024" }
             - { name: DIFME_ENGINE_BIDS_PER_AUCTION, value: "256" }
+            - { name: DIFME_ENGINE_KEEP_SNAPSHOTS, value: "2" }   # log retention (ADR-033): purge before the second-newest snapshot
           ports:
             - { name: udp-ingress, containerPort: 9010, protocol: UDP }
             - { name: udp-consensus, containerPort: 9011, protocol: UDP }

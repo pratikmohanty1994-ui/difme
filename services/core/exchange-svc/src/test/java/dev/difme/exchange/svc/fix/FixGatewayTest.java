@@ -171,6 +171,7 @@ class FixGatewayTest {
     }
 
     @jakarta.inject.Inject dev.difme.exchange.svc.Exchange exchange;
+    @jakarta.inject.Inject FixGateway gateway;
 
     /** Every FIX message in the gateway's archive (inbound and outbound library streams), as text. */
     java.util.List<String> scanMessageLog() {
@@ -250,6 +251,10 @@ class FixGatewayTest {
         assertTrue(logged.stream().anyMatch(m -> m.contains("\u000135=S\u0001") && m.contains("\u0001117=q-1\u0001")),
                 "the partner's quote received is in the log");
         assertTrue(logged.stream().anyMatch(m -> m.contains("\u000135=AI\u0001")), "the status reports sent are in the log");
+        // Retention: a prune now keeps everything (nothing is older than the retention), and the log reads back whole.
+        assertTrue(gateway.pruneMessageLog(System.currentTimeMillis()).values().stream().allMatch(p -> p == 0L),
+                "nothing pruned inside the retention");
+        assertEquals(logged.size(), scanMessageLog().size(), "the log is intact after a prune");
 
         // Logged off: OME bids its standing mandate again.
         session.logoutAndDisconnect();

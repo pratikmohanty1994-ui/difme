@@ -1441,8 +1441,25 @@ public class Exchange {
         LOG.infof("rails: %d partner cards on file", cards.size());
     }
 
+    private final List<Runnable> beforeStop = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    /**
+     * Runs {@code r} at shutdown before this service closes its media driver: components on the driver (the FIX
+     * engine and its message-log archive) must stop first, whatever order the container destroys beans in.
+     */
+    public void beforeStop(Runnable r) {
+        beforeStop.add(r);
+    }
+
     @PreDestroy
     void stop() {
+        for (int i = beforeStop.size() - 1; i >= 0; i--) {
+            try {
+                beforeStop.get(i).run();
+            } catch (RuntimeException e) {
+                LOG.warnf("shutdown step failed: %s", e.toString());
+            }
+        }
         if (rails.cbsMirror() != null) {
             rails.cbsMirror().drain(5_000);
             rails.cbsMirror().close();

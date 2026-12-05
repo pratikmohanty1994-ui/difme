@@ -1322,12 +1322,24 @@ over HTTP/JSON (`POST /v1/exchange/auctions/{id}/bids`). Owner: buying partners 
    it; two packs and four publishing threads through ClusterIntake / ClusterEgress), `ClusterFailoverTest` (three
    members, the leader killed mid-auction, the elected follower closes it with the same ranking), and
    `ClusterTransportTest` (exchange-svc's auction on a real member: the in-process engine's award and evidence).
-   Open: the first cluster run with `exchange-engine`; archive retention (purging log older than the last snapshot).
+   **Log retention (built 2026-12-05):** after each snapshot every member purges the whole 16 MiB archive segments of
+   its log recording that lie before its second-newest consensus-module snapshot (`LogRetention`,
+   `DIFME_ENGINE_KEEP_SNAPSHOTS`, default 2): recovery needs only the newest snapshot and the log after it, the second
+   leaves a fallback and catch-up room for a lagging follower; snapshot recordings (small) are kept.
+   `LogRetentionTest`: two snapshots, the purge moves the recording's start to a segment boundary before the older
+   one, and the restarted member recovers its open auctions from what is left.
+   Open: the first cluster run with `exchange-engine`.
    **FIX message log (built 2026-12-05).** With `difme.exchange.fix.archive-dir` set, exchange-svc starts an Aeron
    Archive on its own media driver (control over IPC only) and Artio records every inbound and outbound FIX message
    into it; the deployment keeps it on a 2 GiB claim (`exchange-svc-fix-log`), so it survives restarts. Read back with
    Artio's `FixArchiveScanner` / `FixArchivePrinter`. `FixGatewayTest` reads the QuoteRequest sent, the partner's Quote
-   and the status reports back from the archive. Open: retention of the message log.
+   and the status reports back from the archive. **Retention (built 2026-12-05):** the log is the audit trail, so it
+   is time-based, not Artio's default (prune all a resend no longer needs): hourly, `FixLogRetention` samples each
+   recording's position (kept in `retention-marks.json` on the same volume) and caps Artio's `pruneArchive` at the
+   position each recording had `difme.exchange.fix.log-retention-hours` (720) ago; a recording without a sample that
+   old is capped at 0, so nothing is pruned uncapped. `FixLogRetentionTest`; `FixGatewayTest` prunes inside the
+   retention and reads the log back whole. Shutdown order fixed: the FIX engine and its archive now stop before
+   exchange-svc's media driver (`Exchange.beforeStop`); before, the JVM could crash in `FixEngine.close`.
 
 **Not changed:** the auction itself (`BidBook` scoring, 50 ms window, hot backups), the evidence chain, payments.
 

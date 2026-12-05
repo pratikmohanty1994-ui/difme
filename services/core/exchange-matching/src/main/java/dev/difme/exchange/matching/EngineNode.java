@@ -32,10 +32,12 @@ import org.agrona.concurrent.ShutdownSignalBarrier;
  * {@code DIFME_ENGINE_MAX_AUCTIONS} (default 4096), {@code DIFME_ENGINE_BIDS_PER_AUCTION} (default 256),
  * {@code DIFME_ENGINE_SNAPSHOT_MINUTES} (default 10: each member asks for a snapshot this often; only the leader's
  * request is acted on, and it snapshots every member at the same log position, so a restart replays at most that
- * much log).
+ * much log), {@code DIFME_ENGINE_KEEP_SNAPSHOTS} (default 2: after each snapshot the log before the second-newest one is
+ * purged, {@link LogRetention}).
  */
 public final class EngineNode implements AutoCloseable {
     public static final int INGRESS = 9010, CONSENSUS = 9011, LOG = 9012, ARCHIVE = 9014;
+    static final int SEGMENT_BYTES = 16 * 1024 * 1024;
 
     public record Config(int memberId, List<String> hosts, Path dir, int packs, int maxAuctions, int bidsPerAuction, int portOffset) {
         public Config {
@@ -69,11 +71,23 @@ public final class EngineNode implements AutoCloseable {
     private final ClusteredMediaDriver node;
     private final ClusteredServiceContainer container;
     private final ClusteredMatching service;
+    private final AeronArchive.Context archiveClient;
+    private final java.io.File clusterDir;
 
-    private EngineNode(ClusteredMediaDriver node, ClusteredServiceContainer container, ClusteredMatching service) {
+    private EngineNode(ClusteredMediaDriver node, ClusteredServiceContainer container, ClusteredMatching service,
+                       AeronArchive.Context archiveClient, java.io.File clusterDir) {
         this.node = node;
         this.container = container;
         this.service = service;
+        this.archiveClient = archiveClient;
+        this.clusterDir = clusterDir;
+    }
+
+    /** Log retention (ADR-033): purges this member's log before its {@code keep}-th newest snapshot; see {@link LogRetention}. */
+    public long purgeLog(int keep) {
+        try (AeronArchive a = AeronArchive.connect(archiveClient.clone())) {
+            return LogRetention.purge(clusterDir, a, keep);
+        }
     }
 
     public static EngineNode launch(Config c) {
@@ -85,6 +99,7 @@ public final class EngineNode implements AutoCloseable {
         Archive.Context archive = new Archive.Context().aeronDirectoryName(aeronDir).archiveDir(c.dir().resolve("archive").toFile())
                 .controlChannel("aeron:udp?endpoint=" + host + ":" + c.port(ARCHIVE)).localControlChannel("aeron:ipc?term-length=64k")
                 .replicationChannel("aeron:udp?endpoint=" + host + ":0").recordingEventsEnabled(false)
+                .segmentFileLength(SEGMENT_BYTES)   // retention purges whole segments: 16 MiB steps, not the 128 MiB default
                 .threadingMode(ArchiveThreadingMode.SHARED).idleStrategySupplier(() -> new BackoffIdleStrategy(100, 10, 1_000, 1_000_000))
                 .archiveId(c.memberId());
         AeronArchive.Context archiveClient = new AeronArchive.Context().lock(NoOpLock.INSTANCE)
@@ -103,7 +118,7 @@ public final class EngineNode implements AutoCloseable {
         ClusteredServiceContainer container = ClusteredServiceContainer.launch(new ClusteredServiceContainer.Context()
                 .aeronDirectoryName(aeronDir).archiveContext(archiveClient.clone()).clusterDir(c.dir().resolve("cluster").toFile())
                 .clusteredService(service).idleStrategySupplier(() -> new BackoffIdleStrategy(100, 10, 1_000, 1_000_000)));
-        return new EngineNode(node, container, service);
+        return new EngineNode(node, container, service, archiveClient, c.dir().resolve("cluster").toFile());
     }
 
     public ClusteredMatching service() {
@@ -133,6 +148,7 @@ public final class EngineNode implements AutoCloseable {
                 Integer.parseInt(env.getOrDefault("DIFME_ENGINE_BIDS_PER_AUCTION", "256")), 0);
         // the barrier is closed last: it releases the signal handler once the member has shut down
         long every = Long.parseLong(env.getOrDefault("DIFME_ENGINE_SNAPSHOT_MINUTES", "10"));
+        int keep = Integer.parseInt(env.getOrDefault("DIFME_ENGINE_KEEP_SNAPSHOTS", "2"));
         var snapshots = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "engine-snapshot");
             t.setDaemon(true);
@@ -148,6 +164,12 @@ public final class EngineNode implements AutoCloseable {
                         if (io.aeron.cluster.ClusterTool.snapshot(clusterDir, quiet)) System.out.println("snapshot taken");
                     } catch (RuntimeException e) {
                         System.out.println("snapshot not taken: " + e.getMessage());
+                    }
+                    try {   // every member purges its own log (the leader's snapshot is taken on all of them)
+                        long start = n.purgeLog(keep);
+                        if (start > 0) System.out.println("log purged before position " + start);
+                    } catch (RuntimeException e) {
+                        System.out.println("log not purged: " + e.getMessage());
                     }
                 }, every, every, java.util.concurrent.TimeUnit.MINUTES);
             }
