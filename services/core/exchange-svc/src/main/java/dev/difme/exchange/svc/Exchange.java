@@ -131,6 +131,7 @@ public class Exchange {
     /** Overrides every pack's auction window when > 0 (tests: HTTP round trips on a cold JVM exceed 50 ms). */
     @ConfigProperty(name = "difme.exchange.window-override-ms", defaultValue = "0") long windowOverrideMs;
     @Inject MeterRegistry metrics;
+    @Inject dev.difme.exchange.svc.fix.FixCredentials fixCredentials;
 
     private final Map<String, VerticalPack> packs = new ConcurrentHashMap<>();
     private final Map<String, Intake> intakes = new ConcurrentHashMap<>();
@@ -343,6 +344,14 @@ public class Exchange {
                 throw new IllegalStateException("exchange state store unavailable: " + e.getMessage(), e);
             }
             restore();
+            List<dev.difme.exchange.svc.fix.FixCredentials.Stored> fixKept = new ArrayList<>();
+            try {
+                for (var n : store.load("fix-credential")) fixKept.add(StateStore.JSON.treeToValue(n, dev.difme.exchange.svc.fix.FixCredentials.Stored.class));
+            } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+                throw new IllegalStateException("cannot read stored FIX credentials: " + e.getMessage(), e);
+            }
+            StateStore kept = store;
+            fixCredentials.attach(fixKept, (partner, s) -> kept.put("fix-credential", partner, s));
             metrics.gauge("difme_exchange_state_pending", store, StateStore::pending);
         }
         List<VerticalPack> servicePacks = new ArrayList<>();

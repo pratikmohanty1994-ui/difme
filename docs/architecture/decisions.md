@@ -1273,7 +1273,7 @@ over HTTP/JSON (`POST /v1/exchange/auctions/{id}/bids`). Owner: buying partners 
    (`services/core/exchange-fix/src/main/resources/fix/difme-fix44.xml`: Artio's Apache-2.0 session dictionary plus the
    quote messages; codecs generated at build time into `dev.difme.fix`). One session per buying partner: SenderCompID =
    its `partnerRef`, logon password issued by `POST /v1/exchange/partners/{partnerRef}/fix` (operator API, answered
-   once, only a salted SHA-256 kept, in memory: reissue after a restart), so the session decides the bidding node.
+   once, only a salted SHA-256 kept, persisted as state-store kind `fix-credential`, so it survives a restart), so the session decides the bidding node.
    - OME → partner: **QuoteRequest (35=R)** to every logged-on partner with a standing mandate in the vertical when an
      auction opens: 131 = auction id, 55 = vertical, 15 = INR, 5102 CardPrice (A), 5101 MaxYieldAmt (the yield room),
      126 ExpireTime (the window's end), 60, and the order facts 5104-5106 (merchant, category, city) for the partner's
@@ -1290,7 +1290,7 @@ over HTTP/JSON (`POST /v1/exchange/auctions/{id}/bids`). Owner: buying partners 
    - **Choices** (owner may revisit): a sealed bid is final, so no QuoteCancel or replacement (the engine's book has no
      withdrawal); while a partner is logged on, OME places no resting bid for its mandates (2026-11-20 decision) and
      sends it a QuoteRequest instead, its resting orders resume when it logs off; FIX messages are not yet kept (Artio
-     message logging needs Aeron Archive: open, as are TLS and persisting the credential hashes).
+     message logging needs Aeron Archive: open, as is TLS; the credential hashes are persisted since 2026-12-05, `FixCredentialsTest`).
    Tests: `QuoteCodecTest`; `FixGatewayTest` (a real Artio initiator over TCP: wrong password refused, QuoteRequest with
    A, another partner's mandate refused, quote accepted, second quote refused, WON at close, resting bids again after
    logout); `ci/fix-check.py` (stdlib FIX client) passed against the production jar and runs in cluster-verify's core
