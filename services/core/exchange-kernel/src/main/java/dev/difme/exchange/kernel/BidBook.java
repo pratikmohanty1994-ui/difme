@@ -110,4 +110,8 @@ public final class BidBook {
     public long ask(int bid) { return ask[bid]; }
 
     public double score(int bid) { return score[bid]; }
+
+    public double reputation(int bid) { return reputation[bid]; }
+
+    public long latencyMicros(int bid) { return latencyMicros[bid]; }
 }

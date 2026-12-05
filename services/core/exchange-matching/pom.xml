@@ -19,6 +19,8 @@
     <!-- 1.54.0: the release Artio 0.187 (the FIX gateway, ADR-032) is built on; it uses Agrona 2.7.0 as above -->
     <dependency><groupId>io.aeron</groupId><artifactId>aeron-client</artifactId><version>1.54.0</version></dependency>
     <dependency><groupId>io.aeron</groupId><artifactId>aeron-driver</artifactId><version>1.54.0</version></dependency>
+    <!-- ADR-032 step 3: the engine as a clustered service (Raft log, snapshots; brings aeron-archive) -->
+    <dependency><groupId>io.aeron</groupId><artifactId>aeron-cluster</artifactId><version>1.54.0</version></dependency>
     <!-- SBE codegen only (Apache-2.0): the generated codecs need nothing but Agrona at run time -->
     <dependency><groupId>uk.co.real-logic</groupId><artifactId>sbe-tool</artifactId><version>1.41.0</version><scope>provided</scope></dependency>
     <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><scope>test</scope></dependency>

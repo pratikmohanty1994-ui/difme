@@ -20,6 +20,10 @@
       <type name="schemaId" primitiveType="uint16"/>
       <type name="version" primitiveType="uint16"/>
     </composite>
+    <composite name="groupSizeEncoding" description="Repeating group dimensions">
+      <type name="blockLength" primitiveType="uint16"/>
+      <type name="numInGroup" primitiveType="uint16"/>
+    </composite>
   </types>
 
   <!-- SBBA sealed-bid auction (ADR-020) -->
@@ -35,5 +39,31 @@
     <field name="latencyMicros" id="3" type="int64"/>
     <field name="reputation" id="4" type="double"/>
     <field name="nodeRef" id="5" type="int32"/>
+  </sbe:message>
+
+  <!-- Aeron Cluster (ADR-032 step 3): operator retune through the log, the engine's output, and its snapshot -->
+  <sbe:message name="Retune" id="3" description="New scoring weights and latency cap from the next close on (also the snapshot's first record)">
+    <field name="price" id="1" type="double"/>
+    <field name="reputation" id="2" type="double"/>
+    <field name="latency" id="3" type="double"/>
+    <field name="latencyMaxMicros" id="4" type="int64"/>
+  </sbe:message>
+
+  <sbe:message name="AuctionClosed" id="4" description="Egress: a closed auction's ranking, best first (only bids at or under the maximum are ranked)">
+    <field name="auctionId" id="1" type="int64"/>
+    <field name="closedAt" id="2" type="int64" description="Cluster time of the close"/>
+    <field name="bids" id="3" type="int32" description="Bids received"/>
+    <group name="ranking" id="10" dimensionType="groupSizeEncoding">
+      <field name="nodeRef" id="11" type="int32"/>
+      <field name="askMinor" id="12" type="int64"/>
+      <field name="score" id="13" type="double"/>
+    </group>
+  </sbe:message>
+
+  <sbe:message name="SnapshotAuction" id="5" description="Snapshot: an open auction, followed by its bids (Bid) in arrival order">
+    <field name="auctionId" id="1" type="int64"/>
+    <field name="maxAcceptableMinor" id="2" type="int64"/>
+    <field name="closeAt" id="3" type="int64" description="Cluster time of the window's end (its timer is in the consensus module's snapshot)"/>
+    <field name="bids" id="4" type="int32"/>
   </sbe:message>
 </sbe:messageSchema>

@@ -1,0 +1,308 @@
+package dev.difme.exchange.matching;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import dev.difme.exchange.kernel.BidBook;
+import dev.difme.exchange.kernel.Weights;
+import dev.difme.exchange.sbe.AuctionClosedDecoder;
+import dev.difme.exchange.sbe.MessageHeaderDecoder;
+import dev.difme.exchange.sbe.MessageHeaderEncoder;
+import dev.difme.exchange.sbe.RetuneEncoder;
+import io.aeron.cluster.ClusterTool;
+import io.aeron.cluster.ClusteredMediaDriver;
+import io.aeron.cluster.ConsensusModule;
+import io.aeron.cluster.client.AeronCluster;
+import io.aeron.cluster.client.EgressListener;
+import io.aeron.cluster.service.ClusterClock;
+import io.aeron.cluster.service.ClusteredServiceContainer;
+import io.aeron.archive.Archive;
+import io.aeron.archive.ArchiveThreadingMode;
+import io.aeron.archive.client.AeronArchive;
+import io.aeron.driver.MediaDriver;
+import io.aeron.driver.ThreadingMode;
+import java.io.File;
+import java.io.PrintStream;
+import java.io.OutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import org.agrona.CloseHelper;
+import org.agrona.ExpandableArrayBuffer;
+import org.agrona.concurrent.NoOpLock;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+/**
+ * The clustered matching engine (ADR-032 step 3) on a real single-member Aeron Cluster with its archive on disk: an
+ * auction closes on cluster time and the ranking equals the kernel's; after a restart the state comes back by replaying
+ * the log, and from a snapshot plus the log after it. The cluster clock is the host's time plus an offset the test
+ * moves forward, so a window closes exactly when the test says without sleeping through it.
+ */
+class ClusteredMatchingTest {
+    static final Weights W = new Weights(0.6, 0.25, 0.15);
+    static final long LMAX = 50_000;
+    static final long HOUR_NS = TimeUnit.HOURS.toNanos(1);
+
+    /** Cluster time: host millis + a jump the test controls. */
+    static final class JumpClock implements ClusterClock {
+        final AtomicLong offsetMs = new AtomicLong();
+        public long time() { return System.currentTimeMillis() + offsetMs.get(); }
+        public TimeUnit timeUnit() { return TimeUnit.MILLISECONDS; }
+    }
+
+    record Closed(long auctionId, int bids, List<long[]> ranking, List<Double> scores) {}
+
+    Path dir;
+    JumpClock clock;
+    ClusteredMediaDriver node;
+    ClusteredServiceContainer container;
+    ClusteredMatching service;
+    MediaDriver clientDriver;
+    AeronCluster client;
+    final List<Closed> closed = new ArrayList<>();
+    final List<Throwable> errors = new java.util.concurrent.CopyOnWriteArrayList<>();
+    final ExpandableArrayBuffer buf = new ExpandableArrayBuffer(256);
+    final Wire.Encoders enc = new Wire.Encoders();
+    int port;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        dir = Files.createTempDirectory("difme-cluster");
+        clock = new JumpClock();
+        port = 21000 + (int) (ProcessHandle.current().pid() % 2000) * 10;
+    }
+
+    @AfterEach
+    void tearDown() {
+        assertEquals(List.of(), errors, "the service threw"); // a throwing service would diverge silently between members
+        stop();
+        CloseHelper.quietClose(clientDriver);
+    }
+
+    void start() {
+        String aeronDir = dir.resolve("aeron").toString();
+        String host = "localhost";
+        String members = "0," + host + ":" + port + "," + host + ":" + (port + 1) + "," + host + ":" + (port + 2) + ","
+                + host + ":0," + host + ":" + (port + 4);
+        MediaDriver.Context md = new MediaDriver.Context().aeronDirectoryName(aeronDir).threadingMode(ThreadingMode.SHARED)
+                .termBufferSparseFile(true).dirDeleteOnStart(true).dirDeleteOnShutdown(true);
+        Archive.Context archive = new Archive.Context().aeronDirectoryName(aeronDir).archiveDir(dir.resolve("archive").toFile())
+                .controlChannel("aeron:udp?endpoint=" + host + ":" + (port + 4)).localControlChannel("aeron:ipc?term-length=64k")
+                .replicationChannel("aeron:udp?endpoint=" + host + ":0").recordingEventsEnabled(false)
+                .threadingMode(ArchiveThreadingMode.SHARED).deleteArchiveOnStart(false);
+        AeronArchive.Context archiveClient = new AeronArchive.Context().lock(NoOpLock.INSTANCE)
+                .controlRequestChannel(archive.localControlChannel()).controlRequestStreamId(archive.localControlStreamId())
+                .controlResponseChannel(archive.localControlChannel()).aeronDirectoryName(aeronDir);
+        File clusterDir = dir.resolve("cluster").toFile();
+        ConsensusModule.Context cm = new ConsensusModule.Context().clusterMemberId(0).clusterMembers(members)
+                .clusterDir(clusterDir).archiveContext(archiveClient.clone()).ingressChannel("aeron:udp")
+                .logChannel("aeron:udp?term-length=256k|control-mode=manual|control=" + host + ":" + (port + 3))
+                .replicationChannel("aeron:udp?endpoint=" + host + ":0").aeronDirectoryName(aeronDir)
+                .clusterClock(clock).deleteDirOnStart(false)
+                .sessionTimeoutNs(TimeUnit.DAYS.toNanos(1)); // client sessions time out on cluster time, which the test jumps
+        node = ClusteredMediaDriver.launch(md, archive, cm);
+        service = new ClusteredMatching(W, LMAX, 64, 16);
+        container = ClusteredServiceContainer.launch(new ClusteredServiceContainer.Context().aeronDirectoryName(aeronDir)
+                .archiveContext(archiveClient.clone()).clusterDir(clusterDir).clusteredService(service)
+                .errorHandler(errors::add));
+        if (clientDriver == null) {
+            clientDriver = MediaDriver.launchEmbedded(new MediaDriver.Context().threadingMode(ThreadingMode.SHARED)
+                    .dirDeleteOnStart(true).dirDeleteOnShutdown(true));
+        }
+        EgressListener listener = (sessionId, ts, b, offset, length, h) -> {
+            MessageHeaderDecoder hd = new MessageHeaderDecoder().wrap(b, offset);
+            if (hd.templateId() != AuctionClosedDecoder.TEMPLATE_ID) return;
+            AuctionClosedDecoder d = new AuctionClosedDecoder().wrapAndApplyHeader(b, offset, hd);
+            List<long[]> r = new ArrayList<>();
+            List<Double> sc = new ArrayList<>();
+            long id = d.auctionId();
+            int bids = d.bids();
+            for (var g : d.ranking()) {
+                r.add(new long[] {g.nodeRef(), g.askMinor()});
+                sc.add(g.score());
+            }
+            closed.add(new Closed(id, bids, r, sc));
+        };
+        client = AeronCluster.connect(new AeronCluster.Context().egressListener(listener)
+                .egressChannel("aeron:udp?endpoint=" + host + ":0").aeronDirectoryName(clientDriver.aeronDirectoryName())
+                .ingressChannel("aeron:udp").ingressEndpoints("0=" + host + ":" + port));
+    }
+
+    void stop() {
+        CloseHelper.quietCloseAll(client, container, node);
+        client = null; container = null; node = null;
+    }
+
+    void send(int length) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (client.offer(buf, 0, length) < 0) {
+            client.pollEgress();
+            if (System.nanoTime() > deadline) throw new IllegalStateException("ingress refused");
+            Thread.onSpinWait();
+        }
+    }
+
+    void openAuction(long id, long max, long windowNanos) {
+        enc.open(buf, 0, id, max, windowNanos);
+        send(Wire.OPEN_LENGTH);
+    }
+
+    void bid(long id, int node, long ask, double rep, long lat) {
+        enc.bid(buf, 0, id, node, ask, rep, lat);
+        send(Wire.BID_LENGTH);
+    }
+
+    /** Waits until the service has applied everything sent so far (its open-auction count settles at n). */
+    void awaitOpen(int n) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (service.openAuctions() != n) {
+            client.pollEgress();
+            if (System.nanoTime() > deadline) throw new AssertionError("open auctions " + service.openAuctions() + ", want " + n + "; " + diag());
+            Thread.onSpinWait();
+        }
+    }
+
+    String diag() {
+        return "malformed " + service.malformed() + ", dropped " + service.dropped() + ", rejected " + service.rejected()
+                + ", service errors " + errors + ", client closed " + client.isClosed();
+    }
+
+    long marker = 1_000_000;
+
+    /** Everything sent so far has been applied: the log is ordered, so once a marker auction is open, so is all before it. */
+    void barrier() {
+        int n = service.openAuctions() + 1;
+        openAuction(marker++, 1, 100 * HOUR_NS);
+        awaitOpen(n);
+    }
+
+    Closed awaitClosed(long id) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (true) {
+            client.pollEgress();
+            for (Closed c : closed) if (c.auctionId() == id) return c;
+            if (System.nanoTime() > deadline) throw new AssertionError("auction " + id + " did not close; " + diag());
+            Thread.onSpinWait();
+        }
+    }
+
+    /** What the kernel ranks for these bids: {node, ask} best first. */
+    static List<long[]> expected(long max, Weights w, long[][] bids) {
+        BidBook b = new BidBook(bids.length);
+        for (long[] x : bids) b.add((int) x[0], x[1], x[2] / 100.0, x[3]);
+        int k = b.rank(max, w, LMAX);
+        List<long[]> r = new ArrayList<>();
+        for (int i = 0; i < k; i++) r.add(new long[] {b.node(b.atRank(i)), b.ask(b.atRank(i))});
+        return r;
+    }
+
+    static void assertRanking(List<long[]> want, Closed got) {
+        assertEquals(want.size(), got.ranking().size(), "ranked");
+        for (int i = 0; i < want.size(); i++) {
+            assertEquals(want.get(i)[0], got.ranking().get(i)[0], "node at rank " + i);
+            assertEquals(want.get(i)[1], got.ranking().get(i)[1], "ask at rank " + i);
+        }
+    }
+
+    // {node, ask, reputation × 100, latency µs}; the last asks above the maximum and is not ranked
+    static final long[][] BIDS = {{101, 9_000, 9000, 20_000}, {102, 8_500, 7000, 5_000}, {103, 9_500, 9900, 1_000},
+            {104, 8_500, 7000, 5_000}, {105, 12_000, 9900, 1_000}};
+
+    void sendBids(long id, int from, int to) {
+        for (int i = from; i < to; i++) bid(id, (int) BIDS[i][0], BIDS[i][1], BIDS[i][2] / 100.0, BIDS[i][3]);
+    }
+
+    @Test
+    void closesOnClusterTimeWithTheKernelsRanking() {
+        start();
+        openAuction(1, 10_000, 50_000_000L); // the PRD's 50 ms window
+        sendBids(1, 0, BIDS.length);
+        Closed c = awaitClosed(1);
+        assertEquals(5, c.bids());
+        assertRanking(expected(10_000, W, BIDS), c);
+        assertEquals(BidBook.score(9_000, 10_000, 90.0, 20_000, LMAX, W), c.scores().get(
+                indexOf(c, 101)), 1e-12);
+        // malformed ingress and a bid for a closed auction change nothing
+        buf.putLong(0, 42L);
+        send(8);
+        bid(1, 106, 1, 50.0, 1);
+        openAuction(2, 10_000, 50_000_000L);
+        assertRanking(List.of(), awaitClosed(2));
+        assertEquals(1, service.malformed());
+        assertEquals(1, service.dropped());
+    }
+
+    @Test
+    void restartReplaysTheLog() {
+        start();
+        openAuction(7, 10_000, HOUR_NS);
+        sendBids(7, 0, 3);
+        awaitOpen(1);
+        stop();
+        start(); // a new service instance: no snapshot, so it rebuilds by replaying the whole log
+        awaitOpen(1);
+        assertFalse(service.fromSnapshot());
+        sendBids(7, 3, 5);
+        barrier();
+        clock.offsetMs.addAndGet(TimeUnit.HOURS.toMillis(1) + 1_000);
+        Closed c = awaitClosed(7);
+        assertEquals(5, c.bids());
+        assertRanking(expected(10_000, W, BIDS), c);
+    }
+
+    @Test
+    void restartFromASnapshotAndTheLogAfterIt() {
+        start();
+        retune(0.5, 0.4, 0.1, 40_000);
+        openAuction(8, 10_000, HOUR_NS);
+        sendBids(8, 0, 2);
+        awaitOpen(1);
+        assertTrue(ClusterTool.snapshot(dir.resolve("cluster").toFile(), new PrintStream(OutputStream.nullOutputStream())), "snapshot");
+        // after the snapshot: one more bid and a second auction, both only in the log
+        sendBids(8, 2, 3);
+        openAuction(9, 10_000, 2 * HOUR_NS);
+        bid(9, 201, 7_000, 80.0, 1_000);
+        awaitOpen(2);
+        stop();
+        start();
+        awaitOpen(2);
+        assertTrue(service.fromSnapshot(), "started from the snapshot");
+        sendBids(8, 3, 5);
+        barrier();
+        clock.offsetMs.addAndGet(TimeUnit.HOURS.toMillis(1) + 1_000);
+        Closed c = awaitClosed(8);
+        assertEquals(5, c.bids());
+        Weights retuned = new Weights(0.5, 0.4, 0.1);
+        List<long[]> want = expectedWithCap(10_000, retuned, 40_000, BIDS);
+        assertRanking(want, c);
+        clock.offsetMs.addAndGet(TimeUnit.HOURS.toMillis(1));
+        Closed c9 = awaitClosed(9);
+        assertEquals(1, c9.bids());
+        assertEquals(201, c9.ranking().get(0)[0]);
+    }
+
+    void retune(double p, double r, double l, long cap) {
+        new RetuneEncoder().wrapAndApplyHeader(buf, 0, new MessageHeaderEncoder()).price(p).reputation(r).latency(l).latencyMaxMicros(cap);
+        send(MessageHeaderEncoder.ENCODED_LENGTH + RetuneEncoder.BLOCK_LENGTH);
+    }
+
+    static List<long[]> expectedWithCap(long max, Weights w, long cap, long[][] bids) {
+        BidBook b = new BidBook(bids.length);
+        for (long[] x : bids) b.add((int) x[0], x[1], x[2] / 100.0, x[3]);
+        int k = b.rank(max, w, cap);
+        List<long[]> r = new ArrayList<>();
+        for (int i = 0; i < k; i++) r.add(new long[] {b.node(b.atRank(i)), b.ask(b.atRank(i))});
+        return r;
+    }
+
+    static int indexOf(Closed c, long node) {
+        for (int i = 0; i < c.ranking().size(); i++) if (c.ranking().get(i)[0] == node) return i;
+        throw new AssertionError("node " + node + " not ranked");
+    }
+}

@@ -3,7 +3,6 @@ package dev.difme.exchange.matching;
 import dev.difme.exchange.kernel.BidBook;
 import dev.difme.exchange.kernel.Weights;
 import org.agrona.DirectBuffer;
-import org.agrona.collections.Long2LongHashMap;
 import org.agrona.concurrent.Agent;
 import org.agrona.concurrent.MessageHandler;
 import org.agrona.concurrent.NanoClock;
@@ -34,14 +33,7 @@ public final class MatchingEngine implements Agent {
     private final NanoClock clock;
     private final int readLimit;
 
-    // Auction slots (struct of arrays) and a free-slot stack.
-    private final long[] auctionId, maxAcceptable, closeAt;
-    private final boolean[] active;
-    private final BidBook[] books;
-    private final int[] free;
-    private int freeTop;
-    private int open;
-    private final Long2LongHashMap slotOf;
+    private final AuctionTable table;
 
     private long dropped, rejected;
     private final Wire.Decoders dec = new Wire.Decoders();
@@ -62,18 +54,7 @@ public final class MatchingEngine implements Agent {
         this.sink = sink;
         this.clock = clock;
         this.readLimit = readLimit;
-        auctionId = new long[maxAuctions];
-        maxAcceptable = new long[maxAuctions];
-        closeAt = new long[maxAuctions];
-        active = new boolean[maxAuctions];
-        books = new BidBook[maxAuctions];
-        free = new int[maxAuctions];
-        for (int i = 0; i < maxAuctions; i++) {
-            books[i] = new BidBook(bidsPerAuction);
-            free[i] = maxAuctions - 1 - i;
-        }
-        freeTop = maxAuctions;
-        slotOf = new Long2LongHashMap(maxAuctions * 2, 0.5f, -1L);
+        table = new AuctionTable(maxAuctions, bidsPerAuction);
     }
 
     @Override
@@ -98,46 +79,33 @@ public final class MatchingEngine implements Agent {
     }
 
     public int openAuctions() {
-        return open;
+        return table.openCount();
     }
 
     private void onMessage(int type, DirectBuffer b, int index, int length) {
         if (type == Wire.MSG_BID) {
             var bid = dec.bid.wrapAndApplyHeader(b, index, dec.header);
-            long slot = slotOf.get(bid.auctionId());
+            int slot = table.slot(bid.auctionId());
             if (slot < 0) { dropped++; return; }
-            int added = books[(int) slot].add(bid.nodeRef(), bid.askMinor(), bid.reputation(), bid.latencyMicros());
+            int added = table.books[slot].add(bid.nodeRef(), bid.askMinor(), bid.reputation(), bid.latencyMicros());
             if (added < 0) rejected++;
         } else if (type == Wire.MSG_OPEN) {
             var o = dec.open.wrapAndApplyHeader(b, index, dec.header);
-            long id = o.auctionId();
-            if (slotOf.get(id) >= 0) { dropped++; return; }      // duplicate open
-            if (freeTop == 0) { rejected++; return; }
-            int s = free[--freeTop];
-            auctionId[s] = id;
-            maxAcceptable[s] = o.maxAcceptableMinor();
-            closeAt[s] = clock.nanoTime() + o.windowNanos();
-            books[s].reset();
-            active[s] = true;
-            slotOf.put(id, s);
-            open++;
+            int s = table.open(o.auctionId(), o.maxAcceptableMinor(), clock.nanoTime() + o.windowNanos());
+            if (s == AuctionTable.DUPLICATE) dropped++;
+            else if (s == AuctionTable.FULL) rejected++;
         }
     }
 
     private int closeExpired(long now) {
-        if (open == 0) return 0;
+        if (table.openCount() == 0) return 0;
         int closed = 0;
-        for (int s = 0; s < books.length; s++) {
-            long id = auctionId[s];
-            if (!active[s] || now < closeAt[s]) continue;
-            BidBook book = books[s];
-            int ranked = book.size() == 0 ? 0 : book.rank(maxAcceptable[s], weights, latencyMaxMicros);
-            active[s] = false;
-            slotOf.remove(id);
-            free[freeTop++] = s;
-            open--;
+        for (int s = 0; s < table.capacity(); s++) {
+            if (!table.active[s] || now < table.closeAt[s]) continue;
+            long id = table.auctionId[s];
+            int ranked = table.close(s, weights, latencyMaxMicros);
             closed++;
-            sink.onClosed(id, book, ranked);
+            sink.onClosed(id, table.books[s], ranked);
         }
         return closed;
     }
