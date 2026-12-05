@@ -22,6 +22,8 @@ final class Wire {
     static final int MSG_OPEN = OpenAuctionEncoder.TEMPLATE_ID;
     static final int MSG_BID = BidEncoder.TEMPLATE_ID;
     static final int MSG_RETUNE = RetuneEncoder.TEMPLATE_ID;
+    static final int MSG_CATCH_UP = dev.difme.exchange.sbe.CatchUpEncoder.TEMPLATE_ID;
+    static final int CATCH_UP_LENGTH = HEADER + dev.difme.exchange.sbe.CatchUpEncoder.BLOCK_LENGTH;
     static final int OPEN_LENGTH = HEADER + OpenAuctionEncoder.BLOCK_LENGTH;
     static final int BID_LENGTH = HEADER + BidEncoder.BLOCK_LENGTH;
 
@@ -64,10 +66,10 @@ final class Wire {
      */
     static int templateOf(DirectBuffer b, int offset, int length) {
         int t = ingressTemplateOf(b, offset, length);
-        return t == MSG_RETUNE ? 0 : t;
+        return t == MSG_RETUNE || t == MSG_CATCH_UP ? 0 : t;
     }
 
-    /** As {@link #templateOf}, also admitting Retune: the clustered engine's ingress, where retunes travel in the log. */
+    /** As {@link #templateOf}, also admitting Retune and CatchUp: the clustered engine's ingress (retunes travel in the log). */
     static int ingressTemplateOf(DirectBuffer b, int offset, int length) {
         if (length < HEADER) return 0;
         if (u16(b, offset + MessageHeaderDecoder.schemaIdEncodingOffset()) != MessageHeaderDecoder.SCHEMA_ID) return 0;
@@ -75,7 +77,8 @@ final class Wire {
         int block = u16(b, offset + MessageHeaderDecoder.blockLengthEncodingOffset());
         int min = template == MSG_OPEN ? OpenAuctionEncoder.BLOCK_LENGTH
                 : template == MSG_BID ? BidEncoder.BLOCK_LENGTH
-                : template == MSG_RETUNE ? RetuneEncoder.BLOCK_LENGTH : -1;
+                : template == MSG_RETUNE ? RetuneEncoder.BLOCK_LENGTH
+                : template == MSG_CATCH_UP ? dev.difme.exchange.sbe.CatchUpEncoder.BLOCK_LENGTH : -1;
         return min >= 0 && block >= min && length == HEADER + block ? template : 0;
     }
 

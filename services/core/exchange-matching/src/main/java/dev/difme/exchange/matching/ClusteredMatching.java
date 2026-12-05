@@ -2,7 +2,9 @@ package dev.difme.exchange.matching;
 
 import dev.difme.exchange.kernel.BidBook;
 import dev.difme.exchange.kernel.Weights;
+import dev.difme.exchange.sbe.AuctionClosedDecoder;
 import dev.difme.exchange.sbe.AuctionClosedEncoder;
+import dev.difme.exchange.sbe.CatchUpDecoder;
 import dev.difme.exchange.sbe.BidDecoder;
 import dev.difme.exchange.sbe.BidEncoder;
 import dev.difme.exchange.sbe.MessageHeaderDecoder;
@@ -24,6 +26,7 @@ import java.util.concurrent.TimeUnit;
 import org.agrona.DirectBuffer;
 import org.agrona.ExpandableArrayBuffer;
 import org.agrona.concurrent.IdleStrategy;
+import org.agrona.concurrent.UnsafeBuffer;
 
 /**
  * The matching engine as an Aeron Cluster service (ADR-032 step 3, ADR-033 tiers 1–2). Every input (OpenAuction, Bid,
@@ -39,6 +42,11 @@ import org.agrona.concurrent.IdleStrategy;
  * <p>A close ranks the book with the kernel ({@link BidBook}, FR-17) and sends AuctionClosed (the full ranking) to
  * every connected client session; followers send nothing (Aeron Cluster only lets the leader's egress through).
  * Single-threaded like {@link MatchingEngine}: preallocated slots and one reused buffer, no allocation per message.
+ *
+ * <p>Read views (ADR-033 L2): every close carries a sequence number, and the engine keeps the last {@code retain}
+ * closes (they are in its snapshot too, so a restarted or new leader has them). A client that missed some (a gap in
+ * the sequence, or egress lost around a leader change) sends CatchUp with its last sequence and gets the retained
+ * closes after it, on its own session only. CatchUp changes no state, so every member stays identical.
  */
 public final class ClusteredMatching implements ClusteredService {
     private final AuctionTable table;
@@ -59,6 +67,11 @@ public final class ClusteredMatching implements ClusteredService {
     private final SnapshotAuctionEncoder snapAuctionOut = new SnapshotAuctionEncoder();
     private final BidEncoder bidOut = new BidEncoder();
     private final ExpandableArrayBuffer out = new ExpandableArrayBuffer(1024);
+    private final CatchUpDecoder catchUp = new CatchUpDecoder();
+    private final AuctionClosedDecoder closedIn = new AuctionClosedDecoder();
+    private final RecentCloses recent;
+    private long closeSeq;
+    private long caughtUp;
 
     private long dropped, rejected, malformed;
     private boolean fromSnapshot;
@@ -71,11 +84,18 @@ public final class ClusteredMatching implements ClusteredService {
 
     /** Packs 0..n-1 with their starting weights and latency caps (operator retunes arrive through the log). */
     public ClusteredMatching(Weights[] weights, long[] latencyMaxMicros, int maxAuctions, int bidsPerAuction) {
+        this(weights, latencyMaxMicros, maxAuctions, bidsPerAuction, 1024);
+    }
+
+    /** As above, retaining the last {@code retain} closes for CatchUp. */
+    public ClusteredMatching(Weights[] weights, long[] latencyMaxMicros, int maxAuctions, int bidsPerAuction, int retain) {
         if (weights.length == 0 || weights.length != latencyMaxMicros.length) throw new IllegalArgumentException("one weight set and cap per pack");
         this.weights = weights.clone();
         this.latencyMaxMicros = latencyMaxMicros.clone();
         this.table = new AuctionTable(maxAuctions, bidsPerAuction);
         this.packOf = new int[maxAuctions];
+        this.recent = new RecentCloses(retain, MessageHeaderEncoder.ENCODED_LENGTH + AuctionClosedEncoder.BLOCK_LENGTH
+                + AuctionClosedEncoder.RankingEncoder.sbeHeaderSize() + bidsPerAuction * AuctionClosedEncoder.RankingEncoder.sbeBlockLength());
     }
 
     @Override
@@ -124,6 +144,18 @@ public final class ClusteredMatching implements ClusteredService {
             } catch (IllegalArgumentException e) {
                 malformed++; // the same on every member: the log decides, not the sender
             }
+        } else if (template == Wire.MSG_CATCH_UP) {
+            catchUp.wrapAndApplyHeader(b, offset, header);
+            long after = catchUp.afterSeq();
+            for (int i = 0, n = recent.size(); i < n; i++) {
+                if (recent.seq(i) <= after) continue;
+                caughtUp++;
+                long r;
+                while ((r = session.offer(recent.buffer, recent.offset(i), recent.length(i))) < 0 && r != ClientSession.MOCKED_OFFER
+                        && !session.isClosing() && r != io.aeron.Publication.CLOSED && r != io.aeron.Publication.NOT_CONNECTED) {
+                    idle.idle();
+                }
+            }
         } else {
             malformed++;
         }
@@ -136,13 +168,15 @@ public final class ClusteredMatching implements ClusteredService {
         int bids = table.books[s].size();
         int ranked = table.close(s, weights[packOf[s]], latencyMaxMicros[packOf[s]]);
         BidBook book = table.books[s];
-        closed.wrapAndApplyHeader(out, 0, headerOut).auctionId(correlationId).closedAt(timestamp).bids(bids).pack(packOf[s]);
+        closed.wrapAndApplyHeader(out, 0, headerOut).auctionId(correlationId).closedAt(timestamp).bids(bids).pack(packOf[s])
+                .seq(++closeSeq);
         var g = closed.rankingCount(ranked);
         for (int i = 0; i < ranked; i++) {
             int bidIx = book.atRank(i);
             g.next().nodeRef(book.node(bidIx)).askMinor(book.ask(bidIx)).score(book.score(bidIx));
         }
         int length = MessageHeaderEncoder.ENCODED_LENGTH + closed.encodedLength();
+        recent.add(closeSeq, out, 0, length);
         for (ClientSession session : cluster.clientSessions()) {
             // a follower's offer is a no-op; a leader retries through back pressure, gives up on a closed session
             long r;
@@ -172,6 +206,9 @@ public final class ClusteredMatching implements ClusteredService {
                 offer(snapshot, Wire.BID_LENGTH);
             }
         }
+        for (int i = 0, n = recent.size(); i < n; i++) {   // oldest first, so the restore keeps the order
+            while (snapshot.offer(recent.buffer, recent.offset(i), recent.length(i)) < 0) idle.idle();
+        }
     }
 
     private void offer(ExclusivePublication p, int length) {
@@ -198,6 +235,12 @@ public final class ClusteredMatching implements ClusteredService {
                 bid.wrapAndApplyHeader(b, offset, header);
                 if (restoring < 0 || table.auctionId[restoring] != bid.auctionId()) throw new IllegalStateException("snapshot bid out of place");
                 table.books[restoring].add(bid.nodeRef(), bid.askMinor(), bid.reputation(), bid.latencyMicros());
+            }
+            case AuctionClosedDecoder.TEMPLATE_ID -> {
+                closedIn.wrapAndApplyHeader(b, offset, header);
+                long seq = closedIn.seq();
+                recent.add(seq, b, offset, length);
+                closeSeq = Math.max(closeSeq, seq);
             }
             default -> throw new IllegalStateException("unknown snapshot record " + header.templateId());
         }
@@ -228,4 +271,43 @@ public final class ClusteredMatching implements ClusteredService {
     public boolean fromSnapshot() { return fromSnapshot; }
 
     public int openAuctions() { return table.openCount(); }
+
+    /** The last close's sequence number (0 before the first). */
+    public long closeSeq() { return closeSeq; }
+
+    /** Closes resent in answer to CatchUp (this member only: a follower's offers go nowhere). */
+    public long caughtUp() { return caughtUp; }
+
+    /** The last {@code capacity} encoded closes in a ring of fixed slots (preallocated; no allocation per close). */
+    static final class RecentCloses {
+        final UnsafeBuffer buffer;
+        private final int slot, capacity;
+        private final long[] seqs;
+        private final int[] lengths;
+        private int head, size; // head = the oldest
+
+        RecentCloses(int capacity, int slot) {
+            if (capacity < 1) throw new IllegalArgumentException("retain at least one close");
+            this.capacity = capacity;
+            this.slot = slot;
+            this.buffer = new UnsafeBuffer(new byte[Math.multiplyExact(capacity, slot)]);
+            this.seqs = new long[capacity];
+            this.lengths = new int[capacity];
+        }
+
+        void add(long seq, DirectBuffer from, int offset, int length) {
+            if (length > slot) throw new IllegalStateException("close of " + length + " bytes, slot " + slot);
+            int at = (head + size) % capacity;
+            if (size == capacity) head = (head + 1) % capacity; else size++;
+            buffer.putBytes(at * slot, from, offset, length);
+            seqs[at] = seq;
+            lengths[at] = length;
+        }
+
+        int size() { return size; }
+        private int at(int i) { return (head + i) % capacity; }
+        long seq(int i) { return seqs[at(i)]; }
+        int offset(int i) { return at(i) * slot; }
+        int length(int i) { return lengths[at(i)]; }
+    }
 }

@@ -454,10 +454,15 @@ public class Exchange {
         if (cluster == null) {
             String endpoints = clusterIngress.filter(e -> !e.isBlank())
                     .orElseThrow(() -> new IllegalStateException("difme.exchange.cluster.ingress-endpoints is required for the cluster transport"));
+            // a close can arrive twice (CatchUp after a gap or a new leader, ADR-033 L2), and every client gets every
+            // close: apply it only for an auction this instance still has open
             ClusterEgress egress = new ClusterEgress((index, auction, ranking) -> {
                 String pack = packByIndex.get(index);
-                if (pack != null) onClosed(pack, settings(pack).backups(), auction, ranking);
+                if (pack != null && openAuctions.containsKey(auction)) onClosed(pack, settings(pack).backups(), auction, ranking);
             }, new org.agrona.concurrent.SystemEpochClock());
+            metrics.gauge("difme_exchange_engine_close_gaps", egress, ClusterEgress::gaps);
+            metrics.gauge("difme_exchange_engine_catchups", egress, ClusterEgress::catchUps);
+            metrics.gauge("difme_exchange_engine_close_seq", egress, ClusterEgress::lastSeq);
             cluster = io.aeron.cluster.client.AeronCluster.connect(new io.aeron.cluster.client.AeronCluster.Context()
                     .aeronDirectoryName(aeron().context().aeronDirectoryName()).egressListener(egress).isIngressExclusive(false)
                     .ingressChannel("aeron:udp").ingressEndpoints(endpoints).egressChannel("aeron:udp?endpoint=" + clusterEgress));

@@ -1,18 +1,26 @@
 package dev.difme.exchange.matching;
 
 import dev.difme.exchange.sbe.AuctionClosedDecoder;
+import dev.difme.exchange.sbe.CatchUpEncoder;
 import dev.difme.exchange.sbe.MessageHeaderDecoder;
+import dev.difme.exchange.sbe.MessageHeaderEncoder;
 import io.aeron.cluster.client.AeronCluster;
 import io.aeron.cluster.client.EgressListener;
 import io.aeron.logbuffer.Header;
 import org.agrona.DirectBuffer;
 import org.agrona.concurrent.Agent;
 import org.agrona.concurrent.EpochClock;
+import org.agrona.concurrent.UnsafeBuffer;
 
 /**
  * The clustered engine's output for one client (ADR-033 L2): an Agent that polls the cluster's egress, decodes each
  * AuctionClosed and hands its ranking to the sink on this thread, and keeps the client's session alive. Leader changes
  * are followed by the client itself (AeronCluster reconnects its ingress to the new leader).
+ *
+ * <p>Resuming (ADR-033 L2): the view remembers the last close sequence it saw. When a close arrives after a gap, or a
+ * new leader takes over (whose egress may have started before this client followed it), it sends CatchUp with that
+ * sequence, and the engine resends the closes after it. The same close can therefore arrive twice: the sink must
+ * ignore a close it has already applied (exchange-svc does: a close for an auction it no longer has open is dropped).
  */
 public final class ClusterEgress implements Agent, EgressListener {
     /** A closed auction of pack {@code pack}; the ranking is valid only during the call. */
@@ -29,6 +37,12 @@ public final class ClusterEgress implements Agent, EgressListener {
     private final MessageHeaderDecoder header = new MessageHeaderDecoder();
     private final AuctionClosedDecoder closed = new AuctionClosedDecoder();
     private final Decoded ranking = new Decoded();
+    private final UnsafeBuffer catchUpBuf = new UnsafeBuffer(new byte[MessageHeaderEncoder.ENCODED_LENGTH + CatchUpEncoder.BLOCK_LENGTH]);
+    private final CatchUpEncoder catchUp = new CatchUpEncoder();
+    private final MessageHeaderEncoder headerOut = new MessageHeaderEncoder();
+    private long lastSeq;          // the highest close sequence seen (0: none yet)
+    private volatile long pendingCatchUp = -1; // a CatchUp(afterSeq) still to send (ingress back pressure), or -1
+    private long gaps, catchUps;
 
     public ClusterEgress(Sink sink, EpochClock clock) {
         this.sink = sink;
@@ -44,6 +58,14 @@ public final class ClusterEgress implements Agent, EgressListener {
     public int doWork() {
         if (cluster == null || cluster.isClosed()) return 0;
         int work = cluster.pollEgress();
+        if (pendingCatchUp >= 0) {
+            catchUp.wrapAndApplyHeader(catchUpBuf, 0, headerOut).afterSeq(pendingCatchUp);
+            if (cluster.offer(catchUpBuf, 0, catchUpBuf.capacity()) > 0) {
+                pendingCatchUp = -1;
+                catchUps++;
+                work++;
+            }
+        }
         long now = clock.time();
         if (now >= nextKeepAlive && cluster.sendKeepAlive()) {
             nextKeepAlive = now + KEEPALIVE_MS;
@@ -64,11 +86,38 @@ public final class ClusterEgress implements Agent, EgressListener {
         if (header.schemaId() != MessageHeaderDecoder.SCHEMA_ID || header.templateId() != AuctionClosedDecoder.TEMPLATE_ID) return;
         closed.wrapAndApplyHeader(b, offset, header);
         long auctionId = closed.auctionId();
+        long seq = closed.seq();
+        if (seq != AuctionClosedDecoder.seqNullValue()) {
+            if (lastSeq > 0 && seq > lastSeq + 1) {
+                gaps++;
+                if (pendingCatchUp < 0) pendingCatchUp = lastSeq;
+            }
+            lastSeq = Math.max(lastSeq, seq);
+        }
         closed.bids();
         int pack = closed.pack();
         ranking.load(closed.ranking());
         sink.onClosed(pack, auctionId, ranking);
     }
+
+    @Override
+    public void onNewLeader(long clusterSessionId, long leadershipTermId, int leaderMemberId, String ingressEndpoints) {
+        if (lastSeq > 0) pendingCatchUp = lastSeq; // closes the new leader sent before this client followed it
+    }
+
+    /** Asks for every retained close after {@code afterSeq} (e.g. 0 at start, to rebuild a view). */
+    public void requestCatchUp(long afterSeq) {
+        pendingCatchUp = Math.max(0, afterSeq);
+    }
+
+    /** The highest close sequence seen. */
+    public long lastSeq() { return lastSeq; }
+
+    /** Gaps seen in the close sequence (each answered with a CatchUp). */
+    public long gaps() { return gaps; }
+
+    /** CatchUp requests sent. */
+    public long catchUps() { return catchUps; }
 
     /** The decoded ranking, copied into preallocated arrays that grow only when a bigger auction arrives. */
     private static final class Decoded implements Ranking {

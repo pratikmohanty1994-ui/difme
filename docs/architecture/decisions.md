@@ -1417,3 +1417,14 @@ inside the cluster (tens of µs on a local network), paid by the sequencer, not 
 engine nodes are needed in production (one in dev). Build order: Aeron Cluster service + snapshot/replay test
 (ADR-032 step 3), then L2 views fed from the cluster's egress, then the Archive → YugabyteDB projector, then retire
 `StateStore`'s write-behind for exchange records.
+
+**L2 resume built (2026-12-05).** Every close the clustered engine sends carries a sequence number (SBE schema
+version 3, `AuctionClosed.seq`), and the engine keeps the last 1,024 closes in a preallocated ring that is also written
+into its snapshot (so a restarted member or a new leader has them, and the sequence continues). A read view remembers
+the highest sequence it saw; on a gap, or when a new leader takes over, `ClusterEgress` sends `CatchUp{afterSeq}` and
+the engine resends the retained closes after it to that session only (no state change, so members stay identical).
+exchange-svc applies a close only for an auction it still has open, so a resent close, or one for another replica's
+auction, changes nothing; it exports `difme_exchange_engine_close_seq`, `…_close_gaps` and `…_catchups`. Tests:
+`ClusteredMatchingTest.catchUpResendsRetainedClosesAcrossASnapshot`, `egressCountsGapsInTheCloseSequence`. Still open
+for L2: views for state other than closes (mandates, settings) fed from the log, which waits for those inputs to go
+through the engine; then the Archive → YugabyteDB projector.

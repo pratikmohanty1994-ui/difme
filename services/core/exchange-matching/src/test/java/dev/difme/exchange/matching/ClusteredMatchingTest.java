@@ -56,7 +56,7 @@ class ClusteredMatchingTest {
         public TimeUnit timeUnit() { return TimeUnit.MILLISECONDS; }
     }
 
-    record Closed(long auctionId, int bids, List<long[]> ranking, List<Double> scores) {}
+    record Closed(long auctionId, int bids, List<long[]> ranking, List<Double> scores, long seq) {}
 
     Path dir;
     JumpClock clock;
@@ -126,11 +126,12 @@ class ClusteredMatchingTest {
             List<Double> sc = new ArrayList<>();
             long id = d.auctionId();
             int bids = d.bids();
+            long seq = d.seq();
             for (var g : d.ranking()) {
                 r.add(new long[] {g.nodeRef(), g.askMinor()});
                 sc.add(g.score());
             }
-            closed.add(new Closed(id, bids, r, sc));
+            closed.add(new Closed(id, bids, r, sc, seq));
         };
         client = AeronCluster.connect(new AeronCluster.Context().egressListener(listener)
                 .egressChannel("aeron:udp?endpoint=" + host + ":0").aeronDirectoryName(clientDriver.aeronDirectoryName())
@@ -359,6 +360,73 @@ class ClusteredMatchingTest {
             runner.close();
             shared.close();
         }
+    }
+
+    /**
+     * ADR-033 L2: closes are numbered; CatchUp resends the retained closes after a sequence to the asking session only,
+     * changes nothing, and the retained closes and the sequence survive a snapshot and restart.
+     */
+    @Test
+    void catchUpResendsRetainedClosesAcrossASnapshot() {
+        start();
+        openAuction(31, 10_000, 50_000_000L);
+        sendBids(31, 0, 2);
+        Closed a = awaitClosed(31);
+        openAuction(32, 10_000, 50_000_000L);
+        sendBids(32, 2, 4);
+        Closed b = awaitClosed(32);
+        assertEquals(1, a.seq());
+        assertEquals(2, b.seq());
+        catchUp(1);
+        awaitCopies(32, 2);
+        assertEquals(1, closed.stream().filter(c -> c.auctionId() == 31).count(), "nothing at or before afterSeq");
+        Closed again = closed.get(closed.size() - 1);
+        assertEquals(2, again.seq());
+        assertEquals(b.bids(), again.bids());
+        assertRanking(b.ranking(), again);
+        assertTrue(ClusterTool.snapshot(dir.resolve("cluster").toFile(), new PrintStream(OutputStream.nullOutputStream())), "snapshot");
+        stop();
+        closed.clear();
+        start();
+        barrier();
+        assertTrue(service.fromSnapshot());
+        assertEquals(2, service.closeSeq(), "the sequence survives the snapshot");
+        catchUp(0);
+        awaitCopies(31, 1);
+        awaitCopies(32, 1);
+        openAuction(33, 10_000, 50_000_000L);
+        assertEquals(3, awaitClosed(33).seq());
+    }
+
+    void catchUp(long after) {
+        new dev.difme.exchange.sbe.CatchUpEncoder().wrapAndApplyHeader(buf, 0, new MessageHeaderEncoder()).afterSeq(after);
+        send(Wire.CATCH_UP_LENGTH);
+    }
+
+    void awaitCopies(long id, int n) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (closed.stream().filter(c -> c.auctionId() == id).count() < n) {
+            client.pollEgress();
+            if (System.nanoTime() > deadline) throw new AssertionError(n + " copies of close " + id + " not received; " + diag());
+            Thread.onSpinWait();
+        }
+    }
+
+    /** The client side: a gap in the close sequence is counted and answered with a CatchUp from the last seen. */
+    @Test
+    void egressCountsGapsInTheCloseSequence() {
+        List<Long> got = new ArrayList<>();
+        ClusterEgress e = new ClusterEgress((pack, id, r) -> got.add(id), () -> 0L);
+        ExpandableArrayBuffer b = new ExpandableArrayBuffer(128);
+        for (long seq : new long[] {1, 2, 5, 3}) {
+            var enc = new dev.difme.exchange.sbe.AuctionClosedEncoder().wrapAndApplyHeader(b, 0, new MessageHeaderEncoder())
+                    .auctionId(100 + seq).closedAt(1).bids(0).pack(0).seq(seq);
+            enc.rankingCount(0);
+            e.onMessage(1, 0, b, 0, MessageHeaderEncoder.ENCODED_LENGTH + enc.encodedLength(), null);
+        }
+        assertEquals(List.of(101L, 102L, 105L, 103L), got, "every close reaches the sink; the sink dedupes");
+        assertEquals(1, e.gaps());
+        assertEquals(5, e.lastSeq());
     }
 
     void retune(double p, double r, double l, long cap) {
