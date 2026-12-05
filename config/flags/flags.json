@@ -17,6 +17,10 @@
     "backoffice-module-settlements": {
       "state": "ENABLED", "variants": { "on": true, "off": false }, "defaultVariant": "on"
     },
+    "backoffice-module-exchange": {
+      "state": "ENABLED", "variants": { "on": true, "off": false }, "defaultVariant": "off",
+      "targeting": { "if": [{ "in": [{ "var": "group" }, ["exchange", "ops"]] }, "on", "off"] }
+    },
     "backoffice-module-compliance": {
       "state": "ENABLED", "variants": { "on": true, "off": false }, "defaultVariant": "off",
       "targeting": { "if": [{ "in": [{ "var": "group" }, ["compliance", "audit"]] }, "on", "off"] }

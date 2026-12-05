@@ -1,0 +1,11 @@
+{
+  "name": "@difme/exchange-api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "scripts": { "build": "node -e \"process.exit(0)\"", "typecheck": "tsc -p tsconfig.json" },
+  "dependencies": { "@difme/auth": "workspace:*" },
+  "devDependencies": { "typescript": "6.0.3" }
+}
