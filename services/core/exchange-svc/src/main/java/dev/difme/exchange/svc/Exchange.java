@@ -11,6 +11,9 @@ import dev.difme.exchange.kernel.EvidenceChain;
 import dev.difme.exchange.kernel.Reputation;
 import dev.difme.exchange.kernel.Risk;
 import dev.difme.exchange.matching.MatchingEngine;
+import dev.difme.exchange.matching.AeronBridge;
+import dev.difme.exchange.matching.AeronIntake;
+import dev.difme.exchange.matching.Intake;
 import dev.difme.exchange.matching.MatchingIntake;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.quarkus.runtime.Startup;
@@ -34,6 +37,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import org.agrona.concurrent.AgentRunner;
 import org.agrona.concurrent.BackoffIdleStrategy;
+import org.agrona.concurrent.CompositeAgent;
 import org.agrona.concurrent.SystemNanoClock;
 import org.agrona.concurrent.ringbuffer.ManyToOneRingBuffer;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
@@ -102,12 +106,22 @@ public class Exchange {
     @ConfigProperty(name = "difme.exchange.bids-per-auction") int bidsPerAuction;
     @ConfigProperty(name = "difme.exchange.ring-bytes") int ringBytes;
     @ConfigProperty(name = "difme.exchange.results-kept") int resultsKept;
+    /** How opens and bids reach the matching engines: "aeron" (an Aeron stream per pack; ADR-032) or "ring" (in-process). */
+    @ConfigProperty(name = "difme.exchange.transport", defaultValue = "aeron") String transport;
+    /** The Aeron channel: IPC to the media driver embedded here; a UDP channel once the engines run elsewhere (cluster). */
+    @ConfigProperty(name = "difme.exchange.aeron.channel", defaultValue = "aeron:ipc?term-length=128k") String aeronChannel;
+    /** First stream id; pack i uses base + i. */
+    @ConfigProperty(name = "difme.exchange.aeron.stream-base", defaultValue = "1001") int aeronStreamBase;
+    /** The media driver's directory (shared memory); empty: Aeron's default under /dev/shm, made unique per start. */
+    @ConfigProperty(name = "difme.exchange.aeron.dir") java.util.Optional<String> aeronDir;
     /** Overrides every pack's auction window when > 0 (tests: HTTP round trips on a cold JVM exceed 50 ms). */
     @ConfigProperty(name = "difme.exchange.window-override-ms", defaultValue = "0") long windowOverrideMs;
     @Inject MeterRegistry metrics;
 
     private final Map<String, VerticalPack> packs = new ConcurrentHashMap<>();
-    private final Map<String, MatchingIntake> intakes = new ConcurrentHashMap<>();
+    private final Map<String, Intake> intakes = new ConcurrentHashMap<>();
+    private io.aeron.driver.MediaDriver aeronDriver;
+    private io.aeron.Aeron aeron;
     private final List<AgentRunner> runners = new ArrayList<>();
     private final Map<Long, String> openAuctions = new ConcurrentHashMap<>();
     private final Map<Long, Terms> terms = new ConcurrentHashMap<>();
@@ -318,16 +332,58 @@ public class Exchange {
             MatchingEngine engine = new MatchingEngine(pack.weights(), pack.latencyMaxMicros(), maxAuctions,
                     bidsPerAuction, ring, (auction, book, ranked) -> onClosed(id, settings(id).backups(), auction, book, ranked),
                     new SystemNanoClock(), 4096);
+            org.agrona.concurrent.Agent agent = engine;
+            Intake intake = new MatchingIntake(ring);
+            if ("aeron".equals(transport)) {
+                // ADR-032: opens and bids travel on an Aeron stream (one per pack); the bridge runs on the engine's
+                // thread and moves them onto its ring, so the engine keeps a single writer.
+                int stream = aeronStreamBase + engines.size();
+                var sub = aeron().addSubscription(aeronChannel, stream);
+                AeronIntake ai = new AeronIntake(aeron().addPublication(aeronChannel, stream));
+                AeronBridge bridge = new AeronBridge(sub, ring, 256);
+                agent = new CompositeAgent(bridge, engine);
+                intake = ai;
+                long until = System.nanoTime() + 10_000_000_000L;
+                while (!ai.connected()) {
+                    if (System.nanoTime() > until) throw new IllegalStateException("Aeron stream " + stream + " for " + id + " never connected");
+                    Thread.onSpinWait();
+                }
+                metrics.gauge("difme_exchange_aeron_malformed", java.util.List.of(io.micrometer.core.instrument.Tag.of("pack", id)), bridge, AeronBridge::malformed);
+            } else if (!"ring".equals(transport)) {
+                throw new IllegalStateException("difme.exchange.transport must be aeron or ring, not " + transport);
+            }
             AgentRunner runner = new AgentRunner(new BackoffIdleStrategy(100, 10, 1_000, 1_000_000),
-                    e -> metrics.counter("difme_exchange_engine_errors_total", "pack", id).increment(), null, engine);
+                    e -> metrics.counter("difme_exchange_engine_errors_total", "pack", id).increment(), null, agent);
             AgentRunner.startOnThread(runner);
             runners.add(runner);
             packs.put(id, pack);
             engines.put(id, engine);
             if (settings.containsKey(id)) retune(id, settings.get(id).settings());   // restored operator settings
-            intakes.put(id, new MatchingIntake(ring));
+            intakes.put(id, intake);
         }
         connectRails();   // after restore(): restored holds were booked when they were made, not again now
+    }
+
+    /**
+     * The Aeron client, with a media driver embedded in this process (shared threading, small IPC terms: a 4-core host
+     * and a 256 MiB pod). Started on first use.
+     */
+    private io.aeron.Aeron aeron() {
+        if (aeron == null) {
+            var ctx = new io.aeron.driver.MediaDriver.Context()
+                    .threadingMode(io.aeron.driver.ThreadingMode.SHARED)
+                    .sharedIdleStrategy(new BackoffIdleStrategy(100, 10, 1_000, 1_000_000))
+                    .ipcTermBufferLength(128 * 1024)
+                    .dirDeleteOnStart(true).dirDeleteOnShutdown(true);
+            if (aeronDir.filter(d -> !d.isBlank()).isPresent()) {
+                aeronDriver = io.aeron.driver.MediaDriver.launch(ctx.aeronDirectoryName(aeronDir.get()));
+            } else {
+                aeronDriver = io.aeron.driver.MediaDriver.launchEmbedded(ctx);
+            }
+            aeron = io.aeron.Aeron.connect(new io.aeron.Aeron.Context().aeronDirectoryName(aeronDriver.aeronDirectoryName()));
+            LOG.infof("matching transport: Aeron %s, media driver at %s", aeronChannel, aeronDriver.aeronDirectoryName());
+        }
+        return aeron;
     }
 
     /** Rebuilds the durable state at start (before the matching engines run). */
@@ -1218,6 +1274,8 @@ public class Exchange {
             rails.cbsMirror().close();
         }
         runners.forEach(AgentRunner::close);
+        if (aeron != null) aeron.close();
+        if (aeronDriver != null) aeronDriver.close();
         store.close();   // flushes what's pending
     }
 }

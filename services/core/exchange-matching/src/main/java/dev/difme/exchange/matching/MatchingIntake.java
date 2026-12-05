@@ -11,7 +11,7 @@ import org.agrona.concurrent.ringbuffer.RingBufferDescriptor;
  * ring's claim/commit API, so each record is written in place in shared memory (zero copy, no locks, no garbage).
  * A {@code false} return is backpressure: the ring is full and the caller should shed or retry.
  */
-public final class MatchingIntake {
+public final class MatchingIntake implements Intake {
     private final RingBuffer ring;
 
     public MatchingIntake(RingBuffer ring) {
@@ -24,6 +24,7 @@ public final class MatchingIntake {
                 ByteBuffer.allocateDirect(capacityBytes + RingBufferDescriptor.TRAILER_LENGTH)));
     }
 
+    @Override
     public boolean open(long auctionId, long maxAcceptableMinor, long windowNanos) {
         int index = ring.tryClaim(Wire.MSG_OPEN, Wire.OPEN_LENGTH);
         if (index <= 0) return false;
@@ -35,6 +36,7 @@ public final class MatchingIntake {
         return true;
     }
 
+    @Override
     public boolean bid(long auctionId, int nodeRef, long askMinor, double reputation, long latencyMicros) {
         int index = ring.tryClaim(Wire.MSG_BID, Wire.BID_LENGTH);
         if (index <= 0) return false;

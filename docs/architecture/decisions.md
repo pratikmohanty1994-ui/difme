@@ -1166,3 +1166,41 @@ copy per side) and is next; (c) one `rails` namespace for many entities (rule 4)
 agent PSP and the partner agents now take mesh calls only from their one caller each (`agent-psp-callers`: partner-agent;
 `partner-agent-callers`: exchange-svc), like card-issuer and the security modules; separate namespaces per entity (and
 NetworkPolicies following them) are still open.
+
+## ADR-032 — Buying partners bid over FIX, OME's matching runs on Aeron (owner 2026-12-05)
+ADR-018 chose Aeron for the SBBA matching engine, but only Agrona's in-process ring was built, and buying partners bid
+over HTTP/JSON (`POST /v1/exchange/auctions/{id}/bids`). Owner: buying partners and OME talk over Aeron and FIX.
+
+**Steps** (in this order):
+1. **Aeron into the matching engine (built 2026-12-05).** exchange-svc embeds an Aeron media driver (Aeron 1.54.0,
+   Apache-2.0; shared threading, 128 KiB IPC terms) and publishes every auction open and bid on one Aeron stream per
+   vertical pack (`aeron:ipc`, stream 1001 + pack index). `AeronIntake` writes each message in place (claim/commit: no
+   copy, no lock, no garbage); `AeronBridge` runs on the engine's own thread (`CompositeAgent`) and moves the messages
+   onto the engine's ring, so the engine still has a single writer, and a full ring holds the message back (Aeron flow
+   control reaches the publisher) instead of dropping a bid. Malformed messages are counted
+   (`difme_exchange_aeron_malformed`) and skipped. `difme.exchange.transport=ring` keeps the old in-process path. The
+   message layout is the existing fixed record with a type in front; an SBE schema replaces it when the stream leaves
+   the process (step 3). Tests: `AeronTransportTest` (real embedded driver: best score wins, 4 threads × 100 bids all
+   reach the book through a ring smaller than they are, malformed messages skipped) and the whole exchange-svc suite
+   (31 tests) now on Aeron.
+2. **FIX gateway for buying partners (next).** Artio 0.187 (Apache-2.0, FIX engine on Aeron, same Aeron 1.54.0), FIX
+   4.4 or FIXT 1.1/FIX 5.0 SP2 over TCP (TLS at the edge). One session per buying partner: its SenderCompID is its
+   identity, so the session decides the bidding node and a partner can no longer claim another's `nodeRef`. Request for
+   quote fits a sealed-bid auction:
+   - OME → partners: **QuoteRequest (35=R)** per opened auction to every logged-on partner whose mandate covers the
+     vertical: QuoteReqID = auction, the card price and yield room, the window's end (ExpireTime), the order facts
+     partners' custom rules read.
+   - partner → OME: one **Quote (35=S)** = the sealed bid (QuoteReqID, QuoteID, the ask, the mandate); **QuoteCancel
+     (35=Z)** withdraws it while the window is open. A partner's later quote replaces its earlier one.
+   - OME → partner: **QuoteStatusReport (35=AI)**: accepted into the book, rejected (eligibility findings as Text), and
+     at close won / backup n / lost; the purchase order to the winner stays on the partner-agent API (ADR-031), with
+     the shopper's address, never on FIX.
+   The bid checks the REST path runs today (pack DMN `investor_eligibility`, the mandate's own records, the partner's
+   custom rules, reputation) move from `ExchangeResource` into one admission service that both REST and FIX call before
+   publishing to the Aeron stream. REST stays for partners and agents that do not speak FIX.
+3. **Aeron Cluster (after 2).** The engine becomes a clustered service (Raft-replicated log, three members), the FIX
+   gateway and exchange-svc its clients over UDP; for a deterministic replay the engine takes the cluster's time instead
+   of the host clock, and the window close becomes a cluster timer. The auction state outside the engine (terms,
+   contexts, mandates, evidence) stays in exchange-svc's state store until it moves into the clustered service.
+
+**Not changed:** the auction itself (`BidBook` scoring, 50 ms window, hot backups), the evidence chain, payments.
