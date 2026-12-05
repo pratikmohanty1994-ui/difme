@@ -191,7 +191,7 @@
     "better-ajv-errors": {
       "jsonpointer": "5.0.1"
     },
-    "cross-spawn": "7.0.6",
+    "cross-spawn": "7.1.0",
     "markdown-it": "14.1.1",
     "jsonwebtoken": "9.0.3",
     "yargs-parser": "21.1.1",
