@@ -1,0 +1,41 @@
+{
+  "backups": 2,
+  "collateral": {
+    "alpha": 0.2,
+    "gammaRev": 1.8,
+    "minMinor": 50000
+  },
+  "flowWeights": {
+    "A": {
+      "latency": 0.1,
+      "price": 0.5,
+      "reputation": 0.4
+    },
+    "B": {
+      "latency": 0.1,
+      "price": 0.6,
+      "reputation": 0.3
+    },
+    "C": {
+      "latency": 0.0,
+      "price": 0.7,
+      "reputation": 0.3
+    }
+  },
+  "guaranteeFundBps": 1000,
+  "id": "fr01-buy",
+  "latencyMaxMicros": 50000,
+  "reputation": {
+    "alphaBase": 0.1,
+    "referenceMinor": 5000000
+  },
+  "slashing": {
+    "iso51Bps": 200,
+    "otherDeclineBps": 50
+  },
+  "weights": {
+    "latency": 0.15,
+    "price": 0.6,
+    "reputation": 0.25
+  }
+}

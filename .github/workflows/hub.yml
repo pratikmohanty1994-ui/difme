@@ -1,14 +1,19 @@
-# The Rust QUIC hub (PDF §5.2): locked build and the QUIC round-trip integration test.
+# The Rust QUIC hub (PDF §5.2): locked build and the QUIC round-trip integration test; the WASI host (ADR-016) with the
+# pinned plug-ins, including the FR-01 component replaying the Java kernel's vectors (ADR-020).
 name: hub
 on:
-  push: { branches: [main, "wip-*"], paths: ["services/hub/**", "api/proto/**", ".github/workflows/hub.yml"] }
-  pull_request: { paths: ["services/hub/**", "api/proto/**"] }
+  push: { branches: [main, "wip-*"], paths: ["services/hub/**", "api/proto/**", "verticals/fr01-buy/**", ".github/workflows/hub.yml"] }
+  pull_request: { paths: ["services/hub/**", "api/proto/**", "verticals/fr01-buy/**"] }
 permissions: { contents: read }
 jobs:
   test:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - name: FR-01 component parameters are the pack's
+        run: pip install pyyaml==6.0.2 && python3 services/hub/plugins/fr01-buy/gen-pack.py --check
       - name: cargo test (locked)
         working-directory: services/hub
         run: cargo test --locked

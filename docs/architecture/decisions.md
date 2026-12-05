@@ -159,6 +159,7 @@ Kept on purpose:
 - **Promoted from PDF §17 (v2.0).** Sandboxed plug-in logic (fraud rules, limit checks) ships as WASI Preview 2 components. They run on **Wasmtime** (Bytecode Alliance, Apache-2.0), embedded in Rust in the Tauri edge app and the QUIC hub.
 - **Why not WasmEdge (the PDF's choice):** Wasmtime is the reference implementation of WASI Preview 2 and the component model, so it has the most complete support; WasmEdge's lags.
 - **Also promoted:** `specs/tla/CrdtMerge.tla` verifies offline edge spending as an escrow ("bounded counter") CRDT. The edge's automerge document carries this counter. A mutation test confirms the spec catches overspending.
+- **Built 2026-12-05.** The hub host (`services/hub/wasi-host`) loads only Blake3-pinned components, grants no capability by default and enforces fuel, deadline and memory limits. FR-01's kernel arithmetic ships as a component (`services/hub/plugins/fr01-buy`, WIT `difme:plugin@0.1.0`): parameters come from `verticals/fr01-buy/vertical.yaml` (`pack.json`, checked in CI), and results equal the Java kernel's on 162 vectors that `exchange-rails` `PluginVectorsTest` writes and the hub tests replay.
 
 ## ADR-017 — Error-handling and resilience standard (owner-approved 2026-11-18)
 **Distributed transactions:** Temporal sagas only, no separate LRA coordinator. Temporal provides LRA semantics (start, complete, compensate) with durability.

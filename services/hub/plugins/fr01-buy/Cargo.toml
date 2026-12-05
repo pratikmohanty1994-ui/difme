@@ -1,0 +1,24 @@
+[package]
+name = "difme-fr01-buy"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "FR-01 Buy It For Me as a WASI Preview 2 component (ADR-016/020): the pack's kernel arithmetic (FR-17 ranking, FR-14 collateral, FR-15 slashing, FR-16 reputation, the conservation identity) for third-party hosts. Parameters come from verticals/fr01-buy/vertical.yaml (pack.json); results equal the Java kernel's (vectors.json). Built by plugins/build.sh."
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = { version = "0.61", default-features = false, features = ["macros", "realloc"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
+
+# Its own workspace, like test-plugin: built only for wasm32-wasip2.
+[workspace]
