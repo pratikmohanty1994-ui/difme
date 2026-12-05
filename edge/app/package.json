@@ -3,13 +3,15 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "DIFME edge wallet UI (Vue 3) for the Tauri 2 app: balance, offline pay, sync and attestation status (README row 5.1).",
+  "description": "DIFME edge wallet UI (Vue 3) for the Tauri 2 app: balance, offline pay, sync and attestation status (README row 5.1), plus the embedded ShopBot and Buying Partner apps (ADR-020).",
   "scripts": {
     "dev": "vite",
     "typecheck": "vue-tsc --noEmit",
     "test": "vitest run",
     "build": "vue-tsc --noEmit && vite build",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "embed": "bash scripts/embed-pwas.sh",
+    "build:app": "npm run build && npm run embed"
   },
   "dependencies": {
     "@tauri-apps/api": "2.11.0",

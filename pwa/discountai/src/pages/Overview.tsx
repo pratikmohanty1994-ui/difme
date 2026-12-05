@@ -27,7 +27,7 @@ function AppSections() {
               <div className={`h-1.5 ${st.bar}`} />
               <div className="p-5 flex flex-col gap-3 flex-1">
                 <div className="flex items-center gap-3">
-                  <img src={`/icons/${a.id}-192.png`} alt="" width={44} height={44} className="h-11 w-11 rounded-xl ring-1 ring-ink-200" />
+                  <img src={`${import.meta.env.BASE_URL}icons/${a.id}-192.png`} alt="" width={44} height={44} className="h-11 w-11 rounded-xl ring-1 ring-ink-200" />
                   <div className="leading-tight">
                     <h3 className="font-semibold text-ink-950 text-[17px]">{a.name}</h3>
                     <p className="text-xs text-ink-500">{a.tagline} · <span className="font-mono">{a.url.replace('https://', '')}</span></p>

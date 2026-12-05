@@ -1,6 +1,7 @@
 // Typed client for the DIFME exchange API (api/openapi/difme.openapi.yaml, /v1/exchange). Same-origin: the PWA's web
 // server proxies /api/ to exchange-svc, so no CORS and no API host baked into the bundle. Money is in minor units
-// (paise) on the wire; the screens use rupees.
+// (paise) on the wire; the screens use rupees. Embedded in the DIFME wallet (edge/app, Tauri) there is no web server: the
+// wallet's `exchange_call` command forwards the same requests to its configured gateway over IPC (ADR-020).
 
 const BASE = '/api/v1/exchange';
 const PACK = 'fr01-buy';
@@ -9,21 +10,39 @@ export class ExchangeError extends Error {
   constructor(readonly status: number, message: string, readonly body?: unknown) { super(message); }
 }
 
-async function call<T>(method: 'GET' | 'POST' | 'PUT', path: string, body?: unknown, timeoutMs = 8000): Promise<T> {
-  let r: Response;
+type Method = 'GET' | 'POST' | 'PUT';
+interface Reply { status: number; body: string }
+type Invoke = (cmd: string, args: Record<string, unknown>) => Promise<Reply>;
+
+/** Tauri's IPC entry point when this bundle runs inside the wallet app; undefined in a browser. */
+function tauriInvoke(): Invoke | undefined {
+  const t = (globalThis as { __TAURI_INTERNALS__?: { invoke?: Invoke } }).__TAURI_INTERNALS__;
+  return t?.invoke;
+}
+
+async function send(method: Method, path: string, body: unknown, timeoutMs: number): Promise<Reply> {
+  const json = body === undefined ? undefined : JSON.stringify(body);
+  const ipc = tauriInvoke();
+  if (ipc) return ipc('exchange_call', { method, path: '/v1/exchange' + path, body: json ?? null });
+  const r = await fetch(BASE + path, {
+    method,
+    headers: json === undefined ? { Accept: 'application/json' } : { 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: json,
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  return { status: r.status, body: await r.text() };
+}
+
+async function call<T>(method: Method, path: string, body?: unknown, timeoutMs = 8000): Promise<T> {
+  let r: Reply;
   try {
-    r = await fetch(BASE + path, {
-      method,
-      headers: body === undefined ? { Accept: 'application/json' } : { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    r = await send(method, path, body, timeoutMs);
   } catch {
     throw new ExchangeError(0, 'The exchange is unreachable.');
   }
-  const text = await r.text();
+  const text = r.body;
   const json = text ? (() => { try { return JSON.parse(text); } catch { return undefined; } })() : undefined;
-  if (!r.ok) {
+  if (r.status < 200 || r.status > 299) {
     const findings = (json as { findings?: { code: string }[] } | undefined)?.findings;
     const msg = (json as { error?: string } | undefined)?.error ?? (findings?.length ? findings.map((f) => f.code).join(', ') : `HTTP ${r.status}`);
     throw new ExchangeError(r.status, msg, json);

@@ -40,13 +40,23 @@ export interface WalletApi {
   payOffline(payee: string, amountMinor: number): Promise<Payment>;
   sync(): Promise<WalletStatus>;
   attestation(): Promise<Attestation>;
+  /** Opens an embedded DiscountAI role app in its own window (ADR-020). */
+  openApp(name: RoleApp): Promise<void>;
 }
+
+/** The DiscountAI role apps the wallet embeds (scripts/embed-pwas.sh): ShopBot (buyer) and Buying Partner (investor). */
+export type RoleApp = "shopbot" | "investor";
+export const ROLE_APPS: { name: RoleApp; title: string }[] = [
+  { name: "shopbot", title: "ShopBot AI" },
+  { name: "investor", title: "Buying Partner" },
+];
 
 const tauri: WalletApi = {
   status: () => invoke("wallet_status"),
   payOffline: (payee, amountMinor) => invoke("pay_offline", { payee, amountMinor }),
   sync: () => invoke("sync"),
   attestation: () => invoke("attestation"),
+  openApp: (name) => invoke("open_app", { name }),
 };
 
 /** Browser stand-in: the same rules as the core's demo provisioning (offline rights 2,000.00, limit per payment). */
@@ -72,6 +82,9 @@ export function standIn(): WalletApi {
       throw new Error("no hub configured (stand-in)");
     },
     attestation: async () => ({ deviceId: "browser", securityLevel: "none", eatProfile: "stand-in", ruleSha256: "", selfCheck: false, caveats: ["not running in the app: no key store"] }),
+    openApp: async () => {
+      throw new Error("the shopping apps open inside the DIFME wallet app");
+    },
   };
 }
 

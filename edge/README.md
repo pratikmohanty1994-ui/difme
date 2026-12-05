@@ -7,8 +7,8 @@ spending rights and syncs with the QUIC hub (services/hub) when connected.
 |---|---|---|
 | `core/` | wallet state as an automerge CRDT (escrow balances, pending payments), Blake3 integrity, a simulated TEE (software key store standing in for StrongBox/KeyMint) that signs payment intents (COSE_Sign1) and produces EAT tokens the attestation verifier appraises, a Wasmtime WASI Preview 2 host for sandboxed rules, the HCE APDU responder, QUIC sync with the hub | `cargo test -p difme-edge-core`: CRDT merge, rule via the WASM component, attestation against `services/attestation`, sync against `services/hub` |
 | `rules/offline-limit` | the offline limit rule as a WASI P2 component (`wit/offline-limit.wit`); its own workspace, built by `rules/build.sh` for wasm32-wasip2 | used by the core's rule tests |
-| `app/` | Vue 3 UI: balance and offline rights, pay offline, sync, device attestation (`src/api.ts` calls the core; outside Tauri a stand-in with the same rules answers) | `npm test` (vitest), `npm run typecheck` |
-| `app/src-tauri/` | Tauri 2 shell: the core behind four commands (`wallet_status`, `pay_offline`, `sync`, `attestation`), state in the app's data directory, strict CSP | `cargo check -p difme-edge-app` |
+| `app/` | Vue 3 UI: balance and offline rights, pay offline, sync, device attestation (`src/api.ts` calls the core; outside Tauri a stand-in with the same rules answers), and buttons that open the embedded ShopBot and Buying Partner apps (ADR-020; `scripts/embed-pwas.sh` builds them from `pwa/discountai` into `dist/shopbot`, `dist/investor`) | `npm test` (vitest), `npm run typecheck` |
+| `app/src-tauri/` | Tauri 2 shell: the core behind the wallet commands (`wallet_status`, `pay_offline`, `sync`, `attestation`), state in the app's data directory, strict IPC-only CSP. `open_app` opens a role app in its own window; those windows are granted only `exchange_call` (`capabilities/role-apps.json`), which forwards `/v1/exchange/` requests to the gateway in `DIFME_GATEWAY` (https, or http to loopback) | `cargo test -p difme-edge-app` |
 
 Run on desktop: `cd app && npm ci && npx tauri dev` (needs WebKitGTK 4.1 on Linux).
 

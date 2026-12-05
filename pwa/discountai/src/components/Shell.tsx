@@ -150,7 +150,7 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
         </header>
         <main className="flex-1 px-4 md:px-8 py-7 max-w-[1400px] w-full">{children}</main>
         <footer className="px-4 md:px-8 py-5 text-xs text-ink-500 border-t border-ink-200 flex flex-wrap gap-x-6 gap-y-1">
-          <span className="inline-flex items-center gap-1.5"><img src="/brand/difme-symbol.svg" alt="" width={260} height={112} className="h-3.5 w-auto" /> DiscountAI by DIFME · where value finds its way</span>
+          <span className="inline-flex items-center gap-1.5"><img src={`${import.meta.env.BASE_URL}brand/difme-symbol.svg`} alt="" width={260} height={112} className="h-3.5 w-auto" /> DiscountAI by DIFME · where value finds its way</span>
           <span className="inline-flex items-center gap-1.5"><ScrollText size={13} /> Exchange for Agentic Commerce · interactive prototype</span>
           <span>Proofs use real SHA-256 and ECDSA P-256 in your browser; no data leaves this page.</span>
           <span className="basis-full"><TraderInfo /></span>
@@ -163,7 +163,7 @@ export function Shell({ route, children }: { route: Route; children: ReactNode }
 function Brand() {
   return (
     <a href={IS_WEB ? href('overview') : href(CURRENT!.home)} className="flex flex-col gap-2 px-5 pt-5 pb-4 shrink-0" aria-label={`DIFME · ${CURRENT?.name ?? 'DiscountAI'} home`}>
-      <img src="/brand/difme-logo-on-dark.svg" alt="DIFME: where value finds its way" width={782} height={210} className="w-[180px] h-auto" />
+      <img src={`${import.meta.env.BASE_URL}brand/difme-logo-on-dark.svg`} alt="DIFME: where value finds its way" width={782} height={210} className="w-[180px] h-auto" />
       <span className="leading-tight border-t border-white/10 pt-2">
         <span className="block text-white font-display font-semibold tracking-tight">{CURRENT?.name ?? 'DiscountAI'}</span>
         <span className="block text-[10.5px] text-ink-400 uppercase tracking-[0.12em] whitespace-nowrap">{CURRENT ? `DiscountAI · ${CURRENT.tagline}` : 'Agentic commerce'}</span>

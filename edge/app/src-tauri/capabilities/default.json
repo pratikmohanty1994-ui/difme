@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The wallet window: core events only; the wallet commands are the app's own (lib.rs).",
+  "description": "The wallet window: core events, the wallet commands (lib.rs) and opening the embedded role apps.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "allow-wallet-status", "allow-pay-offline", "allow-sync", "allow-attestation", "allow-open-app"]
 }

@@ -253,7 +253,9 @@ DIFME PRD §3–5. The prototype becomes the real system, and its pipeline is ge
   - **Engine** (verified 2026-11-19): `org.finos.fluxnova.bpm.dmn:fluxnova-engine-dmn:3.1.1`, with BOM `fluxnova-engine-dmn-bom:3.1.1`. Apache-2.0, usable standalone without the BPMN engine; packages `org.finos.fluxnova.bpm.dmn.engine.*`. Wrapped by `services/core/exchange-rules` (`PackRules`): each pack's `rules/*.dmn` are compiled once and evaluated in-process.
 - **UI split by audience:** Exchange OME, audit and compliance become back-office micro-frontends (Rsbuild shell,
   Keycloak SSO). ShopBot (buyer) and Buying Partner become installable PWAs built from the prototype's React code, with
-  the simulation replaced by real APIs, and later embedded in the Tauri edge app.
+  the simulation replaced by real APIs, and later embedded in the Tauri edge app. Embedded 2026-12-05: the wallet
+  (`edge/app`) ships both bundles and opens each in its own window; their only command is `exchange_call`, which forwards
+  exchange API requests to the configured gateway, so the pages keep an IPC-only CSP.
 - **Hot path:** `BidBook` is struct-of-arrays and allocates nothing (PRD NFR-02: < 100 µs per bid, < 5 ms p99 match).
   Aeron Cluster (ADR-018) wraps it for replication.
 - **Vendor-hosted pieces of the prototype** (serverless functions, edge KV, card-network SDK bridge) map to ports and

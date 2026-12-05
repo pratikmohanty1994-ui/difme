@@ -37,4 +37,20 @@ describe("wallet screen", () => {
     await flushPromises();
     expect(w.get("[data-test=selfcheck]").text()).toContain("not passed");
   });
+
+  it("opens the embedded ShopBot and Buying Partner apps through the wallet", async () => {
+    const opened: string[] = [];
+    const api = { ...standIn(), openApp: async (name: string) => { opened.push(name); } };
+    const w = mount(App, { props: { api } });
+    await flushPromises();
+    await w.get("[data-test=open-shopbot]").trigger("click");
+    await w.get("[data-test=open-investor]").trigger("click");
+    expect(opened).toEqual(["shopbot", "investor"]);
+    // outside the app (browser stand-in) it says where they open
+    const b = mount(App, { props: { api: standIn() } });
+    await flushPromises();
+    await b.get("[data-test=open-shopbot]").trigger("click");
+    await flushPromises();
+    expect(b.get("[role=alert]").text()).toContain("inside the DIFME wallet app");
+  });
 });

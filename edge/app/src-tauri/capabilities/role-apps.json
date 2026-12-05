@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "role-apps",
+  "description": "The embedded ShopBot and Buying Partner windows (ADR-020): exchange API calls through the wallet, nothing else.",
+  "windows": ["shopbot", "investor"],
+  "permissions": ["allow-exchange-call"]
+}

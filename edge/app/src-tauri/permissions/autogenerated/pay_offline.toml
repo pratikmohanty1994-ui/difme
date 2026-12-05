@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-pay-offline"
+description = "Enables the pay_offline command without any pre-configured scope."
+commands.allow = ["pay_offline"]
+
+[[permission]]
+identifier = "deny-pay-offline"
+description = "Denies the pay_offline command without any pre-configured scope."
+commands.deny = ["pay_offline"]

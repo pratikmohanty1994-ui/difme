@@ -8,6 +8,8 @@ import { VitePWA } from 'vite-plugin-pwa';
 //   npm run build:investor   → dist-investor/  Buying Partner (investor) PWA
 //   npm run build:exchange   → dist-exchange/  Exchange OME             PWA (also mirrored in the back-office)
 // Everything is served same-origin behind the platform gateway; /api/* goes to the exchange.
+// DIFME_EMBED=1 builds the bundle for the DIFME wallet (edge/app/scripts/embed-pwas.sh, run with --base /<app>/): no
+// service worker or manifest, since the app ships the files and its webview has no service-worker origin.
 type RoleApp = 'shopbot' | 'exchange' | 'investor';
 const PWA: Record<RoleApp, { name: string; short: string; desc: string; start: string; theme: string }> = {
   shopbot: { name: 'ShopBot AI · DiscountAI', short: 'ShopBot AI', desc: 'Shopping agent that finds the best price and card offer and buys through the exchange.', start: '/#/buyer', theme: '#b4520c' },
@@ -34,7 +36,7 @@ export default defineConfig(({ mode }) => {
   const app = (['shopbot', 'exchange', 'investor'].includes(mode) ? mode : 'web') as RoleApp | 'web';
   const plugins = [react(), appHtml(app)];
 
-  if (app !== 'web') {
+  if (app !== 'web' && !process.env.DIFME_EMBED) {
     const p = PWA[app];
     plugins.push(VitePWA({
       registerType: 'autoUpdate',

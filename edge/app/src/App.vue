@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
-import { api as defaultApi, money, type Attestation, type WalletApi, type WalletStatus } from "./api";
+import { api as defaultApi, money, ROLE_APPS, type Attestation, type RoleApp, type WalletApi, type WalletStatus } from "./api";
 
 const props = defineProps<{ api?: WalletApi }>();
 const api = props.api ?? defaultApi;
@@ -56,6 +56,15 @@ async function attest() {
   }
 }
 
+async function openApp(name: RoleApp) {
+  error.value = "";
+  try {
+    await api.openApp(name);
+  } catch (e) {
+    error.value = e instanceof Error ? e.message : String(e);
+  }
+}
+
 onMounted(refresh);
 </script>
 
@@ -79,6 +88,11 @@ onMounted(refresh);
       <button type="button" :disabled="busy || !status?.hubConfigured" @click="sync">Sync with the hub</button>
       <button type="button" @click="attest">Check device attestation</button>
     </p>
+
+    <section aria-label="shopping apps">
+      <h2>Shop and earn</h2>
+      <button v-for="a in ROLE_APPS" :key="a.name" type="button" :data-test="`open-${a.name}`" @click="openApp(a.name)">{{ a.title }}</button>
+    </section>
 
     <p v-if="message" role="status">{{ message }}</p>
     <p v-if="error" role="alert" class="error">{{ error }}</p>

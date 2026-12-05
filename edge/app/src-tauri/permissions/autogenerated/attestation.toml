@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-attestation"
+description = "Enables the attestation command without any pre-configured scope."
+commands.allow = ["attestation"]
+
+[[permission]]
+identifier = "deny-attestation"
+description = "Denies the attestation command without any pre-configured scope."
+commands.deny = ["attestation"]
