@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(git push -q origin main)",
+      "Bash(git push origin main)",
+      "Bash(git push -q origin main:claude/repo-migration-image-registry-adadro)",
+      "Bash(git push origin main:claude/repo-migration-image-registry-adadro)",
+      "Bash(git push -q origin main && git push -q origin main:claude/repo-migration-image-registry-adadro)"
+    ]
+  }
+}
