@@ -277,7 +277,7 @@ spec:
   action: ALLOW
   rules:
     - from: [{ source: { principals: ["difme.local/ns/rails/sa/iso-adapter"] } }]
-      to: [{ operation: { methods: ["POST"], paths: ["/v1/pin/dukpt-aes-to-zpk", "/v1/p2pe/decrypt", "/v1/keys/import"] } }]
+      to: [{ operation: { methods: ["POST"], paths: ["/v1/pin/dukpt-aes-to-zpk", "/v1/p2pe/decrypt", "/v1/keys/import", "/v1/keys/import-under-zmk"] } }]
     - from: [{ source: { principals: ["difme.local/ns/rails/sa/iso-adapter", "difme.local/ns/rails/sa/pos-sim"] } }]
       to: [{ operation: { methods: ["GET"], paths: ["/v1/certs/kex-rsa"] } }]
     # terminal key loading: the Initial Key leaves only RSA-wrapped to the device's key exchange key

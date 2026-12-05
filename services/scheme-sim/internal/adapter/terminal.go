@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -17,8 +18,12 @@ import (
 // 52, and point-to-point encrypted track 2 (AES DUKPT data key, same KSN) is decrypted to field 35. The BDK never
 // leaves the module; clear track 2 exists only in this process for the ISO 8583 message.
 type Terminal struct {
-	URL, ZPK, BDK string
-	HTTP          *http.Client
+	URL, BDK string
+	ZMK      string // zone master key shared with the network's module (default zmk-acq)
+	HTTP     *http.Client
+
+	mu  sync.RWMutex
+	zpk string // the zone PIN key in use: the default label, or the latest dynamically exchanged generation
 }
 
 func NewTerminal(url, zpk, bdk string) *Terminal {
@@ -28,7 +33,14 @@ func NewTerminal(url, zpk, bdk string) *Terminal {
 	if bdk == "" {
 		bdk = "bdk-aes"
 	}
-	return &Terminal{URL: strings.TrimRight(url, "/"), ZPK: zpk, BDK: bdk, HTTP: &http.Client{Timeout: 3 * time.Second}}
+	return &Terminal{URL: strings.TrimRight(url, "/"), zpk: zpk, BDK: bdk, ZMK: "zmk-acq", HTTP: &http.Client{Timeout: 3 * time.Second}}
+}
+
+// ZPK is the label of the zone PIN key field 52 is under now.
+func (t *Terminal) ZPK() string {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.zpk
 }
 
 var ErrTerminal = errors.New("terminal data")
@@ -68,7 +80,7 @@ func (t *Terminal) Apply(ctx context.Context, a *AuthRequest) error {
 		}
 	}
 	if a.PINBlock != "" {
-		out, err := t.call(ctx, "/v1/pin/dukpt-aes-to-zpk", map[string]string{"bdk": t.BDK, "zpk": t.ZPK, "ksn": a.KSN, "pinBlock": a.PINBlock, "pan": a.PAN})
+		out, err := t.call(ctx, "/v1/pin/dukpt-aes-to-zpk", map[string]string{"bdk": t.BDK, "zpk": t.ZPK(), "ksn": a.KSN, "pinBlock": a.PINBlock, "pan": a.PAN})
 		if err != nil {
 			return err
 		}
@@ -94,10 +106,11 @@ func (t *Terminal) call(ctx context.Context, path string, in map[string]string) 
 	return out, nil
 }
 
-// ImportZPK brings the acquirer zone PIN key into the acquirer's module from the network's (ADR-031: one module per
+// ImportZMK brings the zone master key into the acquirer's module from the network's, once (ADR-031: one module per
 // entity): the network module wraps it RSA-OAEP to the acquirer module's key exchange key, which imports it under the
-// same label; both sides report the same check value. A key already there (label taken) is left as it is.
-func (t *Terminal) ImportZPK(ctx context.Context, networkHSM string) (string, error) {
+// same label; both sides report the same check value. Zone PIN keys then come under it (dynamic key exchange,
+// Client.KeyChange). An error with a ZMK already there (label taken) is harmless.
+func (t *Terminal) ImportZMK(ctx context.Context, networkHSM string) (string, error) {
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, t.URL+"/v1/certs/kex-rsa", nil)
 	resp, err := t.HTTP.Do(req)
 	if err != nil {
@@ -110,16 +123,32 @@ func (t *Terminal) ImportZPK(ctx context.Context, networkHSM string) (string, er
 		return "", fmt.Errorf("%w: acquirer module has no kex-rsa key", ErrTerminal)
 	}
 	net := &Terminal{URL: strings.TrimRight(networkHSM, "/"), HTTP: t.HTTP}
-	w, err := net.call(ctx, "/v1/keys/export", map[string]string{"key": t.ZPK, "type": "ZPK", "publicKey": cert["x5c"]})
+	w, err := net.call(ctx, "/v1/keys/export", map[string]string{"key": t.ZMK, "type": "ZMK", "publicKey": cert["x5c"]})
 	if err != nil {
 		return "", err
 	}
-	got, err := t.call(ctx, "/v1/keys/import", map[string]string{"label": t.ZPK, "type": "ZPK", "wrapped": w["wrapped"]})
+	got, err := t.call(ctx, "/v1/keys/import", map[string]string{"label": t.ZMK, "type": "ZMK", "wrapped": w["wrapped"]})
 	if err != nil {
 		return "", fmt.Errorf("%w (already imported?)", err)
 	}
 	if got["kcv"] != w["kcv"] {
-		return "", fmt.Errorf("%w: zone PIN key check values differ", ErrTerminal)
+		return "", fmt.Errorf("%w: zone master key check values differ", ErrTerminal)
 	}
 	return got["kcv"], nil
+}
+
+// UseZoneKey takes a zone PIN key sent under the ZMK into the acquirer's module (its check value must match) and
+// makes it the key field 52 is translated to from now on.
+func (t *Terminal) UseZoneKey(ctx context.Context, label, wrapped, kcv string) error {
+	got, err := t.call(ctx, "/v1/keys/import-under-zmk", map[string]string{"zmk": t.ZMK, "type": "ZPK", "label": label, "wrapped": wrapped, "kcv": kcv})
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(got["kcv"], kcv) {
+		return fmt.Errorf("%w: zone PIN key check values differ", ErrTerminal)
+	}
+	t.mu.Lock()
+	t.zpk = label
+	t.mu.Unlock()
+	return nil
 }

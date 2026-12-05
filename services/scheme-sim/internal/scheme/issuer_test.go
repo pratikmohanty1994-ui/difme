@@ -62,7 +62,7 @@ func TestIssuerHostDecidesForItsCards(t *testing.T) {
 	is := &fakeIssuer{code: Approved}
 	n.Issuer = is
 	pan := "4375519999999995"
-	r, _ := n.Handle(msg(t, "0100", pan, 5000, map[int]string{48: "CVV2:123", 52: "\x01\x02\x03\x04\x05\x06\x07\x08", 14: "3012"}))
+	r, _ := n.Handle(msg(t, "0100", pan, 5000, map[int]string{48: "CVV2:123", 52: "0102030405060708", 14: "3012"}))
 	if wire.Get(r, 39) != Approved || len(is.got) != 1 || is.got[0].CVV2 != "123" || is.got[0].PINBlock != "0102030405060708" || is.got[0].Expiry != "3012" {
 		t.Fatalf("%s %+v", wire.Get(r, 39), is.got)
 	}

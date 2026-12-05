@@ -49,6 +49,7 @@ func main() {
 			log.Fatal(err)
 		}
 		n.PIN = pt
+		n.Keys = scheme.NewHSMZoneKeys(u, os.Getenv("ZONE_ZMK"), pt.From) // dynamic key exchange with acquirers (ADR-031)
 	}
 	if u := os.Getenv("ISSUER_URL"); u != "" {
 		n.Issuer = scheme.NewIssuerClient(u) // card-issuer is the issuer host for its cards (ADR-024)

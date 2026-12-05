@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/acquirer"
@@ -26,16 +27,35 @@ func main() {
 	c := adapter.NewClient(addr, 5*time.Second)
 	if u := os.Getenv("ACQUIRER_HSM_URL"); u != "" { // terminal DUKPT PIN and P2PE (ADR-026)
 		c.Terminal = adapter.NewTerminal(u, os.Getenv("ACQUIRER_ZPK"), os.Getenv("ACQUIRER_BDK"))
-		if n := os.Getenv("NETWORK_HSM_URL"); n != "" { // the zone PIN key, from the network's module to the acquirer's
+		if n := os.Getenv("NETWORK_HSM_URL"); n != "" { // dynamic key exchange with the network (ADR-031)
+			every := 60 * time.Minute
+			if m, err := strconv.Atoi(os.Getenv("KEY_CHANGE_MINUTES")); err == nil && m > 0 {
+				every = time.Duration(m) * time.Minute
+			}
 			go func() {
+				// once: the zone master key, RSA-OAEP from the network's module to the acquirer's
 				for i := 0; i < 60; i++ {
-					kcv, err := c.Terminal.ImportZPK(context.Background(), n)
+					kcv, err := c.Terminal.ImportZMK(context.Background(), n)
 					if err == nil {
-						log.Printf("iso-adapter: zone PIN key imported into the acquirer module, KCV %s", kcv)
-						return
+						log.Printf("iso-adapter: zone master key imported into the acquirer module, KCV %s", kcv)
+					} else {
+						log.Printf("iso-adapter: zone master key: %v", err)
 					}
-					log.Printf("iso-adapter: zone PIN key: %v", err)
+					if gen, err := c.KeyChange(context.Background()); err == nil {
+						log.Printf("iso-adapter: zone PIN key generation %d in use", gen)
+						break
+					} else {
+						log.Printf("iso-adapter: key exchange: %v", err)
+					}
 					time.Sleep(10 * time.Second)
+				}
+				// then a new zone PIN key every interval, under the ZMK
+				for range time.Tick(every) {
+					if gen, err := c.KeyChange(context.Background()); err == nil {
+						log.Printf("iso-adapter: zone PIN key generation %d in use", gen)
+					} else {
+						log.Printf("iso-adapter: key exchange: %v", err)
+					}
 				}
 			}()
 		}

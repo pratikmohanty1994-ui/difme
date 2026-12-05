@@ -4,6 +4,7 @@
 package adapter
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/hex"
@@ -13,8 +14,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/moov-io/iso8583"
@@ -32,6 +35,9 @@ type Client struct {
 	stan    uint32
 
 	Terminal *Terminal // acquirer security module for DUKPT PIN and P2PE; nil: terminal-encrypted requests refused
+
+	keyGen     atomic.Int64 // generation of the zone PIN key from the last key exchange (field 53); 0: the default key
+	ZonePrefix string       // zone PIN key labels: <prefix>-g<generation> (default zpk-acq)
 }
 
 func NewClient(addr string, timeout time.Duration) *Client {
@@ -165,6 +171,7 @@ func (c *Client) Authorise(a AuthRequest) (AuthResult, error) {
 		2: a.PAN, 3: "000000", 4: fmt.Sprintf("%012d", a.AmountMinor), 7: now.Format("0102150405"), 11: stan,
 		12: now.Format("150405"), 13: now.Format("0102"), 14: a.Expiry, 18: a.MCC, 22: a.EntryMode, 35: a.Track2, 55: strings.ToUpper(a.ICC),
 		41: fmt.Sprintf("%-8.8s", a.TerminalID), 42: fmt.Sprintf("%-15.15s", a.MerchantID), 49: a.Currency, 48: f48(a.Cryptogram, a.CAVV, a.CVV2), 52: pinField(a.PINBlock), 62: a.OriginalTxnID,
+		53: c.securityControl(a.PINBlock),
 	} {
 		if v != "" {
 			if err := m.Field(f, v); err != nil {
@@ -221,6 +228,50 @@ func (c *Client) Refund(origRRN, pan string, amountMinor int64, currency, mercha
 	}
 	rc := wire.Get(resp, 39)
 	return AuthResult{Approved: rc == "00", ResponseCode: rc, AuthCode: wire.Get(resp, 38), RRN: wire.Get(resp, 37), STAN: stan}, nil
+}
+
+// securityControl is field 53 for a request: the zone PIN key generation its PIN block is under ("" without a PIN or
+// before any key exchange).
+func (c *Client) securityControl(pinBlock string) string {
+	if g := c.keyGen.Load(); g > 0 && pinField(pinBlock) != "" {
+		return fmt.Sprintf("%016d", g)
+	}
+	return ""
+}
+
+// KeyChange is dynamic key exchange (ADR-031): 0800 with field 70 = 161 asks the network for a new zone PIN key; the
+// 0810 carries it under the zone master key with its check value (field 48) and generation (field 53). The acquirer's
+// module takes it in and every later PIN block goes under it, field 53 naming the generation. Returns the generation.
+func (c *Client) KeyChange(ctx context.Context) (int64, error) {
+	if c.Terminal == nil {
+		return 0, errors.New("no acquirer security module")
+	}
+	m := iso8583.NewMessage(wire.Spec)
+	m.MTI("0800")
+	_ = m.Field(7, time.Now().UTC().Format("0102150405"))
+	_ = m.Field(11, c.nextSTAN())
+	_ = m.Field(70, "161")
+	resp, err := c.Send(m)
+	if err != nil {
+		return 0, err
+	}
+	if rc := wire.Get(resp, 39); rc != "00" {
+		return 0, fmt.Errorf("key change declined (%s)", rc)
+	}
+	wrapped, kcv, ok := strings.Cut(wire.Get(resp, 48), ":")
+	gen, err := strconv.ParseInt(strings.TrimLeft(wire.Get(resp, 53), "0"), 10, 64)
+	if !ok || err != nil || gen <= 0 {
+		return 0, errors.New("key change: no key or generation in the answer")
+	}
+	prefix := c.ZonePrefix
+	if prefix == "" {
+		prefix = "zpk-acq"
+	}
+	if err := c.Terminal.UseZoneKey(ctx, fmt.Sprintf("%s-g%d", prefix, gen), wrapped, kcv); err != nil {
+		return 0, err
+	}
+	c.keyGen.Store(gen)
+	return gen, nil
 }
 
 // Echo sends 0800 (network management) to check the link.
@@ -312,5 +363,5 @@ func pinField(h string) string {
 	if err != nil || len(b) != 8 {
 		return ""
 	}
-	return string(b)
+	return strings.ToUpper(h)
 }

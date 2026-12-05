@@ -7,13 +7,13 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/binary"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/moov-io/iso8583"
@@ -108,16 +108,20 @@ type Network struct {
 	HSM threeds.HSM
 	// PIN translates PIN blocks (field 52) from the acquirer's zone key to the issuer's (pin.go); nil: forwarded as
 	// they are (acquirer and issuer share the ZPK).
-	PIN   PINTranslator
-	atns  map[string]bool // PAN|ATN of accepted CAVVs: each authentication pays once
-	mu    sync.Mutex
-	cards map[string]*Card
-	down  map[string]bool // BIN (first 6) -> issuer unavailable
-	byRRN map[string]*Txn // approved authorisations by RRN (for reversals)
-	seen  map[string]*Txn // terminal|STAN -> answer, for retransmissions
-	log   []*Txn
-	now   func() time.Time
-	keep  int
+	PIN PINTranslator
+	// Keys makes new acquirer zone PIN keys on request (0800, field 70 = 161: dynamic key exchange, ADR-031); nil: the
+	// network answers key-change requests with 12.
+	Keys   ZoneKeys
+	keyGen atomic.Int64
+	atns   map[string]bool // PAN|ATN of accepted CAVVs: each authentication pays once
+	mu     sync.Mutex
+	cards  map[string]*Card
+	down   map[string]bool // BIN (first 6) -> issuer unavailable
+	byRRN  map[string]*Txn // approved authorisations by RRN (for reversals)
+	seen   map[string]*Txn // terminal|STAN -> answer, for retransmissions
+	log    []*Txn
+	now    func() time.Time
+	keep   int
 }
 
 func New() *Network {
@@ -202,6 +206,13 @@ func (n *Network) Handle(req *iso8583.Message) (*iso8583.Message, error) {
 	switch mti {
 	case "0800":
 		resp.MTI("0810")
+		if code := wire.Get(req, 70); code != "" {
+			_ = resp.Field(70, code)
+		}
+		if wire.Get(req, 70) == "161" { // new key: the next zone PIN key, under the ZMK (48: key:check value, 53: generation)
+			_ = resp.Field(39, n.keyChange(resp))
+			return resp, nil
+		}
 		_ = resp.Field(39, Approved)
 		return resp, nil
 	case "0100", "0200":
@@ -234,6 +245,43 @@ func (n *Network) Handle(req *iso8583.Message) (*iso8583.Message, error) {
 	default:
 		return nil, fmt.Errorf("unsupported MTI %s", mti)
 	}
+}
+
+// keyChange answers a dynamic key exchange request: a new zone PIN key from the network's module, sent under the zone
+// master key (field 48 "<key under ZMK>:<check value>") with its generation (field 53), which the acquirer then puts in
+// field 53 of every message whose PIN block is under that key.
+func (n *Network) keyChange(resp *iso8583.Message) string {
+	if n.Keys == nil {
+		return "12"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	gen := n.keyGen.Add(1)
+	wrapped, kcv, err := n.Keys.NewZoneKey(ctx, gen)
+	if err != nil {
+		slog.Error("zone key exchange", "err", err)
+		return SystemError
+	}
+	if err := resp.Field(48, wrapped+":"+kcv); err != nil {
+		return SystemError
+	}
+	if err := resp.Field(53, fmt.Sprintf("%016d", gen)); err != nil {
+		return SystemError
+	}
+	slog.Info("zone PIN key issued", "generation", gen, "kcv", kcv)
+	return Approved
+}
+
+// zoneKeyOf is the acquirer zone key a request's PIN block is under: its generation in field 53, or "" (the default).
+func (n *Network) zoneKeyOf(req *iso8583.Message) string {
+	if n.Keys == nil {
+		return ""
+	}
+	g, err := strconv.ParseInt(strings.TrimLeft(wire.Get(req, 53), "0"), 10, 64)
+	if err != nil || g <= 0 {
+		return ""
+	}
+	return n.Keys.Label(g)
 }
 
 func (n *Network) authorise(req *iso8583.Message, mti string) *Txn {
@@ -379,9 +427,9 @@ func (n *Network) viaIssuer(t *Txn, key string, req *iso8583.Message, mti, pan s
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if pb := wire.Get(req, 52); pb != "" {
-		ir.PINBlock = strings.ToUpper(hex.EncodeToString([]byte(pb)))
+		ir.PINBlock = strings.ToUpper(pb)
 		if n.PIN != nil {
-			blk, err := n.PIN.TranslatePIN(ctx, ir.PINBlock, pan)
+			blk, err := n.PIN.TranslatePIN(ctx, ir.PINBlock, pan, n.zoneKeyOf(req))
 			if err != nil {
 				slog.Error("PIN translation", "err", err)
 				t.ResponseCode, t.RRN = SystemError, digits(12)

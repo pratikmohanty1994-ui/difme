@@ -198,6 +198,20 @@ public final class HsmServer {
         return http;
     }
 
+    private static final Pattern WORKING_LABEL = Pattern.compile("[a-z0-9-]{1,24}-g[0-9]{1,6}");
+
+    /** Working-key labels end in their generation; any other label (bootstrap keys, the ZMK itself) can't be replaced. */
+    static String workingLabel(String label) {
+        if (label == null || !WORKING_LABEL.matcher(label).matches()) throw new IllegalArgumentException("label: <name>-g<generation>");
+        return label;
+    }
+
+    static String workingType(Map<String, String> in) {
+        String type = in.getOrDefault("type", SMAdapter.TYPE_ZPK);
+        if (!java.util.Set.of(SMAdapter.TYPE_ZPK, SMAdapter.TYPE_TAK).contains(type)) throw new IllegalArgumentException("type: ZPK or TAK");
+        return type;
+    }
+
     /** dCVV2 time step: 5 minutes. */
     static final long DCVV2_STEP_SECONDS = 300;
 
@@ -255,6 +269,26 @@ public final class HsmServer {
                 SecureDESKey k = hsm.difme().importDesKey(keys.rsa(in.getOrDefault("key", "kex-rsa")), h(in, "wrapped"), type);
                 keys.put(label, k);
                 out.put("kcv", ISOUtil.hexString(k.getKeyCheckValue()));
+            }
+            // ---- dynamic key exchange (DKE) of working keys under a zone master key shared with a peer module ----
+            // A working key's label carries its generation ("zpk-acq-g7"), so both sides keep old and new apart and a
+            // message names the key it was made under (ISO 8583 field 53). Working keys live in memory only: after a
+            // restart the peers exchange a new one (sign-on), the ZMK stays.
+            case "/v1/keys/generate-under-zmk" -> {
+                String label = workingLabel(in.get("label")), type = workingType(in);
+                SecureDESKey zmk = keys.des(in.get("zmk"), SMAdapter.TYPE_ZMK);
+                SecureDESKey k = hsm.generateKey(type);
+                keys.put(label, k);
+                out.put("wrapped", ISOUtil.hexString(hsm.exportKey(k, zmk)));
+                out.put("kcv", hsm.checkValue(k));
+            }
+            case "/v1/keys/import-under-zmk" -> {
+                String label = workingLabel(in.get("label")), type = workingType(in);
+                SecureDESKey k = hsm.importKey(type, h(in, "wrapped"), keys.des(in.get("zmk"), SMAdapter.TYPE_ZMK));
+                String kcv = hsm.checkValue(k);
+                if (in.get("kcv") != null && !in.get("kcv").equalsIgnoreCase(kcv)) throw new IllegalArgumentException("check value differs");
+                keys.put(label, k);
+                out.put("kcv", kcv);
             }
             // ---- the scheme's EMV CA (network role): issuer public key certificate for card personalisation ----
             case "/v1/emv-ca/issuer-cert" -> {

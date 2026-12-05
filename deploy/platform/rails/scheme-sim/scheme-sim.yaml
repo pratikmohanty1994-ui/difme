@@ -83,7 +83,8 @@ spec:
             - { name: ACQUIRER_API_KEY, valueFrom: { secretKeyRef: { name: hyperswitch, key: acquirer-api-key } } }
             # terminals (ADR-026): DUKPT PIN and P2PE in the acquirer's own module; its zone PIN key from the network's
             - { name: ACQUIRER_HSM_URL, value: "http://hsm-acquirer.rails.svc:8700" }
-            - { name: NETWORK_HSM_URL, value: "http://hsm.rails.svc:8700" }
+            - { name: NETWORK_HSM_URL, value: "http://hsm.rails.svc:8700" }   # zone master key once, RSA-OAEP
+            - { name: KEY_CHANGE_MINUTES, value: "60" }   # dynamic key exchange: a new zone PIN key under the ZMK (0800/161)
           ports: [{ name: http, containerPort: 8080 }]
           readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 15 }   # an ISO echo test to the network
           securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }

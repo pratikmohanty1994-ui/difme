@@ -1246,7 +1246,19 @@ resources `difme/hsm-<entity>/*` released only to that measurement (resource-pol
 bootstrap role, own caller policy at the waypoint; their keys left the shared hsm. Still shared: the card network and the
 issuer (card management, ACS, authorisation host) and DIFME's own Mojaloop connector, whose keys the network and issuer
 both use today (CVK for CAVV/CVV2, the scheme CA): splitting them needs the network/issuer key exchange (a ZMK-wrapped
-copy per side) and is next; (c) one `rails` namespace for many entities (rule 4): **partly closed (2026-12-05)**: the
+copy per side) and is next. **Dynamic key exchange for transport keys (built 2026-12-05, owner approved):** the
+acquirer ↔ network ISO 8583 link no longer copies a fixed zone PIN key between modules. The network's module sends the
+acquirer's module a zone master key (`zmk-acq`) once, RSA-OAEP to its `kex-rsa` key; after that, iso-adapter asks for
+a new zone PIN key with 0800, field 70 = 161 (at sign-on and every `KEY_CHANGE_MINUTES`, 60). scheme-sim has its
+module generate it (`/v1/keys/generate-under-zmk`, label `zpk-acq-g<generation>`) and answers 0810 with the key under
+the ZMK and its check value (field 48) and the generation (field 53). The acquirer's module imports it
+(`/v1/keys/import-under-zmk`, check value compared in the module), and every later PIN transaction names its
+generation in field 53, which the network translates from. Only labels ending in a generation can be made or
+replaced this way, only ZPK/TAK, only under a ZMK; working keys live in module memory (a restart means a new
+exchange), the ZMK is stored. The same mechanism is what the network/issuer split will use for the CVK and the issuer
+ZPK. Tests: `DynamicKeyExchangeTest` (two modules), `TestDynamicKeyExchangeOverISO8583` (the 0800/0810 exchange and
+field 53 on the link). Found on the way: field 52 never crossed the ISO link whole (moov's binary-as-hex field unpacks
+half the PIN block); the shared wire spec now carries it as 16 hex characters and adds field 70; (c) one `rails` namespace for many entities (rule 4): **partly closed (2026-12-05)**: the
 agent PSP and the partner agents now take mesh calls only from their one caller each (`agent-psp-callers`: partner-agent;
 `partner-agent-callers`: exchange-svc), like card-issuer and the security modules; separate namespaces per entity (and
 NetworkPolicies following them) are still open.

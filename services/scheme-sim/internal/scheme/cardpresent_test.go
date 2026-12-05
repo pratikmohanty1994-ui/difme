@@ -17,7 +17,7 @@ type fakePIN struct {
 	fail bool
 }
 
-func (f *fakePIN) TranslatePIN(_ context.Context, blk, pan string) (string, error) {
+func (f *fakePIN) TranslatePIN(_ context.Context, blk, pan, _ string) (string, error) {
 	f.got = append(f.got, blk+"|"+pan)
 	if f.fail {
 		return "", errors.New("module down")
@@ -36,7 +36,7 @@ func TestCardPresentChipAuthorisation(t *testing.T) {
 	pan := "4375519999999995"
 	const arqc = "9F2608AABBCCDDEEFF00119F270180"
 	r, _ := n.Handle(msg(t, "0100", pan, 5000, map[int]string{22: "051", 35: pan + "=31122010000099900000", 55: arqc,
-		52: "\x01\x02\x03\x04\x05\x06\x07\x08"}))
+		52: "0102030405060708"}))
 	got := is.got[0]
 	if wire.Get(r, 39) != Approved || got.EntryMode != "051" || got.ICC != arqc || got.Track2 != pan+"=31122010000099900000" {
 		t.Fatalf("%s %+v", wire.Get(r, 39), got)
@@ -58,7 +58,7 @@ func TestCardPresentChipAuthorisation(t *testing.T) {
 	// the module cannot translate: the issuer never sees the request
 	pt.fail = true
 	before := len(is.got)
-	if r, _ := n.Handle(msg(t, "0100", pan, 5000, map[int]string{52: "\x01\x02\x03\x04\x05\x06\x07\x09"})); wire.Get(r, 39) != SystemError || len(is.got) != before {
+	if r, _ := n.Handle(msg(t, "0100", pan, 5000, map[int]string{52: "0102030405060709"})); wire.Get(r, 39) != SystemError || len(is.got) != before {
 		t.Errorf("translation failure: %s", wire.Get(r, 39))
 	}
 }
@@ -76,7 +76,7 @@ func TestLivePINTranslation(t *testing.T) {
 	}
 	const pan = "4375510000000001"
 	in := iso0(t, "FEDCBA9876543210FEDCBA9876543210", "1234", pan, true)
-	out, err := pt.TranslatePIN(context.Background(), in, pan)
+	out, err := pt.TranslatePIN(context.Background(), in, pan, "")
 	if err != nil {
 		t.Fatal(err)
 	}
