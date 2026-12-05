@@ -29,6 +29,8 @@ public final class TradeJournal implements AutoCloseable {
     public static final String CONTROL = "aeron:ipc?term-length=64k";
     public static final int CONTROL_STREAM_ID = 4010;   // apart from any other archive on the same media driver
     private static final int MAX_RECORD = 64 * 1024;
+    /** 16 MiB segment files: the unit {@link #purge} frees (the archive default, 128 MiB, would hold weeks of awards). */
+    public static final int SEGMENT_LENGTH = 16 * 1024 * 1024;
 
     private final Archive archive;
     private final AeronArchive client;
@@ -49,7 +51,7 @@ public final class TradeJournal implements AutoCloseable {
         Archive archive = Archive.launch(new Archive.Context().aeronDirectoryName(aeronDir).archiveDir(dir)
                 .controlChannelEnabled(false).localControlChannel(CONTROL).localControlStreamId(CONTROL_STREAM_ID)
                 .replicationChannel("aeron:udp?endpoint=localhost:0").recordingEventsEnabled(false)
-                .threadingMode(ArchiveThreadingMode.SHARED)
+                .threadingMode(ArchiveThreadingMode.SHARED).segmentFileLength(SEGMENT_LENGTH)
                 .archiveClientContext(new AeronArchive.Context().controlResponseChannel(CONTROL))
                 .idleStrategySupplier(() -> new BackoffIdleStrategy(100, 10, 1_000, 1_000_000)));
         AeronArchive client = null;
@@ -115,6 +117,43 @@ public final class TradeJournal implements AutoCloseable {
         }
         appended++;
         return result;
+    }
+
+    /**
+     * Retention: frees what the database already holds. Older recordings projected to their end are deleted; in the
+     * newest projected recording, whole segment files below {@code projectedPosition - keepBytes} are purged (the
+     * journal keeps a tail beyond the database, and nothing not yet projected is ever purged). Returns segments and
+     * recordings freed.
+     */
+    public static int purge(AeronArchive archive, long projectedRecording, long projectedPosition, long keepBytes) {
+        record Rec(long id, long start, long stop, int termLength, int segmentLength) {}
+        java.util.List<Rec> recs = new java.util.ArrayList<>();
+        archive.listRecordingsForUri(0, Integer.MAX_VALUE, "aeron:ipc", STREAM_ID,
+                (cs, corr, id, startTs, stopTs, start, stop, initialTermId, segLen, termLen, mtu, session, stream,
+                 stripped, original, source) -> recs.add(new Rec(id, start, stop, termLen, segLen)));
+        int freed = 0;
+        for (Rec r : recs) {
+            if (r.id < projectedRecording && r.stop != AeronArchive.NULL_POSITION
+                    && archive.getRecordingPosition(r.id) == AeronArchive.NULL_POSITION) {
+                archive.purgeRecording(r.id);   // a finished recording before the one being projected: all in the database
+                freed++;
+            } else if (r.id == projectedRecording) {
+                long keepFrom = projectedPosition - keepBytes;
+                if (keepFrom <= r.start) continue;
+                long newStart = AeronArchive.segmentFileBasePosition(r.start, keepFrom, r.termLength, r.segmentLength);
+                if (newStart > r.start) freed += (int) archive.purgeSegments(r.id, newStart);
+            }
+        }
+        return freed;
+    }
+
+    /** The newest journal recording (-1 if none). */
+    public static long recordingOf(AeronArchive archive) {
+        long[] found = {-1};
+        archive.listRecordingsForUri(0, Integer.MAX_VALUE, "aeron:ipc", STREAM_ID,
+                (cs, corr, id, startTs, stopTs, start, stop, initialTermId, segLen, termLen, mtu, session, stream,
+                 stripped, original, source) -> found[0] = Math.max(found[0], id));
+        return found[0];
     }
 
     /** Decodes a record; {@code body} gets the JSON. */

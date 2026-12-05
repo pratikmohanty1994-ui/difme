@@ -49,6 +49,26 @@ class TradeJournalTest {
         }
     }
 
+    @Test
+    void purgesOnlyWhatTheDatabaseHolds() throws Exception {
+        Path dir = Files.createTempDirectory("difme-journal-purge");
+        String url = "jdbc:h2:mem:purge;MODE=PostgreSQL;DB_CLOSE_DELAY=-1";
+        String big = "{\"pad\":\"" + "x".repeat(60_000) + "\"}";
+        try (MediaDriver driver = MediaDriver.launchEmbedded(new MediaDriver.Context().threadingMode(ThreadingMode.SHARED)
+                .dirDeleteOnStart(true).dirDeleteOnShutdown(true));
+             TradeJournal j = TradeJournal.launch(driver.aeronDirectoryName(), dir.toFile())) {
+            for (int i = 0; i < 300; i++) assertTrue(j.append("award", i, i, big) > 0);   // ~18 MiB: two segments
+            try (AeronArchive a = TradeJournal.connect(driver.aeronDirectoryName())) {
+                long rec = TradeJournal.recordingOf(a);
+                assertEquals(0, TradeJournal.purge(a, rec, 0, 0), "nothing projected, nothing purged");
+                project(driver.aeronDirectoryName(), url, 300);
+                assertEquals(0, TradeJournal.purge(a, rec, j.position(), 8L << 20), "the kept tail reaches into segment 0");
+                assertEquals(1, TradeJournal.purge(a, rec, j.position(), 0));
+                assertEquals(TradeJournal.SEGMENT_LENGTH, a.getStartPosition(rec));
+            }
+        }
+    }
+
     /** Runs a projector until the table holds {@code rows} rows; returns their recording id. */
     private static long project(String aeronDir, String url, int rows) throws Exception {
         try (AeronArchive archive = TradeJournal.connect(aeronDir);

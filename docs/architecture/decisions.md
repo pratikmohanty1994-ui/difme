@@ -1464,8 +1464,11 @@ fulfilment and return to its own Aeron Archive recording first (`TradeJournal`, 
 extended across restarts; each record once per version), and `TradeProjector` replays it into `exchange_trade`, keyed
 by (recording, position), batched and `ON CONFLICT DO NOTHING` (`JdbcTradeProjection`); a finished recording is
 replayed to its end, then the next. Test: `TradeJournalTest` (two records, a restart that extends the recording, a
-fresh projector writing only the new one); exchange-svc's suite runs with the journal on. Not yet: day-partitioned
-report tables, retention on the trade journal, and retiring `StateStore`'s write-behind for exchange records (it still
+fresh projector writing only the new one); exchange-svc's suite runs with the journal on. Retention (built the same day):
+every 10 minutes exchange-svc purges the journal's 16 MiB segment files below what the table has committed, keeping a
+256 MiB tail (`difme.exchange.journal.keep-mb`), and deletes older recordings once projected to their end; nothing not
+yet in the database is purged (`TradeJournalTest.purgesOnlyWhatTheDatabaseHolds`). Not yet: day-partitioned
+report tables, and retiring `StateStore`'s write-behind for exchange records (it still
 writes the same records, so reads on restart come from it).
 
 **Cluster-verify 2026-12-05 (run on 268e6cae)**: exchange-svc crash-looped with SIGBUS in the media driver: its

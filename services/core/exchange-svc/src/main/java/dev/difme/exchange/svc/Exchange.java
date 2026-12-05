@@ -176,6 +176,8 @@ public class Exchange {
     @ConfigProperty(name = "difme.exchange.store.flush-ms", defaultValue = "50") long storeFlushMs;
     // ADR-033: the trade journal (awards and fills, journal-first in an Aeron Archive recording) and its projector
     @ConfigProperty(name = "difme.exchange.journal.dir") java.util.Optional<String> journalDir;
+    @ConfigProperty(name = "difme.exchange.journal.keep-mb", defaultValue = "256") long journalKeepMb;
+    @ConfigProperty(name = "difme.exchange.journal.prune-minutes", defaultValue = "10") long journalPruneMinutes;
     private dev.difme.exchange.matching.TradeJournal journal;
     /** (kind, auction) -> the record last journaled, so a re-save of an unchanged record is not journaled again. */
     private final Map<String, Object> journaled = Collections.synchronizedMap(new LinkedHashMap<>(1024, 0.75f, false) {
@@ -571,6 +573,20 @@ public class Exchange {
                 org.agrona.concurrent.AgentRunner.startOnThread(runner);
                 var r = runner;
                 beforeStop(() -> { r.close(); try { sink.close(); } catch (java.sql.SQLException ignored) { } archive.close(); });
+                // retention: only what the database already holds, keeping a tail (difme.exchange.journal.keep-mb)
+                var pruner = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(
+                        t -> Thread.ofPlatform().daemon().name("trade-journal-prune").unstarted(t));
+                pruner.scheduleWithFixedDelay(() -> {
+                    long[] stored = sink.committed();
+                    if (stored[0] < 0) return;
+                    try (var a = dev.difme.exchange.matching.TradeJournal.connect(aeronDirectory())) {
+                        int freed = dev.difme.exchange.matching.TradeJournal.purge(a, stored[0], stored[1], journalKeepMb << 20);
+                        if (freed > 0) LOG.infof("trade journal: %d segment(s)/recording(s) purged below %d/%d", freed, stored[0], stored[1]);
+                    } catch (RuntimeException e) {
+                        LOG.warnf("trade journal not pruned: %s", e.toString());
+                    }
+                }, journalPruneMinutes, journalPruneMinutes, java.util.concurrent.TimeUnit.MINUTES);
+                beforeStop(pruner::shutdownNow);
             } catch (java.sql.SQLException e) {
                 LOG.warnf("trade projector not started (the journal keeps every record): %s", e.getMessage());
             }

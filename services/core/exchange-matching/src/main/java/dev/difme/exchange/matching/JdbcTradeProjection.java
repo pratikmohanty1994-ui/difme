@@ -28,6 +28,7 @@ public final class JdbcTradeProjection implements TradeProjector.Sink, AutoClose
     private final int batch;
     private int pending;
     private long[] last;
+    private volatile long[] committed;   // what the table holds for sure: the journal's retention reads this
     private long written, failures;
 
     public JdbcTradeProjection(String url, String user, String password, int batch) throws SQLException {
@@ -38,7 +39,7 @@ public final class JdbcTradeProjection implements TradeProjector.Sink, AutoClose
         }
         conn.setAutoCommit(false);
         insert = conn.prepareStatement(INSERT);
-        last = stored();
+        last = committed = stored();
     }
 
     private long[] stored() throws SQLException {
@@ -79,6 +80,7 @@ public final class JdbcTradeProjection implements TradeProjector.Sink, AutoClose
             conn.commit();
             written += pending;
             pending = 0;
+            committed = last;
         } catch (SQLException e) {
             failures++;
             pending = 0;
@@ -92,6 +94,9 @@ public final class JdbcTradeProjection implements TradeProjector.Sink, AutoClose
             throw new IllegalStateException("trade projection flush failed", e);
         }
     }
+
+    /** The newest (recording, position) committed; retention never purges past it. */
+    public long[] committed() { return committed; }
 
     public long written() { return written; }
 
