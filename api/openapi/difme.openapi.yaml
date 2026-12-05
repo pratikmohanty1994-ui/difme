@@ -374,7 +374,7 @@ paths:
       responses:
         "200": { description: Fulfilled, content: { application/json: { schema: { $ref: "#/components/schemas/ServiceRequestView" } } } }
         "400": { $ref: "#/components/responses/ExchangeError" }
-        "404": { description: Simulated parties are off, or no such request }
+        "404": { description: "Simulated parties are off, or no such request" }
         "422": { description: Proof rejected, content: { application/json: { schema: { $ref: "#/components/schemas/ServiceRequestView" } } } }
   /v1/exchange/services/{pack}/providers/{providerId}:
     get:
