@@ -18,4 +18,4 @@ spec:
     - fromEndpoints:
         - matchExpressions:
             - { key: "k8s:io.cilium.k8s.namespace.labels.difme/workload-type", operator: Exists }
-            - { key: "k8s:io.kubernetes.pod.namespace", operator: NotIn, values: [card-network, rails, agent-psp, observability, istio-system] }
+            - { key: "k8s:io.kubernetes.pod.namespace", operator: NotIn, values: [card-network, rails, agent-psp, acquirer, merchant, core-platform, observability, istio-system] }

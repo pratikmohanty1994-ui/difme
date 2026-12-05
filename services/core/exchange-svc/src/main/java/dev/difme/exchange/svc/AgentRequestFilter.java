@@ -35,7 +35,7 @@ public class AgentRequestFilter implements ContainerRequestFilter {
     private static final Logger LOG = Logger.getLogger(AgentRequestFilter.class);
     private static final ObjectMapper JSON = new ObjectMapper();
 
-    @ConfigProperty(name = "difme.agents.key-directory", defaultValue = "http://scheme-sim.rails.svc:8080/.well-known/http-message-signatures-directory")
+    @ConfigProperty(name = "difme.agents.key-directory", defaultValue = "http://scheme-sim.card-network.svc:8080/.well-known/http-message-signatures-directory")
     String directoryUrl;
 
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();

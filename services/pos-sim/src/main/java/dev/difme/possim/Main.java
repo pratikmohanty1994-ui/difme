@@ -35,8 +35,8 @@ public final class Main {
                 if (ca == null || ca.isBlank()) Thread.sleep(2000);
             }
         }
-        PosSim sim = new PosSim(env.getOrDefault("DEVICE_HSM_URL", "http://pos-sim-hsm:8080"), env.getOrDefault("ACQUIRER_URL", "http://iso-adapter.rails.svc:8080"),
-                env.getOrDefault("ACQUIRER_HSM_URL", "http://acquirer-hsm.rails.svc:8080"), PosSim.caKey(ca),
+        PosSim sim = new PosSim(env.getOrDefault("DEVICE_HSM_URL", "http://pos-sim-hsm:8080"), env.getOrDefault("ACQUIRER_URL", "http://iso-adapter.acquirer.svc:8080"),
+                env.getOrDefault("ACQUIRER_HSM_URL", "http://hsm-acquirer.acquirer.svc:8700"), PosSim.caKey(ca),
                 env.getOrDefault("TERMINAL_KSN_BASE", "FFFF000100000001"));
         HttpServer s = serve(sim, env.get("ISSUER_HSM_URL"), env.getOrDefault("HTTP_LISTEN", "0.0.0.0:8080"));
         System.out.println("pos-sim on " + s.getAddress());

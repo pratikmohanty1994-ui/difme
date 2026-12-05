@@ -1287,8 +1287,11 @@ Trustee's KBS callers, dev secrets (an entity holds its own copy of what it shar
 rules each entity namespace has a Cilium fence (`entity-callers`, `ingressDeny`): every DIFME namespace other than its
 callers is refused at the network layer (deny wins over the Kyverno default-deny's DIFME-wide allow; SNAT-ed ambient
 probes carry no namespace label and pass). Still open: Hyperswitch (the acquirer's PSP) is in `rails` (its OpenBao
-agent injection and PH-EE wiring move with it), and `rails` itself has no caller fence yet (almost every entity calls
-it); first cluster run pending.
+agent injection and PH-EE wiring move with it); first cluster run pending. `rails` (the issuer bank and the hub) has its
+own fence too (2026-12-05, in `card-security`): agent-psp, card-network, core-platform, merchant, mojaloop and the edge
+(`ingress-system`, the back-office card route) may call it. Drawing it found the card-network fence missing acquirer
+(ISO 8583, 3DS DS, zone key), merchant (EMV CA certificate, agent key directory) and core-platform (exchange-svc reads
+the agent key directory, whose default still named `scheme-sim.rails`); all fixed.
 
 ## ADR-032 — Buying partners bid over FIX, OME's matching runs on Aeron (owner 2026-12-05)
 ADR-018 chose Aeron for the SBBA matching engine, but only Agrona's in-process ring was built, and buying partners bid

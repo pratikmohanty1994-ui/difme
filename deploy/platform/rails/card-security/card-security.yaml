@@ -273,3 +273,19 @@ spec:
         - operation: { methods: ["GET"], paths: ["/v1/cards/*"], notPaths: ["*/dcvv2"] }
         - operation: { methods: ["PUT"], paths: ["/v1/cards/*/status", "/v1/cards/*/agent-controls"] }
         - operation: { methods: ["POST"], paths: ["/v1/cards/*/scripts", "/v1/cards/*/statements"] }
+---
+# ADR-031 rule 4 for what is left in rails (the issuer bank: card-issuer, ACS, its security modules, Fineract, PH-EE,
+# Hyperswitch, ntfy): only the namespaces that call into it may open connections, as for every entity namespace
+# (deploy/platform/card-network/card-network/entity.yaml). Callers: agent-psp (ntfy), card-network (card-issuer, ACS),
+# core-platform (PH-EE channel, Fineract, Hyperswitch), merchant (Hyperswitch, issuer hsm), mojaloop (the DFSP
+# connector), ingress-system (the back-office card route).
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: { name: entity-callers }
+spec:
+  endpointSelector: {}
+  ingressDeny:
+    - fromEndpoints:
+        - matchExpressions:
+            - { key: "k8s:io.cilium.k8s.namespace.labels.difme/workload-type", operator: Exists }
+            - { key: "k8s:io.kubernetes.pod.namespace", operator: NotIn, values: [rails, agent-psp, card-network, core-platform, merchant, mojaloop, ingress-system, observability, istio-system] }
