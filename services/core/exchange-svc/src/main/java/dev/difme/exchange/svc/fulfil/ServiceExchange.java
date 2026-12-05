@@ -90,6 +90,13 @@ public final class ServiceExchange {
     private volatile Listener listener = Listener.NONE;
 
     public ServiceExchange(List<VerticalPack> packs, EscrowPort escrow, ProviderPort providers, Function<String, PublicKey> keys, LongSupplier clock) {
+        this(packs, escrow, providers, keys, clock, 0);
+    }
+
+    /** @param windowOverrideMs every pack's quote window when > 0 (tests: HTTP round trips on a cold JVM exceed 50 ms) */
+    public ServiceExchange(List<VerticalPack> packs, EscrowPort escrow, ProviderPort providers, Function<String, PublicKey> keys, LongSupplier clock,
+                           long windowOverrideMs) {
+        this.windowOverrideMs = windowOverrideMs;
         for (VerticalPack p : packs) {
             if (Verifiers.of(p.id()) == null) throw new IllegalStateException("pack " + p.id() + " has no fulfilment verifier");
             this.packs.put(p.id(), p);
@@ -99,6 +106,8 @@ public final class ServiceExchange {
         this.keys = keys;
         this.clock = clock;
     }
+
+    private final long windowOverrideMs;
 
     public java.util.Set<String> packs() { return packs.keySet(); }
 
@@ -141,7 +150,8 @@ public final class ServiceExchange {
         facts.putIfAbsent("minRiskScore", 850.0);
         List<Finding> findings = p.rules().evaluate("request_eligibility", facts);
         long id = ids.incrementAndGet();
-        Entry e = new Entry(id, packId, r, clock.getAsLong() + p.windowNanos() / 1_000_000L, findings);
+        long windowMs = windowOverrideMs > 0 ? windowOverrideMs : p.windowNanos() / 1_000_000L;
+        Entry e = new Entry(id, packId, r, clock.getAsLong() + windowMs, findings);
         if (!PackRules.allowed(findings)) e.state = State.FAILED;
         requests.put(id, e);
         save(e);

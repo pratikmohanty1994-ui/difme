@@ -44,11 +44,13 @@ import uk.co.real_logic.artio.util.MutableAsciiBuffer;
 @TestProfile(FixGatewayTest.WithFix.class)
 class FixGatewayTest {
     static final int PORT = 19878;
+    static final String ARCHIVE_DIR = System.getProperty("java.io.tmpdir") + "/difme-fix-archive-" + ProcessHandle.current().pid();
 
     public static class WithFix implements QuarkusTestProfile {
         @Override
         public Map<String, String> getConfigOverrides() {
-            return Map.of("difme.exchange.fix.port", Integer.toString(PORT), "difme.exchange.window-override-ms", "3000");
+            return Map.of("difme.exchange.fix.port", Integer.toString(PORT), "difme.exchange.window-override-ms", "3000",
+                    "difme.exchange.fix.archive-dir", ARCHIVE_DIR);
         }
     }
 
@@ -168,6 +170,33 @@ class FixGatewayTest {
         pollUntil(() -> s.trySend(q) > 0, "quote sent");
     }
 
+    @jakarta.inject.Inject dev.difme.exchange.svc.Exchange exchange;
+
+    /** Every FIX message in the gateway's archive (inbound and outbound library streams), as text. */
+    java.util.List<String> scanMessageLog() {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        long end = System.currentTimeMillis() + 10_000;
+        while (System.currentTimeMillis() < end) {
+            out.clear();
+            var cfg = new uk.co.real_logic.artio.engine.logger.FixArchiveScanner.Configuration()
+                    .aeronDirectoryName(exchange.aeronDirectory())
+                    .idleStrategy(new org.agrona.concurrent.BackoffIdleStrategy())
+                    .archiveContext(new io.aeron.archive.client.AeronArchive.Context()
+                            .controlRequestChannel(dev.difme.exchange.svc.fix.FixGateway.ARCHIVE_CONTROL)
+                            .controlResponseChannel(dev.difme.exchange.svc.fix.FixGateway.ARCHIVE_CONTROL));
+            var streams = new org.agrona.collections.IntHashSet();
+            streams.add(uk.co.real_logic.artio.CommonConfiguration.DEFAULT_INBOUND_LIBRARY_STREAM);
+            streams.add(uk.co.real_logic.artio.CommonConfiguration.DEFAULT_OUTBOUND_LIBRARY_STREAM);
+            try (var scanner = new uk.co.real_logic.artio.engine.logger.FixArchiveScanner(cfg)) {
+                scanner.scan("aeron:ipc", streams, (decoder, buffer, offset, length, header) ->
+                        out.add(buffer.getStringWithoutLengthAscii(offset, length)), null, false,
+                        uk.co.real_logic.artio.engine.EngineConfiguration.DEFAULT_ARCHIVE_SCANNER_STREAM);
+            }
+            if (out.stream().anyMatch(m -> m.contains("\u000135=AI\u0001"))) break;   // recordings catch up asynchronously
+        }
+        return out;
+    }
+
     @Test
     void aPartnerQuotesOverFixAndLearnsItWon() {
         long mine = mandate("bp-fix-1");
@@ -213,6 +242,14 @@ class FixGatewayTest {
         assertEquals(1, outcome.rank());
         given().get("/v1/exchange/auctions/" + auction).then().statusCode(200)
                 .body("award.winner.askMinor", org.hamcrest.Matchers.equalTo(60_000));
+
+        // The FIX message log: the archive holds the session's messages both ways, read back with Artio's scanner.
+        java.util.List<String> logged = scanMessageLog();
+        assertTrue(logged.stream().anyMatch(m -> m.contains("\u000135=R\u0001") && m.contains("\u0001131=" + auction + "\u0001")),
+                "the QuoteRequest sent is in the log");
+        assertTrue(logged.stream().anyMatch(m -> m.contains("\u000135=S\u0001") && m.contains("\u0001117=q-1\u0001")),
+                "the partner's quote received is in the log");
+        assertTrue(logged.stream().anyMatch(m -> m.contains("\u000135=AI\u0001")), "the status reports sent are in the log");
 
         // Logged off: OME bids its standing mandate again.
         session.logoutAndDisconnect();

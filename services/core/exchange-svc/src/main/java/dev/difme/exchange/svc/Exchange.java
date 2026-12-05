@@ -356,7 +356,7 @@ public class Exchange {
             }
         }
         services = new dev.difme.exchange.svc.fulfil.ServiceExchange(servicePacks, rails.escrow, rails.providers, partyKeys::get,
-                System::currentTimeMillis);
+                System::currentTimeMillis, windowOverrideMs);
         if (store.enabled()) restoreServices();
         for (String id : packIds) {
             VerticalPack pack;

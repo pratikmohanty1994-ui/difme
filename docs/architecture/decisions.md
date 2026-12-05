@@ -1316,6 +1316,11 @@ over HTTP/JSON (`POST /v1/exchange/auctions/{id}/bids`). Owner: buying partners 
    members, the leader killed mid-auction, the elected follower closes it with the same ranking), and
    `ClusterTransportTest` (exchange-svc's auction on a real member: the in-process engine's award and evidence).
    Open: the first cluster run with `exchange-engine`; archive retention (purging log older than the last snapshot).
+   **FIX message log (built 2026-12-05).** With `difme.exchange.fix.archive-dir` set, exchange-svc starts an Aeron
+   Archive on its own media driver (control over IPC only) and Artio records every inbound and outbound FIX message
+   into it; the deployment keeps it on a 2 GiB claim (`exchange-svc-fix-log`), so it survives restarts. Read back with
+   Artio's `FixArchiveScanner` / `FixArchivePrinter`. `FixGatewayTest` reads the QuoteRequest sent, the partner's Quote
+   and the status reports back from the archive. Open: retention of the message log.
 
 **Not changed:** the auction itself (`BidBook` scoring, 50 ms window, hot backups), the evidence chain, payments.
 

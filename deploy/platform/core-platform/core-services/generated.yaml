@@ -462,6 +462,8 @@ spec:
           value: jdbc:postgresql://yb-tservers.database-tier.svc:5433/difme
         - name: DIFME_EXCHANGE_FIX_PORT
           value: '9878'
+        - name: DIFME_EXCHANGE_FIX_ARCHIVE_DIR
+          value: /var/lib/difme-fix/archive
         - name: POD_IP
           valueFrom:
             fieldRef:
@@ -485,9 +487,9 @@ spec:
         resources:
           requests:
             cpu: 50m
-            memory: 320Mi
+            memory: 352Mi
           limits:
-            memory: 320Mi
+            memory: 352Mi
         envFrom:
         - configMapRef:
             name: exchange-evidence
@@ -504,6 +506,10 @@ spec:
         - name: openbao-sa
           mountPath: /var/run/secrets/openbao-sa
           readOnly: true
+        - name: fix-log
+          mountPath: /var/lib/difme-fix
+      securityContext:
+        fsGroup: 185
       volumes:
       - name: tmp
         emptyDir:
@@ -515,6 +521,9 @@ spec:
               audience: vault
               expirationSeconds: 3600
               path: token
+      - name: fix-log
+        persistentVolumeClaim:
+          claimName: exchange-svc-fix-log
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -543,3 +552,14 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: exchange-svc
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: exchange-svc-fix-log
+spec:
+  accessModes:
+  - ReadWriteOnce
+  resources:
+    requests:
+      storage: 2Gi

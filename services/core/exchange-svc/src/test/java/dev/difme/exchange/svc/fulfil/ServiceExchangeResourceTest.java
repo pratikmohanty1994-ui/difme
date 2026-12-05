@@ -12,7 +12,16 @@ import org.junit.jupiter.api.Test;
 
 /** FR-07 over HTTP: request -> quotes -> award -> execute -> the simulated attestation service and provider sign the proof. */
 @QuarkusTest
+@io.quarkus.test.junit.TestProfile(ServiceExchangeResourceTest.LongWindow.class)
 class ServiceExchangeResourceTest {
+    /** The packs' 50 ms quote window is shorter than two HTTP round trips on a busy test JVM. */
+    public static class LongWindow implements io.quarkus.test.junit.QuarkusTestProfile {
+        @Override
+        public Map<String, String> getConfigOverrides() {
+            return Map.of("difme.exchange.window-override-ms", "1500");
+        }
+    }
+
     static final String H = "a".repeat(64), R = "b".repeat(64), M = "c".repeat(96);
 
     @Test

@@ -71,6 +71,13 @@ public class FixGateway {
     @ConfigProperty(name = "difme.exchange.fix.comp-id", defaultValue = "DIFME-OME") String compId;
     /** Artio's session index files (sequence numbers, session ids); FIX messages themselves are not logged yet. */
     @ConfigProperty(name = "difme.exchange.fix.log-dir", defaultValue = "/tmp/difme-fix") String logDir;
+    /**
+     * The FIX message log (ADR-032): when set, an Aeron Archive on this service's media driver records every inbound
+     * and outbound FIX message here (Artio's own logging), kept across restarts; read with Artio's FixArchiveScanner /
+     * FixArchivePrinter. Empty: no message log.
+     */
+    @ConfigProperty(name = "difme.exchange.fix.archive-dir") java.util.Optional<String> archiveDir;
+    private io.aeron.archive.Archive archive;
 
     @Inject Exchange exchange;
     @Inject BidAdmission admission;
@@ -106,6 +113,8 @@ public class FixGateway {
     private final MutableAsciiBuffer ascii = new MutableAsciiBuffer();
     private final UtcTimestampEncoder time = new UtcTimestampEncoder();
     private FixLibrary library;
+    /** The archive's control channel: IPC on this service's media driver only (no network control endpoint). */
+    public static final String ARCHIVE_CONTROL = "aeron:ipc?term-length=64k";
 
     @PostConstruct
     void start() {
@@ -130,6 +139,18 @@ public class FixGateway {
                     return ok;
                 });
         ec.aeronContext().aeronDirectoryName(aeronDir);
+        archiveDir.filter(d -> !d.isBlank()).ifPresent(dir -> {
+            archive = io.aeron.archive.Archive.launch(new io.aeron.archive.Archive.Context().aeronDirectoryName(aeronDir)
+                    .archiveDir(new java.io.File(dir)).controlChannelEnabled(false).localControlChannel(ARCHIVE_CONTROL)
+                    .replicationChannel("aeron:udp?endpoint=localhost:0").recordingEventsEnabled(false)
+                    .threadingMode(io.aeron.archive.ArchiveThreadingMode.SHARED)
+                    .archiveClientContext(new io.aeron.archive.client.AeronArchive.Context().controlResponseChannel(ARCHIVE_CONTROL))
+                    .idleStrategySupplier(() -> new BackoffIdleStrategy(100, 10, 1_000, 1_000_000)));
+            ec.logInboundMessages(true).logOutboundMessages(true);
+            ec.aeronArchiveContext().aeronDirectoryName(aeronDir).controlRequestChannel(ARCHIVE_CONTROL)
+                    .controlRequestStreamId(archive.context().localControlStreamId()).controlResponseChannel(ARCHIVE_CONTROL);
+            LOG.infof("FIX message log: Aeron Archive in %s", dir);
+        });
         engine = FixEngine.launch(ec);
         exchange.addAuctionListener(new Exchange.AuctionListener() {
             @Override
@@ -180,6 +201,12 @@ public class FixGateway {
     void stop() {
         if (runner != null) runner.close();
         if (engine != null) engine.close();
+        if (archive != null) archive.close();   // after the engine: its recordings stop first
+    }
+
+    /** The archive directory when the FIX message log is on. */
+    public java.util.Optional<String> messageLogDir() {
+        return archive == null ? java.util.Optional.empty() : archiveDir;
     }
 
     public boolean enabled() {
