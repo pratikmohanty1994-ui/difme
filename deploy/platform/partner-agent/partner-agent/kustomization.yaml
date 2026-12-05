@@ -1,0 +1,2 @@
+resources: [entity.yaml, partner-agent.yaml]
+namespace: partner-agent

@@ -50,6 +50,7 @@ mlflow
 ml-idle-scaling
 scheme-sim
 loan-origination
+partner-agent
 card-security
 fineract
 hyperswitch

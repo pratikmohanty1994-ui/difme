@@ -166,7 +166,7 @@ spec:
   action: ALLOW
   rules:
     - from: [{ source: { principals: ["difme.local/ns/rails/sa/hsm", "difme.local/ns/security/sa/notary",
-                                      "difme.local/ns/rails/sa/hsm-agentpsp", "difme.local/ns/rails/sa/hsm-partneragent",
+                                      "difme.local/ns/rails/sa/hsm-agentpsp", "difme.local/ns/partner-agent/sa/hsm-partneragent",
                                       "difme.local/ns/rails/sa/hsm-payeefsp", "difme.local/ns/rails/sa/hsm-acquirer",
                                       "difme.local/ns/rails/sa/hsm-possim", "difme.local/ns/rails/sa/hsm-issuervault",
                                       "difme.local/ns/rails/sa/hsm-network", "difme.local/ns/rails/sa/hsm-difmefsp"] } }]

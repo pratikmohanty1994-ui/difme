@@ -256,7 +256,7 @@
     "hsm-partneragent"
    ],
    "bound_service_account_namespaces": [
-    "rails"
+    "partner-agent"
    ],
    "token_policies": [
     "hsm-partneragent-bootstrap"

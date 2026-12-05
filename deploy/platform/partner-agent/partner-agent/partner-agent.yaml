@@ -1,0 +1,123 @@
+# The buying partners' agents hosted inside DIFME (closed loop; ADR-031, services/scheme-sim cmd/partner-agent): one
+# agent identity per partner at the agent PSP, each with its own autonomous mandate; the agents' PSP keys are sealed by
+# the security module (partner-agent-vault, reachable only by this service account). OME (exchange-svc) asks it for one
+# credential per awarded purchase and never holds a partner agent's key. In production a partner runs its own agent
+# (open loop) and OME sends it the purchase order instead. State in memory (development and verification).
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: partner-agent }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: partner-agent, labels: { app: partner-agent } }
+spec:
+  replicas: 1                       # the partners' agents live in this process
+  selector: { matchLabels: { app: partner-agent } }
+  template:
+    metadata: { labels: { app: partner-agent, difme/team: rails, business.metric: agent-payments } }
+    spec:
+      serviceAccountName: partner-agent
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: partner-agent
+          image: ghcr.io/pratikmohanty1994-ui/difme-scheme-sim:0.1.0
+          command: [/usr/local/bin/partner-agent]
+          env:
+            - { name: AGENT_PSP_URL, value: "http://agent-psp.rails.svc:8080" }   # the agent PSP (another entity)
+            - { name: HSM_URL, value: "http://hsm-partneragent.partner-agent.svc:8700" }   # its own security module (ADR-031)
+            - { name: PARTNER_APP_TOKEN, valueFrom: { secretKeyRef: { name: partner-agent, key: partner-app-token } } }
+          ports: [{ name: http, containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 10 }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { memory: 64Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: partner-agent }
+spec:
+  selector: { app: partner-agent }
+  ports: [{ name: http, port: 8080 }]
+---
+# Callers (ADR-031 rule 4): only OME (exchange-svc in core-platform) reaches the partners' agents through the mesh; the
+# partner apps' calls (enrol, mandate) also need PARTNER_APP_TOKEN. Port-forwards (the cluster check, a partner's
+# browser in development) do not pass through ztunnel, like card-issuer's.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: partner-agent-callers }
+spec:
+  selector: { matchLabels: { app: partner-agent } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/core-platform/sa/exchange-svc"] } }]
+      to: [{ operation: { ports: ["8080"] } }]
+---
+# the buying partners' agents (ADR-031): the key that seals their agent PSP keys
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: hsm-partneragent }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: hsm-partneragent, labels: { app: hsm-partneragent } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: hsm-partneragent } }
+  template:
+    metadata: { labels: { app: hsm-partneragent, difme/team: rails, business.metric: security-module } }
+    spec:
+      serviceAccountName: hsm-partneragent
+      securityContext: { runAsNonRoot: true, runAsUser: 185, runAsGroup: 185, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: hsm
+          image: ghcr.io/pratikmohanty1994-ui/difme-hsm:0.1.0
+          env:
+            - { name: HSM_KBS_URL, value: "http://trustee-kbs.security.svc:8080" }
+            - { name: HSM_KBS_PREFIX, value: "difme/hsm-partneragent" }
+            - { name: HSM_TEE_SVN, value: "4" }          # emulated TEE: this instance's measurement registered in Trustee (dev)
+            - { name: HSM_TMPFS, value: /run/hsm }
+            - { name: HSM_BOOTSTRAP_OPENBAO, value: "http://openbao.security.svc:8200" }
+            - { name: HSM_BOOTSTRAP_ROLE, value: "hsm-partneragent-bootstrap" }
+            - { name: HSM_BOOTSTRAP_KEYS, value: "partner-agent-vault=AES/D0" }
+            - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70 -XX:+DisableAttachMechanism -XX:-CreateCoredumpOnCrash" }
+          ports: [{ name: http, containerPort: 8700 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8700 }, periodSeconds: 10 }
+          volumeMounts:
+            - { name: run, mountPath: /run/hsm }
+            - { name: tmp, mountPath: /tmp }
+            - { name: openbao-token, mountPath: /var/run/secrets/openbao, readOnly: true }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 10m, memory: 96Mi }, limits: { memory: 192Mi } }
+      volumes:
+        - { name: run, emptyDir: { medium: Memory, sizeLimit: 1Mi } }   # LMK never on disk
+        - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 16Mi } }
+        - name: openbao-token   # used only on the first start (create-only role hsm-partneragent-bootstrap)
+          projected: { sources: [{ serviceAccountToken: { audience: vault, expirationSeconds: 600, path: token } }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: hsm-partneragent, labels: { istio.io/use-waypoint: partner-agent-waypoint } }
+spec:
+  selector: { app: hsm-partneragent }
+  ports: [{ name: http, port: 8700 }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: hsm-partneragent-callers }
+spec:
+  targetRefs: [{ kind: Service, group: "", name: hsm-partneragent }]
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/partner-agent/sa/partner-agent"] } }]
+      to: [{ operation: { methods: ["POST"], paths: ["/v1/partner-agent/seal", "/v1/partner-agent/open"] } }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: hsm-partneragent-pods }
+spec:
+  selector: { matchLabels: { app: hsm-partneragent } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/partner-agent/sa/partner-agent-waypoint"] } }]
+      to: [{ operation: { ports: ["8700"] } }]

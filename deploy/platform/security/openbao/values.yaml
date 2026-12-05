@@ -195,7 +195,7 @@ server:
             path = "auth/kubernetes/role/hsm-partneragent-bootstrap"
             data = {
               bound_service_account_names = ["hsm-partneragent"]
-              bound_service_account_namespaces = ["rails"]
+              bound_service_account_namespaces = ["partner-agent"]
               audience = "vault"
               token_policies = ["hsm-partneragent-bootstrap"]
               token_ttl = "5m"

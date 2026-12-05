@@ -54,7 +54,7 @@ spec:
   selector: { matchLabels: { app: agent-psp } }
   action: ALLOW
   rules:
-    - from: [{ source: { principals: ["difme.local/ns/rails/sa/partner-agent"] } }]
+    - from: [{ source: { principals: ["difme.local/ns/partner-agent/sa/partner-agent"] } }]
       to: [{ operation: { ports: ["8080"] } }]
 ---
 # ntfy (open source, Apache-2.0 / GPL-2.0, self-hosted): push to cardholders' phones (ntfy or UnifiedPush app,
