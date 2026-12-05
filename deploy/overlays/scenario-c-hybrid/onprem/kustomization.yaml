@@ -38,6 +38,7 @@ resources:
 - ../../../../deploy/argocd/apps/db-init.yaml
 - ../../../../deploy/argocd/apps/temporal.yaml
 - ../../../../deploy/argocd/apps/flagd.yaml
+- ../../../../deploy/argocd/apps/exchange-engine.yaml
 - ../../../../deploy/argocd/apps/core-services.yaml
 - ../../../../deploy/argocd/apps/strimzi.yaml
 - ../../../../deploy/argocd/apps/kafka.yaml
