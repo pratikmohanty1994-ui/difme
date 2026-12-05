@@ -9,7 +9,7 @@ OME must not have placed a resting bid for the partner while it was logged on.
 The vertical's batch window is 50 ms; a port-forward round trip doesn't fit in it, so the check widens it to 1000 ms
 through the operator settings API for its own auction and puts the old settings back at the end.
 
-usage: fix-check.py --exchange http://127.0.0.1:18389 --fix 127.0.0.1:19878
+usage: fix-check.py --exchange http://127.0.0.1:18389 --fix 127.0.0.1:19878 [--tls-ca ca.crt --sni fix.difme.local]
 """
 import argparse
 import json
@@ -38,8 +38,10 @@ def http(method, url, body=None):
 
 
 class Fix:
-    def __init__(self, host, port, sender, target):
+    def __init__(self, host, port, sender, target, tls=None):
         self.sock = socket.create_connection((host, port), timeout=10)
+        if tls:   # (ssl.SSLContext, server name): FIX over TLS through the edge gateway (ADR-032)
+            self.sock = tls[0].wrap_socket(self.sock, server_hostname=tls[1])
         self.sender, self.target, self.seq, self.buf = sender, target, 1, b""
 
     def send(self, msg_type, fields):
@@ -98,8 +100,8 @@ class Fix:
             pass
 
 
-def logon(host, port, ref, password):
-    f = Fix(host, port, ref, "DIFME-OME")
+def logon(host, port, ref, password, tls=None):
+    f = Fix(host, port, ref, "DIFME-OME", tls)
     f.send("A", [("98", "0"), ("108", "30"), ("141", "Y"), ("553", ref), ("554", password)])
     return f, f.wait("A", 10)
 
@@ -133,7 +135,13 @@ def main():
     a = argparse.ArgumentParser()
     a.add_argument("--exchange", required=True)
     a.add_argument("--fix", required=True, help="host:port of the FIX gateway")
+    a.add_argument("--tls-ca", help="CA certificate file: connect with TLS (edge gateway listener `fix`)")
+    a.add_argument("--sni", default="fix.difme.local", help="TLS server name (with --tls-ca)")
     args = a.parse_args()
+    tls = None
+    if args.tls_ca:
+        import ssl
+        tls = (ssl.create_default_context(cafile=args.tls_ca), args.sni)
     ex = args.exchange.rstrip("/") + "/v1/exchange"
     host, port = args.fix.rsplit(":", 1)
     port = int(port)
@@ -163,14 +171,14 @@ def main():
             fails.append("mandate / FIX credentials")
             return 1
 
-        bad, ans = logon(host, port, ref, "wrong-password")
+        bad, ans = logon(host, port, ref, "wrong-password", tls)
         refused = ans is None or ans.get("35") != "A"
         print(f"  fix: wrong password -> {'refused' if refused else 'ACCEPTED'}")
         if not refused:
             fails.append("wrong password accepted")
         bad.close()
 
-        f, ans = logon(host, port, ref, cred["password"])
+        f, ans = logon(host, port, ref, cred["password"], tls)
         if not ans or ans.get("35") != "A":
             print(f"  fix: logon -> {ans}")
             fails.append("logon")

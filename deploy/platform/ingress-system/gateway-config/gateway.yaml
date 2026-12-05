@@ -31,5 +31,10 @@ spec:
     - { name: https, protocol: HTTPS, port: 443, hostname: "*.difme.local",
         tls: { mode: Terminate, certificateRefs: [{ name: difme-wildcard-tls }] },
         allowedRoutes: { namespaces: { from: All } } }
+    # ADR-032: buying partners' FIX 4.4 sessions over TLS. Artio has no TLS of its own, so the edge terminates it and
+    # forwards the plain FIX stream to exchange-svc (TCPRoute `fix-gateway`); inside the mesh it is ztunnel mTLS.
+    - { name: fix, protocol: TLS, port: 9878, hostname: fix.difme.local,
+        tls: { mode: Terminate, certificateRefs: [{ name: difme-wildcard-tls }] },
+        allowedRoutes: { namespaces: { from: All }, kinds: [{ kind: TCPRoute }] } }
     # QUIC/WebTransport direct path (PDF §4.3): UDP 4443 → Quinn hub, no L7 termination at the edge.
     - { name: quic, protocol: UDP, port: 4443, allowedRoutes: { namespaces: { from: All }, kinds: [{ kind: UDPRoute }] } }

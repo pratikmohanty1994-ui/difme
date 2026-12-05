@@ -1291,6 +1291,13 @@ over HTTP/JSON (`POST /v1/exchange/auctions/{id}/bids`). Owner: buying partners 
      withdrawal); while a partner is logged on, OME places no resting bid for its mandates (2026-11-20 decision) and
      sends it a QuoteRequest instead, its resting orders resume when it logs off; FIX messages are not yet kept (Artio
      message logging needs Aeron Archive: open, as is TLS; the credential hashes are persisted since 2026-12-05, `FixCredentialsTest`).
+   - **TLS** (built 2026-12-05): Artio has no TLS of its own, so partners connect to `fix.difme.local:9878` on the edge
+     Gateway (listener `fix`, protocol TLS, mode Terminate, the edge's `difme-wildcard-tls` certificate) and a TCPRoute
+     (`fix-gateway`, core-platform) forwards the plain FIX stream to exchange-svc:9878. `ci/fix-check.py --tls-ca`
+     runs the same partner flow through it in cluster-verify (informational until its first pass). Open: the edge
+     proxy pods are not enrolled in the ambient mesh, so whether the hop edge → exchange-svc passes core-platform's
+     STRICT mTLS is decided by that first cluster run (the same holds for the existing HTTPS routes); the edge
+     certificate key is a cert-manager Secret like the HTTPS listener's, not yet in the emulated TEE.
    Tests: `QuoteCodecTest`; `FixGatewayTest` (a real Artio initiator over TCP: wrong password refused, QuoteRequest with
    A, another partner's mandate refused, quote accepted, second quote refused, WON at close, resting bids again after
    logout); `ci/fix-check.py` (stdlib FIX client) passed against the production jar and runs in cluster-verify's core
