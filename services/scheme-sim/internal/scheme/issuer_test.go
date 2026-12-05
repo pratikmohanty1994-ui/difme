@@ -11,21 +11,22 @@ import (
 )
 
 type fakeIssuer struct {
-	got      []IssuerRequest
-	code     string
-	cleared  []string
-	reversed []string
-	icc      []string
-	refuse   bool // Clear answers like card-issuer refusing a chip cryptogram
-	down     bool
+	got       []IssuerRequest
+	code      string
+	cleared   []string
+	reversed  []string
+	icc       []string
+	refuse    bool   // Clear answers like card-issuer refusing a chip cryptogram
+	answerICC string // field 55 of the issuer's answer
+	down      bool
 }
 
-func (f *fakeIssuer) Authorise(_ context.Context, r IssuerRequest) (string, string, error) {
+func (f *fakeIssuer) Authorise(_ context.Context, r IssuerRequest) (IssuerAnswer, error) {
 	if f.down {
-		return "", "", errors.New("down")
+		return IssuerAnswer{}, errors.New("down")
 	}
 	f.got = append(f.got, r)
-	return f.code, fmt.Sprintf("auth-%d", len(f.got)), nil
+	return IssuerAnswer{Code: f.code, ID: fmt.Sprintf("auth-%d", len(f.got)), ICC: f.answerICC}, nil
 }
 func (f *fakeIssuer) Clear(_ context.Context, id string, _ int64, icc string) error {
 	f.icc = append(f.icc, icc)

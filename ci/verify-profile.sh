@@ -329,6 +329,18 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
       --origin http://acs.difme.local:18310 --origin http://3ds.difme.local:18311 2>&1 | cut -c1-400
     kill $p1 $p2 $p3 $p4 2>/dev/null
   fi
+  # ADR-026 (informational until it has passed once): card-present authorisations through the acquirer. A foreign ARQC
+  # and a wrong track 2 CVV are declined by card-issuer for those reasons; issuer scripts queue. Genuine ARQCs/ARPCs
+  # are proven by the live tests (card-present workflow): the cluster's chip keys never leave the module.
+  if kubectl -n rails get deploy card-issuer iso-adapter >/dev/null 2>&1; then
+    kubectl -n rails port-forward svc/card-issuer 18321:8080 >/dev/null 2>&1 & cp1=$!
+    kubectl -n rails port-forward svc/iso-adapter 18285:8080 >/dev/null 2>&1 & cp2=$!
+    sleep 4
+    timeout 180 python3 ci/card-present-check.py --card-issuer http://127.0.0.1:18321 --acquirer http://127.0.0.1:18285 \
+      --issuer-logs "kubectl -n rails logs deploy/card-issuer --since=10m" 2>&1 | cut -c1-300
+    kubectl -n rails logs deploy/hsm --tail=400 2>/dev/null | grep -E "key (imk-dcvv|zpk-acq)" | sed 's/^/  card-present: /' | cut -c1-200
+    kill $cp1 $cp2 2>/dev/null
+  fi
   # D3 (d/e): a cross-bank payment through the Mojaloop switch to the other bank.
   if kubectl -n rails get deploy mojaloop-switch payeefsp-sdk >/dev/null 2>&1; then
     # Gating since run 44 (it has passed on every run since 20): a failed cross-bank payment fails the profile.

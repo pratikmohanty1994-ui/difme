@@ -18,7 +18,12 @@ type IssuerRequest struct {
 	Currency    string `json:"currency"`
 	Merchant    string `json:"merchant"`
 	CVV2        string `json:"cvv2,omitempty"`
-	PINBlock    string `json:"pinBlock,omitempty"`
+	PINBlock    string `json:"pinBlock,omitempty"` // under the issuer's ZPK (translated by the network, pin.go)
+	// Card present (ADR-026): POS entry mode (field 22), chip data with the ARQC (field 55, hex), track 2 or the
+	// chip's track 2 equivalent (field 35).
+	EntryMode string `json:"entryMode,omitempty"`
+	ICC       string `json:"icc,omitempty"`
+	Track2    string `json:"track2,omitempty"`
 	// Agent-initiated payments (ADR-030): token requestor type 08 (AI agent), HUMAN_PRESENT | HUMAN_NOT_PRESENT |
 	// MACHINE, and the cardholder's order intent.
 	TokenRequestorType string `json:"tokenRequestorType,omitempty"`
@@ -27,8 +32,16 @@ type IssuerRequest struct {
 }
 
 // Issuer is an issuer host (services/card-issuer).
+// IssuerAnswer is the issuer host's decision: response code, its authorisation id and, for an online chip request,
+// field 55 of the response (ARPC, issuer scripts).
+type IssuerAnswer struct {
+	Code string `json:"responseCode"`
+	ID   string `json:"id"`
+	ICC  string `json:"icc,omitempty"`
+}
+
 type Issuer interface {
-	Authorise(ctx context.Context, r IssuerRequest) (code, authID string, err error)
+	Authorise(ctx context.Context, r IssuerRequest) (IssuerAnswer, error)
 	// Clear posts the authorisation; icc is field 55 (EMV tags, hex) for card-present chip transactions, else "".
 	Clear(ctx context.Context, authID string, amountMinor int64, icc string) error
 	Reverse(ctx context.Context, authID string) error
@@ -69,15 +82,10 @@ func (c *IssuerClient) post(ctx context.Context, path string, in, out any) error
 	return nil
 }
 
-func (c *IssuerClient) Authorise(ctx context.Context, r IssuerRequest) (string, string, error) {
-	var a struct {
-		ID   string `json:"id"`
-		Code string `json:"responseCode"`
-	}
-	if err := c.post(ctx, "/v1/authorisations", r, &a); err != nil {
-		return "", "", err
-	}
-	return a.Code, a.ID, nil
+func (c *IssuerClient) Authorise(ctx context.Context, r IssuerRequest) (IssuerAnswer, error) {
+	var a IssuerAnswer
+	err := c.post(ctx, "/v1/authorisations", r, &a)
+	return a, err
 }
 
 func (c *IssuerClient) Clear(ctx context.Context, id string, amountMinor int64, icc string) error {

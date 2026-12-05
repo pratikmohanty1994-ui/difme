@@ -43,6 +43,13 @@ func main() {
 		n.HSM = threeds.NewHSMClient(u)        // 3-D Secure CAVV verification (ADR-027)
 		n.Tokens.HSM = threeds.NewHSMClient(u) // network token cryptograms as TAVV (ADR-024/026)
 	}
+	if spec, u := os.Getenv("PIN_TRANSLATE"), os.Getenv("HSM_URL"); spec != "" && u != "" {
+		pt, err := scheme.NewHSMPINTranslator(u, spec) // acquirer ZPK -> issuer ZPK for field 52 (ADR-026)
+		if err != nil {
+			log.Fatal(err)
+		}
+		n.PIN = pt
+	}
 	if u := os.Getenv("ISSUER_URL"); u != "" {
 		n.Issuer = scheme.NewIssuerClient(u) // card-issuer is the issuer host for its cards (ADR-024)
 	}

@@ -23,6 +23,7 @@ spec:
           env:
             - { name: HSM_URL, value: "http://hsm.rails.svc:8700" }   # CAVV and TAVV checks (ADR-026/027)
             - { name: ISSUER_URL, value: "http://card-issuer.rails.svc:8080" }   # issuer host for card-issuer's cards (ADR-024)
+            - { name: PIN_TRANSLATE, value: "zpk-acq:zpk" }   # field 52: acquirer zone PIN key -> issuer's, in the module (ADR-026)
             # Visa Intelligent Commerce's role (ADR-030): VTS/VIC on /vts /vacp /vars. Payment passkeys for relying party
             # difme.local, created and used on the agent PSP's consent pages (a browser accepts an RP ID only if it is a
             # suffix of the page's host); the OTP is echoed in the step-up answer (development: no SMS gateway).

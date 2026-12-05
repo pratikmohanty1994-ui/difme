@@ -13,6 +13,7 @@ import (
 //	GET  /v1/cards/{id}                  card (masked)
 //	POST /v1/cards/{id}/renew            {"reason":"RENEWAL|REPLACEMENT|LOST_STOLEN","graceDays":45}: new card / expiry, PAN and CVV2 once
 //	PUT  /v1/cards/{id}/status           {"status":"BLOCKED"}
+//	POST /v1/cards/{id}/scripts          {"command":"APPLICATION_BLOCK|APPLICATION_UNBLOCK|PIN_UNBLOCK"}: issuer script for the chip's next online use
 //	PUT  /v1/cards/{id}/agent-controls   {"off":false,"attendedOnly":true,"perTxnMinor":…,"dailyMinor":…,"merchants":[…]} (null clears)
 //	POST /v1/cards/{id}/pin              {"pinBlock":"<ISO 9564 format 4, hex>"} (app PIN set)
 //	POST /v1/cards/{id}/pin/generate     random PIN (issuance / reset), kept for one reveal; returns no PIN data
@@ -23,7 +24,8 @@ import (
 //	POST /v1/cards/{id}/statements       close the billing cycle (credit): {"cycleDays":30}
 //	POST /v1/cards/{id}/statements/latest/grace  at the due date: waive the interest when paid in full
 //	POST /v1/perso                       {"cardIds":[…]}: DIFME-PERSO/1 file for the card bureau (text/plain)
-//	POST /v1/authorisations              the switch's issuer authorisation
+//	POST /v1/authorisations              the switch's issuer authorisation (card present: entryMode, icc, track2; the
+//	                                     answer's icc is field 55 of the response: ARPC, issuer scripts)
 //	POST /v1/authorisations/{id}/clear   {"amountMinor":…, "icc":"<field 55 hex, card-present>"}
 //	POST /v1/authorisations/{id}/reverse
 func Handler(i *Issuer) http.Handler {
@@ -63,6 +65,14 @@ func Handler(i *Issuer) http.Handler {
 			return
 		}
 		c, err := i.SetAgentControls(r.Context(), r.PathValue("id"), q)
+		reply(w, 200, c, err)
+	})
+	mux.HandleFunc("POST /v1/cards/{id}/scripts", func(w http.ResponseWriter, r *http.Request) {
+		var q struct{ Command string }
+		if !decode(w, r, &q) {
+			return
+		}
+		c, err := i.QueueScript(r.Context(), r.PathValue("id"), q.Command)
 		reply(w, 200, c, err)
 	})
 	mux.HandleFunc("PUT /v1/cards/{id}/status", func(w http.ResponseWriter, r *http.Request) {

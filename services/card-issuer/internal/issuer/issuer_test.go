@@ -88,7 +88,25 @@ func (fakeHSM) RevealPIN(_ context.Context, _, iso4, appKey string) (string, err
 	return "jwe(" + iso4 + ")", nil
 }
 
-func (fakeHSM) VerifyAC(context.Context, chipAC) (bool, error) { return true, nil }
+// The fake module accepts every cryptogram but one of zeros; its "ARPC" is the first half of the ARQC.
+func (fakeHSM) VerifyAC(_ context.Context, c chipAC) (string, bool, error) {
+	if c.AC == "0000000000000000" {
+		return "", false, nil
+	}
+	return c.AC[:8], true, nil
+}
+func (fakeHSM) ScriptMAC(_ context.Context, c chipAC, cmd string) (string, error) {
+	return strings.Repeat(cmd[2:4], 8), nil
+}
+func (fakeHSM) VerifyTrackCVV(_ context.Context, _, _, svc, cvv string) (bool, error) {
+	return (svc == "999" && cvv == "999") || (svc != "999" && cvv == "123"), nil
+}
+func (fakeHSM) VerifyDCVV(_ context.Context, _, _, _, _, d string) (bool, error) {
+	return d == "777", nil
+}
+func (fakeHSM) VerifyCVC3(_ context.Context, _, _, _, _, _, c string) (bool, error) {
+	return c == "333", nil
+}
 
 func (fakeHSM) PersoBatch(_ context.Context, bin string, cards []string, ic IssuerCert) (string, error) {
 	return "HDR|ISSUER=" + bin + "|ISSUER_CERT=" + ic.Cert + "\n" + strings.Join(cards, "\n") + "\n", nil

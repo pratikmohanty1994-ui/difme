@@ -69,13 +69,13 @@ func hexLen(n int) string {
 // chipHSM accepts exactly the pyemv vectors (as the real module does, see ChipClearingTest).
 type chipHSM struct{ fakeHSM }
 
-func (chipHSM) VerifyAC(_ context.Context, c chipAC) (bool, error) {
+func (chipHSM) VerifyAC(_ context.Context, c chipAC) (string, bool, error) {
 	for _, v := range chipVectors {
 		if c.AC == v.ac {
-			return c.TxnData == v.txn && c.CVN == v.cvn && c.ATC == v.atc && c.PSN == v.psn, nil
+			return "", c.TxnData == v.txn && c.CVN == v.cvn && c.ATC == v.atc && c.PSN == v.psn, nil
 		}
 	}
-	return false, nil
+	return "", false, nil
 }
 
 func TestClearingVerifiesTheChipCryptogram(t *testing.T) {

@@ -66,6 +66,8 @@ type Card struct {
 	// LastATC is the highest application transaction counter (tag 9F36) cleared for this chip card: a cryptogram
 	// with the same or a lower ATC is a replay and is not posted.
 	LastATC int `json:"lastAtc,omitempty"`
+	// PendingScripts: issuer scripts (online.go) for the card's next online chip transaction.
+	PendingScripts []string `json:"pendingScripts,omitempty"`
 }
 
 // Auth is an open or finished authorisation.
@@ -78,7 +80,9 @@ type Auth struct {
 	State       string    `json:"state"` // HELD, CLEARED, REVERSED, DECLINED
 	Code        string    `json:"responseCode"`
 	HoldRef     int64     `json:"holdRef,omitempty"` // Fineract hold transaction (debit)
-	Chip        string    `json:"chip,omitempty"`    // card-present clearing: TC, ARQC (verified), AAC or INVALID
+	Chip        string    `json:"chip,omitempty"`    // ARQC (verified online), then at clearing TC, ARQC, AAC, INVALID or REPLAY
+	ATC         int       `json:"atc,omitempty"`     // the chip's counter of an online (ARQC) authorisation
+	ICC         string    `json:"icc,omitempty"`     // response field 55: tag 91 (ARPC) and issuer scripts (tag 72)
 	At          time.Time `json:"at"`
 }
 
@@ -106,8 +110,15 @@ type HSM interface {
 	// block under the app's AES key (shown once in the app).
 	GeneratePIN(ctx context.Context, pan string) (zpkBlock, appBlock string, err error)
 	PVV(ctx context.Context, pan, pinBlockZPK string) (string, error)
-	// VerifyAC checks a chip application cryptogram (ARQC, TC or AAC) with the module's ARQC function.
-	VerifyAC(ctx context.Context, c chipAC) (bool, error)
+	// VerifyAC checks a chip application cryptogram (ARQC, TC or AAC) with the module's ARQC function and returns the
+	// ARPC for c.ARC (response code or CSU) when it verifies.
+	VerifyAC(ctx context.Context, c chipAC) (arpc string, ok bool, err error)
+	// ScriptMAC is the MAC of an issuer script command (header with Lc, data) for the transaction of c's ARQC.
+	ScriptMAC(ctx context.Context, c chipAC, command string) (string, error)
+	// Track 2 codes (track.go): CVV / iCVV, dCVV (key imk-dcvv), CVC3 (key imk-cvc3).
+	VerifyTrackCVV(ctx context.Context, pan, expiry, serviceCode, cvv string) (bool, error)
+	VerifyDCVV(ctx context.Context, pan, expiry, serviceCode, atc, dcvv string) (bool, error)
+	VerifyCVC3(ctx context.Context, pan, psn, atc, un, template, cvc3 string) (bool, error)
 	// PersoBatch makes a DIFME-PERSO/1 bureau file for cards ("PAN:PSN:YYMM") in the module.
 	PersoBatch(ctx context.Context, bin string, cards []string, ic IssuerCert) (string, error)
 	// RevealPIN re-encrypts a pending PIN (ISO 4 block under the module's PIN key) inside the module to the app's
@@ -336,6 +347,11 @@ type AuthRequest struct {
 	Merchant    string `json:"merchant"`
 	CVV2        string `json:"cvv2,omitempty"`     // static or dynamic (dCVV2)
 	PINBlock    string `json:"pinBlock,omitempty"` // ISO 9564 format 0 under the issuer ZPK (already translated by the network)
+	// Card present (ADR-026): POS entry mode (field 22), chip data with the ARQC (field 55, hex) and track 2 or the
+	// chip's track 2 equivalent (field 35).
+	EntryMode string `json:"entryMode,omitempty"`
+	ICC       string `json:"icc,omitempty"`
+	Track2    string `json:"track2,omitempty"`
 	// Agent-initiated (ADR-030), from the network: token requestor type 08 (AI agent), HUMAN_PRESENT |
 	// HUMAN_NOT_PRESENT | MACHINE, and the cardholder's order intent. The network has already checked the purchase
 	// against the cardholder's mandate (merchant, amount, single use).
@@ -344,8 +360,40 @@ type AuthRequest struct {
 	OrderIntent        string `json:"orderIntent,omitempty"`
 }
 
-// Authorise decides and, when approved, reserves the funds (debit hold / credit open-to-buy).
+// Authorise decides and, when approved, reserves the funds (debit hold / credit open-to-buy). A chip request whose
+// ARQC verified gets the ARPC for the decision and any issuer scripts in Auth.ICC (online.go).
 func (i *Issuer) Authorise(ctx context.Context, r AuthRequest) (Auth, error) {
+	var ch *onlineChip
+	trackATC := -1
+	a, err := i.authoriseOne(ctx, r, &ch, &trackATC)
+	if err != nil {
+		return a, err
+	}
+	if ch != nil {
+		if err := i.chipResponse(ctx, &a, ch); err != nil {
+			slog.ErrorContext(ctx, "authorisation: chip response", "auth", a.ID, "err", err)
+			if a.State == "HELD" {
+				_, _ = i.Reverse(ctx, a.ID)
+			}
+			a.State, a.Code, a.ICC = "DECLINED", SystemError, ""
+			return a, i.store.PutAuth(ctx, a)
+		}
+	}
+	if trackATC >= 0 && a.Code == Approved { // contactless magstripe: the dynamic code's counter is used up
+		i.mu.Lock()
+		defer i.mu.Unlock()
+		if c, err := i.store.Card(ctx, a.CardID); err == nil && trackATC > c.LastATC {
+			c.LastATC = trackATC
+			if err := i.store.PutCard(ctx, c); err != nil {
+				return a, err
+			}
+		}
+	}
+	return a, nil
+}
+
+// authoriseOne is the decision; it reports a verified ARQC (chOut) and a contactless magstripe ATC (trackOut).
+func (i *Issuer) authoriseOne(ctx context.Context, r AuthRequest, chOut **onlineChip, trackOut *int) (Auth, error) {
 	a := Auth{ID: "auth-" + randomDigits(12), AmountMinor: r.AmountMinor, Currency: r.Currency, Merchant: r.Merchant, State: "DECLINED", At: i.now()}
 	decline := func(code string) (Auth, error) { a.Code = code; return a, i.store.PutAuth(ctx, a) }
 	sysErr := func(where string, err error) (Auth, error) {
@@ -364,6 +412,39 @@ func (i *Issuer) Authorise(ctx context.Context, r AuthRequest) (Auth, error) {
 		return a, err
 	}
 	a.CardID = c.ID
+	if r.ICC != "" { // online chip: the ARQC first, so that even a decline answers the card (ARPC, scripts)
+		ch, ok, err := i.arqc(ctx, c.PAN, r.ICC, r.AmountMinor)
+		switch {
+		case errors.Is(err, ErrInvalid):
+			slog.InfoContext(ctx, "authorisation: chip data refused", "auth", a.ID, "err", err)
+			return decline(DoNotHonour)
+		case err != nil:
+			return sysErr("ARQC", err)
+		case !ok:
+			slog.WarnContext(ctx, "authorisation: ARQC missing or does not verify", "auth", a.ID, "card", c.ID)
+			return decline(DoNotHonour)
+		case ch.atc <= c.LastATC:
+			slog.WarnContext(ctx, "authorisation: ARQC reuses a used ATC (replay or cloned card)", "auth", a.ID, "card", c.ID, "atc", ch.atc)
+			return decline(DoNotHonour)
+		}
+		*chOut = ch
+	}
+	if r.Track2 != "" {
+		t, err := i.verifyTrack(ctx, c, r.EntryMode, r.Track2)
+		switch {
+		case errors.Is(err, ErrInvalid):
+			return decline(DoNotHonour)
+		case err != nil:
+			return sysErr("track 2", err)
+		case !t.ok:
+			slog.InfoContext(ctx, "authorisation: track 2 code does not verify", "auth", a.ID, "card", c.ID, "entryMode", r.EntryMode)
+			return decline(DoNotHonour)
+		case t.atc >= 0 && t.atc <= c.LastATC:
+			slog.WarnContext(ctx, "authorisation: contactless code reuses a used ATC", "auth", a.ID, "card", c.ID, "atc", t.atc)
+			return decline(DoNotHonour)
+		}
+		*trackOut = t.atc
+	}
 	expiry, viaPrev := c.Expiry, false // which of the card's expiries this request presents (renewal.go)
 	if r.Expiry != "" && r.Expiry == c.PrevExpiry && r.Expiry != c.Expiry {
 		if c.PrevValidUntil == nil || i.now().After(*c.PrevValidUntil) {
@@ -527,7 +608,8 @@ func (i *Issuer) ClearPresentment(ctx context.Context, authID string, amountMino
 		if err != nil {
 			return a, err
 		}
-		if (kind == "TC" || kind == "ARQC") && atc <= c.LastATC {
+		sameTxn := a.Chip == "ARQC" && atc == a.ATC // the TC of the transaction whose ARQC was approved online
+		if (kind == "TC" || kind == "ARQC") && atc <= c.LastATC && !sameTxn {
 			kind = "REPLAY" // genuine cryptogram, but its counter was already used: a replayed or cloned transaction
 		}
 		a.Chip = kind

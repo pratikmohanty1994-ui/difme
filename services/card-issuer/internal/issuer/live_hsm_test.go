@@ -38,7 +38,7 @@ func TestLiveChipClearingCryptograms(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if ok, err := h.VerifyAC(ctx, c); err != nil || !ok {
+		if _, ok, err := h.VerifyAC(ctx, c); err != nil || !ok {
 			t.Errorf("%s: %v %v", v.name, ok, err)
 		}
 		flip := map[byte]string{'0': "1"}[c.TxnData[11]]
@@ -46,7 +46,7 @@ func TestLiveChipClearingCryptograms(t *testing.T) {
 			flip = "0"
 		}
 		c.TxnData = c.TxnData[:11] + flip + c.TxnData[12:] // another amount
-		if ok, err := h.VerifyAC(ctx, c); err != nil || ok {
+		if _, ok, err := h.VerifyAC(ctx, c); err != nil || ok {
 			t.Errorf("%s altered: %v %v", v.name, ok, err)
 		}
 	}

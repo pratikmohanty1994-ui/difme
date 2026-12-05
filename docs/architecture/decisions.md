@@ -664,6 +664,21 @@ unseals again once `seal-module` is back.
 TPM or HSM, cloud KMS, or a KBS run by the operator outside the cluster or in a real TEE with sealed storage. In
 production it is replaced by OpenBao's KMS/PKCS#11 seal, or `seal-module` and `trustee-root` move into confidential VMs.
 
+**Card-present authorisation (done 2026-12-05).** The acquirer (`iso-adapter`) sends POS entry mode (field 22), track 2
+or the chip's track 2 equivalent (field 35) and chip data (field 55); scheme-sim forwards them to card-issuer and
+translates the PIN block (field 52) from the acquirer's zone key to the issuer's inside the module
+(`/v1/pin/translate`, `PIN_TRANSLATE=zpk-acq:zpk`). card-issuer verifies the ARQC online (amount in 9F02 must be the
+request's; an ATC at or below the card's last is a replay), and the 0110's field 55 carries tag 91 (ARPC method 1:
+ARPC ‖ response code; method 2: ARPC ‖ CSU with "issuer approves" set on approval) for approvals and declines alike,
+plus pending issuer scripts in tag 72 (APPLICATION BLOCK / UNBLOCK, PIN UNBLOCK, each MACed with the card's MK-SMI
+session key; `POST /v1/cards/{id}/scripts`; a blocked card gets an APPLICATION BLOCK on its next online use). Track 2:
+magstripe CVV, chip iCVV (service code 999), contactless dCVV (Visa-range PANs) and CVC3 (Mastercard-range PANs), the
+contactless ATC also replay-checked; the discretionary-data layout is DIFME's own (`card-issuer/internal/issuer/track.go`).
+The TC of a transaction approved online clears at the same ATC. Verified: the `card-present` workflow runs the real
+module with dev keys and checks the ARPCs and script MACs byte for byte against pyemv, and CVV/iCVV/dCVV/CVC3 against
+psec/pyemv (`ci/chip-vectors.py`); the cluster check (`ci/card-present-check.py`) proves the wiring with a foreign ARQC
+and a wrong track CVV (the cluster's chip keys never leave the module, so it cannot make a genuine ARQC).
+
 ## ADR-027 — Lightweight 3-D Secure ACS (owner 2026-11-22)
 **Survey (2026-11-22, GitHub search + web):** there is no maintained open-source EMV 3DS 2.x ACS. What exists:
 EMVCo-approved ACSs named "Open ACS" (Seglan) and "open-acs" (PAYSYS Labs) are products without public code;

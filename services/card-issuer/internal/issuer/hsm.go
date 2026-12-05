@@ -23,19 +23,24 @@ func NewHSMClient(url string) *HSMClient {
 }
 
 func (h *HSMClient) call(ctx context.Context, path string, in map[string]string, field string) (string, error) {
+	out, err := h.callAll(ctx, path, in)
+	return out[field], err
+}
+
+func (h *HSMClient) callAll(ctx context.Context, path string, in map[string]string) (map[string]string, error) {
 	b, _ := json.Marshal(in)
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, h.URL+path, bytes.NewReader(b))
 	req.Header.Set("content-type", "application/json")
 	r, err := h.HTTP.Do(req)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer r.Body.Close()
 	var out map[string]string
 	if err := json.NewDecoder(r.Body).Decode(&out); err != nil || r.StatusCode != 200 {
-		return "", fmt.Errorf("hsm %s: HTTP %d %s", path, r.StatusCode, out["error"])
+		return nil, fmt.Errorf("hsm %s: HTTP %d %s", path, r.StatusCode, out["error"])
 	}
-	return out[field], nil
+	return out, nil
 }
 
 func (h *HSMClient) CVV2(ctx context.Context, pan, expiry string) (string, error) {
@@ -88,9 +93,34 @@ func (h *HSMClient) VerifyPVV(ctx context.Context, pan, block, pvv string) (bool
 	return v == "true", err
 }
 
-func (h *HSMClient) VerifyAC(ctx context.Context, c chipAC) (bool, error) {
-	v, err := h.call(ctx, "/v1/arqc/verify", map[string]string{"cvn": c.CVN, "pan": c.PAN, "psn": c.PSN, "arqc": c.AC, "atc": c.ATC,
-		"upn": c.UN, "txnData": c.TxnData, "arc": c.ARC}, "valid")
+func (h *HSMClient) VerifyAC(ctx context.Context, c chipAC) (string, bool, error) {
+	out, err := h.callAll(ctx, "/v1/arqc/verify", map[string]string{"cvn": c.CVN, "pan": c.PAN, "psn": c.PSN, "arqc": c.AC, "atc": c.ATC,
+		"upn": c.UN, "txnData": c.TxnData, "arc": c.ARC})
+	if err != nil {
+		return "", false, err
+	}
+	return out["arpc"], out["valid"] == "true", nil
+}
+
+func (h *HSMClient) ScriptMAC(ctx context.Context, c chipAC, command string) (string, error) {
+	return h.call(ctx, "/v1/script/mac", map[string]string{"cvn": c.CVN, "pan": c.PAN, "psn": c.PSN, "atc": c.ATC, "arqc": c.AC,
+		"command": command}, "mac")
+}
+
+func (h *HSMClient) VerifyTrackCVV(ctx context.Context, pan, expiry, serviceCode, cvv string) (bool, error) {
+	v, err := h.call(ctx, "/v1/cvv/verify", map[string]string{"pan": pan, "expiry": expiry, "serviceCode": serviceCode, "cvv": cvv}, "valid")
+	return v == "true", err
+}
+
+func (h *HSMClient) VerifyDCVV(ctx context.Context, pan, expiry, serviceCode, atc, dcvv string) (bool, error) {
+	v, err := h.call(ctx, "/v1/dcvv/verify", map[string]string{"pan": pan, "expiry": expiry, "serviceCode": serviceCode, "atc": atc,
+		"dcvv": dcvv}, "valid")
+	return v == "true", err
+}
+
+func (h *HSMClient) VerifyCVC3(ctx context.Context, pan, psn, atc, un, template, cvc3 string) (bool, error) {
+	v, err := h.call(ctx, "/v1/cvc3/verify", map[string]string{"pan": pan, "psn": psn, "atc": atc, "upn": un, "track": template,
+		"cvc3": cvc3}, "valid")
 	return v == "true", err
 }
 

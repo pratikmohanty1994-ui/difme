@@ -24,7 +24,8 @@ type chipAC struct {
 	UN      string // 9F37
 	PSN     string // 5F34 as two digits (00 when absent)
 	TxnData string // the data the card MACed, CDOL order plus the scheme's issuer application data part
-	ARC     string // placeholder response code / CSU for the ARPC the module also returns (unused here)
+	Amount  int64  // 9F02 (minor units)
+	ARC     string // the response code (ARPC method 1) or CSU (method 2) the module makes the ARPC for (online.go)
 }
 
 // parseTLV decodes BER-TLV (primitive tags only at the top level; constructed templates are descended into).
@@ -108,7 +109,11 @@ func parseChip(pan, field55 string) (chipAC, error) {
 	}
 	cdol := hx(t["9F02"]) + hx(other) + hx(t["9F1A"]) + hx(t["95"]) + hx(t["5F2A"]) + hx(t["9A"]) + hx(t["9C"]) + hx(t["9F37"]) + hx(t["82"]) + hx(t["9F36"])
 	iad := t["9F10"]
-	c := chipAC{PAN: pan, AC: hx(t["9F26"]), ATC: hx(t["9F36"]), UN: hx(t["9F37"]), PSN: psn, ARC: "3030"}
+	amount, err := strconv.ParseInt(hx(t["9F02"]), 10, 64)
+	if err != nil {
+		return chipAC{}, fmt.Errorf("%w: icc: tag 9F02 not BCD", ErrInvalid)
+	}
+	c := chipAC{PAN: pan, AC: hx(t["9F26"]), ATC: hx(t["9F36"]), UN: hx(t["9F37"]), PSN: psn, Amount: amount, ARC: "3030"}
 	switch t["9F27"][0] & 0xC0 {
 	case 0x40:
 		c.Kind = "TC"
@@ -166,7 +171,7 @@ func (i *Issuer) verifyChip(ctx context.Context, pan, field55 string) (kind stri
 	if err != nil {
 		return "", 0, fmt.Errorf("%w: icc: tag 9F36 not hex", ErrInvalid)
 	}
-	ok, err := i.hsm.VerifyAC(ctx, c)
+	_, ok, err := i.hsm.VerifyAC(ctx, c)
 	if err != nil {
 		return "", 0, fmt.Errorf("security module: %w", err)
 	}

@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,6 +35,7 @@ const (
 	Restricted       = "62"
 	IssuerDown       = "91"
 	Duplicate        = "94"
+	SystemError      = "96"
 )
 
 // Card is one test card at its issuer.
@@ -70,6 +72,7 @@ type Txn struct {
 
 	pan           string // full PAN, never serialised: reversals and refunds find the card by it, not by the mask
 	issuerAuth    string // the issuer host's authorisation id (cards held by card-issuer)
+	icc           string // the issuer's field 55 for the response (ARPC, issuer scripts)
 	refundedMinor int64  // purchases: total credited back so far
 }
 
@@ -102,7 +105,10 @@ type Network struct {
 	// holds the funds and clears; nil means only the simulator's own test cards exist.
 	Issuer Issuer
 	// HSM verifies 3-D Secure CAVVs (ADR-027); nil means CAVV payments cannot be verified and are declined (91).
-	HSM   threeds.HSM
+	HSM threeds.HSM
+	// PIN translates PIN blocks (field 52) from the acquirer's zone key to the issuer's (pin.go); nil: forwarded as
+	// they are (acquirer and issuer share the ZPK).
+	PIN   PINTranslator
 	atns  map[string]bool // PAN|ATN of accepted CAVVs: each authentication pays once
 	mu    sync.Mutex
 	cards map[string]*Card
@@ -217,6 +223,9 @@ func (n *Network) Handle(req *iso8583.Message) (*iso8583.Message, error) {
 			_ = resp.Field(38, t.AuthCode)
 		}
 		_ = resp.Field(39, t.ResponseCode)
+		if t.icc != "" {
+			_ = resp.Field(55, t.icc)
+		}
 		return resp, nil
 	case "0400", "0420":
 		resp.MTI(map[string]string{"0400": "0410", "0420": "0430"}[mti])
@@ -366,12 +375,26 @@ func (n *Network) viaIssuer(t *Txn, key string, req *iso8583.Message, mti, pan s
 	if f48 := wire.Get(req, 48); strings.HasPrefix(f48, "CVV2:") && (t.agent == nil || !t.agent.Verified) {
 		ir.CVV2 = strings.TrimPrefix(f48, "CVV2:")
 	}
-	if pb := wire.Get(req, 52); pb != "" {
-		ir.PINBlock = strings.ToUpper(hex.EncodeToString([]byte(pb)))
-	}
+	ir.EntryMode, ir.ICC, ir.Track2 = wire.Get(req, 22), wire.Get(req, 55), wire.Get(req, 35)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	code, id, err := n.Issuer.Authorise(ctx, ir)
+	if pb := wire.Get(req, 52); pb != "" {
+		ir.PINBlock = strings.ToUpper(hex.EncodeToString([]byte(pb)))
+		if n.PIN != nil {
+			blk, err := n.PIN.TranslatePIN(ctx, ir.PINBlock, pan)
+			if err != nil {
+				slog.Error("PIN translation", "err", err)
+				t.ResponseCode, t.RRN = SystemError, digits(12)
+				n.seen[key] = t
+				n.record(t)
+				return t
+			}
+			ir.PINBlock = blk
+		}
+	}
+	ans, err := n.Issuer.Authorise(ctx, ir)
+	code, id := ans.Code, ans.ID
+	t.icc = ans.ICC // answered to the card whatever the decision
 	switch {
 	case err != nil:
 		t.ResponseCode = IssuerDown
