@@ -1,5 +1,5 @@
 # Mojaloop settlement leg (owner 2026-11-21), built from vendor/mojaloop (Apache-2.0), one image per component:
-#   testing-toolkit     the central switch (Testing Toolkit in hub mode; routing from deploy/platform/rails/mojaloop-switch)
+#   testing-toolkit     the central switch (Testing Toolkit in hub mode; routing from deploy/platform/mojaloop/mojaloop-switch)
 #   sdk-scheme-adapter  the other bank's connection to the switch (only modules/api-svc)
 #   simulator           the other bank's core banking behind the scheme adapter
 # Context: repo root.  docker build -f deploy/images/mojaloop/Dockerfile --build-arg COMPONENT=simulator .

@@ -14,7 +14,7 @@ spec:
   project: difme
   destination:
     server: https://kubernetes.default.svc
-    namespace: rails
+    namespace: mojaloop
   syncPolicy:
     automated:
       prune: true
@@ -31,4 +31,4 @@ spec:
   source:
     repoURL: https://github.com/pratikmohanty1994-ui/difme.git
     targetRevision: main
-    path: deploy/platform/rails/mojaloop-switch
+    path: deploy/platform/mojaloop/mojaloop-switch

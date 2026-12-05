@@ -23,7 +23,7 @@ spec:
           image: ghcr.io/pratikmohanty1994-ui/difme-mojaloop-sdk-scheme-adapter:0.1.0
           env:
             - { name: DFSP_ID, value: payeefsp }
-            - { name: PEER_ENDPOINT, value: "mojaloop-switch.rails.svc:4040" }
+            - { name: PEER_ENDPOINT, value: "mojaloop-switch.mojaloop.svc:4040" }
             - { name: BACKEND_ENDPOINT, value: "payeefsp-simulator.payee-bank.svc:3000" }
             - { name: CACHE_URL, value: "redis://valkey.cache-tier.svc:6379/3" }
             - { name: INBOUND_LISTEN_PORT, value: "4000" }

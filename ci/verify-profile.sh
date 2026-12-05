@@ -352,7 +352,7 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
     kill $cp1 $cp2 2>/dev/null
   fi
   # D3 (d/e): a cross-bank payment through the Mojaloop switch to the other bank.
-  if kubectl -n rails get deploy mojaloop-switch >/dev/null 2>&1 && kubectl -n payee-bank get deploy payeefsp-sdk >/dev/null 2>&1; then
+  if kubectl -n mojaloop get deploy mojaloop-switch >/dev/null 2>&1 && kubectl -n payee-bank get deploy payeefsp-sdk >/dev/null 2>&1; then
     # Gating since run 44 (it has passed on every run since 20): a failed cross-bank payment fails the profile.
     # PIPESTATUS: the check's own exit code, not cut's.
     timeout 300 python3 ci/mojaloop-cluster-check.py 2>&1 | cut -c1-500
@@ -360,7 +360,7 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
       rc=1
       echo "  mojaloop cross-bank: FAILED (gating); errors from the parties involved:"
       for d in ph-ee-connector-ams-mifos ph-ee-connector-mojaloop ph-ee-connector-channel mojaloop-switch payeefsp-sdk payeefsp-simulator; do
-        n=rails; case $d in payeefsp-*) n=payee-bank;; esac
+        n=rails; case $d in payeefsp-*) n=payee-bank;; mojaloop-switch) n=mojaloop;; esac
         kubectl -n $n logs deploy/$d --tail=400 2>/dev/null | grep -iE "error|exception|fail|refus|denied|timeout" | grep -v "engine unreachable" \
           | tail -4 | sed "s/^/    $d: /" | cut -c1-260
       done

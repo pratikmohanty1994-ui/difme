@@ -1,4 +1,4 @@
-# connector-mojaloop, DIFME profile: FSP "difme" on the central switch (deploy/platform/rails/mojaloop-switch).
+# connector-mojaloop, DIFME profile: FSP "difme" on the central switch (deploy/platform/mojaloop/mojaloop-switch).
 dfspids: "default"
 zeebe:
   broker:
@@ -11,11 +11,11 @@ connector:
   ilp-institution: difme
   ilp-secret: ""
 switch:
-  quotes-host: "http://mojaloop-switch.rails.svc:4040"
-  als-host: "http://mojaloop-switch.rails.svc:4040"
-  transfers-host: "http://mojaloop-switch.rails.svc:4040"
-  transactions-host: "http://mojaloop-switch.rails.svc:4040"
-  oracle-host: "http://mojaloop-switch.rails.svc:4040"
+  quotes-host: "http://mojaloop-switch.mojaloop.svc:4040"
+  als-host: "http://mojaloop-switch.mojaloop.svc:4040"
+  transfers-host: "http://mojaloop-switch.mojaloop.svc:4040"
+  transactions-host: "http://mojaloop-switch.mojaloop.svc:4040"
+  oracle-host: "http://mojaloop-switch.mojaloop.svc:4040"
 parties:
   - tenantId: default
     fspId: difme

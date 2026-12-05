@@ -102,7 +102,7 @@ apiVersion: apps/v1
 kind: Deployment
 metadata: { name: ph-ee-connector-mojaloop, labels: { app: ph-ee-connector-mojaloop } }
 spec:
-  # The Mojaloop switch is deployed with the rails profile (deploy/platform/rails/mojaloop-switch, D3 d).
+  # The Mojaloop switch is deployed with the rails profile (deploy/platform/mojaloop/mojaloop-switch, D3 d).
   replicas: 1
   selector: { matchLabels: { app: ph-ee-connector-mojaloop } }
   template:

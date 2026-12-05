@@ -3,7 +3,7 @@
 2026-11-21 local money test, D3 e).
 
 A DIFME account pays party MSISDN 919900000001 at the other bank (payeefsp: SDK scheme adapter + simulator,
-deploy/platform/rails/mojaloop-switch):
+deploy/platform/mojaloop/mojaloop-switch):
   PH-EE channel /channel/transfer (payee without fspId -> PayerFundTransfer, Mifos's own flow on Fluxnova)
   -> party lookup, quote and transfer through the switch -> payeefsp COMMITTED -> payer booked in Fineract.
 Checks: the flow ends at "Transfer successfully completed" and the payer's Fineract balance dropped by the amount.
@@ -267,7 +267,7 @@ def inbound(start, flux_auth=None):
         # run 62: the lookup reached DIFME and was answered, then the switch logged "No forward rules are matched":
         # which request, with which FSPIOP headers, and what DIFME's PayeePartyLookup did.
         for ns, target, pat, n in (("payee-bank", "deploy/payeefsp-sdk", r"error|fail|timeout|party|parties|quote|transfer", 6),
-                               ("rails", "deploy/mojaloop-switch", r"919800000001|forward|fspiop-(source|destination)|parties|quotes|transfers|error", 16),
+                               ("mojaloop", "deploy/mojaloop-switch", r"919800000001|forward|fspiop-(source|destination)|parties|quotes|transfers|error", 16),
                                ("rails", "deploy/ph-ee-connector-mojaloop", r"919800000001|part(y|ies)|lookup|PAYEE|SWITCH|ERROR|Exception", 10),
                                ("rails", "deploy/ph-ee-connector-ams-mifos", r"919800000001|part(y|ies)|lookup|interop|ERROR|Exception", 8)):
             lines = [l for l in kubectl("-n", ns, "logs", target, "--tail=1500").splitlines() if re.search(pat, l, re.I)]
