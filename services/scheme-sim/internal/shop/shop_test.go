@@ -71,7 +71,7 @@ func TestShop(t *testing.T) {
 	if se["status"] != "incomplete" {
 		t.Fatalf("a session without a shipping address: %v", se["status"])
 	}
-	pay := map[string]any{"payment_data": map[string]any{"handler_id": "difme.network_token", "credential": map[string]any{"type": "network_token",
+	pay := map[string]any{"payment_data": map[string]any{"handler_id": "dev.difme.agentpay", "credential": map[string]any{"type": "network_token",
 		"token": "4895370000000001", "exp_month": "12", "exp_year": "2030", "cryptogram": "TAVV:x", "eci": "07"}}}
 	if c0, d0, _ := call("POST", "/ucp/checkout-sessions/"+id+"/complete", pay, "pay-0", true); c0 != 409 || charges.Load() != 0 {
 		t.Fatalf("complete without a shipping address: %d %v", c0, d0)

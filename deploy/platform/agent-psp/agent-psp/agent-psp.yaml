@@ -48,7 +48,8 @@ spec:
 # Callers (ADR-031 rule 4): through the mesh only the agents DIFME hosts (partner-agent) reach the agent PSP; its own
 # ShopBot (shop-agent) runs in this pod and calls it on localhost; cardholders' browsers come through the edge (here a
 # port-forward, which does not pass through ztunnel). An agent run by another entity reaches it through the edge. The
-# card network reaches only POST /network/events (its signed commerce events, ADR-030 step 3).
+# card network reaches only POST /network/events (its signed commerce events, ADR-030 step 3); DIFME shop only its
+# order events for the UCP payment handler dev.difme.agentpay.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata: { name: agent-psp-callers }
@@ -57,9 +58,14 @@ spec:
   action: ALLOW
   rules:
     - from: [{ source: { principals: ["difme.local/ns/partner-agent/sa/partner-agent"] } }]
-      to: [{ operation: { notPaths: ["/network/events"] } }]
+      to: [{ operation: { notPaths: ["/network/events", "/ucp/handlers/dev.difme.agentpay/order-events"] } }]
     - from: [{ source: { principals: ["difme.local/ns/card-network/sa/scheme-sim"] } }]
       to: [{ operation: { methods: ["POST"], paths: ["/network/events"] } }]
+    # the businesses using its UCP payment handler (dev.difme.agentpay): DIFME shop's order events, and the handler spec
+    - from: [{ source: { principals: ["difme.local/ns/merchant/sa/shop"] } }]
+      to: [{ operation: { methods: ["POST"], paths: ["/ucp/handlers/dev.difme.agentpay/order-events"] } }]
+    - from: [{ source: { principals: ["difme.local/ns/merchant/sa/shop"] } }]
+      to: [{ operation: { methods: ["GET"], paths: ["/ucp/handlers/dev.difme.agentpay"] } }]
 ---
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy

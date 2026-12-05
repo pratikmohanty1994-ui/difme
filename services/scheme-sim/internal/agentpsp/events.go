@@ -98,6 +98,9 @@ func (p *PSP) ReceiveEvent(body []byte) (*NetworkEvent, error) {
 	}
 	cardholder, agentID, link := m.CardholderID, m.AgentID, p.publicBase()+"/consent/mandate/"+m.ID
 	p.mu.Unlock()
+	if e.CredentialRef != "" {
+		p.afterNetworkEvent(e.CredentialRef)
+	}
 	what := "declined (" + e.ResponseCode + ")"
 	if e.Approved {
 		what = "approved"

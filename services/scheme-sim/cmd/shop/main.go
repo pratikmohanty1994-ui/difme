@@ -9,6 +9,8 @@
 //	SHOP_REQUIRE_AGENT_SIGNATURE  "false" lets unsigned agents use UCP/MPP (default true)
 //	SHOP_HSM_URL             the merchant's security module: MPP credentials arrive encrypted to its key shop-mle (the MPP
 //	                         card Server Enabler); without it a key in this process (development only)
+//	SHOP_AGENTPAY_URL        the dev.difme.agentpay handler's credential provider, which gets order events (default
+//	                         http://agent-psp.agent-psp.svc:8080; "none" sends none)
 //	HTTP_LISTEN              default :8080
 package main
 
@@ -37,7 +39,8 @@ func main() {
 	dir := &webbotauth.Directory{URL: env("AGENT_KEY_DIRECTORY", "http://scheme-sim.card-network.svc:8080/.well-known/http-message-signatures-directory"), HTTP: c}
 	s := shop.New(shop.Config{PublicURL: env("SHOP_PUBLIC_URL", "http://shop.difme.local:18312"), Name: env("SHOP_NAME", "DIFME shop"),
 		PSP:      &shop.Hyperswitch{URL: env("HYPERSWITCH_URL", "http://hyperswitch.acquirer.svc:8080"), AdminKey: os.Getenv("HYPERSWITCH_ADMIN_KEY"), Merchant: env("HYPERSWITCH_MERCHANT", "difme_marketplace"), HTTP: c},
-		Verifier: &webbotauth.Verifier{Keys: dir.Key}, RequireAgentSignature: os.Getenv("SHOP_REQUIRE_AGENT_SIGNATURE") != "false", MPPKey: mppKey(c)})
+		Verifier: &webbotauth.Verifier{Keys: dir.Key}, RequireAgentSignature: os.Getenv("SHOP_REQUIRE_AGENT_SIGNATURE") != "false", MPPKey: mppKey(c),
+		AgentPayURL: agentPay(), HTTP: c})
 	srv := &http.Server{Addr: env("HTTP_LISTEN", ":8080"), Handler: s.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	log.Printf("shop: listening on %s", srv.Addr)
 	log.Fatal(srv.ListenAndServe())
@@ -73,4 +76,11 @@ func fetchKey(c *http.Client, u string) (*shop.MPPKey, error) {
 		return nil, fmt.Errorf("HTTP %d", r.StatusCode)
 	}
 	return shop.NewMPPKey("shop-mle", out.X5c, ntadapter.HSMUnwrapAt(u, "/v1/shop/decrypt"))
+}
+
+func agentPay() string {
+	if u := env("SHOP_AGENTPAY_URL", "http://agent-psp.agent-psp.svc:8080"); u != "none" {
+		return u
+	}
+	return ""
 }

@@ -62,6 +62,10 @@ type Config struct {
 	// MPPKey: credentials for MPP arrive encrypted to it (the MPP card Server Enabler); without one, a key in this
 	// process (development only).
 	MPPKey *MPPKey
+	// AgentPayURL is the credential provider of the dev.difme.agentpay payment handler (DIFME's agent PSP): its
+	// handler spec, and where the shop sends order events for orders paid with its credentials.
+	AgentPayURL string
+	HTTP        *http.Client
 }
 
 type line struct {
@@ -199,10 +203,42 @@ func (s *Shop) view(se *session) map[string]any {
 	return v
 }
 
-// handler is the shop's UCP payment handler: network tokens from the buyer's agentic credential provider.
+// handler is the shop's UCP payment handler, dev.difme.agentpay: network-token credentials from the buyer's agentic
+// credential provider (DIFME's agent PSP), one per checkout; the shop reports each order back to it.
 func (s *Shop) handler() map[string]any {
-	return map[string]any{"id": "difme.network_token", "name": "Network token (agentic credential)", "version": "2026-01-01",
-		"config": map[string]any{"networks": []string{"visa"}, "requires": []string{"token", "exp_month", "exp_year", "cryptogram"}}}
+	h := map[string]any{"id": handlerID, "name": handlerID, "version": "2026-01-01",
+		"config": map[string]any{"networks": []string{"visa"}, "requires": []string{"token", "exp_month", "exp_year", "cryptogram", "reference"}}}
+	if s.cfg.AgentPayURL != "" {
+		h["spec"] = strings.TrimSuffix(s.cfg.AgentPayURL, "/") + "/ucp/handlers/" + handlerID
+	}
+	return h
+}
+
+const handlerID = "dev.difme.agentpay"
+
+// orderEvent tells the handler's credential provider what became of an order paid with its credential (three tries).
+func (s *Shop) orderEvent(ref, checkout, order, status string) {
+	if s.cfg.AgentPayURL == "" || ref == "" {
+		return
+	}
+	b, _ := json.Marshal(map[string]string{"credential_reference": ref, "checkout_id": checkout, "order_id": order, "merchant": s.cfg.Name, "status": status})
+	c := s.cfg.HTTP
+	if c == nil {
+		c = &http.Client{Timeout: 10 * time.Second}
+	}
+	for i, wait := range []time.Duration{0, 2 * time.Second, 5 * time.Second} {
+		time.Sleep(wait)
+		r, err := c.Post(strings.TrimSuffix(s.cfg.AgentPayURL, "/")+"/ucp/handlers/"+handlerID+"/order-events", "application/json", bytes.NewReader(b))
+		if err == nil {
+			r.Body.Close()
+			if r.StatusCode < 300 {
+				slog.Info("shop: order event", "order", order, "status", status, "credential", ref)
+				return
+			}
+			err = fmt.Errorf("HTTP %d", r.StatusCode)
+		}
+		slog.Warn("shop: order event not taken", "order", order, "try", i+1, "why", err)
+	}
 }
 
 func (s *Shop) Handler() http.Handler {
@@ -262,8 +298,8 @@ func (s *Shop) Handler() http.Handler {
 			} `json:"payment_data"`
 			Ship *Address `json:"shipping_address"`
 		}
-		if json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&q) != nil || q.Payment.HandlerID != "difme.network_token" {
-			writeJSON(w, 400, map[string]string{"error": "payment_data with handler_id difme.network_token required"})
+		if json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&q) != nil || q.Payment.HandlerID != handlerID {
+			writeJSON(w, 400, map[string]string{"error": "payment_data with handler_id " + handlerID + " required"})
 			return
 		}
 		s.mu.Lock()
@@ -300,6 +336,7 @@ func (s *Shop) Handler() http.Handler {
 		}
 		se.Status, se.OrderID, se.Payment = "completed", rid("ord_"), pay
 		slog.Info("shop: UCP order", "order", se.OrderID, "agent", a, "amount", total, "payment", pay, "ship_to", se.Ship.City+" "+se.Ship.PostalCode)
+		go s.orderEvent(q.Payment.Credential.Reference, se.ID, se.OrderID, "completed")
 		writeJSON(w, 200, s.view(se))
 	}))
 	mux.HandleFunc("GET /openapi.json", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, s.openAPI()) })
@@ -490,6 +527,7 @@ type Credential struct {
 	ExpYear    string `json:"exp_year"`
 	Cryptogram string `json:"cryptogram"`
 	ECI        string `json:"eci"`
+	Reference  string `json:"reference,omitempty"` // the credential provider's reference (dev.difme.agentpay)
 }
 
 // Hyperswitch charges for the shop under merchant account Merchant (its own API key, made once with the admin key).

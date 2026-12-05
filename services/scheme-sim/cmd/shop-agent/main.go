@@ -130,10 +130,13 @@ func main() {
 	total := fmt.Sprint(s["totals"])
 	out(map[string]any{"step": "UCP checkout session (shipping address of the shopper)", "status": code, "id": s["id"], "checkout_status": s["status"], "totals": total})
 	ok = ok && s["status"] == "ready_for_complete"
-	cc, c := credential("125.00", "api")
-	out(map[string]any{"step": "credential from the agent PSP", "status": cc, "token_last4": last4(c["token"])})
+	// the shop's payment handler dev.difme.agentpay: the PSP gives a credential for exactly this checkout
+	cc, uc, _ := do("POST", *psp+"/v1/mandates/"+*mandate+"/ucp-credential", map[string]any{"checkout": s}, false, map[string]string{"Authorization": "Bearer " + *pspKey})
+	cred, _ := uc["credential"].(map[string]any)
+	out(map[string]any{"step": "credential for the checkout from the agent PSP (dev.difme.agentpay)", "status": cc, "token_last4": last4(cred["token"]), "reference": uc["credentialRef"], "error": uc["error"]})
+	ok = ok && cc == 200
 	idem := map[string]string{"Idempotency-Key": "complete-" + fmt.Sprint(s["id"])}
-	payment := map[string]any{"payment_data": map[string]any{"handler_id": "difme.network_token", "credential": instrument(c)}}
+	payment := map[string]any{"payment_data": map[string]any{"handler_id": "dev.difme.agentpay", "credential": cred}}
 	code, done, _ := do("POST", fmt.Sprintf("%s/ucp/checkout-sessions/%v/complete", *shopURL, s["id"]), payment, true, idem)
 	out(map[string]any{"step": "UCP complete", "status": code, "checkout_status": done["status"], "order": done["order"], "error": done["error"]})
 	ok = ok && done["status"] == "completed"
@@ -142,6 +145,18 @@ func main() {
 	replayed := h != nil && h.Get("Idempotent-Replayed") == "true"
 	out(map[string]any{"step": "UCP complete retried (same Idempotency-Key)", "status": code, "replayed": replayed, "same_order": fmt.Sprint(again["order"]) == fmt.Sprint(done["order"])})
 	ok = ok && code == 200 && replayed && fmt.Sprint(again["order"]) == fmt.Sprint(done["order"])
+	// the shop reports the order to the PSP and the network reports the authorisation: the PSP confirms the purchase
+	// to the network on those two, not on this agent's word
+	var cv map[string]any
+	for i := 0; i < 15; i++ {
+		_, cv, _ = do("GET", fmt.Sprintf("%s/v1/credentials/%v", *psp, uc["credentialRef"]), nil, false, map[string]string{"Authorization": "Bearer " + *pspKey})
+		if cv["confirmed"] == "APPROVED" {
+			break
+		}
+		time.Sleep(2 * time.Second)
+	}
+	out(map[string]any{"step": "order event from the shop + network event: PSP confirmed", "order": cv["orderId"], "order_status": cv["orderStatus"], "network": cv["networkResponse"], "confirmed": cv["confirmed"]})
+	ok = ok && cv["confirmed"] == "APPROVED"
 
 	// ACP delegate payment, completed through UCP
 	code, s2, _ := do("POST", *shopURL+"/ucp/checkout-sessions", map[string]any{"line_items": []any{map[string]any{"item": map[string]any{"id": "socks-03"}, "quantity": 1}}}, true, nil)
@@ -151,7 +166,7 @@ func main() {
 	pm, _ := dp["payment_method"].(map[string]any)
 	out(map[string]any{"step": "ACP delegate_payment", "status": code, "id": dp["id"], "token_last4": last4(pm["token"])})
 	code, done2, _ := do("POST", fmt.Sprintf("%s/ucp/checkout-sessions/%v/complete", *shopURL, s2["id"]), map[string]any{"payment_data": map[string]any{
-		"handler_id": "difme.network_token", "credential": pm}, "shipping_address": ship}, true, nil)
+		"handler_id": "dev.difme.agentpay", "credential": pm}, "shipping_address": ship}, true, nil)
 	out(map[string]any{"step": "UCP complete (ACP credential, shipping address given at complete)", "status": code, "checkout_status": done2["status"], "ship_to": done2["shipping_address"], "error": done2["error"]})
 	ok = ok && done2["status"] == "completed" && done2["shipping_address"] != nil
 

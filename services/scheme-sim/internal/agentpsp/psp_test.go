@@ -224,7 +224,7 @@ func TestAgentPSP(t *testing.T) {
 	}))
 	defer hs.Close()
 	sh := httptest.NewServer(shop.New(shop.Config{PublicURL: "http://shop.test", Name: "Shop", PSP: &shop.Hyperswitch{URL: hs.URL, AdminKey: "a", Merchant: "m1", HTTP: hs.Client()},
-		Verifier: &webbotauth.Verifier{Keys: func(string) (webbotauth.Key, bool) { return webbotauth.Key{}, false }}}).Handler())
+		AgentPayURL: pspSrv.URL, Verifier: &webbotauth.Verifier{Keys: func(string) (webbotauth.Key, bool) { return webbotauth.Key{}, false }}}).Handler())
 	defer sh.Close()
 	get := func(auth string) (int, http.Header) {
 		req, _ := http.NewRequest("GET", sh.URL+"/api/insights", nil)
@@ -277,6 +277,60 @@ func TestAgentPSP(t *testing.T) {
 	}
 	if st, _ = get(other.Authorization); st != 200 || len(charged) != 2 {
 		t.Fatalf("second MPP payment: %d", st)
+	}
+	// UCP with the shop's payment handler dev.difme.agentpay: a credential for exactly this checkout; the shop's order
+	// event and the network's event make the PSP confirm the purchase to the network
+	post := func(path string, body any) (int, map[string]any) {
+		b, _ := json.Marshal(body)
+		res, err := http.Post(sh.URL+path, "application/json", strings.NewReader(string(b)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var out map[string]any
+		_ = json.NewDecoder(res.Body).Decode(&out)
+		return res.StatusCode, out
+	}
+	st, sess := post("/ucp/checkout-sessions", map[string]any{"line_items": []any{map[string]any{"item": map[string]any{"id": "socks-03"}, "quantity": 1}},
+		"shipping_address": map[string]any{"recipient": "A Shopper", "address_line": []string{"12 MG Road"}, "city": "Bengaluru", "postal_code": "560001", "country": "IN"}})
+	if st != 201 {
+		t.Fatalf("checkout session: %d %v", st, sess)
+	}
+	var co agentpsp.Checkout
+	raw, _ = json.Marshal(sess)
+	_ = json.Unmarshal(raw, &co)
+	uc, err := p.UCPCredential(agentID, m.ID, co, "")
+	if err != nil || uc.AmountMinor != 4000 || uc.Checkout != co.ID {
+		t.Fatalf("UCP credential: %v %+v", err, uc)
+	}
+	st, done := post("/ucp/checkout-sessions/"+co.ID+"/complete", map[string]any{"payment_data": map[string]any{"handler_id": agentpsp.HandlerName,
+		"credential": map[string]any{"type": "network_token", "token": uc.Token, "exp_month": uc.ExpMonth, "exp_year": uc.ExpYear, "cryptogram": uc.Value, "eci": uc.ECI, "reference": uc.Ref}}})
+	if st != 200 || done["status"] != "completed" {
+		t.Fatalf("complete: %d %v", st, done)
+	}
+	order := done["order"].(map[string]any)["id"]
+	wait := func(want string) map[string]any {
+		var v map[string]any
+		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+			if v, _ = p.CredentialView(agentID, uc.Ref); v["orderStatus"] == "completed" && v["confirmed"] == want {
+				break
+			}
+		}
+		return v
+	}
+	if v := wait(""); v["orderId"] != order || v["confirmed"] != "" {
+		t.Fatalf("the order event before the network's: %v", v)
+	}
+	svc.AgentOutcome(scheme.AgentInfo{InstructionID: m.InstructionID, OrderID: uc.TxnRef, AgentID: agentID, Transaction: "HUMAN_NOT_PRESENT"},
+		scheme.Outcome{ResponseCode: "00", AmountMinor: 4000, Currency: "INR", Merchant: "Shop"})
+	if v := wait("APPROVED"); v["confirmed"] != "APPROVED" || v["networkResponse"] != "00" {
+		t.Fatalf("confirmed on the order and the network's event: %v", v)
+	}
+	if _, err := p.OrderEvent(agentpsp.OrderEvent{CredentialRef: uc.Ref, CheckoutID: co.ID, OrderID: "x", Merchant: "Other shop", Status: "canceled"}); !errors.Is(err, agentpsp.ErrNotFound) {
+		t.Fatalf("another merchant's event on this credential: %v", err)
+	}
+	if got, _ := p.OrderEvent(agentpsp.OrderEvent{CredentialRef: uc.Ref, CheckoutID: co.ID, OrderID: "x", Merchant: "Shop", Status: "canceled"}); got != "APPROVED" {
+		t.Fatalf("an event after the confirmation: %s", got)
 	}
 	noKey := `Payment id="ch_x", realm="http://shop.test", method="card", intent="charge", request="` + b64u([]byte(`{"amount":"1.00","currency":"INR","recipient":"Shop"}`)) + `"`
 	if _, err := p.PayMPP(agentID, m.ID, noKey, ""); !errors.Is(err, agentpsp.ErrInvalidInput) {
