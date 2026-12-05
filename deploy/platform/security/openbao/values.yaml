@@ -212,7 +212,7 @@ server:
             path = "auth/kubernetes/role/hsm-payeefsp-bootstrap"
             data = {
               bound_service_account_names = ["hsm-payeefsp"]
-              bound_service_account_namespaces = ["rails"]
+              bound_service_account_namespaces = ["payee-bank"]
               audience = "vault"
               token_policies = ["hsm-payeefsp-bootstrap"]
               token_ttl = "5m"

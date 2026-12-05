@@ -284,7 +284,7 @@
     "hsm-payeefsp"
    ],
    "bound_service_account_namespaces": [
-    "rails"
+    "payee-bank"
    ],
    "token_policies": [
     "hsm-payeefsp-bootstrap"

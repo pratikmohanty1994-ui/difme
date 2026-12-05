@@ -52,6 +52,7 @@ scheme-sim
 loan-origination
 partner-agent
 agent-psp
+payee-bank
 card-security
 fineract
 hyperswitch

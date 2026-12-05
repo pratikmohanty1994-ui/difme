@@ -10,7 +10,7 @@
     "endpoints": []
    },
    "payeefsp": {
-    "defaultEndpoint": "http://payeefsp-sdk.rails.svc:4000",
+    "defaultEndpoint": "http://payeefsp-sdk.payee-bank.svc:4000",
     "endpoints": []
    }
   }

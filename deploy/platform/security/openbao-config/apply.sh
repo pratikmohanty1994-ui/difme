@@ -24,7 +24,7 @@ apply 'auth/kubernetes/role/hsm-agentpsp-bootstrap' '{"audience":"vault","bound_
 apply 'sys/policies/acl/hsm-partneragent-bootstrap' '{"policy":"path \"kbs/difme/hsm-partneragent/*\" { capabilities = [\"create\"] }"}'
 apply 'auth/kubernetes/role/hsm-partneragent-bootstrap' '{"audience":"vault","bound_service_account_names":["hsm-partneragent"],"bound_service_account_namespaces":["partner-agent"],"token_policies":["hsm-partneragent-bootstrap"],"token_ttl":"5m"}'
 apply 'sys/policies/acl/hsm-payeefsp-bootstrap' '{"policy":"path \"kbs/difme/hsm-payeefsp/*\" { capabilities = [\"create\"] }"}'
-apply 'auth/kubernetes/role/hsm-payeefsp-bootstrap' '{"audience":"vault","bound_service_account_names":["hsm-payeefsp"],"bound_service_account_namespaces":["rails"],"token_policies":["hsm-payeefsp-bootstrap"],"token_ttl":"5m"}'
+apply 'auth/kubernetes/role/hsm-payeefsp-bootstrap' '{"audience":"vault","bound_service_account_names":["hsm-payeefsp"],"bound_service_account_namespaces":["payee-bank"],"token_policies":["hsm-payeefsp-bootstrap"],"token_ttl":"5m"}'
 apply 'sys/policies/acl/hsm-difmefsp-bootstrap' '{"policy":"path \"kbs/difme/hsm-difmefsp/*\" { capabilities = [\"create\"] }"}'
 apply 'auth/kubernetes/role/hsm-difmefsp-bootstrap' '{"audience":"vault","bound_service_account_names":["hsm-difmefsp"],"bound_service_account_namespaces":["rails"],"token_policies":["hsm-difmefsp-bootstrap"],"token_ttl":"5m"}'
 apply 'sys/policies/acl/hsm-issuervault-bootstrap' '{"policy":"path \"kbs/difme/hsm-issuervault/*\" { capabilities = [\"create\"] }"}'

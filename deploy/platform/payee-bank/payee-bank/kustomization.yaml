@@ -1,0 +1,2 @@
+resources: [entity.yaml, payee-bank.yaml]
+namespace: payee-bank

@@ -1,0 +1,21 @@
+# ADR-031 rule 4: the other bank on the Mojaloop switch (FSP payeefsp: SDK scheme adapter, its core banking simulator, its security module), its own entity. Its own waypoint (L7 caller rules) and a network-level fence under the mesh rules: only the
+# namespaces that call this entity (and the mesh, metrics) may open connections into it. The Kyverno default-deny
+# already limits ingress to DIFME namespaces; this denies every other DIFME namespace too (deny wins over the default's
+# allow in Cilium). The kubelet's SNAT-ed ambient probes (169.254.7.127) have no namespace label and are not matched.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata: { name: payee-bank-waypoint, labels: { istio.io/waypoint-for: service } }
+spec:
+  gatewayClassName: istio-waypoint
+  listeners: [{ name: mesh, port: 15008, protocol: HBONE }]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: { name: entity-callers }
+spec:
+  endpointSelector: {}
+  ingressDeny:
+    - fromEndpoints:
+        - matchExpressions:
+            - { key: "k8s:io.cilium.k8s.namespace.labels.difme/workload-type", operator: Exists }
+            - { key: "k8s:io.kubernetes.pod.namespace", operator: NotIn, values: [payee-bank, rails, observability, istio-system] }

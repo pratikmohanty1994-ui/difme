@@ -24,7 +24,7 @@ spec:
           env:
             - { name: DFSP_ID, value: payeefsp }
             - { name: PEER_ENDPOINT, value: "mojaloop-switch.rails.svc:4040" }
-            - { name: BACKEND_ENDPOINT, value: "payeefsp-simulator.rails.svc:3000" }
+            - { name: BACKEND_ENDPOINT, value: "payeefsp-simulator.payee-bank.svc:3000" }
             - { name: CACHE_URL, value: "redis://valkey.cache-tier.svc:6379/3" }
             - { name: INBOUND_LISTEN_PORT, value: "4000" }
             - { name: OUTBOUND_LISTEN_PORT, value: "4001" }
@@ -39,7 +39,7 @@ spec:
             - { name: LOG_LEVEL, value: info }
             # Keys only in the emulated TEE: the payee's fulfilments are HMACed by the security module with its own key
             # ilp-payeefsp (not DIFME's; patch ph-ee-mojaloop/0002); the adapter holds no ILP secret.
-            - { name: HSM_URL, value: "http://hsm-payeefsp.rails.svc:8700" }   # the other bank's own security module (ADR-031)
+            - { name: HSM_URL, value: "http://hsm-payeefsp.payee-bank.svc:8700" }   # the other bank's own security module (ADR-031)
             - { name: ILP_INSTITUTION, value: payeefsp }
           ports: [{ name: http-fspiop, containerPort: 4000 }, { name: http-outbound, containerPort: 4001 }]
           readinessProbe: { tcpSocket: { port: 4000 }, periodSeconds: 10 }
@@ -94,3 +94,73 @@ apiVersion: v1
 kind: Service
 metadata: { name: payeefsp-simulator }
 spec: { selector: { app: payeefsp-simulator }, ports: [{ name: http, port: 3000, targetPort: http }] }
+---
+# the other bank's Mojaloop connector: its ILP fulfilment key
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: hsm-payeefsp }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: hsm-payeefsp, labels: { app: hsm-payeefsp } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: hsm-payeefsp } }
+  template:
+    metadata: { labels: { app: hsm-payeefsp, difme/team: rails, business.metric: security-module } }
+    spec:
+      serviceAccountName: hsm-payeefsp
+      securityContext: { runAsNonRoot: true, runAsUser: 185, runAsGroup: 185, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: hsm
+          image: ghcr.io/pratikmohanty1994-ui/difme-hsm:0.1.0
+          env:
+            - { name: HSM_KBS_URL, value: "http://trustee-kbs.security.svc:8080" }
+            - { name: HSM_KBS_PREFIX, value: "difme/hsm-payeefsp" }
+            - { name: HSM_TEE_SVN, value: "5" }          # emulated TEE: this instance's measurement registered in Trustee (dev)
+            - { name: HSM_TMPFS, value: /run/hsm }
+            - { name: HSM_BOOTSTRAP_OPENBAO, value: "http://openbao.security.svc:8200" }
+            - { name: HSM_BOOTSTRAP_ROLE, value: "hsm-payeefsp-bootstrap" }
+            - { name: HSM_BOOTSTRAP_KEYS, value: "ilp-payeefsp=AES/M7" }
+            - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70 -XX:+DisableAttachMechanism -XX:-CreateCoredumpOnCrash" }
+          ports: [{ name: http, containerPort: 8700 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8700 }, periodSeconds: 10 }
+          volumeMounts:
+            - { name: run, mountPath: /run/hsm }
+            - { name: tmp, mountPath: /tmp }
+            - { name: openbao-token, mountPath: /var/run/secrets/openbao, readOnly: true }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 10m, memory: 96Mi }, limits: { memory: 192Mi } }
+      volumes:
+        - { name: run, emptyDir: { medium: Memory, sizeLimit: 1Mi } }   # LMK never on disk
+        - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 16Mi } }
+        - name: openbao-token   # used only on the first start (create-only role hsm-payeefsp-bootstrap)
+          projected: { sources: [{ serviceAccountToken: { audience: vault, expirationSeconds: 600, path: token } }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: hsm-payeefsp, labels: { istio.io/use-waypoint: payee-bank-waypoint } }
+spec:
+  selector: { app: hsm-payeefsp }
+  ports: [{ name: http, port: 8700 }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: hsm-payeefsp-callers }
+spec:
+  targetRefs: [{ kind: Service, group: "", name: hsm-payeefsp }]
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/payee-bank/sa/payeefsp"] } }]
+      to: [{ operation: { methods: ["POST"], paths: ["/v1/ilp/payeefsp/hmac"] } }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: hsm-payeefsp-pods }
+spec:
+  selector: { matchLabels: { app: hsm-payeefsp } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/payee-bank/sa/payee-bank-waypoint"] } }]
+      to: [{ operation: { ports: ["8700"] } }]

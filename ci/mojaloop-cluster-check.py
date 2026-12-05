@@ -160,7 +160,7 @@ def main():
     flux_auth = "Basic " + base64.b64encode(base64.b64decode(basic)).decode()
     pfs = [forward("rails", "deploy/ph-ee-connector-channel", CHANNEL, 8080), forward("process", "svc/fluxnova", FLUX, 8080),
            forward("rails", "svc/fineract", FINERACT, 8080), forward("security", "svc/keycloak", KEYCLOAK, 8080),
-           forward("rails", "svc/payeefsp-sdk", SDK, 4001)]
+           forward("payee-bank", "svc/payeefsp-sdk", SDK, 4001)]
     try:
         return run(flux_auth)
     finally:
@@ -266,11 +266,11 @@ def inbound(start, flux_auth=None):
     if not ok:   # where it stopped: the other bank's adapter, the switch and DIFME's connector (run 58: timed out)
         # run 62: the lookup reached DIFME and was answered, then the switch logged "No forward rules are matched":
         # which request, with which FSPIOP headers, and what DIFME's PayeePartyLookup did.
-        for target, pat, n in (("deploy/payeefsp-sdk", r"error|fail|timeout|party|parties|quote|transfer", 6),
-                               ("deploy/mojaloop-switch", r"919800000001|forward|fspiop-(source|destination)|parties|quotes|transfers|error", 16),
-                               ("deploy/ph-ee-connector-mojaloop", r"919800000001|part(y|ies)|lookup|PAYEE|SWITCH|ERROR|Exception", 10),
-                               ("deploy/ph-ee-connector-ams-mifos", r"919800000001|part(y|ies)|lookup|interop|ERROR|Exception", 8)):
-            lines = [l for l in kubectl("-n", "rails", "logs", target, "--tail=1500").splitlines() if re.search(pat, l, re.I)]
+        for ns, target, pat, n in (("payee-bank", "deploy/payeefsp-sdk", r"error|fail|timeout|party|parties|quote|transfer", 6),
+                               ("rails", "deploy/mojaloop-switch", r"919800000001|forward|fspiop-(source|destination)|parties|quotes|transfers|error", 16),
+                               ("rails", "deploy/ph-ee-connector-mojaloop", r"919800000001|part(y|ies)|lookup|PAYEE|SWITCH|ERROR|Exception", 10),
+                               ("rails", "deploy/ph-ee-connector-ams-mifos", r"919800000001|part(y|ies)|lookup|interop|ERROR|Exception", 8)):
+            lines = [l for l in kubectl("-n", ns, "logs", target, "--tail=1500").splitlines() if re.search(pat, l, re.I)]
             for l in lines[-n:]:
                 print(f"    {target.split('/')[1]}: {l[:220]}")
     print(f"  mojaloop inbound: DIFME account {start} -> {after} (expected +{INBOUND_MINOR}): {'ok' if ok else 'FAILED (informational)'}")

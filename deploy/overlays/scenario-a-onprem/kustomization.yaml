@@ -70,6 +70,7 @@ resources:
 - ../../../deploy/argocd/apps/loan-origination.yaml
 - ../../../deploy/argocd/apps/partner-agent.yaml
 - ../../../deploy/argocd/apps/agent-psp.yaml
+- ../../../deploy/argocd/apps/payee-bank.yaml
 - ../../../deploy/argocd/apps/card-security.yaml
 - ../../../deploy/argocd/apps/fineract.yaml
 - ../../../deploy/argocd/apps/hyperswitch.yaml
