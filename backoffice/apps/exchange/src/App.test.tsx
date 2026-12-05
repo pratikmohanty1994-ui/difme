@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import App, { stateTone } from "./App";
+import App, { stateTone, streamUrl } from "./App";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -127,5 +127,34 @@ describe("Exchange OME remote", () => {
     expect(stateTone("SETTLED")).toBe("ok");
     expect(stateTone("REVOKED")).toBe("danger");
     expect(stateTone("PAUSED")).toBe("warn");
+  });
+
+  it("streams the live blotter over one WebSocket: subscribes, renders pushed batches and counters", async () => {
+    const sockets: FakeWs[] = [];
+    class FakeWs {
+      onopen?: () => void; onmessage?: (m: { data: string }) => void; onclose?: () => void; sent: string[] = [];
+      constructor(public url: string) { sockets.push(this); setTimeout(() => this.onopen?.(), 0); }
+      send(d: string) { this.sent.push(d); }
+      close() {}
+    }
+    vi.stubGlobal("WebSocket", FakeWs);
+    await mount();
+    await click(byText("[role=tab]", "Live"));
+    await until(() => sockets.length === 1 && sockets[0].sent.length === 1);
+    expect(sockets[0].url).toContain("/api/exchange/stream");
+    expect(JSON.parse(sockets[0].sent[0])).toEqual({ op: "sub", topics: ["auctions", "stats"] });
+    await act(() => {
+      sockets[0].onmessage!({ data: JSON.stringify({ type: "auctions", events: [
+        { type: "opened", auctionId: 77, pack: "fr01-buy", atMs: 1_764_000_000_000 },
+        { type: "closed", auctionId: 77, pack: "fr01-buy", atMs: 1_764_000_000_050, ranked: 3, winnerNode: 7, askMinor: 1_500, aMinor: 90_000, buyerSavesMinor: 5_000 }] }) });
+      sockets[0].onmessage!({ data: JSON.stringify({ type: "stats", opened: 10, closed: 9, awarded: 8, dropped: 0, atMs: 1 }) });
+    });
+    await until(() => host.textContent!.includes("AWARD") && host.textContent!.includes("awarded 8"));
+    expect(host.textContent).toContain("₹900.00");
+    expect(calls.every((c) => c.method === "GET")).toBe(true);
+  });
+
+  it("builds a wss URL on https with the token as a parameter", () => {
+    expect(streamUrl({ protocol: "https:", host: "ops.difme.local" }, "t k")).toBe("wss://ops.difme.local/api/exchange/stream?access_token=t%20k");
   });
 });

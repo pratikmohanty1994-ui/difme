@@ -92,6 +92,11 @@ spec:
     - matches: [{ path: { type: PathPrefix, value: /api/audit } }]
       filters: [{ type: URLRewrite, urlRewrite: { path: { type: ReplacePrefixMatch, replacePrefixMatch: /v1/audit } } }]
       backendRefs: [{ name: quarkus-qry-svc, namespace: core-platform, port: 8081 }]
+    # Exchange live stream (OpsStream): one long-lived WebSocket per screen, so no request timeout on this rule
+    - matches: [{ path: { type: Exact, value: /api/exchange/stream }, method: GET }]
+      filters: [{ type: URLRewrite, urlRewrite: { path: { type: ReplaceFullPath, replaceFullPath: /v1/exchange/stream } } }]
+      backendRefs: [{ name: exchange-svc, namespace: core-platform, port: 8089 }]
+      timeouts: { request: 0s }
     # Exchange OME screens (ADR-020): reads only at the edge too; bids are Aeron / FIX only (ADR-032)
     - matches: [{ path: { type: PathPrefix, value: /api/exchange }, method: GET }]
       filters: [{ type: URLRewrite, urlRewrite: { path: { type: ReplacePrefixMatch, replacePrefixMatch: /v1/exchange } } }]
@@ -111,6 +116,8 @@ spec:
       - name: keycloak
         issuer: https://id.difme.local/realms/difme
         remoteJWKS: { uri: http://keycloak.security.svc:8080/realms/difme/protocol/openid-connect/certs }
+        # browsers can't set headers on a WebSocket: the live stream sends the token as ?access_token=
+        extractFrom: { headers: [{ name: Authorization, valuePrefix: "Bearer " }], params: [access_token] }
 ---
 # Long timeout: the settlements live stream uses server-sent events.
 apiVersion: gateway.envoyproxy.io/v1alpha1

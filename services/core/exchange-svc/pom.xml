@@ -17,6 +17,8 @@
     <dependency><groupId>dev.difme</groupId><artifactId>exchange-rails</artifactId><version>${project.version}</version></dependency>
     <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-rest-jackson</artifactId></dependency>
     <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-smallrye-health</artifactId></dependency>
+    <!-- the back-office's live operator stream (OpsStream): one persistent WebSocket per screen, pushed deltas -->
+    <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-websockets-next</artifactId></dependency>
     <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-micrometer-registry-prometheus</artifactId></dependency>
     <dependency><groupId>org.yaml</groupId><artifactId>snakeyaml</artifactId></dependency>
     <!-- Durable exchange state (StateStore): plain JDBC to YugabyteDB, one background writer, no pool or ORM. -->

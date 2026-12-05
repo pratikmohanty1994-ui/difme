@@ -2,7 +2,8 @@
 // their ranked sealed bids, mandates, buying partners and the settings in force, from exchange-svc's read APIs.
 // Nothing here places, amends or cancels a bid: bids reach the engine over Aeron or FIX only (ADR-032).
 import "./styles.css";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { session } from "@difme/auth";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { Badge, Button, Card, DataTable } from "@difme/ui";
 import {
@@ -13,8 +14,9 @@ import {
 /** 4xx answers are final (unknown id, not allowed); only transient failures are retried, once. */
 export const retryTransient = (n: number, e: unknown) => n < 1 && !((e as { status?: number }).status! >= 400 && (e as { status?: number }).status! < 500);
 
-type Tab = "orders" | "auction" | "partners" | "mandate" | "settings";
+type Tab = "live" | "orders" | "auction" | "partners" | "mandate" | "settings";
 const TABS: { id: Tab; label: string }[] = [
+  { id: "live", label: "Live" },
   { id: "orders", label: "Auctions" },
   { id: "auction", label: "Auction detail" },
   { id: "partners", label: "Buying partners" },
@@ -198,6 +200,68 @@ function Mandate({ pack, id }: { pack: string; id: number }) {
   );
 }
 
+
+/** One live event from exchange-svc's ops stream (OpsStream.java). */
+export interface LiveEvent { type: "opened" | "closed"; auctionId: number; pack: string; atMs: number; closesAtMs?: number; ranked?: number;
+  winnerNode?: number; askMinor?: number; score?: number; aMinor?: number; buyerSavesMinor?: number }
+export interface LiveStats { opened: number; closed: number; awarded: number; dropped: number; atMs: number }
+
+/** The stream URL: same origin, wss, token as a query parameter (browsers can't set headers on a WebSocket). */
+export const streamUrl = (loc: { protocol: string; host: string }, token?: string) =>
+  `${loc.protocol === "https:" ? "wss" : "ws"}://${loc.host}/api/exchange/stream${token ? `?access_token=${encodeURIComponent(token)}` : ""}`;
+
+/**
+ * Live blotter: one persistent WebSocket, pushed 50 ms batches (no polling), newest first, capped at 500 rows, with
+ * throughput from the engine's counters. Reconnects with backoff. Rendering is batched per frame, not per event.
+ */
+function Live() {
+  const [rows, setRows] = useState<LiveEvent[]>([]);
+  const [stats, setStats] = useState<{ s: LiveStats; rate: number } | null>(null);
+  const [state, setState] = useState("connecting");
+  const last = useRef<LiveStats | null>(null);
+  useEffect(() => {
+    let ws: WebSocket | null = null, stop = false, delay = 500, timer: ReturnType<typeof setTimeout> | undefined;
+    const connect = () => {
+      ws = new WebSocket(streamUrl(window.location, session.getState().user?.access_token));
+      ws.onopen = () => { delay = 500; setState("live"); ws!.send(JSON.stringify({ op: "sub", topics: ["auctions", "stats"] })); };
+      ws.onmessage = (m) => {
+        const f = JSON.parse(m.data as string);
+        if (f.type === "auctions") setRows((r) => [...(f.events as LiveEvent[]).slice().reverse(), ...r].slice(0, 500));
+        if (f.type === "stats") {
+          const p = last.current, s = f as LiveStats;
+          setStats({ s, rate: p ? ((s.closed - p.closed) * 1000) / Math.max(1, s.atMs - p.atMs) : 0 });
+          last.current = s;
+        }
+      };
+      ws.onclose = () => { if (stop) return; setState("reconnecting"); timer = setTimeout(connect, delay); delay = Math.min(delay * 2, 10_000); };
+    };
+    connect();
+    return () => { stop = true; clearTimeout(timer); ws?.close(); };
+  }, []);
+  return (
+    <div className="space-y-3">
+      <div className="flex gap-4 font-mono text-sm">
+        <Badge tone={state === "live" ? "ok" : "warn"}>{state}</Badge>
+        {stats && <>
+          <span>opened {stats.s.opened}</span><span>closed {stats.s.closed}</span><span>awarded {stats.s.awarded}</span>
+          <span>{stats.rate.toFixed(1)} auctions/s</span>{stats.s.dropped > 0 && <Badge tone="danger">dropped {stats.s.dropped}</Badge>}
+        </>}
+      </div>
+      <DataTable rows={rows} rowKey={(r) => `${r.type}-${r.auctionId}`} empty="Waiting for auctions…" columns={[
+        { key: "atMs", label: "Time", render: (r) => formatTime(r.atMs) },
+        { key: "type", label: "Event", render: (r) => <Badge tone={r.type === "opened" ? "warn" : r.winnerNode !== undefined ? "ok" : "muted"}>{r.type === "opened" ? "OPEN" : r.winnerNode !== undefined ? "AWARD" : "NO AWARD"}</Badge> },
+        { key: "auctionId", label: "Auction", align: "right" },
+        { key: "pack", label: "Pack" },
+        { key: "ranked", label: "Bids", align: "right", render: (r) => r.ranked ?? "" },
+        { key: "winnerNode", label: "Winner", align: "right", render: (r) => r.winnerNode ?? "" },
+        { key: "askMinor", label: "Ask", align: "right", render: (r) => (r.askMinor !== undefined ? formatMinor(r.askMinor) : "") },
+        { key: "aMinor", label: "Price A", align: "right", render: (r) => (r.aMinor !== undefined ? formatMinor(r.aMinor) : "") },
+        { key: "buyerSavesMinor", label: "Buyer saves", align: "right", render: (r) => (r.buyerSavesMinor !== undefined ? formatMinor(r.buyerSavesMinor) : "") },
+      ]} />
+    </div>
+  );
+}
+
 function Settings({ pack }: { pack: string }) {
   const q = useQuery({ queryKey: ["settings", pack], queryFn: () => exchange.settings(pack) });
   return (
@@ -246,6 +310,7 @@ export function ExchangeOme() {
         </select>
       </div>
       <p className="text-xs text-muted">Read-only. Bids are placed over FIX or the engine's Aeron stream only (ADR-032), never from here.</p>
+      {tab === "live" && <Live />}
       {tab === "orders" && <Orders pack={pack} onAuction={openAuction} />}
       {tab === "auction" && (
         <div className="space-y-4">
