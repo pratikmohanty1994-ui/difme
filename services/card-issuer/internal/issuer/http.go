@@ -180,6 +180,11 @@ func Handler(i *Issuer) http.Handler {
 		a, err := i.ClearPresentment(r.Context(), r.PathValue("id"), q.AmountMinor, q.ICC)
 		reply(w, 200, a, err)
 	})
+	// a zero-amount extension of a pre-authorisation: responseCode 00 with the new validUntil, or the decline code
+	mux.HandleFunc("POST /v1/authorisations/{id}/extend", func(w http.ResponseWriter, r *http.Request) {
+		a, code, err := i.Extend(r.Context(), r.PathValue("id"))
+		reply(w, 200, map[string]any{"responseCode": code, "id": a.ID, "validUntil": a.ValidUntil, "extensions": a.Extensions}, err)
+	})
 	mux.HandleFunc("POST /v1/authorisations/{id}/reverse", func(w http.ResponseWriter, r *http.Request) {
 		a, err := i.Reverse(r.Context(), r.PathValue("id"))
 		reply(w, 200, a, err)

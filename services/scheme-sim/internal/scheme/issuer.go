@@ -35,6 +35,8 @@ type IssuerRequest struct {
 	AgentID            string `json:"agentId,omitempty"`
 	OrderID            string `json:"orderId,omitempty"`
 	InstructionID      string `json:"agentInstructionId,omitempty"`
+	// PreAuth: a pre-authorisation (field 25 = 06), held until completed, reversed or lapsed
+	PreAuth bool `json:"preAuth,omitempty"`
 }
 
 // Issuer is an issuer host (services/card-issuer).
@@ -51,6 +53,8 @@ type Issuer interface {
 	// Clear posts the authorisation; icc is field 55 (EMV tags, hex) for card-present chip transactions, else "".
 	Clear(ctx context.Context, authID string, amountMinor int64, icc string) error
 	Reverse(ctx context.Context, authID string) error
+	// Extend answers a zero-amount extension of a pre-authorisation: the response code (00: validity restarted).
+	Extend(ctx context.Context, authID string) (string, error)
 }
 
 // ErrIssuerRefused: the issuer answered and refused the request (HTTP 4xx), as opposed to being unreachable or failing
@@ -104,4 +108,12 @@ func (c *IssuerClient) Clear(ctx context.Context, id string, amountMinor int64, 
 
 func (c *IssuerClient) Reverse(ctx context.Context, id string) error {
 	return c.post(ctx, "/v1/authorisations/"+id+"/reverse", map[string]string{}, nil)
+}
+
+func (c *IssuerClient) Extend(ctx context.Context, id string) (string, error) {
+	var out struct {
+		Code string `json:"responseCode"`
+	}
+	err := c.post(ctx, "/v1/authorisations/"+id+"/extend", map[string]string{}, &out)
+	return out.Code, err
 }

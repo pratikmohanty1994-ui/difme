@@ -84,7 +84,7 @@ type Auth struct {
 	AmountMinor int64         `json:"amountMinor"`
 	Currency    string        `json:"currency"`
 	Merchant    string        `json:"merchant"`
-	State       string        `json:"state"` // HELD, CLEARED, REVERSED, DECLINED
+	State       string        `json:"state"` // HELD, CLEARED, REVERSED, DECLINED, EXPIRED (a pre-authorisation that lapsed)
 	Code        string        `json:"responseCode"`
 	HoldRef     int64         `json:"holdRef,omitempty"` // Fineract hold transaction (debit)
 	Chip        string        `json:"chip,omitempty"`    // ARQC (verified online), then at clearing TC, ARQC, AAC, INVALID or REPLAY
@@ -92,6 +92,10 @@ type Auth struct {
 	ICC         string        `json:"icc,omitempty"`     // response field 55: tag 91 (ARPC) and issuer scripts (tag 72)
 	At          time.Time     `json:"at"`
 	Agent       *AgentContext `json:"agent,omitempty"` // agent-initiated (ADR-030): who asked, on what authority, which order
+	// Pre-authorisation (preauth.go): completed later within ValidUntil, which a zero-amount extension restarts
+	PreAuth    bool       `json:"preAuth,omitempty"`
+	ValidUntil *time.Time `json:"validUntil,omitempty"`
+	Extensions int        `json:"extensions,omitempty"`
 }
 
 // Ledger is the core banking system (Fineract).
@@ -168,6 +172,8 @@ type Issuer struct {
 	GraceDays int
 	// PersoIssuerCert: the scheme CA's issuer public key certificate for bureau files (perso.go).
 	PersoIssuerCert *IssuerCert
+	// PreAuthValidity: how long a pre-authorisation holds (0: DefaultPreAuthValidity).
+	PreAuthValidity time.Duration
 }
 
 func New(bin string, l Ledger, h HSM, s Store) *Issuer {
@@ -377,6 +383,8 @@ type AuthRequest struct {
 	AgentID            string `json:"agentId,omitempty"`
 	OrderID            string `json:"orderId,omitempty"`
 	InstructionID      string `json:"agentInstructionId,omitempty"`
+	// PreAuth: a pre-authorisation (field 25 = 06): held until completed, reversed or lapsed (preauth.go)
+	PreAuth bool `json:"preAuth,omitempty"`
 }
 
 // AgentContext is what the network told the issuer about an agent purchase, kept on the authorisation for servicing
@@ -567,6 +575,10 @@ func (i *Issuer) authoriseOne(ctx context.Context, r AuthRequest, chOut **online
 		}
 	}
 	a.State, a.Code = "HELD", Approved
+	if r.PreAuth {
+		until := i.now().Add(i.preAuthValidity())
+		a.PreAuth, a.ValidUntil = true, &until
+	}
 	if err := i.store.PutAuth(ctx, a); err != nil {
 		return a, err
 	}
@@ -634,6 +646,9 @@ func (i *Issuer) ClearPresentment(ctx context.Context, authID string, amountMino
 	}
 	if a.State != "HELD" || amountMinor <= 0 || amountMinor > a.AmountMinor {
 		return a, fmt.Errorf("%w: only a held authorisation, for at most its amount", ErrInvalid)
+	}
+	if a.PreAuth && !i.live(a) {
+		return a, fmt.Errorf("%w: the pre-authorisation lapsed on %s", ErrInvalid, a.ValidUntil.Format(time.RFC3339))
 	}
 	c, err := i.store.Card(ctx, a.CardID)
 	if err != nil {

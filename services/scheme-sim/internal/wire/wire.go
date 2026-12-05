@@ -86,3 +86,9 @@ func Get(m *iso8583.Message, id int) string {
 	}
 	return v
 }
+
+// GetMTI is the message type indicator ("" when unset).
+func GetMTI(m *iso8583.Message) string {
+	s, _ := m.GetMTI()
+	return s
+}

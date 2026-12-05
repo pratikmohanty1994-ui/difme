@@ -119,6 +119,7 @@ type AuthRequest struct {
 	MerchantID  string `json:"merchantId"`
 	TerminalID  string `json:"terminalId"`
 	Capture     bool   `json:"capture"`              // true: 0200 purchase, false: 0100 authorisation only
+	PreAuth     bool   `json:"preAuth,omitempty"`    // a pre-authorisation (0100, field 25 = 06): completed later (Complete)
 	CAVV        string `json:"cavv,omitempty"`       // 3-D Secure authenticationValue from the ACS (field 48 "CAVV:", ADR-027)
 	CVV2        string `json:"cvv2,omitempty"`       // card security code (field 48 "CVV2:" when there is no CAVV)
 	Cryptogram  string `json:"cryptogram,omitempty"` // network token cryptogram ("TAVV:...", field 48 as is)
@@ -145,7 +146,8 @@ type AuthResult struct {
 	AuthCode     string `json:"authCode,omitempty"`
 	RRN          string `json:"rrn"`
 	STAN         string `json:"stan"`
-	ICC          string `json:"icc,omitempty"` // the issuer's field 55 for the card: ARPC (tag 91), issuer scripts (tag 72)
+	ICC          string `json:"icc,omitempty"`         // the issuer's field 55 for the card: ARPC (tag 91), issuer scripts (tag 72)
+	Transmitted  string `json:"transmitted,omitempty"` // field 7 of the request (MMDDhhmmss): with the STAN, names it in field 90
 }
 
 // Authorise sends 0100 (or 0200 with Capture) and returns the outcome.
@@ -162,16 +164,20 @@ func (c *Client) Authorise(a AuthRequest) (AuthResult, error) {
 	now := time.Now().UTC()
 	stan := c.nextSTAN()
 	m := iso8583.NewMessage(wire.Spec)
+	pos := ""
 	if a.Capture {
 		m.MTI("0200")
 	} else {
 		m.MTI("0100")
+		if a.PreAuth {
+			pos = "06" // field 25: preauthorization request
+		}
 	}
 	for f, v := range map[int]string{
 		2: a.PAN, 3: "000000", 4: fmt.Sprintf("%012d", a.AmountMinor), 7: now.Format("0102150405"), 11: stan,
 		12: now.Format("150405"), 13: now.Format("0102"), 14: a.Expiry, 18: a.MCC, 22: a.EntryMode, 35: a.Track2, 55: strings.ToUpper(a.ICC),
 		41: fmt.Sprintf("%-8.8s", a.TerminalID), 42: fmt.Sprintf("%-15.15s", a.MerchantID), 49: a.Currency, 48: f48(a.Cryptogram, a.CAVV, a.CVV2), 52: pinField(a.PINBlock), 62: a.OriginalTxnID,
-		53: c.securityControl(a.PINBlock),
+		53: c.securityControl(a.PINBlock), 25: pos,
 	} {
 		if v != "" {
 			if err := m.Field(f, v); err != nil {
@@ -185,7 +191,55 @@ func (c *Client) Authorise(a AuthRequest) (AuthResult, error) {
 	}
 	rc := wire.Get(resp, 39)
 	return AuthResult{Approved: rc == "00", ResponseCode: rc, AuthCode: wire.Get(resp, 38), RRN: wire.Get(resp, 37), STAN: stan,
-		ICC: wire.Get(resp, 55)}, nil
+		ICC: wire.Get(resp, 55), Transmitted: wire.Get(m, 7)}, nil
+}
+
+// Complete sends 0220, the completion of a pre-authorisation (by its RRN) for at most the held amount.
+func (c *Client) Complete(rrn, pan string, amountMinor int64, currency, merchantID string) (AuthResult, error) {
+	if currency == "" {
+		currency = "356"
+	}
+	now := time.Now().UTC()
+	stan := c.nextSTAN()
+	m := iso8583.NewMessage(wire.Spec)
+	m.MTI("0220")
+	for f, v := range map[int]string{2: pan, 3: "000000", 4: fmt.Sprintf("%012d", amountMinor), 7: now.Format("0102150405"), 11: stan,
+		25: "06", 37: rrn, 41: fmt.Sprintf("%-8.8s", "DIFME001"), 42: fmt.Sprintf("%-15.15s", merchantID), 49: currency} {
+		if err := m.Field(f, v); err != nil {
+			return AuthResult{}, fmt.Errorf("field %d: %w", f, err)
+		}
+	}
+	resp, err := c.Send(m)
+	if err != nil {
+		return AuthResult{}, err
+	}
+	rc := wire.Get(resp, 39)
+	return AuthResult{Approved: rc == "00", ResponseCode: rc, RRN: rrn, STAN: stan}, nil
+}
+
+// Extend sends a zero-amount pre-authorisation naming the original (field 37: its RRN; field 90: its MTI, STAN and
+// transmission time), asking the issuer to restart its validity.
+func (c *Client) Extend(rrn, pan, origSTAN, origTransmitted, currency, merchantID string) (AuthResult, error) {
+	if currency == "" {
+		currency = "356"
+	}
+	now := time.Now().UTC()
+	stan := c.nextSTAN()
+	m := iso8583.NewMessage(wire.Spec)
+	m.MTI("0100")
+	f90 := fmt.Sprintf("0100%06s%010s%011d%011d", origSTAN, origTransmitted, 0, 0)
+	for f, v := range map[int]string{2: pan, 3: "000000", 4: fmt.Sprintf("%012d", 0), 7: now.Format("0102150405"), 11: stan, 22: "810",
+		25: "06", 37: rrn, 41: fmt.Sprintf("%-8.8s", "DIFME001"), 42: fmt.Sprintf("%-15.15s", merchantID), 49: currency, 90: f90} {
+		if err := m.Field(f, v); err != nil {
+			return AuthResult{}, fmt.Errorf("field %d: %w", f, err)
+		}
+	}
+	resp, err := c.Send(m)
+	if err != nil {
+		return AuthResult{}, err
+	}
+	rc := wire.Get(resp, 39)
+	return AuthResult{Approved: rc == "00", ResponseCode: rc, AuthCode: wire.Get(resp, 38), RRN: rrn, STAN: stan}, nil
 }
 
 // Reverse sends 0400 for an earlier approval (by its RRN); the network releases the hold.

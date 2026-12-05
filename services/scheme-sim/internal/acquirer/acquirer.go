@@ -3,6 +3,12 @@
 // a configurable base URL (connectors.dummyconnector.base_url). This package serves that contract and turns each call
 // into ISO 8583 to the card network through the adapter, so PSP payments are approved or declined by the scheme's
 // card ledger: PSP → acquirer → network → issuer, with no change to Hyperswitch.
+//
+// Manual capture (capture_method "manual", sent by the vendored patch hyperswitch/0004): the payment is a
+// pre-authorisation (0100, field 25 = 06) holding the amount on the card, answered "authorized". It is then
+// captured (POST /{id}/capture: 0220 completion, up to the held amount), voided (POST /{id}/void: 0400 reversal,
+// releasing the hold) or extended (POST /{id}/extend: a zero-amount pre-authorisation naming the original in
+// fields 37 and 90, asking the issuer to restart the hold's validity).
 package acquirer
 
 import (
@@ -22,20 +28,34 @@ import (
 type Network interface {
 	Authorise(adapter.AuthRequest) (adapter.AuthResult, error)
 	Refund(origRRN, pan string, amountMinor int64, currency, merchantID string) (adapter.AuthResult, error)
+	Complete(rrn, pan string, amountMinor int64, currency, merchantID string) (adapter.AuthResult, error)
+	Extend(rrn, pan, origSTAN, origTransmitted, currency, merchantID string) (adapter.AuthResult, error)
+	Reverse(rrn string, amountMinor int64) (adapter.AuthResult, error)
 }
+
+// Payment states as the processor contract names them.
+const (
+	succeeded  = "succeeded"  // captured (a purchase, or a completed pre-authorisation)
+	authorized = "authorized" // a pre-authorisation holding the amount
+	voided     = "cancelled"  // a pre-authorisation released before capture
+)
 
 // ISO 4217 alpha → numeric for the currencies DIFME uses.
 var numeric = map[string]string{"INR": "356", "USD": "840", "EUR": "978", "GBP": "826", "SGD": "702", "AED": "784"}
 
 // Reasons for the response codes the network answers (shown by Hyperswitch as the error message).
 var reason = map[string]string{
-	"05": "Do not honour", "13": "Invalid amount", "14": "Invalid card number", "25": "Original transaction not found",
+	"05": "Do not honour", "12": "Invalid transaction", "13": "Invalid amount", "14": "Invalid card number", "25": "Original transaction not found",
 	"30": "Format error", "51": "Insufficient funds", "54": "Expired card", "62": "Restricted card", "91": "Issuer unavailable",
 }
 
 type payment struct {
 	ID, RRN, pan, Currency, Created string
 	AmountMinor, RefundedMinor      int64
+	Status                          string
+	CapturedMinor                   int64
+	Extensions                      int
+	stan, transmitted               string // of the pre-authorisation: field 90 of an extension
 }
 
 // tokenCode: on a network token number, a 3–4 digit CVC is an agent's one-time code (ADR-030), sent as CVV2 for the
@@ -84,6 +104,9 @@ func (a *Acquirer) Handler(prefix string) http.Handler {
 	mux.HandleFunc("GET "+prefix+"/payments/{id}", a.auth(a.getPayment))
 	mux.HandleFunc("POST "+prefix+"/{id}/refund", a.auth(a.refund))
 	mux.HandleFunc("GET "+prefix+"/refunds/{id}", a.auth(a.getRefund))
+	mux.HandleFunc("POST "+prefix+"/{id}/capture", a.auth(a.capture))
+	mux.HandleFunc("POST "+prefix+"/{id}/void", a.auth(a.void))
+	mux.HandleFunc("POST "+prefix+"/{id}/extend", a.auth(a.extend))
 	return mux
 }
 
@@ -113,6 +136,7 @@ func (a *Acquirer) pay(w http.ResponseWriter, r *http.Request) {
 		} `json:"payment_method_data"`
 		// a merchant-initiated payment on stored credentials: the network transaction id of the first payment
 		NetworkTransactionID string `json:"network_transaction_id"`
+		CaptureMethod        string `json:"capture_method"` // "manual": a pre-authorisation, captured later
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil {
 		fail(w, 400, "30", reason["30"], "body is not the processor's payment request")
@@ -139,8 +163,9 @@ func (a *Acquirer) pay(w http.ResponseWriter, r *http.Request) {
 	if len(month) == 1 {
 		month = "0" + month
 	}
+	manual := strings.EqualFold(req.CaptureMethod, "manual")
 	res, err := a.net.Authorise(adapter.AuthRequest{PAN: strings.ReplaceAll(c.Number, " ", ""), Expiry: year + month,
-		AmountMinor: req.Amount, Currency: cur, MCC: "5999", MerchantID: "HYPERSWITCH", TerminalID: "PSP00001", Capture: true,
+		AmountMinor: req.Amount, Currency: cur, MCC: "5999", MerchantID: "HYPERSWITCH", TerminalID: "PSP00001", Capture: !manual, PreAuth: manual,
 		Cryptogram: tokenCryptogram(strings.ReplaceAll(c.Number, " ", ""), c.CVC), CVV2: tokenCode(strings.ReplaceAll(c.Number, " ", ""), c.CVC),
 		OriginalTxnID: req.NetworkTransactionID})
 	if err != nil {
@@ -152,7 +177,10 @@ func (a *Acquirer) pay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := &payment{ID: "acq_" + res.RRN, RRN: res.RRN, pan: strings.ReplaceAll(c.Number, " ", ""), Currency: strings.ToUpper(req.Currency),
-		Created: time.Now().UTC().Format(time.RFC3339), AmountMinor: req.Amount}
+		Created: time.Now().UTC().Format(time.RFC3339), AmountMinor: req.Amount, Status: succeeded, CapturedMinor: req.Amount}
+	if manual {
+		p.Status, p.CapturedMinor, p.stan, p.transmitted = authorized, 0, res.STAN, res.Transmitted
+	}
 	a.mu.Lock()
 	a.payments[p.ID] = p
 	a.order = append(a.order, p.ID)
@@ -165,8 +193,100 @@ func (a *Acquirer) pay(w http.ResponseWriter, r *http.Request) {
 }
 
 func paymentBody(p *payment) map[string]any {
-	return map[string]any{"status": "succeeded", "id": p.ID, "amount": p.AmountMinor, "currency": p.Currency, "created": p.Created,
-		"payment_method_type": "card", "next_action": nil, "network_transaction_id": p.RRN}
+	return map[string]any{"status": p.Status, "id": p.ID, "amount": p.AmountMinor, "currency": p.Currency, "created": p.Created,
+		"payment_method_type": "card", "next_action": nil, "network_transaction_id": p.RRN, "amount_captured": p.CapturedMinor,
+		"extensions": p.Extensions}
+}
+
+// preAuth finds a pre-authorisation still holding its amount; a.mu is held while the network answers, so two
+// captures (or a capture and a void) of the same hold cannot cross.
+func (a *Acquirer) preAuth(w http.ResponseWriter, r *http.Request) (*payment, bool) {
+	p, ok := a.payments[r.PathValue("id")]
+	switch {
+	case !ok:
+		fail(w, 404, "25", reason["25"], "")
+	case p.Status != authorized:
+		fail(w, 400, "12", reason["12"], "the payment is "+p.Status+", not a pre-authorisation holding its amount")
+	default:
+		return p, true
+	}
+	return nil, false
+}
+
+// capture completes the pre-authorisation (0220) for the amount asked (default: the whole hold, never more).
+func (a *Acquirer) capture(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Amount int64 `json:"amount_to_capture"`
+	}
+	_ = json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	p, ok := a.preAuth(w, r)
+	if !ok {
+		return
+	}
+	amount := req.Amount
+	if amount <= 0 {
+		amount = p.AmountMinor
+	}
+	if amount > p.AmountMinor {
+		fail(w, 400, "13", reason["13"], "more than the pre-authorised amount")
+		return
+	}
+	res, err := a.net.Complete(p.RRN, p.pan, amount, numeric[p.Currency], "HYPERSWITCH")
+	if err != nil {
+		fail(w, 502, "91", reason["91"], err.Error())
+		return
+	}
+	if !res.Approved {
+		fail(w, 400, res.ResponseCode, reason[res.ResponseCode], "completion declined by the card network (field 39 = "+res.ResponseCode+")")
+		return
+	}
+	p.Status, p.CapturedMinor = succeeded, amount
+	writeJSON(w, 200, paymentBody(p))
+}
+
+// void reverses the pre-authorisation (0400), releasing the hold on the card.
+func (a *Acquirer) void(w http.ResponseWriter, r *http.Request) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	p, ok := a.preAuth(w, r)
+	if !ok {
+		return
+	}
+	res, err := a.net.Reverse(p.RRN, p.AmountMinor)
+	if err != nil {
+		fail(w, 502, "91", reason["91"], err.Error())
+		return
+	}
+	if !res.Approved {
+		fail(w, 400, res.ResponseCode, reason[res.ResponseCode], "reversal declined by the card network")
+		return
+	}
+	p.Status = voided
+	writeJSON(w, 200, paymentBody(p))
+}
+
+// extend asks the issuer, through the network, to restart the hold's validity (a zero-amount pre-authorisation).
+// A decline leaves the hold as it was: the caller decides (DIFME's escrow captures early, ADR-018).
+func (a *Acquirer) extend(w http.ResponseWriter, r *http.Request) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	p, ok := a.preAuth(w, r)
+	if !ok {
+		return
+	}
+	res, err := a.net.Extend(p.RRN, p.pan, p.stan, p.transmitted, numeric[p.Currency], "HYPERSWITCH")
+	if err != nil {
+		fail(w, 502, "91", reason["91"], err.Error())
+		return
+	}
+	if !res.Approved {
+		fail(w, 400, res.ResponseCode, reason[res.ResponseCode], "extension declined by the card network (field 39 = "+res.ResponseCode+")")
+		return
+	}
+	p.Extensions++
+	writeJSON(w, 200, paymentBody(p))
 }
 
 func (a *Acquirer) getPayment(w http.ResponseWriter, r *http.Request) {
@@ -193,6 +313,10 @@ func (a *Acquirer) refund(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 	if !ok {
 		fail(w, 404, "25", reason["25"], "")
+		return
+	}
+	if p.Status != succeeded {
+		fail(w, 400, "12", reason["12"], "only a captured payment is refunded (void a pre-authorisation instead)")
 		return
 	}
 	res, err := a.net.Refund(p.RRN, p.pan, req.Amount, numeric[p.Currency], "HYPERSWITCH")

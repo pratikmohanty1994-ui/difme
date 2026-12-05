@@ -99,6 +99,18 @@ func main() {
 			}
 		}
 	}()
+	if d, err := time.ParseDuration(os.Getenv("CARD_PREAUTH_VALIDITY")); err == nil && d > 0 {
+		i.PreAuthValidity = d
+	}
+	go func() { // lapsed pre-authorisations release their holds
+		for ; ; time.Sleep(time.Hour) {
+			if n, err := i.ExpirePreAuths(context.Background()); err != nil {
+				log.Printf("pre-authorisations: %v", err)
+			} else if n > 0 {
+				log.Printf("pre-authorisations: %d lapsed, holds released", n)
+			}
+		}
+	}()
 	addr := env("ADDR", ":8080")
 	log.Printf("card-issuer on %s", addr)
 	log.Fatal((&http.Server{Addr: addr, Handler: issuer.Handler(i), ReadHeaderTimeout: 5 * time.Second}).ListenAndServe())

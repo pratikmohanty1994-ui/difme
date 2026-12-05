@@ -210,3 +210,58 @@ func TestMerchantInitiatedPaymentByNetworkTransactionID(t *testing.T) {
 		t.Fatal("a token payment without cryptogram or network transaction id was approved")
 	}
 }
+
+// Manual capture: a pre-authorisation holds the amount ("authorized"); it is extended (zero-amount pre-auth naming the
+// original), captured for at most the hold (0220), and once captured can be neither captured nor voided again. A second
+// hold is voided (0400), releasing the card.
+func TestAcquirerPreAuthorisationCaptureVoidExtend(t *testing.T) {
+	n, srv := acq(t, "k1")
+	base := srv.URL + "/dummy-connector"
+	pan := "4375510000000001"
+	manual := func(amount int64) map[string]any {
+		b := payBody(pan, amount)
+		b["capture_method"] = "manual"
+		code, p := call(t, "POST", base+"/payment", "k1", b)
+		if code != 200 || p["status"] != "authorized" || p["amount_captured"] != float64(0) {
+			t.Fatalf("pre-auth: %d %v", code, p)
+		}
+		return p
+	}
+	p := manual(300_000)
+	id := p["id"].(string)
+	if c, _ := n.Card(pan); c.OutstandingMinor != 300_000 {
+		t.Fatalf("hold: %d", c.OutstandingMinor)
+	}
+	if code, r := call(t, "POST", base+"/"+id+"/refund", "k1", map[string]any{"amount": 1}); code != 400 {
+		t.Fatalf("refund of a hold: %d %v", code, r)
+	}
+	code, e := call(t, "POST", base+"/"+id+"/extend", "k1", nil)
+	if code != 200 || e["extensions"] != float64(1) || e["status"] != "authorized" {
+		t.Fatalf("extend: %d %v", code, e)
+	}
+	if code, o := call(t, "POST", base+"/"+id+"/capture", "k1", map[string]any{"amount_to_capture": 300_001}); code != 400 {
+		t.Fatalf("over-capture: %d %v", code, o)
+	}
+	code, c := call(t, "POST", base+"/"+id+"/capture", "k1", map[string]any{"amount_to_capture": 300_000})
+	if code != 200 || c["status"] != "succeeded" || c["amount_captured"] != float64(300_000) {
+		t.Fatalf("capture: %d %v", code, c)
+	}
+	if code, g := call(t, "GET", base+"/payments/"+id, "k1", nil); code != 200 || g["status"] != "succeeded" {
+		t.Fatalf("sync: %d %v", code, g)
+	}
+	for _, op := range []string{"capture", "void", "extend"} {
+		if code, x := call(t, "POST", base+"/"+id+"/"+op, "k1", nil); code != 400 {
+			t.Fatalf("%s after capture: %d %v", op, code, x)
+		}
+	}
+	q := manual(50_000)
+	if code, v := call(t, "POST", base+"/"+q["id"].(string)+"/void", "k1", nil); code != 200 || v["status"] != "cancelled" {
+		t.Fatalf("void: %d %v", code, v)
+	}
+	if c, _ := n.Card(pan); c.OutstandingMinor != 300_000 {
+		t.Fatalf("after void the card holds only the captured amount: %d", c.OutstandingMinor)
+	}
+	if code, x := call(t, "POST", base+"/"+q["id"].(string)+"/capture", "k1", nil); code != 400 {
+		t.Fatalf("capture after void: %d %v", code, x)
+	}
+}

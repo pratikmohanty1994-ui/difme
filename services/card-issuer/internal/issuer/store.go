@@ -3,6 +3,7 @@ package issuer
 import (
 	"context"
 	"sync"
+	"time"
 )
 
 // Store keeps cards and authorisations. MemStore is used in tests and single-replica dev; PGStore (pgstore.go) on the
@@ -17,6 +18,8 @@ type Store interface {
 	PutStatement(ctx context.Context, s Statement) error
 	LastStatement(ctx context.Context, cardID string) (Statement, error)
 	CreditCards(ctx context.Context) ([]string, error)
+	// LapsedPreAuths: held pre-authorisations whose validity ended before t.
+	LapsedPreAuths(ctx context.Context, t time.Time) ([]Auth, error)
 }
 
 type MemStore struct {
@@ -111,6 +114,18 @@ func (m *MemStore) CreditCards(_ context.Context) ([]string, error) {
 	for id, c := range m.cards {
 		if c.Product == Credit {
 			out = append(out, id)
+		}
+	}
+	return out, nil
+}
+
+func (m *MemStore) LapsedPreAuths(_ context.Context, t time.Time) ([]Auth, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []Auth
+	for _, a := range m.auths {
+		if a.State == "HELD" && a.PreAuth && a.ValidUntil != nil && a.ValidUntil.Before(t) {
+			out = append(out, a)
 		}
 	}
 	return out, nil

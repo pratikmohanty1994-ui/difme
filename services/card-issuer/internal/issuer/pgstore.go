@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -167,6 +168,28 @@ func (s *PGStore) CreditCards(ctx context.Context) ([]string, error) {
 			return nil, err
 		}
 		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+func (s *PGStore) LapsedPreAuths(ctx context.Context, t time.Time) ([]Auth, error) {
+	rows, err := s.db.Query(ctx, `SELECT doc FROM authorisations WHERE state = 'HELD' AND (doc->>'preAuth')::boolean
+AND (doc->>'validUntil')::timestamptz < $1`, t)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Auth
+	for rows.Next() {
+		var doc []byte
+		if err := rows.Scan(&doc); err != nil {
+			return nil, err
+		}
+		var a Auth
+		if err := json.Unmarshal(doc, &a); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
 	}
 	return out, rows.Err()
 }

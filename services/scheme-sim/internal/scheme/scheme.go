@@ -70,6 +70,11 @@ type Txn struct {
 	State        string `json:"state"`                 // AUTHORISED, DECLINED, REVERSED, REFUNDED (a refund credit)
 	OriginalRRN  string `json:"originalRrn,omitempty"` // refunds: the purchase they credit back
 	ECI          string `json:"eci,omitempty"`         // 3-D Secure: 05 authenticated (CAVV verified), 06 attempt
+	// Pre-authorisations (preauth.go): open until ValidUntil (extensions restart it), then completed (0220) or not
+	PreAuth    bool      `json:"preAuth,omitempty"`
+	ValidUntil time.Time `json:"validUntil,omitempty"`
+	Extensions int       `json:"extensions,omitempty"`
+	Completed  bool      `json:"completed,omitempty"`
 
 	pan           string // full PAN, never serialised: reversals and refunds find the card by it, not by the mask
 	issuerAuth    string // the issuer host's authorisation id (cards held by card-issuer)
@@ -127,17 +132,19 @@ type Network struct {
 	PIN PINTranslator
 	// Keys makes new acquirer zone PIN keys on request (0800, field 70 = 161: dynamic key exchange, ADR-031); nil: the
 	// network answers key-change requests with 12.
-	Keys   ZoneKeys
-	keyGen atomic.Int64
-	atns   map[string]bool // PAN|ATN of accepted CAVVs: each authentication pays once
-	mu     sync.Mutex
-	cards  map[string]*Card
-	down   map[string]bool // BIN (first 6) -> issuer unavailable
-	byRRN  map[string]*Txn // approved authorisations by RRN (for reversals)
-	seen   map[string]*Txn // terminal|STAN -> answer, for retransmissions
-	log    []*Txn
-	now    func() time.Time
-	keep   int
+	Keys ZoneKeys
+	// PreAuthValidity: how long a pre-authorisation stays open (0: DefaultPreAuthValidity).
+	PreAuthValidity time.Duration
+	keyGen          atomic.Int64
+	atns            map[string]bool // PAN|ATN of accepted CAVVs: each authentication pays once
+	mu              sync.Mutex
+	cards           map[string]*Card
+	down            map[string]bool // BIN (first 6) -> issuer unavailable
+	byRRN           map[string]*Txn // approved authorisations by RRN (for reversals)
+	seen            map[string]*Txn // terminal|STAN -> answer, for retransmissions
+	log             []*Txn
+	now             func() time.Time
+	keep            int
 }
 
 func New() *Network {
@@ -231,7 +238,23 @@ func (n *Network) Handle(req *iso8583.Message) (*iso8583.Message, error) {
 		}
 		_ = resp.Field(39, Approved)
 		return resp, nil
+	case "0220": // completion of a pre-authorisation
+		resp.MTI("0230")
+		t := n.complete(req)
+		_ = resp.Field(37, t.RRN)
+		_ = resp.Field(39, t.ResponseCode)
+		return resp, nil
 	case "0100", "0200":
+		if a, _ := amountOf(req); mti == "0100" && isPreAuth(req) && a == 0 { // zero-amount extension
+			resp.MTI("0110")
+			t := n.extend(req)
+			_ = resp.Field(37, t.RRN)
+			if t.AuthCode != "" {
+				_ = resp.Field(38, t.AuthCode)
+			}
+			_ = resp.Field(39, t.ResponseCode)
+			return resp, nil
+		}
 		if mti == "0100" {
 			resp.MTI("0110")
 		} else {
@@ -417,6 +440,7 @@ func (n *Network) authorise(req *iso8583.Message, mti string) *Txn {
 	t.RRN = digits(12)
 	if t.State == "AUTHORISED" {
 		n.byRRN[t.RRN] = t
+		n.markPreAuth(t, req, mti)
 	}
 	n.seen[key] = t
 	n.record(t)
@@ -441,6 +465,7 @@ func (n *Network) viaIssuer(t *Txn, key string, req *iso8583.Message, mti, pan s
 		ir.CVV2 = strings.TrimPrefix(f48, "CVV2:")
 	}
 	ir.EntryMode, ir.ICC, ir.Track2 = wire.Get(req, 22), wire.Get(req, 55), wire.Get(req, 35)
+	ir.PreAuth = mti == "0100" && isPreAuth(req)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if pb := wire.Get(req, 52); pb != "" {
@@ -486,10 +511,18 @@ func (n *Network) viaIssuer(t *Txn, key string, req *iso8583.Message, mti, pan s
 	t.RRN = digits(12)
 	if t.State == "AUTHORISED" {
 		n.byRRN[t.RRN] = t
+		n.markPreAuth(t, req, mti)
 	}
 	n.seen[key] = t
 	n.record(t)
 	return t
+}
+
+// markPreAuth opens an approved 0100 pre-authorisation's validity (caller holds n.mu).
+func (n *Network) markPreAuth(t *Txn, req *iso8583.Message, mti string) {
+	if mti == "0100" && isPreAuth(req) {
+		t.PreAuth, t.ValidUntil = true, n.now().Add(n.preAuthValidity())
+	}
 }
 
 // refund credits part or all of an earlier approved purchase back to its card: field 37 carries the purchase's RRN,
@@ -547,6 +580,11 @@ func (n *Network) reverse(req *iso8583.Message) string {
 		r.ResponseCode = Approved // already reversed: idempotent
 		n.record(r)
 		return Approved
+	}
+	if t.Completed {
+		r.ResponseCode = InvalidTransaction // a completed pre-authorisation is refunded, not voided
+		n.record(r)
+		return InvalidTransaction
 	}
 	if t.issuerAuth != "" && n.Issuer != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

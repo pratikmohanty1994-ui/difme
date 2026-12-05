@@ -42,6 +42,7 @@ func (stubIssuer) Authorise(context.Context, scheme.IssuerRequest) (scheme.Issue
 }
 func (stubIssuer) Clear(context.Context, string, int64, string) error { return nil }
 func (stubIssuer) Reverse(context.Context, string) error              { return nil }
+func (stubIssuer) Extend(context.Context, string) (string, error)     { return "00", nil }
 
 // Dynamic key exchange (ADR-031) over the ISO 8583 link: the acquirer asks for a zone PIN key (0800, 70 = 161), takes
 // it into its module under the ZMK (check value checked there), and names its generation in field 53 of every PIN

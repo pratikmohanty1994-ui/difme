@@ -19,6 +19,16 @@ type fakeIssuer struct {
 	refuse    bool   // Clear answers like card-issuer refusing a chip cryptogram
 	answerICC string // field 55 of the issuer's answer
 	down      bool
+	extended  []string
+	extCode   string // the issuer's answer to an extension ("" = 00)
+}
+
+func (f *fakeIssuer) Extend(_ context.Context, id string) (string, error) {
+	f.extended = append(f.extended, id)
+	if f.extCode != "" {
+		return f.extCode, nil
+	}
+	return Approved, nil
 }
 
 func (f *fakeIssuer) Authorise(_ context.Context, r IssuerRequest) (IssuerAnswer, error) {
