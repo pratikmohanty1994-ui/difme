@@ -88,8 +88,17 @@ public class ServiceExchangeResource {
     public Response simFulfil(@PathParam("id") long id, List<Unsigned> statements) {
         if (!simParties) return Response.status(404).build();
         if (statements == null || statements.isEmpty()) return bad("statements required");
+        return run(() -> {
+            exchange.services().view(id);   // 404 before anything is signed
+            return fulfil(id, signAsSimParties(id, statements));
+        });
+    }
+
+    private List<Attestation> signAsSimParties(long id, List<Unsigned> statements) {
         List<Attestation> proof = new ArrayList<>();
         for (Unsigned u : statements) {
+            if (u == null || u.type() == null || u.type().isBlank() || u.issuer() == null || !u.issuer().matches("[a-z]+:[A-Za-z0-9._-]{1,64}"))
+                throw new IllegalArgumentException("each statement needs a type and an issuer <role>:<id>");
             KeyPair k = SIM_KEYS.computeIfAbsent(u.issuer(), n -> {
                 try {
                     KeyPair kp = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
@@ -101,7 +110,7 @@ public class ServiceExchangeResource {
             });
             proof.add(Attestation.sign(k.getPrivate(), u.type(), u.issuer(), id, System.currentTimeMillis(), u.claims() == null ? Map.of() : u.claims()));
         }
-        return fulfil(id, proof);
+        return proof;
     }
 
     @GET

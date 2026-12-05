@@ -287,13 +287,104 @@ paths:
   /v1/exchange/parties:
     post:
       operationId: registerParty
-      summary: Register a merchant ("merchant:<id>") or carrier ("carrier:<name>") Ed25519 key for proofs of delivery
+      summary: Register a party's Ed25519 key ("<role>:<id>") whose signed statements count as proof (FR-01 delivery, FR-02..FR-09 attestations)
       security: [{ oauth2: [exchange:write] }]
       parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [name, publicKey], properties: { name: { type: string, pattern: "^(merchant|carrier):.+$" }, publicKey: { type: string, contentEncoding: base64, description: X.509 SubjectPublicKeyInfo } } } } } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [name, publicKey], properties: { name: { type: string, pattern: "^(merchant|carrier|ci|qc|depository|provider|consumer|attestation|custodian|owner|beneficiary|oracle|verifier):.+$" }, publicKey: { type: string, contentEncoding: base64, description: X.509 SubjectPublicKeyInfo } } } } } }
       responses:
         "201": { description: Registered }
         "400": { $ref: "#/components/responses/ExchangeError" }
+  /v1/exchange/services:
+    get:
+      operationId: listServicePacks
+      summary: The service verticals (FR-02..FR-09) served on the request-for-quotes exchange
+      security: [{ oauth2: [exchange:read] }]
+      responses:
+        "200": { description: Packs, content: { application/json: { schema: { type: object, properties: { packs: { type: array, items: { type: string } } } } } } }
+  /v1/exchange/services/{pack}/requests:
+    post:
+      operationId: openServiceRequest
+      summary: Open a request for quotes (budget, the vertical's spec per verticals/<pack>/intent.schema.json); the pack's eligibility rules gate it
+      security: [{ oauth2: [exchange:write] }]
+      parameters: [{ name: pack, in: path, required: true, schema: { type: string } }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ServiceRequest" } } } }
+      responses:
+        "201": { description: Open, content: { application/json: { schema: { $ref: "#/components/schemas/ServiceRequestView" } } } }
+        "400": { $ref: "#/components/responses/ExchangeError" }
+        "404": { $ref: "#/components/responses/ExchangeError" }
+        "422": { description: Blocked by an eligibility rule (findings listed), content: { application/json: { schema: { $ref: "#/components/schemas/ServiceRequestView" } } } }
+  /v1/exchange/services/requests/{requestId}:
+    get:
+      operationId: getServiceRequest
+      summary: A service request's state, ranking, escrow and attempts
+      security: [{ oauth2: [exchange:read] }]
+      parameters: [{ $ref: "#/components/parameters/ServiceRequestId" }]
+      responses:
+        "200": { description: The request, content: { application/json: { schema: { $ref: "#/components/schemas/ServiceRequestView" } } } }
+        "404": { $ref: "#/components/responses/ExchangeError" }
+  /v1/exchange/services/requests/{requestId}/quotes:
+    post:
+      operationId: quoteServiceRequest
+      summary: A provider's quote inside the window (its latest quote stands)
+      security: [{ oauth2: [exchange:write] }]
+      parameters: [{ $ref: "#/components/parameters/ServiceRequestId" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [providerId, priceMinor], properties: { providerId: { type: integer, format: int64 }, priceMinor: { type: integer, format: int64 }, latencyMicros: { type: integer, format: int64 } } } } } }
+      responses:
+        "202": { description: Accepted }
+        "400": { $ref: "#/components/responses/ExchangeError" }
+        "409": { $ref: "#/components/responses/ExchangeError" }
+  /v1/exchange/services/requests/{requestId}/award:
+    post:
+      operationId: awardServiceRequest
+      summary: Close the quote window (409 while it is open) and rank the quotes; the winner and hot backups with collateral
+      security: [{ oauth2: [exchange:write] }]
+      parameters: [{ $ref: "#/components/parameters/ServiceRequestId" }]
+      responses:
+        "200": { description: Ranked, content: { application/json: { schema: { $ref: "#/components/schemas/ServiceRequestView" } } } }
+        "404": { $ref: "#/components/responses/ExchangeError" }
+        "409": { $ref: "#/components/responses/ExchangeError" }
+  /v1/exchange/services/requests/{requestId}/execute:
+    post:
+      operationId: executeServiceRequest
+      summary: Hold the budget in escrow and order from the winner, failing over to the backups (provider declines are slashed)
+      security: [{ oauth2: [exchange:write] }]
+      parameters: [{ $ref: "#/components/parameters/ServiceRequestId" }]
+      responses:
+        "200": { description: Executed or failed, content: { application/json: { schema: { $ref: "#/components/schemas/ServiceRequestView" } } } }
+        "404": { $ref: "#/components/responses/ExchangeError" }
+  /v1/exchange/services/requests/{requestId}/attestations:
+    post:
+      operationId: fulfilServiceRequest
+      summary: The parties' Ed25519-signed attestations, checked by the pack's verifier; accepted pays the provider and refunds the rest
+      security: [{ oauth2: [exchange:write] }]
+      parameters: [{ $ref: "#/components/parameters/ServiceRequestId" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Attestation" } } } } }
+      responses:
+        "200": { description: Fulfilled, content: { application/json: { schema: { $ref: "#/components/schemas/ServiceRequestView" } } } }
+        "400": { $ref: "#/components/responses/ExchangeError" }
+        "404": { $ref: "#/components/responses/ExchangeError" }
+        "422": { description: Proof rejected (problems listed), content: { application/json: { schema: { $ref: "#/components/schemas/ServiceRequestView" } } } }
+  /v1/exchange/services/requests/{requestId}/sim/attestations:
+    post:
+      operationId: simulateServiceAttestations
+      summary: Dev and verification clusters only (difme.exchange.sim-parties) - simulated parties sign these statements, checked like a real proof
+      security: [{ oauth2: [exchange:write] }]
+      parameters: [{ $ref: "#/components/parameters/ServiceRequestId" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: array, minItems: 1, items: { type: object, required: [type, issuer], properties: { type: { type: string }, issuer: { type: string }, claims: { type: object } } } } } } }
+      responses:
+        "200": { description: Fulfilled, content: { application/json: { schema: { $ref: "#/components/schemas/ServiceRequestView" } } } }
+        "400": { $ref: "#/components/responses/ExchangeError" }
+        "404": { description: Simulated parties are off, or no such request }
+        "422": { description: Proof rejected, content: { application/json: { schema: { $ref: "#/components/schemas/ServiceRequestView" } } } }
+  /v1/exchange/services/{pack}/providers/{providerId}:
+    get:
+      operationId: getServiceProvider
+      summary: A provider's tracked reputation in a service vertical
+      security: [{ oauth2: [exchange:read] }]
+      parameters: [{ name: pack, in: path, required: true, schema: { type: string } }, { name: providerId, in: path, required: true, schema: { type: integer, format: int64 } }]
+      responses:
+        "200": { description: Reputation, content: { application/json: { schema: { type: object, properties: { pack: { type: string }, providerId: { type: integer }, reputation: { type: number } } } } } }
+        "404": { description: Unknown pack }
   /v1/exchange/auctions/{auctionId}/fulfilment:
     post:
       operationId: submitFulfilment
@@ -375,6 +466,7 @@ components:
       type: oauth2
       flows: { clientCredentials: { tokenUrl: https://idp.difme.local/oauth2/token, scopes: { payments:write: create payments, payments:read: read payments, accounts:read: read accounts, exchange:write: open intents and mandates and bid and execute awards, exchange:read: read auctions and evidence, exchange:admin: operate the exchange (vertical attribute catalogs) } } }
   parameters:
+    ServiceRequestId: { name: requestId, in: path, required: true, schema: { type: integer, format: int64 } }
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -396,6 +488,40 @@ components:
       required: true
       schema: { type: integer, format: int64, maximum: 9007199254740991 }
   schemas:
+    ServiceRequest:
+      type: object
+      required: [requester, budgetMinor, currency, spec]
+      properties:
+        requester: { type: string }
+        budgetMinor: { type: integer, format: int64, minimum: 1 }
+        currency: { type: string, enum: [INR] }
+        spec: { type: object, description: "the vertical's terms the proof is checked against (verticals/<pack>/intent.schema.json)" }
+        facts: { type: object, description: eligibility inputs for rules/request_eligibility.dmn }
+    ServiceRequestView:
+      type: object
+      properties:
+        id: { type: integer, format: int64 }
+        pack: { type: string }
+        state: { type: string, enum: [OPEN, AWARDED, NO_QUOTES, EXECUTED, FAILED, FULFILLED] }
+        budgetMinor: { type: integer, format: int64 }
+        closesAtMs: { type: integer, format: int64 }
+        findings: { type: array, items: { type: object } }
+        ranking: { type: array, items: { type: object, properties: { providerId: { type: integer }, priceMinor: { type: integer }, score: { type: number }, collateralMinor: { type: integer } } } }
+        providerId: { type: integer, format: int64 }
+        priceMinor: { type: integer, format: int64 }
+        attempts: { type: array, items: { type: object } }
+        escrow: { type: [object, "null"] }
+        problems: { type: array, items: { type: string } }
+    Attestation:
+      type: object
+      required: [type, issuer, auctionId, issuedAtMs, signature]
+      properties:
+        type: { type: string }
+        issuer: { type: string, description: "<role>:<id>, a registered party" }
+        auctionId: { type: integer, format: int64, description: the request id }
+        issuedAtMs: { type: integer, format: int64 }
+        claims: { type: object }
+        signature: { type: string, contentEncoding: base64, description: Ed25519 over the canonical JSON of the other fields }
     Uuid7:
       type: string
       format: uuid

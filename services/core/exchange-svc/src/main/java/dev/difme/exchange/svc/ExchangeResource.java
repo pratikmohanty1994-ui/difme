@@ -449,10 +449,10 @@ public class ExchangeResource {
     @POST
     @Path("/partners/{partnerRef}/fix")
     public Response fixLogon(@PathParam("partnerRef") String partnerRef) {
-        if (!fix.enabled()) return Response.status(503).entity(Map.of("error", "the FIX gateway is not running")).build();
-        if (partnerRef == null || !partnerRef.matches("[A-Za-z0-9._-]{1,64}")) {
+        if (partnerRef == null || !partnerRef.matches("[A-Za-z0-9._-]{1,64}")) {   // the request is checked before availability
             return Response.status(400).entity(Map.of("error", "partnerRef: 1-64 letters, digits, '.', '_' or '-'")).build();
         }
+        if (!fix.enabled()) return Response.status(503).entity(Map.of("error", "the FIX gateway is not running")).build();
         return Response.status(201).entity(Map.of("senderCompId", partnerRef, "targetCompId", fix.compId(), "port", fix.port(),
                 "beginString", "FIX.4.4", "username", partnerRef, "password", fixCredentials.issue(partnerRef))).build();
     }
