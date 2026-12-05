@@ -3,6 +3,7 @@ name: backoffice
 on:
   push: { branches: [main, "wip-*"], paths: ["backoffice/**", "vendor/formio/js/**", ".github/workflows/backoffice.yml"] }
   pull_request: { paths: ["backoffice/**", "vendor/formio/js/**"] }
+  workflow_dispatch: {}
 permissions: { contents: read }
 jobs:
   build:
