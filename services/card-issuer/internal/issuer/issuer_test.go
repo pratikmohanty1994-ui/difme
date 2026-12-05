@@ -95,6 +95,9 @@ func (fakeHSM) VerifyAC(_ context.Context, c chipAC) (string, bool, error) {
 	}
 	return c.AC[:8], true, nil
 }
+func (fakeHSM) PINChangeScript(_ context.Context, _ chipAC, blk string) (string, string, string, error) {
+	return "8424000218", strings.Repeat("E", 32), strings.Repeat("24", 8), nil
+}
 func (fakeHSM) ScriptMAC(_ context.Context, c chipAC, cmd string) (string, error) {
 	return strings.Repeat(cmd[2:4], 8), nil
 }

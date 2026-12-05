@@ -145,8 +145,16 @@ public final class SecurityModule {
      */
     public org.javatuples.Pair<EncryptedPIN, byte[]> pinChangeScript(Cvn cvn, SecureDESKey imkSmi, SecureDESKey imkSmc, SecureDESKey imkAc, String pan,
             String psn, byte[] atc, byte[] arqc, byte[] command, EncryptedPIN newPinUnderZpk, SecureDESKey zpk) throws SMException {
-        return sm.translatePINGenerateSM_MAC(cvn.mkd, cvn.smSkd, org.jpos.security.PaddingMethod.VSDC, imkSmi, pan, psn, atc, arqc, scriptMacInput(command, atc, arqc), null,
-                newPinUnderZpk, zpk, imkSmc, imkAc, SMAdapter.FORMAT41);
+        boolean visa = cvn.name().startsWith("VISA");
+        org.jpos.security.PaddingMethod pad = visa ? org.jpos.security.PaddingMethod.VSDC
+                : cvn.smSkd == org.jpos.security.SKDMethod.MCHIP ? org.jpos.security.PaddingMethod.MCHIP : org.jpos.security.PaddingMethod.CCD;
+        return sm.translatePINGenerateSM_MAC(cvn.mkd, cvn.smSkd, pad, imkSmi, pan, psn, atc, arqc, scriptMacInput(command, atc, arqc), null,
+                newPinUnderZpk, zpk, imkSmc, imkAc, visa ? SMAdapter.FORMAT41 : SMAdapter.FORMAT34);
+    }
+
+    /** The PIN CHANGE command header: Visa's PIN data is 16 bytes (Lc 18), the standard EMV PIN block 8 (Lc 10). */
+    public static byte[] pinChangeHeader(Cvn cvn) {
+        return org.jpos.iso.ISOUtil.hex2byte(cvn.name().startsWith("VISA") ? "8424000218" : "8424000210");
     }
 
     /** Mastercard CVC3 (contactless magstripe): track template, ATC and unpredictable number with the card's CVC3 key. */

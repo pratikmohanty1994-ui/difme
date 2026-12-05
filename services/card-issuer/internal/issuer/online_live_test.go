@@ -98,3 +98,23 @@ func TestLiveTrack2Codes(t *testing.T) {
 		}
 	}
 }
+
+// PIN CHANGE and PUT DATA scripts from the real module equal pyemv's commands for the same ARQC.
+func TestLiveScriptsMatchPyemv(t *testing.T) {
+	for _, v := range onlineVectors {
+		amount, _ := strconv.ParseInt(v.amount, 10, 64)
+		srv, i := liveIssuer(t, v.pan, "ACTIVE")
+		ctx := context.Background()
+		c, _ := i.Card(ctx, "card-live")
+		c.ChipPINBlock = iso0UnderDevZPK(t, "1234", v.pan)
+		c.PendingScripts = []string{"PUT_DATA:9F14:05", "PIN_CHANGE"}
+		_ = i.store.PutCard(ctx, c)
+		a := liveAuthorise(t, srv, AuthRequest{PAN: v.pan, AmountMinor: amount, EntryMode: "051", ICC: v.f55})
+		want := tlvHex("91", v.approve) + tlvHex("72", tlvHex("9F18", "00000001")+tlvHex("86", "04DA9F140905"+v.putDataMAC)) +
+			tlvHex("72", tlvHex("9F18", "00000002")+tlvHex("86", v.pinChange))
+		if a.Code != Approved || a.ICC != want {
+			t.Errorf("%s:\n got %s\nwant %s", v.name, a.ICC, want)
+		}
+	}
+}
+

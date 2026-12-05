@@ -107,6 +107,15 @@ func (h *HSMClient) ScriptMAC(ctx context.Context, c chipAC, command string) (st
 		"command": command}, "mac")
 }
 
+func (h *HSMClient) PINChangeScript(ctx context.Context, c chipAC, pinBlock string) (string, string, string, error) {
+	out, err := h.callAll(ctx, "/v1/script/pin-change", map[string]string{"cvn": c.CVN, "pan": c.PAN, "psn": c.PSN, "atc": c.ATC,
+		"arqc": c.AC, "pinBlock": pinBlock})
+	if err != nil {
+		return "", "", "", err
+	}
+	return out["header"], out["data"], out["mac"], nil
+}
+
 func (h *HSMClient) VerifyTrackCVV(ctx context.Context, pan, expiry, serviceCode, cvv string) (bool, error) {
 	v, err := h.call(ctx, "/v1/cvv/verify", map[string]string{"pan": pan, "expiry": expiry, "serviceCode": serviceCode, "cvv": cvv}, "valid")
 	return v == "true", err

@@ -97,10 +97,10 @@ func TestOnlineDeclinesStillAnswerTheCard(t *testing.T) {
 		t.Fatalf("insufficient funds: %+v", a)
 	}
 	// a blocked card: the decline carries an APPLICATION BLOCK script; queued scripts go too, once
-	if _, err := i.QueueScript(ctx, c.ID, "PIN_UNBLOCK"); err != nil {
+	if _, err := i.QueueScript(ctx, c.ID, ScriptRequest{Command: "PIN_UNBLOCK"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := i.QueueScript(ctx, c.ID, "FORMAT_CARD"); err == nil {
+	if _, err := i.QueueScript(ctx, c.ID, ScriptRequest{Command: "FORMAT_CARD"}); err == nil {
 		t.Error("unknown script accepted")
 	}
 	if _, err := i.SetStatus(ctx, c.ID, "BLOCKED"); err != nil {
@@ -176,5 +176,50 @@ func TestTrack2Codes(t *testing.T) {
 	a, _ = i.Authorise(ctx, AuthRequest{PAN: mc, AmountMinor: 100, EntryMode: "911", Track2: mc + "=3112201000514711333"})
 	if a.Code != DoNotHonour {
 		t.Errorf("CVC3 with an older ATC: %+v", a)
+	}
+}
+
+// Scripts wait for the card's result (9F5B): performed ones are done, failed ones go out again; PUT DATA replaces a
+// queued value for the same tag; a PIN set queues a PIN CHANGE that is sent with the PIN encrypted for the card.
+func TestScriptResultsAndPINChange(t *testing.T) {
+	ctx := context.Background()
+	v := onlineVectors[0]
+	i, _, c := presentCard(t, v.pan)
+	for _, q := range []ScriptRequest{{Command: "PUT_DATA", Tag: "9F14", Value: "03"}, {Command: "PUT_DATA", Tag: "9F14", Value: "05"}, {Command: "PIN_UNBLOCK"}} {
+		if _, err := i.QueueScript(ctx, c.ID, q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	for _, bad := range []ScriptRequest{{Command: "PUT_DATA", Tag: "5A", Value: "05"}, {Command: "PUT_DATA", Tag: "9F14", Value: "0505"}, {Command: "PIN_CHANGE"}} {
+		if _, err := i.QueueScript(ctx, c.ID, bad); err == nil {
+			t.Errorf("accepted %+v", bad)
+		}
+	}
+	if err := i.SetPIN(ctx, c.ID, "41234"); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := i.Authorise(ctx, AuthRequest{PAN: v.pan, AmountMinor: 125000, EntryMode: "051", ICC: v.f55})
+	ac, _ := parseChip(v.pan, v.f55)
+	want := "9106" + ac.AC[:8] + "3030" +
+		"72" + "17" + "9F180400000001" + "860E" + "04DA9F140905" + strings.Repeat("DA", 8) +
+		"72" + "16" + "9F180400000002" + "860D" + "8424000008" + strings.Repeat("24", 8) +
+		"72" + "26" + "9F180400000003" + "861D" + "8424000218" + strings.Repeat("E", 32) + strings.Repeat("24", 8)
+	if a.Code != Approved || a.ICC != want {
+		t.Fatalf("\n got %s\nwant %s", a.ICC, want)
+	}
+	got, _ := i.Card(ctx, c.ID)
+	if len(got.PendingScripts) != 0 || len(got.SentScripts) != 3 || got.ChipPINBlock == "" {
+		t.Fatalf("%+v", got)
+	}
+	// the next transaction reports: PUT DATA performed, PIN UNBLOCK failed, PIN CHANGE performed
+	next := withATC(v.f55, "0030") + "9F5B0F" + "2000000001" + "1100000002" + "2000000003"
+	a, _ = i.Authorise(ctx, AuthRequest{PAN: v.pan, AmountMinor: 125000, EntryMode: "051", ICC: next})
+	got, _ = i.Card(ctx, c.ID)
+	if got.ChipPINBlock != "" || len(got.ScriptLog) != 3 || got.ScriptLog[1].Result != "FAILED" || got.ScriptLog[0].Command != "PUT_DATA:9F14:05" {
+		t.Fatalf("results: %+v", got)
+	}
+	// the failed PIN UNBLOCK went out again in that answer, with a new identifier
+	if !strings.Contains(a.ICC, "9F180400000004860D8424000008") || got.SentScripts["00000004"] != "PIN_UNBLOCK" {
+		t.Errorf("retry: %s %+v", a.ICC, got.SentScripts)
 	}
 }

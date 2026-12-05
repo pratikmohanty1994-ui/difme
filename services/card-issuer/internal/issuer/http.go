@@ -13,7 +13,7 @@ import (
 //	GET  /v1/cards/{id}                  card (masked)
 //	POST /v1/cards/{id}/renew            {"reason":"RENEWAL|REPLACEMENT|LOST_STOLEN","graceDays":45}: new card / expiry, PAN and CVV2 once
 //	PUT  /v1/cards/{id}/status           {"status":"BLOCKED"}
-//	POST /v1/cards/{id}/scripts          {"command":"APPLICATION_BLOCK|APPLICATION_UNBLOCK|PIN_UNBLOCK"}: issuer script for the chip's next online use
+//	POST /v1/cards/{id}/scripts          {"command":"APPLICATION_BLOCK|APPLICATION_UNBLOCK|PIN_UNBLOCK|PUT_DATA","tag":"9F14","value":"05"}: issuer script for the chip's next online use (PIN CHANGE follows a PIN set/generate); results come back in tag 9F5B
 //	PUT  /v1/cards/{id}/agent-controls   {"off":false,"attendedOnly":true,"perTxnMinor":…,"dailyMinor":…,"merchants":[…]} (null clears)
 //	POST /v1/cards/{id}/pin              {"pinBlock":"<ISO 9564 format 4, hex>"} (app PIN set)
 //	POST /v1/cards/{id}/pin/generate     random PIN (issuance / reset), kept for one reveal; returns no PIN data
@@ -68,11 +68,11 @@ func Handler(i *Issuer) http.Handler {
 		reply(w, 200, c, err)
 	})
 	mux.HandleFunc("POST /v1/cards/{id}/scripts", func(w http.ResponseWriter, r *http.Request) {
-		var q struct{ Command string }
+		var q ScriptRequest
 		if !decode(w, r, &q) {
 			return
 		}
-		c, err := i.QueueScript(r.Context(), r.PathValue("id"), q.Command)
+		c, err := i.QueueScript(r.Context(), r.PathValue("id"), q)
 		reply(w, 200, c, err)
 	})
 	mux.HandleFunc("PUT /v1/cards/{id}/status", func(w http.ResponseWriter, r *http.Request) {

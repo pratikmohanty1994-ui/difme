@@ -674,7 +674,11 @@ plus pending issuer scripts in tag 72 (APPLICATION BLOCK / UNBLOCK, PIN UNBLOCK,
 session key; `POST /v1/cards/{id}/scripts`; a blocked card gets an APPLICATION BLOCK on its next online use). Track 2:
 magstripe CVV, chip iCVV (service code 999), contactless dCVV (Visa-range PANs) and CVC3 (Mastercard-range PANs), the
 contactless ATC also replay-checked; the discretionary-data layout is DIFME's own (`card-issuer/internal/issuer/track.go`).
-The TC of a transaction approved online clears at the same ATC. Verified: the `card-present` workflow runs the real
+The TC of a transaction approved online clears at the same ATC. Scripts carry a unique identifier (9F18) and wait for
+the card's result (9F5B in a later request or presentment): performed ones are settled, failed or not performed ones
+go out again; PIN CHANGE follows a PIN set or generation (the PIN kept under the issuer ZPK until the card reports it
+done; Visa 16-byte PIN data, Mastercard the standard EMV PIN block), PUT DATA updates offline limits (9F14, 9F23,
+9F58, 9F59, 9F54, 9F5C). Verified: the `card-present` workflow runs the real
 module with dev keys and checks the ARPCs and script MACs byte for byte against pyemv, and CVV/iCVV/dCVV/CVC3 against
 psec/pyemv (`ci/chip-vectors.py`); the cluster check (`ci/card-present-check.py`) proves the wiring with a foreign ARQC
 and a wrong track CVV (the cluster's chip keys never leave the module, so it cannot make a genuine ARQC).

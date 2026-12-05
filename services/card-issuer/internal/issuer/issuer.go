@@ -66,8 +66,15 @@ type Card struct {
 	// LastATC is the highest application transaction counter (tag 9F36) cleared for this chip card: a cryptogram
 	// with the same or a lower ATC is a replay and is not posted.
 	LastATC int `json:"lastAtc,omitempty"`
-	// PendingScripts: issuer scripts (online.go) for the card's next online chip transaction.
-	PendingScripts []string `json:"pendingScripts,omitempty"`
+	// PendingScripts: issuer scripts (online.go) for the card's next online chip transaction; SentScripts: those sent,
+	// by script identifier (tag 9F18), until the card reports their result (tag 9F5B); ScriptLog: the last results.
+	PendingScripts []string          `json:"pendingScripts,omitempty"`
+	SentScripts    map[string]string `json:"sentScripts,omitempty"`
+	ScriptSeq      int               `json:"scriptSeq,omitempty"`
+	ScriptLog      []ScriptOutcome   `json:"scriptLog,omitempty"`
+	// ChipPINBlock: the cardholder's current PIN under the issuer ZPK, kept until a PIN CHANGE script has set it as
+	// the chip's offline PIN (opaque here: only the security module can read it).
+	ChipPINBlock string `json:"-"`
 }
 
 // Auth is an open or finished authorisation.
@@ -113,6 +120,8 @@ type HSM interface {
 	// VerifyAC checks a chip application cryptogram (ARQC, TC or AAC) with the module's ARQC function and returns the
 	// ARPC for c.ARC (response code or CSU) when it verifies.
 	VerifyAC(ctx context.Context, c chipAC) (arpc string, ok bool, err error)
+	// PINChangeScript re-encrypts a PIN (ISO 0 under the issuer ZPK) for the card and MACs the PIN CHANGE command.
+	PINChangeScript(ctx context.Context, c chipAC, pinBlockZPK string) (header, data, mac string, err error)
 	// ScriptMAC is the MAC of an issuer script command (header with Lc, data) for the transaction of c's ARQC.
 	ScriptMAC(ctx context.Context, c chipAC, command string) (string, error)
 	// Track 2 codes (track.go): CVV / iCVV, dCVV (key imk-dcvv), CVC3 (key imk-cvc3).
@@ -257,6 +266,8 @@ func (i *Issuer) SetPIN(ctx context.Context, id, iso4Hex string) error {
 		return err
 	}
 	c.PVV, c.PendingPIN = pvv, "" // a PIN the cardholder chose replaces any generated one not yet revealed
+	c.ChipPINBlock = block        // and becomes the chip's offline PIN at its next online use
+	c.PendingScripts = appendOnce(c.PendingScripts, "PIN_CHANGE")
 	return i.store.PutCard(ctx, c)
 }
 
@@ -276,6 +287,8 @@ func (i *Issuer) GeneratePIN(ctx context.Context, id string) error {
 		return err
 	}
 	c.PendingPIN = appBlock
+	c.ChipPINBlock = zpkBlock
+	c.PendingScripts = appendOnce(c.PendingScripts, "PIN_CHANGE")
 	return i.store.PutCard(ctx, c)
 }
 
@@ -368,6 +381,9 @@ func (i *Issuer) Authorise(ctx context.Context, r AuthRequest) (Auth, error) {
 	a, err := i.authoriseOne(ctx, r, &ch, &trackATC)
 	if err != nil {
 		return a, err
+	}
+	if a.CardID != "" && r.ICC != "" {
+		i.scriptResults(ctx, a.CardID, r.ICC) // results of scripts sent in an earlier response
 	}
 	if ch != nil {
 		if err := i.chipResponse(ctx, &a, ch); err != nil {
@@ -621,6 +637,7 @@ func (i *Issuer) ClearPresentment(ctx context.Context, authID string, amountMino
 			return a, fmt.Errorf("%w: chip cryptogram %s: not posted, held for review", ErrInvalid, map[string]string{"INVALID": "does not verify", "AAC": "is an AAC (declined by the card)", "REPLAY": "reuses an ATC already cleared"}[kind])
 		}
 		c.LastATC = atc
+		applyScriptResults(&c, field55, i.now())
 		if err := i.store.PutCard(ctx, c); err != nil {
 			return a, err
 		}

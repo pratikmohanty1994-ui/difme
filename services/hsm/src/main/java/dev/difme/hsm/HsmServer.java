@@ -233,6 +233,18 @@ public final class HsmServer {
             }
             case "/v1/script/mac" -> out.put("mac", ISOUtil.hexString(hsm.scriptMac(SecurityModule.Cvn.valueOf(in.getOrDefault("cvn", "")),
                     key(in, "key", "imk-smi", SMAdapter.TYPE_MK_SMI), d(in, "pan"), d(in, "psn"), h(in, "atc"), h(in, "arqc"), h(in, "command"))));
+            // Offline PIN change script (EMV PIN CHANGE/UNBLOCK; header returned): the new PIN arrives under a ZPK and leaves only
+            // encrypted for the card (its MK-SMC session key), with the script MAC (MK-SMI)
+            case "/v1/script/pin-change" -> {
+                SecurityModule.Cvn cvn = SecurityModule.Cvn.valueOf(in.getOrDefault("cvn", ""));
+                var r = hsm.pinChangeScript(cvn, key(in, "smi", "imk-smi", SMAdapter.TYPE_MK_SMI),
+                        key(in, "smc", "imk-smc", SMAdapter.TYPE_MK_SMC), key(in, "key", "imk-ac", SMAdapter.TYPE_MK_AC), d(in, "pan"), d(in, "psn"),
+                        h(in, "atc"), h(in, "arqc"), SecurityModule.pinChangeHeader(cvn), SecurityModule.pinBlock(hx(in, "pinBlock"), d(in, "pan")),
+                        key(in, "zpk", "zpk", SMAdapter.TYPE_ZPK));
+                out.put("header", ISOUtil.hexString(SecurityModule.pinChangeHeader(cvn)));
+                out.put("data", ISOUtil.hexString(r.getValue0().getPINBlock()));
+                out.put("mac", ISOUtil.hexString(r.getValue1()));
+            }
             case "/v1/mac/retail" -> out.put("mac", ISOUtil.hexString(hsm.retailMac(key(in, "key", "tak", SMAdapter.TYPE_TAK), h(in, "data"))));
             case "/v1/mac/retail/verify" -> valid(out, hsm.verifyRetailMac(key(in, "key", "tak", SMAdapter.TYPE_TAK), h(in, "data"), h(in, "mac")));
             case "/v1/mac/cmac/verify" -> valid(out, hsm.verifyAesCmac(keys.aes(in.getOrDefault("aesKey", "aes-mac")), h(in, "data"), h(in, "mac")));
