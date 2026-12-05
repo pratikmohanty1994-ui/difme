@@ -32,6 +32,8 @@ use tonic::transport::{Channel, Endpoint};
 
 /// Stream reset code: the core could not be reached (or its circuit is open); the device retries with the same key.
 pub const RESET_CORE_UNAVAILABLE: u32 = 1;
+/// A payment plug-in (ADR-016) refused the payment, or could not decide (trap, deadline, bad answer): fail closed.
+pub const RESET_POLICY_REFUSED: u32 = 2;
 
 pub const ALPN: &[u8] = b"difme/1";
 /// Largest frame accepted from a device; a payment request is a few hundred bytes.
@@ -78,6 +80,8 @@ pub struct HubOptions {
     pub telemetry_sink: Option<Arc<dyn TelemetrySink>>,
     /// Dashboard events kept for reconnecting subscribers (0 = 256).
     pub dashboard_replay: usize,
+    /// WASI plug-ins (ADR-016) that serve `check-payment`: each must allow a payment before it reaches core.
+    pub plugins: Vec<Arc<difme_wasi_host::Plugin>>,
 }
 
 /// Shared by the QUIC and HTTP sides.
@@ -89,6 +93,8 @@ pub struct State {
     pub bridge: GrpcBridge,
     pub telemetry: TelemetryRelay,
     pub core: PaymentCommandServiceClient<Channel>,
+    pub plugins: Vec<Arc<difme_wasi_host::Plugin>>,
+    pub plugin_refusals: AtomicU64,
 }
 
 impl State {
@@ -111,6 +117,8 @@ impl State {
             bridge: GrpcBridge::new(core.clone(), opts.bridge),
             telemetry: TelemetryRelay::new(opts.telemetry_sink, opts.telemetry),
             core,
+            plugins: opts.plugins.into_iter().filter(|p| p.serves("check-payment")).collect(),
+            plugin_refusals: AtomicU64::new(0),
         }))
     }
 
@@ -123,7 +131,8 @@ impl State {
              # TYPE difme_hub_sessions_refused_total counter\ndifme_hub_sessions_refused_total {}\n\
              # TYPE difme_hub_payments_coalesced_total counter\ndifme_hub_payments_coalesced_total {}\n\
              # TYPE difme_hub_dashboard_subscribers gauge\ndifme_hub_dashboard_subscribers {}\n\
-             # TYPE difme_hub_dashboard_events_total counter\ndifme_hub_dashboard_events_total {}\n",
+             # TYPE difme_hub_dashboard_events_total counter\ndifme_hub_dashboard_events_total {}\n\
+             # TYPE difme_hub_plugin_refusals_total counter\ndifme_hub_plugin_refusals_total {}\n",
             self.metrics.render(),
             self.bridge.render_metrics(),
             self.telemetry.render_metrics(),
@@ -133,6 +142,7 @@ impl State {
             s.coalesced_total.load(Relaxed),
             self.dashboard.subscribers(),
             self.dashboard.published_total.load(Relaxed),
+            self.plugin_refusals.load(Relaxed)
         )
     }
 }
@@ -267,6 +277,12 @@ async fn handle_stream(mut send: quinn::SendStream, mut recv: quinn::RecvStream,
     let outcome = match state.sessions.claim(&request.idempotency_key) {
         Claim::Follower(rx) => session::wait(rx).await,
         Claim::Leader(claim) => {
+            if let Err(why) = check_plugins(state, &request).await {
+                state.plugin_refusals.fetch_add(1, Relaxed);
+                claim.complete(Err(why.clone()));
+                let _ = send.reset(quinn::VarInt::from_u32(RESET_POLICY_REFUSED));
+                return Err(why.into());
+            }
             let outcome = match state.bridge.submit(request).await {
                 Ok(r) => {
                     record(state, &r);
@@ -289,6 +305,34 @@ async fn handle_stream(mut send: quinn::SendStream, mut recv: quinn::RecvStream,
             Err(e.into())
         }
     }
+}
+
+/// The payment as plug-ins see it (JSON; no attestation token or CRDT delta), run through every `check-payment`
+/// plug-in on the blocking pool (fuel, deadline and memory limits apply per call). Fails closed: a refusal, a trap or
+/// an answer without `"allow": true` stops the payment.
+pub async fn check_plugins(state: &State, r: &SubmitPaymentRequest) -> Result<(), String> {
+    if state.plugins.is_empty() {
+        return Ok(());
+    }
+    let input = serde_json::json!({
+        "idempotencyKey": r.idempotency_key, "debitAccountId": r.debit_account_id, "creditAccountId": r.credit_account_id,
+        "amountMinor": r.amount.as_ref().map(|m| m.amount_minor).unwrap_or(0),
+        "currency": r.amount.as_ref().map(|m| m.currency.clone()).unwrap_or_default(),
+        "channel": r.channel, "edgeFraudScore": r.edge_fraud_score, "targetBank": r.target_bank,
+    })
+    .to_string();
+    for p in &state.plugins {
+        let (p, input) = (p.clone(), input.clone());
+        let answer = tokio::task::spawn_blocking(move || p.call("check-payment", &input).map(|a| (p.describe().to_string(), a)))
+            .await
+            .map_err(|e| format!("plug-in task: {e}"))?;
+        let (name, a) = answer.map_err(|e| format!("plug-in: {e}"))?;
+        let v: serde_json::Value = serde_json::from_str(&a).map_err(|_| format!("{name}: answer is not JSON"))?;
+        if v.get("allow") != Some(&serde_json::Value::Bool(true)) {
+            return Err(format!("refused by {name}: {}", v.get("reason").and_then(|r| r.as_str()).unwrap_or("no reason given")));
+        }
+    }
+    Ok(())
 }
 
 /// Reads telemetry frames until the device finishes the stream. An invalid record is counted and skipped; a frame

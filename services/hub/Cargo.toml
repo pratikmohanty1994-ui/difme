@@ -23,6 +23,8 @@ hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
 http-body-util = "0.1"
 bytes = "1"
+# ADR-016 plug-in host: the Wasmtime sandbox shared with edge/core (services/hub/wasi-host).
+difme-wasi-host = { path = "wasi-host" }
 
 [dev-dependencies]
 tokio = { version = "1.54", features = ["io-util"] }
@@ -32,11 +34,11 @@ tokio-stream = { version = "0.1", features = ["net"] }
 tonic-prost-build = "0.14"
 protoc-bin-vendored = "3"
 
-# The local QUIC relay (scenario D) is a second crate in this workspace: one lock file, one target dir, one image.
-# default-members: a plain `cargo build/test` here (CI, the image build) covers both.
+# The local QUIC relay (scenario D) and the WASI plug-in sandbox (ADR-016) are crates in this workspace: one lock file, one target dir, one image.
+# default-members: a plain `cargo build/test` here (CI, the image build) covers all three.
 [workspace]
-members = [".", "quic-relay"]
-default-members = [".", "quic-relay"]
+members = [".", "quic-relay", "wasi-host"]
+default-members = [".", "quic-relay", "wasi-host"]
 
 [profile.release]
 lto = "thin"

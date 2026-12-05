@@ -1,0 +1,19 @@
+// Hub plug-ins (ADR-016): sandboxed logic (fraud rules, limit checks, vertical packs) shipped as WASI Preview 2
+// components and run on Wasmtime by services/hub/wasi-host. The interface is small and data-only: the host passes
+// JSON in and takes JSON out, so one host runs every plug-in and a third party can write one in any language with a
+// component toolchain. Whatever else a plug-in can reach (files, environment, sockets) is a capability the operator
+// grants per plug-in; by default it gets none.
+package difme:plugin@0.1.0;
+
+interface handler {
+  /// Plug-in identity and version, e.g. "fr01-buy/0.1.0".
+  describe: func() -> string;
+  /// The operations `call` accepts, e.g. ["check-payment"] or ["evaluate", "verify-fulfilment"].
+  operations: func() -> list<string>;
+  /// Runs one operation on a JSON document and returns a JSON document, or an error message.
+  call: func(op: string, input: string) -> result<string, string>;
+}
+
+world plugin {
+  export handler;
+}

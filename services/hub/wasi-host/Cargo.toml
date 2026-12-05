@@ -1,0 +1,14 @@
+[package]
+name = "difme-wasi-host"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Wasmtime WASI Preview 2 plug-in sandbox (ADR-016) for the QUIC hub (same Wasmtime version and features as edge/core): capability grants (nothing ambient), fuel and epoch deadlines, a memory cap and a Blake3 pin checked before compiling."
+
+[dependencies]
+# Same crates, versions and features as edge/core.
+wasmtime = { version = "51", default-features = false, features = ["runtime", "cranelift", "component-model", "std", "addr2line"] }
+wasmtime-wasi = { version = "51", default-features = false, features = ["p2"] }
+blake3 = "1"
+sha2 = "0.10"
