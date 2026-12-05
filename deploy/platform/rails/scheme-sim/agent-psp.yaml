@@ -44,6 +44,19 @@ spec:
   selector: { app: agent-psp }
   ports: [{ name: http, port: 8080 }]
 ---
+# Callers (ADR-031 rule 4): through the mesh only the agents DIFME hosts (partner-agent) reach the agent PSP; its own
+# ShopBot (shop-agent) runs in this pod and calls it on localhost; cardholders' browsers come through the edge (here a
+# port-forward, which does not pass through ztunnel). An agent run by another entity reaches it through the edge.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: agent-psp-callers }
+spec:
+  selector: { matchLabels: { app: agent-psp } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/rails/sa/partner-agent"] } }]
+      to: [{ operation: { ports: ["8080"] } }]
+---
 # ntfy (open source, Apache-2.0 / GPL-2.0, self-hosted): push to cardholders' phones (ntfy or UnifiedPush app,
 # subscribed to their topic difme-<cardholder>) for mandate approvals and risk step-ups (ADR-027 out-of-band), from the
 # agent PSP and the ACS. Messages are kept in memory for 12 h, so a phone that was offline still gets them.

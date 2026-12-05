@@ -1162,4 +1162,7 @@ resources `difme/hsm-<entity>/*` released only to that measurement (resource-pol
 bootstrap role, own caller policy at the waypoint; their keys left the shared hsm. Still shared: the card network and the
 issuer (card management, ACS, authorisation host) and DIFME's own Mojaloop connector, whose keys the network and issuer
 both use today (CVK for CAVV/CVV2, the scheme CA): splitting them needs the network/issuer key exchange (a ZMK-wrapped
-copy per side) and is next; (c) one `rails` namespace for many entities (rule 4).
+copy per side) and is next; (c) one `rails` namespace for many entities (rule 4): **partly closed (2026-12-05)**: the
+agent PSP and the partner agents now take mesh calls only from their one caller each (`agent-psp-callers`: partner-agent;
+`partner-agent-callers`: exchange-svc), like card-issuer and the security modules; separate namespaces per entity (and
+NetworkPolicies following them) are still open.
