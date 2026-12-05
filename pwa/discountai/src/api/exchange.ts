@@ -78,6 +78,17 @@ export interface PartnerRow {
   nodeRef: number; partnerRef: string; tier: string; verifiedDeliveries: number; reputation: number | null;
   mandates: number; activeMandates: number; awards: number; yieldEarnedMinor: number; budgetLeftMinor: number; depositMinor: number;
 }
+/** W3C Payment Request ContactAddress fields, as OME's PartnerAgentPort.ShipTo takes them. */
+export interface ShipTo { recipient: string; addressLine: string[]; city: string; region?: string; postalCode: string; country: string; phone?: string }
+
+/** "Plot 42, Gachibowli, Hyderabad 500032" -> a ShipTo (last part: city and PIN code). */
+export function shipToFrom(address: string, recipient: string, region?: string): ShipTo {
+  const parts = address.split(',').map((x) => x.trim()).filter(Boolean);
+  const last = parts.pop() ?? '';
+  const postalCode = (last.match(/\d{6}/) ?? [''])[0];
+  return { recipient, addressLine: parts.length ? parts : [last], city: last.replace(/\s*\d{6}$/, '') || last, region, postalCode, country: 'IN' };
+}
+
 export interface OrderInfo { merchant?: string; category?: string; brand?: string; mcc?: string; quantity?: number; city?: string; pincode?: string }
 export interface CustomCheck { ok: boolean; problems?: string[]; outcome?: { action: 'APPROVE' | 'REJECT' | 'FLAG'; message: string; rule: number } }
 export interface MandateRegistered { mandateId: number; depositRequiredMinor: number; findings: Finding[] }
@@ -93,7 +104,8 @@ export const exchange = {
   openIntent: (i: { riskScore: number; offerSanctioned: boolean; listMinor: number; discountBps: number; feeMinor: number; maxPriceMinor: number; order?: OrderInfo; attributes?: Record<string, string | number | boolean> }) =>
     call<IntentOpened>('POST', `/${PACK}/intents`, i),
   auction: (id: number) => call<AuctionResult>('GET', `/auctions/${id}`),
-  execute: (id: number, merchantId: string) => call<Execution>('POST', `/auctions/${id}/execute`, { merchantId }),
+  /** shipTo: the shopper's delivery address; OME passes it only to the buying partner's agent that buys (ADR-030 6b). */
+  execute: (id: number, merchantId: string, shipTo?: ShipTo) => call<Execution>('POST', `/auctions/${id}/execute`, shipTo ? { merchantId, shipTo } : { merchantId }),
   evidence: (id: number) => call<EvidenceView>('GET', `/auctions/${id}/evidence`),
   /** Dev clusters: the simulated merchant and carrier deliver and submit their signed proof of delivery. */
   simDelivery: (id: number) => call<Fulfilment>('POST', `/auctions/${id}/sim/delivery`),

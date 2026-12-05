@@ -100,7 +100,15 @@ type Mandate struct {
 	Quantity             string   `json:"quantity,omitempty"`
 	Description          string   `json:"description,omitempty"`
 	RecurringFrequency   string   `json:"recurringFrequency,omitempty"`
+	// MaxPurchases (DIFME extension; how Visa lets one non-recurring mandate cover many purchases is not public): how
+	// many APPROVED purchases fulfil the mandate. 0 or 1: the first one does, as [VIC-API] describes; more lets a standing
+	// mandate (a buying partner's agent buying for many shoppers) keep buying until then, its expiry, or the sum of its
+	// purchases reaching declineThreshold, whichever comes first.
+	MaxPurchases int `json:"maxPurchases,omitempty"`
 }
+
+// MaxStandingPurchases caps MaxPurchases.
+const MaxStandingPurchases = 1000
 
 type Money struct {
 	Amount       string `json:"amount"`
@@ -161,13 +169,15 @@ type CancelRequest struct {
 
 type mandate struct {
 	Mandate
-	completed  bool // a non-recurring mandate is fulfilled by an APPROVED purchase [VIC-API]
+	completed  bool // a non-recurring mandate is fulfilled by an APPROVED purchase [VIC-API] (by MaxPurchases of them)
+	approved   int  // APPROVED purchases so far
 	limitMinor int64
 	until      time.Time
 	periods    map[string]bool // recurring: periods already charged
 }
 
 type txn struct {
+	counted     bool // its APPROVED confirmation was counted against the mandate's MaxPurchases
 	MandateID   string
 	AmountMinor int64
 	Status      string // ISSUED (credential out) | APPROVED | DECLINED | PENDING | ERROR | CANCELLED
@@ -657,6 +667,9 @@ func buildMandates(ms []Mandate, purchaseType string, now, defaultUntil time.Tim
 		} else if currency != m.DeclineThreshold.CurrencyCode {
 			return nil, declined("CURRENCY_MISMATCH", "all mandates of an instruction use one currency")
 		}
+		if m.MaxPurchases < 0 || m.MaxPurchases > MaxStandingPurchases {
+			return nil, invalid(fmt.Sprintf("mandates[%d].maxPurchases must be 0..%d", i, MaxStandingPurchases))
+		}
 		if m.MandateID == "" {
 			m.MandateID = newID("vmd_")
 		}
@@ -973,8 +986,11 @@ func (s *Service) Confirm(id string, q ConfirmationRequest) (map[string]any, *Er
 		x.Status = c.TransactionStatus
 		if c.TransactionStatus == TxnApproved {
 			for _, m := range in.Mandates {
-				if m.MandateID == x.MandateID && m.RecurringFrequency == "" {
-					m.completed = true // fulfilled; a DECLINED purchase leaves the mandate ACTIVE for a new credential
+				if m.MandateID == x.MandateID && m.RecurringFrequency == "" && x.Status == TxnApproved && !x.counted {
+					x.counted = true // a repeated APPROVED confirmation counts once
+					m.approved++
+					// fulfilled; a DECLINED purchase leaves the mandate ACTIVE for a new credential
+					m.completed = m.approved >= max(1, m.MaxPurchases)
 				}
 			}
 		}

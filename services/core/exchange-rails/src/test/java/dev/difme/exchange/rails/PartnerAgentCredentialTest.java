@@ -25,7 +25,7 @@ class PartnerAgentCredentialTest {
             String path = x.getRequestURI().getPath();
             asked.add(path + " " + x.getRequestHeaders().getFirst("Authorization") + " " + new String(x.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             int status = 200;
-            String out = "{\"token\":\"4895370000000012\",\"tokenExpirationMonth\":\"11\",\"tokenExpirationYear\":\"2029\",\"cryptogram\":\"TAVV:AAEC\",\"eci\":\"07\"}";
+            String out = "{\"credentialRef\":\"crd_1\",\"token\":\"4895370000000012\",\"tokenExpirationMonth\":\"11\",\"tokenExpirationYear\":\"2029\",\"cryptogram\":\"TAVV:AAEC\",\"eci\":\"07\"}";
             if (path.startsWith("/v1/partners/1000009/")) { status = 409; out = "{\"code\":\"no_mandate\"}"; }
             if (path.startsWith("/v1/partners/1000010/")) { status = 404; out = "{\"code\":\"no_partner_agent\"}"; }
             if (path.startsWith("/v1/partners/1000011/")) { status = 403; out = "{\"code\":\"agent_paused\"}"; }
@@ -67,6 +67,9 @@ class PartnerAgentCredentialTest {
             assertEquals("00", r.responseCode());
             assertEquals("nt:4895370000000012:1129:07:TAVV:AAEC", charged.get(0).ref());
             assertFalse(cred.redeem(t.token(), "HYPERSWITCH", 25_000, 3000));     // spent
+            // the outcome goes back to the partner's agent (its standing mandate counts the purchase)
+            cred.confirm(t.token(), true);
+            assertTrue(asked.stream().anyMatch(a -> a.startsWith("/v1/partners/1000002/credentials/crd_1/confirmation null {\"status\":\"APPROVED\"}")), asked.toString());
         } finally {
             agent.stop(0);
         }

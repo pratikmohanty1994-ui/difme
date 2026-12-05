@@ -299,6 +299,7 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
     kubectl -n rails port-forward svc/shop 18312:8080 >/dev/null 2>&1 & shpf=$!
     kubectl -n rails port-forward svc/scheme-sim 18288:8080 >/dev/null 2>&1 & sspf=$!
     kubectl -n rails port-forward svc/partner-agent 18303:8080 >/dev/null 2>&1 & papf=$!
+    kubectl -n core-platform port-forward svc/exchange-svc 18389:8089 >/dev/null 2>&1 & expf=$!
     sleep 4
     adm=$(kubectl -n rails get secret agent-psp -o jsonpath='{.data.admin-token}' | base64 -d)
     hsadm=$(kubectl -n rails get secret hyperswitch -o jsonpath='{.data.admin-api-key}' | base64 -d)
@@ -307,10 +308,11 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
       --host agent-psp.difme.local=127.0.0.1 --host shop.difme.local=127.0.0.1 --ntfy http://127.0.0.1:18301 --hyperswitch http://127.0.0.1:18302 --hs-admin "$hsadm" \
       --shop-agent "kubectl -n rails exec deploy/agent-psp -- /usr/local/bin/shop-agent -scheme http://scheme-sim.rails.svc:8080 -psp http://127.0.0.1:8080 -shop http://shop.rails.svc:8080" \
       --shop-browser http://shop.difme.local:18312 --scheme-api http://127.0.0.1:18288 \
-      --partner-agent http://127.0.0.1:18303 --partner-app-token "$patok" 2>&1 | cut -c1-400
+      --partner-agent http://127.0.0.1:18303 --partner-app-token "$patok" --exchange http://127.0.0.1:18389 2>&1 | cut -c1-400
     kubectl -n rails logs deploy/agent-psp --tail=40 2>/dev/null | grep -E "agent-psp:" | tail -8 | sed 's/^/    /' | cut -c1-240
     kubectl -n rails logs deploy/partner-agent --tail=10 2>/dev/null | sed 's/^/    /' | cut -c1-240
-    kill $apf $npf $hspf $shpf $sspf $papf 2>/dev/null
+    kubectl -n rails logs deploy/rails-worker --tail=300 2>/dev/null | grep -E "card task hyperswitch-(charge|capture)|network.token|nt:" | tail -4 | sed 's/^/    partner buy (rails-worker): /' | cut -c1-240
+    kill $apf $npf $hspf $shpf $sspf $papf $expf 2>/dev/null
   fi
   # ADR-027 (informational): 3-D Secure end to end through the 3DS Server, the directory server and the ACS, the
   # cardholder in real Chromium: passkey enrolment, merchant SPC (falls back to the ACS's challenge where the browser

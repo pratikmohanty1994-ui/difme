@@ -103,10 +103,13 @@ func TestPartnerAgents(t *testing.T) {
 	}
 
 	// OME asks for a credential for an awarded purchase (twice: unattended), and for a merchant outside the mandate
-	for _, amt := range []int{16000, 9000} {
+	for _, amt := range []int{16000, 9000, 7000} { // each charged and confirmed: the standing mandate keeps buying
 		code, c, raw := call("POST", "/v1/partners/1000006/credentials", "", map[string]any{"merchant": "DIFME marketplace", "merchantId": "HYPERSWITCH", "amountMinor": amt, "instruction": "auction-1"})
 		if code != 200 || c["token"] == nil || c["cryptogram"] == nil {
 			t.Fatalf("credential %d: %d %s", amt, code, raw)
+		}
+		if code, _, raw := call("POST", "/v1/partners/1000006/credentials/"+c["credentialRef"].(string)+"/confirmation", "", map[string]string{"status": "APPROVED"}); code != 200 {
+			t.Fatalf("confirmation %d: %d %s", amt, code, raw)
 		}
 	}
 	if code, c, _ := call("POST", "/v1/partners/1000006/credentials", "", map[string]any{"merchant": "Unlisted store", "amountMinor": 100}); code != 403 || c["code"] != agentpsp.CodeMerchant {

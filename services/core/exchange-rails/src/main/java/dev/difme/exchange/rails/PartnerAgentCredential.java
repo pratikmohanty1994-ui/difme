@@ -21,7 +21,7 @@ import java.util.regex.Pattern;
  * purchase with the code; the failover moves to the next partner.
  */
 public final class PartnerAgentCredential implements AgentCredentials {
-    private record Issued(Token token, PaymentHub.CardOnFile card) {}
+    private record Issued(Token token, PaymentHub.CardOnFile card, String credentialRef) {}
 
     private final String agentUrl, merchantName, merchantId;
     private final AgentCredentials fallback;
@@ -55,7 +55,7 @@ public final class PartnerAgentCredential implements AgentCredentials {
             // the checkout passes the credential as a card reference the rails worker charges as a network token
             String ref = "nt:" + token + ":" + mm + yyyy.substring(2) + ":" + (eci == null ? "07" : eci) + ":" + cryptogram;
             Token t = new Token(token, cryptogram, in, nowMs + 15 * 60_000L);
-            issued.put(token, new Issued(t, new PaymentHub.CardOnFile(token, mm, yyyy, null, ref)));
+            issued.put(token, new Issued(t, new PaymentHub.CardOnFile(token, mm, yyyy, null, ref), field(r.body(), "credentialRef")));
             return t;
         } catch (java.io.IOException e) {
             return fallback.issue(in, nowMs);   // no partner-agent module (profile without it): partners keep their card on file
@@ -68,6 +68,27 @@ public final class PartnerAgentCredential implements AgentCredentials {
     private static String field(String json, String name) {
         Matcher m = Pattern.compile("\"" + Pattern.quote(name) + "\"\\s*:\\s*\"([^\"]*)\"").matcher(json);
         return m.find() ? m.group(1) : null;
+    }
+
+    /**
+     * Reports the outcome to the partner's agent (and through it the PSP and the network): APPROVED counts the purchase
+     * against the partner's standing mandate, DECLINED gives its amount back. Best effort: a lost confirmation leaves the
+     * credential ISSUED at the network, which expires it.
+     */
+    @Override
+    public void confirm(String token, boolean approved) {
+        Issued i = issued.get(token);
+        if (i == null) { fallback.confirm(token, approved); return; }
+        if (i.credentialRef() == null) return;
+        try {
+            http.send(HttpRequest.newBuilder(URI.create(agentUrl + "/v1/partners/" + i.token().instruction().partnerId() + "/credentials/" + i.credentialRef() + "/confirmation"))
+                    .timeout(Duration.ofSeconds(10)).header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString("{\"status\":\"" + (approved ? "APPROVED" : "DECLINED") + "\"}")).build(), HttpResponse.BodyHandlers.discarding());
+        } catch (java.io.IOException e) {
+            // best effort (see above)
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     @Override

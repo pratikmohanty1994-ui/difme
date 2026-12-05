@@ -1,4 +1,4 @@
-import { LIVE, exchange, awaitResult, ExchangeError } from '../api/exchange';
+import { LIVE, exchange, awaitResult, ExchangeError, shipToFrom } from '../api/exchange';
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, type ReactNode } from 'react';
 import { DEFAULT_CONFIG, NODES, SCENARIO, SEED_MANDATES, splitOf } from './data';
 import { makeProof, sha256, verifyChain } from './crypto';
@@ -315,7 +315,8 @@ export function EngineProvider({ children }: { children: ReactNode }) {
         dispatch({ type: 'patchRequest', id, patch: { status: 'Matched', split, quoteB: split.B, winnerNodeId: `node-${r.award.winner.nodeRef}`,
           backupIds: r.top.slice(1).map((b) => `node-${b.nodeRef}`) } });
         step('OME', `Awarded to node ${r.award.winner.nodeRef} of ${r.ranked} ranked`, 'POL', `A ${inr(split.A)} · Y ${inr(split.Y)} · F ${inr(split.F)} · you pay ${inr(split.B)}`);
-        const e = await exchange.execute(opened.auctionId, SCENARIO.merchantId);
+        // the shopper's address goes with the purchase, to the buying partner's agent that buys (not part of its mandate)
+        const e = await exchange.execute(opened.auctionId, SCENARIO.merchantId, shipToFrom(SCENARIO.shipTo, 'DiscountAI shopper', 'TS'));
         if (e.escrow) step('Agent PA/PG', `Hold of ${inr(e.escrow.heldMinor / 100)} placed in escrow`, 'PRL', `escrow ${e.escrow.holdId}`);
         if (!e.fulfilled) return fail('No buying partner could complete the purchase; your hold was refunded');
         dispatch({ type: 'patchRequest', id, patch: { status: 'Success', orderId: `ORD-${opened.auctionId}` } });

@@ -17,6 +17,7 @@ import (
 //	POST /v1/partners/{id}/mandate    MandateRequest   ask the PSP for the standing autonomous mandate (partner app; admin)
 //	GET  /v1/partners/{id}/mandate                     the mandate as the PSP has it
 //	POST /v1/partners/{id}/credentials CredentialRequest  OME: one credential for an awarded purchase
+//	POST /v1/partners/{id}/credentials/{ref}/confirmation {status}  OME: the purchase's outcome
 //
 // admin guards the partner-app calls (stands in for the investor app's session); OME's calls are allowed by the mesh
 // (AuthorizationPolicy: exchange-svc only), as the PSP and network calls are.
@@ -64,6 +65,14 @@ func (s *Service) Handler(admin string) http.Handler {
 		}
 		c, err := s.Credential(r.PathValue("id"), q)
 		reply(w, 200, c, err)
+	})
+	mux.HandleFunc("POST /v1/partners/{id}/credentials/{ref}/confirmation", func(w http.ResponseWriter, r *http.Request) {
+		var q struct{ Status string }
+		if !decode(w, r, &q) {
+			return
+		}
+		err := s.Confirm(r.PathValue("id"), r.PathValue("ref"), q.Status)
+		reply(w, 200, map[string]string{"status": q.Status}, err)
 	})
 	return mux
 }

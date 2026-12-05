@@ -95,6 +95,7 @@ def main():
     a.add_argument("--scheme-api", help="the card network as this script reaches it (the browser agent registers its key)")
     a.add_argument("--partner-agent", help="the buying partners' agents module (ADR-031) as this script reaches it")
     a.add_argument("--partner-app-token", help="the partner app's token for partner-agent mandate requests")
+    a.add_argument("--exchange", help="exchange-svc (OME) as this script reaches it: a partner with its own agent wins and buys")
     o = a.parse_args()
     psp = o.psp.rstrip("/")
     api = (o.api or o.psp).rstrip("/")
@@ -185,6 +186,8 @@ def main():
             shop_stage(o, api, psp, key, ag, ch, card, br, fails)
         if o.partner_agent:
             partner_stage(o, api, psp, br, fails)
+        if o.partner_agent and o.exchange:
+            partner_buy_stage(o, api, psp, br, fails)
     finally:
         br.close()
     print(f"  agent-psp: {'ok' if not fails else 'FAILED (informational): ' + ', '.join(fails)}")
@@ -235,6 +238,58 @@ def partner_stage(o, api, psp, br, fails):
     print(f"  partner-agent: merchant outside the mandate -> HTTP {code} {c.get('code')}; partner without a mandate -> HTTP {code2} {c2.get('code')}")
     if code != 403 or c.get("code") != "merchant_not_in_mandate" or code2 != 409:
         fails.append("partner refusals")
+
+
+def partner_buy_stage(o, api, psp, br, fails):
+    """ADR-030 6b / ADR-031 end to end: a buying partner's standing mandate at OME, its own agent at the agent PSP with an
+    autonomous mandate approved once; ShopBot's intent is awarded, OME carries it out with the shopper's address, and
+    the winning partner's agent supplies the credential OME charges (network token through PH-EE and Hyperswitch)."""
+    import time
+    pa, ex = o.partner_agent.rstrip("/"), o.exchange.rstrip("/") + "/v1/exchange"
+    ref = "partner-buy-" + uuid.uuid4().hex[:6]
+    code, m = call("POST", f"{ex}/fr01-buy/mandates", {"partnerRef": ref, "limitMinor": 1600000, "maxPerOrderMinor": 1600000, "minYieldPct": 1,
+                                                        "depositMinor": 1200000, "budgetTotalMinor": 1600000, "merchantCount": 2, "goodsCount": 5,
+                                                        "validityDays": 5, "cardJurisdiction": "IN_DOMESTIC_AFA"})
+    code2, ms = call("GET", f"{ex}/fr01-buy/mandates/{m.get('mandateId')}") if code in (200, 201) else (code, m)
+    node = ms.get("nodeRef")
+    print(f"  partner buy: standing mandate at OME {m.get('mandateId')} -> partner node {node} (HTTP {code}/{code2})")
+    if not node:
+        fails.append("partner buy: OME mandate")
+        return
+    code, a = call("POST", f"{pa}/v1/partners/{node}/agent", {"name": f"Partner {node} buying agent"}, {"Authorization": "Bearer " + o.admin})
+    ch = f"partner-{node}-" + uuid.uuid4().hex[:4]
+    code2, card = call("POST", f"{api}/v1/cardholders/{ch}/cards", {"pan": o.pan, "expMonth": "12", "expYear": "2030"})
+    r = br.open(card.get("passkeyUrl", "").replace("https://agent-psp.difme.local", psp)) if code2 == 201 else {}
+    tok = {"Authorization": "Bearer " + (o.partner_app_token or "")}
+    code3, pm = call("POST", f"{pa}/v1/partners/{node}/mandate", {"cardholderId": ch, "cardRef": card.get("cardRef"), "merchants": ["DIFME marketplace"],
+                                                                   "limit": "50000.00", "currency": "INR", "validDays": 30}, tok)
+    r2 = br.open(pm.get("consentUrl", "").replace("https://agent-psp.difme.local", psp)) if code3 == 201 else {}
+    print(f"  partner buy: agent {a.get('agentId')} (HTTP {code}), card + passkey {r.get('done')}, standing mandate {pm.get('purchaseType')} approved: {r2.get('done')}")
+    if r2.get("done") != "ACTIVE":
+        fails.append("partner buy: partner agent setup")
+        return
+    code, i = call("POST", f"{ex}/fr01-buy/intents", {"riskScore": 900, "offerSanctioned": True, "listMinor": 2000000, "discountBps": 2000,
+                                                       "feeMinor": 20000, "maxPriceMinor": 1900000})
+    aid, res = i.get("auctionId"), {}
+    for _ in range(100):
+        _, res = call("GET", f"{ex}/auctions/{aid}")
+        if res.get("award") or (res.get("status") != "OPEN" and "ranked" in res):
+            break
+        time.sleep(0.1)
+    win = (res.get("award") or {}).get("winner", {}).get("nodeRef")
+    ranked = [t.get("nodeRef") for t in res.get("top", [])]
+    print(f"  partner buy: ShopBot's intent -> auction {aid} awarded to node {win} (ranked {ranked})")
+    ship = {"recipient": "DIFME shopper", "addressLine": ["Plot 42", "Gachibowli"], "city": "Hyderabad", "region": "TS", "postalCode": "500032", "country": "IN"}
+    code, e = call("POST", f"{ex}/auctions/{aid}/execute", {"merchantId": "m-smoke", "shipTo": ship})
+    _, after = call("GET", f"{pa}/v1/partners/{node}/mandate")
+    print(f"  partner buy: execute with the shopper's address -> HTTP {code} fulfilled {e.get('fulfilled')} bought by {e.get('boughtBy')}; "
+          f"partner {node}'s agent mandate spent {after.get('spent')} of {after.get('limit')}")
+    if code != 200 or not e.get("fulfilled"):
+        fails.append("partner buy: execute")
+    elif e.get("boughtBy") == node and after.get("spent") in (None, "0.00"):
+        fails.append("partner buy: the winner's agent credential was not used")
+    elif e.get("boughtBy") != node:
+        print(f"  partner buy: (informational) another partner bought; the agent path was not exercised this time")
 
 
 def shop_stage(o, api, psp, key, ag, ch, card, br, fails):

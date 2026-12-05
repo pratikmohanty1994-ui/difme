@@ -71,4 +71,31 @@ func TestMerchantList(t *testing.T) {
 	if _, err := buy("Shop B", "50.00"); err != nil {
 		t.Fatalf("what is left of the limit: %v", err)
 	}
+
+	// a standing mandate keeps buying after APPROVED confirmations (each charged purchase is confirmed), up to its
+	// maxPurchases on the network; a VIC mandate otherwise ends with its first APPROVED purchase
+	m2, err := p.RequestMandate(agentID, agentpsp.MandateRequest{CardholderID: "partner-1", CardRef: card.Ref, Merchants: []string{"Shop A"},
+		Limit: "1000.00", Currency: "INR", ValidDays: 30, Autonomous: true, MaxPurchases: 2})
+	if err != nil || m2.MaxPurchases != 2 {
+		t.Fatalf("mandate with maxPurchases: %v", err)
+	}
+	ao, _ = p.ApprovalOptions(m2.ID)
+	if _, err = p.Approve(m2.ID, dev.get(ao)); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		c, err := p.RequestCredential(agentID, m2.ID, agentpsp.CredentialRequest{Merchant: "Shop A", Amount: "10.00"})
+		if err != nil {
+			t.Fatalf("standing purchase %d: %v", i+1, err)
+		}
+		if err := p.Confirm(agentID, c.Ref, "APPROVED"); err != nil {
+			t.Fatalf("confirm %d: %v", i+1, err)
+		}
+	}
+	if _, err := p.RequestCredential(agentID, m2.ID, agentpsp.CredentialRequest{Merchant: "Shop A", Amount: "10.00"}); err == nil {
+		t.Fatal("a purchase past the mandate's maxPurchases")
+	}
+	if m, _ := p.Mandate(agentID, m.ID); m.MaxPurchases != agentpsp.DefaultMaxPurchases {
+		t.Fatalf("default maxPurchases %d", m.MaxPurchases)
+	}
 }

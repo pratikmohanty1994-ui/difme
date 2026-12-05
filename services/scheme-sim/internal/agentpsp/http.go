@@ -342,7 +342,7 @@ func mandateView(p *PSP, m *Mandate) map[string]any {
 		return nil
 	}
 	v := map[string]any{"mandateId": m.ID, "status": m.Status, "merchant": m.Merchant, "merchants": m.Merchants, "limit": money(m.LimitMinor), "currency": m.Currency,
-		"spent": money(p.spentOn(m.ID)), "purchaseType": m.PurchaseType, "until": m.Until.Unix(), "consentUrl": p.ConsentURL(m.ID)}
+		"spent": money(p.spentOn(m.ID)), "maxPurchases": m.MaxPurchases, "purchaseType": m.PurchaseType, "until": m.Until.Unix(), "consentUrl": p.ConsentURL(m.ID)}
 	if m.InstructionID != "" {
 		v["instructionId"] = m.InstructionID
 	}

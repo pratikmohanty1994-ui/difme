@@ -252,3 +252,21 @@ func (s *Service) Credential(partnerID string, q CredentialRequest) (map[string]
 		"amount": fmt.Sprintf("%d.%02d", q.AmountMinor/100, q.AmountMinor%100), "channel": "api"}, &c)
 	return c, err
 }
+
+// Confirm reports a purchase's outcome to the PSP (and the network): APPROVED counts it against the standing mandate,
+// DECLINED gives its amount back.
+func (s *Service) Confirm(partnerID, credentialRef, status string) error {
+	switch status {
+	case "APPROVED", "DECLINED", "CANCELLED", "ERROR":
+	default:
+		return fmt.Errorf("%w: status APPROVED, DECLINED, CANCELLED or ERROR", ErrInput)
+	}
+	if credentialRef == "" || strings.ContainsAny(credentialRef, "/ ") {
+		return fmt.Errorf("%w: credential", ErrInput)
+	}
+	_, key, err := s.agent(partnerID)
+	if err != nil {
+		return err
+	}
+	return s.call("POST", "/v1/credentials/"+credentialRef+"/confirmation", key, map[string]string{"status": status}, nil)
+}

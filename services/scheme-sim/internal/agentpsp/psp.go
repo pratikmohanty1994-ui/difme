@@ -68,6 +68,7 @@ type Mandate struct {
 	ID, AgentID, CardholderID, CardRef string
 	Merchant, MerchantID, Description  string   // Merchant: the merchants as one line (for pages and pushes)
 	Merchants                          []string // the merchants the agent may buy from (at least one)
+	MaxPurchases                       int      // purchases it covers on the network (a standing mandate: many)
 	LimitMinor                         int64
 	Currency, PurchaseType             string
 	Until                              time.Time
@@ -389,8 +390,9 @@ type MandateRequest struct {
 	Limit        string   `json:"limit"` // major units, e.g. "500.00"
 	Currency     string   `json:"currency"`
 	ValidDays    int      `json:"validDays"`
-	Autonomous   bool     `json:"autonomous"` // the agent asks to pay on its own inside the mandate (the cardholder sees and approves that)
-	Attended     bool     `json:"attended"`   // kept for older callers: attended is the default anyway
+	MaxPurchases int      `json:"maxPurchases,omitempty"` // purchases the mandate covers (default DefaultMaxPurchases, at most 1000)
+	Autonomous   bool     `json:"autonomous"`             // the agent asks to pay on its own inside the mandate (the cardholder sees and approves that)
+	Attended     bool     `json:"attended"`               // kept for older callers: attended is the default anyway
 }
 
 // RequestMandate records a mandate awaiting the cardholder's approval and tells the cardholder (push).
@@ -416,12 +418,18 @@ func (p *PSP) RequestMandate(agentID string, q MandateRequest) (*Mandate, error)
 	if q.ValidDays <= 0 || q.ValidDays > 365 {
 		q.ValidDays = 7
 	}
+	switch {
+	case q.MaxPurchases == 0:
+		q.MaxPurchases = DefaultMaxPurchases
+	case q.MaxPurchases < 0 || q.MaxPurchases > 1000:
+		return nil, fmt.Errorf("%w: maxPurchases 1..1000", ErrInvalidInput)
+	}
 	pt := "PURCHASE_HITL" // paying on its own is off unless asked for and approved
 	if q.Autonomous && !q.Attended {
 		pt = "PURCHASE_AUTONOMOUS"
 	}
 	m := &Mandate{ID: newID("mdt_"), AgentID: agentID, CardholderID: q.CardholderID, CardRef: q.CardRef, Merchant: strings.Join(merchants, ", "),
-		Merchants: merchants, MerchantID: q.MerchantID, Description: q.Description, LimitMinor: limit, Currency: strings.ToUpper(q.Currency), PurchaseType: pt,
+		Merchants: merchants, MaxPurchases: q.MaxPurchases, MerchantID: q.MerchantID, Description: q.Description, LimitMinor: limit, Currency: strings.ToUpper(q.Currency), PurchaseType: pt,
 		Until: p.cfg.Now().AddDate(0, 0, q.ValidDays), Status: "PENDING_APPROVAL"}
 	p.mu.Lock()
 	p.mand[m.ID] = m
@@ -433,6 +441,11 @@ func (p *PSP) RequestMandate(agentID string, q MandateRequest) (*Mandate, error)
 	p.cfg.Notify(m.CardholderID, fmt.Sprintf("Approve %s paying up to %s %s at %s (%s)", agentName(p, agentID), q.Limit, m.Currency, m.Merchant, how), p.ConsentURL(m.ID))
 	return m, nil
 }
+
+// DefaultMaxPurchases is how many purchases a mandate covers unless the agent asks otherwise: a standing mandate keeps
+// buying until then, its expiry or its limit (the sum of its purchases), whichever comes first. Attended mandates ask the
+// cardholder for each purchase anyway.
+const DefaultMaxPurchases = 100
 
 // MaxMerchants is how many merchants one mandate may name (each becomes a mandate on the VIC instruction).
 const MaxMerchants = 20
@@ -569,7 +582,7 @@ func (p *PSP) Approve(id string, assertion json.RawMessage) (*Mandate, error) {
 func vicMandates(m *Mandate) []any {
 	out := make([]any, 0, len(m.Merchants))
 	for i, name := range m.Merchants {
-		out = append(out, map[string]any{"mandateId": m.vicMandateID(i), "preferredMerchantName": name, "description": m.Description,
+		out = append(out, map[string]any{"mandateId": m.vicMandateID(i), "preferredMerchantName": name, "description": m.Description, "maxPurchases": m.MaxPurchases,
 			"effectiveUntilTime": m.Until.Unix(), "declineThreshold": map[string]string{"amount": money(m.LimitMinor), "currencyCode": m.Currency}})
 	}
 	return out

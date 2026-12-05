@@ -12,4 +12,7 @@ public interface AgentCredentials extends AgentCredentialPort {
 
     /** The network credential to charge, or empty for a simulated token (the partner's card on file is charged). */
     default Optional<PaymentHub.CardOnFile> networkCard(String token) { return Optional.empty(); }
+
+    /** The purchase's outcome, reported back to whoever issued the credential (a standing mandate counts it). */
+    default void confirm(String token, boolean approved) {}
 }
