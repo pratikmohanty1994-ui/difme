@@ -1,5 +1,7 @@
 # Architecture Decision Records
 
+Status of every ADR (built vs open): [adr-status.md](adr-status.md).
+
 DIFME follows Financial Platform Architecture v1.2. These records log every deviation from the PDF and the reason for it.
 
 ## ADR-001 — Strict OSI licensing

@@ -1,0 +1,53 @@
+# ADR status: what is built and what is still open (audit 2026-12-05)
+
+Every ADR in [decisions.md](decisions.md) was read in full and its open claims were checked against the code with
+`git grep` (not against the ADR's own wording). "Open" means not built, or built but never run where the ADR says it
+must run. Update this file whenever an ADR item closes. Earlier status answers missed ADR-018's matching-engine items:
+this list replaces them.
+
+## No open item stated in the ADR or found in the code
+ADR-001, 003–010, 013–015, 019, 021, 029.
+
+## Open, per ADR
+
+| ADR | Open item | Evidence |
+|---|---|---|
+| 002 | The PDF's multi-region topology: only modelled as overlays (ADR-028), never brought up | no real site |
+| 011 | Bulk files at 10M records in ≤ 5 min: the YugabyteDB lookup throughput caveat is not re-measured | ADR text |
+| 012 | process-gateway's native-image revisit | ADR text |
+| 016 | Wasmtime is in the edge app only (`edge/core`); the **QUIC hub has no WASI plug-in host** | no `wasmtime` in `services/hub` |
+| 017 | Envoy Gateway circuit breaking, outlier detection, retries for idempotent GETs | no such fields in `gateway-config` |
+| 017 | DLQ inspect/replay API in replay-engine | no DLQ code in `replay-engine` |
+| 017 | Same resilience treatment for the remaining consumers and services | ADR text |
+| **018** | **SBE** encoding on the matching path (Wire.java is a hand-rolled layout, not SBE) | no `sbe` dependency |
+| **018** | **Aeron Cluster**: Raft-replicated, deterministic order book (ADR-032 step 3) | no `io.aeron.cluster` |
+| **018** | **CLOB** (continuous limit order book): only the SBBA sealed-bid auction exists | no order-book code; the name appears only in the PWA's simulation data |
+| **018** | **NFR-02 never measured**: < 100 µs per bid, < 5 ms p99 match, measured end to end through admission | no latency gate |
+| 018 | Rails: card agentic credentials for a **second network** (Mastercard Agent Pay / MDES role): scheme-sim plays the Visa VIC/VTS role only; Mastercard exists in the hsm (CVN 16–21) and card-issuer chip code | no MDES role in scheme-sim |
+| 018 | Rails: PA escrow and UPI exist as ports with simulators (`EscrowPort`/`SimEscrow`, `UpiReservePort`), no real-system adapter (UPI Reserve Pay deferred by ADR-030) | exchange-rails |
+| 020 | FR-02…FR-09 are declared packs only (no rules, rail adapters, fulfilment verifiers) | `verticals/fr02…fr09` |
+| 020 | Back-office micro-frontends for **Exchange OME and audit** (shell has analytics, compliance, form-builder, process-studio, settlements) | `backoffice/apps` |
+| 020 | ShopBot / Buying Partner PWAs embedded in the Tauri edge app | not embedded |
+| 020 / 016 | WASI wrapping of vertical packs for third parties | not built |
+| 022 | Interim payment-hub deletion and the remaining Mojaloop pieces listed in the ADR | ADR text |
+| 023 | Rule D02 not re-run end to end; ACS + payment both reported to Tazama, so velocity counts a purchase twice | ADR text |
+| 024 | Separate vault instance for the issuer; back-office card screens | ADR text |
+| 025 | LOS features: IRAC provisioning, co-lending, collections | no code |
+| 026 | AES DUKPT, AES chip cryptograms (blocked: no public vectors); Mastercard AAV/SPA2, Amex AEVV (blocked: no public spec); PIN generation / weak-PIN list; LMK rotation drill through KBS/OpenBao on the cluster; chip ATC replay tracking at clearing; scheme-sim sending field 55 at clearing; the app moving to `/v1/pin/reveal` and `appPinBlock` removed | ADR text, no ATC tracking in card-issuer |
+| 027 | Scheme-issued ACS signing certificate from OpenBao; FIDO/SPC with a real third-party 3DS Server; device data in Tazama's model; multi-select / information-only templates unused | ADR text |
+| 028 | Scenarios A–D never brought up on a real site (BGP, ClusterMesh, WireGuard untested) | ADR text |
+| 030 | Step 3 rest: richer issuer fields, commerce events; step 4: MPP Client Enabler and the UCP payment handler at the agent PSP; RBI e-mandate / AFA rules to confirm before real Indian cards; step 7 (stored balance + virtual card) deferred by the owner | plan table |
+| 031 | Gap (b): network and issuer still share one security module (needs a ZMK-wrapped key exchange); gap (c): one namespace per entity, with NetworkPolicies | ADR text |
+| 032 | Step 3 Aeron Cluster; FIX message log (needs Aeron Archive); FIX TLS; FIX credential hashes are in memory only; **the REST bid endpoint is still open** (see below) | ADR text, code |
+
+## Bids and REST (owner question 2026-12-05)
+
+Nothing inside the auction window should be REST. Today:
+- **In the window:** OME's resting bids (in process, Aeron IPC), FIX quotes (Artio → Aeron) and the hub's QUIC route.
+  `POST /v1/exchange/auctions/{id}/bids` (HTTP + JSON + a DMN evaluation per bid) still exists; only tests call it.
+- **Outside the window** (fine as HTTP, they happen before the window opens or after it closes): opening an intent,
+  execute, the partner agent's purchase, settlement, mandates and settings.
+
+Proposed: close the REST bid endpoint to everyone except tests (or delete it), keep bids to FIX (external partners)
+and Aeron (internal), and add a latency gate that measures admission (DMN eligibility, mandate checks) plus the
+engine per bid against NFR-02, since admission currently runs per bid on the gateway thread and has never been timed.
