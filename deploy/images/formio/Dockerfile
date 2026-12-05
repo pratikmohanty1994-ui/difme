@@ -20,6 +20,9 @@ RUN npm run build && test -s src/vm/bundles/core-lodash-moment-inputmask.js && n
 
 FROM node:22-bookworm-slim
 ENV NODE_ENV=production PORT=3001
+# npm is not needed at runtime; its bundled packages (e.g. cross-spawn) only add scanner findings
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx \
+    /usr/local/bin/corepack /opt/yarn* /usr/local/bin/yarn*
 WORKDIR /app
 COPY --from=build --chown=1000:1000 /app /app
 USER 1000
