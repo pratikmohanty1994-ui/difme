@@ -174,6 +174,16 @@ public class Exchange {
     @ConfigProperty(name = "difme.exchange.store.user", defaultValue = "difme") String storeUser;
     @ConfigProperty(name = "difme.exchange.store.password") java.util.Optional<String> storePassword;   // dev YugabyteDB: none
     @ConfigProperty(name = "difme.exchange.store.flush-ms", defaultValue = "50") long storeFlushMs;
+    // ADR-033: the trade journal (awards and fills, journal-first in an Aeron Archive recording) and its projector
+    @ConfigProperty(name = "difme.exchange.journal.dir") java.util.Optional<String> journalDir;
+    private dev.difme.exchange.matching.TradeJournal journal;
+    /** (kind, auction) -> the record last journaled, so a re-save of an unchanged record is not journaled again. */
+    private final Map<String, Object> journaled = Collections.synchronizedMap(new LinkedHashMap<>(1024, 0.75f, false) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Object> e) {
+            return size() > 50_000;
+        }
+    });
 
     // Real rails (owner 2026-11-21): card payments and escrow bookings through the payment hub. Off (simulator) unless
     // a hub URL is set. Partner cards: "partnerNode:PAN:MMYY", comma-separated (test cards on the scheme simulator).
@@ -354,6 +364,7 @@ public class Exchange {
             fixCredentials.attach(fixKept, (partner, s) -> kept.put("fix-credential", partner, s));
             metrics.gauge("difme_exchange_state_pending", store, StateStore::pending);
         }
+        journalDir.filter(d -> !d.isBlank()).ifPresent(this::startJournal);
         List<VerticalPack> servicePacks = new ArrayList<>();
         for (String id : servicePackIds.orElse(List.of())) {
             try {
@@ -428,6 +439,13 @@ public class Exchange {
      * The Aeron client, with a media driver embedded in this process (shared threading, small IPC terms: a 4-core host
      * and a 256 MiB pod). Started on first use.
      */
+    /**
+     * Cluster ingress / egress: 1 MiB terms (3 MiB of log buffer each way). Aeron's default network term is 16 MiB, so
+     * the two buffers alone took 96 MiB of a pod's 64 MiB /dev/shm and the driver died with SIGBUS on restart
+     * (cluster-verify 2026-12-05). Closes and bids are a few hundred bytes.
+     */
+    static final String CLUSTER_CHANNEL = "aeron:udp?term-length=1m";
+
     private io.aeron.Aeron aeron() {
         if (aeron == null) {
             var ctx = new io.aeron.driver.MediaDriver.Context()
@@ -465,7 +483,7 @@ public class Exchange {
             metrics.gauge("difme_exchange_engine_close_seq", egress, ClusterEgress::lastSeq);
             cluster = io.aeron.cluster.client.AeronCluster.connect(new io.aeron.cluster.client.AeronCluster.Context()
                     .aeronDirectoryName(aeron().context().aeronDirectoryName()).egressListener(egress).isIngressExclusive(false)
-                    .ingressChannel("aeron:udp").ingressEndpoints(endpoints).egressChannel("aeron:udp?endpoint=" + clusterEgress));
+                    .ingressChannel(CLUSTER_CHANNEL).ingressEndpoints(endpoints).egressChannel(CLUSTER_CHANNEL + "|endpoint=" + clusterEgress));
             egress.attach(cluster);
             AgentRunner runner = new AgentRunner(new BackoffIdleStrategy(100, 10, 1_000, 1_000_000),
                     e -> metrics.counter("difme_exchange_engine_errors_total", "pack", "cluster").increment(), null, egress);
@@ -535,8 +553,51 @@ public class Exchange {
                 Map.copyOf(m.yieldByDay())));
     }
 
+    private void startJournal(String dir) {
+        journal = dev.difme.exchange.matching.TradeJournal.launch(aeronDirectory(), new java.io.File(dir));
+        metrics.gauge("difme_exchange_journal_appended", journal, dev.difme.exchange.matching.TradeJournal::appended);
+        metrics.gauge("difme_exchange_journal_refused", journal, dev.difme.exchange.matching.TradeJournal::refused);
+        LOG.infof("trade journal: Aeron Archive in %s (recording %d)", dir, journal.recordingId());
+        org.agrona.concurrent.AgentRunner runner = null;
+        if (storeUrl.filter(u -> !u.isBlank()).isPresent()) {
+            try {
+                var archive = dev.difme.exchange.matching.TradeJournal.connect(aeronDirectory());
+                var sink = new dev.difme.exchange.matching.JdbcTradeProjection(storeUrl.get(), storeUser, storePassword.orElse(""), 256);
+                var projector = new dev.difme.exchange.matching.TradeProjector(archive, sink, "aeron:ipc?term-length=1m", 4002);
+                metrics.gauge("difme_exchange_trade_projected", projector, dev.difme.exchange.matching.TradeProjector::applied);
+                metrics.gauge("difme_exchange_trade_projection_failures", projector, dev.difme.exchange.matching.TradeProjector::failures);
+                runner = new org.agrona.concurrent.AgentRunner(new BackoffIdleStrategy(100, 10, 1_000, 10_000_000),
+                        e -> LOG.warnf("trade projector: %s", e.toString()), null, projector);
+                org.agrona.concurrent.AgentRunner.startOnThread(runner);
+                var r = runner;
+                beforeStop(() -> { r.close(); try { sink.close(); } catch (java.sql.SQLException ignored) { } archive.close(); });
+            } catch (java.sql.SQLException e) {
+                LOG.warnf("trade projector not started (the journal keeps every record): %s", e.getMessage());
+            }
+        }
+        var j = journal;
+        beforeStop(j::close);   // stops run in reverse: the projector stops before the journal
+    }
+
+    /** Journals a record once per version (records are immutable: a change is a new instance). */
+    private void journal(String kind, long auctionId, Object record) {
+        if (journal == null || record == null) return;
+        Object before = journaled.put(kind + ":" + auctionId, record);
+        if (before == record) return;
+        try {
+            journal.append(kind, auctionId, System.currentTimeMillis(), StateStore.JSON.writeValueAsString(record));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            LOG.warnf("not journaled: %s %d: %s", kind, auctionId, e.getMessage());
+        }
+    }
+
     /** Saves everything the exchange holds for one auction (coalesced: only the newest version is written). */
     private void saveAuction(long auctionId) {
+        Result jr = results.get(auctionId);
+        if (jr != null) journal(jr.award() == null ? "no-match" : "award", auctionId, jr);
+        journal("execution", auctionId, executions.get(auctionId));
+        journal("fulfilment", auctionId, fulfilments.get(auctionId));
+        journal("return", auctionId, returns.get(auctionId));
         if (!store.enabled()) return;
         Result r = results.get(auctionId);
         if (r != null) store.put("result", auctionId, r);

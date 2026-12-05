@@ -64,11 +64,15 @@ def manifests(s: dict) -> list[dict]:
     # FIX message log (ADR-032): an Aeron Archive records every FIX message on this claim, kept across restarts.
     if s.get("fixlog"):
         env.append({"name": "DIFME_EXCHANGE_FIX_ARCHIVE_DIR", "value": "/var/lib/difme-fix/archive"})
+        env.append({"name": "DIFME_EXCHANGE_JOURNAL_DIR", "value": "/var/lib/difme-fix/journal"})   # ADR-033 trade journal
         volumes.append({"name": "fix-log", "persistentVolumeClaim": {"claimName": f"{s['name']}-fix-log"}})
         mounts.append({"name": "fix-log", "mountPath": "/var/lib/difme-fix"})
     # Matching cluster (ADR-032 step 3): opens and bids go through the clustered engine (exchange-engine StatefulSet)
     # over UDP; the members reach this pod's egress at its own IP.
     if s.get("engine"):
+        # a fixed media-driver directory, wiped on start: a crashed container's driver files stay in the pod's /dev/shm
+        # and an embedded driver's random directory would leave them behind on every restart (cluster-verify 2026-12-05)
+        env.append({"name": "DIFME_EXCHANGE_AERON_DIR", "value": "/dev/shm/difme-exchange"})
         members = ",".join(f"{i}=exchange-engine-{i}.exchange-engine.core-platform.svc:9010"
                            for i in range(int(s["engine"])))
         env.extend([

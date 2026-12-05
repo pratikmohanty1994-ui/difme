@@ -1,0 +1,121 @@
+package dev.difme.exchange.matching;
+
+import io.aeron.Aeron;
+import io.aeron.ChannelUri;
+import io.aeron.FragmentAssembler;
+import io.aeron.Subscription;
+import io.aeron.archive.client.AeronArchive;
+import io.aeron.logbuffer.Header;
+import java.util.ArrayList;
+import java.util.List;
+import org.agrona.DirectBuffer;
+import org.agrona.concurrent.Agent;
+
+/**
+ * ADR-033 tier 4 for exchange-svc's {@link TradeJournal}: replays the journal's recordings in order (following the live
+ * one) into a {@link Sink}, each record keyed by (recording, end position). A restart resumes after the last key the
+ * sink stored; a finished recording is replayed to its end and then the next one, so nothing is written twice and
+ * nothing is skipped. Not on any request path: a slow database only lags this agent.
+ */
+public final class TradeProjector implements Agent {
+    public interface Sink {
+        void record(long recordingId, long position, String kind, long auctionId, long atMillis, String body);
+
+        void flush();
+
+        /** The newest (recording, position) stored, or {-1, 0} when none. */
+        long[] last();
+    }
+
+    private final AeronArchive archive;
+    private final Aeron aeron;
+    private final Sink sink;
+    private final String replayChannel;
+    private final int replayStreamId;
+    private final FragmentAssembler assembler = new FragmentAssembler(this::onFragment);
+    private Subscription replay;
+    private long recording = -1, replaySession, applied, failures;
+    private boolean imageSeen;
+
+    public TradeProjector(AeronArchive archive, Sink sink, String replayChannel, int replayStreamId) {
+        this.archive = archive;
+        this.aeron = archive.context().aeron();
+        this.sink = sink;
+        this.replayChannel = replayChannel;
+        this.replayStreamId = replayStreamId;
+    }
+
+    private record Rec(long id, long start, long stop) {}
+
+    private List<Rec> recordings() {
+        List<Rec> out = new ArrayList<>();
+        archive.listRecordingsForUri(0, Integer.MAX_VALUE, "aeron:ipc", TradeJournal.STREAM_ID,
+                (cs, corr, id, startTs, stopTs, start, stop, initialTermId, segLen, termLen, mtu, session, stream,
+                 stripped, original, source) -> out.add(new Rec(id, start, stop)));
+        out.sort((a, b) -> Long.compare(a.id, b.id));
+        return out;
+    }
+
+    private void connect() {
+        long[] last = sink.last();
+        for (Rec r : recordings()) {
+            if (r.id < last[0]) continue;
+            long from = r.id == last[0] ? Math.max(last[1], r.start) : r.start;
+            boolean live = archive.getRecordingPosition(r.id) != AeronArchive.NULL_POSITION;
+            if (!live && r.stop != AeronArchive.NULL_POSITION && from >= r.stop) continue;   // already stored to its end
+            long length = live || r.stop == AeronArchive.NULL_POSITION ? AeronArchive.REPLAY_ALL_AND_FOLLOW : r.stop - from;
+            recording = r.id;
+            replaySession = archive.startReplay(r.id, from, length, replayChannel, replayStreamId);
+            replay = aeron.addSubscription(ChannelUri.addSessionId(replayChannel, (int) replaySession), replayStreamId);
+            imageSeen = false;
+            return;
+        }
+    }
+
+    @Override
+    public int doWork() {
+        if (replay == null) {
+            connect();
+            return 0;
+        }
+        int n;
+        try {
+            long before = applied;
+            n = replay.poll(assembler, 256);
+            if (applied != before) sink.flush();
+        } catch (RuntimeException e) {
+            failures++;   // the sink went back to what it stored; replay from there
+            restart();
+            return 0;
+        }
+        if (replay.imageCount() > 0) imageSeen = true;
+        else if (imageSeen) restart();   // a finished recording was replayed to its end (or the archive restarted)
+        return n;
+    }
+
+    private void restart() {
+        replay.close();
+        replay = null;
+        try { archive.stopReplay(replaySession); } catch (RuntimeException ignored) { }   // already over
+    }
+
+    private void onFragment(DirectBuffer b, int offset, int length, Header h) {
+        long position = h.position();
+        long[] last = sink.last();
+        if (recording == last[0] && position <= last[1]) return;
+        TradeJournal.read(b, offset, length, (kind, auction, at, body) -> sink.record(recording, position, kind, auction, at, body));
+        applied++;
+    }
+
+    @Override
+    public void onClose() {
+        if (replay != null) replay.close();
+    }
+
+    @Override
+    public String roleName() { return "exchange-trade-projector"; }
+
+    public long applied() { return applied; }
+
+    public long failures() { return failures; }
+}

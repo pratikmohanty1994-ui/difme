@@ -464,6 +464,10 @@ spec:
           value: '9878'
         - name: DIFME_EXCHANGE_FIX_ARCHIVE_DIR
           value: /var/lib/difme-fix/archive
+        - name: DIFME_EXCHANGE_JOURNAL_DIR
+          value: /var/lib/difme-fix/journal
+        - name: DIFME_EXCHANGE_AERON_DIR
+          value: /dev/shm/difme-exchange
         - name: POD_IP
           valueFrom:
             fieldRef:

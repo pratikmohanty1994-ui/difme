@@ -1456,6 +1456,19 @@ every member's projector writing the same rows, changes nothing. A refused batch
 tables hold. The matching path never touches it: a slow database only lags the projector; the member's log purge keeps
 two snapshots' worth (about 20 minutes at the default interval), and a projector further behind than that counts a gap.
 Test: `ClusteredMatchingTest.projectsTheLogAndTheClosesIntoTheDatabase` (a real cluster and archive, H2 in PostgreSQL
-mode; a second projector on the same tables writes only the new rows). Not yet: day-partitioned report tables, the
-awards and fills (exchange-svc's execute and settlement still go to `StateStore`), and retiring `StateStore`'s
-write-behind for exchange records.
+mode; a second projector on the same tables writes only the new rows).
+
+**Awards and fills journaled (2026-12-05).** What exchange-svc decides after a close depends on the rails (escrow,
+card checkout), so it is not an engine input: exchange-svc writes each award (or no-match), execution (the fill),
+fulfilment and return to its own Aeron Archive recording first (`TradeJournal`, on the FIX log volume, one recording
+extended across restarts; each record once per version), and `TradeProjector` replays it into `exchange_trade`, keyed
+by (recording, position), batched and `ON CONFLICT DO NOTHING` (`JdbcTradeProjection`); a finished recording is
+replayed to its end, then the next. Test: `TradeJournalTest` (two records, a restart that extends the recording, a
+fresh projector writing only the new one); exchange-svc's suite runs with the journal on. Not yet: day-partitioned
+report tables, retention on the trade journal, and retiring `StateStore`'s write-behind for exchange records (it still
+writes the same records, so reads on restart come from it).
+
+**Cluster-verify 2026-12-05 (run on 268e6cae)**: exchange-svc crash-looped with SIGBUS in the media driver: its
+cluster ingress and egress used Aeron's default 16 MiB network terms (96 MiB of log buffers in a 64 MiB /dev/shm),
+and each restart's embedded driver took a new directory while the old one stayed. Fixed: 1 MiB terms on the cluster
+channels (exchange-svc and the projector), and a fixed driver directory wiped on start (`DIFME_EXCHANGE_AERON_DIR`).

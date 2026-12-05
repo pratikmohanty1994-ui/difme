@@ -46,8 +46,8 @@ public final class ProjectorMain {
                 }
             }, new SystemEpochClock());
             AeronCluster cluster = AeronCluster.connect(new AeronCluster.Context().aeronDirectoryName(aeronDir)
-                    .egressListener(egress).ingressChannel("aeron:udp").ingressEndpoints(ingress)
-                    .egressChannel("aeron:udp?endpoint=localhost:0"));
+                    .egressListener(egress).ingressChannel("aeron:udp?term-length=1m").ingressEndpoints(ingress)
+                    .egressChannel("aeron:udp?term-length=1m|endpoint=localhost:0"));
             egress.attach(cluster);
             egress.requestCatchUp(closeRows.lastSeq());
             Agent closes = new Agent() {
