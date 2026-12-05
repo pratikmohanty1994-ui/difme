@@ -263,7 +263,7 @@ server:
             path = "auth/kubernetes/role/hsm-network-bootstrap"
             data = {
               bound_service_account_names = ["hsm-network"]
-              bound_service_account_namespaces = ["rails"]
+              bound_service_account_namespaces = ["card-network"]
               audience = "vault"
               token_policies = ["hsm-network-bootstrap"]
               token_ttl = "5m"

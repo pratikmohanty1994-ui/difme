@@ -66,7 +66,7 @@ spec:
             - { name: SHOP_PUBLIC_URL, value: "http://shop.difme.local:18312" }
             - { name: HYPERSWITCH_URL, value: "http://hyperswitch.rails.svc:8080" }
             - { name: HYPERSWITCH_ADMIN_KEY, valueFrom: { secretKeyRef: { name: hyperswitch, key: admin-api-key } } }
-            - { name: AGENT_KEY_DIRECTORY, value: "http://scheme-sim.rails.svc:8080/.well-known/http-message-signatures-directory" }
+            - { name: AGENT_KEY_DIRECTORY, value: "http://scheme-sim.card-network.svc:8080/.well-known/http-message-signatures-directory" }
           ports: [{ name: http, containerPort: 8080 }]
           readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 10 }
           securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }

@@ -169,5 +169,5 @@ spec:
                                       "difme.local/ns/agent-psp/sa/hsm-agentpsp", "difme.local/ns/partner-agent/sa/hsm-partneragent",
                                       "difme.local/ns/payee-bank/sa/hsm-payeefsp", "difme.local/ns/rails/sa/hsm-acquirer",
                                       "difme.local/ns/rails/sa/hsm-possim", "difme.local/ns/rails/sa/hsm-issuervault",
-                                      "difme.local/ns/rails/sa/hsm-network", "difme.local/ns/rails/sa/hsm-difmefsp"] } }]
+                                      "difme.local/ns/card-network/sa/hsm-network", "difme.local/ns/rails/sa/hsm-difmefsp"] } }]
       to: [{ operation: { ports: ["8080"] } }]

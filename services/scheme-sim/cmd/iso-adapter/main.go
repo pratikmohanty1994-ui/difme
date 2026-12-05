@@ -18,7 +18,7 @@ import (
 func main() {
 	addr := os.Getenv("NETWORK_ADDR")
 	if addr == "" {
-		addr = "scheme-sim.rails.svc:8583"
+		addr = "scheme-sim.card-network.svc:8583"
 	}
 	listen := os.Getenv("HTTP_LISTEN")
 	if listen == "" {

@@ -162,7 +162,7 @@ def run(adm):
     print(f"  network tokens: router log lines on network tokens: {len(rl)}, with a message: {len(msgs)}")
     for t in msgs[-8:]:
         print("    router: " + t[:260])
-    nts = [l for l in kubectl("-n", "rails", "logs", "deploy/scheme-sim", "--tail=3000").splitlines() if "nts:" in l]
+    nts = [l for l in kubectl("-n", "card-network", "logs", "deploy/scheme-sim", "--tail=3000").splitlines() if "nts:" in l]
     print(f"  network tokens: scheme token service saw {sum('token issued' in l for l in nts)} tokenisation(s), "
           f"{sum('cryptogram' in l for l in nts)} cryptogram fetch(es)")
     for l in nts[-4:]:

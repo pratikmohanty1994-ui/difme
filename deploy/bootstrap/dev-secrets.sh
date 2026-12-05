@@ -71,6 +71,10 @@ secret rails         hyperswitch db-password="$HYPERSWITCH_PG" admin-api-key="$(
                      nts-api-key="$(rand 32)" nts-webhook-key="$(rand 32)" nts-public-key="$NTS_PUB" \
                      nts-private-key-b64="$(printf '%s\n' "$NTS_PRIV" | base64 | tr -d '\n')"
 unset NTS_PRIV
+# the card network's copy (its own namespace, ADR-031): the shared API key and Hyperswitch's public key, read back from
+# rails/hyperswitch so both sides always hold the same values (also when that Secret already existed)
+hs() { kubectl -n rails get secret hyperswitch -o jsonpath="{.data.$1}" | base64 -d; }
+secret card-network  nts api-key="$(hs nts-api-key)" public-key="$(hs nts-public-key)"
 # the agent PSP's admin token (registers agents; not a key: keys are in the security module)
 secret agent-psp     agent-psp admin-token="$(rand 32)"
 secret partner-agent partner-agent partner-app-token="$(rand 32)"

@@ -4,7 +4,7 @@
 // with the passkey and retrieves one credential. It prints the credential as JSON, for the caller to charge (e.g.
 // through Hyperswitch as payment_method_data.network_token). Development only: the passkey's key lives in this process.
 //
-//	vic-agent -scheme http://scheme-sim.rails.svc:8080 -pan 4375510000000015 -merchant-id HYPERSWITCH \
+//	vic-agent -scheme http://scheme-sim.card-network.svc:8080 -pan 4375510000000015 -merchant-id HYPERSWITCH \
 //	          -merchant "DIFME marketplace" -amount 125.00 -limit 500.00 -currency INR
 package main
 
@@ -41,7 +41,7 @@ import (
 )
 
 var (
-	base     = flag.String("scheme", "http://scheme-sim.rails.svc:8080", "scheme simulator base URL")
+	base     = flag.String("scheme", "http://scheme-sim.card-network.svc:8080", "scheme simulator base URL")
 	apiKey   = flag.String("api-key", os.Getenv("VIC_API_KEY"), "the scheme's VIC API key, if set")
 	rpID     = flag.String("rp", "difme.local", "passkey relying party (VIC_RP_ID)")
 	origin   = flag.String("origin", "https://agent-psp.difme.local", "WebAuthn origin (one of VIC_ORIGINS)")

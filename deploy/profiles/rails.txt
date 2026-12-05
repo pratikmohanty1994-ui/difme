@@ -4,6 +4,7 @@ loan-origination
 partner-agent
 agent-psp
 payee-bank
+card-network
 card-security
 fineract
 hyperswitch

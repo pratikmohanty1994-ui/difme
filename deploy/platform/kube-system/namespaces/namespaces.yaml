@@ -190,6 +190,17 @@ metadata:
 apiVersion: v1
 kind: Namespace
 metadata:
+  # ADR-031 rule 4: the card network (scheme switch and VIC/VTS/agent registry, the 3DS directory server, its security module), its own entity
+  name: card-network
+  labels:
+    difme/workload-type: Deployment
+    pod-security.kubernetes.io/enforce: baseline
+    istio.io/dataplane-mode: ambient
+
+---
+apiVersion: v1
+kind: Namespace
+metadata:
   # ADR-031 rule 4: the other bank on the Mojaloop switch (FSP payeefsp: SDK scheme adapter, its core banking simulator, its security module), its own entity
   name: payee-bank
   labels:

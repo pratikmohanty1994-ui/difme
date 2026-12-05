@@ -70,7 +70,7 @@ spec:
           command: [sh, -c]
           args:
             - |
-              NTS=http://scheme-sim.rails.svc:8080/nts
+              NTS=http://scheme-sim.card-network.svc:8080/nts
               : > /nts/public.env
               for i in $(seq 60); do
                 if PEM=$(curl -sf "$NTS/public-key") && [ -n "$PEM" ]; then

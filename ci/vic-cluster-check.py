@@ -58,7 +58,7 @@ def call(method, url, body=None, headers=None):
 
 
 def agent(*extra):
-    r = kubectl("-n", "rails", "exec", "deploy/scheme-sim", "-c", "scheme-sim", "--", "/usr/local/bin/vic-agent",
+    r = kubectl("-n", "card-network", "exec", "deploy/scheme-sim", "-c", "scheme-sim", "--", "/usr/local/bin/vic-agent",
                 "-scheme", "http://127.0.0.1:8080", "-merchant", "DIFME marketplace", "-merchant-id", "HYPERSWITCH",
                 "-amount", "125.00", "-limit", "500.00", "-currency", "INR", *extra)
     if r.returncode != 0:
@@ -113,7 +113,7 @@ def browser_channel(key):
 
 def merchant_checks_agents():
     """exchange-svc as a merchant: an RFC 9421-signed agent request passes, the same signed for another host is 401."""
-    r = kubectl("-n", "rails", "exec", "deploy/scheme-sim", "-c", "scheme-sim", "--", "/usr/local/bin/vic-agent",
+    r = kubectl("-n", "card-network", "exec", "deploy/scheme-sim", "-c", "scheme-sim", "--", "/usr/local/bin/vic-agent",
                 "-scheme", "http://127.0.0.1:8080", "-agent", "agent-browser-check",
                 "-probe", "http://exchange-svc.core-platform.svc:8089/v1/exchange/orders")
     if r.returncode != 0:

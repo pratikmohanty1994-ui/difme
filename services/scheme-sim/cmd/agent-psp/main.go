@@ -1,7 +1,7 @@
 // agent-psp is DIFME's agent PSP (ADR-030 step 4, internal/agentpsp): cardholders enrol cards and approve agents'
 // mandates with a payment passkey; registered agents get one network credential per purchase.
 //
-//	SCHEME_URL        the network's VIC/VTS API (scheme simulator), e.g. http://scheme-sim.rails.svc:8080
+//	SCHEME_URL        the network's VIC/VTS API (scheme simulator), e.g. http://scheme-sim.card-network.svc:8080
 //	PSP_TRID          token requestor id (default 40010000002)
 //	PSP_PUBLIC_URL    where cardholders open the consent pages (default https://agent-psp.difme.local)
 //	PSP_ADMIN_TOKEN   registers agents (POST /v1/agents)
@@ -36,7 +36,7 @@ func main() {
 		keys = agentpsp.NewLocalKeys()
 		log.Printf("agent-psp: WARNING local keys (development only)")
 	}
-	cfg := agentpsp.Config{SchemeURL: env("SCHEME_URL", "http://scheme-sim.rails.svc:8080"), SchemeKey: os.Getenv("VIC_API_KEY"),
+	cfg := agentpsp.Config{SchemeURL: env("SCHEME_URL", "http://scheme-sim.card-network.svc:8080"), SchemeKey: os.Getenv("VIC_API_KEY"),
 		TRID: env("PSP_TRID", "40010000002"), PublicURL: env("PSP_PUBLIC_URL", "https://agent-psp.difme.local"),
 		AdminToken: os.Getenv("PSP_ADMIN_TOKEN"), Keys: keys, AllowUnsignedCredentials: os.Getenv("PSP_ALLOW_UNSIGNED_CREDENTIALS") == "true"}
 	if n := os.Getenv("NTFY_URL"); n != "" {

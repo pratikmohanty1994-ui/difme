@@ -368,7 +368,7 @@
     "hsm-network"
    ],
    "bound_service_account_namespaces": [
-    "rails"
+    "card-network"
    ],
    "token_policies": [
     "hsm-network-bootstrap"

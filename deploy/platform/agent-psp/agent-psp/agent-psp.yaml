@@ -24,7 +24,7 @@ spec:
           image: ghcr.io/pratikmohanty1994-ui/difme-scheme-sim:0.1.0
           command: [/usr/local/bin/agent-psp]
           env:
-            - { name: SCHEME_URL, value: "http://scheme-sim.rails.svc:8080" }
+            - { name: SCHEME_URL, value: "http://scheme-sim.card-network.svc:8080" }
             - { name: HSM_URL, value: "http://hsm-agentpsp.agent-psp.svc:8700" }   # its own security module (ADR-031)
             - { name: PSP_TRID, value: "40010000002" }
             # where cardholders open the consent pages: the passkey relying party is difme.local, so the origin must be a

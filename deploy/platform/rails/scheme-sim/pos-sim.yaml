@@ -25,7 +25,7 @@ spec:
             - { name: ACQUIRER_URL, value: "http://iso-adapter.rails.svc:8080" }
             - { name: ACQUIRER_HSM_URL, value: "http://hsm-acquirer.rails.svc:8700" }
             - { name: ISSUER_HSM_URL, value: "http://hsm.rails.svc:8700" }
-            - { name: EMV_CA_CERT_URL, value: "http://hsm-network.rails.svc:8700/v1/certs/emv-ca" }   # offline data authentication
+            - { name: EMV_CA_CERT_URL, value: "http://hsm-network.card-network.svc:8700/v1/certs/emv-ca" }   # offline data authentication
             - { name: TERMINAL_KSN_BASE, value: "FFFF000100000001" }
             - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70" }
           ports: [{ name: http, containerPort: 8080 }]
