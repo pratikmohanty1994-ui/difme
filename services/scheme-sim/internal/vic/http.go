@@ -158,14 +158,34 @@ func (s *Service) Handler(apiKey string) http.Handler {
 
 	// Agent registry (the Visa Agent Registry Service's part)
 	h("POST /vars/v1/agents", func(_ *http.Request, b []byte) (any, *Error) {
-		var q struct{ AgentID, KeyID, Alg, PublicKey string }
+		var q struct {
+			AgentID, KeyID, Alg, PublicKey string
+			Registration                   *AgentProfile
+		}
 		if e := decode(b, &q); e != nil {
 			return nil, e
+		}
+		if q.Registration != nil { // checked before the key is filed: a bad record files nothing
+			if e := q.Registration.validate(); e != nil {
+				return nil, e
+			}
 		}
 		if e := s.RegisterAgent(q.AgentID, q.KeyID, q.Alg, q.PublicKey); e != nil {
 			return nil, e
 		}
+		if q.Registration != nil {
+			if _, e := s.SetAgentProfile(q.AgentID, *q.Registration); e != nil {
+				return nil, e
+			}
+		}
 		return map[string]any{"agentId": q.AgentID, "keyId": q.KeyID, "status": "REGISTERED"}, nil
+	})
+	h("PUT /vars/v1/agents/{agentId}/registration", func(r *http.Request, b []byte) (any, *Error) {
+		var q AgentProfile
+		if e := decode(b, &q); e != nil {
+			return nil, e
+		}
+		return s.SetAgentProfile(r.PathValue("agentId"), q)
 	})
 
 	h("GET /vars/v1/agents/{agentId}", func(r *http.Request, _ []byte) (any, *Error) { return s.Agent(r.PathValue("agentId")) })
@@ -206,6 +226,25 @@ func (s *Service) Handler(apiKey string) http.Handler {
 			return nil, e
 		}
 		return map[string]any{"externalClientId": r.PathValue("id"), "keyId": q.KeyID, "status": "REGISTERED"}, nil
+	})
+
+	// Commerce events: where the requestor's go, and an instruction's so far
+	h("PUT /vars/v1/requestors/{id}/event-endpoint", func(r *http.Request, b []byte) (any, *Error) {
+		var q struct{ URL string }
+		if e := decode(b, &q); e != nil {
+			return nil, e
+		}
+		if e := s.SetEventEndpoint(r.PathValue("id"), q.URL); e != nil {
+			return nil, e
+		}
+		return map[string]any{"externalClientId": r.PathValue("id"), "url": q.URL}, nil
+	})
+	h("GET /vacp/v2/instructions/{id}/events", func(r *http.Request, _ []byte) (any, *Error) {
+		ev, e := s.Events(r.PathValue("id"))
+		if e != nil {
+			return nil, e
+		}
+		return map[string]any{"instructionId": r.PathValue("id"), "events": ev}, nil
 	})
 
 	// VIC

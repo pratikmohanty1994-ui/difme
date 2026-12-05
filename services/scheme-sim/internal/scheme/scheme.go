@@ -62,6 +62,7 @@ type Txn struct {
 	Agent        string    `json:"agent,omitempty"` // agent-initiated (ADR-030): the VIC instruction
 	MIT          string    `json:"mit,omitempty"`   // merchant-initiated on stored credentials: the first payment's RRN
 	agent        *AgentInfo
+	reported     bool   // its commerce event went to the VIC role
 	STAN         string `json:"stan"`
 	RRN          string `json:"rrn"`
 	AuthCode     string `json:"authCode,omitempty"`
@@ -84,6 +85,18 @@ type AgentCredentials interface {
 	AgentAuthorize(token, cryptogram, merchantName, merchantID string, amountMinor int64) (AgentInfo, bool, error)
 }
 
+// AgentOutcomes is told how each agent credential fared at authorisation (commerce events, ADR-030); the VIC role
+// implements it. Called once per decided authorisation, off the network's lock.
+type AgentOutcomes interface {
+	AgentOutcome(info AgentInfo, o Outcome)
+}
+
+// Outcome is an authorisation's result as the network saw it.
+type Outcome struct {
+	ResponseCode, AuthCode, RRN, Currency, Merchant string
+	AmountMinor                                     int64
+}
+
 // AgentInfo describes an agent credential's purchase (ADR-030), forwarded to the issuer: the token was requested by an
 // AI agent (token requestor type 08), whether the cardholder confirmed this purchase (HUMAN_PRESENT) or the agent
 // bought within a mandate (HUMAN_NOT_PRESENT), and the order intent.
@@ -93,6 +106,9 @@ type AgentInfo struct {
 	Transaction   string // HUMAN_PRESENT | HUMAN_NOT_PRESENT | MACHINE
 	Intent        string // the mandate's description
 	Verified      bool   // the credential itself was the proof (a one-time code): the token vault checks no cryptogram
+	AgentID       string // the registered agent the instruction was made for
+	Provider      string // the agent provider (the company running the agent), from the agent's registration
+	OrderID       string // the purchase's transactionReferenceId: the merchant's order
 }
 
 // TokenRequestorAIAgent is the token requestor type of a token requested by an AI agent.
@@ -417,6 +433,7 @@ func (n *Network) viaIssuer(t *Txn, key string, req *iso8583.Message, mti, pan s
 	}
 	if a := t.agent; a != nil { // agent-initiated (ADR-030): the issuer sees who asked and on what authority
 		ir.TokenRequestorType, ir.AgentTransaction, ir.OrderIntent = TokenRequestorAIAgent, a.Transaction, a.Intent
+		ir.TokenRequestorID, ir.AgentProviderID, ir.AgentID, ir.OrderID, ir.InstructionID = a.Requestor, a.Provider, a.AgentID, a.OrderID, a.InstructionID
 	}
 	// a one-time code in the CVV2 position is the network's own credential, already proved (like a token cryptogram):
 	// it is not the card's CVV2 and is never forwarded
@@ -554,6 +571,11 @@ func (n *Network) reverse(req *iso8583.Message) string {
 }
 
 func (n *Network) record(t *Txn) {
+	if o, ok := n.VIC.(AgentOutcomes); ok && t.agent != nil && !t.reported { // commerce event (ADR-030), off the lock
+		t.reported = true
+		info, out := *t.agent, Outcome{ResponseCode: t.ResponseCode, AuthCode: t.AuthCode, RRN: t.RRN, Currency: t.Currency, Merchant: t.Merchant, AmountMinor: t.AmountMinor}
+		go o.AgentOutcome(info, out)
+	}
 	n.log = append(n.log, t)
 	if len(n.log) > n.keep {
 		n.log = n.log[len(n.log)-n.keep:]

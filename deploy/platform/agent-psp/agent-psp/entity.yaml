@@ -1,7 +1,8 @@
 # ADR-031 rule 4: the agent PSP (agents' credential provider) and its security module, its own entity. Its own waypoint (L7 caller rules) and a network-level fence under the mesh rules: only the
 # namespaces that call this entity (and the mesh, metrics) may open connections into it. The Kyverno default-deny
 # already limits ingress to DIFME namespaces; this denies every other DIFME namespace too (deny wins over the default's
-# allow in Cilium). The kubelet's SNAT-ed ambient probes (169.254.7.127) have no namespace label and are not matched.
+# allow in Cilium). card-network: the network pushes its commerce events (ADR-030 step 3) to POST /network/events
+# only (the AuthorizationPolicy in agent-psp.yaml limits it to that path). The kubelet's SNAT-ed ambient probes (169.254.7.127) have no namespace label and are not matched.
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata: { name: agent-psp-waypoint, labels: { istio.io/waypoint-for: service } }
@@ -18,4 +19,4 @@ spec:
     - fromEndpoints:
         - matchExpressions:
             - { key: "k8s:io.cilium.k8s.namespace.labels.difme/workload-type", operator: Exists }
-            - { key: "k8s:io.kubernetes.pod.namespace", operator: NotIn, values: [agent-psp, partner-agent, observability, istio-system] }
+            - { key: "k8s:io.kubernetes.pod.namespace", operator: NotIn, values: [agent-psp, partner-agent, card-network, observability, istio-system] }

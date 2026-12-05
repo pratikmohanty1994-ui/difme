@@ -32,6 +32,7 @@ spec:
             - { name: PSP_PUBLIC_URL, value: "http://agent-psp.difme.local:18300" }
             - { name: PSP_ADMIN_TOKEN, valueFrom: { secretKeyRef: { name: agent-psp, key: admin-token } } }
             - { name: NTFY_URL, value: "http://ntfy.rails.svc:8080" }
+            - { name: PSP_EVENTS_URL, value: "http://agent-psp.agent-psp.svc:8080/network/events" }   # the network's commerce events
           ports: [{ name: http, containerPort: 8080 }]
           readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 10 }
           securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
@@ -39,22 +40,35 @@ spec:
 ---
 apiVersion: v1
 kind: Service
-metadata: { name: agent-psp }
+metadata: { name: agent-psp, labels: { istio.io/use-waypoint: agent-psp-waypoint } }   # paths are L7: the waypoint enforces them
 spec:
   selector: { app: agent-psp }
   ports: [{ name: http, port: 8080 }]
 ---
 # Callers (ADR-031 rule 4): through the mesh only the agents DIFME hosts (partner-agent) reach the agent PSP; its own
 # ShopBot (shop-agent) runs in this pod and calls it on localhost; cardholders' browsers come through the edge (here a
-# port-forward, which does not pass through ztunnel). An agent run by another entity reaches it through the edge.
+# port-forward, which does not pass through ztunnel). An agent run by another entity reaches it through the edge. The
+# card network reaches only POST /network/events (its signed commerce events, ADR-030 step 3).
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata: { name: agent-psp-callers }
 spec:
-  selector: { matchLabels: { app: agent-psp } }
+  targetRefs: [{ kind: Service, group: "", name: agent-psp }]   # at the waypoint
   action: ALLOW
   rules:
     - from: [{ source: { principals: ["difme.local/ns/partner-agent/sa/partner-agent"] } }]
+      to: [{ operation: { notPaths: ["/network/events"] } }]
+    - from: [{ source: { principals: ["difme.local/ns/card-network/sa/scheme-sim"] } }]
+      to: [{ operation: { methods: ["POST"], paths: ["/network/events"] } }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: agent-psp-pods }
+spec:
+  selector: { matchLabels: { app: agent-psp } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/agent-psp/sa/agent-psp-waypoint"] } }]
       to: [{ operation: { ports: ["8080"] } }]
 ---
 # the agent PSP (ADR-030): its signing key and the key credentials are encrypted to

@@ -51,6 +51,8 @@ type Config struct {
 	Location *time.Location
 	// Notify tells the cardholder that something waits for their passkey (mandate approval, risk step-up): app push.
 	Notify func(cardholderID, title, url string)
+	// EventsURL is where the network pushes its commerce events (default PublicURL + /network/events).
+	EventsURL string
 }
 
 // Card is an enrolled card: the network token the PSP requested for it, never the card number.
@@ -86,6 +88,7 @@ type Credential struct {
 	ECI, PAR, Last4                           string
 	AmountMinor                               int64
 	Currency, Merchant, MerchantID, Confirmed string
+	Network                                   string // the network's response code, from its commerce event
 	cardholderID, agentID                     string
 	issued                                    time.Time
 }
@@ -100,12 +103,14 @@ type PSP struct {
 	cards     map[string]*Card    // ref
 	mand      map[string]*Mandate // id
 	creds     map[string]*Credential
-	agents    map[string]*agent    // id
-	keys      map[string]string    // sha256(api key) -> agent id
-	ctl       map[string]*Controls // cardholder -> owner controls
-	approvals map[string]*approval // purchase approvals
-	changes   map[string]*change   // settings changes waiting for the passkey
-	reg       bool                 // registered with the network (agent key, encryption key)
+	agents    map[string]*agent         // id
+	keys      map[string]string         // sha256(api key) -> agent id
+	ctl       map[string]*Controls      // cardholder -> owner controls
+	approvals map[string]*approval      // purchase approvals
+	changes   map[string]*change        // settings changes waiting for the passkey
+	reg       bool                      // registered with the network (agent key, encryption key)
+	events    map[string][]NetworkEvent // mandate id -> the network's commerce events
+	seen      map[string]bool           // event ids taken
 	nonceID   int
 }
 
@@ -127,7 +132,7 @@ func New(cfg Config) *PSP {
 	}
 	return &PSP{cfg: cfg, http: &http.Client{Timeout: 20 * time.Second}, cards: map[string]*Card{}, mand: map[string]*Mandate{},
 		creds: map[string]*Credential{}, agents: map[string]*agent{}, keys: map[string]string{}, ctl: map[string]*Controls{},
-		approvals: map[string]*approval{}, changes: map[string]*change{}}
+		approvals: map[string]*approval{}, changes: map[string]*change{}, events: map[string][]NetworkEvent{}, seen: map[string]bool{}}
 }
 
 func newID(prefix string) string {
@@ -184,7 +189,7 @@ func (p *PSP) call(method, path string, body any) (map[string]any, error) {
 }
 
 // register files the PSP's signing key in the network's agent registry (one key, agentId per agent) and its
-// encryption key for credentials. Idempotent; done on first use.
+// encryption key for credentials, and where its commerce events go. Idempotent; done on first use.
 func (p *PSP) register() error {
 	p.mu.Lock()
 	done := p.reg
@@ -197,6 +202,9 @@ func (p *PSP) register() error {
 		return err
 	}
 	if _, err := p.call("POST", "/vars/v1/requestors/"+p.cfg.TRID+"/encryption-keys", map[string]any{"keyId": "agent-psp-mle", "publicKey": enc}); err != nil {
+		return err
+	}
+	if _, err := p.call("PUT", "/vars/v1/requestors/"+p.cfg.TRID+"/event-endpoint", map[string]any{"url": p.eventsURL()}); err != nil {
 		return err
 	}
 	p.mu.Lock()

@@ -665,3 +665,60 @@ func TestAgentStatus(t *testing.T) {
 		t.Fatalf("unknown agent: %d", code)
 	}
 }
+
+// ADR-030: an agent's registration (provider, names, domain, logo, key directory, models) is filed with the network;
+// a machine-to-machine purchase inside a mandate reaches the issuer as MACHINE with the agent, its provider and the
+// order.
+func TestAgentRegistrationAndMachinePurchases(t *testing.T) {
+	w := newWorld(t)
+	reg := map[string]any{"provider": "Acme Agents", "name": "Acme shopper", "presentationName": "Acme", "domain": "agents.acme.example",
+		"logoUrl": "https://agents.acme.example/logo.png", "keyDirectoryUrl": "https://agents.acme.example/.well-known/http-message-signatures-directory",
+		"models": []string{"open-weights-70b"}}
+	for _, bad := range []map[string]any{
+		{"provider": "Acme", "name": "x", "domain": "agents.acme.example", "keyDirectoryUrl": "https://elsewhere.example/.well-known/http-message-signatures-directory", "models": []string{"m"}},
+		{"provider": "Acme", "name": "x", "domain": "agents.acme.example", "keyDirectoryUrl": "http://agents.acme.example/.well-known/http-message-signatures-directory", "models": []string{"m"}},
+		{"provider": "Acme", "name": "x", "domain": "agents.acme.example", "keyDirectoryUrl": "https://agents.acme.example/keys", "models": []string{"m"}},
+		{"provider": "Acme", "name": "x", "domain": "agents.acme.example", "keyDirectoryUrl": "https://agents.acme.example/.well-known/http-message-signatures-directory"},
+		{"name": "x", "domain": "agents.acme.example", "keyDirectoryUrl": "https://agents.acme.example/.well-known/http-message-signatures-directory", "models": []string{"m"}},
+	} {
+		if code, out := w.call("PUT", "/vars/v1/agents/"+agent+"/registration", bad); code != 400 {
+			t.Fatalf("bad registration accepted: %d %v (%v)", code, out, bad)
+		}
+	}
+	if code, _ := w.call("PUT", "/vars/v1/agents/nobody/registration", reg); code != 404 {
+		t.Fatalf("registration for an unknown agent: %d", code)
+	}
+	if v := w.ok("PUT", "/vars/v1/agents/"+agent+"/registration", reg); v["registration"].(map[string]any)["provider"] != "Acme Agents" {
+		t.Fatalf("registration %v", v)
+	}
+	if v := w.ok("GET", "/vars/v1/agents/"+agent, nil); v["registration"].(map[string]any)["presentationName"] != "Acme" {
+		t.Fatalf("agent view %v", v)
+	}
+
+	tok, a := w.enrolled("4375510000000015", "cons-1")
+	m := map[string]any{"declineThreshold": map[string]string{"amount": "100.00", "currencyCode": "INR"}, "preferredMerchantName": "Reports"}
+	code, first := w.instruction(tok, a, m, txn("o-1", "Reports", "10.00"))
+	if code != 200 {
+		t.Fatalf("instruction %d %v", code, first)
+	}
+	id := first["instructionId"].(string)
+	td := txn("o-2", "Reports", "5.00")
+	td["agentTransactionType"] = "MACHINE"
+	code, out := w.call("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"), "transactionData": td})
+	if code != 200 {
+		t.Fatalf("machine credential: %d %v", code, out)
+	}
+	token, crypto := cred(out)
+	info, bound, err := w.svc.AgentAuthorize(token, crypto, "Reports", "", 500)
+	if !bound || err != nil {
+		t.Fatalf("authorise: %v %v", bound, err)
+	}
+	if info.Transaction != "MACHINE" || info.AgentID != agent || info.Provider != "Acme Agents" || info.OrderID != "o-2" || info.InstructionID != id {
+		t.Fatalf("issuer info %+v", info)
+	}
+	td = txn("o-3", "Reports", "5.00")
+	td["agentTransactionType"] = "PHONE"
+	if code, _ := w.call("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"), "transactionData": td}); code != 400 {
+		t.Fatalf("unknown agentTransactionType: %d", code)
+	}
+}

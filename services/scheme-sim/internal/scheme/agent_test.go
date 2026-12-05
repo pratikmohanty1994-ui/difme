@@ -23,7 +23,8 @@ func (f *fakeVIC) AgentAuthorize(_, cryptogram, _, merchantID string, amount int
 		return AgentInfo{}, true, errors.New("outside the instruction")
 	}
 	f.used = true
-	return AgentInfo{Requestor: "AGENTPSP01", InstructionID: "vin_test", Transaction: "HUMAN_NOT_PRESENT", Intent: "running shoes at Nike", Verified: f.code}, true, nil
+	return AgentInfo{Requestor: "AGENTPSP01", InstructionID: "vin_test", Transaction: "HUMAN_NOT_PRESENT", Intent: "running shoes at Nike", Verified: f.code,
+		AgentID: "agent-7", Provider: "Acme Agents", OrderID: "ord-1"}, true, nil
 }
 
 // An agent credential is the agent PSP's token (requestor AGENTPSP01) presented by a merchant under its own id: the
@@ -67,7 +68,8 @@ func TestIssuerSeesTheAgentTransaction(t *testing.T) {
 		t.Fatalf("agent payment via the issuer: %s", code)
 	}
 	if len(f.got) != 1 || f.got[0].TokenRequestorType != TokenRequestorAIAgent || f.got[0].AgentTransaction != "HUMAN_NOT_PRESENT" ||
-		f.got[0].OrderIntent != "running shoes at Nike" || f.got[0].PAN != "5299990000000017" {
+		f.got[0].OrderIntent != "running shoes at Nike" || f.got[0].PAN != "5299990000000017" || f.got[0].TokenRequestorID != "AGENTPSP01" ||
+		f.got[0].AgentID != "agent-7" || f.got[0].AgentProviderID != "Acme Agents" || f.got[0].OrderID != "ord-1" || f.got[0].InstructionID != "vin_test" {
 		t.Fatalf("issuer request %+v", f.got)
 	}
 }

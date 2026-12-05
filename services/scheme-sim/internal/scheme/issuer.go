@@ -25,10 +25,16 @@ type IssuerRequest struct {
 	ICC       string `json:"icc,omitempty"`
 	Track2    string `json:"track2,omitempty"`
 	// Agent-initiated payments (ADR-030): token requestor type 08 (AI agent), HUMAN_PRESENT | HUMAN_NOT_PRESENT |
-	// MACHINE, and the cardholder's order intent.
+	// MACHINE, and the cardholder's order intent; who asked (the token requestor id, the agent provider from the
+	// agent's registration, the agent) and the order, for servicing and disputes.
 	TokenRequestorType string `json:"tokenRequestorType,omitempty"`
 	AgentTransaction   string `json:"agentTransaction,omitempty"`
 	OrderIntent        string `json:"orderIntent,omitempty"`
+	TokenRequestorID   string `json:"tokenRequestorId,omitempty"`
+	AgentProviderID    string `json:"agentProviderId,omitempty"`
+	AgentID            string `json:"agentId,omitempty"`
+	OrderID            string `json:"orderId,omitempty"`
+	InstructionID      string `json:"agentInstructionId,omitempty"`
 }
 
 // Issuer is an issuer host (services/card-issuer).

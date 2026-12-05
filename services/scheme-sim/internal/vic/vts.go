@@ -48,19 +48,21 @@ type Risk interface {
 
 // Service is the scheme's VTS + VIC role. Its state is in memory (the scheme simulator's token vault is too).
 type Service struct {
-	cfg    Config
-	vault  *tokens.Vault
-	mu     sync.Mutex
-	enroll map[string]*panEnrollment    // vPanEnrollmentID
-	tokens map[string]*provisionedToken // vProvisionedTokenID
-	cons   map[string][]string          // consumerId -> vProvisionedTokenIDs
-	instr  map[string]*instruction      // instructionId
-	agents map[string]agentKey          // agentId|keyId -> key (the Visa Agent Registry Service's part)
-	status map[string]agentStatus       // agentId -> ACTIVE (absent), PAUSED or REVOKED
-	mle    map[string]mleKey            // token requestor id -> its message-level encryption key
-	nonces map[string]time.Time         // agentId|nonce -> expiry (an agent signature is used once)
-	creds  map[string]*credential       // network token -> credentials issued on it, by cryptogram
-	pars   map[string]string            // card number -> Payment Account Reference
+	cfg      Config
+	vault    *tokens.Vault
+	mu       sync.Mutex
+	enroll   map[string]*panEnrollment    // vPanEnrollmentID
+	tokens   map[string]*provisionedToken // vProvisionedTokenID
+	cons     map[string][]string          // consumerId -> vProvisionedTokenIDs
+	instr    map[string]*instruction      // instructionId
+	agents   map[string]agentKey          // agentId|keyId -> key (the Visa Agent Registry Service's part)
+	status   map[string]agentStatus       // agentId -> ACTIVE (absent), PAUSED or REVOKED
+	profiles map[string]AgentProfile      // agentId -> its registration (who runs it, where, which models)
+	eventURL map[string]string            // token requestor id -> where its commerce events go
+	mle      map[string]mleKey            // token requestor id -> its message-level encryption key
+	nonces   map[string]time.Time         // agentId|nonce -> expiry (an agent signature is used once)
+	creds    map[string]*credential       // network token -> credentials issued on it, by cryptogram
+	pars     map[string]string            // card number -> Payment Account Reference
 }
 
 func New(cfg Config, vault *tokens.Vault) *Service {
@@ -68,7 +70,7 @@ func New(cfg Config, vault *tokens.Vault) *Service {
 		cfg.Now = time.Now
 	}
 	return &Service{cfg: cfg, vault: vault, enroll: map[string]*panEnrollment{}, tokens: map[string]*provisionedToken{},
-		cons: map[string][]string{}, instr: map[string]*instruction{}, agents: map[string]agentKey{}, status: map[string]agentStatus{}, mle: map[string]mleKey{}, nonces: map[string]time.Time{},
+		cons: map[string][]string{}, instr: map[string]*instruction{}, agents: map[string]agentKey{}, status: map[string]agentStatus{}, profiles: map[string]AgentProfile{}, eventURL: map[string]string{}, mle: map[string]mleKey{}, nonces: map[string]time.Time{},
 		creds: map[string]*credential{}, pars: map[string]string{}}
 }
 

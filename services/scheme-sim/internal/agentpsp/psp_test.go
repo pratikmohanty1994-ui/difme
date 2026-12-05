@@ -14,9 +14,11 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,6 +26,7 @@ import (
 	"github.com/go-webauthn/webauthn/protocol/webauthncose"
 
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/agentpsp"
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/scheme"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/tokens"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/vic"
 )
@@ -82,9 +85,25 @@ func (r *risk) Evaluate(context.Context, string, string, string, int64, string, 
 	return r.verdict, "stub"
 }
 
-type pushes struct{ got []string }
+type pushes struct {
+	mu  sync.Mutex
+	got []string
+}
 
-func (p *pushes) notify(c, title, url string) { p.got = append(p.got, c+"|"+title+"|"+url) }
+func (p *pushes) notify(c, title, url string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.got = append(p.got, c+"|"+title+"|"+url)
+}
+
+func (p *pushes) last() string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.got) == 0 {
+		return ""
+	}
+	return p.got[len(p.got)-1]
+}
 
 // The agent PSP end to end against the network's VIC role: enrolment, passkey, mandate approval, credentials that
 // arrive encrypted to the PSP and signed by the network, and the risk step-up (push + passkey re-approval).
@@ -106,7 +125,12 @@ func TestAgentPSP(t *testing.T) {
 	net := httptest.NewServer(svc.Handler(""))
 	defer net.Close()
 	pu := &pushes{}
-	p := agentpsp.New(agentpsp.Config{SchemeURL: net.URL, TRID: "40010000002", PublicURL: origin, AdminToken: "adm", Keys: agentpsp.NewLocalKeys(), Now: clock, Notify: pu.notify})
+	var pspHandler http.Handler
+	pspSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { pspHandler.ServeHTTP(w, r) }))
+	defer pspSrv.Close()
+	p := agentpsp.New(agentpsp.Config{SchemeURL: net.URL, TRID: "40010000002", PublicURL: origin, AdminToken: "adm", Keys: agentpsp.NewLocalKeys(), Now: clock, Notify: pu.notify,
+		EventsURL: pspSrv.URL + "/network/events"})
+	pspHandler = p.Handler()
 
 	agentID, apiKey, err := p.RegisterAgent("ShopBot")
 	if err != nil || len(apiKey) < 40 {
@@ -150,6 +174,36 @@ func TestAgentPSP(t *testing.T) {
 	}
 	if _, err := svc.Authorize(c.Token, c.Value, "Shop", "", 10000); err != nil {
 		t.Fatalf("the credential at the network: %v", err)
+	}
+	// the network's commerce event for that authorisation: signed, pushed to the PSP, on the mandate for its agent
+	pu.mu.Lock()
+	pu.got = nil
+	pu.mu.Unlock()
+	svc.AgentOutcome(scheme.AgentInfo{InstructionID: m.InstructionID, OrderID: c.TxnRef, AgentID: agentID, Transaction: "HUMAN_NOT_PRESENT"},
+		scheme.Outcome{ResponseCode: "00", AuthCode: "A1B2C3", RRN: "000000000001", AmountMinor: 10000, Currency: "INR", Merchant: "Shop "})
+	var ev []agentpsp.NetworkEvent
+	for end := time.Now().Add(5 * time.Second); len(ev) == 0 && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+		ev, _ = p.Events(agentID, m.ID)
+	}
+	if len(ev) != 1 || !ev[0].Approved || ev[0].CredentialRef != c.Ref || ev[0].AuthorizationCode != "A1B2C3" || ev[0].Merchant != "Shop" {
+		t.Fatalf("commerce event: %+v", ev)
+	}
+	if got, _ := svc.Events(m.InstructionID); len(got) != 1 || got[0].EventID != ev[0].EventID {
+		t.Fatalf("the network's copy: %+v", got)
+	}
+	if pu.last() == "" || !strings.Contains(pu.last(), "100.00 INR at Shop approved") {
+		t.Fatalf("cardholder told: %q", pu.last())
+	}
+	if _, err := p.Events("agt_other", m.ID); !errors.Is(err, agentpsp.ErrForbidden) {
+		t.Fatal("another agent read the events")
+	}
+	plain, _ := json.Marshal(map[string]any{"event": ev[0]})
+	if _, err := p.ReceiveEvent(plain); !errors.Is(err, agentpsp.ErrForbidden) {
+		t.Fatalf("an unsigned event was taken: %v", err)
+	}
+	forged, _ := json.Marshal(map[string]any{"signedEvent": "eyJhbGciOiJQUzI1NiJ9." + b64u([]byte(`{"eventId":"x","instructionId":"`+m.InstructionID+`"}`)) + ".AAAA"})
+	if _, err := p.ReceiveEvent(forged); !errors.Is(err, agentpsp.ErrForbidden) {
+		t.Fatalf("a forged event was taken: %v", err)
 	}
 	code, err := p.RequestCredential(agentID, m.ID, agentpsp.CredentialRequest{Merchant: "Shop", Amount: "40.00", Channel: "browser"})
 	if err != nil || len(code.Value) != 3 || code.Type != "DYNAMIC_CARD_SECURITY_CODE" {

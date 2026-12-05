@@ -123,6 +123,7 @@ func (p *PSP) Handler() http.Handler {
 			f(w, r, id)
 		}
 	}
+	p.eventRoutes(mux, agentOnly)
 	mux.HandleFunc("POST /v1/mandates", agentOnly(func(w http.ResponseWriter, r *http.Request, a string) {
 		var q MandateRequest
 		if !decode(w, r, &q) {

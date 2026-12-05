@@ -15,6 +15,8 @@ import (
 	"fmt"
 	"log"
 	"math/big"
+	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -67,6 +69,9 @@ type TransactionData struct {
 	// CARD_APPLICATION_CRYPTOGRAM_SHORT_FORM (default: a TAVV, API channel) or DYNAMIC_CARD_SECURITY_CODE (a one-time
 	// 3-digit code for a card form, browser channel).
 	DynamicDataType string `json:"dynamicDataType,omitempty"`
+	// AgentTransactionType (DIFME extension): MACHINE for a machine-to-machine purchase (an HTTP 402 / MPP charge), told
+	// to the issuer as such; only within a mandate (not for a purchase the cardholder confirms in session).
+	AgentTransactionType string `json:"agentTransactionType,omitempty"`
 }
 
 const (
@@ -181,6 +186,7 @@ type txn struct {
 	MandateID   string
 	AmountMinor int64
 	Status      string // ISSUED (credential out) | APPROVED | DECLINED | PENDING | ERROR | CANCELLED
+	Network     string // the response code the network saw at authorisation (commerce event), "" before
 }
 
 type instruction struct {
@@ -193,6 +199,7 @@ type instruction struct {
 	Created, AssuredAt, Expires                      time.Time
 	Txns                                             map[string]*txn // transactionReferenceId
 	Issued, Confirmed                                bool
+	Events                                           []Event // commerce events (events.go), the last 50
 }
 
 type credential struct {
@@ -205,7 +212,8 @@ type credential struct {
 type binding struct {
 	InstructionID, MandateID, TxnRef string
 	Requestor                        string
-	Transaction, Intent              string // HUMAN_PRESENT | HUMAN_NOT_PRESENT; the mandate's description
+	Transaction, Intent              string // HUMAN_PRESENT | HUMAN_NOT_PRESENT | MACHINE; the mandate's description
+	AgentID, Provider                string // the agent and its provider (registration)
 	MerchantName, MerchantID         string
 	AmountMinor                      int64
 	Currency                         string
@@ -399,6 +407,9 @@ func (s *Service) agentView(agentID string) map[string]any {
 	}
 	st := s.statusOf(agentID)
 	v := map[string]any{"agentId": agentID, "status": st.Status, "keys": keys}
+	if p, ok := s.profiles[agentID]; ok {
+		v["registration"] = p
+	}
 	if st.Reason != "" {
 		v["reason"] = st.Reason
 	}
@@ -406,6 +417,94 @@ func (s *Service) agentView(agentID string) map[string]any {
 		v["statusUpdated"] = st.Updated.Format(time.RFC3339)
 	}
 	return v
+}
+
+// AgentProfile is an agent's registration (DIFME's record, shaped after what the networks publicly say an agent
+// registration holds): who runs it (provider), its name and the name shown to cardholders, the public domain it
+// acts from, a logo, where its signing keys are published (a Web Bot Auth key directory at that domain) and the AI
+// models it uses. The provider goes to the issuer with every agent purchase.
+type AgentProfile struct {
+	Provider         string   `json:"provider"`
+	Name             string   `json:"name"`
+	PresentationName string   `json:"presentationName"`
+	Domain           string   `json:"domain"`
+	LogoURL          string   `json:"logoUrl,omitempty"`
+	KeyDirectoryURL  string   `json:"keyDirectoryUrl"`
+	Models           []string `json:"models"`
+}
+
+var hostRE = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
+
+// validate checks the record: https URLs at the agent's own domain (plain http only for a .local test domain).
+func (p *AgentProfile) validate() *Error {
+	p.Domain = strings.ToLower(strings.TrimSpace(p.Domain))
+	if strings.TrimSpace(p.Provider) == "" || strings.TrimSpace(p.Name) == "" {
+		return invalid("provider and name are required")
+	}
+	if p.PresentationName == "" {
+		p.PresentationName = p.Name
+	}
+	if len(p.PresentationName) > 40 {
+		return invalid("presentationName: at most 40 characters (it is shown to cardholders)")
+	}
+	if !hostRE.MatchString(p.Domain) {
+		return invalid("domain: a public host name")
+	}
+	atDomain := func(field, u string) *Error {
+		x, err := url.Parse(u)
+		if err != nil || x.Host == "" {
+			return invalid(field + ": an absolute URL")
+		}
+		local := strings.HasSuffix(p.Domain, ".local")
+		if x.Scheme != "https" && !(local && x.Scheme == "http") {
+			return invalid(field + ": https")
+		}
+		if h := strings.ToLower(x.Hostname()); h != p.Domain && !strings.HasSuffix(h, "."+p.Domain) {
+			return invalid(field + ": at the agent's domain")
+		}
+		return nil
+	}
+	if e := atDomain("keyDirectoryUrl", p.KeyDirectoryURL); e != nil {
+		return e
+	}
+	if !strings.HasSuffix(p.KeyDirectoryURL, "/.well-known/http-message-signatures-directory") {
+		return invalid("keyDirectoryUrl: the domain's /.well-known/http-message-signatures-directory")
+	}
+	if p.LogoURL != "" {
+		if e := atDomain("logoUrl", p.LogoURL); e != nil {
+			return e
+		}
+	}
+	if len(p.Models) == 0 || len(p.Models) > 20 {
+		return invalid("models: 1 to 20 model names")
+	}
+	for _, m := range p.Models {
+		if strings.TrimSpace(m) == "" || len(m) > 100 {
+			return invalid("models: names of 1 to 100 characters")
+		}
+	}
+	return nil
+}
+
+// SetAgentProfile files or replaces an agent's registration; a revoked agent's is final.
+func (s *Service) SetAgentProfile(agentID string, p AgentProfile) (map[string]any, *Error) {
+	if e := p.validate(); e != nil {
+		return nil, e
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	known := false
+	for id := range s.agents {
+		known = known || strings.HasPrefix(id, agentID+"|")
+	}
+	if !known {
+		return nil, notFound("no such agent")
+	}
+	if s.statusOf(agentID).Status == AgentRevoked {
+		return nil, conflict("agent is revoked")
+	}
+	s.profiles[agentID] = p
+	return s.agentView(agentID), nil
 }
 
 // agentRefused is VIC's answer to a paused or revoked agent (403). Caller holds s.mu.
@@ -822,6 +921,17 @@ func (s *Service) issue(in *instruction, t *provisionedToken, td TransactionData
 	if amt > m.limitMinor {
 		return nil, declined("THRESHOLD_EXCEEDED", "amount above the mandate's declineThreshold")
 	}
+	kind := agentTransaction(in.PurchaseType)
+	switch strings.ToUpper(td.AgentTransactionType) {
+	case "":
+	case "MACHINE":
+		if in.PurchaseType == PurchaseHITL {
+			return nil, invalid("agentTransactionType MACHINE needs a mandate the agent pays within (not a purchase confirmed in session)")
+		}
+		kind = "MACHINE"
+	default:
+		return nil, invalid("agentTransactionType must be MACHINE when sent")
+	}
 	var p string
 	if m.RecurringFrequency != "" {
 		if p = period(m.RecurringFrequency, now); m.periods[p] {
@@ -877,7 +987,8 @@ func (s *Service) issue(in *instruction, t *provisionedToken, td TransactionData
 		return nil, &Error{HTTP: 500, Reason: "processingError", Status: "INTERNAL_SERVER_ERROR", Message: "cryptogram: " + err.Error(), Code: "DECLINED", Category: "PROCESSING_ERROR", DetailCode: "PROCESSING_ERROR"}
 	}
 	c.issued = append(c.issued, now)
-	c.byCrypto[crypto] = &binding{InstructionID: in.ID, MandateID: m.MandateID, TxnRef: td.TransactionReferenceID, Requestor: in.Requestor, Transaction: agentTransaction(in.PurchaseType), Intent: intent(m), MerchantName: td.MerchantName,
+	c.byCrypto[crypto] = &binding{InstructionID: in.ID, MandateID: m.MandateID, TxnRef: td.TransactionReferenceID, Requestor: in.Requestor, Transaction: kind, Intent: intent(m), MerchantName: td.MerchantName,
+		AgentID: in.AgentID, Provider: s.profiles[in.AgentID].Provider,
 		MerchantID: td.MerchantID, AmountMinor: amt, Currency: in.Currency, Expires: now.Add(lifetime), Code: code}
 	in.Txns[td.TransactionReferenceID] = &txn{MandateID: m.MandateID, AmountMinor: amt, Status: "ISSUED"}
 	if p != "" {
@@ -1101,7 +1212,8 @@ func (s *Service) AgentAuthorize(token, cryptogram, merchantName, merchantID str
 	if err != nil {
 		return scheme.AgentInfo{}, true, err
 	}
-	return scheme.AgentInfo{Requestor: b.Requestor, InstructionID: b.InstructionID, Transaction: b.Transaction, Intent: b.Intent, Verified: b.Code}, true, nil
+	return scheme.AgentInfo{Requestor: b.Requestor, InstructionID: b.InstructionID, Transaction: b.Transaction, Intent: b.Intent, Verified: b.Code,
+		AgentID: b.AgentID, Provider: b.Provider, OrderID: b.TxnRef}, true, nil
 }
 
 // newCode draws a one-time 3-digit code not outstanding on this token. Caller holds s.mu.

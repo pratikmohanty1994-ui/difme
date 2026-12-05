@@ -29,7 +29,7 @@ func TestAgentControls(t *testing.T) {
 		merchant string
 		want     string
 	}{
-		{6_000, "SHOP", Restricted}, // above the per-purchase cap
+		{6_000, "SHOP", Restricted},  // above the per-purchase cap
 		{4_000, "OTHER", Restricted}, // merchant not allowed
 		{4_000, "SHOP", Approved},
 		{4_000, "SHOP", Approved}, // 8 000 today
@@ -59,5 +59,33 @@ func TestAgentControls(t *testing.T) {
 	}
 	if got := agent(100, "SHOP", "HUMAN_PRESENT"); got != Restricted {
 		t.Fatalf("agents off: %s", got)
+	}
+}
+
+// The network's agent fields are kept on the authorisation (ADR-030): servicing and disputes read who asked and for
+// which order.
+func TestAgentContextIsKeptOnTheAuthorisation(t *testing.T) {
+	i, _ := setup(t)
+	ctx := context.Background()
+	c, err := i.Issue(ctx, IssueRequest{Product: Debit, Account: 1, Holder: "partner-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := i.Authorise(ctx, AuthRequest{PAN: c.PANFull, AmountMinor: 1_000, Merchant: "SHOP", TokenRequestorType: "08", AgentTransaction: "MACHINE",
+		OrderIntent: "reports", TokenRequestorID: "40010075001", AgentProviderID: "Acme Agents", AgentID: "agent-7", OrderID: "ord-1", InstructionID: "vin_1"})
+	if err != nil || a.Code != Approved {
+		t.Fatalf("%v %s", err, a.Code)
+	}
+	got, err := i.store.Auth(ctx, a.ID)
+	if err != nil || got.Agent == nil {
+		t.Fatalf("no agent context: %v", err)
+	}
+	want := AgentContext{Transaction: "MACHINE", Intent: "reports", RequestorID: "40010075001", ProviderID: "Acme Agents", AgentID: "agent-7", OrderID: "ord-1", InstructionID: "vin_1"}
+	if *got.Agent != want {
+		t.Fatalf("%+v", *got.Agent)
+	}
+	plain, _ := i.Authorise(ctx, AuthRequest{PAN: c.PANFull, AmountMinor: 1_000, Merchant: "SHOP"})
+	if plain.Agent != nil {
+		t.Fatal("a card payment carries no agent context")
 	}
 }

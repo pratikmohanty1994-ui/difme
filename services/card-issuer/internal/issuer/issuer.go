@@ -79,18 +79,19 @@ type Card struct {
 
 // Auth is an open or finished authorisation.
 type Auth struct {
-	ID          string    `json:"id"`
-	CardID      string    `json:"cardId"`
-	AmountMinor int64     `json:"amountMinor"`
-	Currency    string    `json:"currency"`
-	Merchant    string    `json:"merchant"`
-	State       string    `json:"state"` // HELD, CLEARED, REVERSED, DECLINED
-	Code        string    `json:"responseCode"`
-	HoldRef     int64     `json:"holdRef,omitempty"` // Fineract hold transaction (debit)
-	Chip        string    `json:"chip,omitempty"`    // ARQC (verified online), then at clearing TC, ARQC, AAC, INVALID or REPLAY
-	ATC         int       `json:"atc,omitempty"`     // the chip's counter of an online (ARQC) authorisation
-	ICC         string    `json:"icc,omitempty"`     // response field 55: tag 91 (ARPC) and issuer scripts (tag 72)
-	At          time.Time `json:"at"`
+	ID          string        `json:"id"`
+	CardID      string        `json:"cardId"`
+	AmountMinor int64         `json:"amountMinor"`
+	Currency    string        `json:"currency"`
+	Merchant    string        `json:"merchant"`
+	State       string        `json:"state"` // HELD, CLEARED, REVERSED, DECLINED
+	Code        string        `json:"responseCode"`
+	HoldRef     int64         `json:"holdRef,omitempty"` // Fineract hold transaction (debit)
+	Chip        string        `json:"chip,omitempty"`    // ARQC (verified online), then at clearing TC, ARQC, AAC, INVALID or REPLAY
+	ATC         int           `json:"atc,omitempty"`     // the chip's counter of an online (ARQC) authorisation
+	ICC         string        `json:"icc,omitempty"`     // response field 55: tag 91 (ARPC) and issuer scripts (tag 72)
+	At          time.Time     `json:"at"`
+	Agent       *AgentContext `json:"agent,omitempty"` // agent-initiated (ADR-030): who asked, on what authority, which order
 }
 
 // Ledger is the core banking system (Fineract).
@@ -371,6 +372,23 @@ type AuthRequest struct {
 	TokenRequestorType string `json:"tokenRequestorType,omitempty"`
 	AgentTransaction   string `json:"agentTransaction,omitempty"`
 	OrderIntent        string `json:"orderIntent,omitempty"`
+	TokenRequestorID   string `json:"tokenRequestorId,omitempty"`
+	AgentProviderID    string `json:"agentProviderId,omitempty"`
+	AgentID            string `json:"agentId,omitempty"`
+	OrderID            string `json:"orderId,omitempty"`
+	InstructionID      string `json:"agentInstructionId,omitempty"`
+}
+
+// AgentContext is what the network told the issuer about an agent purchase, kept on the authorisation for servicing
+// and disputes (the order and the intent are the evidence).
+type AgentContext struct {
+	Transaction   string `json:"transaction"`
+	Intent        string `json:"intent,omitempty"`
+	RequestorID   string `json:"tokenRequestorId,omitempty"`
+	ProviderID    string `json:"agentProviderId,omitempty"`
+	AgentID       string `json:"agentId,omitempty"`
+	OrderID       string `json:"orderId,omitempty"`
+	InstructionID string `json:"instructionId,omitempty"`
 }
 
 // Authorise decides and, when approved, reserves the funds (debit hold / credit open-to-buy). A chip request whose
@@ -417,8 +435,10 @@ func (i *Issuer) authoriseOne(ctx context.Context, r AuthRequest, chOut **online
 		return decline(SystemError)
 	}
 	if r.TokenRequestorType == "08" {
+		a.Agent = &AgentContext{Transaction: r.AgentTransaction, Intent: r.OrderIntent, RequestorID: r.TokenRequestorID, ProviderID: r.AgentProviderID,
+			AgentID: r.AgentID, OrderID: r.OrderID, InstructionID: r.InstructionID}
 		slog.InfoContext(ctx, "authorisation: agent-initiated", "auth", a.ID, "agentTransaction", r.AgentTransaction,
-			"intent", r.OrderIntent, "merchant", r.Merchant, "amountMinor", r.AmountMinor)
+			"intent", r.OrderIntent, "agent", r.AgentID, "provider", r.AgentProviderID, "order", r.OrderID, "merchant", r.Merchant, "amountMinor", r.AmountMinor)
 	}
 	c, err := i.store.CardByPAN(ctx, r.PAN)
 	if errors.Is(err, ErrNotFound) {

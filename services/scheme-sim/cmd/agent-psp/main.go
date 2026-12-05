@@ -7,6 +7,7 @@
 //	PSP_ADMIN_TOKEN   registers agents (POST /v1/agents)
 //	HSM_URL           the security module (keys agent-psp-sign, agent-psp-mle); without it: local keys, development only
 //	NTFY_URL          push to the cardholder (ntfy topic difme-<cardholder>); without it the request is only logged
+//	PSP_EVENTS_URL    where the network pushes commerce events (default PSP_PUBLIC_URL/network/events)
 //	HTTP_LISTEN       default :8080
 package main
 
@@ -38,7 +39,8 @@ func main() {
 	}
 	cfg := agentpsp.Config{SchemeURL: env("SCHEME_URL", "http://scheme-sim.card-network.svc:8080"), SchemeKey: os.Getenv("VIC_API_KEY"),
 		TRID: env("PSP_TRID", "40010000002"), PublicURL: env("PSP_PUBLIC_URL", "https://agent-psp.difme.local"),
-		AdminToken: os.Getenv("PSP_ADMIN_TOKEN"), Keys: keys, AllowUnsignedCredentials: os.Getenv("PSP_ALLOW_UNSIGNED_CREDENTIALS") == "true"}
+		AdminToken: os.Getenv("PSP_ADMIN_TOKEN"), Keys: keys, AllowUnsignedCredentials: os.Getenv("PSP_ALLOW_UNSIGNED_CREDENTIALS") == "true",
+		EventsURL: os.Getenv("PSP_EVENTS_URL")}
 	if n := os.Getenv("NTFY_URL"); n != "" {
 		cfg.Notify = agentpsp.Ntfy(strings.TrimSuffix(n, "/"), &http.Client{Timeout: 5 * time.Second})
 		log.Printf("agent-psp: cardholder push through ntfy (%s)", n)
