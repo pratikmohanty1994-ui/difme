@@ -1223,5 +1223,6 @@ over HTTP/JSON (`POST /v1/exchange/auctions/{id}/bids`). Owner: buying partners 
 **No REST in the window (owner 2026-12-05).** `POST /v1/exchange/auctions/{id}/bids` is removed: bids arrive only as
 OME's resting bids or FIX quotes, both through `BidAdmission`. NFR-02 now covers admission too: the investor
 eligibility table runs compiled to Java (`CompiledTable`, engine fallback, checked against the engine on random inputs),
-taking admission + publish from p99 1.9 ms to 27 µs; `BidLatencyGateTest` fails the build above 100 µs p99. Partners'
-custom rules still run on the FEEL engine (open).
+taking admission + publish from p99 1.9 ms to 27 µs; partners' custom rules run compiled as well (`FeelExpr`, checked
+against the engine on random tables). `BidLatencyGateTest` (a mandate with custom rules on every bid) fails the build
+above 100 µs p99, best of three rounds.

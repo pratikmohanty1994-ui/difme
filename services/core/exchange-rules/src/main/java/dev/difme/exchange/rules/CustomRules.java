@@ -114,11 +114,69 @@ public final class CustomRules {
     private final Table table;
     private final DmnDecision decision;
     private final Set<String> names;
+    /**
+     * The same table compiled to Java (NFR-02: these run on every bid of the partner's mandate). Null when a field is
+     * an expression rather than a plain attribute, or a test is outside the simple subset; then the engine decides.
+     */
+    private final FeelExpr[] fastFields;
+    private final CompiledTable.Test[][] fastRules;
+    private final Outcome[] fastOutcomes;
 
     private CustomRules(Table table, DmnDecision decision, Set<String> names) {
         this.table = table;
         this.decision = decision;
         this.names = names;
+        FeelExpr[] fields = new FeelExpr[table.fields().size()];
+        CompiledTable.Test[][] rules = new CompiledTable.Test[table.rules().size()][];
+        Outcome[] outcomes = new Outcome[table.rules().size()];
+        boolean ok = true;
+        for (int j = 0; j < fields.length && ok; j++) {
+            fields[j] = FeelExpr.compile(table.fields().get(j).expr());
+            ok = fields[j] != null;
+        }
+        for (int i = 0; i < rules.length && ok; i++) {
+            Rule r = table.rules().get(i);
+            rules[i] = new CompiledTable.Test[fields.length];
+            for (int j = 0; j < fields.length && ok; j++) {
+                Field f = table.fields().get(j);
+                String v = r.tests() == null ? null : r.tests().get(f.key());
+                rules[i][j] = CompiledTable.cell(v == null || v.isBlank() ? "-" : v.trim(), f.type());
+                ok = rules[i][j] != null;
+            }
+            outcomes[i] = new Outcome(r.action(), r.message() == null || r.message().isBlank() ? "Rule " + (i + 1) : r.message(), i + 1);
+        }
+        this.fastFields = ok ? fields : null;
+        this.fastRules = ok ? rules : null;
+        this.fastOutcomes = ok ? outcomes : null;
+    }
+
+    /** True when this table runs compiled (no FEEL interpreter on the bid path). */
+    public boolean compiled() {
+        return fastFields != null;
+    }
+
+    /** The compiled answer, or null when the engine has to decide (a null or mistyped value). */
+    Outcome evaluateCompiled(Map<String, Object> order) {
+        // Field expressions can only name validated attributes (check()), so reading the order directly is the same as
+        // the engine's copy restricted to those names.
+        Map<String, Object> vars = order;
+        Object[] values = new Object[fastFields.length];
+        for (int j = 0; j < values.length; j++) {
+            values[j] = fastFields[j].eval(vars);
+            if (values[j] == FeelExpr.UNKNOWN) return null;
+        }
+        for (int i = 0; i < fastRules.length; i++) {
+            boolean match = true;
+            for (int j = 0; j < values.length && match; j++) {
+                CompiledTable.Test t = fastRules[i][j];
+                if (t == CompiledTable.ANY) continue;
+                Boolean b = t.test(values[j], vars);
+                if (b == null) return null;
+                match = b;
+            }
+            if (match) return fastOutcomes[i];
+        }
+        return new Outcome(table.defaultAction(), "No rule matched; default outcome.", 0);
     }
 
     public Table table() {
@@ -210,6 +268,15 @@ public final class CustomRules {
 
     /** Runs the rules for one order. An evaluation error fails closed: the mandate doesn't bid (REJECT). */
     public Outcome evaluate(Map<String, Object> order) {
+        if (fastFields != null) {
+            Outcome fast = evaluateCompiled(order);
+            if (fast != null) return fast;
+        }
+        return evaluateOnEngine(order);
+    }
+
+    /** The DMN engine's answer, bypassing the compiled form (for equivalence tests). */
+    Outcome evaluateOnEngine(Map<String, Object> order) {
         Map<String, Object> vars = new java.util.HashMap<>();
         for (String k : names) vars.put(k, order.get(k));
         try {

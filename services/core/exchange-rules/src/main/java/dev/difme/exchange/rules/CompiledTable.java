@@ -37,11 +37,11 @@ final class CompiledTable {
     private static final Pattern CMP = Pattern.compile("(<=|>=|<|>)\\s*(.+)");
 
     /** One cell's test against its column's value; null result = can't decide here (use the engine). */
-    private interface Test {
+    interface Test {
         Boolean test(Object value, Map<String, Object> vars);
     }
 
-    private static final Test ANY = (v, vars) -> Boolean.TRUE;
+    static final Test ANY = (v, vars) -> Boolean.TRUE;
 
     private final String[] columns;
     private final Test[][] rules;
@@ -145,7 +145,7 @@ final class CompiledTable {
         return found == null ? List.of() : found;
     }
 
-    private static Test cell(String text, String type) {
+    static Test cell(String text, String type) {
         if (text.isEmpty() || text.equals("-")) return ANY;
         if (text.startsWith("not(") && text.endsWith(")")) {
             List<String> strings = strings(text.substring(4, text.length() - 1));
@@ -172,31 +172,24 @@ final class CompiledTable {
         if (right == null) return null;
         final String o = op;
         return (v, vars) -> {
-            if (!(v instanceof Number left)) return null;
-            Double r = right.value(vars);
-            if (r == null) return null;
-            double l = left.doubleValue();
-            return switch (o) {
-                case "<" -> l < r;
-                case "<=" -> l <= r;
-                case ">" -> l > r;
-                case ">=" -> l >= r;
-                default -> l == r;
-            };
+            Object l = FeelExpr.feel(v);
+            Object r = right.value(vars);
+            if (!(l instanceof java.math.BigDecimal) || !(r instanceof java.math.BigDecimal)) return null;
+            return (Boolean) FeelExpr.compare(o, l, r);
         };
     }
 
     private interface Operand {
-        Double value(Map<String, Object> vars);
+        Object value(Map<String, Object> vars);
     }
 
     private static Operand operand(String s) {
         if (NUMBER.matcher(s).matches()) {
-            double d = Double.parseDouble(s);
+            java.math.BigDecimal d = new java.math.BigDecimal(s);
             return vars -> d;
         }
         if (IDENT.matcher(s).matches() && !s.equals("null")) {
-            return vars -> vars.get(s) instanceof Number n ? n.doubleValue() : null;
+            return vars -> FeelExpr.feel(vars.get(s));
         }
         return null;
     }

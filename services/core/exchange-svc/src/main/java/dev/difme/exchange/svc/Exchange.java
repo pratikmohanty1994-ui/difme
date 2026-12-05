@@ -654,6 +654,9 @@ public class Exchange {
      * What a mandate's custom rules decide for this auction's order at this ask; null when the mandate has none.
      * amount = A, yieldPct = the ask as % of A, hour/weekday in IST at bid time.
      */
+    private static final java.time.ZoneId IST = java.time.ZoneId.of("Asia/Kolkata");
+    private static final String[] WEEKDAYS = {"Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"};
+
     public dev.difme.exchange.rules.CustomRules.Outcome customOutcome(long auctionId, long mandateId, long askMinor) {
         dev.difme.exchange.rules.CustomRules r = customRules.get(mandateId);
         Context ctx = contexts.get(auctionId);
@@ -661,9 +664,9 @@ public class Exchange {
         Map<String, Object> order = new java.util.HashMap<>(ctx.facts());
         order.put("amount", ctx.cardPriceMinor() / 100.0);
         order.put("yieldPct", ctx.cardPriceMinor() == 0 ? 0.0 : askMinor * 100.0 / ctx.cardPriceMinor());
-        var ist = java.time.ZonedDateTime.now(java.time.ZoneId.of("Asia/Kolkata"));
+        var ist = java.time.ZonedDateTime.now(IST);
         order.put("hour", ist.getHour());
-        order.put("weekday", ist.getDayOfWeek().getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.ENGLISH));
+        order.put("weekday", WEEKDAYS[ist.getDayOfWeek().getValue() - 1]);
         return r.evaluate(order);
     }
 

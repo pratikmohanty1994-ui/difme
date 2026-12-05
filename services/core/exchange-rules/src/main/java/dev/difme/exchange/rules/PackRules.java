@@ -68,6 +68,12 @@ public final class PackRules {
         return java.util.Collections.unmodifiableSet(compiled.keySet());
     }
 
+    /** The compiled table's answer, or null when the engine would decide (for tests). */
+    List<Finding> compiledOrNull(String decisionId, Map<String, Object> inputs) {
+        CompiledTable t = compiled.get(decisionId);
+        return t == null ? null : t.evaluate(inputs);
+    }
+
     /** The DMN engine's answer, bypassing the compiled table (for equivalence tests). */
     List<Finding> evaluateOnEngine(String decisionId, Map<String, Object> inputs) {
         DmnDecisionTableResult result = ENGINE.evaluateDecisionTable(decisions.get(decisionId), inputs);

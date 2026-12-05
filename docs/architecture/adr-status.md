@@ -22,7 +22,6 @@ ADR-001, 003–010, 013–015, 019, 021, 029.
 | **018** | **SBE** encoding on the matching path (Wire.java is a hand-rolled layout, not SBE) | no `sbe` dependency |
 | **018** | **Aeron Cluster**: Raft-replicated, deterministic order book (ADR-032 step 3) | no `io.aeron.cluster` |
 | **018** | **CLOB** (continuous limit order book): only the SBBA sealed-bid auction exists | no order-book code; the name appears only in the PWA's simulation data |
-| 018 | NFR-02: engine gated by `MatchingPerfTest`; admission + publish gated by `BidLatencyGateTest` since 2026-12-05 (p99 27 µs locally). **Open:** partners' own custom rules still run on the FEEL engine (~1 ms per bid for a partner that has them) | `CustomRules` |
 | 018 | Rails: card agentic credentials for a **second network** (Mastercard Agent Pay / MDES role): scheme-sim plays the Visa VIC/VTS role only; Mastercard exists in the hsm (CVN 16–21) and card-issuer chip code | no MDES role in scheme-sim |
 | 018 | Rails: PA escrow and UPI exist as ports with simulators (`EscrowPort`/`SimEscrow`, `UpiReservePort`), no real-system adapter (UPI Reserve Pay deferred by ADR-030) | exchange-rails |
 | 020 | FR-02…FR-09 are declared packs only (no rules, rail adapters, fulfilment verifiers) | `verticals/fr02…fr09` |
@@ -55,3 +54,9 @@ DMN files stay the source and Fluxnova the authoring tool; anything outside the 
 back to the engine, and `CompiledTableTest` checks 15,000 random inputs give the engine's exact rows). After: p50
 1.7 µs, p99 27 µs, p99.9 105 µs over 8,000 bids (`BidLatencyGateTest`, gate p99 < 100 µs). The service exports the
 same timer (`difme_exchange_bid_admission_seconds`); `ci/fix-check.py` prints it on the cluster.
+
+Partners' own custom rules (FEEL field expressions, FIRST hit policy) run compiled too: `FeelExpr` covers literals,
+attributes, `+ - * /`, comparisons, `and`/`or` and parentheses with FEEL's decimal arithmetic (DECIMAL128); anything
+else, a null or a zero divisor goes to the engine. `CustomRulesCompiledTest` checks 18,000 random orders on 120 random
+tables against the engine (and that most are decided compiled). The gate's mandate now carries custom rules with a
+FLAG, so every measured bid runs them and appends the flag to the evidence: best-of-three p99 41–48 µs, p50 ~5 µs.

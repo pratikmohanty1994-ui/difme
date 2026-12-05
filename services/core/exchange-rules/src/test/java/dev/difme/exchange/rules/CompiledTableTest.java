@@ -27,7 +27,7 @@ class CompiledTableTest {
     @Test
     void everyPackTableIsCompiledAndAgreesWithTheEngine() throws Exception {
         Random rnd = new Random(20261205);
-        int checked = 0;
+        int checked = 0, fast = 0;
         try (Stream<Path> packs = Files.list(Path.of("../../../verticals"))) {
             for (Path pack : packs.filter(p -> Files.isDirectory(p.resolve("rules"))).sorted().toList()) {
                 PackRules rules = PackRules.load(pack);
@@ -50,12 +50,14 @@ class CompiledTableTest {
                         List<Finding> engine = rules.evaluateOnEngine(id, input);
                         List<Finding> both = rules.evaluate(id, input);
                         assertEquals(engine, both, id + " on " + input);
+                        if (rules.compiledOrNull(id, input) != null) fast++;
                         checked++;
                     }
                 }
             }
         }
         assertTrue(checked >= 15_000, "checked " + checked);
+        assertTrue(fast > checked * 0.6, "compiled decisions: " + fast + " of " + checked);
     }
 
     static Object value(String type, Random rnd) {
