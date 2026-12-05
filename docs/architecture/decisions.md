@@ -1274,8 +1274,21 @@ ZPK. Tests: `DynamicKeyExchangeTest` (two modules), `TestDynamicKeyExchangeOverI
 field 53 on the link). Found on the way: field 52 never crossed the ISO link whole (moov's binary-as-hex field unpacks
 half the PIN block); the shared wire spec now carries it as 16 hex characters and adds field 70; (c) one `rails` namespace for many entities (rule 4): **partly closed (2026-12-05)**: the
 agent PSP and the partner agents now take mesh calls only from their one caller each (`agent-psp-callers`: partner-agent;
-`partner-agent-callers`: exchange-svc), like card-issuer and the security modules; separate namespaces per entity (and
-NetworkPolicies following them) are still open.
+`partner-agent-callers`: exchange-svc), like card-issuer and the security modules; **namespaces per entity built (2026-12-05):**
+each entity outside DIFME's bank has its own namespace, Argo CD app and (where it has a security module) its own
+waypoint: `card-network` (scheme-sim, DS, hsm-network), `acquirer` (iso-adapter, the merchant-side 3DS Server,
+hsm-acquirer), `merchant` (shop, pos-sim, hsm-possim), `agent-psp` (agent-psp, hsm-agentpsp), `partner-agent`
+(partner-agent, hsm-partneragent), `payee-bank` (the other bank's SDK adapter, its core banking simulator,
+hsm-payeefsp) and `mojaloop` (the switch). `rails` keeps DIFME as bank and issuer (card-issuer, ACS, the issuer's
+hsm and card vault, hsm-difmefsp, Fineract, PH-EE, rails-worker) plus Hyperswitch and ntfy. Every reference moved with
+them: service DNS names, mesh principals in the AuthorizationPolicies, OpenBao bootstrap roles (bound namespace),
+Trustee's KBS callers, dev secrets (an entity holds its own copy of what it shares with another: `card-network/nts`,
+`merchant/shop`, `acquirer/iso-adapter`, each read back from `rails/hyperswitch`) and the cluster checks. Under the mesh
+rules each entity namespace has a Cilium fence (`entity-callers`, `ingressDeny`): every DIFME namespace other than its
+callers is refused at the network layer (deny wins over the Kyverno default-deny's DIFME-wide allow; SNAT-ed ambient
+probes carry no namespace label and pass). Still open: Hyperswitch (the acquirer's PSP) is in `rails` (its OpenBao
+agent injection and PH-EE wiring move with it), and `rails` itself has no caller fence yet (almost every entity calls
+it); first cluster run pending.
 
 ## ADR-032 — Buying partners bid over FIX, OME's matching runs on Aeron (owner 2026-12-05)
 ADR-018 chose Aeron for the SBBA matching engine, but only Agrona's in-process ring was built, and buying partners bid
