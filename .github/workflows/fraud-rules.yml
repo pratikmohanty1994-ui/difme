@@ -1,0 +1,38 @@
+# DIFME's Tazama rules (ADR-023): unit tests, and the count-once test on a real PostgreSQL with Tazama's own
+# event-history schema (one card purchase reported by the ACS and the payment hub, plus a re-sent report, is counted
+# once by rule 901 and by D02).
+name: fraud-rules
+on:
+  push:
+    branches: [main, "wip-*"]
+    paths: ["services/fraud-rules/**", "vendor/tazama/frms-coe-lib/**", "vendor/tazama/rule-901/**", ".github/workflows/fraud-rules.yml"]
+  pull_request:
+    paths: ["services/fraud-rules/**"]
+permissions: { contents: read }
+jobs:
+  rules:
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_PASSWORD: ci, POSTGRES_DB: event_history }
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - name: frms-coe-lib (vendored)
+        working-directory: vendor/tazama/frms-coe-lib
+        # as deploy/images/tazama/build.sh: upstream's prepare script runs husky (git hooks), not needed here
+        run: npm pkg delete scripts.prepare && npm ci --install-links --ignore-scripts --no-audit --no-fund && npm run build
+      - name: rule 901 dependencies (its source runs in the count-once test)
+        working-directory: vendor/tazama/rule-901
+        run: npm pkg delete scripts.prepare && npm ci --install-links --ignore-scripts --no-audit --no-fund
+      - name: D01-D03
+        env: { TAZAMA_EVENT_HISTORY_PG: "postgres://postgres:ci@127.0.0.1:5432/event_history" }
+        run: |
+          for r in rule-d01 rule-d02 rule-d03; do
+            (cd services/fraud-rules/$r && npm ci --install-links --ignore-scripts --no-audit --no-fund && npx jest --verbose 2>&1 | tee /tmp/$r.txt)
+          done
+          ! grep -q 'skipped' /tmp/rule-d02.txt

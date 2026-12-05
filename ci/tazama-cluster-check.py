@@ -6,9 +6,16 @@ Sends real messages to the deployed TMS (kubectl port-forward) and reads Tazama'
   1. a payment: pacs.008 + pacs.002 with a fresh EndToEndId -> evaluated with both payment typologies
      (difme-901-902: velocity rules 901/902; difme-fraud-model: DIFME's ONNX model as rule D01);
   2. a 3-D Secure authentication as the ACS sends it (services/scheme-sim/internal/acs/tazama/pain001.json) -> scored by
-     difme-3ds-risk only, so velocity rules and D02 never count an authentication as a payment (ADR-027).
-Exact scores depend on the deployed fraud scorer and on earlier traffic, so they are printed, not asserted (the local
-test, with a fixed stand-in scorer and an empty database, asserts them). Exit 1 on a failed check.
+     difme-3ds-risk only, so velocity rules and D02 never count an authentication as a payment (ADR-027);
+  3. rule D02 end to end with one purchase counted once (ADR-023): a fresh debtor makes six purchases, each one the
+     ACS's authentication (pain.001, same debtor account, a large amount) followed by the hub's pacs.008 + pacs.002, and
+     purchase 3's report re-sent (a retried fraud check). Rule 901 must say .01 on purchase 1 and .02 on purchase 2 (one
+     and two payments in the day; counted authentications would make them .02/.03); D02 must say .x01 (fewer than 5
+     earlier payments) on purchases 1-5 and .03 on purchase 6 (INR 200 against 100, 110, 90, 105, 95: z = 12.65, value
+     1265; counted authentications or re-sent reports would change the history and the value).
+Exact typology scores depend on the deployed fraud scorer and on earlier traffic, so they are printed, not asserted
+(the local test, with a fixed stand-in scorer and an empty database, asserts them); part 3 uses its own debtor, so its
+rule results are asserted. Exit 1 on a failed check.
 
 Templates: ci/tazama/pacs008.json and pacs002.json (frms-coe-lib's test samples, extracted), the ACS's pain.001."""
 import json
@@ -64,6 +71,20 @@ def typologies(e2e, tries=30):
             return out
         time.sleep(2)
     return ""
+
+
+def rule_result(key, rule, tries=30):
+    """(subRuleRef, indpdntVarbl) of `rule` (an id prefix such as '901@' or 'D02@') in the evaluation mentioning key."""
+    sql = (f"select (r->>'subRuleRef') || ' ' || coalesce(r->>'indpdntVarbl', '-') from evaluation, "
+           f"jsonb_array_elements(evaluation->'report'->'tadpResult'->'typologyResult') t, "
+           f"jsonb_array_elements(t->'ruleResults') r where evaluation::text like '%{key}%' and r->>'id' like '{rule}%' limit 1")
+    for _ in range(tries):
+        out = psql(sql)
+        if out:
+            ref, _, val = out.partition(" ")
+            return ref, val
+        time.sleep(2)
+    return "-", "-"
 
 
 def status(e2e):
@@ -125,8 +146,69 @@ def run():
     if cfgs3 != ["difme-3ds-risk@1.0.0"]:
         print("  tazama 3DS: FAILED - expected difme-3ds-risk only (no double counting of authentications)")
         ok = False
+    ok = count_once() and ok
     print("  tazama end to end: " + ("ok" if ok else "FAILED"))
     return 0 if ok else 1
+
+
+def count_once():
+    """Part 3: rules 901 and D02 on a fresh debtor whose purchases are also authenticated by the ACS (ADR-023)."""
+    debtor = "d02-" + new_id()[:12]
+    t0 = time.time() - 600
+    amounts = [100, 110, 90, 105, 95, 200]
+    got901, got02 = [], []
+    for i, amt in enumerate(amounts):
+        at = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(t0 + 60 * i))
+        e2e = new_id()
+        # The ACS's authentication of this purchase, on the same debtor account as Tazama keys it (id + scheme + agent).
+        p = json.loads((ROOT / "services/scheme-sim/internal/acs/tazama/pain001.json").read_text())
+        p.pop("TenantId", None)
+        p["CstmrCdtTrfInitn"]["GrpHdr"].update({"MsgId": new_id(), "CreDtTm": at})
+        pi = p["CstmrCdtTrfInitn"]["PmtInf"]
+        pi["DbtrAcct"]["Id"]["Othr"][0].update({"Id": debtor, "SchmeNm": {"Prtry": "MSISDN"}})
+        pi["DbtrAgt"]["FinInstnId"]["ClrSysMmbId"]["MmbId"] = "typology003"
+        pi["Dbtr"]["Id"]["PrvtId"]["Othr"][0]["Id"] = debtor
+        pi["CdtTrfTxInf"]["PmtId"]["EndToEndId"] = "acs-" + e2e
+        for f in ("InstdAmt", "EqvtAmt"):
+            pi["CdtTrfTxInf"]["Amt"][f]["Amt"]["Amt"] = 5000
+        if post("pain.001.001.11", p) != 200:
+            print("  tazama count-once: FAILED - TMS refused the pain.001")
+            return False
+        # The hub's report (pacs.008 + pacs.002), re-sent once for purchase 3.
+        first = None
+        for _ in range(2 if i == 2 else 1):
+            a = json.loads((ROOT / "ci/tazama/pacs008.json").read_text())
+            b = json.loads((ROOT / "ci/tazama/pacs002.json").read_text())
+            a["FIToFICstmrCdtTrf"]["GrpHdr"].update({"MsgId": new_id(), "CreDtTm": at})
+            tx = a["FIToFICstmrCdtTrf"]["CdtTrfTxInf"]
+            tx["PmtId"]["EndToEndId"] = e2e
+            tx["DbtrAcct"]["Id"]["Othr"][0]["Id"] = debtor
+            tx["Dbtr"]["Id"]["PrvtId"]["Othr"][0]["Id"] = debtor
+            for f in ("InstdAmt", "IntrBkSttlmAmt"):
+                tx[f]["Amt"]["Amt"] = amt
+            status_id = new_id()
+            b["FIToFIPmtSts"]["GrpHdr"].update({"MsgId": status_id, "CreDtTm": at})
+            b["FIToFIPmtSts"]["TxInfAndSts"]["OrgnlEndToEndId"] = e2e
+            for kind, msg in (("pacs.008.001.10", a), ("pacs.002.001.12", b)):
+                if post(kind, msg) != 200:
+                    print(f"  tazama count-once: FAILED - TMS refused the {kind}")
+                    return False
+                time.sleep(1)
+            first = first or status_id
+        got901.append(rule_result(first, "901@"))
+        got02.append(rule_result(first, "D02@"))
+    print(f"  tazama count-once {debtor}: rule 901 per purchase {got901}; rule D02 per purchase {got02}")
+    ok = True
+    if [r for r, _ in got901[:2]] != [".01", ".02"]:
+        print("  tazama count-once: FAILED - rule 901 should see 1 then 2 payments (authentications or re-sent reports counted?)")
+        ok = False
+    if [r for r, _ in got02] != [".x01"] * 5 + [".03"]:
+        print("  tazama count-once: FAILED - rule D02 should be .x01 on purchases 1-5, then .03")
+        ok = False
+    if got02[5][1] not in ("1265", "-"):
+        print(f"  tazama count-once: FAILED - D02 value {got02[5][1]}, expected 1265 (z over the 5 earlier payments only)")
+        ok = False
+    return ok
 
 
 if __name__ == "__main__":
