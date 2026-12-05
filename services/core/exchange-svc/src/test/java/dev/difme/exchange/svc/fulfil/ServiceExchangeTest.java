@@ -181,4 +181,43 @@ class ServiceExchangeTest {
         assertEquals(5_000_00, e.escrow().refundedMinor());
         assertEquals(3, e.attempts().size());
     }
+
+    /** Every change is kept: a new instance restored from the kept JSON carries on (restart mid-request). */
+    @Test
+    void requestsSurviveARestart() throws Exception {
+        var json = dev.difme.exchange.svc.StateStore.JSON;
+        Map<Long, String> kept = new java.util.concurrent.ConcurrentHashMap<>();
+        Map<String, String> scores = new java.util.concurrent.ConcurrentHashMap<>();
+        ServiceExchange.Listener keep = new ServiceExchange.Listener() {
+            public void saved(ServiceExchange.Snapshot s) {
+                try { kept.put(s.id(), json.writeValueAsString(s)); } catch (Exception e) { throw new IllegalStateException(e); }
+            }
+
+            public void scored(String k, double r, int d) { scores.put(k, r + "/" + d); }
+        };
+        ServiceExchange x = exchange();
+        x.listen(keep);
+        var v = x.open("fr05-grow", new ServiceExchange.Request("r", 20_000_00, "INR", spec("fr05-grow"), facts("fr05-grow")));
+        x.quote(v.id(), new ServiceExchange.Quote(51, 15_000_00, 100));
+        x.quote(v.id(), new ServiceExchange.Quote(52, 16_000_00, 100));
+        now.set(v.closesAtMs());
+        x.award(v.id());
+        rails.providers.decline(51, "05");
+        x.execute(v.id());
+        rails.providers.decline(51, null);
+
+        ServiceExchange y = exchange();   // the restart: same escrow (restored separately), state from the kept JSON
+        for (String s : kept.values()) y.restore(json.readValue(s, ServiceExchange.Snapshot.class));
+        y.listen(keep);
+        var e = y.view(v.id());
+        assertEquals(ServiceExchange.State.EXECUTED, e.state());
+        assertEquals(52, e.providerId());
+        assertEquals(2, e.attempts().size());
+        var f = y.fulfil(v.id(), proof("fr05-grow", v.id(), "provider:52", e.priceMinor()));
+        assertEquals(ServiceExchange.State.FULFILLED, f.state(), f.problems().toString());
+        assertTrue(scores.containsKey("fr05-grow:52") && scores.get("fr05-grow:52").endsWith("/1"), scores.toString());
+        assertTrue(scores.containsKey("fr05-grow:51"));
+        var next = y.open("fr05-grow", new ServiceExchange.Request("r", 1_000_00, "INR", spec("fr05-grow"), facts("fr05-grow")));
+        assertTrue(next.id() > v.id(), "ids keep increasing after a restore");
+    }
 }

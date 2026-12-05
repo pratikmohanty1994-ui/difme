@@ -335,6 +335,7 @@ public class Exchange {
         }
         services = new dev.difme.exchange.svc.fulfil.ServiceExchange(servicePacks, rails.escrow, rails.providers, partyKeys::get,
                 System::currentTimeMillis);
+        if (store.enabled()) restoreServices();
         for (String id : packIds) {
             VerticalPack pack;
             try {
@@ -951,6 +952,33 @@ public class Exchange {
                 valueMinor, p.reputationReferenceMinor(), p.reputationAlphaBase()));
         String key = pack + ":" + nodeRef;
         store.put("reputation", key, new ScoreRecord(key, reputation.get(key)));
+    }
+
+    record ServiceScoreRecord(String key, double reputation, int deliveries) {}
+
+    /** Service requests and provider scores come back from the store; every later change is written to it. */
+    private void restoreServices() {
+        var json = StateStore.JSON;
+        try {
+            for (var n : store.load("service-request"))
+                services.restore(json.treeToValue(n, dev.difme.exchange.svc.fulfil.ServiceExchange.Snapshot.class));
+            for (var n : store.load("service-score")) {
+                ServiceScoreRecord r = json.treeToValue(n, ServiceScoreRecord.class);
+                services.restoreScore(r.key(), r.reputation(), r.deliveries());
+            }
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException("service exchange state unreadable: " + e.getMessage(), e);
+        }
+        services.listen(new dev.difme.exchange.svc.fulfil.ServiceExchange.Listener() {
+            public void saved(dev.difme.exchange.svc.fulfil.ServiceExchange.Snapshot s) {
+                store.put("service-request", s.id(), s);
+                if (s.held()) store.put("escrow", "request-" + s.id(), rails.escrow.get("request-" + s.id()));
+            }
+
+            public void scored(String key, double reputation, int deliveries) {
+                store.put("service-score", key, new ServiceScoreRecord(key, reputation, deliveries));
+            }
+        });
     }
 
     /** The service verticals' request-for-quotes exchange (FR-02..FR-09). */

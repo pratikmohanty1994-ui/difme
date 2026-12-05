@@ -42,6 +42,23 @@ public final class ServiceExchange {
     public record View(long id, String pack, State state, long budgetMinor, long closesAtMs, List<Finding> findings, List<Ranked> ranking,
                        long providerId, long priceMinor, List<Failover.Attempt> attempts, EscrowPort.Hold escrow, List<String> problems) {}
 
+    /** A request's whole state, written after every change (StateStore) and read back at start. */
+    public record Snapshot(long id, String pack, Request request, long closesAtMs, List<Finding> findings, List<Quote> quotes, State state,
+                           List<Ranked> ranking, long providerId, long priceMinor, List<Failover.Attempt> attempts, List<String> problems, boolean held) {}
+
+    /** Where changes go to be kept: requests, and a provider's reputation and verified deliveries per pack. */
+    public interface Listener {
+        void saved(Snapshot s);
+
+        void scored(String packProvider, double reputation, int deliveries);
+
+        Listener NONE = new Listener() {
+            public void saved(Snapshot s) {}
+
+            public void scored(String k, double r, int d) {}
+        };
+    }
+
     private static final class Entry {
         final long id;
         final String pack;
@@ -70,6 +87,7 @@ public final class ServiceExchange {
     private final ProviderPort providers;
     private final Function<String, PublicKey> keys;
     private final LongSupplier clock;
+    private volatile Listener listener = Listener.NONE;
 
     public ServiceExchange(List<VerticalPack> packs, EscrowPort escrow, ProviderPort providers, Function<String, PublicKey> keys, LongSupplier clock) {
         for (VerticalPack p : packs) {
@@ -83,6 +101,34 @@ public final class ServiceExchange {
     }
 
     public java.util.Set<String> packs() { return packs.keySet(); }
+
+    public void listen(Listener l) { this.listener = l == null ? Listener.NONE : l; }
+
+    /** Puts back a kept request (at start, before any new one). Requests of packs no longer served are skipped. */
+    public void restore(Snapshot s) {
+        if (!packs.containsKey(s.pack())) return;
+        Entry e = new Entry(s.id(), s.pack(), s.request(), s.closesAtMs(), s.findings() == null ? List.of() : s.findings());
+        if (s.quotes() != null) e.quotes.addAll(s.quotes());
+        e.state = s.state();
+        e.ranking = s.ranking() == null ? List.of() : s.ranking();
+        e.provider = s.providerId();
+        e.price = s.priceMinor();
+        e.attempts = s.attempts() == null ? List.of() : s.attempts();
+        e.problems = s.problems() == null ? List.of() : s.problems();
+        e.held = s.held();
+        requests.put(e.id, e);
+        ids.accumulateAndGet(e.id, Math::max);
+    }
+
+    public void restoreScore(String packProvider, double rep, int deliveries) {
+        reputation.put(packProvider, rep);
+        if (deliveries > 0) delivered.put(packProvider, deliveries);
+    }
+
+    private void save(Entry e) {
+        listener.saved(new Snapshot(e.id, e.pack, e.req, e.closesAtMs, e.findings, List.copyOf(e.quotes), e.state, e.ranking, e.provider, e.price,
+                e.attempts, e.problems, e.held));
+    }
 
     /** Opens a request; when a rule blocks it the view's state is FAILED and nothing is held. */
     public View open(String packId, Request r) {
@@ -98,6 +144,7 @@ public final class ServiceExchange {
         Entry e = new Entry(id, packId, r, clock.getAsLong() + p.windowNanos() / 1_000_000L, findings);
         if (!PackRules.allowed(findings)) e.state = State.FAILED;
         requests.put(id, e);
+        save(e);
         return view(e);
     }
 
@@ -109,6 +156,7 @@ public final class ServiceExchange {
             if (e.state != State.OPEN || clock.getAsLong() >= e.closesAtMs || q.priceMinor() > e.req.budgetMinor()) return false;
             e.quotes.removeIf(x -> x.providerId() == q.providerId());   // a provider's latest quote stands
             e.quotes.add(q);
+            save(e);
             return true;
         }
     }
@@ -132,6 +180,7 @@ public final class ServiceExchange {
             r.sort(Comparator.comparingDouble(Ranked::score).reversed().thenComparingLong(Ranked::priceMinor).thenComparingLong(Ranked::providerId));
             e.ranking = List.copyOf(r.subList(0, Math.min(r.size(), 1 + p.backups())));
             e.state = r.isEmpty() ? State.NO_QUOTES : State.AWARDED;
+            save(e);
             return view(e);
         }
     }
@@ -161,6 +210,7 @@ public final class ServiceExchange {
                 escrow.refund(hold);
                 e.state = State.FAILED;
             }
+            save(e);
             return view(e);
         }
     }
@@ -173,13 +223,17 @@ public final class ServiceExchange {
             Verifiers.Context c = new Verifiers.Context(e.pack, e.id, "provider:" + e.provider, e.price, e.req.spec(), clock.getAsLong(), keys);
             List<String> problems = Verifiers.verify(proof, c);
             e.problems = problems;
-            if (!problems.isEmpty()) return view(e);
+            if (!problems.isEmpty()) {
+                save(e);
+                return view(e);
+            }
             String hold = "request-" + e.id;
             escrow.release(hold, "price", "provider-" + e.provider, e.price);
             if (e.req.budgetMinor() > e.price) escrow.refund(hold, "unspent", e.req.budgetMinor() - e.price);
             learn(e.pack, e.provider, 100, e.price);
             delivered.merge(e.pack + ":" + e.provider, 1, Integer::sum);
             e.state = State.FULFILLED;
+            save(e);
             return view(e);
         }
     }
@@ -190,8 +244,10 @@ public final class ServiceExchange {
 
     private void learn(String pack, long provider, double score, long value) {
         VerticalPack p = pack(pack);
-        reputation.compute(pack + ":" + provider, (k, prev) -> Reputation.update(prev == null ? Reputation.PRIOR_UNVERIFIED : prev, score, value,
+        String k = pack + ":" + provider;
+        double r = reputation.compute(k, (x, prev) -> Reputation.update(prev == null ? Reputation.PRIOR_UNVERIFIED : prev, score, value,
                 p.reputationReferenceMinor(), p.reputationAlphaBase()));
+        listener.scored(k, r, delivered.getOrDefault(k, 0) + (score >= 100 ? 1 : 0));
     }
 
     private View view(Entry e) {
