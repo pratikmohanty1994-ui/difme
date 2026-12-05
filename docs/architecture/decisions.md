@@ -1467,8 +1467,13 @@ replayed to its end, then the next. Test: `TradeJournalTest` (two records, a res
 fresh projector writing only the new one); exchange-svc's suite runs with the journal on. Retention (built the same day):
 every 10 minutes exchange-svc purges the journal's 16 MiB segment files below what the table has committed, keeping a
 256 MiB tail (`difme.exchange.journal.keep-mb`), and deletes older recordings once projected to their end; nothing not
-yet in the database is purged (`TradeJournalTest.purgesOnlyWhatTheDatabaseHolds`). Not yet: day-partitioned
-report tables, and retiring `StateStore`'s write-behind for exchange records (it still
+yet in the database is purged (`TradeJournalTest.purgesOnlyWhatTheDatabaseHolds`). Report tables built the same day:
+on PostgreSQL/YugabyteDB the projections also write `exchange_report_trade` (every journal record) and
+`exchange_report_close` (every close with its best bid), each range-partitioned by IST day (`ReportDays`: a day's
+partition is made on first use, on its own autocommit connection; `dropBefore` drops whole days, wired in exchange-svc
+as `difme.exchange.report.keep-days`, 0 = keep every day). On H2 they are skipped. Test: `ReportDaysTest` against a real
+PostgreSQL 16 (`DIFME_TEST_PG_URL`; skipped without it): rows land in their day's partition once, a replay adds
+nothing, an old day drops while the keyed tables keep every row. Not yet: retiring `StateStore`'s write-behind for exchange records (it still
 writes the same records, so reads on restart come from it).
 
 **Cluster-verify 2026-12-05 (run on 268e6cae)**: exchange-svc crash-looped with SIGBUS in the media driver: its

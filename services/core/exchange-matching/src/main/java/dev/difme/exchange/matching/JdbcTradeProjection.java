@@ -24,7 +24,8 @@ public final class JdbcTradeProjection implements TradeProjector.Sink, AutoClose
             + "VALUES (?,?,?,?,?,?) ON CONFLICT DO NOTHING";
 
     private final Connection conn;
-    private final PreparedStatement insert;
+    private final PreparedStatement insert, report;
+    private final ReportDays days;   // null when the database has no declarative partitioning (H2 in tests)
     private final int batch;
     private int pending;
     private long[] last;
@@ -39,6 +40,11 @@ public final class JdbcTradeProjection implements TradeProjector.Sink, AutoClose
         }
         conn.setAutoCommit(false);
         insert = conn.prepareStatement(INSERT);
+        days = ReportDays.of(conn, url, user, password, "exchange_report_trade", "day DATE NOT NULL, recording_id BIGINT NOT NULL, "
+                + "position BIGINT NOT NULL, kind VARCHAR(16) NOT NULL, auction_id BIGINT NOT NULL, at_ms BIGINT NOT NULL, "
+                + "body TEXT NOT NULL, PRIMARY KEY (day, recording_id, position)");
+        report = days == null ? null : conn.prepareStatement("INSERT INTO exchange_report_trade (day, recording_id, position, "
+                + "kind, auction_id, at_ms, body) VALUES (?,?,?,?,?,?,?) ON CONFLICT DO NOTHING");
         last = committed = stored();
     }
 
@@ -65,6 +71,14 @@ public final class JdbcTradeProjection implements TradeProjector.Sink, AutoClose
             insert.setLong(5, atMillis);
             insert.setString(6, body);
             insert.addBatch();
+            if (days != null) {
+                java.time.LocalDate day = ReportDays.day(atMillis);
+                days.ensure(day);
+                report.setObject(1, day);
+                report.setLong(2, recordingId); report.setLong(3, position); report.setString(4, kind);
+                report.setLong(5, auctionId); report.setLong(6, atMillis); report.setString(7, body);
+                report.addBatch();
+            }
             last = new long[] {recordingId, position};
             if (++pending >= batch) flush();
         } catch (SQLException e) {
@@ -77,6 +91,7 @@ public final class JdbcTradeProjection implements TradeProjector.Sink, AutoClose
         if (pending == 0) return;
         try {
             insert.executeBatch();
+            if (report != null) report.executeBatch();
             conn.commit();
             written += pending;
             pending = 0;
@@ -87,6 +102,7 @@ public final class JdbcTradeProjection implements TradeProjector.Sink, AutoClose
             try {
                 conn.rollback();
                 insert.clearBatch();
+                if (report != null) report.clearBatch();
                 last = stored();   // the projector replays from what the table holds
             } catch (SQLException ignored) {
                 // connection gone: the process restarts and reloads the key
@@ -98,12 +114,18 @@ public final class JdbcTradeProjection implements TradeProjector.Sink, AutoClose
     /** The newest (recording, position) committed; retention never purges past it. */
     public long[] committed() { return committed; }
 
+    /** The report table's day partitions (null without partitioning): retention drops old days through it. */
+    public ReportDays days() { return days; }
+
     public long written() { return written; }
 
     public long failures() { return failures; }
 
     @Override
     public void close() throws SQLException {
-        try { flush(); } finally { conn.close(); }
+        try { flush(); } finally {
+            conn.close();
+            if (days != null) days.close();
+        }
     }
 }

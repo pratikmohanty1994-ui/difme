@@ -178,6 +178,8 @@ public class Exchange {
     @ConfigProperty(name = "difme.exchange.journal.dir") java.util.Optional<String> journalDir;
     @ConfigProperty(name = "difme.exchange.journal.keep-mb", defaultValue = "256") long journalKeepMb;
     @ConfigProperty(name = "difme.exchange.journal.prune-minutes", defaultValue = "10") long journalPruneMinutes;
+    /** Report day partitions kept (exchange_report_trade); 0 keeps every day (the default: regulators decide). */
+    @ConfigProperty(name = "difme.exchange.report.keep-days", defaultValue = "0") int reportKeepDays;
     private dev.difme.exchange.matching.TradeJournal journal;
     /** (kind, auction) -> the record last journaled, so a re-save of an unchanged record is not journaled again. */
     private final Map<String, Object> journaled = Collections.synchronizedMap(new LinkedHashMap<>(1024, 0.75f, false) {
@@ -584,6 +586,14 @@ public class Exchange {
                         if (freed > 0) LOG.infof("trade journal: %d segment(s)/recording(s) purged below %d/%d", freed, stored[0], stored[1]);
                     } catch (RuntimeException e) {
                         LOG.warnf("trade journal not pruned: %s", e.toString());
+                    }
+                    if (reportKeepDays > 0 && sink.days() != null) {
+                        try {
+                            int n = sink.days().dropBefore(java.time.LocalDate.now(dev.difme.exchange.matching.ReportDays.IST).minusDays(reportKeepDays));
+                            if (n > 0) LOG.infof("trade report: %d day partition(s) dropped", n);
+                        } catch (java.sql.SQLException e) {
+                            LOG.warnf("trade report days not dropped: %s", e.getMessage());
+                        }
                     }
                 }, journalPruneMinutes, journalPruneMinutes, java.util.concurrent.TimeUnit.MINUTES);
                 beforeStop(pruner::shutdownNow);

@@ -27,6 +27,7 @@
     <!-- the projector's tests: YugabyteDB speaks PostgreSQL; H2 in PostgreSQL mode stands in (the engine's image ships the
          PostgreSQL driver through exchange-svc) -->
     <dependency><groupId>com.h2database</groupId><artifactId>h2</artifactId><version>2.4.240</version><scope>test</scope></dependency>
+    <dependency><groupId>org.postgresql</groupId><artifactId>postgresql</artifactId><version>42.7.13</version><scope>test</scope></dependency>   <!-- ReportDaysTest (DIFME_TEST_PG_URL) -->
   </dependencies>
   <build>
     <plugins>

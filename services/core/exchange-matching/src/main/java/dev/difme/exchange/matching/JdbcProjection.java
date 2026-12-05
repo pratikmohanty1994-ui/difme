@@ -43,7 +43,8 @@ public final class JdbcProjection implements LogProjector.Sink, AutoCloseable {
             + "VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING";
 
     private final Connection conn;
-    private final PreparedStatement log, close, rank;
+    private final PreparedStatement log, close, rank, report;
+    private final ReportDays days;   // null without declarative partitioning (H2 in tests)
     private final int batch;
     private int pending;
     private long lastPosition, lastSeq, written, failures;
@@ -58,6 +59,11 @@ public final class JdbcProjection implements LogProjector.Sink, AutoCloseable {
         log = conn.prepareStatement(LOG);
         close = conn.prepareStatement(CLOSE);
         rank = conn.prepareStatement(RANK);
+        days = ReportDays.of(conn, url, user, password, "exchange_report_close", "day DATE NOT NULL, seq BIGINT NOT NULL, "
+                + "auction_id BIGINT NOT NULL, pack INT NOT NULL, closed_at BIGINT NOT NULL, bids INT NOT NULL, ranked INT NOT NULL, "
+                + "best_node INT, best_ask_minor BIGINT, PRIMARY KEY (day, seq)");
+        report = days == null ? null : conn.prepareStatement("INSERT INTO exchange_report_close (day, seq, auction_id, pack, "
+                + "closed_at, bids, ranked, best_node, best_ask_minor) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING");
         lastPosition = max("SELECT COALESCE(MAX(position), 0) FROM exchange_log");
         lastSeq = max("SELECT COALESCE(MAX(seq), 0) FROM exchange_close");
     }
@@ -122,6 +128,16 @@ public final class JdbcProjection implements LogProjector.Sink, AutoCloseable {
             close.setLong(1, seq); close.setLong(2, auctionId); close.setInt(3, pack); close.setLong(4, closedAt);
             close.setInt(5, bids); close.setInt(6, r.ranked());
             close.addBatch();
+            if (days != null) {
+                java.time.LocalDate day = ReportDays.day(closedAt);
+                days.ensure(day);
+                report.setObject(1, day);
+                report.setLong(2, seq); report.setLong(3, auctionId); report.setInt(4, pack); report.setLong(5, closedAt);
+                report.setInt(6, bids); report.setInt(7, r.ranked());
+                if (r.ranked() > 0) { report.setInt(8, r.node(0)); report.setLong(9, r.ask(0)); }
+                else { report.setNull(8, java.sql.Types.INTEGER); report.setNull(9, java.sql.Types.BIGINT); }
+                report.addBatch();
+            }
             for (int i = 0; i < r.ranked(); i++) {
                 rank.setLong(1, seq); rank.setInt(2, i); rank.setInt(3, r.node(i)); rank.setLong(4, r.ask(i)); rank.setDouble(5, r.score(i));
                 rank.addBatch();
@@ -140,6 +156,7 @@ public final class JdbcProjection implements LogProjector.Sink, AutoCloseable {
             log.executeBatch();
             close.executeBatch();
             rank.executeBatch();
+            if (report != null) report.executeBatch();
             conn.commit();
             written += pending;
             pending = 0;
@@ -149,6 +166,7 @@ public final class JdbcProjection implements LogProjector.Sink, AutoCloseable {
             try {
                 conn.rollback();
                 log.clearBatch(); close.clearBatch(); rank.clearBatch();
+                if (report != null) report.clearBatch();
                 // back to what the tables hold, so the feeds replay the lost rows from there
                 lastPosition = max("SELECT COALESCE(MAX(position), 0) FROM exchange_log");
                 lastSeq = max("SELECT COALESCE(MAX(seq), 0) FROM exchange_close");
@@ -159,12 +177,18 @@ public final class JdbcProjection implements LogProjector.Sink, AutoCloseable {
         }
     }
 
+    /** The close report's day partitions (null without partitioning). */
+    public ReportDays days() { return days; }
+
     public long written() { return written; }
 
     public long failures() { return failures; }
 
     @Override
     public void close() throws SQLException {
-        try { flush(); } finally { conn.close(); }
+        try { flush(); } finally {
+            conn.close();
+            if (days != null) days.close();
+        }
     }
 }
