@@ -1261,3 +1261,45 @@ eligibility table runs compiled to Java (`CompiledTable`, engine fallback, check
 taking admission + publish from p99 1.9 ms to 27 µs; partners' custom rules run compiled as well (`FeelExpr`, checked
 against the engine on random tables). `BidLatencyGateTest` (a mandate with custom rules on every bid) fails the build
 above 100 µs p99, best of three rounds.
+
+## ADR-033 — Exchange state: L1 in the engine, L2 read models off the output stream, journal-first durability (owner 2026-12-05)
+
+**Context.** The owner asked for the exchange's caches and backend database to be designed for HFT-grade performance.
+Today exchange-svc keeps state in heap maps and `StateStore` writes the latest JSON of each record to YugabyteDB
+in the background (write-behind, batched). Reads never touch the database, which is right, but durability is
+"whatever was flushed": a crash loses up to one flush interval of awards, mandates and settings. An exchange cannot
+lose an acknowledged award, and a database round trip on the matching path would cost 100–1,000× the bid budget
+(p99 < 100 µs, ADR-032).
+
+**Decision.** Three tiers, each with one job; the database is never on the matching path.
+
+1. **L1, the engine's own state (system of record while running).** The order book / auction state machine lives in
+   the matching process: single writer, pre-sized primitive collections (Agrona `Long2ObjectHashMap`,
+   `Int2ObjectHashMap`), no locks, no allocation per message, inputs and outputs as SBE (ADR-018). Nothing else
+   writes it; nothing reads it across threads.
+2. **Durability = the log, not a table.** Every input reaches the engine as an SBE message on Aeron; **Aeron Cluster**
+   (ADR-032 step 3) replicates that log to a Raft quorum of three before the engine acts, and **Aeron Archive** keeps
+   it on disk (sequential appends, page cache, fsync policy per deployment). An acknowledged bid or award is therefore
+   on a majority of nodes before anyone sees it. The engine is deterministic (time comes from the log, not the clock),
+   so state = snapshot + replay. Snapshots every N messages / T seconds (SBE, written by the service at a log
+   position), so recovery replays seconds, not days. Leader failover keeps the book (Cluster test, ADR-032).
+3. **L2, read models.** Each read-side instance (exchange-svc's REST / ops stream, the FIX drop-copy, the
+   back-office) subscribes to the engine's **output** stream (Aeron, or Archive replay from a position to catch up)
+   and builds its own in-memory view: auctions, mandates, partner state, settings, counters. Reads are a local map
+   lookup (no network cache hop, no Redis/Valkey: a remote cache would add 100–500 µs and a second source of truth).
+   Each view stores the last log position it applied, so a restart resumes from that position, exactly once.
+   The back-office gets these views pushed (`OpsStream`, one WebSocket, 50 ms conflation, ADR-020); slow consumers
+   only lag their own view and never back-pressure the engine (bounded queue, dropped + counted).
+4. **Backend database (YugabyteDB, unchanged choice) = the queryable archive, not the source of truth.** A projector
+   reads the Archive and writes rows (orders, awards, fills, mandates, settings changes, evidence references) in
+   batches, idempotent on the log position (`INSERT … ON CONFLICT (position) DO NOTHING`), hash-partitioned by
+   auction id, with range-partitioned day tables for reports. It serves reports, regulators, analytics (Iceberg via
+   the existing CDC) and the signed evidence chain. If the database is slow or down, trading continues and the
+   projector catches up from the Archive. `StateStore` (latest-JSON write-behind) stays only for settings and mandates
+   until the projector replaces it.
+
+**Consequences.** The matching path has no database, network cache or lock; durability costs one Raft round trip
+inside the cluster (tens of µs on a local network), paid by the sequencer, not by the bid admission check. Three
+engine nodes are needed in production (one in dev). Build order: Aeron Cluster service + snapshot/replay test
+(ADR-032 step 3), then L2 views fed from the cluster's egress, then the Archive → YugabyteDB projector, then retire
+`StateStore`'s write-behind for exchange records.

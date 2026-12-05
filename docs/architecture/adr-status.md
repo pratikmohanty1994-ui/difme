@@ -17,25 +17,26 @@ ADR-001, 003–010, 013–015, 019, 021, 029.
 | 012 | process-gateway's native-image revisit | ADR text |
 | 016 | Wasmtime is in the edge app only (`edge/core`); the **QUIC hub has no WASI plug-in host** | no `wasmtime` in `services/hub` |
 | 017 | Same resilience treatment for the remaining consumers and services | ADR text |
-| **018** | **SBE** encoding on the matching path (Wire.java is a hand-rolled layout, not SBE) | no `sbe` dependency |
 | **018** | **Aeron Cluster**: Raft-replicated, deterministic order book (ADR-032 step 3) | no `io.aeron.cluster` |
 | **018** | **CLOB** (continuous limit order book): only the SBBA sealed-bid auction exists | no order-book code; the name appears only in the PWA's simulation data |
 | 018 | Rails: card agentic credentials for a **second network** (Mastercard Agent Pay / MDES role): scheme-sim plays the Visa VIC/VTS role only; Mastercard exists in the hsm (CVN 16–21) and card-issuer chip code | no MDES role in scheme-sim |
 | 018 | Rails: PA escrow and UPI exist as ports with simulators (`EscrowPort`/`SimEscrow`, `UpiReservePort`), no real-system adapter (UPI Reserve Pay deferred by ADR-030) | exchange-rails |
 | 020 | FR-02…FR-09 are declared packs only (no rules, rail adapters, fulfilment verifiers) | `verticals/fr02…fr09` |
-| 020 | Back-office micro-frontends for **Exchange OME and audit** (shell has analytics, compliance, form-builder, process-studio, settlements) | `backoffice/apps` |
 | 020 | ShopBot / Buying Partner PWAs embedded in the Tauri edge app | not embedded |
 | 020 / 016 | WASI wrapping of vertical packs for third parties | not built |
 | 022 | Interim payment-hub deletion and the remaining Mojaloop pieces listed in the ADR | ADR text |
 | 023 | Rule D02 not re-run end to end; ACS + payment both reported to Tazama, so velocity counts a purchase twice | ADR text |
-| 024 | Separate vault instance for the issuer; back-office card screens | ADR text |
+| 024 | Separate vault instance for the issuer (back-office card screens **done 2026-12-05**: `backoffice/apps/cards`) | ADR text |
 | 025 | LOS features: IRAC provisioning, co-lending, collections | no code |
-| 026 | **Card-present authorisation flow done 2026-12-05** (online ARQC → ARPC in the 0110, issuer scripts in tag 72, CVV/iCVV/dCVV/CVC3, PIN translation acquirer ZPK → issuer ZPK; `card-present` workflow against pyemv; cluster wiring check informational until it passes once). Issuer script results (9F5B: performed → done, failed → re-sent), PIN CHANGE (Visa and M/Chip formats) and PUT DATA (offline limits) scripts **done 2026-12-05**, equal to pyemv. In progress: POS/card simulator (`services/pos-sim`) for SDA/DDA/CDA, DSRP, terminal key loading / P2PE and a genuine-cryptogram end-to-end. LMK rotation drill through KBS/OpenBao on the cluster; app off `appPinBlock`. Blocked (no public spec/vectors): Mastercard AAV/SPA2, Amex AEVV, AES chip cryptograms. **Done (ADR text was stale):** AES DUKPT (X9.24-3 vectors), weak-PIN refusal, PIN generation, ATC replay at clearing, field 55 at clearing | code checked 2026-12-05 |
+| 026 | **Card-present authorisation flow done 2026-12-05** (online ARQC → ARPC in the 0110, issuer scripts in tag 72, CVV/iCVV/dCVV/CVC3, PIN translation acquirer ZPK → issuer ZPK; `card-present` workflow against pyemv; cluster wiring check informational until it passes once). Issuer script results (9F5B: performed → done, failed → re-sent), PIN CHANGE (Visa and M/Chip formats) and PUT DATA (offline limits) scripts **done 2026-12-05**, equal to pyemv. Security-module side **done 2026-12-05** (`CardSideTest`): card GENERATE AC / ARPC / script MAC / PIN CHANGE, SDA (SSAD in perso) / DDA / CDA signing and terminal-side verification, RSA-OAEP key exchange between modules, terminal AES DUKPT key loading, PIN and P2PE, acquirer P2PE decryption. In progress: the POS/card simulator service (`services/pos-sim`), DSRP and the genuine-cryptogram end-to-end on the cluster. LMK rotation drill through KBS/OpenBao on the cluster; app off `appPinBlock`. Blocked (no public spec/vectors): Mastercard AAV/SPA2, Amex AEVV, AES chip cryptograms. **Done (ADR text was stale):** AES DUKPT (X9.24-3 vectors), weak-PIN refusal, PIN generation, ATC replay at clearing, field 55 at clearing | code checked 2026-12-05 |
 | 027 | Scheme-issued ACS signing certificate from OpenBao; FIDO/SPC with a real third-party 3DS Server; device data in Tazama's model; multi-select / information-only templates unused | ADR text |
 | 028 | Scenarios A–D never brought up on a real site (BGP, ClusterMesh, WireGuard untested) | ADR text |
 | 030 | Step 3 rest: richer issuer fields, commerce events; step 4: MPP Client Enabler and the UCP payment handler at the agent PSP; RBI e-mandate / AFA rules to confirm before real Indian cards; step 7 (stored balance + virtual card) deferred by the owner | plan table |
 | 031 | Gap (b): network and issuer still share one security module (needs a ZMK-wrapped key exchange); gap (c): one namespace per entity, with NetworkPolicies | ADR text |
-| 032 | Step 3 Aeron Cluster; FIX message log (needs Aeron Archive); FIX TLS; FIX credential hashes are in memory only | ADR text, code |
+| 032 / 033 | Step 3 Aeron Cluster with snapshot + replay; L2 read views from the engine's output; Archive → YugabyteDB projector (ADR-033); FIX message log (needs Aeron Archive); FIX TLS; FIX credential hashes are in memory only | ADR text, code |
+
+Done 2026-12-05: ADR-018 SBE codecs on the matching path; ADR-020 back-office Exchange screens (REST lookups plus a live
+WebSocket blotter, `OpsStream`) — audit was already in the compliance remote (`AuditExplorer`).
 
 ## Bids and REST (owner question 2026-12-05; closed the same day)
 
