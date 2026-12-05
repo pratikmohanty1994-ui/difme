@@ -15,14 +15,16 @@ public final class Collections {
 
     public enum PromiseState { NONE, ACTIVE, KEPT, BROKEN }
 
-    public record Case(String loanId, Irac.Asset asset, Action action, PromiseState promise, boolean cured) {}
+    /** A loan's collection case; dpd, outstanding and the promise ride along for the back-office queue. */
+    public record Case(String loanId, Irac.Asset asset, Action action, PromiseState promise, boolean cured, int dpd,
+                       long outstandingMinor, Promise promised) {}
 
     private final LendingPolicy p;
 
     public Collections(LendingPolicy p) { this.p = p; }
 
     public Case assess(String loanId, Irac.Asset asset, int dpd, long outstandingMinor, long securityValueMinor, Promise promise, LocalDate today) {
-        if (dpd == 0 && !asset.npa()) return new Case(loanId, asset, Action.NONE, promise == null ? PromiseState.NONE : PromiseState.KEPT, true);
+        if (dpd == 0 && !asset.npa()) return new Case(loanId, asset, Action.NONE, promise == null ? PromiseState.NONE : PromiseState.KEPT, true, dpd, outstandingMinor, promise);
         Action base = Action.valueOf(p.collections().actions().getOrDefault(asset.bucket(), "NONE"));
         if (base == Action.LEGAL && securityValueMinor > 0 && outstandingMinor >= p.collections().sarfaesiMinOutstandingMinor()) base = Action.SARFAESI;
         PromiseState ps = PromiseState.NONE;
@@ -36,7 +38,7 @@ public final class Collections {
             case BROKEN -> escalate(base);
             default -> base;
         };
-        return new Case(loanId, asset, a, ps, false);
+        return new Case(loanId, asset, a, ps, false, dpd, outstandingMinor, promise);
     }
 
     static Action escalate(Action a) {

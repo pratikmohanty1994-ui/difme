@@ -18,11 +18,16 @@ public class WorkerSetup {
     @ConfigProperty(name = "difme.temporal.target") String target;
     @ConfigProperty(name = "difme.temporal.namespace") String namespace;
     private WorkerFactory factory;
+    private volatile WorkflowClient client;
+
+    /** The Temporal client (null until started): the lending resource queries and signals through it. */
+    public WorkflowClient client() { return client; }
 
     void start(@Observes StartupEvent ev) {
         WorkflowServiceStubs stubs = WorkflowServiceStubs.newServiceStubs(
                 WorkflowServiceStubsOptions.newBuilder().setTarget(target).build());
         WorkflowClient client = WorkflowClient.newInstance(stubs, WorkflowClientOptions.newBuilder().setNamespace(namespace).build());
+        this.client = client;
         factory = WorkerFactory.newInstance(client);
         factory.newWorker(PaymentWorkflow.TASK_QUEUE).registerWorkflowImplementationTypes(PaymentWorkflowImpl.class);
         factory.newWorker(AccountProvisioningWorkflow.TASK_QUEUE).registerWorkflowImplementationTypes(AccountProvisioningWorkflowImpl.class);

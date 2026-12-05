@@ -477,8 +477,13 @@ the owner's rule that keys live only in the emulated TEE. card-issuer uses it wh
   carried across continue-as-new. `Collections` maps buckets to actions (reminder, tele-call, field visit, legal;
   SARFAESI for secured NPAs over the policy amount), pauses contact while a promise to pay is open, escalates a broken
   one and closes cured loans. `CoLending` validates an arrangement (originator keeps at least the policy share), splits
-  disbursements and repayments, gives the blended rate and each lender's interest at its own rate. Not yet: co-lending
-  wired to Fineract (a partner ledger and escrow settlement), and a back-office collections queue screen.
+  disbursements and repayments, gives the blended rate and each lender's interest at its own rate. Collections queue
+  screen built 2026-12-05: saga-orchestrator serves the last run's open cases most urgent first (strongest action, then
+  days past due, then outstanding; `CollectionsQueue`, a Temporal query, nothing stored) and records a promise to pay
+  (a signal), at `/v1/lending/collections` behind the edge route `back-office-lending` (JWT, groups `collections` /
+  `ops`); the back-office shows it as a Collections tab in the settlements app. Test:
+  `LendingTest.collectionsQueueIsMostUrgentFirstWithoutCuredLoans`. Not yet: co-lending wired to Fineract (a partner
+  ledger and escrow settlement).
 - **Order:** debit/prepaid cards first; credit after the gate above. The Mifos web app is not deployed (DIFME's
   back office covers it); it can be added later if wanted.
 

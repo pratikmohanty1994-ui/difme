@@ -2,7 +2,7 @@
   "oidc": { "authority": "https://id.difme.local/realms/difme", "clientId": "backoffice" },
   "ofrepUrl": "/api/flags",
   "remotes": [
-    { "id": "settlements", "label": "Settlements", "kind": "mf", "entry": "/remotes/settlements/mf-manifest.json", "module": "./App", "flag": "backoffice-module-settlements", "groups": ["settlements", "ops"] },
+    { "id": "settlements", "label": "Settlements & Collections", "kind": "mf", "entry": "/remotes/settlements/mf-manifest.json", "module": "./App", "flag": "backoffice-module-settlements", "groups": ["settlements", "collections", "ops"] },
     { "id": "exchange", "label": "Exchange", "kind": "mf", "entry": "/remotes/exchange/mf-manifest.json", "module": "./App", "flag": "backoffice-module-exchange", "groups": ["exchange", "ops"] },
     { "id": "cards", "label": "Cards", "kind": "mf", "entry": "/remotes/cards/mf-manifest.json", "module": "./App", "flag": "backoffice-module-cards", "groups": ["card-ops", "ops"] },
     { "id": "compliance", "label": "Compliance & Audit", "kind": "mf-mount", "entry": "/remotes/compliance/mf-manifest.json", "module": "./mount", "flag": "backoffice-module-compliance", "groups": ["compliance", "audit"] },

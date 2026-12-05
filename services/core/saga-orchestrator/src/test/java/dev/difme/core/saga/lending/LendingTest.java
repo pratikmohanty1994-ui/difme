@@ -106,6 +106,30 @@ class LendingTest {
     }
 
     @Test
+    void collectionsQueueIsMostUrgentFirstWithoutCuredLoans() {
+        var c = new Collections(P);
+        var cases = java.util.List.of(
+                c.assess("sma0", Irac.Asset.SMA_0, 3, 9_000, 0, null, TODAY),
+                c.assess("legal", Irac.Asset.SUBSTANDARD, 100, 50_000, 0, null, TODAY),
+                c.assess("ptp", Irac.Asset.SMA_1, 40, 7_000, 0, new Collections.Promise(5_000, TODAY.plusDays(3), 0), TODAY),
+                c.assess("visit-old", Irac.Asset.SMA_2, 85, 1_000, 0, null, TODAY),
+                c.assess("visit-new", Irac.Asset.SMA_2, 65, 2_000, 0, null, TODAY),
+                c.assess("cured", Irac.Asset.STANDARD, 0, 4_000, 0, new Collections.Promise(5_000, TODAY, 5_000), TODAY));
+        var out = new PortfolioRun.Output(TODAY, java.util.List.of(), cases, Map.of(), 0, 0, 50_000, 1_000_000);
+        var v = CollectionsQueue.of(out);
+        assertEquals(java.util.List.of("legal", "visit-old", "visit-new", "sma0", "ptp"), v.rows().stream().map(CollectionsQueue.Row::loanId).toList());
+        assertEquals(5, v.open());
+        assertEquals(69_000, v.outstandingMinor());
+        assertEquals(500, v.grossNpaBps());
+        var ptp = v.rows().get(4);
+        assertEquals("ACTIVE", ptp.promise());
+        assertEquals("NONE", ptp.action(), "contact paused while the promise is open");
+        assertEquals(5_000L, ptp.promisedMinor());
+        assertEquals(TODAY.plusDays(3).toString(), ptp.promisedBy());
+        assertEquals(0, CollectionsQueue.of(null).open(), "before the first run: an empty queue");
+    }
+
+    @Test
     void coLending() {
         var cl = new CoLending(P);
         var a = cl.validate(new CoLending.Arrangement("bank", 2000, 1600, 900)); // NBFC 20% at 16%, bank 80% at 9%

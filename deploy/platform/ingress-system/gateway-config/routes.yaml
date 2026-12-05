@@ -262,6 +262,37 @@ spec:
       - action: Allow
         principal: { jwt: { provider: keycloak, claims: [{ name: groups, valueType: StringArray, values: ["card-ops", "ops"] }] } }
 ---
+# Collections (ADR-025): the queue from the daily portfolio run and recording a promise to pay, for the collections /
+# ops groups only. Loan ids only; nothing else of saga-orchestrator is reachable from the back-office.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: back-office-lending, namespace: ingress-system }
+spec:
+  parentRefs: [{ name: difme-edge, sectionName: https }]
+  hostnames: [ops.difme.local]
+  rules:
+    - matches:
+        - { path: { type: Exact, value: /v1/lending/collections }, method: GET }
+        - { path: { type: RegularExpression, value: "^/v1/lending/collections/[A-Za-z0-9_-]{1,64}/promise$" }, method: POST }
+      backendRefs: [{ name: saga-orchestrator, namespace: core-platform, port: 8082 }]
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata: { name: back-office-lending-jwt, namespace: ingress-system }
+spec:
+  targetRefs:
+    - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: back-office-lending }
+  jwt:
+    providers:
+      - name: keycloak
+        issuer: https://id.difme.local/realms/difme
+        remoteJWKS: { uri: http://keycloak.security.svc:8080/realms/difme/protocol/openid-connect/certs }
+  authorization:
+    defaultAction: Deny
+    rules:
+      - action: Allow
+        principal: { jwt: { provider: keycloak, claims: [{ name: groups, valueType: StringArray, values: ["collections", "ops"] }] } }
+---
 apiVersion: gateway.networking.k8s.io/v1beta1
 kind: ReferenceGrant
 metadata: { name: allow-ingress-system, namespace: rails }

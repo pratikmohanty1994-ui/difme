@@ -3,7 +3,8 @@
 import "./styles.css";
 import { useEffect, useState } from "react";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { api } from "@difme/auth";
+import { api, hasGroup } from "@difme/auth";
+import { Collections } from "./Collections";
 import { subscribe } from "./sse";
 import { Badge, Card, DataTable, formatMinor } from "@difme/ui";
 
@@ -47,6 +48,25 @@ function Dashboard() {
   );
 }
 
+/** Settlements for the settlements / ops groups; the collections queue (ADR-025) for collections / ops. */
+function Screens() {
+  const settlements = hasGroup("settlements") || hasGroup("ops");
+  const collections = hasGroup("collections") || hasGroup("ops");
+  const [tab, setTab] = useState<"settlements" | "collections">(settlements ? "settlements" : "collections");
+  if (!settlements && !collections) return <p className="text-muted">Not allowed for your groups.</p>;
+  return (
+    <div className="space-y-4">
+      {settlements && collections ? (
+        <nav className="flex gap-2" role="tablist">
+          <button role="tab" aria-selected={tab === "settlements"} className={tab === "settlements" ? "font-semibold" : "text-muted"} onClick={() => setTab("settlements")}>Settlements</button>
+          <button role="tab" aria-selected={tab === "collections"} className={tab === "collections" ? "font-semibold" : "text-muted"} onClick={() => setTab("collections")}>Collections</button>
+        </nav>
+      ) : null}
+      {settlements && tab === "settlements" ? <Dashboard /> : <Collections />}
+    </div>
+  );
+}
+
 export default function App() {
-  return <QueryClientProvider client={client}><Dashboard /></QueryClientProvider>;
+  return <QueryClientProvider client={client}><Screens /></QueryClientProvider>;
 }

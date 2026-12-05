@@ -1,0 +1,86 @@
+// Collections queue (ADR-025): the daily portfolio run's open cases from saga-orchestrator (route back-office-lending,
+// groups collections / ops), most urgent first, and recording a borrower's promise to pay (contact pauses until the date;
+// the next run marks it kept or broken). Loans are shown by id only.
+import { useState, type FormEvent } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { api } from "@difme/auth";
+import { Badge, Button, Card, DataTable, formatMinor } from "@difme/ui";
+
+export type QueueRow = {
+  loanId: string; asset: string; action: string; promise: string; dpd: number; outstandingMinor: number;
+  promisedMinor: number | null; promisedBy: string | null;
+};
+export type QueueView = { date: string | null; open: number; outstandingMinor: number; grossNpaBps: number; rows: QueueRow[] };
+
+const BASE = "/v1/lending/collections";
+const CURRENCY = "INR";
+
+export const actionTone = (a: string): "ok" | "warn" | "danger" | "muted" =>
+  a === "LEGAL" || a === "SARFAESI" ? "danger" : a === "FIELD_VISIT" || a === "TELE_CALL" ? "warn" : a === "REMINDER" ? "ok" : "muted";
+
+/** A rupee amount typed by a collector → minor units (paise); null when not a positive amount with ≤ 2 decimals. */
+export function parseRupees(s: string): number | null {
+  const t = s.trim().replace(/,/g, "");
+  if (!/^\d+(\.\d{1,2})?$/.test(t)) return null;
+  const minor = Math.round(Number(t) * 100);
+  return minor > 0 ? minor : null;
+}
+
+function PromiseForm({ loanId, onDone }: { loanId: string; onDone: () => void }) {
+  const [amount, setAmount] = useState("");
+  const [by, setBy] = useState("");
+  const qc = useQueryClient();
+  const minor = parseRupees(amount);
+  const m = useMutation({
+    mutationFn: () => api<void>(`${BASE}/${encodeURIComponent(loanId)}/promise`, { method: "POST", body: JSON.stringify({ amountMinor: minor, by }) }),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ["collections"] }); onDone(); },
+  });
+  return (
+    <form className="flex items-end gap-2" onSubmit={(e: FormEvent) => { e.preventDefault(); if (minor && by) m.mutate(); }}>
+      <label className="flex flex-col text-sm"><span className="text-muted">Promised (₹)</span>
+        <input aria-label="Promised amount" className="w-32 rounded-md border border-border bg-bg px-2 py-1" value={amount} onChange={(e) => setAmount(e.target.value)} />
+      </label>
+      <label className="flex flex-col text-sm"><span className="text-muted">By</span>
+        <input aria-label="Promised by" type="date" className="rounded-md border border-border bg-bg px-2 py-1" value={by} onChange={(e) => setBy(e.target.value)} />
+      </label>
+      <Button type="submit" disabled={!minor || !by || m.isPending}>Record promise</Button>
+      <Button type="button" variant="ghost" onClick={onDone}>Cancel</Button>
+      {m.error ? <span className="text-danger text-sm" role="alert">Refused: {(m.error as { body?: string }).body ?? (m.error as Error).message}</span> : null}
+    </form>
+  );
+}
+
+export function Collections() {
+  const q = useQuery({ queryKey: ["collections"], queryFn: () => api<QueueView>(BASE), refetchInterval: 60_000 });
+  const [promiseFor, setPromiseFor] = useState<string | null>(null);
+  const v = q.data;
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-3 gap-4">
+        <Card title="Open cases"><p className="text-2xl font-semibold">{v ? v.open : "—"}</p></Card>
+        <Card title="Outstanding in collections"><p className="text-2xl font-semibold">{v ? formatMinor(v.outstandingMinor, CURRENCY) : "—"}</p></Card>
+        <Card title="Gross NPA"><p className="text-2xl font-semibold">{v ? `${(v.grossNpaBps / 100).toFixed(2)}%` : "—"}</p></Card>
+      </div>
+      <Card title={v?.date ? `Collections queue (run of ${v.date})` : "Collections queue"}>
+        {q.isLoading ? <p className="text-muted">Loading…</p> : q.error ? <p className="text-danger" role="alert">Failed to load the queue</p> : !v?.date ? (
+          <p className="text-muted">No portfolio run yet.</p>
+        ) : (
+          <>
+            <DataTable rows={v.rows} rowKey={(r) => r.loanId} empty="No open cases" columns={[
+              { key: "loanId", label: "Loan" },
+              { key: "asset", label: "Class" },
+              { key: "dpd", label: "DPD", align: "right" },
+              { key: "outstandingMinor", label: "Outstanding", align: "right", render: (r) => formatMinor(r.outstandingMinor, CURRENCY) },
+              { key: "action", label: "Action", render: (r) => <Badge tone={actionTone(r.action)}>{r.action.replace("_", " ")}</Badge> },
+              { key: "promise", label: "Promise", render: (r) => r.promisedMinor != null
+                  ? <Badge tone={r.promise === "BROKEN" ? "danger" : "muted"}>{`${r.promise} ${formatMinor(r.promisedMinor, CURRENCY)} by ${r.promisedBy}`}</Badge>
+                  : <Button variant="ghost" onClick={() => setPromiseFor(r.loanId)}>Record promise</Button> },
+            ]} />
+            {promiseFor ? <div className="mt-3"><p className="text-sm">Promise to pay on loan <span className="font-mono">{promiseFor}</span></p>
+              <PromiseForm loanId={promiseFor} onDone={() => setPromiseFor(null)} /></div> : null}
+          </>
+        )}
+      </Card>
+    </div>
+  );
+}
