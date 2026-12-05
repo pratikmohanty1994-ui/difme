@@ -217,6 +217,7 @@ spec:
   rules:
     - from: [{ source: { principals: ["difme.local/ns/rails/sa/rails-waypoint"] } }]
       to: [{ operation: { ports: ["8700"] } }]
+---
 # the acquirer (ADR-026/031): the terminals' AES DUKPT base key, and its copy of the zone PIN key (imported RSA-wrapped
 # from the network's module by iso-adapter at start; runtime only, so re-imported after a restart)
 apiVersion: v1
@@ -292,6 +293,7 @@ spec:
   rules:
     - from: [{ source: { principals: ["difme.local/ns/rails/sa/rails-waypoint"] } }]
       to: [{ operation: { ports: ["8700"] } }]
+---
 # the POS terminal and its chip cards (pos-sim, ADR-026): the cards' keys (from the bureau file under the KEK) and the
 # PIN pad's DUKPT key arrive wrapped and live only in this module
 apiVersion: v1
@@ -364,6 +366,7 @@ spec:
   rules:
     - from: [{ source: { principals: ["difme.local/ns/rails/sa/rails-waypoint"] } }]
       to: [{ operation: { ports: ["8700"] } }]
+---
 # the issuer's card vault (ADR-024): its own keys for the card-number index (HMAC) and sealing (AES-GCM, the card id as
 # associated data); the numbers themselves are in card-issuer's own database, sealed
 apiVersion: v1

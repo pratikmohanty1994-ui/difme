@@ -12,6 +12,7 @@ SERVICES = [  # deployment name, image, env file, HTTP port (None: no HTTP), mem
     ("rule-902", "rule-902", "rule-902", None, "256Mi"),
     ("rule-d01", "rule-d01", "rule-d01", None, "256Mi"),  # DIFME: ONNX fraud model (services/fraud-rules/rule-d01)
     ("rule-d02", "rule-d02", "rule-d02", None, "256Mi"),  # DIFME: amount anomaly, PDF §7.4 L1 (services/fraud-rules/rule-d02)
+    ("rule-d03", "rule-d03", "rule-d03", None, "256Mi"),  # DIFME: 3-D Secure device / agent risk context (services/fraud-rules/rule-d03)
     ("typology-processor", "typology-processor", "typology-processor", None, "256Mi"),
     ("event-adjudicator", "event-adjudicator", "event-adjudicator", None, "256Mi"),
     ("admin-service", "admin-service", "admin-service", 3100, "320Mi"),  # evaluation reports for the payment hub
@@ -106,7 +107,7 @@ outputs = {
         "../../../../vendor/tazama/stack-postgres/base/01-tcs-init.sql",
         "../../../../vendor/tazama/stack-postgres/base/02-trs-init.sql",
         "../../../../vendor/tazama/stack-postgres/config/00-public-base.sql",
-        "difme-network-map.sql", "schema.sh"]),
+        "difme-network-map.sql", "difme-evaluation.sql", "schema.sh"]),
 }
 stale = [n for n, text in outputs.items() if (HERE / n).read_text() != text] if (HERE / "tazama.yaml").exists() else list(outputs)
 if "--check" in sys.argv:

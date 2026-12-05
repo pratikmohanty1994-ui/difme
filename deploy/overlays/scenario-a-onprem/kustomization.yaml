@@ -16,6 +16,7 @@ resources:
 - ../../../deploy/argocd/apps/kyverno.yaml
 - ../../../deploy/argocd/apps/policies.yaml
 - ../../../deploy/argocd/apps/fleet-bundles.yaml
+- ../../../deploy/argocd/apps/openbao-seal.yaml
 - ../../../deploy/argocd/apps/openbao.yaml
 - ../../../deploy/argocd/apps/spire-crds.yaml
 - ../../../deploy/argocd/apps/spire.yaml
