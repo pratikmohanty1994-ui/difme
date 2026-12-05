@@ -45,6 +45,7 @@ public class ExchangeResource {
                           dev.difme.exchange.rules.CustomRules.Table customRules) {}
 
     @Inject Exchange exchange;
+    @Inject BidAdmission admission;
     @Inject FraudScorer fraudScorer;
     /** Dev and verification clusters: a simulated merchant and carrier sign the proof of delivery (SimParties). */
     @org.eclipse.microprofile.config.inject.ConfigProperty(name = "difme.exchange.sim-parties", defaultValue = "true") boolean simParties;
@@ -439,56 +440,8 @@ public class ExchangeResource {
     @POST
     @Path("/auctions/{id}/bids")
     public Response bid(@PathParam("id") long auctionId, Bid b) {
-        if (b == null) return Response.status(400).entity(Map.of("error", "a bid body is required")).build();
-        if (!exchange.isOpen(auctionId)) return Response.status(409).entity(Map.of("error", "auction not open")).build();
-        VerticalPack pack = exchange.pack(exchange.packOf(auctionId));
-        Exchange.Context ctx = exchange.context(auctionId);
-        if (pack != null && ctx != null && pack.rules().decisionIds().contains("investor_eligibility")) {
-            Partner pt = b.partner();
-            if (pt == null) return Response.status(400).entity(Map.of("error", "this vertical needs the partner block on bids")).build();
-            // With a registered mandate the exchange's own records replace the bidder's claims for limits, age and budget.
-            Exchange.MandateState ms = pt.mandateId() == null ? null : exchange.mandate(pt.mandateId());
-            if (pt.mandateId() != null && ms == null) return Response.status(404).entity(Map.of("error", "unknown mandate")).build();
-            if (ms != null && !ms.pack().equals(exchange.packOf(auctionId))) {
-                return Response.status(409).entity(Map.of("error", "mandate belongs to another vertical")).build();
-            }
-            if (ms != null && ms.status().get() != Exchange.MandateStatus.ACTIVE) {
-                return Response.status(409).entity(Map.of("error", "mandate is " + ms.status().get().name().toLowerCase())).build();
-            }
-            Map<String, Object> in = new java.util.HashMap<>();
-            in.put("flow", pt.flow());
-            in.put("intentAgeDays", ms != null ? ms.ageDays() : pt.intentAgeDays());
-            in.put("validityDays", ms != null ? ms.terms().validityDays() : pt.validityDays());
-            in.put("deposit", (ms != null ? ms.terms().depositMinor() : pt.depositMinor()) / 100.0);
-            // The exchange's own number at this partner's own tier (from its delivery history), not the bidder's claim.
-            in.put("maxDepositNeeded", exchange.depositNeeded(auctionId, b.nodeRef()) / 100.0);
-            in.put("amountA", ctx.cardPriceMinor() / 100.0);
-            in.put("maxPerOrder", (ms != null ? ms.terms().maxPerOrderMinor() : pt.maxPerOrderMinor()) / 100.0);
-            in.put("budgetLeft", (ms != null ? ms.budgetLeftMinor().get() : pt.budgetLeftMinor()) / 100.0);
-            in.put("merchantApproved", pt.merchantApproved());
-            in.put("goodsInScope", pt.goodsInScope());
-            in.put("yieldAsk", b.askMinor() / 100.0);
-            in.put("yieldRoom", ctx.yieldRoomMinor() / 100.0);
-            List<Finding> findings = pack.rules().evaluate("investor_eligibility", in);
-            if (!PackRules.allowed(findings)) return Response.status(422).entity(Map.of("findings", findings)).build();
-        }
-        // The partner's own rules, on top of the standard limits: REJECT means no bid, FLAG bids and notes it in evidence.
-        if (b.partner() != null && b.partner().mandateId() != null) {
-            var outcome = exchange.customOutcome(auctionId, b.partner().mandateId(), b.askMinor());
-            if (outcome != null && outcome.action() == dev.difme.exchange.rules.CustomRules.Action.REJECT) {
-                return Response.status(422).entity(Map.of("findings", List.of(new Finding("CUSTOM_RULE_REJECT", Finding.Severity.BLOCK,
-                        outcome.message())))).build();
-            }
-            if (outcome != null && outcome.action() == dev.difme.exchange.rules.CustomRules.Action.FLAG) {
-                exchange.noteFlag(auctionId, b.partner().mandateId(), outcome);
-            }
-        }
-        if (b.partner() != null && b.partner().mandateId() != null) exchange.bindBidMandate(auctionId, b.nodeRef(), b.partner().mandateId());
-        double rep = exchange.reputationOf(exchange.packOf(auctionId), b.nodeRef(), b.reputation());   // FR-16: tracked once known
-        if (!exchange.bid(auctionId, b.nodeRef(), b.askMinor(), rep, b.latencyMicros())) {
-            return Response.status(503).entity(Map.of("error", "exchange busy, retry")).build();
-        }
-        return Response.accepted().build();
+        BidAdmission.Outcome o = admission.admit(auctionId, b);
+        return o.status() == 202 ? Response.accepted().build() : Response.status(o.status()).entity(o.body()).build();
     }
 
     /** The auction's B-chain (hash-linked, Ed25519-sealed at close) and a fresh verification verdict. */
