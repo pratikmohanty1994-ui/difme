@@ -7,15 +7,20 @@
 //	HYPERSWITCH_ADMIN_KEY    makes the shop's API key once; HYPERSWITCH_MERCHANT (default difme_marketplace)
 //	AGENT_KEY_DIRECTORY      the card network's agent registry (default http://scheme-sim.card-network.svc:8080/.well-known/http-message-signatures-directory)
 //	SHOP_REQUIRE_AGENT_SIGNATURE  "false" lets unsigned agents use UCP/MPP (default true)
+//	SHOP_HSM_URL             the merchant's security module: MPP credentials arrive encrypted to its key shop-mle (the MPP
+//	                         card Server Enabler); without it a key in this process (development only)
 //	HTTP_LISTEN              default :8080
 package main
 
 import (
+	"encoding/json"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
 	"time"
 
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/ntadapter"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/shop"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/webbotauth"
 )
@@ -32,8 +37,40 @@ func main() {
 	dir := &webbotauth.Directory{URL: env("AGENT_KEY_DIRECTORY", "http://scheme-sim.card-network.svc:8080/.well-known/http-message-signatures-directory"), HTTP: c}
 	s := shop.New(shop.Config{PublicURL: env("SHOP_PUBLIC_URL", "http://shop.difme.local:18312"), Name: env("SHOP_NAME", "DIFME shop"),
 		PSP:      &shop.Hyperswitch{URL: env("HYPERSWITCH_URL", "http://hyperswitch.acquirer.svc:8080"), AdminKey: os.Getenv("HYPERSWITCH_ADMIN_KEY"), Merchant: env("HYPERSWITCH_MERCHANT", "difme_marketplace"), HTTP: c},
-		Verifier: &webbotauth.Verifier{Keys: dir.Key}, RequireAgentSignature: os.Getenv("SHOP_REQUIRE_AGENT_SIGNATURE") != "false"})
+		Verifier: &webbotauth.Verifier{Keys: dir.Key}, RequireAgentSignature: os.Getenv("SHOP_REQUIRE_AGENT_SIGNATURE") != "false", MPPKey: mppKey(c)})
 	srv := &http.Server{Addr: env("HTTP_LISTEN", ":8080"), Handler: s.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	log.Printf("shop: listening on %s", srv.Addr)
 	log.Fatal(srv.ListenAndServe())
+}
+
+// mppKey is the public half of shop-mle from the merchant's security module (it waits up to two minutes for the module).
+func mppKey(c *http.Client) *shop.MPPKey {
+	u := os.Getenv("SHOP_HSM_URL")
+	if u == "" {
+		return nil // shop.New makes a key in this process (development only)
+	}
+	var err error
+	for i := 0; i < 24; i++ {
+		var k *shop.MPPKey
+		if k, err = fetchKey(c, u); err == nil {
+			log.Printf("shop: MPP credentials encrypted to shop-mle (%s)", u)
+			return k
+		}
+		time.Sleep(5 * time.Second)
+	}
+	log.Fatalf("shop: MPP key from %s: %v", u, err)
+	return nil
+}
+
+func fetchKey(c *http.Client, u string) (*shop.MPPKey, error) {
+	r, err := c.Get(u + "/v1/certs/shop-mle")
+	if err != nil {
+		return nil, err
+	}
+	defer r.Body.Close()
+	var out struct{ X5c string }
+	if err := json.NewDecoder(r.Body).Decode(&out); err != nil || r.StatusCode != 200 {
+		return nil, fmt.Errorf("HTTP %d", r.StatusCode)
+	}
+	return shop.NewMPPKey("shop-mle", out.X5c, ntadapter.HSMUnwrapAt(u, "/v1/shop/decrypt"))
 }

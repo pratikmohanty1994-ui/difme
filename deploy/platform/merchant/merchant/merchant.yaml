@@ -68,6 +68,7 @@ spec:
             - { name: HYPERSWITCH_URL, value: "http://hyperswitch.acquirer.svc:8080" }
             - { name: HYPERSWITCH_ADMIN_KEY, valueFrom: { secretKeyRef: { name: shop, key: hyperswitch-admin-key } } }
             - { name: AGENT_KEY_DIRECTORY, value: "http://scheme-sim.card-network.svc:8080/.well-known/http-message-signatures-directory" }
+            - { name: SHOP_HSM_URL, value: "http://hsm-possim.merchant.svc:8700" }   # shop-mle: MPP credentials arrive encrypted to it
           ports: [{ name: http, containerPort: 8080 }]
           readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 10 }
           securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
@@ -80,8 +81,9 @@ spec:
   selector: { app: shop }
   ports: [{ name: http, port: 8080 }]
 ---
-# the POS terminal and its chip cards (pos-sim, ADR-026): the cards' keys (from the bureau file under the KEK) and the
-# PIN pad's DUKPT key arrive wrapped and live only in this module
+# the merchant's security module: the POS terminal and its chip cards (pos-sim, ADR-026): the cards' keys (from the
+# bureau file under the KEK) and the PIN pad's DUKPT key arrive wrapped and live only in this module; and the shop's
+# shop-mle (ADR-030 MPP card Server Enabler: agents' card credentials arrive encrypted to it), only for the shop
 apiVersion: v1
 kind: ServiceAccount
 metadata: { name: hsm-possim }
@@ -108,7 +110,7 @@ spec:
             - { name: HSM_TMPFS, value: /run/hsm }
             - { name: HSM_BOOTSTRAP_OPENBAO, value: "http://openbao.security.svc:8200" }
             - { name: HSM_BOOTSTRAP_ROLE, value: "hsm-possim-bootstrap" }
-            - { name: HSM_BOOTSTRAP_KEYS, value: "kex-rsa=RSA-ENC" }
+            - { name: HSM_BOOTSTRAP_KEYS, value: "kex-rsa=RSA-ENC;shop-mle=RSA-ENC" }
             - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70 -XX:+DisableAttachMechanism -XX:-CreateCoredumpOnCrash" }
           ports: [{ name: http, containerPort: 8700 }]
           readinessProbe: { httpGet: { path: /healthz, port: 8700 }, periodSeconds: 10 }
@@ -142,6 +144,10 @@ spec:
       to: [{ operation: { methods: ["POST"], paths: ["/v1/card/*", "/v1/terminal/*", "/v1/keys/import"] } }]
     - from: [{ source: { principals: ["difme.local/ns/merchant/sa/pos-sim"] } }]
       to: [{ operation: { methods: ["GET"], paths: ["/v1/certs/kex-rsa"] } }]
+    - from: [{ source: { principals: ["difme.local/ns/merchant/sa/shop"] } }]
+      to: [{ operation: { methods: ["POST"], paths: ["/v1/shop/decrypt"] } }]
+    - from: [{ source: { principals: ["difme.local/ns/merchant/sa/shop"] } }]
+      to: [{ operation: { methods: ["GET"], paths: ["/v1/certs/shop-mle"] } }]
 ---
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy

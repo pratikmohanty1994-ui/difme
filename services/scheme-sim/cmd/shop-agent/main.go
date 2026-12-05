@@ -162,9 +162,14 @@ func main() {
 		wa = hdr.Get("WWW-Authenticate")
 	}
 	out(map[string]any{"step": "MPP: resource without payment", "status": code, "challenge": ch["challenge"], "www_authenticate": strings.SplitN(wa, ",", 2)[0]})
-	cc, c3 := credential("25.00", "api")
-	pay, _ := json.Marshal(map[string]any{"challenge": ch["challenge"], "source": instrument(c3)})
-	code, res, hdr2 := do("GET", *shopURL+"/api/insights", nil, true, map[string]string{"Authorization": "Payment " + base64.RawURLEncoding.EncodeToString(pay)})
+	// the PSP (MPP Client Enabler) pays the challenge inside the mandate: the card credential comes back encrypted to
+	// the shop's key and bound to the challenge; this agent only carries it
+	cc, mp, _ := do("POST", *psp+"/v1/mandates/"+*mandate+"/mpp", map[string]any{"wwwAuthenticate": wa}, false, map[string]string{"Authorization": "Bearer " + *pspKey})
+	authz, _ := mp["authorization"].(string)
+	out(map[string]any{"step": "MPP: credential from the PSP (encrypted to the shop)", "status": cc, "credential_ref": mp["credentialRef"],
+		"agent_sees_cryptogram": strings.Contains(authz, "TAVV"), "error": mp["error"]})
+	ok = ok && cc == 200 && authz != "" && !strings.Contains(authz, "TAVV")
+	code, res, hdr2 := do("GET", *shopURL+"/api/insights", nil, true, map[string]string{"Authorization": authz})
 	receipt := ""
 	if hdr2 != nil {
 		receipt = hdr2.Get("Payment-Receipt")

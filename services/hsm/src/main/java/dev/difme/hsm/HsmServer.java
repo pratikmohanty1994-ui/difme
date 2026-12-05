@@ -398,6 +398,7 @@ public final class HsmServer {
                 if (in.getOrDefault("key", "acs-sign").startsWith("scheme-ca")) throw new IllegalArgumentException("CA keys only through /v1/ca/<key>/sign-digest");
                 if (in.getOrDefault("key", "acs-sign").startsWith("vic-")) throw new IllegalArgumentException("vic-sign only through /v1/vic/sign");
                 if (in.getOrDefault("key", "acs-sign").startsWith("agent-psp-")) throw new IllegalArgumentException("agent PSP keys only through /v1/agent-psp/*");
+                if (in.getOrDefault("key", "acs-sign").startsWith("shop-")) throw new IllegalArgumentException("the shop's key only through /v1/shop/decrypt");
                 out.put("signature", ISOUtil.hexString(hsm.signPs256(keys.rsa(in.getOrDefault("key", "acs-sign")), h(in, "data"))));
             }
             // ADR-030: the card network's signature on agent credentials (PS256, key vic-sign); only the scheme simulator
@@ -413,6 +414,7 @@ public final class HsmServer {
                     h(in, "ciphertext"), in.containsKey("aad") ? h(in, "aad") : null)));
             case "/v1/rsa/decrypt" -> {
                 if (in.getOrDefault("key", "nts-jwe").startsWith("agent-psp-")) throw new IllegalArgumentException("agent PSP keys only through /v1/agent-psp/*");
+                if (in.getOrDefault("key", "nts-jwe").startsWith("shop-")) throw new IllegalArgumentException("the shop's key only through /v1/shop/decrypt");
                 out.put("data", ISOUtil.hexString(hsm.rsaOaepDecrypt(keys.rsa(in.getOrDefault("key", "nts-jwe")), h(in, "data"))));
             }
             // ADR-030: the agent PSP's own keys, reachable only by the agent PSP (AuthorizationPolicy hsm-callers): its
@@ -420,6 +422,9 @@ public final class HsmServer {
             // network encrypted to it (RSA-OAEP-256, agent-psp-mle)
             case "/v1/agent-psp/sign" -> out.put("signature", ISOUtil.hexString(hsm.signPs256(keys.rsa("agent-psp-sign"), h(in, "data"))));
             case "/v1/agent-psp/decrypt" -> out.put("data", ISOUtil.hexString(hsm.rsaOaepDecrypt(keys.rsa("agent-psp-mle"), h(in, "data"))));
+            // ADR-030 MPP card Server Enabler: the content key of agents' payment credentials encrypted to the shop
+            // (RSA-OAEP-256, shop-mle), only for the shop (AuthorizationPolicy hsm-possim-callers)
+            case "/v1/shop/decrypt" -> out.put("data", ISOUtil.hexString(hsm.rsaOaepDecrypt(keys.rsa("shop-mle"), h(in, "data"))));
             case "/v1/hmac" -> {
                 String label = in.getOrDefault("key", "acs-hmac");
                 // ILP fulfilment keys only through /v1/ilp/<institution>/hmac, whose AuthorizationPolicy names one caller each

@@ -59,6 +59,9 @@ type Config struct {
 	// RequireAgentSignature refuses unsigned requests on the agent endpoints (UCP, MPP); the card form is for people
 	// too, so there a signature is checked when present and recorded.
 	RequireAgentSignature bool
+	// MPPKey: credentials for MPP arrive encrypted to it (the MPP card Server Enabler); without one, a key in this
+	// process (development only).
+	MPPKey *MPPKey
 }
 
 type line struct {
@@ -118,6 +121,10 @@ type Shop struct {
 func New(cfg Config) *Shop {
 	if cfg.Name == "" {
 		cfg.Name = "DIFME shop"
+	}
+	if cfg.MPPKey == nil {
+		slog.Warn("shop: MPP key in this process (development only)")
+		cfg.MPPKey = LocalMPPKey()
 	}
 	return &Shop{cfg: cfg, sess: map[string]*session{}, mpp: map[string]int64{}, idem: idempotency.New(24 * time.Hour)}
 }
@@ -333,7 +340,7 @@ func (s *Shop) openAPI() map[string]any {
 			"/api/insights": map[string]any{"get": map[string]any{"summary": "Market insights report (paid per call)", "security": sec,
 				"x-payment-info": map[string]any{"protocols": []any{"mpp"}, "intent": "charge", "method": "card",
 					"price": map[string]any{"amount": money(insightsPrice), "currency": "INR"}, "source": "network_token", "challenge": "HTTP 402, WWW-Authenticate: Payment",
-					"credential": "Authorization: Payment <base64url JSON {challenge, source}>", "receipt": "Payment-Receipt"},
+					"credential": "Authorization: Payment <base64url JSON {challenge, payload: {encryptedPayload: JWE to methodDetails.encryptionJwk}}>", "receipt": "Payment-Receipt"},
 				"responses": map[string]any{"200": map[string]any{"description": "the report, with Payment-Receipt"}, "402": map[string]any{"description": "payment required (challenge)"}}}},
 			"/checkout": map[string]any{"get": map[string]any{"summary": "Card form for people and browser agents",
 				"x-payment-info": map[string]any{"protocols": []any{"card-form"}, "intent": "charge", "method": "card", "price": map[string]any{"source": "item", "currency": "INR"}},
@@ -346,10 +353,10 @@ func (s *Shop) openAPI() map[string]any {
 
 const insightsPrice = 2500 // INR 25.00 per report
 
-// mppResource is a paid API resource. Without a payment: 402 with a Payment challenge (WWW-Authenticate: Payment id,
-// realm, method "card", intent "charge", request = base64url JSON {amount, currency, recipient}). With
-// "Authorization: Payment <base64url JSON {challenge, source: {type: network_token, token, exp_month, exp_year,
-// cryptogram, eci}}>": the shop charges the challenge's amount and answers with the resource and a Payment-Receipt.
+// mppResource is a paid API resource (MPP, method "card", intent "charge"). Without a payment: 402 with a Payment
+// challenge (WWW-Authenticate: Payment id, realm, method, intent, request = base64url JSON {amount, currency, recipient,
+// description, methodDetails: {acceptedNetworks, merchantName, encryptionJwk}}). With "Authorization: Payment
+// <base64url JSON {challenge: id | {id, …}, payload: {encryptedPayload: JWE}}>": the shop charges the challenge's amount once and answers with the resource and a Payment-Receipt.
 func (s *Shop) mppResource(w http.ResponseWriter, r *http.Request) {
 	a, err := s.agent(r, s.cfg.RequireAgentSignature)
 	if err != nil {
@@ -362,7 +369,8 @@ func (s *Shop) mppResource(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		s.mpp[id] = insightsPrice
 		s.mu.Unlock()
-		req, _ := json.Marshal(map[string]any{"amount": money(insightsPrice), "currency": "INR", "recipient": s.cfg.Name, "description": "Market insights report"})
+		req, _ := json.Marshal(map[string]any{"amount": money(insightsPrice), "currency": "INR", "recipient": s.cfg.Name, "description": "Market insights report",
+			"methodDetails": map[string]any{"acceptedNetworks": []string{"visa"}, "merchantName": s.cfg.Name, "encryptionJwk": s.cfg.MPPKey.JWK()}})
 		w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Payment id="%s", realm="%s", method="card", intent="charge", request="%s"`, id, s.cfg.PublicURL,
 			base64.RawURLEncoding.EncodeToString(req)))
 		writeJSON(w, 402, map[string]any{"error": "payment required", "challenge": id})
@@ -370,31 +378,54 @@ func (s *Shop) mppResource(w http.ResponseWriter, r *http.Request) {
 	}
 	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(strings.TrimPrefix(auth, "Payment "), "="))
 	var cred struct {
-		Challenge string     `json:"challenge"`
-		Source    Credential `json:"source"`
+		Challenge json.RawMessage `json:"challenge"`
+		Payload   struct {
+			EncryptedPayload string `json:"encryptedPayload"`
+		} `json:"payload"`
 	}
 	if err != nil || json.Unmarshal(raw, &cred) != nil {
 		writeJSON(w, 400, map[string]string{"error": "Authorization: Payment <base64url JSON credential>"})
 		return
 	}
+	challenge := challengeID(cred.Challenge)
+	if cred.Payload.EncryptedPayload == "" {
+		writeJSON(w, 400, map[string]string{"error": "payload.encryptedPayload (to the challenge's encryptionJwk) required: card credentials are not taken in clear"})
+		return
+	}
+	src, err := s.cfg.MPPKey.open(cred.Payload.EncryptedPayload, challenge)
+	if err != nil {
+		writeJSON(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
 	s.mu.Lock()
-	amt, ok := s.mpp[cred.Challenge]
-	delete(s.mpp, cred.Challenge)
+	amt, ok := s.mpp[challenge]
+	delete(s.mpp, challenge)
 	s.mu.Unlock()
 	if !ok {
 		writeJSON(w, 402, map[string]string{"error": "unknown or used challenge"})
 		return
 	}
-	pay, err := s.cfg.PSP.ChargeNetworkToken(amt, "INR", cred.Source, "MPP "+cred.Challenge+" agent "+a)
+	pay, err := s.cfg.PSP.ChargeNetworkToken(amt, "INR", src, "MPP "+challenge+" agent "+a)
 	if err != nil {
 		writeJSON(w, 402, map[string]string{"error": err.Error()})
 		return
 	}
-	rc, _ := json.Marshal(map[string]any{"challenge": cred.Challenge, "status": "success", "reference": pay, "amount": money(amt), "currency": "INR",
+	rc, _ := json.Marshal(map[string]any{"challenge": challenge, "method": "card", "status": "success", "reference": pay, "amount": money(amt), "currency": "INR",
 		"timestamp": time.Now().UTC().Format(time.RFC3339)})
 	w.Header().Set("Payment-Receipt", base64.RawURLEncoding.EncodeToString(rc))
-	slog.Info("shop: MPP payment", "challenge", cred.Challenge, "agent", a, "payment", pay)
+	slog.Info("shop: MPP payment", "challenge", challenge, "agent", a, "payment", pay)
 	writeJSON(w, 200, map[string]any{"report": "INR card spend up 4% week on week (demo data)", "paid": money(amt)})
+}
+
+// challengeID: the credential's challenge is its id or the echoed challenge object.
+func challengeID(raw json.RawMessage) string {
+	var id string
+	if json.Unmarshal(raw, &id) == nil {
+		return id
+	}
+	var o struct{ ID string }
+	_ = json.Unmarshal(raw, &o)
+	return o.ID
 }
 
 // --- card form (browser agents) ---

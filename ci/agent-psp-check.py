@@ -20,6 +20,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 import uuid
@@ -331,6 +332,22 @@ def shop_stage(o, api, psp, key, ag, ch, card, br, fails):
             fails.append("shop-agent (UCP/ACP/MPP)")
             if p.stderr.strip():
                 print("    " + p.stderr.strip()[-300:])
+        # ADR-030 step 3: the network reports each of those authorisations as a commerce event, signed and pushed to the
+        # PSP (card-network may POST /network/events only), which ties it to the credential and shows it on the mandate
+        ev = []
+        for _ in range(15):
+            code, e = call("GET", f"{api}/v1/mandates/{m['mandateId']}/events", None, key)
+            ev = e.get("events") or []
+            if code == 200 and any(x.get("approved") and x.get("credentialRef") for x in ev):
+                break
+            time.sleep(2)
+        kinds = sorted({x.get("agentTransaction") for x in ev})
+        print(f"  agent-psp: commerce events from the network on the shop mandate: {len(ev)} "
+              f"(approved {sum(1 for x in ev if x.get('approved'))}, kinds {kinds})")
+        if not any(x.get("approved") and x.get("credentialRef") for x in ev):
+            fails.append("commerce events (ADR-030 step 3)")
+        if "MACHINE" not in kinds:
+            fails.append("MPP purchase as MACHINE")
     if o.shop_browser and o.scheme_api:
         code, c = call("POST", f"{api}/v1/mandates/{m['mandateId']}/credentials", {"merchant": "DIFME shop", "merchantId": "HYPERSWITCH", "amount": "25.00",
                                                                                    "channel": "browser"}, key)

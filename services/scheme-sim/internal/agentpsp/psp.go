@@ -655,6 +655,7 @@ type CredentialRequest struct {
 	Amount      string `json:"amount"`               // major units
 	Channel     string `json:"channel"`              // "api" (token + cryptogram) or "browser" (one-time 3-digit code for a card form)
 	ApprovalID  string `json:"approvalId,omitempty"` // the cardholder's approval of this purchase, when one was asked for
+	Machine     bool   `json:"-"`                    // a machine-to-machine charge (MPP): agentTransactionType MACHINE
 }
 
 // RequestCredential asks the network for one credential for this purchase. It comes back encrypted to the PSP and
@@ -713,9 +714,12 @@ func (p *PSP) requestCredential(m *Mandate, q CredentialRequest) (*Credential, e
 		return nil, err
 	}
 	ref := newID("tx_")
-	out, err := p.call("POST", "/vacp/v2/instructions/"+m.InstructionID+"/credentials", map[string]any{"client": cl, "clientReferenceId": ref,
-		"transactionData": map[string]any{"mandateReferenceData": map[string]string{"mandateId": m.vicMandateID(m.merchantIndex(q.Merchant))}, "merchantName": q.Merchant, "merchantId": q.MerchantID, "merchantUrl": q.MerchantURL, "transactionReferenceId": ref,
-			"transactionAmount": map[string]string{"transactionAmount": q.Amount, "transactionCurrencyCode": m.Currency}, "dynamicDataType": dt}})
+	td := map[string]any{"mandateReferenceData": map[string]string{"mandateId": m.vicMandateID(m.merchantIndex(q.Merchant))}, "merchantName": q.Merchant, "merchantId": q.MerchantID, "merchantUrl": q.MerchantURL, "transactionReferenceId": ref,
+		"transactionAmount": map[string]string{"transactionAmount": q.Amount, "transactionCurrencyCode": m.Currency}, "dynamicDataType": dt}
+	if q.Machine {
+		td["agentTransactionType"] = "MACHINE"
+	}
+	out, err := p.call("POST", "/vacp/v2/instructions/"+m.InstructionID+"/credentials", map[string]any{"client": cl, "clientReferenceId": ref, "transactionData": td})
 	var ne *netError
 	if errors.As(err, &ne) && ne.Reason == "STEP_UP_REQUIRED" {
 		p.mu.Lock()

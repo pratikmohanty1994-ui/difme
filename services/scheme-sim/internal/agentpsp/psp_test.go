@@ -27,8 +27,10 @@ import (
 
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/agentpsp"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/scheme"
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/shop"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/tokens"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/vic"
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/webbotauth"
 )
 
 const rp, origin = "difme.test", "https://agent-psp.difme.test"
@@ -204,6 +206,81 @@ func TestAgentPSP(t *testing.T) {
 	forged, _ := json.Marshal(map[string]any{"signedEvent": "eyJhbGciOiJQUzI1NiJ9." + b64u([]byte(`{"eventId":"x","instructionId":"`+m.InstructionID+`"}`)) + ".AAAA"})
 	if _, err := p.ReceiveEvent(forged); !errors.Is(err, agentpsp.ErrForbidden) {
 		t.Fatalf("a forged event was taken: %v", err)
+	}
+	// MPP (HTTP 402) with the card method: the shop's challenge names its encryption key; the PSP (Client Enabler) pays
+	// it inside the mandate and returns the Authorization header, the credential encrypted to the shop and bound to the
+	// challenge; the shop (Server Enabler) opens it and charges once
+	var charged []map[string]any
+	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api_keys/m1":
+			_ = json.NewEncoder(w).Encode(map[string]any{"api_key": "k"})
+		case "/payments":
+			var b map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&b)
+			charged = append(charged, b)
+			_ = json.NewEncoder(w).Encode(map[string]any{"status": "succeeded", "payment_id": "pay_1"})
+		}
+	}))
+	defer hs.Close()
+	sh := httptest.NewServer(shop.New(shop.Config{PublicURL: "http://shop.test", Name: "Shop", PSP: &shop.Hyperswitch{URL: hs.URL, AdminKey: "a", Merchant: "m1", HTTP: hs.Client()},
+		Verifier: &webbotauth.Verifier{Keys: func(string) (webbotauth.Key, bool) { return webbotauth.Key{}, false }}}).Handler())
+	defer sh.Close()
+	get := func(auth string) (int, http.Header) {
+		req, _ := http.NewRequest("GET", sh.URL+"/api/insights", nil)
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode, res.Header
+	}
+	st, hdr := get("")
+	if st != 402 || !strings.Contains(hdr.Get("WWW-Authenticate"), `method="card"`) {
+		t.Fatalf("402 challenge: %d %v", st, hdr)
+	}
+	mp, err := p.PayMPP(agentID, m.ID, hdr.Get("WWW-Authenticate"), "")
+	if err != nil {
+		t.Fatalf("MPP client enabler: %v", err)
+	}
+	if strings.Contains(mp.Authorization, "TAVV") {
+		t.Fatal("the agent sees the cryptogram")
+	}
+	st, hdr = get(mp.Authorization)
+	if st != 200 || hdr.Get("Payment-Receipt") == "" || len(charged) != 1 {
+		t.Fatalf("paid resource: %d receipt %q charges %d", st, hdr.Get("Payment-Receipt"), len(charged))
+	}
+	if b, _ := json.Marshal(charged[0]); !strings.Contains(string(b), "TAVV:") || charged[0]["amount"] != float64(2500) {
+		t.Fatalf("the shop charged the credential the network issued: %s", b)
+	}
+	if st, _ = get(mp.Authorization); st != 402 || len(charged) != 1 {
+		t.Fatalf("the same payment twice: %d, %d charges", st, len(charged))
+	}
+	// a credential made for one challenge does not pay another
+	_, hdr = get("")
+	other, err := p.PayMPP(agentID, m.ID, hdr.Get("WWW-Authenticate"), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, hdr2 := get("")
+	ch2, _ := agentpsp.ParseMPPChallenge(hdr2.Get("WWW-Authenticate"))
+	raw, _ := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(other.Authorization, "Payment "))
+	var cr map[string]any
+	_ = json.Unmarshal(raw, &cr)
+	cr["challenge"] = map[string]any{"id": ch2.ID}
+	moved, _ := json.Marshal(cr)
+	if st, _ = get("Payment " + b64u(moved)); st != 400 || len(charged) != 1 {
+		t.Fatalf("a credential moved to another challenge: %d, %d charges", st, len(charged))
+	}
+	if st, _ = get(other.Authorization); st != 200 || len(charged) != 2 {
+		t.Fatalf("second MPP payment: %d", st)
+	}
+	noKey := `Payment id="ch_x", realm="http://shop.test", method="card", intent="charge", request="` + b64u([]byte(`{"amount":"1.00","currency":"INR","recipient":"Shop"}`)) + `"`
+	if _, err := p.PayMPP(agentID, m.ID, noKey, ""); !errors.Is(err, agentpsp.ErrInvalidInput) {
+		t.Fatalf("a challenge without an encryption key: %v", err)
 	}
 	code, err := p.RequestCredential(agentID, m.ID, agentpsp.CredentialRequest{Merchant: "Shop", Amount: "40.00", Channel: "browser"})
 	if err != nil || len(code.Value) != 3 || code.Type != "DYNAMIC_CARD_SECURITY_CODE" {

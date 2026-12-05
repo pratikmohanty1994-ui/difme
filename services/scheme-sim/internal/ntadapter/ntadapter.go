@@ -325,10 +325,23 @@ func (a *Adapter) status(w http.ResponseWriter, r *http.Request) {
 
 // HSMUnwrap unwraps JWE content keys with the security module's RSA-OAEP key (label nts-jwe).
 func HSMUnwrap(hsmURL, label string) func([]byte) ([]byte, error) {
+	return hsmUnwrap(hsmURL+"/v1/rsa/decrypt", map[string]string{"key": label})
+}
+
+// HSMUnwrapAt unwraps through an entity's own path of the module (e.g. /v1/shop/decrypt), whose key is fixed there.
+func HSMUnwrapAt(hsmURL, path string) func([]byte) ([]byte, error) {
+	return hsmUnwrap(hsmURL+path, map[string]string{})
+}
+
+func hsmUnwrap(url string, body map[string]string) func([]byte) ([]byte, error) {
 	c := &http.Client{Timeout: 3 * time.Second}
 	return func(ek []byte) ([]byte, error) {
-		b, _ := json.Marshal(map[string]string{"key": label, "data": hex.EncodeToString(ek)})
-		r, err := c.Post(hsmURL+"/v1/rsa/decrypt", "application/json", bytes.NewReader(b))
+		q := map[string]string{"data": hex.EncodeToString(ek)}
+		for k, v := range body {
+			q[k] = v
+		}
+		b, _ := json.Marshal(q)
+		r, err := c.Post(url, "application/json", bytes.NewReader(b))
 		if err != nil {
 			return nil, err
 		}
