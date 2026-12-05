@@ -44,6 +44,7 @@ public final class MatchingEngine implements Agent {
     private final Long2LongHashMap slotOf;
 
     private long dropped, rejected;
+    private final Wire.Decoders dec = new Wire.Decoders();
     private final MessageHandler handler = this::onMessage;
 
     /** New scoring weights and latency cap, used from the next auction close on (operator settings). */
@@ -102,19 +103,20 @@ public final class MatchingEngine implements Agent {
 
     private void onMessage(int type, DirectBuffer b, int index, int length) {
         if (type == Wire.MSG_BID) {
-            long slot = slotOf.get(b.getLong(index + Wire.BID_AUCTION));
+            var bid = dec.bid.wrapAndApplyHeader(b, index, dec.header);
+            long slot = slotOf.get(bid.auctionId());
             if (slot < 0) { dropped++; return; }
-            int added = books[(int) slot].add(b.getInt(index + Wire.BID_NODE), b.getLong(index + Wire.BID_ASK),
-                    b.getDouble(index + Wire.BID_REPUTATION), b.getLong(index + Wire.BID_LATENCY));
+            int added = books[(int) slot].add(bid.nodeRef(), bid.askMinor(), bid.reputation(), bid.latencyMicros());
             if (added < 0) rejected++;
         } else if (type == Wire.MSG_OPEN) {
-            long id = b.getLong(index + Wire.OPEN_AUCTION);
+            var o = dec.open.wrapAndApplyHeader(b, index, dec.header);
+            long id = o.auctionId();
             if (slotOf.get(id) >= 0) { dropped++; return; }      // duplicate open
             if (freeTop == 0) { rejected++; return; }
             int s = free[--freeTop];
             auctionId[s] = id;
-            maxAcceptable[s] = b.getLong(index + Wire.OPEN_MAX);
-            closeAt[s] = clock.nanoTime() + b.getLong(index + Wire.OPEN_WINDOW);
+            maxAcceptable[s] = o.maxAcceptableMinor();
+            closeAt[s] = clock.nanoTime() + o.windowNanos();
             books[s].reset();
             active[s] = true;
             slotOf.put(id, s);

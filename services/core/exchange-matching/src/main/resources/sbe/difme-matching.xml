@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  DIFME matching path (ADR-018, ADR-032): the messages on the Aeron stream into the matching engine and on its intake
+  ring. Codecs are generated at build time by real-logic sbe-tool (Apache-2.0) into dev.difme.exchange.sbe. Every
+  message is the standard 8-byte SBE header followed by its fixed block; little-endian on the wire. Additive changes
+  only (new templates, or new fields at the end of a block with sinceVersion); a reader refuses a schemaId it does not
+  know and any block shorter than its own.
+-->
+<sbe:messageSchema xmlns:sbe="http://fixprotocol.io/2016/sbe"
+                   package="dev.difme.exchange.sbe"
+                   id="18"
+                   version="1"
+                   semanticVersion="1.0"
+                   description="DIFME OME matching engine intake"
+                   byteOrder="littleEndian">
+  <types>
+    <composite name="messageHeader" description="Message identifiers and length of message root">
+      <type name="blockLength" primitiveType="uint16"/>
+      <type name="templateId" primitiveType="uint16"/>
+      <type name="schemaId" primitiveType="uint16"/>
+      <type name="version" primitiveType="uint16"/>
+    </composite>
+  </types>
+
+  <!-- SBBA sealed-bid auction (ADR-020) -->
+  <sbe:message name="OpenAuction" id="1" description="Opens a sealed-bid auction; the window starts when the engine sees it">
+    <field name="auctionId" id="1" type="int64"/>
+    <field name="maxAcceptableMinor" id="2" type="int64" description="The buyer's maximum price (minor units)"/>
+    <field name="windowNanos" id="3" type="int64"/>
+  </sbe:message>
+
+  <sbe:message name="Bid" id="2" description="One partner's sealed bid, admitted by BidAdmission">
+    <field name="auctionId" id="1" type="int64"/>
+    <field name="askMinor" id="2" type="int64"/>
+    <field name="latencyMicros" id="3" type="int64"/>
+    <field name="reputation" id="4" type="double"/>
+    <field name="nodeRef" id="5" type="int32"/>
+  </sbe:message>
+</sbe:messageSchema>

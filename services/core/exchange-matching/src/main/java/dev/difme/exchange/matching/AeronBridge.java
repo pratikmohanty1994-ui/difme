@@ -12,7 +12,8 @@ import org.agrona.concurrent.ringbuffer.RingBuffer;
  * thread ({@code new CompositeAgent(bridge, engine)}): then the engine still has a single writer and nothing is shared
  * between threads but the ring. A full ring stops the poll (ABORT) and the message is read again on the next duty
  * cycle, so back pressure reaches the publishers through Aeron's flow control instead of dropping bids. Messages
- * that are not a well-formed OPEN or BID are counted and skipped.
+ * that are not a well-formed SBE OpenAuction or Bid of this schema ({@link Wire#templateOf}) are counted and skipped;
+ * the rest are copied onto the ring unchanged, with their template id as the ring's message type.
  */
 public final class AeronBridge implements Agent {
     private final Subscription subscription;
@@ -43,13 +44,12 @@ public final class AeronBridge implements Agent {
     }
 
     private ControlledFragmentHandler.Action onFragment(DirectBuffer buffer, int offset, int length, Header header) {
-        int body = length - Wire.FRAME_BODY;
-        int type = body < 0 ? 0 : buffer.getInt(offset + Wire.FRAME_TYPE);
-        if (!(type == Wire.MSG_OPEN && body == Wire.OPEN_LENGTH) && !(type == Wire.MSG_BID && body == Wire.BID_LENGTH)) {
+        int template = Wire.templateOf(buffer, offset, length);
+        if (template == 0) {
             malformed++;
             return ControlledFragmentHandler.Action.CONTINUE;
         }
-        return ring.write(type, buffer, offset + Wire.FRAME_BODY, body)
+        return ring.write(template, buffer, offset, length)
                 ? ControlledFragmentHandler.Action.CONTINUE : ControlledFragmentHandler.Action.ABORT;
     }
 }

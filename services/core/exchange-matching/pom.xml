@@ -19,6 +19,55 @@
     <!-- 1.54.0: the release Artio 0.187 (the FIX gateway, ADR-032) is built on; it uses Agrona 2.7.0 as above -->
     <dependency><groupId>io.aeron</groupId><artifactId>aeron-client</artifactId><version>1.54.0</version></dependency>
     <dependency><groupId>io.aeron</groupId><artifactId>aeron-driver</artifactId><version>1.54.0</version></dependency>
+    <!-- SBE codegen only (Apache-2.0): the generated codecs need nothing but Agrona at run time -->
+    <dependency><groupId>uk.co.real-logic</groupId><artifactId>sbe-tool</artifactId><version>1.41.0</version><scope>provided</scope></dependency>
     <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><scope>test</scope></dependency>
   </dependencies>
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>exec-maven-plugin</artifactId>
+        <version>3.5.1</version>
+        <executions>
+          <execution>
+            <id>generate-sbe-codecs</id>
+            <phase>generate-sources</phase>
+            <goals><goal>exec</goal></goals>
+            <configuration>
+              <!-- forked JVM: Agrona needs jdk.internal.misc exported; compile scope puts the provided sbe-tool on it -->
+              <executable>java</executable>
+              <classpathScope>compile</classpathScope>
+              <arguments>
+                <argument>--add-exports</argument>
+                <argument>java.base/jdk.internal.misc=ALL-UNNAMED</argument>
+                <argument>-Dsbe.output.dir=${project.build.directory}/generated-sources/sbe</argument>
+                <argument>-Dsbe.target.language=Java</argument>
+                <argument>-Dsbe.validation.stop.on.error=true</argument>
+                <argument>-Dsbe.validation.warnings.fatal=true</argument>
+                <argument>-Dsbe.java.generate.interfaces=false</argument>
+                <argument>-classpath</argument>
+                <classpath/>
+                <argument>uk.co.real_logic.sbe.SbeTool</argument>
+                <argument>${project.basedir}/src/main/resources/sbe/difme-matching.xml</argument>
+              </arguments>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>build-helper-maven-plugin</artifactId>
+        <version>3.6.1</version>
+        <executions>
+          <execution>
+            <id>add-sbe-codecs</id>
+            <phase>generate-sources</phase>
+            <goals><goal>add-source</goal></goals>
+            <configuration><sources><source>${project.build.directory}/generated-sources/sbe</source></sources></configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
 </project>

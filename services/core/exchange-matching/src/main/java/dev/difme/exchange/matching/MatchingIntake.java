@@ -9,10 +9,12 @@ import org.agrona.concurrent.ringbuffer.RingBufferDescriptor;
 /**
  * Producer side: any number of request threads publish auction opens and bids into one off-heap ring. Uses the
  * ring's claim/commit API, so each record is written in place in shared memory (zero copy, no locks, no garbage).
- * A {@code false} return is backpressure: the ring is full and the caller should shed or retry.
+ * Each record is one SBE message ({@link Wire}), the ring's message type its template id. A {@code false} return is
+ * backpressure: the ring is full and the caller should shed or retry.
  */
 public final class MatchingIntake implements Intake {
     private final RingBuffer ring;
+    private final ThreadLocal<Wire.Encoders> encoders = ThreadLocal.withInitial(Wire.Encoders::new);
 
     public MatchingIntake(RingBuffer ring) {
         this.ring = ring;
@@ -28,10 +30,7 @@ public final class MatchingIntake implements Intake {
     public boolean open(long auctionId, long maxAcceptableMinor, long windowNanos) {
         int index = ring.tryClaim(Wire.MSG_OPEN, Wire.OPEN_LENGTH);
         if (index <= 0) return false;
-        var b = ring.buffer();
-        b.putLong(index + Wire.OPEN_AUCTION, auctionId);
-        b.putLong(index + Wire.OPEN_MAX, maxAcceptableMinor);
-        b.putLong(index + Wire.OPEN_WINDOW, windowNanos);
+        encoders.get().open(ring.buffer(), index, auctionId, maxAcceptableMinor, windowNanos);
         ring.commit(index);
         return true;
     }
@@ -40,12 +39,7 @@ public final class MatchingIntake implements Intake {
     public boolean bid(long auctionId, int nodeRef, long askMinor, double reputation, long latencyMicros) {
         int index = ring.tryClaim(Wire.MSG_BID, Wire.BID_LENGTH);
         if (index <= 0) return false;
-        var b = ring.buffer();
-        b.putLong(index + Wire.BID_AUCTION, auctionId);
-        b.putLong(index + Wire.BID_ASK, askMinor);
-        b.putLong(index + Wire.BID_LATENCY, latencyMicros);
-        b.putDouble(index + Wire.BID_REPUTATION, reputation);
-        b.putInt(index + Wire.BID_NODE, nodeRef);
+        encoders.get().bid(ring.buffer(), index, auctionId, nodeRef, askMinor, reputation, latencyMicros);
         ring.commit(index);
         return true;
     }

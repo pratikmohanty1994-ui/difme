@@ -136,11 +136,11 @@ class AeronTransportTest {
         CompositeAgent agent = new CompositeAgent(bridge, engine);
         AeronIntake intake = new AeronIntake(pub);
         awaitConnected(intake);
-        UnsafeBuffer junk = new UnsafeBuffer(new byte[16]);
-        junk.putInt(0, Wire.MSG_BID);                       // a BID type with a short body
-        while (pub.offer(junk, 0, 16) < 0) Thread.onSpinWait();
-        junk.putInt(0, 99);                                 // an unknown type
-        while (pub.offer(junk, 0, 16) < 0) Thread.onSpinWait();
+        UnsafeBuffer junk = new UnsafeBuffer(new byte[64]);
+        new Wire.Encoders().bid(junk, 0, 3, 1, 50_000, 90, 1_000);
+        while (pub.offer(junk, 0, Wire.BID_LENGTH - 4) < 0) Thread.onSpinWait();   // an SBE Bid cut short
+        junk.putShort(4, (short) 99);                                               // another schema's id
+        while (pub.offer(junk, 0, Wire.BID_LENGTH) < 0) Thread.onSpinWait();
         assertTrue(intake.open(3, 100_000, 50_000_000L));
         assertTrue(intake.bid(3, 1, 50_000, 90, 1_000));
         runUntil(agent, () -> engine.openAuctions() == 1 && ring.size() == 0
