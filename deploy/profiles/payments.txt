@@ -5,6 +5,7 @@ yugabytedb
 db-init
 temporal
 flagd
+exchange-engine
 core-services
 discountai-pwa
 postgres-docdb

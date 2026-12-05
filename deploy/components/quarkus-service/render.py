@@ -61,6 +61,18 @@ def manifests(s: dict) -> list[dict]:
     if s.get("fix"):
         env.append({"name": "DIFME_EXCHANGE_FIX_PORT", "value": str(s["fix"])})
         container["ports"].append({"name": "tcp-fix", "containerPort": s["fix"]})
+    # Matching cluster (ADR-032 step 3): opens and bids go through the clustered engine (exchange-engine StatefulSet)
+    # over UDP; the members reach this pod's egress at its own IP.
+    if s.get("engine"):
+        members = ",".join(f"{i}=exchange-engine-{i}.exchange-engine.core-platform.svc:9010"
+                           for i in range(int(s["engine"])))
+        env.extend([
+            {"name": "POD_IP", "valueFrom": {"fieldRef": {"fieldPath": "status.podIP"}}},
+            {"name": "DIFME_EXCHANGE_TRANSPORT", "value": "cluster"},
+            {"name": "DIFME_EXCHANGE_CLUSTER_INGRESS_ENDPOINTS", "value": members},
+            {"name": "DIFME_EXCHANGE_CLUSTER_EGRESS_ENDPOINT", "value": "$(POD_IP):9020"},
+        ])
+        container["ports"].append({"name": "udp-egress", "containerPort": 9020, "protocol": "UDP"})
     if mounts:
         container["volumeMounts"] = mounts
     # No service-link env (KUBERNETES-style <SVC>_PORT=tcp://...): our services resolve by DNS, and those variables

@@ -446,6 +446,9 @@ spec:
           containerPort: 9000
         - name: tcp-fix
           containerPort: 9878
+        - name: udp-egress
+          containerPort: 9020
+          protocol: UDP
         env:
         - name: QUARKUS_HTTP_PORT
           value: '8089'
@@ -459,6 +462,16 @@ spec:
           value: jdbc:postgresql://yb-tservers.database-tier.svc:5433/difme
         - name: DIFME_EXCHANGE_FIX_PORT
           value: '9878'
+        - name: POD_IP
+          valueFrom:
+            fieldRef:
+              fieldPath: status.podIP
+        - name: DIFME_EXCHANGE_TRANSPORT
+          value: cluster
+        - name: DIFME_EXCHANGE_CLUSTER_INGRESS_ENDPOINTS
+          value: 0=exchange-engine-0.exchange-engine.core-platform.svc:9010
+        - name: DIFME_EXCHANGE_CLUSTER_EGRESS_ENDPOINT
+          value: $(POD_IP):9020
         readinessProbe:
           httpGet:
             path: /q/health/ready

@@ -1,0 +1,64 @@
+# The matching cluster (ADR-032 step 3, ADR-033): the sealed-bid engine as an Aeron Cluster service, one process per
+# member (media driver, archive, consensus module, ClusteredMatching), its Raft log and snapshots on the member's own
+# volume. exchange-svc is its client over UDP (services.yaml `engine:`; DIFME_EXCHANGE_TRANSPORT=cluster). One member
+# in the dev cluster; production runs 3 (a majority holds every bid before the engine acts) and sets DIFME_ENGINE_HOSTS
+# to all three. Same image as exchange-svc: the engine's classes and Aeron are in its lib/main.
+apiVersion: v1
+kind: Service
+metadata: { name: exchange-engine, labels: { app: exchange-engine } }
+spec:
+  clusterIP: None                     # stable per-member DNS: exchange-engine-<n>.exchange-engine.core-platform.svc
+  publishNotReadyAddresses: true      # members must find each other before any of them is ready (election)
+  selector: { app: exchange-engine }
+  ports:
+    - { name: udp-ingress, port: 9010, protocol: UDP }
+    - { name: udp-consensus, port: 9011, protocol: UDP }
+    - { name: udp-log, port: 9012, protocol: UDP }
+    - { name: udp-archive, port: 9014, protocol: UDP }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: exchange-engine }
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: { name: exchange-engine, labels: { app: exchange-engine } }
+spec:
+  serviceName: exchange-engine
+  replicas: 1
+  podManagementPolicy: Parallel       # members start together and elect; ordered start would wait on readiness
+  selector: { matchLabels: { app: exchange-engine } }
+  template:
+    metadata:
+      labels: { app: exchange-engine, version: stable, difme/team: exchange, business.metric: exchange-matching }
+    spec:
+      serviceAccountName: exchange-engine
+      enableServiceLinks: false
+      securityContext: { fsGroup: 185 }   # the image's user writes the member's volume
+      containers:
+        - name: engine
+          image: ghcr.io/pratikmohanty1994-ui/difme-exchange-svc:0.1.0
+          command: [java]
+          args: [-XX:+UseCompactObjectHeaders, -XX:MaxRAMPercentage=50, -XX:MaxDirectMemorySize=48m, -XX:+UseG1GC,
+                 -XX:MaxGCPauseMillis=10, -Xss512k, -XX:+ExitOnOutOfMemoryError,
+                 --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED, --add-opens=java.base/sun.nio.ch=ALL-UNNAMED,
+                 -cp, "/deployments/lib/main/*", dev.difme.exchange.matching.EngineNode]
+          env:
+            - { name: DIFME_ENGINE_HOSTS, value: exchange-engine-0.exchange-engine.core-platform.svc }
+            - { name: DIFME_ENGINE_DIR, value: /var/lib/difme-engine }
+            - { name: DIFME_ENGINE_PACKS, value: "9" }
+            - { name: DIFME_ENGINE_MAX_AUCTIONS, value: "1024" }
+            - { name: DIFME_ENGINE_BIDS_PER_AUCTION, value: "256" }
+          ports:
+            - { name: udp-ingress, containerPort: 9010, protocol: UDP }
+            - { name: udp-consensus, containerPort: 9011, protocol: UDP }
+            - { name: udp-log, containerPort: 9012, protocol: UDP }
+            - { name: udp-archive, containerPort: 9014, protocol: UDP }
+          # UDP only, so the probe is the process: the member's mark file is written once the consensus module runs
+          readinessProbe: { exec: { command: [sh, -c, "test -f /var/lib/difme-engine/cluster/cluster-mark.dat"] }, periodSeconds: 5 }
+          resources: { requests: { cpu: 50m, memory: 256Mi }, limits: { memory: 256Mi } }
+          volumeMounts: [{ name: data, mountPath: /var/lib/difme-engine }, { name: tmp, mountPath: /tmp }]
+      volumes: [{ name: tmp, emptyDir: { sizeLimit: 16Mi } }]   # read-only root filesystem (kyverno mutate-defaults)
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec: { accessModes: [ReadWriteOnce], resources: { requests: { storage: 2Gi } } }

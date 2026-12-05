@@ -1299,6 +1299,23 @@ over HTTP/JSON (`POST /v1/exchange/auctions/{id}/bids`). Owner: buying partners 
    gateway and exchange-svc its clients over UDP; for a deterministic replay the engine takes the cluster's time instead
    of the host clock, and the window close becomes a cluster timer. The auction state outside the engine (terms,
    contexts, mandates, evidence) stays in exchange-svc's state store until it moves into the clustered service.
+   **Built 2026-12-05** (code and tests; first cluster run pending). `ClusteredMatching` (exchange-matching) is the
+   engine as a clustered service: opens, bids and retunes arrive through the Raft log (SBE v2 adds the pack index, so
+   one service ranks every pack with its own weights), the window runs on cluster time and closes on a cluster timer
+   (correlation id = auction id), and the full ranking leaves as SBE `AuctionClosed` on egress. Snapshots hold each
+   pack's weights and every open auction with its bids in arrival order (the timers are in the consensus module's
+   snapshot), so state = snapshot + replay. exchange-svc is a client (`difme.exchange.transport=cluster`): one
+   AeronCluster client with a shared ingress, `ClusterIntake` per pack (written in place after the session header,
+   safe from many request threads, FIX quotes included since they pass the same `BidAdmission`), `ClusterEgress`
+   (polls the egress, keeps the session alive, hands each close to the same handler the in-process engine uses), and
+   every pack retuned through the log on connect. `EngineNode` runs a member (driver, archive, consensus module,
+   service; snapshot every 10 minutes); deployed as the `exchange-engine` StatefulSet (1 member in dev, 3 in
+   production) from the exchange-svc image. Tests: `ClusteredMatchingTest` (a real member on disk: the close equals
+   the kernel's ranking; after a restart the book comes back from the log alone, and from a snapshot plus the log after
+   it; two packs and four publishing threads through ClusterIntake / ClusterEgress), `ClusterFailoverTest` (three
+   members, the leader killed mid-auction, the elected follower closes it with the same ranking), and
+   `ClusterTransportTest` (exchange-svc's auction on a real member: the in-process engine's award and evidence).
+   Open: the first cluster run with `exchange-engine`; archive retention (purging log older than the last snapshot).
 
 **Not changed:** the auction itself (`BidBook` scoring, 50 ms window, hot backups), the evidence chain, payments.
 

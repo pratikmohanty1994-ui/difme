@@ -21,6 +21,7 @@ yugabytedb
 db-init
 temporal
 flagd
+exchange-engine
 core-services
 discountai-pwa
 quinn-hub

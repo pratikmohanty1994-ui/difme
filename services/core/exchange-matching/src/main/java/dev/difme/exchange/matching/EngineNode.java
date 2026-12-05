@@ -29,7 +29,10 @@ import org.agrona.concurrent.ShutdownSignalBarrier;
  * <p>Environment for {@link #main}: {@code DIFME_ENGINE_HOSTS} (members' host names in member-id order, comma
  * separated), {@code DIFME_ENGINE_MEMBER_ID} (default: the ordinal at the end of the host name, as a StatefulSet
  * names its pods), {@code DIFME_ENGINE_DIR}, {@code DIFME_ENGINE_PACKS} (number of vertical packs, default 9),
- * {@code DIFME_ENGINE_MAX_AUCTIONS} (default 4096), {@code DIFME_ENGINE_BIDS_PER_AUCTION} (default 256).
+ * {@code DIFME_ENGINE_MAX_AUCTIONS} (default 4096), {@code DIFME_ENGINE_BIDS_PER_AUCTION} (default 256),
+ * {@code DIFME_ENGINE_SNAPSHOT_MINUTES} (default 10: each member asks for a snapshot this often; only the leader's
+ * request is acted on, and it snapshots every member at the same log position, so a restart replays at most that
+ * much log).
  */
 public final class EngineNode implements AutoCloseable {
     public static final int INGRESS = 9010, CONSENSUS = 9011, LOG = 9012, ARCHIVE = 9014;
@@ -128,9 +131,29 @@ public final class EngineNode implements AutoCloseable {
                 Integer.parseInt(env.getOrDefault("DIFME_ENGINE_PACKS", "9")),
                 Integer.parseInt(env.getOrDefault("DIFME_ENGINE_MAX_AUCTIONS", "4096")),
                 Integer.parseInt(env.getOrDefault("DIFME_ENGINE_BIDS_PER_AUCTION", "256")), 0);
-        try (EngineNode n = launch(c)) {
+        // the barrier is closed last: it releases the signal handler once the member has shut down
+        long every = Long.parseLong(env.getOrDefault("DIFME_ENGINE_SNAPSHOT_MINUTES", "10"));
+        var snapshots = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "engine-snapshot");
+            t.setDaemon(true);
+            return t;
+        });
+        try (ShutdownSignalBarrier barrier = new ShutdownSignalBarrier(); EngineNode n = launch(c)) {
             System.out.printf("matching cluster member %d of %s up (ingress %s)%n", member, hosts, c.ingressEndpoints());
-            new ShutdownSignalBarrier().await();
+            if (every > 0) {
+                java.io.File clusterDir = c.dir().resolve("cluster").toFile();
+                var quiet = new java.io.PrintStream(java.io.OutputStream.nullOutputStream());
+                snapshots.scheduleWithFixedDelay(() -> {
+                    try {
+                        if (io.aeron.cluster.ClusterTool.snapshot(clusterDir, quiet)) System.out.println("snapshot taken");
+                    } catch (RuntimeException e) {
+                        System.out.println("snapshot not taken: " + e.getMessage());
+                    }
+                }, every, every, java.util.concurrent.TimeUnit.MINUTES);
+            }
+            barrier.await();
+        } finally {
+            snapshots.shutdownNow();
         }
     }
 }

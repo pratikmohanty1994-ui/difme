@@ -45,6 +45,7 @@ components:
   - { name: db-init,           ns: database-tier,   kind: path, profile: core, wave: -1, pdf: "8" }
   - { name: temporal,          ns: temporal,        kind: helm, profile: core, wave: 0,  pdf: "6.1", repo: https://go.temporal.io/helm-charts, chart: temporal, version: 0.62.0 }
   - { name: flagd,             ns: core-platform,   kind: path, profile: core, wave: 0,  pdf: "6.3" }
+  - { name: exchange-engine,   ns: core-platform,   kind: path, profile: core, wave: 0,  pdf: "5.3" }   # matching cluster (ADR-032 step 3): exchange-svc's engine
   - { name: core-services,     ns: core-platform,   kind: path, profile: core, wave: 1,  pdf: "5.3" }
   - { name: discountai-pwa,    ns: core-platform,   kind: path, profile: core, wave: 2,  pdf: "ADR-020" }   # ShopBot / Buying Partner / Exchange OME PWAs
 
