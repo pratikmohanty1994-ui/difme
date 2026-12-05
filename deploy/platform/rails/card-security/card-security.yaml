@@ -29,7 +29,7 @@ spec:
             - { name: HSM_TEE_SVN, value: "1" }          # emulated TEE: the measurement registered in Trustee (dev)
             - { name: HSM_TMPFS, value: /run/hsm }
             - { name: HSM_BOOTSTRAP_OPENBAO, value: "http://openbao.security.svc:8200" }
-            - { name: HSM_BOOTSTRAP_KEYS, value: "card-index=AES/M7;card-vault=AES/D0;cvk=CVK;dcvv2=CVK;zpk=ZPK;pvk=PVK;imk-ac=MK-AC;imk-smi=MK-SMI;imk-smc=MK-SMC;imk-cvc3=MK-CVC3;imk-dcvv=MK-AC;tak=TAK;aes-pin=AES/P0;aes-mac=AES/M7;acs-hmac=AES/M7;acs-sign=RSA;issuer-rsa=RSA-EMV/1408;perso-kek=ZMK;ilp-difme=AES/M7;kex-rsa=RSA-ENC" }
+            - { name: HSM_BOOTSTRAP_KEYS, value: "card-index=AES/M7;card-vault=AES/D0;cvk=CVK;dcvv2=CVK;zpk=ZPK;pvk=PVK;imk-ac=MK-AC;imk-smi=MK-SMI;imk-smc=MK-SMC;imk-cvc3=MK-CVC3;imk-dcvv=MK-AC;tak=TAK;aes-pin=AES/P0;aes-mac=AES/M7;acs-hmac=AES/M7;acs-sign=RSA;issuer-rsa=RSA-EMV/1408;perso-kek=ZMK;kex-rsa=RSA-ENC" }
             # The issuer's module (ADR-031): the card network's keys (scheme CA, EMV CA, agent credentials, token JWE, the
             # acquirer zone keys) are in hsm-network (hsm-entities.yaml). Keys that may leave: the bureau KEK RSA-OAEP to
             # the card device's module; the CVK and the issuer zone PIN key only under the ZMK the network sent to
@@ -192,9 +192,7 @@ spec:
     # the issuer's side only (ADR-031): the ACS and the issuer host; the network (scheme-sim, the DS) has its own module
     - from: [{ source: { principals: ["difme.local/ns/rails/sa/acs", "difme.local/ns/rails/sa/card-issuer"] } }]
       to: [{ operation: { notPaths: ["/v1/ilp/*", "/v1/ca/*", "/v1/vic/*", "/v1/agent-psp/*", "/v1/partner-agent/*"] } }]
-    # the agent PSP, the partner agents and the other bank's connector have their own security modules (hsm-entities.yaml)
-    - from: [{ source: { principals: ["difme.local/ns/rails/sa/ph-ee-connector-mojaloop"] } }]
-      to: [{ operation: { methods: ["POST"], paths: ["/v1/ilp/difme/hmac"] } }]
+    # the agent PSP, the partner agents and both banks' Mojaloop connectors have their own security modules (hsm-entities.yaml)
     # key exchange to other entities' modules (HSM_EXPORTABLE): pos-sim fetches the bureau KEK for the card device
     - from: [{ source: { principals: ["difme.local/ns/rails/sa/pos-sim"] } }]
       to: [{ operation: { methods: ["POST"], paths: ["/v1/keys/export"] } }]

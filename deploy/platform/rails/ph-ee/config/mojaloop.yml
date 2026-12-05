@@ -5,8 +5,9 @@ zeebe:
     contactpoint: "${FLUXNOVA_ENGINE_URL}"
 connector:
   # Keys only in the emulated TEE: the ILP fulfilment HMAC is computed by the security module with key ilp-difme
-  # (services/hsm, /v1/ilp/difme/hmac); the connector holds no secret. Blank so upstream's public default can't apply.
-  hsm-url: "http://hsm.rails.svc:8700"
+  # (services/hsm, /v1/ilp/difme/hmac) in DIFME's FSP module hsm-difmefsp (ADR-031: not the issuer's module); the
+  # connector holds no secret. Blank so upstream's public default can't apply.
+  hsm-url: "http://hsm-difmefsp.rails.svc:8700"
   ilp-institution: difme
   ilp-secret: ""
 switch:

@@ -218,6 +218,76 @@ spec:
     - from: [{ source: { principals: ["difme.local/ns/rails/sa/rails-waypoint"] } }]
       to: [{ operation: { ports: ["8700"] } }]
 ---
+# DIFME's own Mojaloop connector (PH-EE connector-mojaloop): its ILP fulfilment key, apart from the issuer's module
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: hsm-difmefsp }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: hsm-difmefsp, labels: { app: hsm-difmefsp } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: hsm-difmefsp } }
+  template:
+    metadata: { labels: { app: hsm-difmefsp, difme/team: rails, business.metric: security-module } }
+    spec:
+      serviceAccountName: hsm-difmefsp
+      securityContext: { runAsNonRoot: true, runAsUser: 185, runAsGroup: 185, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: hsm
+          image: ghcr.io/pratikmohanty1994-ui/difme-hsm:0.1.0
+          env:
+            - { name: HSM_KBS_URL, value: "http://trustee-kbs.security.svc:8080" }
+            - { name: HSM_KBS_PREFIX, value: "difme/hsm-difmefsp" }
+            - { name: HSM_TEE_SVN, value: "10" }          # emulated TEE: this instance's measurement registered in Trustee (dev)
+            - { name: HSM_TMPFS, value: /run/hsm }
+            - { name: HSM_BOOTSTRAP_OPENBAO, value: "http://openbao.security.svc:8200" }
+            - { name: HSM_BOOTSTRAP_ROLE, value: "hsm-difmefsp-bootstrap" }
+            - { name: HSM_BOOTSTRAP_KEYS, value: "ilp-difme=AES/M7" }
+            - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70 -XX:+DisableAttachMechanism -XX:-CreateCoredumpOnCrash" }
+          ports: [{ name: http, containerPort: 8700 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8700 }, periodSeconds: 10 }
+          volumeMounts:
+            - { name: run, mountPath: /run/hsm }
+            - { name: tmp, mountPath: /tmp }
+            - { name: openbao-token, mountPath: /var/run/secrets/openbao, readOnly: true }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 10m, memory: 96Mi }, limits: { memory: 192Mi } }
+      volumes:
+        - { name: run, emptyDir: { medium: Memory, sizeLimit: 1Mi } }   # LMK never on disk
+        - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 16Mi } }
+        - name: openbao-token   # used only on the first start (create-only role hsm-difmefsp-bootstrap)
+          projected: { sources: [{ serviceAccountToken: { audience: vault, expirationSeconds: 600, path: token } }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: hsm-difmefsp, labels: { istio.io/use-waypoint: rails-waypoint } }
+spec:
+  selector: { app: hsm-difmefsp }
+  ports: [{ name: http, port: 8700 }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: hsm-difmefsp-callers }
+spec:
+  targetRefs: [{ kind: Service, group: "", name: hsm-difmefsp }]
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/rails/sa/ph-ee-connector-mojaloop"] } }]
+      to: [{ operation: { methods: ["POST"], paths: ["/v1/ilp/difme/hmac"] } }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: hsm-difmefsp-pods }
+spec:
+  selector: { matchLabels: { app: hsm-difmefsp } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/rails/sa/rails-waypoint"] } }]
+      to: [{ operation: { ports: ["8700"] } }]
+---
 # the acquirer (ADR-026/031): the terminals' AES DUKPT base key, and its copy of the zone PIN key (imported RSA-wrapped
 # from the network's module by iso-adapter at start; runtime only, so re-imported after a restart)
 apiVersion: v1

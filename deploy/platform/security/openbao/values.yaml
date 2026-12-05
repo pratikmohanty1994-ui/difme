@@ -218,6 +218,23 @@ server:
               token_ttl = "5m"
             }
           }
+          # ADR-031: the difmefsp entity's own security module (hsm-difmefsp): creates difme/hsm-difmefsp/* once, nothing else.
+          request "hsm-difmefsp-bootstrap-policy" {
+            operation = "update"
+            path = "sys/policies/acl/hsm-difmefsp-bootstrap"
+            data = { policy = "path \"kbs/difme/hsm-difmefsp/*\" { capabilities = [\"create\"] }" }
+          }
+          request "hsm-difmefsp-bootstrap-role" {
+            operation = "update"
+            path = "auth/kubernetes/role/hsm-difmefsp-bootstrap"
+            data = {
+              bound_service_account_names = ["hsm-difmefsp"]
+              bound_service_account_namespaces = ["rails"]
+              audience = "vault"
+              token_policies = ["hsm-difmefsp-bootstrap"]
+              token_ttl = "5m"
+            }
+          }
           # ADR-031: the issuervault entity's own security module (hsm-issuervault): creates difme/hsm-issuervault/* once, nothing else.
           request "hsm-issuervault-bootstrap-policy" {
             operation = "update"

@@ -1258,7 +1258,9 @@ by the network's EMV CA over the issuer's public key only (`/v1/emv-ca/issuer-ce
 RSA private key never leaves its module. The shared hsm no longer serves the network (its caller policy drops
 scheme-sim, ds, iso-adapter), and the card-issuer's key-exchange paths are closed to everyone except scheme-sim. Tests:
 `NetworkIssuerSplitTest` (two modules end to end), `keyexchange_test.go` (card-issuer), `issuerkeys_test.go`
-(scheme-sim). Still shared: DIFME's own Mojaloop connector with the issuer module. **Dynamic key exchange for transport keys (built 2026-12-05, owner approved):** the
+(scheme-sim). DIFME's own Mojaloop connector has its own module too (`hsm-difmefsp`, sample TEE svn 10, key
+`ilp-difme`, callable only by `ph-ee-connector-mojaloop` on `/v1/ilp/difme/hmac`), so the shared hsm is now the issuer's
+module alone and rule 3 holds for every entity in DIFME. **Dynamic key exchange for transport keys (built 2026-12-05, owner approved):** the
 acquirer ↔ network ISO 8583 link no longer copies a fixed zone PIN key between modules. The network's module sends the
 acquirer's module a zone master key (`zmk-acq`) once, RSA-OAEP to its `kex-rsa` key; after that, iso-adapter asks for
 a new zone PIN key with 0800, field 70 = 161 (at sign-on and every `KEY_CHANGE_MINUTES`, 60). scheme-sim has its

@@ -298,6 +298,34 @@
  {
   "block": "key-release",
   "data": {
+   "policy": "path \"kbs/difme/hsm-difmefsp/*\" { capabilities = [\"create\"] }"
+  },
+  "name": "hsm-difmefsp-bootstrap-policy",
+  "operation": "update",
+  "path": "sys/policies/acl/hsm-difmefsp-bootstrap"
+ },
+ {
+  "block": "key-release",
+  "data": {
+   "audience": "vault",
+   "bound_service_account_names": [
+    "hsm-difmefsp"
+   ],
+   "bound_service_account_namespaces": [
+    "rails"
+   ],
+   "token_policies": [
+    "hsm-difmefsp-bootstrap"
+   ],
+   "token_ttl": "5m"
+  },
+  "name": "hsm-difmefsp-bootstrap-role",
+  "operation": "update",
+  "path": "auth/kubernetes/role/hsm-difmefsp-bootstrap"
+ },
+ {
+  "block": "key-release",
+  "data": {
    "policy": "path \"kbs/difme/hsm-issuervault/*\" { capabilities = [\"create\"] }"
   },
   "name": "hsm-issuervault-bootstrap-policy",

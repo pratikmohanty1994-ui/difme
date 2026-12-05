@@ -117,7 +117,7 @@ spec:
           # Each workload's measurement (sample TEE svn in development); resource-policy.rego releases difme/<workload>/*
           # only to its own measurement (per-resource separation).
           # 3-5: the per-entity security modules (ADR-031: agent PSP, partner agents, the other bank's connector)
-          env: [{ name: HSM_MEASUREMENT, value: "1" }, { name: NOTARY_MEASUREMENT, value: "2" }, { name: ENTITY_HSM_MEASUREMENTS, value: '"3","4","5","6","7","8","9"' }]
+          env: [{ name: HSM_MEASUREMENT, value: "1" }, { name: NOTARY_MEASUREMENT, value: "2" }, { name: ENTITY_HSM_MEASUREMENTS, value: '"3","4","5","6","7","8","9","10"' }]
           command: [sh, -c]
           args:
             - |
@@ -169,5 +169,5 @@ spec:
                                       "difme.local/ns/rails/sa/hsm-agentpsp", "difme.local/ns/rails/sa/hsm-partneragent",
                                       "difme.local/ns/rails/sa/hsm-payeefsp", "difme.local/ns/rails/sa/hsm-acquirer",
                                       "difme.local/ns/rails/sa/hsm-possim", "difme.local/ns/rails/sa/hsm-issuervault",
-                                      "difme.local/ns/rails/sa/hsm-network"] } }]
+                                      "difme.local/ns/rails/sa/hsm-network", "difme.local/ns/rails/sa/hsm-difmefsp"] } }]
       to: [{ operation: { ports: ["8080"] } }]
