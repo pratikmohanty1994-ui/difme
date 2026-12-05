@@ -204,8 +204,17 @@ or gateway error, 2 s per try, 50–500 ms backoff). No retries on payments (ide
 on the back-office route (process writes and the settlements SSE stream). Validated against Envoy Gateway v1.4.0's CRD
 schema with unknown fields forbidden; cluster-verify's core profile fails unless all three are Accepted.
 
+**DLQ tooling (done 2026-12-05):** replay-engine `GET /v1/dlq` (queues, depth per partition), `GET /v1/dlq/{dlq}`
+(records with their failure headers), `POST /v1/dlq/{dlq}/replay` ({partition, fromOffset, toOffset?, force?}, at most
+1,000 records). A replay goes to the consumer's first retry topic (`difme.dlq.replay-to`, e.g.
+`projection-svc.payments.dlq → projection-svc.payments.retry_1000`), not to the shared source topic, so no other consumer
+sees a duplicate; the `dead-letter-*` / `delayed-retry-*` headers are dropped so the record starts a fresh retry ladder
+(SmallRye keeps the ladder's state in them), the CloudEvents headers stay (the inbox dedupes by `ce_id`), and
+`dlq-replayed-from` records where it came from. Poison records need `force`; only configured DLQs can be read or
+replayed. Tests: `DeadLettersTest` (Kafka's mock clients); cluster: `ci/dlq-check.py` in the streaming profile (poison
+into the retry topic → DLQ → plain replay refused → forced replay → back in the DLQ with `dlq-replayed-from`).
+
 **Still to do:**
-- **Tooling:** a DLQ inspect/replay API in replay-engine.
 - **Coverage:** the same treatment for the remaining consumers and services.
 
 ## ADR-018 — DIFME product scope and DiscountAI integration choices (owner-approved 2026-11-18)

@@ -16,7 +16,6 @@ ADR-001, 003–010, 013–015, 019, 021, 029.
 | 011 | Bulk files at 10M records in ≤ 5 min: the YugabyteDB lookup throughput caveat is not re-measured | ADR text |
 | 012 | process-gateway's native-image revisit | ADR text |
 | 016 | Wasmtime is in the edge app only (`edge/core`); the **QUIC hub has no WASI plug-in host** | no `wasmtime` in `services/hub` |
-| 017 | DLQ inspect/replay API in replay-engine | no DLQ code in `replay-engine` |
 | 017 | Same resilience treatment for the remaining consumers and services | ADR text |
 | **018** | **SBE** encoding on the matching path (Wire.java is a hand-rolled layout, not SBE) | no `sbe` dependency |
 | **018** | **Aeron Cluster**: Raft-replicated, deterministic order book (ADR-032 step 3) | no `io.aeron.cluster` |

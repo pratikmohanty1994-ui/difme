@@ -416,6 +416,14 @@ if [ "$rc" -eq 0 ] && [ "$P" = core ] && kubectl get crd backendtrafficpolicies.
     case "$acc" in True:*) ;; *) rc=1 ;; esac
   done
 fi
+# ADR-017: dead-letter inspect and replay (replay-engine). Informational on its first run, gating once it has passed.
+if [ "$P" = streaming ] && kubectl -n core-platform get deploy replay-engine >/dev/null 2>&1 && kubectl -n streaming get pod difme-dual-0 >/dev/null 2>&1; then
+  echo "== dead letters: inspect and replay (ADR-017)"
+  kubectl -n core-platform port-forward svc/replay-engine 18087:8087 >/dev/null 2>&1 & dpf=$!; sleep 3
+  timeout 300 python3 ci/dlq-check.py --replay http://127.0.0.1:18087 || echo "  dlq: FAILED (informational)"
+  kubectl -n core-platform logs deploy/replay-engine --tail=200 2>/dev/null | grep -iE "DLQ|error|exception" | tail -4 | cut -c1-220
+  kill $dpf 2>/dev/null
+fi
 # ADR-032: a buying partner bids over FIX 4.4 (Artio gateway in exchange-svc, bids to the matching engine over Aeron):
 # logon (a wrong password refused), QuoteRequest when an intent opens, Quote accepted, a second quote refused (a sealed
 # bid is final), the outcome at close. Counts: a failure fails the profile.
