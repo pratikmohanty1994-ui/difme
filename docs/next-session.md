@@ -552,7 +552,7 @@ does and covers both. Still open: why the router then waited 30 s on a 401 that 
 next run once payments succeed.
 
 ### Run 38 (46189230650, 2026-11-28)
-Green; Mojaloop ok. The router has ROUTER__CONNECTORS__DUMMYCONNECTOR__BASE_URL=http://iso-adapter.acquirer.svc:8080/dummy-connector
+Green; Mojaloop ok. The router has ROUTER__CONNECTORS__DUMMYCONNECTOR__BASE_URL=http://iso-adapter.rails.svc:8080/dummy-connector
 and no proxy variables, and a raw HTTP request from the router's own container gets "200 OK" from iso-adapter. The
 acquirer again answered direct (0.005 s) and via the mesh (0.63 s); the scheme authorised only those two. So the
 router's connector request leaves, but iso-adapter never answers it. iso-adapter logged no requests, so I couldn't
