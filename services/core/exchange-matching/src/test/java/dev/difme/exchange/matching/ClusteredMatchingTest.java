@@ -412,6 +412,95 @@ class ClusteredMatchingTest {
         }
     }
 
+    /**
+     * ADR-033 tier 4: the log projector replays the cluster's archived log into the database (every input and close
+     * timer by log position) and the egress feeds the closes with their ranking (by close sequence); a second projector
+     * started on the same tables writes nothing twice and continues with what is new.
+     */
+    @Test
+    void projectsTheLogAndTheClosesIntoTheDatabase() throws Exception {
+        start();
+        retune(0.5, 0.3, 0.2, 40_000);
+        openAuction(41, 10_000, 50_000_000L);
+        sendBids(41, 0, 3);
+        Closed c = awaitClosed(41);
+        String url = "jdbc:h2:mem:projection" + port + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1";
+        try (AeronArchive archive = AeronArchive.connect(new AeronArchive.Context().aeronDirectoryName(clientDriver.aeronDirectoryName())
+                     .controlRequestChannel("aeron:udp?endpoint=localhost:" + (port + 4))
+                     .controlResponseChannel("aeron:udp?endpoint=localhost:0"));
+             io.aeron.Aeron aeron = io.aeron.Aeron.connect(new io.aeron.Aeron.Context().aeronDirectoryName(clientDriver.aeronDirectoryName()))) {
+            JdbcProjection rows = new JdbcProjection(url, "sa", "", 64);
+            LogProjector p = new LogProjector(archive, aeron, rows, "aeron:udp?endpoint=localhost:" + (port + 5), 1001);
+            p.onStart();
+            awaitRows(p, url, "SELECT COUNT(*) FROM exchange_log", 6); // retune, open, 3 bids, the close timer
+            assertEquals(List.of("retune", "open", "bid", "bid", "bid", "close"), strings(url, "SELECT kind FROM exchange_log ORDER BY position"));
+            assertEquals(List.of("101", "102", "103"), strings(url, "SELECT node_ref FROM exchange_log WHERE kind = 'bid' ORDER BY position"));
+            p.onClose();
+            rows.close();
+
+            // the closes from the egress, by sequence: a fresh client asks CatchUp from what the table holds (0)
+            JdbcProjection closes = new JdbcProjection(url, "sa", "", 64);
+            ClusterEgress egress = new ClusterEgress(new ClusterEgress.Sink() {
+                public void onClosed(int pack, long id, Ranking r) { }
+                public void onClosed(int pack, long id, Ranking r, long seq, long at, int bids) { closes.closed(seq, id, pack, at, bids, r); }
+            }, new org.agrona.concurrent.SystemEpochClock());
+            AeronCluster other = AeronCluster.connect(new AeronCluster.Context().egressListener(egress).isIngressExclusive(false)
+                    .egressChannel("aeron:udp?endpoint=localhost:0").aeronDirectoryName(clientDriver.aeronDirectoryName())
+                    .ingressChannel("aeron:udp").ingressEndpoints("0=localhost:" + port));
+            egress.attach(other);
+            egress.requestCatchUp(closes.lastSeq());
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            while (closes.lastSeq() < c.seq()) {
+                egress.doWork();
+                client.pollEgress();
+                if (System.nanoTime() > deadline) throw new AssertionError("close not projected; " + diag());
+                Thread.onSpinWait();
+            }
+            closes.close();
+            other.close();
+            assertEquals(List.of(String.valueOf(c.ranking().get(0)[0])),
+                    strings(url, "SELECT node_ref FROM exchange_close_rank r JOIN exchange_close c ON c.seq = r.seq WHERE c.auction_id = 41 AND r.rank_no = 0"));
+            assertEquals(List.of("3"), strings(url, "SELECT bids FROM exchange_close WHERE auction_id = 41"));
+
+            // restart: positions come from the table; only the new auction is written
+            openAuction(42, 10_000, HOUR_NS);
+            bid(42, 301, 9_000, 90.0, 1_000);
+            JdbcProjection again = new JdbcProjection(url, "sa", "", 64);
+            LogProjector p2 = new LogProjector(archive, aeron, again, "aeron:udp?endpoint=localhost:" + (port + 6), 1002);
+            p2.onStart();
+            awaitRows(p2, url, "SELECT COUNT(*) FROM exchange_log", 8);
+            assertEquals(List.of("2"), strings(url, "SELECT COUNT(*) FROM exchange_log WHERE auction_id = 42"));
+            assertEquals(List.of("6"), strings(url, "SELECT COUNT(*) FROM exchange_log WHERE position <= " + rowsBefore(url, 42)));
+            p2.onClose();
+            again.close();
+        }
+    }
+
+    void awaitRows(LogProjector p, String url, String sql, int n) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (Integer.parseInt(strings(url, sql).get(0)) < n) {
+            p.doWork();
+            if (System.nanoTime() > deadline) throw new AssertionError(sql + " < " + n + ": " + strings(url, sql) + ", applied " + p.applied()
+                    + ", skipped " + p.skipped() + ", failures " + p.failures());
+            Thread.sleep(2);
+        }
+        Thread.sleep(200);
+        p.doWork();
+        assertEquals(List.of(String.valueOf(n)), strings(url, sql), "no more rows than expected");
+    }
+
+    static long rowsBefore(String url, long auction) throws Exception {
+        return Long.parseLong(strings(url, "SELECT MIN(position) FROM exchange_log WHERE auction_id = " + auction).get(0)) - 1;
+    }
+
+    static List<String> strings(String url, String sql) throws Exception {
+        try (var conn = java.sql.DriverManager.getConnection(url, "sa", ""); var st = conn.createStatement(); var r = st.executeQuery(sql)) {
+            List<String> out = new ArrayList<>();
+            while (r.next()) out.add(r.getString(1));
+            return out;
+        }
+    }
+
     /** The client side: a gap in the close sequence is counted and answered with a CatchUp from the last seen. */
     @Test
     void egressCountsGapsInTheCloseSequence() {

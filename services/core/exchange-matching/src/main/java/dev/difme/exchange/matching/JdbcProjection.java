@@ -1,0 +1,170 @@
+package dev.difme.exchange.matching;
+
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+
+/**
+ * ADR-033 tier 4: the exchange's queryable archive in YugabyteDB (PostgreSQL protocol). Two feeds write here, both
+ * idempotent: {@link LogProjector} (every engine input and close timer, keyed by its log position) and the engine's
+ * egress (every close and its ranking, keyed by the close sequence; {@link #closeSink()}). Rows are batched and written
+ * with {@code ON CONFLICT DO NOTHING}, so a replay after a crash, or two projectors, change nothing. The first key
+ * column is the hash-shard key on YugabyteDB: auction rows spread by position / sequence, which only grow.
+ *
+ * <p>Single-threaded per instance: the log feed and the close feed each get their own instance (own connection).
+ */
+public final class JdbcProjection implements LogProjector.Sink, AutoCloseable {
+    static final String[] SCHEMA = {
+        """
+        CREATE TABLE IF NOT EXISTS exchange_log (
+          position BIGINT PRIMARY KEY, cluster_time BIGINT NOT NULL, kind VARCHAR(8) NOT NULL, auction_id BIGINT,
+          pack INT, node_ref INT, ask_minor BIGINT, max_minor BIGINT, window_ns BIGINT, reputation DOUBLE PRECISION,
+          latency_micros BIGINT, w_price DOUBLE PRECISION, w_reputation DOUBLE PRECISION, w_latency DOUBLE PRECISION)""",
+        "CREATE INDEX IF NOT EXISTS exchange_log_auction ON exchange_log (auction_id)",
+        """
+        CREATE TABLE IF NOT EXISTS exchange_close (
+          seq BIGINT PRIMARY KEY, auction_id BIGINT NOT NULL, pack INT NOT NULL, closed_at BIGINT NOT NULL, bids INT NOT NULL,
+          ranked INT NOT NULL)""",
+        "CREATE INDEX IF NOT EXISTS exchange_close_auction ON exchange_close (auction_id)",
+        """
+        CREATE TABLE IF NOT EXISTS exchange_close_rank (
+          seq BIGINT NOT NULL, rank_no INT NOT NULL, node_ref INT NOT NULL, ask_minor BIGINT NOT NULL,
+          score DOUBLE PRECISION NOT NULL, PRIMARY KEY (seq, rank_no))"""
+    };
+    private static final String LOG = "INSERT INTO exchange_log (position, cluster_time, kind, auction_id, pack, node_ref, ask_minor, "
+            + "max_minor, window_ns, reputation, latency_micros, w_price, w_reputation, w_latency) "
+            + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING";
+    private static final String CLOSE = "INSERT INTO exchange_close (seq, auction_id, pack, closed_at, bids, ranked) "
+            + "VALUES (?,?,?,?,?,?) ON CONFLICT DO NOTHING";
+    private static final String RANK = "INSERT INTO exchange_close_rank (seq, rank_no, node_ref, ask_minor, score) "
+            + "VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING";
+
+    private final Connection conn;
+    private final PreparedStatement log, close, rank;
+    private final int batch;
+    private int pending;
+    private long lastPosition, lastSeq, written, failures;
+
+    public JdbcProjection(String url, String user, String password, int batch) throws SQLException {
+        this.conn = DriverManager.getConnection(url, user, password);
+        this.batch = Math.max(1, batch);
+        try (Statement s = conn.createStatement()) {
+            for (String ddl : SCHEMA) s.execute(ddl);
+        }
+        conn.setAutoCommit(false);
+        log = conn.prepareStatement(LOG);
+        close = conn.prepareStatement(CLOSE);
+        rank = conn.prepareStatement(RANK);
+        lastPosition = max("SELECT COALESCE(MAX(position), 0) FROM exchange_log");
+        lastSeq = max("SELECT COALESCE(MAX(seq), 0) FROM exchange_close");
+    }
+
+    private long max(String sql) throws SQLException {
+        try (Statement s = conn.createStatement(); ResultSet r = s.executeQuery(sql)) {
+            r.next();
+            long v = r.getLong(1);
+            conn.commit();
+            return v;
+        }
+    }
+
+    @Override public long lastPosition() { return lastPosition; }
+
+    /** The highest close sequence stored (0 if none): the egress asks CatchUp from here. */
+    public long lastSeq() { return lastSeq; }
+
+    private void row(long position, long time, String kind, Long auction, Integer pack, Integer node, Long ask, Long max,
+                     Long window, Double rep, Long lat, Double wp, Double wr, Double wl) {
+        try {
+            log.setLong(1, position);
+            log.setLong(2, time);
+            log.setString(3, kind);
+            setLong(4, auction); setInt(5, pack); setInt(6, node); setLong(7, ask); setLong(8, max); setLong(9, window);
+            setDouble(10, rep); setLong(11, lat); setDouble(12, wp); setDouble(13, wr); setDouble(14, wl);
+            log.addBatch();
+            lastPosition = position;
+            if (++pending >= batch) flush();
+        } catch (SQLException e) {
+            throw new IllegalStateException("projection row " + position, e);
+        }
+    }
+
+    private void setLong(int i, Long v) throws SQLException { if (v == null) log.setNull(i, java.sql.Types.BIGINT); else log.setLong(i, v); }
+    private void setInt(int i, Integer v) throws SQLException { if (v == null) log.setNull(i, java.sql.Types.INTEGER); else log.setInt(i, v); }
+    private void setDouble(int i, Double v) throws SQLException { if (v == null) log.setNull(i, java.sql.Types.DOUBLE); else log.setDouble(i, v); }
+
+    @Override
+    public void open(long position, long time, long auctionId, int pack, long max, long windowNanos) {
+        row(position, time, "open", auctionId, pack, null, null, max, windowNanos, null, null, null, null, null);
+    }
+
+    @Override
+    public void bid(long position, long time, long auctionId, int nodeRef, long ask, double reputation, long latencyMicros) {
+        row(position, time, "bid", auctionId, null, nodeRef, ask, null, null, reputation, latencyMicros, null, null, null);
+    }
+
+    @Override
+    public void retune(long position, long time, int pack, double price, double reputation, double latency, long latencyMaxMicros) {
+        row(position, time, "retune", null, pack, null, null, null, null, null, latencyMaxMicros, price, reputation, latency);
+    }
+
+    @Override
+    public void closeTimer(long position, long time, long auctionId) {
+        row(position, time, "close", auctionId, null, null, null, null, null, null, null, null, null, null);
+    }
+
+    /** A close from the engine's egress (sequence, ranking best first); rows are written on the next flush. */
+    public void closed(long seq, long auctionId, int pack, long closedAt, int bids, Ranking r) {
+        try {
+            close.setLong(1, seq); close.setLong(2, auctionId); close.setInt(3, pack); close.setLong(4, closedAt);
+            close.setInt(5, bids); close.setInt(6, r.ranked());
+            close.addBatch();
+            for (int i = 0; i < r.ranked(); i++) {
+                rank.setLong(1, seq); rank.setInt(2, i); rank.setInt(3, r.node(i)); rank.setLong(4, r.ask(i)); rank.setDouble(5, r.score(i));
+                rank.addBatch();
+            }
+            lastSeq = Math.max(lastSeq, seq);
+            if (++pending >= batch) flush();
+        } catch (SQLException e) {
+            throw new IllegalStateException("projection close " + seq, e);
+        }
+    }
+
+    @Override
+    public void flush() {
+        if (pending == 0) return;
+        try {
+            log.executeBatch();
+            close.executeBatch();
+            rank.executeBatch();
+            conn.commit();
+            written += pending;
+            pending = 0;
+        } catch (SQLException e) {
+            failures++;
+            pending = 0;
+            try {
+                conn.rollback();
+                log.clearBatch(); close.clearBatch(); rank.clearBatch();
+                // back to what the tables hold, so the feeds replay the lost rows from there
+                lastPosition = max("SELECT COALESCE(MAX(position), 0) FROM exchange_log");
+                lastSeq = max("SELECT COALESCE(MAX(seq), 0) FROM exchange_close");
+            } catch (SQLException ignored) {
+                // the connection is gone too: positions stay ahead; the process restarts and reloads them
+            }
+            throw new IllegalStateException("projection flush failed", e);
+        }
+    }
+
+    public long written() { return written; }
+
+    public long failures() { return failures; }
+
+    @Override
+    public void close() throws SQLException {
+        try { flush(); } finally { conn.close(); }
+    }
+}

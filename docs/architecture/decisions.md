@@ -1440,4 +1440,18 @@ exchange-svc applies a close only for an auction it still has open, so a resent 
 auction, changes nothing; it exports `difme_exchange_engine_close_seq`, `…_close_gaps` and `…_catchups`. Tests:
 `ClusteredMatchingTest.catchUpResendsRetainedClosesAcrossASnapshot`, `egressCountsGapsInTheCloseSequence`. Still open
 for L2: views for state other than closes (mandates, settings) fed from the log, which waits for those inputs to go
-through the engine; then the Archive → YugabyteDB projector.
+through the engine.
+
+**Archive → YugabyteDB projector built (2026-12-05).** A sidecar in each engine pod (`ProjectorMain`, same image)
+talks to its member's media driver and archive over IPC. `LogProjector` replays the member's log recording (following
+it live) and writes every input the engine applied (open, bid, retune) and every close timer to `exchange_log`, keyed
+by log position; a restart resumes from the highest stored position. The closes come from the cluster's egress
+(`ClusterEgress`, `CatchUp` from the highest stored sequence) into `exchange_close` and `exchange_close_rank`, keyed by
+close sequence. All writes are batched and `ON CONFLICT DO NOTHING` (`JdbcProjection`), so a replay after a crash, or
+every member's projector writing the same rows, changes nothing. A refused batch sends the feed back to what the
+tables hold. The matching path never touches it: a slow database only lags the projector; the member's log purge keeps
+two snapshots' worth (about 20 minutes at the default interval), and a projector further behind than that counts a gap.
+Test: `ClusteredMatchingTest.projectsTheLogAndTheClosesIntoTheDatabase` (a real cluster and archive, H2 in PostgreSQL
+mode; a second projector on the same tables writes only the new rows). Not yet: day-partitioned report tables, the
+awards and fills (exchange-svc's execute and settlement still go to `StateStore`), and retiring `StateStore`'s
+write-behind for exchange records.

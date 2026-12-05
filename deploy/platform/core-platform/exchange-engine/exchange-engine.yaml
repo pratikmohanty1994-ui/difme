@@ -59,6 +59,23 @@ spec:
           readinessProbe: { exec: { command: [sh, -c, "test -f /var/lib/difme-engine/cluster/cluster-mark.dat"] }, periodSeconds: 5 }
           resources: { requests: { cpu: 50m, memory: 256Mi }, limits: { memory: 256Mi } }
           volumeMounts: [{ name: data, mountPath: /var/lib/difme-engine }, { name: tmp, mountPath: /tmp }]
+        # ADR-033 tier 4: the projector replays this member's archived log and the cluster's closes into YugabyteDB
+        # (the queryable archive; idempotent on log position and close sequence). Same image; the member's media driver
+        # and archive over IPC through the shared volume. Never on the matching path: if the database is slow, only
+        # this lags (and the member's log purge keeps two snapshots' worth, ~20 min at the default snapshot interval).
+        - name: projector
+          image: ghcr.io/pratikmohanty1994-ui/difme-exchange-svc:0.1.0
+          command: [java]
+          args: [-XX:+UseCompactObjectHeaders, -XX:MaxRAMPercentage=50, -XX:MaxDirectMemorySize=16m, -XX:+ExitOnOutOfMemoryError,
+                 --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED, --add-opens=java.base/sun.nio.ch=ALL-UNNAMED,
+                 -cp, "/deployments/lib/main/*", dev.difme.exchange.matching.ProjectorMain]
+          env:
+            - { name: DIFME_ENGINE_DIR, value: /var/lib/difme-engine }
+            - { name: DIFME_PROJECTOR_JDBC_URL, value: "jdbc:postgresql://yb-tservers.database-tier.svc:5433/difme" }
+            - { name: DIFME_PROJECTOR_USER, value: difme }   # dev YugabyteDB, as exchange-svc's state store
+            - { name: DIFME_PROJECTOR_INGRESS, value: "0=exchange-engine-0.exchange-engine.core-platform.svc:9010" }
+          resources: { requests: { cpu: 10m, memory: 128Mi }, limits: { memory: 160Mi } }
+          volumeMounts: [{ name: data, mountPath: /var/lib/difme-engine }, { name: tmp, mountPath: /tmp }]
       volumes: [{ name: tmp, emptyDir: { sizeLimit: 16Mi } }]   # read-only root filesystem (kyverno mutate-defaults)
   volumeClaimTemplates:
     - metadata: { name: data }

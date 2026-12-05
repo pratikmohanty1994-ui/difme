@@ -27,6 +27,11 @@ public final class ClusterEgress implements Agent, EgressListener {
     @FunctionalInterface
     public interface Sink {
         void onClosed(int pack, long auctionId, Ranking ranking);
+
+        /** With the close's sequence (0 from an engine before schema 3), cluster time and bids received. */
+        default void onClosed(int pack, long auctionId, Ranking ranking, long seq, long closedAt, int bids) {
+            onClosed(pack, auctionId, ranking);
+        }
     }
 
     private static final long KEEPALIVE_MS = 1_000;
@@ -94,10 +99,11 @@ public final class ClusterEgress implements Agent, EgressListener {
             }
             lastSeq = Math.max(lastSeq, seq);
         }
-        closed.bids();
+        int bids = closed.bids();
+        long closedAt = closed.closedAt();
         int pack = closed.pack();
         ranking.load(closed.ranking());
-        sink.onClosed(pack, auctionId, ranking);
+        sink.onClosed(pack, auctionId, ranking, seq == AuctionClosedDecoder.seqNullValue() ? 0 : seq, closedAt, bids);
     }
 
     @Override
