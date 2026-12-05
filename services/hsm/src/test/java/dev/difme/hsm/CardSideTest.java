@@ -50,7 +50,7 @@ class CardSideTest {
         Path dir = Files.createTempDirectory("cardside");
         issuerHsm = SecurityModule.software(dir.resolve("lmk-issuer"), true);
         issuerKeys = HsmServer.KeyStore.ceremony(issuerHsm, "imk-ac=MK-AC;imk-smi=MK-SMI;imk-smc=MK-SMC;cvk=CVK;perso-kek=ZMK;zpk=ZPK;"
-                + "issuer-rsa=RSA-EMV/1408;bdk-aes=AES/B0");
+                + "issuer-rsa=RSA-EMV/1408;bdk-aes=AES/B0;emv-ca=RSA-EMV/1984");
         issuerPub = (RSAPublicKey) KeyFactory.getInstance("RSA").generatePublic(new X509EncodedKeySpec(Base64.getDecoder().decode(issuerKeys.certs.get("issuer-rsa"))));
         java.security.KeyPair ca = EmvPersoTest.rsa(1408);
         caPriv = (RSAPrivateKey) ca.getPrivate();
@@ -157,6 +157,16 @@ class CardSideTest {
         String track2 = HEX.formatHex("4375510000000001=30122010000017200000".getBytes(StandardCharsets.US_ASCII));
         String enc = post(card, "/v1/terminal/encrypt", "ksn", ksn, "data", track2).get("data");
         assertEquals(track2, post(issuer, "/v1/p2pe/decrypt", "ksn", ksn, "data", enc).get("data"));
+    }
+
+    @Test
+    void emvCaCertifiesTheIssuerKey() throws Exception {
+        Map<String, String> c = post(issuer, "/v1/emv-ca/issuer-cert", "bin", "437551", "expiry", "1231");
+        HttpResponse<String> r = HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create(issuer + "/v1/certs/emv-ca")).build(), HttpResponse.BodyHandlers.ofString());
+        RSAPublicKey ca = (RSAPublicKey) KeyFactory.getInstance("RSA").generatePublic(new X509EncodedKeySpec(Base64.getDecoder().decode(HsmServer.parse(r.body()).get("x5c"))));
+        RSAPublicKey ipk = EmvPerso.recoverPublicKey(ca, HEX.parseHex(c.get("cert")), HEX.parseHex(c.get("remainder")), HEX.parseHex(c.get("exponent")), 2, null);
+        assertEquals(issuerPub.getModulus(), ipk.getModulus(), "the terminal recovers the issuer key with the CA key");
+        assertEquals("92:" + c.get("cert") + ":" + c.get("remainder") + ":" + c.get("exponent"), c.get("issuerCert"));
     }
 
     record SecureDESKeyHolder(org.jpos.security.SecureDESKey k) {}

@@ -30,6 +30,8 @@ type Client struct {
 	conn    net.Conn
 	pending sync.Map // STAN -> chan *iso8583.Message
 	stan    uint32
+
+	Terminal *Terminal // acquirer security module for DUKPT PIN and P2PE; nil: terminal-encrypted requests refused
 }
 
 func NewClient(addr string, timeout time.Duration) *Client {
@@ -123,6 +125,11 @@ type AuthRequest struct {
 	// OriginalTxnID: a merchant-initiated payment on stored credentials names the network transaction id (the RRN) of
 	// the first, customer-initiated payment (field 62)
 	OriginalTxnID string `json:"originalTxnId,omitempty"`
+	// Terminal security (ADR-026): KSN of the PIN pad's AES DUKPT key; with it PINBlock is ISO 9564 format 4 under
+	// that key, and EncryptedTrack2 is track 2 (ASCII, hex) encrypted with the DUKPT data key (P2PE). The adapter
+	// turns both into the clear-track / ZPK form the network takes (Terminal).
+	KSN             string `json:"ksn,omitempty"`
+	EncryptedTrack2 string `json:"encryptedTrack2,omitempty"`
 }
 
 // AuthResult is the network's answer.
@@ -244,8 +251,16 @@ func HTTP(c *Client) http.Handler {
 	})
 	mux.HandleFunc("POST /v1/authorize", func(w http.ResponseWriter, r *http.Request) {
 		var a AuthRequest
-		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&a); err != nil || a.PAN == "" || a.AmountMinor <= 0 {
-			writeJSON(w, 400, map[string]string{"error": "pan and a positive amountMinor are required"})
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&a); err != nil || (a.PAN == "" && a.EncryptedTrack2 == "") || a.AmountMinor <= 0 {
+			writeJSON(w, 400, map[string]string{"error": "pan (or encryptedTrack2) and a positive amountMinor are required"})
+			return
+		}
+		if err := c.Terminal.Apply(r.Context(), &a); err != nil {
+			code := 502
+			if errors.Is(err, ErrTerminal) {
+				code = 400
+			}
+			writeJSON(w, code, map[string]string{"error": err.Error()})
 			return
 		}
 		res, err := c.Authorise(a)

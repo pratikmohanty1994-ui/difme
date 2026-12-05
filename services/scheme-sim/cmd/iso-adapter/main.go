@@ -4,6 +4,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"os"
@@ -23,6 +24,22 @@ func main() {
 		listen = ":8080"
 	}
 	c := adapter.NewClient(addr, 5*time.Second)
+	if u := os.Getenv("ACQUIRER_HSM_URL"); u != "" { // terminal DUKPT PIN and P2PE (ADR-026)
+		c.Terminal = adapter.NewTerminal(u, os.Getenv("ACQUIRER_ZPK"), os.Getenv("ACQUIRER_BDK"))
+		if n := os.Getenv("NETWORK_HSM_URL"); n != "" { // the zone PIN key, from the network's module to the acquirer's
+			go func() {
+				for i := 0; i < 60; i++ {
+					kcv, err := c.Terminal.ImportZPK(context.Background(), n)
+					if err == nil {
+						log.Printf("iso-adapter: zone PIN key imported into the acquirer module, KCV %s", kcv)
+						return
+					}
+					log.Printf("iso-adapter: zone PIN key: %v", err)
+					time.Sleep(10 * time.Second)
+				}
+			}()
+		}
+	}
 	mux := http.NewServeMux()
 	mux.Handle("/dummy-connector/", acquirer.New(c, os.Getenv("ACQUIRER_API_KEY")).Handler("/dummy-connector"))
 	mux.Handle("/", adapter.HTTP(c))

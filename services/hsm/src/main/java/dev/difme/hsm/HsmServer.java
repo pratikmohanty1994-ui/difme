@@ -32,7 +32,7 @@ public final class HsmServer {
     private final SecurityModule hsm;
     private final KeyStore keys;
 
-    HsmServer(SecurityModule hsm, KeyStore keys) { this.hsm = hsm; this.keys = keys; }
+    public HsmServer(SecurityModule hsm, KeyStore keys) { this.hsm = hsm; this.keys = keys; }
 
     // Card side (pos-sim's module only): the cards loaded from personalisation records, keys under this module's LMK / KBPK
     private final Map<String, DifmeSecurityModule.CardKeys> cards = new java.util.concurrent.ConcurrentHashMap<>();
@@ -40,7 +40,7 @@ public final class HsmServer {
     // keys another module may receive (HSM_EXPORTABLE, e.g. "perso-kek,zpk-acq"); everything else never leaves
     private java.util.Set<String> exportable = java.util.Set.of(System.getenv().getOrDefault("HSM_EXPORTABLE", "").split(","));
 
-    HsmServer exportable(String csv) { exportable = java.util.Set.of(csv.split(",")); return this; }
+    public HsmServer exportable(String csv) { exportable = java.util.Set.of(csv.split(",")); return this; }
 
     org.jpos.security.EncryptedPIN offlinePin(String pan, String psn) { return offlinePins.get(pan + "/" + psn); }
 
@@ -130,7 +130,7 @@ public final class HsmServer {
             return ks;
         }
 
-        static KeyStore ceremony(SecurityModule hsm, String spec) throws SMException {
+        public static KeyStore ceremony(SecurityModule hsm, String spec) throws SMException {
             KeyStore ks = new KeyStore();
             for (String entry : spec.split(";")) {
                 if (entry.isBlank()) continue;
@@ -190,7 +190,7 @@ public final class HsmServer {
         System.out.flush();
     }
 
-    static HttpServer serve(HsmServer s, String addr) throws IOException {
+    public static HttpServer serve(HsmServer s, String addr) throws IOException {
         String[] hp = addr.split(":");
         HttpServer http = HttpServer.create(new InetSocketAddress(hp[0], Integer.parseInt(hp[1])), 0);
         http.createContext("/", s::handle);
@@ -255,6 +255,20 @@ public final class HsmServer {
                 SecureDESKey k = hsm.difme().importDesKey(keys.rsa(in.getOrDefault("key", "kex-rsa")), h(in, "wrapped"), type);
                 keys.put(label, k);
                 out.put("kcv", ISOUtil.hexString(k.getKeyCheckValue()));
+            }
+            // ---- the scheme's EMV CA (network role): issuer public key certificate for card personalisation ----
+            case "/v1/emv-ca/issuer-cert" -> {
+                String bin = d(in, "bin");
+                if (!bin.matches("[0-9]{6,8}")) throw new IllegalArgumentException("bin: 6-8 digits");
+                byte[] serial = new byte[3];
+                new java.security.SecureRandom().nextBytes(serial);
+                var c = hsm.difme().emvIssuerCertificate(keys.rsa(in.getOrDefault("ca", "emv-ca")), keys.rsa(in.getOrDefault("issuerKey", "issuer-rsa")),
+                        bin, h(in, "expiry"), serial);
+                out.put("caIndex", in.getOrDefault("caIndex", "92"));
+                out.put("cert", ISOUtil.hexString(c.certificate()));
+                out.put("remainder", ISOUtil.hexString(c.remainder()));
+                out.put("exponent", ISOUtil.hexString(c.exponent()));
+                out.put("issuerCert", out.get("caIndex") + ":" + out.get("cert") + ":" + out.get("remainder") + ":" + out.get("exponent")); // 8F:90:92:9F32
             }
             // ---- card side: a chip's secure element (pos-sim) ----
             case "/v1/card/load" -> {
@@ -494,14 +508,14 @@ public final class HsmServer {
 
     static final Pattern PAIR = Pattern.compile("\"([A-Za-z0-9_.-]+)\"\\s*:\\s*\"([^\"\\\\]*)\"");
 
-    static Map<String, String> parse(String json) {
+    public static Map<String, String> parse(String json) {
         Map<String, String> m = new LinkedHashMap<>();
         Matcher mt = PAIR.matcher(json);
         while (mt.find()) m.put(mt.group(1), mt.group(2));
         return m;
     }
 
-    static String toJson(Map<String, String> m) {
+    public static String toJson(Map<String, String> m) {
         StringBuilder b = new StringBuilder("{");
         m.forEach((k, v) -> b.append(b.length() > 1 ? "," : "").append('"').append(k).append("\":\"").append(v).append('"'));
         return b.append('}').toString();

@@ -423,6 +423,35 @@ public class DifmeSecurityModule extends JCESecurityModule {
      * an ICC RSA key pair, all under the bureau transport key {@code kek} (a ZMK) as TR-31 B blocks; the ICC
      * certificate signed with the issuer key block; the iCVV. Clear keys exist only inside this call.
      */
+    /**
+     * The scheme's EMV CA certifies an issuer public key (EMV Book 2 format 02, the certificate the terminal recovers with
+     * the CA key it holds). Both keys are RSA signing keys in this module; the private keys are cleared after use.
+     */
+    public EmvPerso.Certificate emvIssuerCertificate(String caKeyBlock, String issuerKeyBlock, String bin, byte[] expiryMmyy, byte[] serial)
+            throws SMException {
+        Tr31.Unwrapped ca, issuer;
+        try {
+            ca = Tr31.unwrap(kbpk(), caKeyBlock);
+            issuer = Tr31.unwrap(kbpk(), issuerKeyBlock);
+        } catch (IllegalArgumentException e) {
+            throw new SMException(e.getMessage());
+        }
+        try {
+            if (!ca.header().substring(5, 8).equals("S0R") || !issuer.header().substring(5, 8).equals("S0R")) throw new SMException("not RSA signing keys");
+            var kf = java.security.KeyFactory.getInstance("RSA");
+            var caKey = (java.security.interfaces.RSAPrivateKey) kf.generatePrivate(new java.security.spec.PKCS8EncodedKeySpec(ca.key()));
+            var ik = (java.security.interfaces.RSAPrivateCrtKey) kf.generatePrivate(new java.security.spec.PKCS8EncodedKeySpec(issuer.key()));
+            var issuerPub = (java.security.interfaces.RSAPublicKey) kf.generatePublic(new java.security.spec.RSAPublicKeySpec(ik.getModulus(), ik.getPublicExponent()));
+            if (issuerPub.getModulus().bitLength() > caKey.getModulus().bitLength()) throw new SMException("issuer key longer than the CA key");
+            return EmvPerso.issuerCertificate(caKey, issuerPub, bin, expiryMmyy, serial);
+        } catch (java.security.GeneralSecurityException e) {
+            throw new SMException(e.getMessage());
+        } finally {
+            java.util.Arrays.fill(ca.key(), (byte) 0);
+            java.util.Arrays.fill(issuer.key(), (byte) 0);
+        }
+    }
+
     public PersoFile.Record persoRecord(int seq, String pan, String psn, String expiryYymm, String serviceCode, SecureDESKey imkAc,
             SecureDESKey imkSmi, SecureDESKey imkSmc, SecureDESKey cvk, String issuerKeyBlock, SecureDESKey kek, int iccBits, byte[] sad)
             throws SMException {

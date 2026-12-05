@@ -10,6 +10,12 @@ fields 22/35/55 reach the issuer and are enforced there.
    card-issuer logged that the ARQC did not verify (not some other refusal).
 2. A magstripe swipe whose track 2 CVV is wrong: declined 05, card-issuer logged the track 2 refusal.
 3. An issuer script queued for the card (PIN_UNBLOCK) shows as pending; an unknown script is refused.
+4. With --pos-sim: the genuine flow. card-issuer makes the bureau file (issuer key certified by the scheme EMV CA),
+   pos-sim loads it into its own security module, then pays at the terminal: CDA, a real ARQC from the card's keys,
+   P2PE track 2 under the terminal's DUKPT key -> iso-adapter (acquirer module decrypts) -> scheme-sim -> card-issuer
+   (ARQC and iCVV verify) -> approved with an ARPC the card accepts; after a PIN is generated at the issuer, the next
+   payment carries the PIN CHANGE script, which the card verifies and applies. (The PIN itself is revealed only to the
+   cardholder's app, so the online DUKPT PIN path is proven by pos-sim's and iso-adapter's tests instead.)
 
 usage: card-present-check.py --card-issuer http://127.0.0.1:18320 --acquirer http://127.0.0.1:18284 \
          --issuer-logs "kubectl -n rails logs deploy/card-issuer --since=5m"
@@ -46,6 +52,7 @@ def main():
     a.add_argument("--card-issuer", required=True)
     a.add_argument("--acquirer", required=True)
     a.add_argument("--issuer-logs", required=True)
+    a.add_argument("--pos-sim")
     o = a.parse_args()
     ci, acq = o.card_issuer.rstrip("/"), o.acquirer.rstrip("/")
     fails = []
@@ -85,8 +92,49 @@ def main():
     if st != 400:
         fails.append("unknown script accepted")
 
+    if o.pos_sim:
+        fails += genuine(ci, o.pos_sim.rstrip("/"))
+
     print("  card-present: " + ("ok" if not fails else "FAILED: " + ", ".join(fails)))
     return 1 if fails else 0
+
+
+def genuine(ci, pos):
+    fails = []
+    st, c = call("POST", f"{ci}/v1/cards", {"product": "DEBIT", "account": 1, "holder": "pos-sim"})
+    pan, cid = c.get("panFull") or c.get("pan"), c.get("id")
+    st, r = call("POST", f"{pos}/v1/provision", {})
+    print(f"  card-present: pos-sim provisioned (bureau KEK, terminal DUKPT key) -> {st} {r}")
+    if st != 200:
+        return ["pos-sim not provisioned"]
+    req = urllib.request.Request(f"{ci}/v1/perso", data=json.dumps({"cardIds": [cid]}).encode(), method="POST",
+                                 headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            perso = resp.read()
+    except urllib.error.HTTPError as e:
+        print(f"  card-present: bureau file -> {e.code} {e.read()[:200]!r}")
+        return ["no bureau file"]
+    req = urllib.request.Request(f"{pos}/v1/cards", data=perso, method="POST", headers={"Content-Type": "text/plain"})
+    with urllib.request.urlopen(req, timeout=60) as resp:
+        print(f"  card-present: pos-sim loaded {json.loads(resp.read())}")
+    def pay(name, body, want_script=False):
+        st, r = call("POST", f"{pos}/v1/transactions", body)
+        print(f"  card-present: pos-sim {name} -> {st} {r}")
+        if st != 200 or r.get("responseCode") != "00" or r.get("arpc") != "valid":
+            fails.append(f"pos-sim {name} not approved with a valid ARPC")
+        elif r.get("oda") != ("not applicable (remote)" if body.get("remote") else "CDA"):
+            fails.append(f"pos-sim {name}: offline data authentication {r.get('oda')}")
+        elif want_script and not any(x.get("result") == "PIN changed" for x in r.get("scripts", [])):
+            fails.append(f"pos-sim {name}: no verified PIN CHANGE script")
+
+    pay("chip", {"pan": pan, "amountMinor": 2500, "capture": True})
+    # a new PIN at the issuer: the chip receives it as a PIN CHANGE script, MACed and enciphered for this card
+    st, _ = call("POST", f"{ci}/v1/cards/{cid}/pin/generate", {})
+    print(f"  card-present: PIN generated at the issuer -> {st}")
+    pay("contactless after PIN generation", {"pan": pan, "amountMinor": 500, "contactless": True}, want_script=True)
+    pay("DSRP (in-app, chip cryptogram)", {"pan": pan, "amountMinor": 750, "remote": True, "capture": True})
+    return fails
 
 
 if __name__ == "__main__":

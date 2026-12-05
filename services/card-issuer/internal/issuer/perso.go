@@ -65,3 +65,13 @@ func (h *HSMClient) PersoBatch(ctx context.Context, bin string, cards []string, 
 	b, err := base64.StdEncoding.DecodeString(v)
 	return string(b), err
 }
+
+// EMVIssuerCert asks the scheme's EMV CA (in the network's security module, key emv-ca) to certify this issuer's
+// public key (issuer-rsa) for the BIN, valid to expiry (MMYY).
+func (h *HSMClient) EMVIssuerCert(ctx context.Context, bin, expiryMMYY string) (*IssuerCert, error) {
+	v, err := h.call(ctx, "/v1/emv-ca/issuer-cert", map[string]string{"bin": bin, "expiry": expiryMMYY}, "issuerCert")
+	if err != nil {
+		return nil, err
+	}
+	return ParseIssuerCert(v)
+}

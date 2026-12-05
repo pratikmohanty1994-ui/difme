@@ -696,6 +696,19 @@ module with dev keys and checks the ARPCs and script MACs byte for byte against 
 psec/pyemv (`ci/chip-vectors.py`); the cluster check (`ci/card-present-check.py`) proves the wiring with a foreign ARQC
 and a wrong track CVV (the cluster's chip keys never leave the module, so it cannot make a genuine ARQC).
 
+**POS simulator and terminal security (built 2026-12-05):** `services/pos-sim` (Java, jPOS via the hsm module's EMV
+code) is a terminal with chip cards in it. Each party has its own security module (ADR-031): the device (`hsm-possim`:
+the cards' keys from card-issuer's bureau file under the bureau KEK, and the PIN pad's AES DUKPT key, both received
+RSA-OAEP wrapped), the acquirer (`hsm-acquirer`: the terminals' BDK; its copy of the zone PIN key is imported from the
+network's module by iso-adapter at start) and the network/issuer module (`hsm`, now also the scheme EMV CA `emv-ca`,
+which certifies the issuer key for bureau files). A payment: SDA, then GENERATE AC, then CDA (the card signs IDN, CID,
+AC and the transaction data hash; the terminal verifies with the ICC key it recovered through the CA and issuer
+certificates), PIN as ISO 9564 format 4 under the DUKPT PIN key, track 2 equivalent under the DUKPT data key; iso-adapter
+decrypts and translates in the acquirer module and sends the 0100/0200; on the answer the card checks the ARPC and each
+script MAC and applies a PIN CHANGE. DSRP: the same chip cryptogram for an in-app payment, sent as e-commerce (entry
+mode 81x) with field 55 and verified by the issuer as any ARQC. The owner dropped Mastercard AAV/SPA2 and Amex AEVV
+(no public specification); AES chip cryptograms follow EMV Book 2's AES option.
+
 ## ADR-027 — Lightweight 3-D Secure ACS (owner 2026-11-22)
 **Survey (2026-11-22, GitHub search + web):** there is no maintained open-source EMV 3DS 2.x ACS. What exists:
 EMVCo-approved ACSs named "Open ACS" (Seglan) and "open-acs" (PAYSYS Labs) are products without public code;

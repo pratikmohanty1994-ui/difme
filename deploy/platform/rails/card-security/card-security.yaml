@@ -29,7 +29,10 @@ spec:
             - { name: HSM_TEE_SVN, value: "1" }          # emulated TEE: the measurement registered in Trustee (dev)
             - { name: HSM_TMPFS, value: /run/hsm }
             - { name: HSM_BOOTSTRAP_OPENBAO, value: "http://openbao.security.svc:8200" }
-            - { name: HSM_BOOTSTRAP_KEYS, value: "card-index=AES/M7;card-vault=AES/D0;cvk=CVK;dcvv2=CVK;zpk=ZPK;pvk=PVK;imk-ac=MK-AC;imk-smi=MK-SMI;imk-smc=MK-SMC;imk-cvc3=MK-CVC3;imk-dcvv=MK-AC;zpk-acq=ZPK;tak=TAK;aes-pin=AES/P0;aes-mac=AES/M7;acs-hmac=AES/M7;acs-sign=RSA;vic-sign=RSA;nts-jwe=RSA-ENC;issuer-rsa=RSA-EMV/1408;perso-kek=ZMK;ilp-difme=AES/M7;scheme-ca=RSA-CA" }
+            - { name: HSM_BOOTSTRAP_KEYS, value: "card-index=AES/M7;card-vault=AES/D0;cvk=CVK;dcvv2=CVK;zpk=ZPK;pvk=PVK;imk-ac=MK-AC;imk-smi=MK-SMI;imk-smc=MK-SMC;imk-cvc3=MK-CVC3;imk-dcvv=MK-AC;zpk-acq=ZPK;tak=TAK;aes-pin=AES/P0;aes-mac=AES/M7;acs-hmac=AES/M7;acs-sign=RSA;vic-sign=RSA;nts-jwe=RSA-ENC;issuer-rsa=RSA-EMV/1408;perso-kek=ZMK;ilp-difme=AES/M7;scheme-ca=RSA-CA;emv-ca=RSA-EMV/1984" }
+            # keys that may leave, only RSA-OAEP wrapped to another entity's module (ADR-031): the zone PIN key to the
+            # acquirer's module, the bureau KEK to the card device's
+            - { name: HSM_EXPORTABLE, value: "zpk-acq,perso-kek" }
             - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70 -XX:+DisableAttachMechanism -XX:-CreateCoredumpOnCrash" }
           ports: [{ name: http, containerPort: 8700 }]
           readinessProbe: { httpGet: { path: /healthz, port: 8700 }, periodSeconds: 10 }
@@ -195,6 +198,13 @@ spec:
     # the agent PSP, the partner agents and the other bank's connector have their own security modules (hsm-entities.yaml)
     - from: [{ source: { principals: ["difme.local/ns/rails/sa/ph-ee-connector-mojaloop"] } }]
       to: [{ operation: { methods: ["POST"], paths: ["/v1/ilp/difme/hmac"] } }]
+    # key exchange to other entities' modules (HSM_EXPORTABLE): iso-adapter fetches the zone PIN key for the acquirer,
+    # pos-sim the bureau KEK for the card device
+    - from: [{ source: { principals: ["difme.local/ns/rails/sa/iso-adapter", "difme.local/ns/rails/sa/pos-sim"] } }]
+      to: [{ operation: { methods: ["POST"], paths: ["/v1/keys/export"] } }]
+    # the terminal's copy of the scheme EMV CA public key (offline data authentication)
+    - from: [{ source: { principals: ["difme.local/ns/rails/sa/pos-sim"] } }]
+      to: [{ operation: { methods: ["GET"], paths: ["/v1/certs/emv-ca"] } }]
 ---
 # ztunnel on the security module's pods (L4): only the waypoint may reach the API port, so the path rules above can't be
 # bypassed by pod IP (kubelet probes are allowed by ztunnel itself).
@@ -231,6 +241,7 @@ spec:
             - { name: ADDR, value: ":8080" }
             - { name: BIN, value: "437551" }
             - { name: HSM_URL, value: "http://hsm.rails.svc:8700" }
+            - { name: CARD_PERSO_EMV_CA, value: "true" }   # issuer key certified by the scheme EMV CA at start (bureau files)
             - { name: FINERACT_URL, value: "http://fineract.rails.svc:8080/fineract-provider" }
             - { name: FINERACT_TOKEN_URL, value: "http://keycloak.security.svc:8080/realms/difme/protocol/openid-connect/token" }
             - { name: FINERACT_CLIENT_ID, valueFrom: { secretKeyRef: { name: card-issuer-oauth, key: client-id } } }

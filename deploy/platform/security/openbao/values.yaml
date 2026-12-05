@@ -218,6 +218,40 @@ server:
               token_ttl = "5m"
             }
           }
+          # ADR-031: the acquirer entity's own security module (hsm-acquirer): creates difme/hsm-acquirer/* once, nothing else.
+          request "hsm-acquirer-bootstrap-policy" {
+            operation = "update"
+            path = "sys/policies/acl/hsm-acquirer-bootstrap"
+            data = { policy = "path \"kbs/difme/hsm-acquirer/*\" { capabilities = [\"create\"] }" }
+          }
+          request "hsm-acquirer-bootstrap-role" {
+            operation = "update"
+            path = "auth/kubernetes/role/hsm-acquirer-bootstrap"
+            data = {
+              bound_service_account_names = ["hsm-acquirer"]
+              bound_service_account_namespaces = ["rails"]
+              audience = "vault"
+              token_policies = ["hsm-acquirer-bootstrap"]
+              token_ttl = "5m"
+            }
+          }
+          # ADR-031: the possim entity's own security module (hsm-possim): creates difme/hsm-possim/* once, nothing else.
+          request "hsm-possim-bootstrap-policy" {
+            operation = "update"
+            path = "sys/policies/acl/hsm-possim-bootstrap"
+            data = { policy = "path \"kbs/difme/hsm-possim/*\" { capabilities = [\"create\"] }" }
+          }
+          request "hsm-possim-bootstrap-role" {
+            operation = "update"
+            path = "auth/kubernetes/role/hsm-possim-bootstrap"
+            data = {
+              bound_service_account_names = ["hsm-possim"]
+              bound_service_account_namespaces = ["rails"]
+              audience = "vault"
+              token_policies = ["hsm-possim-bootstrap"]
+              token_ttl = "5m"
+            }
+          }
           # The evidence notary's Ed25519 seed (difme/notary/seed): created once by the notary itself, released by attestation.
           request "notary-bootstrap-policy" {
             operation = "update"

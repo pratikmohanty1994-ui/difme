@@ -65,6 +65,20 @@ func main() {
 			log.Fatalf("CARD_PERSO_ISSUER_CERT: %v", err)
 		}
 		i.PersoIssuerCert = ic
+	} else if os.Getenv("CARD_PERSO_EMV_CA") == "true" { // the scheme's EMV CA certifies the issuer key at start (ADR-026)
+		for n := 0; ; n++ {
+			ic, err := h.EMVIssuerCert(context.Background(), env("BIN", "437551"), time.Now().AddDate(5, 0, 0).Format("0106"))
+			if err == nil {
+				i.PersoIssuerCert = ic
+				log.Printf("card-issuer: issuer key certified by the scheme EMV CA (index %s)", ic.CAIndex)
+				break
+			}
+			if n == 30 {
+				log.Printf("card-issuer: no issuer certificate, bureau files disabled: %v", err)
+				break
+			}
+			time.Sleep(2 * time.Second)
+		}
 	}
 	if g, err := strconv.Atoi(os.Getenv("CARD_RENEWAL_GRACE_DAYS")); err == nil {
 		i.GraceDays = g

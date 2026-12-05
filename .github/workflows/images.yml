@@ -36,6 +36,7 @@ jobs:
       scheme: ${{ steps.d.outputs.scheme }}
       hsm: ${{ steps.d.outputs.hsm }}
       cardissuer: ${{ steps.d.outputs.cardissuer }}
+      possim: ${{ steps.d.outputs.possim }}
       fineract: ${{ steps.d.outputs.fineract }}
       hyperswitch: ${{ steps.d.outputs.hyperswitch }}
       debezium: ${{ steps.d.outputs.debezium }}
@@ -302,6 +303,14 @@ jobs:
     with:
       name: difme-card-issuer
       dockerfile: deploy/images/card-issuer/Dockerfile
+
+  pos-sim:
+    needs: changes
+    if: needs.changes.outputs.possim == 'true'
+    uses: ./.github/workflows/_image.yml
+    with:
+      name: difme-pos-sim
+      dockerfile: deploy/images/pos-sim/Dockerfile
 
   fineract:
     needs: changes

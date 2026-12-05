@@ -13,7 +13,7 @@ import rego.v1
 
 default allow = false
 
-owners := {"hsm": {"1"}, "notary": {"2"}, "hsm-agentpsp": {"3"}, "hsm-partneragent": {"4"}, "hsm-payeefsp": {"5"}}   # ADR-031: one security module per entity
+owners := {"hsm": {"1"}, "notary": {"2"}, "hsm-agentpsp": {"3"}, "hsm-partneragent": {"4"}, "hsm-payeefsp": {"5"}, "hsm-acquirer": {"6"}, "hsm-possim": {"7"}}   # ADR-031: one security module per entity
 
 allow if {
     affirming

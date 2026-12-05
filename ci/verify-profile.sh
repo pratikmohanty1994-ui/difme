@@ -335,9 +335,16 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
   if kubectl -n rails get deploy card-issuer iso-adapter >/dev/null 2>&1; then
     kubectl -n rails port-forward svc/card-issuer 18321:8080 >/dev/null 2>&1 & cp1=$!
     kubectl -n rails port-forward svc/iso-adapter 18285:8080 >/dev/null 2>&1 & cp2=$!
+    possim=""
+    if kubectl -n rails get deploy pos-sim >/dev/null 2>&1; then
+      kubectl -n rails port-forward svc/pos-sim 18286:8080 >/dev/null 2>&1 & cp3=$!
+      possim="--pos-sim http://127.0.0.1:18286"
+    fi
     sleep 4
-    timeout 180 python3 ci/card-present-check.py --card-issuer http://127.0.0.1:18321 --acquirer http://127.0.0.1:18285 \
-      --issuer-logs "kubectl -n rails logs deploy/card-issuer --since=10m" 2>&1 | cut -c1-300
+    timeout 300 python3 ci/card-present-check.py --card-issuer http://127.0.0.1:18321 --acquirer http://127.0.0.1:18285 $possim \
+      --issuer-logs "kubectl -n rails logs deploy/card-issuer --since=10m" 2>&1 | cut -c1-400
+    kubectl -n rails logs deploy/iso-adapter --tail=50 2>/dev/null | grep -E "zone PIN key" | sed 's/^/  card-present: /' | cut -c1-200
+    kill ${cp3:-} 2>/dev/null
     kubectl -n rails logs deploy/hsm --tail=400 2>/dev/null | grep -E "key (imk-dcvv|zpk-acq)" | sed 's/^/  card-present: /' | cut -c1-200
     kill $cp1 $cp2 2>/dev/null
   fi

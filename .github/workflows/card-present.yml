@@ -6,9 +6,9 @@ name: card-present
 on:
   push:
     branches: [main, "wip-*"]
-    paths: ["services/card-issuer/**", "services/scheme-sim/internal/scheme/**", "services/hsm/**", "ci/chip-vectors.py", ".github/workflows/card-present.yml"]
+    paths: ["services/card-issuer/**", "services/scheme-sim/internal/scheme/**", "services/scheme-sim/internal/adapter/**", "services/hsm/**", "services/pos-sim/**", "ci/chip-vectors.py", ".github/workflows/card-present.yml"]
   pull_request:
-    paths: ["services/card-issuer/**", "services/scheme-sim/internal/scheme/**", "services/hsm/**", "ci/chip-vectors.py"]
+    paths: ["services/card-issuer/**", "services/scheme-sim/internal/scheme/**", "services/scheme-sim/internal/adapter/**", "services/hsm/**", "services/pos-sim/**", "ci/chip-vectors.py"]
 permissions: { contents: read }
 jobs:
   live:
@@ -50,5 +50,12 @@ jobs:
         run: |
           go test -count=1 -v -run 'LivePIN|CardPresent' ./internal/scheme 2>&1 | tee /tmp/ss.txt | grep -E '^(--- |ok|FAIL)'
           ! grep -q -- '--- SKIP' /tmp/ss.txt
+      - name: iso-adapter terminal security (DUKPT PIN, P2PE)
+        working-directory: services/scheme-sim
+        run: go test -count=1 ./internal/adapter
+      - name: pos-sim (card + terminal against issuer, acquirer and device modules)
+        run: |
+          mvn -B -ntp -q -f services/hsm/pom.xml -DskipTests install
+          mvn -B -ntp -f services/pos-sim/pom.xml test 2>&1 | grep -E 'Tests run|FAIL|ERROR' ; test ${PIPESTATUS[0]} -eq 0
       - if: failure()
         run: tail -n 60 /tmp/hsm.log
