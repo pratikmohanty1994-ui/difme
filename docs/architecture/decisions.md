@@ -810,6 +810,16 @@ OTP delivery through the notification service; container image and rails manifes
 authentication and the later payment are both reported to Tazama, so velocity rules count the purchase twice; fix
 with a separate network map / transaction type for authentications.
 
+**Done 2026-12-05 (closes the open list):** the remaining templates are used by policy. A passcode challenge above
+`HighValueMinor` (default INR 1,00,000) opens with an **information** screen (template 07: merchant and amount; the
+cardholder continues with `challengeNoEntry` = Y or cancels), then a card with several passcode channels gets a
+**multi-select** (template 03; comma-separated answer, the same code to each chosen channel, a resend goes to the same
+ones); at or below the limit the single-select stays. The scheme CA publishes its root (`GET /ca/root`), and
+`ci/threeds-check.py` step 5 sends an app-channel AReq to the ACS on the cluster and verifies the acsSignedContent
+`x5c` chain against that root with openssl (a self-signed module certificate fails). Already done before this audit
+and confirmed in the code: scheme-issued ACS signing certificate (`ACS_SCHEME_CA_URL` on the cluster), FIDO/SPC with
+the 3DS Server in a real browser, device data in Tazama's model (rule D03 reads `DifmeCtx`), real app push (ntfy).
+
 ## ADR-028 — Deployment scenarios A–D as generated overlays (2026-11-23)
 
 **Context.** PDF §13 names four deployment scenarios: A on-premises, B cloud, C hybrid, D QUIC proxy chain. Fleet

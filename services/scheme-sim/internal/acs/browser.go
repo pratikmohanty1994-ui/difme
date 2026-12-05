@@ -48,6 +48,8 @@ var page = template.Must(template.New("c").Parse(`<!doctype html><html lang="en"
 <form method="post"><input type="hidden" name="acsTransID" value="{{.ACSTransID}}"><input type="hidden" name="threeDSServerTransID" value="{{.ServerID}}">
 <input type="hidden" name="threeDSSessionData" value="{{.Session}}"><input type="hidden" name="messageVersion" value="{{.Version}}">
 {{if eq .UI "02"}}{{range .Choices}}{{range $k, $v := .}}<p><button name="challengeDataEntry" value="{{$k}}">{{$v}}</button></p>{{end}}{{end}}
+{{else if eq .UI "03"}}{{range .Choices}}{{range $k, $v := .}}<p><label><input type="checkbox" name="challengeDataEntry" value="{{$k}}"> {{$v}}</label></p>{{end}}{{end}}<p><button>Send code</button></p>
+{{else if eq .UI "07"}}<p><button name="challengeNoEntry" value="Y">Continue</button></p>
 {{else if eq .UI "04"}}<p><button name="oobContinue" value="Y">{{.Continue}}</button></p>
 {{else if eq .UI "05"}}<div id="fido" data-o="{{.FIDO}}"></div><input type="hidden" name="fidoAssertion" id="fa">
 <p><button type="button" id="go">Verify with passkey</button></p>
@@ -80,7 +82,7 @@ func (a *ACS) browserChallenge(w http.ResponseWriter, r *http.Request) {
 		}
 	} else {
 		q = CReq{MessageType: "CReq", MessageVersion: r.PostForm.Get("messageVersion"), ACSTransID: r.PostForm.Get("acsTransID"),
-			ThreeDSServerTransID: r.PostForm.Get("threeDSServerTransID"), ChallengeDataEntry: r.PostForm.Get("challengeDataEntry"),
+			ThreeDSServerTransID: r.PostForm.Get("threeDSServerTransID"), ChallengeDataEntry: strings.Join(r.PostForm["challengeDataEntry"], ","), ChallengeNoEntry: r.PostForm.Get("challengeNoEntry"),
 			OOBContinue: r.PostForm.Get("oobContinue"), ChallengeCancel: r.PostForm.Get("challengeCancel"), ResendChallenge: r.PostForm.Get("resendChallenge"),
 			FIDOAssertion: r.PostForm.Get("fidoAssertion"), FIDOFallback: r.PostForm.Get("fidoFallback")}
 	}

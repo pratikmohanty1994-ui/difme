@@ -322,12 +322,13 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
     kubectl -n rails port-forward svc/acs 18310:8090 >/dev/null 2>&1 & p2=$!
     kubectl -n rails port-forward svc/threeds-server 18311:8080 >/dev/null 2>&1 & p3=$!
     kubectl -n rails port-forward svc/ntfy 18301:8080 >/dev/null 2>&1 & p4=$!
+    kubectl -n rails port-forward svc/scheme-sim 18312:8080 >/dev/null 2>&1 & p5=$!
     sleep 4
     itok=$(kubectl -n rails get secret acs -o jsonpath='{.data.issuer-token}' | base64 -d)
     timeout 300 python3 ci/threeds-check.py --card-issuer http://127.0.0.1:18320 --acs http://127.0.0.1:18310 --issuer-token "$itok" \
-      --threeds http://127.0.0.1:18311 --ntfy http://127.0.0.1:18301 --host acs.difme.local=127.0.0.1 --host 3ds.difme.local=127.0.0.1 \
+      --threeds http://127.0.0.1:18311 --ntfy http://127.0.0.1:18301 --scheme-ca http://127.0.0.1:18312 --host acs.difme.local=127.0.0.1 --host 3ds.difme.local=127.0.0.1 \
       --origin http://acs.difme.local:18310 --origin http://3ds.difme.local:18311 2>&1 | cut -c1-400
-    kill $p1 $p2 $p3 $p4 2>/dev/null
+    kill $p1 $p2 $p3 $p4 $p5 2>/dev/null
   fi
   # ADR-026 (informational until it has passed once): card-present authorisations through the acquirer. A foreign ARQC
   # and a wrong track 2 CVV are declined by card-issuer for those reasons; issuer scripts queue. Genuine ARQCs/ARPCs

@@ -42,11 +42,13 @@ func (f *fakeFRM) Evaluate(_ context.Context, id, payer, merchant string, amount
 type otpBox struct {
 	mu            sync.Mutex
 	last, channel string
+	all           []string // every send, "channel:code"
 }
 
 func (o *otpBox) Send(_ context.Context, _ string, _ acs.Card, channel, otp string) error {
 	o.mu.Lock()
 	o.last, o.channel = otp, channel
+	o.all = append(o.all, channel+":"+otp)
 	o.mu.Unlock()
 	return nil
 }

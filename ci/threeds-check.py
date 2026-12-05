@@ -12,6 +12,10 @@ never charged). Then:
 3. Frictionless: a small purchase on the passkey card: Y in the ARes (no challenge).
 4. 3RI (merchant-initiated, deviceChannel 03): a card verification (non-payment) on the passkey card; the ACS answers
    without a challenge (it takes 3RI for non-payment only).
+5. App channel, high value (with --scheme-ca): an app-SDK AReq for INR 2,00,000 on a card with SMS and email, sent to
+   the ACS. The ARes's acsSignedContent must carry the ACS certificate the card scheme issued: its x5c chain verifies
+   (openssl) against the scheme CA's root (GET /ca/root) and is not self-signed; the challenge opens with the
+   information screen (template 07) that high-value purchases get before the passcode channels (multi-select).
 Informational: prints each step and "3ds: ok" or FAILED; exit 0 unless nothing can be reached.
 """
 import argparse
@@ -79,6 +83,7 @@ def main():
     a.add_argument("--issuer-token", default="")
     a.add_argument("--threeds", required=True, help="3DS Server API as this script reaches it")
     a.add_argument("--ntfy")
+    a.add_argument("--scheme-ca", help="scheme-sim, whose CA (GET /ca/root) issued the ACS signing certificate")
     a.add_argument("--host", action="append", default=[])
     a.add_argument("--origin", action="append", default=[], help="http origins the browser treats as secure")
     o = a.parse_args()
@@ -87,7 +92,8 @@ def main():
 
     def card(holder, channels):
         code, c = call("POST", f"{o.card_issuer.rstrip('/')}/v1/cards", {"product": "DEBIT", "account": 1, "holder": holder,
-                                                                        "channels": channels, "email": holder + "@difme.local"})
+                                                                        "channels": channels, "email": holder + "@difme.local",
+                                                                        "mobile": "+919800000027"})
         return (c.get("panFull") or c.get("pan"), c.get("expiry")) if code in (200, 201) else (None, f"HTTP {code} {c}")
 
     pan_a, exp_a = card("3ds-passkey", ["email"])
@@ -187,10 +193,76 @@ def main():
         print(f"  3ds: 3RI (card verification, merchant-initiated, non-payment) -> ARes {ar.get('transStatus')} {ar.get('transStatusReason', '')} ECI {ar.get('eci')} {'' if code == 200 else ar}")
         if code != 200 or ar.get("transStatus") not in ("Y", "A", "N", "I"):
             fails.append("3RI")
+        # 5. app channel, high value: the scheme-issued ACS certificate and the information screen
+        if o.scheme_ca:
+            fails += app_channel_high_value(o, card)
+        else:
+            print("  3ds: scheme-issued ACS certificate not checked (no --scheme-ca)")
     finally:
         br.close()
     print(f"  3ds: {'ok' if not fails else 'FAILED (informational): ' + ', '.join(fails)}")
     return 0
+
+
+def app_channel_high_value(o, card):
+    """Step 5: returns the failures."""
+    import base64
+    import tempfile
+    pan, exp = card("3ds-highvalue", ["sms", "email"])
+    if not pan:
+        print(f"  3ds: app channel: no card ({exp})")
+        return ["app channel (no card)"]
+    with tempfile.TemporaryDirectory() as d:
+        # the SDK's ephemeral P-256 key (only its public half is sent; the key is thrown away)
+        subprocess.run(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out", f"{d}/k.pem"], check=True)
+        der = subprocess.run(["openssl", "ec", "-in", f"{d}/k.pem", "-pubout", "-outform", "DER"], check=True, capture_output=True).stdout
+        pt = der[-64:]   # uncompressed point x || y
+        b64u = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+        areq = {"messageType": "AReq", "messageVersion": "2.3.1", "messageCategory": "01", "deviceChannel": "01",
+                "threeDSServerTransID": "check-" + str(int(time.time() * 1000)), "dsTransID": "check-ds", "sdkTransID": "check-sdk",
+                "sdkReferenceNumber": "DIFME-CHECK-SDK", "sdkEphemPubKey": {"kty": "EC", "crv": "P-256", "x": b64u(pt[:32]), "y": b64u(pt[32:])},
+                "acctNumber": pan, "cardExpiryDate": exp, "purchaseAmount": "20000000", "purchaseCurrency": "356", "purchaseExponent": "2",
+                "merchantName": "DIFME marketplace", "acquirerMerchantID": "DIFMESHOP01"}
+        code, ar = call("POST", f"{o.acs.rstrip('/')}/3ds/areq", areq)
+        rend = ar.get("acsRenderingType") or {}
+        print(f"  3ds: app channel INR 200000.00 -> ARes {ar.get('transStatus')} template {rend.get('acsUiTemplate')} "
+              f"signed content {'yes' if ar.get('acsSignedContent') else 'no'} {'' if code == 200 else ar}")
+        fails = []
+        if ar.get("transStatus") != "C" or rend.get("acsUiTemplate") != "07":
+            fails.append("high-value information screen")
+        jws = ar.get("acsSignedContent") or ""
+        try:
+            hdr = json.loads(base64.urlsafe_b64decode(jws.split(".")[0] + "=="))
+            x5c = hdr.get("x5c") or []
+        except Exception as e:   # noqa: BLE001 - reported below
+            x5c = []
+            print(f"  3ds: acsSignedContent header unreadable: {e}")
+        code, root = call_text(f"{o.scheme_ca.rstrip('/')}/ca/root")
+        if code != 200 or not x5c:
+            print(f"  3ds: scheme root HTTP {code}, x5c entries {len(x5c)}")
+            return fails + ["scheme-issued ACS certificate"]
+        pem = lambda b64: "-----BEGIN CERTIFICATE-----\n" + "\n".join(b64[i:i + 64] for i in range(0, len(b64), 64)) + "\n-----END CERTIFICATE-----\n"
+        open(f"{d}/root.pem", "w").write(root)
+        open(f"{d}/leaf.pem", "w").write(pem(x5c[0]))
+        open(f"{d}/chain.pem", "w").write("".join(pem(c) for c in x5c[1:]) or root)
+        v = subprocess.run(["openssl", "verify", "-partial_chain", "-CAfile", f"{d}/root.pem", "-untrusted", f"{d}/chain.pem", f"{d}/leaf.pem"],
+                           capture_output=True, text=True)
+        subj = subprocess.run(["openssl", "x509", "-in", f"{d}/leaf.pem", "-noout", "-subject", "-issuer"], capture_output=True, text=True).stdout
+        self_signed = len(set(line.split("=", 1)[-1].strip() for line in subj.strip().splitlines())) == 1
+        print(f"  3ds: ACS signing certificate: {' / '.join(subj.split(chr(10))).strip()} -> {v.stdout.strip() or v.stderr.strip()}")
+        if v.returncode != 0 or self_signed:
+            fails.append("scheme-issued ACS certificate")
+        return fails
+
+
+def call_text(url):
+    try:
+        with urllib.request.urlopen(url, timeout=20) as r:
+            return r.status, r.read().decode()
+    except urllib.error.HTTPError as e:
+        return e.code, ""
+    except Exception:   # noqa: BLE001 - unreachable
+        return 0, ""
 
 
 if __name__ == "__main__":

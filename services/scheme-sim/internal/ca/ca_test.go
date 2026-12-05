@@ -11,6 +11,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
+	"io"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -89,6 +91,15 @@ func TestIssuesTheACSSigningCertificateChainedToTheSchemeRoot(t *testing.T) {
 	roots.AddCert(chain[1])
 	if _, err := leaf.Verify(x509.VerifyOptions{Roots: roots, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageAny}}); err != nil {
 		t.Fatalf("leaf does not verify to the scheme root: %v", err)
+	}
+	// GET /ca/root publishes the same root (PEM), the trust anchor for checks and SDKs
+	rr, err := http.Get(srv.URL + "/ca/root")
+	if err != nil || rr.StatusCode != 200 {
+		t.Fatalf("root: %v", err)
+	}
+	pemBytes, _ := io.ReadAll(rr.Body)
+	if b, _ := pem.Decode(pemBytes); b == nil || !bytes.Equal(b.Bytes, chain[1].Raw) {
+		t.Fatal("GET /ca/root is not the chain's root")
 	}
 	if leaf.KeyUsage != x509.KeyUsageDigitalSignature || leaf.IsCA {
 		t.Fatal("leaf must be a signing certificate, not a CA")

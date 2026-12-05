@@ -18,6 +18,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -133,9 +134,15 @@ func (i *Issuer) IssueACSSigning(csrDER []byte) ([]*x509.Certificate, error) {
 	return []*x509.Certificate{leaf, i.Root}, nil
 }
 
-// Handler serves POST /ca/acs-signing: {"csr": base64 DER} -> {"chain": [base64 DER, leaf first]}.
+// Handler serves POST /ca/acs-signing: {"csr": base64 DER} -> {"chain": [base64 DER, leaf first]}, and GET /ca/root:
+// the scheme root certificate (PEM; public), the trust anchor that 3DS SDKs and checks verify acsSignedContent against.
 func (i *Issuer) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/ca/root" {
+			w.Header().Set("Content-Type", "application/x-pem-file")
+			_ = pem.Encode(w, &pem.Block{Type: "CERTIFICATE", Bytes: i.Root.Raw})
+			return
+		}
 		if r.Method != http.MethodPost || r.URL.Path != "/ca/acs-signing" {
 			http.Error(w, "POST /ca/acs-signing", http.StatusNotFound)
 			return

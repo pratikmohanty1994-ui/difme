@@ -31,6 +31,8 @@ type ChallengeState struct {
 	CardRef    string       `json:"cardRef,omitempty"` // HMAC card reference (FIDO credentials are filed under it)
 	FIDO       *FIDOPending `json:"fido,omitempty"`    // steps "fido" (browser WebAuthn/SPC) and "spc" (merchant-initiated SPC)
 	Device     string       `json:"device,omitempty"`  // 3DS Method device hash, remembered for the card when the challenge succeeds
+	After      string       `json:"after,omitempty"`   // step "notice": what follows the information screen ("multi" or "otp")
+	Sent       []string     `json:"sent,omitempty"`    // channels the current passcode went to (a resend uses the same)
 	// Rev is the store revision (optimistic concurrency between ACS replicas); kept outside the document.
 	Rev int64 `json:"-"`
 }
@@ -39,6 +41,7 @@ func (c *ChallengeState) clone() *ChallengeState {
 	cp := *c
 	cp.OTPMAC = slices.Clone(c.OTPMAC)
 	cp.Card.Channels = slices.Clone(c.Card.Channels)
+	cp.Sent = slices.Clone(c.Sent)
 	cp.FIDO = c.FIDO.clone()
 	if c.AReq.ReqAuthInfo != nil {
 		v := *c.AReq.ReqAuthInfo

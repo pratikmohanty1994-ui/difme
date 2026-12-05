@@ -127,7 +127,9 @@ type ARes struct {
 }
 
 // Rend is acsRenderingType: interface 01 native / 02 HTML; template 01 text, 02 single-select, 03 multi-select,
-// 04 OOB, 05 HTML other, 06 HTML OOB, 07 information.
+// 04 OOB, 05 HTML other, 06 HTML OOB, 07 information. Policy (Authenticate): passcode challenges above
+// Config.HighValueMinor open with an information screen (07) restating merchant and amount; a card with several
+// passcode channels then picks one or more (03, the same code to each); at or below the limit it picks one (02).
 type Rend struct {
 	Interface string `json:"acsInterface"`
 	Template  string `json:"acsUiTemplate"`
@@ -143,6 +145,7 @@ type CReq struct {
 	ChallengeCancel      string `json:"challengeCancel,omitempty"`
 	OOBContinue          string `json:"oobContinue,omitempty"` // Y: cardholder says the app approval is done
 	ResendChallenge      string `json:"resendChallenge,omitempty"`
+	ChallengeNoEntry     string `json:"challengeNoEntry,omitempty"` // Y: the cardholder continued an information screen (07)
 	// Browser challenge page form fields (not EMV CReq members): the WebAuthn/SPC assertion (JSON PublicKeyCredential)
 	// or Y when the browser declined and the cardholder falls back to a one-time passcode.
 	FIDOAssertion string `json:"-"`
@@ -211,12 +214,15 @@ const (
 
 // Config holds the ACS's policy.
 type Config struct {
-	FrictionlessLimitMinor int64         // above this, always challenge
-	OTPTTL                 time.Duration // passcode lifetime
-	MaxAttempts            int           // wrong passcodes before N
-	ChallengeURL           string        // acsURL (browser challenge page / app CReq endpoint)
-	PayerKey               []byte        // HMAC key for the opaque card reference sent to FRM and for passcode hashing
-	Signer                 *Signer       // app channel: signs acsSignedContent (nil: app-channel challenges refused)
+	FrictionlessLimitMinor int64 // above this, always challenge
+	// HighValueMinor: passcode challenges above this open with an information screen and offer several channels
+	// (multi-select); 0 means INR 1,00,000.
+	HighValueMinor int64
+	OTPTTL         time.Duration // passcode lifetime
+	MaxAttempts    int           // wrong passcodes before N
+	ChallengeURL   string        // acsURL (browser challenge page / app CReq endpoint)
+	PayerKey       []byte        // HMAC key for the opaque card reference sent to FRM and for passcode hashing
+	Signer         *Signer       // app channel: signs acsSignedContent (nil: app-channel challenges refused)
 	// MAC computes HMAC-SHA-256 inside the security module (card references for FRM, passcode hashes); when nil,
 	// PayerKey is used locally (tests only).
 	MAC func(ctx context.Context, data []byte) ([]byte, error)
@@ -254,6 +260,9 @@ type ACS struct {
 func New(cfg Config, cards Cards, frm FRM, hsm threeds.HSM, otp OTPSender, oob OOBNotifier, results Results) *ACS {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
+	}
+	if cfg.HighValueMinor == 0 {
+		cfg.HighValueMinor = 1_00_000_00
 	}
 	if cfg.MaxAttempts == 0 {
 		cfg.MaxAttempts = 3
@@ -492,6 +501,14 @@ func (a *ACS) Authenticate(ctx context.Context, q AReq) (ARes, error) {
 		}
 		res.TransStatus, res.AuthenticationType = "C", AuthOOB
 		res.ACSRenderingType = rendering(q.DeviceChannel, "04")
+	case amount > a.cfg.HighValueMinor:
+		// high value: information screen first (07), then the channel(s) for the passcode (03) or the passcode
+		ch.Step, ch.After = "notice", "otp"
+		if len(otpChannels(c)) > 1 {
+			ch.After = "multi"
+		}
+		res.TransStatus, res.AuthenticationType = "C", AuthOTP
+		res.ACSRenderingType = rendering(q.DeviceChannel, "07")
 	case len(otpChannels(c)) > 1:
 		ch.Step = "select" // single-select: where to send the passcode
 		res.TransStatus, res.AuthenticationType = "C", AuthOTP
@@ -543,13 +560,47 @@ func rendering(channel, template string) *Rend {
 	return &Rend{Interface: "01", Template: template}
 }
 
-func (a *ACS) sendOTP(ctx context.Context, ch *ChallengeState, channel string) error {
+func (a *ACS) sendOTP(ctx context.Context, ch *ChallengeState, channels ...string) error {
 	otp := randomDigits(6)
 	ch.OTPMAC, ch.Step, ch.Expires = a.otpMAC(ch.ACSTransID, otp), "otp", a.cfg.Now().Add(a.cfg.OTPTTL)
 	if ch.OTPMAC == nil {
 		return errors.New("security module unavailable for the passcode")
 	}
-	return a.otp.Send(ctx, ch.AReq.AcctNumber, ch.Card, channel, otp)
+	ch.Sent = channels
+	for _, c := range channels { // the same passcode on every channel the cardholder chose
+		if err := a.otp.Send(ctx, ch.AReq.AcctNumber, ch.Card, c, otp); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// channelChoices is challengeSelectInfo for the card's passcode channels.
+func channelChoices(chs []string) []Choice {
+	var out []Choice
+	for _, c := range chs {
+		out = append(out, Choice{c: map[string]string{"sms": "Text message", "email": "Email"}[c]})
+	}
+	return out
+}
+
+// multiSelect parses a multi-select challengeDataEntry (values separated by commas); nil unless every value is one
+// of the allowed ones and at least one is given.
+func multiSelect(entry string, allowed []string) []string {
+	var got []string
+	for _, v := range strings.Split(entry, ",") {
+		v = strings.TrimSpace(v)
+		if v == "" {
+			continue
+		}
+		if !slices.Contains(allowed, v) {
+			return nil
+		}
+		if !slices.Contains(got, v) {
+			got = append(got, v)
+		}
+	}
+	return got
 }
 
 // storeErr maps a store outcome for a request: the challenge vanished or changed under us (finished elsewhere) is the
@@ -603,6 +654,36 @@ func (a *ACS) Challenge(ctx context.Context, q CReq) (CRes, error) {
 		return finish("N", ReasonTimedOut, 0, 0)
 	}
 	switch ch.Step {
+	case "notice":
+		if q.ChallengeNoEntry != "Y" {
+			res.ACSUIType, res.ChallengeInfoHeader = "07", "Large purchase"
+			res.ChallengeInfoText = fmt.Sprintf("You are paying %s %s to %s. Continue to verify it's you.",
+				currencyAlpha(ch.AReq.PurchaseCurrency), majorUnits(ch.AReq.PurchaseAmount, ch.AReq.PurchaseExponent), ch.AReq.MerchantName)
+			return res, nil
+		}
+		if ch.After == "multi" {
+			ch.Step = "multi"
+			res.ACSUIType, res.ChallengeInfoHeader, res.ChallengeInfoText = "03", "Verify your purchase", "Send the code to (choose one or more)"
+			res.ChallengeSelectInfo = channelChoices(otpChannels(ch.Card))
+			return save()
+		}
+		if err := a.sendOTP(ctx, ch, otpChannels(ch.Card)[0]); err != nil {
+			return finish("U", ReasonSecurity, 0, 0)
+		}
+		res.ACSUIType, res.ChallengeInfoHeader, res.ChallengeInfoText = "01", "Verify your purchase", "Enter the code we sent you"
+		return save()
+	case "multi":
+		chosen := multiSelect(q.ChallengeDataEntry, otpChannels(ch.Card))
+		if chosen == nil {
+			res.ACSUIType, res.ChallengeInfoHeader, res.ChallengeInfoText = "03", "Verify your purchase", "Send the code to (choose one or more)"
+			res.ChallengeSelectInfo = channelChoices(otpChannels(ch.Card))
+			return res, nil
+		}
+		if err := a.sendOTP(ctx, ch, chosen...); err != nil {
+			return finish("U", ReasonSecurity, 0, 0)
+		}
+		res.ACSUIType, res.ChallengeInfoHeader, res.ChallengeInfoText = "01", "Verify your purchase", "Enter the code we sent you"
+		return save()
 	case "fido":
 		switch {
 		case q.FIDOFallback == "Y":
@@ -631,9 +712,7 @@ func (a *ACS) Challenge(ctx context.Context, q CReq) (CRes, error) {
 		chs := otpChannels(ch.Card)
 		if !slices.Contains(chs, q.ChallengeDataEntry) {
 			res.ACSUIType, res.ChallengeInfoHeader, res.ChallengeInfoText = "02", "Verify your purchase", "Where should we send your code?"
-			for _, c := range chs {
-				res.ChallengeSelectInfo = append(res.ChallengeSelectInfo, Choice{c: map[string]string{"sms": "Text message", "email": "Email"}[c]})
-			}
+			res.ChallengeSelectInfo = channelChoices(chs)
 			return res, nil
 		}
 		if err := a.sendOTP(ctx, ch, q.ChallengeDataEntry); err != nil {
@@ -654,7 +733,11 @@ func (a *ACS) Challenge(ctx context.Context, q CReq) (CRes, error) {
 	}
 	// step "otp"
 	if q.ResendChallenge == "Y" {
-		if err := a.sendOTP(ctx, ch, otpChannels(ch.Card)[0]); err != nil {
+		resend := ch.Sent
+		if len(resend) == 0 {
+			resend = otpChannels(ch.Card)[:1]
+		}
+		if err := a.sendOTP(ctx, ch, resend...); err != nil {
 			return finish("U", ReasonSecurity, 0, 0)
 		}
 		res.ACSUIType, res.ChallengeInfoText = "01", "We sent you a new code"
@@ -870,4 +953,23 @@ func (a *ACS) AppChallenge(ctx context.Context, jwe string) (string, error) {
 	}
 	out, _ := json.Marshal(res)
 	return sess.EncryptCRes(out, enc, hdr.Kid)
+}
+
+// majorUnits formats purchaseAmount (minor units, as sent) with its exponent for display: "250000", "2" -> "2500.00".
+func majorUnits(amount, exponent string) string {
+	e, err := strconv.Atoi(exponent)
+	if err != nil || e < 0 || e > 4 {
+		e = 2
+	}
+	a := strings.TrimLeft(amount, "0")
+	if e == 0 {
+		if a == "" {
+			return "0"
+		}
+		return a
+	}
+	for len(a) <= e {
+		a = "0" + a
+	}
+	return a[:len(a)-e] + "." + a[len(a)-e:]
 }
