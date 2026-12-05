@@ -24,6 +24,9 @@ public final class SecurityModule {
         this.ext = sm instanceof DifmeSecurityModule d ? d : null;
     }
 
+    /** The DIFME software module's extensions (card / terminal side, key exchange). */
+    public DifmeSecurityModule difme() throws SMException { return ext(); }
+
     private DifmeSecurityModule ext() throws SMException {
         if (ext == null) throw new SMException("function not available on this security module");
         return ext;
@@ -124,7 +127,7 @@ public final class SecurityModule {
         return sm.verifyARQCGenerateARPC(cvn.mkd, cvn.skd, imkAc, pan, psn, arqc, atc, upn, cvn.pad(txnData), cvn.arpc, arcOrCsu, null);
     }
 
-    private static byte[] scriptMacInput(byte[] command, byte[] atc, byte[] arqc) {
+    static byte[] scriptMacInput(byte[] command, byte[] atc, byte[] arqc) {
         byte[] out = new byte[5 + atc.length + arqc.length + command.length - 5];
         System.arraycopy(command, 0, out, 0, 5);
         System.arraycopy(atc, 0, out, 5, atc.length);
@@ -143,11 +146,15 @@ public final class SecurityModule {
      * Offline PIN change script: the new PIN (arriving under a ZPK) re-encrypted for the card under its MK-SMC session
      * key, with the script MAC. Returns the encrypted PIN data and the MAC.
      */
+    static org.jpos.security.PaddingMethod pinPadding(Cvn cvn) {
+        return cvn.name().startsWith("VISA") ? org.jpos.security.PaddingMethod.VSDC
+                : cvn.smSkd == org.jpos.security.SKDMethod.MCHIP ? org.jpos.security.PaddingMethod.MCHIP : org.jpos.security.PaddingMethod.CCD;
+    }
+
     public org.javatuples.Pair<EncryptedPIN, byte[]> pinChangeScript(Cvn cvn, SecureDESKey imkSmi, SecureDESKey imkSmc, SecureDESKey imkAc, String pan,
             String psn, byte[] atc, byte[] arqc, byte[] command, EncryptedPIN newPinUnderZpk, SecureDESKey zpk) throws SMException {
         boolean visa = cvn.name().startsWith("VISA");
-        org.jpos.security.PaddingMethod pad = visa ? org.jpos.security.PaddingMethod.VSDC
-                : cvn.smSkd == org.jpos.security.SKDMethod.MCHIP ? org.jpos.security.PaddingMethod.MCHIP : org.jpos.security.PaddingMethod.CCD;
+        org.jpos.security.PaddingMethod pad = pinPadding(cvn);
         return sm.translatePINGenerateSM_MAC(cvn.mkd, cvn.smSkd, pad, imkSmi, pan, psn, atc, arqc, scriptMacInput(command, atc, arqc), null,
                 newPinUnderZpk, zpk, imkSmc, imkAc, visa ? SMAdapter.FORMAT41 : SMAdapter.FORMAT34);
     }

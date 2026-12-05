@@ -16,7 +16,7 @@ import java.util.Map;
  *
  * <pre>
  * HDR|FORMAT=DIFME-PERSO/1|ISSUER=&lt;BIN&gt;|CREATED=&lt;ISO-8601 UTC&gt;|KEK_KCV=&lt;6 hex&gt;|CA_INDEX=&lt;8F&gt;|ISSUER_CERT=&lt;90&gt;|ISSUER_REM=&lt;92&gt;|ISSUER_EXP=&lt;9F32&gt;
- * CARD|SEQ=1|PAN=…|PSN=00|EXP=YYMM|SVC=201|ICVV=…|MK_AC=&lt;TR-31 B&gt;|MK_SMI=&lt;TR-31 B&gt;|MK_SMC=&lt;TR-31 B&gt;|ICC_KEY=&lt;TR-31 B&gt;|ICC_CERT=&lt;9F46&gt;|ICC_EXP=&lt;9F47&gt;|ICC_REM=&lt;9F48&gt;|SAD=&lt;hex&gt;
+ * CARD|SEQ=1|PAN=…|PSN=00|EXP=YYMM|SVC=201|ICVV=…|MK_AC=&lt;TR-31 B&gt;|MK_SMI=&lt;TR-31 B&gt;|MK_SMC=&lt;TR-31 B&gt;|ICC_KEY=&lt;TR-31 B&gt;|ICC_CERT=&lt;9F46&gt;|ICC_EXP=&lt;9F47&gt;|ICC_REM=&lt;9F48&gt;|SAD=&lt;hex&gt;|SSAD=&lt;93&gt;
  * …
  * TRL|COUNT=&lt;n&gt;|SHA256=&lt;hex of every preceding line, each with its LF&gt;
  * </pre>

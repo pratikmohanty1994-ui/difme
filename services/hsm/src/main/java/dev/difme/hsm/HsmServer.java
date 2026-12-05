@@ -34,6 +34,22 @@ public final class HsmServer {
 
     HsmServer(SecurityModule hsm, KeyStore keys) { this.hsm = hsm; this.keys = keys; }
 
+    // Card side (pos-sim's module only): the cards loaded from personalisation records, keys under this module's LMK / KBPK
+    private final Map<String, DifmeSecurityModule.CardKeys> cards = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, org.jpos.security.EncryptedPIN> offlinePins = new java.util.concurrent.ConcurrentHashMap<>();
+    // keys another module may receive (HSM_EXPORTABLE, e.g. "perso-kek,zpk-acq"); everything else never leaves
+    private java.util.Set<String> exportable = java.util.Set.of(System.getenv().getOrDefault("HSM_EXPORTABLE", "").split(","));
+
+    HsmServer exportable(String csv) { exportable = java.util.Set.of(csv.split(",")); return this; }
+
+    org.jpos.security.EncryptedPIN offlinePin(String pan, String psn) { return offlinePins.get(pan + "/" + psn); }
+
+    private DifmeSecurityModule.CardKeys card(Map<String, String> in) {
+        DifmeSecurityModule.CardKeys c = cards.get(d(in, "pan") + "/" + in.getOrDefault("psn", "00"));
+        if (c == null) throw new IllegalArgumentException("card not loaded");
+        return c;
+    }
+
     /** Keys by label: DES keys under the LMK, AES keys as TR-31 blocks under the KBPK. */
     public static final class KeyStore {
         final Map<String, SecureDESKey> des = new LinkedHashMap<>();
@@ -224,6 +240,66 @@ public final class HsmServer {
                 out.put("pinBlock", hsm.translateDukptAesToZpk(h(in, "pinBlock"), d(in, "pan"), ksn,
                         keys.aes(in.getOrDefault("bdk", "bdk-aes")), key(in, "zpk", "zpk", SMAdapter.TYPE_ZPK)));
             }
+            // ---- key exchange between modules (RSA-OAEP to the recipient's "kex-rsa" key, /v1/certs/kex-rsa) ----
+            case "/v1/keys/export" -> {
+                String label = in.get("key");
+                if (label == null || !exportable.contains(label)) throw new IllegalArgumentException("key not exportable");
+                SecureDESKey k = keys.des(label, in.getOrDefault("type", SMAdapter.TYPE_ZMK));
+                out.put("wrapped", ISOUtil.hexString(hsm.difme().exportDesKey(k, java.util.Base64.getDecoder().decode(in.get("publicKey")))));
+                out.put("kcv", ISOUtil.hexString(k.getKeyCheckValue()));
+            }
+            case "/v1/keys/import" -> {
+                String label = in.get("label"), type = in.getOrDefault("type", SMAdapter.TYPE_ZMK);
+                if (label == null || !label.matches("[a-z0-9-]{1,30}") || keys.has(label)) throw new IllegalArgumentException("label missing or taken");
+                if (!java.util.Set.of(SMAdapter.TYPE_ZMK, SMAdapter.TYPE_ZPK).contains(type)) throw new IllegalArgumentException("type: ZMK or ZPK");
+                SecureDESKey k = hsm.difme().importDesKey(keys.rsa(in.getOrDefault("key", "kex-rsa")), h(in, "wrapped"), type);
+                keys.put(label, k);
+                out.put("kcv", ISOUtil.hexString(k.getKeyCheckValue()));
+            }
+            // ---- card side: a chip's secure element (pos-sim) ----
+            case "/v1/card/load" -> {
+                var c = hsm.difme().importCard(key(in, "kek", "perso-kek", SMAdapter.TYPE_ZMK), in.get("mkAc"), in.get("mkSmi"), in.get("mkSmc"), in.get("iccKey"));
+                cards.put(d(in, "pan") + "/" + in.getOrDefault("psn", "00"), c);
+                out.put("kcvAc", ISOUtil.hexString(c.ac().getKeyCheckValue()));
+            }
+            case "/v1/card/ac" -> {
+                SecurityModule.Cvn cvn = SecurityModule.Cvn.valueOf(in.getOrDefault("cvn", ""));
+                out.put("ac", ISOUtil.hexString(hsm.difme().cardAc(cvn.skd, card(in).ac(), h(in, "atc"), h(in, "upn"), cvn.pad(h(in, "txnData")))));
+            }
+            case "/v1/card/arpc/verify" -> {
+                SecurityModule.Cvn cvn = SecurityModule.Cvn.valueOf(in.getOrDefault("cvn", ""));
+                valid(out, hsm.difme().cardVerifyArpc(cvn.skd, cvn.arpc, card(in).ac(), h(in, "atc"), h(in, "upn"), h(in, "arqc"), h(in, "arc"), h(in, "arpc")));
+            }
+            case "/v1/card/script/verify" -> { // command = header || data || 8-byte MAC, as tag 86 carries it
+                SecurityModule.Cvn cvn = SecurityModule.Cvn.valueOf(in.getOrDefault("cvn", ""));
+                byte[] cmd = h(in, "command");
+                if (cmd.length < 13) throw new IllegalArgumentException("command");
+                byte[] body = java.util.Arrays.copyOf(cmd, cmd.length - 8);
+                valid(out, hsm.difme().cardVerifyScriptMac(cvn.smSkd, card(in).smi(), h(in, "atc"), h(in, "arqc"),
+                        SecurityModule.scriptMacInput(body, h(in, "atc"), h(in, "arqc")), java.util.Arrays.copyOfRange(cmd, cmd.length - 8, cmd.length)));
+            }
+            case "/v1/card/pin-change" -> { // the PIN data of a verified PIN CHANGE command; the card keeps the new PIN
+                SecurityModule.Cvn cvn = SecurityModule.Cvn.valueOf(in.getOrDefault("cvn", ""));
+                var c = card(in);
+                offlinePins.put(d(in, "pan") + "/" + in.getOrDefault("psn", "00"), hsm.difme().cardPinChange(cvn.smSkd, SecurityModule.pinPadding(cvn),
+                        c.smc(), c.ac(), d(in, "pan"), h(in, "atc"), h(in, "arqc"), h(in, "pinData")));
+                valid(out, true);
+            }
+            case "/v1/card/sign" -> out.put("sdad", ISOUtil.hexString(hsm.difme().cardSignDynamic(card(in).icc(), h(in, "iccDynamicData"),
+                    h(in, "terminalDynamicData"))));
+            // ---- terminal (pos-sim): AES DUKPT Initial Key from the acquirer, PIN pad and P2PE ----
+            case "/v1/terminal/load" -> {
+                if (keys.has("terminal-ik")) throw new IllegalArgumentException("terminal key already loaded");
+                keys.putAes("terminal-ik", hsm.difme().importInitialKey(keys.rsa(in.getOrDefault("key", "kex-rsa")), h(in, "wrapped")));
+                valid(out, true);
+            }
+            case "/v1/terminal/pin" -> out.put("pinBlock", ISOUtil.hexString(hsm.difme().terminalPinBlock(keys.aes("terminal-ik"), h(in, "ksn"),
+                    d(in, "pin"), d(in, "pan"))));
+            case "/v1/terminal/encrypt" -> out.put("data", ISOUtil.hexString(hsm.difme().terminalEncrypt(keys.aes("terminal-ik"), h(in, "ksn"), h(in, "data"))));
+            // ---- acquirer: terminal key loading and P2PE decryption with the BDK ----
+            case "/v1/dukpt/initial-key/export" -> out.put("wrapped", ISOUtil.hexString(hsm.difme().exportInitialKey(keys.aes(in.getOrDefault("bdk", "bdk-aes")),
+                    h(in, "ksn"), java.util.Base64.getDecoder().decode(in.get("publicKey")))));
+            case "/v1/p2pe/decrypt" -> out.put("data", ISOUtil.hexString(hsm.difme().acquirerDecrypt(keys.aes(in.getOrDefault("bdk", "bdk-aes")), h(in, "ksn"), h(in, "data"))));
             case "/v1/arqc/verify" -> {
                 byte[] arpc = hsm.verifyArqcGenerateArpc(SecurityModule.Cvn.valueOf(in.getOrDefault("cvn", "")),
                         key(in, "key", "imk-ac", SMAdapter.TYPE_MK_AC), d(in, "pan"), d(in, "psn"), h(in, "arqc"), h(in, "atc"), h(in, "upn"),

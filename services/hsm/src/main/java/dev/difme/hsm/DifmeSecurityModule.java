@@ -457,13 +457,261 @@ public class DifmeSecurityModule extends JCESecurityModule {
                     "MK_AC", Tr31.wrap(t, "B0000E0TN00N0000", ac), "MK_SMI", Tr31.wrap(t, "B0000E2TN00N0000", smi),
                     "MK_SMC", Tr31.wrap(t, "B0000E1TN00N0000", smc), "ICC_KEY", Tr31.wrap(t, "B0000S0RN00N0000", icc.getPrivate().getEncoded()),
                     "ICC_CERT", ISOUtil.hexString(cert.certificate()), "ICC_EXP", ISOUtil.hexString(cert.exponent()),
-                    "ICC_REM", ISOUtil.hexString(cert.remainder()), "SAD", ISOUtil.hexString(sad));
+                    "ICC_REM", ISOUtil.hexString(cert.remainder()), "SAD", ISOUtil.hexString(sad),
+                    "SSAD", ISOUtil.hexString(EmvPerso.signedStaticData(issuerKey, java.util.Arrays.copyOf(serial, 2), sad)));
         } catch (java.security.GeneralSecurityException e) {
             throw new SMException(e);
         } finally {
             java.util.Arrays.fill(t, (byte) 0);
             java.util.Arrays.fill(issuer.key(), (byte) 0);
             for (byte[] k : new byte[][] {ac, smi, smc}) if (k != null) java.util.Arrays.fill(k, (byte) 0);
+        }
+    }
+
+
+    // ---- Card side: a chip's secure element, for the card / terminal simulator (pos-sim's own module) ----
+    // The card's keys arrive from the issuer's personalisation file under the bureau transport key (KEK) and are held
+    // here under this module's LMK / KBPK; clear values exist only inside each call.
+
+    /** A card's keys under this module: ICC master keys (LMK) and the ICC RSA key (TR-31 D block under the KBPK). */
+    public record CardKeys(SecureDESKey ac, SecureDESKey smi, SecureDESKey smc, String icc) {}
+
+    private static javax.crypto.spec.SecretKeySpec des(byte[] k16) {
+        byte[] k = java.util.Arrays.copyOf(k16, 24);
+        System.arraycopy(k16, 0, k, 16, 8);
+        return new javax.crypto.spec.SecretKeySpec(k, "DESede");
+    }
+
+    private SecureDESKey importDes(byte[] kek, String block, String usage, String type) throws SMException {
+        Tr31.Unwrapped u;
+        try {
+            u = Tr31.unwrap(kek, block);
+        } catch (IllegalArgumentException e) {
+            throw new SMException(e.getMessage());
+        }
+        try {
+            if (!u.header().substring(5, 7).equals(usage) || u.key().length != 16) throw new SMException("key block usage " + u.header().substring(5, 7) + ", need " + usage);
+            return encryptToLMK(LENGTH_DES3_2KEY, type, des(u.key()));
+        } finally {
+            java.util.Arrays.fill(u.key(), (byte) 0);
+        }
+    }
+
+    /** Imports one card's keys from its DIFME-PERSO/1 record fields (TR-31 B blocks under the KEK, a ZMK here). */
+    public CardKeys importCard(SecureDESKey kek, String mkAc, String mkSmi, String mkSmc, String iccKey) throws SMException {
+        if (!kek.getKeyType().equals(TYPE_ZMK)) throw new SMException("transport key must be a ZMK");
+        byte[] t = clear16(kek);
+        Tr31.Unwrapped icc = null;
+        try {
+            SecureDESKey ac = importDes(t, mkAc, "E0", TYPE_MK_AC), smi = importDes(t, mkSmi, "E2", TYPE_MK_SMI), smc = importDes(t, mkSmc, "E1", TYPE_MK_SMC);
+            icc = Tr31.unwrap(t, iccKey);
+            if (!icc.header().substring(5, 8).equals("S0R")) throw new SMException("ICC key: not an RSA signing key");
+            return new CardKeys(ac, smi, smc, Tr31.wrap(kbpk(), "D0000S0RN00E0000", icc.key()));
+        } catch (IllegalArgumentException e) {
+            throw new SMException(e.getMessage());
+        } finally {
+            java.util.Arrays.fill(t, (byte) 0);
+            if (icc != null) java.util.Arrays.fill(icc.key(), (byte) 0);
+        }
+    }
+
+    private java.security.Key acSessionKey(org.jpos.security.SKDMethod skd, java.security.Key mk, byte[] atc, byte[] upn) throws SMException {
+        return switch (skd) {
+            case VSDC -> mk;
+            case MCHIP -> deriveSK_MK(mk, atc, upn);
+            case EMV_CSKD -> deriveSK_MK(mk, atc, new byte[4]);
+            default -> throw new SMException("session key derivation " + skd);
+        };
+    }
+
+    private java.security.Key smSessionKey(org.jpos.security.SKDMethod smSkd, java.security.Key mk, byte[] atc, byte[] arqc) throws SMException {
+        return smSkd == org.jpos.security.SKDMethod.VSDC ? deriveSK_VISA(mk, atc) : deriveCommonSK_SM(mk, arqc);
+    }
+
+    /** GENERATE AC on the card: the cryptogram over the (already padded) transaction data. */
+    public byte[] cardAc(org.jpos.security.SKDMethod skd, SecureDESKey mkAc, byte[] atc, byte[] upn, byte[] txnData) throws SMException {
+        return calculateMACISO9797Alg3(acSessionKey(skd, decryptFromLMK(mkAc), atc, upn), txnData);
+    }
+
+    /** EXTERNAL AUTHENTICATE / second GENERATE AC on the card: is this the issuer's ARPC for the card's ARQC? */
+    public boolean cardVerifyArpc(org.jpos.security.SKDMethod skd, org.jpos.security.ARPCMethod method, SecureDESKey mkAc, byte[] atc, byte[] upn,
+            byte[] arqc, byte[] arcOrCsu, byte[] arpc) throws SMException {
+        java.security.Key mk = decryptFromLMK(mkAc);
+        java.security.Key sk = skd == org.jpos.security.SKDMethod.EMV_CSKD ? acSessionKey(skd, mk, atc, upn) : mk;
+        return java.security.MessageDigest.isEqual(calculateARPC(sk, arqc, method, arcOrCsu, null), arpc);
+    }
+
+    /** The card checks an issuer script command's MAC (input: header || ATC || ARQC || data, as the issuer MACs it). */
+    public boolean cardVerifyScriptMac(org.jpos.security.SKDMethod smSkd, SecureDESKey mkSmi, byte[] atc, byte[] arqc, byte[] macInput, byte[] mac)
+            throws SMException {
+        byte[] m = calculateMACISO9797Alg3(smSessionKey(smSkd, decryptFromLMK(mkSmi), atc, arqc), paddingISO9797Method2(macInput));
+        return java.security.MessageDigest.isEqual(m, mac);
+    }
+
+    /**
+     * PIN CHANGE on the card: deciphers the PIN data with the card's MK-SMC session key (Visa: 16 bytes, length prefix and
+     * method 2 padding, the VIS PIN block; Mastercard: the EMV PIN block, ECB for M/Chip, CBC for CCD) and returns the
+     * new reference PIN under this module's LMK; the card keeps only that.
+     */
+    public EncryptedPIN cardPinChange(org.jpos.security.SKDMethod smSkd, org.jpos.security.PaddingMethod pad, SecureDESKey mkSmc, SecureDESKey mkAc,
+            String pan, byte[] atc, byte[] arqc, byte[] pinData) throws SMException {
+        java.security.Key sk = smSessionKey(smSkd, decryptFromLMK(mkSmc), atc, arqc);
+        byte[] clear = pad == org.jpos.security.PaddingMethod.CCD ? jceHandler.decryptDataCBC(pinData, sk, new byte[8]) : jceHandler.decryptData(pinData, sk);
+        String pin;
+        if (pad == org.jpos.security.PaddingMethod.VSDC) {
+            if (clear.length != 16 || clear[0] != 8 || (clear[9] & 0xff) != 0x80) throw new SMException("PIN data format");
+            String udka = ISOUtil.hexString(java.util.Arrays.copyOf(decryptFromLMK(mkAc).getEncoded(), 8));
+            pin = calculatePIN(java.util.Arrays.copyOfRange(clear, 1, 9), FORMAT41, udka);
+        } else {
+            pin = calculatePIN(java.util.Arrays.copyOf(clear, 8), FORMAT34, pan.substring(pan.length() - 13, pan.length() - 1));
+        }
+        java.util.Arrays.fill(clear, (byte) 0);
+        return encryptPIN(pin, pan, true);
+    }
+
+    /** DDA / CDA on the card: Signed Dynamic Application Data (tag 9F4B, format 05) with the ICC key. */
+    public byte[] cardSignDynamic(String iccKeyBlock, byte[] iccDynamicData, byte[] terminalDynamicData) throws SMException {
+        Tr31.Unwrapped u;
+        try {
+            u = Tr31.unwrap(kbpk(), iccKeyBlock);
+        } catch (IllegalArgumentException e) {
+            throw new SMException(e.getMessage());
+        }
+        try {
+            if (!u.header().substring(5, 8).equals("S0R")) throw new SMException("not an RSA signing key");
+            var k = (java.security.interfaces.RSAPrivateKey) java.security.KeyFactory.getInstance("RSA").generatePrivate(new java.security.spec.PKCS8EncodedKeySpec(u.key()));
+            return EmvPerso.signedDynamicData(k, iccDynamicData, terminalDynamicData);
+        } catch (java.security.GeneralSecurityException | IllegalArgumentException e) {
+            throw new SMException(e.getMessage());
+        } finally {
+            java.util.Arrays.fill(u.key(), (byte) 0);
+        }
+    }
+
+    // ---- Key exchange: a key wrapped for another module's RSA encryption key (RSA-OAEP, SHA-256) ----
+
+    private static byte[] oaep(int mode, java.security.Key k, byte[] data) throws java.security.GeneralSecurityException {
+        javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("RSA/ECB/OAEPPadding");
+        c.init(mode, k, new javax.crypto.spec.OAEPParameterSpec("SHA-256", "MGF1", java.security.spec.MGF1ParameterSpec.SHA256,
+                javax.crypto.spec.PSource.PSpecified.DEFAULT));
+        return c.doFinal(data);
+    }
+
+    /** A TDES key (e.g. the bureau KEK, a zone key) for the module whose RSA public key (X.509 SPKI) is given. */
+    public byte[] exportDesKey(SecureDESKey k, byte[] recipientSpki) throws SMException {
+        byte[] t = clear16(k);
+        try {
+            return oaep(javax.crypto.Cipher.ENCRYPT_MODE, java.security.KeyFactory.getInstance("RSA").generatePublic(new java.security.spec.X509EncodedKeySpec(recipientSpki)), t);
+        } catch (java.security.GeneralSecurityException e) {
+            throw new SMException("recipient key: " + e.getMessage());
+        } finally {
+            java.util.Arrays.fill(t, (byte) 0);
+        }
+    }
+
+    /** Imports a TDES key another module exported to this one's RSA encryption key ("D1"), under the LMK as {@code type}. */
+    public SecureDESKey importDesKey(String rsaKeyBlock, byte[] wrapped, String type) throws SMException {
+        byte[] t = rsaOaepDecrypt(rsaKeyBlock, wrapped);
+        try {
+            if (t.length != 16) throw new SMException("not a two-key TDES key");
+            return encryptToLMK(LENGTH_DES3_2KEY, type, des(t));
+        } finally {
+            java.util.Arrays.fill(t, (byte) 0);
+        }
+    }
+
+    // ---- Terminal (AES DUKPT, X9.24-3): Initial Key loading, PIN and data encryption; acquirer data decryption ----
+
+    static final int USAGE_DATA_BOTH_WAYS = 0x3002;
+
+    /** The acquirer's side of terminal key loading: the Initial Key for {@code ksn} from the BDK, for the terminal's RSA key. */
+    public byte[] exportInitialKey(String bdkKeyBlock, byte[] ksn, byte[] terminalSpki) throws SMException {
+        byte[] bdk = aes(bdkKeyBlock, "B0"), ik = null;
+        try {
+            ik = AesDukpt.initialKey(bdk, ksn);
+            return oaep(javax.crypto.Cipher.ENCRYPT_MODE, java.security.KeyFactory.getInstance("RSA").generatePublic(new java.security.spec.X509EncodedKeySpec(terminalSpki)), ik);
+        } catch (java.security.GeneralSecurityException e) {
+            throw new SMException("terminal key: " + e.getMessage());
+        } finally {
+            java.util.Arrays.fill(bdk, (byte) 0);
+            if (ik != null) java.util.Arrays.fill(ik, (byte) 0);
+        }
+    }
+
+    /** The terminal's side: the Initial Key, unwrapped with its RSA key, kept as a TR-31 "B1" block under the KBPK. */
+    public String importInitialKey(String rsaKeyBlock, byte[] wrapped) throws SMException {
+        byte[] ik = rsaOaepDecrypt(rsaKeyBlock, wrapped);
+        try {
+            if (ik.length != 16 && ik.length != 24 && ik.length != 32) throw new SMException("not an AES key");
+            return Tr31.wrap(kbpk(), "D0000B1AN00E0000", ik);
+        } finally {
+            java.util.Arrays.fill(ik, (byte) 0);
+        }
+    }
+
+    private byte[] terminalWorkingKey(String ikBlock, byte[] ksn, int usage) throws SMException {
+        byte[] ik = aes(ikBlock, "B1"), tk = null;
+        try {
+            tk = AesDukpt.transactionKey(ik, ksn);
+            return AesDukpt.workingKey(tk, ksn, usage);
+        } catch (IllegalArgumentException e) {
+            throw new SMException(e.getMessage());
+        } finally {
+            java.util.Arrays.fill(ik, (byte) 0);
+            if (tk != null) java.util.Arrays.fill(tk, (byte) 0);
+        }
+    }
+
+    /** PIN pad: the cardholder's PIN as an ISO 9564 format 4 block under the PIN key for this KSN. */
+    public byte[] terminalPinBlock(String ikBlock, byte[] ksn, String pin, String pan) throws SMException {
+        if (!pin.matches("[0-9]{4,12}")) throw new SMException("PIN: 4-12 digits");
+        byte[] k = terminalWorkingKey(ikBlock, ksn, AesDukpt.USAGE_PIN_ENCRYPTION);
+        try {
+            return Iso4.encipher(k, pin, pan);
+        } finally {
+            java.util.Arrays.fill(k, (byte) 0);
+        }
+    }
+
+    private static byte[] aesCbc(int mode, byte[] key, byte[] data) throws SMException {
+        try {
+            javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("AES/CBC/NoPadding");
+            c.init(mode, new javax.crypto.spec.SecretKeySpec(key, "AES"), new javax.crypto.spec.IvParameterSpec(new byte[16]));
+            return c.doFinal(data);
+        } catch (java.security.GeneralSecurityException e) {
+            throw new SMException("data: " + e.getMessage());
+        }
+    }
+
+    /** P2PE at the terminal: card data (e.g. track 2) under the data key for this KSN, AES-CBC, ISO 9797 method 2 padding. */
+    public byte[] terminalEncrypt(String ikBlock, byte[] ksn, byte[] data) throws SMException {
+        byte[] k = terminalWorkingKey(ikBlock, ksn, USAGE_DATA_BOTH_WAYS);
+        try {
+            byte[] p = java.util.Arrays.copyOf(data, (data.length / 16 + 1) * 16);
+            p[data.length] = (byte) 0x80;
+            return aesCbc(javax.crypto.Cipher.ENCRYPT_MODE, k, p);
+        } finally {
+            java.util.Arrays.fill(k, (byte) 0);
+        }
+    }
+
+    /** P2PE at the acquirer: the terminal's data deciphered with the data key derived from the BDK and KSN. */
+    public byte[] acquirerDecrypt(String bdkKeyBlock, byte[] ksn, byte[] data) throws SMException {
+        byte[] bdk = aes(bdkKeyBlock, "B0"), ik = null, tk = null, k = null;
+        try {
+            AesDukpt.checkKsn(ksn);
+            ik = AesDukpt.initialKey(bdk, ksn);
+            tk = AesDukpt.transactionKey(ik, ksn);
+            k = AesDukpt.workingKey(tk, ksn, USAGE_DATA_BOTH_WAYS);
+            byte[] p = aesCbc(javax.crypto.Cipher.DECRYPT_MODE, k, data);
+            int n = p.length - 1;
+            while (n >= 0 && p[n] == 0) n--;
+            if (n < 0 || (p[n] & 0xff) != 0x80) throw new SMException("data: padding");
+            return java.util.Arrays.copyOf(p, n);
+        } catch (IllegalArgumentException e) {
+            throw new SMException(e.getMessage());
+        } finally {
+            for (byte[] b : new byte[][] {bdk, ik, tk, k}) if (b != null) java.util.Arrays.fill(b, (byte) 0);
         }
     }
 
