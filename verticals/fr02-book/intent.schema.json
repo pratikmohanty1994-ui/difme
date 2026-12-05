@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://difme.dev/verticals/fr02-book/intent.schema.json",
+  "title": "Book It For Me request",
+  "type": "object",
+  "required": [
+    "requestId",
+    "budgetMinor",
+    "currency",
+    "spec",
+    "expiresAt"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "requestId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "UUIDv7, also the idempotency key"
+    },
+    "budgetMinor": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "the most the requester pays"
+    },
+    "currency": {
+      "const": "INR"
+    },
+    "spec": {
+      "type": "object",
+      "required": [
+        "passengerRef",
+        "origin",
+        "destination",
+        "departDate"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "passengerRef": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "SHA-256 of the passenger profile; the profile stays in the traveller's wallet"
+        },
+        "origin": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "destination": {
+          "type": "string",
+          "pattern": "^[A-Z]{3}$"
+        },
+        "departDate": {
+          "type": "string",
+          "format": "date"
+        },
+        "cabin": {
+          "enum": [
+            "ECONOMY",
+            "PREMIUM",
+            "BUSINESS",
+            "FIRST"
+          ]
+        }
+      },
+      "description": "what the fulfilment proof is checked against"
+    },
+    "facts": {
+      "type": "object",
+      "description": "eligibility inputs: passengerVerified, daysToDeparture"
+    },
+    "expiresAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

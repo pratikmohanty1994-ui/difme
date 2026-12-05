@@ -22,7 +22,7 @@ public record VerticalPack(String id, Weights weights, long windowNanos, long la
 
 
     @SuppressWarnings("unchecked")
-    static VerticalPack fromClasspath(String id, ClassLoader cl) throws IOException {
+    public static VerticalPack fromClasspath(String id, ClassLoader cl) throws IOException {
         String base = "verticals/" + id + "/";
         Map<String, Object> v;
         try (InputStream in = cl.getResourceAsStream(base + "vertical.yaml")) {
@@ -44,7 +44,7 @@ public record VerticalPack(String id, Weights weights, long windowNanos, long la
                 (long) num(a, "latency_max_ms") * 1_000L,
                 (int) num(a, "backups"),
                 compiled,
-                new Collateral(num(c, "alpha"), num(c, "gamma_rev"), (long) num(c, "min_minor"),
+                new Collateral(num(c, "alpha"), gammaRev(c), (long) num(c, "min_minor"),
                         c.get("mandate_deposit_bps") instanceof Number md ? md.intValue() : 0),
                 st.get("guarantee_fund_bps_of_fee") instanceof Number n ? n.intValue() : 0,
                 List.copyOf(rails),
@@ -54,6 +54,14 @@ public record VerticalPack(String id, Weights weights, long windowNanos, long la
                 rep.get("alpha_base") instanceof Number ab ? ab.doubleValue() : 0.10,
                 rep.get("reference_minor") instanceof Number rm ? rm.longValue() : 5_000_000L,
                 rep.get("established_after_deliveries") instanceof Number ea ? ea.intValue() : 3);
+    }
+
+    /** γ_rev; a pack with several (FR-03: software / manufacturing) collateralises at the highest. */
+    @SuppressWarnings("unchecked")
+    private static double gammaRev(Map<String, Object> c) {
+        if (c.get("gamma_rev") instanceof Map<?, ?> m)
+            return ((Map<String, Object>) m).values().stream().mapToDouble(v -> ((Number) v).doubleValue()).max().orElseThrow();
+        return num(c, "gamma_rev");
     }
 
     private static double num(Map<String, Object> m, String key) {

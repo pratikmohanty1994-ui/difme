@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://difme.dev/verticals/fr04-sell/intent.schema.json",
+  "title": "Sell It For Me request",
+  "type": "object",
+  "required": [
+    "requestId",
+    "budgetMinor",
+    "currency",
+    "spec",
+    "expiresAt"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "requestId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "UUIDv7, also the idempotency key"
+    },
+    "budgetMinor": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "the most the requester pays"
+    },
+    "currency": {
+      "const": "INR"
+    },
+    "spec": {
+      "type": "object",
+      "required": [
+        "listingId",
+        "floorMinor",
+        "returnWindowDays"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "listingId": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "floorMinor": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "returnWindowDays": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30
+        }
+      },
+      "description": "what the fulfilment proof is checked against"
+    },
+    "facts": {
+      "type": "object",
+      "description": "eligibility inputs: sellerVerified, floorPrice"
+    },
+    "expiresAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

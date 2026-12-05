@@ -1,9 +1,9 @@
-# FR-09 Check It For Me: planned. Parameters from the PRD (§3.1, §5.1, §5.4.1); the kernel already runs
-# this pipeline, so going live needs eligibility rules, the rail adapters and a fulfilment verifier.
+# FR-09 Check It For Me: live (2026-12-05). Request for quotes on the service exchange (ServiceExchange); the
+# fulfilment verifier is Verifiers.check; providers take orders on the rails below (simulators, ADR-018).
 id: fr09-check
 name: Check It For Me
 goal: A requester gets KYC/KYB, credential or sanction checks done by a qualified verifier.
-status: planned
+status: live
 domain: identity
 weights: { price: 0.20, reputation: 0.70, latency: 0.10 }
 collateral: { alpha: 0.1, gamma_rev: 1.0, min_minor: 50000 }   # D_min: owner to confirm
@@ -19,3 +19,8 @@ evidence:
   fulfillment: verifiable presentation
 rails: [vc-issuer, registry-lookup, secure-enclave]
 dpi: [Aadhaar SD-JWT, Sunbird RC, CKYCRR 2.0, eIDAS 2.0]
+slashing:                          # FR-15: a provider that accepts the award and then declines
+  iso_51_bps: 200                  # no capacity (51): 2 % of the price
+  other_decline_bps: 50            # other declines: 0.5 %
+rules: [rules/request_eligibility.dmn]
+intent_schema: intent.schema.json

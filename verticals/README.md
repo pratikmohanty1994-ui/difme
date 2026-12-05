@@ -33,16 +33,19 @@ fulfilment proof differ. The **kernel** (`services/core/exchange-kernel`) implem
 | Pack | Status | Domain | w (price / rep / lat) | α | γ_rev | Fulfilment proof |
 |---|---|---|---|---|---|---|
 | [fr01-buy](fr01-buy/vertical.yaml) | **live** | physical | .60 / .25 / .15 (flows A/B/C per v4.1) | .20 | 1.8 | carrier proof of delivery |
-| [fr02-book](fr02-book/vertical.yaml) | planned | physical | .40 / .40 / .20 | .15 | 1.8 | issuer-verified PNR |
-| [fr03-build](fr03-build/vertical.yaml) | planned | compute | .30 / .50 / .20 | .15 | 1.0 software · 2.5 manufacturing | test-suite hash or QC credential |
-| [fr04-sell](fr04-sell/vertical.yaml) | planned | physical | .50 / .30 / .20 | .20 | 1.8 | carrier POD + return window |
-| [fr05-grow](fr05-grow/vertical.yaml) | planned | finance | .20 / .70 / .10 | .05 | 2.5 | depository confirmation / ZK proof |
-| [fr06-rent](fr06-rent/vertical.yaml) | planned | data | .40 / .40 / .20 | .10 | 1.0 | telemetry handshake / 402 receipt |
-| [fr07-run](fr07-run/vertical.yaml) | planned | compute | .30 / .30 / .40 | .10 | 1.0 | TEE quote + result hash |
-| [fr08-hold](fr08-hold/vertical.yaml) | planned | finance | .10 / .85 / .05 | .05 | 2.5 | dual-sign / time-lock / condition proof |
-| [fr09-check](fr09-check/vertical.yaml) | planned | identity | .20 / .70 / .10 | .10 | 1.0 | verifiable presentation |
+| [fr02-book](fr02-book/vertical.yaml) | **live** (RFQ) | physical | .40 / .40 / .20 | .15 | 1.8 | issuer-verified PNR |
+| [fr03-build](fr03-build/vertical.yaml) | **live** (RFQ) | compute | .30 / .50 / .20 | .15 | 1.0 software · 2.5 manufacturing | test-suite hash or QC credential |
+| [fr04-sell](fr04-sell/vertical.yaml) | **live** (RFQ) | physical | .50 / .30 / .20 | .20 | 1.8 | carrier POD + return window |
+| [fr05-grow](fr05-grow/vertical.yaml) | **live** (RFQ) | finance | .20 / .70 / .10 | .05 | 2.5 | depository confirmation / ZK proof |
+| [fr06-rent](fr06-rent/vertical.yaml) | **live** (RFQ) | data | .40 / .40 / .20 | .10 | 1.0 | telemetry handshake / 402 receipt |
+| [fr07-run](fr07-run/vertical.yaml) | **live** (RFQ) | compute | .30 / .30 / .40 | .10 | 1.0 | TEE quote + result hash |
+| [fr08-hold](fr08-hold/vertical.yaml) | **live** (RFQ) | finance | .10 / .85 / .05 | .05 | 2.5 | dual-sign / time-lock / condition proof |
+| [fr09-check](fr09-check/vertical.yaml) | **live** (RFQ) | identity | .20 / .70 / .10 | .10 | 1.0 | verifiable presentation |
 
 ## Taking a planned vertical live
+
+FR-02…FR-09 went live on 2026-12-05 on the request-for-quotes exchange (`exchange-svc` `fulfil/ServiceExchange`,
+`/v1/exchange/services/{pack}/requests`); their verifiers are in `fulfil/Verifiers.java`. A new vertical follows these steps:
 
 1. Write `intent.schema.json` and the eligibility rules (`rules/*.dmn`).
 2. Implement the fulfilment verifier, the one piece of new code per vertical.

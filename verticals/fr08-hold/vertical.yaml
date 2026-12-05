@@ -1,9 +1,9 @@
-# FR-08 Hold It For Me: planned. Parameters from the PRD (§3.1, §5.1, §5.4.1); the kernel already runs
-# this pipeline, so going live needs eligibility rules, the rail adapters and a fulfilment verifier.
+# FR-08 Hold It For Me: live (2026-12-05). Request for quotes on the service exchange (ServiceExchange); the
+# fulfilment verifier is Verifiers.hold; providers take orders on the rails below (simulators, ADR-018).
 id: fr08-hold
 name: Hold It For Me
 goal: An owner places assets, escrow or consent in licensed custody.
-status: planned
+status: live
 domain: finance
 weights: { price: 0.10, reputation: 0.85, latency: 0.05 }
 collateral: { alpha: 0.05, gamma_rev: 2.5, min_minor: 50000 }   # D_min: owner to confirm
@@ -19,3 +19,8 @@ evidence:
   fulfillment: dual-sign / time-lock / condition proof
 rails: [pa-escrow, multisig-vault, consent-vault]
 dpi: [Regulated PA escrow, DPDP consent framework, W3C data vaults]
+slashing:                          # FR-15: a provider that accepts the award and then declines
+  iso_51_bps: 200                  # no capacity (51): 2 % of the price
+  other_decline_bps: 50            # other declines: 0.5 %
+rules: [rules/request_eligibility.dmn]
+intent_schema: intent.schema.json

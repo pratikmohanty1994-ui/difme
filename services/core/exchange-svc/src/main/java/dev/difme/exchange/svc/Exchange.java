@@ -100,6 +100,9 @@ public class Exchange {
     @ConfigProperty(name = "difme.exchange.return-window-override-ms", defaultValue = "-1") long returnWindowOverrideMs;
 
     @ConfigProperty(name = "difme.exchange.packs") List<String> packIds;
+    /** The service verticals (FR-02..FR-09) on the request-for-quotes exchange (fulfil/ServiceExchange); empty: none. */
+    @ConfigProperty(name = "difme.exchange.service-packs") java.util.Optional<List<String>> servicePackIds;
+    private dev.difme.exchange.svc.fulfil.ServiceExchange services;
     /** The buying partners' agents inside DIFME (partner-agent module, ADR-031): OME asks them for credentials. */
     @ConfigProperty(name = "difme.exchange.partner-agent.url") java.util.Optional<String> partnerAgentUrl;
     @ConfigProperty(name = "difme.exchange.max-auctions") int maxAuctions;
@@ -320,6 +323,18 @@ public class Exchange {
             restore();
             metrics.gauge("difme_exchange_state_pending", store, StateStore::pending);
         }
+        List<VerticalPack> servicePacks = new ArrayList<>();
+        for (String id : servicePackIds.orElse(List.of())) {
+            try {
+                VerticalPack sp = VerticalPack.fromClasspath(id, Thread.currentThread().getContextClassLoader());
+                rails.registry.requireAll(id, sp.rails());
+                servicePacks.add(sp);
+            } catch (IOException e) {
+                throw new UncheckedIOException("cannot load vertical pack " + id, e);
+            }
+        }
+        services = new dev.difme.exchange.svc.fulfil.ServiceExchange(servicePacks, rails.escrow, rails.providers, partyKeys::get,
+                System::currentTimeMillis);
         for (String id : packIds) {
             VerticalPack pack;
             try {
@@ -936,6 +951,11 @@ public class Exchange {
                 valueMinor, p.reputationReferenceMinor(), p.reputationAlphaBase()));
         String key = pack + ":" + nodeRef;
         store.put("reputation", key, new ScoreRecord(key, reputation.get(key)));
+    }
+
+    /** The service verticals' request-for-quotes exchange (FR-02..FR-09). */
+    public dev.difme.exchange.svc.fulfil.ServiceExchange services() {
+        return services;
     }
 
     public void registerPartyKey(String name, PublicKey key) {

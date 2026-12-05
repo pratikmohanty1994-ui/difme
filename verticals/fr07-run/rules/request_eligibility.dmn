@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Run It For Me · request eligibility before quotes are asked (generated with the pack; edit in Fluxnova).
+     Hit policy COLLECT: the request goes out only when no rule returns severity BLOCK. -->
+<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/" xmlns:camunda="http://camunda.org/schema/1.0/dmn" id="fr07_run_request_eligibility" name="Request eligibility" namespace="https://difme.dev/dmn/fr07-run">
+  <decision id="request_eligibility" name="Request eligibility" camunda:historyTimeToLive="180">
+    <decisionTable id="dt_request_eligibility" hitPolicy="COLLECT">
+      <input id="in_riskScore" label="L3 risk score"><inputExpression id="ie_riskScore" typeRef="number"><text>riskScore</text></inputExpression></input>
+      <input id="in_budget" label="Budget (₹)"><inputExpression id="ie_budget" typeRef="number"><text>budget</text></inputExpression></input>
+      <input id="in_measurementsGiven" label="Allowed TEE measurements given"><inputExpression id="ie_measurementsGiven" typeRef="boolean"><text>measurementsGiven</text></inputExpression></input>
+      <input id="in_jobHashGiven" label="Job image hash given"><inputExpression id="ie_jobHashGiven" typeRef="boolean"><text>jobHashGiven</text></inputExpression></input>
+      <output id="out_code" name="code" typeRef="string" />
+      <output id="out_severity" name="severity" typeRef="string" />
+      <output id="out_message" name="message" typeRef="string" />
+      <rule id="r1">
+        <inputEntry id="r1_1"><text>&lt; minRiskScore</text></inputEntry><inputEntry id="r1_2"><text>-</text></inputEntry><inputEntry id="r1_3"><text>-</text></inputEntry><inputEntry id="r1_4"><text>-</text></inputEntry>
+        <outputEntry id="r1_o1"><text>"RISK_TOO_LOW"</text></outputEntry><outputEntry id="r1_o2"><text>"BLOCK"</text></outputEntry><outputEntry id="r1_o3"><text>"Risk score is below the exchange's minimum, so the request can't be broadcast."</text></outputEntry>
+      </rule>
+      <rule id="r2">
+        <inputEntry id="r2_1"><text>-</text></inputEntry><inputEntry id="r2_2"><text>&lt;= 0</text></inputEntry><inputEntry id="r2_3"><text>-</text></inputEntry><inputEntry id="r2_4"><text>-</text></inputEntry>
+        <outputEntry id="r2_o1"><text>"NO_BUDGET"</text></outputEntry><outputEntry id="r2_o2"><text>"BLOCK"</text></outputEntry><outputEntry id="r2_o3"><text>"The budget must be above zero."</text></outputEntry>
+      </rule>
+      <rule id="r3">
+        <inputEntry id="r3_1"><text>-</text></inputEntry><inputEntry id="r3_2"><text>-</text></inputEntry><inputEntry id="r3_3"><text>false</text></inputEntry><inputEntry id="r3_4"><text>-</text></inputEntry>
+        <outputEntry id="r3_o1"><text>"NO_MEASUREMENTS"</text></outputEntry><outputEntry id="r3_o2"><text>"BLOCK"</text></outputEntry><outputEntry id="r3_o3"><text>"Without allowed TEE measurements the result can't be bound to attested hardware."</text></outputEntry>
+      </rule>
+      <rule id="r4">
+        <inputEntry id="r4_1"><text>-</text></inputEntry><inputEntry id="r4_2"><text>-</text></inputEntry><inputEntry id="r4_3"><text>-</text></inputEntry><inputEntry id="r4_4"><text>false</text></inputEntry>
+        <outputEntry id="r4_o1"><text>"NO_JOB_HASH"</text></outputEntry><outputEntry id="r4_o2"><text>"BLOCK"</text></outputEntry><outputEntry id="r4_o3"><text>"The job (container image) hash is required."</text></outputEntry>
+      </rule>
+      <rule id="r5">
+        <inputEntry id="r5_1"><text>&gt;= minRiskScore</text></inputEntry><inputEntry id="r5_2"><text>&gt; 0</text></inputEntry><inputEntry id="r5_3"><text>true</text></inputEntry><inputEntry id="r5_4"><text>true</text></inputEntry>
+        <outputEntry id="r5_o1"><text>"ELIGIBLE"</text></outputEntry><outputEntry id="r5_o2"><text>"INFO"</text></outputEntry><outputEntry id="r5_o3"><text>"Request is eligible for the exchange."</text></outputEntry>
+      </rule>
+    </decisionTable>
+  </decision>
+</definitions>

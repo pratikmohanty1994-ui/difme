@@ -33,7 +33,7 @@
       <resource>
         <directory>${project.basedir}/../../../verticals</directory>
         <targetPath>verticals</targetPath>
-        <includes><include>*/vertical.yaml</include><include>*/rules/*.dmn</include></includes>
+        <includes><include>*/vertical.yaml</include><include>*/intent.schema.json</include><include>*/rules/*.dmn</include></includes>
       </resource>
     </resources>
     <plugins>

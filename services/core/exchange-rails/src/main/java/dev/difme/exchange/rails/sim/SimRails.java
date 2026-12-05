@@ -20,12 +20,19 @@ public final class SimRails {
     public final SimEscrow escrow = new SimEscrow();
     public final SimUpiReserve upi = new SimUpiReserve();
     public final SimStablecoin stablecoin = new SimStablecoin();
+    public final SimProviders providers = new SimProviders();
     public final RailRegistry registry = new RailRegistry()
             .register(RailId.CARD_AGENT_CREDENTIAL, AgentCredentialPort.class, credentials)
             .register(RailId.MERCHANT_PSP_CHECKOUT, MerchantCheckoutPort.class, checkout)
             .register(RailId.AGENT_PA_ESCROW, EscrowPort.class, escrow)
             .register(RailId.UPI_RESERVE_PAY, UpiReservePort.class, upi)
-            .register(RailId.STABLECOIN, StablecoinPort.class, stablecoin);
+            .register(RailId.STABLECOIN, StablecoinPort.class, stablecoin)
+            .register(RailId.PA_ESCROW, EscrowPort.class, escrow);
+
+    {   // every service-vertical provider rail is served by the provider simulator
+        for (RailId r : RailId.values())
+            if (r.ordinal() >= RailId.TRAVEL_BOOKING_API.ordinal() && r != RailId.PA_ESCROW) registry.register(r, dev.difme.exchange.rails.ProviderPort.class, providers);
+    }
 
     private volatile MerchantCheckoutPort cardCheckout = checkout;
     private volatile HubMirror mirror;

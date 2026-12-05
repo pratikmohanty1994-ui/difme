@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://difme.dev/verticals/fr03-build/intent.schema.json",
+  "title": "Build It For Me request",
+  "type": "object",
+  "required": [
+    "requestId",
+    "budgetMinor",
+    "currency",
+    "spec",
+    "expiresAt"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "requestId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "UUIDv7, also the idempotency key"
+    },
+    "budgetMinor": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "the most the requester pays"
+    },
+    "currency": {
+      "const": "INR"
+    },
+    "spec": {
+      "type": "object",
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "enum": [
+            "software",
+            "manufacturing"
+          ]
+        },
+        "testSuiteSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "partNumber": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "quantity": {
+          "type": "integer",
+          "minimum": 1
+        }
+      },
+      "description": "what the fulfilment proof is checked against"
+    },
+    "facts": {
+      "type": "object",
+      "description": "eligibility inputs: specComplete, deliveryDays"
+    },
+    "expiresAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

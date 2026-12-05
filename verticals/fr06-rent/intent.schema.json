@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://difme.dev/verticals/fr06-rent/intent.schema.json",
+  "title": "Rent It For Me request",
+  "type": "object",
+  "required": [
+    "requestId",
+    "budgetMinor",
+    "currency",
+    "spec",
+    "expiresAt"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "requestId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "UUIDv7, also the idempotency key"
+    },
+    "budgetMinor": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "the most the requester pays"
+    },
+    "currency": {
+      "const": "INR"
+    },
+    "spec": {
+      "type": "object",
+      "required": [
+        "resource",
+        "consumer",
+        "fromMs",
+        "toMs"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "resource": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "consumer": {
+          "type": "string",
+          "pattern": "^consumer:[A-Za-z0-9_-]+$"
+        },
+        "fromMs": {
+          "type": "integer"
+        },
+        "toMs": {
+          "type": "integer"
+        }
+      },
+      "description": "what the fulfilment proof is checked against"
+    },
+    "facts": {
+      "type": "object",
+      "description": "eligibility inputs: windowHours, usagePolicyAccepted"
+    },
+    "expiresAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

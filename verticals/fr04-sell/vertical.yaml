@@ -1,9 +1,9 @@
-# FR-04 Sell It For Me: planned. Parameters from the PRD (§3.1, §5.1, §5.4.1); the kernel already runs
-# this pipeline, so going live needs eligibility rules, the rail adapters and a fulfilment verifier.
+# FR-04 Sell It For Me: live (2026-12-05). Request for quotes on the service exchange (ServiceExchange); the
+# fulfilment verifier is Verifiers.sell; providers take orders on the rails below (simulators, ADR-018).
 id: fr04-sell
 name: Sell It For Me
 goal: A seller distributes a listing across channels above a floor price.
-status: planned
+status: live
 domain: physical
 weights: { price: 0.50, reputation: 0.30, latency: 0.20 }
 collateral: { alpha: 0.2, gamma_rev: 1.8, min_minor: 50000 }   # D_min: owner to confirm
@@ -19,3 +19,8 @@ evidence:
   fulfillment: carrier proof of delivery
 rails: [channel-listing, logistics-capacity, agent-pa-escrow]
 dpi: [ONDC Network, Universal Commerce Protocol]
+slashing:                          # FR-15: a provider that accepts the award and then declines
+  iso_51_bps: 200                  # no capacity (51): 2 % of the price
+  other_decline_bps: 50            # other declines: 0.5 %
+rules: [rules/request_eligibility.dmn]
+intent_schema: intent.schema.json

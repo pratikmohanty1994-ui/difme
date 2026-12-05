@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://difme.dev/verticals/fr07-run/intent.schema.json",
+  "title": "Run It For Me request",
+  "type": "object",
+  "required": [
+    "requestId",
+    "budgetMinor",
+    "currency",
+    "spec",
+    "expiresAt"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "requestId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "UUIDv7, also the idempotency key"
+    },
+    "budgetMinor": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "the most the requester pays"
+    },
+    "currency": {
+      "const": "INR"
+    },
+    "spec": {
+      "type": "object",
+      "required": [
+        "jobSha256",
+        "measurements"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "jobSha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "measurements": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64,96}$"
+          },
+          "minItems": 1
+        }
+      },
+      "description": "what the fulfilment proof is checked against"
+    },
+    "facts": {
+      "type": "object",
+      "description": "eligibility inputs: measurementsGiven, jobHashGiven"
+    },
+    "expiresAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

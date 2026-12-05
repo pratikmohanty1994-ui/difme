@@ -23,7 +23,7 @@ ADR-001, 003–010, 013–015, 019, 021, 023 (closed 2026-12-05: count-once prov
 | **018** | **CLOB** (continuous limit order book): only the SBBA sealed-bid auction exists | no order-book code; the name appears only in the PWA's simulation data |
 | 018 | Rails: card agentic credentials for a **second network** (Mastercard Agent Pay / MDES role): scheme-sim plays the Visa VIC/VTS role only; Mastercard exists in the hsm (CVN 16–21) and card-issuer chip code | no MDES role in scheme-sim |
 | 018 | Rails: PA escrow and UPI exist as ports with simulators (`EscrowPort`/`SimEscrow`, `UpiReservePort`), no real-system adapter (UPI Reserve Pay deferred by ADR-030) | exchange-rails |
-| 020 | FR-02…FR-09 are declared packs only (no rules, rail adapters, fulfilment verifiers) | `verticals/fr02…fr09` |
+| 020 | Partly built 2026-12-05: FR-02…FR-09 live on a request-for-quotes exchange (`exchange-svc` `fulfil/ServiceExchange`, `/v1/exchange/services`): per-pack eligibility rules (`rules/request_eligibility.dmn`) and request schemas, quotes ranked by the kernel score, collateral, escrow hold, failover with slashing, a fulfilment verifier per pack over Ed25519-signed party attestations (`Verifiers`), payment / refund / reputation; provider rails are simulators (`SimProviders`, ADR-018). Open: service requests kept in memory only (not in `StateStore`); not yet run on the cluster | `ServiceExchangeTest`, `ServiceExchangeResourceTest` |
 | 020 | ShopBot / Buying Partner PWAs embedded in the Tauri edge app | not embedded |
 | 020 / 016 | WASI wrapping of vertical packs for third parties | not built |
 | 022 | Interim payment-hub deletion and the remaining Mojaloop pieces listed in the ADR | ADR text |

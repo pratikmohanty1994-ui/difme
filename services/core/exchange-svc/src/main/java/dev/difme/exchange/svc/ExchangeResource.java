@@ -502,12 +502,18 @@ public class ExchangeResource {
 
     public record Party(String name, String publicKey) {}
 
-    /** Registers a merchant ("merchant:<id>") or carrier ("carrier:<name>") Ed25519 key (X.509 SubjectPublicKeyInfo, base64). */
+    /** The kinds of party whose signed statements count as proof (FR-01 and the service verticals' Verifiers). */
+    static final java.util.Set<String> PARTY_ROLES = java.util.Set.of("merchant", "carrier", "ci", "qc", "depository", "provider", "consumer",
+            "attestation", "custodian", "owner", "beneficiary", "oracle", "verifier");
+
+    /** Registers a party's Ed25519 key ("<role>:<id>", e.g. merchant:42, carrier:dl, depository:nsdl; X.509 SubjectPublicKeyInfo, base64). */
     @POST
     @Path("/parties")
     public Response party(Party p) {
-        if (p == null || p.name() == null || !(p.name().startsWith("merchant:") || p.name().startsWith("carrier:")) || p.publicKey() == null) {
-            return Response.status(400).entity(Map.of("error", "name must start with merchant: or carrier:, publicKey required")).build();
+        int colon = p == null || p.name() == null ? -1 : p.name().indexOf(':');
+        if (colon <= 0 || colon == p.name().length() - 1 || !PARTY_ROLES.contains(p.name().substring(0, colon)) || p.publicKey() == null) {
+            return Response.status(400).entity(Map.of("error", "name must be <role>:<id> with role one of " + new java.util.TreeSet<>(PARTY_ROLES)
+                    + ", publicKey required")).build();
         }
         try {
             var key = java.security.KeyFactory.getInstance("Ed25519")
