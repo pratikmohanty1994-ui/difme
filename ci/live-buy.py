@@ -9,12 +9,12 @@ PORT = 18080
 BASE = f"http://127.0.0.1:{PORT}/api/v1/exchange"
 
 
-def call(method, path, body=None):
+def call(method, path, body=None, timeout=15):
     data = json.dumps(body).encode() if body is not None else (b"" if method == "POST" else None)
     req = urllib.request.Request(BASE + path, data=data, method=method,
                                  headers={"Content-Type": "application/json", "Accept": "application/json"})
     try:
-        with urllib.request.urlopen(req, timeout=15) as r:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
             text = r.read().decode()
     except urllib.error.HTTPError as e:
         raise RuntimeError(f"{method} {path}: HTTP {e.code} {e.read().decode()[:300]}") from None
@@ -81,7 +81,9 @@ def run(attempt):
             raise BeforeExecute(f"no award: {json.dumps(r)[:200]}")
         s = r["award"]["split"]
         step(f"awarded to node {r['award']['winner']['nodeRef']}: A {s['a']} Y {s['yield']} F {s['fee']} buyer pays {s['b']}")
-        e = call("POST", f"/auctions/{aid}/execute", {"merchantId": "m-smoke"})
+        # with the rails profile, execute runs the card flow through PH-EE (charge, capture, and on the first buy opening
+        # the settlement, escrow, merchant and partner accounts in Fineract): allow for that cold path
+        e = call("POST", f"/auctions/{aid}/execute", {"merchantId": "m-smoke"}, timeout=90)
         if not e.get("fulfilled"):
             raise RuntimeError(f"not bought: {json.dumps(e)[:200]}")
         step(f"bought by node {e['boughtBy']}, escrow {e['escrow']['state']}")

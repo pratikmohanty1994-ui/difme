@@ -21,9 +21,13 @@ usage: card-present-check.py --card-issuer http://127.0.0.1:18320 --acquirer htt
          --issuer-logs "kubectl -n rails logs deploy/card-issuer --since=5m"
 """
 import argparse
+import base64
 import json
+import socket
 import subprocess
 import sys
+import time
+import urllib.parse
 import urllib.error
 import urllib.request
 
@@ -53,6 +57,8 @@ def main():
     a.add_argument("--acquirer", required=True)
     a.add_argument("--issuer-logs", required=True)
     a.add_argument("--pos-sim")
+    a.add_argument("--fund-from-cluster", action="store_true",
+                   help="deposit into the pos-sim card's Fineract savings account first (kubectl: Fineract and Keycloak)")
     o = a.parse_args()
     ci, acq = o.card_issuer.rstrip("/"), o.acquirer.rstrip("/")
     fails = []
@@ -93,10 +99,59 @@ def main():
         fails.append("unknown script accepted")
 
     if o.pos_sim:
+        if o.fund_from_cluster:
+            fund(1, 100000)
         fails += genuine(ci, o.pos_sim.rstrip("/"))
 
     print("  card-present: " + ("ok" if not fails else "FAILED: " + ", ".join(fails)))
     return 1 if fails else 0
+
+
+def fund(account, minor):
+    """Deposit into a Fineract savings account, so the genuine-card payments are not declined 51 by an empty account
+    (account 1 is whichever savings account the platform opened first, often a settlement account at zero)."""
+    def kubectl(*args):
+        return subprocess.run(["kubectl", *args], capture_output=True, text=True).stdout.strip()
+
+    def forward(ns, target, local):
+        p = subprocess.Popen(["kubectl", "-n", ns, "port-forward", target, f"{local}:8080"],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(50):
+            try:
+                socket.create_connection(("127.0.0.1", local), timeout=1).close()
+                break
+            except OSError:
+                time.sleep(0.2)
+        return p
+
+    def secret(key):
+        v = kubectl("-n", "rails", "get", "secret", "fineract-admin-oauth", "-o", "jsonpath={.data." + key + "}")
+        return base64.b64decode(v).decode() if v else ""
+
+    pf = [forward("rails", "svc/fineract", 18295), forward("security", "svc/keycloak", 18296)]
+    try:
+        form = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": secret("client-id"),
+                                       "client_secret": secret("client-secret")}).encode()
+        req = urllib.request.Request("http://127.0.0.1:18296/realms/difme/protocol/openid-connect/token", data=form,
+                                     headers={"Content-Type": "application/x-www-form-urlencoded"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            tok = json.loads(r.read())["access_token"]
+        h = {"Authorization": "Bearer " + tok, "Fineract-Platform-TenantId": "default", "Content-Type": "application/json"}
+        api = "http://127.0.0.1:18295/fineract-provider/api/v1"
+        with urllib.request.urlopen(urllib.request.Request(f"{api}/paymenttypes", headers=h), timeout=20) as r:
+            pt = json.loads(r.read())[0]["id"]
+        day = time.strftime("%d %B %Y", time.gmtime(time.time() + 19800))   # Fineract's business date (Asia/Kolkata)
+        body = {"transactionDate": day, "transactionAmount": minor / 100, "paymentTypeId": pt, "locale": "en",
+                "dateFormat": "dd MMMM yyyy"}
+        req = urllib.request.Request(f"{api}/savingsaccounts/{account}/transactions?command=deposit",
+                                     data=json.dumps(body).encode(), method="POST", headers=h)
+        with urllib.request.urlopen(req, timeout=20) as r:
+            print(f"  card-present: funded savings account {account} with INR {minor / 100:.2f} -> {r.status}")
+    except (OSError, KeyError, IndexError, ValueError) as e:
+        print(f"  card-present: could not fund savings account {account}: {e}")
+    finally:
+        for p in pf:
+            p.terminate()
 
 
 def genuine(ci, pos):

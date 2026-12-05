@@ -247,7 +247,7 @@ def partner_buy_stage(o, api, psp, br, fails):
     import time
     pa, ex = o.partner_agent.rstrip("/"), o.exchange.rstrip("/") + "/v1/exchange"
     ref = "partner-buy-" + uuid.uuid4().hex[:6]
-    code, m = call("POST", f"{ex}/fr01-buy/mandates", {"partnerRef": ref, "limitMinor": 1600000, "maxPerOrderMinor": 1600000, "minYieldPct": 1,
+    code, m = call("POST", f"{ex}/fr01-buy/mandates", {"partnerRef": ref, "limitMinor": 1600000, "maxPerOrderMinor": 1600000, "minYieldPct": 2,
                                                         "depositMinor": 1200000, "budgetTotalMinor": 1600000, "merchantCount": 2, "goodsCount": 5,
                                                         "validityDays": 5, "cardJurisdiction": "IN_DOMESTIC_AFA"})
     code2, ms = call("GET", f"{ex}/fr01-buy/mandates/{m.get('mandateId')}") if code in (200, 201) else (code, m)
