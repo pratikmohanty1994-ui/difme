@@ -29,7 +29,7 @@ spec:
             - { name: HSM_TEE_SVN, value: "1" }          # emulated TEE: the measurement registered in Trustee (dev)
             - { name: HSM_TMPFS, value: /run/hsm }
             - { name: HSM_BOOTSTRAP_OPENBAO, value: "http://openbao.security.svc:8200" }
-            - { name: HSM_BOOTSTRAP_KEYS, value: "card-index=AES/M7;card-vault=AES/D0;cvk=CVK;dcvv2=CVK;zpk=ZPK;pvk=PVK;imk-ac=MK-AC;imk-smi=MK-SMI;imk-smc=MK-SMC;imk-cvc3=MK-CVC3;tak=TAK;aes-pin=AES/P0;aes-mac=AES/M7;acs-hmac=AES/M7;acs-sign=RSA;vic-sign=RSA;agent-psp-sign=RSA;agent-psp-mle=RSA-ENC;partner-agent-vault=AES/D0;nts-jwe=RSA-ENC;issuer-rsa=RSA-EMV/1408;perso-kek=ZMK;ilp-difme=AES/M7;ilp-payeefsp=AES/M7;scheme-ca=RSA-CA" }
+            - { name: HSM_BOOTSTRAP_KEYS, value: "card-index=AES/M7;card-vault=AES/D0;cvk=CVK;dcvv2=CVK;zpk=ZPK;pvk=PVK;imk-ac=MK-AC;imk-smi=MK-SMI;imk-smc=MK-SMC;imk-cvc3=MK-CVC3;tak=TAK;aes-pin=AES/P0;aes-mac=AES/M7;acs-hmac=AES/M7;acs-sign=RSA;vic-sign=RSA;nts-jwe=RSA-ENC;issuer-rsa=RSA-EMV/1408;perso-kek=ZMK;ilp-difme=AES/M7;scheme-ca=RSA-CA" }
             - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70 -XX:+DisableAttachMechanism -XX:-CreateCoredumpOnCrash" }
           ports: [{ name: http, containerPort: 8700 }]
           readinessProbe: { httpGet: { path: /healthz, port: 8700 }, periodSeconds: 10 }
@@ -192,18 +192,9 @@ spec:
     # the network's signature on agent credentials (vic-sign, ADR-030): only the scheme simulator
     - from: [{ source: { principals: ["difme.local/ns/rails/sa/scheme-sim"] } }]
       to: [{ operation: { methods: ["POST"], paths: ["/v1/vic/sign"] } }]
-    # the agent PSP's keys (ADR-030): only the agent PSP; it also reads the public halves (GET /v1/certs/agent-psp-*)
-    - from: [{ source: { principals: ["difme.local/ns/rails/sa/agent-psp"] } }]
-      to: [{ operation: { methods: ["POST"], paths: ["/v1/agent-psp/sign", "/v1/agent-psp/decrypt"] } }]
-    - from: [{ source: { principals: ["difme.local/ns/rails/sa/agent-psp"] } }]
-      to: [{ operation: { methods: ["GET"], paths: ["/v1/certs/agent-psp-sign", "/v1/certs/agent-psp-mle"] } }]
-    # the buying partners' agents (ADR-031): seal and open their agent PSP keys, nothing else
-    - from: [{ source: { principals: ["difme.local/ns/rails/sa/partner-agent"] } }]
-      to: [{ operation: { methods: ["POST"], paths: ["/v1/partner-agent/seal", "/v1/partner-agent/open"] } }]
+    # the agent PSP, the partner agents and the other bank's connector have their own security modules (hsm-entities.yaml)
     - from: [{ source: { principals: ["difme.local/ns/rails/sa/ph-ee-connector-mojaloop"] } }]
       to: [{ operation: { methods: ["POST"], paths: ["/v1/ilp/difme/hmac"] } }]
-    - from: [{ source: { principals: ["difme.local/ns/rails/sa/payeefsp"] } }]
-      to: [{ operation: { methods: ["POST"], paths: ["/v1/ilp/payeefsp/hmac"] } }]
 ---
 # ztunnel on the security module's pods (L4): only the waypoint may reach the API port, so the path rules above can't be
 # bypassed by pod IP (kubelet probes are allowed by ztunnel itself).

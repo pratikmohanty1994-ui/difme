@@ -39,7 +39,7 @@ spec:
             - { name: LOG_LEVEL, value: info }
             # Keys only in the emulated TEE: the payee's fulfilments are HMACed by the security module with its own key
             # ilp-payeefsp (not DIFME's; patch ph-ee-mojaloop/0002); the adapter holds no ILP secret.
-            - { name: HSM_URL, value: "http://hsm.rails.svc:8700" }
+            - { name: HSM_URL, value: "http://hsm-payeefsp.rails.svc:8700" }   # the other bank's own security module (ADR-031)
             - { name: ILP_INSTITUTION, value: payeefsp }
           ports: [{ name: http-fspiop, containerPort: 4000 }, { name: http-outbound, containerPort: 4001 }]
           readinessProbe: { tcpSocket: { port: 4000 }, periodSeconds: 10 }

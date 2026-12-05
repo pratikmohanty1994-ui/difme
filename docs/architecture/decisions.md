@@ -1155,4 +1155,11 @@ process, a database, a secret or another module's key.
 **Known gaps (to close in this order).** (a) ~~inside DIFME the partners' agents share one agent PSP identity held by
 exchange-svc~~ closed: `partner-agent` module, one PSP identity and mandate per partner, keys sealed by the security
 module (ADR-030 6b); (b) one hsm for many
-entities (rule 3); (c) one `rails` namespace for many entities (rule 4).
+entities (rule 3): **partly closed (2026-12-05)**: the agent PSP, the buying partners' agents and the other bank's
+Mojaloop connector each have their own security module (`hsm-agentpsp`, `hsm-partneragent`, `hsm-payeefsp`;
+deploy/platform/rails/card-security/hsm-entities.yaml): same image, own measurement (sample TEE svn 3, 4, 5), own KBS
+resources `difme/hsm-<entity>/*` released only to that measurement (resource-policy.rego), own create-only OpenBao
+bootstrap role, own caller policy at the waypoint; their keys left the shared hsm. Still shared: the card network and the
+issuer (card management, ACS, authorisation host) and DIFME's own Mojaloop connector, whose keys the network and issuer
+both use today (CVK for CAVV/CVV2, the scheme CA): splitting them needs the network/issuer key exchange (a ZMK-wrapped
+copy per side) and is next; (c) one `rails` namespace for many entities (rule 4).

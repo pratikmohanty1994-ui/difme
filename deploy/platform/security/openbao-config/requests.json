@@ -214,6 +214,90 @@
  {
   "block": "key-release",
   "data": {
+   "policy": "path \"kbs/difme/hsm-agentpsp/*\" { capabilities = [\"create\"] }"
+  },
+  "name": "hsm-agentpsp-bootstrap-policy",
+  "operation": "update",
+  "path": "sys/policies/acl/hsm-agentpsp-bootstrap"
+ },
+ {
+  "block": "key-release",
+  "data": {
+   "audience": "vault",
+   "bound_service_account_names": [
+    "hsm-agentpsp"
+   ],
+   "bound_service_account_namespaces": [
+    "rails"
+   ],
+   "token_policies": [
+    "hsm-agentpsp-bootstrap"
+   ],
+   "token_ttl": "5m"
+  },
+  "name": "hsm-agentpsp-bootstrap-role",
+  "operation": "update",
+  "path": "auth/kubernetes/role/hsm-agentpsp-bootstrap"
+ },
+ {
+  "block": "key-release",
+  "data": {
+   "policy": "path \"kbs/difme/hsm-partneragent/*\" { capabilities = [\"create\"] }"
+  },
+  "name": "hsm-partneragent-bootstrap-policy",
+  "operation": "update",
+  "path": "sys/policies/acl/hsm-partneragent-bootstrap"
+ },
+ {
+  "block": "key-release",
+  "data": {
+   "audience": "vault",
+   "bound_service_account_names": [
+    "hsm-partneragent"
+   ],
+   "bound_service_account_namespaces": [
+    "rails"
+   ],
+   "token_policies": [
+    "hsm-partneragent-bootstrap"
+   ],
+   "token_ttl": "5m"
+  },
+  "name": "hsm-partneragent-bootstrap-role",
+  "operation": "update",
+  "path": "auth/kubernetes/role/hsm-partneragent-bootstrap"
+ },
+ {
+  "block": "key-release",
+  "data": {
+   "policy": "path \"kbs/difme/hsm-payeefsp/*\" { capabilities = [\"create\"] }"
+  },
+  "name": "hsm-payeefsp-bootstrap-policy",
+  "operation": "update",
+  "path": "sys/policies/acl/hsm-payeefsp-bootstrap"
+ },
+ {
+  "block": "key-release",
+  "data": {
+   "audience": "vault",
+   "bound_service_account_names": [
+    "hsm-payeefsp"
+   ],
+   "bound_service_account_namespaces": [
+    "rails"
+   ],
+   "token_policies": [
+    "hsm-payeefsp-bootstrap"
+   ],
+   "token_ttl": "5m"
+  },
+  "name": "hsm-payeefsp-bootstrap-role",
+  "operation": "update",
+  "path": "auth/kubernetes/role/hsm-payeefsp-bootstrap"
+ },
+ {
+  "block": "key-release",
+  "data": {
    "policy": "path \"kbs/difme/notary/*\" { capabilities = [\"create\"] }"
   },
   "name": "notary-bootstrap-policy",

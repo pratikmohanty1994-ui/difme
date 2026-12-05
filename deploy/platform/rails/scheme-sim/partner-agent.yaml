@@ -25,7 +25,7 @@ spec:
           command: [/usr/local/bin/partner-agent]
           env:
             - { name: AGENT_PSP_URL, value: "http://agent-psp.rails.svc:8080" }
-            - { name: HSM_URL, value: "http://hsm.rails.svc:8700" }
+            - { name: HSM_URL, value: "http://hsm-partneragent.rails.svc:8700" }   # its own security module (ADR-031)
             - { name: PARTNER_APP_TOKEN, valueFrom: { secretKeyRef: { name: partner-agent, key: partner-app-token } } }
           ports: [{ name: http, containerPort: 8080 }]
           readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 10 }

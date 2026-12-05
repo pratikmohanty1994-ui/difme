@@ -1,6 +1,6 @@
 # Release a resource only when every attested component is affirming (Trustee's sample_policies/affirming.rego) AND,
 # per resource, only to the workload it belongs to: difme/hsm/* to the security module's measurement, difme/notary/* to
-# the notary's (per-resource separation, ADR-026). Development: the emulated "sample" TEE's svn stands in for the
+# the notary's, difme/hsm-<entity>/* to that entity's own security module (per-resource separation, ADR-026, ADR-031). Development: the emulated "sample" TEE's svn stands in for the
 # measurement (hsm 1, notary 2; registered as reference values by trustee.yaml's configure container). Production: the
 # workloads' real measurements in `owners`.
 #
@@ -13,7 +13,7 @@ import rego.v1
 
 default allow = false
 
-owners := {"hsm": {"1"}, "notary": {"2"}}
+owners := {"hsm": {"1"}, "notary": {"2"}, "hsm-agentpsp": {"3"}, "hsm-partneragent": {"4"}, "hsm-payeefsp": {"5"}}   # ADR-031: one security module per entity
 
 allow if {
     affirming

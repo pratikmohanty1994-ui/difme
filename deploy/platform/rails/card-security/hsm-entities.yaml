@@ -1,0 +1,219 @@
+# One security module per entity (ADR-031 rule 3): DIFME hosts the whole universe, but an entity's keys are its own.
+# Same image as the shared hsm (card-security.yaml); each instance attests with its own measurement (emulated TEE svn
+# in development) and the KBS releases only its own resources (difme/hsm-<entity>/*, resource-policy.rego); on its
+# first start it generates its keys in the module and stores them through its own create-only OpenBao role
+# (hsm-<entity>-bootstrap). Only its entity's service account may call it (at the rails waypoint), only on its paths.
+# Still on the shared hsm: the card network, the issuer (card management, ACS, authorisation) and DIFME's own Mojaloop
+# connector, whose keys are shared between network and issuer today (CVK, scheme CA): splitting those is the next step.
+---
+# the agent PSP (ADR-030): its signing key and the key credentials are encrypted to
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: hsm-agentpsp }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: hsm-agentpsp, labels: { app: hsm-agentpsp } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: hsm-agentpsp } }
+  template:
+    metadata: { labels: { app: hsm-agentpsp, difme/team: rails, business.metric: security-module } }
+    spec:
+      serviceAccountName: hsm-agentpsp
+      securityContext: { runAsNonRoot: true, runAsUser: 185, runAsGroup: 185, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: hsm
+          image: ghcr.io/pratikmohanty1994-ui/difme-hsm:0.1.0
+          env:
+            - { name: HSM_KBS_URL, value: "http://trustee-kbs.security.svc:8080" }
+            - { name: HSM_KBS_PREFIX, value: "difme/hsm-agentpsp" }
+            - { name: HSM_TEE_SVN, value: "3" }          # emulated TEE: this instance's measurement registered in Trustee (dev)
+            - { name: HSM_TMPFS, value: /run/hsm }
+            - { name: HSM_BOOTSTRAP_OPENBAO, value: "http://openbao.security.svc:8200" }
+            - { name: HSM_BOOTSTRAP_ROLE, value: "hsm-agentpsp-bootstrap" }
+            - { name: HSM_BOOTSTRAP_KEYS, value: "agent-psp-sign=RSA;agent-psp-mle=RSA-ENC" }
+            - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70 -XX:+DisableAttachMechanism -XX:-CreateCoredumpOnCrash" }
+          ports: [{ name: http, containerPort: 8700 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8700 }, periodSeconds: 10 }
+          volumeMounts:
+            - { name: run, mountPath: /run/hsm }
+            - { name: tmp, mountPath: /tmp }
+            - { name: openbao-token, mountPath: /var/run/secrets/openbao, readOnly: true }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 10m, memory: 96Mi }, limits: { memory: 192Mi } }
+      volumes:
+        - { name: run, emptyDir: { medium: Memory, sizeLimit: 1Mi } }   # LMK never on disk
+        - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 16Mi } }
+        - name: openbao-token   # used only on the first start (create-only role hsm-agentpsp-bootstrap)
+          projected: { sources: [{ serviceAccountToken: { audience: vault, expirationSeconds: 600, path: token } }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: hsm-agentpsp, labels: { istio.io/use-waypoint: rails-waypoint } }
+spec:
+  selector: { app: hsm-agentpsp }
+  ports: [{ name: http, port: 8700 }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: hsm-agentpsp-callers }
+spec:
+  targetRefs: [{ kind: Service, group: "", name: hsm-agentpsp }]
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/rails/sa/agent-psp"] } }]
+      to: [{ operation: { methods: ["POST"], paths: ["/v1/agent-psp/sign", "/v1/agent-psp/decrypt"] } }]
+    - from: [{ source: { principals: ["difme.local/ns/rails/sa/agent-psp"] } }]
+      to: [{ operation: { methods: ["GET"], paths: ["/v1/certs/agent-psp-sign", "/v1/certs/agent-psp-mle"] } }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: hsm-agentpsp-pods }
+spec:
+  selector: { matchLabels: { app: hsm-agentpsp } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/rails/sa/rails-waypoint"] } }]
+      to: [{ operation: { ports: ["8700"] } }]
+---
+# the buying partners' agents (ADR-031): the key that seals their agent PSP keys
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: hsm-partneragent }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: hsm-partneragent, labels: { app: hsm-partneragent } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: hsm-partneragent } }
+  template:
+    metadata: { labels: { app: hsm-partneragent, difme/team: rails, business.metric: security-module } }
+    spec:
+      serviceAccountName: hsm-partneragent
+      securityContext: { runAsNonRoot: true, runAsUser: 185, runAsGroup: 185, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: hsm
+          image: ghcr.io/pratikmohanty1994-ui/difme-hsm:0.1.0
+          env:
+            - { name: HSM_KBS_URL, value: "http://trustee-kbs.security.svc:8080" }
+            - { name: HSM_KBS_PREFIX, value: "difme/hsm-partneragent" }
+            - { name: HSM_TEE_SVN, value: "4" }          # emulated TEE: this instance's measurement registered in Trustee (dev)
+            - { name: HSM_TMPFS, value: /run/hsm }
+            - { name: HSM_BOOTSTRAP_OPENBAO, value: "http://openbao.security.svc:8200" }
+            - { name: HSM_BOOTSTRAP_ROLE, value: "hsm-partneragent-bootstrap" }
+            - { name: HSM_BOOTSTRAP_KEYS, value: "partner-agent-vault=AES/D0" }
+            - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70 -XX:+DisableAttachMechanism -XX:-CreateCoredumpOnCrash" }
+          ports: [{ name: http, containerPort: 8700 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8700 }, periodSeconds: 10 }
+          volumeMounts:
+            - { name: run, mountPath: /run/hsm }
+            - { name: tmp, mountPath: /tmp }
+            - { name: openbao-token, mountPath: /var/run/secrets/openbao, readOnly: true }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 10m, memory: 96Mi }, limits: { memory: 192Mi } }
+      volumes:
+        - { name: run, emptyDir: { medium: Memory, sizeLimit: 1Mi } }   # LMK never on disk
+        - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 16Mi } }
+        - name: openbao-token   # used only on the first start (create-only role hsm-partneragent-bootstrap)
+          projected: { sources: [{ serviceAccountToken: { audience: vault, expirationSeconds: 600, path: token } }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: hsm-partneragent, labels: { istio.io/use-waypoint: rails-waypoint } }
+spec:
+  selector: { app: hsm-partneragent }
+  ports: [{ name: http, port: 8700 }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: hsm-partneragent-callers }
+spec:
+  targetRefs: [{ kind: Service, group: "", name: hsm-partneragent }]
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/rails/sa/partner-agent"] } }]
+      to: [{ operation: { methods: ["POST"], paths: ["/v1/partner-agent/seal", "/v1/partner-agent/open"] } }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: hsm-partneragent-pods }
+spec:
+  selector: { matchLabels: { app: hsm-partneragent } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/rails/sa/rails-waypoint"] } }]
+      to: [{ operation: { ports: ["8700"] } }]
+---
+# the other bank's Mojaloop connector: its ILP fulfilment key
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: hsm-payeefsp }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: hsm-payeefsp, labels: { app: hsm-payeefsp } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: hsm-payeefsp } }
+  template:
+    metadata: { labels: { app: hsm-payeefsp, difme/team: rails, business.metric: security-module } }
+    spec:
+      serviceAccountName: hsm-payeefsp
+      securityContext: { runAsNonRoot: true, runAsUser: 185, runAsGroup: 185, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: hsm
+          image: ghcr.io/pratikmohanty1994-ui/difme-hsm:0.1.0
+          env:
+            - { name: HSM_KBS_URL, value: "http://trustee-kbs.security.svc:8080" }
+            - { name: HSM_KBS_PREFIX, value: "difme/hsm-payeefsp" }
+            - { name: HSM_TEE_SVN, value: "5" }          # emulated TEE: this instance's measurement registered in Trustee (dev)
+            - { name: HSM_TMPFS, value: /run/hsm }
+            - { name: HSM_BOOTSTRAP_OPENBAO, value: "http://openbao.security.svc:8200" }
+            - { name: HSM_BOOTSTRAP_ROLE, value: "hsm-payeefsp-bootstrap" }
+            - { name: HSM_BOOTSTRAP_KEYS, value: "ilp-payeefsp=AES/M7" }
+            - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70 -XX:+DisableAttachMechanism -XX:-CreateCoredumpOnCrash" }
+          ports: [{ name: http, containerPort: 8700 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8700 }, periodSeconds: 10 }
+          volumeMounts:
+            - { name: run, mountPath: /run/hsm }
+            - { name: tmp, mountPath: /tmp }
+            - { name: openbao-token, mountPath: /var/run/secrets/openbao, readOnly: true }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 10m, memory: 96Mi }, limits: { memory: 192Mi } }
+      volumes:
+        - { name: run, emptyDir: { medium: Memory, sizeLimit: 1Mi } }   # LMK never on disk
+        - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 16Mi } }
+        - name: openbao-token   # used only on the first start (create-only role hsm-payeefsp-bootstrap)
+          projected: { sources: [{ serviceAccountToken: { audience: vault, expirationSeconds: 600, path: token } }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: hsm-payeefsp, labels: { istio.io/use-waypoint: rails-waypoint } }
+spec:
+  selector: { app: hsm-payeefsp }
+  ports: [{ name: http, port: 8700 }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: hsm-payeefsp-callers }
+spec:
+  targetRefs: [{ kind: Service, group: "", name: hsm-payeefsp }]
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/rails/sa/payeefsp"] } }]
+      to: [{ operation: { methods: ["POST"], paths: ["/v1/ilp/payeefsp/hmac"] } }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: hsm-payeefsp-pods }
+spec:
+  selector: { matchLabels: { app: hsm-payeefsp } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/rails/sa/rails-waypoint"] } }]
+      to: [{ operation: { ports: ["8700"] } }]

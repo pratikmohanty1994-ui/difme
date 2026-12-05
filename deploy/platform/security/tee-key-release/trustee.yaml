@@ -116,7 +116,8 @@ spec:
           image: curlimages/curl:8.11.1
           # Each workload's measurement (sample TEE svn in development); resource-policy.rego releases difme/<workload>/*
           # only to its own measurement (per-resource separation).
-          env: [{ name: HSM_MEASUREMENT, value: "1" }, { name: NOTARY_MEASUREMENT, value: "2" }]
+          # 3-5: the per-entity security modules (ADR-031: agent PSP, partner agents, the other bank's connector)
+          env: [{ name: HSM_MEASUREMENT, value: "1" }, { name: NOTARY_MEASUREMENT, value: "2" }, { name: ENTITY_HSM_MEASUREMENTS, value: '"3","4","5"' }]
           command: [sh, -c]
           args:
             - |
@@ -126,7 +127,7 @@ spec:
               while true; do
                 adm -d "{\"type\":\"rego\",\"policy_id\":\"default_cpu\",\"policy\":\"$(b64u /policies/attestation-policy.dev.rego)\"}" http://127.0.0.1:8080/kbs/v0/attestation-policy \
                 && adm -d "{\"policy\":\"$(b64u /policies/resource-policy.rego)\"}" http://127.0.0.1:8080/kbs/v0/resource-policy \
-                && adm -d "{\"version\":\"0.1.0\",\"type\":\"sample\",\"payload\":\"$(printf '{"difme_tee_measurement":["%s","%s"]}' "$HSM_MEASUREMENT" "$NOTARY_MEASUREMENT" | base64 -w0)\"}" http://127.0.0.1:8080/kbs/v0/reference-value \
+                && adm -d "{\"version\":\"0.1.0\",\"type\":\"sample\",\"payload\":\"$(printf '{"difme_tee_measurement":["%s","%s",%s]}' "$HSM_MEASUREMENT" "$NOTARY_MEASUREMENT" "$ENTITY_HSM_MEASUREMENTS" | base64 -w0)\"}" http://127.0.0.1:8080/kbs/v0/reference-value \
                 && echo "policies and reference value applied" || echo "KBS not ready"
                 sleep 60
               done

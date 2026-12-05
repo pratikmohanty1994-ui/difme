@@ -25,7 +25,7 @@ spec:
           command: [/usr/local/bin/agent-psp]
           env:
             - { name: SCHEME_URL, value: "http://scheme-sim.rails.svc:8080" }
-            - { name: HSM_URL, value: "http://hsm.rails.svc:8700" }
+            - { name: HSM_URL, value: "http://hsm-agentpsp.rails.svc:8700" }   # its own security module (ADR-031)
             - { name: PSP_TRID, value: "40010000002" }
             # where cardholders open the consent pages: the passkey relying party is difme.local, so the origin must be a
             # difme.local host (http://...:18300 is the cluster check's port-forward, treated as secure by its browser)
