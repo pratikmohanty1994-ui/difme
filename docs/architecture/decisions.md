@@ -539,16 +539,18 @@ independent reference, with negative cases.
     and the iCVV.
   - Round trip: pyemv option A keys, psec TR-31 unwrap, psec iCVV, jPOS Book 2 recovery.
 
-**Blocked** (no public specification or reference vectors): Mastercard AAV/SPA2, Amex AEVV and AES chip cryptograms
-(beyond pyemv's TDES CVN 22).
+**Dropped** (owner rule: only where open-source implementations or reference vectors exist; re-checked 2026-12-05:
+pyemv 1.5 has TDES CVNs only, OpenEMV is TDES, hsm-sim-go publishes no EMV session-key vectors): Mastercard AAV/SPA2,
+Amex AEVV and AES chip cryptograms.
 
 **Still open:**
 
 - the KBS/OpenBao round trip of the rotation (first cluster drill);
 - chip ATC replay tracking at clearing;
 - scheme-sim sending field 55 at clearing;
-- the app moving from `appPinBlock` to the reveal endpoint, after which `appPinBlock` is removed from
-  `/v1/cards/{id}/pin/generate` (still used by `ci/card-issuer-live.sh`).
+- ~~the app moving from `appPinBlock` to the reveal endpoint~~ done: `/v1/cards/{id}/pin/generate` returns no PIN
+  data and the app gets the PIN once from `/pin/reveal` as a JWE to its own key (`ci/card-issuer-live.sh` checks it,
+  including 410 on a second reveal); the module's ISO 4 block under its own PIN key stays inside card-issuer until then.
 
 **Keys only in the (emulated) TEE — enforced on the cluster (2026-11-22, later):** the security module has its own
 KBS client (`KbsClient`: protocol 0.4.0, sample TEE evidence with report data = SHA-384 of the RFC 8785 runtime data,
