@@ -5,7 +5,7 @@ import { basename, join } from "node:path";
 import { gzipSync } from "node:zlib";
 
 const LIMIT = 200 * 1024;
-const apps = { shell: "dist", settlements: "dist", compliance: "dist", "process-studio": "dist", "form-builder": "dist", analytics: "dist/browser" };
+const apps = { shell: "dist", settlements: "dist", compliance: "dist", "process-studio": "dist", "form-builder": "dist", analytics: "dist/browser", cards: "dist", exchange: "dist" };
 const lazy = /(kie|bpmn|dmn|formio|builder|editor|monaco|echarts-lazy)/i;
 let failed = false;
 
