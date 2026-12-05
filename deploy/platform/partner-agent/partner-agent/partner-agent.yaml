@@ -24,7 +24,7 @@ spec:
           image: ghcr.io/pratikmohanty1994-ui/difme-scheme-sim:0.1.0
           command: [/usr/local/bin/partner-agent]
           env:
-            - { name: AGENT_PSP_URL, value: "http://agent-psp.rails.svc:8080" }   # the agent PSP (another entity)
+            - { name: AGENT_PSP_URL, value: "http://agent-psp.agent-psp.svc:8080" }   # the agent PSP (another entity)
             - { name: HSM_URL, value: "http://hsm-partneragent.partner-agent.svc:8700" }   # its own security module (ADR-031)
             - { name: PARTNER_APP_TOKEN, valueFrom: { secretKeyRef: { name: partner-agent, key: partner-app-token } } }
           ports: [{ name: http, containerPort: 8080 }]

@@ -72,7 +72,7 @@ secret rails         hyperswitch db-password="$HYPERSWITCH_PG" admin-api-key="$(
                      nts-private-key-b64="$(printf '%s\n' "$NTS_PRIV" | base64 | tr -d '\n')"
 unset NTS_PRIV
 # the agent PSP's admin token (registers agents; not a key: keys are in the security module)
-secret rails         agent-psp admin-token="$(rand 32)"
+secret agent-psp     agent-psp admin-token="$(rand 32)"
 secret partner-agent partner-agent partner-app-token="$(rand 32)"
 # the ACS's issuer endpoints (out-of-band answer, passkey enrolment links): a bearer token besides the mesh identity
 secret rails         acs issuer-token="$(rand 32)"

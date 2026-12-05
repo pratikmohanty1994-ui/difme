@@ -20,7 +20,7 @@ apply 'auth/kubernetes/role/trustee-kbs' '{"audience":"vault","bound_service_acc
 apply 'sys/policies/acl/hsm-bootstrap' '{"policy":"path \"kbs/difme/hsm/*\" { capabilities = [\"create\"] }"}'
 apply 'auth/kubernetes/role/hsm-bootstrap' '{"audience":"vault","bound_service_account_names":["hsm"],"bound_service_account_namespaces":["rails"],"token_policies":["hsm-bootstrap"],"token_ttl":"5m"}'
 apply 'sys/policies/acl/hsm-agentpsp-bootstrap' '{"policy":"path \"kbs/difme/hsm-agentpsp/*\" { capabilities = [\"create\"] }"}'
-apply 'auth/kubernetes/role/hsm-agentpsp-bootstrap' '{"audience":"vault","bound_service_account_names":["hsm-agentpsp"],"bound_service_account_namespaces":["rails"],"token_policies":["hsm-agentpsp-bootstrap"],"token_ttl":"5m"}'
+apply 'auth/kubernetes/role/hsm-agentpsp-bootstrap' '{"audience":"vault","bound_service_account_names":["hsm-agentpsp"],"bound_service_account_namespaces":["agent-psp"],"token_policies":["hsm-agentpsp-bootstrap"],"token_ttl":"5m"}'
 apply 'sys/policies/acl/hsm-partneragent-bootstrap' '{"policy":"path \"kbs/difme/hsm-partneragent/*\" { capabilities = [\"create\"] }"}'
 apply 'auth/kubernetes/role/hsm-partneragent-bootstrap' '{"audience":"vault","bound_service_account_names":["hsm-partneragent"],"bound_service_account_namespaces":["partner-agent"],"token_policies":["hsm-partneragent-bootstrap"],"token_ttl":"5m"}'
 apply 'sys/policies/acl/hsm-payeefsp-bootstrap' '{"policy":"path \"kbs/difme/hsm-payeefsp/*\" { capabilities = [\"create\"] }"}'

@@ -290,10 +290,10 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
   timeout 240 python3 ci/vic-cluster-check.py 2>&1 | cut -c1-400
   # ADR-030 step 4 + ADR-027 (informational): the agent PSP with a cardholder in a real browser (Chromium WebAuthn,
   # virtual authenticator), push through ntfy, and the agent's credential charged through Hyperswitch.
-  if kubectl -n rails get deploy agent-psp >/dev/null 2>&1; then
+  if kubectl -n agent-psp get deploy agent-psp >/dev/null 2>&1; then
     (cd ci/browser && npm install --no-save --no-audit --no-fund --silent playwright@1.57.0 >/dev/null 2>&1 \
       && npx --yes playwright install --with-deps chromium >/dev/null 2>&1) || echo "  agent-psp: browser setup failed"
-    kubectl -n rails port-forward svc/agent-psp 18300:8080 >/dev/null 2>&1 & apf=$!
+    kubectl -n agent-psp port-forward svc/agent-psp 18300:8080 >/dev/null 2>&1 & apf=$!
     kubectl -n rails port-forward svc/ntfy 18301:8080 >/dev/null 2>&1 & npf=$!
     kubectl -n rails port-forward svc/hyperswitch 18302:8080 >/dev/null 2>&1 & hspf=$!
     kubectl -n rails port-forward svc/shop 18312:8080 >/dev/null 2>&1 & shpf=$!
@@ -301,15 +301,15 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
     kubectl -n partner-agent port-forward svc/partner-agent 18303:8080 >/dev/null 2>&1 & papf=$!
     kubectl -n core-platform port-forward svc/exchange-svc 18389:8089 >/dev/null 2>&1 & expf=$!
     sleep 4
-    adm=$(kubectl -n rails get secret agent-psp -o jsonpath='{.data.admin-token}' | base64 -d)
+    adm=$(kubectl -n agent-psp get secret agent-psp -o jsonpath='{.data.admin-token}' | base64 -d)
     hsadm=$(kubectl -n rails get secret hyperswitch -o jsonpath='{.data.admin-api-key}' | base64 -d)
     patok=$(kubectl -n partner-agent get secret partner-agent -o jsonpath='{.data.partner-app-token}' 2>/dev/null | base64 -d)
     timeout 360 python3 ci/agent-psp-check.py --psp http://agent-psp.difme.local:18300 --api http://127.0.0.1:18300 --admin "$adm" \
       --host agent-psp.difme.local=127.0.0.1 --host shop.difme.local=127.0.0.1 --ntfy http://127.0.0.1:18301 --hyperswitch http://127.0.0.1:18302 --hs-admin "$hsadm" \
-      --shop-agent "kubectl -n rails exec deploy/agent-psp -- /usr/local/bin/shop-agent -scheme http://scheme-sim.rails.svc:8080 -psp http://127.0.0.1:8080 -shop http://shop.rails.svc:8080" \
+      --shop-agent "kubectl -n agent-psp exec deploy/agent-psp -- /usr/local/bin/shop-agent -scheme http://scheme-sim.rails.svc:8080 -psp http://127.0.0.1:8080 -shop http://shop.rails.svc:8080" \
       --shop-browser http://shop.difme.local:18312 --scheme-api http://127.0.0.1:18288 \
       --partner-agent http://127.0.0.1:18303 --partner-app-token "$patok" --exchange http://127.0.0.1:18389 2>&1 | cut -c1-400
-    kubectl -n rails logs deploy/agent-psp --tail=40 2>/dev/null | grep -E "agent-psp:" | tail -8 | sed 's/^/    /' | cut -c1-240
+    kubectl -n agent-psp logs deploy/agent-psp --tail=40 2>/dev/null | grep -E "agent-psp:" | tail -8 | sed 's/^/    /' | cut -c1-240
     kubectl -n partner-agent logs deploy/partner-agent --tail=10 2>/dev/null | sed 's/^/    /' | cut -c1-240
     kubectl -n rails logs deploy/rails-worker --tail=300 2>/dev/null | grep -E "card task hyperswitch-(charge|capture)|network.token|nt:" | tail -4 | sed 's/^/    partner buy (rails-worker): /' | cut -c1-240
     kill $apf $npf $hspf $shpf $sspf $papf $expf 2>/dev/null

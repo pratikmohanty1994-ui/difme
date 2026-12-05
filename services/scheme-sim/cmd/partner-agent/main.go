@@ -1,7 +1,7 @@
 // partner-agent is the buying partners' agents hosted inside DIFME (closed loop; internal/partneragent, ADR-031): one
 // agent identity per partner at the agent PSP, its key sealed by the security module.
 //
-//	AGENT_PSP_URL         the agent PSP, e.g. http://agent-psp.rails.svc:8080
+//	AGENT_PSP_URL         the agent PSP, e.g. http://agent-psp.agent-psp.svc:8080
 //	HSM_URL               the security module (key partner-agent-vault); without it: an in-process vault, development only
 //	PARTNER_APP_TOKEN     guards the partner-app calls (mandate requests); stands in for the investor app's session
 //	HTTP_LISTEN           default :8080
@@ -27,7 +27,7 @@ func main() {
 	}
 	psp := os.Getenv("AGENT_PSP_URL")
 	if psp == "" {
-		psp = "http://agent-psp.rails.svc:8080"
+		psp = "http://agent-psp.agent-psp.svc:8080"
 	}
 	addr := os.Getenv("HTTP_LISTEN")
 	if addr == "" {

@@ -178,7 +178,7 @@ server:
             path = "auth/kubernetes/role/hsm-agentpsp-bootstrap"
             data = {
               bound_service_account_names = ["hsm-agentpsp"]
-              bound_service_account_namespaces = ["rails"]
+              bound_service_account_namespaces = ["agent-psp"]
               audience = "vault"
               token_policies = ["hsm-agentpsp-bootstrap"]
               token_ttl = "5m"

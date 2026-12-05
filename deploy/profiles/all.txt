@@ -51,6 +51,7 @@ ml-idle-scaling
 scheme-sim
 loan-origination
 partner-agent
+agent-psp
 card-security
 fineract
 hyperswitch

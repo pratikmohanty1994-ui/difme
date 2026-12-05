@@ -3,7 +3,7 @@
 // (RFC 9421 / Web Bot Auth, its key in the card network's agent registry). Flows: UCP checkout, ACP delegate payment
 // (completed through UCP), MPP (HTTP 402). Prints one JSON line per step and a summary.
 //
-//	shop-agent -scheme http://scheme-sim.rails.svc:8080 -psp http://agent-psp.rails.svc:8080 -psp-key <apiKey>
+//	shop-agent -scheme http://scheme-sim.rails.svc:8080 -psp http://agent-psp.agent-psp.svc:8080 -psp-key <apiKey>
 //	           -agent <agentId> -mandate <mandateId> -shop http://shop.rails.svc:8080
 package main
 
@@ -27,7 +27,7 @@ import (
 
 var (
 	scheme   = flag.String("scheme", "http://scheme-sim.rails.svc:8080", "the card network (agent registry)")
-	psp      = flag.String("psp", "http://agent-psp.rails.svc:8080", "the agent PSP")
+	psp      = flag.String("psp", "http://agent-psp.agent-psp.svc:8080", "the agent PSP")
 	pspKey   = flag.String("psp-key", "", "the agent's API key at the PSP")
 	agentID  = flag.String("agent", "", "the agent's id at the PSP")
 	mandate  = flag.String("mandate", "", "the cardholder's mandate")

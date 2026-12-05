@@ -1,0 +1,130 @@
+# DIFME's agent PSP (ADR-030 step 4, services/scheme-sim cmd/agent-psp): cardholders enrol cards and approve agents'
+# mandates with a payment passkey on its consent pages; registered agents get one network credential per purchase from
+# the scheme's VIC role. Keys: agent-psp-sign (its signature for its agents and on mandates) and agent-psp-mle
+# (credentials arrive encrypted to it) are in the security module, reachable only by this service account. Cardholder
+# push (mandate approval, risk step-up) through ntfy. State in memory (development and verification).
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: agent-psp }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: agent-psp, labels: { app: agent-psp } }
+spec:
+  replicas: 1                       # enrolments and mandates live in this process
+  selector: { matchLabels: { app: agent-psp } }
+  template:
+    metadata: { labels: { app: agent-psp, difme/team: rails, business.metric: agent-payments } }
+    spec:
+      serviceAccountName: agent-psp
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: agent-psp
+          image: ghcr.io/pratikmohanty1994-ui/difme-scheme-sim:0.1.0
+          command: [/usr/local/bin/agent-psp]
+          env:
+            - { name: SCHEME_URL, value: "http://scheme-sim.rails.svc:8080" }
+            - { name: HSM_URL, value: "http://hsm-agentpsp.agent-psp.svc:8700" }   # its own security module (ADR-031)
+            - { name: PSP_TRID, value: "40010000002" }
+            # where cardholders open the consent pages: the passkey relying party is difme.local, so the origin must be a
+            # difme.local host (http://...:18300 is the cluster check's port-forward, treated as secure by its browser)
+            - { name: PSP_PUBLIC_URL, value: "http://agent-psp.difme.local:18300" }
+            - { name: PSP_ADMIN_TOKEN, valueFrom: { secretKeyRef: { name: agent-psp, key: admin-token } } }
+            - { name: NTFY_URL, value: "http://ntfy.rails.svc:8080" }
+          ports: [{ name: http, containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 10 }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 10m, memory: 24Mi }, limits: { memory: 96Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: agent-psp }
+spec:
+  selector: { app: agent-psp }
+  ports: [{ name: http, port: 8080 }]
+---
+# Callers (ADR-031 rule 4): through the mesh only the agents DIFME hosts (partner-agent) reach the agent PSP; its own
+# ShopBot (shop-agent) runs in this pod and calls it on localhost; cardholders' browsers come through the edge (here a
+# port-forward, which does not pass through ztunnel). An agent run by another entity reaches it through the edge.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: agent-psp-callers }
+spec:
+  selector: { matchLabels: { app: agent-psp } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/partner-agent/sa/partner-agent"] } }]
+      to: [{ operation: { ports: ["8080"] } }]
+---
+# the agent PSP (ADR-030): its signing key and the key credentials are encrypted to
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: hsm-agentpsp }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: hsm-agentpsp, labels: { app: hsm-agentpsp } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: hsm-agentpsp } }
+  template:
+    metadata: { labels: { app: hsm-agentpsp, difme/team: rails, business.metric: security-module } }
+    spec:
+      serviceAccountName: hsm-agentpsp
+      securityContext: { runAsNonRoot: true, runAsUser: 185, runAsGroup: 185, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: hsm
+          image: ghcr.io/pratikmohanty1994-ui/difme-hsm:0.1.0
+          env:
+            - { name: HSM_KBS_URL, value: "http://trustee-kbs.security.svc:8080" }
+            - { name: HSM_KBS_PREFIX, value: "difme/hsm-agentpsp" }
+            - { name: HSM_TEE_SVN, value: "3" }          # emulated TEE: this instance's measurement registered in Trustee (dev)
+            - { name: HSM_TMPFS, value: /run/hsm }
+            - { name: HSM_BOOTSTRAP_OPENBAO, value: "http://openbao.security.svc:8200" }
+            - { name: HSM_BOOTSTRAP_ROLE, value: "hsm-agentpsp-bootstrap" }
+            - { name: HSM_BOOTSTRAP_KEYS, value: "agent-psp-sign=RSA;agent-psp-mle=RSA-ENC" }
+            - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70 -XX:+DisableAttachMechanism -XX:-CreateCoredumpOnCrash" }
+          ports: [{ name: http, containerPort: 8700 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8700 }, periodSeconds: 10 }
+          volumeMounts:
+            - { name: run, mountPath: /run/hsm }
+            - { name: tmp, mountPath: /tmp }
+            - { name: openbao-token, mountPath: /var/run/secrets/openbao, readOnly: true }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 10m, memory: 96Mi }, limits: { memory: 192Mi } }
+      volumes:
+        - { name: run, emptyDir: { medium: Memory, sizeLimit: 1Mi } }   # LMK never on disk
+        - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 16Mi } }
+        - name: openbao-token   # used only on the first start (create-only role hsm-agentpsp-bootstrap)
+          projected: { sources: [{ serviceAccountToken: { audience: vault, expirationSeconds: 600, path: token } }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: hsm-agentpsp, labels: { istio.io/use-waypoint: agent-psp-waypoint } }
+spec:
+  selector: { app: hsm-agentpsp }
+  ports: [{ name: http, port: 8700 }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: hsm-agentpsp-callers }
+spec:
+  targetRefs: [{ kind: Service, group: "", name: hsm-agentpsp }]
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/agent-psp/sa/agent-psp"] } }]
+      to: [{ operation: { methods: ["POST"], paths: ["/v1/agent-psp/sign", "/v1/agent-psp/decrypt"] } }]
+    - from: [{ source: { principals: ["difme.local/ns/agent-psp/sa/agent-psp"] } }]
+      to: [{ operation: { methods: ["GET"], paths: ["/v1/certs/agent-psp-sign", "/v1/certs/agent-psp-mle"] } }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: hsm-agentpsp-pods }
+spec:
+  selector: { matchLabels: { app: hsm-agentpsp } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/agent-psp/sa/agent-psp-waypoint"] } }]
+      to: [{ operation: { ports: ["8700"] } }]
