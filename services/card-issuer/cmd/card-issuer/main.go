@@ -43,8 +43,14 @@ func main() {
 	var store issuer.Store = issuer.NewMemStore()
 	if dsn := os.Getenv("DATABASE_URL"); dsn != "" { // cluster: shared Postgres, PANs only sealed by the card vault
 		var err error
+		// the issuer's own card vault (ADR-024): a security module of its own (CARD_VAULT_URL, keys card-index and
+		// card-vault), apart from the network's; without it the shared module's keys
+		var vault issuer.Vault = h
+		if u := os.Getenv("CARD_VAULT_URL"); u != "" {
+			vault = issuer.NewHSMClient(u)
+		}
 		for i := 0; ; i++ {
-			if store, err = issuer.NewPGStore(context.Background(), dsn, h); err == nil {
+			if store, err = issuer.NewPGStore(context.Background(), dsn, vault); err == nil {
 				break
 			} else if i == 30 {
 				log.Fatalf("database: %v", err)

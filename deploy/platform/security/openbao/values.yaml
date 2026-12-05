@@ -218,6 +218,23 @@ server:
               token_ttl = "5m"
             }
           }
+          # ADR-031: the issuervault entity's own security module (hsm-issuervault): creates difme/hsm-issuervault/* once, nothing else.
+          request "hsm-issuervault-bootstrap-policy" {
+            operation = "update"
+            path = "sys/policies/acl/hsm-issuervault-bootstrap"
+            data = { policy = "path \"kbs/difme/hsm-issuervault/*\" { capabilities = [\"create\"] }" }
+          }
+          request "hsm-issuervault-bootstrap-role" {
+            operation = "update"
+            path = "auth/kubernetes/role/hsm-issuervault-bootstrap"
+            data = {
+              bound_service_account_names = ["hsm-issuervault"]
+              bound_service_account_namespaces = ["rails"]
+              audience = "vault"
+              token_policies = ["hsm-issuervault-bootstrap"]
+              token_ttl = "5m"
+            }
+          }
           # ADR-031: the acquirer entity's own security module (hsm-acquirer): creates difme/hsm-acquirer/* once, nothing else.
           request "hsm-acquirer-bootstrap-policy" {
             operation = "update"

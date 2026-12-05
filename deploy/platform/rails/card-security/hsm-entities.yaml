@@ -364,3 +364,73 @@ spec:
   rules:
     - from: [{ source: { principals: ["difme.local/ns/rails/sa/rails-waypoint"] } }]
       to: [{ operation: { ports: ["8700"] } }]
+# the issuer's card vault (ADR-024): its own keys for the card-number index (HMAC) and sealing (AES-GCM, the card id as
+# associated data); the numbers themselves are in card-issuer's own database, sealed
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: hsm-issuervault }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: hsm-issuervault, labels: { app: hsm-issuervault } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: hsm-issuervault } }
+  template:
+    metadata: { labels: { app: hsm-issuervault, difme/team: rails, business.metric: security-module } }
+    spec:
+      serviceAccountName: hsm-issuervault
+      securityContext: { runAsNonRoot: true, runAsUser: 185, runAsGroup: 185, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: hsm
+          image: ghcr.io/pratikmohanty1994-ui/difme-hsm:0.1.0
+          env:
+            - { name: HSM_KBS_URL, value: "http://trustee-kbs.security.svc:8080" }
+            - { name: HSM_KBS_PREFIX, value: "difme/hsm-issuervault" }
+            - { name: HSM_TEE_SVN, value: "8" }          # emulated TEE: this instance's measurement registered in Trustee (dev)
+            - { name: HSM_TMPFS, value: /run/hsm }
+            - { name: HSM_BOOTSTRAP_OPENBAO, value: "http://openbao.security.svc:8200" }
+            - { name: HSM_BOOTSTRAP_ROLE, value: "hsm-issuervault-bootstrap" }
+            - { name: HSM_BOOTSTRAP_KEYS, value: "card-index=AES/M7;card-vault=AES/D0" }
+            - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70 -XX:+DisableAttachMechanism -XX:-CreateCoredumpOnCrash" }
+          ports: [{ name: http, containerPort: 8700 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8700 }, periodSeconds: 10 }
+          volumeMounts:
+            - { name: run, mountPath: /run/hsm }
+            - { name: tmp, mountPath: /tmp }
+            - { name: openbao-token, mountPath: /var/run/secrets/openbao, readOnly: true }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 10m, memory: 96Mi }, limits: { memory: 192Mi } }
+      volumes:
+        - { name: run, emptyDir: { medium: Memory, sizeLimit: 1Mi } }   # LMK never on disk
+        - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 16Mi } }
+        - name: openbao-token   # used only on the first start (create-only role hsm-issuervault-bootstrap)
+          projected: { sources: [{ serviceAccountToken: { audience: vault, expirationSeconds: 600, path: token } }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: hsm-issuervault, labels: { istio.io/use-waypoint: rails-waypoint } }
+spec:
+  selector: { app: hsm-issuervault }
+  ports: [{ name: http, port: 8700 }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: hsm-issuervault-callers }
+spec:
+  targetRefs: [{ kind: Service, group: "", name: hsm-issuervault }]
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/rails/sa/card-issuer"] } }]
+      to: [{ operation: { methods: ["POST"], paths: ["/v1/hmac", "/v1/data/encrypt", "/v1/data/decrypt"] } }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: hsm-issuervault-pods }
+spec:
+  selector: { matchLabels: { app: hsm-issuervault } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/rails/sa/rails-waypoint"] } }]
+      to: [{ operation: { ports: ["8700"] } }]

@@ -298,6 +298,34 @@
  {
   "block": "key-release",
   "data": {
+   "policy": "path \"kbs/difme/hsm-issuervault/*\" { capabilities = [\"create\"] }"
+  },
+  "name": "hsm-issuervault-bootstrap-policy",
+  "operation": "update",
+  "path": "sys/policies/acl/hsm-issuervault-bootstrap"
+ },
+ {
+  "block": "key-release",
+  "data": {
+   "audience": "vault",
+   "bound_service_account_names": [
+    "hsm-issuervault"
+   ],
+   "bound_service_account_namespaces": [
+    "rails"
+   ],
+   "token_policies": [
+    "hsm-issuervault-bootstrap"
+   ],
+   "token_ttl": "5m"
+  },
+  "name": "hsm-issuervault-bootstrap-role",
+  "operation": "update",
+  "path": "auth/kubernetes/role/hsm-issuervault-bootstrap"
+ },
+ {
+  "block": "key-release",
+  "data": {
    "policy": "path \"kbs/difme/hsm-acquirer/*\" { capabilities = [\"create\"] }"
   },
   "name": "hsm-acquirer-bootstrap-policy",

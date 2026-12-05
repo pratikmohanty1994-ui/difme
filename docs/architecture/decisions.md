@@ -412,6 +412,12 @@ swaps it for the card number → issuer authorises against Fineract → Tazama (
 
 Not used: `sebastianrm/cards-service` has no licence (all rights reserved), so it isn't read for code.
 
+**Issuer card vault (built 2026-12-05):** instead of a second Tartarus instance, the issuer's vault is a security module
+of its own (`hsm-issuervault`, attested key release like every entity module, ADR-031): the card number's index (HMAC,
+`card-index`) and its sealed form (AES-GCM with the card id as associated data, `card-vault`) are computed there, and
+card-issuer's own database holds only those. Tartarus would keep its master key in OpenBao, outside the TEE, against
+the owner's rule that keys live only in the emulated TEE. card-issuer uses it when `CARD_VAULT_URL` is set.
+
 ## ADR-025 — Lending: Fineract as LMS, loan origination on DIFME's process stack (owner 2026-11-22)
 **Survey (2026-11-22; licence files, size, activity and code checked, not READMEs):**
 
