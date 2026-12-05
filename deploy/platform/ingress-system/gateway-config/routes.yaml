@@ -154,6 +154,9 @@ spec:
     - matches: [{ path: { type: PathPrefix, value: /remotes/exchange } }]
       filters: [{ type: URLRewrite, urlRewrite: { path: { type: ReplacePrefixMatch, replacePrefixMatch: / } } }]
       backendRefs: [{ name: remote-exchange, namespace: back-office-ui, port: 80 }]
+    - matches: [{ path: { type: PathPrefix, value: /remotes/cards } }]
+      filters: [{ type: URLRewrite, urlRewrite: { path: { type: ReplacePrefixMatch, replacePrefixMatch: / } } }]
+      backendRefs: [{ name: remote-cards, namespace: back-office-ui, port: 80 }]
     - matches: [{ path: { type: PathPrefix, value: /remotes/compliance } }]
       filters: [{ type: URLRewrite, urlRewrite: { path: { type: ReplacePrefixMatch, replacePrefixMatch: / } } }]
       backendRefs: [{ name: remote-compliance, namespace: back-office-ui, port: 80 }]
@@ -211,3 +214,42 @@ metadata: { name: allow-ingress-system, namespace: security }
 spec:
   from: [{ group: gateway.networking.k8s.io, kind: HTTPRoute, namespace: ingress-system }]
   to: [{ group: "", kind: Service, name: keycloak }]
+---
+# Card operations (ADR-024): only these card-issuer paths, card ids only (a PAN-like path segment never matches), and only
+# for the card-ops / ops groups. PINs, dCVV2, perso, renewals and authorisations are not reachable from the back-office.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: back-office-cards, namespace: ingress-system }
+spec:
+  parentRefs: [{ name: difme-edge, sectionName: https }]
+  hostnames: [ops.difme.local]
+  rules:
+    - matches:
+        - { path: { type: RegularExpression, value: "^/v1/cards/[A-Za-z0-9_-]*[A-Za-z_-][A-Za-z0-9_-]*(/open-to-buy)?$" }, method: GET }
+        - { path: { type: RegularExpression, value: "^/v1/cards/[A-Za-z0-9_-]*[A-Za-z_-][A-Za-z0-9_-]*/(status|agent-controls)$" }, method: PUT }
+        - { path: { type: RegularExpression, value: "^/v1/cards/[A-Za-z0-9_-]*[A-Za-z_-][A-Za-z0-9_-]*/(scripts|statements)$" }, method: POST }
+      backendRefs: [{ name: card-issuer, namespace: rails, port: 8080 }]
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata: { name: back-office-cards-jwt, namespace: ingress-system }
+spec:
+  targetRefs:
+    - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: back-office-cards }
+  jwt:
+    providers:
+      - name: keycloak
+        issuer: https://id.difme.local/realms/difme
+        remoteJWKS: { uri: http://keycloak.security.svc:8080/realms/difme/protocol/openid-connect/certs }
+  authorization:
+    defaultAction: Deny
+    rules:
+      - action: Allow
+        principal: { jwt: { provider: keycloak, claims: [{ name: groups, valueType: StringArray, values: ["card-ops", "ops"] }] } }
+---
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata: { name: allow-ingress-system, namespace: rails }
+spec:
+  from: [{ group: gateway.networking.k8s.io, kind: HTTPRoute, namespace: ingress-system }]
+  to: [{ group: "", kind: Service, name: card-issuer }]

@@ -1,0 +1,184 @@
+// Card operations in the back-office (ADR-024): look a card up by id, see its state (masked PAN only), block or
+// unblock it, queue EMV issuer scripts (delivered in the next online authorisation's tag 72, results from tag 9F5B),
+// set agent payment controls, check open-to-buy and close a credit card's billing cycle. Changes need the card-ops
+// or ops group (the gateway enforces it too).
+import "./styles.css";
+import { useState, type FormEvent, type ReactNode } from "react";
+import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { hasGroup } from "@difme/auth";
+import { Badge, Button, Card, DataTable } from "@difme/ui";
+import { cards, formatMinor, parseCardId, PUT_DATA_TAGS, SCRIPTS, type AgentControls, type CardView } from "./api";
+
+export const retryTransient = (n: number, e: unknown) => n < 1 && !((e as { status?: number }).status! >= 400 && (e as { status?: number }).status! < 500);
+
+export const statusTone = (s: string): "ok" | "warn" | "danger" | "muted" =>
+  s === "ACTIVE" || s === "PERFORMED" ? "ok" : s === "BLOCKED" || s === "FAILED" ? "danger" : s === "RESTRICTED" || s === "NOT_PERFORMED" ? "warn" : "muted";
+
+function errorText(e: unknown) {
+  const s = (e as { status?: number }).status;
+  return s === 404 ? "Not found." : s === 403 || s === 401 ? "Not allowed for your groups." : s === 400 || s === 422 ? `Refused: ${(e as { body?: string }).body ?? ""}` : `Failed (${(e as Error).message}).`;
+}
+
+function Loadable<T>({ q, children }: { q: { isLoading: boolean; error: unknown; data: T | undefined }; children: (d: T) => ReactNode }) {
+  if (q.isLoading) return <p className="text-muted">Loading…</p>;
+  if (q.error) return <p className="text-danger" role="alert">{errorText(q.error)}</p>;
+  return q.data === undefined ? null : <>{children(q.data)}</>;
+}
+
+function Lookup({ onOpen }: { onOpen: (id: string) => void }) {
+  const [v, setV] = useState("");
+  const id = parseCardId(v);
+  return (
+    <form className="flex items-end gap-2" onSubmit={(e: FormEvent) => { e.preventDefault(); if (id) onOpen(id); }}>
+      <label className="flex flex-col text-sm">
+        <span className="text-muted">Card id (not the PAN)</span>
+        <input aria-label="Card id" className="w-72 rounded-md border border-border bg-bg px-2 py-1 font-mono" value={v} onChange={(e) => setV(e.target.value)} />
+      </label>
+      <Button type="submit" disabled={!id}>Open</Button>
+    </form>
+  );
+}
+
+function Row({ k, children }: { k: string; children: ReactNode }) {
+  return <><dt className="text-muted">{k}</dt><dd>{children}</dd></>;
+}
+
+function useAction<A>(id: string, fn: (a: A) => Promise<unknown>) {
+  const qc = useQueryClient();
+  return useMutation({ mutationFn: fn, onSuccess: () => qc.invalidateQueries({ queryKey: ["card", id] }) });
+}
+
+function Status({ c, canWrite }: { c: CardView; canWrite: boolean }) {
+  const m = useAction(c.id, (s: "ACTIVE" | "BLOCKED") => cards.setStatus(c.id, s));
+  const next = c.status === "BLOCKED" ? "ACTIVE" : "BLOCKED";
+  return (
+    <div className="flex items-center gap-2">
+      <Badge tone={statusTone(c.status)}>{c.status}</Badge>
+      {canWrite && <Button onClick={() => m.mutate(next)} disabled={m.isPending}>{next === "BLOCKED" ? "Block" : "Unblock"}</Button>}
+      {m.error && <span className="text-danger text-sm" role="alert">{errorText(m.error)}</span>}
+    </div>
+  );
+}
+
+function Scripts({ c, canWrite }: { c: CardView; canWrite: boolean }) {
+  const [cmd, setCmd] = useState<string>(SCRIPTS[0]);
+  const [tag, setTag] = useState("9F14");
+  const [value, setValue] = useState("");
+  const m = useAction(c.id, () => cards.queueScript(c.id, cmd === "PUT_DATA" ? { command: cmd, tag, value } : { command: cmd }));
+  const valueOk = cmd !== "PUT_DATA" || /^[0-9A-Fa-f]+$/.test(value);
+  return (
+    <Card title="Issuer scripts (sent with the card's next online authorisation)">
+      <p className="text-sm">Pending: {c.pendingScripts?.length ? c.pendingScripts.join(", ") : "none"} · awaiting the card's result: {Object.keys(c.sentScripts ?? {}).length}</p>
+      {canWrite && (
+        <form className="mt-2 flex flex-wrap items-end gap-2" onSubmit={(e: FormEvent) => { e.preventDefault(); if (valueOk) m.mutate(undefined); }}>
+          <select aria-label="Script" className="rounded-md border border-border bg-bg px-2 py-1 text-sm" value={cmd} onChange={(e) => setCmd(e.target.value)}>
+            {SCRIPTS.map((s) => <option key={s}>{s}</option>)}
+          </select>
+          {cmd === "PUT_DATA" && (<>
+            <select aria-label="Tag" className="rounded-md border border-border bg-bg px-2 py-1 text-sm" value={tag} onChange={(e) => setTag(e.target.value)}>
+              {Object.entries(PUT_DATA_TAGS).map(([t, d]) => <option key={t} value={t}>{t} {d}</option>)}
+            </select>
+            <input aria-label="Value (hex)" className="w-40 rounded-md border border-border bg-bg px-2 py-1 font-mono" value={value} onChange={(e) => setValue(e.target.value)} />
+          </>)}
+          <Button type="submit" disabled={!valueOk || m.isPending}>Queue</Button>
+          {m.error && <span className="text-danger text-sm" role="alert">{errorText(m.error)}</span>}
+        </form>
+      )}
+      <DataTable rows={c.scriptLog ?? []} rowKey={(r) => `${r.id}-${r.at}`} empty="No script results reported yet" columns={[
+        { key: "id", label: "Script id" },
+        { key: "command", label: "Command" },
+        { key: "result", label: "Result", render: (r) => <Badge tone={statusTone(r.result)}>{r.result}</Badge> },
+        { key: "at", label: "At" },
+      ]} />
+    </Card>
+  );
+}
+
+function Agent({ c, canWrite }: { c: CardView; canWrite: boolean }) {
+  const a = c.agentControls;
+  const [off, setOff] = useState(a?.off ?? false);
+  const [attended, setAttended] = useState(a?.attendedOnly ?? false);
+  const [perTxn, setPerTxn] = useState(a?.perTxnMinor ? String(a.perTxnMinor / 100) : "");
+  const [daily, setDaily] = useState(a?.dailyMinor ? String(a.dailyMinor / 100) : "");
+  const [merchants, setMerchants] = useState((a?.merchants ?? []).join(", "));
+  const minor = (s: string) => (s.trim() === "" ? undefined : Math.round(Number(s) * 100));
+  const valid = [perTxn, daily].every((s) => s.trim() === "" || (/^[0-9]+(\.[0-9]{1,2})?$/.test(s.trim())));
+  const m = useAction(c.id, (x: AgentControls) => cards.setAgentControls(c.id, x));
+  return (
+    <Card title="Agent payment controls (ADR-030)">
+      <form className="grid grid-cols-2 gap-2 text-sm" onSubmit={(e: FormEvent) => {
+        e.preventDefault();
+        if (!valid) return;
+        m.mutate({ off, attendedOnly: attended, perTxnMinor: minor(perTxn), dailyMinor: minor(daily),
+          merchants: merchants.split(",").map((s) => s.trim()).filter(Boolean) });
+      }}>
+        <label><input type="checkbox" aria-label="No agent payments" checked={off} disabled={!canWrite} onChange={(e) => setOff(e.target.checked)} /> No agent payments</label>
+        <label><input type="checkbox" aria-label="Cardholder present only" checked={attended} disabled={!canWrite} onChange={(e) => setAttended(e.target.checked)} /> Cardholder present only</label>
+        <label className="flex flex-col">Per purchase cap (₹)<input aria-label="Per purchase cap" disabled={!canWrite} className="rounded-md border border-border bg-bg px-2 py-1" value={perTxn} onChange={(e) => setPerTxn(e.target.value)} /></label>
+        <label className="flex flex-col">Daily cap (₹)<input aria-label="Daily cap" disabled={!canWrite} className="rounded-md border border-border bg-bg px-2 py-1" value={daily} onChange={(e) => setDaily(e.target.value)} /></label>
+        <label className="col-span-2 flex flex-col">Allowed merchant ids (comma separated; empty: any)<input aria-label="Merchants" disabled={!canWrite} className="rounded-md border border-border bg-bg px-2 py-1 font-mono" value={merchants} onChange={(e) => setMerchants(e.target.value)} /></label>
+        {canWrite && <div className="col-span-2"><Button type="submit" disabled={!valid || m.isPending}>Save controls</Button>
+          {m.isSuccess && <span className="ml-2 text-sm">Saved.</span>}
+          {m.error && <span className="ml-2 text-danger text-sm" role="alert">{errorText(m.error)}</span>}</div>}
+      </form>
+    </Card>
+  );
+}
+
+function Statements({ c, canWrite }: { c: CardView; canWrite: boolean }) {
+  const m = useAction(c.id, () => cards.closeCycle(c.id, 30));
+  if (c.product !== "CREDIT") return null;
+  return (
+    <Card title="Statements">
+      {canWrite ? <Button onClick={() => m.mutate(undefined)} disabled={m.isPending}>Close the billing cycle (30 days)</Button> : <p className="text-sm text-muted">Read-only.</p>}
+      {m.isSuccess && <span className="ml-2 text-sm">Statement issued.</span>}
+      {m.error && <span className="ml-2 text-danger text-sm" role="alert">{errorText(m.error)}</span>}
+    </Card>
+  );
+}
+
+function Detail({ id }: { id: string }) {
+  const q = useQuery({ queryKey: ["card", id], queryFn: () => cards.get(id) });
+  const otb = useQuery({ queryKey: ["card", id, "otb"], queryFn: () => cards.openToBuy(id), enabled: !!q.data });
+  const canWrite = hasGroup("card-ops") || hasGroup("ops");
+  return (
+    <Loadable q={q}>{(c) => (
+      <div className="space-y-4">
+        <Card title={`Card ${c.id}`}>
+          <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 text-sm">
+            <Row k="PAN">{c.maskedPan}</Row>
+            <Row k="Holder">{c.holder}</Row>
+            <Row k="Product">{c.product}</Row>
+            <Row k="Expiry (YYMM)">{c.expiry}</Row>
+            <Row k="Status"><Status c={c} canWrite={canWrite} /></Row>
+            <Row k="Account">{c.account}</Row>
+            {c.limitMinor ? <Row k="Credit limit">{formatMinor(c.limitMinor)}</Row> : null}
+            <Row k="Open to buy">{otb.data ? formatMinor(otb.data.openToBuyMinor) : otb.error ? errorText(otb.error) : "…"}</Row>
+            <Row k="Last chip ATC">{c.lastAtc ?? "—"}</Row>
+            {c.replacedBy && <Row k="Replaced by">{c.replacedBy}</Row>}
+          </dl>
+        </Card>
+        <Scripts c={c} canWrite={canWrite} />
+        <Agent key={JSON.stringify(c.agentControls ?? null)} c={c} canWrite={canWrite} />
+        <Statements c={c} canWrite={canWrite} />
+      </div>
+    )}</Loadable>
+  );
+}
+
+export function CardOps() {
+  const [id, setId] = useState<string | null>(null);
+  return (
+    <div className="space-y-4 p-4">
+      <h1 className="text-lg font-semibold">Card operations</h1>
+      <p className="text-xs text-muted">Cards are looked up by card id; PANs are never entered or shown here.</p>
+      <Lookup onOpen={setId} />
+      {id && <Detail id={id} />}
+    </div>
+  );
+}
+
+export default function App() {
+  const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { staleTime: 2_000, retry: retryTransient }, mutations: { retry: false } } }));
+  return <QueryClientProvider client={client}><CardOps /></QueryClientProvider>;
+}

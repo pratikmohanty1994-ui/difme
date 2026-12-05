@@ -259,3 +259,9 @@ spec:
   rules:
     - from: [{ source: { principals: ["difme.local/ns/rails/sa/scheme-sim", "difme.local/ns/rails/sa/acs"] } }]
     - from: [{ source: { namespaces: ["core-platform"] } }]
+    # the back-office through the edge gateway (route back-office-cards; JWT and groups checked there): these operations only
+    - from: [{ source: { namespaces: ["envoy-gateway-system", "ingress-system"] } }]
+      to:
+        - operation: { methods: ["GET"], paths: ["/v1/cards/*"], notPaths: ["*/dcvv2"] }
+        - operation: { methods: ["PUT"], paths: ["/v1/cards/*/status", "/v1/cards/*/agent-controls"] }
+        - operation: { methods: ["POST"], paths: ["/v1/cards/*/scripts", "/v1/cards/*/statements"] }

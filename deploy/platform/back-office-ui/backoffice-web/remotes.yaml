@@ -88,3 +88,18 @@ apiVersion: v1
 kind: Service
 metadata: { name: remote-exchange }
 spec: { selector: { app: remote-exchange }, ports: [{ port: 80, targetPort: 8080 }] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: remote-cards, labels: { app: remote-cards } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: remote-cards } }
+  template:
+    metadata: { labels: { app: remote-cards, difme/team: cards, business.metric: backoffice-ui } }
+    spec: { containers: [{ name: web, image: ghcr.io/pratikmohanty1994-ui/difme-remote-cards:0.1.0, ports: [{ containerPort: 8080 }], resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 64Mi } } }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: remote-cards }
+spec: { selector: { app: remote-cards }, ports: [{ port: 80, targetPort: 8080 }] }

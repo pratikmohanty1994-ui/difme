@@ -117,6 +117,7 @@ jobs:
           - { app: settlements,    image: difme-remote-settlements,     out: dist }
           - { app: compliance,     image: difme-remote-compliance,      out: dist }
           - { app: exchange,       image: difme-remote-exchange,        out: dist }
+          - { app: cards,          image: difme-remote-cards,           out: dist }
           - { app: analytics,      image: difme-remote-analytics,       out: dist/browser }
           - { app: process-studio, image: difme-remote-process-studio,  out: dist }
           - { app: form-builder,   image: difme-remote-form-builder,    out: dist }

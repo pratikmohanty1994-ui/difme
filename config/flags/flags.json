@@ -21,6 +21,10 @@
       "state": "ENABLED", "variants": { "on": true, "off": false }, "defaultVariant": "off",
       "targeting": { "if": [{ "in": [{ "var": "group" }, ["exchange", "ops"]] }, "on", "off"] }
     },
+    "backoffice-module-cards": {
+      "state": "ENABLED", "variants": { "on": true, "off": false }, "defaultVariant": "off",
+      "targeting": { "if": [{ "in": [{ "var": "group" }, ["card-ops", "ops"]] }, "on", "off"] }
+    },
     "backoffice-module-compliance": {
       "state": "ENABLED", "variants": { "on": true, "off": false }, "defaultVariant": "off",
       "targeting": { "if": [{ "in": [{ "var": "group" }, ["compliance", "audit"]] }, "on", "off"] }

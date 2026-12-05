@@ -4,6 +4,7 @@
   "remotes": [
     { "id": "settlements", "label": "Settlements", "kind": "mf", "entry": "/remotes/settlements/mf-manifest.json", "module": "./App", "flag": "backoffice-module-settlements", "groups": ["settlements", "ops"] },
     { "id": "exchange", "label": "Exchange", "kind": "mf", "entry": "/remotes/exchange/mf-manifest.json", "module": "./App", "flag": "backoffice-module-exchange", "groups": ["exchange", "ops"] },
+    { "id": "cards", "label": "Cards", "kind": "mf", "entry": "/remotes/cards/mf-manifest.json", "module": "./App", "flag": "backoffice-module-cards", "groups": ["card-ops", "ops"] },
     { "id": "compliance", "label": "Compliance & Audit", "kind": "mf-mount", "entry": "/remotes/compliance/mf-manifest.json", "module": "./mount", "flag": "backoffice-module-compliance", "groups": ["compliance", "audit"] },
     { "id": "analytics", "label": "Analytics", "kind": "element", "entry": "/remotes/analytics/main.js", "tag": "difme-analytics", "flag": "backoffice-module-analytics", "groups": ["analytics", "ops"] },
     { "id": "process-studio", "label": "Process Studio", "kind": "mf", "entry": "/remotes/process-studio/mf-manifest.json", "module": "./App", "groups": ["process-designers", "compliance", "ops"] },
