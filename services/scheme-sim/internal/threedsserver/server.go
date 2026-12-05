@@ -33,7 +33,7 @@ import (
 
 type Config struct {
 	DSURL     string // directory server AReq endpoint, e.g. http://ds.card-network.svc:8091/3ds/areq
-	SelfURL   string // this server as the DS reaches it (threeDSServerURL: RReqs), e.g. http://threeds-server.rails.svc:8080
+	SelfURL   string // this server as the DS reaches it (threeDSServerURL: RReqs), e.g. http://threeds-server.acquirer.svc:8080
 	PublicURL string // this server as the cardholder's browser reaches it (notificationURL, checkout page)
 	Now       func() time.Time
 }

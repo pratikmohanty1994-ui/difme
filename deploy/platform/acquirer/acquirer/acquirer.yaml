@@ -1,0 +1,153 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: iso-adapter }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: iso-adapter, labels: { app: iso-adapter } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: iso-adapter } }
+  template:
+    metadata: { labels: { app: iso-adapter, difme/team: rails, business.metric: iso8583-adapter } }
+    spec:
+      serviceAccountName: iso-adapter
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: iso-adapter
+          image: ghcr.io/pratikmohanty1994-ui/difme-scheme-sim:0.1.0
+          command: [/usr/local/bin/iso-adapter]
+          env:
+            - { name: NETWORK_ADDR, value: "scheme-sim.card-network.svc:8583" }
+            # Acquirer for the PSP simulator (/dummy-connector): Hyperswitch's connector account sends this api-key.
+            - { name: ACQUIRER_API_KEY, valueFrom: { secretKeyRef: { name: iso-adapter, key: acquirer-api-key } } }
+            # terminals (ADR-026): DUKPT PIN and P2PE in the acquirer's own module; its zone PIN key from the network's
+            - { name: ACQUIRER_HSM_URL, value: "http://hsm-acquirer.acquirer.svc:8700" }
+            - { name: NETWORK_HSM_URL, value: "http://hsm-network.card-network.svc:8700" }   # zone master key once, RSA-OAEP
+            - { name: KEY_CHANGE_MINUTES, value: "60" }   # dynamic key exchange: a new zone PIN key under the ZMK (0800/161)
+          ports: [{ name: http, containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 15 }   # an ISO echo test to the network
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { memory: 64Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: iso-adapter }
+spec: { selector: { app: iso-adapter }, ports: [{ name: http, port: 8080 }] }
+---
+# DIFME's 3DS Server (ADR-027, cmd/threeds-server: the merchant side; browser and 3RI authentications, the challenge
+# framed on the merchant's checkout page, merchant-initiated SPC with fallback to the ACS's challenge). The scheme's
+# directory server is the card network's (deploy/platform/card-network). Browser hosts: 3ds.difme.local and
+# acs.difme.local (the cluster check port-forwards them to 18311 / 18310).
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: threeds-server }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: threeds-server, labels: { app: threeds-server } }
+spec:
+  replicas: 1                       # transactions live in this process (an hour)
+  selector: { matchLabels: { app: threeds-server } }
+  template:
+    metadata: { labels: { app: threeds-server, difme/team: rails, business.metric: 3ds-server } }
+    spec:
+      serviceAccountName: threeds-server
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: threeds-server
+          image: ghcr.io/pratikmohanty1994-ui/difme-scheme-sim:0.1.0
+          command: [/usr/local/bin/threeds-server]
+          env:
+            - { name: THREEDS_DS_URL, value: "http://ds.card-network.svc:8091/3ds/areq" }
+            - { name: THREEDS_SELF_URL, value: "http://threeds-server.acquirer.svc:8080" }
+            - { name: THREEDS_PUBLIC_URL, value: "http://3ds.difme.local:18311" }
+          ports: [{ name: http, containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 10 }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 5m, memory: 16Mi }, limits: { memory: 64Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: threeds-server }
+spec:
+  selector: { app: threeds-server }
+  ports: [{ name: http, port: 8080 }]
+---
+# the acquirer (ADR-026/031): the terminals' AES DUKPT base key, and its copy of the zone PIN key (imported RSA-wrapped
+# from the network's module by iso-adapter at start; runtime only, so re-imported after a restart)
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: hsm-acquirer }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: hsm-acquirer, labels: { app: hsm-acquirer } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: hsm-acquirer } }
+  template:
+    metadata: { labels: { app: hsm-acquirer, difme/team: rails, business.metric: security-module } }
+    spec:
+      serviceAccountName: hsm-acquirer
+      securityContext: { runAsNonRoot: true, runAsUser: 185, runAsGroup: 185, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: hsm
+          image: ghcr.io/pratikmohanty1994-ui/difme-hsm:0.1.0
+          env:
+            - { name: HSM_KBS_URL, value: "http://trustee-kbs.security.svc:8080" }
+            - { name: HSM_KBS_PREFIX, value: "difme/hsm-acquirer" }
+            - { name: HSM_TEE_SVN, value: "6" }          # emulated TEE: this instance's measurement registered in Trustee (dev)
+            - { name: HSM_TMPFS, value: /run/hsm }
+            - { name: HSM_BOOTSTRAP_OPENBAO, value: "http://openbao.security.svc:8200" }
+            - { name: HSM_BOOTSTRAP_ROLE, value: "hsm-acquirer-bootstrap" }
+            - { name: HSM_BOOTSTRAP_KEYS, value: "bdk-aes=AES/B0;kex-rsa=RSA-ENC" }
+            - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70 -XX:+DisableAttachMechanism -XX:-CreateCoredumpOnCrash" }
+          ports: [{ name: http, containerPort: 8700 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8700 }, periodSeconds: 10 }
+          volumeMounts:
+            - { name: run, mountPath: /run/hsm }
+            - { name: tmp, mountPath: /tmp }
+            - { name: openbao-token, mountPath: /var/run/secrets/openbao, readOnly: true }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 10m, memory: 96Mi }, limits: { memory: 192Mi } }
+      volumes:
+        - { name: run, emptyDir: { medium: Memory, sizeLimit: 1Mi } }   # LMK never on disk
+        - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 16Mi } }
+        - name: openbao-token   # used only on the first start (create-only role hsm-acquirer-bootstrap)
+          projected: { sources: [{ serviceAccountToken: { audience: vault, expirationSeconds: 600, path: token } }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: hsm-acquirer, labels: { istio.io/use-waypoint: acquirer-waypoint } }
+spec:
+  selector: { app: hsm-acquirer }
+  ports: [{ name: http, port: 8700 }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: hsm-acquirer-callers }
+spec:
+  targetRefs: [{ kind: Service, group: "", name: hsm-acquirer }]
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/acquirer/sa/iso-adapter"] } }]
+      to: [{ operation: { methods: ["POST"], paths: ["/v1/pin/dukpt-aes-to-zpk", "/v1/p2pe/decrypt", "/v1/keys/import", "/v1/keys/import-under-zmk"] } }]
+    - from: [{ source: { principals: ["difme.local/ns/acquirer/sa/iso-adapter", "difme.local/ns/merchant/sa/pos-sim"] } }]
+      to: [{ operation: { methods: ["GET"], paths: ["/v1/certs/kex-rsa"] } }]
+    # terminal key loading: the Initial Key leaves only RSA-wrapped to the device's key exchange key
+    - from: [{ source: { principals: ["difme.local/ns/merchant/sa/pos-sim"] } }]
+      to: [{ operation: { methods: ["POST"], paths: ["/v1/dukpt/initial-key/export"] } }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: hsm-acquirer-pods }
+spec:
+  selector: { matchLabels: { app: hsm-acquirer } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/acquirer/sa/acquirer-waypoint"] } }]
+      to: [{ operation: { ports: ["8700"] } }]

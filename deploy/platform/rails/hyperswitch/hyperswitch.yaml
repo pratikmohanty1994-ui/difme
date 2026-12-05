@@ -121,7 +121,7 @@ spec:
             - { name: ROUTER__REDIS__HOST, value: valkey.cache-tier.svc }
             - { name: ROUTER__REDIS__POOL_SIZE, value: "3" }
             # Card payments: the test processor's calls go to DIFME's acquirer, which sends them over ISO 8583 to the scheme.
-            - { name: ROUTER__CONNECTORS__DUMMYCONNECTOR__BASE_URL, value: "http://iso-adapter.rails.svc:8080/dummy-connector" }
+            - { name: ROUTER__CONNECTORS__DUMMYCONNECTOR__BASE_URL, value: "http://iso-adapter.acquirer.svc:8080/dummy-connector" }
             # Network tokens for DIFME's test processor too (upstream lists only real connectors).
             # Saving a card for off-session use: Hyperswitch downgrades setup_future_usage to on_session unless the
             # connector is a card mandate connector (authorize_flow.rs), and then never tokenises with the scheme

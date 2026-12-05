@@ -22,8 +22,8 @@ spec:
           image: ghcr.io/pratikmohanty1994-ui/difme-pos-sim:0.1.0
           env:
             - { name: DEVICE_HSM_URL, value: "http://hsm-possim.merchant.svc:8700" }
-            - { name: ACQUIRER_URL, value: "http://iso-adapter.rails.svc:8080" }
-            - { name: ACQUIRER_HSM_URL, value: "http://hsm-acquirer.rails.svc:8700" }
+            - { name: ACQUIRER_URL, value: "http://iso-adapter.acquirer.svc:8080" }
+            - { name: ACQUIRER_HSM_URL, value: "http://hsm-acquirer.acquirer.svc:8700" }
             - { name: ISSUER_HSM_URL, value: "http://hsm.rails.svc:8700" }
             - { name: EMV_CA_CERT_URL, value: "http://hsm-network.card-network.svc:8700/v1/certs/emv-ca" }   # offline data authentication
             - { name: TERMINAL_KSN_BASE, value: "FFFF000100000001" }

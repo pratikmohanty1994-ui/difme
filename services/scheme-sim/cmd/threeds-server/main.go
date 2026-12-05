@@ -1,7 +1,7 @@
 // threeds-server is DIFME's 3DS Server (ADR-027, internal/threedsserver): the merchant side of EMV 3DS.
 //
 //	THREEDS_DS_URL       directory server AReq endpoint (default http://ds.card-network.svc:8091/3ds/areq)
-//	THREEDS_SELF_URL     this server as the DS reaches it (default http://threeds-server.rails.svc:8080)
+//	THREEDS_SELF_URL     this server as the DS reaches it (default http://threeds-server.acquirer.svc:8080)
 //	THREEDS_PUBLIC_URL   this server as browsers reach it (default http://3ds.difme.local:18311)
 //	HTTP_LISTEN          default :8080
 package main
@@ -24,7 +24,7 @@ func env(k, d string) string {
 
 func main() {
 	s := threedsserver.New(threedsserver.Config{DSURL: env("THREEDS_DS_URL", "http://ds.card-network.svc:8091/3ds/areq"),
-		SelfURL: env("THREEDS_SELF_URL", "http://threeds-server.rails.svc:8080"), PublicURL: env("THREEDS_PUBLIC_URL", "http://3ds.difme.local:18311")})
+		SelfURL: env("THREEDS_SELF_URL", "http://threeds-server.acquirer.svc:8080"), PublicURL: env("THREEDS_PUBLIC_URL", "http://3ds.difme.local:18311")})
 	srv := &http.Server{Addr: env("HTTP_LISTEN", ":8080"), Handler: s.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	log.Printf("threeds-server: listening on %s", srv.Addr)
 	log.Fatal(srv.ListenAndServe())

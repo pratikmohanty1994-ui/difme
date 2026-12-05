@@ -6,6 +6,7 @@ agent-psp
 payee-bank
 card-network
 merchant
+acquirer
 card-security
 fineract
 hyperswitch

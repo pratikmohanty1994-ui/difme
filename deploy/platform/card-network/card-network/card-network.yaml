@@ -172,7 +172,7 @@ spec:
     - from: [{ source: { principals: ["difme.local/ns/card-network/sa/ds"] } }]
       to: [{ operation: { methods: ["POST"], paths: ["/v1/cavv"] } }]
     # the acquirer: the zone master key once (RSA-OAEP to its module)
-    - from: [{ source: { principals: ["difme.local/ns/rails/sa/iso-adapter"] } }]
+    - from: [{ source: { principals: ["difme.local/ns/acquirer/sa/iso-adapter"] } }]
       to: [{ operation: { methods: ["POST"], paths: ["/v1/keys/export"] } }]
     # the issuer: its public key certified by the scheme's EMV CA
     - from: [{ source: { principals: ["difme.local/ns/rails/sa/card-issuer"] } }]

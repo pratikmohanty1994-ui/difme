@@ -396,7 +396,7 @@
     "hsm-acquirer"
    ],
    "bound_service_account_namespaces": [
-    "rails"
+    "acquirer"
    ],
    "token_policies": [
     "hsm-acquirer-bootstrap"

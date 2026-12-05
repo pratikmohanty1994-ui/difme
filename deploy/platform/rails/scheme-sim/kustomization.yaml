@@ -1,2 +1,2 @@
-resources: [scheme-sim.yaml, agent-psp.yaml]
+resources: [ntfy.yaml]   # the other parts moved to their entities' namespaces (ADR-031)
 namespace: rails

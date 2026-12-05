@@ -244,14 +244,14 @@ if [ "$rc" -eq 0 ] && kubectl -n rails get deploy hyperswitch >/dev/null 2>&1; t
     # router's path through the mesh. The same body Hyperswitch's test processor sends.
     acq=$(kubectl -n rails get secret hyperswitch -o jsonpath='{.data.acquirer-api-key}' 2>/dev/null | base64 -d)
     body='{"amount":100,"currency":"INR","payment_method_data":{"card":{"number":"4375510000000007","expiry_month":"12","expiry_year":"2030","cvc":"123"}}}'
-    kubectl -n rails port-forward svc/iso-adapter 18284:8080 >/dev/null 2>&1 & ipf=$!; sleep 3
+    kubectl -n acquirer port-forward svc/iso-adapter 18284:8080 >/dev/null 2>&1 & ipf=$!; sleep 3
     curl -s -m 20 -o /tmp/acq.json -w '  acquirer direct: HTTP %{http_code} in %{time_total}s' -X POST -H "api-key: $acq" -H 'Content-Type: application/json' \
       -d "$body" http://127.0.0.1:18284/dummy-connector/payment; echo " $(head -c 200 /tmp/acq.json 2>/dev/null)"
     kill $ipf 2>/dev/null
     ovr=$(ACQ="$acq" BODY="$body" python3 -c 'import json,os
 c={"name":"acq-mesh-probe","image":"curlimages/curl:8.11.1","args":["-s","-m","20","-o","/dev/null","-w","HTTP %{http_code} in %{time_total}s",
    "-X","POST","-H","api-key: "+os.environ["ACQ"],"-H","Content-Type: application/json","-d",os.environ["BODY"],
-   "http://iso-adapter.rails.svc:8080/dummy-connector/payment"],
+   "http://iso-adapter.acquirer.svc:8080/dummy-connector/payment"],
    "resources":{"requests":{"cpu":"10m","memory":"16Mi"},"limits":{"memory":"32Mi"}},
    "securityContext":{"allowPrivilegeEscalation":False,"readOnlyRootFilesystem":True,"capabilities":{"drop":["ALL"]}}}
 print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[c]}}))')
@@ -261,13 +261,13 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
     # router's connector call never reaches it): the base URL the router process actually has, and a raw TCP + HTTP
     # request to iso-adapter from that pod (bash /dev/tcp, no curl in the image).
     echo "  router env: $(kubectl -n rails exec deploy/hyperswitch -c router -- bash -c 'tr "\0" "\n" < /proc/1/environ | grep -E "DUMMYCONNECTOR|_PROXY|NO_PROXY" | sed "s/=.*KEY.*/=<redacted>/"' 2>&1 | tr '\n' ' ' | cut -c1-300)"
-    echo "  router -> iso-adapter (tcp): $(timeout 20 kubectl -n rails exec deploy/hyperswitch -c router -- bash -c 'exec 3<>/dev/tcp/iso-adapter.rails.svc/8080 || exit 7; printf "GET /healthz HTTP/1.0\r\nHost: iso-adapter\r\n\r\n" >&3; timeout 8 head -c 120 <&3' 2>&1 | tr '\r\n' '  ' | cut -c1-200) (exit $?)"
+    echo "  router -> iso-adapter (tcp): $(timeout 20 kubectl -n rails exec deploy/hyperswitch -c router -- bash -c 'exec 3<>/dev/tcp/iso-adapter.acquirer.svc/8080 || exit 7; printf "GET /healthz HTTP/1.0\r\nHost: iso-adapter\r\n\r\n" >&3; timeout 8 head -c 120 <&3' 2>&1 | tr '\r\n' '  ' | cut -c1-200) (exit $?)"
     # The router's request shape over raw TCP from its own container: HTTP/1.1 keep-alive POST with the key in
     # Authorization. Time to the status line.
     echo "  router -> iso-adapter (keep-alive POST): $(timeout 25 kubectl -n rails exec deploy/hyperswitch -c router -- env ACQ="$acq" bash -c '
       b="{\"amount\":100,\"currency\":\"INR\",\"payment_method_data\":{\"card\":{\"number\":\"4375510000000007\",\"expiry_month\":\"12\",\"expiry_year\":\"2030\"}}}"
-      exec 3<>/dev/tcp/iso-adapter.rails.svc/8080 || exit 7; s=$(date +%s%N)
-      printf "POST /dummy-connector/payment HTTP/1.1\r\nHost: iso-adapter.rails.svc:8080\r\nAuthorization: %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: keep-alive\r\n\r\n%s" "$ACQ" ${#b} "$b" >&3
+      exec 3<>/dev/tcp/iso-adapter.acquirer.svc/8080 || exit 7; s=$(date +%s%N)
+      printf "POST /dummy-connector/payment HTTP/1.1\r\nHost: iso-adapter.acquirer.svc:8080\r\nAuthorization: %s\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: keep-alive\r\n\r\n%s" "$ACQ" ${#b} "$b" >&3
       IFS= read -r -t 15 line <&3; echo "$line in $(( ($(date +%s%N)-s)/1000000 )) ms"' 2>&1 | tr -d '\r' | head -c 200)"
     # The test processor's calls land on DIFME's acquirer (iso-adapter -> ISO 8583 -> scheme-sim).
     # What the scheme decided (masked PANs): MTI, response code, state (run 31: a charge declined 05, cause unknown).
@@ -276,7 +276,7 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
       | python3 -c 'import json,sys; ts=json.load(sys.stdin).get("transactions") or []; print("  scheme txn: %d processed" % len(ts)); [print("  scheme txn: %s %s %s rc=%s %s %s" % (t.get("at","")[:19], t.get("mti"), t.get("pan"), t.get("responseCode"), t.get("state"), t.get("amountMinor"))) for t in ts[-8:]]' 2>/dev/null \
       || echo "  scheme txn: not readable"
     kill $spf 2>/dev/null
-    kubectl -n rails logs deploy/iso-adapter --tail=2000 2>/dev/null | tail -14 | sed 's/^/  iso-adapter: /' | cut -c1-300
+    kubectl -n acquirer logs deploy/iso-adapter --tail=2000 2>/dev/null | tail -14 | sed 's/^/  iso-adapter: /' | cut -c1-300
     kill $hpf 2>/dev/null
   fi
   # D3 (c): card checkout on PH-EE (DifmeCardCheckout/DifmeCardRefund answered by the rails-worker).
@@ -317,10 +317,10 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
   # ADR-027 (informational): 3-D Secure end to end through the 3DS Server, the directory server and the ACS, the
   # cardholder in real Chromium: passkey enrolment, merchant SPC (falls back to the ACS's challenge where the browser
   # has no SPC), the ACS's passkey challenge, an out-of-band challenge pushed through ntfy, frictionless, 3RI.
-  if kubectl -n rails get deploy threeds-server >/dev/null 2>&1 && kubectl -n card-network get deploy ds >/dev/null 2>&1; then
+  if kubectl -n acquirer get deploy threeds-server >/dev/null 2>&1 && kubectl -n card-network get deploy ds >/dev/null 2>&1; then
     kubectl -n rails port-forward svc/card-issuer 18320:8080 >/dev/null 2>&1 & p1=$!
     kubectl -n rails port-forward svc/acs 18310:8090 >/dev/null 2>&1 & p2=$!
-    kubectl -n rails port-forward svc/threeds-server 18311:8080 >/dev/null 2>&1 & p3=$!
+    kubectl -n acquirer port-forward svc/threeds-server 18311:8080 >/dev/null 2>&1 & p3=$!
     kubectl -n rails port-forward svc/ntfy 18301:8080 >/dev/null 2>&1 & p4=$!
     kubectl -n card-network port-forward svc/scheme-sim 18312:8080 >/dev/null 2>&1 & p5=$!
     sleep 4
@@ -333,9 +333,9 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
   # ADR-026 (informational until it has passed once): card-present authorisations through the acquirer. A foreign ARQC
   # and a wrong track 2 CVV are declined by card-issuer for those reasons; issuer scripts queue. Genuine ARQCs/ARPCs
   # are proven by the live tests (card-present workflow): the cluster's chip keys never leave the module.
-  if kubectl -n rails get deploy card-issuer iso-adapter >/dev/null 2>&1; then
+  if kubectl -n rails get deploy card-issuer >/dev/null 2>&1 && kubectl -n acquirer get deploy iso-adapter >/dev/null 2>&1; then
     kubectl -n rails port-forward svc/card-issuer 18321:8080 >/dev/null 2>&1 & cp1=$!
-    kubectl -n rails port-forward svc/iso-adapter 18285:8080 >/dev/null 2>&1 & cp2=$!
+    kubectl -n acquirer port-forward svc/iso-adapter 18285:8080 >/dev/null 2>&1 & cp2=$!
     possim=""
     if kubectl -n merchant get deploy pos-sim >/dev/null 2>&1; then
       kubectl -n merchant port-forward svc/pos-sim 18286:8080 >/dev/null 2>&1 & cp3=$!
@@ -344,7 +344,7 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
     sleep 4
     timeout 300 python3 ci/card-present-check.py --card-issuer http://127.0.0.1:18321 --acquirer http://127.0.0.1:18285 $possim --fund-from-cluster \
       --issuer-logs "kubectl -n rails logs deploy/card-issuer --since=10m" 2>&1 | cut -c1-400
-    kubectl -n rails logs deploy/iso-adapter --tail=50 2>/dev/null | grep -E "zone PIN key" | sed 's/^/  card-present: /' | cut -c1-200
+    kubectl -n acquirer logs deploy/iso-adapter --tail=50 2>/dev/null | grep -E "zone PIN key" | sed 's/^/  card-present: /' | cut -c1-200
     kill ${cp3:-} 2>/dev/null
     kubectl -n rails logs deploy/hsm --tail=400 2>/dev/null | grep -E "key (imk-dcvv|zpk) " | sed 's/^/  card-present: /' | cut -c1-200
     kubectl -n card-network logs deploy/hsm-network --tail=400 2>/dev/null | grep -E "key (zpk-acq|zpk-iss|cvk|zmk-iss)|imported" | tail -6 | sed 's/^/  network: /' | cut -c1-200

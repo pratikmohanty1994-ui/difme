@@ -280,7 +280,7 @@ server:
             path = "auth/kubernetes/role/hsm-acquirer-bootstrap"
             data = {
               bound_service_account_names = ["hsm-acquirer"]
-              bound_service_account_namespaces = ["rails"]
+              bound_service_account_namespaces = ["acquirer"]
               audience = "vault"
               token_policies = ["hsm-acquirer-bootstrap"]
               token_ttl = "5m"
