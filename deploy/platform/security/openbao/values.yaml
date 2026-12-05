@@ -297,7 +297,7 @@ server:
             path = "auth/kubernetes/role/hsm-possim-bootstrap"
             data = {
               bound_service_account_names = ["hsm-possim"]
-              bound_service_account_namespaces = ["rails"]
+              bound_service_account_namespaces = ["merchant"]
               audience = "vault"
               token_policies = ["hsm-possim-bootstrap"]
               token_ttl = "5m"

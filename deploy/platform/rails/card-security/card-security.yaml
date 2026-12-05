@@ -194,7 +194,7 @@ spec:
       to: [{ operation: { notPaths: ["/v1/ilp/*", "/v1/ca/*", "/v1/vic/*", "/v1/agent-psp/*", "/v1/partner-agent/*"] } }]
     # the agent PSP, the partner agents and both banks' Mojaloop connectors have their own security modules (hsm-entities.yaml)
     # key exchange to other entities' modules (HSM_EXPORTABLE): pos-sim fetches the bureau KEK for the card device
-    - from: [{ source: { principals: ["difme.local/ns/rails/sa/pos-sim"] } }]
+    - from: [{ source: { principals: ["difme.local/ns/merchant/sa/pos-sim"] } }]
       to: [{ operation: { methods: ["POST"], paths: ["/v1/keys/export"] } }]
 ---
 # ztunnel on the security module's pods (L4): only the waypoint may reach the API port, so the path rules above can't be

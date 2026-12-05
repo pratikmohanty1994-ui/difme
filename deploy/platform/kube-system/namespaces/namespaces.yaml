@@ -190,6 +190,17 @@ metadata:
 apiVersion: v1
 kind: Namespace
 metadata:
+  # ADR-031 rule 4: the merchants (the DIFME shop for agents, the POS terminal with its chip cards, the terminal's security module), their own entity
+  name: merchant
+  labels:
+    difme/workload-type: Deployment
+    pod-security.kubernetes.io/enforce: baseline
+    istio.io/dataplane-mode: ambient
+
+---
+apiVersion: v1
+kind: Namespace
+metadata:
   # ADR-031 rule 4: the real-time account-to-account switch (Mojaloop), its own entity
   name: mojaloop
   labels:

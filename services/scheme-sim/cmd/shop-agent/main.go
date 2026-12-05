@@ -4,7 +4,7 @@
 // (completed through UCP), MPP (HTTP 402). Prints one JSON line per step and a summary.
 //
 //	shop-agent -scheme http://scheme-sim.card-network.svc:8080 -psp http://agent-psp.agent-psp.svc:8080 -psp-key <apiKey>
-//	           -agent <agentId> -mandate <mandateId> -shop http://shop.rails.svc:8080
+//	           -agent <agentId> -mandate <mandateId> -shop http://shop.merchant.svc:8080
 package main
 
 import (
@@ -31,7 +31,7 @@ var (
 	pspKey   = flag.String("psp-key", "", "the agent's API key at the PSP")
 	agentID  = flag.String("agent", "", "the agent's id at the PSP")
 	mandate  = flag.String("mandate", "", "the cardholder's mandate")
-	shopURL  = flag.String("shop", "http://shop.rails.svc:8080", "the merchant")
+	shopURL  = flag.String("shop", "http://shop.merchant.svc:8080", "the merchant")
 	merchant = flag.String("merchant", "DIFME shop", "merchant name (the mandate's)")
 	mid      = flag.String("merchant-id", "HYPERSWITCH", "merchant id as the acquirer presents it")
 	expect   = flag.String("expect-refused", "", "instead of buying: register the key, send one signed request and expect this refusal code (e.g. agent_paused)")

@@ -178,7 +178,7 @@ spec:
     - from: [{ source: { principals: ["difme.local/ns/rails/sa/card-issuer"] } }]
       to: [{ operation: { methods: ["POST"], paths: ["/v1/emv-ca/issuer-cert"] } }]
     # terminals: the scheme EMV CA public key (offline data authentication)
-    - from: [{ source: { principals: ["difme.local/ns/rails/sa/pos-sim"] } }]
+    - from: [{ source: { principals: ["difme.local/ns/merchant/sa/pos-sim"] } }]
       to: [{ operation: { methods: ["GET"], paths: ["/v1/certs/emv-ca"] } }]
 ---
 apiVersion: security.istio.io/v1

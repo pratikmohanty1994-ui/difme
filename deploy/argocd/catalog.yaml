@@ -92,6 +92,7 @@ components:
   - { name: agent-psp,        ns: agent-psp,      kind: path, profile: rails, wave: 0, pdf: "ADR-031" }   # the agent PSP (agents' credential provider) and its security module, its own entity
   - { name: payee-bank,       ns: payee-bank,     kind: path, profile: rails, wave: 2, pdf: "ADR-031" }   # the other bank on the Mojaloop switch (FSP payeefsp: SDK scheme adapter, its core banking simulator, its security module), its own entity
   - { name: card-network,     ns: card-network,   kind: path, profile: rails, wave: 0, pdf: "ADR-031" }   # the card network (scheme switch and VIC/VTS/agent registry, the 3DS directory server, its security module), its own entity
+  - { name: merchant,         ns: merchant,       kind: path, profile: rails, wave: 1, pdf: "ADR-031" }   # the merchants (the DIFME shop for agents, the POS terminal with its chip cards, the terminal's security module), their own entity
   - { name: card-security,     ns: rails,           kind: path, profile: rails, wave: 0, pdf: "rails" }   # security module (hsm) + 3DS ACS (ADR-026/027)
   - { name: fineract,          ns: rails,           kind: path, profile: rails, wave: 1, pdf: "rails" }   # CBS (Fineract 1.16.1, shared Postgres)
   - { name: hyperswitch,       ns: rails,           kind: path, profile: rails, wave: 1, pdf: "rails" }   # PSP (Hyperswitch v1.129.0, dummy connector)

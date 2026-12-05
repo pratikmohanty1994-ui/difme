@@ -1,0 +1,2 @@
+resources: [entity.yaml, merchant.yaml]
+namespace: merchant

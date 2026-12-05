@@ -75,6 +75,8 @@ unset NTS_PRIV
 # rails/hyperswitch so both sides always hold the same values (also when that Secret already existed)
 hs() { kubectl -n rails get secret hyperswitch -o jsonpath="{.data.$1}" | base64 -d; }
 secret card-network  nts api-key="$(hs nts-api-key)" public-key="$(hs nts-public-key)"
+# the shop (a merchant, its own namespace): the key it creates its merchant account and API key with at Hyperswitch
+secret merchant      shop hyperswitch-admin-key="$(hs admin-api-key)"
 # the agent PSP's admin token (registers agents; not a key: keys are in the security module)
 secret agent-psp     agent-psp admin-token="$(rand 32)"
 secret partner-agent partner-agent partner-app-token="$(rand 32)"

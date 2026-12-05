@@ -54,6 +54,7 @@ partner-agent
 agent-psp
 payee-bank
 card-network
+merchant
 card-security
 fineract
 hyperswitch

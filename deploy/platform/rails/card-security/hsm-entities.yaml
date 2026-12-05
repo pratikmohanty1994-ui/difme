@@ -136,10 +136,10 @@ spec:
   rules:
     - from: [{ source: { principals: ["difme.local/ns/rails/sa/iso-adapter"] } }]
       to: [{ operation: { methods: ["POST"], paths: ["/v1/pin/dukpt-aes-to-zpk", "/v1/p2pe/decrypt", "/v1/keys/import", "/v1/keys/import-under-zmk"] } }]
-    - from: [{ source: { principals: ["difme.local/ns/rails/sa/iso-adapter", "difme.local/ns/rails/sa/pos-sim"] } }]
+    - from: [{ source: { principals: ["difme.local/ns/rails/sa/iso-adapter", "difme.local/ns/merchant/sa/pos-sim"] } }]
       to: [{ operation: { methods: ["GET"], paths: ["/v1/certs/kex-rsa"] } }]
     # terminal key loading: the Initial Key leaves only RSA-wrapped to the device's key exchange key
-    - from: [{ source: { principals: ["difme.local/ns/rails/sa/pos-sim"] } }]
+    - from: [{ source: { principals: ["difme.local/ns/merchant/sa/pos-sim"] } }]
       to: [{ operation: { methods: ["POST"], paths: ["/v1/dukpt/initial-key/export"] } }]
 ---
 apiVersion: security.istio.io/v1
@@ -147,79 +147,6 @@ kind: AuthorizationPolicy
 metadata: { name: hsm-acquirer-pods }
 spec:
   selector: { matchLabels: { app: hsm-acquirer } }
-  action: ALLOW
-  rules:
-    - from: [{ source: { principals: ["difme.local/ns/rails/sa/rails-waypoint"] } }]
-      to: [{ operation: { ports: ["8700"] } }]
----
-# the POS terminal and its chip cards (pos-sim, ADR-026): the cards' keys (from the bureau file under the KEK) and the
-# PIN pad's DUKPT key arrive wrapped and live only in this module
-apiVersion: v1
-kind: ServiceAccount
-metadata: { name: hsm-possim }
-automountServiceAccountToken: false
----
-apiVersion: apps/v1
-kind: Deployment
-metadata: { name: hsm-possim, labels: { app: hsm-possim } }
-spec:
-  replicas: 1
-  selector: { matchLabels: { app: hsm-possim } }
-  template:
-    metadata: { labels: { app: hsm-possim, difme/team: rails, business.metric: security-module } }
-    spec:
-      serviceAccountName: hsm-possim
-      securityContext: { runAsNonRoot: true, runAsUser: 185, runAsGroup: 185, seccompProfile: { type: RuntimeDefault } }
-      containers:
-        - name: hsm
-          image: ghcr.io/pratikmohanty1994-ui/difme-hsm:0.1.0
-          env:
-            - { name: HSM_KBS_URL, value: "http://trustee-kbs.security.svc:8080" }
-            - { name: HSM_KBS_PREFIX, value: "difme/hsm-possim" }
-            - { name: HSM_TEE_SVN, value: "7" }          # emulated TEE: this instance's measurement registered in Trustee (dev)
-            - { name: HSM_TMPFS, value: /run/hsm }
-            - { name: HSM_BOOTSTRAP_OPENBAO, value: "http://openbao.security.svc:8200" }
-            - { name: HSM_BOOTSTRAP_ROLE, value: "hsm-possim-bootstrap" }
-            - { name: HSM_BOOTSTRAP_KEYS, value: "kex-rsa=RSA-ENC" }
-            - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70 -XX:+DisableAttachMechanism -XX:-CreateCoredumpOnCrash" }
-          ports: [{ name: http, containerPort: 8700 }]
-          readinessProbe: { httpGet: { path: /healthz, port: 8700 }, periodSeconds: 10 }
-          volumeMounts:
-            - { name: run, mountPath: /run/hsm }
-            - { name: tmp, mountPath: /tmp }
-            - { name: openbao-token, mountPath: /var/run/secrets/openbao, readOnly: true }
-          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
-          resources: { requests: { cpu: 10m, memory: 96Mi }, limits: { memory: 192Mi } }
-      volumes:
-        - { name: run, emptyDir: { medium: Memory, sizeLimit: 1Mi } }   # LMK never on disk
-        - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 16Mi } }
-        - name: openbao-token   # used only on the first start (create-only role hsm-possim-bootstrap)
-          projected: { sources: [{ serviceAccountToken: { audience: vault, expirationSeconds: 600, path: token } }] }
----
-apiVersion: v1
-kind: Service
-metadata: { name: hsm-possim, labels: { istio.io/use-waypoint: rails-waypoint } }
-spec:
-  selector: { app: hsm-possim }
-  ports: [{ name: http, port: 8700 }]
----
-apiVersion: security.istio.io/v1
-kind: AuthorizationPolicy
-metadata: { name: hsm-possim-callers }
-spec:
-  targetRefs: [{ kind: Service, group: "", name: hsm-possim }]
-  action: ALLOW
-  rules:
-    - from: [{ source: { principals: ["difme.local/ns/rails/sa/pos-sim"] } }]
-      to: [{ operation: { methods: ["POST"], paths: ["/v1/card/*", "/v1/terminal/*", "/v1/keys/import"] } }]
-    - from: [{ source: { principals: ["difme.local/ns/rails/sa/pos-sim"] } }]
-      to: [{ operation: { methods: ["GET"], paths: ["/v1/certs/kex-rsa"] } }]
----
-apiVersion: security.istio.io/v1
-kind: AuthorizationPolicy
-metadata: { name: hsm-possim-pods }
-spec:
-  selector: { matchLabels: { app: hsm-possim } }
   action: ALLOW
   rules:
     - from: [{ source: { principals: ["difme.local/ns/rails/sa/rails-waypoint"] } }]

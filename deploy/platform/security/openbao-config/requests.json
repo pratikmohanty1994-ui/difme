@@ -424,7 +424,7 @@
     "hsm-possim"
    ],
    "bound_service_account_namespaces": [
-    "rails"
+    "merchant"
    ],
    "token_policies": [
     "hsm-possim-bootstrap"
