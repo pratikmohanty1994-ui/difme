@@ -452,6 +452,32 @@ public class DifmeSecurityModule extends JCESecurityModule {
         }
     }
 
+    /**
+     * The scheme's EMV CA certifying an issuer public key it does not hold the private half of (ADR-031: the CA is in
+     * the network's module, the issuer key in the issuer's); {@code issuerSpki} is the X.509 SubjectPublicKeyInfo.
+     */
+    public EmvPerso.Certificate emvIssuerCertificateFor(String caKeyBlock, byte[] issuerSpki, String bin, byte[] expiryMmyy, byte[] serial)
+            throws SMException {
+        Tr31.Unwrapped ca;
+        try {
+            ca = Tr31.unwrap(kbpk(), caKeyBlock);
+        } catch (IllegalArgumentException e) {
+            throw new SMException(e.getMessage());
+        }
+        try {
+            if (!ca.header().substring(5, 8).equals("S0R")) throw new SMException("not an RSA signing key");
+            var kf = java.security.KeyFactory.getInstance("RSA");
+            var caKey = (java.security.interfaces.RSAPrivateKey) kf.generatePrivate(new java.security.spec.PKCS8EncodedKeySpec(ca.key()));
+            var issuerPub = (java.security.interfaces.RSAPublicKey) kf.generatePublic(new java.security.spec.X509EncodedKeySpec(issuerSpki));
+            if (issuerPub.getModulus().bitLength() > caKey.getModulus().bitLength()) throw new SMException("issuer key longer than the CA key");
+            return EmvPerso.issuerCertificate(caKey, issuerPub, bin, expiryMmyy, serial);
+        } catch (java.security.GeneralSecurityException | ClassCastException e) {
+            throw new SMException(e.getMessage());
+        } finally {
+            java.util.Arrays.fill(ca.key(), (byte) 0);
+        }
+    }
+
     public PersoFile.Record persoRecord(int seq, String pan, String psn, String expiryYymm, String serviceCode, SecureDESKey imkAc,
             SecureDESKey imkSmi, SecureDESKey imkSmc, SecureDESKey cvk, String issuerKeyBlock, SecureDESKey kek, int iccBits, byte[] sad)
             throws SMException {

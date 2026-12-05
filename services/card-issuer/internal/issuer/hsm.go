@@ -16,6 +16,9 @@ type HSMClient struct {
 	URL  string
 	HTTP *http.Client
 	PVKI string // PVV key index
+	// Network is the card network's own security module (ADR-031), where the scheme's EMV CA is; "" means the CA is in
+	// this module too (one module for both).
+	Network string
 }
 
 func NewHSMClient(url string) *HSMClient {
@@ -158,4 +161,67 @@ func (h *HSMClient) Open(ctx context.Context, cardID, sealed string) (string, er
 	}
 	b, err := hex.DecodeString(v)
 	return string(b), err
+}
+
+func (h *HSMClient) get(ctx context.Context, url, field string) (string, error) {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+	r, err := h.HTTP.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer r.Body.Close()
+	var out map[string]string
+	if err := json.NewDecoder(r.Body).Decode(&out); err != nil || r.StatusCode != 200 || out[field] == "" {
+		return "", fmt.Errorf("hsm GET %s: HTTP %d", url, r.StatusCode)
+	}
+	return out[field], nil
+}
+
+// WrappedKey is a key under a zone master key, with its check value.
+type WrappedKey struct {
+	Wrapped string `json:"wrapped"`
+	KCV     string `json:"kcv"`
+}
+
+// ZoneKeys is the issuer's answer to the network's key exchange (ADR-031): the ZMK's check value as this module took
+// it in, and the issuer's CVK (CAVV and CVV checks at the network) and zone PIN key (PIN blocks the network sends)
+// under that ZMK.
+type ZoneKeys struct {
+	ZMKKCV string     `json:"zmkKcv"`
+	CVK    WrappedKey `json:"cvk"`
+	ZPK    WrappedKey `json:"zpk"`
+}
+
+// KeyExchange is the network/issuer key exchange (ADR-031), in the issuer's own module.
+type KeyExchange interface {
+	KexPublicKey(ctx context.Context) (string, error)
+	ExchangeZoneKeys(ctx context.Context, wrappedZMK string) (ZoneKeys, error)
+}
+
+// KexPublicKey is the issuer module's key exchange key (RSA-OAEP), to which the network wraps its ZMK.
+func (h *HSMClient) KexPublicKey(ctx context.Context) (string, error) {
+	return h.get(ctx, h.URL+"/v1/certs/kex-rsa", "x5c")
+}
+
+// ExchangeZoneKeys takes in the network's ZMK (RSA-OAEP to kex-rsa; already there from an earlier exchange is fine)
+// and answers the CVK and zone PIN key under it. The keys leave the module only under the ZMK.
+func (h *HSMClient) ExchangeZoneKeys(ctx context.Context, wrappedZMK string) (ZoneKeys, error) {
+	var z ZoneKeys
+	out, err := h.callAll(ctx, "/v1/keys/import", map[string]string{"label": "zmk-iss", "type": "ZMK", "wrapped": wrappedZMK})
+	if err == nil {
+		z.ZMKKCV = out["kcv"]
+	} else if !strings.Contains(err.Error(), "label missing or taken") {
+		return z, err
+	}
+	for _, k := range []struct {
+		label, typ string
+		dst        *WrappedKey
+	}{{"cvk", "CVK", &z.CVK}, {"zpk", "ZPK", &z.ZPK}} {
+		out, err := h.callAll(ctx, "/v1/keys/export-under-zmk", map[string]string{"key": k.label, "type": k.typ, "zmk": "zmk-iss"})
+		if err != nil {
+			return z, err
+		}
+		*k.dst = WrappedKey{Wrapped: out["wrapped"], KCV: out["kcv"]}
+	}
+	return z, nil
 }

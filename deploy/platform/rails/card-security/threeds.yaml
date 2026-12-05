@@ -28,7 +28,7 @@ spec:
             # card-issuer's BIN -> DIFME's ACS; other ranges get the DS's attempts stand-in
             - { name: DS_CARD_RANGES, value: '[{"prefix":"437551","acsURL":"http://acs.rails.svc:8090/3ds/areq"}]' }
             - { name: DS_URL, value: "http://ds.rails.svc:8091/3ds/rreq" }
-            - { name: HSM_URL, value: "http://hsm.rails.svc:8700" }   # attempts CAVVs (stand-in)
+            - { name: HSM_URL, value: "http://hsm-network.rails.svc:8700" }   # attempts CAVVs (stand-in), with the network's CVK copy (ADR-031)
           ports: [{ name: http, containerPort: 8091 }]
           readinessProbe: { httpGet: { path: /healthz, port: 8091 }, periodSeconds: 10 }
           securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }

@@ -40,6 +40,7 @@ func main() {
 		f.PaymentTypeID = pt
 	}
 	h := issuer.NewHSMClient(env("HSM_URL", "http://hsm.rails.svc:8700"))
+	h.Network = os.Getenv("NETWORK_HSM_URL") // the scheme's EMV CA in the network's own module (ADR-031)
 	var store issuer.Store = issuer.NewMemStore()
 	if dsn := os.Getenv("DATABASE_URL"); dsn != "" { // cluster: shared Postgres, PANs only sealed by the card vault
 		var err error

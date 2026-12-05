@@ -326,6 +326,34 @@
  {
   "block": "key-release",
   "data": {
+   "policy": "path \"kbs/difme/hsm-network/*\" { capabilities = [\"create\"] }"
+  },
+  "name": "hsm-network-bootstrap-policy",
+  "operation": "update",
+  "path": "sys/policies/acl/hsm-network-bootstrap"
+ },
+ {
+  "block": "key-release",
+  "data": {
+   "audience": "vault",
+   "bound_service_account_names": [
+    "hsm-network"
+   ],
+   "bound_service_account_namespaces": [
+    "rails"
+   ],
+   "token_policies": [
+    "hsm-network-bootstrap"
+   ],
+   "token_ttl": "5m"
+  },
+  "name": "hsm-network-bootstrap-role",
+  "operation": "update",
+  "path": "auth/kubernetes/role/hsm-network-bootstrap"
+ },
+ {
+  "block": "key-release",
+  "data": {
    "policy": "path \"kbs/difme/hsm-acquirer/*\" { capabilities = [\"create\"] }"
   },
   "name": "hsm-acquirer-bootstrap-policy",

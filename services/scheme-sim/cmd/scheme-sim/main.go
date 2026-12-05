@@ -52,7 +52,28 @@ func main() {
 		n.Keys = scheme.NewHSMZoneKeys(u, os.Getenv("ZONE_ZMK"), pt.From) // dynamic key exchange with acquirers (ADR-031)
 	}
 	if u := os.Getenv("ISSUER_URL"); u != "" {
-		n.Issuer = scheme.NewIssuerClient(u) // card-issuer is the issuer host for its cards (ADR-024)
+		ic := scheme.NewIssuerClient(u)
+		n.Issuer = ic // card-issuer is the issuer host for its cards (ADR-024)
+		if h := os.Getenv("HSM_URL"); h != "" && os.Getenv("ISSUER_KEY_EXCHANGE") == "true" {
+			// ADR-031: the issuer's CVK and zone PIN key into the network's own module, under the ZMK with the issuer;
+			// repeated so a restart of either module heals
+			kx := scheme.NewIssuerKeyExchange(ic, h)
+			go func() {
+				ok := false
+				for {
+					ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+					kcv, err := kx.Run(ctx)
+					cancel()
+					if err != nil {
+						log.Printf("issuer key exchange: %v", err)
+					} else if !ok {
+						log.Printf("issuer key exchange: CVK and zone PIN key in the network module (CVK check value %s)", kcv)
+						ok = true
+					}
+					time.Sleep(map[bool]time.Duration{true: 2 * time.Minute, false: 10 * time.Second}[ok])
+				}
+			}()
+		}
 	}
 	if seed := os.Getenv("SEED_CARDS"); seed != "" {
 		var cards []scheme.Card

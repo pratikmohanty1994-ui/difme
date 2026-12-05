@@ -20,7 +20,7 @@ probe() {
   local cvv cmac cert
   cvv=$(curl -s -m 10 -X POST -d '{"pan":"4375510000000007","expiry":"3012"}' localhost:$port/v1/cvv2 | sha256sum | cut -c1-12)
   cmac=$(curl -s -m 10 -X POST -d '{"data":"00112233445566778899AABBCCDDEEFF"}' localhost:$port/v1/mac/cmac | sha256sum | cut -c1-12)
-  cert=$(curl -s -m 10 localhost:$port/v1/certs/scheme-ca | sha256sum | cut -c1-12)
+  cert=$(curl -s -m 10 localhost:$port/v1/certs/kex-rsa | sha256sum | cut -c1-12)
   kill $pf 2>/dev/null; wait $pf 2>/dev/null
   echo "cvv2 $cvv cmac $cmac ca $cert"
 }

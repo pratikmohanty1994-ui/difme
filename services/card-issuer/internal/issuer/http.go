@@ -28,8 +28,26 @@ import (
 //	                                     answer's icc is field 55 of the response: ARPC, issuer scripts)
 //	POST /v1/authorisations/{id}/clear   {"amountMinor":…, "icc":"<field 55 hex, card-present>"}
 //	POST /v1/authorisations/{id}/reverse
+//	GET  /v1/keys/kex                    the issuer module's key exchange key (the network wraps its ZMK to it)
+//	POST /v1/keys/exchange               {"zmk":"<RSA-OAEP, hex>"}: CVK and zone PIN key under that ZMK (ADR-031)
 func Handler(i *Issuer) http.Handler {
 	mux := http.NewServeMux()
+	if kx, ok := i.hsm.(KeyExchange); ok {
+		mux.HandleFunc("GET /v1/keys/kex", func(w http.ResponseWriter, r *http.Request) {
+			pub, err := kx.KexPublicKey(r.Context())
+			reply(w, 200, map[string]string{"x5c": pub}, err)
+		})
+		mux.HandleFunc("POST /v1/keys/exchange", func(w http.ResponseWriter, r *http.Request) {
+			var q struct {
+				ZMK string `json:"zmk"`
+			}
+			if !decode(w, r, &q) {
+				return
+			}
+			z, err := kx.ExchangeZoneKeys(r.Context(), q.ZMK)
+			reply(w, 200, z, err)
+		})
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
 	mux.HandleFunc("POST /v1/cards", func(w http.ResponseWriter, r *http.Request) {
 		var q IssueRequest

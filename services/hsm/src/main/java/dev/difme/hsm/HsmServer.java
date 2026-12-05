@@ -282,8 +282,26 @@ public final class HsmServer {
                 out.put("wrapped", ISOUtil.hexString(hsm.exportKey(k, zmk)));
                 out.put("kcv", hsm.checkValue(k));
             }
+            // a stored key another entity's module needs a copy of (HSM_EXPORTABLE), under the ZMK shared with it:
+            // the issuer's CVK and zone PIN key for the network (ADR-031)
+            case "/v1/keys/export-under-zmk" -> {
+                String label = in.get("key"), type = in.getOrDefault("type", SMAdapter.TYPE_ZPK);
+                if (label == null || !exportable.contains(label)) throw new IllegalArgumentException("key not exportable");
+                if (!java.util.Set.of(SMAdapter.TYPE_ZPK, SMAdapter.TYPE_TAK, SMAdapter.TYPE_CVK).contains(type)) throw new IllegalArgumentException("type: ZPK, TAK or CVK");
+                SecureDESKey k = keys.des(label, type);
+                out.put("wrapped", ISOUtil.hexString(hsm.exportKey(k, keys.des(in.get("zmk"), SMAdapter.TYPE_ZMK))));
+                out.put("kcv", hsm.checkValue(k));
+            }
             case "/v1/keys/import-under-zmk" -> {
-                String label = workingLabel(in.get("label")), type = workingType(in);
+                // a generation label (dynamic key exchange) may be replaced; any other label is create-only
+                String label = in.get("label"), type = in.getOrDefault("type", SMAdapter.TYPE_ZPK);
+                if (label != null && label.matches("[a-z0-9-]{1,30}") && !WORKING_LABEL.matcher(label).matches()) {
+                    if (keys.has(label)) throw new IllegalArgumentException("label taken");
+                    if (!java.util.Set.of(SMAdapter.TYPE_ZPK, SMAdapter.TYPE_TAK, SMAdapter.TYPE_CVK).contains(type)) throw new IllegalArgumentException("type: ZPK, TAK or CVK");
+                } else {
+                    label = workingLabel(label);
+                    type = workingType(in);
+                }
                 SecureDESKey k = hsm.importKey(type, h(in, "wrapped"), keys.des(in.get("zmk"), SMAdapter.TYPE_ZMK));
                 String kcv = hsm.checkValue(k);
                 if (in.get("kcv") != null && !in.get("kcv").equalsIgnoreCase(kcv)) throw new IllegalArgumentException("check value differs");
@@ -296,8 +314,11 @@ public final class HsmServer {
                 if (!bin.matches("[0-9]{6,8}")) throw new IllegalArgumentException("bin: 6-8 digits");
                 byte[] serial = new byte[3];
                 new java.security.SecureRandom().nextBytes(serial);
-                var c = hsm.difme().emvIssuerCertificate(keys.rsa(in.getOrDefault("ca", "emv-ca")), keys.rsa(in.getOrDefault("issuerKey", "issuer-rsa")),
-                        bin, h(in, "expiry"), serial);
+                String caKey = keys.rsa(in.getOrDefault("ca", "emv-ca"));
+                // the issuer's public key from its own module (ADR-031), or the issuer key here (one module for both)
+                var c = in.get("issuerPublicKey") != null
+                        ? hsm.difme().emvIssuerCertificateFor(caKey, java.util.Base64.getDecoder().decode(in.get("issuerPublicKey")), bin, h(in, "expiry"), serial)
+                        : hsm.difme().emvIssuerCertificate(caKey, keys.rsa(in.getOrDefault("issuerKey", "issuer-rsa")), bin, h(in, "expiry"), serial);
                 out.put("caIndex", in.getOrDefault("caIndex", "92"));
                 out.put("cert", ISOUtil.hexString(c.certificate()));
                 out.put("remainder", ISOUtil.hexString(c.remainder()));

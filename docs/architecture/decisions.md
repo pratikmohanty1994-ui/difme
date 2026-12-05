@@ -1243,10 +1243,22 @@ entities (rule 3): **partly closed (2026-12-05)**: the agent PSP, the buying par
 Mojaloop connector each have their own security module (`hsm-agentpsp`, `hsm-partneragent`, `hsm-payeefsp`;
 deploy/platform/rails/card-security/hsm-entities.yaml): same image, own measurement (sample TEE svn 3, 4, 5), own KBS
 resources `difme/hsm-<entity>/*` released only to that measurement (resource-policy.rego), own create-only OpenBao
-bootstrap role, own caller policy at the waypoint; their keys left the shared hsm. Still shared: the card network and the
-issuer (card management, ACS, authorisation host) and DIFME's own Mojaloop connector, whose keys the network and issuer
-both use today (CVK for CAVV/CVV2, the scheme CA): splitting them needs the network/issuer key exchange (a ZMK-wrapped
-copy per side) and is next. **Dynamic key exchange for transport keys (built 2026-12-05, owner approved):** the
+bootstrap role, own caller policy at the waypoint; their keys left the shared hsm. **Network/issuer split (built
+2026-12-05):** the card network (scheme-sim, the 3DS directory server, iso-adapter's key exchange, pos-sim's EMV CA
+lookup) now has its own module, `hsm-network` (sample TEE svn 9, `difme/hsm-network/*`): VIC signing, NTS JWE, the
+scheme CA, the EMV CA, the acquirer zone keys and a zone master key for the issuer (`zmk-iss`). The issuer keeps the
+shared hsm (card management, ACS, authorisation host): CVK, issuer ZPK, IMKs, perso KEK, and a new `kex-rsa`. Keys the
+network needs from the issuer cross under a ZMK, never in clear: scheme-sim (`ISSUER_KEY_EXCHANGE`) fetches the
+issuer's `kex-rsa` certificate (`GET /v1/keys/kex`, card-issuer), has its module export `zmk-iss` RSA-OAEP to it, hands
+the blob to card-issuer (`POST /v1/keys/exchange`), whose module imports the ZMK and exports CVK and issuer ZPK under it
+(`/v1/keys/export-under-zmk`, only keys listed in `HSM_EXPORTABLE`), and the network module imports them
+(`/v1/keys/import-under-zmk`, check values compared, create-only for non-generation labels). The network then verifies
+the issuer's CAVVs and translates PINs to `zpk-iss` without the issuer's module. The issuer's EMV certificate is signed
+by the network's EMV CA over the issuer's public key only (`/v1/emv-ca/issuer-cert` with `issuerPublicKey`); the issuer's
+RSA private key never leaves its module. The shared hsm no longer serves the network (its caller policy drops
+scheme-sim, ds, iso-adapter), and the card-issuer's key-exchange paths are closed to everyone except scheme-sim. Tests:
+`NetworkIssuerSplitTest` (two modules end to end), `keyexchange_test.go` (card-issuer), `issuerkeys_test.go`
+(scheme-sim). Still shared: DIFME's own Mojaloop connector with the issuer module. **Dynamic key exchange for transport keys (built 2026-12-05, owner approved):** the
 acquirer ↔ network ISO 8583 link no longer copies a fixed zone PIN key between modules. The network's module sends the
 acquirer's module a zone master key (`zmk-acq`) once, RSA-OAEP to its `kex-rsa` key; after that, iso-adapter asks for
 a new zone PIN key with 0800, field 70 = 161 (at sign-on and every `KEY_CHANGE_MINUTES`, 60). scheme-sim has its
@@ -1255,7 +1267,7 @@ the ZMK and its check value (field 48) and the generation (field 53). The acquir
 (`/v1/keys/import-under-zmk`, check value compared in the module), and every later PIN transaction names its
 generation in field 53, which the network translates from. Only labels ending in a generation can be made or
 replaced this way, only ZPK/TAK, only under a ZMK; working keys live in module memory (a restart means a new
-exchange), the ZMK is stored. The same mechanism is what the network/issuer split will use for the CVK and the issuer
+exchange), the ZMK is stored. The network/issuer split above uses the same ZMK mechanism for the CVK and the issuer
 ZPK. Tests: `DynamicKeyExchangeTest` (two modules), `TestDynamicKeyExchangeOverISO8583` (the 0800/0810 exchange and
 field 53 on the link). Found on the way: field 52 never crossed the ISO link whole (moov's binary-as-hex field unpacks
 half the PIN block); the shared wire spec now carries it as 16 hex characters and adds field 70; (c) one `rails` namespace for many entities (rule 4): **partly closed (2026-12-05)**: the

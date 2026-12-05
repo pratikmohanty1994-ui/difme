@@ -235,6 +235,23 @@ server:
               token_ttl = "5m"
             }
           }
+          # ADR-031: the network entity's own security module (hsm-network): creates difme/hsm-network/* once, nothing else.
+          request "hsm-network-bootstrap-policy" {
+            operation = "update"
+            path = "sys/policies/acl/hsm-network-bootstrap"
+            data = { policy = "path \"kbs/difme/hsm-network/*\" { capabilities = [\"create\"] }" }
+          }
+          request "hsm-network-bootstrap-role" {
+            operation = "update"
+            path = "auth/kubernetes/role/hsm-network-bootstrap"
+            data = {
+              bound_service_account_names = ["hsm-network"]
+              bound_service_account_namespaces = ["rails"]
+              audience = "vault"
+              token_policies = ["hsm-network-bootstrap"]
+              token_ttl = "5m"
+            }
+          }
           # ADR-031: the acquirer entity's own security module (hsm-acquirer): creates difme/hsm-acquirer/* once, nothing else.
           request "hsm-acquirer-bootstrap-policy" {
             operation = "update"
