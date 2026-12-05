@@ -158,6 +158,17 @@ rails whenever the PH-EE channel is configured (card flows and account opening a
   Hyperswitch JWE adapter; ml + fraud scorer FAIL path on a cluster, dbt lineage; edge app (Tauri/Vue UI unfinished);
   README coverage matrix paths; component-reuse/status upkeep; owner: arm64 VM retry, jPOS switch migration (later).
 
+### Run 74 (47458279411, 2026-12-05; core,security,streaming,fraud,process,rails): entity security modules blocked
+- base, core, security, streaming, fraud and process converged; rails failed fast after ~19 min: hsm-agentpsp,
+  hsm-partneragent and hsm-payeefsp crash-looped ("HTTP/1.1 header parser received no bytes" at KbsClient.attest): the
+  KBS's mesh rule `trustee-kbs-callers` admitted only rails/sa/hsm and the notary, so ztunnel reset the new modules'
+  attestation. The agent-payment stages (partner_stage, partner_buy_stage) did not run.
+- Fixed: the three entity modules' service accounts added to `trustee-kbs-callers` (the resource policy still releases
+  each only its own difme/hsm-<entity>/* keys). Also since dceb320a: mesh caller policies for agent-psp and
+  partner-agent (c98803b9), and the matching engine on Aeron (ADR-032 step 1, 7e0e41ca; needs a core image).
+- Next run (75) re-checks everything run 74 should have: the entity modules up, partner_stage, partner_buy_stage,
+  maxPurchases with confirmations, Mojaloop inbound through hsm-payeefsp, the new caller policies, exchange-svc on Aeron.
+
 ### Run 73 (47406630375, 2026-12-04; core,security,streaming,fraud,process,rails): partner agents green
 - Base converged in ~3 min; all six converged. New, all passed:
   - partner-agent module (ADR-031 gap a): partners 9000001 and 9000002 enrol their own agents at the agent PSP (two

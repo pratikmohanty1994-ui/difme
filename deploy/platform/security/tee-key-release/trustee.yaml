@@ -152,11 +152,12 @@ spec:
   selector: { app: trustee }
   ports: [{ name: http, port: 8080 }]
 ---
-# Only the security module and the notary may reach the KBS; nobody reaches the admin API through the mesh (the configure
-# container uses it over the pod's loopback). Enforced since the Trustee pod joined the mesh (pod-level ambient,
-# 2026-11-24). L4 only (identity + port): ztunnel can't evaluate paths, and an ALLOW rule with paths reset every
-# connection (cluster-verify run 16). Keeping each caller to its own resources (difme/hsm/*, difme/notary/*) would need a
-# waypoint in this namespace; both callers are DIFME's own TEE workloads.
+# Only the security modules (the shared one and each entity's own, ADR-031) and the notary may reach the KBS; nobody
+# reaches the admin API through the mesh (the configure container uses it over the pod's loopback). Enforced since the
+# Trustee pod joined the mesh (pod-level ambient, 2026-11-24). L4 only (identity + port): ztunnel can't evaluate paths,
+# and an ALLOW rule with paths reset every connection (cluster-verify run 16). Each caller gets only its own resources
+# from the resource policy (resource-policy.rego: difme/<owner>/* released only to that owner's measured svn), not here.
+# Run 74: the entity modules were missing below, so the KBS reset their attestation and they crash-looped.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata: { name: trustee-kbs-callers }
@@ -164,5 +165,7 @@ spec:
   selector: { matchLabels: { app: trustee } }
   action: ALLOW
   rules:
-    - from: [{ source: { principals: ["difme.local/ns/rails/sa/hsm", "difme.local/ns/security/sa/notary"] } }]
+    - from: [{ source: { principals: ["difme.local/ns/rails/sa/hsm", "difme.local/ns/security/sa/notary",
+                                      "difme.local/ns/rails/sa/hsm-agentpsp", "difme.local/ns/rails/sa/hsm-partneragent",
+                                      "difme.local/ns/rails/sa/hsm-payeefsp"] } }]
       to: [{ operation: { ports: ["8080"] } }]
