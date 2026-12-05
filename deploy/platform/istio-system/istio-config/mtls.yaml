@@ -34,3 +34,12 @@ kind: PeerAuthentication
 metadata: { name: pod-level-mesh-permissive, namespace: harbor }
 spec: { mtls: { mode: PERMISSIVE } }
 
+---
+# ADR-032: the edge proxy pods (Envoy Gateway data plane) are in the mesh at pod level so their calls into core-platform
+# are mTLS with a mesh identity; their listeners still take plaintext/TLS from the internet (LoadBalancer) and MetalLB.
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata: { name: edge-proxy-permissive, namespace: ingress-system }
+spec:
+  selector: { matchLabels: { app.kubernetes.io/managed-by: envoy-gateway, app.kubernetes.io/component: proxy } }
+  mtls: { mode: PERMISSIVE }

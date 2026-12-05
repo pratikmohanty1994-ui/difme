@@ -10,7 +10,13 @@ spec:
     type: Kubernetes
     kubernetes:
       envoyService: { type: LoadBalancer, externalTrafficPolicy: Local }   # source IP preserved (§4.3)
-      envoyDeployment: { replicas: 1, container: { resources: { requests: { cpu: 100m, memory: 128Mi } } } }
+      # ADR-032: the proxy pods join the ambient mesh (pod-level, the namespace stays out: it hosts node agents), so the hops
+      # edge -> core-platform (HTTPS routes, the FIX TCPRoute) carry the proxy's SPIFFE identity over HBONE and pass the
+      # mesh-wide STRICT mTLS; the PeerAuthentication below keeps their own listeners open to clients outside the mesh.
+      envoyDeployment:
+        replicas: 1
+        pod: { labels: { istio.io/dataplane-mode: ambient } }
+        container: { resources: { requests: { cpu: 100m, memory: 128Mi } } }
   telemetry:
     tracing: { provider: { type: OpenTelemetry, host: alloy.observability.svc, port: 4317 }, samplingRate: 10 }
     metrics: { prometheus: {} }
