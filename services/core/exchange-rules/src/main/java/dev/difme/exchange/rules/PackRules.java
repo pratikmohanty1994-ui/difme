@@ -31,6 +31,8 @@ public final class PackRules {
     private final Map<String, DmnDecision> decisions;
     /** Variables each decision's rule cells read (besides its input columns): a missing one is an error, not a no-match. */
     private final Map<String, java.util.Set<String>> cellVariables = new HashMap<>();
+    /** Decision tables compiled to Java (the bid path's < 100 µs budget); the rest run on the engine. */
+    private final Map<String, CompiledTable> compiled = new HashMap<>();
 
     private PackRules(String pack, Map<String, DmnDecision> decisions) {
         this.pack = pack;
@@ -58,6 +60,25 @@ public final class PackRules {
             }
             cellVariables.merge(d.group(1), names, (a, b) -> { a.addAll(b); return a; });
         }
+        compiled.putAll(CompiledTable.compileAll(xml));
+    }
+
+    /** Decisions that run compiled (the others go through the DMN engine). */
+    public java.util.Set<String> compiledIds() {
+        return java.util.Collections.unmodifiableSet(compiled.keySet());
+    }
+
+    /** The DMN engine's answer, bypassing the compiled table (for equivalence tests). */
+    List<Finding> evaluateOnEngine(String decisionId, Map<String, Object> inputs) {
+        DmnDecisionTableResult result = ENGINE.evaluateDecisionTable(decisions.get(decisionId), inputs);
+        List<Finding> findings = new ArrayList<>(result.size());
+        for (DmnDecisionRuleResult row : result) {
+            findings.add(new Finding(
+                    (String) row.getEntry("code"),
+                    Finding.Severity.valueOf((String) row.getEntry("severity")),
+                    (String) row.getEntry("message")));
+        }
+        return findings;
     }
 
     /** Loads and compiles every {@code *.dmn} under {@code packDir/rules}. */
@@ -128,15 +149,12 @@ public final class PackRules {
         for (String v : cellVariables.getOrDefault(decisionId, java.util.Set.of())) {
             if (!inputs.containsKey(v)) throw new IllegalArgumentException("decision " + decisionId + " needs the input " + v);
         }
-        DmnDecisionTableResult result = ENGINE.evaluateDecisionTable(decision, inputs);
-        List<Finding> findings = new ArrayList<>(result.size());
-        for (DmnDecisionRuleResult row : result) {
-            findings.add(new Finding(
-                    (String) row.getEntry("code"),
-                    Finding.Severity.valueOf((String) row.getEntry("severity")),
-                    (String) row.getEntry("message")));
+        CompiledTable t = compiled.get(decisionId);
+        if (t != null) {
+            List<Finding> fast = t.evaluate(inputs);
+            if (fast != null) return fast;
         }
-        return findings;
+        return evaluateOnEngine(decisionId, inputs);
     }
 
     /** True when no finding blocks the request. */

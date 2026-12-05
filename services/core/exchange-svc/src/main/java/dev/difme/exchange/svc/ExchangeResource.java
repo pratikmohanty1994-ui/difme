@@ -187,7 +187,7 @@ public class ExchangeResource {
      * Standing mandates are resting orders (decided 2026-11-20): the 50 ms batch window is too short for a person or a
      * polling app, so when an intent opens the exchange bids for every standing mandate of the vertical, asking the
      * mandate's yield floor (minYieldPct of A). Each bid goes through the same investor_eligibility rules and mandate
-     * records as an external bid; ineligible mandates simply don't bid. Remote agents still bid through /bids or the hub.
+     * records as an external bid; ineligible mandates simply don't bid. Remote partners bid over FIX (ADR-032); there is no REST bid path, since nothing inside the window is HTTP.
      * A partner logged on over FIX (ADR-032) prices each auction itself from the QuoteRequest it gets, so its mandates
      * are not bid here while its session is up.
      */
@@ -205,7 +205,7 @@ public class ExchangeResource {
             Partner p = new Partner("A", ms.ageDays(), ms.terms().depositMinor(), ms.budgetLeftMinor().get(), true, true,
                     ms.terms().maxPerOrderMinor(), ms.terms().validityDays(), mandateId);
             // Co-located with the exchange: no network hop, so latency is reported as zero.
-            if (bid(auctionId, new Bid(ms.nodeRef(), ask, 0, 0, p)).getStatus() == 202) placed++;
+            if (admission.admit(auctionId, new Bid(ms.nodeRef(), ask, 0, 0, p)).accepted()) placed++;
         }
         return placed;
     }
@@ -455,13 +455,6 @@ public class ExchangeResource {
         }
         return Response.status(201).entity(Map.of("senderCompId", partnerRef, "targetCompId", fix.compId(), "port", fix.port(),
                 "beginString", "FIX.4.4", "username", partnerRef, "password", fixCredentials.issue(partnerRef))).build();
-    }
-
-    @POST
-    @Path("/auctions/{id}/bids")
-    public Response bid(@PathParam("id") long auctionId, Bid b) {
-        BidAdmission.Outcome o = admission.admit(auctionId, b);
-        return o.status() == 202 ? Response.accepted().build() : Response.status(o.status()).entity(o.body()).build();
     }
 
     /** The auction's B-chain (hash-linked, Ed25519-sealed at close) and a fresh verification verdict. */

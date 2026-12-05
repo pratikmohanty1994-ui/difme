@@ -22,7 +22,7 @@ ADR-001, 003–010, 013–015, 019, 021, 029.
 | **018** | **SBE** encoding on the matching path (Wire.java is a hand-rolled layout, not SBE) | no `sbe` dependency |
 | **018** | **Aeron Cluster**: Raft-replicated, deterministic order book (ADR-032 step 3) | no `io.aeron.cluster` |
 | **018** | **CLOB** (continuous limit order book): only the SBBA sealed-bid auction exists | no order-book code; the name appears only in the PWA's simulation data |
-| **018** | **NFR-02 never measured**: < 100 µs per bid, < 5 ms p99 match, measured end to end through admission | no latency gate |
+| 018 | NFR-02: engine gated by `MatchingPerfTest`; admission + publish gated by `BidLatencyGateTest` since 2026-12-05 (p99 27 µs locally). **Open:** partners' own custom rules still run on the FEEL engine (~1 ms per bid for a partner that has them) | `CustomRules` |
 | 018 | Rails: card agentic credentials for a **second network** (Mastercard Agent Pay / MDES role): scheme-sim plays the Visa VIC/VTS role only; Mastercard exists in the hsm (CVN 16–21) and card-issuer chip code | no MDES role in scheme-sim |
 | 018 | Rails: PA escrow and UPI exist as ports with simulators (`EscrowPort`/`SimEscrow`, `UpiReservePort`), no real-system adapter (UPI Reserve Pay deferred by ADR-030) | exchange-rails |
 | 020 | FR-02…FR-09 are declared packs only (no rules, rail adapters, fulfilment verifiers) | `verticals/fr02…fr09` |
@@ -38,16 +38,20 @@ ADR-001, 003–010, 013–015, 019, 021, 029.
 | 028 | Scenarios A–D never brought up on a real site (BGP, ClusterMesh, WireGuard untested) | ADR text |
 | 030 | Step 3 rest: richer issuer fields, commerce events; step 4: MPP Client Enabler and the UCP payment handler at the agent PSP; RBI e-mandate / AFA rules to confirm before real Indian cards; step 7 (stored balance + virtual card) deferred by the owner | plan table |
 | 031 | Gap (b): network and issuer still share one security module (needs a ZMK-wrapped key exchange); gap (c): one namespace per entity, with NetworkPolicies | ADR text |
-| 032 | Step 3 Aeron Cluster; FIX message log (needs Aeron Archive); FIX TLS; FIX credential hashes are in memory only; **the REST bid endpoint is still open** (see below) | ADR text, code |
+| 032 | Step 3 Aeron Cluster; FIX message log (needs Aeron Archive); FIX TLS; FIX credential hashes are in memory only | ADR text, code |
 
-## Bids and REST (owner question 2026-12-05)
+## Bids and REST (owner question 2026-12-05; closed the same day)
 
-Nothing inside the auction window should be REST. Today:
-- **In the window:** OME's resting bids (in process, Aeron IPC), FIX quotes (Artio → Aeron) and the hub's QUIC route.
-  `POST /v1/exchange/auctions/{id}/bids` (HTTP + JSON + a DMN evaluation per bid) still exists; only tests call it.
-- **Outside the window** (fine as HTTP, they happen before the window opens or after it closes): opening an intent,
-  execute, the partner agent's purchase, settlement, mandates and settings.
+Nothing inside the auction window is REST any more:
+- **In the window:** OME's resting bids (in process, onto the engine's Aeron stream) and FIX quotes (Artio → admission →
+  Aeron). `POST /v1/exchange/auctions/{id}/bids` is **removed** (code and OpenAPI); its tests call the shared
+  `BidAdmission` directly.
+- **Outside the window** (HTTP is fine: before the window opens or after it closes): opening an intent, execute, the
+  partner agent's purchase, settlement, mandates and settings.
 
-Proposed: close the REST bid endpoint to everyone except tests (or delete it), keep bids to FIX (external partners)
-and Aeron (internal), and add a latency gate that measures admission (DMN eligibility, mandate checks) plus the
-engine per bid against NFR-02, since admission currently runs per bid on the gateway thread and has never been timed.
+**Latency gate.** Timing admission found it at p50 1.0 ms / p99 1.9 ms per bid, 10–20× over NFR-02: Fluxnova's FEEL
+interpreter evaluated the eligibility table on every bid. The pack tables now run compiled to Java (`CompiledTable`; the
+DMN files stay the source and Fluxnova the authoring tool; anything outside the simple subset, or a null input, falls
+back to the engine, and `CompiledTableTest` checks 15,000 random inputs give the engine's exact rows). After: p50
+1.7 µs, p99 27 µs, p99.9 105 µs over 8,000 bids (`BidLatencyGateTest`, gate p99 < 100 µs). The service exports the
+same timer (`difme_exchange_bid_admission_seconds`); `ci/fix-check.py` prints it on the cluster.

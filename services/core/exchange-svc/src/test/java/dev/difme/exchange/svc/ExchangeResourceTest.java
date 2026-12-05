@@ -16,6 +16,43 @@ import org.junit.jupiter.api.Test;
 @QuarkusTest
 class ExchangeResourceTest {
     @Inject Exchange exchange;
+    @Inject BidAdmission admission;
+    static final com.fasterxml.jackson.databind.ObjectMapper JSON = new com.fasterxml.jackson.databind.ObjectMapper();
+
+    /** Bids reach the engine over FIX or Aeron only (ADR-032: no REST in the window); tests use the shared admission. */
+    BidAdmission.Outcome place(long auctionId, String json) {
+        try {
+            return admission.admit(auctionId, JSON.readValue(json, ExchangeResource.Bid.class));
+        } catch (java.io.IOException e) {
+            throw new IllegalArgumentException(e);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    static java.util.List<dev.difme.exchange.rules.Finding> findings(BidAdmission.Outcome o) {
+        return (java.util.List<dev.difme.exchange.rules.Finding>) o.body().get("findings");
+    }
+
+    static void expect(BidAdmission.Outcome o, int status, String findingCode) {
+        org.junit.jupiter.api.Assertions.assertEquals(status, o.status(), String.valueOf(o.body()));
+        if (findingCode != null) {
+            var codes = findings(o).stream().map(dev.difme.exchange.rules.Finding::code).toList();
+            org.junit.jupiter.api.Assertions.assertTrue(codes.contains(findingCode), codes.toString());
+        }
+    }
+
+    static void expectFirst(BidAdmission.Outcome o, int status, String code, String message) {
+        org.junit.jupiter.api.Assertions.assertEquals(status, o.status(), String.valueOf(o.body()));
+        var first = findings(o).get(0);
+        if (code != null) org.junit.jupiter.api.Assertions.assertEquals(code, first.code());
+        org.junit.jupiter.api.Assertions.assertEquals(message, first.message());
+    }
+
+    static void expectError(BidAdmission.Outcome o, int status, String error) {
+        org.junit.jupiter.api.Assertions.assertEquals(status, o.status());
+        org.junit.jupiter.api.Assertions.assertEquals(error, o.body().get("error"));
+    }
+
     static String intent(int risk, long maxPriceMinor) {
         return """
                 {"riskScore": %d, "offerSanctioned": true, "listMinor": 10000000, "discountBps": 2000,
@@ -60,17 +97,16 @@ class ExchangeResourceTest {
     }
 
     /** Runs one small auction (P = ₹20,000, A = ₹16,000) with a single mandate-backed bid; returns the bid's status. */
-    static int auctionWithMandate(long mandateId) throws InterruptedException {
+    int auctionWithMandate(long mandateId) throws InterruptedException {
         long id = given().contentType(ContentType.JSON).body("""
                 {"riskScore": 900, "offerSanctioned": true, "listMinor": 2000000, "discountBps": 2000,
                  "feeMinor": 20000, "maxPriceMinor": 1900000}""")
                 .post("/v1/exchange/fr01-buy/intents").then().statusCode(202).extract().jsonPath().getLong("auctionId");
-        int status = given().contentType(ContentType.JSON).body("""
+        int status = place(id, """
                 {"nodeRef": 9, "askMinor": 100000, "reputation": 90, "latencyMicros": 5000,
                  "partner": {"flow": "A", "intentAgeDays": 0, "depositMinor": 0, "budgetLeftMinor": 999999999,
                              "merchantApproved": true, "goodsInScope": true, "maxPerOrderMinor": 0, "validityDays": 0,
-                             "mandateId": %d}}""".formatted(mandateId))
-                .post("/v1/exchange/auctions/" + id + "/bids").then().extract().statusCode();
+                             "mandateId": %d}}""".formatted(mandateId)).status();
         if (status == 202) {
             long deadline = System.currentTimeMillis() + 10_000;
             while (System.currentTimeMillis() < deadline && given().get("/v1/exchange/auctions/" + id).jsonPath().get("award") == null) {
@@ -100,7 +136,7 @@ class ExchangeResourceTest {
     void nullBodiesAreBadRequestsNotServerErrors() {
         given().contentType(ContentType.JSON).body("null").post("/v1/exchange/fr01-buy/intents").then().statusCode(400);
         given().contentType(ContentType.JSON).body("null").post("/v1/exchange/fr01-buy/mandates").then().statusCode(400);
-        given().contentType(ContentType.JSON).body("null").post("/v1/exchange/auctions/1/bids").then().statusCode(400);
+        org.junit.jupiter.api.Assertions.assertEquals(400, admission.admit(1, null).status());
     }
 
     @Test
@@ -119,16 +155,12 @@ class ExchangeResourceTest {
         org.junit.jupiter.api.Assertions.assertEquals(1_899_999L, opened.getLong("maxYieldMinor"));
         String[] bids = {bid(1, 600_000, 80, 20_000, 6_000_000), bid(2, 400_000, 95, 5_000, 6_000_000)};
         for (String b : bids) {
-            given().contentType(ContentType.JSON).body(b).post("/v1/exchange/auctions/" + id + "/bids").then().statusCode(202);
+            expect(place(id, b), 202, null);
         }
         // Refused at the door by investor_eligibility: the yield asked exceeds the room (Y_max), ...
-        given().contentType(ContentType.JSON).body(bid(3, 2_500_000, 99, 1_000, 6_000_000))
-                .post("/v1/exchange/auctions/" + id + "/bids")
-                .then().statusCode(422).body("findings.code", hasItem("PRICE_ABOVE_MAX"));
+        expect(place(id, bid(3, 2_500_000, 99, 1_000, 6_000_000)), 422, "PRICE_ABOVE_MAX");
         // ... and the deposit is below the FR-14 collateral the exchange computes for A at the new partner's tier (5,760,000).
-        given().contentType(ContentType.JSON).body(bid(4, 300_000, 99, 1_000, 1_000_000))
-                .post("/v1/exchange/auctions/" + id + "/bids")
-                .then().statusCode(422).body("findings.code", hasItem("DEPOSIT_SHORT"));
+        expect(place(id, bid(4, 300_000, 99, 1_000, 1_000_000)), 422, "DEPOSIT_SHORT");
         long deadline = System.currentTimeMillis() + 10_000;
         while (System.currentTimeMillis() < deadline
                 && given().get("/v1/exchange/auctions/" + id).jsonPath().get("ranked") == null) {
@@ -145,8 +177,7 @@ class ExchangeResourceTest {
                 // D_req = max(50,000, 8,000,000 × 0.20 × 1.8 × φ) with φ(COLD_START) = 2.0: no deliveries on record yet
                 .body("award.tier", equalTo("COLD_START"))
                 .body("award.collateralMinor", equalTo(5_760_000));
-        given().contentType(ContentType.JSON).body(bids[0])
-                .post("/v1/exchange/auctions/" + id + "/bids").then().statusCode(409);
+        expect(place(id, bids[0]), 409, null);
         // Evidence: intent + authorization, hash-linked, operator-sealed with a witness, and it verifies.
         given().get("/v1/exchange/auctions/" + id + "/evidence").then().statusCode(200)
                 .body("sealed", equalTo(true))
@@ -168,10 +199,8 @@ class ExchangeResourceTest {
                 .post("/v1/exchange/fr01-buy/intents").then().statusCode(202).extract().jsonPath().getLong("auctionId");
         given().contentType(ContentType.JSON).body("{\"merchantId\": \"m-1\"}")
                 .post("/v1/exchange/auctions/" + id + "/execute").then().statusCode(409);   // still open: no award yet
-        given().contentType(ContentType.JSON).body(bid(41, 600_000, 80, 20_000, 6_000_000))
-                .post("/v1/exchange/auctions/" + id + "/bids").then().statusCode(202);
-        given().contentType(ContentType.JSON).body(bid(42, 400_000, 95, 5_000, 6_000_000))
-                .post("/v1/exchange/auctions/" + id + "/bids").then().statusCode(202);
+        expect(place(id, bid(41, 600_000, 80, 20_000, 6_000_000)), 202, null);
+        expect(place(id, bid(42, 400_000, 95, 5_000, 6_000_000)), 202, null);
         long deadline = System.currentTimeMillis() + 10_000;
         while (System.currentTimeMillis() < deadline && given().get("/v1/exchange/auctions/" + id).jsonPath().get("award") == null) {
             Thread.sleep(20);
@@ -237,8 +266,7 @@ class ExchangeResourceTest {
         given().post("/v1/exchange/auctions/987654322/sim/delivery").then().statusCode(409);
         long id = given().contentType(ContentType.JSON).body(intent(900, 9_500_000))
                 .post("/v1/exchange/fr01-buy/intents").then().statusCode(202).extract().jsonPath().getLong("auctionId");
-        given().contentType(ContentType.JSON).body(bid(51, 400_000, 95, 5_000, 6_000_000))
-                .post("/v1/exchange/auctions/" + id + "/bids").then().statusCode(202);
+        expect(place(id, bid(51, 400_000, 95, 5_000, 6_000_000)), 202, null);
         long deadline = System.currentTimeMillis() + 10_000;
         while (System.currentTimeMillis() < deadline && given().get("/v1/exchange/auctions/" + id).jsonPath().get("award") == null) {
             Thread.sleep(20);
@@ -293,8 +321,7 @@ class ExchangeResourceTest {
     void halfReturnRefundsTheBuyerAndVoidsHalfTheYield() throws Exception {
         long id = given().contentType(ContentType.JSON).body(intent(900, 9_500_000))
                 .post("/v1/exchange/fr01-buy/intents").then().statusCode(202).extract().jsonPath().getLong("auctionId");
-        given().contentType(ContentType.JSON).body(bid(61, 400_000, 95, 5_000, 6_000_000))
-                .post("/v1/exchange/auctions/" + id + "/bids").then().statusCode(202);
+        expect(place(id, bid(61, 400_000, 95, 5_000, 6_000_000)), 202, null);
         long deadline = System.currentTimeMillis() + 10_000;
         while (System.currentTimeMillis() < deadline && given().get("/v1/exchange/auctions/" + id).jsonPath().get("award") == null) {
             Thread.sleep(20);
@@ -379,8 +406,7 @@ class ExchangeResourceTest {
                 .post("/v1/exchange/fr01-buy/intents").then().statusCode(202).extract().jsonPath().getLong("auctionId");
         String pausedBid = bid(71, 400_000, 90, 5_000, 6_000_000).replace("\"validityDays\": 30}", "\"validityDays\": 30, \"mandateId\": " + m + "}");
         org.junit.jupiter.api.Assertions.assertTrue(pausedBid.contains("\"mandateId\": " + m), pausedBid);
-        given().contentType(ContentType.JSON).body(pausedBid).post("/v1/exchange/auctions/" + id + "/bids").then().statusCode(409)
-                .body("error", equalTo("mandate is paused"));
+        expectError(place(id, pausedBid), 409, "mandate is paused");
         given().contentType(ContentType.JSON).body("{\"status\":\"ACTIVE\"}").post(path + "/status").then().statusCode(200)
                 .body("standing", equalTo(true));
         given().contentType(ContentType.JSON).body("{\"status\":\"REVOKED\"}").post(path + "/status").then().statusCode(200)
@@ -408,11 +434,10 @@ class ExchangeResourceTest {
         String bidWith = bid(81, 64_000, 90, 5_000, 6_000_000).replace("\"validityDays\": 30}", "\"validityDays\": 30, \"mandateId\": " + mid + "}");
         long shopB = given().contentType(ContentType.JSON).body(intentAt.formatted("Shop B")).post("/v1/exchange/fr01-buy/intents")
                 .then().statusCode(202).extract().jsonPath().getLong("auctionId");
-        given().contentType(ContentType.JSON).body(bidWith).post("/v1/exchange/auctions/" + shopB + "/bids").then().statusCode(422)
-                .body("findings[0].code", equalTo("CUSTOM_RULE_REJECT")).body("findings[0].message", equalTo("Only Shop A."));
+        expectFirst(place(shopB, bidWith), 422, "CUSTOM_RULE_REJECT", "Only Shop A.");
         long shopA = given().contentType(ContentType.JSON).body(intentAt.formatted("Shop A")).post("/v1/exchange/fr01-buy/intents")
                 .then().statusCode(202).extract().jsonPath().getLong("auctionId");
-        given().contentType(ContentType.JSON).body(bidWith).post("/v1/exchange/auctions/" + shopA + "/bids").then().statusCode(202);
+        expect(place(shopA, bidWith), 202, null);
         // A = 16,000 > 15,000: the FLAG rule matched; the bid went in and the flag is in the auction's evidence.
         given().get("/v1/exchange/auctions/" + shopA + "/evidence").then().statusCode(200)
                 .body("artifacts.find { it.type == 'policy' }.payload.message", equalTo("Big order."));
@@ -460,11 +485,10 @@ class ExchangeResourceTest {
         String bidWith = bid(91, 64_000, 90, 5_000, 6_000_000).replace("\"validityDays\": 30}", "\"validityDays\": 30, \"mandateId\": " + mid + "}");
         long none = given().contentType(ContentType.JSON).body(intentWith.formatted("{\"warrantyYears\": 0, \"giftWrap\": true}"))
                 .post("/v1/exchange/fr01-buy/intents").then().statusCode(202).extract().jsonPath().getLong("auctionId");
-        given().contentType(ContentType.JSON).body(bidWith).post("/v1/exchange/auctions/" + none + "/bids").then().statusCode(422)
-                .body("findings[0].message", equalTo("Needs a warranty."));
+        expectFirst(place(none, bidWith), 422, null, "Needs a warranty.");
         long two = given().contentType(ContentType.JSON).body(intentWith.formatted("{\"warrantyYears\": 2}"))
                 .post("/v1/exchange/fr01-buy/intents").then().statusCode(202).extract().jsonPath().getLong("auctionId");
-        given().contentType(ContentType.JSON).body(bidWith).post("/v1/exchange/auctions/" + two + "/bids").then().statusCode(202);
+        expect(place(two, bidWith), 202, null);
         given().contentType(ContentType.JSON).body(intentWith.formatted("{\"colour\": \"red\"}"))
                 .post("/v1/exchange/fr01-buy/intents").then().statusCode(400).body("error", equalTo("unknown attribute colour"));
         given().contentType(ContentType.JSON).body(intentWith.formatted("{\"warrantyYears\": \"two\"}"))
@@ -512,8 +536,8 @@ class ExchangeResourceTest {
                 apply.accept(ws);
                 long id = given().contentType(ContentType.JSON).body(intent(900, 9_500_000)).post("/v1/exchange/fr01-buy/intents")
                         .then().statusCode(202).extract().jsonPath().getLong("auctionId");
-                given().contentType(ContentType.JSON).body(bid(101, 300_000, 60, 40_000, 6_000_000)).post("/v1/exchange/auctions/" + id + "/bids").then().statusCode(202);
-                given().contentType(ContentType.JSON).body(bid(102, 600_000, 60, 1_000, 6_000_000)).post("/v1/exchange/auctions/" + id + "/bids").then().statusCode(202);
+                expect(place(id, bid(101, 300_000, 60, 40_000, 6_000_000)), 202, null);
+                expect(place(id, bid(102, 600_000, 60, 1_000, 6_000_000)), 202, null);
                 long deadline = System.currentTimeMillis() + 10_000;
                 while (System.currentTimeMillis() < deadline && given().get("/v1/exchange/auctions/" + id).jsonPath().get("award") == null) Thread.sleep(20);
                 given().get("/v1/exchange/auctions/" + id).then().body("award.winner.nodeRef", equalTo(w[2]));

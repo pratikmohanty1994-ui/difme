@@ -12,8 +12,8 @@ import java.util.Map;
 /**
  * Admits a buying partner's sealed bid into an open auction (ADR-032): the pack's bid-time eligibility (DMN
  * investor_eligibility) on the exchange's own records for a registered mandate, the partner's custom rules, the tracked
- * reputation; then publishes it to the matching engine. One path for every way a bid arrives (REST today, the FIX
- * gateway next), so no channel skips a check.
+ * reputation; then publishes it to the matching engine. One path for every way a bid arrives (OME's resting bids, the
+ * FIX gateway), so no channel skips a check. There is no REST bid endpoint: nothing inside the window is HTTP.
  */
 @ApplicationScoped
 public class BidAdmission {
@@ -31,8 +31,31 @@ public class BidAdmission {
     }
 
     @Inject Exchange exchange;
+    @Inject io.micrometer.core.instrument.MeterRegistry metrics;
+    private io.micrometer.core.instrument.Timer timer;
+
+    /**
+     * NFR-02's per-bid budget (< 100 µs) covers admission too, not only the engine: every bid's time from arrival at
+     * admission to being on the engine's ring (rules, mandate records, publish) is recorded here, with client-side
+     * p50/p99/p99.9 that the cluster's latency gate reads.
+     */
+    @jakarta.annotation.PostConstruct
+    void meter() {
+        timer = io.micrometer.core.instrument.Timer.builder("difme_exchange_bid_admission")
+                .description("Bid admission: eligibility rules, mandate records and publish to the matching engine")
+                .publishPercentiles(0.5, 0.99, 0.999).register(metrics);
+    }
 
     public Outcome admit(long auctionId, Bid b) {
+        long t0 = System.nanoTime();
+        try {
+            return check(auctionId, b);
+        } finally {
+            timer.record(System.nanoTime() - t0, java.util.concurrent.TimeUnit.NANOSECONDS);
+        }
+    }
+
+    private Outcome check(long auctionId, Bid b) {
         if (b == null) return Outcome.of(400, Map.of("error", "a bid body is required"));
         if (!exchange.isOpen(auctionId)) return Outcome.of(409, Map.of("error", "auction not open"));
         VerticalPack pack = exchange.pack(exchange.packOf(auctionId));

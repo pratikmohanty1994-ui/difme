@@ -264,20 +264,6 @@ paths:
                   password: { type: string }
         "400": { $ref: "#/components/responses/ExchangeError" }
         "503": { $ref: "#/components/responses/ExchangeError" }
-  /v1/exchange/auctions/{auctionId}/bids:
-    post:
-      operationId: placeBid
-      summary: Place a sealed bid (bid-time eligibility against exchange-supplied facts)
-      security: [{ oauth2: [exchange:write] }]
-      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/AuctionId" }]
-      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/Bid" } } } }
-      responses:
-        "202": { description: Bid accepted into the window }
-        "400": { $ref: "#/components/responses/ExchangeError" }
-        "404": { $ref: "#/components/responses/ExchangeError" }
-        "409": { $ref: "#/components/responses/ExchangeError" }
-        "422": { $ref: "#/components/responses/ExchangeError" }
-        "503": { $ref: "#/components/responses/ExchangeError" }
   /v1/exchange/auctions/{auctionId}:
     get:
       operationId: getAuction

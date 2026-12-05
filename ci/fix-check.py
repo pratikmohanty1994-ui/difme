@@ -104,6 +104,31 @@ def logon(host, port, ref, password):
     return f, f.wait("A", 10)
 
 
+def admission_latency(base):
+    """NFR-02 on the cluster (report only): per-bid admission time (rules, mandate records, publish to the engine) as the
+    service measures it. The gate itself is BidLatencyGateTest (warmed up, 8,000 bids); here a cold JVM has seen a
+    handful of bids, so its p99 is mostly the first, unwarmed one."""
+    try:
+        with urllib.request.urlopen(base + "/q/metrics", timeout=10) as r:
+            text = r.read().decode()
+    except (OSError, ValueError) as e:
+        print(f"  fix: admission latency: metrics unavailable ({e})")
+        return
+    q, count = {}, None
+    for line in text.splitlines():
+        if line.startswith("difme_exchange_bid_admission_seconds{"):
+            for want in ("0.5", "0.99", "0.999"):
+                if f'quantile="{want}"' in line:
+                    q[want] = float(line.rsplit(" ", 1)[1]) * 1e6
+        elif line.startswith("difme_exchange_bid_admission_seconds_count"):
+            count = int(float(line.rsplit(" ", 1)[1]))
+    if not q:
+        print("  fix: admission latency: timer not exported")
+        return
+    print("  fix: admission latency over %s bids: p50 %.1f µs, p99 %.1f µs, p99.9 %.1f µs (budget 100 µs; gated in BidLatencyGateTest)"
+          % (count, q.get("0.5", -1), q.get("0.99", -1), q.get("0.999", -1)))
+
+
 def main():
     a = argparse.ArgumentParser()
     a.add_argument("--exchange", required=True)
@@ -189,6 +214,7 @@ def main():
             w = (res.get("award") or {}).get("winner") or {}
             print(f"  fix: auction {auction}: winner node {w.get('nodeRef')} ask {w.get('askMinor')}, ranked {res.get('ranked')}")
         f.send("5", [])
+        admission_latency(args.exchange.rstrip("/"))
     finally:
         if f:
             f.close()
