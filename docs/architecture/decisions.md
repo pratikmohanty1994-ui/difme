@@ -1183,21 +1183,34 @@ over HTTP/JSON (`POST /v1/exchange/auctions/{id}/bids`). Owner: buying partners 
    the process (step 3). Tests: `AeronTransportTest` (real embedded driver: best score wins, 4 threads × 100 bids all
    reach the book through a ring smaller than they are, malformed messages skipped) and the whole exchange-svc suite
    (31 tests) now on Aeron.
-2. **FIX gateway for buying partners (next).** Artio 0.187 (Apache-2.0, FIX engine on Aeron, same Aeron 1.54.0), FIX
-   4.4 or FIXT 1.1/FIX 5.0 SP2 over TCP (TLS at the edge). One session per buying partner: its SenderCompID is its
-   identity, so the session decides the bidding node and a partner can no longer claim another's `nodeRef`. Request for
-   quote fits a sealed-bid auction:
-   - OME → partners: **QuoteRequest (35=R)** per opened auction to every logged-on partner whose mandate covers the
-     vertical: QuoteReqID = auction, the card price and yield room, the window's end (ExpireTime), the order facts
-     partners' custom rules read.
-   - partner → OME: one **Quote (35=S)** = the sealed bid (QuoteReqID, QuoteID, the ask, the mandate); **QuoteCancel
-     (35=Z)** withdraws it while the window is open. A partner's later quote replaces its earlier one.
-   - OME → partner: **QuoteStatusReport (35=AI)**: accepted into the book, rejected (eligibility findings as Text), and
-     at close won / backup n / lost; the purchase order to the winner stays on the partner-agent API (ADR-031), with
-     the shopper's address, never on FIX.
-   The bid checks the REST path runs today (pack DMN `investor_eligibility`, the mandate's own records, the partner's
-   custom rules, reputation) move from `ExchangeResource` into one admission service that both REST and FIX call before
-   publishing to the Aeron stream. REST stays for partners and agents that do not speak FIX.
+2. **FIX gateway for buying partners (built 2026-12-05).** Artio 0.187 (Apache-2.0, FIX engine on Aeron, same Aeron
+   1.54.0) runs inside exchange-svc on TCP 9878 (`tcp-fix` on the Service; TLS at the edge is still open). Its engine
+   and OME's library talk over Aeron IPC through exchange-svc's media driver. DIFME's FIX 4.4 dictionary
+   (`services/core/exchange-fix/src/main/resources/fix/difme-fix44.xml`: Artio's Apache-2.0 session dictionary plus the
+   quote messages; codecs generated at build time into `dev.difme.fix`). One session per buying partner: SenderCompID =
+   its `partnerRef`, logon password issued by `POST /v1/exchange/partners/{partnerRef}/fix` (operator API, answered
+   once, only a salted SHA-256 kept, in memory: reissue after a restart), so the session decides the bidding node.
+   - OME → partner: **QuoteRequest (35=R)** to every logged-on partner with a standing mandate in the vertical when an
+     auction opens: 131 = auction id, 55 = vertical, 15 = INR, 5102 CardPrice (A), 5101 MaxYieldAmt (the yield room),
+     126 ExpireTime (the window's end), 60, and the order facts 5104-5106 (merchant, category, city) for the partner's
+     own rules.
+   - partner → OME: one **Quote (35=S)** = its sealed bid: 131, 117 QuoteID, 133 OfferPx (the yield it asks), 5110
+     MandateID (LONG; must be the session's own partner's mandate), optional 5111/5112 (merchant approved, goods in
+     scope). It goes through `BidAdmission`, the same checks as REST (pack DMN `investor_eligibility` on the mandate's
+     own records, the partner's custom rules, tracked reputation), then over Aeron to the engine. The latency the
+     auction scores is OME's own measure: QuoteRequest sent to Quote received (no longer the bidder's claim).
+   - OME → partner: **QuoteStatusReport (35=AI)**: 297=0 accepted, or 297=5 with 300 (2 auction closed, 6 second quote,
+     8 bad price, 9 not this partner's mandate or not asked, 99 with the findings in 58); at close 297=7 with 5120
+     AuctionOutcome (1 won, 2 backup, 3 lost) and 5121 rank. The purchase order to the winner stays on the
+     partner-agent API (ADR-031), with the shopper's address, never on FIX.
+   - **Choices** (owner may revisit): a sealed bid is final, so no QuoteCancel or replacement (the engine's book has no
+     withdrawal); while a partner is logged on, OME places no resting bid for its mandates (2026-11-20 decision) and
+     sends it a QuoteRequest instead, its resting orders resume when it logs off; FIX messages are not yet kept (Artio
+     message logging needs Aeron Archive: open, as are TLS and persisting the credential hashes).
+   Tests: `QuoteCodecTest`; `FixGatewayTest` (a real Artio initiator over TCP: wrong password refused, QuoteRequest with
+   A, another partner's mandate refused, quote accepted, second quote refused, WON at close, resting bids again after
+   logout); `ci/fix-check.py` (stdlib FIX client) passed against the production jar and runs in cluster-verify's core
+   profile.
 3. **Aeron Cluster (after 2).** The engine becomes a clustered service (Raft-replicated log, three members), the FIX
    gateway and exchange-svc its clients over UDP; for a deterministic replay the engine takes the cluster's time instead
    of the host clock, and the window close becomes a cluster timer. The auction state outside the engine (terms,

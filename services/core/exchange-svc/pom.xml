@@ -8,11 +8,12 @@
     pack's embedded DMN (exchange-rules), sealed-bid auctions on the single-writer matching engine (exchange-matching).</description>
   <properties>
     <!-- Agrona (matching engine) reads off-heap memory through jdk.internal.misc.Unsafe. -->
-    <argLine>--add-exports java.base/jdk.internal.misc=ALL-UNNAMED</argLine>
+    <argLine>--add-exports java.base/jdk.internal.misc=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED</argLine>
   </properties>
   <dependencies>
     <dependency><groupId>dev.difme</groupId><artifactId>exchange-rules</artifactId><version>${project.version}</version></dependency>
     <dependency><groupId>dev.difme</groupId><artifactId>exchange-matching</artifactId><version>${project.version}</version></dependency>
+    <dependency><groupId>dev.difme</groupId><artifactId>exchange-fix</artifactId><version>${project.version}</version></dependency>
     <dependency><groupId>dev.difme</groupId><artifactId>exchange-rails</artifactId><version>${project.version}</version></dependency>
     <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-rest-jackson</artifactId></dependency>
     <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-smallrye-health</artifactId></dependency>

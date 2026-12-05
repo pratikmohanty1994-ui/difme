@@ -40,7 +40,7 @@ jobs:
       # real exchange-svc (in-memory, no cluster needed). Any 5xx fails the build; it found null-body 500s on day one.
       - name: Contract tests (Schemathesis) against a live exchange-svc
         run: |
-          java --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED -jar services/core/exchange-svc/target/quarkus-app/quarkus-run.jar > /tmp/exchange-svc.log 2>&1 &
+          java --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-opens=java.base/sun.nio.ch=ALL-UNNAMED -jar services/core/exchange-svc/target/quarkus-app/quarkus-run.jar > /tmp/exchange-svc.log 2>&1 &
           for i in $(seq 1 90); do curl -sf localhost:8089/q/health/ready >/dev/null && break; sleep 1; done
           pip install -q --break-system-packages schemathesis==4.32.7
           st --config-file api/openapi/schemathesis.toml run api/openapi/difme.openapi.yaml --url http://localhost:8089 \

@@ -57,6 +57,10 @@ def manifests(s: dict) -> list[dict]:
     if s.get("loans"):
         container.setdefault("envFrom", []).append({"configMapRef": {"name": "loan-origination", "optional": True}})
         container["envFrom"].append({"secretRef": {"name": "loan-origination-oauth", "optional": True}})
+    # FIX gateway for buying partners (ADR-032): Artio accepts FIX 4.4 sessions on this TCP port.
+    if s.get("fix"):
+        env.append({"name": "DIFME_EXCHANGE_FIX_PORT", "value": str(s["fix"])})
+        container["ports"].append({"name": "tcp-fix", "containerPort": s["fix"]})
     if mounts:
         container["volumeMounts"] = mounts
     # No service-link env (KUBERNETES-style <SVC>_PORT=tcp://...): our services resolve by DNS, and those variables
@@ -81,7 +85,8 @@ def manifests(s: dict) -> list[dict]:
         {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": s["name"], "labels": {"app": s["name"]}},
          "spec": deploy_spec},
         {"apiVersion": "v1", "kind": "Service", "metadata": {"name": s["name"], "labels": {"app": s["name"]}},
-         "spec": {"selector": {"app": s["name"]}, "ports": [{"name": "http", "port": s["port"]}, {"name": "grpc", "port": 9000}]}},
+         "spec": {"selector": {"app": s["name"]}, "ports": [{"name": "http", "port": s["port"]}, {"name": "grpc", "port": 9000}]
+                  + ([{"name": "tcp-fix", "port": s["fix"], "appProtocol": "tcp"}] if s.get("fix") else [])}},
         {"apiVersion": "v1", "kind": "ServiceAccount", "metadata": {"name": s["name"]}},
     ]
 

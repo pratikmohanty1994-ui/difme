@@ -444,6 +444,8 @@ spec:
           containerPort: 8089
         - name: grpc
           containerPort: 9000
+        - name: tcp-fix
+          containerPort: 9878
         env:
         - name: QUARKUS_HTTP_PORT
           value: '8089'
@@ -455,6 +457,8 @@ spec:
           value: flagd.core-platform.svc
         - name: DIFME_EXCHANGE_STORE_URL
           value: jdbc:postgresql://yb-tservers.database-tier.svc:5433/difme
+        - name: DIFME_EXCHANGE_FIX_PORT
+          value: '9878'
         readinessProbe:
           httpGet:
             path: /q/health/ready
@@ -468,9 +472,9 @@ spec:
         resources:
           requests:
             cpu: 50m
-            memory: 256Mi
+            memory: 320Mi
           limits:
-            memory: 256Mi
+            memory: 320Mi
         envFrom:
         - configMapRef:
             name: exchange-evidence
@@ -518,6 +522,9 @@ spec:
     port: 8089
   - name: grpc
     port: 9000
+  - name: tcp-fix
+    port: 9878
+    appProtocol: tcp
 ---
 apiVersion: v1
 kind: ServiceAccount

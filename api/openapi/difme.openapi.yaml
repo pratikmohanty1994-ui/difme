@@ -241,6 +241,29 @@ paths:
       responses:
         "200": { description: Reputation, content: { application/json: { schema: { type: object, properties: { pack: { type: string }, nodeRef: { type: integer }, reputation: { type: [number, "null"], minimum: 0, maximum: 100 }, tracked: { type: boolean }, verifiedDeliveries: { type: integer, minimum: 0 }, tier: { type: string, enum: [COLD_START, ESTABLISHED, ENTERPRISE] } } } } } }
         "404": { description: Unknown pack }
+  /v1/exchange/partners/{partnerRef}/fix:
+    post:
+      operationId: issueFixLogon
+      summary: FIX 4.4 logon for a buying partner (ADR-032) - SenderCompID is the partnerRef; the password is answered once
+      description: "The partner then bids over FIX instead of HTTP: QuoteRequest (35=R) per opened auction, one Quote (35=S) as its sealed bid, QuoteStatusReport (35=AI) accepted/rejected and the outcome at close. Only a salted hash of the password is kept; issuing again replaces it. While the partner is logged on, OME places no resting bids for its mandates."
+      security: [{ oauth2: [exchange:admin] }]
+      parameters: [{ name: partnerRef, in: path, required: true, schema: { type: string, pattern: "^[A-Za-z0-9._-]{1,64}$" } }]
+      responses:
+        "201":
+          description: Logon details
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  senderCompId: { type: string }
+                  targetCompId: { type: string }
+                  port: { type: integer }
+                  beginString: { type: string }
+                  username: { type: string }
+                  password: { type: string }
+        "400": { $ref: "#/components/responses/ExchangeError" }
+        "503": { $ref: "#/components/responses/ExchangeError" }
   /v1/exchange/auctions/{auctionId}/bids:
     post:
       operationId: placeBid

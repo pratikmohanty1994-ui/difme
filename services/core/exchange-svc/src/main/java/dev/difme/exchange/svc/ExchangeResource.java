@@ -46,6 +46,8 @@ public class ExchangeResource {
 
     @Inject Exchange exchange;
     @Inject BidAdmission admission;
+    @Inject dev.difme.exchange.svc.fix.FixGateway fix;
+    @Inject dev.difme.exchange.svc.fix.FixCredentials fixCredentials;
     @Inject FraudScorer fraudScorer;
     /** Dev and verification clusters: a simulated merchant and carrier sign the proof of delivery (SimParties). */
     @org.eclipse.microprofile.config.inject.ConfigProperty(name = "difme.exchange.sim-parties", defaultValue = "true") boolean simParties;
@@ -186,6 +188,8 @@ public class ExchangeResource {
      * polling app, so when an intent opens the exchange bids for every standing mandate of the vertical, asking the
      * mandate's yield floor (minYieldPct of A). Each bid goes through the same investor_eligibility rules and mandate
      * records as an external bid; ineligible mandates simply don't bid. Remote agents still bid through /bids or the hub.
+     * A partner logged on over FIX (ADR-032) prices each auction itself from the QuoteRequest it gets, so its mandates
+     * are not bid here while its session is up.
      */
     int standingBids(long auctionId) {
         Exchange.Context ctx = exchange.context(auctionId);
@@ -195,6 +199,7 @@ public class ExchangeResource {
         for (long mandateId : exchange.standingMandates(packId)) {
             Exchange.MandateState ms = exchange.mandate(mandateId);
             if (ms == null) continue;
+            if (exchange.quotesForItself(ms.nodeRef())) continue;   // logged on over FIX: it gets a QuoteRequest instead (ADR-032)
             long ask = (long) Math.ceil(ctx.cardPriceMinor() * (ms.terms().minYieldPct() / 100.0));
             if (ask > ctx.yieldRoomMinor() || ms.budgetLeftMinor().get() < ctx.cardPriceMinor()) continue;
             Partner p = new Partner("A", ms.ageDays(), ms.terms().depositMinor(), ms.budgetLeftMinor().get(), true, true,
@@ -435,6 +440,21 @@ public class ExchangeResource {
         out.put("validityDays", ms.terms().validityDays());
         out.put("tier", exchange.tierOf(packId, ms.nodeRef()).name());
         return Response.ok(out).build();
+    }
+
+    /**
+     * FIX logon for a buying partner (ADR-032): its SenderCompID is its partnerRef, and the password is answered once
+     * (only a salted hash is kept; asking again replaces it). Operator API, like mandate registration.
+     */
+    @POST
+    @Path("/partners/{partnerRef}/fix")
+    public Response fixLogon(@PathParam("partnerRef") String partnerRef) {
+        if (!fix.enabled()) return Response.status(503).entity(Map.of("error", "the FIX gateway is not running")).build();
+        if (partnerRef == null || !partnerRef.matches("[A-Za-z0-9._-]{1,64}")) {
+            return Response.status(400).entity(Map.of("error", "partnerRef: 1-64 letters, digits, '.', '_' or '-'")).build();
+        }
+        return Response.status(201).entity(Map.of("senderCompId", partnerRef, "targetCompId", fix.compId(), "port", fix.port(),
+                "beginString", "FIX.4.4", "username", partnerRef, "password", fixCredentials.issue(partnerRef))).build();
     }
 
     @POST

@@ -405,6 +405,16 @@ if [ "$rc" -eq 0 ] && [ "$P" = fraud ] && kubectl -n fraud get svc tazama-tms >/
     done
   fi
 fi
+# ADR-032: a buying partner bids over FIX 4.4 (Artio gateway in exchange-svc, bids to the matching engine over Aeron):
+# logon (a wrong password refused), QuoteRequest when an intent opens, Quote accepted, a second quote refused (a sealed
+# bid is final), the outcome at close. Counts: a failure fails the profile.
+if [ "$rc" -eq 0 ] && [ "$P" = core ] && kubectl -n core-platform get svc exchange-svc -o jsonpath='{.spec.ports[*].name}' 2>/dev/null | grep -q tcp-fix; then
+  echo "== buying partner over FIX (ADR-032)"
+  kubectl -n core-platform port-forward svc/exchange-svc 18489:8089 19878:9878 >/dev/null 2>&1 & fpf=$!; sleep 3
+  timeout 120 python3 ci/fix-check.py --exchange http://127.0.0.1:18489 --fix 127.0.0.1:19878 || rc=1
+  kubectl -n core-platform logs deploy/exchange-svc --tail=400 2>/dev/null | grep -E "FIX|matching transport" | tail -6 | cut -c1-220
+  kill $fpf 2>/dev/null
+fi
 # Exchange restart smoke (informational): a mandate registered before the pod is replaced must still be there after
 # (StateStore in YugabyteDB). Runs only where exchange-svc has its store configured.
 if [ "$rc" -eq 0 ] && kubectl -n core-platform get deploy exchange-svc -o yaml 2>/dev/null | grep -q DIFME_EXCHANGE_STORE_URL; then

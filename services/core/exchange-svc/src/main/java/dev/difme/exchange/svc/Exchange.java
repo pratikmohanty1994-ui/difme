@@ -500,7 +500,53 @@ public class Exchange {
             contexts.remove(id);
             return -1;
         }
+        long closesAt = System.currentTimeMillis() + window / 1_000_000L;
+        Context opened = contexts.get(id);
+        for (AuctionListener l : listeners) {
+            try {
+                l.opened(id, pack, opened, closesAt);
+            } catch (RuntimeException e) {
+                LOG.warnf("auction listener failed on open %d: %s", id, e.toString());
+            }
+        }
         return id;
+    }
+
+    /**
+     * Told when an auction opens (on the opening request's thread) and when it closes (on the matching engine's
+     * thread): the FIX gateway (ADR-032) sends QuoteRequests and outcomes from these. Must return quickly.
+     */
+    public interface AuctionListener {
+        void opened(long auctionId, String pack, Context context, long closesAtMillis);
+
+        void closed(Result result);
+    }
+
+    private final List<AuctionListener> listeners = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    public void addAuctionListener(AuctionListener l) {
+        listeners.add(l);
+    }
+
+    /** Partners (nodes) logged on over FIX: they quote each auction themselves, so OME doesn't bid their mandates. */
+    private final java.util.Set<Integer> quotingNodes = ConcurrentHashMap.newKeySet();
+
+    public void quoting(int nodeRef, boolean live) {
+        if (live) quotingNodes.add(nodeRef); else quotingNodes.remove(nodeRef);
+    }
+
+    public boolean quotesForItself(int nodeRef) {
+        return quotingNodes.contains(nodeRef);
+    }
+
+    /** The media driver's directory, for other Aeron clients in this process (the FIX gateway's engine). */
+    public String aeronDirectory() {
+        return aeron().context().aeronDirectoryName();
+    }
+
+    /** The node a partner bids as (made on first use). */
+    public java.util.Optional<Integer> knownNode(String partnerRef) {
+        return java.util.Optional.ofNullable(partnerNodes.get(partnerRef));
     }
 
     /** Publishes a bid; false when the auction is unknown/closed or the ring is full. */
@@ -1204,7 +1250,15 @@ public class Exchange {
                 seal(pack, auctionId, chain);
             }
         }
-        results.put(auctionId, new Result(auctionId, pack, ranked, List.copyOf(top), award, System.currentTimeMillis()));
+        Result result = new Result(auctionId, pack, ranked, List.copyOf(top), award, System.currentTimeMillis());
+        results.put(auctionId, result);
+        for (AuctionListener l : listeners) {
+            try {
+                l.closed(result);
+            } catch (RuntimeException e) {
+                LOG.warnf("auction listener failed on close %d: %s", auctionId, e.toString());
+            }
+        }
         openAuctions.remove(auctionId);
         saveAuction(auctionId);
         metrics.counter("difme_exchange_auctions_closed_total", "pack", pack, "matched", ranked > 0 ? "yes" : "no").increment();

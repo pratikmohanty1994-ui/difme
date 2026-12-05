@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent><groupId>dev.difme</groupId><artifactId>difme-core</artifactId><version>0.1.0</version></parent>
+  <artifactId>exchange-fix</artifactId>
+  <description>Buying partners' FIX 4.4 sessions with OME (ADR-032): DIFME's FIX dictionary (request for quote = the
+    sealed-bid auction) and the codecs Artio (Apache-2.0, FIX on Aeron) generates from it at build time, in
+    dev.difme.fix.{decoder,builder}.</description>
+  <properties>
+    <artio.version>0.187</artio.version>
+    <argLine>--add-exports java.base/jdk.internal.misc=ALL-UNNAMED --add-opens java.base/sun.nio.ch=ALL-UNNAMED</argLine>
+  </properties>
+  <dependencies>
+    <dependency><groupId>uk.co.real-logic</groupId><artifactId>artio-core</artifactId><version>${artio.version}</version></dependency>
+    <dependency><groupId>uk.co.real-logic</groupId><artifactId>artio-codecs</artifactId><version>${artio.version}</version></dependency>
+    <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><scope>test</scope></dependency>
+  </dependencies>
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>exec-maven-plugin</artifactId>
+        <version>3.5.1</version>
+        <executions>
+          <execution>
+            <id>generate-fix-codecs</id>
+            <phase>generate-sources</phase>
+            <goals><goal>exec</goal></goals>
+            <configuration>
+              <!-- a forked JVM: Agrona needs jdk.internal.misc exported, which Maven's own JVM doesn't do -->
+              <executable>java</executable>
+              <arguments>
+                <argument>--add-exports</argument>
+                <argument>java.base/jdk.internal.misc=ALL-UNNAMED</argument>
+                <argument>-Dfix.codecs.parent_package=dev.difme.fix</argument>
+                <argument>-classpath</argument>
+                <classpath/>
+                <argument>uk.co.real_logic.artio.dictionary.CodecGenerationTool</argument>
+                <argument>${project.build.directory}/generated-sources/fix</argument>
+                <argument>${project.basedir}/src/main/resources/fix/difme-fix44.xml</argument>
+              </arguments>
+            </configuration>
+          </execution>
+        </executions>
+      </plugin>
+      <plugin>
+        <groupId>org.codehaus.mojo</groupId>
+        <artifactId>build-helper-maven-plugin</artifactId>
+        <version>3.6.1</version>
+        <executions>
+          <execution>
+            <id>add-fix-codecs</id>
+            <phase>generate-sources</phase>
+            <goals><goal>add-source</goal></goals>
+            <configuration><sources><source>${project.build.directory}/generated-sources/fix</source></sources></configuration>
+          </execution>
+        </executions>
+      </plugin>
+    </plugins>
+  </build>
+</project>
