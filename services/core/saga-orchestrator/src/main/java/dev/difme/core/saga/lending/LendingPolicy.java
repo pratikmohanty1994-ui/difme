@@ -8,14 +8,43 @@ import java.util.Map;
 
 /**
  * The lending policy (ADR-025) as data: IRAC thresholds and provisioning rates, co-lending limits, collection actions
- * and the GL accounts provisioning posts to. Loaded from {@code lending-policy.json} (classpath, or LENDING_POLICY).
+ * and the GL accounts provisioning and co-lending post to. Loaded from {@code lending-policy.json} (classpath, or LENDING_POLICY).
  */
-public record LendingPolicy(Irac irac, CoLendingRules coLending, CollectionRules collections, Gl gl) {
+public record LendingPolicy(Irac irac, CoLendingRules coLending, CollectionRules collections, Gl gl, Map<String, String> glCodes) {
+    public LendingPolicy {
+        glCodes = glCodes == null ? Map.of() : glCodes;
+    }
+
+    public LendingPolicy(Irac irac, CoLendingRules coLending, CollectionRules collections, Gl gl) {
+        this(irac, coLending, collections, gl, null);
+    }
+
+    /**
+     * The policy with GL ids filled from Fineract's chart of accounts: {@code glCodes} names each account by its GL code
+     * (keys provisionExpense, provisionReserve, coLendingClearing, partnerPayable), so the policy does not carry ids
+     * that differ per Fineract. An id set in {@code gl} wins; a code Fineract does not have leaves the id 0 (not posted).
+     */
+    public LendingPolicy resolved(Map<String, Long> idByCode) {
+        java.util.function.ToLongBiFunction<String, Long> id = (k, set) -> set != 0 ? set : idByCode.getOrDefault(glCodes.getOrDefault(k, ""), 0L);
+        return new LendingPolicy(irac, coLending, collections, new Gl(id.applyAsLong("provisionExpense", gl.provisionExpense()),
+                id.applyAsLong("provisionReserve", gl.provisionReserve()), gl.officeId(), id.applyAsLong("coLendingClearing", gl.coLendingClearing()),
+                id.applyAsLong("partnerPayable", gl.partnerPayable())), glCodes);
+    }
+
     public record Irac(int sma0MaxDpd, int sma1MaxDpd, int sma2MaxDpd, int substandardMaxMonths, int doubtful1MaxMonths, int doubtful2MaxMonths,
                        Map<String, Integer> provisionBps, boolean borrowerLevel) {}
-    public record CoLendingRules(int minOriginatorShareBps) {}
+    /** {@code partners}: the co-lending arrangement of each partner, keyed by the Fineract fund its loans carry. */
+    public record CoLendingRules(int minOriginatorShareBps, Map<String, CoLending.Arrangement> partners) {
+        public Map<String, CoLending.Arrangement> partners() { return partners == null ? Map.of() : partners; }
+    }
     public record CollectionRules(Map<String, String> actions, int ptpGraceDays, long sarfaesiMinOutstandingMinor) {}
-    public record Gl(long provisionExpense, long provisionReserve, long officeId) {}
+    /**
+     * GL accounts (0 = not configured, nothing posted). Co-lending: each repayment's partner share is moved from the
+     * clearing account (the part of collections that funds the partner's share) to the partner payable, settled from escrow.
+     */
+    public record Gl(long provisionExpense, long provisionReserve, long officeId, long coLendingClearing, long partnerPayable) {
+        public Gl(long provisionExpense, long provisionReserve, long officeId) { this(provisionExpense, provisionReserve, officeId, 0, 0); }
+    }
 
     static final ObjectMapper JSON = new ObjectMapper().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
 
@@ -46,6 +75,10 @@ public record LendingPolicy(Irac irac, CoLendingRules coLending, CollectionRules
         }
         if (coLending.minOriginatorShareBps() <= 0 || coLending.minOriginatorShareBps() >= 10_000)
             throw new IllegalStateException("lending policy: co-lending share");
+        CoLending cl = new CoLending(this);
+        coLending.partners().forEach((fund, a) -> {
+            try { cl.validate(a); } catch (IllegalArgumentException e) { throw new IllegalStateException("lending policy: co-lending partner " + fund + ": " + e.getMessage()); }
+        });
         return this;
     }
 }

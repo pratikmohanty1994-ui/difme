@@ -18,7 +18,17 @@ public final class PortfolioRun {
     public record Input(List<Irac.Loan> loans, Map<String, String> npaSince, Map<String, Collections.Promise> promises, long provisionHeldMinor) {}
 
     public record Output(LocalDate date, List<Irac.Result> results, List<Collections.Case> cases, Map<String, String> npaSince,
-                         long provisionRequiredMinor, long provisionDeltaMinor, long grossNpaMinor, long bookMinor) {
+                         long provisionRequiredMinor, long provisionDeltaMinor, long grossNpaMinor, long bookMinor, CoLendingRun.Result coLending) {
+        public Output(LocalDate date, List<Irac.Result> results, List<Collections.Case> cases, Map<String, String> npaSince,
+                      long provisionRequiredMinor, long provisionDeltaMinor, long grossNpaMinor, long bookMinor) {
+            this(date, results, cases, npaSince, provisionRequiredMinor, provisionDeltaMinor, grossNpaMinor, bookMinor, null);
+        }
+
+        /** The run with the day's co-lending pass attached. */
+        public Output with(CoLendingRun.Result c) {
+            return new Output(date, results, cases, npaSince, provisionRequiredMinor, provisionDeltaMinor, grossNpaMinor, bookMinor, c);
+        }
+
         /** Gross NPA ratio in basis points of the book. */
         public long grossNpaBps() { return bookMinor == 0 ? 0 : grossNpaMinor * 10_000 / bookMinor; }
     }

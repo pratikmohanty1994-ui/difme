@@ -29,8 +29,19 @@ public final class FineractBook {
         this.gl = gl;
     }
 
+    /** The active book: loans, and the Fineract fund (co-lending partner) of each loan that carries one. */
+    public record Book(List<Irac.Loan> loans, java.util.Map<String, String> funds) {}
+
+    /** A repayment on a loan (principal and interest portions); reversed when undone in Fineract. */
+    public record Repayment(String id, long principalMinor, long interestMinor, boolean reversed) {}
+
     public List<Irac.Loan> loans(LocalDate today) throws IOException, InterruptedException {
+        return read(today).loans();
+    }
+
+    public Book read(LocalDate today) throws IOException, InterruptedException {
         List<Irac.Loan> out = new ArrayList<>();
+        java.util.Map<String, String> funds = new java.util.HashMap<>();
         for (int offset = 0; ; offset += 200) {
             JsonNode page = api.call("GET", "loans?limit=200&offset=" + offset + "&loanStatus=300&associations=collateral", null);
             JsonNode items = page.path("pageItems");
@@ -48,21 +59,68 @@ public final class FineractBook {
                 for (JsonNode c : l.path("collateral")) security += minor(c.path("value"));
                 out.add(new Irac.Loan(l.path("id").asText(), l.path("clientId").asText(), outstanding, security, Math.max(0, dpd), null,
                         l.path("chargedOff").asBoolean(false)));
+                String fund = l.path("fundName").asText("");
+                if (!fund.isEmpty()) funds.put(l.path("id").asText(), fund);
             }
-            if (items.size() < 200) return out;
+            if (items.size() < 200) return new Book(out, funds);
         }
     }
 
     /** Posts the provision delta; returns the journal transaction id, or null when nothing moved or GLs are not configured. */
     public String postProvision(long deltaMinor, String currency, LocalDate today, String reference) throws IOException, InterruptedException {
         if (deltaMinor == 0 || gl.provisionExpense() == 0 || gl.provisionReserve() == 0) return null;
-        ObjectNode b = LendingPolicy.JSON.createObjectNode();
-        long amt = Math.abs(deltaMinor);
         long debit = deltaMinor > 0 ? gl.provisionExpense() : gl.provisionReserve(), credit = deltaMinor > 0 ? gl.provisionReserve() : gl.provisionExpense();
+        return journal(debit, credit, Math.abs(deltaMinor), currency, today, reference, "IRAC provision " + today);
+    }
+
+    /** Fineract's chart of accounts: GL code to id. */
+    public static java.util.Map<String, Long> glIds(Api api) throws IOException, InterruptedException {
+        java.util.Map<String, Long> out = new java.util.HashMap<>();
+        for (JsonNode g : api.call("GET", "glaccounts?manualEntriesAllowed=true", null)) out.put(g.path("glCode").asText(), g.path("id").asLong());
+        return out;
+    }
+
+    /** The loan's repayments (other transaction types are not split). */
+    public List<Repayment> repayments(String loanId) throws IOException, InterruptedException {
+        List<Repayment> out = new ArrayList<>();
+        for (JsonNode t : api.call("GET", "loans/" + loanId + "?associations=transactions", null).path("transactions"))
+            if (t.path("type").path("repayment").asBoolean(false))
+                out.add(new Repayment(t.path("id").asText(), minor(t.path("principalPortion")), minor(t.path("interestPortion")),
+                        t.path("manuallyReversed").asBoolean(false)));
+        return out;
+    }
+
+    /**
+     * Moves a partner's share of one repayment from co-lending clearing to the partner payable (negative: the reversal);
+     * returns the journal transaction id, or null when the GLs are not configured or the amount is zero.
+     */
+    public String postPartnerShare(long amountMinor, String currency, LocalDate today, String reference, String comment)
+            throws IOException, InterruptedException {
+        if (amountMinor == 0 || gl.coLendingClearing() == 0 || gl.partnerPayable() == 0) return null;
+        return journal(amountMinor > 0 ? gl.coLendingClearing() : gl.partnerPayable(), amountMinor > 0 ? gl.partnerPayable() : gl.coLendingClearing(),
+                Math.abs(amountMinor), currency, today, reference, comment);
+    }
+
+    /** References of the manual journal entries posted today on a GL: a retried run skips what it already posted. */
+    public java.util.Set<String> postedToday(long glAccountId, LocalDate today) throws IOException, InterruptedException {
+        java.util.Set<String> out = new java.util.HashSet<>();
+        if (glAccountId == 0) return out;
+        String d = today.toString();
+        for (int offset = 0; ; offset += 500) {
+            JsonNode items = api.call("GET", "journalentries?glAccountId=" + glAccountId + "&manualEntriesOnly=true&submittedOnDateFrom=" + d
+                    + "&submittedOnDateTo=" + d + "&dateFormat=yyyy-MM-dd&locale=en&limit=500&offset=" + offset, null).path("pageItems");
+            for (JsonNode j : items) out.add(j.path("referenceNumber").asText(""));
+            if (items.size() < 500) return out;
+        }
+    }
+
+    private String journal(long debit, long credit, long amountMinor, String currency, LocalDate today, String reference, String comment)
+            throws IOException, InterruptedException {
+        ObjectNode b = LendingPolicy.JSON.createObjectNode();
         b.put("officeId", gl.officeId()).put("currencyCode", currency).put("transactionDate", D.format(today)).put("dateFormat", "dd MMMM yyyy")
-                .put("locale", "en").put("referenceNumber", reference).put("comments", "IRAC provision " + today);
-        b.putArray("debits").addObject().put("glAccountId", debit).put("amount", BigDecimal.valueOf(amt, 2));
-        b.putArray("credits").addObject().put("glAccountId", credit).put("amount", BigDecimal.valueOf(amt, 2));
+                .put("locale", "en").put("referenceNumber", reference).put("comments", comment);
+        b.putArray("debits").addObject().put("glAccountId", debit).put("amount", BigDecimal.valueOf(amountMinor, 2));
+        b.putArray("credits").addObject().put("glAccountId", credit).put("amount", BigDecimal.valueOf(amountMinor, 2));
         return api.call("POST", "journalentries", b).path("transactionId").asText(null);
     }
 

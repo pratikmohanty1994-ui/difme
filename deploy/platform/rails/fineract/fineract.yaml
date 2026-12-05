@@ -149,8 +149,9 @@ spec:
                 READ_CLIENT CREATE_CLIENT ACTIVATE_CLIENT READ_SAVINGSACCOUNT CREATE_SAVINGSACCOUNT APPROVE_SAVINGSACCOUNT ACTIVATE_SAVINGSACCOUNT \
                 READ_SAVINGSPRODUCT CREATE_SAVINGSPRODUCT READ_INTERID CREATE_INTERID READ_OFFICE)
               user rails-worker "$opener"
-              lo=$(role "Loan origination" "DIFME loan origination workflows: book, approve and disburse term loans" \
-                READ_LOAN CREATE_LOAN APPROVE_LOAN DISBURSE_LOAN READ_CLIENT READ_LOANPRODUCT)
+              # also the daily portfolio run (ADR-025): reads the book and repayments, posts provision and co-lending journals
+              lo=$(role "Loan origination" "DIFME loan origination workflows and the portfolio run: term loans, provision and co-lending journals" \
+                READ_LOAN CREATE_LOAN APPROVE_LOAN DISBURSE_LOAN READ_CLIENT READ_LOANPRODUCT READ_GLACCOUNT READ_JOURNALENTRY CREATE_JOURNALENTRY)
               user loan-origination "$lo"
               # the term-loan product loan origination books against (found by name)
               if [ -z "$(id_of "$(api "$FINERACT/api/v1/loanproducts")" name "DIFME term loan")" ]; then
@@ -160,5 +161,19 @@ spec:
               "transactionProcessingStrategyCode":"mifos-standard-strategy","accountingRule":1,"daysInYearType":1,"daysInMonthType":1,
               "isInterestRecalculationEnabled":false,"locale":"en"}' >/dev/null && echo "loan product DIFME term loan created"
               fi
+              # ADR-025 accounts the portfolio run posts to, found by GL code (lending-policy.json glCodes); type 1 asset,
+              # 2 liability, 5 expense; detail accounts that take manual entries
+              gl() {  # code type name
+                [ -n "$(id_of "$(api "$FINERACT/api/v1/glaccounts")" glCode "$1")" ] && return
+                api -X POST "$FINERACT/api/v1/glaccounts" -d "{\"glCode\":\"$1\",\"type\":$2,\"usage\":1,\"name\":\"$3\",\"manualEntriesAllowed\":true}" >/dev/null \
+                  && echo "GL $1 created"
+              }
+              gl DIFME-PROV-EXP 5 "Loan loss provision expense"
+              gl DIFME-PROV-RES 2 "Loan loss provision reserve"
+              gl DIFME-CLM-CLEAR 1 "Co-lending collections clearing"
+              gl DIFME-CLM-PAYABLE 2 "Co-lending partner payable"
+              # one fund per co-lending partner: a co-lent loan carries its partner's fund (lending-policy.json partners)
+              [ -n "$(id_of "$(api "$FINERACT/api/v1/funds")" name "BANK-A-CLM")" ] \
+                || { api -X POST "$FINERACT/api/v1/funds" -d '{"name":"BANK-A-CLM","externalId":"bank-a"}' >/dev/null && echo "fund BANK-A-CLM created"; }
           securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
           resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { memory: 64Mi } }

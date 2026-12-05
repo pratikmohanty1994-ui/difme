@@ -482,8 +482,15 @@ the owner's rule that keys live only in the emulated TEE. card-issuer uses it wh
   days past due, then outstanding; `CollectionsQueue`, a Temporal query, nothing stored) and records a promise to pay
   (a signal), at `/v1/lending/collections` behind the edge route `back-office-lending` (JWT, groups `collections` /
   `ops`); the back-office shows it as a Collections tab in the settlements app. Test:
-  `LendingTest.collectionsQueueIsMostUrgentFirstWithoutCuredLoans`. Not yet: co-lending wired to Fineract (a partner
-  ledger and escrow settlement). A review of the Mifos / Fineract repositories for reuse (`docs/architecture/mifos-reuse.md`,
+  `LendingTest.collectionsQueueIsMostUrgentFirstWithoutCuredLoans`. Co-lending partner ledger in Fineract built
+  2026-12-05: a co-lent loan carries its partner's Fineract fund; the policy maps each fund to its arrangement
+  (`coLending.partners`). The daily run reads each such loan's repayments and posts the partner's share (principal by
+  share, interest at the partner's rate) as a journal from co-lending clearing to the partner payable, and reverses it
+  when Fineract reverses the repayment (`CoLendingRun`; state: a watermark per loan, as Fineract's transaction ids only
+  grow). GL accounts are found by code (`glCodes`), made with the partner fund and the journal permissions by the
+  `fineract-service-users` job; a retried run checks the day's journal references first, for the provision too. Tests:
+  `CoLendingRunTest`. Not yet: escrow settlement (paying the payable out to the partner through the rails), and the
+  watermarks move to a table if the book outgrows a Temporal payload (about 2 MB, tens of thousands of co-lent loans). A review of the Mifos / Fineract repositories for reuse (`docs/architecture/mifos-reuse.md`,
   2026-12-05) found most of the remaining work already in our vendored Fineract: delinquency ranges and COB
   classification, charge-off with reasons, re-age / reschedule, loan originators and funds for co-lending partners,
   external events to Kafka, built-in portfolio reports; the suggested order is in that document. Rule: our code is

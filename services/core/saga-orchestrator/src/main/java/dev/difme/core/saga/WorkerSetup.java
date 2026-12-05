@@ -46,7 +46,7 @@ public class WorkerSetup {
         var portfolio = factory.newWorker(dev.difme.core.saga.lending.PortfolioWorkflow.TASK_QUEUE);
         portfolio.registerWorkflowImplementationTypes(dev.difme.core.saga.lending.PortfolioWorkflowImpl.class);
         portfolio.registerActivitiesImplementations(new dev.difme.core.saga.lending.PortfolioActivities(policy,
-                new dev.difme.core.saga.lending.FineractBook(loans::call, policy.gl()), env.getOrDefault("LOAN_CURRENCY", "INR")));
+                loans::call, env.getOrDefault("LOAN_CURRENCY", "INR")));
         factory.start();
         if (Boolean.parseBoolean(env.getOrDefault("LENDING_PORTFOLIO_RUN", "true"))) {
             try { // one run per namespace: an existing one is left alone

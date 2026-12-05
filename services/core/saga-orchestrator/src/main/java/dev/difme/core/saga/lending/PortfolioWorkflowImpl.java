@@ -22,13 +22,14 @@ public class PortfolioWorkflowImpl implements PortfolioWorkflow {
         promises.putAll(st.promises());
         last = st.last();
         LocalDate today = LocalDate.ofInstant(java.time.Instant.ofEpochMilli(Workflow.currentTimeMillis()), ZONE);
-        PortfolioRun.Output out = act.runDay(today.toString(), new State(st.npaSince(), Map.copyOf(promises), st.provisionHeldMinor(), null));
+        PortfolioRun.Output out = act.runDay(today.toString(), new State(st.npaSince(), Map.copyOf(promises), st.provisionHeldMinor(), null, st.coLending()));
         last = out;
         // promises past their outcome (kept or broken) are done with
         out.cases().forEach(c -> { if (c.promise() == Collections.PromiseState.KEPT || c.promise() == Collections.PromiseState.BROKEN) promises.remove(c.loanId()); });
         long next = today.plusDays(1).atTime(1, 0).atZone(ZONE).toInstant().toEpochMilli();
         Workflow.sleep(Duration.ofMillis(Math.max(0, next - Workflow.currentTimeMillis())));
-        Workflow.continueAsNew(new State(out.npaSince(), Map.copyOf(promises), out.provisionRequiredMinor(), out));
+        Workflow.continueAsNew(new State(out.npaSince(), Map.copyOf(promises), out.provisionRequiredMinor(), out,
+                out.coLending() == null ? st.coLending() : out.coLending().state()));
     }
 
     @Override

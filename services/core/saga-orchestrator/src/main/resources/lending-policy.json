@@ -9,11 +9,17 @@
     },
     "borrowerLevel": true
   },
-  "coLending": { "minOriginatorShareBps": 2000 },
+  "coLending": {
+    "minOriginatorShareBps": 2000,
+    "_partners": "keyed by the Fineract fund a co-lent loan carries (fundId on the loan); shares and rates in basis points",
+    "partners": { "BANK-A-CLM": { "partner": "bank-a", "originatorShareBps": 2000, "originatorRateBps": 1600, "partnerRateBps": 900 } }
+  },
   "collections": {
     "actions": { "SMA_0": "REMINDER", "SMA_1": "TELE_CALL", "SMA_2": "FIELD_VISIT", "NPA": "LEGAL" },
     "ptpGraceDays": 2,
     "sarfaesiMinOutstandingMinor": 10000000
   },
-  "gl": { "provisionExpense": 0, "provisionReserve": 0, "officeId": 1 }
+  "gl": { "provisionExpense": 0, "provisionReserve": 0, "officeId": 1, "coLendingClearing": 0, "partnerPayable": 0 },
+  "_glCodes": "GL accounts by Fineract GL code (made by the fineract-service-users job); an id in gl wins",
+  "glCodes": { "provisionExpense": "DIFME-PROV-EXP", "provisionReserve": "DIFME-PROV-RES", "coLendingClearing": "DIFME-CLM-CLEAR", "partnerPayable": "DIFME-CLM-PAYABLE" }
 }
