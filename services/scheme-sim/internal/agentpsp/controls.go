@@ -371,7 +371,7 @@ func (p *PSP) dayStart(t time.Time) time.Time {
 // authorise is the owner-control check for one purchase. It returns the approval it consumed (to give back if the
 // network then refuses), or an error: paused, revoked, a limit, or a new purchase approval to wait for. Caller does
 // not hold p.mu.
-func (p *PSP) authorise(m *Mandate, amount int64, merchant, approvalID string) (*approval, error) {
+func (p *PSP) authorise(m *Mandate, amount int64, merchant, approvalID, debitID string) (*approval, error) {
 	now := p.cfg.Now()
 	p.mu.Lock()
 	ac := p.agentControls(m.CardholderID, m.AgentID)
@@ -411,6 +411,15 @@ func (p *PSP) authorise(m *Mandate, amount int64, merchant, approvalID string) (
 	}
 	mm := p.mand[m.ID]
 	switch {
+	case p.rbi(mm) && mm.coversNext && now.Sub(mm.ApprovedAt) <= ApprovalLifetime:
+		// RBI: the AFA at the e-mandate's registration covers a first purchase made with it
+		p.mu.Unlock()
+		return nil, nil
+	case p.rbi(mm) && p.rbiExempt(mm, amount, merchant, debitID, now):
+		p.mu.Unlock()
+		return nil, nil
+	case p.rbi(mm):
+		// RBI: not a pre-notified debit within the limit: the cardholder authenticates this purchase (passkey)
 	case mm.PurchaseType == "PURCHASE_AUTONOMOUS" && (ac.AutoApproveUpToMinor == 0 || amount <= ac.AutoApproveUpToMinor):
 		p.mu.Unlock()
 		return nil, nil

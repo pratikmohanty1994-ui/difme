@@ -53,6 +53,8 @@ type Config struct {
 	Notify func(cardholderID, title, url string)
 	// EventsURL is where the network pushes its commerce events (default PublicURL + /network/events).
 	EventsURL string
+	// RBIEMandate applies RBI's e-mandate and AFA rules to INR mandates (rbi.go): on for real Indian cards.
+	RBIEMandate bool
 }
 
 // Card is an enrolled card: the network token the PSP requested for it, never the card number.
@@ -73,6 +75,7 @@ type Mandate struct {
 	MaxPurchases                       int      // purchases it covers on the network (a standing mandate: many)
 	LimitMinor                         int64
 	Currency, PurchaseType             string
+	Category                           string // RBI category (rbi.go)
 	Until                              time.Time
 	Status                             string // PENDING_APPROVAL, ACTIVE, STEP_UP_REQUIRED, CANCELLED
 	InstructionID                      string
@@ -113,6 +116,7 @@ type PSP struct {
 	reg       bool                      // registered with the network (agent key, encryption key)
 	events    map[string][]NetworkEvent // mandate id -> the network's commerce events
 	seen      map[string]bool           // event ids taken
+	debits    map[string]*Debit         // pre-notified debits (RBI rules)
 	nonceID   int
 }
 
@@ -134,7 +138,7 @@ func New(cfg Config) *PSP {
 	}
 	return &PSP{cfg: cfg, http: &http.Client{Timeout: 20 * time.Second}, cards: map[string]*Card{}, mand: map[string]*Mandate{},
 		creds: map[string]*Credential{}, agents: map[string]*agent{}, keys: map[string]string{}, ctl: map[string]*Controls{},
-		approvals: map[string]*approval{}, changes: map[string]*change{}, events: map[string][]NetworkEvent{}, seen: map[string]bool{}}
+		approvals: map[string]*approval{}, changes: map[string]*change{}, events: map[string][]NetworkEvent{}, seen: map[string]bool{}, debits: map[string]*Debit{}}
 }
 
 func newID(prefix string) string {
@@ -401,6 +405,7 @@ type MandateRequest struct {
 	Currency     string   `json:"currency"`
 	ValidDays    int      `json:"validDays"`
 	MaxPurchases int      `json:"maxPurchases,omitempty"` // purchases the mandate covers (default DefaultMaxPurchases, at most 1000)
+	Category     string   `json:"category,omitempty"`     // RBI: insurance | mutual_fund | credit_card_bill (higher AFA-free limit)
 	Autonomous   bool     `json:"autonomous"`             // the agent asks to pay on its own inside the mandate (the cardholder sees and approves that)
 	Attended     bool     `json:"attended"`               // kept for older callers: attended is the default anyway
 }
@@ -439,7 +444,7 @@ func (p *PSP) RequestMandate(agentID string, q MandateRequest) (*Mandate, error)
 		pt = "PURCHASE_AUTONOMOUS"
 	}
 	m := &Mandate{ID: newID("mdt_"), AgentID: agentID, CardholderID: q.CardholderID, CardRef: q.CardRef, Merchant: strings.Join(merchants, ", "),
-		Merchants: merchants, MaxPurchases: q.MaxPurchases, MerchantID: q.MerchantID, Description: q.Description, LimitMinor: limit, Currency: strings.ToUpper(q.Currency), PurchaseType: pt,
+		Merchants: merchants, MaxPurchases: q.MaxPurchases, MerchantID: q.MerchantID, Description: q.Description, LimitMinor: limit, Currency: strings.ToUpper(q.Currency), PurchaseType: pt, Category: q.Category,
 		Until: p.cfg.Now().AddDate(0, 0, q.ValidDays), Status: "PENDING_APPROVAL"}
 	p.mu.Lock()
 	p.mand[m.ID] = m
@@ -658,6 +663,7 @@ type CredentialRequest struct {
 	Channel     string `json:"channel"`              // "api" (token + cryptogram) or "browser" (one-time 3-digit code for a card form)
 	ApprovalID  string `json:"approvalId,omitempty"` // the cardholder's approval of this purchase, when one was asked for
 	Machine     bool   `json:"-"`                    // a machine-to-machine charge (MPP): agentTransactionType MACHINE
+	DebitID     string `json:"debitId,omitempty"`    // a pre-notified debit (RBI rules, rbi.go)
 }
 
 // RequestCredential asks the network for one credential for this purchase. It comes back encrypted to the PSP and
@@ -691,7 +697,7 @@ func (p *PSP) RequestCredential(agentID, mandateID string, q CredentialRequest) 
 	if amount > left {
 		return nil, &LimitError{Code: CodeMandateLimit, LimitMinor: m.LimitMinor, Used: m.LimitMinor - left}
 	}
-	used, err := p.authorise(m, amount, q.Merchant, q.ApprovalID)
+	used, err := p.authorise(m, amount, q.Merchant, q.ApprovalID, q.DebitID)
 	if err != nil {
 		return nil, err
 	}
