@@ -15,6 +15,9 @@ import dev.difme.exchange.matching.AeronBridge;
 import dev.difme.exchange.matching.AeronIntake;
 import dev.difme.exchange.matching.Intake;
 import dev.difme.exchange.matching.MatchingIntake;
+import dev.difme.exchange.matching.ClusterEgress;
+import dev.difme.exchange.matching.ClusterIntake;
+import dev.difme.exchange.matching.Ranking;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.quarkus.runtime.Startup;
 import jakarta.annotation.PostConstruct;
@@ -109,7 +112,11 @@ public class Exchange {
     @ConfigProperty(name = "difme.exchange.bids-per-auction") int bidsPerAuction;
     @ConfigProperty(name = "difme.exchange.ring-bytes") int ringBytes;
     @ConfigProperty(name = "difme.exchange.results-kept") int resultsKept;
-    /** How opens and bids reach the matching engines: "aeron" (an Aeron stream per pack; ADR-032) or "ring" (in-process). */
+    /**
+     * How opens and bids reach the matching engines: "aeron" (an Aeron stream per pack into an engine in this process;
+     * ADR-032), "ring" (in-process), or "cluster" (the clustered engine, ADR-032 step 3: a Raft-replicated log on its
+     * own members, this service a client over UDP).
+     */
     @ConfigProperty(name = "difme.exchange.transport", defaultValue = "aeron") String transport;
     /** The Aeron channel: IPC to the media driver embedded here; a UDP channel once the engines run elsewhere (cluster). */
     @ConfigProperty(name = "difme.exchange.aeron.channel", defaultValue = "aeron:ipc?term-length=128k") String aeronChannel;
@@ -117,6 +124,10 @@ public class Exchange {
     @ConfigProperty(name = "difme.exchange.aeron.stream-base", defaultValue = "1001") int aeronStreamBase;
     /** The media driver's directory (shared memory); empty: Aeron's default under /dev/shm, made unique per start. */
     @ConfigProperty(name = "difme.exchange.aeron.dir") java.util.Optional<String> aeronDir;
+    /** cluster: the members' ingress endpoints, "0=host:port,1=host:port,2=host:port". */
+    @ConfigProperty(name = "difme.exchange.cluster.ingress-endpoints") java.util.Optional<String> clusterIngress;
+    /** cluster: this service's egress endpoint as the members reach it (host:port; port 0 picks one). */
+    @ConfigProperty(name = "difme.exchange.cluster.egress-endpoint", defaultValue = "localhost:0") String clusterEgress;
     /** Overrides every pack's auction window when > 0 (tests: HTTP round trips on a cold JVM exceed 50 ms). */
     @ConfigProperty(name = "difme.exchange.window-override-ms", defaultValue = "0") long windowOverrideMs;
     @Inject MeterRegistry metrics;
@@ -125,6 +136,8 @@ public class Exchange {
     private final Map<String, Intake> intakes = new ConcurrentHashMap<>();
     private io.aeron.driver.MediaDriver aeronDriver;
     private io.aeron.Aeron aeron;
+    private io.aeron.cluster.client.AeronCluster cluster;
+    private final Map<Integer, String> packByIndex = new ConcurrentHashMap<>();
     private final List<AgentRunner> runners = new ArrayList<>();
     private final Map<Long, String> openAuctions = new ConcurrentHashMap<>();
     private final Map<Long, Terms> terms = new ConcurrentHashMap<>();
@@ -258,8 +271,17 @@ public class Exchange {
     }
 
     private void retune(String pack, Settings s) {
+        var w = new dev.difme.exchange.kernel.Weights(s.priceWeight(), s.reputationWeight(), s.latencyWeight());
         MatchingEngine e = engines.get(pack);
-        if (e != null) e.retune(new dev.difme.exchange.kernel.Weights(s.priceWeight(), s.reputationWeight(), s.latencyWeight()), s.latencyMaxMs() * 1000L);
+        if (e != null) e.retune(w, s.latencyMaxMs() * 1000L);
+        if (intakes.get(pack) instanceof ClusterIntake ci) {
+            // through the log, so every member applies it at the same position; an election can refuse it for a moment
+            long until = System.nanoTime() + 5_000_000_000L;
+            while (!ci.retune(w, s.latencyMaxMs() * 1000L)) {
+                if (System.nanoTime() > until) throw new IllegalStateException("the matching cluster refused the retune of " + pack);
+                Thread.onSpinWait();
+            }
+        }
     }
     record AttributesRecord(String pack, List<dev.difme.exchange.rules.CustomRules.Attribute> attributes) {}
     record ScoreRecord(String key, double value) {}
@@ -344,9 +366,22 @@ public class Exchange {
                 throw new UncheckedIOException("cannot load vertical pack " + id, e);
             }
             rails.registry.requireAll(id, pack.rails());   // a pack can't go live with a rail nobody implements
+            if ("cluster".equals(transport)) {
+                int index = packByIndex.size();
+                packByIndex.put(index, id);
+                packs.put(id, pack);
+                intakes.put(id, new ClusterIntake(cluster(), index));
+                retune(id, settings.containsKey(id) ? settings.get(id).settings() : settings(id));
+                continue;
+            }
             ManyToOneRingBuffer ring = MatchingIntake.newRing(ringBytes);
             MatchingEngine engine = new MatchingEngine(pack.weights(), pack.latencyMaxMicros(), maxAuctions,
-                    bidsPerAuction, ring, (auction, book, ranked) -> onClosed(id, settings(id).backups(), auction, book, ranked),
+                    bidsPerAuction, ring, new MatchingEngine.ResultSink() {
+                        final Ranking.OfBook view = new Ranking.OfBook();   // engine thread only
+                        public void onClosed(long auction, BidBook book, int ranked) {
+                            Exchange.this.onClosed(id, settings(id).backups(), auction, view.wrap(book, ranked));
+                        }
+                    },
                     new SystemNanoClock(), 4096);
             org.agrona.concurrent.Agent agent = engine;
             Intake intake = new MatchingIntake(ring);
@@ -366,7 +401,7 @@ public class Exchange {
                 }
                 metrics.gauge("difme_exchange_aeron_malformed", java.util.List.of(io.micrometer.core.instrument.Tag.of("pack", id)), bridge, AeronBridge::malformed);
             } else if (!"ring".equals(transport)) {
-                throw new IllegalStateException("difme.exchange.transport must be aeron or ring, not " + transport);
+                throw new IllegalStateException("difme.exchange.transport must be aeron, ring or cluster, not " + transport);
             }
             AgentRunner runner = new AgentRunner(new BackoffIdleStrategy(100, 10, 1_000, 1_000_000),
                     e -> metrics.counter("difme_exchange_engine_errors_total", "pack", id).increment(), null, agent);
@@ -400,6 +435,31 @@ public class Exchange {
             LOG.infof("matching transport: Aeron %s, media driver at %s", aeronChannel, aeronDriver.aeronDirectoryName());
         }
         return aeron;
+    }
+
+    /**
+     * cluster: the client of the clustered engine (ADR-032 step 3), connected once, with a shared ingress so every
+     * request thread claims its own space, and an agent that polls the egress (closes) and keeps the session alive.
+     */
+    private io.aeron.cluster.client.AeronCluster cluster() {
+        if (cluster == null) {
+            String endpoints = clusterIngress.filter(e -> !e.isBlank())
+                    .orElseThrow(() -> new IllegalStateException("difme.exchange.cluster.ingress-endpoints is required for the cluster transport"));
+            ClusterEgress egress = new ClusterEgress((index, auction, ranking) -> {
+                String pack = packByIndex.get(index);
+                if (pack != null) onClosed(pack, settings(pack).backups(), auction, ranking);
+            }, new org.agrona.concurrent.SystemEpochClock());
+            cluster = io.aeron.cluster.client.AeronCluster.connect(new io.aeron.cluster.client.AeronCluster.Context()
+                    .aeronDirectoryName(aeron().context().aeronDirectoryName()).egressListener(egress).isIngressExclusive(false)
+                    .ingressChannel("aeron:udp").ingressEndpoints(endpoints).egressChannel("aeron:udp?endpoint=" + clusterEgress));
+            egress.attach(cluster);
+            AgentRunner runner = new AgentRunner(new BackoffIdleStrategy(100, 10, 1_000, 1_000_000),
+                    e -> metrics.counter("difme_exchange_engine_errors_total", "pack", "cluster").increment(), null, egress);
+            AgentRunner.startOnThread(runner);
+            runners.add(runner);
+            LOG.infof("matching transport: Aeron Cluster at %s", endpoints);
+        }
+        return cluster;
     }
 
     /** Rebuilds the durable state at start (before the matching engines run). */
@@ -1242,12 +1302,12 @@ public class Exchange {
     }
 
     /** Engine thread: copy the winner plus hot backups (PRD: silent failover) out of the reusable book. */
-    private void onClosed(String pack, int backups, long auctionId, BidBook book, int ranked) {
+    private void onClosed(String pack, int backups, long auctionId, Ranking closed) {
+        int ranked = closed.ranked();
         int keep = Math.min(ranked, 1 + backups);
         List<Ranked> top = new ArrayList<>(keep);
         for (int r = 0; r < keep; r++) {
-            int b = book.atRank(r);
-            top.add(new Ranked(book.node(b), book.ask(b), book.score(b)));
+            top.add(new Ranked(closed.node(r), closed.ask(r), closed.score(r)));
         }
         Terms t = terms.remove(auctionId);
         contexts.remove(auctionId);
@@ -1379,6 +1439,7 @@ public class Exchange {
             rails.cbsMirror().close();
         }
         runners.forEach(AgentRunner::close);
+        if (cluster != null) cluster.close();
         if (aeron != null) aeron.close();
         if (aeronDriver != null) aeronDriver.close();
         store.close();   // flushes what's pending

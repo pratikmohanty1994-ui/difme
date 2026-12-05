@@ -18,7 +18,7 @@ class WireTest {
         enc.bid(buf, 8, 77, 42, 95_000, 98.5, 5_000);
         MessageHeaderDecoder h = new MessageHeaderDecoder().wrap(buf, 8);
         assertEquals(18, h.schemaId());
-        assertEquals(1, h.version());
+        assertEquals(2, h.version());                        // version 2 added the pack index (ADR-032 step 3)
         assertEquals(BidDecoder.TEMPLATE_ID, h.templateId());
         assertEquals(36, h.blockLength());
         BidDecoder d = new BidDecoder().wrapAndApplyHeader(buf, 8, new MessageHeaderDecoder());
@@ -34,6 +34,9 @@ class WireTest {
         assertEquals(9, o.auctionId());
         assertEquals(100_000, o.maxAcceptableMinor());
         assertEquals(50_000_000L, o.windowNanos());
+        assertEquals(0, o.pack());
+        enc.open(buf, 0, 9, 100_000, 50_000_000L, 3);
+        assertEquals(3, new OpenAuctionDecoder().wrapAndApplyHeader(buf, 0, new MessageHeaderDecoder()).pack());
         assertEquals(Wire.MSG_OPEN, Wire.templateOf(buf, 0, Wire.OPEN_LENGTH));
     }
 

@@ -9,8 +9,8 @@
 <sbe:messageSchema xmlns:sbe="http://fixprotocol.io/2016/sbe"
                    package="dev.difme.exchange.sbe"
                    id="18"
-                   version="1"
-                   semanticVersion="1.0"
+                   version="2"
+                   semanticVersion="1.1"
                    description="DIFME OME matching engine intake"
                    byteOrder="littleEndian">
   <types>
@@ -31,6 +31,7 @@
     <field name="auctionId" id="1" type="int64"/>
     <field name="maxAcceptableMinor" id="2" type="int64" description="The buyer's maximum price (minor units)"/>
     <field name="windowNanos" id="3" type="int64"/>
+    <field name="pack" id="4" type="uint16" sinceVersion="2" description="Vertical pack index: its weights rank the auction (clustered engine; one in-process engine per pack ignores it)"/>
   </sbe:message>
 
   <sbe:message name="Bid" id="2" description="One partner's sealed bid, admitted by BidAdmission">
@@ -47,12 +48,14 @@
     <field name="reputation" id="2" type="double"/>
     <field name="latency" id="3" type="double"/>
     <field name="latencyMaxMicros" id="4" type="int64"/>
+    <field name="pack" id="5" type="uint16" sinceVersion="2"/>
   </sbe:message>
 
   <sbe:message name="AuctionClosed" id="4" description="Egress: a closed auction's ranking, best first (only bids at or under the maximum are ranked)">
     <field name="auctionId" id="1" type="int64"/>
     <field name="closedAt" id="2" type="int64" description="Cluster time of the close"/>
     <field name="bids" id="3" type="int32" description="Bids received"/>
+    <field name="pack" id="4" type="uint16"/>
     <group name="ranking" id="10" dimensionType="groupSizeEncoding">
       <field name="nodeRef" id="11" type="int32"/>
       <field name="askMinor" id="12" type="int64"/>
@@ -65,5 +68,6 @@
     <field name="maxAcceptableMinor" id="2" type="int64"/>
     <field name="closeAt" id="3" type="int64" description="Cluster time of the window's end (its timer is in the consensus module's snapshot)"/>
     <field name="bids" id="4" type="int32"/>
+    <field name="pack" id="5" type="uint16" sinceVersion="2"/>
   </sbe:message>
 </sbe:messageSchema>

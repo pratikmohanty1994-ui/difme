@@ -33,14 +33,18 @@ import org.agrona.concurrent.IdleStrategy;
  * holds the weights and every open auction with its bids in arrival order (the timers are in the consensus module's
  * own snapshot), and the log after it replays on top.
  *
+ * <p>One service serves every vertical pack: an open names its pack (an index), and the pack's weights and latency cap
+ * rank it; a Retune names the pack it retunes.
+ *
  * <p>A close ranks the book with the kernel ({@link BidBook}, FR-17) and sends AuctionClosed (the full ranking) to
  * every connected client session; followers send nothing (Aeron Cluster only lets the leader's egress through).
  * Single-threaded like {@link MatchingEngine}: preallocated slots and one reused buffer, no allocation per message.
  */
 public final class ClusteredMatching implements ClusteredService {
     private final AuctionTable table;
-    private Weights weights;
-    private long latencyMaxMicros;
+    private final Weights[] weights;
+    private final long[] latencyMaxMicros;
+    private final int[] packOf; // by slot
     private Cluster cluster;
     private IdleStrategy idle;
 
@@ -60,10 +64,18 @@ public final class ClusteredMatching implements ClusteredService {
     private boolean fromSnapshot;
     private int restoring = -1; // the slot whose bids the snapshot is restoring
 
+    /** One pack (index 0) with these weights. */
     public ClusteredMatching(Weights weights, long latencyMaxMicros, int maxAuctions, int bidsPerAuction) {
-        this.weights = weights;
-        this.latencyMaxMicros = latencyMaxMicros;
+        this(new Weights[] {weights}, new long[] {latencyMaxMicros}, maxAuctions, bidsPerAuction);
+    }
+
+    /** Packs 0..n-1 with their starting weights and latency caps (operator retunes arrive through the log). */
+    public ClusteredMatching(Weights[] weights, long[] latencyMaxMicros, int maxAuctions, int bidsPerAuction) {
+        if (weights.length == 0 || weights.length != latencyMaxMicros.length) throw new IllegalArgumentException("one weight set and cap per pack");
+        this.weights = weights.clone();
+        this.latencyMaxMicros = latencyMaxMicros.clone();
         this.table = new AuctionTable(maxAuctions, bidsPerAuction);
+        this.packOf = new int[maxAuctions];
     }
 
     @Override
@@ -90,20 +102,25 @@ public final class ClusteredMatching implements ClusteredService {
             if (table.books[s].add(bid.nodeRef(), bid.askMinor(), bid.reputation(), bid.latencyMicros()) < 0) rejected++;
         } else if (template == Wire.MSG_OPEN) {
             open.wrapAndApplyHeader(b, offset, header);
+            int pack = open.pack();
+            if (pack >= weights.length) { malformed++; return; }
             // the log's time unit (known once the log is live, not yet in onStart)
             long window = Math.max(1, cluster.timeUnit().convert(open.windowNanos(), TimeUnit.NANOSECONDS));
             long closeAt = timestamp + window;
             int s = table.open(open.auctionId(), open.maxAcceptableMinor(), closeAt);
             if (s == AuctionTable.DUPLICATE) { dropped++; return; }
             if (s == AuctionTable.FULL) { rejected++; return; }
+            packOf[s] = pack;
             while (!cluster.scheduleTimer(open.auctionId(), closeAt)) idle.idle();
         } else if (template == Wire.MSG_RETUNE) {
             retune.wrapAndApplyHeader(b, offset, header);
             try {
+                int pack = retune.pack();
+                if (pack >= weights.length) throw new IllegalArgumentException("pack");
                 Weights w = new Weights(retune.price(), retune.reputation(), retune.latency());
                 if (retune.latencyMaxMicros() <= 0) throw new IllegalArgumentException("latency cap");
-                weights = w;
-                latencyMaxMicros = retune.latencyMaxMicros();
+                weights[pack] = w;
+                latencyMaxMicros[pack] = retune.latencyMaxMicros();
             } catch (IllegalArgumentException e) {
                 malformed++; // the same on every member: the log decides, not the sender
             }
@@ -117,9 +134,9 @@ public final class ClusteredMatching implements ClusteredService {
         int s = table.slot(correlationId);
         if (s < 0) return;
         int bids = table.books[s].size();
-        int ranked = table.close(s, weights, latencyMaxMicros);
+        int ranked = table.close(s, weights[packOf[s]], latencyMaxMicros[packOf[s]]);
         BidBook book = table.books[s];
-        closed.wrapAndApplyHeader(out, 0, headerOut).auctionId(correlationId).closedAt(timestamp).bids(bids);
+        closed.wrapAndApplyHeader(out, 0, headerOut).auctionId(correlationId).closedAt(timestamp).bids(bids).pack(packOf[s]);
         var g = closed.rankingCount(ranked);
         for (int i = 0; i < ranked; i++) {
             int bidIx = book.atRank(i);
@@ -138,14 +155,16 @@ public final class ClusteredMatching implements ClusteredService {
 
     @Override
     public void onTakeSnapshot(ExclusivePublication snapshot) {
-        retuneOut.wrapAndApplyHeader(out, 0, headerOut).price(weights.price()).reputation(weights.reputation())
-                .latency(weights.latency()).latencyMaxMicros(latencyMaxMicros);
-        offer(snapshot, MessageHeaderEncoder.ENCODED_LENGTH + RetuneEncoder.BLOCK_LENGTH);
+        for (int p = 0; p < weights.length; p++) {
+            retuneOut.wrapAndApplyHeader(out, 0, headerOut).price(weights[p].price()).reputation(weights[p].reputation())
+                    .latency(weights[p].latency()).latencyMaxMicros(latencyMaxMicros[p]).pack(p);
+            offer(snapshot, MessageHeaderEncoder.ENCODED_LENGTH + RetuneEncoder.BLOCK_LENGTH);
+        }
         for (int s = 0; s < table.capacity(); s++) {
             if (!table.active[s]) continue;
             BidBook book = table.books[s];
             snapAuctionOut.wrapAndApplyHeader(out, 0, headerOut).auctionId(table.auctionId[s])
-                    .maxAcceptableMinor(table.maxAcceptable[s]).closeAt(table.closeAt[s]).bids(book.size());
+                    .maxAcceptableMinor(table.maxAcceptable[s]).closeAt(table.closeAt[s]).bids(book.size()).pack(packOf[s]);
             offer(snapshot, MessageHeaderEncoder.ENCODED_LENGTH + SnapshotAuctionEncoder.BLOCK_LENGTH);
             for (int i = 0; i < book.size(); i++) {
                 bidOut.wrapAndApplyHeader(out, 0, headerOut).auctionId(table.auctionId[s]).askMinor(book.ask(i))
@@ -164,13 +183,16 @@ public final class ClusteredMatching implements ClusteredService {
         switch (header.templateId()) {
             case RetuneDecoder.TEMPLATE_ID -> {
                 retune.wrapAndApplyHeader(b, offset, header);
-                weights = new Weights(retune.price(), retune.reputation(), retune.latency());
-                latencyMaxMicros = retune.latencyMaxMicros();
+                int p = retune.pack();
+                if (p >= weights.length) throw new IllegalStateException("snapshot has pack " + p + ", this engine " + weights.length);
+                weights[p] = new Weights(retune.price(), retune.reputation(), retune.latency());
+                latencyMaxMicros[p] = retune.latencyMaxMicros();
             }
             case SnapshotAuctionDecoder.TEMPLATE_ID -> {
                 snapAuction.wrapAndApplyHeader(b, offset, header);
                 restoring = table.open(snapAuction.auctionId(), snapAuction.maxAcceptableMinor(), snapAuction.closeAt());
                 if (restoring < 0) throw new IllegalStateException("snapshot does not fit: auction " + snapAuction.auctionId());
+                packOf[restoring] = snapAuction.pack();
             }
             case BidDecoder.TEMPLATE_ID -> {
                 bid.wrapAndApplyHeader(b, offset, header);

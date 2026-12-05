@@ -70,6 +70,7 @@ class ClusteredMatchingTest {
     final ExpandableArrayBuffer buf = new ExpandableArrayBuffer(256);
     final Wire.Encoders enc = new Wire.Encoders();
     int port;
+    Weights[] packWeights = {W};
 
     @BeforeEach
     void setUp() throws Exception {
@@ -107,7 +108,9 @@ class ClusteredMatchingTest {
                 .clusterClock(clock).deleteDirOnStart(false)
                 .sessionTimeoutNs(TimeUnit.DAYS.toNanos(1)); // client sessions time out on cluster time, which the test jumps
         node = ClusteredMediaDriver.launch(md, archive, cm);
-        service = new ClusteredMatching(W, LMAX, 64, 16);
+        long[] caps = new long[packWeights.length];
+        java.util.Arrays.fill(caps, LMAX);
+        service = new ClusteredMatching(packWeights, caps, 64, 128);
         container = ClusteredServiceContainer.launch(new ClusteredServiceContainer.Context().aeronDirectoryName(aeronDir)
                 .archiveContext(archiveClient.clone()).clusterDir(clusterDir).clusteredService(service)
                 .errorHandler(errors::add));
@@ -287,8 +290,79 @@ class ClusteredMatchingTest {
         assertEquals(201, c9.ranking().get(0)[0]);
     }
 
+    /**
+     * exchange-svc's side: one client with a shared (non-exclusive) ingress, an intake per pack used by four threads at
+     * once, and the egress agent delivering each close with its pack. Pack 1 has other weights, and ranks with them.
+     */
+    @Test
+    void intakesPerPackAndTheEgressAgent() throws Exception {
+        Weights w1 = new Weights(0.2, 0.7, 0.1);
+        packWeights = new Weights[] {W, w1};
+        start();
+        java.util.Map<Long, long[][]> got = new java.util.concurrent.ConcurrentHashMap<>();
+        java.util.Map<Long, Integer> packOf = new java.util.concurrent.ConcurrentHashMap<>();
+        ClusterEgress egress = new ClusterEgress((pack, id, r) -> {
+            long[][] x = new long[r.ranked()][];
+            for (int i = 0; i < r.ranked(); i++) x[i] = new long[] {r.node(i), r.ask(i)};
+            got.put(id, x);
+            packOf.put(id, pack);
+        }, new org.agrona.concurrent.SystemEpochClock());
+        AeronCluster shared = AeronCluster.connect(new AeronCluster.Context().egressListener(egress).isIngressExclusive(false)
+                .egressChannel("aeron:udp?endpoint=localhost:0").aeronDirectoryName(clientDriver.aeronDirectoryName())
+                .ingressChannel("aeron:udp").ingressEndpoints("0=localhost:" + port));
+        egress.attach(shared);
+        org.agrona.concurrent.AgentRunner runner = new org.agrona.concurrent.AgentRunner(
+                new org.agrona.concurrent.SleepingMillisIdleStrategy(1), errors::add, null, egress);
+        org.agrona.concurrent.AgentRunner.startOnThread(runner);
+        try {
+            ClusterIntake pack0 = new ClusterIntake(shared, 0), pack1 = new ClusterIntake(shared, 1);
+            while (!pack0.open(20, 1_000_000, HOUR_NS)) Thread.onSpinWait();
+            while (!pack1.open(21, 1_000_000, HOUR_NS)) Thread.onSpinWait();
+            long[][] bids = new long[100][];
+            java.util.Random rnd = new java.util.Random(7);
+            for (int i = 0; i < bids.length; i++) bids[i] = new long[] {1000 + i, 500_000 + rnd.nextInt(600_000), rnd.nextInt(10_001), rnd.nextInt(60_000)};
+            Thread[] threads = new Thread[4];
+            for (int t = 0; t < threads.length; t++) {
+                int from = t * 25;
+                threads[t] = new Thread(() -> {
+                    for (int i = from; i < from + 25; i++) {
+                        long[] b = bids[i];
+                        while (!pack0.bid(20, (int) b[0], b[1], b[2] / 100.0, b[3])) Thread.onSpinWait();
+                        while (!pack1.bid(21, (int) b[0], b[1], b[2] / 100.0, b[3])) Thread.onSpinWait();
+                    }
+                });
+                threads[t].start();
+            }
+            for (Thread t : threads) t.join();
+            while (!pack0.open(marker++, 1, 100 * HOUR_NS)) Thread.onSpinWait(); // ordering barrier
+            awaitOpen(3);
+            clock.offsetMs.addAndGet(TimeUnit.HOURS.toMillis(1) + 1_000);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            while (!(got.containsKey(20L) && got.containsKey(21L))) {
+                if (System.nanoTime() > deadline) throw new AssertionError("closes not delivered: " + got.keySet() + "; " + diag());
+                Thread.sleep(5);
+            }
+            assertEquals(0, packOf.get(20L));
+            assertEquals(1, packOf.get(21L));
+            // the threads interleaved, so the arrival order (the last tie-break) is the log's; asks are distinct
+            // enough here that it never decides, and the kernel's ranking over the same bids is the reference
+            for (long id : new long[] {20, 21}) {
+                Weights w = id == 20 ? W : w1;
+                List<long[]> want = expectedWithCap(1_000_000, w, LMAX, bids);
+                long[][] g = got.get(id);
+                assertEquals(want.size(), g.length, "ranked in " + id);
+                for (int i = 0; i < g.length; i++) {
+                    assertEquals(want.get(i)[0], g[i][0], id + " node at rank " + i);
+                }
+            }
+        } finally {
+            runner.close();
+            shared.close();
+        }
+    }
+
     void retune(double p, double r, double l, long cap) {
-        new RetuneEncoder().wrapAndApplyHeader(buf, 0, new MessageHeaderEncoder()).price(p).reputation(r).latency(l).latencyMaxMicros(cap);
+        new RetuneEncoder().wrapAndApplyHeader(buf, 0, new MessageHeaderEncoder()).price(p).reputation(r).latency(l).latencyMaxMicros(cap).pack(0);
         send(MessageHeaderEncoder.ENCODED_LENGTH + RetuneEncoder.BLOCK_LENGTH);
     }
 

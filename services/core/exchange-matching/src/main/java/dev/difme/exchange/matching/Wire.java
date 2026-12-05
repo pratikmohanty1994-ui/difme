@@ -34,8 +34,12 @@ final class Wire {
         final BidEncoder bid = new BidEncoder();
 
         void open(MutableDirectBuffer b, int offset, long auctionId, long maxAcceptableMinor, long windowNanos) {
+            open(b, offset, auctionId, maxAcceptableMinor, windowNanos, 0);
+        }
+
+        void open(MutableDirectBuffer b, int offset, long auctionId, long maxAcceptableMinor, long windowNanos, int pack) {
             open.wrapAndApplyHeader(b, offset, header)
-                    .auctionId(auctionId).maxAcceptableMinor(maxAcceptableMinor).windowNanos(windowNanos);
+                    .auctionId(auctionId).maxAcceptableMinor(maxAcceptableMinor).windowNanos(windowNanos).pack(pack);
         }
 
         void bid(MutableDirectBuffer b, int offset, long auctionId, int nodeRef, long askMinor, double reputation,
