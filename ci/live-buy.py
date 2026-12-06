@@ -63,6 +63,7 @@ def live_buy():
 def run(attempt):
     t0 = time.time()
     step = lambda msg: print(f"  {time.time() - t0:5.1f}s {msg}")
+    m = None
     try:
         m = call("POST", "/fr01-buy/mandates", {"partnerRef": f"smoke-{int(t0)}-{attempt}", "limitMinor": 1600000, "maxPerOrderMinor": 1600000,
                  "minYieldPct": 4, "depositMinor": 1200000, "budgetTotalMinor": 1600000, "merchantCount": 2, "goodsCount": 5,
@@ -120,6 +121,14 @@ def run(attempt):
         raise
     except (KeyError, TypeError, ValueError) as ex:
         raise RuntimeError(f"unexpected answer: {ex!r}") from None
+    finally:
+        # a standing mandate left behind bids in every later auction on this cluster: the next profile's live buy once
+        # drew 13 standing bids and was won by an earlier profile's partner, whose card the issuer then declined (59)
+        if m and m.get("mandateId") is not None:
+            try:
+                call("POST", f"/fr01-buy/mandates/{m['mandateId']}/status", {"status": "REVOKED"})
+            except Exception:  # noqa: BLE001 - best effort; the check's verdict is above
+                pass
 
 
 def clob():

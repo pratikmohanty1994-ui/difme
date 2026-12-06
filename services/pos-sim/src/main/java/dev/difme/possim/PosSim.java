@@ -225,7 +225,8 @@ public final class PosSim {
     }
 
     Map<String, String> post(String url, String json) throws Exception {
-        HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(10)).header("content-type", "application/json")
+        // 20 s: longer than the acquirer adapter waits for the network (15 s), so the adapter answers first
+        HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(20)).header("content-type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(json)).build(), HttpResponse.BodyHandlers.ofString());
         if (r.statusCode() != 200) throw new IllegalStateException(URI.create(url).getPath() + ": HTTP " + r.statusCode() + " " + r.body());
         return HsmServer.parse(r.body());

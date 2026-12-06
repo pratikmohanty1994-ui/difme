@@ -24,7 +24,9 @@ func main() {
 	if listen == "" {
 		listen = ":8080"
 	}
-	c := adapter.NewClient(addr, 5*time.Second)
+	// 15 s for the network's answer: a cold or loaded cluster's first chip authorisation (issuer vault lookup, ARQC,
+	// Fineract hold) took longer than the 5 s this used to allow and the terminal saw "no response from the network"
+	c := adapter.NewClient(addr, 15*time.Second)
 	if u := os.Getenv("ACQUIRER_HSM_URL"); u != "" { // terminal DUKPT PIN and P2PE (ADR-026)
 		c.Terminal = adapter.NewTerminal(u, os.Getenv("ACQUIRER_ZPK"), os.Getenv("ACQUIRER_BDK"))
 		if n := os.Getenv("NETWORK_HSM_URL"); n != "" { // dynamic key exchange with the network (ADR-031)
