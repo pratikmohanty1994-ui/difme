@@ -6,6 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       module: { description: "core module", default: process-gateway }
+      args: { description: "extra native-image args (comma-separated)", default: "" }
 permissions: { contents: read }
 jobs:
   native:
@@ -16,10 +17,13 @@ jobs:
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: "25", cache: maven }
       - name: Native build
+        shell: bash
         run: >-
+          set -o pipefail;
           mvn -B -ntp -q -f services/core/pom.xml -pl ${{ inputs.module }} -am package -DskipTests
           -Dquarkus.native.enabled=true -Dquarkus.package.jar.enabled=false -Dquarkus.native.container-build=true
-          -Dquarkus.native.builder-image=quay.io/quarkus/ubi9-quarkus-mandrel-builder-image:jdk-25 2>&1 | tail -80
+          -Dquarkus.native.builder-image=quay.io/quarkus/ubi9-quarkus-mandrel-builder-image:jdk-25
+          ${{ inputs.args != '' && format('-Dquarkus.native.additional-build-args={0}', inputs.args) || '' }} 2>&1 | tail -120
       - name: Start, health, RSS
         run: |
           bin=$(ls services/core/${{ inputs.module }}/target/*-runner)
