@@ -52,7 +52,7 @@ A truly agentic delegation platform. A customer asks DIFME to do something for t
 5. **Grounding:** before coding a standard, read its public text and pin the version in the ADR (see §10). Anything
    UIDAI or a regulator does not publish is marked `simulated`, never presented as their behaviour. Never use, quote or
    name confidential card-network documents (the public Visa Core Rules are fine).
-   Reference material the owner shares for background (for example an industry deck on agentic payments) may inform the
+   Reference material the owner shares for background (for example an industry deck on agentic payments, or an industry discussion paper on AI agents in account aggregation) may inform the
    design but is **never mentioned, quoted, cited or committed** in the repo; describe the ideas in our own words.
 6. **Nothing runs on the owner's PC.** Everything runs in the cloud session or GitHub Actions.
 7. **Git:**
@@ -281,12 +281,21 @@ Done: the TLA+ invariants and mutants. In order:
   - the canonical balance schema `api/jsonschema/difme.balance.v1.json`.
 
   Tests: a write on a read grant is refused; a DPoP proof replay is refused.
-- **C.2 `services/core/aa-confidential-svc`**:
-  - consent artefacts per the public ReBIT AA specs;
-  - data references opened only in the simulated enclave;
-  - signed `ProcessingReceipt` and `RefusalReceipt`, with schemas in `api/jsonschema`.
-
-  Test: revoke → the next dereference yields a RefusalReceipt.
+- **C.2 `services/core/aa-confidential-svc`** (ADR-040 §2). AA stays read-only.
+  - The consent's signed `processing` section (agent classes, processing vocabulary, retained derivatives and their
+    TTL, forbidden transforms), bound by a passkey assertion. Schema `difme.aa.consent.processing.v1.json`.
+  - Agent class register: a manifest VC (served institutions countersign, MCP servers with image digests, model binding,
+    `permitted_children`, certification status, side effects `derive_only` or `internal_action`).
+  - Simulated enclave runtime: decrypt, check consent and class before every action, observe MCP calls, re-encrypt
+    the retention copy.
+  - Receipts `Delivery`/`Read`/`System`/`Refusal`/`Termination`/`Expiry`/`Deletion`, chained. A handle-keyed receipt
+    registry and a plain-language customer receipt for the bank app.
+  - Tests:
+    - revoke → the next action yields a RefusalReceipt;
+    - revoke mid-workflow → TerminationReceipt;
+    - a class not in the consent → refused before any tool call;
+    - a child outside `permitted_children` → refused;
+    - a receipt chain with a gap → rejected.
 - **C.3 `A2AMandateRail`**:
   - port in `exchange-rails`; cVRP limits plus `GET …/headroom`;
   - single-block multi-debit (block, partial debits, auto-release on expiry; conservation test);

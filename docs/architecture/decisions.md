@@ -1898,16 +1898,62 @@ in the brief (028) is taken, so this is ADR-040.
    Balances use one canonical model in minor units (`available_spendable_minor`, `ledger_minor`, `held_minor`,
    `overdraft_headroom_minor`), mapped from Fineract and the simulators. The field names are our own, documented in
    `api/jsonschema`.
-2. **C2 — `aa-confidential-svc`**, modelled on the RBI Account Aggregator framework and its public ReBIT API specs.
-   - It handles consent artefacts (purpose, data range, frequency, expiry), a consent manager, and FI data delivered
-     encrypted to the requester.
-   - DIFME takes **data references**, not data. The data is opened only inside the (simulated) enclave, and only the
-     derived answer leaves it, for example "can afford ₹X per month".
-   - Each dereference yields a signed `ProcessingReceipt`. After revocation, a dereference yields a signed
-     `RefusalReceipt`, never data.
-   - Revocation reaches the enclave before the next dereference: the TLA+ invariant `RevocationForcesRefusalReceipt`
-     in `specs/tla/DelegatedMandateLifecycle.tla`.
-   - No raw Aadhaar number ever enters a consent artefact (ADR-034 invariant).
+2. **C2 — `aa-confidential-svc`**: agent processing of consented account-aggregator data. It builds on the RBI
+   Account Aggregator framework and its public ReBIT API specs. The AA path stays **read-only**: there is no write
+   path back to the data provider. What an agent may do with data it read is governed here. Writes to accounts go
+   through C1/C3, never here.
+   - **Processing grant in the consent.** On top of the standard consent artefact (purpose, data range, frequency, data
+     life), a signed `processing` section names:
+     - the agent classes allowed to act on the data;
+     - the kinds of processing allowed, from a fixed, versioned vocabulary;
+     - which derived outputs may be kept, and for how long;
+     - the transformations that are forbidden.
+
+     It can never extend the consent's data life. Granting any AI processing, even derive-only, needs a passkey
+     (WebAuthn) assertion bound to the whole consent payload, made on the trusted surface (ADR-039). After that the
+     customer is prompted only at policy boundaries, or for irreversible actions, not on every action.
+   - **Agent class register.** Every agent class that touches this data registers a signed manifest, identified by
+     its hash. The manifest names:
+     - the class and its deployment fingerprint;
+     - the institutions it serves, each of which countersigns before the binding is live;
+     - the data scopes it may read, its processing kinds, and its side effects (`derive_only` or `internal_action`);
+     - the MCP servers it may call, each registered with its tools, their side-effect class and an image digest;
+     - its model binding (name and version, or a weight digest when the model runs inside the enclave);
+     - `permitted_children`;
+     - its certification status.
+
+     The manifest is issued as a verifiable credential (ADR-034 stack). Three operator shapes are supported:
+     - the institution runs its own agents;
+     - a service provider runs them, and the institution countersigns;
+     - the model itself runs inside the enclave, bound by its weight digest.
+   - **Enclave runtime run by an independent operator.** The provider encrypts the data to the enclave key, and the
+     AA routes ciphertext plus the signed consent to the enclave. Inside the (simulated) enclave:
+     - all agent processing runs there, derive-only included;
+     - the retention copy is re-encrypted to the institution's key;
+     - the consent and the agent class are checked before every action;
+     - MCP calls are observed on the wire, so the agent cannot suppress a record.
+   - **Receipts**, each signed by the enclave key and chained back to the read that started them:
+     - `DeliveryReceipt` (dataset digest);
+     - `ReadReceipt` (first access, digest matched);
+     - `SystemReceipt` (each action: agent class, tool calls as argument and result digests, output class);
+     - `RefusalReceipt` (action blocked before it ran);
+     - `TerminationReceipt` (revoked mid-workflow);
+     - `ExpiryReceipt`;
+     - `DeletionReceipt`.
+
+     A **receipt registry** keyed only by the pseudonymous consent handle holds no personal data and runs in the
+     enclave. It composes a plain-language **customer receipt** per consent, released only to the AA that issued the
+     consent, and the bank app shows it.
+   - **Revocation** reaches the enclave before the next action, and any new attempt yields a `RefusalReceipt`: the TLA+
+     invariant `RevocationForcesRefusalReceipt` in `specs/tla/DelegatedMandateLifecycle.tla`.
+   - **Parent and child agents:** a parent may start only the classes in its `permitted_children`. A child's scope is
+     never wider than its parent's, and the child's receipts point at the parent's spawn receipt. This is the same
+     rule as `BoundedDelegationChain`.
+   - **Conformance:** before production, a class passes a versioned conformance suite: schema, behaviour under
+     revocation and scope change, and robustness. Classes that act (`internal_action`) face a harder suite than
+     derive-only ones. Certification status lives in the manifest and is checked against every `SystemReceipt`. This
+     runs through the ADR-037 verifier.
+   - No raw Aadhaar number ever enters a consent, manifest or receipt (ADR-034 invariant).
 3. **C3 — `A2AMandateRail`**, one port for agent-initiated account-to-account mandates.
    - **cVRP-style** variable recurring payments: limits per payment, per period and in total, plus a
      **headroom endpoint**. The agent asks how much it may still spend before it plans, and never learns why a payment
