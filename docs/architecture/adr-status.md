@@ -39,7 +39,8 @@ ADR-001, 003–010, 013–015, 019, 021, 023 (closed 2026-12-05: count-once prov
 | 034 | Decided 2026-12-06 (owner brief): VC and delegated mandate stack. Nothing built yet | ADR text |
 | 035 | Decided 2026-12-06: RBI KYC paths in DifmeOpenAccount, SEBI execution-only MF vertical (PH-EE A2A, NACH-style SIP). Nothing built yet | ADR text |
 | 036 | Decided 2026-12-06: TaskSpec job machine in exchange-svc, dual lock, registries, MCP/A2A intake, `services/verifier` with EAT-attested receipts. Nothing built yet | ADR text |
-| 037 | Decided 2026-12-06: verifier tiers 1–4, Rego-as-Wasm policies, spec compiler with adversarial audit. Nothing built yet | ADR text |
+| 037 | Decided 2026-12-06: verifier tiers 1–4 (check a certificate, never redo the work; Lean 4 first-class in Tier 1), Rego-as-Wasm policies, spec compiler with adversarial audit. Nothing built yet | ADR text |
+| 038 | Decided 2026-12-06: delegation front door — in-house route or a TaskSpec drafted for the exchange; anyone bids, including the customer's own agent; verifier is an exchange component, deployable inside or independently, always isolated and attested. Nothing built yet | ADR text |
 
 Done 2026-12-05: ADR-018 SBE codecs on the matching path; ADR-020 back-office Exchange screens (REST lookups plus a live
 WebSocket blotter, `OpsStream`) — audit was already in the compliance remote (`AuditExplorer`).

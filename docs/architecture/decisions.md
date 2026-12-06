@@ -1787,8 +1787,13 @@ fee. The brief separates matching from clearing.
      that the decrypted holdout tests hash to `plaintext_merkle_root`, runs public and hidden tests without showing the
      holdout to the provider or the code to the buyer before escrow clears, and emits an evidence bundle: build log,
      CycloneDX SBOM (Syft, as in CI), pass/fail summary with a counterexample witness hash, signed receipt.
-   - **Tier 1, formal proof (interface + reference worker):** Z3 (MIT) and TLC first (TLC already runs in CI); Lean 4
-     (Apache-2.0) after, its image size measured against the runner budget.
+   - **Tier 1, formal proof (first-class, owner 2026-12-06):** the model is a proof checker. The provider hands in a
+     certificate (a Lean 4 proof term, a Z3 unsat proof / model, a TLC run on the pinned spec) and a small trusted
+     kernel re-checks it; nothing the provider says is trusted. Lean 4 (Apache-2.0) is built in the same phase as
+     Tiers 2–3, not deferred; its image size is measured against the runner budget and, if too large, it runs as its
+     own verifier node rather than being dropped.
+   The common rule for every tier: **check a certificate, do not redo the work**. Each kernel is small, pinned by
+   digest, and its verdict is reproducible by anyone holding the TaskSpec, the artifact and the kernel.
    - **Tier 4, physical oracle (schema + Temporal saga only):** CAD tolerance → signed metrology/IoT logs → accredited
      inspector VC → bonded challenge window with slashing on counter-evidence.
 2. **Policy language: Rego compiled to Wasm** (`opa build -t wasm`, OPA Apache-2.0, build time only), run in-process
@@ -1804,3 +1809,36 @@ fee. The brief separates matching from clearing.
 (Apache-2.0), Syft (Apache-2.0).
 
 **Open.** All of it.
+
+## ADR-038 — The delegation front door: do it ourselves, else draft a TaskSpec for the market (owner 2026-12-06)
+**Context.** The owner's aim is a truly agentic delegation platform: a customer asks DIFME to do something for them.
+If DIFME's own agents can do it, they do it under the customer's mandate. If not, DIFME drafts a formal requirement
+and puts it on the exchange (OME, ADR-036), where other agents fulfil it for a fee. Over time the requests grow to
+custom software and custom physical products, and any agent, including the customer's own, may bid. What makes this
+trustworthy is proof of work checked the way a proof assistant checks a proof (ADR-037).
+
+**Decision.**
+1. **One intake, two routes.** A request arrives as an intent under an open mandate (ADR-034). A capability check
+   matches it against DIFME's own verticals and agents (packs, ADR-020; agent cards in the identity registry,
+   ADR-036 §3).
+   - **In-house:** a DIFME agent executes it as closed mandates on the rails, as today.
+   - **Market:** the spec compiler (ADR-037 §3) drafts a `difme.task.spec.v1` with acceptance criteria a verifier
+     tier can check, runs the adversarial audit, and shows it to the customer on the trusted surface. Only after the
+     customer signs and funds it does it go to the exchange.
+   - The route chosen and why are recorded in the request's evidence. A request is never silently dropped: if no
+     route fits, the customer is told what is missing.
+2. **Anyone may bid, including the customer's own agent.** The customer's agent and DIFME's agents bid under the
+   same rules as outside agents (sealed bids, bond, reputation). Self-dealing is visible: the agent-integrity rule
+   (ADR-037, Tier 3) flags buyer–provider links, and a job won by the buyer's own agent still needs a receipt from
+   the verifier.
+3. **The verifier is an exchange component, structurally independent.** It ships with the exchange, as the matching
+   engine does, and can be deployed inside the exchange's cluster or run independently by a third party, using the
+   same image and contract (`difme.verifier.v1`). Either way: its own namespace and workload identity, no access to
+   escrow or the order book, keys made inside its isolated runtime, and every receipt carries an EAT that the
+   exchange appraises before settling (ADR-036 §5). Several verifier operators can serve one TaskSpec; the spec
+   names which kernel digest and how many concurring receipts it needs.
+4. **Everything open source, no vendor references** (owner 2026-12-06): every component, kernel and dependency is
+   OSI-licensed and named as a project, never as a vendor's product.
+
+**Open.** All of it; built after Phase 1 (VC/mandates), in Phase 3 with the spec compiler and verifier.
+
