@@ -46,6 +46,9 @@ public interface PortfolioWorkflow {
          */
         Payout pay(String idempotencyKey, String partner, long amountMinor, String reference);
 
+        /** The settlement accounts the policy names by business key (created in the ledger before a pay-out). */
+        java.util.List<String> ledgerAccounts();
+
         /** The payment's status from qry-svc (null while it is not projected yet). */
         String status(String paymentId);
 

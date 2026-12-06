@@ -43,9 +43,19 @@ public record LendingPolicy(Irac irac, CoLendingRules coLending, CollectionRules
 
     /**
      * How a partner's payable is paid (ADR-025): a transfer through the payment saga from the originator's escrow
-     * account (ledger account id) to the partner's account at its bank.
+     * account to the partner's settlement account, sent on to its bank. Each account is a ledger id or a business key
+     * (its id derived as cmd-svc's provisioning does; the portfolio run creates such accounts before paying out).
      */
-    public record PartnerSettlement(String escrowAccountId, String partnerAccountId, String targetBank) {}
+    public record PartnerSettlement(String escrowAccountId, String partnerAccountId, String targetBank) {
+        public java.util.UUID escrowLedgerId() { return dev.difme.core.common.LedgerAccounts.resolve(escrowAccountId); }
+
+        public java.util.UUID partnerLedgerId() { return dev.difme.core.common.LedgerAccounts.resolve(partnerAccountId); }
+
+        /** The accounts named by business key, in order. */
+        public java.util.List<String> businessKeys() {
+            return java.util.stream.Stream.of(escrowAccountId, partnerAccountId).filter(dev.difme.core.common.LedgerAccounts::isBusinessKey).toList();
+        }
+    }
     public record CollectionRules(Map<String, String> actions, int ptpGraceDays, long sarfaesiMinOutstandingMinor) {}
     /**
      * GL accounts (0 = not configured, nothing posted). Co-lending: each repayment's partner share is moved from the
@@ -91,6 +101,12 @@ public record LendingPolicy(Irac irac, CoLendingRules coLending, CollectionRules
         CoLending cl = new CoLending(this);
         coLending.partners().forEach((fund, a) -> {
             try { cl.validate(a); } catch (IllegalArgumentException e) { throw new IllegalStateException("lending policy: co-lending partner " + fund + ": " + e.getMessage()); }
+        });
+        coLending.settlement().forEach((partner, st) -> {
+            if (st.escrowAccountId() == null || st.escrowAccountId().isBlank() || st.partnerAccountId() == null || st.partnerAccountId().isBlank()
+                    || st.escrowLedgerId().equals(st.partnerLedgerId()))
+                throw new IllegalStateException("lending policy: settlement of " + partner + " needs two different accounts");
+            if (st.targetBank() == null || st.targetBank().isBlank()) throw new IllegalStateException("lending policy: settlement of " + partner + " needs a target bank");
         });
         return this;
     }

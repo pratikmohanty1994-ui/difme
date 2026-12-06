@@ -65,6 +65,8 @@ class PortfolioWorkflowTest {
                     return partner.equals("bank-a") ? new PortfolioWorkflow.Payout("pay-" + amount, "ACCEPTED") : null;   // bank-b: no accounts
                 }
 
+                public List<String> ledgerAccounts() { return List.of("bank-a-clm-settlement", "difme-clm-escrow"); }
+
                 public String status(String paymentId) {
                     calls.add("status " + paymentId);
                     return "COMPLETED";
@@ -75,6 +77,14 @@ class PortfolioWorkflowTest {
                     return reference;
                 }
             });
+            env.newWorker(dev.difme.core.common.process.AccountActivities.TASK_QUEUE).registerActivitiesImplementations(new dev.difme.core.common.process.AccountActivities() {
+                public String createLedgerAccount(dev.difme.core.common.process.ProvisioningInput in, long limit) {
+                    calls.add("account " + in.businessKey());
+                    return dev.difme.core.common.LedgerAccounts.idOf(in.businessKey()).toString();
+                }
+
+                public long dailyLimit(String channel, String riskLevel) { return 0; }
+            });
             env.start();
             var wf = env.getWorkflowClient().newWorkflowStub(PortfolioWorkflow.class,
                     WorkflowOptions.newBuilder().setTaskQueue(PortfolioWorkflow.TASK_QUEUE).setWorkflowId(PortfolioWorkflow.ID + "-settle").build());
@@ -83,6 +93,8 @@ class PortfolioWorkflowTest {
             assertTrue(seen.size() >= 3, "ran three days");
             assertEquals(java.util.Map.of("bank-b", 3_000L), seen.get(1).coLending().unsettled(), "bank-a paid, bank-b carried");
             assertEquals(java.util.Map.of("bank-b", 3_000L), seen.get(2).coLending().unsettled(), "carried again (nothing new for bank-b)");
+            assertTrue(calls.indexOf("account difme-clm-escrow") >= 0 && calls.indexOf("account difme-clm-escrow") < calls.indexOf("pay bank-a 7000"),
+                    "the settlement accounts exist before the first pay-out: " + calls);
             assertTrue(calls.containsAll(List.of("pay bank-a 7000", "status pay-7000", "book bank-a 7000 pay-7000", "pay bank-b 3000",
                     "pay bank-a 1000", "book bank-a 1000 pay-1000")), calls.toString());
         } finally {

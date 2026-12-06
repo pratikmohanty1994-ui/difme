@@ -13,8 +13,8 @@
     "minOriginatorShareBps": 2000,
     "_partners": "keyed by the Fineract fund a co-lent loan carries (fundId on the loan); shares and rates in basis points",
     "partners": { "BANK-A-CLM": { "partner": "bank-a", "originatorShareBps": 2000, "originatorRateBps": 1600, "partnerRateBps": 900 } },
-    "_settlement": "keyed by partner: the payable is paid daily from the originator's escrow ledger account to the partner's account at its bank (payment saga); a partner without an entry is carried, not paid",
-    "settlement": {}
+    "_settlement": "keyed by partner: the payable is paid daily from the originator's escrow ledger account to the partner's account at its bank (payment saga); a partner without an entry is carried, not paid. Accounts are ledger ids or business keys (the portfolio run creates those in the ledger)",
+    "settlement": { "bank-a": { "escrowAccountId": "difme-clm-escrow", "partnerAccountId": "bank-a-clm-settlement", "targetBank": "bank-a" } }
   },
   "collections": {
     "actions": { "SMA_0": "REMINDER", "SMA_1": "TELE_CALL", "SMA_2": "FIELD_VISIT", "NPA": "LEGAL" },

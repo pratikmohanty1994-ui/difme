@@ -18,6 +18,9 @@ public class PortfolioWorkflowImpl implements PortfolioWorkflow {
     private final Settlement settlement = Workflow.newActivityStub(Settlement.class, ActivityOptions.newBuilder()
             .setStartToCloseTimeout(Duration.ofMinutes(5)).setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(10).build()).build());
     private PortfolioRun.Output last;
+    private final dev.difme.core.common.process.AccountActivities accounts = Workflow.newActivityStub(dev.difme.core.common.process.AccountActivities.class,
+            ActivityOptions.newBuilder().setTaskQueue(dev.difme.core.common.process.AccountActivities.TASK_QUEUE)
+                    .setStartToCloseTimeout(Duration.ofSeconds(30)).setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(10).build()).build());
 
     @Override
     public void run(State s) {
@@ -49,6 +52,11 @@ public class PortfolioWorkflowImpl implements PortfolioWorkflow {
         Map<String, Long> due = new java.util.TreeMap<>(s.unsettled());
         today.forEach((k, v) -> due.merge(k, v, Long::sum));
         due.values().removeIf(v -> v == 0);
+        if (Workflow.getVersion("co-lending-accounts", Workflow.DEFAULT_VERSION, 1) >= 1 && due.values().stream().anyMatch(v -> v > 0)) {
+            // the escrow and partner settlement accounts, created in the ledger (idempotent: the id derives from the key)
+            for (String key : settlement.ledgerAccounts())
+                accounts.createLedgerAccount(new dev.difme.core.common.process.ProvisioningInput(null, key, "SETTLEMENT", "INR", "LOW"), 0);
+        }
         for (String partner : due.entrySet().stream().filter(e -> e.getValue() > 0).map(Map.Entry::getKey).toList()) {
             long amount = due.get(partner);
             String reference = "COLEND-SETTLE-" + partner + "-" + date;

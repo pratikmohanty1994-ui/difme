@@ -69,7 +69,7 @@ public final class PortfolioActivities implements PortfolioWorkflow.Activities, 
     public PortfolioWorkflow.Payout pay(String idempotencyKey, String partner, long amountMinor, String reference) {
         LendingPolicy.PartnerSettlement a = configured.coLending().settlement().get(partner);
         if (a == null) return null;
-        var body = LendingPolicy.JSON.createObjectNode().put("debitAccountId", a.escrowAccountId()).put("creditAccountId", a.partnerAccountId())
+        var body = LendingPolicy.JSON.createObjectNode().put("debitAccountId", a.escrowLedgerId().toString()).put("creditAccountId", a.partnerLedgerId().toString())
                 .put("channel", "co-lending-settlement").put("targetBank", a.targetBank());
         body.putObject("amount").put("amountMinor", amountMinor).put("currency", currency);
         try {
@@ -86,6 +86,11 @@ public final class PortfolioActivities implements PortfolioWorkflow.Activities, 
             Thread.currentThread().interrupt();
             throw new IllegalStateException(e);
         }
+    }
+
+    @Override
+    public java.util.List<String> ledgerAccounts() {
+        return configured.coLending().settlement().values().stream().flatMap(a -> a.businessKeys().stream()).distinct().sorted().toList();
     }
 
     @Override

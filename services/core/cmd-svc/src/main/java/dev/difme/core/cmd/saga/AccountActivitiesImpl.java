@@ -8,7 +8,6 @@ import com.tigerbeetle.UInt128;
 import dev.difme.core.common.process.AccountActivities;
 import dev.difme.core.common.process.ProvisioningInput;
 import jakarta.enterprise.context.ApplicationScoped;
-import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 import org.eclipse.microprofile.rest.client.inject.RegisterRestClient;
@@ -48,7 +47,7 @@ public class AccountActivitiesImpl implements AccountActivities {
 
     @Override
     public String createLedgerAccount(ProvisioningInput in, long dailyLimitMinor) {
-        UUID id = UUID.nameUUIDFromBytes(("account/" + in.businessKey()).getBytes(StandardCharsets.UTF_8));
+        UUID id = dev.difme.core.common.LedgerAccounts.idOf(in.businessKey());
         AccountBatch batch = new AccountBatch(1);
         batch.add();
         batch.setId(UInt128.asBytes(id.getLeastSignificantBits(), id.getMostSignificantBits()));
