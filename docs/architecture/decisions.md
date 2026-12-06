@@ -1717,11 +1717,31 @@ so its four decisions are ADR-034 to ADR-037.
 9. **Consent.** OVSE consent receipts (DPDP-aligned), onward-sharing guards, and on revocation a deletion with a signed
    deletion receipt.
 
-**Dependencies (all OSI).** Nimbus JOSE+JWT (Apache-2.0), with SD-JWT/KB and the delegation chain written in DIFME
-on top of it; Jackson CBOR (Apache-2.0); JCS written in DIFME (RFC 8785); Sunbird RC (MIT, adapter only). No
-vendor libraries or vendor names.
+**Dependencies (all OSI).** JOSE on the JDK alone (no JOSE library: ES256 and PS256 only, every other `alg` refused),
+with SD-JWT/KB, the status list and the delegation chain written in DIFME; networknt json-schema-validator 2.0
+(Apache-2.0) for the api/jsonschema contracts at runtime; Jackson CBOR (Apache-2.0) for mdoc; JCS written in DIFME
+(RFC 8785); Sunbird RC (MIT, adapter only). No vendor libraries or vendor names.
 
-**Open.** All of it (built in Phase 1–2 of the brief).
+**As built (Phase 1.4, services/core/vc-mandate-svc).**
+- The platform signs with PS256 inside the security module (`/v1/sign/ps256`, key `vc-issuer`, generated there and
+  never released); the service reads only the certificate. Holders, agents and sub-agents sign ES256 on their own
+  devices. ES256 for the platform key is open: the security module has no EC signing key type yet.
+- SD-JWT discloses top-level claims only; array-element and nested disclosures are refused.
+- Token Status List with 2 bits per entry (VALID, INVALID, SUSPENDED). Rails never read the token; they ask
+  `/v1/mandates/{id}/closed`, which reads the live row. The wallet chooses a random index on the list (unlinkable).
+  The registration claims that index, unique per list.
+- Delegation: no IETF delegation format is final, so each link is a JWS of `typ delegation+jwt`. A link is signed by
+  the key it delegates from and names the next key in `cnf.jwk`. A link can lower the per-order limit, never raise it.
+  Depth is at most `max_delegation_depth`.
+- A trusted-surface event is a single-use JWS of `typ surface-event+jwt`, signed by the holder key. It names the
+  action, the mandate, the digest of what the human saw, and the device EAT by its digest. The attestation verifier
+  must appraise that EAT as affirming. This is the only way to register, revoke or start an eSign.
+- Nonce, cap, monthly cap and live status are decided in one transaction (conditional updates), so a closed mandate
+  is never accepted twice, past the cap, or after a revoke.
+- Status changes go to `mandates.status.v1` through the service's outbox table.
+
+**Open.** UIDAI sandbox and OVSE (1.5), eSign port (1.6), OpenID4VCI issuer and Sunbird RC adapter (1.7), deployment
+(1.8), mdoc.
 
 ## ADR-035 — Regulated step-ups: RBI KYC paths and SEBI execution-only investing (owner 2026-12-06)
 **Decision.**

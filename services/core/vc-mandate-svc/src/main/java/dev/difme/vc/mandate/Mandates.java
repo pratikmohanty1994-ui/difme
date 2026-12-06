@@ -1,0 +1,440 @@
+package dev.difme.vc.mandate;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import dev.difme.vc.delegation.DelegationChain;
+import dev.difme.vc.jose.B64;
+import dev.difme.vc.jose.Jcs;
+import dev.difme.vc.jose.Jwk;
+import dev.difme.vc.jose.Jws;
+import dev.difme.vc.schema.Schemas;
+import dev.difme.vc.status.StatusList;
+import dev.difme.vc.store.Db;
+import dev.difme.vc.surface.SurfaceEvents;
+import java.nio.charset.StandardCharsets;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Savepoint;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.LongSupplier;
+
+/**
+ * Open and closed mandates (ADR-034 §3). An open mandate is the human's signed bounds, registered from the edge trusted
+ * surface; a closed mandate is one concrete action an agent signs with the open mandate's {@code cnf} key (or a key
+ * delegated from it). {@link #check} decides a closed mandate against the live state of its open mandate and, when it
+ * is allowed, reserves its amount and consumes its nonce in the same transaction.
+ */
+public final class Mandates {
+    static final ObjectMapper JSON = new ObjectMapper();
+    public static final String OPEN = Schemas.BASE + "difme.mandate.open.v1.json";
+    public static final String CLOSED = Schemas.BASE + "difme.mandate.closed.v1.json";
+    static final String THUMB = "urn:ietf:params:oauth:jwk-thumbprint:sha-256:";
+
+    public record Config(String platformDid, String statusBase, int statusListId, int statusListSize, long skewSeconds) {
+        String statusUri() { return statusBase + "/status/" + statusListId; }
+    }
+
+    /** An HTTP problem (RFC 9457) the resource maps to its status. */
+    public static final class Problem extends RuntimeException {
+        public final int status;
+        public Problem(int status, String title) {
+            super(title);
+            this.status = status;
+        }
+    }
+
+    public record View(String mandate_id, String state, int status_idx, long spent_minor, long cap_minor, String esign_txn) {}
+
+    public record Check(boolean allowed, List<String> reasons, Long remaining_minor) {}
+
+    private final Db db;
+    private final Schemas schemas;
+    private final SurfaceEvents surface;
+    private final LongSupplier now;
+    private final Config cfg;
+
+    public Mandates(Db db, Schemas schemas, SurfaceEvents surface, LongSupplier nowSeconds, Config cfg) {
+        this.db = db;
+        this.schemas = schemas;
+        this.surface = surface;
+        this.now = nowSeconds;
+        this.cfg = cfg;
+    }
+
+    /** SHA-256 (base64url) of the JCS form: the open mandate digest, and the eSign InputHash in hex. */
+    public static byte[] jcsHash(JsonNode n) {
+        return B64.sha256(Jcs.canonicalize(n).getBytes(StandardCharsets.UTF_8));
+    }
+
+    // ---------------------------------------------------------------------------------------------------------- open
+
+    public View register(String jws, String eventJws, String deviceEat) {
+        Jws.Parsed parsed;
+        try {
+            parsed = Jws.parse(jws);
+        } catch (IllegalArgumentException e) {
+            throw new Problem(422, e.getMessage());
+        }
+        ObjectNode m = parsed.payload();
+        List<String> errs = schemas.validate(OPEN, m);
+        if (!errs.isEmpty()) throw new Problem(422, "open mandate: " + String.join("; ", errs.subList(0, Math.min(5, errs.size()))));
+        JsonNode holder = m.path("principals").path("human").path("holder_jwk");
+        try {
+            Jws.verify(jws, Jwk.toKey(holder));
+        } catch (IllegalArgumentException e) {
+            throw new Problem(422, "open mandate: not signed by the holder key (" + e.getMessage() + ")");
+        }
+        String thumb = Jwk.thumbprint(holder);
+        if (!(THUMB + thumb).equals(m.path("iss").asText())) throw new Problem(422, "open mandate: iss is not the holder key's thumbprint");
+        if (!cfg.platformDid().equals(m.path("principals").path("platform").asText())) throw new Problem(422, "open mandate: principal_missing (platform)");
+        JsonNode cnf = m.path("cnf").path("jwk");
+        JsonNode agentJwk = m.path("principals").path("agent").path("agent_jwk");
+        try {
+            Jwk.toKey(cnf);
+        } catch (IllegalArgumentException e) {
+            throw new Problem(422, "open mandate: cnf.jwk " + e.getMessage());
+        }
+        if (!Jwk.thumbprint(cnf).equals(Jwk.thumbprint(agentJwk))) throw new Problem(422, "open mandate: cnf.jwk is not the agent principal's key");
+        if (Jwk.thumbprint(cnf).equals(thumb)) throw new Problem(422, "open mandate: the agent key cannot be the human's key");
+        long t = now.getAsLong(), iat = m.path("iat").asLong(), exp = m.path("exp").asLong();
+        if (iat > t + cfg.skewSeconds() || exp <= t || exp <= iat) throw new Problem(422, "open mandate: iat/exp");
+        JsonNode sl = m.path("status").path("status_list");
+        int idx = sl.path("idx").asInt(-1);
+        if (!cfg.statusUri().equals(sl.path("uri").asText())) throw new Problem(422, "open mandate: status list is not " + cfg.statusUri());
+        if (idx < 0 || idx >= cfg.statusListSize()) throw new Problem(422, "open mandate: status index out of range");
+        String action = m.path("action_schema").asText();
+        if (!schemas.has(action)) throw new Problem(422, "open mandate: action_schema " + action + " is not a DIFME contract");
+        JsonNode pc = m.path("policy_constraints");
+        long maxOrder = pc.path("max_order_minor").asLong(), cap = pc.path("cap_minor").asLong();
+        if (maxOrder > cap) throw new Problem(422, "open mandate: max_order_minor above cap_minor");
+        String id = m.path("mandate_id").asText();
+        String digest = B64.enc(jcsHash(m));
+        SurfaceEvents.Event ev;
+        try {
+            ev = surface.verify(eventJws, deviceEat, holder, "register", id, digest, t);
+        } catch (SurfaceEvents.Refused e) {
+            throw new Problem(403, e.getMessage());
+        }
+        Set<String> steps = new LinkedHashSet<>();
+        m.path("step_up_triggers").forEach(s -> steps.add(s.asText()));
+        return db.tx(c -> {
+            consume(c, ev, t);
+            try (PreparedStatement p = c.prepareStatement("""
+                    INSERT INTO vc_mandate (id, holder_thumb, jws, digest, holder_jwk, cnf_jwk, currency, max_order, cap, spent,
+                      monthly_cap, counterparties, action_schema, max_depth, needs_esign, state, status_list, status_idx, exp, created_at)
+                    VALUES (?,?,?,?,?,?,?,?,?,0,?,?,?,?,?,'registered',?,?,?,?)""")) {
+                p.setString(1, id);
+                p.setString(2, thumb);
+                p.setString(3, jws);
+                p.setString(4, digest);
+                p.setString(5, holder.toString());
+                p.setString(6, cnf.toString());
+                p.setString(7, pc.path("currency").asText());
+                p.setLong(8, maxOrder);
+                p.setLong(9, cap);
+                if (pc.has("monthly_cap_minor")) p.setLong(10, pc.path("monthly_cap_minor").asLong());
+                else p.setNull(10, java.sql.Types.BIGINT);
+                p.setString(11, pc.has("allowed_counterparties") ? pc.path("allowed_counterparties").toString() : null);
+                p.setString(12, action);
+                p.setInt(13, m.path("max_delegation_depth").asInt(1));
+                p.setBoolean(14, steps.contains("esign"));
+                p.setInt(15, cfg.statusListId());
+                p.setInt(16, idx);
+                p.setLong(17, exp);
+                p.setLong(18, t);
+                p.executeUpdate();
+            } catch (SQLException e) {
+                if (!Db.duplicate(e)) throw e;
+                boolean sameId;
+                try (PreparedStatement q = c.prepareStatement("SELECT 1 FROM vc_mandate WHERE id = ?")) {
+                    c.rollback();
+                    q.setString(1, id);
+                    try (ResultSet r = q.executeQuery()) { sameId = r.next(); }
+                }
+                throw new Problem(sameId ? 409 : 422, sameId ? "mandate already registered" : "status index already taken; pick another");
+            }
+            outbox(c, id, idx, "VALID", "registered");
+            return view(c, id);
+        });
+    }
+
+    public View get(String id) {
+        return db.tx(c -> view(c, id));
+    }
+
+    public View revoke(String id, String eventJws, String deviceEat) {
+        long t = now.getAsLong();
+        JsonNode holder = db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("SELECT holder_jwk FROM vc_mandate WHERE id = ?")) {
+                p.setString(1, id);
+                try (ResultSet r = p.executeQuery()) {
+                    if (!r.next()) throw new Problem(404, "no mandate " + id);
+                    return read(r.getString(1));
+                }
+            }
+        });
+        SurfaceEvents.Event ev;
+        try {
+            ev = surface.verify(eventJws, deviceEat, holder, "revoke", id, null, t);
+        } catch (SurfaceEvents.Refused e) {
+            throw new Problem(403, e.getMessage());
+        }
+        return db.tx(c -> {
+            consume(c, ev, t);
+            int n;
+            try (PreparedStatement p = c.prepareStatement("UPDATE vc_mandate SET state = 'revoked' WHERE id = ? AND state <> 'revoked'")) {
+                p.setString(1, id);
+                n = p.executeUpdate();
+            }
+            View v = view(c, id);
+            if (n == 1) outbox(c, id, v.status_idx(), "INVALID", "kill_switch");
+            return v;
+        });
+    }
+
+    /** Marks the open mandate signed once the eSign step-up completed (ADR-034 §4). */
+    public void markSigned(String id, String esignTxn) {
+        db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("UPDATE vc_mandate SET state = 'signed', esign_txn = ? WHERE id = ? AND state = 'registered'")) {
+                p.setString(1, esignTxn);
+                p.setString(2, id);
+                if (p.executeUpdate() == 1) outbox(c, id, view(c, id).status_idx(), "VALID", "esigned");
+            }
+            return null;
+        });
+    }
+
+    /** The holder key and the JCS digest of a registered open mandate (for the eSign port). */
+    public record Registered(JsonNode holderJwk, ObjectNode mandate, String digest, String state) {}
+
+    public Registered registered(String id) {
+        return db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("SELECT holder_jwk, jws, digest, state, exp FROM vc_mandate WHERE id = ?")) {
+                p.setString(1, id);
+                try (ResultSet r = p.executeQuery()) {
+                    if (!r.next()) throw new Problem(404, "no mandate " + id);
+                    String st = r.getString(4);
+                    if (!st.equals("revoked") && now.getAsLong() > r.getLong(5)) st = "expired";
+                    return new Registered(read(r.getString(1)), Jws.parse(r.getString(2)).payload(), r.getString(3), st);
+                }
+            }
+        });
+    }
+
+    // -------------------------------------------------------------------------------------------------------- closed
+
+    public Check check(String id, String jws, List<String> chain) {
+        long t = now.getAsLong();
+        Row o = db.tx(c -> row(c, id));
+        Jws.Parsed parsed;
+        try {
+            parsed = Jws.parse(jws);
+        } catch (IllegalArgumentException e) {
+            return refuse("malformed");
+        }
+        ObjectNode m = parsed.payload();
+        if (!schemas.validate(CLOSED, m).isEmpty()) return refuse("malformed");
+        if (!id.equals(m.path("open_mandate_id").asText()) || !o.digest.equals(m.path("open_mandate_digest").asText())) return refuse("other_mandate");
+        List<String> links = chain != null ? chain : new ArrayList<>();
+        if (chain == null) m.path("delegation_chain").forEach(l -> links.add(l.asText()));
+        List<String> reasons = new ArrayList<>();
+        long limit = o.maxOrder;
+        try {
+            DelegationChain.Result d = DelegationChain.verify(links, id, o.cnf, o.maxOrder, o.maxDepth, t);
+            Jws.verify(jws, Jwk.toKey(d.signingJwk()));
+            limit = d.maxOrderMinor();
+        } catch (DelegationChain.TooDeep e) {
+            reasons.add("chain_too_deep");
+        } catch (IllegalArgumentException e) {
+            reasons.add("bad_signature");
+        }
+        if (o.state.equals("revoked")) reasons.add("revoked");
+        if (t > o.exp) reasons.add("expired");
+        if (o.needsEsign && !o.state.equals("signed") && !o.state.equals("revoked")) reasons.add("not_signed");
+        if (!o.currency.equals(m.path("currency").asText())) reasons.add("currency_mismatch");
+        if (o.counterparties != null) {
+            boolean ok = false;
+            for (JsonNode cp : o.counterparties) ok |= cp.asText().equals(m.path("counterparty").asText());
+            if (!ok) reasons.add("counterparty_not_allowed");
+        }
+        long amount = Math.addExact(m.path("amount_minor").asLong(), m.path("fee_minor").asLong(0));
+        if (amount > limit) reasons.add("over_order_cap");
+        if (o.spent + amount > o.cap) reasons.add("over_cumulative_cap");
+        if (!schemas.validate(o.actionSchema, m.path("action")).isEmpty()) reasons.add("action_schema");
+        if (!reasons.isEmpty()) return new Check(false, reasons, Math.max(0, o.cap - o.spent));
+        String nonce = m.path("nonce").asText(), closedId = m.path("mandate_id").asText();
+        String month = Instant.ofEpochSecond(t).atOffset(ZoneOffset.ofHoursMinutes(5, 30)).toLocalDate().toString().substring(0, 7);
+        return db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("INSERT INTO vc_nonce (mandate_id, nonce, closed_id, amount, at) VALUES (?,?,?,?,?)")) {
+                p.setString(1, id);
+                p.setString(2, nonce);
+                p.setString(3, closedId);
+                p.setLong(4, amount);
+                p.setLong(5, t);
+                p.executeUpdate();
+            } catch (SQLException e) {
+                if (!Db.duplicate(e)) throw e;
+                c.rollback();
+                return refuse("nonce_reused");
+            }
+            // the live re-check: state, expiry and cap in one conditional update (a revoke committed since the read wins)
+            int n;
+            try (PreparedStatement p = c.prepareStatement("""
+                    UPDATE vc_mandate SET spent = spent + ? WHERE id = ? AND exp >= ? AND spent + ? <= cap
+                      AND (state = 'signed' OR (state = 'registered' AND needs_esign = FALSE))""")) {
+                p.setLong(1, amount);
+                p.setString(2, id);
+                p.setLong(3, t);
+                p.setLong(4, amount);
+                n = p.executeUpdate();
+            }
+            if (n != 1) {
+                c.rollback();
+                Row now2 = row(c, id);
+                return new Check(false, List.of(now2.state.equals("revoked") ? "revoked" : t > now2.exp ? "expired" : "over_cumulative_cap"),
+                        Math.max(0, now2.cap - now2.spent));
+            }
+            if (o.monthlyCap != null && !reserveMonth(c, id, month, amount, o.monthlyCap)) {
+                c.rollback();
+                return new Check(false, List.of("over_cumulative_cap"), Math.max(0, o.cap - o.spent));
+            }
+            Row after = row(c, id);
+            return new Check(true, List.of(), after.cap - after.spent);
+        });
+    }
+
+    private static boolean reserveMonth(Connection c, String id, String month, long amount, long monthlyCap) throws SQLException {
+        Savepoint sp = c.setSavepoint();
+        try (PreparedStatement p = c.prepareStatement("INSERT INTO vc_spend_month (mandate_id, period, spent) VALUES (?,?,0)")) {
+            p.setString(1, id);
+            p.setString(2, month);
+            p.executeUpdate();
+        } catch (SQLException e) {
+            if (!Db.duplicate(e)) throw e;
+            c.rollback(sp);
+        }
+        try (PreparedStatement p = c.prepareStatement("UPDATE vc_spend_month SET spent = spent + ? WHERE mandate_id = ? AND period = ? AND spent + ? <= ?")) {
+            p.setLong(1, amount);
+            p.setString(2, id);
+            p.setString(3, month);
+            p.setLong(4, amount);
+            p.setLong(5, monthlyCap);
+            return p.executeUpdate() == 1;
+        }
+    }
+
+    private static Check refuse(String reason) {
+        return new Check(false, List.of(reason), null);
+    }
+
+    // -------------------------------------------------------------------------------------------------------- status
+
+    /** The status list as it is now: every revoked mandate's bit set to INVALID. */
+    public StatusList statusList(int listId) {
+        if (listId != cfg.statusListId()) throw new Problem(404, "no status list " + listId);
+        return db.tx(c -> {
+            StatusList l = new StatusList(cfg.statusListSize(), 2);
+            try (PreparedStatement p = c.prepareStatement("SELECT status_idx FROM vc_mandate WHERE status_list = ? AND state = 'revoked'")) {
+                p.setInt(1, listId);
+                try (ResultSet r = p.executeQuery()) {
+                    while (r.next()) l.set(r.getInt(1), StatusList.INVALID);
+                }
+            }
+            return l;
+        });
+    }
+
+    public String statusUri() { return cfg.statusUri(); }
+
+    // -------------------------------------------------------------------------------------------------------- helpers
+
+    record Row(String state, String digest, JsonNode cnf, String currency, long maxOrder, long cap, long spent, Long monthlyCap,
+               JsonNode counterparties, String actionSchema, int maxDepth, boolean needsEsign, int statusIdx, long exp, String esignTxn) {}
+
+    private static Row row(Connection c, String id) throws SQLException {
+        try (PreparedStatement p = c.prepareStatement("""
+                SELECT state, digest, cnf_jwk, currency, max_order, cap, spent, monthly_cap, counterparties, action_schema,
+                  max_depth, needs_esign, status_idx, exp, esign_txn FROM vc_mandate WHERE id = ?""")) {
+            p.setString(1, id);
+            try (ResultSet r = p.executeQuery()) {
+                if (!r.next()) throw new Problem(404, "no mandate " + id);
+                long mc = r.getLong(8);
+                Long monthly = r.wasNull() ? null : mc;
+                String cps = r.getString(9);
+                return new Row(r.getString(1), r.getString(2), read(r.getString(3)), r.getString(4), r.getLong(5), r.getLong(6),
+                        r.getLong(7), monthly, cps == null ? null : read(cps), r.getString(10), r.getInt(11), r.getBoolean(12),
+                        r.getInt(13), r.getLong(14), r.getString(15));
+            }
+        }
+    }
+
+    private View view(Connection c, String id) throws SQLException {
+        Row r = row(c, id);
+        String st = r.state.equals("revoked") || now.getAsLong() <= r.exp ? r.state : "expired";
+        return new View(id, st, r.statusIdx, r.spent, r.cap, r.esignTxn);
+    }
+
+    private static void consume(Connection c, SurfaceEvents.Event ev, long t) throws SQLException {
+        try (PreparedStatement p = c.prepareStatement("INSERT INTO vc_surface_event (jti, mandate_id, action, at) VALUES (?,?,?,?)")) {
+            p.setString(1, ev.jti());
+            p.setString(2, ev.mandateId());
+            p.setString(3, ev.action());
+            p.setLong(4, t);
+            p.executeUpdate();
+        } catch (SQLException e) {
+            if (Db.duplicate(e)) throw new Problem(403, "trusted-surface event already used");
+            throw e;
+        }
+    }
+
+    private void outbox(Connection c, String id, int idx, String status, String reason) throws SQLException {
+        ObjectNode ev = JSON.createObjectNode().put("mandate_id", id).put("status_idx", idx).put("status", status).put("reason", reason);
+        try (PreparedStatement p = c.prepareStatement("""
+                INSERT INTO vc_outbox (id, aggregate_type, aggregate_id, type, payload, trace_id, event_timestamp) VALUES (?,?,?,?,?,?,?)""")) {
+            p.setString(1, uuid7());
+            p.setString(2, "mandates.status.v1");
+            p.setString(3, id);
+            p.setString(4, "dev.difme.mandate.status.changed");
+            p.setString(5, ev.toString());
+            p.setString(6, null);
+            p.setTimestamp(7, java.sql.Timestamp.from(Instant.ofEpochSecond(now.getAsLong())));
+            p.executeUpdate();
+        }
+    }
+
+    /** JSON text of a record or map (responses are kept verbatim by the idempotency store). */
+    public static String json(Object o) {
+        try {
+            return JSON.writeValueAsString(o);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    static JsonNode read(String s) {
+        try {
+            return JSON.readTree(s);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static final java.security.SecureRandom RNG = new java.security.SecureRandom();
+
+    /** UUIDv7 (RFC 9562): 48-bit Unix milliseconds, version 7, variant 10, the rest random. */
+    public static String uuid7() {
+        long ms = System.currentTimeMillis();
+        long hi = (ms << 16) | 0x7000L | (RNG.nextInt() & 0x0FFF);
+        long lo = (RNG.nextLong() & 0x3FFFFFFFFFFFFFFFL) | 0x8000000000000000L;
+        return new UUID(hi, lo).toString();
+    }
+}

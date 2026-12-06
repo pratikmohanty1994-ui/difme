@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.difme.local/difme.action.purchase.v1.json",
+  "title": "Purchase action of a closed mandate (ADR-034 §3)",
+  "description": "A plain purchase an agent may close under an open mandate whose action_schema names this contract: what is bought, from whom, how many. Amount, currency and counterparty sit on the closed mandate itself.",
+  "type": "object",
+  "required": ["kind", "item_ref", "quantity"],
+  "additionalProperties": false,
+  "properties": {
+    "kind": { "const": "purchase" },
+    "item_ref": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9._:/-]+$" },
+    "quantity": { "type": "integer", "minimum": 1, "maximum": 10000 },
+    "order_ref": { "type": "string", "maxLength": 64, "pattern": "^[A-Za-z0-9._:-]+$" }
+  }
+}

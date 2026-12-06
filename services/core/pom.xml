@@ -27,6 +27,7 @@
     <module>replay-engine</module>
     <module>process-gateway</module>
     <module>rails-worker</module>
+    <module>vc-mandate-svc</module>
   </modules>
 
   <properties>
