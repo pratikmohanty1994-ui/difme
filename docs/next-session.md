@@ -1,4 +1,13 @@
-# Next session: start here (updated 2026-11-22, night)
+# Next session: start here (updated 2026-12-06)
+
+**Current work: the delegation platform (VC/mandates, front door, TaskSpec market, independent verifier, bank app).
+Read [`docs/plan/delegation-platform.md`](plan/delegation-platform.md) first: it has the owner's decisions, the
+standing rules, what is done, the next step, and every step to the end with how to check it.** The sections below are
+the earlier (2026-11) handoff and still hold for the payments/cards/rails work.
+
+---
+
+## Earlier handoff (updated 2026-11-22, night)
 
 Read this, then `docs/status.md`.
 

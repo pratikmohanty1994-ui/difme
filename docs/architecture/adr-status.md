@@ -41,6 +41,7 @@ ADR-001, 003–010, 013–015, 019, 021, 023 (closed 2026-12-05: count-once prov
 | 036 | Decided 2026-12-06: TaskSpec job machine in exchange-svc, dual lock, registries, MCP/A2A intake, `services/verifier` with EAT-attested receipts. Nothing built yet | ADR text |
 | 037 | Decided 2026-12-06: verifier tiers 1–4 (check a certificate, never redo the work; Lean 4 first-class in Tier 1), Rego-as-Wasm policies, spec compiler with adversarial audit. Nothing built yet | ADR text |
 | 038 | Decided 2026-12-06: delegation front door — in-house route or a TaskSpec drafted for the exchange; anyone bids, including the customer's own agent; verifier is an exchange component, deployable inside or independently, always isolated and attested. Nothing built yet | ADR text |
+| 039 | Decided 2026-12-06: one holder wallet (edge/core) embedded in the bank app and shipped as a standalone app; VCs issued in the bank app's flows via OpenID4VCI offers; credentials bound to the receiving wallet's TEE key. Nothing built yet | ADR text |
 
 Done 2026-12-05: ADR-018 SBE codecs on the matching path; ADR-020 back-office Exchange screens (REST lookups plus a live
 WebSocket blotter, `OpsStream`) — audit was already in the compliance remote (`AuditExplorer`).

@@ -1842,3 +1842,30 @@ trustworthy is proof of work checked the way a proof assistant checks a proof (A
 
 **Open.** All of it; built after Phase 1 (VC/mandates), in Phase 3 with the spec compiler and verifier.
 
+
+## ADR-039 — One holder wallet: embedded in the bank app, also a standalone app (owner 2026-12-06)
+**Context.** Credentials (ADR-034 §6: `BankAccountVC`, `MutualFundFolioVC`, `SIPMandateVC`, …) are issued inside the
+mobile bank app's main flows, for example when an account is opened, and must land in the customer's edge wallet. The
+owner: the wallet is embedded in the mobile app but also ships as a standalone APK.
+
+**Decision.**
+1. **One wallet core, two shells.** The holder wallet is the Rust core in `edge/core` (credential store, holder keys,
+   OpenID4VCI client, SD-JWT+KB presentation, trusted-surface signing). Two Tauri shells use it: the **bank app**
+   (`edge/app`, wallet module embedded) and a **standalone wallet app** (same core, wallet screens only). Same code,
+   same checks; no second wallet implementation.
+2. **Issuance in the main flow.** When a bank flow finishes (account opened, MF allotment, SIP registered, mandate
+   e-signed), the issuer creates an OpenID4VCI Credential Offer (pre-authorized code grant). The embedded wallet takes it
+   in-process. The standalone wallet takes it by the `openid-credential-offer://` link or a QR code. Both run the same
+   OpenID4VCI steps: token (pre-authorized code), nonce, proof JWT (`typ: openid4vci-proof+jwt`) signed by a holder key
+   made in the TEE, then the credential.
+3. **A credential is bound to the key of the wallet that received it.** Keys never leave the TEE, so a credential is
+   not copied between the embedded and standalone wallets; moving it means the issuer re-issues it to the other wallet's
+   key (a new offer), and the old one can be revoked through its status-list entry.
+4. **Storage.** Credentials are stored encrypted under a TEE-held key (the simulated TEE until hardware, as today).
+   Disclosures are kept so the holder can choose per claim at presentation time; nothing is shared without a
+   trusted-surface confirmation.
+5. The Android builds of both shells follow `edge/README.md` (Tauri Android); they are not built in this environment
+   (no Android SDK).
+
+**Open.** All of it: built in Phase 1 (embedded) and Phase 2 (standalone shell, deep links), see
+`docs/plan/delegation-platform.md`.
