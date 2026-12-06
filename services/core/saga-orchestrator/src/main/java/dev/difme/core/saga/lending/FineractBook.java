@@ -122,6 +122,31 @@ public final class FineractBook {
         return api.call("POST", "loans/" + loanId + "/transactions?command=chargeOff", b).path("resourceId").asText(null);
     }
 
+    /** New terms for a loan in difficulty (any may be absent): from which instalment, extra instalments, grace, new rate. */
+    public record Restructure(LocalDate from, Integer extraTerms, Integer graceOnPrincipal, Integer graceOnInterest, java.math.BigDecimal newInterestRate,
+                              String comment) {}
+
+    /**
+     * Restructures a loan in Fineract (a reschedule request, then its approval): returns the request id. Fineract checks
+     * the dates and the loan (active, the date an instalment's due date after disbursement).
+     */
+    public String restructure(String loanId, Restructure r, long reasonId, LocalDate today) throws IOException, InterruptedException {
+        ObjectNode b = LendingPolicy.JSON.createObjectNode();
+        b.put("loanId", Long.parseLong(loanId)).put("rescheduleFromDate", D.format(r.from())).put("submittedOnDate", D.format(today))
+                .put("rescheduleReasonId", reasonId).put("dateFormat", "dd MMMM yyyy").put("locale", "en");
+        if (r.comment() != null) b.put("rescheduleReasonComment", r.comment());
+        if (r.extraTerms() != null) b.put("extraTerms", r.extraTerms());
+        if (r.graceOnPrincipal() != null) b.put("graceOnPrincipal", r.graceOnPrincipal());
+        if (r.graceOnInterest() != null) b.put("graceOnInterest", r.graceOnInterest());
+        if (r.newInterestRate() != null) b.put("newInterestRate", r.newInterestRate());
+        String id = api.call("POST", "rescheduleloans", b).path("resourceId").asText(null);
+        if (id == null) throw new IOException("reschedule of loan " + loanId + ": no request id");
+        ObjectNode a = LendingPolicy.JSON.createObjectNode();
+        a.put("approvedOnDate", D.format(today)).put("dateFormat", "dd MMMM yyyy").put("locale", "en");
+        api.call("POST", "rescheduleloans/" + id + "?command=approve", a);
+        return id;
+    }
+
     /** The id of a code value (e.g. a charge-off reason) by code and value name; 0 when either is missing. */
     public static long codeValueId(Api api, String code, String value) throws IOException, InterruptedException {
         if (value == null || value.isBlank()) return 0;

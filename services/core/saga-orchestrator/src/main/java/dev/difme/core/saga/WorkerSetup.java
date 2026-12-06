@@ -23,6 +23,14 @@ public class WorkerSetup {
     /** The Temporal client (null until started): the lending resource queries and signals through it. */
     public WorkflowClient client() { return client; }
 
+    private volatile dev.difme.core.saga.lending.FineractBook.Api fineract;
+    private volatile dev.difme.core.saga.lending.LendingPolicy policy;
+
+    /** Fineract, as the loan activities call it (null until started): the lending resource restructures through it. */
+    public dev.difme.core.saga.lending.FineractBook.Api fineract() { return fineract; }
+
+    public dev.difme.core.saga.lending.LendingPolicy policy() { return policy; }
+
     void start(@Observes StartupEvent ev) {
         WorkflowServiceStubs stubs = WorkflowServiceStubs.newServiceStubs(
                 WorkflowServiceStubsOptions.newBuilder().setTarget(target).build());
@@ -43,6 +51,8 @@ public class WorkerSetup {
         factory.newWorker(dev.difme.core.common.process.LoanActivities.TASK_QUEUE).registerActivitiesImplementations(loans);
         // Portfolio (ADR-025): the daily IRAC / provisioning / collections run over the Fineract book
         var policy = dev.difme.core.saga.lending.LendingPolicy.load();
+        this.policy = policy;
+        this.fineract = loans::call;
         var portfolio = factory.newWorker(dev.difme.core.saga.lending.PortfolioWorkflow.TASK_QUEUE);
         portfolio.registerWorkflowImplementationTypes(dev.difme.core.saga.lending.PortfolioWorkflowImpl.class);
         portfolio.registerActivitiesImplementations(new dev.difme.core.saga.lending.PortfolioActivities(policy,

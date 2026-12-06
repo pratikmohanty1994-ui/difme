@@ -28,11 +28,16 @@ public class PortfolioWorkflowImpl implements PortfolioWorkflow {
         State st = s == null ? new State(Map.of(), Map.of(), 0, null) : s;
         promises.putAll(st.promises());
         assets = st.assets();
+        // the restructurings the run itself saw (a dropped one is done with); others arrived while it ran
+        java.util.Set<String> runRestructured = java.util.Set.copyOf(assets.restructuredOn().keySet());
         last = st.last();
         LocalDate today = LocalDate.ofInstant(java.time.Instant.ofEpochMilli(Workflow.currentTimeMillis()), ZONE);
         PortfolioRun.Output out = act.runDay(today.toString(), new State(st.npaSince(), Map.copyOf(promises), st.provisionHeldMinor(), null, st.coLending(), assets));
         // what was signalled while the run was going is kept for the next one
         for (String id : assets.lossIdentified()) if (!out.assets().writtenOff().containsKey(id)) out = withAssets(out, out.assets().withLoss(id));
+        for (var e : assets.restructuredOn().entrySet())
+            if (!out.assets().restructuredOn().containsKey(e.getKey()) && !runRestructured.contains(e.getKey()))
+                out = withAssets(out, out.assets().withRestructured(e.getKey(), e.getValue()));
         assets = out.assets();
         last = out;
         CoLendingRun.State coLending = out.coLending() == null ? st.coLending() : out.coLending().state();
@@ -90,6 +95,11 @@ public class PortfolioWorkflowImpl implements PortfolioWorkflow {
     @Override
     public void identifyLoss(String loanId) {
         assets = assets.withLoss(loanId);
+    }
+
+    @Override
+    public void restructured(String loanId, String date) {
+        assets = assets.withRestructured(loanId, date);
     }
 
     private static PortfolioRun.Output withAssets(PortfolioRun.Output o, AssetState a) {

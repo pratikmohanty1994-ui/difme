@@ -71,12 +71,20 @@ public final class PortfolioRun {
         // first pass: account-level, to find NPA borrowers
         Map<String, Irac.Loan> loans = new HashMap<>();
         Set<String> npaBorrowers = new HashSet<>();
+        Map<String, String> restructured = new HashMap<>();
         for (Irac.Loan l0 : in.loans()) {
             String s = in.npaSince().get(l0.id());
+            LocalDate npaSince = s == null ? l0.npaSince() : LocalDate.parse(s);
+            String r = in.assets().restructuredOn().get(l0.id());
+            if (r != null && today.isBefore(LocalDate.parse(r).plusMonths(p.restructuring().specifiedPeriodMonths()))) {
+                // restructured, in its specified period: an NPA, aged from its NPA date (or the restructuring, if it was standard)
+                restructured.put(l0.id(), r);
+                if (npaSince == null || npaSince.isAfter(LocalDate.parse(r))) npaSince = LocalDate.parse(r);
+            }
             Irac.Loan l = new Irac.Loan(l0.id(), l0.borrower(), l0.outstandingMinor(), l0.securityValueMinor(), l0.dpd(),
-                    s == null ? l0.npaSince() : LocalDate.parse(s), l0.identifiedLoss() || in.assets().lossIdentified().contains(l0.id()), l0.chargedOff());
+                    npaSince, l0.identifiedLoss() || in.assets().lossIdentified().contains(l0.id()), l0.chargedOff());
             loans.put(l.id(), l);
-            if (irac.classify(l, today).asset().npa()) npaBorrowers.add(l.borrower());
+            if (irac.classify(l, today, restructured.containsKey(l.id())).asset().npa()) npaBorrowers.add(l.borrower());
         }
         List<Irac.Result> results = new ArrayList<>();
         List<Collections.Case> cases = new ArrayList<>();
@@ -86,7 +94,7 @@ public final class PortfolioRun {
         Map<String, Long> writtenOff = new HashMap<>();
         for (Irac.Loan l0 : in.loans()) {
             Irac.Loan l = loans.get(l0.id());
-            Irac.Result r = irac.classify(l, today, p.irac().borrowerLevel() && npaBorrowers.contains(l.borrower()));
+            Irac.Result r = irac.classify(l, today, restructured.containsKey(l.id()) || p.irac().borrowerLevel() && npaBorrowers.contains(l.borrower()));
             results.add(r);
             if (r.npaSince() != null) since.put(r.id(), r.npaSince().toString());
             if (l.chargedOff()) {
@@ -113,7 +121,8 @@ public final class PortfolioRun {
         long held = Math.max(0, in.provisionHeldMinor() - used);
         var loss = new java.util.HashSet<>(in.assets().lossIdentified());
         loss.removeAll(writtenOff.keySet());   // done with once written off
-        AssetState assets = new AssetState(loss, writtenOff, in.assets().restructuredOn());
+        // a restructuring past its specified period, or of a loan no longer in the book, is done with
+        AssetState assets = new AssetState(loss, writtenOff, restructured);
         return new Output(today, results, cases, since, required, required - held, gnpa, book, null, List.copyOf(chargeOffs), recovered, assets);
     }
 }

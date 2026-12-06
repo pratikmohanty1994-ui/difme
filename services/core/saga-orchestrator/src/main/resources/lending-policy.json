@@ -23,6 +23,8 @@
   },
   "_writeOff": "asset classes charged off in Fineract and written off against their provision (LOSS always; DOUBTFUL_3 for a technical write-off), and the ChargeOffReasons value",
   "writeOff": { "assets": ["LOSS"], "reason": "LOSS_ASSET" },
+  "_restructuring": "RBI Prudential Framework (2019): a restructured loan is an NPA from its restructuring and not upgraded before the specified period ends; the LoanRescheduleReason value Fineract records",
+  "restructuring": { "specifiedPeriodMonths": 12, "reason": "FINANCIAL_DIFFICULTY" },
   "gl": { "provisionExpense": 0, "provisionReserve": 0, "officeId": 1, "coLendingClearing": 0, "partnerPayable": 0, "escrowBank": 0, "writtenOff": 0, "recoveryIncome": 0 },
   "_glCodes": "GL accounts by Fineract GL code (made by the fineract-service-users job); an id in gl wins",
   "glCodes": { "provisionExpense": "DIFME-PROV-EXP", "provisionReserve": "DIFME-PROV-RES", "coLendingClearing": "DIFME-CLM-CLEAR", "partnerPayable": "DIFME-CLM-PAYABLE", "escrowBank": "DIFME-CLM-ESCROW", "writtenOff": "DIFME-LOAN-WO", "recoveryIncome": "DIFME-WO-RECOV" }

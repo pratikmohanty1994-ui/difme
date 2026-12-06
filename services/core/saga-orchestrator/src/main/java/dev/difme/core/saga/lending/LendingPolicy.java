@@ -10,18 +10,33 @@ import java.util.Map;
  * The lending policy (ADR-025) as data: IRAC thresholds and provisioning rates, co-lending limits, collection actions
  * and the GL accounts provisioning and co-lending post to. Loaded from {@code lending-policy.json} (classpath, or LENDING_POLICY).
  */
-public record LendingPolicy(Irac irac, CoLendingRules coLending, CollectionRules collections, Gl gl, Map<String, String> glCodes, WriteOff writeOff) {
+public record LendingPolicy(Irac irac, CoLendingRules coLending, CollectionRules collections, Gl gl, Map<String, String> glCodes, WriteOff writeOff,
+                            Restructuring restructuring) {
     public LendingPolicy {
         glCodes = glCodes == null ? Map.of() : glCodes;
         writeOff = writeOff == null ? WriteOff.DEFAULT : writeOff;
+        restructuring = restructuring == null ? Restructuring.DEFAULT : restructuring;
+    }
+
+    public LendingPolicy(Irac irac, CoLendingRules coLending, CollectionRules collections, Gl gl, Map<String, String> glCodes, WriteOff writeOff) {
+        this(irac, coLending, collections, gl, glCodes, writeOff, null);
     }
 
     public LendingPolicy(Irac irac, CoLendingRules coLending, CollectionRules collections, Gl gl, Map<String, String> glCodes) {
-        this(irac, coLending, collections, gl, glCodes, null);
+        this(irac, coLending, collections, gl, glCodes, null, null);
     }
 
     public LendingPolicy(Irac irac, CoLendingRules coLending, CollectionRules collections, Gl gl) {
-        this(irac, coLending, collections, gl, null, null);
+        this(irac, coLending, collections, gl, null, null, null);
+    }
+
+    /**
+     * RBI's rule for restructured loans (Prudential Framework for Resolution of Stressed Assets, 2019): a loan is an NPA
+     * from its restructuring (an NPA keeps its NPA date) and is not upgraded before the specified period of satisfactory
+     * performance ends; {@code reason} is a value of Fineract's LoanRescheduleReason code.
+     */
+    public record Restructuring(int specifiedPeriodMonths, String reason) {
+        static final Restructuring DEFAULT = new Restructuring(12, null);
     }
 
     /**
@@ -48,7 +63,7 @@ public record LendingPolicy(Irac irac, CoLendingRules coLending, CollectionRules
         return new LendingPolicy(irac, coLending, collections, new Gl(id.applyAsLong("provisionExpense", gl.provisionExpense()),
                 id.applyAsLong("provisionReserve", gl.provisionReserve()), gl.officeId(), id.applyAsLong("coLendingClearing", gl.coLendingClearing()),
                 id.applyAsLong("partnerPayable", gl.partnerPayable()), id.applyAsLong("escrowBank", gl.escrowBank()),
-                id.applyAsLong("writtenOff", gl.writtenOff()), id.applyAsLong("recoveryIncome", gl.recoveryIncome())), glCodes, writeOff);
+                id.applyAsLong("writtenOff", gl.writtenOff()), id.applyAsLong("recoveryIncome", gl.recoveryIncome())), glCodes, writeOff, restructuring);
     }
 
     public record Irac(int sma0MaxDpd, int sma1MaxDpd, int sma2MaxDpd, int substandardMaxMonths, int doubtful1MaxMonths, int doubtful2MaxMonths,
@@ -120,6 +135,7 @@ public record LendingPolicy(Irac irac, CoLendingRules coLending, CollectionRules
             int v = provisionBps(k);
             if (v < 0 || v > 10_000) throw new IllegalStateException("lending policy: rate " + k + " out of range");
         }
+        if (restructuring.specifiedPeriodMonths() < 12) throw new IllegalStateException("lending policy: restructuring period under 12 months");
         for (String a : writeOff.assets())
             if (!a.equals("LOSS") && !a.equals("DOUBTFUL_3")) throw new IllegalStateException("lending policy: write-off of " + a + " (LOSS or DOUBTFUL_3 only)");
         if (coLending.minOriginatorShareBps() <= 0 || coLending.minOriginatorShareBps() >= 10_000)

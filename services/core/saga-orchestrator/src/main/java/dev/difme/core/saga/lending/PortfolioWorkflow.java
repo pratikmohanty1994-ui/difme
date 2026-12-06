@@ -41,6 +41,9 @@ public interface PortfolioWorkflow {
     /** A loan identified as loss (officers, auditor, RBI inspection): LOSS from the next run, charged off per the policy. */
     @SignalMethod void identifyLoss(String loanId);
 
+    /** A loan restructured in Fineract on that date (yyyy-MM-dd): an NPA through the policy's specified period. */
+    @SignalMethod void restructured(String loanId, String date);
+
     @QueryMethod PortfolioRun.Output last();
 
     /** A transfer submitted to cmd-svc: its payment id (null when not submitted) and status. */
