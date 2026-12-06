@@ -495,7 +495,10 @@ func (n *Network) viaIssuer(t *Txn, key string, req *iso8583.Message, mti, pan s
 		if mti == "0200" {
 			// Field 55 (card-present chip): card-issuer verifies the TC/ARQC before posting and refuses it otherwise.
 			if err := n.Issuer.Clear(ctx, id, amount, wire.Get(req, 55)); err != nil {
-				_ = n.Issuer.Reverse(ctx, id)
+				slog.Warn("clearing at the issuer failed: reversing", "auth", id, "err", err)
+				if rerr := n.Issuer.Reverse(ctx, id); rerr != nil {
+					slog.Warn("reversal at the issuer failed", "auth", id, "err", rerr)
+				}
 				code := IssuerDown
 				if errors.Is(err, ErrIssuerRefused) {
 					code = "05" // refused by the issuer (e.g. chip cryptogram does not verify), not unavailable

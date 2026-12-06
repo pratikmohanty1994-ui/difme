@@ -213,9 +213,26 @@ public final class PosSim {
 
     // ---- plumbing ----
 
+    /**
+     * The device module's key exchange key. Checked here: a missing one used to reach the issuer's module as an empty
+     * publicKey and come back as an opaque 500 (cluster run 2026-12-06, the device module restarting or not yet
+     * admitted by the waypoint). A few tries cover a module that is still starting.
+     */
     String devicePublicKey() throws Exception {
-        HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create(device + "/v1/certs/kex-rsa")).timeout(Duration.ofSeconds(10)).build(), HttpResponse.BodyHandlers.ofString());
-        return HsmServer.parse(r.body()).get("x5c");
+        String last = "";
+        for (int i = 0; i < 5; i++) {
+            if (i > 0) Thread.sleep(2000);
+            try {
+                HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create(device + "/v1/certs/kex-rsa")).timeout(Duration.ofSeconds(10)).build(),
+                        HttpResponse.BodyHandlers.ofString());
+                String x5c = r.statusCode() == 200 ? HsmServer.parse(r.body()).get("x5c") : null;
+                if (x5c != null && !x5c.isBlank()) return x5c;
+                last = "HTTP " + r.statusCode() + " " + r.body().substring(0, Math.min(120, r.body().length()));
+            } catch (java.io.IOException e) {
+                last = e.toString();
+            }
+        }
+        throw new IllegalStateException("device module key exchange key unavailable: " + last);
     }
 
     Map<String, String> hsm(String base, String path, String... kv) throws Exception {

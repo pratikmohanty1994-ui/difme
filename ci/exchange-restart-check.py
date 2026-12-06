@@ -122,6 +122,8 @@ try:
                  "feeMinor": 20000, "maxPriceMinor": 1900000})
     check("new auction ids continue after the restored ones", s == 202 and o2["auctionId"] > aid)
 finally:
+    if mid is not None:
+        call("POST", f"/fr01-buy/mandates/{mid}/status", {"status": "REVOKED"})   # no stale standing bids for later checks
     stop(p)
 print(f"{sum(checks)}/{len(checks)} checks passed")
 sys.exit(0 if all(checks) else 1)

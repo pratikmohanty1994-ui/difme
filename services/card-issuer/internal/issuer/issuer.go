@@ -683,6 +683,15 @@ func (i *Issuer) ClearPresentment(ctx context.Context, authID string, amountMino
 			return a, err
 		}
 		if err := i.ledger.Withdraw(ctx, c.Account, amountMinor, "card "+c.MaskedPAN+" "+a.Merchant); err != nil {
+			// the hold is already released: put it back, so the authorisation stays HELD with its funds and a reversal
+			// releases it again instead of failing on a hold that no longer exists
+			if ref, herr := i.ledger.Hold(ctx, c.Account, a.AmountMinor, "card auth "+a.ID); herr == nil {
+				a.HoldRef = ref
+				_ = i.store.PutAuth(ctx, a)
+			} else {
+				slog.Error("clearing: withdrawal failed and the hold could not be restored", "auth", a.ID, "err", herr)
+			}
+			slog.Warn("clearing: withdrawal failed", "auth", a.ID, "card", c.ID, "err", err)
 			return a, err
 		}
 	case Credit:

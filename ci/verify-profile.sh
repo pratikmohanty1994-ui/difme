@@ -354,6 +354,10 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
     kubectl -n rails logs deploy/hsm --tail=400 2>/dev/null | grep -E "key (imk-dcvv|zpk) " | sed 's/^/  card-present: /' | cut -c1-200
     kubectl -n card-network logs deploy/hsm-network --tail=400 2>/dev/null | grep -E "key (zpk-acq|zpk-iss|cvk|zmk-iss)|imported" | tail -6 | sed 's/^/  network: /' | cut -c1-200
     kubectl -n card-network logs deploy/scheme-sim --tail=400 2>/dev/null | grep -iE "issuer key" | tail -3 | sed 's/^/  network: /' | cut -c1-200
+    # why a capture came back 91 with a valid ARPC: the network's clear call to the issuer and the issuer's own reason
+    kubectl -n card-network logs deploy/scheme-sim --since=10m 2>/dev/null | grep -E "clearing at the issuer|reversal at the issuer" | tail -4 | sed 's/^/  network: /' | cut -c1-400
+    kubectl -n rails logs deploy/card-issuer --since=10m 2>/dev/null | grep -E "clearing" | tail -4 | sed 's/^/  card-issuer: /' | cut -c1-400
+    kubectl -n merchant logs deploy/hsm-possim --tail=40 2>/dev/null | grep -iE "error|released|start" | tail -3 | sed 's/^/  pos-sim module: /' | cut -c1-200
     kill $cp1 $cp2 2>/dev/null
   fi
   # D3 (d/e): a cross-bank payment through the Mojaloop switch to the other bank.
@@ -510,6 +514,10 @@ if [ "$rc" -eq 0 ] && kubectl -n core-platform get deploy exchange-svc -o yaml 2
     kubectl -n core-platform rollout restart deploy/exchange-svc >/dev/null && kubectl -n core-platform rollout status deploy/exchange-svc --timeout=180s >/dev/null 2>&1
     got=$(kubectl get --raw "$ex/fr01-buy/mandates/$mid" 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("mandateId",""))' 2>/dev/null)
     [ "$got" = "$mid" ] && echo "  mandate $mid survived the restart: ok" || echo "  mandate $mid NOT found after the restart"
+    # revoke it: an active standing mandate bids in every later auction on this cluster (the next pass's live buy)
+    kubectl -n core-platform port-forward svc/exchange-svc 18089:8089 >/dev/null 2>&1 & pf=$!; sleep 3
+    curl -s -m 20 -o /dev/null -X POST -H 'Content-Type: application/json' "localhost:18089/v1/exchange/fr01-buy/mandates/$mid/status" -d '{"status":"REVOKED"}'
+    kill $pf 2>/dev/null
     kubectl -n core-platform logs deploy/exchange-svc --tail=200 2>/dev/null | grep -E "state restored|state store|cannot load" | tail -2 | cut -c1-200
   else
     echo "  could not register a mandate"

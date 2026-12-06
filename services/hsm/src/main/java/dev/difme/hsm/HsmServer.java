@@ -258,6 +258,7 @@ public final class HsmServer {
             case "/v1/keys/export" -> {
                 String label = in.get("key");
                 if (label == null || !exportable.contains(label)) throw new IllegalArgumentException("key not exportable");
+                if (in.get("publicKey") == null || in.get("publicKey").isBlank()) throw new IllegalArgumentException("publicKey missing");
                 SecureDESKey k = keys.des(label, in.getOrDefault("type", SMAdapter.TYPE_ZMK));
                 out.put("wrapped", ISOUtil.hexString(hsm.difme().exportDesKey(k, java.util.Base64.getDecoder().decode(in.get("publicKey")))));
                 out.put("kcv", ISOUtil.hexString(k.getKeyCheckValue()));

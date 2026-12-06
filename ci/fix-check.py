@@ -159,6 +159,7 @@ def main():
         print(f"  fix: could not widen the window -> {st}")
         return 1
     f = None
+    mandate = None
     try:
         st, m = http("POST", f"{ex}/fr01-buy/mandates", {"partnerRef": ref, "limitMinor": 5000000, "maxPerOrderMinor": 2000000,
                                                           "minYieldPct": 4, "depositMinor": 1440000, "budgetTotalMinor": 4000000,
@@ -226,6 +227,8 @@ def main():
     finally:
         if f:
             f.close()
+        if mandate is not None:   # left active it bids in every later auction on this cluster (live buy, hub pass)
+            http("POST", f"{ex}/fr01-buy/mandates/{mandate}/status", {"status": "REVOKED"})
         st, _ = http("PUT", f"{ex}/fr01-buy/settings", {"settings": old, "by": "fix-check"})
         print(f"  fix: settings restored ({st})")
         if fails:

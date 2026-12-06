@@ -87,7 +87,7 @@ def run(attempt):
         # the settlement, escrow, merchant and partner accounts in Fineract): allow for that cold path
         e = call("POST", f"/auctions/{aid}/execute", {"merchantId": "m-smoke"}, timeout=90)
         if not e.get("fulfilled"):
-            raise RuntimeError(f"not bought: {json.dumps(e)[:200]}")
+            raise RuntimeError(f"not bought: {json.dumps(e)[:800]}")
         step(f"bought by node {e['boughtBy']}, escrow {e['escrow']['state']}")
         # ADR-018 (2026-12-05/06): B is a pre-authorisation on the buyer's card; the hub's merchant charges the partner's
         # card as a sale (presented with the approval), so the buyer's is presented at once (0220 completion) and B waits

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 )
 
@@ -178,6 +179,9 @@ func Handler(i *Issuer) http.Handler {
 			return
 		}
 		a, err := i.ClearPresentment(r.Context(), r.PathValue("id"), q.AmountMinor, q.ICC)
+		if err != nil {
+			slog.Warn("clearing refused or failed", "auth", r.PathValue("id"), "err", err)
+		}
 		reply(w, 200, a, err)
 	})
 	// a zero-amount extension of a pre-authorisation: responseCode 00 with the new validUntil, or the decline code

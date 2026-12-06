@@ -242,6 +242,18 @@ def partner_stage(o, api, psp, br, fails):
 
 
 def partner_buy_stage(o, api, psp, br, fails):
+    made = []
+    try:
+        _partner_buy(o, api, psp, br, fails, made)
+    finally:
+        # left active, the standing mandate bids in every later auction on this cluster: the hub pass's live buy was won by
+        # a stale partner and declined (59)
+        ex = o.exchange.rstrip("/") + "/v1/exchange"
+        for mid in made:
+            call("POST", f"{ex}/fr01-buy/mandates/{mid}/status", {"status": "REVOKED"})
+
+
+def _partner_buy(o, api, psp, br, fails, made):
     """ADR-030 6b / ADR-031 end to end: a buying partner's standing mandate at OME, its own agent at the agent PSP with an
     autonomous mandate approved once; ShopBot's intent is awarded, OME carries it out with the shopper's address, and
     the winning partner's agent supplies the credential OME charges (network token through PH-EE and Hyperswitch)."""
@@ -251,6 +263,8 @@ def partner_buy_stage(o, api, psp, br, fails):
     code, m = call("POST", f"{ex}/fr01-buy/mandates", {"partnerRef": ref, "limitMinor": 1600000, "maxPerOrderMinor": 1600000, "minYieldPct": 2,
                                                         "depositMinor": 1200000, "budgetTotalMinor": 1600000, "merchantCount": 2, "goodsCount": 5,
                                                         "validityDays": 5, "cardJurisdiction": "IN_DOMESTIC_AFA"})
+    if code in (200, 201) and m.get("mandateId") is not None:
+        made.append(m["mandateId"])
     code2, ms = call("GET", f"{ex}/fr01-buy/mandates/{m.get('mandateId')}") if code in (200, 201) else (code, m)
     node = ms.get("nodeRef")
     print(f"  partner buy: standing mandate at OME {m.get('mandateId')} -> partner node {node} (HTTP {code}/{code2})")
