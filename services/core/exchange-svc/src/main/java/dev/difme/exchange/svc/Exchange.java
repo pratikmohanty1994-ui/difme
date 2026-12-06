@@ -109,6 +109,11 @@ public class Exchange {
     @ConfigProperty(name = "difme.exchange.card-hold.validity-ms", defaultValue = "2592000000") long cardHoldValidityMs;
     /** A hold is extended this long before it would lapse while the dispute window is still open. */
     @ConfigProperty(name = "difme.exchange.card-hold.extend-margin-ms", defaultValue = "172800000") long cardHoldExtendMarginMs;
+    /**
+     * How long a Visa issuer keeps the buyer's authorisation (re-authorised before it lapses): India domestic
+     * card-absent, 2 days for a PAN, 4 for a token (Visa Core Rules, public edition 24 Oct 2026, Table 5-12).
+     */
+    @ConfigProperty(name = "difme.exchange.card-hold.visa-validity-ms", defaultValue = "172800000") long cardHoldVisaValidityMs;
     /** How often the escrow pass runs (extend, capture, pay out); 0: only on demand (POST /v1/exchange/escrow/run). */
     @ConfigProperty(name = "difme.exchange.card-hold.tick-ms", defaultValue = "60000") long cardHoldTickMs;
 
@@ -325,6 +330,7 @@ public class Exchange {
     @PostConstruct
     void start() {
         rails.cardHolds.validity(cardHoldValidityMs);
+        rails.cardHolds.reauthValidity(cardHoldVisaValidityMs);
         if (cardHoldTickMs > 0) {
             var ticker = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(
                     t -> Thread.ofPlatform().daemon().name("escrow-card-holds").unstarted(t));
@@ -1528,12 +1534,21 @@ public class Exchange {
             saveAuction(id);
             return;
         }
-        if (card.authorised() && nowMs >= card.validUntilMs() - cardHoldExtendMarginMs) {
+        long margin = Math.min(cardHoldExtendMarginMs, rails.cardHolds.validityMs() / 2);
+        if (card.authorised() && nowMs > card.validUntilMs()) {               // missed its renewal: the issuer released it
+            capture(id, cardId, escrow, nowMs, true, done);
+            return;
+        }
+        if (card.authorised() && nowMs >= card.validUntilMs() - margin) {
+            boolean visa = rails.cardHolds.reauthorises();
             var x = rails.cardHolds.extend(cardId, nowMs);
-            done.add(new EscrowStep(id, "extend", x.code(), x.detail()));
-            evidence(id, "card hold extension", Map.of("approved", x.approved(), "code", x.code(), "extensions", x.extensions(),
-                    "validUntilMs", x.validUntilMs()));
-            if (!x.approved()) capture(id, cardId, escrow, nowMs, true, done);   // owner: capture early, keep it in escrow
+            done.add(new EscrowStep(id, visa ? "reauthorise" : "extend", x.code(), x.detail()));
+            evidence(id, visa ? "card hold re-authorised" : "card hold extension", Map.of("approved", x.approved(), "code", x.code(),
+                    "extensions", x.extensions(), "validUntilMs", x.validUntilMs(), "networkRef", x.ref()));
+            // Mastercard, extension declined: capture early, keep it in escrow (owner). Visa, re-authorisation declined:
+            // no capture before the goods are presented (Core Rules 1.5.6.1); the old hold stands and the next pass tries
+            // again until it lapses, which is then an operator case.
+            if (!x.approved() && !visa) capture(id, cardId, escrow, nowMs, true, done);
             else saveAuction(id);
         }
         card = rails.cardHolds.get(cardId);

@@ -419,6 +419,61 @@ class ExchangeResourceTest {
         org.junit.jupiter.api.Assertions.assertEquals("51", exchange.rails().cardHolds.get("escrow-auction-" + id2).code());
     }
 
+    /**
+     * ADR-018, Visa: no zero-amount extension, so a buyer's hold about to lapse before the merchant presents is
+     * re-authorised for the full amount under a new network id and the replaced authorisation reversed; a declined
+     * re-authorisation captures nothing before presentment (the old hold stands); the presentment captures the live one.
+     */
+    @Test
+    void visaHoldIsReauthorisedBeforeItLapsesAndCapturedAtPresentment() throws Exception {
+        var card = exchange.rails().buyerCard;
+        exchange.rails().checkout.presentLater(true);
+        card.visa(true);
+        try {
+            long id = given().contentType(ContentType.JSON).body(intent(900, 9_500_000))
+                    .post("/v1/exchange/fr01-buy/intents").then().statusCode(202).extract().jsonPath().getLong("auctionId");
+            expect(place(id, bid(74, 400_000, 95, 5_000, 6_000_000)), 202, null);
+            long deadline = System.currentTimeMillis() + 10_000;
+            while (System.currentTimeMillis() < deadline && given().get("/v1/exchange/auctions/" + id).jsonPath().get("award") == null) {
+                Thread.sleep(20);
+            }
+            given().contentType(ContentType.JSON).body("{\"merchantId\": \"m-9\"}")
+                    .post("/v1/exchange/auctions/" + id + "/execute").then().statusCode(200).body("fulfilled", equalTo(true));
+            String cardId = "escrow-auction-" + id;
+            var held = exchange.rails().cardHolds.get(cardId);
+            org.junit.jupiter.api.Assertions.assertEquals(172_800_000L, held.validUntilMs() - held.createdAtMs());   // 2 days
+            long t1 = held.validUntilMs() - 3_600_000L;
+            var steps = exchange.escrowPass(t1);
+            org.junit.jupiter.api.Assertions.assertTrue(steps.stream().anyMatch(st -> st.auctionId() == id
+                    && st.action().equals("reauthorise") && st.code().equals("00")), steps.toString());
+            var renewed = exchange.rails().cardHolds.get(cardId);
+            org.junit.jupiter.api.Assertions.assertEquals(cardId + "~1", renewed.ref());
+            org.junit.jupiter.api.Assertions.assertEquals(t1 + 172_800_000L, renewed.validUntilMs());
+            org.junit.jupiter.api.Assertions.assertTrue(card.steps().containsAll(java.util.List.of("reauth " + cardId + "~1", "void " + cardId)),
+                    card.steps().toString());
+            // the issuer declines the next re-authorisation: nothing is captured before presentment
+            card.declineExtensions(true);
+            try {
+                steps = exchange.escrowPass(renewed.validUntilMs() - 3_600_000L);
+            } finally {
+                card.declineExtensions(false);
+            }
+            org.junit.jupiter.api.Assertions.assertTrue(steps.stream().anyMatch(st -> st.auctionId() == id
+                    && st.action().equals("reauthorise") && st.code().equals("05")), steps.toString());
+            org.junit.jupiter.api.Assertions.assertTrue(steps.stream().noneMatch(st -> st.auctionId() == id && st.action().startsWith("capture")));
+            var still = exchange.rails().cardHolds.get(cardId);
+            org.junit.jupiter.api.Assertions.assertTrue(still.authorised());
+            org.junit.jupiter.api.Assertions.assertEquals(cardId + "~1", still.ref());
+            // the merchant presents: the live authorisation is captured
+            given().post("/v1/exchange/auctions/" + id + "/presentment").then().statusCode(200).body("action", equalTo("capture"));
+            org.junit.jupiter.api.Assertions.assertTrue(card.steps().contains("capture " + cardId + "~1"), card.steps().toString());
+            org.junit.jupiter.api.Assertions.assertEquals(8_500_000, exchange.rails().cardHolds.get(cardId).capturedMinor());
+        } finally {
+            card.visa(false);
+            exchange.rails().checkout.presentLater(false);
+        }
+    }
+
     /** FR-01 return: two-leg refund inside the window; the partner keeps only the yield on what was kept. */
     @Test
     void halfReturnRefundsTheBuyerAndVoidsHalfTheYield() throws Exception {

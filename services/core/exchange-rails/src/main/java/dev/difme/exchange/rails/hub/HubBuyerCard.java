@@ -35,6 +35,9 @@ public final class HubBuyerCard implements CardHolds.Card {
         return answer(hub.holdCard(holdId + ":capture", holdId, "capture", amountMinor, card, null), "CAPTURED");
     }
 
+    /** Visa (BIN 4…): no zero-amount extension, so the hold is re-authorised (a new DifmeCardHold preauth) instead. */
+    @Override public boolean zeroAmountExtension() { return card.pan() == null || !card.pan().startsWith("4"); }
+
     @Override public Answer voidHold(String holdId, String reason) {
         return answer(hub.holdCard(holdId + ":void", holdId, "void", 0, card, reason), "VOIDED");
     }

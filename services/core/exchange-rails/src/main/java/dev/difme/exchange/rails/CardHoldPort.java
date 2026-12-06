@@ -15,17 +15,28 @@ public interface CardHoldPort {
 
     /**
      * code: the network's answer to the last step ("00" approved; a declined extension leaves the state AUTHORISED).
-     * validUntilMs: when the issuer lets the hold lapse unless extended.
+     * validUntilMs: when the issuer lets the hold lapse unless extended. networkRef: the authorisation the network holds
+     * now (null: holdId) — a Visa hold is kept alive by re-authorising, which is a new authorisation.
      */
     record CardHold(String holdId, String buyer, long amountMinor, long capturedMinor, State state, long createdAtMs,
-                    long validUntilMs, int extensions, String code, String detail) {
+                    long validUntilMs, int extensions, String code, String detail, String networkRef) {
+        public CardHold(String holdId, String buyer, long amountMinor, long capturedMinor, State state, long createdAtMs,
+                        long validUntilMs, int extensions, String code, String detail) {
+            this(holdId, buyer, amountMinor, capturedMinor, state, createdAtMs, validUntilMs, extensions, code, detail, null);
+        }
         public boolean authorised() { return state == State.AUTHORISED; }
+        /** The network's id for the live authorisation. */
+        public String ref() { return networkRef == null ? holdId : networkRef; }
         public boolean approved() { return "00".equals(code); }
     }
 
     CardHold preAuth(String holdId, String buyer, long amountMinor, long nowMs);
 
-    /** A zero-amount pre-authorisation naming the original: the issuer restarts the hold's validity, or declines. */
+    /**
+     * Keeps a hold alive: a zero-amount pre-authorisation naming the original (Mastercard), after which the issuer
+     * restarts the validity or declines; or, on a scheme without one (Visa), a re-authorisation for the full amount and,
+     * once approved, the reversal of the authorisation it replaces. A declined step leaves the hold as it was.
+     */
     CardHold extend(String holdId, long nowMs);
 
     /** Takes up to the held amount (a completion); the rest of the hold is released by the issuer. */

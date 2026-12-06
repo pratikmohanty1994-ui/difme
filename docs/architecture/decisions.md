@@ -277,8 +277,18 @@ Source documents: DIFME PRD/FRD v1.0 and DiscountAI E2E Architecture v4.1. The f
   - **The zero-amount extension** stays for the time between purchase and a later presentment (Mastercard's
     preauthorisation, 30 days, which a further preauthorisation for the same transaction extends; per the 2021 public
     Transaction Processing Rules, the current edition not yet checked). With an early capture on a declined extension it
-    is not Visa-compliant before shipment; for Visa a lapsing hold should be released and re-authorised for the full
-    amount (not built yet).
+    is not Visa-compliant before shipment, so a Visa card is handled apart (below).
+  - **Visa: re-authorise, never capture before presentment (built 2026-12-06).** Visa has no zero-amount extension for
+    this category (public Core Rules, 24 Oct 2026: extended authorisation in India is MCC 6300 only; an incremental does
+    not extend the timeframe), and its India domestic card-absent authorisation holds 2 days for a PAN, 4 for a token
+    (Table 5-12; `difme.exchange.card-hold.visa-validity-ms`, default 2 days). A Visa hold (BIN 4…) about to lapse
+    before the merchant presents is re-authorised for the full B under a new network id (`escrow-auction-{id}~n`, a new
+    DifmeCardHold preauth) and the authorisation it replaces is reversed; the renewal margin is the smaller of the
+    configured margin and half the validity. A declined re-authorisation captures nothing (no deposit before the goods
+    are shipped, §1.5.6.1); the old hold stands and the next pass tries again. A hold that lapsed anyway is released by
+    the issuer and becomes an operator case, as before. The presentment captures whichever authorisation is live.
+    Not done: the merchant-initiated "reauthorisation" indicator and the original transaction's id on the message —
+    the simulated scheme does not read them, and Hyperswitch has no field for them without another patch.
 
 ## ADR-019 — Temporal persists on the shared platform Postgres (owner-approved 2026-11-18)
 - **Why:** Temporal's visibility schema creates multi-column GIN indexes. YugabyteDB's `ybgin` doesn't support them (found live), and Temporal doesn't officially support YugabyteDB.
