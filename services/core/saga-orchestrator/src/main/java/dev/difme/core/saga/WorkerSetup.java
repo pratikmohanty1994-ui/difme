@@ -18,6 +18,7 @@ public class WorkerSetup {
     @ConfigProperty(name = "difme.temporal.target") String target;
     @ConfigProperty(name = "difme.temporal.namespace") String namespace;
     private WorkerFactory factory;
+    private dev.difme.core.saga.lending.LoanEventsConsumer loanEvents;
     private volatile WorkflowClient client;
 
     /** The Temporal client (null until started): the lending resource queries and signals through it. */
@@ -56,8 +57,14 @@ public class WorkerSetup {
         var portfolio = factory.newWorker(dev.difme.core.saga.lending.PortfolioWorkflow.TASK_QUEUE);
         portfolio.registerWorkflowImplementationTypes(dev.difme.core.saga.lending.PortfolioWorkflowImpl.class);
         portfolio.registerActivitiesImplementations(new dev.difme.core.saga.lending.PortfolioActivities(policy,
-                loans::call, env.getOrDefault("LOAN_CURRENCY", "INR")));   // also the co-lending pay-out (Settlement)
+                loans::call, env.getOrDefault("LOAN_CURRENCY", "INR")));   // also the co-lending pay-out (Settlement) and Refresh
         factory.start();
+        // Fineract's loan events (ADR-025): changed loans refresh the collections queue between daily runs
+        String kafka = env.get("KAFKA_BOOTSTRAP");
+        if (kafka != null && !kafka.isBlank()) {
+            loanEvents = new dev.difme.core.saga.lending.LoanEventsConsumer(kafka, env.getOrDefault("LOAN_EVENTS_TOPIC", "fineract.loan-events.v1"), this::client);
+            Thread.ofPlatform().daemon().name("loan-events").start(loanEvents);
+        }
         if (Boolean.parseBoolean(env.getOrDefault("LENDING_PORTFOLIO_RUN", "true"))) {
             try { // one run per namespace: an existing one is left alone
                 WorkflowClient.start(client.newWorkflowStub(dev.difme.core.saga.lending.PortfolioWorkflow.class, io.temporal.client.WorkflowOptions.newBuilder()
@@ -70,6 +77,7 @@ public class WorkerSetup {
     }
 
     void stop(@Observes ShutdownEvent ev) {
+        if (loanEvents != null) loanEvents.stop();
         if (factory != null) factory.shutdown();
     }
 }

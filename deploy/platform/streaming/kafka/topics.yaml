@@ -62,3 +62,10 @@ apiVersion: kafka.strimzi.io/v1beta2
 kind: KafkaTopic
 metadata: { name: fraud-cep.payments.replay, labels: { strimzi.io/cluster: difme } }
 spec: { partitions: 3, replicas: 1, config: { retention.ms: "86400000" } }
+---
+# Fineract's external business events (ADR-025): Avro MessageV1, keyed by the loan id; read by saga-orchestrator to
+# refresh the collections queue. A week is enough: the daily portfolio run reads the whole book anyway.
+apiVersion: kafka.strimzi.io/v1beta2
+kind: KafkaTopic
+metadata: { name: fineract.loan-events.v1, labels: { strimzi.io/cluster: difme } }
+spec: { partitions: 6, replicas: 1, config: { retention.ms: "604800000" } }

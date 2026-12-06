@@ -19,6 +19,9 @@ public class PortfolioWorkflowImpl implements PortfolioWorkflow {
             .setStartToCloseTimeout(Duration.ofMinutes(5)).setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(10).build()).build());
     private PortfolioRun.Output last;
     private AssetState assets = AssetState.EMPTY;
+    private final java.util.Set<String> changed = new java.util.TreeSet<>();
+    private final Refresh refresher = Workflow.newActivityStub(Refresh.class, ActivityOptions.newBuilder()
+            .setStartToCloseTimeout(Duration.ofMinutes(2)).setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(3).build()).build());
     private final dev.difme.core.common.process.AccountActivities accounts = Workflow.newActivityStub(dev.difme.core.common.process.AccountActivities.class,
             ActivityOptions.newBuilder().setTaskQueue(dev.difme.core.common.process.AccountActivities.TASK_QUEUE)
                     .setStartToCloseTimeout(Duration.ofSeconds(30)).setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(10).build()).build());
@@ -47,6 +50,22 @@ public class PortfolioWorkflowImpl implements PortfolioWorkflow {
         // promises past their outcome (kept or broken) are done with
         out.cases().forEach(c -> { if (c.promise() == Collections.PromiseState.KEPT || c.promise() == Collections.PromiseState.BROKEN) promises.remove(c.loanId()); });
         long next = today.plusDays(1).atTime(1, 0).atZone(ZONE).toInstant().toEpochMilli();
+        if (Workflow.getVersion("loan-events-refresh", Workflow.DEFAULT_VERSION, 1) >= 1) {
+            // until the next run, loans Fineract reports changed are re-read for the queue (batched over 30 s; at most
+            // 500 refreshes a day, so the history stays bounded)
+            for (int n = 0; n < 500; n++) {
+                long left = next - Workflow.currentTimeMillis();
+                if (left <= 0 || !Workflow.await(Duration.ofMillis(left), () -> !changed.isEmpty())) break;
+                Workflow.sleep(Duration.ofSeconds(30));
+                var ids = java.util.List.copyOf(changed);
+                changed.clear();
+                try {
+                    last = last.refreshed(ids, refresher.refresh(ids, new State(out.npaSince(), Map.copyOf(promises), 0, null, null, assets)));
+                } catch (io.temporal.failure.ActivityFailure e) {
+                    // the queue stays as it was; the next daily run reads every loan anyway
+                }
+            }
+        }
         Workflow.sleep(Duration.ofMillis(Math.max(0, next - Workflow.currentTimeMillis())));
         Workflow.continueAsNew(new State(out.npaSince(), Map.copyOf(promises), out.provisionRequiredMinor(), out, coLending, assets));
     }
@@ -95,6 +114,11 @@ public class PortfolioWorkflowImpl implements PortfolioWorkflow {
     @Override
     public void identifyLoss(String loanId) {
         assets = assets.withLoss(loanId);
+    }
+
+    @Override
+    public void loansChanged(java.util.List<String> loanIds) {
+        if (loanIds != null) for (String id : loanIds) if (id != null && id.matches("[0-9]{1,18}")) changed.add(id);
     }
 
     @Override

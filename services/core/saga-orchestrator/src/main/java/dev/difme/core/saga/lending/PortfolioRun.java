@@ -53,6 +53,20 @@ public final class PortfolioRun {
                     chargeOffs, recoveredMinor, assets);
         }
 
+        /**
+         * This run with some loans re-read since (a refresh, ADR-025 loan events): their classes and cases replace this
+         * run's; a loan the refresh no longer has (repaid, closed) leaves the queue. The totals stay the daily run's.
+         */
+        public Output refreshed(java.util.Collection<String> loanIds, Output partial) {
+            java.util.Set<String> ids = java.util.Set.copyOf(loanIds);
+            List<Irac.Result> rs = new ArrayList<>(results.stream().filter(r -> !ids.contains(r.id())).toList());
+            rs.addAll(partial.results());
+            List<Collections.Case> cs = new ArrayList<>(cases.stream().filter(c -> !ids.contains(c.loanId())).toList());
+            cs.addAll(partial.cases());
+            return new Output(date, List.copyOf(rs), List.copyOf(cs), npaSince, provisionRequiredMinor, provisionDeltaMinor, grossNpaMinor, bookMinor,
+                    coLending, chargeOffs, recoveredMinor, assets);
+        }
+
         /** Gross NPA ratio in basis points of the book. */
         public long grossNpaBps() { return bookMinor == 0 ? 0 : grossNpaMinor * 10_000 / bookMinor; }
     }

@@ -6,6 +6,7 @@
   <artifactId>saga-orchestrator</artifactId>
   <description>saga-orchestrator :8082 — Temporal workflow worker (PDF §6.1, §7.2).</description>
   <dependencies>
+    <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-kafka-client</artifactId></dependency>
     <dependency><groupId>dev.difme</groupId><artifactId>common</artifactId></dependency>
     <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-rest-jackson</artifactId></dependency>
     <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-smallrye-health</artifactId></dependency>

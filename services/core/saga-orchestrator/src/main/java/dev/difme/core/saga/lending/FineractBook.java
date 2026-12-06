@@ -46,24 +46,35 @@ public final class FineractBook {
             JsonNode page = api.call("GET", "loans?limit=200&offset=" + offset + "&loanStatus=300&associations=collateral", null);
             JsonNode items = page.path("pageItems");
             for (JsonNode l : items) {
-                if (!l.path("status").path("active").asBoolean(true)) continue;
-                JsonNode s = l.path("summary");
-                long outstanding = minor(s.path("totalOutstanding"));
-                if (outstanding <= 0) continue;
-                int dpd = 0;
-                JsonNode since = s.path("overdueSinceDate");
-                if (since.isArray() && since.size() == 3)
-                    dpd = (int) ChronoUnit.DAYS.between(LocalDate.of(since.get(0).asInt(), since.get(1).asInt(), since.get(2).asInt()), today);
-                else dpd = l.path("delinquent").path("delinquentDays").asInt(0);
-                long security = 0;
-                for (JsonNode c : l.path("collateral")) security += minor(c.path("value"));
-                out.add(new Irac.Loan(l.path("id").asText(), l.path("clientId").asText(), outstanding, security, Math.max(0, dpd), null,
-                        false, l.path("chargedOff").asBoolean(false)));
+                Irac.Loan loan = loan(l, today);
+                if (loan == null) continue;
+                out.add(loan);
                 String fund = l.path("fundName").asText("");
                 if (!fund.isEmpty()) funds.put(l.path("id").asText(), fund);
             }
             if (items.size() < 200) return new Book(out, funds);
         }
+    }
+
+    /** One loan as the daily run reads it; null when it is not active or nothing is outstanding. */
+    public Irac.Loan loan(String loanId, LocalDate today) throws IOException, InterruptedException {
+        return loan(api.call("GET", "loans/" + loanId + "?associations=collateral", null), today);
+    }
+
+    static Irac.Loan loan(JsonNode l, LocalDate today) {
+        if (!l.path("status").path("active").asBoolean(true)) return null;
+        JsonNode s = l.path("summary");
+        long outstanding = minor(s.path("totalOutstanding"));
+        if (outstanding <= 0) return null;
+        int dpd;
+        JsonNode since = s.path("overdueSinceDate");
+        if (since.isArray() && since.size() == 3)
+            dpd = (int) ChronoUnit.DAYS.between(LocalDate.of(since.get(0).asInt(), since.get(1).asInt(), since.get(2).asInt()), today);
+        else dpd = l.path("delinquent").path("delinquentDays").asInt(0);
+        long security = 0;
+        for (JsonNode c : l.path("collateral")) security += minor(c.path("value"));
+        return new Irac.Loan(l.path("id").asText(), l.path("clientId").asText(), outstanding, security, Math.max(0, dpd), null,
+                false, l.path("chargedOff").asBoolean(false));
     }
 
     /** Posts the provision delta; returns the journal transaction id, or null when nothing moved or GLs are not configured. */

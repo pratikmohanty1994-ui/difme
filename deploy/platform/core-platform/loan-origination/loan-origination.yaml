@@ -9,3 +9,6 @@ data:
   LOAN_PRODUCT_NAME: "DIFME term loan"
   TAZAMA_TMS_URL: "http://tazama-tms.fraud.svc:3000"
   TAZAMA_ADMIN_URL: "http://tazama-admin-service.fraud.svc:3100"
+  # Fineract's loan events (ADR-025): changed loans refresh the collections queue between daily runs
+  KAFKA_BOOTSTRAP: "difme-kafka-bootstrap.streaming.svc:9092"
+  LOAN_EVENTS_TOPIC: "fineract.loan-events.v1"

@@ -44,6 +44,9 @@ public interface PortfolioWorkflow {
     /** A loan restructured in Fineract on that date (yyyy-MM-dd): an NPA through the policy's specified period. */
     @SignalMethod void restructured(String loanId, String date);
 
+    /** Loans Fineract reports changed (a repayment, a delinquency change…): re-read and re-classified for the queue. */
+    @SignalMethod void loansChanged(java.util.List<String> loanIds);
+
     @QueryMethod PortfolioRun.Output last();
 
     /** A transfer submitted to cmd-svc: its payment id (null when not submitted) and status. */
@@ -66,6 +69,12 @@ public interface PortfolioWorkflow {
 
         /** Books a completed pay-out in Fineract (payable → escrow bank). Idempotent per reference. */
         String book(String partner, long amountMinor, String date, String reference, String paymentId);
+    }
+
+    /** Re-reads some loans between daily runs (ADR-025 loan events): classes and cases only, nothing posted. */
+    @ActivityInterface
+    interface Refresh {
+        PortfolioRun.Output refresh(java.util.List<String> loanIds, State state);
     }
 
     @ActivityInterface

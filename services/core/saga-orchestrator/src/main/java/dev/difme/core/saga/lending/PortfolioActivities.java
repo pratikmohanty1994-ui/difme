@@ -5,7 +5,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 /** The run against Fineract. */
-public final class PortfolioActivities implements PortfolioWorkflow.Activities, PortfolioWorkflow.Settlement {
+public final class PortfolioActivities implements PortfolioWorkflow.Activities, PortfolioWorkflow.Settlement, PortfolioWorkflow.Refresh {
     private final LendingPolicy configured;
     private final FineractBook.Api api;
     private final String currency;
@@ -41,6 +41,25 @@ public final class PortfolioActivities implements PortfolioWorkflow.Activities, 
             return out.with(coLend(read, s.coLending(), today));
         } catch (java.io.IOException e) {
             throw new IllegalStateException("portfolio run: " + e.getMessage(), e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Override
+    public PortfolioRun.Output refresh(java.util.List<String> loanIds, PortfolioWorkflow.State s) {
+        LocalDate today = LocalDate.now(PortfolioWorkflowImpl.ZONE);
+        try {
+            FineractBook b = new FineractBook(api, configured.gl());
+            java.util.List<Irac.Loan> loans = new java.util.ArrayList<>();
+            for (String id : loanIds) {
+                Irac.Loan l = b.loan(id, today);
+                if (l != null) loans.add(l);
+            }
+            return new PortfolioRun(configured).run(new PortfolioRun.Input(loans, s.npaSince(), s.promises(), 0, s.assets()), today);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("refresh: " + e.getMessage(), e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(e);

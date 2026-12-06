@@ -31,6 +31,10 @@ channels:
   crdtDeltas:
     address: crdt.deltas.v1
     messages: { CrdtDelta: { $ref: "#/components/messages/CrdtDelta" } }
+  fineractLoanEvents:
+    address: fineract.loan-events.v1
+    description: Fineract's external business events (not CloudEvents); key = the loan id (a long), value = Avro MessageV1.
+    messages: { FineractMessage: { $ref: "#/components/messages/FineractMessage" } }
 operations:
   publishPaymentEvents: { action: send, channel: { $ref: "#/channels/paymentsEvents" } }
   consumePaymentEvents: { action: receive, channel: { $ref: "#/channels/paymentsEvents" } }
@@ -39,6 +43,8 @@ operations:
   publishEdgeTelemetry: { action: send, channel: { $ref: "#/channels/edgeTelemetry" } }
   publishFraudAlerts: { action: send, channel: { $ref: "#/channels/fraudAlerts" } }
   consumeCrdtDeltas: { action: receive, channel: { $ref: "#/channels/crdtDeltas" } }
+  publishFineractLoanEvents: { action: send, channel: { $ref: "#/channels/fineractLoanEvents" } }
+  consumeFineractLoanEvents: { action: receive, channel: { $ref: "#/channels/fineractLoanEvents" } }
 components:
   messageTraits:
     cloudEvent:
@@ -62,3 +68,4 @@ components:
     EdgeFraudScore:     { traits: [{ $ref: "#/components/messageTraits/cloudEvent" }], payload: { schemaFormat: "application/vnd.apache.avro;version=1.9.0", schema: { $ref: "../avro/EdgeFraudScore.avsc" } } }
     FraudAlert:         { traits: [{ $ref: "#/components/messageTraits/cloudEvent" }], payload: { schemaFormat: "application/vnd.apache.avro;version=1.9.0", schema: { $ref: "../avro/FraudAlert.avsc" } } }
     CrdtDelta:          { traits: [{ $ref: "#/components/messageTraits/cloudEvent" }], payload: { schemaFormat: "application/vnd.apache.avro;version=1.9.0", schema: { $ref: "../avro/CrdtDelta.avsc" } } }
+    FineractMessage:    { payload: { schemaFormat: "application/vnd.apache.avro;version=1.9.0", schema: { $ref: "../avro/FineractMessageV1.avsc" } } }

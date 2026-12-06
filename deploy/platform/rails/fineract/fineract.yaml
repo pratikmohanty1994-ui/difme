@@ -46,6 +46,13 @@ spec:
             - { name: FINERACT_DEFAULT_TENANTDB_TIMEZONE, value: Asia/Kolkata }
             - { name: FINERACT_DEFAULT_MASTER_PASSWORD, valueFrom: { secretKeyRef: { name: fineract-db, key: master-password } } }
             - { name: FINERACT_MANAGEMENT_ENDPOINT_WEB_EXPOSURE_INCLUDE, value: "health,info,prometheus" }
+            # External business events to Kafka (ADR-025): the setup job enables the loan events the collections queue
+            # follows; the topic is a Strimzi KafkaTopic (streaming/kafka/topics.yaml), not auto-created
+            - { name: FINERACT_EXTERNAL_EVENTS_ENABLED, value: "true" }
+            - { name: FINERACT_EXTERNAL_EVENTS_KAFKA_ENABLED, value: "true" }
+            - { name: FINERACT_EXTERNAL_EVENTS_KAFKA_BOOTSTRAP_SERVERS, value: "difme-kafka-bootstrap.streaming.svc:9092" }
+            - { name: FINERACT_EXTERNAL_EVENTS_KAFKA_TOPIC_NAME, value: fineract.loan-events.v1 }
+            - { name: FINERACT_EXTERNAL_EVENTS_KAFKA_TOPIC_AUTO_CREATE, value: "false" }
             # Client documents and images on DIFME's object store (SeaweedFS S3), not the pod's disk.
             - { name: FINERACT_CONTENT_FILESYSTEM_ENABLED, value: "false" }
             - { name: FINERACT_CONTENT_S3_ENABLED, value: "true" }
@@ -174,6 +181,11 @@ spec:
               [ -z "$pc" ] || [ -z "$dtl" ] || api -X PUT "$FINERACT/api/v1/loanproducts/$dtl" -d "{\"charges\":[{\"id\":$pc}],\"locale\":\"en\"}" >/dev/null
               pw=$(id_of "$(api "$FINERACT/api/v1/configurations")" name "penalty-wait-period")
               [ -z "$pw" ] || api -X PUT "$FINERACT/api/v1/configurations/$pw" -d '{"value":3}' >/dev/null
+              # ADR-025 loan events the portfolio workflow follows (saga-orchestrator LoanEvents.REFRESHING)
+              api -X PUT "$FINERACT/api/v1/externalevents/configuration" -d '{"externalEventConfigurations":{
+              "LoanTransactionMakeRepaymentPostBusinessEvent":true,"LoanDelinquencyRangeChangeBusinessEvent":true,"LoanChargeOffPostBusinessEvent":true,
+              "LoanUndoChargeOffBusinessEvent":true,"LoanRescheduledDueAdjustScheduleBusinessEvent":true,"LoanAdjustTransactionBusinessEvent":true,
+              "LoanApplyOverdueChargeBusinessEvent":true}}' >/dev/null && echo "loan events enabled"
               # ADR-025 accounts the portfolio run posts to, found by GL code (lending-policy.json glCodes); type 1 asset,
               # 2 liability, 5 expense; detail accounts that take manual entries
               gl() {  # code type name
