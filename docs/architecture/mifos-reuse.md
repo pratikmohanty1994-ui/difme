@@ -73,10 +73,13 @@ Fineract's range and DPD in place of ours is withdrawn.
 
 1. (Optional) Delinquency ranges on the loan product for Fineract's own screens and events; our DPD and `Irac`
    stay the source for classification and provisioning.
-2. Charge-off with reasons for LOSS assets, and recoveries, through Fineract.
+2. Charge-off with reasons for LOSS assets, and recoveries, through Fineract (built 2026-12-06).
 3. Co-lending: fund per partner on each loan and partner-share journals from `CoLending` (built 2026-12-05,
    `CoLendingRun`); loan originators to follow if the partner's sourcing channel needs recording.
-4. Fineract external events to Kafka, so the collections queue follows repayments and range changes during the day.
-5. Built-in portfolio reports (PAR, aging, collection) in the back-office.
-6. Penal charge on the product; restructuring through reschedule / re-age with our downgrade rule.
+4. Fineract external events to Kafka, so the collections queue follows repayments and range changes during the day
+   (built 2026-12-06).
+5. Built-in portfolio reports (PAR, aging, collection) in the back-office (built 2026-12-06: PAR, ageing summary and
+   detail, expected payments; our collections queue is the collection report).
+6. Penal charge on the product; restructuring through reschedule / re-age with our downgrade rule (built 2026-12-06:
+   reschedule; re-age not used).
 7. Evaluate working-capital loans for merchant credit.

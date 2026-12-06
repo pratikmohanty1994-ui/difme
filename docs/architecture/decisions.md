@@ -584,14 +584,41 @@ the owner's rule that keys live only in the emulated TEE. card-issuer uses it wh
   before posting). A rejected or compensated transfer, a net reversal or a partner without accounts carries to the next
   day (`CoLendingRun.State.unsettled`). The change is behind a workflow version marker (`co-lending-settlement`). Tests:
   `PortfolioWorkflowTest.paysThePartnerPayableOutOfEscrowAndCarriesTheRest`,
-  `CoLendingRunTest.aCompletedPayoutIsBookedOnceFromThePayableToTheEscrowBank`. The shipped policy names no
-  settlement accounts yet (ledger accounts for the escrow and bank-a are to be provisioned on the cluster). Not yet: the
+  `CoLendingRunTest.aCompletedPayoutIsBookedOnceFromThePayableToTheEscrowBank`. Settlement accounts built 2026-12-06:
+  the policy names them by business key (`difme-clm-escrow` → `bank-a-clm-settlement`, target bank `bank-a`; ids derived
+  as cmd-svc's provisioning does, `LedgerAccounts`), and before paying out the run creates them in the ledger through
+  cmd-svc's account activities (idempotent; workflow version `co-lending-accounts`). Not yet: the
   watermarks move to a table if the book outgrows a Temporal payload (about 2 MB, tens of thousands of co-lent loans). A review of the Mifos / Fineract repositories for reuse (`docs/architecture/mifos-reuse.md`,
   2026-12-05) found most of the remaining work already in our vendored Fineract: delinquency ranges and COB
   classification, charge-off with reasons, re-age / reschedule, loan originators and funds for co-lending partners,
   external events to Kafka, built-in portfolio reports; the suggested order is in that document. Rule: our code is
   replaced only where it is a subset of the Fineract feature. None is (DPD without pauses, borrower-level IRAC and
   provisioning, collections, the co-lending split), so Fineract features are only added where we have nothing.
+  Fineract additions built 2026-12-06 (all with tests; cluster run pending):
+  - **Charge-off.** Loans in the policy's `writeOff.assets` (LOSS; DOUBTFUL_3 allowed for a technical write-off) are
+    charged off in Fineract (`command=chargeOff`, reason `LOSS_ASSET` of `ChargeOffReasons`, external id
+    `CHARGEOFF-<loan>`), and written off against the provision used (provision reserve, shortfall as expense) into
+    `DIFME-LOAN-WO`. Charged-off loans leave the book, the provision base and gross NPA; a fall in a written-off balance
+    is booked as recovery income (`DIFME-WO-RECOV`). The product has no Fineract accounting, so these journals are
+    ours. A loan identified as loss (officers, auditor, RBI inspection) is recorded by
+    `POST /v1/lending/collections/{id}/loss` (ops only). Test: `WriteOffTest`.
+  - **Penal charge.** RBI's 2023 penal charges directions: a charge on the overdue instalment (2%, once per instalment,
+    after a 3-day `penalty-wait-period`), never penal interest or capitalised; applied by Loan COB's
+    `APPLY_CHARGE_TO_OVERDUE_LOANS`; attached to the product, and loan origination copies the product's penalty charges
+    into each loan (Fineract only applies the charges a loan application lists).
+  - **Restructuring.** `POST /v1/lending/collections/{id}/restructure` (ops only) submits and approves a Fineract
+    reschedule (extra instalments, principal / interest grace, new rate; reason `FINANCIAL_DIFFICULTY`), then signals
+    the run: RBI's Prudential Framework (2019) rule, the loan is an NPA from its restructuring (an NPA keeps its NPA
+    date and ageing) and is not upgraded before the specified period (`restructuring.specifiedPeriodMonths`, 12) ends
+    with nothing overdue. Test: `RestructuringTest`.
+  - **Reports.** `GET /v1/lending/reports/{portfolio-at-risk|aging-summary|aging-detail|expected-payments}` runs
+    Fineract's built-in table reports with fixed parameters (head office, all currencies / funds / products; PAR type 4;
+    dates only for expected payments), for collections / ops; a Portfolio reports tab in the settlements app.
+  - **Loan events.** Fineract's external events go to Kafka (`fineract.loan-events.v1`; repayment, delinquency range,
+    charge-off and undo, reschedule, adjustment, overdue charge). saga-orchestrator reads only the envelope's type and
+    the record key (the loan id), with no Avro library, and signals the portfolio workflow, which re-reads those loans
+    (batched over 30 s, at most 500 times a day, nothing posted) and replaces their rows in the collections queue
+    (workflow version `loan-events-refresh`). Test: `LoanEventsTest`.
 - **Order:** debit/prepaid cards first; credit after the gate above. The Mifos web app is not deployed (DIFME's
   back office covers it); it can be added later if wanted.
 
