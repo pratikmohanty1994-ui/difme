@@ -2041,8 +2041,68 @@ owner: the wallet is embedded in the mobile app but also ships as a standalone A
 5. The Android builds of both shells follow `edge/README.md` (Tauri Android); they are not built in this environment
    (no Android SDK).
 
-**Open.** All of it: built in Phase 1 (embedded) and Phase 2 (standalone shell, deep links), see
-`docs/plan/delegation-platform.md`.
+**As built (Phase 1.9, embedded wallet).**
+- *Keys (`edge/core/src/tee.rs`):* the `Tee` trait gains holder keys (`holder_key`/`holder_sign` by alias) and
+  sealing (`seal`/`unseal`, AES-256-GCM).
+  - On a device each alias is its own KeyMint key. The software store derives them inside itself from its root key
+    (Blake3 key derivation), so the sealed export format is unchanged.
+  - Holder keys are distinct from the device key, which signs only EATs and payment intents. Each credential gets its
+    own key (`cred-<uuid>`), and the human's mandate signatures and confirmations use `human`.
+- *Store (`vc/store.rs`):* one JSON document sealed under the store's sealing key (`credentials.sealed`). It opens only
+  under the same key store. A credential with any value matching the platform's Aadhaar pattern is refused before it
+  is stored.
+- *OpenID4VCI client (`vc/oid4vci.rs`):*
+  - `openid-credential-offer://` by value or by reference, then issuer, authorization-server and `jwt-vc-issuer`
+    metadata (each must name the offer's issuer).
+  - Token with the `tx_code` the human types; per configuration a fresh holder key, `c_nonce` and F.1 proof; then the
+    credential, the 202 deferred path (`poll_deferred`), and a best-effort notification.
+  - Every issued credential is checked before it is kept: issuer signature (PS256 or ES256, key by `kid`), every
+    disclosure digest in `_sd`, `cnf` equal to the key just proved, `iss` the offering issuer, `vct` the offered one,
+    not expired.
+  - `_sd_alg` is accepted as `sha-256` or `SHA-256`, as the UIDAI profile writes it.
+  - The transport is the caller's. The app routes the issuer's identifier onto its gateway; the test uses loopback.
+- *Presentations (`vc/sdjwt.rs`):* only the claims the human chose, with a KB-JWT (`aud`, `nonce`, `iat`, `sd_hash`)
+  signed by the credential's holder key.
+- *Trusted surface (`vc/surface.rs`):*
+  - `surface-event+jwt` signed by `human`, carrying a fresh device EAT bound by its digest, its nonce,
+    `device_id` and the rule component's SHA-256, as `SurfaceEvents.verify` reads them.
+  - Open mandates are signed (`mandate+jwt`) only if they name this device's human key. The digest is SHA-256 over
+    JCS (RFC 8785, integers only).
+- *Tauri shell:*
+  - `bank_call`: an allow-list of Fineract self-service, `/v1/mandates/`, `/v1/ovse/`, `/v1/tasks`, `/oid4vci/`,
+    `/.well-known/`, `/status/` and `/uidai-sandbox/`, with methods GET, POST, PUT and DELETE and an optional
+    Idempotency-Key.
+  - Wallet commands: `holder_identity`, `credentials_list`, `credential_offer`, `credential_accept`,
+    `credentials_poll`, `credential_present`, `credential_delete`, `surface_confirm` and `mandate_sign`. Only the
+    wallet window is granted them; the role apps still get only `exchange_call`.
+- *Bank app:*
+  - The Wallet tab has *Credentials* (list, details, add from a link with the code, deferred "on its way", remove)
+    and *Offline pay*.
+  - Confirmations on the Mandates and Ask screens are signed by the core inside the app (`trusted.ts`). In a
+    browser they are simulated and labelled. Funding a task stays simulated until Phase 3 gives it an endpoint.
+- *Gateway:* the HTTPRoute `vc-wallet` on `vc.difme.local` routes only what a wallet calls: OpenID4VCI, metadata,
+  status lists, the UIDAI sandbox and mandates.
+- *Tests:*
+  - Unit: JCS, ES256 round trip and RFC 7638 vector, sealed store, the Aadhaar shape, offer links, surface events and
+    mandate signing.
+  - `edge/core/tests/vc_wallet.rs` runs against the real vc-mandate-svc (CI `core-services`, on PostgreSQL):
+    - OpenID4VCI with and without the code, the code single use, a deferred offer issued after `ready` with updated
+      claims;
+    - UIDAI sandbox → OVSE with only `AgeAbove18`;
+    - a mandate registration refused only at the EAT step. This shows that the holder signature, digest and event
+      format are the platform's.
+  - The Tauri shell tests the allow-lists; the Vue tests cover the credential flows and the TEE confirmations. A new
+    `edge` workflow runs the core, shell and app suites (the edge had no CI before).
+- *Dependencies (OSI):* `rsa` 0.9 (MIT/Apache-2.0), used only to verify PS256 issuer signatures. RUSTSEC-2023-0071
+  concerns private-key operations, which the wallet never does. Also `aes-gcm` 0.10, `serde_json` and `base64`.
+
+**Open.**
+- The gateway `BankApi` over Fineract self-service (login, accounts, transfers), together with the account-opening
+  flow that creates the self-service user (Phase 2).
+- The standalone shell with deep-link and QR intake (Phase 2).
+- Presenting to a relying party's OpenID4VP request (OpenID4VP 1.0 to be read first). Today a presentation is built for
+  a given `aud` and nonce.
+- Hardware KeyMint keys on Android.
 
 
 ## ADR-040 — Open banking and open finance agentic profile (owner 2026-12-06)

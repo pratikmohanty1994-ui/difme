@@ -1,0 +1,36 @@
+# The edge wallet (ADR-005, ADR-016, ADR-034, ADR-039): the Rust core (CRDT, simulated TEE and EAT, rule host, sync,
+# holder wallet), the Tauri shell's commands and allow-lists, and the Vue bank app. The wallet against the real issuer
+# and verifier (core/tests/vc_wallet.rs) runs in core-services, where vc-mandate-svc is up.
+name: edge
+on:
+  push: { branches: [main, "wip-*"], paths: ["edge/**", "services/attestation/**", "services/hub/**", ".github/workflows/edge.yml"] }
+  pull_request: { paths: ["edge/**", "services/attestation/**", "services/hub/**"] }
+permissions: { contents: read }
+jobs:
+  app:
+    name: Bank app (Vue)
+    runs-on: ubuntu-24.04
+    defaults: { run: { working-directory: edge/app } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: npm, cache-dependency-path: edge/app/package-lock.json }
+      - run: npm ci
+      - run: npm test
+      - run: npm run typecheck
+  rust:
+    name: Core + Tauri shell (Rust)
+    runs-on: ubuntu-24.04
+    defaults: { run: { working-directory: edge } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: npm, cache-dependency-path: edge/app/package-lock.json }
+      # Tauri 2 on Linux needs WebKitGTK to build; the shell's tests need the built frontend (frontendDist).
+      - name: Tauri build dependencies
+        run: sudo apt-get update -q && sudo apt-get install -yq libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev librsvg2-dev
+      - name: Frontend for the shell
+        run: cd app && npm ci && npx vite build
+      # no debug info: the core's test binaries are large and the runner's disk is not
+      - run: cargo test --locked -p difme-edge-core -p difme-edge-app
+        env: { CARGO_PROFILE_DEV_DEBUG: "0" }

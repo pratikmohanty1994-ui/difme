@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { money, surfaceEvent, type BankApi, type Disclosure, type Mandate } from "../bank";
+import { money, type BankApi, type Disclosure, type Mandate } from "../bank";
+import { confirmOnSurface, type Confirm } from "../trusted";
 
-const props = defineProps<{ bank: BankApi; focus: string | null }>();
+const props = defineProps<{ bank: BankApi; confirm?: Confirm; focus: string | null }>();
+const confirm = props.confirm ?? confirmOnSurface;
 const emit = defineEmits<{ close: [] }>();
 const list = ref<Mandate[]>([]);
 const openId = ref<string | null>(props.focus);
@@ -34,8 +36,8 @@ async function act(fn: () => Promise<Mandate>, done: string) {
     error.value = e instanceof Error ? e.message : String(e);
   }
 }
-const sign = (m: Mandate) => act(() => props.bank.signMandate(m.id, toggles.value, surfaceEvent("sign-mandate", m.id)), "Signed. The agent can act within these bounds; you can stop it at any time.");
-const revoke = (m: Mandate) => act(() => props.bank.revokeMandate(m.id, surfaceEvent("revoke-mandate", m.id)), "Stopped. Every rail checks this before acting, so the agent can't use it again.");
+const sign = (m: Mandate) => act(async () => props.bank.signMandate(m.id, toggles.value, await confirm("sign-mandate", m.id)), "Signed. The agent can act within these bounds; you can stop it at any time.");
+const revoke = (m: Mandate) => act(async () => props.bank.revokeMandate(m.id, await confirm("revoke-mandate", m.id)), "Stopped. Every rail checks this before acting, so the agent can't use it again.");
 const pct = (m: Mandate) => Math.min(100, Math.round((100 * m.spent) / m.bounds.cap));
 const STATE: Record<Mandate["state"], string> = { proposed: "waiting for you", signed: "active", revoked: "stopped", expired: "expired" };
 </script>

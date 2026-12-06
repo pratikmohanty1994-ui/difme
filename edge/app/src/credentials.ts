@@ -1,0 +1,138 @@
+// The holder wallet (ADR-034, ADR-039) through the core: credentials sealed under the TEE, OpenID4VCI offers taken with
+// the transaction code the human types, deferred issuances polled. The page never sees a key or a raw token.
+// Outside the app a simulation answers, and everything it returns says `simulated`.
+import { invoke, isTauri } from "@tauri-apps/api/core";
+
+export interface Claim { name: string; value: unknown }
+
+export interface Credential {
+  id: string;
+  kind: string;
+  vct: string;
+  issuer: string;
+  claims: Claim[];
+  issuedAt: number;
+  expiresAt: number | null;
+  status: { uri: string; idx: number } | null;
+  simulated: boolean;
+}
+
+export interface Offer {
+  issuer: string;
+  configurationIds: string[];
+  names: string[];
+  txCode: { inputMode: string; length: number | null; description: string | null } | null;
+}
+
+export type Received =
+  | { result: "Issued"; credential: Credential }
+  | { result: "Deferred"; transactionId: string; configurationId: string };
+
+export interface CredentialApi {
+  list(): Promise<{ credentials: Credential[]; pending: number }>;
+  offer(link: string): Promise<Offer>;
+  accept(txCode?: string): Promise<Received[]>;
+  poll(): Promise<Received[]>;
+  remove(id: string): Promise<boolean>;
+}
+
+const tauri: CredentialApi = {
+  list: () => invoke("credentials_list"),
+  offer: (link) => invoke("credential_offer", { link }),
+  accept: (txCode) => invoke("credential_accept", { txCode: txCode ?? null }),
+  poll: () => invoke("credentials_poll"),
+  remove: (id) => invoke("credential_delete", { id }),
+};
+
+/** How the screens name the credential types the platform issues (CredentialTypes in vc-mandate-svc). */
+export const KINDS: Record<string, string> = {
+  BankAccountVC: "Bank account",
+  MutualFundFolioVC: "Mutual fund folio",
+  SIPMandateVC: "SIP mandate",
+  ExecutedAgreementVC: "Signed agreement",
+  DeliverableVC: "Accepted deliverable",
+  WorkAttestationVC: "Work record",
+  AadhaarVC: "Aadhaar (sandbox)",
+};
+
+export function kindLabel(kind: string): string {
+  return KINDS[kind] ?? kind;
+}
+
+const LABELS: Record<string, string> = {
+  account_ref: "Account", ifsc: "IFSC", kyc_path: "KYC route", kyc_status: "KYC status", amc: "Fund house", rta: "Registrar",
+  sip_ref: "SIP", folio_ref: "Folio", scheme_code: "Scheme", amount_minor: "Amount (paise)", debit_day: "Debit day",
+};
+
+/** KYC routes as people read them (ADR-035). */
+const KYC: Record<string, string> = {
+  FULL_KYC_VCIP: "Full KYC (video call)", CAPPED_OTP_EKYC: "OTP e-KYC, limits apply", NON_F2F_EDD: "Remote, with extra checks",
+};
+
+/** Claim names as people read them. */
+export function claimLabel(name: string): string {
+  if (LABELS[name]) return LABELS[name];
+  const s = name.replace(/_minor$/, "").replace(/_/g, " ");
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+export function claimValue(v: unknown, name = ""): string {
+  if (v === null || v === undefined) return "";
+  if (name === "kyc_path" && typeof v === "string" && KYC[v]) return KYC[v];
+  if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") return String(v);
+  return JSON.stringify(v);
+}
+
+/** Browser simulation: offers resolve to a fixed issuer, the code is 123456, a link containing "deferred" waits for one poll. */
+export function simulatedCredentials(now = () => Date.now()): CredentialApi {
+  const held: Credential[] = [];
+  let pending: { id: string; kind: string } | null = null;
+  let waiting = 0;
+  let offered: { kind: string; deferred: boolean } | null = null;
+  let n = 0;
+  const make = (kind: string): Credential => ({
+    id: `sim-${++n}`, kind, vct: `https://vc.difme.local/vct/${kind}`, issuer: "https://vc.difme.local",
+    claims: kind === "BankAccountVC"
+      ? [{ name: "account_ref", value: "XXXXXX4821" }, { name: "ifsc", value: "DIFM0000001" }, { name: "account_type", value: "savings" }, { name: "holder_name", value: "Priya S." }, { name: "kyc_path", value: "CAPPED_OTP_EKYC" }]
+      : [{ name: "folio_ref", value: "SIM-FOLIO-1" }, { name: "amc", value: "amc-sim" }],
+    issuedAt: Math.floor(now() / 1000), expiresAt: Math.floor(now() / 1000) + 365 * 86400, status: { uri: "https://vc.difme.local/status/2", idx: n }, simulated: true,
+  });
+  return {
+    list: async () => ({ credentials: structuredClone(held), pending: pending ? 1 : 0 }),
+    offer: async (link) => {
+      if (!/^openid-credential-offer:\/\/\?credential_offer(_uri)?=/.test(link.trim())) throw new Error("not an openid-credential-offer:// link");
+      const kind = /folio/i.test(link) ? "MutualFundFolioVC" : "BankAccountVC";
+      offered = { kind, deferred: /deferred/i.test(link) };
+      return { issuer: "https://vc.difme.local", configurationIds: [kind], names: [kindLabel(kind)], txCode: { inputMode: "numeric", length: 6, description: "The 6-digit code the bank sent you" } };
+    },
+    accept: async (txCode) => {
+      if (!offered) throw new Error("no credential offer to accept");
+      if (txCode !== "123456") throw new Error("token: HTTP 400 invalid_grant wrong transaction code");
+      const o = offered;
+      offered = null;
+      if (o.deferred) {
+        pending = { id: `tx-${++n}`, kind: o.kind };
+        waiting = 1;
+        return [{ result: "Deferred", transactionId: pending.id, configurationId: o.kind }];
+      }
+      const c = make(o.kind);
+      held.push(c);
+      return [{ result: "Issued", credential: structuredClone(c) }];
+    },
+    poll: async () => {
+      if (!pending) return [];
+      if (waiting-- > 0) return [{ result: "Deferred", transactionId: pending.id, configurationId: pending.kind }];
+      const c = make(pending.kind);
+      pending = null;
+      held.push(c);
+      return [{ result: "Issued", credential: structuredClone(c) }];
+    },
+    remove: async (id) => {
+      const i = held.findIndex((c) => c.id === id);
+      if (i >= 0) held.splice(i, 1);
+      return i >= 0;
+    },
+  };
+}
+
+export const credentials: CredentialApi = isTauri() ? tauri : simulatedCredentials();

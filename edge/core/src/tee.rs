@@ -65,6 +65,15 @@ pub trait Tee: Send + Sync {
     fn public_key_sec1(&self) -> Vec<u8>;
     /// ECDSA P-256 / SHA-256 signature, raw `r || s` (64 bytes), as COSE ES256 requires.
     fn sign(&self, message: &[u8]) -> Result<Vec<u8>, Error>;
+    /// The holder key named `alias` (made inside the store on first use): its SEC1 uncompressed P-256 public key.
+    /// Holder keys bind credentials and sign the human's confirmations; they are distinct from the device key so a
+    /// presentation does not reveal which device made it, and one per credential keeps issuers from linking them.
+    fn holder_key(&self, alias: &str) -> Result<Vec<u8>, Error>;
+    /// ES256 (raw `r || s`) with holder key `alias`.
+    fn holder_sign(&self, alias: &str, message: &[u8]) -> Result<Vec<u8>, Error>;
+    /// AES-256-GCM under the store's sealing key, which never leaves it: `nonce (12) || ciphertext || tag`.
+    fn seal(&self, aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, Error>;
+    fn unseal(&self, aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, Error>;
 }
 
 /// Software key store standing in for StrongBox/KeyMint.
@@ -109,6 +118,31 @@ impl SoftwareTee {
     }
 }
 
+impl SoftwareTee {
+    /// A holder key derived inside the store from its root key and the alias (Blake3 key derivation). On a device
+    /// each alias is its own KeyMint key; here derivation keeps the sealed export format unchanged.
+    fn holder(&self, alias: &str) -> Result<SigningKey, Error> {
+        if alias.is_empty() || alias.len() > 128 {
+            return Err(Error::Tee("holder key alias must be 1-128 bytes".into()));
+        }
+        for counter in 0u32..16 {
+            let mut material = self.key.to_bytes().to_vec();
+            material.extend_from_slice(alias.as_bytes());
+            material.extend_from_slice(&counter.to_be_bytes());
+            if let Ok(k) = SigningKey::from_slice(&blake3::derive_key("difme edge holder key v1", &material)) {
+                return Ok(k);
+            }
+        }
+        Err(Error::Tee("no valid holder key for this alias".into()))
+    }
+
+    fn sealing(&self) -> aes_gcm::Aes256Gcm {
+        use aes_gcm::KeyInit;
+        let k = blake3::derive_key("difme edge store sealing key v1", &self.key.to_bytes());
+        aes_gcm::Aes256Gcm::new(&k.into())
+    }
+}
+
 impl Tee for SoftwareTee {
     fn device_id(&self) -> &str {
         &self.device_id
@@ -125,6 +159,37 @@ impl Tee for SoftwareTee {
     fn sign(&self, message: &[u8]) -> Result<Vec<u8>, Error> {
         let sig: Signature = self.key.sign(message);
         Ok(sig.to_vec())
+    }
+
+    fn holder_key(&self, alias: &str) -> Result<Vec<u8>, Error> {
+        Ok(self.holder(alias)?.verifying_key().to_encoded_point(false).as_bytes().to_vec())
+    }
+
+    fn holder_sign(&self, alias: &str, message: &[u8]) -> Result<Vec<u8>, Error> {
+        let sig: Signature = self.holder(alias)?.sign(message);
+        Ok(sig.to_vec())
+    }
+
+    fn seal(&self, aad: &[u8], plaintext: &[u8]) -> Result<Vec<u8>, Error> {
+        use aes_gcm::aead::{Aead, Payload};
+        let mut nonce = [0u8; 12];
+        getrandom::fill(&mut nonce).map_err(|e| Error::Tee(format!("no OS randomness: {e}")))?;
+        let ct = self.sealing().encrypt(&nonce.into(), Payload { msg: plaintext, aad }).map_err(|_| Error::Tee("seal failed".into()))?;
+        let mut out = nonce.to_vec();
+        out.extend_from_slice(&ct);
+        Ok(out)
+    }
+
+    fn unseal(&self, aad: &[u8], sealed: &[u8]) -> Result<Vec<u8>, Error> {
+        use aes_gcm::aead::{Aead, Payload};
+        if sealed.len() < 12 + 16 {
+            return Err(Error::Tee("sealed blob is too short".into()));
+        }
+        let (nonce, ct) = sealed.split_at(12);
+        let nonce: [u8; 12] = nonce.try_into().expect("12 bytes");
+        self.sealing()
+            .decrypt(&nonce.into(), Payload { msg: ct, aad })
+            .map_err(|_| Error::Tee("sealed blob does not open under this key store (tampered, or another device)".into()))
     }
 }
 

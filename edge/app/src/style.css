@@ -60,3 +60,5 @@ ul.plain li:last-child { border-bottom: 0; }
 dl.kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; margin: 0; }
 dl.kv dt { color: var(--muted); font-size: .9rem; }
 dl.kv dd { margin: 0; text-align: right; }
+.chips button[aria-selected="true"] { background: var(--brand); color: var(--brand-ink); border-color: var(--brand); font-weight: 600; }
+.trusted label { color: var(--trusted-ink); }

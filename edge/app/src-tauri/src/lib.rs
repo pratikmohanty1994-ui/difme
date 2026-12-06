@@ -5,8 +5,14 @@
 //! in its own window from the bundled files (dist/shopbot, dist/investor; scripts/embed-pwas.sh), and those windows may
 //! call only `exchange_call` (capabilities/role-apps.json), which forwards exchange API requests to the gateway named
 //! by DIFME_GATEWAY. The webviews' CSP stays IPC-only, so no page reaches the network itself.
+//!
+//! The bank app (ADR-039) calls the bank's APIs through `bank_call` (an allow-list: Fineract self-service, mandates,
+//! OVSE, OpenID4VCI, tasks) and holds credentials through the wallet commands: the core makes the holder keys in the
+//! TEE, seals the store, takes OpenID4VCI offers and builds presentations; the human's confirmations (register,
+//! revoke, esign) are signed there too, never in the page.
 
-use difme_edge_core::{AttestationStatus, EdgeConfig, EdgeCore, WalletStatus, wallet::PaymentRecord};
+use difme_edge_core::vc::oid4vci::{self, Http};
+use difme_edge_core::{AttestationStatus, EdgeConfig, EdgeCore, Holder, Received, WalletStatus, wallet::PaymentRecord};
 use serde::Serialize;
 use std::time::Duration;
 use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
@@ -55,14 +61,45 @@ async fn exchange_call(gw: State<'_, Gateway>, method: String, path: String, bod
 
 /// One exchange API request to the gateway; the reply's status and body go back to the page unchanged.
 async fn forward(base: &reqwest::Url, client: &reqwest::Client, method: &str, path: &str, body: Option<String>) -> Result<Reply, String> {
-    let url = base.join(exchange_path(path)?).map_err(err)?;
+    if method == "DELETE" {
+        return Err("method DELETE not allowed".into());
+    }
+    send(base, client, method, exchange_path(path)?, body, None).await
+}
+
+/// The bank APIs the wallet window may reach through the gateway (ADR-039).
+const BANK_PREFIXES: [&str; 8] =
+    ["/fineract-provider/api/v1/self/", "/v1/mandates/", "/v1/ovse/", "/v1/tasks/", "/oid4vci/", "/.well-known/", "/status/", "/uidai-sandbox/"];
+
+/// A bank API path: one of the prefixes above (or exactly /v1/tasks), no traversal, no other host.
+fn bank_path(path: &str) -> Result<&str, String> {
+    let clean = !path.contains("..") && !path.contains("//") && !path.contains('#') && path.bytes().all(|b| b.is_ascii_graphic());
+    let allowed = path == "/v1/tasks" || BANK_PREFIXES.iter().any(|p| path.starts_with(p));
+    if clean && allowed { Ok(path) } else { Err(format!("not a bank API path: {path}")) }
+}
+
+#[tauri::command]
+async fn bank_call(gw: State<'_, Gateway>, method: String, path: String, body: Option<String>, idempotency_key: Option<String>) -> Result<Reply, String> {
+    let (base, client) = gw.0.as_ref().ok_or("no gateway configured (DIFME_GATEWAY)")?;
+    send(base, client, &method, bank_path(&path)?, body, idempotency_key.as_deref()).await
+}
+
+async fn send(base: &reqwest::Url, client: &reqwest::Client, method: &str, path: &str, body: Option<String>, idem: Option<&str>) -> Result<Reply, String> {
+    let url = base.join(path).map_err(err)?;
     let req = match method {
         "GET" => client.get(url),
         "POST" => client.post(url),
         "PUT" => client.put(url),
+        "DELETE" => client.delete(url),
         m => return Err(format!("method {m} not allowed")),
     };
-    let req = req.header("accept", "application/json");
+    let mut req = req.header("accept", "application/json");
+    if let Some(k) = idem {
+        if !k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') || k.len() > 64 {
+            return Err("Idempotency-Key: a UUID is expected".into());
+        }
+        req = req.header("idempotency-key", k);
+    }
     let req = match body {
         Some(b) => req.header("content-type", "application/json").body(b),
         None => req,
@@ -70,6 +107,113 @@ async fn forward(base: &reqwest::Url, client: &reqwest::Client, method: &str, pa
     let r = req.send().await.map_err(err)?;
     let status = r.status().as_u16();
     Ok(Reply { status, body: r.text().await.map_err(err)? })
+}
+
+/// The wallet core's OpenID4VCI transport: the issuer's identifiers (DIFME_VC_ISSUER, default https://vc.difme.local)
+/// are routed to the same gateway and allow-list as `bank_call`; any other host is refused.
+struct GatewayHttp {
+    base: reqwest::Url,
+    client: reqwest::Client,
+    issuer: String,
+}
+
+impl GatewayHttp {
+    fn path<'a>(&self, url: &'a str) -> Result<&'a str, difme_edge_core::Error> {
+        let rest = url.strip_prefix(self.issuer.as_str()).filter(|r| r.starts_with('/'));
+        rest.and_then(|p| bank_path(p).ok()).ok_or_else(|| difme_edge_core::Error::Vc(format!("the wallet reaches only the bank's issuer, not {url}")))
+    }
+}
+
+impl Http for GatewayHttp {
+    async fn send(&self, r: oid4vci::Request) -> Result<oid4vci::Response, difme_edge_core::Error> {
+        let e = |x: reqwest::Error| difme_edge_core::Error::Vc(x.to_string());
+        let url = self.base.join(self.path(&r.url)?).map_err(|x| difme_edge_core::Error::Vc(x.to_string()))?;
+        let mut req = match r.method {
+            "GET" => self.client.get(url),
+            _ => self.client.post(url),
+        }
+        .header("accept", "application/json");
+        if let Some(t) = r.bearer {
+            req = req.bearer_auth(t);
+        }
+        if let Some((ct, b)) = r.body {
+            req = req.header("content-type", ct).body(b);
+        }
+        let resp = req.send().await.map_err(e)?;
+        let status = resp.status().as_u16();
+        Ok(oid4vci::Response { status, body: resp.text().await.map_err(e)? })
+    }
+}
+
+fn issuer_http(gw: &Gateway) -> Result<GatewayHttp, String> {
+    let (base, client) = gw.0.as_ref().ok_or("no gateway configured (DIFME_GATEWAY)")?;
+    let issuer = std::env::var("DIFME_VC_ISSUER").unwrap_or_else(|_| "https://vc.difme.local".into());
+    Ok(GatewayHttp { base: base.clone(), client: client.clone(), issuer: issuer.trim_end_matches('/').into() })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Credentials {
+    credentials: Vec<difme_edge_core::vc::store::CredentialView>,
+    pending: usize,
+}
+
+#[tauri::command]
+async fn holder_identity(core: State<'_, Core>) -> Result<Holder, String> {
+    core.0.lock().await.holder().map_err(err)
+}
+
+#[tauri::command]
+async fn credentials_list(core: State<'_, Core>) -> Result<Credentials, String> {
+    let c = core.0.lock().await;
+    Ok(Credentials { credentials: c.credentials(), pending: c.pending_issuances() })
+}
+
+#[tauri::command]
+async fn credential_offer(core: State<'_, Core>, gw: State<'_, Gateway>, link: String) -> Result<oid4vci::Offer, String> {
+    let http = issuer_http(&gw)?;
+    core.0.lock().await.resolve_offer(&http, &link).await.map_err(err)
+}
+
+#[tauri::command]
+async fn credential_accept(core: State<'_, Core>, gw: State<'_, Gateway>, tx_code: Option<String>) -> Result<Vec<Received>, String> {
+    let http = issuer_http(&gw)?;
+    core.0.lock().await.accept_offer(&http, tx_code.as_deref().map(str::trim).filter(|t| !t.is_empty())).await.map_err(err)
+}
+
+#[tauri::command]
+async fn credentials_poll(core: State<'_, Core>, gw: State<'_, Gateway>) -> Result<Vec<Received>, String> {
+    let http = issuer_http(&gw)?;
+    core.0.lock().await.poll_deferred(&http).await.map_err(err)
+}
+
+#[tauri::command]
+async fn credential_present(core: State<'_, Core>, id: String, claims: Vec<String>, aud: String, nonce: String) -> Result<String, String> {
+    let names: Vec<&str> = claims.iter().map(String::as_str).collect();
+    core.0.lock().await.present(&id, &names, &aud, &nonce).map_err(err)
+}
+
+#[tauri::command]
+async fn credential_delete(core: State<'_, Core>, id: String) -> Result<bool, String> {
+    core.0.lock().await.delete_credential(&id).map_err(err)
+}
+
+/// The human's confirmation of `action` on a mandate, made only from the wallet window (capabilities/default.json).
+#[tauri::command]
+async fn surface_confirm(core: State<'_, Core>, action: String, mandate_id: String, digest: Option<String>) -> Result<difme_edge_core::vc::surface::SurfaceEvent, String> {
+    core.0.lock().await.surface_event(&action, &mandate_id, digest.as_deref()).map_err(err)
+}
+
+#[derive(Serialize)]
+struct SignedMandate {
+    jws: String,
+    digest: String,
+}
+
+#[tauri::command]
+async fn mandate_sign(core: State<'_, Core>, mandate: serde_json::Value) -> Result<SignedMandate, String> {
+    let (jws, digest) = core.0.lock().await.sign_mandate(&mandate).map_err(err)?;
+    Ok(SignedMandate { jws, digest })
 }
 
 /// Opens (or focuses) an embedded role app in its own window.
@@ -132,7 +276,10 @@ pub fn run() {
             app.manage(Gateway(gateway));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![wallet_status, pay_offline, sync, attestation, open_app, exchange_call])
+        .invoke_handler(tauri::generate_handler![
+            wallet_status, pay_offline, sync, attestation, open_app, exchange_call, bank_call, holder_identity, credentials_list,
+            credential_offer, credential_accept, credentials_poll, credential_present, credential_delete, surface_confirm, mandate_sign
+        ])
         .run(tauri::generate_context!())
         .expect("DIFME wallet failed to start");
 }
@@ -161,6 +308,27 @@ mod tests {
         // a forwarded path never leaves the gateway's host
         let base = gateway_url("https://gateway.difme.example/").unwrap();
         assert_eq!(base.join(exchange_path("/v1/exchange/x").unwrap()).unwrap().host_str(), Some("gateway.difme.example"));
+    }
+
+    #[test]
+    fn only_bank_paths_are_forwarded() {
+        for ok in ["/fineract-provider/api/v1/self/clients", "/v1/mandates/open", "/v1/ovse/presentations", "/v1/tasks", "/v1/tasks/1",
+                   "/oid4vci/token", "/.well-known/openid-credential-issuer", "/status/2", "/uidai-sandbox/v1/credentials"] {
+            assert!(bank_path(ok).is_ok(), "{ok}");
+        }
+        for bad in ["/v1/mandatesX", "/v1/exchange/x", "/v1/issuer/offers", "/v1/esign/response", "/v1/mandates/../issuer/offers",
+                    "/fineract-provider/api/v1/clients", "//evil/v1/mandates/", "/v1/tasks?x#y", "/q/health/ready"] {
+            assert!(bank_path(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_wallet_reaches_only_the_bank_issuer() {
+        let h = GatewayHttp { base: gateway_url("https://gw.difme.example").unwrap(), client: reqwest::Client::new(), issuer: "https://vc.difme.local".into() };
+        assert_eq!(h.path("https://vc.difme.local/oid4vci/token").unwrap(), "/oid4vci/token");
+        for bad in ["https://evil.example/oid4vci/token", "https://vc.difme.local.evil/oid4vci/token", "https://vc.difme.local/v1/issuer/offers"] {
+            assert!(h.path(bad).is_err(), "{bad}");
+        }
     }
 
     /// A gateway on loopback: the request line, headers and body arrive as sent; the status and body come back.

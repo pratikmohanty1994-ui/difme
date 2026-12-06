@@ -1,0 +1,108 @@
+//! The trusted surface (ADR-034 §5): what the human confirms on this device, signed by the human's holder key in the
+//! TEE, with a fresh device EAT bound in by its digest. vc-mandate-svc accepts a mandate registration, revocation or
+//! eSign only with such an event (`SurfaceEvents.verify`), and no agent workload holds this key (NoAutonomousESign).
+
+use super::jose::{self, b64e, sha256, vc};
+use crate::Error;
+use crate::tee::{self, Tee};
+use serde_json::{Map, Value, json};
+
+/// The holder key alias for the human's own confirmations and mandate signatures.
+pub const HUMAN: &str = "human";
+pub const TYP: &str = "surface-event+jwt";
+pub const ACTIONS: [&str; 3] = ["register", "revoke", "esign"];
+const THUMB: &str = "urn:ietf:params:oauth:jwk-thumbprint:sha-256:";
+
+#[derive(Clone, Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SurfaceEvent {
+    pub event_jws: String,
+    /// The device EAT (COSE_Sign1), base64url.
+    pub device_eat: String,
+    pub jti: String,
+}
+
+pub fn human_jwk(t: &dyn Tee) -> Result<Value, Error> {
+    jose::ec_jwk(&t.holder_key(HUMAN)?)
+}
+
+/// `iss` of a mandate the human signs: the thumbprint URN of the human key.
+pub fn human_iss(t: &dyn Tee) -> Result<String, Error> {
+    Ok(format!("{THUMB}{}", jose::thumbprint(&human_jwk(t)?)?))
+}
+
+/// The digest the platform checks: SHA-256 of the mandate's JCS form, base64url (also the eSign InputHash, in hex).
+pub fn mandate_digest(mandate: &Value) -> Result<String, Error> {
+    Ok(b64e(&sha256(jose::jcs(mandate)?.as_bytes())))
+}
+
+/// Signs an open mandate the human reviewed. It must name this device's human key as its holder and issuer.
+pub fn sign_open_mandate(t: &dyn Tee, mandate: &Value) -> Result<(String, String), Error> {
+    let jwk = human_jwk(t)?;
+    let holder = mandate.pointer("/principals/human/holder_jwk").ok_or_else(|| vc("mandate: principals.human.holder_jwk missing"))?;
+    if jose::thumbprint(holder)? != jose::thumbprint(&jwk)? {
+        return Err(vc("mandate: the holder key is not this device's"));
+    }
+    if mandate.get("iss").and_then(Value::as_str) != Some(human_iss(t)?.as_str()) {
+        return Err(vc("mandate: iss is not this device's holder key thumbprint"));
+    }
+    let mut h = Map::new();
+    h.insert("typ".into(), "mandate+jwt".into());
+    Ok((jose::sign_es256(t, HUMAN, h, mandate)?, mandate_digest(mandate)?))
+}
+
+/// A confirmation of `action` on `mandate_id` over `digest` (what was shown), with a fresh EAT.
+pub fn event(t: &dyn Tee, rule_sha256: &str, action: &str, mandate_id: &str, digest: Option<&str>, now: i64) -> Result<SurfaceEvent, Error> {
+    if !ACTIONS.contains(&action) {
+        return Err(vc(format!("no trusted-surface action {action}")));
+    }
+    let mut r = [0u8; 48];
+    getrandom::fill(&mut r).map_err(|e| Error::Tee(e.to_string()))?;
+    let (jti, nonce) = (b64e(&r[..18]), &r[18..]);
+    let eat = tee::attest(t, &tee::Evidence { nonce, rule_sha256, intent_b3: None })?;
+    let mut p = json!({
+        "jti": jti, "action": action, "mandate_id": mandate_id, "iat": now, "device_id": t.device_id(),
+        "eat_nonce": b64e(nonce), "eat_digest": b64e(&sha256(&eat)), "binary_sha256": rule_sha256,
+    });
+    if let Some(d) = digest {
+        p["digest"] = Value::String(d.into());
+    }
+    let mut h = Map::new();
+    h.insert("typ".into(), TYP.into());
+    Ok(SurfaceEvent { event_jws: jose::sign_es256(t, HUMAN, h, &p)?, device_eat: b64e(&eat), jti })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tee::SoftwareTee;
+
+    #[test]
+    fn event_binds_the_eat_and_verifies_under_the_human_key() {
+        let t = SoftwareTee::from_seed("dev-1", [9; 32]).unwrap();
+        let e = event(&t, "ab", "esign", "m-1", Some("dg"), 1_000).unwrap();
+        let (h, p) = jose::verify(&e.event_jws, &human_jwk(&t).unwrap()).unwrap();
+        assert_eq!(h["typ"], TYP);
+        assert_eq!((p["action"].as_str(), p["mandate_id"].as_str(), p["digest"].as_str()), (Some("esign"), Some("m-1"), Some("dg")));
+        let eat = jose::b64d(&e.device_eat).unwrap();
+        assert_eq!(p["eat_digest"], b64e(&sha256(&eat)));
+        // the EAT is the device's, over the nonce the event names
+        let payload = tee::verify_sign1(&eat, &t.public_key_sec1()).unwrap();
+        let n = tee::claim(&payload, tee::claims::NONCE).and_then(|v| v.as_bytes().cloned()).unwrap();
+        assert_eq!(b64e(&n), p["eat_nonce"]);
+        assert!(event(&t, "ab", "transfer", "m-1", None, 1).is_err());
+        // device key and human key differ
+        assert_ne!(t.public_key_sec1(), t.holder_key(HUMAN).unwrap());
+    }
+
+    #[test]
+    fn signs_only_its_own_mandates() {
+        let t = SoftwareTee::from_seed("dev-1", [9; 32]).unwrap();
+        let mut m = json!({"iss": human_iss(&t).unwrap(), "mandate_id": "m-1", "principals": {"human": {"holder_jwk": human_jwk(&t).unwrap()}}});
+        let (jws, dg) = sign_open_mandate(&t, &m).unwrap();
+        assert_eq!(jose::verify(&jws, &human_jwk(&t).unwrap()).unwrap().1, m);
+        assert_eq!(dg, mandate_digest(&m).unwrap());
+        m["principals"]["human"]["holder_jwk"] = jose::ec_jwk(&t.holder_key("other").unwrap()).unwrap();
+        assert!(sign_open_mandate(&t, &m).is_err());
+    }
+}

@@ -8,7 +8,9 @@
 //! * [`rules`]     the Wasmtime WASI Preview 2 host running the sandboxed offline-limit rule;
 //! * [`sync`]      the QUIC client for services/hub's `difme/1` protocol;
 //! * [`hce`]       the APDU responder behind Host Card Emulation (simulated NFC off-device);
-//! * [`ml`]        the on-device fraud-model seam (no ONNX model exists in ml/ yet).
+//! * [`ml`]        the on-device fraud-model seam (no ONNX model exists in ml/ yet);
+//! * [`vc`]        the holder wallet: sealed credential store, OpenID4VCI client, SD-JWT+KB presentations and
+//!                 trusted-surface events (ADR-034, ADR-039).
 
 pub mod hce;
 pub mod integrity;
@@ -16,6 +18,7 @@ pub mod ml;
 pub mod rules;
 pub mod sync;
 pub mod tee;
+pub mod vc;
 pub mod wallet;
 
 use rules::{RuleDecision, RuleEngine, RuleInput};
@@ -39,6 +42,8 @@ pub enum Error {
     Rule(String),
     #[error("key store: {0}")]
     Tee(String),
+    #[error("credentials: {0}")]
+    Vc(String),
     #[error("sync: {0}")]
     Sync(String),
     #[error("the hub's core is unavailable; the payment stays pending")]
@@ -124,6 +129,33 @@ pub struct EdgeCore {
     last_sync: Option<SyncReport>,
     armed_intent: Option<Vec<u8>>,
     hce: hce::HceSession,
+    credentials: vc::store::Store,
+    offer: Option<vc::oid4vci::Offer>,
+}
+
+/// The human's holder identity, as a mandate names it.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Holder {
+    pub jwk: serde_json::Value,
+    pub iss: String,
+}
+
+/// An issuance as the UI sees it.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase", tag = "result")]
+pub enum Received {
+    Issued { credential: vc::store::CredentialView },
+    Deferred { transaction_id: String, configuration_id: String },
+}
+
+impl From<vc::oid4vci::Outcome> for Received {
+    fn from(o: vc::oid4vci::Outcome) -> Self {
+        match o {
+            vc::oid4vci::Outcome::Issued { credential } => Received::Issued { credential: credential.view() },
+            vc::oid4vci::Outcome::Deferred { transaction_id, configuration_id } => Received::Deferred { transaction_id, configuration_id },
+        }
+    }
 }
 
 const WALLET_FILE: &str = "wallet.am.sealed";
@@ -147,7 +179,10 @@ impl EdgeCore {
                 std::fs::write(dir.join(KEY_FILE), tee.export_sealed())?;
             }
         }
+        let credentials = vc::store::Store::load(&tee, cfg.data_dir.as_deref())?;
         let mut core = EdgeCore {
+            credentials,
+            offer: None,
             wallet,
             tee: Box::new(tee),
             rules: RuleEngine::offline_limit()?,
@@ -284,6 +319,65 @@ impl EdgeCore {
             self_check,
             caveats,
         })
+    }
+
+    // ---- the holder wallet (ADR-034, ADR-039) ------------------------------------------------------------------
+
+    fn save_credentials(&self) -> Result<(), Error> {
+        self.credentials.save(self.tee.as_ref(), self.cfg.data_dir.as_deref())
+    }
+
+    pub fn holder(&self) -> Result<Holder, Error> {
+        Ok(Holder { jwk: vc::surface::human_jwk(self.tee.as_ref())?, iss: vc::surface::human_iss(self.tee.as_ref())? })
+    }
+
+    pub fn credentials(&self) -> Vec<vc::store::CredentialView> {
+        self.credentials.credentials.iter().map(|c| c.view()).collect()
+    }
+
+    pub fn pending_issuances(&self) -> usize {
+        self.credentials.pending.len()
+    }
+
+    /// Resolves an `openid-credential-offer://` link and keeps it until the human accepts or drops it.
+    pub async fn resolve_offer(&mut self, http: &impl vc::oid4vci::Http, link: &str) -> Result<vc::oid4vci::Offer, Error> {
+        let o = vc::oid4vci::resolve(http, link).await?;
+        self.offer = Some(o.clone());
+        Ok(o)
+    }
+
+    pub async fn accept_offer(&mut self, http: &impl vc::oid4vci::Http, tx_code: Option<&str>) -> Result<Vec<Received>, Error> {
+        let offer = self.offer.take().ok_or_else(|| Error::Vc("no credential offer to accept".into()))?;
+        let r = vc::oid4vci::accept(http, self.tee.as_ref(), &mut self.credentials, &offer, tx_code, wallet::now_ms() / 1000).await;
+        self.save_credentials()?;
+        Ok(r?.into_iter().map(Received::from).collect())
+    }
+
+    pub async fn poll_deferred(&mut self, http: &impl vc::oid4vci::Http) -> Result<Vec<Received>, Error> {
+        let r = vc::oid4vci::poll_deferred(http, self.tee.as_ref(), &mut self.credentials, wallet::now_ms() / 1000).await;
+        self.save_credentials()?;
+        Ok(r?.into_iter().map(Received::from).collect())
+    }
+
+    /// An SD-JWT+KB presentation disclosing only `claims`, for verifier `aud` and its `nonce`.
+    pub fn present(&self, credential_id: &str, claims: &[&str], aud: &str, nonce: &str) -> Result<String, Error> {
+        vc::present(self.tee.as_ref(), &self.credentials, credential_id, claims, aud, nonce, wallet::now_ms() / 1000)
+    }
+
+    pub fn delete_credential(&mut self, id: &str) -> Result<bool, Error> {
+        let gone = self.credentials.remove(id);
+        self.save_credentials()?;
+        Ok(gone)
+    }
+
+    /// A trusted-surface confirmation by the human (register, revoke or esign a mandate) with a fresh device EAT.
+    pub fn surface_event(&self, action: &str, mandate_id: &str, digest: Option<&str>) -> Result<vc::surface::SurfaceEvent, Error> {
+        vc::surface::event(self.tee.as_ref(), self.rules.sha256(), action, mandate_id, digest, wallet::now_ms() / 1000)
+    }
+
+    /// Signs an open mandate the human reviewed; returns the JWS and the digest the surface event must name.
+    pub fn sign_mandate(&self, mandate: &serde_json::Value) -> Result<(String, String), Error> {
+        vc::surface::sign_open_mandate(self.tee.as_ref(), mandate)
     }
 
     /// Simulated NFC: one command APDU from a reader, answered as the HCE service would.

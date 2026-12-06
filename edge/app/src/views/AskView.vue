@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { ref } from "vue";
-import { money, surfaceEvent, type AskOutcome, type BankApi } from "../bank";
+import { money, type AskOutcome, type BankApi } from "../bank";
+import { confirmOnSurface, type Confirm } from "../trusted";
 
-const props = defineProps<{ bank: BankApi }>();
+const props = defineProps<{ bank: BankApi; confirm?: Confirm }>();
+const confirm = props.confirm ?? confirmOnSurface;
 const emit = defineEmits<{ review: [mandateId: string] }>();
 const intent = ref("");
 const outcome = ref<AskOutcome | null>(null);
@@ -36,7 +38,7 @@ async function fund() {
   const d = outcome.value.draft;
   error.value = "";
   try {
-    funded.value = await props.bank.fundTask(d.id, surfaceEvent("fund-task", d.id));
+    funded.value = await props.bank.fundTask(d.id, await confirm("fund-task", d.id));
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e);
   }

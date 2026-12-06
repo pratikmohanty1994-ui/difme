@@ -101,12 +101,16 @@ export type AskOutcome =
   | { route: "market"; reason: string; draft: TaskSpecDraft }
   | { route: "none"; reason: string; missing: string[] };
 
-/** A confirmation from the trusted surface: in the app the core's TEE signs it; here it is simulated. */
+/** A confirmation from the trusted surface: in the app the core's TEE signs it; in a browser it is simulated. */
 export interface SurfaceEvent {
   action: "sign-mandate" | "revoke-mandate" | "fund-task";
   subject: string;
   at: number;
+  /** Single use: the event's jti (TEE-signed) or a simulated tag. */
   signature: string;
+  /** TEE-signed only: the JWS (signed by the human's holder key) and the device EAT, as vc-mandate-svc takes them. */
+  eventJws?: string;
+  deviceEat?: string;
   simulated: boolean;
 }
 

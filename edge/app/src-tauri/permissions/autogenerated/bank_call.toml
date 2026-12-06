@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-bank-call"
+description = "Enables the bank_call command without any pre-configured scope."
+commands.allow = ["bank_call"]
+
+[[permission]]
+identifier = "deny-bank-call"
+description = "Denies the bank_call command without any pre-configured scope."
+commands.deny = ["bank_call"]

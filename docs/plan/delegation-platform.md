@@ -207,7 +207,7 @@ Each step: build → unit tests → local checks → commit → (push when allow
   `vc-mandate.openapi.yaml` (add to `core-services.yml` next to the exchange one); k6 p99 ≤ 400 ms on closed-mandate
   check.
 
-**1.9 Wallet + bank app wiring (ADR-039)**
+**1.9 Wallet + bank app wiring (ADR-039)** — *built 2026-12-06 (ADR-039 as built). Moved to Phase 2: the Fineract gateway `BankApi` (it needs the self-service user that account opening creates) and issuance in the main flow (the flows are Phase 2's).*
 - `edge/core/src/vc/`: encrypted credential store under a TEE key; holder keys made in the TEE (`tee.rs`); OID4VCI
   client (offer → token → nonce → proof JWT → credential); SD-JWT+KB presentation with per-claim choice; tests against
   vc-mandate-svc's issuer in a local run.

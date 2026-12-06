@@ -1,8 +1,8 @@
 # Builds and tests the Quarkus core (Java 25) and enforces the Semgrep purity gate (PDF §4.5, §9).
 name: core-services
 on:
-  push: { branches: [main, "wip-*"], paths: ["services/core/**", "services/hsm/**", "ci/vc-check.py", "api/proto/**", "api/openapi/**", "policies/semgrep/**", "services/hub/plugins/fr01-buy/**", ".github/workflows/core-services.yml"] }
-  pull_request: { paths: ["services/core/**", "services/hsm/**", "ci/vc-check.py", "api/proto/**", "api/openapi/**", "policies/semgrep/**", "services/hub/plugins/fr01-buy/**"] }
+  push: { branches: [main, "wip-*"], paths: ["services/core/**", "services/hsm/**", "ci/vc-check.py", "edge/core/**", "edge/Cargo.lock", "api/proto/**", "api/openapi/**", "policies/semgrep/**", "services/hub/plugins/fr01-buy/**", ".github/workflows/core-services.yml"] }
+  pull_request: { paths: ["services/core/**", "services/hsm/**", "ci/vc-check.py", "edge/core/**", "edge/Cargo.lock", "api/proto/**", "api/openapi/**", "policies/semgrep/**", "services/hub/plugins/fr01-buy/**"] }
 permissions: { contents: read }
 jobs:
   semgrep:
@@ -73,6 +73,13 @@ jobs:
           pip install -q --break-system-packages cryptography
           python3 ci/vc-check.py --vc http://127.0.0.1:8095 --log /tmp/vc.log
           st run api/openapi/vc-mandate.openapi.yaml --url http://localhost:8095 --checks not_a_server_error --max-examples 30
+      # ADR-039: the edge wallet core against the same service — OpenID4VCI (immediate and deferred), UIDAI sandbox →
+      # OVSE presentation with only the chosen claim, and a mandate registration that must fail only at the EAT step
+      # (the holder signature, JCS digest and surface-event format are the platform's).
+      - name: Edge wallet against vc-mandate-svc
+        working-directory: edge
+        env: { DIFME_VC_URL: "http://127.0.0.1:8095", CARGO_PROFILE_DEV_DEBUG: "0" }
+        run: cargo test --locked -p difme-edge-core --test vc_wallet
       - name: exchange-svc / vc-mandate-svc logs on failure
         if: failure()
         run: |

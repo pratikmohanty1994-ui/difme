@@ -7,10 +7,14 @@ import PayView from "./views/PayView.vue";
 import AskView from "./views/AskView.vue";
 import MandatesView from "./views/MandatesView.vue";
 import WalletView from "./views/WalletView.vue";
+import CredentialsView from "./views/CredentialsView.vue";
+import type { CredentialApi } from "./credentials";
+import type { Confirm } from "./trusted";
 
-const props = defineProps<{ bank?: BankApi; wallet?: WalletApi }>();
+const props = defineProps<{ bank?: BankApi; wallet?: WalletApi; credentials?: CredentialApi; confirm?: Confirm }>();
 const bank = props.bank ?? simulatedBank();
 const wallet = props.wallet ?? walletDefault;
+const walletPart = ref<"credentials" | "cash">("credentials");
 
 type Tab = "home" | "pay" | "ask" | "mandates" | "wallet";
 const tab = ref<Tab>("home");
@@ -34,9 +38,16 @@ function openMandate(id: string) {
   <div class="app">
     <HomeView v-if="tab === 'home'" :bank="bank" @go="(t: Tab) => (tab = t)" />
     <PayView v-else-if="tab === 'pay'" :bank="bank" />
-    <AskView v-else-if="tab === 'ask'" :bank="bank" @review="openMandate" />
-    <MandatesView v-else-if="tab === 'mandates'" :bank="bank" :focus="focusMandate" @close="focusMandate = null" />
-    <WalletView v-else :api="wallet" />
+    <AskView v-else-if="tab === 'ask'" :bank="bank" :confirm="confirm" @review="openMandate" />
+    <MandatesView v-else-if="tab === 'mandates'" :bank="bank" :confirm="confirm" :focus="focusMandate" @close="focusMandate = null" />
+    <template v-else>
+      <div class="chips" role="tablist" aria-label="wallet" style="padding-top: 14px">
+        <button type="button" role="tab" data-test="wallet-credentials" :aria-selected="walletPart === 'credentials'" @click="walletPart = 'credentials'">Credentials</button>
+        <button type="button" role="tab" data-test="wallet-cash" :aria-selected="walletPart === 'cash'" @click="walletPart = 'cash'">Offline pay</button>
+      </div>
+      <CredentialsView v-if="walletPart === 'credentials'" :api="credentials" />
+      <WalletView v-else :api="wallet" />
+    </template>
   </div>
   <footer class="tabs">
     <nav aria-label="main">

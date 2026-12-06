@@ -19,3 +19,23 @@ spec:
         - matchExpressions:
             - { key: "k8s:io.cilium.k8s.namespace.labels.difme/workload-type", operator: Exists }
             - { key: "k8s:io.kubernetes.pod.namespace", operator: NotIn, values: [vc, ingress-system, core-platform, rails, observability, istio-system] }
+---
+# The wallet's way in (ADR-039): vc.difme.local on the edge gateway, only what a holder wallet calls. The issuer's
+# identifier is https://vc.difme.local, so offers, metadata, status lists and the OpenID4VCI endpoints resolve here.
+# Mandate registration, revocation and eSign carry their own proof (the human's TEE-signed surface event and device
+# EAT), and OpenID4VCI its own tokens, so no gateway JWT policy sits in front. Internal APIs (/v1/issuer, closed-mandate
+# checks, OVSE) are not routed; the waypoint refuses them from ingress-system anyway.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: vc-wallet, namespace: vc }
+spec:
+  parentRefs: [{ name: difme-edge, namespace: ingress-system, sectionName: https }]
+  hostnames: [vc.difme.local]
+  rules:
+    - matches:
+        - { path: { type: PathPrefix, value: /oid4vci } }
+        - { path: { type: PathPrefix, value: /.well-known }, method: GET }
+        - { path: { type: PathPrefix, value: /status }, method: GET }
+        - { path: { type: PathPrefix, value: /uidai-sandbox } }
+        - { path: { type: PathPrefix, value: /v1/mandates } }
+      backendRefs: [{ name: vc-mandate-svc, port: 8095 }]
