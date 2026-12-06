@@ -1,0 +1,40 @@
+# ADR-012 revisit: can process-gateway be a native image? (The Temporal SDK now ships native-image metadata; the
+# Fluxnova engine is test-only.) Manual: builds the native binary in the Mandrel builder, starts it with the Temporal
+# bridge on (Temporal unreachable: the client must still initialise) and reports start time, RSS and health.
+name: native-trial
+on:
+  workflow_dispatch:
+    inputs:
+      module: { description: "core module", default: process-gateway }
+permissions: { contents: read }
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "25", cache: maven }
+      - name: Native build
+        run: >-
+          mvn -B -ntp -q -f services/core/pom.xml -pl ${{ inputs.module }} -am package -DskipTests
+          -Dquarkus.native.enabled=true -Dquarkus.package.jar.enabled=false -Dquarkus.native.container-build=true
+          -Dquarkus.native.builder-image=quay.io/quarkus/ubi9-quarkus-mandrel-builder-image:jdk-25 2>&1 | tail -80
+      - name: Start, health, RSS
+        run: |
+          bin=$(ls services/core/${{ inputs.module }}/target/*-runner)
+          ls -la "$bin"
+          export TEMPORAL_TARGET=127.0.0.1:7233 BRIDGE_ENABLED=true QUARKUS_OTEL_SDK_DISABLED=true QUARKUS_HTTP_PORT=8088
+          start=$(date +%s%N)
+          "$bin" > /tmp/run.log 2>&1 &
+          pid=$!
+          for i in $(seq 1 100); do curl -sf http://127.0.0.1:8088/q/health/live >/dev/null && break; sleep 0.1; done
+          echo "live after $(( ($(date +%s%N) - start) / 1000000 )) ms"
+          curl -s http://127.0.0.1:8088/q/health/live; echo
+          sleep 15
+          echo "RSS $(( $(awk '/VmRSS/{print $2}' /proc/$pid/status) / 1024 )) MiB after 15 s"
+          curl -s http://127.0.0.1:8088/q/metrics | grep -c '^jvm_\|^http_' || true
+          kill $pid; wait $pid 2>/dev/null || true
+          echo "--- log"; grep -viE 'DEBUG' /tmp/run.log | head -60
+          grep -qiE 'ClassNotFound|NoSuchMethod|UnsupportedFeature|MissingReflectionRegistration|not registered for reflection' /tmp/run.log \
+            && { echo "native runtime errors"; exit 1; } || true
