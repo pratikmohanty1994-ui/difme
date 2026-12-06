@@ -1662,3 +1662,144 @@ a restart that projects and loads the newest per key, an unchanged record not jo
 cluster ingress and egress used Aeron's default 16 MiB network terms (96 MiB of log buffers in a 64 MiB /dev/shm),
 and each restart's embedded driver took a new directory while the old one stayed. Fixed: 1 MiB terms on the cluster
 channels (exchange-svc and the projector), and a fixed driver directory wiped on start (`DIFME_EXCHANGE_AERON_DIR`).
+
+## ADR-034 — Verifiable credentials and delegated intent mandates (owner 2026-12-06)
+**Context.** The owner's master brief (2026-12-06, "Symmetric Agentic Delegation Platform") asks DIFME to act for a
+principal only under a mandate the principal signed on a trusted, non-LLM surface, and to hand results back as
+credentials the principal holds. DIFME already has card-agent mandates (ADR-030: SD-JWT, passkey approval, RBI
+e-mandate rules in agent-psp) and device attestation (EAT, `services/attestation`). It has no general mandate model, no
+identity credentials, no status lists and no statutory e-signature. The brief's ADR numbers 024–027 were already taken,
+so its four decisions are ADR-034 to ADR-037.
+
+**Standards (pinned; each is read in full before its code is written).**
+| Area | Standard | Version used |
+|---|---|---|
+| Selective disclosure | SD-JWT and SD-JWT+KB, [RFC 9901](https://www.rfc-editor.org/info/rfc9901) | Proposed Standard, Nov 2025 |
+| Delegation to an agent | Delegate SD-JWT (dSD-JWT), [draft-ietf-oauth-delegate-sd-jwt](https://datatracker.ietf.org/doc/draft-ietf-oauth-delegate-sd-jwt/) (replaces draft-gco-oauth-delegate-sd-jwt) | -00, tracked; the draft may change, so the chain code sits behind one interface |
+| Proximity / offline | ISO/IEC 18013-5 `mso_mdoc` (COSE_Sign1 MSO, value digests) | public parts and UIDAI's profile |
+| Issuance / presentation | OpenID4VCI 1.0, OpenID4VP 1.0, HAIP 1.0 (`transaction_data`, `transaction_data_hashes`) | final specifications |
+| Status | Token Status List (IETF OAuth) | current draft, behind the same status interface as UIDAI's status endpoint |
+| Aadhaar VC | UIDAI [Aadhaar SD-JWT spec](https://docs.uidai.gov.in/readme/verifiable-credential-specifications/aadhaar-sd-jwt-specifications), [Aadhaar mDoc spec](https://docs.uidai.gov.in/readme/verifiable-credential-specifications/iso-18013-5-aadhaar-mdoc-specs), [OVSE Playbook](https://www.uidai.gov.in/images/OVSE_Playbook.pdf); Aadhaar (Authentication and Offline Verification) Amendment Regulations, 2025 | as published by UIDAI |
+| Canonical form | JCS, RFC 8785 | — |
+| Statutory e-signature | CCA eSign API 3.3 (public-key auth), eSign Remote API 1.1 | mock ESP only (no ESP licence) |
+
+**Decision.**
+1. **`services/core/vc-mandate-svc`** (Quarkus): SD-JWT issue/verify/KB, dSD-JWT chains, mdoc MSO verification, a
+   status list, the mandate model below, an OVSE verifier for Aadhaar VCs, a CCA eSign port, and a thin OpenID4VCI
+   issuer behind `IssuerPort`.
+2. **Three-principal binding.** Every mandate names the authorising human (holder key `cnf.jwk` of a foundational VC),
+   the agent workload (its SPIFFE ID from the mesh plus an ephemeral agent key) and the operating platform (`did:web`).
+   A presentation missing any of the three is refused.
+3. **Open → Closed.** `difme.mandate.open.v1` is signed by the human on the edge trusted surface (ADR-034 §5). It pins
+   the delegated agent key (`cnf`), `action_schema`, deterministic `policy_constraints`, `disclosure_hashes` (KFS, SID,
+   riskometer, T&Cs), `step_up_triggers`, `exp` and a `status_list_index`. `difme.mandate.closed.v1` is assembled and
+   signed by the agent: the exact product, counterparty, fee and document hashes, with a reference to the open mandate
+   and a nonce. A closed mandate outside the open one's constraints is refused before anything executes.
+4. **CCA eSign is human-only.** The open mandate is canonicalised (JCS) and its SHA-256 becomes the eSign `InputHash`.
+   The eSign port starts only on a trusted-surface event signed by the device key and appraised by the attestation
+   service; an agent key can never start it (enforced in code, and as `NoAutonomousESign` in
+   `specs/tla/DelegatedMandateLifecycle.tla`). The returned PKCS#7 goes into the mandate's `evidence`.
+5. **Edge trusted surface.** The Rust core of `edge/` renders the requested disclosures (per-claim toggles, the
+   verifier's identity), the mandate's bounds and pinned document hashes, and signs the KB-JWT /
+   `transaction_data_hashes` with its key (simulated TEE until hardware, as today). A kill-switch flips the mandate's
+   status-list entry; every rail checks status before acting.
+6. **Issuer.** A thin OpenID4VCI issuer in vc-mandate-svc mints relationship credentials (`BankAccountVC`,
+   `MutualFundFolioVC`, `SIPMandateVC`, `ExecutedAgreementVC`, `DeliverableVC`, `WorkAttestationVC`): Ricardian pattern,
+   `_sd` clauses, `relatedResource` = SHA-256 of the archived signed PDF, `evidence`, live `credentialStatus`.
+   **Sunbird RC** (MIT) is an adapter behind `IssuerPort`, run only in a separate profile: its full stack does not fit
+   beside the other profiles on a 16 GB runner (owner 2026-12-06). DigiLocker push/pull is a port with a mock.
+7. **UIDAI sandbox.** A deterministic mock issuer for CI and the cluster, following UIDAI's published SD-JWT and mDoc
+   schemas, status endpoint and error codes. Anything UIDAI does not publish is marked `simulated` in the sandbox and
+   never presented as UIDAI's behaviour. Its signing keys live in the security module (ADR-026), not in env or on disk.
+8. **Aadhaar-number invariant.** No DIFME service, topic, table, log or agent prompt holds a 12-digit Aadhaar number.
+   Only selectively disclosed claims (`MaskedUID`, `AgeAbove18`, …) and salted digests. Enforced by a Semgrep rule over
+   code and by a test that greps logs and Kafka payloads of the cluster check for the pattern.
+9. **Consent.** OVSE consent receipts (DPDP-aligned), onward-sharing guards, and on revocation a deletion with a signed
+   deletion receipt.
+
+**Dependencies (all OSI).** Nimbus JOSE+JWT (Apache-2.0), Authlete `sd-jwt` (Apache-2.0), Jackson CBOR (Apache-2.0),
+a JCS implementation (Apache-2.0), Sunbird RC (MIT, adapter only).
+
+**Open.** All of it (built in Phase 1–2 of the brief).
+
+## ADR-035 — Regulated step-ups: RBI KYC paths and SEBI execution-only investing (owner 2026-12-06)
+**Decision.**
+1. **Account opening (`DifmeOpenAccount`, retrofit).** An agent prepares under an `AccountOpenMandate`: product match
+   against `min_interest_bps`, `max_amb_minor`, `upi_required`; Aadhaar VC claims plus a PAN/CKYCR check (mock CKYCR
+   adapter); name match; the Form.io application; a closed mandate. Rules over `policy_constraints` and a Tazama score
+   gate it. Then one of three paths, as Temporal signals (texts pinned from the RBI KYC Directions, 2025, when built):
+   - `FULL_KYC_VCIP`: waits for a CCA eSign of KFS/FATCA/T&Cs and a live V-CIP officer's signal; the account is
+     activated in Fineract only after both verify.
+   - `CAPPED_OTP_EKYC`: activates at once with ledger caps (balance and annual credits per the Direction) and a 365-day
+     timer to upgrade by V-CIP; on breach or expiry the account is frozen.
+   - `NON_F2F_EDD`: only if V-CIP was offered first; the account is tagged high risk, the first credit must come from
+     the customer's own KYC'd account, and EDD clears only after address confirmation.
+   The created account is minted back to the wallet as a `BankAccountVC` (ADR-034).
+2. **Mutual funds (`verticals/mf-invest`).** Zero-video, execution-only: simulators for RTA, KRA (`KYC Validated`) and
+   BSE StAR MF (scheme ISIN, Direct/Regular, riskometer, TER, NAV cut-off, SID hash). A mandate must carry
+   user-authored bounds (`allowed_categories`, `max_sebi_riskometer`, `max_expense_ratio_bps`, `max_order_minor`,
+   `monthly_cap_minor`, `locked_nominee_hash`); without them it is refused, so the agent cannot act as an unlicensed
+   PMS/RIA. Trigger: a simulated account-aggregator salary/drift event. Settlement: **PH-EE account-to-account
+   transfer into a simulated AMC collection account in Fineract; SIPs as a simulated NACH-style debit mandate. No UPI,
+   no card** (owner 2026-12-06: mutual-fund purchases are not card payments). Allotment from the RTA mints
+   `MutualFundFolioVC` / `SIPMandateVC`.
+3. Regulatory texts (RBI KYC Directions 2025, SEBI circulars) are read and cited per rule when each path is built;
+   numbers in this ADR that are not yet checked against the text are marked so in code.
+
+**Open.** All of it.
+
+## ADR-036 — TaskSpec market and an independent verification clearinghouse (owner 2026-12-06)
+**Context.** The exchange (ADR-018/020/032) already matches, holds escrow, takes collateral, slashes and learns
+reputation, but its fulfilment verifiers (`exchange-svc/fulfil/Verifiers`) run inside the exchange, which earns the
+fee. The brief separates matching from clearing.
+
+**Decision.**
+1. **No new ome-svc** (owner 2026-12-06): the TaskSpec job machine is added to exchange-svc beside `ServiceExchange`,
+   reusing the kernel, rails and evidence chains. States `OPEN → FUNDED → SUBMITTED → COMPLETED | REJECTED | EXPIRED`.
+   Guards: funding names the expected budget and fails if the terms drifted; a ceiling fee with metered settlement up
+   to it; explicit nonces so one open mandate fans out parallel sub-tasks that settle in any order without replay;
+   hooks (reputation, compliance) on every transition **except the expiry refund, which no hook can block**.
+2. **Dual lock.** The buyer's `max_fee_minor` and the provider's `collateral_bond_minor` are two pending transfers of
+   one job, committed or voided together (the existing escrow rails; TigerBeetle two-phase where the ledger is used).
+3. **Registries** (YugabyteDB, archived to Iceberg): identity (SPIFFE ID + agent card: MCP/A2A endpoints, tiers,
+   platform DID), reputation (payment-proof-gated, value-weighted EWMA, no self-feedback, reviewer trust weighting),
+   validation (receipt hashes and appraisal logs). An ERC-8004/ERC-8183 mirror is an optional adapter, never in the
+   settlement path.
+4. **Intake for outside agents**: discovery, TaskSpec submission, sealed bids and status as MCP tools and A2A endpoints.
+5. **`services/verifier`** (Rust), its own namespace and identity, no access to the exchange's escrow: each node makes
+   its signing key inside its isolated runtime and attaches an EAT (RFC 9334) to every
+   `difme.verification.receipt.v1`. Settlement accepts a receipt only if the attestation service appraises the EAT as
+   affirming **and** the kernel digest equals the one pinned in the TaskSpec (`NoSettlementWithoutAffirmedReceipt` in
+   `specs/tla/TaskVerificationClearing.tla`). The current in-process `Verifiers` become Tier-3 kernels there.
+6. **Confidential evaluation**: a `ConfidentialEvalProvider` SPI. The OSI implementation is a local simulated TEE.
+   Silence Labs AP3 is proprietary, so it can only ever be an optional plug-in someone else supplies (ADR-001).
+
+**Open.** All of it.
+
+## ADR-037 — Verifier kernel tiers and the spec compiler's adversarial audit (owner 2026-12-06)
+**Decision.**
+1. **Tiers**, each kernel pinned by OCI/Wasm digest in the TaskSpec:
+   - **Tier 3, regulated/API/policy (first):** policy constraints, issuer VCs and receipts (`BankAccountVC`, RTA
+     allotment), signed API transcripts, and a Tazama rule `difme-agent-integrity` (wash bidding, buyer–provider
+     collusion, velocity, evaluator anomaly rates).
+   - **Tier 2, sealed software sandbox (first):** Wasmtime or a rootless container; checks `artifact_digest`, checks
+     that the decrypted holdout tests hash to `plaintext_merkle_root`, runs public and hidden tests without showing the
+     holdout to the provider or the code to the buyer before escrow clears, and emits an evidence bundle: build log,
+     CycloneDX SBOM (Syft, as in CI), pass/fail summary with a counterexample witness hash, signed receipt.
+   - **Tier 1, formal proof (interface + reference worker):** Z3 (MIT) and TLC first (TLC already runs in CI); Lean 4
+     (Apache-2.0) after, its image size measured against the runner budget.
+   - **Tier 4, physical oracle (schema + Temporal saga only):** CAD tolerance → signed metrology/IoT logs → accredited
+     inspector VC → bonded challenge window with slashing on counter-evidence.
+2. **Policy language: Rego compiled to Wasm** (`opa build -t wasm`, OPA Apache-2.0, build time only), run in-process
+   by Chicory (Apache-2.0) in Java and Wasmtime in Rust. No OPA server to run. DMN stays for vertical eligibility
+   (ADR-020).
+3. **`services/core/spec-compiler`**: drafts `difme.task.spec.v1` (JCS) from the principal's intent; several
+   independent translators must agree on the formal constraints; an adversary step searches (Z3) for a cheap or
+   degenerate deliverable that satisfies the draft. Counterexamples go back to the edge surface so the principal
+   tightens the spec **before** signing and funding. Formal checks show consistency with the encoded spec, not that the
+   spec is complete; the surface says so.
+
+**Dependencies (all OSI).** OPA (Apache-2.0), Chicory (Apache-2.0), Wasmtime (Apache-2.0), Z3 (MIT), Lean 4
+(Apache-2.0), Syft (Apache-2.0).
+
+**Open.** All of it.
