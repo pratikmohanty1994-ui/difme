@@ -339,7 +339,7 @@ is vendored as pinned source in `vendor/` (`ci/vendor-sync.sh`, `vendor/VENDORED
 |---|---|---|---|
 | PSP (payment aggregator / gateway) for merchants and agents | **Juspay Hyperswitch** v1.129.0, test processor | Apache-2.0 | As requested. Its test processor's base URL points at DIFME's acquirer, so card payments reach the scheme (no change to Hyperswitch). |
 | Core banking (CBS) | **Apache Fineract** 1.16.1 | Apache-2.0 | As requested. Escrow, merchant, partner and buyer accounts; transfers idempotent by `Idempotency-Key`. |
-| Payment hub | **Mifos Payment Hub EE on Fluxnova** (vendored, MPL-2.0) | MPL-2.0 | Owner choice: keep Mifos's connectors and BPMN flows, replace only Zeebe (Camunda License 1.0, not OSI) with Fluxnova. Interim: `services/core/payment-hub` on Temporal until the port passes the end-to-end tests. |
+| Payment hub | **Mifos Payment Hub EE on Fluxnova** (vendored, MPL-2.0) | MPL-2.0 | Owner choice: keep Mifos's connectors and BPMN flows, replace only Zeebe (Camunda License 1.0, not OSI) with Fluxnova. The interim `services/core/payment-hub` on Temporal was deleted 2026-11-29 once the port passed on the cluster. |
 | Settlement leg (central switch) | **Mojaloop Testing Toolkit** in hub mode + **mojaloop-simulator** with the SDK scheme adapter as the other bank; DIFME joins through PH-EE's Mojaloop connector | Apache-2.0 / MPL-2.0 | Owner choice (2026-11-21) over the full switch core (central-ledger etc., MySQL + Kafka). Routing rules generated from `deploy/platform/mojaloop/mojaloop-switch/participants.json`. |
 | ISO 8583 + card network | **moov-io/iso8583** v0.26.4 in `services/scheme-sim` (scheme + issuers, ISO adapter, acquirer) | Apache-2.0 | Owner choice over jPOS (AGPL-3.0): a small Go library and a lighter service. |
 
