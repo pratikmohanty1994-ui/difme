@@ -118,6 +118,13 @@ Performance budget (PDF §5.9): each remote's **initial** JS must be ≤ 200 KB 
 Each service's RSS, startup and throughput are recorded by CI and compared against the previous build.
 
 **Measured (CI, 2026-11-17):** native images built for rate-limiter, consistency-router, projection-svc and replay-engine. process-gateway moved to JVM + AOT cache: the Temporal SDK's shaded gRPC/Netty fails native-image analysis (`ApplicationProtocolConfig` in the image heap). Revisit once the SDK ships native-image metadata.
+
+**Native revisit, closed 2026-12-06 (decision: process-gateway stays on JVM 25 + AOT cache).** Temporal SDK 1.41.1 now ships native-image metadata, and the Fluxnova engine is test-only (the gateway calls the Fluxnova service over REST), so this was re-tried with the `native-trial` workflow on the Mandrel jdk-25 builder:
+1. As-is: the same `ApplicationProtocolConfig` found in the image heap (static ALPN config in the shaded `io.grpc.netty` package, while the SDK's metadata makes `handler.ssl` run-time initialised).
+2. With `--initialize-at-run-time=io.grpc.netty.shaded.io.grpc.netty`: the heap error is gone. Analysis then fails on an optional dependency, `org.bouncycastle.openssl.PEMParser`, because Quarkus links everything at build time.
+3. With BouncyCastle `bcpkix` added: it fails on the next optional dependency, Jetty NPN (`JettyNpnSslEngine` → `org.eclipse.jetty.npn.NextProtoNego$Provider`).
+
+Finishing the native build means porting Quarkus's own Netty substitutions (about 40 `@TargetClass` classes in `quarkus-netty`) to the shaded `io.grpc.netty.shaded.io.netty` package, and keeping them in step with a third-party SDK's private internals on every Temporal upgrade. That is fragile code on a path that is not latency-critical (form rules and the BPMN↔Temporal bridge), and the AOT cache already removes most JVM warm-up. Both experimental changes were reverted. Revisit when the Temporal SDK offers an unshaded-Netty or native-tested client (then `native-trial` is one dispatch).
 Bulk benchmark (ADR-011), 10M records with DB + DMN validation on a 4-vCPU runner: **855 s → 56 s (178,571 records/s)** after the JVM-shared account snapshot, memoised DMN, flat POJO records and per-partition counting.
 
 ## ADR-013 — Cilium data path in the Codespace (verified live 2026-11-17)
