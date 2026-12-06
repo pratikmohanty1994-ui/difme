@@ -1553,7 +1553,7 @@ lose an acknowledged award, and a database round trip on the matching path would
    auction id, with range-partitioned day tables for reports. It serves reports, regulators, analytics (Iceberg via
    the existing CDC) and the signed evidence chain. If the database is slow or down, trading continues and the
    projector catches up from the Archive. `StateStore` (latest-JSON write-behind) stays only for settings and mandates
-   until the projector replaces it.
+   until the projector replaces it (done 2026-12-06: journal-first, below).
 
 **Consequences.** The matching path has no database, network cache or lock; durability costs one Raft round trip
 inside the cluster (tens of µs on a local network), paid by the sequencer, not by the bid admission check. Three
@@ -1599,8 +1599,30 @@ on PostgreSQL/YugabyteDB the projections also write `exchange_report_trade` (eve
 partition is made on first use, on its own autocommit connection; `dropBefore` drops whole days, wired in exchange-svc
 as `difme.exchange.report.keep-days`, 0 = keep every day). On H2 they are skipped. Test: `ReportDaysTest` against a real
 PostgreSQL 16 (`DIFME_TEST_PG_URL`; skipped without it): rows land in their day's partition once, a replay adds
-nothing, an old day drops while the keyed tables keep every row. Not yet: retiring `StateStore`'s write-behind for exchange records (it still
-writes the same records, so reads on restart come from it).
+nothing, an old day drops while the keyed tables keep every row. StateStore write-behind retired 2026-12-06 (below).
+
+**Mandates and settings through the log (L2, built 2026-12-06).** A partner's mandate and a pack's settings are now
+engine inputs: exchange-svc sends each change as a `StateRecord` (SBE schema version 4, template 11: kind, key and a
+JSON body as var-data, at most 64 KiB) through the cluster's ingress. The engine keeps the newest record per
+(kind, key) in its state, writes them into its snapshot, echoes each record to every client session and resends all of
+them on `CatchUp`. Every exchange-svc replica applies what comes back (`Exchange.onState`), so a mandate created or
+drawn down on one replica is seen by the others in log order; a replica skips the echo of its own records (each
+process tags its records with an origin id). On start, after loading its packs, exchange-svc asks for a catch-up, so a
+new replica gets every mandate and setting from the engine, not from a database. Metrics:
+`difme_exchange_state_published`, `…_applied`, `…_refused`. Tests:
+`ClusteredMatchingTest.stateRecordsAreKeptNewestPerKeyAndResentOnCatchUp` (across a snapshot and restart),
+`ClusterTransportTest.mandatesTravelThroughTheLogBetweenReplicas` (two exchange-svc on one cluster).
+
+**StateStore journal-first (2026-12-06), write-behind retired.** With the trade journal on (every cluster profile),
+`StateStore.put` appends a `s.<kind>` record (`{"key","v"}`) to the same Aeron Archive recording as awards and fills,
+synchronously, once per changed version, and does not write the database. `TradeProjector` puts it into
+`exchange_trade` like any journal record (the report table skips `s.*`). On start, exchange-svc waits until the
+projector holds the whole journal (`TradeProjector.awaitCaughtUp`, `difme.exchange.state.catch-up-ms`, 2 minutes),
+then loads the newest version of each key from `exchange_trade`; a record appended just before a crash is in the
+recording and so is loaded too. Rows in the old `exchange.state` table are moved into the journal once
+(`migrateLegacy`, only when no state records exist yet). Without the journal (tests, the in-process dev profile) the
+old write-behind store is kept. Test: `StateStoreJournalTest` (records put and changed, a stop before any projector,
+a restart that projects and loads the newest per key, an unchanged record not journaled twice).
 
 **Cluster-verify 2026-12-05 (run on 268e6cae)**: exchange-svc crash-looped with SIGBUS in the media driver: its
 cluster ingress and egress used Aeron's default 16 MiB network terms (96 MiB of log buffers in a 64 MiB /dev/shm),

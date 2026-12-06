@@ -26,6 +26,9 @@ final class Wire {
     static final int CATCH_UP_LENGTH = HEADER + dev.difme.exchange.sbe.CatchUpEncoder.BLOCK_LENGTH;
     static final int OPEN_LENGTH = HEADER + OpenAuctionEncoder.BLOCK_LENGTH;
     static final int BID_LENGTH = HEADER + BidEncoder.BLOCK_LENGTH;
+    static final int MSG_STATE = dev.difme.exchange.sbe.StateRecordEncoder.TEMPLATE_ID;
+    /** A state record's largest size (header, block, both length prefixes, key and body). */
+    static final int STATE_MAX = 64 * 1024;
     static final int MSG_PLACE = dev.difme.exchange.sbe.PlaceOrderEncoder.TEMPLATE_ID;
     static final int MSG_CANCEL = dev.difme.exchange.sbe.CancelOrderEncoder.TEMPLATE_ID;
     static final int PLACE_LENGTH = HEADER + dev.difme.exchange.sbe.PlaceOrderEncoder.BLOCK_LENGTH;
@@ -41,6 +44,13 @@ final class Wire {
         final BidEncoder bid = new BidEncoder();
         final dev.difme.exchange.sbe.PlaceOrderEncoder place = new dev.difme.exchange.sbe.PlaceOrderEncoder();
         final dev.difme.exchange.sbe.CancelOrderEncoder cancel = new dev.difme.exchange.sbe.CancelOrderEncoder();
+        final dev.difme.exchange.sbe.StateRecordEncoder state = new dev.difme.exchange.sbe.StateRecordEncoder();
+
+        /** A state record; returns its encoded length. */
+        int state(MutableDirectBuffer b, int offset, int kind, String key, String body) {
+            state.wrapAndApplyHeader(b, offset, header).kind((short) kind).key(key).body(body);
+            return HEADER + state.encodedLength();
+        }
 
         /** A CLOB order: side 0 = a partner's offer, 1 = a buyer's intent. */
         void place(MutableDirectBuffer b, int offset, int pack, long orderId, int side, int owner, int priceBps, long quantityMinor,
@@ -84,7 +94,7 @@ final class Wire {
      */
     static int templateOf(DirectBuffer b, int offset, int length) {
         int t = ingressTemplateOf(b, offset, length);
-        return t == MSG_RETUNE || t == MSG_CATCH_UP || t == MSG_PLACE || t == MSG_CANCEL ? 0 : t;
+        return t == MSG_RETUNE || t == MSG_CATCH_UP || t == MSG_PLACE || t == MSG_CANCEL || t == MSG_STATE ? 0 : t;
     }
 
     /** As {@link #templateOf}, also admitting Retune, CatchUp and the CLOB's PlaceOrder / CancelOrder: the clustered engine's ingress (retunes travel in the log). */
@@ -93,6 +103,15 @@ final class Wire {
         if (u16(b, offset + MessageHeaderDecoder.schemaIdEncodingOffset()) != MessageHeaderDecoder.SCHEMA_ID) return 0;
         int template = u16(b, offset + MessageHeaderDecoder.templateIdEncodingOffset());
         int block = u16(b, offset + MessageHeaderDecoder.blockLengthEncodingOffset());
+        if (template == MSG_STATE) {   // variable length: the block, then key and body each with a 4-byte length
+            int min = dev.difme.exchange.sbe.StateRecordEncoder.BLOCK_LENGTH;
+            if (block < min || length > STATE_MAX || length < HEADER + block + 8) return 0;
+            long key = b.getInt(offset + HEADER + block, MessageHeaderDecoder.BYTE_ORDER) & 0xFFFFFFFFL;
+            int bodyAt = offset + HEADER + block + 4 + (int) Math.min(key, STATE_MAX);
+            if (key > STATE_MAX || bodyAt + 4 > offset + length) return 0;
+            long body = b.getInt(bodyAt, MessageHeaderDecoder.BYTE_ORDER) & 0xFFFFFFFFL;
+            return bodyAt + 4 + body == offset + length ? template : 0;
+        }
         int min = template == MSG_OPEN ? OpenAuctionEncoder.BLOCK_LENGTH
                 : template == MSG_BID ? BidEncoder.BLOCK_LENGTH
                 : template == MSG_RETUNE ? RetuneEncoder.BLOCK_LENGTH

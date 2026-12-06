@@ -39,6 +39,9 @@ public final class ClusterEgress implements Agent, EgressListener {
          */
         default void onBookEvent(int pack, long seq, long at, int kind, long orderId, int side, int owner, long counterOrderId,
                                  int counterOwner, int priceBps, long quantityMinor, long remainingMinor, int reason) {}
+
+        /** A state record's newest version (ADR-033 L2: mandates, settings); repeats after a CatchUp. */
+        default void onState(int kind, String key, String body) {}
     }
 
     private static final long KEEPALIVE_MS = 1_000;
@@ -49,6 +52,7 @@ public final class ClusterEgress implements Agent, EgressListener {
     private final MessageHeaderDecoder header = new MessageHeaderDecoder();
     private final AuctionClosedDecoder closed = new AuctionClosedDecoder();
     private final dev.difme.exchange.sbe.BookEventDecoder event = new dev.difme.exchange.sbe.BookEventDecoder();
+    private final dev.difme.exchange.sbe.StateRecordDecoder state = new dev.difme.exchange.sbe.StateRecordDecoder();
     private final Decoded ranking = new Decoded();
     private final UnsafeBuffer catchUpBuf = new UnsafeBuffer(new byte[MessageHeaderEncoder.ENCODED_LENGTH + CatchUpEncoder.BLOCK_LENGTH]);
     private final CatchUpEncoder catchUp = new CatchUpEncoder();
@@ -102,6 +106,13 @@ public final class ClusterEgress implements Agent, EgressListener {
             sequenced(e.seq());
             sink.onBookEvent(e.pack(), e.seq(), e.at(), e.kind(), e.orderId(), e.side(), e.owner(), e.counterOrderId(),
                     e.counterOwner(), e.priceBps(), e.quantityMinor(), e.remainingMinor(), e.reason());
+            return;
+        }
+        if (header.templateId() == dev.difme.exchange.sbe.StateRecordDecoder.TEMPLATE_ID) {
+            var st = state.wrapAndApplyHeader(b, offset, header);
+            int kind = st.kind();
+            String key = st.key();
+            sink.onState(kind, key, st.body());
             return;
         }
         if (header.templateId() != AuctionClosedDecoder.TEMPLATE_ID) return;

@@ -24,6 +24,7 @@ public final class ClusterIntake implements Intake {
         final Wire.Encoders encoders = new Wire.Encoders();
         final MessageHeaderEncoder header = new MessageHeaderEncoder();
         final RetuneEncoder retune = new RetuneEncoder();
+        final org.agrona.ExpandableArrayBuffer stateBuf = new org.agrona.ExpandableArrayBuffer(1024);
     }
 
     private final ThreadLocal<Producer> producers = ThreadLocal.withInitial(Producer::new);
@@ -78,6 +79,22 @@ public final class ClusterIntake implements Intake {
         p.encoders.cancel(p.claim.buffer(), payload(p.claim), pack, orderId);
         p.claim.commit();
         return true;
+    }
+
+    /**
+     * A state record (ADR-033 L2) into the log; false is back pressure or a record too large. Not on the matching
+     * path: offered (copied) rather than claimed, since its length is known only once encoded.
+     */
+    public boolean state(int kind, String key, String body) {
+        Producer p = producers.get();
+        int length = p.encoders.state(p.stateBuf, 0, kind, key, body);
+        if (length > Wire.STATE_MAX) return false;
+        for (int i = 0; i < ADMIN_RETRIES; i++) {
+            long r = cluster.offer(p.stateBuf, 0, length);
+            if (r > 0) return true;
+            if (r != Publication.ADMIN_ACTION) return false;
+        }
+        return false;
     }
 
     /** AeronCluster.tryClaim writes the session header; the message follows it. */

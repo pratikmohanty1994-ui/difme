@@ -16,7 +16,7 @@ public final class JdbcTradeProjection implements TradeProjector.Sink, AutoClose
     static final String[] SCHEMA = {
         """
         CREATE TABLE IF NOT EXISTS exchange_trade (
-          recording_id BIGINT NOT NULL, position BIGINT NOT NULL, kind VARCHAR(16) NOT NULL, auction_id BIGINT NOT NULL,
+          recording_id BIGINT NOT NULL, position BIGINT NOT NULL, kind VARCHAR(32) NOT NULL, auction_id BIGINT NOT NULL,
           at_ms BIGINT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (recording_id, position))""",
         "CREATE INDEX IF NOT EXISTS exchange_trade_auction ON exchange_trade (auction_id)"
     };
@@ -37,11 +37,13 @@ public final class JdbcTradeProjection implements TradeProjector.Sink, AutoClose
         this.batch = Math.max(1, batch);
         try (Statement s = conn.createStatement()) {
             for (String ddl : SCHEMA) s.execute(ddl);
+            // state records ("s.<kind>", ADR-033) need more than the 16 characters trade kinds had
+            s.execute("ALTER TABLE exchange_trade ALTER COLUMN kind SET DATA TYPE VARCHAR(32)");
         }
         conn.setAutoCommit(false);
         insert = conn.prepareStatement(INSERT);
         days = ReportDays.of(conn, url, user, password, "exchange_report_trade", "day DATE NOT NULL, recording_id BIGINT NOT NULL, "
-                + "position BIGINT NOT NULL, kind VARCHAR(16) NOT NULL, auction_id BIGINT NOT NULL, at_ms BIGINT NOT NULL, "
+                + "position BIGINT NOT NULL, kind VARCHAR(32) NOT NULL, auction_id BIGINT NOT NULL, at_ms BIGINT NOT NULL, "
                 + "body TEXT NOT NULL, PRIMARY KEY (day, recording_id, position)");
         report = days == null ? null : conn.prepareStatement("INSERT INTO exchange_report_trade (day, recording_id, position, "
                 + "kind, auction_id, at_ms, body) VALUES (?,?,?,?,?,?,?) ON CONFLICT DO NOTHING");
@@ -71,7 +73,7 @@ public final class JdbcTradeProjection implements TradeProjector.Sink, AutoClose
             insert.setLong(5, atMillis);
             insert.setString(6, body);
             insert.addBatch();
-            if (days != null) {
+            if (days != null && !kind.startsWith("s.")) {   // state records (ADR-033) are not trades: not in the report
                 java.time.LocalDate day = ReportDays.day(atMillis);
                 days.ensure(day);
                 report.setObject(1, day);

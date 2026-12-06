@@ -36,6 +36,7 @@ public final class TradeProjector implements Agent {
     private Subscription replay;
     private long recording = -1, replaySession, applied, failures;
     private boolean imageSeen;
+    private volatile boolean wantCatchUp, caughtUp;
 
     public TradeProjector(AeronArchive archive, Sink sink, String replayChannel, int replayStreamId) {
         this.archive = archive;
@@ -90,7 +91,38 @@ public final class TradeProjector implements Agent {
         }
         if (replay.imageCount() > 0) imageSeen = true;
         else if (imageSeen) restart();   // a finished recording was replayed to its end (or the archive restarted)
+        if (wantCatchUp && n == 0 && replay != null) checkCaughtUp();
         return n;
+    }
+
+    /** Only while someone waits (an archive round trip): the live recording replayed to where it is now. */
+    private void checkCaughtUp() {
+        List<Rec> recs = recordings();
+        if (recs.isEmpty() || recs.get(recs.size() - 1).id != recording) return;   // older recordings still to go
+        long now = archive.getRecordingPosition(recording);
+        if (now == AeronArchive.NULL_POSITION) return;                            // not the live one
+        long[] last = sink.last();
+        long start = recs.get(recs.size() - 1).start;
+        if ((last[0] == recording && last[1] >= now) || now == start) caughtUp = true;
+    }
+
+    /**
+     * Waits until every journal record appended so far is in the sink (startup: the state is restored from the database
+     * only once it holds the whole journal). False on timeout.
+     */
+    public boolean awaitCaughtUp(long timeoutMs) throws InterruptedException {
+        caughtUp = false;
+        wantCatchUp = true;
+        long until = System.currentTimeMillis() + timeoutMs;
+        try {
+            while (!caughtUp) {
+                if (System.currentTimeMillis() > until) return false;
+                Thread.sleep(5);
+            }
+            return true;
+        } finally {
+            wantCatchUp = false;
+        }
     }
 
     private void restart() {

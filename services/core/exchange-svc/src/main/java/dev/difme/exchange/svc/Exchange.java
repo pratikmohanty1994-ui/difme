@@ -209,6 +209,9 @@ public class Exchange {
     /** Report day partitions kept (exchange_report_trade); 0 keeps every day (the default: regulators decide). */
     @ConfigProperty(name = "difme.exchange.report.keep-days", defaultValue = "0") int reportKeepDays;
     private dev.difme.exchange.matching.TradeJournal journal;
+    private dev.difme.exchange.matching.TradeProjector tradeProjector;
+    /** How long a start waits for the journal's projection before restoring state from it. */
+    @ConfigProperty(name = "difme.exchange.state.catch-up-ms", defaultValue = "120000") long stateCatchUpMs;
     /** (kind, auction) -> the record last journaled, so a re-save of an unchanged record is not journaled again. */
     private final Map<String, Object> journaled = Collections.synchronizedMap(new LinkedHashMap<>(1024, 0.75f, false) {
         @Override
@@ -309,7 +312,9 @@ public class Exchange {
         if (log.size() > 500) log = new ArrayList<>(log.subList(log.size() - 500, log.size()));
         settings.put(pack, new PackSettings(next, version, List.copyOf(log)));
         retune(pack, next);
-        store.put("settings", pack, new SettingsRecord(pack, next, version, List.copyOf(log)));
+        SettingsRecord rec = new SettingsRecord(pack, next, version, List.copyOf(log));
+        store.put("settings", pack, rec);
+        publishState(STATE_SETTINGS, pack, rec);
         return changes;
     }
 
@@ -393,11 +398,26 @@ public class Exchange {
                 return size() > keep;
             }
         });
+        journalDir.filter(d -> !d.isBlank()).ifPresent(this::startJournal);
         if (storeUrl.filter(u -> !u.isBlank()).isPresent()) {
             try {
-                store = new StateStore(storeUrl.get(), storeUser, storePassword.orElse(""), storeFlushMs);
+                if (journal != null && tradeProjector != null) {
+                    // ADR-033: journal-first, no write-behind. The state is restored from the journal's projection
+                    // once it holds every record the journal has (a crash between the two loses nothing).
+                    store = StateStore.journalFirst(journal, storeUrl.get(), storeUser, storePassword.orElse(""));
+                    int moved = store.migrateLegacy();
+                    if (moved > 0) LOG.infof("exchange state: %d records moved from exchange.state into the journal", moved);
+                    if (!tradeProjector.awaitCaughtUp(stateCatchUpMs)) {
+                        throw new IllegalStateException("the trade journal's projection did not catch up in " + stateCatchUpMs + " ms");
+                    }
+                } else {
+                    store = new StateStore(storeUrl.get(), storeUser, storePassword.orElse(""), storeFlushMs);
+                }
             } catch (java.sql.SQLException e) {
                 throw new IllegalStateException("exchange state store unavailable: " + e.getMessage(), e);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("interrupted while the journal caught up", e);
             }
             restore();
             List<dev.difme.exchange.svc.fix.FixCredentials.Stored> fixKept = new ArrayList<>();
@@ -410,7 +430,6 @@ public class Exchange {
             fixCredentials.attach(fixKept, (partner, s) -> kept.put("fix-credential", partner, s));
             metrics.gauge("difme_exchange_state_pending", store, StateStore::pending);
         }
-        journalDir.filter(d -> !d.isBlank()).ifPresent(this::startJournal);
         List<VerticalPack> servicePacks = new ArrayList<>();
         for (String id : servicePackIds.orElse(List.of())) {
             try {
@@ -489,6 +508,9 @@ public class Exchange {
             if (settings.containsKey(id)) retune(id, settings.get(id).settings());   // restored operator settings
             intakes.put(id, intake);
         }
+        // ADR-033 L2: once every pack is known, ask the cluster for the mandates and settings in its log (newest each;
+        // the closes it resends with them are for auctions this process does not have, and are dropped)
+        if (clusterEgressAgent != null) clusterEgressAgent.requestCatchUp(0);
         connectRails();   // after restore(): restored holds were booked when they were made, not again now
     }
 
@@ -536,6 +558,9 @@ public class Exchange {
                     String pack = packByIndex.get(index);
                     if (pack != null && openAuctions.containsKey(auction)) Exchange.this.onClosed(pack, settings(pack).backups(), auction, ranking);
                 }
+                public void onState(int kind, String key, String body) {
+                    Exchange.this.onState(kind, key, body);
+                }
                 public void onBookEvent(int index, long seq, long at, int kind, long orderId, int side, int owner, long counterOrderId,
                                         int counterOwner, int priceBps, long quantityMinor, long remainingMinor, int reason) {
                     String pack = packByIndex.get(index);
@@ -550,6 +575,10 @@ public class Exchange {
                     .aeronDirectoryName(aeron().context().aeronDirectoryName()).egressListener(egress).isIngressExclusive(false)
                     .ingressChannel(CLUSTER_CHANNEL).ingressEndpoints(endpoints).egressChannel(CLUSTER_CHANNEL + "|endpoint=" + clusterEgress));
             egress.attach(cluster);
+            clusterEgressAgent = egress;
+            metrics.gauge("difme_exchange_state_published", statePublished, AtomicLong::get);
+            metrics.gauge("difme_exchange_state_applied", stateApplied, AtomicLong::get);
+            metrics.gauge("difme_exchange_state_refused", stateRefused, AtomicLong::get);
             AgentRunner runner = new AgentRunner(new BackoffIdleStrategy(100, 10, 1_000, 1_000_000),
                     e -> metrics.counter("difme_exchange_engine_errors_total", "pack", "cluster").increment(), null, egress);
             AgentRunner.startOnThread(runner);
@@ -578,15 +607,7 @@ public class Exchange {
             long maxMandate = 0, maxAuction = 0;
             for (var n : store.load("mandate")) {
                 MandateRecord m = json.treeToValue(n, MandateRecord.class);
-                mandates.put(m.id(), new MandateState(m.pack(), m.terms(), m.registeredAtMillis(), new AtomicLong(m.budgetLeftMinor()),
-                        m.nodeRef(), new java.util.concurrent.atomic.AtomicInteger(m.awards()), new AtomicLong(m.yieldEarnedMinor()),
-                        new java.util.concurrent.atomic.AtomicReference<>(m.status()),
-                        new java.util.concurrent.ConcurrentSkipListMap<>(m.yieldByDay() == null ? Map.of() : m.yieldByDay())));
-                partnerNodes.put(m.terms().partnerRef(), m.nodeRef());
-                if (m.terms().customRules() != null) {
-                    customRules.put(m.id(), dev.difme.exchange.rules.CustomRules.compile(m.terms().customRules(), "mandate_custom_" + m.id(), ruleNames(m.pack())));
-                }
-                nextPartnerNode.accumulateAndGet(m.nodeRef(), Math::max);
+                applyMandate(m);
                 maxMandate = Math.max(maxMandate, m.id());
             }
             mandateIds.accumulateAndGet(maxMandate, Math::max);
@@ -615,9 +636,94 @@ public class Exchange {
 
     private void saveMandate(long id) {
         MandateState m = mandates.get(id);
-        if (m != null) store.put("mandate", id, new MandateRecord(id, m.pack(), m.terms(), m.registeredAtMillis(),
+        if (m == null) return;
+        MandateRecord r = new MandateRecord(id, m.pack(), m.terms(), m.registeredAtMillis(),
                 m.budgetLeftMinor().get(), m.nodeRef(), m.awards().get(), m.yieldEarnedMinor().get(), m.status().get(),
-                Map.copyOf(m.yieldByDay())));
+                Map.copyOf(m.yieldByDay()));
+        store.put("mandate", id, r);
+        publishState(STATE_MANDATE, String.valueOf(id), r);
+    }
+
+    /** A mandate's newest record (restart, or another replica's change from the log): made, or updated in place. */
+    private void applyMandate(MandateRecord m) {
+        MandateState cur = mandates.get(m.id());
+        if (cur != null) {
+            cur.budgetLeftMinor().set(m.budgetLeftMinor());
+            cur.awards().set(m.awards());
+            cur.yieldEarnedMinor().set(m.yieldEarnedMinor());
+            cur.status().set(m.status());
+            if (m.yieldByDay() != null) cur.yieldByDay().putAll(m.yieldByDay());
+            return;
+        }
+        mandates.put(m.id(), new MandateState(m.pack(), m.terms(), m.registeredAtMillis(), new AtomicLong(m.budgetLeftMinor()),
+                m.nodeRef(), new java.util.concurrent.atomic.AtomicInteger(m.awards()), new AtomicLong(m.yieldEarnedMinor()),
+                new java.util.concurrent.atomic.AtomicReference<>(m.status()),
+                new java.util.concurrent.ConcurrentSkipListMap<>(m.yieldByDay() == null ? Map.of() : m.yieldByDay())));
+        partnerNodes.put(m.terms().partnerRef(), m.nodeRef());
+        if (m.terms().customRules() != null) {
+            customRules.put(m.id(), dev.difme.exchange.rules.CustomRules.compile(m.terms().customRules(), "mandate_custom_" + m.id(), ruleNames(m.pack())));
+        }
+        nextPartnerNode.accumulateAndGet(m.nodeRef(), Math::max);
+        mandateIds.accumulateAndGet(m.id(), Math::max);
+    }
+
+    // ADR-033 L2: mandates and settings as state records in the matching cluster's log (cluster transport only)
+    static final int STATE_MANDATE = 1, STATE_SETTINGS = 2;
+    private ClusterEgress clusterEgressAgent;
+    /** This process's writer id: its own records coming back from the log are already applied. */
+    private final String origin = java.util.UUID.randomUUID().toString();
+    private final java.util.concurrent.atomic.AtomicLong statePublished = new java.util.concurrent.atomic.AtomicLong(),
+            stateApplied = new java.util.concurrent.atomic.AtomicLong(), stateRefused = new java.util.concurrent.atomic.AtomicLong();
+
+    record StateEnvelope(String origin, com.fasterxml.jackson.databind.JsonNode record) {}
+
+    /** Sends a record's newest version through the log (an election can refuse it for a moment: retried briefly). */
+    private void publishState(int kind, String key, Object record) {
+        if (cluster == null) return;
+        ClusterIntake ci = null;
+        for (Intake i : intakes.values()) if (i instanceof ClusterIntake c) { ci = c; break; }
+        if (ci == null) return;
+        String body;
+        try {
+            body = StateStore.JSON.writeValueAsString(new StateEnvelope(origin, StateStore.JSON.valueToTree(record)));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            stateRefused.incrementAndGet();
+            LOG.warnf("state record %d/%s not serialised: %s", kind, key, e.getMessage());
+            return;
+        }
+        long until = System.nanoTime() + 2_000_000_000L;
+        while (!ci.state(kind, key, body)) {
+            if (System.nanoTime() > until) {
+                stateRefused.incrementAndGet();
+                LOG.warnf("state record %d/%s not in the log (back pressure)", kind, key);
+                return;
+            }
+            Thread.onSpinWait();
+        }
+        statePublished.incrementAndGet();
+    }
+
+    /** A state record from the log: another replica's change, or (after a restart) this exchange's own history. */
+    private void onState(int kind, String key, String body) {
+        try {
+            StateEnvelope env = StateStore.JSON.readValue(body, StateEnvelope.class);
+            if (origin.equals(env.origin())) return;               // this process applied it when it wrote it
+            switch (kind) {
+                case STATE_MANDATE -> applyMandate(StateStore.JSON.treeToValue(env.record(), MandateRecord.class));
+                case STATE_SETTINGS -> {
+                    SettingsRecord r = StateStore.JSON.treeToValue(env.record(), SettingsRecord.class);
+                    if (!packs.containsKey(r.pack())) return;
+                    PackSettings cur = settings.get(r.pack());
+                    if (cur != null && cur.version() >= r.version()) return;
+                    settings.put(r.pack(), new PackSettings(r.settings(), r.version(), r.log() == null ? List.of() : r.log()));
+                }
+                default -> { return; }
+            }
+            stateApplied.incrementAndGet();
+        } catch (Exception e) {
+            stateRefused.incrementAndGet();
+            LOG.warnf("state record %d/%s not applied: %s", kind, key, e.toString());
+        }
     }
 
     private void startJournal(String dir) {
@@ -631,6 +737,7 @@ public class Exchange {
                 var archive = dev.difme.exchange.matching.TradeJournal.connect(aeronDirectory());
                 var sink = new dev.difme.exchange.matching.JdbcTradeProjection(storeUrl.get(), storeUser, storePassword.orElse(""), 256);
                 var projector = new dev.difme.exchange.matching.TradeProjector(archive, sink, "aeron:ipc?term-length=1m", 4002);
+                tradeProjector = projector;
                 metrics.gauge("difme_exchange_trade_projected", projector, dev.difme.exchange.matching.TradeProjector::applied);
                 metrics.gauge("difme_exchange_trade_projection_failures", projector, dev.difme.exchange.matching.TradeProjector::failures);
                 runner = new org.agrona.concurrent.AgentRunner(new BackoffIdleStrategy(100, 10, 1_000, 10_000_000),

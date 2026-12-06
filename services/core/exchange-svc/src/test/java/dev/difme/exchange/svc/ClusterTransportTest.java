@@ -39,13 +39,15 @@ class ClusterTransportTest {
 
     /** One matching cluster member on localhost, ports offset so they don't meet a real deployment's. */
     public static class Engine implements QuarkusTestResourceLifecycleManager {
-        EngineNode node;
+        static EngineNode node;
+        static String endpoints;
 
         @Override
         public Map<String, String> start() {
             try {
                 var c = new EngineNode.Config(0, List.of("localhost"), Files.createTempDirectory("difme-engine"), 9, 256, 64, 3000);
                 node = EngineNode.launch(c);
+                endpoints = c.ingressEndpoints();
                 return Map.of("difme.exchange.cluster.ingress-endpoints", c.ingressEndpoints());
             } catch (java.io.IOException e) {
                 throw new java.io.UncheckedIOException(e);
@@ -127,5 +129,48 @@ class ClusterTransportTest {
             Thread.sleep(20);
         }
         throw new AssertionError("order " + orderId + " is " + got + ", want " + state);
+    }
+
+    @Inject Exchange exchange;
+
+    /**
+     * ADR-033 L2: this instance's mandate goes into the cluster's log as a state record; a mandate another replica
+     * wrote into the log (another origin) appears in this instance's view without any database.
+     */
+    @Test
+    void mandatesTravelThroughTheLogBetweenReplicas() throws Exception {
+        int before = Engine.node.service().stateRecords();
+        given().contentType(ContentType.JSON).body(ExchangeResourceTest.mandate(1_440_000, 5).replace("bp-7", "bp-log"))
+                .post("/v1/exchange/fr01-buy/mandates").then().statusCode(201);
+        long deadline = System.currentTimeMillis() + 20_000;
+        while (Engine.node.service().stateRecords() <= before && System.currentTimeMillis() < deadline) Thread.sleep(20);
+        org.junit.jupiter.api.Assertions.assertTrue(Engine.node.service().stateRecords() > before, "the mandate is in the log");
+
+        var terms = JSON.readValue(ExchangeResourceTest.mandate(1_440_000, 5).replace("bp-7", "bp-elsewhere"), ExchangeResource.Mandate.class);
+        long id = 9_000_000_001L;
+        var rec = new Exchange.MandateRecord(id, "fr01-buy", terms, System.currentTimeMillis(), 1_234_000, 777, 2, 50_000,
+                Exchange.MandateStatus.ACTIVE, Map.of());
+        String body = JSON.writeValueAsString(new Exchange.StateEnvelope("another-replica", StateStore.JSON.valueToTree(rec)));
+        try (var other = io.aeron.cluster.client.AeronCluster.connect(new io.aeron.cluster.client.AeronCluster.Context()
+                .aeronDirectoryName(exchange.aeronDirectory()).egressListener((sid, ts, b, o, l, h) -> { })
+                .ingressChannel(Exchange.CLUSTER_CHANNEL).ingressEndpoints(Engine.endpoints)
+                .egressChannel(Exchange.CLUSTER_CHANNEL + "|endpoint=localhost:0"))) {
+            var intake = new dev.difme.exchange.matching.ClusterIntake(other, 0);
+            long until = System.currentTimeMillis() + 10_000;
+            while (!intake.state(Exchange.STATE_MANDATE, String.valueOf(id), body)) {
+                if (System.currentTimeMillis() > until) throw new AssertionError("state record refused");
+                Thread.sleep(10);
+            }
+            deadline = System.currentTimeMillis() + 20_000;
+            int status = 404;
+            while (status != 200 && System.currentTimeMillis() < deadline) {
+                status = given().get("/v1/exchange/fr01-buy/mandates/" + id).statusCode();
+                if (status != 200) Thread.sleep(20);
+            }
+            given().get("/v1/exchange/fr01-buy/mandates/" + id).then().statusCode(200)
+                    .body("budgetLeftMinor", equalTo(1_234_000)).body("awards", equalTo(2));
+        }
+        given().contentType(ContentType.JSON).body("{\"status\":\"REVOKED\"}").post("/v1/exchange/fr01-buy/mandates/" + id + "/status")
+                .then().statusCode(200);
     }
 }

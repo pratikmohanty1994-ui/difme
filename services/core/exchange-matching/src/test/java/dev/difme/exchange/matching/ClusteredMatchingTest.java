@@ -67,6 +67,7 @@ class ClusteredMatchingTest {
     AeronCluster client;
     final List<Closed> closed = new ArrayList<>();
     final List<String> bookEvents = new java.util.concurrent.CopyOnWriteArrayList<>();
+    final List<String> stateEvents = new java.util.concurrent.CopyOnWriteArrayList<>();
     final List<Throwable> errors = new java.util.concurrent.CopyOnWriteArrayList<>();
     final ExpandableArrayBuffer buf = new ExpandableArrayBuffer(256);
     final Wire.Encoders enc = new Wire.Encoders();
@@ -130,6 +131,13 @@ class ClusteredMatchingTest {
                     case 2 -> "done " + e.orderId() + " " + dev.difme.exchange.kernel.OrderBook.Reason.values()[e.reason()];
                     default -> "reject " + e.orderId() + " " + dev.difme.exchange.kernel.OrderBook.Reject.values()[e.reason()];
                 });
+                return;
+            }
+            if (hd.templateId() == dev.difme.exchange.sbe.StateRecordDecoder.TEMPLATE_ID) {
+                var st = new dev.difme.exchange.sbe.StateRecordDecoder().wrapAndApplyHeader(b, offset, hd);
+                int kind = st.kind();
+                String key = st.key();
+                stateEvents.add(kind + "/" + key + "=" + st.body());
                 return;
             }
             if (hd.templateId() != AuctionClosedDecoder.TEMPLATE_ID) return;
@@ -466,6 +474,51 @@ class ClusteredMatchingTest {
         catchUp(8);                                                // a client that missed the fill gets it again
         awaitBookEvents(2);
         assertEquals(List.of("9 fill 11<-2 p72 @400 4000000 left 1000000", "10 done 11 FILLED"), bookEvents);
+    }
+
+    void state(int kind, String key, String body) {
+        send(enc.state(buf, 0, kind, key, body));
+    }
+
+    void awaitStates(int n) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (stateEvents.size() < n) {
+            client.pollEgress();
+            if (System.nanoTime() > deadline) throw new AssertionError(n + " state records, got " + stateEvents + "; " + diag());
+            Thread.onSpinWait();
+        }
+    }
+
+    /**
+     * ADR-033 L2: mandates and settings as state records in the log. Each is echoed to every session; the engine keeps
+     * the newest per key, in its snapshot too, and a CatchUp gets them all (a restarted or new view rebuilds from them).
+     */
+    @Test
+    void stateRecordsAreKeptNewestPerKeyAndResentOnCatchUp() {
+        start();
+        state(1, "17", "{\"budget\":100}");
+        state(2, "fr01-buy", "{\"windowMs\":50}");
+        state(1, "17", "{\"budget\":60}");
+        awaitStates(3);
+        assertEquals(List.of("1/17={\"budget\":100}", "2/fr01-buy={\"windowMs\":50}", "1/17={\"budget\":60}"), stateEvents);
+        assertEquals(2, service.stateRecords());
+        buf.putInt(0, 0);                                           // a state record whose lengths do not add up
+        enc.state(buf, 0, 1, "x", "{}");
+        send(Wire.HEADER + 1);
+        barrier();
+        assertEquals(1, service.malformed());
+        assertTrue(ClusterTool.snapshot(dir.resolve("cluster").toFile(), new PrintStream(OutputStream.nullOutputStream())), "snapshot");
+        state(1, "18", "{\"budget\":5}");                          // only in the log after the snapshot
+        awaitStates(4);
+        stop();
+        stateEvents.clear();
+        start();
+        barrier();
+        assertTrue(service.fromSnapshot());
+        assertEquals(3, service.stateRecords());
+        catchUp(0);
+        awaitStates(3);
+        assertEquals(List.of("2/fr01-buy={\"windowMs\":50}", "1/17={\"budget\":60}", "1/18={\"budget\":5}"), stateEvents);
     }
 
     void catchUp(long after) {

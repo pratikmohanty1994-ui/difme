@@ -20,6 +20,10 @@
       <type name="schemaId" primitiveType="uint16"/>
       <type name="version" primitiveType="uint16"/>
     </composite>
+    <composite name="varDataEncoding" description="Variable-length UTF-8 text">
+      <type name="length" primitiveType="uint32" maxValue="1048576"/>
+      <type name="varData" primitiveType="uint8" length="0" characterEncoding="UTF-8"/>
+    </composite>
     <composite name="groupSizeEncoding" description="Repeating group dimensions">
       <type name="blockLength" primitiveType="uint16"/>
       <type name="numInGroup" primitiveType="uint16"/>
@@ -118,5 +122,12 @@
     <field name="priceBps" id="5" type="int32"/>
     <field name="pack" id="6" type="uint16"/>
     <field name="side" id="7" type="uint8"/>
+  </sbe:message>
+
+  <!-- ADR-033 L2: exchange records that are not engine inputs (mandates, settings) kept in the log for every read view -->
+  <sbe:message name="StateRecord" id="11" description="Ingress and egress: the newest version of one record. The engine keeps the latest per (kind, key) in its snapshot, echoes each to every session, and resends them all to a session that opens or asks CatchUp" sinceVersion="4">
+    <field name="kind" id="1" type="uint8" description="1 mandate, 2 settings"/>
+    <data name="key" id="10" type="varDataEncoding"/>
+    <data name="body" id="11" type="varDataEncoding" description="The record as JSON (with its writer's origin and version)"/>
   </sbe:message>
 </sbe:messageSchema>

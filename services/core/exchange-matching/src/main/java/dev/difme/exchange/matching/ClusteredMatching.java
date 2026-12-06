@@ -95,6 +95,10 @@ public final class ClusteredMatching implements ClusteredService {
     private final Events events = new Events();
     private final ExpandableArrayBuffer eventBuf = new ExpandableArrayBuffer(128);
     private long bookEvents;
+    /** ADR-033 L2: the newest state record per (kind, key), as its encoded message (not on the matching path). */
+    private final java.util.LinkedHashMap<String, byte[]> states = new java.util.LinkedHashMap<>();
+    private final dev.difme.exchange.sbe.StateRecordDecoder stateIn = new dev.difme.exchange.sbe.StateRecordDecoder();
+    private final UnsafeBuffer stateView = new UnsafeBuffer(new byte[0]);
 
     private long dropped, rejected, malformed;
     private boolean fromSnapshot;
@@ -191,9 +195,20 @@ public final class ClusteredMatching implements ClusteredService {
             if (pack >= books.length) { malformed++; return; }
             events.begin(pack, timestamp);
             books[pack].cancel(cancel.orderId(), events);
+        } else if (template == Wire.MSG_STATE) {
+            byte[] copy = new byte[length];
+            b.getBytes(offset, copy);
+            states.remove(stateKey(b, offset));   // re-insert: the map keeps the order of last change
+            states.put(stateKey(b, offset), copy);
+            stateView.wrap(copy);
+            for (ClientSession s2 : cluster.clientSessions()) offerTo(s2, stateView, copy.length);
         } else if (template == Wire.MSG_CATCH_UP) {
             catchUp.wrapAndApplyHeader(b, offset, header);
             long after = catchUp.afterSeq();
+            for (byte[] st : states.values()) {   // a view catching up first gets every record's newest version
+                stateView.wrap(st);
+                offerTo(session, stateView, st.length);
+            }
             for (int i = 0, n = recent.size(); i < n; i++) {
                 if (recent.seq(i) <= after) continue;
                 caughtUp++;
@@ -236,6 +251,19 @@ public final class ClusteredMatching implements ClusteredService {
                     && r != io.aeron.Publication.CLOSED && r != io.aeron.Publication.NOT_CONNECTED) {
                 idle.idle();
             }
+        }
+    }
+
+    private String stateKey(DirectBuffer b, int offset) {
+        stateIn.wrapAndApplyHeader(b, offset, header);
+        return stateIn.kind() + "\u0000" + stateIn.key();
+    }
+
+    private void offerTo(ClientSession session, DirectBuffer b, int length) {
+        long r;
+        while ((r = session.offer(b, 0, length)) < 0 && r != ClientSession.MOCKED_OFFER && !session.isClosing()
+                && r != io.aeron.Publication.CLOSED && r != io.aeron.Publication.NOT_CONNECTED) {
+            idle.idle();
         }
     }
 
@@ -309,6 +337,9 @@ public final class ClusteredMatching implements ClusteredService {
         for (int i = 0, n = recent.size(); i < n; i++) {   // oldest first, so the restore keeps the order
             while (snapshot.offer(recent.buffer, recent.offset(i), recent.length(i)) < 0) idle.idle();
         }
+        for (byte[] st : states.values()) {                // state records, oldest change first
+            while (snapshot.offer(new UnsafeBuffer(st), 0, st.length) < 0) idle.idle();
+        }
         for (int p = 0; p < books.length; p++) {           // resting orders, in priority order
             final int pack = p;
             books[p].forEachOrder((orderId, side, owner, priceBps, quantity, maxTicket) -> {
@@ -356,6 +387,11 @@ public final class ClusteredMatching implements ClusteredService {
                 recent.add(seq, b, offset, length);
                 closeSeq = Math.max(closeSeq, seq);
             }
+            case dev.difme.exchange.sbe.StateRecordDecoder.TEMPLATE_ID -> {
+                byte[] copy = new byte[length];
+                b.getBytes(offset, copy);
+                states.put(stateKey(b, offset), copy);
+            }
             case SnapshotOrderDecoder.TEMPLATE_ID -> {
                 snapOrder.wrapAndApplyHeader(b, offset, header);
                 int p = snapOrder.pack();
@@ -395,6 +431,9 @@ public final class ClusteredMatching implements ClusteredService {
 
     /** A pack's order book (read it only on the service thread, or once the service is stopped). */
     public OrderBook book(int pack) { return books[pack]; }
+
+    /** State records held (the newest per kind and key). */
+    public int stateRecords() { return states.size(); }
 
     /** BookEvent records sent (fills, rests, dones, rejects). */
     public long bookEvents() { return bookEvents; }
