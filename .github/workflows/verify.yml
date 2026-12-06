@@ -16,6 +16,7 @@ jobs:
         with: { distribution: temurin, java-version: "25" }
       - run: curl -fsSL -o /tmp/tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
       - run: TLA_JAR=/tmp/tla2tools.jar bash specs/tla/check.sh
+      - run: TLA_JAR=/tmp/tla2tools.jar bash specs/tla/mutants.sh
 
   api-governance:
     name: API contracts (OpenAPI · AsyncAPI · proto · GraphQL · CloudEvents)

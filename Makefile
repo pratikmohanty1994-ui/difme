@@ -75,6 +75,7 @@ test:            ## Unit plus contract tests
 
 tla:             ## Model-check every TLA+ spec
 	bash specs/tla/check.sh
+	bash specs/tla/mutants.sh
 
 lint:            ## Semgrep, Buf, Spectral, AsyncAPI
 	semgrep --config policies/semgrep --error services/
