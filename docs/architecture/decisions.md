@@ -718,7 +718,11 @@ gets the same keys by attestation; a changed measurement and a missing KBS both 
   no alert → capture and settle; alert → status REVIEW (`POST /v1/card-payments/{id}/review` approves or rejects);
   a typology at its interdiction threshold → the authorisation is cancelled, DECLINED FRAUD; no verdict within
   `TAZAMA_BUDGET_MS` (3 s) → REVIEW, or capture with `TAZAMA_FAIL_OPEN=true`. These are Hyperswitch FRM's
-  CancelTxn / ManualReview actions; AutoRefund isn't needed because the check runs before capture. Tests: 23 (fake
+  CancelTxn / ManualReview actions; AutoRefund isn't needed because the check runs before capture.
+  **Superseded (owner 2026-11-30, confirmed 2026-12-06): no REVIEW for card payments.** A card authorisation cannot
+  wait on a person: Tazama's verdict is acted on in real time by the PH-EE checkout flow — no alert → capture; alert,
+  interdiction, or no verdict in time (unless fail-open) → the authorisation is voided and the payment comes back
+  DECLINED 59 (suspected fraud). The hub's REVIEW outcome was removed 2026-12-06. Tests: 23 (fake
   Hyperswitch and Tazama on real HTTP, settlement in Temporal's test environment); `TazamaLiveTest` checks the client
   against a real Tazama: run against `ci/tazama-e2e.sh`'s stack (2026-11-22), TMS accepted the hub's messages and the
   hub read the real report as **INTERDICT** (901+902 = 200, fraud model = 400), so it would cancel the authorisation.

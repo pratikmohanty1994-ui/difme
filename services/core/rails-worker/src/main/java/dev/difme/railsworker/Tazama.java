@@ -19,12 +19,13 @@ import java.util.UUID;
  * Fraud and risk check on Tazama (ADR-023), the replacement for Hyperswitch's FRM: after the card network authorised a
  * payment and before it is captured, the hub reports it to Tazama's TMS as an ISO 20022 credit transfer (pacs.008) and
  * its status (pacs.002, accepted), then reads the evaluation from Tazama's admin service. The verdict decides the
- * hub's action, like Hyperswitch's FRM actions: capture (NO_ALERT), hold for review (ALERT), cancel (INTERDICT). No
- * verdict in time is UNKNOWN; what that means is the hub's fail-open/closed setting. Card numbers are never sent: the
+ * hub's action in real time: capture (NO_ALERT) or cancel the authorisation (ALERT, INTERDICT). A card payment is
+ * never held for a manual review (owner 2026-11-30, 2026-12-06). No verdict in time is UNKNOWN; the hub's
+ * fail-open/closed setting makes it a capture or a cancel. Card numbers are never sent: the
  * payer is DIFME's account id for the cardholder.
  */
 final class Tazama {
-    /** NO_ALERT: capture. ALERT: hold for review. INTERDICT: a typology reached its interdiction threshold. UNKNOWN: no verdict. */
+    /** NO_ALERT: capture. ALERT: cancel. INTERDICT: a typology reached its interdiction threshold: cancel. UNKNOWN: no verdict. */
     public enum Verdict { NO_ALERT, ALERT, INTERDICT, UNKNOWN }
 
     /** The verdict and what produced it (typology scores, or why there is none), for the payment's record. */

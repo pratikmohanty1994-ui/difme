@@ -126,8 +126,8 @@ final class PhEePaymentHub implements PaymentHub {
         vars.put("description", "DIFME card payment " + paymentId);
         Map<String, String> r = runFlow(CHECKOUT, paymentId, vars);
         String charge = r.getOrDefault("chargeStatus", "");
-        // Fraud alert (or no verdict, failing closed): authorised, held for review, no money taken (ADR-023).
-        if ("review".equals(charge)) return new Outcome("REVIEW", r.getOrDefault("declineMessage", "held for review"));
+        // Tazama decides in real time (ADR-022/023, owner 2026-11-30/12-06): an alert, an interdiction or no verdict
+        // (failing closed) voids the authorisation in the flow and comes back declined (59); nothing waits for a review.
         if ("failed".equals(charge)) return new Outcome("FAILED", r.getOrDefault("declineMessage", "capture failed"));
         if (!"succeeded".equals(charge)) {
             return new Outcome("DECLINED", r.getOrDefault("declineCode", "05") + ": " + r.getOrDefault("declineMessage", "declined"));

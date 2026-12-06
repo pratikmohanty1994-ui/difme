@@ -182,7 +182,7 @@ public final class Hyperswitch {
         return payment(ok(call("POST", "payments/" + paymentId + "/cancel", b, apiKey, "api-key"), "cancel"));
     }
 
-    /** Releases an authorised payment without taking money (fraud interdiction, rejected review). Idempotent. */
+    /** Releases an authorised payment without taking money (fraud alert or interdiction, escrow released). Idempotent. */
     public Outcome cancel(String paymentId, String reason) {
         bootstrap();
         Outcome now = payment(paymentId);

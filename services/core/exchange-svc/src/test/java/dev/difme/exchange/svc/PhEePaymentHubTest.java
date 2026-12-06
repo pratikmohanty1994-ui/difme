@@ -70,7 +70,7 @@ class PhEePaymentHubTest {
             flows.put(bk, def.startsWith("DifmeCardCheckout")
                     ? switch (chargeResult) {
                         case "succeeded" -> Map.of("chargeStatus", "succeeded", "pspPaymentId", "pay_1");
-                        case "review" -> Map.of("chargeStatus", "review", "declineMessage", "fraud alert: ALRT");
+                        case "fraud" -> Map.of("chargeStatus", "declined", "declineCode", "59", "declineMessage", "FRAUD: fraud alert: ALRT (authorisation cancelled)");
                         default -> Map.of("chargeStatus", "declined", "declineCode", "51", "declineMessage", "insufficient funds");
                     }
                     : Map.of("refundStatus", refundResult, "refundMessage", refundResult));
@@ -188,9 +188,11 @@ class PhEePaymentHubTest {
     }
 
     @Test
-    void aFraudAlertHoldsThePaymentWithoutMovingMoney() {
-        chargeResult = "review";
-        assertEquals("REVIEW", flowHub.payCard("p4", "acme", 1_00, new PaymentHub.CardOnFile("4375510000000001", "12", "2030", "123", "7")).status());
+    void aFraudAlertIsDeclinedInRealTimeWithoutMovingMoney() {
+        chargeResult = "fraud";   // Tazama decides at once: the authorisation is voided, nothing waits for a review
+        var o = flowHub.payCard("p4", "acme", 1_00, new PaymentHub.CardOnFile("4375510000000001", "12", "2030", "123", "7"));
+        assertEquals("DECLINED", o.status());
+        assertTrue(o.detail().startsWith("59: FRAUD"), o.detail());
         assertEquals(List.of("partner-7"), payers);
         assertTrue(started.isEmpty());
     }
