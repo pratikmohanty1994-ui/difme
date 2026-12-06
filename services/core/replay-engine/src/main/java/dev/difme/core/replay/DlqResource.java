@@ -29,6 +29,9 @@ import org.jboss.logging.Logger;
  */
 @Path("/v1/dlq")
 @RunOnVirtualThread
+// native image: the DLQ records go out inside Maps, so Jackson only finds them by reflection (a cluster run got
+// "Jackson was unable to serialize type DeadLetters$Queue" and HTTP 500)
+@io.quarkus.runtime.annotations.RegisterForReflection(targets = {DeadLetters.Queue.class, DeadLetters.Letter.class, DeadLetters.Replayed.class})
 public class DlqResource {
     private static final Logger LOG = Logger.getLogger(DlqResource.class);
 
