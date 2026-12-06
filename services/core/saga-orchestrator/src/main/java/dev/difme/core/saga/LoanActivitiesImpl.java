@@ -48,6 +48,17 @@ public class LoanActivitiesImpl implements LoanActivities {
         throw new IOException("loan product '" + productName + "' not found in Fineract");
     }
 
+    private long[] penalCharges;
+
+    /** The product's active penalty charges (read once; the product's charges change by redeploying the setup job). */
+    long[] penalCharges() throws IOException, InterruptedException {
+        if (penalCharges != null) return penalCharges;
+        java.util.List<Long> out = new java.util.ArrayList<>();
+        for (JsonNode c : call("GET", "loanproducts/" + productId(), null).path("charges"))
+            if (c.path("penalty").asBoolean(false) && c.path("active").asBoolean(true)) out.add(c.path("id").asLong());
+        return penalCharges = out.stream().mapToLong(Long::longValue).toArray();
+    }
+
     public LoanActivitiesImpl(String fineract, String tokenUrl, String clientId, String clientSecret, String basicAuth, long loanProductId,
             String tazamaTms, String tazamaAdmin) {
         this.fineract = fineract;
@@ -124,6 +135,10 @@ public class LoanActivitiesImpl implements LoanActivities {
                         .put("transactionProcessingStrategyCode", "mifos-standard-strategy").put("loanType", "individual")
                         .put("expectedDisbursementDate", today).put("submittedOnDate", today).put("externalId", ext)
                         .put("locale", "en").put("dateFormat", "dd MMMM yyyy");
+                // the product's penal charges (ADR-025, RBI penal charges: charged on the overdue amount, never added to
+                // principal or interest); Fineract only applies the charges a loan application lists
+                var charges = b.putArray("charges");
+                for (long c : penalCharges()) charges.addObject().put("chargeId", c);
                 loanId = call("POST", "loans", b).path("loanId").asLong();
             }
             JsonNode loan = call("GET", "loans/" + loanId, null);

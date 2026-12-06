@@ -162,6 +162,17 @@ spec:
               "transactionProcessingStrategyCode":"mifos-standard-strategy","accountingRule":1,"daysInYearType":1,"daysInMonthType":1,
               "isInterestRecalculationEnabled":false,"locale":"en"}' >/dev/null && echo "loan product DIFME term loan created"
               fi
+              # ADR-025 penal charge (RBI penal charges, 2023: a charge on the overdue instalment, not penal interest, never
+              # capitalised): 2% of the overdue amount, once per overdue instalment, applied by Loan COB's
+              # APPLY_CHARGE_TO_OVERDUE_LOANS step after a 3-day grace (global configuration penalty-wait-period)
+              pc=$(id_of "$(api "$FINERACT/api/v1/charges")" name "DIFME penal charge")
+              [ -n "$pc" ] || pc=$(api -X POST "$FINERACT/api/v1/charges" -d '{"name":"DIFME penal charge","chargeAppliesTo":1,"currencyCode":"INR",
+              "amount":2,"chargeTimeType":9,"chargeCalculationType":2,"chargePaymentMode":0,"penalty":true,"active":true,"locale":"en"}' \
+                | sed -n 's/.*"resourceId":\([0-9]*\).*/\1/p')
+              dtl=$(id_of "$(api "$FINERACT/api/v1/loanproducts")" name "DIFME term loan")
+              [ -z "$pc" ] || [ -z "$dtl" ] || api -X PUT "$FINERACT/api/v1/loanproducts/$dtl" -d "{\"charges\":[{\"id\":$pc}],\"locale\":\"en\"}" >/dev/null
+              pw=$(id_of "$(api "$FINERACT/api/v1/configurations")" name "penalty-wait-period")
+              [ -z "$pw" ] || api -X PUT "$FINERACT/api/v1/configurations/$pw" -d '{"value":3}' >/dev/null
               # ADR-025 accounts the portfolio run posts to, found by GL code (lending-policy.json glCodes); type 1 asset,
               # 2 liability, 5 expense; detail accounts that take manual entries
               gl() {  # code type name
