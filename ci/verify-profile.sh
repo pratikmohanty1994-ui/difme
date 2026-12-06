@@ -366,6 +366,13 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
       done
     fi
   fi
+  # ADR-025 lending: Fineract setup (penal charge, write-off / restructuring reasons, loan events) and saga-orchestrator's
+  # collections queue and portfolio reports (informational until it has passed on a run).
+  if kubectl -n rails get deploy fineract >/dev/null 2>&1 && kubectl -n core-platform get deploy saga-orchestrator >/dev/null 2>&1; then
+    echo "== lending (ADR-025)"
+    timeout 240 python3 ci/lending-check.py 2>&1 | cut -c1-400
+    [ "${PIPESTATUS[0]}" -eq 0 ] || echo "  lending: FAILED (informational)"
+  fi
   # Per-resource separation in Trustee: the hsm's keys must be refused to the notary's measurement (gating since run 51).
   if kubectl -n rails get deploy hsm >/dev/null 2>&1 && kubectl -n security get svc trustee-kbs >/dev/null 2>&1; then
     echo "== tee resource separation"
