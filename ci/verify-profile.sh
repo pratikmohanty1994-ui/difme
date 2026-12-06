@@ -392,6 +392,21 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
     [ "${PIPESTATUS[0]}" -eq 0 ] || { rc=1; echo "  lmk drill: FAILED (gating)"; }
   fi
 fi
+# quinn-hub (PDF §5.2, ADR-016, informational): the QUIC front door is up, the edge's UDP listener routes to it, it
+# answers health and metrics, and which WASI plug-ins it loaded (HUB_PLUGINS; none configured is reported, not hidden).
+# Not covered here: a QUIC round trip from outside (no QUIC client on the runner); tests/roundtrip.rs covers it in CI.
+if [ "$rc" -eq 0 ] && [ "$P" = hub ] && kubectl -n quinn-hub get statefulset quinn-hub >/dev/null 2>&1; then
+  echo "== quinn-hub"
+  echo "  hub: ready $(kubectl -n quinn-hub get statefulset quinn-hub -o jsonpath='{.status.readyReplicas}/{.spec.replicas}' 2>/dev/null)"
+  echo "  hub: UDPRoute quic-hub on difme-edge: $(kubectl -n quinn-hub get udproute quic-hub -o jsonpath='{range .status.parents[*].conditions[*]}{.type}={.status} {end}' 2>/dev/null)"
+  kubectl -n quinn-hub port-forward svc/quinn-hub 18330:9100 >/dev/null 2>&1 & hpf=$!
+  sleep 3
+  echo "  hub: /healthz -> $(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:18330/healthz)"
+  curl -s --max-time 5 http://127.0.0.1:18330/metrics | grep -E '^difme_hub_(sessions_(active|opened_total|refused_total)|plugin_refusals_total) ' | sed 's/^/  hub: /'
+  kill $hpf 2>/dev/null
+  pl=$(kubectl -n quinn-hub logs statefulset/quinn-hub --tail=500 2>/dev/null | grep -c "hub: plug-in ")
+  echo "  hub: WASI plug-ins loaded: $pl ($([ -n "$(kubectl -n quinn-hub get statefulset quinn-hub -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="HUB_PLUGINS")].value}' 2>/dev/null)" ] && echo "HUB_PLUGINS set" || echo "HUB_PLUGINS not set"))"
+fi
 # Scale-to-zero (ADR-029, informational): KEDA's view and the replicas it set.
 if [ "$rc" -eq 0 ] && kubectl get crd scaledobjects.keda.sh >/dev/null 2>&1; then
   if [ -n "$(kubectl get scaledobject -A --no-headers 2>/dev/null)" ]; then
