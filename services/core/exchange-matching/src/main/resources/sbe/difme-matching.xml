@@ -9,8 +9,8 @@
 <sbe:messageSchema xmlns:sbe="http://fixprotocol.io/2016/sbe"
                    package="dev.difme.exchange.sbe"
                    id="18"
-                   version="3"
-                   semanticVersion="1.2"
+                   version="4"
+                   semanticVersion="1.3"
                    description="DIFME OME matching engine intake"
                    byteOrder="littleEndian">
   <types>
@@ -75,5 +75,48 @@
   <!-- ADR-033 L2: a read view resumes from the last close it applied -->
   <sbe:message name="CatchUp" id="6" description="Ingress: resend to this session the retained closes (AuctionClosed) with seq greater than afterSeq, in order. Changes no state">
     <field name="afterSeq" id="1" type="int64"/>
+  </sbe:message>
+
+  <!-- CLOB (ADR-018): partners' standing liquidity and buyers' intents, per pack (dev.difme.exchange.kernel.OrderBook) -->
+  <sbe:message name="PlaceOrder" id="7" description="Ingress: an offer (side 0: a partner's liquidity) or an intent (side 1: a buyer's order)" sinceVersion="4">
+    <field name="orderId" id="1" type="int64"/>
+    <field name="quantityMinor" id="2" type="int64" description="Offer: capacity. Intent: the principal A, filled whole"/>
+    <field name="maxTicketMinor" id="3" type="int64" description="Offer: the largest single purchase (0: up to capacity). Intent: 0"/>
+    <field name="owner" id="4" type="int32" description="The partner's node ref, or the buyer's"/>
+    <field name="priceBps" id="5" type="int32" description="Offer: its yield. Intent: the most yield the buyer gives"/>
+    <field name="pack" id="6" type="uint16"/>
+    <field name="side" id="7" type="uint8"/>
+    <field name="immediateOrCancel" id="8" type="uint8" description="Intent: 1 = cancel what does not fill at once"/>
+  </sbe:message>
+
+  <sbe:message name="CancelOrder" id="8" description="Ingress: cancel a resting order" sinceVersion="4">
+    <field name="orderId" id="1" type="int64"/>
+    <field name="pack" id="2" type="uint16"/>
+  </sbe:message>
+
+  <sbe:message name="BookEvent" id="9" description="Egress (retained for CatchUp, in the close sequence): what the book did" sinceVersion="4">
+    <field name="seq" id="1" type="int64" description="Shares the close sequence: a client sees gaps across closes and book events alike"/>
+    <field name="at" id="2" type="int64" description="Cluster time"/>
+    <field name="orderId" id="3" type="int64" description="Fill: the intent. Otherwise the order concerned"/>
+    <field name="counterOrderId" id="4" type="int64" description="Fill: the offer"/>
+    <field name="quantityMinor" id="5" type="int64" description="Fill: the amount. Rested: what rests"/>
+    <field name="remainingMinor" id="6" type="int64" description="Fill: what the offer has left"/>
+    <field name="owner" id="7" type="int32" description="Fill: the buyer"/>
+    <field name="counterOwner" id="8" type="int32" description="Fill: the partner"/>
+    <field name="priceBps" id="9" type="int32"/>
+    <field name="pack" id="10" type="uint16"/>
+    <field name="kind" id="11" type="uint8" description="0 fill, 1 rested, 2 done, 3 rejected"/>
+    <field name="side" id="12" type="uint8"/>
+    <field name="reason" id="13" type="uint8" description="Done: OrderBook.Reason ordinal. Rejected: OrderBook.Reject ordinal"/>
+  </sbe:message>
+
+  <sbe:message name="SnapshotOrder" id="10" description="Snapshot: a resting order, in priority order per pack and side" sinceVersion="4">
+    <field name="orderId" id="1" type="int64"/>
+    <field name="quantityMinor" id="2" type="int64"/>
+    <field name="maxTicketMinor" id="3" type="int64"/>
+    <field name="owner" id="4" type="int32"/>
+    <field name="priceBps" id="5" type="int32"/>
+    <field name="pack" id="6" type="uint16"/>
+    <field name="side" id="7" type="uint8"/>
   </sbe:message>
 </sbe:messageSchema>

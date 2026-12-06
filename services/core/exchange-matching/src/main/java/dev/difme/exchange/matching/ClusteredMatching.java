@@ -1,6 +1,13 @@
 package dev.difme.exchange.matching;
 
 import dev.difme.exchange.kernel.BidBook;
+import dev.difme.exchange.kernel.OrderBook;
+import dev.difme.exchange.sbe.BookEventDecoder;
+import dev.difme.exchange.sbe.BookEventEncoder;
+import dev.difme.exchange.sbe.CancelOrderDecoder;
+import dev.difme.exchange.sbe.PlaceOrderDecoder;
+import dev.difme.exchange.sbe.SnapshotOrderDecoder;
+import dev.difme.exchange.sbe.SnapshotOrderEncoder;
 import dev.difme.exchange.kernel.Weights;
 import dev.difme.exchange.sbe.AuctionClosedDecoder;
 import dev.difme.exchange.sbe.AuctionClosedEncoder;
@@ -47,6 +54,11 @@ import org.agrona.concurrent.UnsafeBuffer;
  * closes (they are in its snapshot too, so a restarted or new leader has them). A client that missed some (a gap in
  * the sequence, or egress lost around a leader change) sends CatchUp with its last sequence and gets the retained
  * closes after it, on its own session only. CatchUp changes no state, so every member stays identical.
+ *
+ * <p>CLOB (ADR-018): each pack also has a continuous limit order book ({@link OrderBook}): PlaceOrder (a partner's
+ * standing offer or a buyer's intent) and CancelOrder arrive in the log like everything else; what the book does
+ * (fills, rests, dones, rejects) goes out as BookEvent in the same sequence as the closes, retained for CatchUp too, so
+ * a client that missed a fill gets it back. Resting orders are in the snapshot (SnapshotOrder, in priority order).
  */
 public final class ClusteredMatching implements ClusteredService {
     private final AuctionTable table;
@@ -73,6 +85,17 @@ public final class ClusteredMatching implements ClusteredService {
     private long closeSeq;
     private long caughtUp;
 
+    private final OrderBook[] books;
+    private final PlaceOrderDecoder place = new PlaceOrderDecoder();
+    private final CancelOrderDecoder cancel = new CancelOrderDecoder();
+    private final SnapshotOrderDecoder snapOrder = new SnapshotOrderDecoder();
+    private final SnapshotOrderEncoder snapOrderOut = new SnapshotOrderEncoder();
+    private final BookEventEncoder event = new BookEventEncoder();
+    private final BookEventDecoder eventIn = new BookEventDecoder();
+    private final Events events = new Events();
+    private final ExpandableArrayBuffer eventBuf = new ExpandableArrayBuffer(128);
+    private long bookEvents;
+
     private long dropped, rejected, malformed;
     private boolean fromSnapshot;
     private int restoring = -1; // the slot whose bids the snapshot is restoring
@@ -89,13 +112,21 @@ public final class ClusteredMatching implements ClusteredService {
 
     /** As above, retaining the last {@code retain} closes for CatchUp. */
     public ClusteredMatching(Weights[] weights, long[] latencyMaxMicros, int maxAuctions, int bidsPerAuction, int retain) {
+        this(weights, latencyMaxMicros, maxAuctions, bidsPerAuction, retain, 4_096, 10_000);
+    }
+
+    /** As above, with each pack's order book holding up to {@code bookOrders} resting orders priced 0..maxBps. */
+    public ClusteredMatching(Weights[] weights, long[] latencyMaxMicros, int maxAuctions, int bidsPerAuction, int retain,
+                             int bookOrders, int maxBps) {
         if (weights.length == 0 || weights.length != latencyMaxMicros.length) throw new IllegalArgumentException("one weight set and cap per pack");
         this.weights = weights.clone();
         this.latencyMaxMicros = latencyMaxMicros.clone();
         this.table = new AuctionTable(maxAuctions, bidsPerAuction);
         this.packOf = new int[maxAuctions];
-        this.recent = new RecentCloses(retain, MessageHeaderEncoder.ENCODED_LENGTH + AuctionClosedEncoder.BLOCK_LENGTH
-                + AuctionClosedEncoder.RankingEncoder.sbeHeaderSize() + bidsPerAuction * AuctionClosedEncoder.RankingEncoder.sbeBlockLength());
+        this.recent = new RecentCloses(retain, Math.max(Wire.BOOK_EVENT_LENGTH, MessageHeaderEncoder.ENCODED_LENGTH + AuctionClosedEncoder.BLOCK_LENGTH
+                + AuctionClosedEncoder.RankingEncoder.sbeHeaderSize() + bidsPerAuction * AuctionClosedEncoder.RankingEncoder.sbeBlockLength()));
+        this.books = new OrderBook[weights.length];
+        for (int p = 0; p < books.length; p++) books[p] = new OrderBook(bookOrders, maxBps);
     }
 
     @Override
@@ -144,6 +175,22 @@ public final class ClusteredMatching implements ClusteredService {
             } catch (IllegalArgumentException e) {
                 malformed++; // the same on every member: the log decides, not the sender
             }
+        } else if (template == Wire.MSG_PLACE) {
+            place.wrapAndApplyHeader(b, offset, header);
+            int pack = place.pack();
+            if (pack >= books.length || place.side() > 1) { malformed++; return; }
+            events.begin(pack, timestamp);
+            if (place.side() == OrderBook.OFFER) {
+                books[pack].offer(place.orderId(), place.owner(), place.priceBps(), place.quantityMinor(), place.maxTicketMinor(), events);
+            } else {
+                books[pack].intent(place.orderId(), place.owner(), place.priceBps(), place.quantityMinor(), place.immediateOrCancel() == 1, events);
+            }
+        } else if (template == Wire.MSG_CANCEL) {
+            cancel.wrapAndApplyHeader(b, offset, header);
+            int pack = cancel.pack();
+            if (pack >= books.length) { malformed++; return; }
+            events.begin(pack, timestamp);
+            books[pack].cancel(cancel.orderId(), events);
         } else if (template == Wire.MSG_CATCH_UP) {
             catchUp.wrapAndApplyHeader(b, offset, header);
             long after = catchUp.afterSeq();
@@ -176,14 +223,67 @@ public final class ClusteredMatching implements ClusteredService {
             g.next().nodeRef(book.node(bidIx)).askMinor(book.ask(bidIx)).score(book.score(bidIx));
         }
         int length = MessageHeaderEncoder.ENCODED_LENGTH + closed.encodedLength();
-        recent.add(closeSeq, out, 0, length);
+        broadcast(closeSeq, out, length);
+    }
+
+    /** Retains an output record for CatchUp and sends it to every client session. */
+    private void broadcast(long seq, DirectBuffer b, int length) {
+        recent.add(seq, b, 0, length);
         for (ClientSession session : cluster.clientSessions()) {
             // a follower's offer is a no-op; a leader retries through back pressure, gives up on a closed session
             long r;
-            while ((r = session.offer(out, 0, length)) < 0 && r != ClientSession.MOCKED_OFFER && !session.isClosing()
+            while ((r = session.offer(b, 0, length)) < 0 && r != ClientSession.MOCKED_OFFER && !session.isClosing()
                     && r != io.aeron.Publication.CLOSED && r != io.aeron.Publication.NOT_CONNECTED) {
                 idle.idle();
             }
+        }
+    }
+
+    /** The order books' outcomes as BookEvent records (one reused buffer; no allocation). */
+    private final class Events implements OrderBook.Listener {
+        private int pack;
+        private long at;
+
+        void begin(int pack, long at) {
+            this.pack = pack;
+            this.at = at;
+        }
+
+        private BookEventEncoder next(int kind) {
+            bookEvents++;
+            return event.wrapAndApplyHeader(eventBuf, 0, headerOut).seq(++closeSeq).at(at).pack(pack).kind((short) kind)
+                    .orderId(0).counterOrderId(0).quantityMinor(0).remainingMinor(0).owner(0).counterOwner(0).priceBps(0)
+                    .side((short) 0).reason((short) 0);
+        }
+
+        private void send() {
+            broadcast(closeSeq, eventBuf, Wire.BOOK_EVENT_LENGTH);
+        }
+
+        @Override
+        public void onFill(long intentId, int buyer, long offerId, int partner, int priceBps, long amountMinor, long offerRemainingMinor) {
+            next(0).orderId(intentId).owner(buyer).counterOrderId(offerId).counterOwner(partner).priceBps(priceBps)
+                    .quantityMinor(amountMinor).remainingMinor(offerRemainingMinor).side((short) OrderBook.INTENT);
+            send();
+        }
+
+        @Override
+        public void onRested(long orderId, byte side, int priceBps, long quantityMinor) {
+            next(1).orderId(orderId).side(side).priceBps(priceBps).quantityMinor(quantityMinor);
+            send();
+        }
+
+        @Override
+        public void onDone(long orderId, byte side, OrderBook.Reason reason) {
+            next(2).orderId(orderId).side(side).reason((short) reason.ordinal());
+            send();
+        }
+
+        @Override
+        public void onRejected(long orderId, OrderBook.Reject reject) {
+            rejected++;
+            next(3).orderId(orderId).reason((short) reject.ordinal());
+            send();
         }
     }
 
@@ -208,6 +308,14 @@ public final class ClusteredMatching implements ClusteredService {
         }
         for (int i = 0, n = recent.size(); i < n; i++) {   // oldest first, so the restore keeps the order
             while (snapshot.offer(recent.buffer, recent.offset(i), recent.length(i)) < 0) idle.idle();
+        }
+        for (int p = 0; p < books.length; p++) {           // resting orders, in priority order
+            final int pack = p;
+            books[p].forEachOrder((orderId, side, owner, priceBps, quantity, maxTicket) -> {
+                snapOrderOut.wrapAndApplyHeader(out, 0, headerOut).orderId(orderId).quantityMinor(quantity)
+                        .maxTicketMinor(maxTicket).owner(owner).priceBps(priceBps).pack(pack).side(side);
+                offer(snapshot, MessageHeaderEncoder.ENCODED_LENGTH + SnapshotOrderEncoder.BLOCK_LENGTH);
+            });
         }
     }
 
@@ -242,6 +350,19 @@ public final class ClusteredMatching implements ClusteredService {
                 recent.add(seq, b, offset, length);
                 closeSeq = Math.max(closeSeq, seq);
             }
+            case BookEventDecoder.TEMPLATE_ID -> {
+                eventIn.wrapAndApplyHeader(b, offset, header);
+                long seq = eventIn.seq();
+                recent.add(seq, b, offset, length);
+                closeSeq = Math.max(closeSeq, seq);
+            }
+            case SnapshotOrderDecoder.TEMPLATE_ID -> {
+                snapOrder.wrapAndApplyHeader(b, offset, header);
+                int p = snapOrder.pack();
+                if (p >= books.length) throw new IllegalStateException("snapshot has an order for pack " + p);
+                books[p].restore(snapOrder.orderId(), (byte) snapOrder.side(), snapOrder.owner(), snapOrder.priceBps(),
+                        snapOrder.quantityMinor(), snapOrder.maxTicketMinor());
+            }
             default -> throw new IllegalStateException("unknown snapshot record " + header.templateId());
         }
     }
@@ -272,7 +393,13 @@ public final class ClusteredMatching implements ClusteredService {
 
     public int openAuctions() { return table.openCount(); }
 
-    /** The last close's sequence number (0 before the first). */
+    /** A pack's order book (read it only on the service thread, or once the service is stopped). */
+    public OrderBook book(int pack) { return books[pack]; }
+
+    /** BookEvent records sent (fills, rests, dones, rejects). */
+    public long bookEvents() { return bookEvents; }
+
+    /** The last output's sequence number, closes and book events alike (0 before the first). */
     public long closeSeq() { return closeSeq; }
 
     /** Closes resent in answer to CatchUp (this member only: a follower's offers go nowhere). */

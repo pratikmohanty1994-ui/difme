@@ -32,8 +32,18 @@ public final class JdbcProjection implements LogProjector.Sink, AutoCloseable {
         """
         CREATE TABLE IF NOT EXISTS exchange_close_rank (
           seq BIGINT NOT NULL, rank_no INT NOT NULL, node_ref INT NOT NULL, ask_minor BIGINT NOT NULL,
-          score DOUBLE PRECISION NOT NULL, PRIMARY KEY (seq, rank_no))"""
+          score DOUBLE PRECISION NOT NULL, PRIMARY KEY (seq, rank_no))""",
+        """
+        CREATE TABLE IF NOT EXISTS exchange_book_log (
+          position BIGINT PRIMARY KEY, cluster_time BIGINT NOT NULL, kind VARCHAR(8) NOT NULL, pack INT NOT NULL,
+          order_id BIGINT NOT NULL, owner_ref INT, price_bps INT, quantity_minor BIGINT, max_ticket_minor BIGINT,
+          immediate_or_cancel BOOLEAN)""",
+        "CREATE INDEX IF NOT EXISTS exchange_book_log_order ON exchange_book_log (order_id)"
     };
+    private static final String BOOK = "INSERT INTO exchange_book_log (position, cluster_time, kind, pack, order_id, owner_ref, "
+            + "price_bps, quantity_minor, max_ticket_minor, immediate_or_cancel) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING";
+    private static final String LAST_POSITION = "SELECT MAX(p) FROM (SELECT COALESCE(MAX(position), 0) AS p FROM exchange_log "
+            + "UNION ALL SELECT COALESCE(MAX(position), 0) AS p FROM exchange_book_log) t";
     private static final String LOG = "INSERT INTO exchange_log (position, cluster_time, kind, auction_id, pack, node_ref, ask_minor, "
             + "max_minor, window_ns, reputation, latency_micros, w_price, w_reputation, w_latency) "
             + "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING";
@@ -43,7 +53,7 @@ public final class JdbcProjection implements LogProjector.Sink, AutoCloseable {
             + "VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING";
 
     private final Connection conn;
-    private final PreparedStatement log, close, rank, report;
+    private final PreparedStatement log, close, rank, report, book;
     private final ReportDays days;   // null without declarative partitioning (H2 in tests)
     private final int batch;
     private int pending;
@@ -59,12 +69,13 @@ public final class JdbcProjection implements LogProjector.Sink, AutoCloseable {
         log = conn.prepareStatement(LOG);
         close = conn.prepareStatement(CLOSE);
         rank = conn.prepareStatement(RANK);
+        book = conn.prepareStatement(BOOK);
         days = ReportDays.of(conn, url, user, password, "exchange_report_close", "day DATE NOT NULL, seq BIGINT NOT NULL, "
                 + "auction_id BIGINT NOT NULL, pack INT NOT NULL, closed_at BIGINT NOT NULL, bids INT NOT NULL, ranked INT NOT NULL, "
                 + "best_node INT, best_ask_minor BIGINT, PRIMARY KEY (day, seq)");
         report = days == null ? null : conn.prepareStatement("INSERT INTO exchange_report_close (day, seq, auction_id, pack, "
                 + "closed_at, bids, ranked, best_node, best_ask_minor) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING");
-        lastPosition = max("SELECT COALESCE(MAX(position), 0) FROM exchange_log");
+        lastPosition = max(LAST_POSITION);
         lastSeq = max("SELECT COALESCE(MAX(seq), 0) FROM exchange_close");
     }
 
@@ -117,6 +128,39 @@ public final class JdbcProjection implements LogProjector.Sink, AutoCloseable {
         row(position, time, "retune", null, pack, null, null, null, null, null, latencyMaxMicros, price, reputation, latency);
     }
 
+    /** A CLOB order (offer or intent) from the log: the audit trail of the order book's inputs. */
+    @Override
+    public void place(long position, long time, int pack, long orderId, int side, int owner, int priceBps, long quantityMinor,
+                      long maxTicketMinor, boolean immediateOrCancel) {
+        bookRow(position, time, side == 0 ? "offer" : "intent", pack, orderId, owner, priceBps, quantityMinor, maxTicketMinor, immediateOrCancel);
+    }
+
+    @Override
+    public void cancelOrder(long position, long time, int pack, long orderId) {
+        bookRow(position, time, "cancel", pack, orderId, null, null, null, null, null);
+    }
+
+    private void bookRow(long position, long time, String kind, int pack, long orderId, Integer owner, Integer price, Long qty,
+                         Long ticket, Boolean ioc) {
+        try {
+            book.setLong(1, position);
+            book.setLong(2, time);
+            book.setString(3, kind);
+            book.setInt(4, pack);
+            book.setLong(5, orderId);
+            if (owner == null) book.setNull(6, java.sql.Types.INTEGER); else book.setInt(6, owner);
+            if (price == null) book.setNull(7, java.sql.Types.INTEGER); else book.setInt(7, price);
+            if (qty == null) book.setNull(8, java.sql.Types.BIGINT); else book.setLong(8, qty);
+            if (ticket == null) book.setNull(9, java.sql.Types.BIGINT); else book.setLong(9, ticket);
+            if (ioc == null) book.setNull(10, java.sql.Types.BOOLEAN); else book.setBoolean(10, ioc);
+            book.addBatch();
+            lastPosition = position;
+            if (++pending >= batch) flush();
+        } catch (SQLException e) {
+            throw new IllegalStateException("projection row " + position, e);
+        }
+    }
+
     @Override
     public void closeTimer(long position, long time, long auctionId) {
         row(position, time, "close", auctionId, null, null, null, null, null, null, null, null, null, null);
@@ -154,6 +198,7 @@ public final class JdbcProjection implements LogProjector.Sink, AutoCloseable {
         if (pending == 0) return;
         try {
             log.executeBatch();
+            book.executeBatch();
             close.executeBatch();
             rank.executeBatch();
             if (report != null) report.executeBatch();
@@ -165,10 +210,10 @@ public final class JdbcProjection implements LogProjector.Sink, AutoCloseable {
             pending = 0;
             try {
                 conn.rollback();
-                log.clearBatch(); close.clearBatch(); rank.clearBatch();
+                log.clearBatch(); book.clearBatch(); close.clearBatch(); rank.clearBatch();
                 if (report != null) report.clearBatch();
                 // back to what the tables hold, so the feeds replay the lost rows from there
-                lastPosition = max("SELECT COALESCE(MAX(position), 0) FROM exchange_log");
+                lastPosition = max(LAST_POSITION);
                 lastSeq = max("SELECT COALESCE(MAX(seq), 0) FROM exchange_close");
             } catch (SQLException ignored) {
                 // the connection is gone too: positions stay ahead; the process restarts and reloads them

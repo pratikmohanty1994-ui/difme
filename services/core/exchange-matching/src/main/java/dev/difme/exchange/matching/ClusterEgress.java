@@ -32,6 +32,13 @@ public final class ClusterEgress implements Agent, EgressListener {
         default void onClosed(int pack, long auctionId, Ranking ranking, long seq, long closedAt, int bids) {
             onClosed(pack, auctionId, ranking);
         }
+
+        /**
+         * What a pack's order book did (CLOB): kind 0 fill (orderId = the intent, counterOrderId = the offer), 1 rested,
+         * 2 done, 3 rejected; reason = OrderBook.Reason / Reject ordinal. May repeat after a CatchUp, like a close.
+         */
+        default void onBookEvent(int pack, long seq, long at, int kind, long orderId, int side, int owner, long counterOrderId,
+                                 int counterOwner, int priceBps, long quantityMinor, long remainingMinor, int reason) {}
     }
 
     private static final long KEEPALIVE_MS = 1_000;
@@ -41,6 +48,7 @@ public final class ClusterEgress implements Agent, EgressListener {
     private long nextKeepAlive;
     private final MessageHeaderDecoder header = new MessageHeaderDecoder();
     private final AuctionClosedDecoder closed = new AuctionClosedDecoder();
+    private final dev.difme.exchange.sbe.BookEventDecoder event = new dev.difme.exchange.sbe.BookEventDecoder();
     private final Decoded ranking = new Decoded();
     private final UnsafeBuffer catchUpBuf = new UnsafeBuffer(new byte[MessageHeaderEncoder.ENCODED_LENGTH + CatchUpEncoder.BLOCK_LENGTH]);
     private final CatchUpEncoder catchUp = new CatchUpEncoder();
@@ -88,22 +96,33 @@ public final class ClusterEgress implements Agent, EgressListener {
     public void onMessage(long clusterSessionId, long timestamp, DirectBuffer b, int offset, int length, Header h) {
         if (length < MessageHeaderDecoder.ENCODED_LENGTH) return;
         header.wrap(b, offset);
-        if (header.schemaId() != MessageHeaderDecoder.SCHEMA_ID || header.templateId() != AuctionClosedDecoder.TEMPLATE_ID) return;
+        if (header.schemaId() != MessageHeaderDecoder.SCHEMA_ID) return;
+        if (header.templateId() == dev.difme.exchange.sbe.BookEventDecoder.TEMPLATE_ID) {
+            var e = event.wrapAndApplyHeader(b, offset, header);
+            sequenced(e.seq());
+            sink.onBookEvent(e.pack(), e.seq(), e.at(), e.kind(), e.orderId(), e.side(), e.owner(), e.counterOrderId(),
+                    e.counterOwner(), e.priceBps(), e.quantityMinor(), e.remainingMinor(), e.reason());
+            return;
+        }
+        if (header.templateId() != AuctionClosedDecoder.TEMPLATE_ID) return;
         closed.wrapAndApplyHeader(b, offset, header);
         long auctionId = closed.auctionId();
         long seq = closed.seq();
-        if (seq != AuctionClosedDecoder.seqNullValue()) {
-            if (lastSeq > 0 && seq > lastSeq + 1) {
-                gaps++;
-                if (pendingCatchUp < 0) pendingCatchUp = lastSeq;
-            }
-            lastSeq = Math.max(lastSeq, seq);
-        }
+        if (seq != AuctionClosedDecoder.seqNullValue()) sequenced(seq);
         int bids = closed.bids();
         long closedAt = closed.closedAt();
         int pack = closed.pack();
         ranking.load(closed.ranking());
         sink.onClosed(pack, auctionId, ranking, seq == AuctionClosedDecoder.seqNullValue() ? 0 : seq, closedAt, bids);
+    }
+
+    /** Closes and book events share one sequence: a gap in it asks for what was missed. */
+    private void sequenced(long seq) {
+        if (lastSeq > 0 && seq > lastSeq + 1) {
+            gaps++;
+            if (pendingCatchUp < 0) pendingCatchUp = lastSeq;
+        }
+        lastSeq = Math.max(lastSeq, seq);
     }
 
     @Override

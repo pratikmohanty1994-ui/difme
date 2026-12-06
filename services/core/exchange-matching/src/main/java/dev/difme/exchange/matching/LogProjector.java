@@ -37,6 +37,13 @@ public final class LogProjector implements Agent {
 
         void closeTimer(long position, long clusterTime, long auctionId);
 
+        /** A CLOB order (side 0 offer, 1 intent). */
+        default void place(long position, long clusterTime, int pack, long orderId, int side, int owner, int priceBps,
+                           long quantityMinor, long maxTicketMinor, boolean immediateOrCancel) {}
+
+        /** A CLOB cancel. */
+        default void cancelOrder(long position, long clusterTime, int pack, long orderId) {}
+
         /** End of a poll that delivered something: a natural point to flush a batch. */
         void flush();
 
@@ -59,6 +66,8 @@ public final class LogProjector implements Agent {
     private final OpenAuctionDecoder open = new OpenAuctionDecoder();
     private final BidDecoder bid = new BidDecoder();
     private final RetuneDecoder retune = new RetuneDecoder();
+    private final dev.difme.exchange.sbe.PlaceOrderDecoder place = new dev.difme.exchange.sbe.PlaceOrderDecoder();
+    private final dev.difme.exchange.sbe.CancelOrderDecoder cancel = new dev.difme.exchange.sbe.CancelOrderDecoder();
     private Subscription replay;
     private long recordingId = -1, replaySession, applied, skipped, gaps, failures;
     private boolean imageSeen;
@@ -170,6 +179,15 @@ public final class LogProjector implements Agent {
             case Wire.MSG_RETUNE -> {
                 retune.wrapAndApplyHeader(b, at, header);
                 sink.retune(position, time, retune.pack(), retune.price(), retune.reputation(), retune.latency(), retune.latencyMaxMicros());
+            }
+            case Wire.MSG_PLACE -> {
+                place.wrapAndApplyHeader(b, at, header);
+                sink.place(position, time, place.pack(), place.orderId(), place.side(), place.owner(), place.priceBps(),
+                        place.quantityMinor(), place.maxTicketMinor(), place.immediateOrCancel() == 1);
+            }
+            case Wire.MSG_CANCEL -> {
+                cancel.wrapAndApplyHeader(b, at, header);
+                sink.cancelOrder(position, time, cancel.pack(), cancel.orderId());
             }
             default -> { skipped++; return; } // CatchUp, malformed: no state change, nothing to project
         }

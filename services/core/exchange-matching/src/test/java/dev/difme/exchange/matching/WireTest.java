@@ -18,7 +18,7 @@ class WireTest {
         enc.bid(buf, 8, 77, 42, 95_000, 98.5, 5_000);
         MessageHeaderDecoder h = new MessageHeaderDecoder().wrap(buf, 8);
         assertEquals(18, h.schemaId());
-        assertEquals(3, h.version());                        // 2 added the pack index (ADR-032 step 3), 3 the close sequence and CatchUp (ADR-033)
+        assertEquals(4, h.version());                        // 2 the pack index (ADR-032 step 3), 3 the close sequence and CatchUp (ADR-033), 4 the CLOB
         assertEquals(BidDecoder.TEMPLATE_ID, h.templateId());
         assertEquals(36, h.blockLength());
         BidDecoder d = new BidDecoder().wrapAndApplyHeader(buf, 8, new MessageHeaderDecoder());

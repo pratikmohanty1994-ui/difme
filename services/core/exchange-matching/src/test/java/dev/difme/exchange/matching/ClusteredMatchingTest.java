@@ -66,6 +66,7 @@ class ClusteredMatchingTest {
     MediaDriver clientDriver;
     AeronCluster client;
     final List<Closed> closed = new ArrayList<>();
+    final List<String> bookEvents = new java.util.concurrent.CopyOnWriteArrayList<>();
     final List<Throwable> errors = new java.util.concurrent.CopyOnWriteArrayList<>();
     final ExpandableArrayBuffer buf = new ExpandableArrayBuffer(256);
     final Wire.Encoders enc = new Wire.Encoders();
@@ -120,6 +121,17 @@ class ClusteredMatchingTest {
         }
         EgressListener listener = (sessionId, ts, b, offset, length, h) -> {
             MessageHeaderDecoder hd = new MessageHeaderDecoder().wrap(b, offset);
+            if (hd.templateId() == dev.difme.exchange.sbe.BookEventDecoder.TEMPLATE_ID) {
+                var e = new dev.difme.exchange.sbe.BookEventDecoder().wrapAndApplyHeader(b, offset, hd);
+                bookEvents.add(e.seq() + " " + switch (e.kind()) {
+                    case 0 -> "fill " + e.orderId() + "<-" + e.counterOrderId() + " p" + e.counterOwner() + " @" + e.priceBps()
+                            + " " + e.quantityMinor() + " left " + e.remainingMinor();
+                    case 1 -> "rest " + e.orderId() + " @" + e.priceBps() + " " + e.quantityMinor();
+                    case 2 -> "done " + e.orderId() + " " + dev.difme.exchange.kernel.OrderBook.Reason.values()[e.reason()];
+                    default -> "reject " + e.orderId() + " " + dev.difme.exchange.kernel.OrderBook.Reject.values()[e.reason()];
+                });
+                return;
+            }
             if (hd.templateId() != AuctionClosedDecoder.TEMPLATE_ID) return;
             AuctionClosedDecoder d = new AuctionClosedDecoder().wrapAndApplyHeader(b, offset, hd);
             List<long[]> r = new ArrayList<>();
@@ -396,6 +408,64 @@ class ClusteredMatchingTest {
         awaitCopies(32, 1);
         openAuction(33, 10_000, 50_000_000L);
         assertEquals(3, awaitClosed(33).seq());
+    }
+
+    void place(int pack, long orderId, int side, int owner, int bps, long qty, long ticket, boolean ioc) {
+        enc.place(buf, 0, pack, orderId, side, owner, bps, qty, ticket, ioc);
+        send(Wire.PLACE_LENGTH);
+    }
+
+    void awaitBookEvents(int n) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (bookEvents.size() < n) {
+            client.pollEgress();
+            if (System.nanoTime() > deadline) throw new AssertionError(n + " book events, got " + bookEvents + "; " + diag());
+            Thread.onSpinWait();
+        }
+    }
+
+    /**
+     * CLOB (ADR-018) through the log: offers rest, an intent takes the cheapest that can fund it whole, a cancel removes
+     * one; the events share the close sequence; resting orders survive a snapshot and restart with their priorities;
+     * CatchUp resends a missed fill.
+     */
+    @Test
+    void orderBookTradesThroughTheLogAndSurvivesASnapshot() {
+        start();
+        place(0, 1, 0, 71, 450, 10_000_000, 0, false);
+        place(0, 2, 0, 72, 400, 5_000_000, 0, false);
+        place(0, 3, 0, 73, 400, 20_000_000, 0, false);
+        place(0, 10, 1, 900, 500, 8_000_000, 0, true);
+        enc.cancel(buf, 0, 0, 1);
+        send(Wire.CANCEL_LENGTH);
+        awaitBookEvents(6);
+        assertEquals(List.of("1 rest 1 @450 10000000", "2 rest 2 @400 5000000", "3 rest 3 @400 20000000",
+                "4 fill 10<-3 p73 @400 8000000 left 12000000", "5 done 10 FILLED", "6 done 1 CANCELLED"), bookEvents);
+        bookEvents.clear();
+        place(0, 4, 0, 74, 9_999, 1_000, 0, false);
+        awaitBookEvents(1);
+        assertEquals(List.of("7 rest 4 @9999 1000"), bookEvents);
+        assertTrue(ClusterTool.snapshot(dir.resolve("cluster").toFile(), new PrintStream(OutputStream.nullOutputStream())), "snapshot");
+        place(0, 5, 0, 75, 390, 1_000_000, 500_000, false);       // after the snapshot: only in the log
+        awaitBookEvents(2);
+        stop();
+        bookEvents.clear();
+        start();
+        barrier();
+        assertTrue(service.fromSnapshot());
+        assertEquals(8, service.closeSeq(), "the sequence survives the snapshot and replay");
+        assertEquals(5_000_000, service.book(0).remaining(2));
+        assertEquals(12_000_000, service.book(0).remaining(3));
+        assertEquals(1_000_000, service.book(0).remaining(5));
+        assertEquals(-1, service.book(0).remaining(1));
+        // 4,000,000 is over 75's ticket; 72 and 73 are both at 4.00% and 72 came first
+        place(0, 11, 1, 901, 450, 4_000_000, 0, true);
+        awaitBookEvents(2);
+        assertEquals(List.of("9 fill 11<-2 p72 @400 4000000 left 1000000", "10 done 11 FILLED"), bookEvents);
+        bookEvents.clear();
+        catchUp(8);                                                // a client that missed the fill gets it again
+        awaitBookEvents(2);
+        assertEquals(List.of("9 fill 11<-2 p72 @400 4000000 left 1000000", "10 done 11 FILLED"), bookEvents);
     }
 
     void catchUp(long after) {
