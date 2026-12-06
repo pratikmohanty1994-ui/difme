@@ -27,6 +27,14 @@ public final class SimMerchantCheckout implements MerchantCheckoutPort {
     /** Every later authorisation for this partner answers the given code (e.g. 91 issuer unavailable). */
     public SimMerchantCheckout script(long partnerId, String responseCode) { scriptedCode.put(partnerId, responseCode); return this; }
 
+    private volatile boolean presentLater;
+
+    /** The merchant authorises the partner's card now and presents it later, at shipment (default: a sale). */
+    public SimMerchantCheckout presentLater(boolean later) { presentLater = later; return this; }
+
+    @Override
+    public boolean presentsWithAuthorisation() { return !presentLater; }
+
     @Override
     public Response authorize(Authorization a, long nowMs) {
         return byStan.computeIfAbsent(a.stan(), s -> decide(a, nowMs));

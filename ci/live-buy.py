@@ -87,37 +87,34 @@ def run(attempt):
         if not e.get("fulfilled"):
             raise RuntimeError(f"not bought: {json.dumps(e)[:200]}")
         step(f"bought by node {e['boughtBy']}, escrow {e['escrow']['state']}")
-        # ADR-018 (2026-12-05): B is a pre-authorisation on the buyer's card, nothing paid out yet; a pass "as of" an
-        # hour before the hold would lapse extends it (zero-amount 0100 naming the original) while undelivered
-        if e["escrow"]["state"] != "PENDING_CAPTURE" or e["escrow"]["releasedMinor"] != 0:
-            raise RuntimeError(f"escrow should be pending the buyer's card capture: {e['escrow']}")
+        # ADR-018 (2026-12-05/06): B is a pre-authorisation on the buyer's card; the hub's merchant charges the partner's
+        # card as a sale (presented with the approval), so the buyer's is presented at once (0220 completion) and B waits
+        # in escrow: nothing paid out before the dispute window closes
+        if e["escrow"]["state"] != "HELD" or e["escrow"]["releasedMinor"] != 0:
+            raise RuntimeError(f"B should be captured into escrow, nothing paid out: {e['escrow']}")
         hold = order_row(aid).get("cardHold") or {}
-        if hold.get("state") != "AUTHORISED":
-            raise RuntimeError(f"buyer's card hold not authorised: {hold}")
-        x = call("POST", f"/escrow/run?atMs={hold['validUntilMs'] - 3600000}", {}, timeout=90)
-        ext = [st for st in x.get("steps", []) if st["auctionId"] == aid and st["action"] == "extend"]
-        if not ext or ext[0]["code"] != "00":
-            raise RuntimeError(f"buyer's card hold not extended: {x}")
-        step(f"buyer's card: B pre-authorised, extended once (zero-amount pre-auth), valid until {order_row(aid)['cardHold']['validUntilMs']}")
+        if hold.get("state") != "CAPTURED" or hold.get("capturedMinor") != e["escrow"]["heldMinor"]:
+            raise RuntimeError(f"buyer's card not presented with the merchant's: {hold}")
+        step(f"buyer's card: B pre-authorised, presented with the merchant's presentment ({hold['capturedMinor']} into escrow)")
         ev = call("GET", f"/auctions/{aid}/evidence")
         v = ev["verdict"]
         step(f"evidence: hashes {v['hashes']} links {v['links']} seal {v['seal']} witnesses {v['witnesses']}")
         f = call("POST", f"/auctions/{aid}/sim/delivery")
         if not f.get("verified"):
             raise RuntimeError(f"delivery refused: {f.get('problems')}")
-        step(f"delivered: nothing released before capture ({f['escrow']['releasedMinor']} of {f['escrow']['heldMinor']}), dispute window until {f['captureAtMs']}")
-        # the verification cluster's dispute window is 0: the next pass captures the card (0220) and pays out A and F
+        step(f"delivered: nothing released yet ({f['escrow']['releasedMinor']} of {f['escrow']['heldMinor']}), dispute window until {f['payoutAtMs']}")
+        # the verification cluster's dispute window is 0: the next pass pays out A and F from escrow
         p = None
         for _ in range(30):
             call("POST", "/escrow/run", {}, timeout=90)
             try:
                 p = call("GET", f"/auctions/{aid}/payout")
                 break
-            except Exception:  # noqa: BLE001 - 404 until captured and paid out
+            except Exception:  # noqa: BLE001 - 404 until paid out
                 time.sleep(2)
         if not p:
-            raise RuntimeError(f"not captured and paid out: {order_row(aid).get('cardHold')}")
-        step(f"captured {p['capturedMinor']} from the buyer's card, then paid principal {p['principalMinor']} to the partner and fee {p['feeMinor']}")
+            raise RuntimeError(f"not paid out: {order_row(aid).get('cardHold')}")
+        step(f"dispute window closed: of the {p['capturedMinor']} captured, paid principal {p['principalMinor']} to the partner and fee {p['feeMinor']}")
     except (BeforeExecute, RuntimeError):
         raise
     except (KeyError, TypeError, ValueError) as ex:

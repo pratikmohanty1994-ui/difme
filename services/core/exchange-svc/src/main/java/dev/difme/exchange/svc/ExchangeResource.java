@@ -588,6 +588,18 @@ public class ExchangeResource {
     @org.eclipse.microprofile.config.inject.ConfigProperty(name = "difme.exchange.escrow.run-at-allowed", defaultValue = "false")
     boolean escrowRunAtAllowed;
 
+    /**
+     * The merchant presented the buying partner's card (a merchant that authorises at purchase and presents at
+     * shipment; a sale is presented at execution): the exchange presents the buyer's card at once (ADR-018).
+     */
+    @POST
+    @Path("/auctions/{id}/presentment")
+    public Response presentment(@PathParam("id") long auctionId) {
+        var step = exchange.presented(auctionId, System.currentTimeMillis());
+        if (step == null) return Response.status(409).entity(Map.of("error", "auction has no successful execution")).build();
+        return "00".equals(step.code()) ? Response.ok(step).build() : Response.status(409).entity(step).build();
+    }
+
     /** The pay-out after capture (principal and fee), or 404 while the buyer's card is not captured and paid out. */
     @GET
     @Path("/auctions/{id}/payout")

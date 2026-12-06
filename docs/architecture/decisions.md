@@ -247,6 +247,25 @@ Source documents: DIFME PRD/FRD v1.0 and DiscountAI E2E Architecture v4.1. The f
     `/extend`), Hyperswitch vendored patch 0004 (the test connector's manual capture, capture, void and
     ExtendAuthorization), rails-worker (`hyperswitch-hold`), and exchange-rails/exchange-svc (`CardHolds`, escrow pass
     `POST /v1/exchange/escrow/run`, which also runs every minute).
+- **Amendment (owner 2026-12-06): capture at the merchant's presentment, not after the dispute window.** Checked
+  against the public Visa Core Rules (Visa Public, edition 24 Oct 2026): an Indian domestic card-absent authorisation
+  is valid 2 days (PAN not tokenised) or 4 days (Table 5-12); extended authorisation in India is for MCC 6300 only;
+  there is no zero-amount validity extension (an incremental "does not extend the processing timeframes", and an
+  account verification must not initiate a purchase, §5.7.2.1); and a marketplace deposits once the goods "are shipped
+  or provided" (§1.5.6.1, Table 1-10). So a hold cannot be kept until 7 days after delivery on Visa. Now:
+  - **The exchange presents the buyer's card as soon as the merchant presents the buying partner's.** A merchant that
+    charges the partner's card as a sale (the hub's checkout, `MerchantCheckoutPort.presentsWithAuthorisation`) presents
+    it with the approval, so the buyer's card is captured at execution. A merchant that authorises at purchase and
+    presents at shipment reports it on `POST /v1/exchange/auctions/{id}/presentment`, and the buyer's card is captured
+    then. The captured B is booked into escrow (`HELD`).
+  - **B waits in escrow until the dispute window closes** (`payoutAtMs` = delivery + `settlement.dispute_tat_days`);
+    then A goes to the partner and F to the exchange, as before. A return before the pay-out is refunded out of escrow
+    to the buyer's card, and the partner keeps the merchant's refund in place of that part of A (no clawback).
+  - **The zero-amount extension** stays for the time between purchase and a later presentment (Mastercard's
+    preauthorisation, 30 days, which a further preauthorisation for the same transaction extends; per the 2021 public
+    Transaction Processing Rules, the current edition not yet checked). With an early capture on a declined extension it
+    is not Visa-compliant before shipment; for Visa a lapsing hold should be released and re-authorised for the full
+    amount (not built yet).
 
 ## ADR-019 — Temporal persists on the shared platform Postgres (owner-approved 2026-11-18)
 - **Why:** Temporal's visibility schema creates multi-column GIN indexes. YugabyteDB's `ybgin` doesn't support them (found live), and Temporal doesn't officially support YugabyteDB.

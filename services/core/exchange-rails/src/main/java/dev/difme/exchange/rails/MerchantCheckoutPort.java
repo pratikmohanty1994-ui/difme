@@ -12,6 +12,13 @@ public interface MerchantCheckoutPort {
 
     Response authorize(Authorization request, long nowMs);
 
+    /**
+     * True when an approval is also the merchant's presentment of the partner's card (a sale: authorisation and
+     * clearing together); false when the merchant authorises now and presents later, at shipment. The exchange
+     * presents the buyer's card as soon as the merchant presents the partner's (ADR-018, owner 2026-12-06).
+     */
+    default boolean presentsWithAuthorisation() { return true; }
+
     /** 0400 reversal of an approved authorisation (e.g. a later leg failed); idempotent. */
     void reverse(String rrn);
 }
