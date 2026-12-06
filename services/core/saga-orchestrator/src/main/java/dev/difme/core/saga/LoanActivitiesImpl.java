@@ -31,7 +31,12 @@ public class LoanActivitiesImpl implements LoanActivities {
     /** Fineract's tenant timezone: transactions are dated on its business date (UTC dates fail around midnight IST). */
     static final java.time.ZoneId TENANT_ZONE = java.time.ZoneId.of(System.getenv().getOrDefault("FINERACT_TIMEZONE", "Asia/Kolkata"));
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
-    private final String fineract, tokenUrl, clientId, clientSecret, basicAuth, tms, admin;
+    /**
+     * Settings by name (FINERACT_URL, FINERACT_TOKEN_URL, FINERACT_CLIENT_ID, FINERACT_CLIENT_SECRET, FINERACT_BASIC_AUTH,
+     * TAZAMA_TMS_URL, TAZAMA_ADMIN_URL), read on every call: the rails profile ships them after this pod may have started,
+     * so they come from a mounted ConfigMap/Secret that the kubelet fills in later, not only from the start-up environment.
+     */
+    private final java.util.function.UnaryOperator<String> cfg;
     private long loanProductId;
     private String productName;
 
@@ -61,19 +66,36 @@ public class LoanActivitiesImpl implements LoanActivities {
 
     public LoanActivitiesImpl(String fineract, String tokenUrl, String clientId, String clientSecret, String basicAuth, long loanProductId,
             String tazamaTms, String tazamaAdmin) {
-        this.fineract = fineract;
-        this.tokenUrl = tokenUrl;
-        this.clientId = clientId;
-        this.clientSecret = clientSecret;
-        this.basicAuth = basicAuth;
+        this(fixed(fineract, tokenUrl, clientId, clientSecret, basicAuth, tazamaTms, tazamaAdmin), loanProductId);
+    }
+
+    public LoanActivitiesImpl(java.util.function.UnaryOperator<String> settings, long loanProductId) {
+        this.cfg = settings;
         this.loanProductId = loanProductId;
-        this.tms = tazamaTms;
-        this.admin = tazamaAdmin;
+    }
+
+    private static java.util.function.UnaryOperator<String> fixed(String fineract, String tokenUrl, String clientId, String clientSecret,
+            String basicAuth, String tms, String admin) {
+        java.util.Map<String, String> m = new java.util.HashMap<>();
+        m.put("FINERACT_URL", fineract);
+        m.put("FINERACT_TOKEN_URL", tokenUrl);
+        m.put("FINERACT_CLIENT_ID", clientId);
+        m.put("FINERACT_CLIENT_SECRET", clientSecret);
+        m.put("FINERACT_BASIC_AUTH", basicAuth);
+        m.put("TAZAMA_TMS_URL", tms);
+        m.put("TAZAMA_ADMIN_URL", admin);
+        return m::get;
+    }
+
+    private String setting(String name) {
+        String v = cfg.apply(name);
+        return v == null || v.isBlank() ? null : v.trim();
     }
 
     @Override
     public String screen(LoanApplication a) {
-        if (tms == null || tms.isBlank()) return "UNKNOWN"; // no FRM configured: the decision table refers it to a person
+        String tms = setting("TAZAMA_TMS_URL"), admin = setting("TAZAMA_ADMIN_URL");
+        if (tms == null) return "UNKNOWN"; // no FRM configured: the decision table refers it to a person
         try {
             ObjectNode p = (ObjectNode) JSON.readTree(LoanActivitiesImpl.class.getResourceAsStream("/tazama/pain001.json"));
             p.remove("TenantId");
@@ -159,7 +181,14 @@ public class LoanActivitiesImpl implements LoanActivities {
     }
 
     private String auth() throws IOException, InterruptedException {
-        if (tokenUrl == null || tokenUrl.isBlank()) return "Basic " + basicAuth;
+        String tokenUrl = setting("FINERACT_TOKEN_URL");
+        if (tokenUrl == null) {
+            String basic = setting("FINERACT_BASIC_AUTH");
+            if (basic == null) throw new IOException("Fineract credentials not configured (the rails profile's loan-origination ConfigMap and Secret)");
+            return "Basic " + basic;
+        }
+        String clientId = setting("FINERACT_CLIENT_ID"), clientSecret = setting("FINERACT_CLIENT_SECRET");
+        if (clientId == null || clientSecret == null) throw new IOException("Fineract client credentials not configured (Secret loan-origination-oauth)");
         String form = "grant_type=client_credentials&client_id=" + URLEncoder.encode(clientId, StandardCharsets.UTF_8) + "&client_secret="
                 + URLEncoder.encode(clientSecret, StandardCharsets.UTF_8);
         HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create(tokenUrl)).timeout(Duration.ofSeconds(10)).header("content-type", "application/x-www-form-urlencoded")
@@ -170,11 +199,17 @@ public class LoanActivitiesImpl implements LoanActivities {
     }
 
     JsonNode call(String method, String path, JsonNode body) throws IOException, InterruptedException {
+        String fineract = setting("FINERACT_URL");
+        if (fineract == null) fineract = "http://fineract.rails.svc:8080/fineract-provider";
         HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(fineract + "/api/v1/" + path)).timeout(Duration.ofSeconds(30)).header("Fineract-Platform-TenantId", "default")
                 .header("content-type", "application/json").header("Authorization", auth());
         b = body == null ? b.GET() : b.method(method, HttpRequest.BodyPublishers.ofString(body.toString()));
         HttpResponse<String> r = http.send(b.build(), HttpResponse.BodyHandlers.ofString());
-        if (r.statusCode() != 200) throw new IOException(method + " " + path + ": HTTP " + r.statusCode() + " " + r.body());
+        if (r.statusCode() != 200) {
+            // a refused token says why in WWW-Authenticate (the body is empty)
+            String why = r.headers().firstValue("WWW-Authenticate").map(h -> " (" + h + ")").orElse("");
+            throw new IOException(method + " " + path + ": HTTP " + r.statusCode() + why + " " + r.body());
+        }
         return JSON.readTree(r.body());
     }
 }

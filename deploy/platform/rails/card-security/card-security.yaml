@@ -248,7 +248,7 @@ spec:
 ---
 apiVersion: v1
 kind: Service
-metadata: { name: card-issuer }
+metadata: { name: card-issuer, labels: { istio.io/use-waypoint: rails-waypoint } }   # path rules below are L7: the waypoint enforces them
 spec:
   selector: { app: card-issuer }
   ports: [{ name: http, port: 8080 }]
@@ -258,7 +258,9 @@ apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata: { name: card-issuer-callers }
 spec:
-  selector: { matchLabels: { app: card-issuer } }
+  # enforced at the waypoint: a pod-selector policy is enforced by ztunnel at L4, which cannot evaluate paths, so every
+  # rule below with a path never matched there and the ACS's card lookups were reset (every AReq ended U 09)
+  targetRefs: [{ kind: Service, group: "", name: card-issuer }]
   action: ALLOW
   rules:
     - from: [{ source: { principals: ["difme.local/ns/card-network/sa/scheme-sim"] } }]
@@ -273,6 +275,17 @@ spec:
         - operation: { methods: ["GET"], paths: ["/v1/cards/*"], notPaths: ["*/dcvv2"] }
         - operation: { methods: ["PUT"], paths: ["/v1/cards/*/status", "/v1/cards/*/agent-controls"] }
         - operation: { methods: ["POST"], paths: ["/v1/cards/*/scripts", "/v1/cards/*/statements"] }
+---
+# ztunnel on card-issuer's pods (L4): only the waypoint may reach the API port, so the path rules above can't be bypassed
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: card-issuer-pods }
+spec:
+  selector: { matchLabels: { app: card-issuer } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/rails/sa/rails-waypoint"] } }]
+      to: [{ operation: { ports: ["8080"] } }]
 ---
 # ADR-031 rule 4 for what is left in rails (the issuer bank: card-issuer, ACS, its security modules, Fineract, PH-EE,
 # ntfy): only the namespaces that call into it may open connections, as for every entity namespace

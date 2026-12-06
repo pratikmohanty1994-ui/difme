@@ -59,6 +59,12 @@ def manifests(s: dict) -> list[dict]:
     if s.get("loans"):
         container.setdefault("envFrom", []).append({"configMapRef": {"name": "loan-origination", "optional": True}})
         container["envFrom"].append({"secretRef": {"name": "loan-origination-oauth", "optional": True}})
+        # also as optional volumes: envFrom is read once at start, and the rails profile may ship the ConfigMap after this
+        # pod started; the kubelet fills the volumes in once they exist, and the loan activities read them on every call
+        volumes.append({"name": "loan-config", "configMap": {"name": "loan-origination", "optional": True}})
+        volumes.append({"name": "loan-oauth", "secret": {"secretName": "loan-origination-oauth", "optional": True}})
+        mounts.append({"name": "loan-config", "mountPath": "/etc/difme/loan-origination/config", "readOnly": True})
+        mounts.append({"name": "loan-oauth", "mountPath": "/etc/difme/loan-origination/oauth", "readOnly": True})
     # FIX gateway for buying partners (ADR-032): Artio accepts FIX 4.4 sessions on this TCP port.
     if s.get("fix"):
         env.append({"name": "DIFME_EXCHANGE_FIX_PORT", "value": str(s["fix"])})

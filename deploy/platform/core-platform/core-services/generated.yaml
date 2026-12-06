@@ -226,10 +226,24 @@ spec:
         volumeMounts:
         - name: tmp
           mountPath: /tmp
+        - name: loan-config
+          mountPath: /etc/difme/loan-origination/config
+          readOnly: true
+        - name: loan-oauth
+          mountPath: /etc/difme/loan-origination/oauth
+          readOnly: true
       volumes:
       - name: tmp
         emptyDir:
           sizeLimit: 64Mi
+      - name: loan-config
+        configMap:
+          name: loan-origination
+          optional: true
+      - name: loan-oauth
+        secret:
+          secretName: loan-origination-oauth
+          optional: true
 ---
 apiVersion: v1
 kind: Service

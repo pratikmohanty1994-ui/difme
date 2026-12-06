@@ -178,19 +178,28 @@ spec:
               # Fineract attaches a charge only in the product's own currency (it refused once with "Charge and Loan Product
               # must have the same currency"): the charge is made, or moved, in the currency the product actually has
               dtl=$(id_of "$(api "$FINERACT/api/v1/loanproducts")" name "DIFME term loan")
-              cur=$( [ -z "$dtl" ] || api "$FINERACT/api/v1/loanproducts/$dtl" | grep -o '"currency":{"code":"[A-Z]*"' | head -1 | sed 's/.*"\([A-Z]*\)"$/\1/')
+              # the currency object's members come in no fixed order: take "code" from inside it, wherever it is
+              curof() { grep -o '"currency" *: *{[^}]*' | head -1 | grep -o '"code" *: *"[A-Z]*"' | sed 's/.*"\([A-Z]*\)"$/\1/'; }
+              cur=$( [ -z "$dtl" ] || api "$FINERACT/api/v1/loanproducts/$dtl" | curof)
               cur=${cur:-INR}
-              pc=$(id_of "$(api "$FINERACT/api/v1/charges")" name "DIFME penal charge")
-              [ -n "$pc" ] || { out=$(curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Fineract-Platform-TenantId: default' -H 'Content-Type: application/json' \
+              newpc() { out=$(curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Fineract-Platform-TenantId: default' -H 'Content-Type: application/json' \
                 "$FINERACT/api/v1/charges" -d "{\"name\":\"DIFME penal charge\",\"chargeAppliesTo\":1,\"currencyCode\":\"$cur\",
               \"amount\":2,\"chargeTimeType\":9,\"chargeCalculationType\":2,\"chargePaymentMode\":0,\"penalty\":true,\"active\":true,\"locale\":\"en\"}");
                 pc=$(printf '%s' "$out" | sed -n 's/.*"resourceId":\([0-9]*\).*/\1/p'); [ -n "$pc" ] || echo "penal charge refused: ${out:0:600}"; }
-              ccur=$( [ -z "$pc" ] || api "$FINERACT/api/v1/charges/$pc" | grep -o '"currency":{"code":"[A-Z]*"' | head -1 | sed 's/.*"\([A-Z]*\)"$/\1/')
+              pc=$(id_of "$(api "$FINERACT/api/v1/charges")" name "DIFME penal charge")
+              [ -n "$pc" ] || newpc
+              ccur=$( [ -z "$pc" ] || api "$FINERACT/api/v1/charges/$pc" | curof)
               if [ -n "$pc" ] && [ "$ccur" != "$cur" ]; then
-                echo "penal charge currency ${ccur:-unknown}, product currency $cur: moving the charge"
-                api -X PUT "$FINERACT/api/v1/charges/$pc" -d "{\"currencyCode\":\"$cur\",\"locale\":\"en\"}" >/dev/null || echo "penal charge currency not changed"
+                # Fineract keeps a charge's currency once it exists: the old charge is renamed out of the way and a new
+                # one is made in the product's currency
+                echo "penal charge $pc in ${ccur:-unknown}, product in $cur: replacing it"
+                api -X PUT "$FINERACT/api/v1/charges/$pc" -d "{\"name\":\"DIFME penal charge (${ccur:-old} $pc)\",\"active\":false,\"locale\":\"en\"}" >/dev/null \
+                  || echo "old penal charge $pc not renamed"
+                newpc
+                ccur=$( [ -z "$pc" ] || api "$FINERACT/api/v1/charges/$pc" | curof)
               fi
               echo "penal charge ${pc:-not created} (${ccur:-?}), term loan product ${dtl:-missing} ($cur)"
+              [ -z "$pc" ] || [ -n "$ccur" ] || echo "penal charge $pc as Fineract gives it: $(api "$FINERACT/api/v1/charges/$pc" | head -c 400)"
               # curl -f hides Fineract's error body: this call keeps it, so a refusal says why
               [ -z "$pc" ] || [ -z "$dtl" ] || { out=$(curl -s -w ' HTTP %{http_code}' -X PUT -H "Authorization: Bearer $TOKEN" -H 'Fineract-Platform-TenantId: default' \
                 -H 'Content-Type: application/json' "$FINERACT/api/v1/loanproducts/$dtl" -d "{\"charges\":[{\"id\":$pc}],\"locale\":\"en\"}");

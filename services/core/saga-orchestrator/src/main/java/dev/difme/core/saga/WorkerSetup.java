@@ -30,6 +30,25 @@ public class WorkerSetup {
     /** Fineract, as the loan activities call it (null until started): the lending resource restructures through it. */
     public dev.difme.core.saga.lending.FineractBook.Api fineract() { return fineract; }
 
+    /** Mounted loan-origination ConfigMap and Secret (optional volumes the kubelet fills in once the rails profile ships them). */
+    static final java.nio.file.Path[] LOAN_SETTINGS = { java.nio.file.Path.of("/etc/difme/loan-origination/config"),
+            java.nio.file.Path.of("/etc/difme/loan-origination/oauth") };
+
+    /** A loan-origination setting: the start-up environment first, then the mounted files (read on every call). */
+    static String loanSetting(String name) {
+        String v = System.getenv(name);
+        if (v != null && !v.isBlank()) return v;
+        for (java.nio.file.Path d : LOAN_SETTINGS) {
+            java.nio.file.Path f = d.resolve(name);
+            try {
+                if (java.nio.file.Files.isRegularFile(f)) return java.nio.file.Files.readString(f).trim();
+            } catch (java.io.IOException ignored) {
+                // not readable now: the next call tries again
+            }
+        }
+        return null;
+    }
+
     public dev.difme.core.saga.lending.LendingPolicy policy() { return policy; }
 
     void start(@Observes StartupEvent ev) {
@@ -44,10 +63,7 @@ public class WorkerSetup {
         factory.newWorker(dev.difme.core.common.process.LoanScreeningWorkflow.TASK_QUEUE).registerWorkflowImplementationTypes(
                 LoanWorkflowsImpl.Screening.class, LoanWorkflowsImpl.Booking.class);
         var env = System.getenv();
-        LoanActivitiesImpl loans = new LoanActivitiesImpl(
-                env.getOrDefault("FINERACT_URL", "http://fineract.rails.svc:8080/fineract-provider"), env.get("FINERACT_TOKEN_URL"),
-                env.get("FINERACT_CLIENT_ID"), env.get("FINERACT_CLIENT_SECRET"), env.get("FINERACT_BASIC_AUTH"),
-                Long.parseLong(env.getOrDefault("LOAN_PRODUCT_ID", "0")), env.get("TAZAMA_TMS_URL"), env.get("TAZAMA_ADMIN_URL"))
+        LoanActivitiesImpl loans = new LoanActivitiesImpl(WorkerSetup::loanSetting, Long.parseLong(env.getOrDefault("LOAN_PRODUCT_ID", "0")))
                 .productNamed(env.getOrDefault("LOAN_PRODUCT_NAME", "DIFME term loan"));
         factory.newWorker(dev.difme.core.common.process.LoanActivities.TASK_QUEUE).registerActivitiesImplementations(loans);
         // Portfolio (ADR-025): the daily IRAC / provisioning / collections run over the Fineract book
