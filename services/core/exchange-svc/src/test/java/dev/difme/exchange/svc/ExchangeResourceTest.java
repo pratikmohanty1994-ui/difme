@@ -474,6 +474,74 @@ class ExchangeResourceTest {
         }
     }
 
+    /**
+     * CLOB (ADR-018): a partner posts standing offers from its mandate (floor and budget enforced); a buyer's IOC intent
+     * is taken at once by the cheapest offer that can fund the whole A, at that offer's yield, and becomes an ordinary
+     * award (mandate budget drawn, executable); a GTC intent outside every offer rests and can be cancelled (no match);
+     * an IOC that cannot fill is no match. A = 2,000,000 for list 2,500,000 at 20% off (the pack caps an order at 25,000).
+     */
+    @Test
+    void clobOffersAndIntentsTradeAndBecomeAwards() throws Exception {
+        String m = """
+                {"partnerRef": "bp-clob", "limitMinor": 10000000, "maxPerOrderMinor": 2500000, "minYieldPct": 4,
+                 "depositMinor": 1800000, "budgetTotalMinor": 10000000, "merchantCount": 3, "goodsCount": 12,
+                 "validityDays": 5, "cardJurisdiction": "IN_DOMESTIC_AFA"}""";
+        long mid = given().contentType(ContentType.JSON).body(m).post("/v1/exchange/fr01-buy/mandates").then().statusCode(201)
+                .extract().jsonPath().getLong("mandateId");
+        String book = "/v1/exchange/fr01-buy/book";
+        String small = """
+                {"riskScore": 900, "offerSanctioned": true, "listMinor": 2500000, "discountBps": 2000,
+                 "feeMinor": 25000, "maxPriceMinor": 2450000}""";
+        try {
+            long o1 = given().contentType(ContentType.JSON).body("{\"mandateId\": " + mid + ", \"yieldBps\": 500, \"capacityMinor\": 6000000}")
+                    .post(book + "/offers").then().statusCode(201).body("state", equalTo("RESTING")).extract().jsonPath().getLong("orderId");
+            long o2 = given().contentType(ContentType.JSON).body("{\"mandateId\": " + mid + ", \"yieldBps\": 450, \"capacityMinor\": 1000000}")
+                    .post(book + "/offers").then().statusCode(201).extract().jsonPath().getLong("orderId");
+            given().contentType(ContentType.JSON).body("{\"mandateId\": " + mid + ", \"yieldBps\": 300, \"capacityMinor\": 5000000}")
+                    .post(book + "/offers").then().statusCode(422).body("error", org.hamcrest.Matchers.containsString("floor"));
+            given().contentType(ContentType.JSON).body("{\"mandateId\": " + mid + ", \"yieldBps\": 500, \"capacityMinor\": 40000000}")
+                    .post(book + "/offers").then().statusCode(422).body("error", org.hamcrest.Matchers.containsString("budget"));
+            given().contentType(ContentType.JSON).body("{\"mandateId\": 1, \"yieldBps\": 500, \"capacityMinor\": 1}")
+                    .post("/v1/exchange/nope/book/offers").then().statusCode(404);
+
+            // IOC: 450 cannot fund 2,000,000 whole, so 500 takes it: yield 100,000
+            long id = given().contentType(ContentType.JSON).body(small).post(book + "/intents")
+                    .then().statusCode(202).body("state", equalTo("FILLED")).body("tif", equalTo("IOC"))
+                    .extract().jsonPath().getLong("auctionId");
+            given().get("/v1/exchange/auctions/" + id).then().statusCode(200)
+                    .body("award.winner.askMinor", equalTo(100_000)).body("award.mandateId", equalTo(mid))
+                    .body("award.split.a", equalTo(2_000_000));
+            given().get("/v1/exchange/fr01-buy/mandates/" + mid).then().statusCode(200).body("budgetLeftMinor", equalTo(8_000_000));
+            given().get(book).then().statusCode(200)
+                    .body("offers.yieldBps", equalTo(java.util.List.of(450, 500)))
+                    .body("offers.quantityMinor", equalTo(java.util.List.of(1_000_000, 4_000_000)));
+            given().contentType(ContentType.JSON).body("{\"merchantId\": \"m-9\"}")
+                    .post("/v1/exchange/auctions/" + id + "/execute").then().statusCode(200).body("fulfilled", equalTo(true));
+
+            // the buyer's room is 79,999 (399 bps of A): GTC rests, then is cancelled with no match; IOC is no match
+            String tight = """
+                    {"riskScore": 900, "offerSanctioned": true, "listMinor": 2500000, "discountBps": 2000,
+                     "feeMinor": 420000, "maxPriceMinor": 2450000}""";
+            long g = given().contentType(ContentType.JSON).body(tight).post(book + "/intents?tif=GTC")
+                    .then().statusCode(202).body("state", equalTo("RESTING")).extract().jsonPath().getLong("orderId");
+            given().get("/v1/exchange/auctions/" + g).then().statusCode(200).body("status", equalTo("OPEN"));
+            given().get(book).then().statusCode(200).body("intents.yieldBps", equalTo(java.util.List.of(399)));
+            given().delete(book + "/orders/" + g).then().statusCode(200).body("state", equalTo("CANCELLED"));
+            given().delete(book + "/orders/" + g).then().statusCode(404);
+            given().get("/v1/exchange/auctions/" + g).then().statusCode(200).body("ranked", equalTo(0));
+            given().contentType(ContentType.JSON).body(tight).post(book + "/intents")
+                    .then().statusCode(202).body("state", equalTo("UNFILLED_IOC"));
+            given().contentType(ContentType.JSON).body(tight).post(book + "/intents?tif=FOK").then().statusCode(400);
+            given().get(book + "/orders/" + o1).then().statusCode(200).body("remainingMinor", equalTo(4_000_000));
+            given().delete(book + "/orders/" + o1).then().statusCode(200);
+            given().delete(book + "/orders/" + o2).then().statusCode(200);
+            given().get(book).then().statusCode(200).body("offers.size()", equalTo(0));
+        } finally {   // a standing mandate would bid in other tests' auctions
+            given().contentType(ContentType.JSON).body("{\"status\":\"REVOKED\"}")
+                    .post("/v1/exchange/fr01-buy/mandates/" + mid + "/status").then().statusCode(200);
+        }
+    }
+
     /** FR-01 return: two-leg refund inside the window; the partner keeps only the yield on what was kept. */
     @Test
     void halfReturnRefundsTheBuyerAndVoidsHalfTheYield() throws Exception {

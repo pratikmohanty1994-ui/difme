@@ -32,6 +32,7 @@ def main():
             except OSError:
                 time.sleep(0.2)
         live_buy()
+        clob()
         fail_path()
     finally:
         pf.terminate()
@@ -119,6 +120,44 @@ def run(attempt):
         raise
     except (KeyError, TypeError, ValueError) as ex:
         raise RuntimeError(f"unexpected answer: {ex!r}") from None
+
+
+def clob():
+    """CLOB (ADR-018): a standing offer from a mandate, an immediate-or-cancel intent taken by it at the offer's yield,
+    the fill as an ordinary award; then the offer is cancelled and the mandate revoked. Exit 1 when it fails."""
+    t0 = time.time()
+    mid = None
+    try:
+        mid = call("POST", "/fr01-buy/mandates", {"partnerRef": f"clob-{int(t0)}", "limitMinor": 4000000, "maxPerOrderMinor": 2000000,
+                   "minYieldPct": 4, "depositMinor": 1440000, "budgetTotalMinor": 4000000, "merchantCount": 2, "goodsCount": 5,
+                   "validityDays": 5, "cardJurisdiction": "IN_DOMESTIC_AFA"})["mandateId"]
+        offer = call("POST", "/fr01-buy/book/offers", {"mandateId": mid, "yieldBps": 600, "capacityMinor": 4000000})["orderId"]
+        intent = call("POST", "/fr01-buy/book/intents", {"riskScore": 900, "offerSanctioned": True, "listMinor": 2000000,
+                      "discountBps": 2000, "feeMinor": 20000, "maxPriceMinor": 1900000})["orderId"]
+        state = None
+        for _ in range(100):
+            state = call("GET", f"/fr01-buy/book/orders/{intent}").get("state")
+            if state not in ("PENDING", "RESTING"):
+                break
+            time.sleep(0.1)
+        if state != "FILLED":
+            raise RuntimeError(f"intent {intent} is {state}, want FILLED")
+        award = call("GET", f"/auctions/{intent}").get("award") or {}
+        ask = (award.get("winner") or {}).get("askMinor")
+        if ask != 96000 or award.get("mandateId") != mid:   # A = 1,600,000 at 600 bps
+            raise RuntimeError(f"award {award}")
+        left = call("GET", f"/fr01-buy/book/orders/{offer}").get("remainingMinor")
+        call("DELETE", f"/fr01-buy/book/orders/{offer}")
+        print(f"  clob: ok (offer {offer} filled intent {intent} at 600 bps, {left} left, cancelled; {time.time() - t0:.1f}s)")
+    except Exception as ex:  # noqa: BLE001
+        print(f"  clob: FAILED - {ex}")
+        sys.exit(1)
+    finally:
+        if mid is not None:
+            try:
+                call("POST", f"/fr01-buy/mandates/{mid}/status", {"status": "REVOKED"})
+            except Exception:  # noqa: BLE001 - best effort; the check's verdict is above
+                pass
 
 
 def order_row(aid):

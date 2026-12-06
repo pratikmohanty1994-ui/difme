@@ -87,4 +87,45 @@ class ClusterTransportTest {
                 .body("artifacts[1].payload.winnerNode", equalTo(2))
                 .body("verdict.seal", equalTo(true));
     }
+
+    /** CLOB over the cluster: the order goes through the Raft log, the fill comes back as a BookEvent and becomes the award. */
+    @Test
+    void aClobIntentIsFilledThroughTheMatchingCluster() throws Exception {
+        String m = """
+                {"partnerRef": "bp-clob-cluster", "limitMinor": 10000000, "maxPerOrderMinor": 2500000, "minYieldPct": 4,
+                 "depositMinor": 1800000, "budgetTotalMinor": 10000000, "merchantCount": 3, "goodsCount": 12,
+                 "validityDays": 5, "cardJurisdiction": "IN_DOMESTIC_AFA"}""";
+        long mid = given().contentType(ContentType.JSON).body(m).post("/v1/exchange/fr01-buy/mandates").then().statusCode(201)
+                .extract().jsonPath().getLong("mandateId");
+        String book = "/v1/exchange/fr01-buy/book";
+        try {
+            long offer = given().contentType(ContentType.JSON).body("{\"mandateId\": " + mid + ", \"yieldBps\": 600, \"capacityMinor\": 5000000}")
+                    .post(book + "/offers").then().statusCode(201).extract().jsonPath().getLong("orderId");
+            awaitState(book, offer, "RESTING");
+            long id = given().contentType(ContentType.JSON).body("""
+                    {"riskScore": 900, "offerSanctioned": true, "listMinor": 2500000, "discountBps": 2000,
+                     "feeMinor": 25000, "maxPriceMinor": 2450000}""").post(book + "/intents").then().statusCode(202)
+                    .extract().jsonPath().getLong("orderId");
+            awaitState(book, id, "FILLED");
+            given().get("/v1/exchange/auctions/" + id).then().statusCode(200)
+                    .body("award.winner.askMinor", equalTo(120_000)).body("award.mandateId", equalTo(mid));
+            given().get(book + "/orders/" + offer).then().statusCode(200).body("remainingMinor", equalTo(3_000_000));
+            given().delete(book + "/orders/" + offer).then().statusCode(200);
+            awaitState(book, offer, "CANCELLED");
+        } finally {
+            given().contentType(ContentType.JSON).body("{\"status\":\"REVOKED\"}")
+                    .post("/v1/exchange/fr01-buy/mandates/" + mid + "/status").then().statusCode(200);
+        }
+    }
+
+    static void awaitState(String book, long orderId, String state) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 20_000;
+        String got = null;
+        while (System.currentTimeMillis() < deadline) {
+            got = given().get(book + "/orders/" + orderId).jsonPath().getString("state");
+            if (state.equals(got)) return;
+            Thread.sleep(20);
+        }
+        throw new AssertionError("order " + orderId + " is " + got + ", want " + state);
+    }
 }

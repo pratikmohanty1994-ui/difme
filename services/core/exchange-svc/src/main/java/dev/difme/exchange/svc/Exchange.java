@@ -143,6 +143,9 @@ public class Exchange {
      * own members, this service a client over UDP).
      */
     @ConfigProperty(name = "difme.exchange.transport", defaultValue = "aeron") String transport;
+    /** CLOB (ADR-018): resting orders per pack's book, and the highest yield a price may name (bps). */
+    @ConfigProperty(name = "difme.exchange.clob.orders", defaultValue = "4096") int clobOrders;
+    @ConfigProperty(name = "difme.exchange.clob.max-bps", defaultValue = "10000") int clobMaxBps;
     /** The Aeron channel: IPC to the media driver embedded here; a UDP channel once the engines run elsewhere (cluster). */
     @ConfigProperty(name = "difme.exchange.aeron.channel", defaultValue = "aeron:ipc?term-length=128k") String aeronChannel;
     /** First stream id; pack i uses base + i. */
@@ -421,6 +424,14 @@ public class Exchange {
         services = new dev.difme.exchange.svc.fulfil.ServiceExchange(servicePacks, rails.escrow, rails.providers, partyKeys::get,
                 System::currentTimeMillis, windowOverrideMs);
         if (store.enabled()) restoreServices();
+        clob = new ClobDesk(new ClobDesk.Fills() {
+            public void filled(String pack, long intentId, long offerId, int partnerNode, Long mandateId, int priceBps, long amountMinor) {
+                onBookFill(pack, intentId, offerId, partnerNode, mandateId, priceBps, amountMinor);
+            }
+            public void unfilled(String pack, long intentId, String reason) {
+                onBookUnfilled(pack, intentId, reason);
+            }
+        }, clobOrders, clobMaxBps);
         for (String id : packIds) {
             VerticalPack pack;
             try {
@@ -433,7 +444,9 @@ public class Exchange {
                 int index = packByIndex.size();
                 packByIndex.put(index, id);
                 packs.put(id, pack);
-                intakes.put(id, new ClusterIntake(cluster(), index));
+                ClusterIntake ci = new ClusterIntake(cluster(), index);
+                intakes.put(id, ci);
+                clob.clustered(id, ci);
                 retune(id, settings.containsKey(id) ? settings.get(id).settings() : settings(id));
                 continue;
             }
@@ -472,6 +485,7 @@ public class Exchange {
             runners.add(runner);
             packs.put(id, pack);
             engines.put(id, engine);
+            clob.inProcess(id);
             if (settings.containsKey(id)) retune(id, settings.get(id).settings());   // restored operator settings
             intakes.put(id, intake);
         }
@@ -517,9 +531,17 @@ public class Exchange {
                     .orElseThrow(() -> new IllegalStateException("difme.exchange.cluster.ingress-endpoints is required for the cluster transport"));
             // a close can arrive twice (CatchUp after a gap or a new leader, ADR-033 L2), and every client gets every
             // close: apply it only for an auction this instance still has open
-            ClusterEgress egress = new ClusterEgress((index, auction, ranking) -> {
-                String pack = packByIndex.get(index);
-                if (pack != null && openAuctions.containsKey(auction)) onClosed(pack, settings(pack).backups(), auction, ranking);
+            ClusterEgress egress = new ClusterEgress(new ClusterEgress.Sink() {
+                public void onClosed(int index, long auction, Ranking ranking) {
+                    String pack = packByIndex.get(index);
+                    if (pack != null && openAuctions.containsKey(auction)) Exchange.this.onClosed(pack, settings(pack).backups(), auction, ranking);
+                }
+                public void onBookEvent(int index, long seq, long at, int kind, long orderId, int side, int owner, long counterOrderId,
+                                        int counterOwner, int priceBps, long quantityMinor, long remainingMinor, int reason) {
+                    String pack = packByIndex.get(index);
+                    if (pack != null) clob.onBookEvent(pack, kind, orderId, side, owner, counterOrderId, counterOwner, priceBps,
+                            quantityMinor, remainingMinor, reason);
+                }
             }, new org.agrona.concurrent.SystemEpochClock());
             metrics.gauge("difme_exchange_engine_close_gaps", egress, ClusterEgress::gaps);
             metrics.gauge("difme_exchange_engine_catchups", egress, ClusterEgress::catchUps);
@@ -732,6 +754,101 @@ public class Exchange {
             }
         }
         return id;
+    }
+
+    private ClobDesk clob;
+
+    /**
+     * A buyer's intent into the pack's order book (ADR-018 CLOB) instead of a sealed-bid window: taken at once by the
+     * cheapest standing offer that can fund the whole principal A at a yield within the buyer's room, at that offer's
+     * yield; otherwise no match (immediate-or-cancel) or it rests until an offer crosses it. The award, evidence and
+     * execution are the auction's. Returns the order's id (also its auction id), or -1 under back pressure.
+     */
+    public long openBook(String pack, long maxAcceptableMinor, Terms t, Map<String, Object> intentEvidence, Map<String, Object> facts,
+                         boolean immediateOrCancel) {
+        long id = ids.incrementAndGet();
+        EvidenceChain chain = new EvidenceChain("auction-" + id, EvidenceChain.Kind.B);
+        Map<String, Object> intent = new LinkedHashMap<>(intentEvidence);
+        intent.put("pack", pack);
+        intent.put("auctionId", id);
+        intent.put("maxYieldMinor", maxAcceptableMinor);
+        intent.put("venue", immediateOrCancel ? "clob-ioc" : "clob-gtc");
+        chain.append(EvidenceChain.Type.intent, EvidenceChain.Signal.Deterministic, intent);
+        chains.put(id, chain);
+        long cardPrice = t.listMinor() - Math.round(t.listMinor() * (t.discountBps() / 10_000.0));
+        contexts.put(id, new Context(cardPrice, maxAcceptableMinor, facts));
+        openAuctions.put(id, pack);
+        terms.put(id, t);
+        // the most yield the buyer gives, in bps of A (rounded down, so a fill's yield never passes the room)
+        int limit = (int) Math.min(clob.maxBps(), maxAcceptableMinor * 10_000 / Math.max(1, cardPrice));
+        if (!clob.intent(pack, id, limit, cardPrice, immediateOrCancel)) {
+            openAuctions.remove(id);
+            terms.remove(id);
+            contexts.remove(id);
+            chains.remove(id);
+            return -1;
+        }
+        return id;
+    }
+
+    /** A partner's standing offer from a standing mandate: its yield (bps of A), capital and largest ticket. */
+    public record BookOffer(long orderId, String state, long remainingMinor) {}
+
+    public BookOffer placeOffer(String pack, long mandateId, int yieldBps, long capacityMinor, long maxTicketMinor) {
+        MandateState ms = mandates.get(mandateId);
+        if (ms == null || !ms.pack().equals(pack) || !ms.standing()) throw new IllegalArgumentException("mandate " + mandateId + " is not standing in " + pack);
+        if (yieldBps < Math.ceil(ms.terms().minYieldPct() * 100)) {
+            throw new IllegalArgumentException("yieldBps " + yieldBps + " is under the mandate's floor of " + ms.terms().minYieldPct() + "%");
+        }
+        if (capacityMinor <= 0 || capacityMinor > ms.budgetLeftMinor().get()) {
+            throw new IllegalArgumentException("capacity must be 1.." + ms.budgetLeftMinor().get() + " (the mandate's budget left)");
+        }
+        long ticket = maxTicketMinor > 0 ? maxTicketMinor : ms.terms().maxPerOrderMinor();
+        if (ms.terms().maxPerOrderMinor() > 0) ticket = Math.min(ticket, ms.terms().maxPerOrderMinor());
+        long id = ids.incrementAndGet();
+        if (!clob.offer(pack, id, ms.nodeRef(), yieldBps, capacityMinor, ticket, mandateId)) return null;
+        var o = clob.order(id);
+        return new BookOffer(id, o == null ? "PENDING" : o.state(), o == null ? capacityMinor : o.remainingMinor());
+    }
+
+    /** Cancels one of this instance's resting CLOB orders (offer or intent). */
+    public boolean cancelBookOrder(String pack, long orderId) {
+        return clob.cancel(pack, orderId);
+    }
+
+    public Map<String, Object> bookDepth(String pack) {
+        return clob.depth(pack);
+    }
+
+    public List<ClobDesk.Order> bookOrders(String pack) {
+        return clob.resting(pack);
+    }
+
+    public ClobDesk.Order bookOrder(long orderId) {
+        return clob.order(orderId);
+    }
+
+    /** A fill of one of this instance's intents: the offer's partner wins at the offer's yield, as an auction close. */
+    private void onBookFill(String pack, long intentId, long offerId, int partnerNode, Long mandateId, int priceBps, long amountMinor) {
+        if (!openAuctions.containsKey(intentId)) return;
+        if (mandateId != null) bindBidMandate(intentId, partnerNode, mandateId);
+        long ask = Math.multiplyExact(amountMinor, (long) priceBps) / 10_000;   // rounded down: never above the buyer's room
+        LOG.debugf("clob %s: intent %d filled by offer %d (node %d) at %d bps", pack, intentId, offerId, partnerNode, priceBps);
+        onClosed(pack, 0, intentId, single(partnerNode, ask));
+    }
+
+    private void onBookUnfilled(String pack, long intentId, String reason) {
+        if (!openAuctions.containsKey(intentId)) return;
+        onClosed(pack, 0, intentId, single(0, -1));
+    }
+
+    private static Ranking single(int node, long ask) {
+        return new Ranking() {
+            public int ranked() { return ask < 0 ? 0 : 1; }
+            public int node(int rank) { return node; }
+            public long ask(int rank) { return ask; }
+            public double score(int rank) { return 1.0; }
+        };
     }
 
     /**

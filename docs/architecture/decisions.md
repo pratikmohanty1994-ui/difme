@@ -290,6 +290,28 @@ Source documents: DIFME PRD/FRD v1.0 and DiscountAI E2E Architecture v4.1. The f
     Not done: the merchant-initiated "reauthorisation" indicator and the original transaction's id on the message —
     the simulated scheme does not read them, and Hyperswitch has no field for them without another patch.
 
+- **CLOB built (2026-12-06).** What it trades, per vertical pack: **funding of a purchase, priced as a yield in basis
+  points of the principal A** — the PWA's "buyer intent and buying partner liquidity books". An *offer* is a buying
+  partner's standing liquidity from one of its standing mandates: a yield (at or above the mandate's floor), the capital
+  it commits (at most the mandate's budget left) and the largest single purchase (at most the mandate's per-order cap).
+  An *intent* is a buyer's order for A at no more than its room (the same yield room as the auction: discount − fee − 1,
+  as bps of A, rounded down). One purchase is bought by one partner, so an intent fills all-or-none against one offer;
+  an offer fills purchase by purchase until its capital is spent. Price-time priority, the resting order's price, a
+  resting order that cannot fill whole is skipped and keeps its place. IOC (default) or GTC.
+  - Engine: `dev.difme.exchange.kernel.OrderBook` — preallocated struct-of-arrays, FIFO per price level indexed by
+    yield, primitive order-id table; no allocation on the hot path (`OrderBookTest.steadyStateAllocatesNothing`),
+    deterministic, checked against a reference model over 20,000 random orders.
+  - Clustered (ADR-032): SBE schema 4 adds PlaceOrder / CancelOrder (ingress through the Raft log), BookEvent (egress:
+    fills, rests, dones, rejects, in the same sequence as the auction closes, so CatchUp resends a missed fill) and
+    SnapshotOrder (resting orders in priority order). The log projector writes the inputs to `exchange_book_log`.
+  - exchange-svc: `POST /v1/exchange/{pack}/book/offers`, `POST /{pack}/book/intents?tif=IOC|GTC` (the intent's
+    validation and evidence are the auction's), `DELETE|GET /{pack}/book/orders/{id}`, `GET /{pack}/book` (L2 depth). A
+    fill is an ordinary award: the offer's partner wins at the offer's yield, the mandate's budget is drawn, and the
+    order executes, escrows and pays out like an auction's; an unfilled or cancelled intent is no match. With the
+    in-process transports the book lives in exchange-svc; with the cluster transport in the clustered engine.
+  - Not done: in-process resting orders are not in the StateStore (lost on restart; the cluster keeps them in its
+    snapshot); over the cluster `GET /book` shows only the instance's own orders.
+
 ## ADR-019 — Temporal persists on the shared platform Postgres (owner-approved 2026-11-18)
 - **Why:** Temporal's visibility schema creates multi-column GIN indexes. YugabyteDB's `ybgin` doesn't support them (found live), and Temporal doesn't officially support YugabyteDB.
 - **Change:** the PostgreSQL 17 instance that already hosts FerretDB, Fluxnova and Keycloak moves into the core profile as the **shared platform Postgres**. It now also hosts Temporal's default and visibility stores, under a `temporal` role without CREATEDB.

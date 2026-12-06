@@ -62,6 +62,24 @@ public final class ClusterIntake implements Intake {
         return true;
     }
 
+    /** A CLOB order into the pack's book (side 0 a partner's offer, 1 a buyer's intent); false is back pressure. */
+    public boolean place(long orderId, int side, int owner, int priceBps, long quantityMinor, long maxTicketMinor, boolean immediateOrCancel) {
+        Producer p = producers.get();
+        if (!claim(p.claim, Wire.PLACE_LENGTH)) return false;
+        p.encoders.place(p.claim.buffer(), payload(p.claim), pack, orderId, side, owner, priceBps, quantityMinor, maxTicketMinor, immediateOrCancel);
+        p.claim.commit();
+        return true;
+    }
+
+    /** Cancels a resting CLOB order; false is back pressure. */
+    public boolean cancelOrder(long orderId) {
+        Producer p = producers.get();
+        if (!claim(p.claim, Wire.CANCEL_LENGTH)) return false;
+        p.encoders.cancel(p.claim.buffer(), payload(p.claim), pack, orderId);
+        p.claim.commit();
+        return true;
+    }
+
     /** AeronCluster.tryClaim writes the session header; the message follows it. */
     private static int payload(BufferClaim c) {
         return c.offset() + AeronCluster.SESSION_HEADER_LENGTH;

@@ -105,6 +105,67 @@ public class ExchangeResource {
     @POST
     @Path("/{pack}/intents")
     public Response intent(@PathParam("pack") String packId, Intent in) {
+        return acceptIntent(packId, in, null);
+    }
+
+    /**
+     * CLOB (ADR-018): the same intent into the pack's order book instead of a sealed-bid window. tif=IOC (default): taken
+     * at once by the cheapest standing offer that can fund the whole principal at a yield within the buyer's room, or
+     * no match; tif=GTC: rests until an offer crosses it (cancel with DELETE .../book/orders/{id}). The award, evidence
+     * and execution are the auction's (GET /auctions/{id}, POST /auctions/{id}/execute).
+     */
+    @POST
+    @Path("/{pack}/book/intents")
+    public Response bookIntent(@PathParam("pack") String packId, @jakarta.ws.rs.QueryParam("tif") String tif, Intent in) {
+        String t = tif == null || tif.isBlank() ? "IOC" : tif.toUpperCase(java.util.Locale.ROOT);
+        if (!t.equals("IOC") && !t.equals("GTC")) return Response.status(400).entity(Map.of("error", "tif must be IOC or GTC")).build();
+        return acceptIntent(packId, in, t);
+    }
+
+    /** A partner's standing offer in the pack's order book, from one of its standing mandates. */
+    public record BookOfferRequest(long mandateId, int yieldBps, long capacityMinor, long maxTicketMinor) {}
+
+    @POST
+    @Path("/{pack}/book/offers")
+    public Response bookOffer(@PathParam("pack") String packId, BookOfferRequest in) {
+        if (exchange.pack(packId) == null) return Response.status(404).entity(Map.of("error", "unknown vertical pack " + packId)).build();
+        if (in == null) return Response.status(400).entity(Map.of("error", "an offer body is required")).build();
+        try {
+            var o = exchange.placeOffer(packId, in.mandateId(), in.yieldBps(), in.capacityMinor(), in.maxTicketMinor());
+            if (o == null) return Response.status(503).entity(Map.of("error", "exchange busy, retry")).build();
+            return Response.status(201).entity(Map.of("orderId", o.orderId(), "state", o.state(), "remainingMinor", o.remainingMinor())).build();
+        } catch (IllegalArgumentException e) {
+            return Response.status(422).entity(Map.of("error", e.getMessage())).build();
+        }
+    }
+
+    @jakarta.ws.rs.DELETE
+    @Path("/{pack}/book/orders/{id}")
+    public Response cancelBookOrder(@PathParam("pack") String packId, @PathParam("id") long id) {
+        if (!exchange.cancelBookOrder(packId, id)) return Response.status(404).entity(Map.of("error", "no resting order " + id + " here")).build();
+        var o = exchange.bookOrder(id);
+        return Response.ok(Map.of("orderId", id, "state", o == null ? "CANCELLED" : o.state())).build();
+    }
+
+    @GET
+    @Path("/{pack}/book/orders/{id}")
+    public Response bookOrder(@PathParam("pack") String packId, @PathParam("id") long id) {
+        var o = exchange.bookOrder(id);
+        if (o == null || !o.pack().equals(packId)) return Response.status(404).entity(Map.of("error", "no order " + id)).build();
+        return Response.ok(o).build();
+    }
+
+    /** L2 depth (yield levels, best first) and this instance's live orders. */
+    @GET
+    @Path("/{pack}/book")
+    public Response book(@PathParam("pack") String packId) {
+        if (exchange.pack(packId) == null) return Response.status(404).entity(Map.of("error", "unknown vertical pack " + packId)).build();
+        Map<String, Object> out = new LinkedHashMap<>(exchange.bookDepth(packId));
+        out.put("orders", exchange.bookOrders(packId));
+        return Response.ok(out).build();
+    }
+
+    private Response acceptIntent(String packId, Intent in, String bookTif) {
         VerticalPack pack = exchange.pack(packId);
         if (pack == null) return Response.status(404).entity(Map.of("error", "unknown vertical pack " + packId)).build();
         if (in == null) return Response.status(400).entity(Map.of("error", "an intent body is required")).build();
@@ -176,6 +237,14 @@ public class ExchangeResource {
             if (o.merchant() != null) evidence.put("merchant", o.merchant());
         }
         attrs.forEach(facts::put);                                  // explicit attributes win over the order block
+        if (bookTif != null) {
+            long order = exchange.openBook(packId, maxYield, new Exchange.Terms(in.listMinor(), in.discountBps(), in.feeMinor()), evidence,
+                    facts, "IOC".equals(bookTif));
+            if (order < 0) return Response.status(503).entity(Map.of("error", "exchange busy, retry")).build();
+            var o = exchange.bookOrder(order);
+            return Response.accepted(Map.of("auctionId", order, "orderId", order, "tif", bookTif, "maxYieldMinor", maxYield,
+                    "state", o == null ? "PENDING" : o.state(), "findings", findings, "riskSource", evidence.get("riskSource"))).build();
+        }
         long auction = exchange.open(packId, maxYield, new Exchange.Terms(in.listMinor(), in.discountBps(), in.feeMinor()), evidence, facts);
         if (auction < 0) return Response.status(503).entity(Map.of("error", "exchange busy, retry")).build();
         int standing = standingBids(auction);
