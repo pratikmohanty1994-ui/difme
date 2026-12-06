@@ -43,11 +43,31 @@ public final class ClobDesk {
     private final Map<String, ClusterIntake> remote = new ConcurrentHashMap<>();
     private final Map<String, Handler> handlers = new ConcurrentHashMap<>();
     private final Map<Long, Order> mine = new ConcurrentHashMap<>();
+    /** Offers are journaled: they rest in the clustered engine across this instance's restart, and their fills must
+     *  still name the mandate that pays (an offer known only in memory filled after a restart with no mandate). */
+    private volatile java.util.function.Consumer<Order> journal = o -> { };
 
     ClobDesk(Fills fills, int orders, int maxBps) {
         this.fills = fills;
         this.orders = orders;
         this.maxBps = maxBps;
+    }
+
+    void journal(java.util.function.Consumer<Order> j) { journal = j; }
+
+    /** At start: an offer of this instance from the journal (finished ones are kept for lookups, not acted on). */
+    void restore(Order o) { mine.put(o.orderId(), o); }
+
+    private void put(Order o) {
+        mine.put(o.orderId(), o);
+        if ("OFFER".equals(o.side())) journal.accept(o);
+    }
+
+    /** This instance's live offers drawn on a mandate. */
+    List<Order> offersOf(long mandateId) {
+        List<Order> out = new ArrayList<>();
+        for (Order o : mine.values()) if ("OFFER".equals(o.side()) && live(o) && Long.valueOf(mandateId).equals(o.mandateId())) out.add(o);
+        return out;
     }
 
     int maxBps() { return maxBps; }
@@ -68,14 +88,14 @@ public final class ClobDesk {
     boolean offer(String pack, long orderId, int node, int priceBps, long capacityMinor, long maxTicketMinor, Long mandateId) {
         Handler h = handlers.get(pack);
         if (h == null) return false;
-        mine.put(orderId, new Order(orderId, pack, "OFFER", node, priceBps, capacityMinor, capacityMinor, maxTicketMinor, mandateId, false, "PENDING"));
+        put(new Order(orderId, pack, "OFFER", node, priceBps, capacityMinor, capacityMinor, maxTicketMinor, mandateId, false, "PENDING"));
         OrderBook b = local.get(pack);
         if (b != null) {
             synchronized (b) { b.offer(orderId, node, priceBps, capacityMinor, maxTicketMinor, h); }
             return true;
         }
         if (remote.get(pack).place(orderId, OrderBook.OFFER, node, priceBps, capacityMinor, maxTicketMinor, false)) return true;
-        mine.remove(orderId);
+        put(mine.get(orderId).with(0, "NOT_PLACED"));          // journaled as finished, so a restart doesn't revive it
         return false;
     }
 
@@ -171,17 +191,19 @@ public final class ClobDesk {
         @Override
         public void onFill(long intentId, int buyer, long offerId, int partner, int priceBps, long amountMinor, long offerRemainingMinor) {
             Order offer = mine.get(offerId);
-            if (offer != null && live(offer)) mine.put(offerId, offer.with(offerRemainingMinor, offerRemainingMinor == 0 ? "SPENT" : "RESTING"));
+            if (offer != null && live(offer)) put(offer.with(offerRemainingMinor, offerRemainingMinor == 0 ? "SPENT" : "RESTING"));
             Order intent = mine.get(intentId);
             if (intent == null || !live(intent)) return;           // another instance's intent, or a repeat
-            mine.put(intentId, intent.with(0, "FILLED"));
+            // the award first, then FILLED: a reader that sees FILLED must find the award (the cluster check once read
+            // the auction between the two and got none)
             fills.filled(pack, intentId, offerId, partner, offer == null ? null : offer.mandateId(), priceBps, amountMinor);
+            mine.put(intentId, intent.with(0, "FILLED"));
         }
 
         @Override
         public void onRested(long orderId, byte side, int priceBps, long quantityMinor) {
             Order o = mine.get(orderId);
-            if (o != null && "PENDING".equals(o.state())) mine.put(orderId, o.with(quantityMinor, "RESTING"));
+            if (o != null && "PENDING".equals(o.state())) put(o.with(quantityMinor, "RESTING"));
         }
 
         @Override
@@ -190,9 +212,9 @@ public final class ClobDesk {
             if (o == null || !live(o)) return;
             switch (reason) {
                 case FILLED -> { }                                   // the fill already moved it
-                case CAPACITY_SPENT -> mine.put(orderId, o.with(0, "SPENT"));
+                case CAPACITY_SPENT -> put(o.with(0, "SPENT"));
                 case CANCELLED, UNFILLED_IOC -> {
-                    mine.put(orderId, o.with(o.remainingMinor(), reason.name()));
+                    put(o.with(o.remainingMinor(), reason.name()));
                     if (side == OrderBook.INTENT) fills.unfilled(pack, orderId, reason.name());
                 }
             }
@@ -202,7 +224,7 @@ public final class ClobDesk {
         public void onRejected(long orderId, OrderBook.Reject reject) {
             Order o = mine.get(orderId);
             if (o == null || !live(o)) return;
-            mine.put(orderId, o.with(o.remainingMinor(), "REJECTED_" + reject.name()));
+            put(o.with(o.remainingMinor(), "REJECTED_" + reject.name()));
             if ("INTENT".equals(o.side())) fills.unfilled(pack, orderId, "REJECTED_" + reject.name());
         }
     }

@@ -536,6 +536,16 @@ class ExchangeResourceTest {
             given().delete(book + "/orders/" + o1).then().statusCode(200);
             given().delete(book + "/orders/" + o2).then().statusCode(200);
             given().get(book).then().statusCode(200).body("offers.size()", equalTo(0));
+
+            // pausing the mandate withdraws its resting offers: an IOC that only it could fund is then no match
+            long o3 = given().contentType(ContentType.JSON).body("{\"mandateId\": " + mid + ", \"yieldBps\": 500, \"capacityMinor\": 4000000}")
+                    .post(book + "/offers").then().statusCode(201).extract().jsonPath().getLong("orderId");
+            given().contentType(ContentType.JSON).body("{\"status\":\"PAUSED\"}")
+                    .post("/v1/exchange/fr01-buy/mandates/" + mid + "/status").then().statusCode(200);
+            given().get(book + "/orders/" + o3).then().statusCode(200).body("state", equalTo("CANCELLED"));
+            given().get(book).then().statusCode(200).body("offers.size()", equalTo(0));
+            given().contentType(ContentType.JSON).body(small).post(book + "/intents")
+                    .then().statusCode(202).body("state", equalTo("UNFILLED_IOC"));
         } finally {   // a standing mandate would bid in other tests' auctions
             given().contentType(ContentType.JSON).body("{\"status\":\"REVOKED\"}")
                     .post("/v1/exchange/fr01-buy/mandates/" + mid + "/status").then().statusCode(200);

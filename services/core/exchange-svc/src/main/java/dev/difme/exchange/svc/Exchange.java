@@ -451,6 +451,20 @@ public class Exchange {
                 onBookUnfilled(pack, intentId, reason);
             }
         }, clobOrders, clobMaxBps);
+        if (store.enabled()) {
+            try {
+                long maxOrder = 0;
+                for (var n : store.load("cloborder")) {
+                    ClobDesk.Order o = StateStore.JSON.treeToValue(n, ClobDesk.Order.class);
+                    clob.restore(o);
+                    maxOrder = Math.max(maxOrder, o.orderId());
+                }
+                ids.accumulateAndGet(maxOrder, Math::max);      // order ids share the auction id counter
+            } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+                throw new IllegalStateException("stored CLOB orders are unreadable: " + e.getMessage(), e);
+            }
+            clob.journal(o -> store.put("cloborder", o.orderId(), o));
+        }
         for (String id : packIds) {
             VerticalPack pack;
             try {
@@ -819,6 +833,11 @@ public class Exchange {
     /** Persists a mandate change made outside the exchange's own methods (status changes via the API). */
     public void mandateChanged(long id) {
         saveMandate(id);
+        MandateState ms = mandates.get(id);
+        if (ms != null && !ms.standing()) {
+            // a paused or revoked mandate stops quoting: its resting offers leave the book
+            for (ClobDesk.Order o : clob.offersOf(id)) clob.cancel(o.pack(), o.orderId());
+        }
     }
 
     public VerticalPack pack(String id) {
@@ -938,6 +957,15 @@ public class Exchange {
     /** A fill of one of this instance's intents: the offer's partner wins at the offer's yield, as an auction close. */
     private void onBookFill(String pack, long intentId, long offerId, int partnerNode, Long mandateId, int priceBps, long amountMinor) {
         if (!openAuctions.containsKey(intentId)) return;
+        MandateState ms = mandateId == null ? null : mandates.get(mandateId);
+        if (ms == null || !ms.standing()) {
+            // an offer with no mandate behind it (unknown here) or one no longer standing (paused, revoked, spent,
+            // expired) can't be awarded: nobody would be accountable for A. No match; the offer is withdrawn.
+            LOG.warnf("clob %s: intent %d matched offer %d of mandate %s, which is not standing: no award", pack, intentId, offerId, mandateId);
+            clob.cancel(pack, offerId);
+            onClosed(pack, 0, intentId, single(0, -1));
+            return;
+        }
         if (mandateId != null) bindBidMandate(intentId, partnerNode, mandateId);
         long ask = Math.multiplyExact(amountMinor, (long) priceBps) / 10_000;   // rounded down: never above the buyer's room
         LOG.debugf("clob %s: intent %d filled by offer %d (node %d) at %d bps", pack, intentId, offerId, partnerNode, priceBps);
