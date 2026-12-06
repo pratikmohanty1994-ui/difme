@@ -1717,8 +1717,9 @@ so its four decisions are ADR-034 to ADR-037.
 9. **Consent.** OVSE consent receipts (DPDP-aligned), onward-sharing guards, and on revocation a deletion with a signed
    deletion receipt.
 
-**Dependencies (all OSI).** Nimbus JOSE+JWT (Apache-2.0), Authlete `sd-jwt` (Apache-2.0), Jackson CBOR (Apache-2.0),
-a JCS implementation (Apache-2.0), Sunbird RC (MIT, adapter only).
+**Dependencies (all OSI).** Nimbus JOSE+JWT (Apache-2.0), with SD-JWT/KB and the delegation chain written in DIFME
+on top of it; Jackson CBOR (Apache-2.0); JCS written in DIFME (RFC 8785); Sunbird RC (MIT, adapter only). No
+vendor libraries or vendor names.
 
 **Open.** All of it (built in Phase 1–2 of the brief).
 
@@ -1736,7 +1737,7 @@ a JCS implementation (Apache-2.0), Sunbird RC (MIT, adapter only).
      the customer's own KYC'd account, and EDD clears only after address confirmation.
    The created account is minted back to the wallet as a `BankAccountVC` (ADR-034).
 2. **Mutual funds (`verticals/mf-invest`).** Zero-video, execution-only: simulators for RTA, KRA (`KYC Validated`) and
-   BSE StAR MF (scheme ISIN, Direct/Regular, riskometer, TER, NAV cut-off, SID hash). A mandate must carry
+   an MF order-routing platform (scheme ISIN, Direct/Regular, riskometer, TER, NAV cut-off, SID hash). A mandate must carry
    user-authored bounds (`allowed_categories`, `max_sebi_riskometer`, `max_expense_ratio_bps`, `max_order_minor`,
    `monthly_cap_minor`, `locked_nominee_hash`); without them it is refused, so the agent cannot act as an unlicensed
    PMS/RIA. Trigger: a simulated account-aggregator salary/drift event. Settlement: **PH-EE account-to-account
@@ -1771,8 +1772,8 @@ fee. The brief separates matching from clearing.
    `difme.verification.receipt.v1`. Settlement accepts a receipt only if the attestation service appraises the EAT as
    affirming **and** the kernel digest equals the one pinned in the TaskSpec (`NoSettlementWithoutAffirmedReceipt` in
    `specs/tla/TaskVerificationClearing.tla`). The current in-process `Verifiers` become Tier-3 kernels there.
-6. **Confidential evaluation**: a `ConfidentialEvalProvider` SPI. The OSI implementation is a local simulated TEE.
-   Silence Labs AP3 is proprietary, so it can only ever be an optional plug-in someone else supplies (ADR-001).
+6. **Confidential evaluation**: a `ConfidentialEvalProvider` SPI. Its only implementation is a local simulated TEE
+   (open source, like the rest of DIFME; ADR-001). No proprietary provider is named or bundled.
 
 **Open.** All of it.
 
