@@ -31,10 +31,109 @@ paths:
       operationId: getCredentialOffer
       security: []
       summary: Credential Offer by reference (credential_offer_uri, OpenID4VCI §4.1.1)
+      description: Answered while the offer is unredeemed; each fetch carries a freshly minted pre-authorized code.
       parameters: [{ name: offerId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }]
       responses:
         "200": { description: Offer, content: { application/json: { schema: { $ref: "#/components/schemas/CredentialOffer" } } } }
         "404": { $ref: "#/components/responses/Problem" }
+  /.well-known/oauth-authorization-server:
+    get:
+      tags: [oid4vci]
+      operationId: getAuthorizationServerMetadata
+      security: []
+      summary: Authorization server metadata (RFC 8414) for the pre-authorized code grant
+      responses:
+        "200": { description: Metadata, content: { application/json: { schema: { type: object, required: [issuer, token_endpoint], properties: { issuer: { type: string }, token_endpoint: { type: string }, pre-authorized_grant_anonymous_access_supported: { type: boolean } } } } } }
+  /oid4vci/token:
+    post:
+      tags: [oid4vci]
+      operationId: token
+      security: []
+      summary: Token endpoint, pre-authorized code grant (OpenID4VCI §6.1)
+      description: The code is single use; three wrong tx_code values withdraw the offer.
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [grant_type, pre-authorized_code]
+              properties:
+                grant_type: { const: "urn:ietf:params:oauth:grant-type:pre-authorized_code" }
+                pre-authorized_code: { type: string }
+                tx_code: { type: string }
+      responses:
+        "200":
+          description: Access token
+          headers: { Cache-Control: { schema: { const: no-store } } }
+          content: { application/json: { schema: { type: object, required: [access_token, token_type, expires_in], properties: { access_token: { type: string }, token_type: { const: Bearer }, expires_in: { type: integer } } } } }
+        "400": { description: "OAuth error (invalid_grant, invalid_request, unsupported_grant_type)", content: { application/json: { schema: { type: object, required: [error], properties: { error: { type: string }, error_description: { type: string } } } } } }
+  /v1/issuer/offers:
+    post:
+      tags: [oid4vci]
+      operationId: createOffer
+      security: [{ oauth2: [credentials:offer] }]
+      summary: Make a credential offer (DIFME flows only; the mesh admits platform workloads)
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [credential_configuration_id, claims]
+              properties:
+                credential_configuration_id: { type: string }
+                claims: { type: object, description: "the type's claims; values shaped like an Aadhaar number are refused" }
+                tx_code: { type: boolean, default: true }
+                deferred: { type: boolean, default: false, description: issue only after /ready }
+                digilocker_push: { type: boolean, default: false, description: push a pointer to the (mock) DigiLocker }
+      responses:
+        "201":
+          description: Offer
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [offer_id, credential_offer_uri, offer_link, credential_offer]
+                properties:
+                  offer_id: { $ref: "#/components/schemas/Uuid7" }
+                  credential_offer_uri: { type: string }
+                  offer_link: { type: string, description: "openid-credential-offer://?credential_offer_uri=..." }
+                  tx_code: { type: [string, "null"], description: hand to the human out of band }
+                  credential_offer: { $ref: "#/components/schemas/CredentialOffer" }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/IdempotencyConflict" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /v1/issuer/offers/{offerId}/ready:
+    post:
+      tags: [oid4vci]
+      operationId: offerReady
+      security: [{ oauth2: [credentials:offer] }]
+      summary: A deferred offer becomes issuable (optionally with final claims)
+      parameters: [{ name: offerId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: false
+        content: { application/json: { schema: { type: object, properties: { claims: { type: object } } } } }
+      responses:
+        "204": { description: Ready }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /v1/issuer/credentials/{credentialId}/status:
+    post:
+      tags: [oid4vci]
+      operationId: setCredentialStatus
+      security: [{ oauth2: [credentials:offer] }]
+      summary: Suspend, reinstate or revoke an issued credential (revoked is final)
+      parameters: [{ name: credentialId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [status], properties: { status: { enum: [valid, suspended, revoked] } } } } }
+      responses:
+        "200": { description: Set, content: { application/json: { schema: { type: object, properties: { credential_id: { type: string }, status: { type: string } } } } } }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
   /oid4vci/nonce:
     post:
       tags: [oid4vci]
@@ -51,7 +150,7 @@ paths:
     post:
       tags: [oid4vci]
       operationId: requestCredential
-      security: [{ oauth2: [credentials:issue] }]
+      security: [{ preAuthToken: [] }]
       summary: Credential Endpoint (OpenID4VCI §8)
       parameters: [{ $ref: "#/components/parameters/OptionalIdempotencyKey" }]
       requestBody:
@@ -61,11 +160,12 @@ paths:
         "200": { description: Issued, content: { application/json: { schema: { $ref: "#/components/schemas/CredentialResponse" } } } }
         "202": { description: Deferred, content: { application/json: { schema: { $ref: "#/components/schemas/DeferredPending" } } } }
         "400": { $ref: "#/components/responses/Oid4vciError" }
+        "401": { $ref: "#/components/responses/Oid4vciError" }
   /oid4vci/deferred:
     post:
       tags: [oid4vci]
       operationId: requestDeferredCredential
-      security: [{ oauth2: [credentials:issue] }]
+      security: [{ preAuthToken: [] }]
       summary: Deferred Credential Endpoint (OpenID4VCI §9)
       parameters: [{ $ref: "#/components/parameters/OptionalIdempotencyKey" }]
       requestBody:
@@ -79,7 +179,7 @@ paths:
     post:
       tags: [oid4vci]
       operationId: notifyCredential
-      security: [{ oauth2: [credentials:issue] }]
+      security: [{ preAuthToken: [] }]
       summary: Notification Endpoint (OpenID4VCI §11)
       parameters: [{ $ref: "#/components/parameters/OptionalIdempotencyKey" }]
       requestBody:
@@ -297,9 +397,13 @@ paths:
         "409": { $ref: "#/components/responses/Problem" }
 components:
   securitySchemes:
+    preAuthToken:
+      type: http
+      scheme: bearer
+      description: "Access token from /oid4vci/token (pre-authorized code grant); the issuer is its own authorization server"
     oauth2:
       type: oauth2
-      flows: { clientCredentials: { tokenUrl: https://idp.difme.local/oauth2/token, scopes: { mandates:write: register and check mandates, mandates:read: read mandates, credentials:issue: OpenID4VCI access token scope, ovse:verify: verify Aadhaar presentations } } }
+      flows: { clientCredentials: { tokenUrl: https://idp.difme.local/oauth2/token, scopes: { mandates:write: register and check mandates, mandates:read: read mandates, credentials:offer: make credential offers (DIFME flows), ovse:verify: verify Aadhaar presentations } } }
   parameters:
     MandateId: { name: mandateId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }
     IdempotencyKey: { name: Idempotency-Key, in: header, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }
@@ -374,7 +478,7 @@ components:
       type: object
       required: [error]
       properties:
-        error: { enum: [invalid_credential_request, unknown_credential_configuration, unknown_credential_identifier, invalid_proof, invalid_nonce, invalid_encryption_parameters, credential_request_denied, invalid_transaction_id, invalid_notification_id, invalid_notification_request] }
+        error: { enum: [invalid_credential_request, unknown_credential_configuration, unknown_credential_identifier, invalid_proof, invalid_nonce, invalid_encryption_parameters, credential_request_denied, invalid_transaction_id, invalid_notification_id, invalid_notification_request, invalid_token] }
         error_description: { type: string }
     SignedSubmission:
       type: object

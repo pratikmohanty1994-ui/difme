@@ -1827,8 +1827,40 @@ Specifications 3.3* (CCA, 09.12.2020) and *eSign Remote API Specifications 1.1* 
   - Real: the CMS signature. `openssl cms -verify` accepts it over the JCS document and rejects a changed one.
 - *Keys:* `esign-asp` and `esign-mock-esp`, ECDSA P-256 (type `EC`), generated in the security module.
 
+**As built (Phase 1.7).** A thin OpenID4VCI issuer (`issuer/`), read against *OpenID for Verifiable Credential
+Issuance 1.0* (Final, 16 September 2025).
+- *Flow:* pre-authorized code only, with DIFME as its own authorization server:
+  - `/.well-known/openid-credential-issuer`, and RFC 8414 metadata at `/.well-known/oauth-authorization-server` with
+    anonymous access.
+  - A DIFME flow makes the offer (`POST /v1/issuer/offers`) and hands the human the `openid-credential-offer://` link
+    and, by default, a 6-digit `tx_code`.
+  - The offer by reference is answered only while unredeemed, with a code minted for that fetch. The code is single
+    use. Three wrong `tx_code`s withdraw the offer.
+  - `POST /oid4vci/token`, `POST /oid4vci/nonce` (`no-store`), `POST /oid4vci/credential`, `/deferred` and
+    `/notification`, each with the published error codes. The spec has no `issuance_pending`: a pending deferred
+    request answers 202 again with the same `transaction_id`.
+- *Key proof (Appendix F.1):* exactly one `jwt` proof (no batch), with `typ openid4vci-proof+jwt`, ES256 and the key
+  in `jwk` (`kid` and `x5c` refused). `aud` must be the issuer, `iss` must be absent (anonymous access), `iat` fresh,
+  and the `c_nonce` is spent once.
+- *Credentials:* `BankAccountVC`, `MutualFundFolioVC`, `SIPMandateVC`, `ExecutedAgreementVC`, `DeliverableVC` and
+  `WorkAttestationVC`.
+  - Each is `dc+sd-jwt` with `vct` `<issuer>/vct/<type>`, checked claims and every subject claim a disclosure.
+  - `cnf` is the proof key. `status` is a random index in status list 2, served at `/status/2` and settable via
+    `POST /v1/issuer/credentials/{id}/status` (`revoked` is final). Signed PS256 by `vc-issuer` in the security module.
+  - `ExecutedAgreementVC.relatedResource` uses the W3C VC Data Model 2.0 `{id, digestSRI}` shape. Its `clauses`
+    are disclosed as one claim; per-clause nesting waits for nested disclosures.
+- *Data handling:* claims are held only until issuance, then cleared. A value shaped like an Aadhaar number is refused
+  at the offer. Deferred offers become issuable through `POST /v1/issuer/offers/{id}/ready` (the KYC paths of ADR-035).
+- *`IssuerPort`:* `BuiltinIssuer` signs.
+  - `SunbirdRcAdapter` (MIT, `difme.issuer.sunbird-rc.enabled`) wraps it and records each credential (id, type, status
+    index, digest; no claims) through the registry API Sunbird RC documents (`POST /api/v1/{Entity}/invite`,
+    `result.{Entity}.osid`).
+  - Issuance is not routed through Sunbird RC's credentials service: its published pages describe W3C VCs and say
+    nothing of SD-JWT VC, and its request schema was not confirmed.
+- *DigiLocker:* `DigiLockerPort` with a mock only (DIFME is not a registered issuer). It pushes a pointer (type, URI,
+  digest) and returns a `simulated-dl-` reference.
+
 **Open.**
-- OpenID4VCI issuer and Sunbird RC adapter (1.7).
 - Deployment (1.8): the security module in `vc` needs `vc-issuer=RSA`, `uidai-sandbox=EC`, `esign-asp=EC`,
   `esign-mock-esp=EC`, `ovse-subject=AES/M7` and `ovse-claims=AES/D0`. The waypoint must admit
   `POST /v1/mandates/*/esign` only from the edge gateway, and `/v1/esign/response` only from the ESP.

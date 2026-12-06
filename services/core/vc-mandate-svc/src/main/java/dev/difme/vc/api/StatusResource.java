@@ -16,10 +16,10 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 @Path("/status")
 public class StatusResource {
     @Inject Mandates mandates;
+    @Inject dev.difme.vc.issuer.Oid4vci vci;
     @Inject Signer issuer;
     @ConfigProperty(name = "difme.vc.status-ttl", defaultValue = "30") long ttl;
-    private volatile String cached;
-    private volatile long cachedUntil;
+    private final java.util.Map<Integer, String[]> cache = new java.util.concurrent.ConcurrentHashMap<>(); // id -> {token, until}
 
     @GET
     @Path("/{listId}")
@@ -31,13 +31,16 @@ public class StatusResource {
             return Problems.of(404, "no status list " + listId);
         }
         long now = System.currentTimeMillis() / 1000;
-        String t = cached;
+        String[] c = cache.get(id);
+        String t;
         try {
-            if (t == null || now >= cachedUntil) {
-                t = mandates.statusList(id).token(mandates.statusUri(), now, now + 24 * 3600, ttl, issuer);
-                cached = t;
-                cachedUntil = now + Math.max(1, ttl / 3);
-            }
+            if (c == null || now >= Long.parseLong(c[1])) {
+                // list 1: mandates; the credential list (difme.issuer.status-list-id): issued credentials
+                boolean creds = vci.statusUri().endsWith("/status/" + id);
+                t = creds ? vci.statusList(id).token(vci.statusUri(), now, now + 24 * 3600, ttl, issuer)
+                        : mandates.statusList(id).token(mandates.statusUri(), now, now + 24 * 3600, ttl, issuer);
+                cache.put(id, new String[] {t, Long.toString(now + Math.max(1, ttl / 3))});
+            } else t = c[0];
         } catch (Mandates.Problem p) {
             return Problems.of(p.status, p.getMessage());
         }

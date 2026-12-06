@@ -111,4 +111,19 @@ public class Wiring {
         return new Esign(db, mandates, surface, esp, asp, asp::certificate, clock,
                 new Esign.Config(aspId, publicBase + "/v1/esign/response", publicBase, esignMaxWait, java.util.regex.Pattern.compile(agentWorkloads)));
     }
+
+    // ---- OpenID4VCI issuer (Phase 1.7, ADR-034 §6) ----
+    @ConfigProperty(name = "difme.issuer.status-list-id", defaultValue = "2") int credStatusListId;
+    @ConfigProperty(name = "difme.issuer.sunbird-rc.enabled", defaultValue = "false") boolean sunbirdEnabled;
+    @ConfigProperty(name = "difme.issuer.sunbird-rc.registry-url", defaultValue = "http://registry.sunbird-rc.svc:8081") String sunbirdUrl;
+    @ConfigProperty(name = "difme.issuer.sunbird-rc.entity", defaultValue = "IssuedCredential") String sunbirdEntity;
+
+    @Produces @Singleton
+    dev.difme.vc.issuer.Oid4vci oid4vci(Db db, HsmSigner platform) {
+        dev.difme.vc.issuer.IssuerPort port = new dev.difme.vc.issuer.BuiltinIssuer(platform, publicBase);
+        // the registry sits inside the mesh with its own auth off; the waypoint admits only this service (no token to keep)
+        if (sunbirdEnabled) port = new dev.difme.vc.issuer.SunbirdRcAdapter(port, sunbirdUrl, sunbirdEntity, () -> null);
+        return new dev.difme.vc.issuer.Oid4vci(db, port, new dev.difme.vc.issuer.DigiLockerPort.Mock(), () -> System.currentTimeMillis() / 1000,
+                new dev.difme.vc.issuer.Oid4vci.Config(publicBase, credStatusListId, statusListSize, 600, 300, 300, 60, 5));
+    }
 }

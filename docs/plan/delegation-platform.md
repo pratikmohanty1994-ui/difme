@@ -183,7 +183,7 @@ Each step: build → unit tests → local checks → commit → (push when allow
   a call authenticated as an agent workload → 403 (`NoAutonomousESign`). Re-read the public CCA eSign API 3.3 /
   Remote 1.1 texts first for field names.
 
-**1.7 Issuer (OpenID4VCI 1.0) + IssuerPort + Sunbird RC adapter**
+**1.7 Issuer (OpenID4VCI 1.0) + IssuerPort + Sunbird RC adapter** — done 2026-12-06 (see ADR-034 "As built (Phase 1.7)")
 - Endpoints exactly as `vc-mandate.openapi.yaml` (field names already checked against the final spec: offer with
   `urn:ietf:params:oauth:grant-type:pre-authorized_code` + optional `tx_code`; `POST /oid4vci/nonce` → `c_nonce`,
   `Cache-Control: no-store`; credential request with exactly one of `credential_identifier` /

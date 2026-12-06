@@ -33,7 +33,7 @@ class MandateResourceTest {
         given().contentType("application/json").header("Idempotency-Key", "01938f2e-7c00-7000-8000-0000000000ac")
                 .body("{\"jws\":\"bm90.anNvbg.c2ln\",\"surface_event\":{\"event_jws\":\"a\",\"device_eat\":\"b\"}}")
                 .post("/v1/mandates/open").then().statusCode(422);
-        given().get("/status/2").then().statusCode(404);
+        given().get("/status/3").then().statusCode(404);
     }
 
     @Test
