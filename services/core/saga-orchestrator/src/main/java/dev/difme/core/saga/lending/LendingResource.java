@@ -50,4 +50,15 @@ public class LendingResource {
         if (by.isBefore(LocalDate.now(PortfolioWorkflowImpl.ZONE))) throw new WebApplicationException("by: not in the past", 400);
         portfolio().promise(loanId, r.amountMinor(), by.toString());
     }
+
+    /**
+     * Records that a loan was identified as loss (by the bank's officers, an auditor or an RBI inspection): from the next
+     * daily run it is a LOSS asset and is charged off in Fineract and written off against its provision (ADR-025).
+     */
+    @POST
+    @Path("/{loanId}/loss")
+    public void loss(@PathParam("loanId") String loanId) {
+        if (!loanId.matches("[A-Za-z0-9_-]{1,64}")) throw new WebApplicationException("loan id", 400);
+        portfolio().identifyLoss(loanId);
+    }
 }

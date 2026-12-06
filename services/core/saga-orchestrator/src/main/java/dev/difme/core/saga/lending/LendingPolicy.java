@@ -10,13 +10,32 @@ import java.util.Map;
  * The lending policy (ADR-025) as data: IRAC thresholds and provisioning rates, co-lending limits, collection actions
  * and the GL accounts provisioning and co-lending post to. Loaded from {@code lending-policy.json} (classpath, or LENDING_POLICY).
  */
-public record LendingPolicy(Irac irac, CoLendingRules coLending, CollectionRules collections, Gl gl, Map<String, String> glCodes) {
+public record LendingPolicy(Irac irac, CoLendingRules coLending, CollectionRules collections, Gl gl, Map<String, String> glCodes, WriteOff writeOff) {
     public LendingPolicy {
         glCodes = glCodes == null ? Map.of() : glCodes;
+        writeOff = writeOff == null ? WriteOff.DEFAULT : writeOff;
+    }
+
+    public LendingPolicy(Irac irac, CoLendingRules coLending, CollectionRules collections, Gl gl, Map<String, String> glCodes) {
+        this(irac, coLending, collections, gl, glCodes, null);
     }
 
     public LendingPolicy(Irac irac, CoLendingRules coLending, CollectionRules collections, Gl gl) {
-        this(irac, coLending, collections, gl, null);
+        this(irac, coLending, collections, gl, null, null);
+    }
+
+    /**
+     * Which asset classes are charged off (written off) in Fineract, and the charge-off reason (a value of Fineract's
+     * ChargeOffReasons code). LOSS assets always are; the policy may add DOUBTFUL_3 (a technical write-off).
+     */
+    public record WriteOff(java.util.List<String> assets, String reason) {
+        static final WriteOff DEFAULT = new WriteOff(java.util.List.of("LOSS"), null);
+
+        public WriteOff {
+            assets = assets == null || assets.isEmpty() ? java.util.List.of("LOSS") : java.util.List.copyOf(assets);
+        }
+
+        public boolean chargesOff(dev.difme.core.saga.lending.Irac.Asset a) { return assets.contains(a.name()); }
     }
 
     /**
@@ -28,7 +47,8 @@ public record LendingPolicy(Irac irac, CoLendingRules coLending, CollectionRules
         java.util.function.ToLongBiFunction<String, Long> id = (k, set) -> set != 0 ? set : idByCode.getOrDefault(glCodes.getOrDefault(k, ""), 0L);
         return new LendingPolicy(irac, coLending, collections, new Gl(id.applyAsLong("provisionExpense", gl.provisionExpense()),
                 id.applyAsLong("provisionReserve", gl.provisionReserve()), gl.officeId(), id.applyAsLong("coLendingClearing", gl.coLendingClearing()),
-                id.applyAsLong("partnerPayable", gl.partnerPayable()), id.applyAsLong("escrowBank", gl.escrowBank())), glCodes);
+                id.applyAsLong("partnerPayable", gl.partnerPayable()), id.applyAsLong("escrowBank", gl.escrowBank()),
+                id.applyAsLong("writtenOff", gl.writtenOff()), id.applyAsLong("recoveryIncome", gl.recoveryIncome())), glCodes, writeOff);
     }
 
     public record Irac(int sma0MaxDpd, int sma1MaxDpd, int sma2MaxDpd, int substandardMaxMonths, int doubtful1MaxMonths, int doubtful2MaxMonths,
@@ -62,10 +82,14 @@ public record LendingPolicy(Irac irac, CoLendingRules coLending, CollectionRules
      * clearing account (the part of collections that funds the partner's share) to the partner payable, settled from escrow:
      * a completed pay-out moves it from the payable to the escrow bank account (escrowBank).
      */
-    public record Gl(long provisionExpense, long provisionReserve, long officeId, long coLendingClearing, long partnerPayable, long escrowBank) {
-        public Gl(long provisionExpense, long provisionReserve, long officeId) { this(provisionExpense, provisionReserve, officeId, 0, 0, 0); }
+    public record Gl(long provisionExpense, long provisionReserve, long officeId, long coLendingClearing, long partnerPayable, long escrowBank,
+                     long writtenOff, long recoveryIncome) {
+        public Gl(long provisionExpense, long provisionReserve, long officeId) { this(provisionExpense, provisionReserve, officeId, 0, 0, 0, 0, 0); }
         public Gl(long provisionExpense, long provisionReserve, long officeId, long coLendingClearing, long partnerPayable) {
-            this(provisionExpense, provisionReserve, officeId, coLendingClearing, partnerPayable, 0);
+            this(provisionExpense, provisionReserve, officeId, coLendingClearing, partnerPayable, 0, 0, 0);
+        }
+        public Gl(long provisionExpense, long provisionReserve, long officeId, long coLendingClearing, long partnerPayable, long escrowBank) {
+            this(provisionExpense, provisionReserve, officeId, coLendingClearing, partnerPayable, escrowBank, 0, 0);
         }
     }
 
@@ -96,6 +120,8 @@ public record LendingPolicy(Irac irac, CoLendingRules coLending, CollectionRules
             int v = provisionBps(k);
             if (v < 0 || v > 10_000) throw new IllegalStateException("lending policy: rate " + k + " out of range");
         }
+        for (String a : writeOff.assets())
+            if (!a.equals("LOSS") && !a.equals("DOUBTFUL_3")) throw new IllegalStateException("lending policy: write-off of " + a + " (LOSS or DOUBTFUL_3 only)");
         if (coLending.minOriginatorShareBps() <= 0 || coLending.minOriginatorShareBps() >= 10_000)
             throw new IllegalStateException("lending policy: co-lending share");
         CoLending cl = new CoLending(this);

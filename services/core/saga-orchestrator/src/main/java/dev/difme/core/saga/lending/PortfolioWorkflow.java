@@ -18,9 +18,15 @@ public interface PortfolioWorkflow {
     String ID = "lending-portfolio";
 
     record State(Map<String, String> npaSince, Map<String, Collections.Promise> promises, long provisionHeldMinor, PortfolioRun.Output last,
-                 CoLendingRun.State coLending) {
+                 CoLendingRun.State coLending, AssetState assets) {
         public State {
             coLending = coLending == null ? CoLendingRun.State.EMPTY : coLending;   // states saved before co-lending was wired
+            assets = assets == null ? AssetState.EMPTY : assets;                  // or before write-offs and restructuring
+        }
+
+        public State(Map<String, String> npaSince, Map<String, Collections.Promise> promises, long provisionHeldMinor, PortfolioRun.Output last,
+                     CoLendingRun.State coLending) {
+            this(npaSince, promises, provisionHeldMinor, last, coLending, null);
         }
 
         public State(Map<String, String> npaSince, Map<String, Collections.Promise> promises, long provisionHeldMinor, PortfolioRun.Output last) {
@@ -31,6 +37,9 @@ public interface PortfolioWorkflow {
     @WorkflowMethod void run(State state);
 
     @SignalMethod void promise(String loanId, long amountMinor, String byDate);
+
+    /** A loan identified as loss (officers, auditor, RBI inspection): LOSS from the next run, charged off per the policy. */
+    @SignalMethod void identifyLoss(String loanId);
 
     @QueryMethod PortfolioRun.Output last();
 

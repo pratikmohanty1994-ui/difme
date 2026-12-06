@@ -18,7 +18,12 @@ public final class Irac {
     }
 
     /** One loan on the run date. {@code npaSince} is the date it became an NPA (null if it never was / was upgraded). */
-    public record Loan(String id, String borrower, long outstandingMinor, long securityValueMinor, int dpd, LocalDate npaSince, boolean identifiedLoss) {}
+    public record Loan(String id, String borrower, long outstandingMinor, long securityValueMinor, int dpd, LocalDate npaSince, boolean identifiedLoss,
+                       boolean chargedOff) {
+        public Loan(String id, String borrower, long outstandingMinor, long securityValueMinor, int dpd, LocalDate npaSince, boolean identifiedLoss) {
+            this(id, borrower, outstandingMinor, securityValueMinor, dpd, npaSince, identifiedLoss, false);
+        }
+    }
 
     /** The loan's class, its provision and whether interest may accrue; {@code npaSince} carried for the next run. */
     public record Result(String id, Asset asset, long provisionMinor, boolean accrueInterest, LocalDate npaSince) {}
@@ -35,6 +40,8 @@ public final class Irac {
     public Result classify(Loan l, LocalDate today, boolean borrowerNpa) {
         var c = p.irac();
         LocalDate since = l.npaSince();
+        // charged off (written off): out of the book, its provision already used; recoveries only
+        if (l.chargedOff()) return new Result(l.id(), Asset.LOSS, 0, false, since == null ? today : since);
         boolean npa = l.dpd() > c.sma2MaxDpd() || (since != null && l.dpd() > 0) || borrowerNpa || l.identifiedLoss();
         if (!npa) {
             Asset a = l.dpd() == 0 ? Asset.STANDARD : l.dpd() <= c.sma0MaxDpd() ? Asset.SMA_0 : l.dpd() <= c.sma1MaxDpd() ? Asset.SMA_1 : Asset.SMA_2;

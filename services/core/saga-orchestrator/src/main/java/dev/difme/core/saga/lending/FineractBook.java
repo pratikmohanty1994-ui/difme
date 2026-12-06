@@ -58,7 +58,7 @@ public final class FineractBook {
                 long security = 0;
                 for (JsonNode c : l.path("collateral")) security += minor(c.path("value"));
                 out.add(new Irac.Loan(l.path("id").asText(), l.path("clientId").asText(), outstanding, security, Math.max(0, dpd), null,
-                        l.path("chargedOff").asBoolean(false)));
+                        false, l.path("chargedOff").asBoolean(false)));
                 String fund = l.path("fundName").asText("");
                 if (!fund.isEmpty()) funds.put(l.path("id").asText(), fund);
             }
@@ -110,6 +110,50 @@ public final class FineractBook {
         return journal(gl.partnerPayable(), gl.escrowBank(), amountMinor, currency, today, reference, comment);
     }
 
+    /**
+     * Charges a loan off in Fineract (ADR-025, LOSS assets): the loan stays open for recoveries, interest stops. The
+     * external id makes a repeat a no-op for Fineract's own duplicate check; {@code reasonId} 0 = no reason.
+     */
+    public String chargeOff(String loanId, LocalDate today, long reasonId) throws IOException, InterruptedException {
+        ObjectNode b = LendingPolicy.JSON.createObjectNode();
+        b.put("transactionDate", D.format(today)).put("dateFormat", "dd MMMM yyyy").put("locale", "en").put("externalId", "CHARGEOFF-" + loanId)
+                .put("note", "IRAC loss asset charged off " + today);
+        if (reasonId != 0) b.put("chargeOffReasonId", reasonId);
+        return api.call("POST", "loans/" + loanId + "/transactions?command=chargeOff", b).path("resourceId").asText(null);
+    }
+
+    /** The id of a code value (e.g. a charge-off reason) by code and value name; 0 when either is missing. */
+    public static long codeValueId(Api api, String code, String value) throws IOException, InterruptedException {
+        if (value == null || value.isBlank()) return 0;
+        for (JsonNode c : api.call("GET", "codes", null))
+            if (code.equals(c.path("name").asText()))
+                for (JsonNode v : api.call("GET", "codes/" + c.path("id").asLong() + "/codevalues", null))
+                    if (value.equals(v.path("name").asText())) return v.path("id").asLong();
+        return 0;
+    }
+
+    /**
+     * The write-off of a charged-off loan: its outstanding leaves the book against the provision held for it (provision
+     * reserve), any shortfall as expense, credited to the written-off loans account. Null when the GLs are not configured.
+     */
+    public String postWriteOff(long outstandingMinor, long provisionUsedMinor, String currency, LocalDate today, String reference, String comment)
+            throws IOException, InterruptedException {
+        if (outstandingMinor <= 0 || gl.writtenOff() == 0 || gl.provisionReserve() == 0 || gl.provisionExpense() == 0) return null;
+        long used = Math.min(outstandingMinor, Math.max(0, provisionUsedMinor)), shortfall = outstandingMinor - used;
+        ObjectNode b = head(currency, today, reference, comment);
+        var debits = b.putArray("debits");
+        if (used > 0) debits.addObject().put("glAccountId", gl.provisionReserve()).put("amount", BigDecimal.valueOf(used, 2));
+        if (shortfall > 0) debits.addObject().put("glAccountId", gl.provisionExpense()).put("amount", BigDecimal.valueOf(shortfall, 2));
+        b.putArray("credits").addObject().put("glAccountId", gl.writtenOff()).put("amount", BigDecimal.valueOf(outstandingMinor, 2));
+        return api.call("POST", "journalentries", b).path("transactionId").asText(null);
+    }
+
+    /** Amounts recovered on written-off loans: out of the written-off account, into recovery income. */
+    public String postRecovery(long amountMinor, String currency, LocalDate today, String reference, String comment) throws IOException, InterruptedException {
+        if (amountMinor <= 0 || gl.writtenOff() == 0 || gl.recoveryIncome() == 0) return null;
+        return journal(gl.writtenOff(), gl.recoveryIncome(), amountMinor, currency, today, reference, comment);
+    }
+
     /** References of the manual journal entries posted today on a GL: a retried run skips what it already posted. */
     public java.util.Set<String> postedToday(long glAccountId, LocalDate today) throws IOException, InterruptedException {
         java.util.Set<String> out = new java.util.HashSet<>();
@@ -125,12 +169,17 @@ public final class FineractBook {
 
     private String journal(long debit, long credit, long amountMinor, String currency, LocalDate today, String reference, String comment)
             throws IOException, InterruptedException {
-        ObjectNode b = LendingPolicy.JSON.createObjectNode();
-        b.put("officeId", gl.officeId()).put("currencyCode", currency).put("transactionDate", D.format(today)).put("dateFormat", "dd MMMM yyyy")
-                .put("locale", "en").put("referenceNumber", reference).put("comments", comment);
+        ObjectNode b = head(currency, today, reference, comment);
         b.putArray("debits").addObject().put("glAccountId", debit).put("amount", BigDecimal.valueOf(amountMinor, 2));
         b.putArray("credits").addObject().put("glAccountId", credit).put("amount", BigDecimal.valueOf(amountMinor, 2));
         return api.call("POST", "journalentries", b).path("transactionId").asText(null);
+    }
+
+    private ObjectNode head(String currency, LocalDate today, String reference, String comment) {
+        ObjectNode b = LendingPolicy.JSON.createObjectNode();
+        b.put("officeId", gl.officeId()).put("currencyCode", currency).put("transactionDate", D.format(today)).put("dateFormat", "dd MMMM yyyy")
+                .put("locale", "en").put("referenceNumber", reference).put("comments", comment);
+        return b;
     }
 
     static long minor(JsonNode n) {

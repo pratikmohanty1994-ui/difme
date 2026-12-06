@@ -15,10 +15,33 @@ import java.util.Set;
  */
 public final class PortfolioRun {
     /** A promise to pay recorded against a loan, keyed by loan id. */
-    public record Input(List<Irac.Loan> loans, Map<String, String> npaSince, Map<String, Collections.Promise> promises, long provisionHeldMinor) {}
+    public record Input(List<Irac.Loan> loans, Map<String, String> npaSince, Map<String, Collections.Promise> promises, long provisionHeldMinor,
+                        AssetState assets) {
+        public Input {
+            assets = assets == null ? AssetState.EMPTY : assets;
+        }
+
+        public Input(List<Irac.Loan> loans, Map<String, String> npaSince, Map<String, Collections.Promise> promises, long provisionHeldMinor) {
+            this(loans, npaSince, promises, provisionHeldMinor, null);
+        }
+    }
+
+    /** A loan to charge off today: its outstanding and the provision held for it (used by the write-off). */
+    public record ChargeOff(String loanId, long outstandingMinor, long provisionMinor) {}
 
     public record Output(LocalDate date, List<Irac.Result> results, List<Collections.Case> cases, Map<String, String> npaSince,
-                         long provisionRequiredMinor, long provisionDeltaMinor, long grossNpaMinor, long bookMinor, CoLendingRun.Result coLending) {
+                         long provisionRequiredMinor, long provisionDeltaMinor, long grossNpaMinor, long bookMinor, CoLendingRun.Result coLending,
+                         List<ChargeOff> chargeOffs, long recoveredMinor, AssetState assets) {
+        public Output {
+            chargeOffs = chargeOffs == null ? List.of() : chargeOffs;
+            assets = assets == null ? AssetState.EMPTY : assets;
+        }
+
+        public Output(LocalDate date, List<Irac.Result> results, List<Collections.Case> cases, Map<String, String> npaSince,
+                      long provisionRequiredMinor, long provisionDeltaMinor, long grossNpaMinor, long bookMinor, CoLendingRun.Result coLending) {
+            this(date, results, cases, npaSince, provisionRequiredMinor, provisionDeltaMinor, grossNpaMinor, bookMinor, coLending, null, 0, null);
+        }
+
         public Output(LocalDate date, List<Irac.Result> results, List<Collections.Case> cases, Map<String, String> npaSince,
                       long provisionRequiredMinor, long provisionDeltaMinor, long grossNpaMinor, long bookMinor) {
             this(date, results, cases, npaSince, provisionRequiredMinor, provisionDeltaMinor, grossNpaMinor, bookMinor, null);
@@ -26,7 +49,8 @@ public final class PortfolioRun {
 
         /** The run with the day's co-lending pass attached. */
         public Output with(CoLendingRun.Result c) {
-            return new Output(date, results, cases, npaSince, provisionRequiredMinor, provisionDeltaMinor, grossNpaMinor, bookMinor, c);
+            return new Output(date, results, cases, npaSince, provisionRequiredMinor, provisionDeltaMinor, grossNpaMinor, bookMinor, c,
+                    chargeOffs, recoveredMinor, assets);
         }
 
         /** Gross NPA ratio in basis points of the book. */
@@ -50,27 +74,46 @@ public final class PortfolioRun {
         for (Irac.Loan l0 : in.loans()) {
             String s = in.npaSince().get(l0.id());
             Irac.Loan l = new Irac.Loan(l0.id(), l0.borrower(), l0.outstandingMinor(), l0.securityValueMinor(), l0.dpd(),
-                    s == null ? l0.npaSince() : LocalDate.parse(s), l0.identifiedLoss());
+                    s == null ? l0.npaSince() : LocalDate.parse(s), l0.identifiedLoss() || in.assets().lossIdentified().contains(l0.id()), l0.chargedOff());
             loans.put(l.id(), l);
             if (irac.classify(l, today).asset().npa()) npaBorrowers.add(l.borrower());
         }
         List<Irac.Result> results = new ArrayList<>();
         List<Collections.Case> cases = new ArrayList<>();
         Map<String, String> since = new HashMap<>();
-        long required = 0, gnpa = 0, book = 0;
+        long required = 0, gnpa = 0, book = 0, used = 0, recovered = 0;
+        List<ChargeOff> chargeOffs = new ArrayList<>();
+        Map<String, Long> writtenOff = new HashMap<>();
         for (Irac.Loan l0 : in.loans()) {
             Irac.Loan l = loans.get(l0.id());
             Irac.Result r = irac.classify(l, today, p.irac().borrowerLevel() && npaBorrowers.contains(l.borrower()));
             results.add(r);
             if (r.npaSince() != null) since.put(r.id(), r.npaSince().toString());
-            required += r.provisionMinor();
-            book += l.outstandingMinor();
-            if (r.asset().npa()) gnpa += l.outstandingMinor();
+            if (l.chargedOff()) {
+                // written off: out of the book; a lower balance than last seen is a recovery
+                Long before = in.assets().writtenOff().get(l.id());
+                if (before != null && before > l.outstandingMinor()) recovered += before - l.outstandingMinor();
+                writtenOff.put(l.id(), l.outstandingMinor());
+            } else if (p.writeOff().chargesOff(r.asset())) {
+                // charged off today: its provision is used by the write-off, not held any more
+                chargeOffs.add(new ChargeOff(l.id(), l.outstandingMinor(), r.provisionMinor()));
+                used += r.provisionMinor();
+                writtenOff.put(l.id(), l.outstandingMinor());
+            } else {
+                required += r.provisionMinor();
+                book += l.outstandingMinor();
+                if (r.asset().npa()) gnpa += l.outstandingMinor();
+            }
             if (l.dpd() > 0 || r.asset().npa() || in.promises().containsKey(l.id())) {
                 Collections.Case c = collections.assess(l.id(), r.asset(), l.dpd(), l.outstandingMinor(), l.securityValueMinor(), in.promises().get(l.id()), today);
                 if (c.action() != Collections.Action.NONE || c.promise() != Collections.PromiseState.NONE) cases.add(c);
             }
         }
-        return new Output(today, results, cases, since, required, required - in.provisionHeldMinor(), gnpa, book);
+        // the provision used by today's write-offs leaves the reserve with them, so it is not reversed into income
+        long held = Math.max(0, in.provisionHeldMinor() - used);
+        var loss = new java.util.HashSet<>(in.assets().lossIdentified());
+        loss.removeAll(writtenOff.keySet());   // done with once written off
+        AssetState assets = new AssetState(loss, writtenOff, in.assets().restructuredOn());
+        return new Output(today, results, cases, since, required, required - held, gnpa, book, null, List.copyOf(chargeOffs), recovered, assets);
     }
 }

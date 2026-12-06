@@ -151,7 +151,8 @@ spec:
               user rails-worker "$opener"
               # also the daily portfolio run (ADR-025): reads the book and repayments, posts provision and co-lending journals
               lo=$(role "Loan origination" "DIFME loan origination workflows and the portfolio run: term loans, provision and co-lending journals" \
-                READ_LOAN CREATE_LOAN APPROVE_LOAN DISBURSE_LOAN READ_CLIENT READ_LOANPRODUCT READ_GLACCOUNT READ_JOURNALENTRY CREATE_JOURNALENTRY)
+                READ_LOAN CREATE_LOAN APPROVE_LOAN DISBURSE_LOAN READ_CLIENT READ_LOANPRODUCT READ_GLACCOUNT READ_JOURNALENTRY CREATE_JOURNALENTRY \
+                CHARGEOFF_LOAN READ_CODE READ_CODEVALUE)
               user loan-origination "$lo"
               # the term-loan product loan origination books against (found by name)
               if [ -z "$(id_of "$(api "$FINERACT/api/v1/loanproducts")" name "DIFME term loan")" ]; then
@@ -173,6 +174,13 @@ spec:
               gl DIFME-CLM-CLEAR 1 "Co-lending collections clearing"
               gl DIFME-CLM-PAYABLE 2 "Co-lending partner payable"
               gl DIFME-CLM-ESCROW 1 "Escrow bank account (co-lending pay-outs)"
+              gl DIFME-LOAN-WO 1 "Loans written off (charged off against provision)"
+              gl DIFME-WO-RECOV 4 "Recoveries on written-off loans"
+              # the charge-off reason the portfolio run gives Fineract (lending-policy.json writeOff.reason)
+              cor=$(id_of "$(api "$FINERACT/api/v1/codes")" name "ChargeOffReasons")
+              [ -z "$cor" ] || [ -n "$(id_of "$(api "$FINERACT/api/v1/codes/$cor/codevalues")" name "LOSS_ASSET")" ] \
+                || { api -X POST "$FINERACT/api/v1/codes/$cor/codevalues" -d '{"name":"LOSS_ASSET","description":"IRAC loss asset (ADR-025)","isActive":true}' >/dev/null \
+                     && echo "charge-off reason LOSS_ASSET created"; }
               # one fund per co-lending partner: a co-lent loan carries its partner's fund (lending-policy.json partners)
               [ -n "$(id_of "$(api "$FINERACT/api/v1/funds")" name "BANK-A-CLM")" ] \
                 || { api -X POST "$FINERACT/api/v1/funds" -d '{"name":"BANK-A-CLM","externalId":"bank-a"}' >/dev/null && echo "fund BANK-A-CLM created"; }

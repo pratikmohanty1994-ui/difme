@@ -33,10 +33,11 @@ public final class PortfolioActivities implements PortfolioWorkflow.Activities, 
                 Collections.Promise p = promises.get(l.id());
                 if (p != null && l.dpd() == 0) promises.put(l.id(), new Collections.Promise(p.amountMinor(), p.by(), p.amountMinor()));
             }
-            PortfolioRun.Output out = new PortfolioRun(policy).run(new PortfolioRun.Input(loans, s.npaSince(), promises, s.provisionHeldMinor()), today);
+            PortfolioRun.Output out = new PortfolioRun(policy).run(new PortfolioRun.Input(loans, s.npaSince(), promises, s.provisionHeldMinor(), s.assets()), today);
             var provisionGl = policy.gl().provisionReserve();
             if (!book.postedToday(provisionGl, today).contains("IRAC-" + date))   // a retried run does not post twice
                 book.postProvision(out.provisionDeltaMinor(), currency, today, "IRAC-" + date);
+            writeOff(out, today);
             return out.with(coLend(read, s.coLending(), today));
         } catch (java.io.IOException e) {
             throw new IllegalStateException("portfolio run: " + e.getMessage(), e);
@@ -44,6 +45,26 @@ public final class PortfolioActivities implements PortfolioWorkflow.Activities, 
             Thread.currentThread().interrupt();
             throw new IllegalStateException(e);
         }
+    }
+
+    /**
+     * Charges today's loss assets off in Fineract, then books each write-off against the provision used, and books what
+     * was recovered on written-off loans. A retried run skips the journals it already posted (by reference); a loan
+     * already charged off reads as such and is not in the list again.
+     */
+    void writeOff(PortfolioRun.Output out, LocalDate today) throws java.io.IOException, InterruptedException {
+        if (out.chargeOffs().isEmpty() && out.recoveredMinor() == 0) return;
+        var done = book.postedToday(policy.gl().writtenOff(), today);
+        long reason = out.chargeOffs().isEmpty() ? 0 : FineractBook.codeValueId(api, "ChargeOffReasons", policy.writeOff().reason());
+        for (var c : out.chargeOffs()) {
+            book.chargeOff(c.loanId(), today, reason);
+            String ref = "WRITEOFF-" + c.loanId();
+            if (!done.contains(ref))
+                book.postWriteOff(c.outstandingMinor(), c.provisionMinor(), currency, today, ref, "IRAC loss asset written off, loan " + c.loanId());
+        }
+        String ref = "RECOVERY-" + today;
+        if (out.recoveredMinor() > 0 && !done.contains(ref))
+            book.postRecovery(out.recoveredMinor(), currency, today, ref, "recovered on written-off loans " + today);
     }
 
     /** Splits the day's new repayments on co-lent loans and posts each partner's share (skipping what a retry already posted). */
