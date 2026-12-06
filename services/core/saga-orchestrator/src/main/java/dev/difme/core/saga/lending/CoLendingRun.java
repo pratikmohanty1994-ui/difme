@@ -21,13 +21,21 @@ public final class CoLendingRun {
     /** One journal to post: a partner's share of one repayment, negative for a reversal. */
     public record Posting(String loanId, String repaymentId, String partner, long amountMinor, String reference) {}
 
-    /** Watermarks (loan id to highest repayment id posted) and the "loan:repayment" keys already reversed. */
-    public record State(Map<String, Long> posted, Set<String> reversed) {
-        public static final State EMPTY = new State(Map.of(), Set.of());
+    /**
+     * Watermarks (loan id to highest repayment id posted), the "loan:repayment" keys already reversed, and each partner's
+     * payable not yet paid out of escrow (carried until a pay-out completes).
+     */
+    public record State(Map<String, Long> posted, Set<String> reversed, Map<String, Long> unsettled) {
+        public static final State EMPTY = new State(Map.of(), Set.of(), Map.of());
         public State {
             posted = posted == null ? Map.of() : posted;
             reversed = reversed == null ? Set.of() : reversed;
+            unsettled = unsettled == null ? Map.of() : unsettled;
         }
+
+        public State(Map<String, Long> posted, Set<String> reversed) { this(posted, reversed, null); }
+
+        public State withUnsettled(Map<String, Long> u) { return new State(posted, reversed, Map.copyOf(u)); }
     }
 
     /** The day's postings, the state after them and the net movement of each partner's payable. */
@@ -74,6 +82,6 @@ public final class CoLendingRun {
             }
             if (next > 0) posted.put(loan, next);
         }
-        return new Result(out, new State(Map.copyOf(posted), Set.copyOf(reversed)), Map.copyOf(payable));
+        return new Result(out, new State(Map.copyOf(posted), Set.copyOf(reversed), before.unsettled()), Map.copyOf(payable));
     }
 }

@@ -8,12 +8,15 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.HashMap;
 import java.util.Map;
+import dev.difme.core.saga.lending.PortfolioWorkflow.Payout;
 
 public class PortfolioWorkflowImpl implements PortfolioWorkflow {
     static final ZoneId ZONE = ZoneId.of("Asia/Kolkata");
     private final Activities act = Workflow.newActivityStub(Activities.class, ActivityOptions.newBuilder()
             .setStartToCloseTimeout(Duration.ofMinutes(30)).setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(10).build()).build());
     private final Map<String, Collections.Promise> promises = new HashMap<>();
+    private final Settlement settlement = Workflow.newActivityStub(Settlement.class, ActivityOptions.newBuilder()
+            .setStartToCloseTimeout(Duration.ofMinutes(5)).setRetryOptions(RetryOptions.newBuilder().setMaximumAttempts(10).build()).build());
     private PortfolioRun.Output last;
 
     @Override
@@ -24,13 +27,47 @@ public class PortfolioWorkflowImpl implements PortfolioWorkflow {
         LocalDate today = LocalDate.ofInstant(java.time.Instant.ofEpochMilli(Workflow.currentTimeMillis()), ZONE);
         PortfolioRun.Output out = act.runDay(today.toString(), new State(st.npaSince(), Map.copyOf(promises), st.provisionHeldMinor(), null, st.coLending()));
         last = out;
+        CoLendingRun.State coLending = out.coLending() == null ? st.coLending() : out.coLending().state();
+        if (Workflow.getVersion("co-lending-settlement", Workflow.DEFAULT_VERSION, 1) >= 1 && out.coLending() != null) {
+            coLending = settle(coLending, out.coLending().payableMinor(), today);
+        }
         // promises past their outcome (kept or broken) are done with
         out.cases().forEach(c -> { if (c.promise() == Collections.PromiseState.KEPT || c.promise() == Collections.PromiseState.BROKEN) promises.remove(c.loanId()); });
         long next = today.plusDays(1).atTime(1, 0).atZone(ZONE).toInstant().toEpochMilli();
         Workflow.sleep(Duration.ofMillis(Math.max(0, next - Workflow.currentTimeMillis())));
-        Workflow.continueAsNew(new State(out.npaSince(), Map.copyOf(promises), out.provisionRequiredMinor(), out,
-                out.coLending() == null ? st.coLending() : out.coLending().state()));
+        Workflow.continueAsNew(new State(out.npaSince(), Map.copyOf(promises), out.provisionRequiredMinor(), out, coLending));
     }
+
+    /**
+     * ADR-025: each partner's payable (carried plus today's net) is paid out of escrow as a transfer through cmd-svc (the
+     * payment saga, with its own payment record, fraud and rate checks; one per partner and day, its Idempotency-Key a
+     * UUIDv7 derived from the workflow clock); a completed transfer is booked in Fineract and clears the carry. A
+     * rejected or compensated transfer, a negative balance or a partner without settlement accounts carries to the
+     * next day.
+     */
+    private CoLendingRun.State settle(CoLendingRun.State s, Map<String, Long> today, LocalDate date) {
+        Map<String, Long> due = new java.util.TreeMap<>(s.unsettled());
+        today.forEach((k, v) -> due.merge(k, v, Long::sum));
+        due.values().removeIf(v -> v == 0);
+        for (String partner : due.entrySet().stream().filter(e -> e.getValue() > 0).map(Map.Entry::getKey).toList()) {
+            long amount = due.get(partner);
+            String reference = "COLEND-SETTLE-" + partner + "-" + date;
+            String key = dev.difme.core.common.Uuid7.derived(java.time.Instant.ofEpochMilli(Workflow.currentTimeMillis()), reference.hashCode()).toString();
+            Payout p = settlement.pay(key, partner, amount, reference);
+            if (p == null || p.paymentId() == null) continue;           // no settlement accounts, or rejected: carried
+            String status = p.status();
+            for (int i = 0; i < 120 && !DONE.contains(String.valueOf(status)); i++) {
+                Workflow.sleep(Duration.ofSeconds(30));
+                status = settlement.status(p.paymentId());
+            }
+            if (!"COMPLETED".equals(status)) continue;
+            settlement.book(partner, amount, date.toString(), reference, p.paymentId());
+            due.remove(partner);
+        }
+        return s.withUnsettled(due);
+    }
+
+    static final java.util.Set<String> DONE = java.util.Set.of("COMPLETED", "COMPENSATED", "REJECTED");
 
     @Override
     public void promise(String loanId, long amountMinor, String byDate) {

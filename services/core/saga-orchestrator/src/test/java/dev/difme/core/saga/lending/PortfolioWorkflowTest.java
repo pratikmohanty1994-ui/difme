@@ -41,4 +41,52 @@ class PortfolioWorkflowTest {
             env.close();
         }
     }
+
+    /** ADR-025: the partner payable is paid out of escrow through cmd-svc, booked when completed; the rest carries. */
+    @Test
+    void paysThePartnerPayableOutOfEscrowAndCarriesTheRest() throws Exception {
+        TestWorkflowEnvironment env = TestWorkflowEnvironment.newInstance();
+        List<PortfolioWorkflow.State> seen = new CopyOnWriteArrayList<>();
+        List<String> calls = new CopyOnWriteArrayList<>();
+        try {
+            var w = env.newWorker(PortfolioWorkflow.TASK_QUEUE);
+            w.registerWorkflowImplementationTypes(PortfolioWorkflowImpl.class);
+            w.registerActivitiesImplementations((PortfolioWorkflow.Activities) (date, s) -> {
+                seen.add(s);
+                var out = new PortfolioRun(LendingTest.P).run(new PortfolioRun.Input(List.of(), s.npaSince(), s.promises(), s.provisionHeldMinor()),
+                        java.time.LocalDate.parse(date));
+                // day 1: bank-a is owed 7,000 and bank-b 3,000; day 2: bank-a 1,000 more
+                java.util.Map<String, Long> payable = seen.size() == 1 ? java.util.Map.of("bank-a", 7_000L, "bank-b", 3_000L) : java.util.Map.of("bank-a", 1_000L);
+                return out.with(new CoLendingRun.Result(List.of(), s.coLending(), payable));
+            }, new PortfolioWorkflow.Settlement() {
+                public PortfolioWorkflow.Payout pay(String key, String partner, long amount, String reference) {
+                    assertTrue(dev.difme.core.common.Uuid7.isValid(key), key);
+                    calls.add("pay " + partner + " " + amount);
+                    return partner.equals("bank-a") ? new PortfolioWorkflow.Payout("pay-" + amount, "ACCEPTED") : null;   // bank-b: no accounts
+                }
+
+                public String status(String paymentId) {
+                    calls.add("status " + paymentId);
+                    return "COMPLETED";
+                }
+
+                public String book(String partner, long amount, String date, String reference, String paymentId) {
+                    calls.add("book " + partner + " " + amount + " " + paymentId);
+                    return reference;
+                }
+            });
+            env.start();
+            var wf = env.getWorkflowClient().newWorkflowStub(PortfolioWorkflow.class,
+                    WorkflowOptions.newBuilder().setTaskQueue(PortfolioWorkflow.TASK_QUEUE).setWorkflowId(PortfolioWorkflow.ID + "-settle").build());
+            WorkflowClient.start(wf::run, (PortfolioWorkflow.State) null);
+            env.sleep(Duration.ofDays(2).plusHours(2));
+            assertTrue(seen.size() >= 3, "ran three days");
+            assertEquals(java.util.Map.of("bank-b", 3_000L), seen.get(1).coLending().unsettled(), "bank-a paid, bank-b carried");
+            assertEquals(java.util.Map.of("bank-b", 3_000L), seen.get(2).coLending().unsettled(), "carried again (nothing new for bank-b)");
+            assertTrue(calls.containsAll(List.of("pay bank-a 7000", "status pay-7000", "book bank-a 7000 pay-7000", "pay bank-b 3000",
+                    "pay bank-a 1000", "book bank-a 1000 pay-1000")), calls.toString());
+        } finally {
+            env.close();
+        }
+    }
 }

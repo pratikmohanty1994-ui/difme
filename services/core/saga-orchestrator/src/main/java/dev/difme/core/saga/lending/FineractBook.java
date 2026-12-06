@@ -101,6 +101,15 @@ public final class FineractBook {
                 Math.abs(amountMinor), currency, today, reference, comment);
     }
 
+    /**
+     * A partner's payable paid out of escrow (ADR-025): payable → escrow bank; null when the GLs are not configured.
+     */
+    public String postPartnerSettlement(long amountMinor, String currency, LocalDate today, String reference, String comment)
+            throws IOException, InterruptedException {
+        if (amountMinor <= 0 || gl.partnerPayable() == 0 || gl.escrowBank() == 0) return null;
+        return journal(gl.partnerPayable(), gl.escrowBank(), amountMinor, currency, today, reference, comment);
+    }
+
     /** References of the manual journal entries posted today on a GL: a retried run skips what it already posted. */
     public java.util.Set<String> postedToday(long glAccountId, LocalDate today) throws IOException, InterruptedException {
         java.util.Set<String> out = new java.util.HashSet<>();

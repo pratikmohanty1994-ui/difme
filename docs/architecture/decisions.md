@@ -531,7 +531,16 @@ the owner's rule that keys live only in the emulated TEE. card-issuer uses it wh
   when Fineract reverses the repayment (`CoLendingRun`; state: a watermark per loan, as Fineract's transaction ids only
   grow). GL accounts are found by code (`glCodes`), made with the partner fund and the journal permissions by the
   `fineract-service-users` job; a retried run checks the day's journal references first, for the provision too. Tests:
-  `CoLendingRunTest`. Not yet: escrow settlement (paying the payable out to the partner through the rails), and the
+  `CoLendingRunTest`. Escrow settlement built 2026-12-06: after the day's postings the workflow pays each partner's
+  payable (carried balance plus the day's net) out of escrow as a transfer through cmd-svc `POST /v1/transfers` (the
+  payment saga, with its own payment record and checks; Idempotency-Key a UUIDv7 derived from the workflow clock;
+  accounts per partner in `coLending.settlement`), waits for qry-svc to show it COMPLETED, then books it in Fineract
+  from the payable to the escrow bank account (`DIFME-CLM-ESCROW`, reference `COLEND-SETTLE-<partner>-<date>`, checked
+  before posting). A rejected or compensated transfer, a net reversal or a partner without accounts carries to the next
+  day (`CoLendingRun.State.unsettled`). The change is behind a workflow version marker (`co-lending-settlement`). Tests:
+  `PortfolioWorkflowTest.paysThePartnerPayableOutOfEscrowAndCarriesTheRest`,
+  `CoLendingRunTest.aCompletedPayoutIsBookedOnceFromThePayableToTheEscrowBank`. The shipped policy names no
+  settlement accounts yet (ledger accounts for the escrow and bank-a are to be provisioned on the cluster). Not yet: the
   watermarks move to a table if the book outgrows a Temporal payload (about 2 MB, tens of thousands of co-lent loans). A review of the Mifos / Fineract repositories for reuse (`docs/architecture/mifos-reuse.md`,
   2026-12-05) found most of the remaining work already in our vendored Fineract: delinquency ranges and COB
   classification, charge-off with reasons, re-age / reschedule, loan originators and funds for co-lending partners,

@@ -34,6 +34,25 @@ public interface PortfolioWorkflow {
 
     @QueryMethod PortfolioRun.Output last();
 
+    /** A transfer submitted to cmd-svc: its payment id (null when not submitted) and status. */
+    record Payout(String paymentId, String status) {}
+
+    /** Pays each co-lending partner's payable out of escrow (ADR-025). */
+    @ActivityInterface
+    interface Settlement {
+        /**
+         * Submits the transfer (escrow → partner, the partner's settlement accounts in the lending policy) to cmd-svc;
+         * null when the partner has no settlement accounts or cmd-svc rejects it.
+         */
+        Payout pay(String idempotencyKey, String partner, long amountMinor, String reference);
+
+        /** The payment's status from qry-svc (null while it is not projected yet). */
+        String status(String paymentId);
+
+        /** Books a completed pay-out in Fineract (payable → escrow bank). Idempotent per reference. */
+        String book(String partner, long amountMinor, String date, String reference, String paymentId);
+    }
+
     @ActivityInterface
     interface Activities {
         /** Runs the day: read the book, classify, post the delta. Idempotent per date (the journal reference is the date). */

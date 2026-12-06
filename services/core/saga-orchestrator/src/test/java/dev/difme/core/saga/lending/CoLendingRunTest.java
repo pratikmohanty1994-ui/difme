@@ -26,7 +26,7 @@ class CoLendingRunTest {
         var p = LendingTest.P;
         assertEquals(BANK, p.coLending().partners().get("BANK-A-CLM"));
         var r = p.resolved(Map.of("DIFME-PROV-EXP", 7L, "DIFME-PROV-RES", 8L, "DIFME-CLM-CLEAR", 9L));
-        assertEquals(new LendingPolicy.Gl(7, 8, 1, 9, 0), r.gl(), "a code Fineract lacks stays 0: nothing is posted there");
+        assertEquals(new LendingPolicy.Gl(7, 8, 1, 9, 0, 0), r.gl(), "a code Fineract lacks stays 0: nothing is posted there");
         assertEquals(41, P.resolved(Map.of("DIFME-PROV-EXP", 7L)).gl().provisionExpense(), "an id in the policy wins");
     }
 
@@ -105,5 +105,35 @@ class CoLendingRunTest {
         assertEquals(1, retry.coLending().postings().size());
         assertEquals(before, bodies.size(), "a retry of the same day posts neither the provision nor the share twice");
         assertEquals(Set.of(), Set.copyOf(retry.coLending().state().reversed()));
+    }
+
+    /** ADR-025: a completed pay-out is booked payable → escrow bank once; a partner without accounts is not paid. */
+    @Test
+    void aCompletedPayoutIsBookedOnceFromThePayableToTheEscrowBank() throws Exception {
+        var p = new LendingPolicy(P.irac(), new LendingPolicy.CoLendingRules(P.coLending().minOriginatorShareBps(), P.coLending().partners(),
+                Map.of("bank-a", new LendingPolicy.PartnerSettlement("0190b3a2-0000-7000-8000-000000000001", "0190b3a2-0000-7000-8000-000000000002", "BANKA"))),
+                P.collections(), new LendingPolicy.Gl(41, 42, 1, 51, 52, 53));
+        var bodies = new ArrayList<JsonNode>();
+        var postedRefs = new ArrayList<String>();
+        FineractBook.Api api = (m, path, body) -> {
+            if (path.startsWith("glaccounts")) return LendingPolicy.JSON.readTree("[]");
+            if (path.startsWith("journalentries?")) {
+                var page = LendingPolicy.JSON.createObjectNode();
+                var items = page.putArray("pageItems");
+                postedRefs.forEach(r -> items.addObject().put("referenceNumber", r));
+                return page;
+            }
+            bodies.add(body);
+            postedRefs.add(body.path("referenceNumber").asText());
+            return LendingPolicy.JSON.readTree("{\"transactionId\":\"J" + bodies.size() + "\"}");
+        };
+        var act = new PortfolioActivities(p, api, "INR");
+        assertNull(act.pay("0190b3a2-0000-7000-8000-000000000003", "bank-z", 100, "COLEND-SETTLE-bank-z-" + TODAY), "no settlement accounts");
+        act.book("bank-a", 87_200, TODAY.toString(), "COLEND-SETTLE-bank-a-" + TODAY, "pay-1");
+        act.book("bank-a", 87_200, TODAY.toString(), "COLEND-SETTLE-bank-a-" + TODAY, "pay-1");   // the activity retried
+        assertEquals(1, bodies.size(), "booked once");
+        assertEquals(52, bodies.get(0).path("debits").get(0).path("glAccountId").asLong(), "out of the partner payable");
+        assertEquals(53, bodies.get(0).path("credits").get(0).path("glAccountId").asLong(), "out of the escrow bank account");
+        assertEquals("872.00", bodies.get(0).path("credits").get(0).path("amount").asText());
     }
 }

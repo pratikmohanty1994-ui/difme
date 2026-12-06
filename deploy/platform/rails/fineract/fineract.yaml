@@ -172,6 +172,7 @@ spec:
               gl DIFME-PROV-RES 2 "Loan loss provision reserve"
               gl DIFME-CLM-CLEAR 1 "Co-lending collections clearing"
               gl DIFME-CLM-PAYABLE 2 "Co-lending partner payable"
+              gl DIFME-CLM-ESCROW 1 "Escrow bank account (co-lending pay-outs)"
               # one fund per co-lending partner: a co-lent loan carries its partner's fund (lending-policy.json partners)
               [ -n "$(id_of "$(api "$FINERACT/api/v1/funds")" name "BANK-A-CLM")" ] \
                 || { api -X POST "$FINERACT/api/v1/funds" -d '{"name":"BANK-A-CLM","externalId":"bank-a"}' >/dev/null && echo "fund BANK-A-CLM created"; }

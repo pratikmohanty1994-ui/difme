@@ -5,7 +5,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 /** The run against Fineract. */
-public final class PortfolioActivities implements PortfolioWorkflow.Activities {
+public final class PortfolioActivities implements PortfolioWorkflow.Activities, PortfolioWorkflow.Settlement {
     private final LendingPolicy configured;
     private final FineractBook.Api api;
     private final String currency;
@@ -60,4 +60,64 @@ public final class PortfolioActivities implements PortfolioWorkflow.Activities {
         return r;
     }
 
+
+    private final java.net.http.HttpClient http = java.net.http.HttpClient.newBuilder().connectTimeout(java.time.Duration.ofSeconds(5)).build();
+    private final String cmdUrl = System.getenv().getOrDefault("CMD_SVC_URL", "http://quarkus-cmd-svc.core-platform.svc:8080");
+    private final String qryUrl = System.getenv().getOrDefault("QRY_SVC_URL", "http://quarkus-qry-svc.core-platform.svc:8081");
+
+    @Override
+    public PortfolioWorkflow.Payout pay(String idempotencyKey, String partner, long amountMinor, String reference) {
+        LendingPolicy.PartnerSettlement a = configured.coLending().settlement().get(partner);
+        if (a == null) return null;
+        var body = LendingPolicy.JSON.createObjectNode().put("debitAccountId", a.escrowAccountId()).put("creditAccountId", a.partnerAccountId())
+                .put("channel", "co-lending-settlement").put("targetBank", a.targetBank());
+        body.putObject("amount").put("amountMinor", amountMinor).put("currency", currency);
+        try {
+            var r = http.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(cmdUrl + "/v1/transfers")).timeout(java.time.Duration.ofSeconds(10))
+                    .header("Content-Type", "application/json").header("Idempotency-Key", idempotencyKey)
+                    .POST(java.net.http.HttpRequest.BodyPublishers.ofString(body.toString())).build(), java.net.http.HttpResponse.BodyHandlers.ofString());
+            if (r.statusCode() == 422) return null;                                     // rejected (fraud, limits): carried
+            if (r.statusCode() != 202) throw new IllegalStateException("cmd-svc transfer " + reference + ": HTTP " + r.statusCode());   // retried
+            var n = LendingPolicy.JSON.readTree(r.body());
+            return new PortfolioWorkflow.Payout(n.path("paymentId").asText(null), n.path("status").asText(null));
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("cmd-svc transfer " + reference + ": " + e.getMessage(), e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Override
+    public String status(String paymentId) {
+        try {
+            var r = http.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(qryUrl + "/v1/payments/" + paymentId)).timeout(java.time.Duration.ofSeconds(10))
+                    .GET().build(), java.net.http.HttpResponse.BodyHandlers.ofString());
+            if (r.statusCode() == 404) return null;
+            if (r.statusCode() != 200) throw new IllegalStateException("qry-svc payment " + paymentId + ": HTTP " + r.statusCode());
+            return LendingPolicy.JSON.readTree(r.body()).path("status").asText(null);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("qry-svc payment " + paymentId + ": " + e.getMessage(), e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Override
+    public String book(String partner, long amountMinor, String date, String reference, String paymentId) {
+        LocalDate day = LocalDate.parse(date);
+        try {
+            LendingPolicy p = configured.glCodes().isEmpty() ? configured : configured.resolved(FineractBook.glIds(api));
+            FineractBook b = new FineractBook(api, p.gl());
+            if (b.postedToday(p.gl().partnerPayable(), day).contains(reference)) return reference;   // a retry: already booked
+            return b.postPartnerSettlement(amountMinor, currency, day, reference, "co-lending " + partner + " payable paid out of escrow, payment "
+                    + paymentId);
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException("co-lending settlement booking: " + e.getMessage(), e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
 }
