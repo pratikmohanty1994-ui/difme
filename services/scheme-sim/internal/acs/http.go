@@ -29,7 +29,9 @@ type CMSClient struct {
 }
 
 func NewCMSClient(url string) *CMSClient {
-	return &CMSClient{URL: url, HTTP: &http.Client{Timeout: 2 * time.Second}}
+	// card-issuer looks a PAN up through the card vault's index in its security module; on a loaded node that took
+	// longer than the 2 s this used to allow
+	return &CMSClient{URL: url, HTTP: &http.Client{Timeout: 5 * time.Second}}
 }
 
 func (c *CMSClient) Card(ctx context.Context, pan string) (Card, bool, error) {
@@ -46,7 +48,8 @@ func (c *CMSClient) Card(ctx context.Context, pan string) (Card, bool, error) {
 		return Card{}, false, nil
 	}
 	if r.StatusCode != http.StatusOK {
-		return Card{}, false, fmt.Errorf("CMS: HTTP %d", r.StatusCode)
+		b, _ := io.ReadAll(io.LimitReader(r.Body, 300))
+		return Card{}, false, fmt.Errorf("CMS: HTTP %d %s", r.StatusCode, strings.TrimSpace(string(b)))
 	}
 	var card Card
 	err = json.NewDecoder(r.Body).Decode(&struct {

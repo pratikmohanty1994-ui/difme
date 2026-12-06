@@ -353,6 +353,8 @@ func (a *ACS) Authenticate(ctx context.Context, q AReq) (ARes, error) {
 	c, found, err := a.cards.Card(ctx, q.AcctNumber)
 	switch {
 	case err != nil:
+		// card management unreachable or refusing: say so (every AReq of a cluster run once ended U 09 with no reason logged)
+		slog.Error("3ds: card management", "err", err)
 		return no("U", ReasonSecurity)
 	case !found:
 		return no("N", ReasonNoCardRecord)
