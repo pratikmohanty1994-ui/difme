@@ -66,6 +66,35 @@ def token():
         return "Bearer " + json.loads(r.read())["access_token"]
 
 
+def diagnose_reports(admin):
+    """A report failed through saga-orchestrator: the same report straight from Fineract as loan-origination (its own
+    client and token) and as the admin, and the loan-origination user's roles, so the log says which side refused."""
+    path = "runreports/Aging%20Detail?genericResultSet=false&R_officeId=1"
+    cid, cs = secret("core-platform", "loan-origination-oauth", "FINERACT_CLIENT_ID"), secret("core-platform", "loan-origination-oauth", "FINERACT_CLIENT_SECRET")
+    try:
+        form = urllib.parse.urlencode({"grant_type": "client_credentials", "client_id": cid, "client_secret": cs}).encode()
+        req = urllib.request.Request(f"http://127.0.0.1:{KEYCLOAK}/realms/difme/protocol/openid-connect/token", data=form,
+                                     headers={"Content-Type": "application/x-www-form-urlencoded"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            tok = json.loads(r.read())["access_token"]
+        claims = json.loads(base64.urlsafe_b64decode(tok.split(".")[1] + "==="))
+        print(f"    loan-origination token: fineract_user={claims.get('fineract_user')} iss={claims.get('iss')} azp={claims.get('azp')}")
+        code, body = call("GET", f"http://127.0.0.1:{FINERACT}/fineract-provider/api/v1/{path}",
+                          headers={"Authorization": "Bearer " + tok, "Fineract-Platform-TenantId": "default"})
+        print(f"    Aging Detail as loan-origination -> {code} {str(body)[:200] if code != 200 else 'ok'}")
+    except Exception as e:  # noqa: BLE001 - diagnostics only
+        print(f"    loan-origination token: {e}")
+    code, body = admin(path)
+    print(f"    Aging Detail as admin -> {code} {str(body)[:200] if code != 200 else 'ok'}")
+    code, users = admin("users")
+    lo = next((u for u in users if u.get("username") == "loan-origination"), None) if code == 200 and isinstance(users, list) else None
+    print(f"    Fineract user loan-origination: {'missing' if not lo else [r.get('name') for r in lo.get('selectedRoles', [])]}")
+    log = kubectl("-n", "rails", "logs", "job/fineract-service-users", "--tail=200")
+    for line in log.splitlines():
+        if "loan-origination" in line or "refused" in line:
+            print(f"    setup job: {line[:300]}")
+
+
 def main():
     errors = []
     pfs = [forward("rails", "svc/fineract", FINERACT, 8080), forward("security", "svc/keycloak", KEYCLOAK, 8080),
@@ -94,6 +123,11 @@ def main():
             pen = [c for c in (p.get("charges") or [])] if code == 200 and isinstance(p, dict) else []
             pen = [c for c in pen if c.get("name") == "DIFME penal charge" and c.get("penalty")]
             print(f"  lending: penal charge on the product: {[(c.get('name'), c.get('amount'), (c.get('chargeTimeType') or {}).get('code')) for c in pen]}")
+            if not pen:   # say which currencies Fineract compared (it refused the charge for a currency mismatch once)
+                cc, charges = f("charges")
+                ours = [(c.get("id"), (c.get("currency") or {}).get("code")) for c in charges if c.get("name") == "DIFME penal charge"] \
+                    if cc == 200 and isinstance(charges, list) else charges
+                print(f"    product currency {(p.get('currency') or {}).get('code') if isinstance(p, dict) else p}, penal charge(s) {ours}")
             if not pen or (pen[0].get("chargeTimeType") or {}).get("id") != 9:
                 errors.append("penal charge (overdue instalment) not on DIFME term loan")
 
@@ -131,6 +165,8 @@ def main():
                   f"{len(t.get('rows', [])) if isinstance(t, dict) else 0} rows")
             if code != 200 or not isinstance(t, dict) or not t.get("columns"):
                 errors.append(f"report {r}: HTTP {code} {str(t)[:160]}")
+        if any(e.startswith("report ") for e in errors):
+            diagnose_reports(f)
         code, _ = s("/v1/lending/reports/nope")
         if code != 404:
             errors.append(f"unknown report: HTTP {code}, expected 404")

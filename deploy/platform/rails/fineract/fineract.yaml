@@ -137,9 +137,11 @@ spec:
                 # Only ever used through Keycloak: the password is random and thrown away.
                 # Fineract's policy: 12-50 chars, upper, lower, digit, symbol, no character twice in a row (tr -s squeezes repeats).
                 pw="Dx#$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n' | tr -s '0-9a-f')Q7"
-                api -X POST "$FINERACT/api/v1/users" -d "{\"username\":\"$1\",\"firstname\":\"service\",\"lastname\":\"$1\",\"officeId\":1,\
-              \"roles\":[$2],\"sendPasswordToEmail\":false,\"password\":\"$pw\",\"repeatPassword\":\"$pw\"}" >/dev/null
-                echo "user $1 created"
+                # curl -f would hide Fineract's reason: keep the body, and only say "created" when it was
+                out=$(curl -s -w ' HTTP %{http_code}' -X POST -H "Authorization: Bearer $TOKEN" -H 'Fineract-Platform-TenantId: default' \
+                  -H 'Content-Type: application/json' "$FINERACT/api/v1/users" -d "{\"username\":\"$1\",\"firstname\":\"service\",\"lastname\":\"$1\",\"officeId\":1,\
+              \"roles\":[$2],\"sendPasswordToEmail\":false,\"password\":\"$pw\",\"repeatPassword\":\"$pw\"}")
+                case "$out" in *"HTTP 200") echo "user $1 created (role $2)";; *) echo "user $1 refused: ${out:0:400}";; esac
               }
 
               hub=$(role "Payment hub" "Mifos payment hub connector (ph-ee-ams)" \
@@ -173,13 +175,22 @@ spec:
               # ADR-025 penal charge (RBI penal charges, 2023: a charge on the overdue instalment, not penal interest, never
               # capitalised): 2% of the overdue amount, once per overdue instalment, applied by Loan COB's
               # APPLY_CHARGE_TO_OVERDUE_LOANS step after a 3-day grace (global configuration penalty-wait-period)
+              # Fineract attaches a charge only in the product's own currency (it refused once with "Charge and Loan Product
+              # must have the same currency"): the charge is made, or moved, in the currency the product actually has
+              dtl=$(id_of "$(api "$FINERACT/api/v1/loanproducts")" name "DIFME term loan")
+              cur=$( [ -z "$dtl" ] || api "$FINERACT/api/v1/loanproducts/$dtl" | grep -o '"currency":{"code":"[A-Z]*"' | head -1 | sed 's/.*"\([A-Z]*\)"$/\1/')
+              cur=${cur:-INR}
               pc=$(id_of "$(api "$FINERACT/api/v1/charges")" name "DIFME penal charge")
               [ -n "$pc" ] || { out=$(curl -s -X POST -H "Authorization: Bearer $TOKEN" -H 'Fineract-Platform-TenantId: default' -H 'Content-Type: application/json' \
-                "$FINERACT/api/v1/charges" -d '{"name":"DIFME penal charge","chargeAppliesTo":1,"currencyCode":"INR",
-              "amount":2,"chargeTimeType":9,"chargeCalculationType":2,"chargePaymentMode":0,"penalty":true,"active":true,"locale":"en"}');
+                "$FINERACT/api/v1/charges" -d "{\"name\":\"DIFME penal charge\",\"chargeAppliesTo\":1,\"currencyCode\":\"$cur\",
+              \"amount\":2,\"chargeTimeType\":9,\"chargeCalculationType\":2,\"chargePaymentMode\":0,\"penalty\":true,\"active\":true,\"locale\":\"en\"}");
                 pc=$(printf '%s' "$out" | sed -n 's/.*"resourceId":\([0-9]*\).*/\1/p'); [ -n "$pc" ] || echo "penal charge refused: ${out:0:600}"; }
-              dtl=$(id_of "$(api "$FINERACT/api/v1/loanproducts")" name "DIFME term loan")
-              echo "penal charge ${pc:-not created}, term loan product ${dtl:-missing}"
+              ccur=$( [ -z "$pc" ] || api "$FINERACT/api/v1/charges/$pc" | grep -o '"currency":{"code":"[A-Z]*"' | head -1 | sed 's/.*"\([A-Z]*\)"$/\1/')
+              if [ -n "$pc" ] && [ "$ccur" != "$cur" ]; then
+                echo "penal charge currency ${ccur:-unknown}, product currency $cur: moving the charge"
+                api -X PUT "$FINERACT/api/v1/charges/$pc" -d "{\"currencyCode\":\"$cur\",\"locale\":\"en\"}" >/dev/null || echo "penal charge currency not changed"
+              fi
+              echo "penal charge ${pc:-not created} (${ccur:-?}), term loan product ${dtl:-missing} ($cur)"
               # curl -f hides Fineract's error body: this call keeps it, so a refusal says why
               [ -z "$pc" ] || [ -z "$dtl" ] || { out=$(curl -s -w ' HTTP %{http_code}' -X PUT -H "Authorization: Bearer $TOKEN" -H 'Fineract-Platform-TenantId: default' \
                 -H 'Content-Type: application/json' "$FINERACT/api/v1/loanproducts/$dtl" -d "{\"charges\":[{\"id\":$pc}],\"locale\":\"en\"}");
