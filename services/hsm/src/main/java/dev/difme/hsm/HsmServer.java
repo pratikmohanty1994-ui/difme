@@ -402,6 +402,8 @@ public final class HsmServer {
                 if (in.getOrDefault("key", "acs-sign").startsWith("shop-")) throw new IllegalArgumentException("the shop's key only through /v1/shop/decrypt");
                 out.put("signature", ISOUtil.hexString(hsm.signPs256(keys.rsa(in.getOrDefault("key", "acs-sign")), h(in, "data"))));
             }
+            // ES256 with an EC P-256 signing key (bootstrap type EC): issuers whose credential format fixes ES256 (ADR-034)
+            case "/v1/sign/es256" -> out.put("signature", ISOUtil.hexString(hsm.signEs256(keys.rsa(in.get("key")), h(in, "data"))));
             // ADR-030: the card network's signature on agent credentials (PS256, key vic-sign); only the scheme simulator
             // reaches this path (AuthorizationPolicy hsm-callers), so no other card caller can sign as the network
             case "/v1/vic/sign" -> out.put("signature", ISOUtil.hexString(hsm.signPs256(keys.rsa("vic-sign"), h(in, "data"))));

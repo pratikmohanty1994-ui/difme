@@ -229,6 +229,42 @@ public class DifmeSecurityModule extends JCESecurityModule {
         }
     }
 
+    /**
+     * A new EC P-256 signing key (ES256) as a TR-31 D block ("S0", algorithm E, PKCS#8 inside) plus its self-signed
+     * certificate (DER): credential issuers whose format fixes ES256 (the UIDAI sandbox's Aadhaar SD-JWT, ADR-034).
+     */
+    public String[] generateEcSigningKey(String commonName) throws SMException {
+        try {
+            java.security.KeyPairGenerator g = java.security.KeyPairGenerator.getInstance("EC");
+            g.initialize(new java.security.spec.ECGenParameterSpec("secp256r1"));
+            java.security.KeyPair kp = g.generateKeyPair();
+            byte[] cert = SelfSigned.certificate(kp, commonName);
+            return new String[] {Tr31.wrap(kbpk(), "D0000S0EN00E0000", kp.getPrivate().getEncoded()), java.util.Base64.getEncoder().encodeToString(cert)};
+        } catch (java.security.GeneralSecurityException e) {
+            throw new SMException(e);
+        }
+    }
+
+    /** ES256 (JWS form: 64-byte R||S) with an EC P-256 signing key block from {@link #generateEcSigningKey}. */
+    public byte[] signEs256(String ecKeyBlock, byte[] data) throws SMException {
+        Tr31.Unwrapped u;
+        try {
+            u = Tr31.unwrap(kbpk(), ecKeyBlock);
+        } catch (IllegalArgumentException e) {
+            throw new SMException(e.getMessage());
+        }
+        if (!u.header().substring(5, 7).equals("S0") || u.header().charAt(7) != 'E') throw new SMException("not an EC signing key");
+        try {
+            java.security.PrivateKey k = java.security.KeyFactory.getInstance("EC").generatePrivate(new java.security.spec.PKCS8EncodedKeySpec(u.key()));
+            java.security.Signature sig = java.security.Signature.getInstance("SHA256withECDSAinP1363Format");
+            sig.initSign(k);
+            sig.update(data);
+            return sig.sign();
+        } catch (java.security.GeneralSecurityException e) {
+            throw new SMException(e);
+        }
+    }
+
     /** A new RSA-3072 CA key ("S0" block, as signing keys) plus its self-signed CA certificate: the card scheme's root. */
     public String[] generateRsaCaKey(String commonName) throws SMException {
         try {

@@ -23,6 +23,14 @@ public class Idempotency {
     @Inject Db db;
 
     public Response run(String key, String op, String body, Supplier<Response> action) {
+        return run(key, op, body, action, java.util.function.UnaryOperator.identity());
+    }
+
+    /**
+     * As {@link #run(String, String, String, Supplier)}, keeping {@code keep(response)} instead of the response: the
+     * OVSE keeps its answer without the disclosed claims, which live only under the consent (sealed, deletable).
+     */
+    public Response run(String key, String op, String body, Supplier<Response> action, java.util.function.UnaryOperator<String> keep) {
         if (key == null || !key.matches(UUID7)) return Problems.of(400, "Idempotency-Key: a UUIDv7 is required");
         String hash = B64.sha256b64(B64.enc(body == null ? "" : body));
         Response kept = db.tx(c -> {
@@ -46,7 +54,7 @@ public class Idempotency {
                 p.setString(2, op);
                 p.setString(3, hash);
                 p.setInt(4, r.getStatus());
-                p.setString(5, entity);
+                p.setString(5, r.getStatus() < 300 ? keep.apply(entity) : entity);
                 p.setLong(6, System.currentTimeMillis() / 1000);
                 p.executeUpdate();
             } catch (SQLException e) {

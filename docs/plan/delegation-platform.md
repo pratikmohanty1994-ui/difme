@@ -166,7 +166,7 @@ Each step: build → unit tests → local checks → commit → (push when allow
 - Tests mirror the mutants: cached status, no per-tx cap, no cumulative cap, deep chain, stranger acts → each refused.
 - Done when: `mvn -o test` green; OpenAPI served routes match `api/openapi/vc-mandate.openapi.yaml`.
 
-**1.5 UIDAI sandbox + OVSE verifier + Aadhaar guard**
+**1.5 UIDAI sandbox + OVSE verifier + Aadhaar guard** — done 2026-12-06 (see ADR-034 "As built (Phase 1.5)")
 - **First read** UIDAI's Aadhaar SD-JWT spec, Aadhaar mDoc spec and the OVSE Playbook (URLs in §10); write down the
   claim names, `vct`, status endpoint and error codes they publish, in ADR-034.
 - `uidai/` deterministic mock issuer (keys in the hsm), status endpoint, published error codes; unpublished behaviour

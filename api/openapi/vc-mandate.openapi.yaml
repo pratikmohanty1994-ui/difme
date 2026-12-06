@@ -15,6 +15,7 @@ tags:
   - { name: status, description: Token Status List }
   - { name: mandates, description: "Open and closed mandates, eSign, kill switch" }
   - { name: ovse, description: Offline verification of Aadhaar VCs }
+  - { name: uidai-sandbox, description: "UIDAI sandbox: a simulated Aadhaar credential issuer for CI and the cluster (not UIDAI)" }
 paths:
   /.well-known/openid-credential-issuer:
     get:
@@ -206,6 +207,65 @@ paths:
       responses:
         "200": { description: Deleted, content: { application/json: { schema: { $ref: "#/components/schemas/DeletionReceipt" } } } }
         "404": { $ref: "#/components/responses/Problem" }
+  /uidai-sandbox/.well-known/jwks.json:
+    get:
+      tags: [uidai-sandbox]
+      operationId: sandboxJwks
+      summary: The UIDAI sandbox issuer's ES256 key (simulated; difme.uidai.sandbox.enabled, 404 otherwise)
+      responses:
+        "200": { description: JWKS, content: { application/json: { schema: { type: object, required: [keys], properties: { keys: { type: array, items: { type: object } } } } } } }
+        "404": { $ref: "#/components/responses/Problem" }
+  /uidai-sandbox/v1/credentials:
+    post:
+      tags: [uidai-sandbox]
+      operationId: sandboxIssue
+      summary: Issue an Aadhaar credential to a sandbox resident (simulated; UIDAI issues through its Aadhaar App)
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [resident, format, holder_jwk]
+              properties:
+                resident: { type: string, pattern: "^sbx-[a-z]+$" }
+                format: { enum: [dc+sd-jwt, mso_mdoc] }
+                holder_jwk: { type: object, description: EC P-256 public JWK (UIDAI lists EC P-256 only) }
+      responses:
+        "201":
+          description: Issued
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [credential_id, format, credential, simulated]
+                properties: { credential_id: { type: string, format: uuid }, format: { type: string }, credential: { type: string }, simulated: { const: true } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /uidai-sandbox/credentials/status/{credentialId}:
+    get:
+      tags: [uidai-sandbox]
+      operationId: sandboxStatus
+      summary: "A credential's status as UIDAI's status URL shape: active, suspended or revoked (answer format simulated: an ES256 JWS, typ uidai-status+jwt)"
+      parameters: [{ name: credentialId, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200": { description: Signed status, content: { application/jwt: { schema: { type: string } } } }
+        "404": { $ref: "#/components/responses/Problem" }
+  /uidai-sandbox/v1/credentials/{credentialId}/status:
+    post:
+      tags: [uidai-sandbox]
+      operationId: sandboxSetStatus
+      summary: The sandbox operator changes a credential's status (revoked is final)
+      parameters: [{ name: credentialId, in: path, required: true, schema: { type: string } }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [status], properties: { status: { enum: [active, suspended, revoked] } } } } }
+      responses:
+        "204": { description: Changed }
+        "400": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
 components:
   securitySchemes:
     oauth2:
@@ -347,7 +407,9 @@ components:
           additionalProperties: { not: { type: string, pattern: "(^|[^0-9])[2-9][0-9]{3}[ -]?[0-9]{4}[ -]?[0-9]{4}([^0-9]|$)" } }
         subject_digest: { type: string, description: salted digest; stable per OVSE, not across OVSEs }
         consent_receipt_id: { $ref: "#/components/schemas/Uuid7" }
+        consent_receipt: { type: string, description: "JWS (typ consent-receipt+jwt, PS256, the platform key): purpose, claim names (never values), subject_digest, retain_until" }
         simulated: { type: boolean, description: true when served by the UIDAI sandbox }
+        replayed: { type: boolean, description: "a repeated Idempotency-Key: the claims are not kept outside the consent, so a replay carries none" }
     DeletionReceipt:
       type: object
       required: [receipt_id, deleted_at, jws]

@@ -212,7 +212,7 @@ public final class KeyRelease {
         }
     }
 
-    /** Generates the bootstrap key list: "label=TYPE;…", TYPE a jPOS key type, AES/&lt;usage&gt;, RSA (signing key + certificate), RSA-ENC (encryption key + public key) or RSA-EMV/&lt;bits&gt; (EMV issuer key + public key). */
+    /** Generates the bootstrap key list: "label=TYPE;…", TYPE a jPOS key type, AES/&lt;usage&gt;, RSA (signing key + certificate), RSA-ENC (encryption key + public key), EC (P-256 signing key + certificate) or RSA-EMV/&lt;bits&gt; (EMV issuer key + public key). */
     static HsmServer.KeyStore generate(SecurityModule hsm, String spec) throws SMException {
         HsmServer.KeyStore ks = new HsmServer.KeyStore();
         for (String e : spec.split(";")) {
@@ -226,6 +226,9 @@ public final class KeyRelease {
                 ks.putRsa(lt[0], kp[0], kp[1]);
             } else if (lt[1].equals("RSA-CA")) { // a CA key: self-signed CA certificate (the card scheme's root)
                 String[] kc = hsm.generateRsaCaKey("DIFME Card Scheme Root CA");
+                ks.putRsa(lt[0], kc[0], kc[1]);
+            } else if (lt[1].equals("EC")) { // EC P-256 signing key (ES256) + self-signed certificate
+                String[] kc = hsm.generateEcSigningKey("DIFME " + lt[0] + " (dev)");
                 ks.putRsa(lt[0], kc[0], kc[1]);
             } else if (lt[1].equals("RSA")) {
                 String[] kc = hsm.generateRsaSigningKey("DIFME " + lt[0] + " (dev)");

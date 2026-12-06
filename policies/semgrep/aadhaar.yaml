@@ -1,0 +1,40 @@
+# ADR-034 §8: no DIFME service, topic, table, log or agent prompt holds a 12-digit Aadhaar number. Hard merge blocker
+# in CI (core-services: semgrep over services/). Runtime holds the same line: AadhaarGuard in vc-mandate-svc and the
+# noAadhaarNumber pattern in api/jsonschema/defs.v1.json. Test directories are outside the scan (Semgrep's default
+# ignore); tests that need such a number assemble it at run time all the same. Card numbers (4-4-4-4) do not match.
+rules:
+  - id: difme-no-aadhaar-number-literal
+    languages: [generic]
+    severity: ERROR
+    message: "Looks like an Aadhaar number (4-4-4 digits, first 2-9). Use MaskedUID or a salted digest; never a raw number."
+    paths:
+      exclude: ["**/target/**", "**/node_modules/**", "**/api/jsonschema/examples/invalid/**"]
+    pattern-regex: '(?<![0-9])(?<![0-9][ -])[2-9][0-9]{3}([ -])[0-9]{4}\1[0-9]{4}(?![ -]?[0-9])'
+  - id: difme-no-aadhaar-number-near-name
+    languages: [generic]
+    severity: ERROR
+    message: "A 12-digit number next to 'aadhaar': never store, log or send a raw Aadhaar number."
+    paths:
+      exclude: ["**/target/**", "**/node_modules/**", "**/api/jsonschema/examples/invalid/**"]
+    pattern-regex: '(?i)(aadhaar|aadhar)[^\n]{0,40}(?<![0-9])[2-9][0-9]{11}(?![0-9])'
+  - id: difme-no-aadhaar-in-logs
+    languages: [java]
+    severity: ERROR
+    message: "A value named like an Aadhaar number goes to a log. Log the MaskedUID claim or a salted digest instead."
+    patterns:
+      - pattern-either:
+          - pattern: $LOG.$M(..., $ARG, ...)
+          - pattern: System.out.$M(..., $ARG, ...)
+          - pattern: System.err.$M(..., $ARG, ...)
+      - metavariable-regex: { metavariable: $M, regex: '^(trace|debug|info|warn|error|fatal|log|logf|tracef|debugf|infof|warnf|errorf|print|println|printf)$' }
+      - metavariable-regex: { metavariable: $ARG, regex: '(?i)aadhaa?r(?!vc)|\buid\b' }
+  - id: difme-no-aadhaar-in-logs-go
+    languages: [go]
+    severity: ERROR
+    message: "A value named like an Aadhaar number goes to a log. Log the MaskedUID claim or a salted digest instead."
+    patterns:
+      - pattern-either:
+          - pattern: $PKG.$M(..., $ARG, ...)
+      - metavariable-regex: { metavariable: $PKG, regex: '^(log|slog|fmt|logger|l)$' }
+      - metavariable-regex: { metavariable: $M, regex: '^(Print|Printf|Println|Info|Warn|Error|Debug|Fatal|Fatalf|Panicf|InfoContext|WarnContext|ErrorContext)$' }
+      - metavariable-regex: { metavariable: $ARG, regex: '(?i)aadhaa?r|\buid\b' }

@@ -1,6 +1,13 @@
 package dev.difme.vc.api;
 
+import dev.difme.vc.hsm.HsmData;
 import dev.difme.vc.hsm.HsmSigner;
+import dev.difme.vc.ovse.CompositeTrust;
+import dev.difme.vc.ovse.HttpTrust;
+import dev.difme.vc.ovse.IssuerTrust;
+import dev.difme.vc.ovse.Ovse;
+import dev.difme.vc.ovse.SandboxTrust;
+import dev.difme.vc.uidai.Sandbox;
 import dev.difme.vc.mandate.Mandates;
 import dev.difme.vc.schema.Schemas;
 import dev.difme.vc.store.Db;
@@ -37,6 +44,45 @@ public class Wiring {
     /** The issuer's signer (also injected as a plain {@link dev.difme.vc.jose.Signer}). */
     @Produces @Singleton
     HsmSigner signer() { return new HsmSigner(hsmUrl, signingKey); }
+
+    // ---- UIDAI sandbox and OVSE (Phase 1.5, ADR-034 §§7-9) ----
+    @ConfigProperty(name = "difme.uidai.sandbox.enabled", defaultValue = "false") boolean sandboxEnabled;
+    @ConfigProperty(name = "difme.uidai.sandbox.issuer", defaultValue = "https://uidai-sandbox.difme.local") String sandboxIssuer;
+    @ConfigProperty(name = "difme.uidai.sandbox.status-base", defaultValue = "https://uidai-sandbox.difme.local/uidai-sandbox") String sandboxStatusBase;
+    @ConfigProperty(name = "difme.uidai.sandbox.signing-key", defaultValue = "uidai-sandbox") String sandboxKey;
+    @ConfigProperty(name = "difme.ovse.verifier-id", defaultValue = "https://vc.difme.local/ovse") String ovseVerifierId;
+    /** Issuers trusted over HTTP: "iss=jwksUrl" pairs separated by spaces or commas (none by default). */
+    @ConfigProperty(name = "difme.ovse.trusted-issuers") java.util.Optional<String> ovseTrusted;
+    @ConfigProperty(name = "difme.ovse.subject-key", defaultValue = "ovse-subject") String ovseSubjectKey;
+    @ConfigProperty(name = "difme.ovse.claims-key", defaultValue = "ovse-claims") String ovseClaimsKey;
+
+    /** The in-process UIDAI sandbox, or none (CDI needs a bean either way). */
+    public record SandboxRef(Sandbox sandbox) {}
+
+    @Produces @Singleton
+    SandboxRef sandbox(Db db) {
+        if (!sandboxEnabled) return new SandboxRef(null);
+        HsmSigner es = new HsmSigner(hsmUrl, sandboxKey, "ES256");
+        return new SandboxRef(new Sandbox(db, es, es::publicKey, es::certificate, () -> System.currentTimeMillis() / 1000,
+                new Sandbox.Config(sandboxIssuer, sandboxStatusBase)));
+    }
+
+    @Produces @Singleton
+    Ovse ovse(Db db, SandboxRef ref, HsmSigner platform) {
+        java.util.Map<String, String> jwks = new java.util.LinkedHashMap<>();
+        for (String pair : ovseTrusted.orElse("").split("[\\s,]+")) {
+            int eq = pair.indexOf('=');
+            if (eq > 0) jwks.put(pair.substring(0, eq), pair.substring(eq + 1));
+        }
+        IssuerTrust http = new HttpTrust(jwks, java.util.Set.of(sandboxIssuer), 300);
+        IssuerTrust trust = ref.sandbox() == null ? http : new CompositeTrust(new SandboxTrust(ref.sandbox()), http);
+        HsmData data = new HsmData(hsmUrl);
+        Ovse.Keys keys = new Ovse.Keys() {
+            public byte[] subjectMac(byte[] d) { return data.hmac(ovseSubjectKey, d); }
+            public byte[] seal(byte[] pt, byte[] aad) { return data.encrypt(ovseClaimsKey, pt, aad); }
+        };
+        return new Ovse(db, trust, keys, platform, () -> System.currentTimeMillis() / 1000, new Ovse.Config(ovseVerifierId, 60, 300));
+    }
 
     @Produces @Singleton
     SurfaceEvents surface(EatAppraiser eat) { return new SurfaceEvents(eat, surfaceMaxAge); }

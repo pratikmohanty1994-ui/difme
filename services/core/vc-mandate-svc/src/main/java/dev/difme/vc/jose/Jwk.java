@@ -20,7 +20,7 @@ import java.util.Arrays;
 
 /** Public JWKs (RFC 7517) for EC P-256 and RSA, and their RFC 7638 thumbprints. A JWK carrying "d" is refused. */
 public final class Jwk {
-    static final ObjectMapper JSON = new ObjectMapper();
+    public static final ObjectMapper JSON = new ObjectMapper();
 
     private Jwk() {}
 

@@ -42,7 +42,8 @@ class HsmServerTest {
                 .putAes("ilp-difme", hsm.aesKeyFromComponents("M7", ILP_KEY));
         String[] ca = hsm.generateRsaCaKey("DIFME Card Scheme Root CA");
         String[] acs = hsm.generateRsaSigningKey("DIFME acs-sign (dev)");
-        keys.putRsa("scheme-ca", ca[0], ca[1]).putRsa("acs-sign", acs[0], acs[1]);
+        String[] ec = hsm.generateEcSigningKey("DIFME uidai-sandbox (dev)");
+        keys.putRsa("scheme-ca", ca[0], ca[1]).putRsa("acs-sign", acs[0], acs[1]).putRsa("uidai-sandbox", ec[0], ec[1]);
         http = HsmServer.serve(new HsmServer(hsm, keys), "127.0.0.1:0");
         base = "http://127.0.0.1:" + http.getAddress().getPort();
     }
@@ -194,6 +195,19 @@ class HsmServerTest {
         v.initVerify(caCert.getPublicKey());
         v.update("tbs".getBytes());
         assertTrue(v.verify(ISOUtil.hex2byte(sig)));
+        // ES256 with an EC P-256 key: 64-byte R||S, verifies with the key's certificate; RSA keys refused, and back
+        String ecCert = C.send(HttpRequest.newBuilder(URI.create(base + "/v1/certs/uidai-sandbox")).GET().build(), HttpResponse.BodyHandlers.ofString())
+                .body().replaceAll(".*\"x5c\":\"([^\"]+)\".*", "$1");
+        var ecPub = cf.generateCertificate(new java.io.ByteArrayInputStream(java.util.Base64.getDecoder().decode(ecCert))).getPublicKey();
+        String es = post("/v1/sign/es256", Map.of("key", "uidai-sandbox", "data", ISOUtil.hexString("tbs".getBytes()))).body()
+                .replaceAll(".*\"signature\":\"([0-9A-F]+)\".*", "$1");
+        assertEquals(128, es.length(), "R||S, 32 bytes each");
+        var ev = java.security.Signature.getInstance("SHA256withECDSAinP1363Format");
+        ev.initVerify(ecPub);
+        ev.update("tbs".getBytes());
+        assertTrue(ev.verify(ISOUtil.hex2byte(es)));
+        assertEquals(500, post("/v1/sign/es256", Map.of("key", "acs-sign", "data", "00")).statusCode(), "an RSA key is not an EC signing key");
+        assertEquals(500, post("/v1/sign/ps256", Map.of("key", "uidai-sandbox", "data", "00")).statusCode(), "an EC key does not sign PS256");
         // CA keys: not through the generic signing path, no CSR for them; names are checked
         assertEquals(400, post("/v1/sign/ps256", Map.of("key", "scheme-ca", "data", "00")).statusCode());
         assertEquals(400, post("/v1/csr/scheme-ca", Map.of("cn", "x")).statusCode());

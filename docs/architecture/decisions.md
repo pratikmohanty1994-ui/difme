@@ -1725,7 +1725,8 @@ with SD-JWT/KB, the status list and the delegation chain written in DIFME; netwo
 **As built (Phase 1.4, services/core/vc-mandate-svc).**
 - The platform signs with PS256 inside the security module (`/v1/sign/ps256`, key `vc-issuer`, generated there and
   never released); the service reads only the certificate. Holders, agents and sub-agents sign ES256 on their own
-  devices. ES256 for the platform key is open: the security module has no EC signing key type yet.
+  devices. The security module gained an EC P-256 signing key type in Phase 1.5 (`EC`, `/v1/sign/es256`); the
+  platform key stays PS256.
 - SD-JWT discloses top-level claims only; array-element and nested disclosures are refused.
 - Token Status List with 2 bits per entry (VALID, INVALID, SUSPENDED). Rails never read the token; they ask
   `/v1/mandates/{id}/closed`, which reads the live row. The wallet chooses a random index on the list (unlinkable).
@@ -1740,8 +1741,66 @@ with SD-JWT/KB, the status list and the delegation chain written in DIFME; netwo
   is never accepted twice, past the cap, or after a revoke.
 - Status changes go to `mandates.status.v1` through the service's outbox table.
 
-**Open.** UIDAI sandbox and OVSE (1.5), eSign port (1.6), OpenID4VCI issuer and Sunbird RC adapter (1.7), deployment
-(1.8), mdoc.
+**UIDAI as published (read 2026-12-06; neither page carries a version or a date).**
+- *Aadhaar SD-JWT page:*
+  - Header: `alg ES256`, `typ vc+sd-jwt`, and a `kid` for a key "in the JWKS endpoint". No JWKS URL is given.
+  - Payload: `iss https://uidai.gov.in`, `id` (UUID v4), `iat`, `exp`, `status` (a URL), `_sd_alg "SHA-256"`, `_sd`.
+  - `cnf.jwk`: EC P-256 only.
+  - All claims selectively disclosable: `MaskedUID`, `ResidentName`, `Dob`, `Gender`, `ResidentImage`, `AgeAbove18/50/60/75`,
+    address parts and their `Local*` forms, `Pincode`, `Address`, and the others listed in `uidai/AadhaarVc.java`.
+  - Status: `https://pehchaan.uidai.gov.in/credentials/status/<id>`, values `active`, `suspended`, `revoked`; the
+    answer is "digitally signed".
+- *Aadhaar mDoc page:* namespace and docType both `in.gov.uidai.aadhaar.1`; per-item salts; MSO with SHA-256 digests,
+  device key and validity info; COSE_Sign1; default validity one year.
+- *OVSE Playbook:*
+  - Informed consent before any data is shared or verified; selective disclosure of only what the purpose needs.
+  - Offline verification neither transmits nor stores the Aadhaar number.
+  - OVSEs using Aadhaar VCs register with UIDAI under the 2025 amendment regulations.
+- *Not published:*
+  - A `vct`, the JWKS location, key-binding (KB-JWT) rules, claim value formats, the signed status answer's format.
+  - A status mechanism for mdoc, an IACA, and any error codes.
+- *Two places where DIFME follows the base standard rather than the page's wording:*
+  - SD-JWT digests follow RFC 9901, over the encoded disclosure. The page writes `SHA-256(salt‖name‖value)`.
+  - mdoc digests follow ISO 18013-5, over the Tag 24 IssuerSignedItemBytes. The page writes `hash(random‖CBOR(value))`.
+
+**As built (Phase 1.5).**
+- *UIDAI sandbox* (`uidai/`, `difme.uidai.sandbox.enabled`):
+  - Issues both formats to three made-up residents. No resident has an Aadhaar number; `MaskedUID` keeps four digits.
+  - Uses its own issuer URL and refuses UIDAI's.
+  - Keys and status: an ES256 key generated in the security module (`uidai-sandbox`, type `EC`), a JWKS, the per-credential
+    status URL shape, and `revoked` as final.
+  - Simulated:
+    - issuance on request (UIDAI issues through its Aadhaar App);
+    - the status answer, an ES256 JWS of `typ uidai-status+jwt`;
+    - one-year validity for both formats;
+    - every error. Problems say "(simulated)".
+- *OVSE* (`ovse/`, `POST /v1/ovse/presentations`, `DELETE /v1/ovse/consents/{id}`):
+  - Checks:
+    - the issuer's signature against the trust list (the in-process sandbox and issuers given as `iss=jwksUrl`);
+    - holder binding to this verifier and nonce (SD-JWT KB-JWT; for mdoc the device signature over the OpenID4VP 1.0
+      `OpenID4VPHandover` SessionTranscript);
+    - single-use nonces;
+    - live status on every SD-JWT presentation. mdoc gets only its validity window, as UIDAI publishes no status for it.
+  - Purposes `age_check`, `account_opening` and `mf_kyc` each list required and optional claims. Disclosing more than
+    the purpose uses is refused, not trimmed.
+  - Kept claims are sealed by the security module (`ovse-claims`, AES-GCM, the consent id as AAD).
+  - The subject is an HMAC in the security module (`ovse-subject`) over the holder key's thumbprint, so it is stable at
+    this OVSE only.
+  - Receipts are PS256 JWS (`consent-receipt+jwt`, `deletion-receipt+jwt`). They name claims, never values.
+  - The idempotency store keeps a verification's answer without its claims.
+- *Aadhaar guard:*
+  - `ovse/AadhaarGuard` refuses any value shaped like an Aadhaar number.
+  - `policies/semgrep/aadhaar.yaml` blocks separated 12-digit literals, 12 digits next to "aadhaar", and log calls that
+    pass a value named like an Aadhaar number.
+  - A unit test scans every table the flows write, and the captured logs.
+- *Dependency:* Jackson CBOR (Apache-2.0) decodes. The CBOR encoder, which needs tags and integer keys, is written in DIFME.
+
+**Open.**
+- eSign port (1.6).
+- OpenID4VCI issuer and Sunbird RC adapter (1.7).
+- Deployment (1.8): the security module in `vc` needs `vc-issuer=RSA`, `uidai-sandbox=EC`, `ovse-subject=AES/M7` and
+  `ovse-claims=AES/D0`.
+- A purge of consents past `retain_until`.
 
 ## ADR-035 — Regulated step-ups: RBI KYC paths and SEBI execution-only investing (owner 2026-12-06)
 **Decision.**

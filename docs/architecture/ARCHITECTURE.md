@@ -219,7 +219,9 @@ The exchange matches buyers' intents with buying partners and service providers.
 | Open mandates | Human-signed bounds. Three principals: human holder key, agent workload and key, platform DID. Registered only with a trusted-surface event and an affirming device EAT. | built |
 | Closed mandates | Agent-signed actions. Nonce, caps and live status are decided in one transaction. Delegation chains can only narrow limits and are depth-bounded. | built |
 | Kill switch | Revocation from the trusted surface; `mandates.status.v1` through the outbox. | built |
-| UIDAI sandbox + Aadhaar VC verifier (OVSE) | Selective claims only (age, masked ID); consent and deletion receipts. | Phase 1.5 |
+| UIDAI sandbox | Simulated issuer of Aadhaar credentials (SD-JWT and mdoc) as UIDAI publishes them, with its own issuer URL, an ES256 key in the security module, and per-credential status. | built |
+| Aadhaar VC verifier (OVSE) | SD-JWT and mdoc presentations bound to this verifier and nonce, live status, purpose limits (more than the purpose needs is refused), claims sealed in the security module, signed consent and deletion receipts. | built |
+| mdoc | ISO 18013-5 items, MSO and COSE_Sign1 (ES256), device signature over the OpenID4VP handover. | built |
 | eSign port | Human-only, gated on a trusted-surface event; mock signing service. | Phase 1.6 |
 | OpenID4VCI issuer, Sunbird RC adapter | Credentials issued in the bank app's flows into the wallet. | Phase 1.7 |
 
@@ -348,7 +350,7 @@ used. Where the original blueprint named a non-free component, the open replacem
 | Platform substrate (11 layers) | verified on cluster runs |
 | Payments core, rails, cards, 3-D Secure, lending, fraud | built; most verified, the rest waiting on cluster runs ([adr-status.md](adr-status.md)) |
 | Exchange: auctions, RFQ, CLOB, FIX, clustered engine | built; CLOB and live buy verified; clustered engine run pending |
-| Mandates and credentials (Phase 1) | 1.1–1.4 done; 1.5–1.9 next |
+| Mandates and credentials (Phase 1) | 1.1–1.5 done; 1.6–1.9 next |
 | Regulated flows: KYC paths, mutual funds (Phase 2) | designed |
 | Task market, verifier, spec compiler (Phase 3) | designed |
 | Open finance agentic layer (Workstream C) | designed; TLA+ invariants pass |

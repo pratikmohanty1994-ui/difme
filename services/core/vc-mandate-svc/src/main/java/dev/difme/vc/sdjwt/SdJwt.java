@@ -42,7 +42,7 @@ public final class SdJwt {
             return new Disclosure(B64.enc(s), name, value, B64.enc(a.toString()));
         }
 
-        static Disclosure parse(String encoded) {
+        public static Disclosure parse(String encoded) {
             JsonNode a;
             try {
                 a = JSON.readTree(B64.dec(encoded));
@@ -86,6 +86,16 @@ public final class SdJwt {
      * Returns {@code <jwt>~<d1>~...~<dn>~}.
      */
     public static String issue(ObjectNode claims, Collection<String> selective, JsonNode holderJwk, String typ, Signer issuer) {
+        return issue(claims, selective, holderJwk, JSON.createObjectNode().put("typ", typ), "sha-256", issuer);
+    }
+
+    /**
+     * As {@link #issue(ObjectNode, Collection, JsonNode, String, Signer)} with the protected header and the {@code _sd_alg}
+     * spelling given: UIDAI's Aadhaar SD-JWT writes {@code "SHA-256"} (the IANA name is {@code sha-256}; both mean
+     * SHA-256 and both are accepted by {@link #verify}).
+     */
+    public static String issue(ObjectNode claims, Collection<String> selective, JsonNode holderJwk, ObjectNode header, String sdAlg, Signer issuer) {
+        if (!sdAlg.equalsIgnoreCase("sha-256")) throw new IllegalArgumentException("sd-jwt: only SHA-256");
         ObjectNode payload = JSON.createObjectNode();
         List<Disclosure> ds = new ArrayList<>();
         TreeSet<String> digests = new TreeSet<>(); // sorted, so the order says nothing about the claims (RFC 9901 §4.2.4.1)
@@ -105,13 +115,12 @@ public final class SdJwt {
             ArrayNode sd = payload.putArray("_sd");
             digests.forEach(sd::add);
         }
-        payload.put("_sd_alg", "sha-256");
+        payload.put("_sd_alg", sdAlg);
         if (holderJwk != null) {
             Jwk.toKey(holderJwk); // a usable public key, no private members
             payload.putObject("cnf").set("jwk", holderJwk);
         }
-        ObjectNode h = JSON.createObjectNode().put("typ", typ);
-        StringBuilder b = new StringBuilder(Jws.sign(h, payload, issuer)).append('~');
+        StringBuilder b = new StringBuilder(Jws.sign(header.deepCopy(), payload, issuer)).append('~');
         for (Disclosure d : ds) b.append(d.encoded()).append('~');
         return b.toString();
     }
@@ -149,7 +158,7 @@ public final class SdJwt {
         if (x.typ() != null && !x.typ().equals(j.header().path("typ").asText())) throw new IllegalArgumentException("sd-jwt: typ " + j.header().path("typ").asText());
         ObjectNode payload = j.payload();
         String alg = payload.path("_sd_alg").asText("sha-256");
-        if (!alg.equals("sha-256")) throw new IllegalArgumentException("sd-jwt: _sd_alg " + alg + " refused");
+        if (!alg.equalsIgnoreCase("sha-256")) throw new IllegalArgumentException("sd-jwt: _sd_alg " + alg + " refused");
         Set<String> digests = new HashSet<>();
         for (JsonNode d : payload.path("_sd")) if (!digests.add(d.asText())) throw new IllegalArgumentException("sd-jwt: repeated digest");
         ObjectNode claims = payload.deepCopy();

@@ -47,7 +47,8 @@ final class SelfSigned {
             long now = System.currentTimeMillis();
             var b = new JcaX509v3CertificateBuilder(name, BigInteger.valueOf(now), new Date(now - 3_600_000L), new Date(now + 365L * 86_400_000L), name,
                     kp.getPublic());
-            return b.build(new JcaContentSignerBuilder("SHA256withRSA").build(kp.getPrivate())).getEncoded();
+            String alg = "EC".equals(kp.getPrivate().getAlgorithm()) ? "SHA256withECDSA" : "SHA256withRSA";
+            return b.build(new JcaContentSignerBuilder(alg).build(kp.getPrivate())).getEncoded();
         } catch (Exception e) {
             throw new java.security.GeneralSecurityException(e);
         }
