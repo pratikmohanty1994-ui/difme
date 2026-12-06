@@ -152,7 +152,8 @@ spec:
               # also the daily portfolio run (ADR-025): reads the book and repayments, posts provision and co-lending journals
               lo=$(role "Loan origination" "DIFME loan origination workflows and the portfolio run: term loans, provision and co-lending journals" \
                 READ_LOAN CREATE_LOAN APPROVE_LOAN DISBURSE_LOAN READ_CLIENT READ_LOANPRODUCT READ_GLACCOUNT READ_JOURNALENTRY CREATE_JOURNALENTRY \
-                CHARGEOFF_LOAN READ_CODE READ_CODEVALUE CREATE_RESCHEDULELOAN APPROVE_RESCHEDULELOAN READ_RESCHEDULELOAN)
+                CHARGEOFF_LOAN READ_CODE READ_CODEVALUE CREATE_RESCHEDULELOAN APPROVE_RESCHEDULELOAN READ_RESCHEDULELOAN \
+                "READ_Portfolio at Risk" "READ_Aging Detail" "READ_Aging Summary (Arrears in Months)" "READ_Expected Payments By Date - Basic")
               user loan-origination "$lo"
               # the term-loan product loan origination books against (found by name)
               if [ -z "$(id_of "$(api "$FINERACT/api/v1/loanproducts")" name "DIFME term loan")" ]; then
