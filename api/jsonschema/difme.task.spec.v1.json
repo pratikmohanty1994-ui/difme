@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.difme.local/difme.task.spec.v1.json",
+  "title": "TaskSpec (ADR-036, ADR-037)",
+  "description": "Drafted by the spec compiler, signed by the principal after the adversarial audit, then funded. The JCS form's SHA-256 is the spec digest every receipt names.",
+  "type": "object",
+  "required": ["type", "task_id", "buyer", "open_mandate_id", "objective", "verification", "max_fee_minor", "collateral_bond_minor", "currency", "expires_at"],
+  "additionalProperties": false,
+  "properties": {
+    "type": { "const": "difme.task.spec.v1" },
+    "task_id": { "$ref": "defs.v1.json#/$defs/uuid7" },
+    "buyer": { "$ref": "defs.v1.json#/$defs/spiffeId" },
+    "open_mandate_id": { "$ref": "defs.v1.json#/$defs/uuid7" },
+    "objective": { "type": "string", "maxLength": 4000 },
+    "verification": {
+      "type": "object",
+      "required": ["tier", "kernel_digest"],
+      "additionalProperties": false,
+      "properties": {
+        "tier": { "enum": [1, 2, 3, 4] },
+        "kernel_digest": { "$ref": "defs.v1.json#/$defs/digest", "description": "the verifier kernel the receipt must name (NoSettlementWithoutAffirmedReceipt)" },
+        "policy_wasm_digest": { "$ref": "defs.v1.json#/$defs/digest" },
+        "public_tests_digest": { "$ref": "defs.v1.json#/$defs/digest" },
+        "holdout": {
+          "type": "object", "required": ["ciphertext_digest", "plaintext_merkle_root"], "additionalProperties": false,
+          "properties": { "ciphertext_digest": { "$ref": "defs.v1.json#/$defs/digest" }, "plaintext_merkle_root": { "$ref": "defs.v1.json#/$defs/sha256" } }
+        },
+        "formal_constraints": { "type": "array", "items": { "type": "string" }, "description": "SMT-LIB2 assertions agreed by the translators (Tier 1)" },
+        "challenge_window_s": { "type": "integer", "minimum": 0, "description": "Tier 4 bonded challenge window" }
+      }
+    },
+    "audit": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "translators_agreed": { "type": "integer", "minimum": 1 },
+        "counterexamples_resolved": { "type": "integer", "minimum": 0 },
+        "caveat": { "const": "formal checks show consistency with the encoded spec, not that the spec is complete" }
+      }
+    },
+    "max_fee_minor": { "$ref": "defs.v1.json#/$defs/minor", "description": "ceiling; metered settlement pays up to it" },
+    "collateral_bond_minor": { "$ref": "defs.v1.json#/$defs/minor" },
+    "currency": { "$ref": "defs.v1.json#/$defs/currency" },
+    "expires_at": { "$ref": "defs.v1.json#/$defs/epochSeconds", "description": "expiry refund is not hookable (NonHookableExpiryLiveness)" },
+    "hooks": { "type": "array", "items": { "enum": ["reputation", "compliance"] }, "uniqueItems": true, "description": "may veto submit and settle, never expiry or slashing" }
+  }
+}

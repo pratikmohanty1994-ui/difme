@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.difme.local/difme.verification.receipt.v1.json",
+  "title": "Verification receipt (ADR-036 §5)",
+  "description": "Signed by a verifier node with a key made inside its isolated runtime; carried as a COSE_Sign1 or JWS with the node's EAT. Settlement accepts it only if the EAT appraises as affirming and kernel_digest equals the TaskSpec's.",
+  "type": "object",
+  "required": ["type", "receipt_id", "task_id", "spec_digest", "kernel_digest", "artifact_digest", "verdict", "evidence_bundle_digest", "eat", "iat"],
+  "additionalProperties": false,
+  "properties": {
+    "type": { "const": "difme.verification.receipt.v1" },
+    "receipt_id": { "$ref": "defs.v1.json#/$defs/uuid7" },
+    "task_id": { "$ref": "defs.v1.json#/$defs/uuid7" },
+    "spec_digest": { "$ref": "defs.v1.json#/$defs/sha256" },
+    "kernel_digest": { "$ref": "defs.v1.json#/$defs/digest" },
+    "artifact_digest": { "$ref": "defs.v1.json#/$defs/digest" },
+    "verdict": { "enum": ["affirmed", "counterexample", "inconclusive"] },
+    "metered_minor": { "$ref": "defs.v1.json#/$defs/minor", "description": "usage metered by the kernel, capped by max_fee_minor" },
+    "counterexample_witness_digest": { "$ref": "defs.v1.json#/$defs/sha256" },
+    "evidence_bundle_digest": { "$ref": "defs.v1.json#/$defs/sha256", "description": "build log, CycloneDX SBOM, pass/fail summary" },
+    "eat": { "type": "string", "description": "base64url COSE_Sign1 EAT (RFC 9334) of the verifier node" },
+    "iat": { "$ref": "defs.v1.json#/$defs/epochSeconds" }
+  },
+  "if": { "properties": { "verdict": { "const": "counterexample" } } },
+  "then": { "required": ["counterexample_witness_digest"] }
+}

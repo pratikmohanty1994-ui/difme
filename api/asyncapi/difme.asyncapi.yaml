@@ -35,6 +35,18 @@ channels:
     address: fineract.loan-events.v1
     description: Fineract's external business events (not CloudEvents); key = the loan id (a long), value = Avro MessageV1.
     messages: { FineractMessage: { $ref: "#/components/messages/FineractMessage" } }
+  mandateStatus:
+    address: mandates.status.v1
+    description: "ADR-034: status-list changes of open mandates (key = mandate_id). Rails act on the live list, not on this topic; it feeds projections and the kill-switch audit. Never carries an Aadhaar number."
+    messages: { MandateStatusChanged: { $ref: "#/components/messages/MandateStatusChanged" } }
+  kycStepUps:
+    address: kyc.stepup.v1
+    description: "ADR-035: step-up requests and results of the account-opening KYC paths (key = application id)."
+    messages: { KycStepUp: { $ref: "#/components/messages/KycStepUp" } }
+  taskEvents:
+    address: tasks.events.v1
+    description: "ADR-036: TaskSpec job transitions (key = task_id), for the registries and the agent-integrity rule."
+    messages: { TaskTransitioned: { $ref: "#/components/messages/TaskTransitioned" } }
 operations:
   publishPaymentEvents: { action: send, channel: { $ref: "#/channels/paymentsEvents" } }
   consumePaymentEvents: { action: receive, channel: { $ref: "#/channels/paymentsEvents" } }
@@ -45,6 +57,12 @@ operations:
   consumeCrdtDeltas: { action: receive, channel: { $ref: "#/channels/crdtDeltas" } }
   publishFineractLoanEvents: { action: send, channel: { $ref: "#/channels/fineractLoanEvents" } }
   consumeFineractLoanEvents: { action: receive, channel: { $ref: "#/channels/fineractLoanEvents" } }
+  publishMandateStatus: { action: send, channel: { $ref: "#/channels/mandateStatus" } }
+  consumeMandateStatus: { action: receive, channel: { $ref: "#/channels/mandateStatus" } }
+  publishKycStepUps: { action: send, channel: { $ref: "#/channels/kycStepUps" } }
+  consumeKycStepUps: { action: receive, channel: { $ref: "#/channels/kycStepUps" } }
+  publishTaskEvents: { action: send, channel: { $ref: "#/channels/taskEvents" } }
+  consumeTaskEvents: { action: receive, channel: { $ref: "#/channels/taskEvents" } }
 components:
   messageTraits:
     cloudEvent:
@@ -69,3 +87,39 @@ components:
     FraudAlert:         { traits: [{ $ref: "#/components/messageTraits/cloudEvent" }], payload: { schemaFormat: "application/vnd.apache.avro;version=1.9.0", schema: { $ref: "../avro/FraudAlert.avsc" } } }
     CrdtDelta:          { traits: [{ $ref: "#/components/messageTraits/cloudEvent" }], payload: { schemaFormat: "application/vnd.apache.avro;version=1.9.0", schema: { $ref: "../avro/CrdtDelta.avsc" } } }
     FineractMessage:    { payload: { schemaFormat: "application/vnd.apache.avro;version=1.9.0", schema: { $ref: "../avro/FineractMessageV1.avsc" } } }
+    MandateStatusChanged:
+      traits: [{ $ref: "#/components/messageTraits/cloudEvent" }]
+      payload:
+        type: object
+        required: [mandate_id, status_idx, status, reason]
+        properties:
+          mandate_id: { type: string }
+          status_idx: { type: integer, minimum: 0 }
+          status: { type: string, enum: [VALID, INVALID, SUSPENDED] }
+          reason: { type: string, enum: [registered, esigned, kill_switch, expired, cap_exhausted, suspended_edd] }
+    KycStepUp:
+      traits: [{ $ref: "#/components/messageTraits/cloudEvent" }]
+      payload:
+        type: object
+        required: [application_id, path, step, outcome]
+        properties:
+          application_id: { type: string }
+          path: { type: string, enum: [FULL_KYC_VCIP, CAPPED_OTP_EKYC, NON_F2F_EDD] }
+          step: { type: string, enum: [esign, vcip, otp, address_confirmation, upgrade_deadline] }
+          outcome: { type: string, enum: [requested, completed, failed, expired] }
+          subject_digest: { type: string, description: salted digest; never an Aadhaar number }
+    TaskTransitioned:
+      traits: [{ $ref: "#/components/messageTraits/cloudEvent" }]
+      payload:
+        type: object
+        required: [task_id, from, to]
+        properties:
+          task_id: { type: string }
+          from: { type: string, enum: [OPEN, FUNDED, SUBMITTED, COMPLETED, REJECTED, EXPIRED] }
+          to: { type: string, enum: [OPEN, FUNDED, SUBMITTED, COMPLETED, REJECTED, EXPIRED] }
+          buyer: { type: string }
+          provider: { type: string }
+          paid_minor: { type: integer, minimum: 0 }
+          slashed_minor: { type: integer, minimum: 0 }
+          receipt_id: { type: string }
+          hook_veto: { type: string }

@@ -1,0 +1,362 @@
+openapi: 3.1.0
+info:
+  title: DIFME VC and mandate API (vc-mandate-svc)
+  version: 0.1.0
+  description: |
+    ADR-034. OpenID4VCI 1.0 (final, 2025-09-16) issuer endpoints, a Token Status List (draft-ietf-oauth-status-list-21;
+    OpenID4VCI §14.7 pins -12, the wire format used here is the same), open/closed mandates with three-principal binding,
+    the CCA eSign bridge (mock ESP, human-only) and an OVSE verifier for Aadhaar VCs.
+    No request or response carries a 12-digit Aadhaar number (ADR-034 §8). Every mutating call that is not an
+    OpenID4VCI protocol endpoint requires an `Idempotency-Key` (UUIDv7).
+servers: [{ url: https://vc.difme.local }]
+security: [{ oauth2: [mandates:write] }]
+tags:
+  - { name: oid4vci, description: OpenID4VCI 1.0 issuer }
+  - { name: status, description: Token Status List }
+  - { name: mandates, description: "Open and closed mandates, eSign, kill switch" }
+  - { name: ovse, description: Offline verification of Aadhaar VCs }
+paths:
+  /.well-known/openid-credential-issuer:
+    get:
+      tags: [oid4vci]
+      operationId: getCredentialIssuerMetadata
+      security: []
+      summary: Credential Issuer Metadata (OpenID4VCI §12.2)
+      responses:
+        "200": { description: Metadata, content: { application/json: { schema: { $ref: "#/components/schemas/IssuerMetadata" } } } }
+  /oid4vci/offers/{offerId}:
+    get:
+      tags: [oid4vci]
+      operationId: getCredentialOffer
+      security: []
+      summary: Credential Offer by reference (credential_offer_uri, OpenID4VCI §4.1.1)
+      parameters: [{ name: offerId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }]
+      responses:
+        "200": { description: Offer, content: { application/json: { schema: { $ref: "#/components/schemas/CredentialOffer" } } } }
+        "404": { $ref: "#/components/responses/Problem" }
+  /oid4vci/nonce:
+    post:
+      tags: [oid4vci]
+      operationId: getNonce
+      security: []
+      summary: Nonce Endpoint (OpenID4VCI §7; not a protected resource, Cache-Control no-store)
+      parameters: [{ $ref: "#/components/parameters/OptionalIdempotencyKey" }]
+      responses:
+        "200":
+          description: Fresh c_nonce
+          headers: { Cache-Control: { schema: { const: no-store } } }
+          content: { application/json: { schema: { type: object, required: [c_nonce], properties: { c_nonce: { type: string } } } } }
+  /oid4vci/credential:
+    post:
+      tags: [oid4vci]
+      operationId: requestCredential
+      security: [{ oauth2: [credentials:issue] }]
+      summary: Credential Endpoint (OpenID4VCI §8)
+      parameters: [{ $ref: "#/components/parameters/OptionalIdempotencyKey" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/CredentialRequest" } } }
+      responses:
+        "200": { description: Issued, content: { application/json: { schema: { $ref: "#/components/schemas/CredentialResponse" } } } }
+        "202": { description: Deferred, content: { application/json: { schema: { $ref: "#/components/schemas/DeferredPending" } } } }
+        "400": { $ref: "#/components/responses/Oid4vciError" }
+  /oid4vci/deferred:
+    post:
+      tags: [oid4vci]
+      operationId: requestDeferredCredential
+      security: [{ oauth2: [credentials:issue] }]
+      summary: Deferred Credential Endpoint (OpenID4VCI §9)
+      parameters: [{ $ref: "#/components/parameters/OptionalIdempotencyKey" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [transaction_id], properties: { transaction_id: { type: string }, credential_response_encryption: { $ref: "#/components/schemas/ResponseEncryption" } } } } }
+      responses:
+        "200": { description: Issued, content: { application/json: { schema: { $ref: "#/components/schemas/CredentialResponse" } } } }
+        "202": { description: Still pending, content: { application/json: { schema: { $ref: "#/components/schemas/DeferredPending" } } } }
+        "400": { $ref: "#/components/responses/Oid4vciError" }
+  /oid4vci/notification:
+    post:
+      tags: [oid4vci]
+      operationId: notifyCredential
+      security: [{ oauth2: [credentials:issue] }]
+      summary: Notification Endpoint (OpenID4VCI §11)
+      parameters: [{ $ref: "#/components/parameters/OptionalIdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [notification_id, event]
+              properties:
+                notification_id: { type: string }
+                event: { enum: [credential_accepted, credential_failure, credential_deleted] }
+                event_description: { type: string }
+      responses:
+        "204": { description: Accepted }
+        "400": { $ref: "#/components/responses/Oid4vciError" }
+  /status/{listId}:
+    get:
+      tags: [status]
+      operationId: getStatusList
+      security: []
+      summary: Status List Token (draft-ietf-oauth-status-list; typ statuslist+jwt; lst is ZLIB/DEFLATE, base64url)
+      parameters: [{ name: listId, in: path, required: true, schema: { type: integer, minimum: 1 } }]
+      responses:
+        "200": { description: Signed status list token, content: { application/statuslist+jwt: { schema: { type: string } } } }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/mandates/open:
+    post:
+      tags: [mandates]
+      operationId: registerOpenMandate
+      summary: Register an open mandate signed on the edge trusted surface (ADR-034 §3, §5)
+      description: Refused unless the JWS verifies with the human's holder key and the trusted-surface event's device EAT appraises as affirming. Allocates the status-list index.
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/TraceParent" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/SignedSubmission" } } }
+      responses:
+        "201": { description: Registered, content: { application/json: { schema: { $ref: "#/components/schemas/MandateView" } } } }
+        "409": { $ref: "#/components/responses/IdempotencyConflict" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /v1/mandates/{mandateId}:
+    get:
+      tags: [mandates]
+      operationId: getMandate
+      security: [{ oauth2: [mandates:read] }]
+      parameters: [{ $ref: "#/components/parameters/MandateId" }]
+      responses:
+        "200": { description: Mandate, content: { application/json: { schema: { $ref: "#/components/schemas/MandateView" } } } }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/mandates/{mandateId}/closed:
+    post:
+      tags: [mandates]
+      operationId: checkClosedMandate
+      summary: Check a closed mandate against its open mandate before anything executes
+      description: Verifies the agent's signature (cnf key, dSD-JWT chain within max_delegation_depth), live status (never a cache), the nonce, the per-order and cumulative caps and the action schema. Reserves the amount against the cap on success.
+      parameters: [{ $ref: "#/components/parameters/MandateId" }, { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/TraceParent" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/SignedSubmission" } } }
+      responses:
+        "200": { description: Within the mandate, content: { application/json: { schema: { $ref: "#/components/schemas/ClosedCheck" } } } }
+        "409": { $ref: "#/components/responses/IdempotencyConflict" }
+        "422": { description: Refused, content: { application/json: { schema: { $ref: "#/components/schemas/ClosedCheck" } } } }
+  /v1/mandates/{mandateId}/esign:
+    post:
+      tags: [mandates]
+      operationId: startESign
+      summary: Start CCA eSign of the open mandate (ADR-034 §4; human-only)
+      description: |
+        The body must carry a trusted-surface event signed by the human's device key with its EAT. A call
+        authenticated as an agent workload, or without a fresh unconsumed event, is refused with 403
+        (NoAutonomousESign). The InputHash is SHA-256 over the open mandate's JCS form.
+      parameters: [{ $ref: "#/components/parameters/MandateId" }, { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/TraceParent" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/TrustedSurfaceEvent" } } }
+      responses:
+        "202": { description: Sent to the (mock) ESP, content: { application/json: { schema: { $ref: "#/components/schemas/ESignView" } } } }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/IdempotencyConflict" }
+  /v1/mandates/{mandateId}/esign/{txnId}:
+    get:
+      tags: [mandates]
+      operationId: getESign
+      security: [{ oauth2: [mandates:read] }]
+      parameters: [{ $ref: "#/components/parameters/MandateId" }, { name: txnId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }]
+      responses:
+        "200": { description: eSign state, content: { application/json: { schema: { $ref: "#/components/schemas/ESignView" } } } }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/mandates/{mandateId}/revoke:
+    post:
+      tags: [mandates]
+      operationId: revokeMandate
+      summary: "Kill switch: set the status-list entry to INVALID (0x01)"
+      description: Accepted from the human's trusted surface only. Every rail checks status before acting (NoExecutionAfterRevocation).
+      parameters: [{ $ref: "#/components/parameters/MandateId" }, { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/TraceParent" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/TrustedSurfaceEvent" } } }
+      responses:
+        "200": { description: Revoked, content: { application/json: { schema: { $ref: "#/components/schemas/MandateView" } } } }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/IdempotencyConflict" }
+  /v1/ovse/presentations:
+    post:
+      tags: [ovse]
+      operationId: verifyAadhaarPresentation
+      security: [{ oauth2: [ovse:verify] }]
+      summary: Verify an Aadhaar VC presentation (SD-JWT+KB or mdoc) as an OVSE
+      description: Returns only the disclosed claims the purpose needs and a consent receipt. The response never contains a 12-digit Aadhaar number.
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/TraceParent" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/OvsePresentation" } } }
+      responses:
+        "200": { description: Verified, content: { application/json: { schema: { $ref: "#/components/schemas/OvseResult" } } } }
+        "409": { $ref: "#/components/responses/IdempotencyConflict" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /v1/ovse/consents/{receiptId}:
+    delete:
+      tags: [ovse]
+      operationId: withdrawConsent
+      summary: Withdraw consent; the stored claims are deleted and a signed deletion receipt returned (ADR-034 §9)
+      parameters: [{ name: receiptId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      responses:
+        "200": { description: Deleted, content: { application/json: { schema: { $ref: "#/components/schemas/DeletionReceipt" } } } }
+        "404": { $ref: "#/components/responses/Problem" }
+components:
+  securitySchemes:
+    oauth2:
+      type: oauth2
+      flows: { clientCredentials: { tokenUrl: https://idp.difme.local/oauth2/token, scopes: { mandates:write: register and check mandates, mandates:read: read mandates, credentials:issue: OpenID4VCI access token scope, ovse:verify: verify Aadhaar presentations } } }
+  parameters:
+    MandateId: { name: mandateId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }
+    IdempotencyKey: { name: Idempotency-Key, in: header, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }
+    OptionalIdempotencyKey: { name: Idempotency-Key, in: header, required: false, description: "OpenID4VCI endpoints follow the protocol; replay protection is c_nonce", schema: { $ref: "#/components/schemas/Uuid7" } }
+    TraceParent: { name: traceparent, in: header, required: false, schema: { type: string, pattern: "^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$" } }
+  schemas:
+    Uuid7: { type: string, pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" }
+    IssuerMetadata:
+      type: object
+      required: [credential_issuer, credential_endpoint, credential_configurations_supported]
+      properties:
+        credential_issuer: { type: string, format: uri }
+        credential_endpoint: { type: string, format: uri }
+        nonce_endpoint: { type: string, format: uri }
+        deferred_credential_endpoint: { type: string, format: uri }
+        notification_endpoint: { type: string, format: uri }
+        credential_configurations_supported:
+          type: object
+          description: "BankAccountVC, MutualFundFolioVC, SIPMandateVC, ExecutedAgreementVC, DeliverableVC, WorkAttestationVC (format dc+sd-jwt)"
+          additionalProperties:
+            type: object
+            required: [format]
+            properties:
+              format: { type: string }
+              vct: { type: string }
+              proof_types_supported: { type: object, additionalProperties: { type: object, required: [proof_signing_alg_values_supported], properties: { proof_signing_alg_values_supported: { type: array, items: { type: string } } } } }
+    CredentialOffer:
+      type: object
+      required: [credential_issuer, credential_configuration_ids]
+      properties:
+        credential_issuer: { type: string, format: uri }
+        credential_configuration_ids: { type: array, minItems: 1, uniqueItems: true, items: { type: string } }
+        grants:
+          type: object
+          properties:
+            "urn:ietf:params:oauth:grant-type:pre-authorized_code":
+              type: object
+              required: [pre-authorized_code]
+              properties:
+                pre-authorized_code: { type: string, description: short lived and single use }
+                tx_code: { type: object, properties: { input_mode: { enum: [numeric, text] }, length: { type: integer }, description: { type: string, maxLength: 300 } } }
+                authorization_server: { type: string, format: uri }
+    ResponseEncryption:
+      type: object
+      required: [jwk, enc]
+      properties: { jwk: { type: object }, enc: { type: string }, zip: { type: string } }
+    CredentialRequest:
+      type: object
+      description: exactly one of credential_identifier and credential_configuration_id
+      oneOf: [{ required: [credential_identifier] }, { required: [credential_configuration_id] }]
+      properties:
+        credential_identifier: { type: string }
+        credential_configuration_id: { type: string }
+        proofs:
+          type: object
+          description: exactly one proof type; each jwt proof has typ openid4vci-proof+jwt and carries the c_nonce
+          minProperties: 1
+          maxProperties: 1
+          properties: { jwt: { type: array, minItems: 1, items: { type: string } } }
+        credential_response_encryption: { $ref: "#/components/schemas/ResponseEncryption" }
+    CredentialResponse:
+      type: object
+      required: [credentials]
+      properties:
+        credentials: { type: array, minItems: 1, items: { type: object, required: [credential], properties: { credential: { type: string, description: "SD-JWT VC (application/dc+sd-jwt)" } } } }
+        notification_id: { type: string }
+    DeferredPending:
+      type: object
+      required: [transaction_id, interval]
+      properties: { transaction_id: { type: string }, interval: { type: integer, minimum: 1 } }
+    Oid4vciErrorBody:
+      type: object
+      required: [error]
+      properties:
+        error: { enum: [invalid_credential_request, unknown_credential_configuration, unknown_credential_identifier, invalid_proof, invalid_nonce, invalid_encryption_parameters, credential_request_denied, invalid_transaction_id, invalid_notification_id, invalid_notification_request] }
+        error_description: { type: string }
+    SignedSubmission:
+      type: object
+      required: [jws]
+      description: compact JWS whose payload is difme.mandate.open.v1 or difme.mandate.closed.v1 (api/jsonschema)
+      properties:
+        jws: { type: string, pattern: "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$" }
+        delegation_chain: { type: array, maxItems: 3, items: { type: string } }
+        surface_event: { $ref: "#/components/schemas/TrustedSurfaceEvent" }
+    TrustedSurfaceEvent:
+      type: object
+      required: [event_jws, device_eat]
+      description: an action the human confirmed on the edge trusted surface, signed by the device key; single use
+      properties:
+        event_jws: { type: string }
+        device_eat: { type: string, description: base64url COSE_Sign1 EAT appraised by services/attestation }
+    MandateView:
+      type: object
+      required: [mandate_id, state, status_idx, spent_minor, cap_minor]
+      properties:
+        mandate_id: { $ref: "#/components/schemas/Uuid7" }
+        state: { enum: [registered, signed, revoked, expired] }
+        status_idx: { type: integer, minimum: 0 }
+        spent_minor: { type: integer, minimum: 0 }
+        cap_minor: { type: integer, minimum: 0 }
+        esign_txn: { $ref: "#/components/schemas/Uuid7" }
+    ClosedCheck:
+      type: object
+      required: [allowed]
+      properties:
+        allowed: { type: boolean }
+        reasons: { type: array, items: { enum: [bad_signature, chain_too_deep, revoked, expired, nonce_reused, over_order_cap, over_cumulative_cap, action_schema, not_signed, principal_missing] } }
+        remaining_minor: { type: integer, minimum: 0 }
+    ESignView:
+      type: object
+      required: [txn_id, state, input_hash]
+      properties:
+        txn_id: { $ref: "#/components/schemas/Uuid7" }
+        state: { enum: [sent, signed, failed] }
+        input_hash: { type: string, description: hex SHA-256 of the open mandate's JCS form }
+        pkcs7_digest: { type: string }
+        esp: { const: mock, description: no ESP licence; a mock ESP only }
+    OvsePresentation:
+      type: object
+      required: [format, presentation, purpose, nonce]
+      properties:
+        format: { enum: [dc+sd-jwt, mso_mdoc] }
+        presentation: { type: string }
+        purpose: { enum: [account_opening, mf_kyc, age_check] }
+        nonce: { type: string, minLength: 16 }
+    OvseResult:
+      type: object
+      required: [verified, claims, consent_receipt_id]
+      properties:
+        verified: { type: boolean }
+        claims:
+          type: object
+          description: disclosed claims only; a value that looks like a 12-digit Aadhaar number is a contract violation
+          additionalProperties: { not: { type: string, pattern: "(^|[^0-9])[2-9][0-9]{3}[ -]?[0-9]{4}[ -]?[0-9]{4}([^0-9]|$)" } }
+        subject_digest: { type: string, description: salted digest; stable per OVSE, not across OVSEs }
+        consent_receipt_id: { $ref: "#/components/schemas/Uuid7" }
+        simulated: { type: boolean, description: true when served by the UIDAI sandbox }
+    DeletionReceipt:
+      type: object
+      required: [receipt_id, deleted_at, jws]
+      properties: { receipt_id: { $ref: "#/components/schemas/Uuid7" }, deleted_at: { type: string, format: date-time }, jws: { type: string } }
+    Problem:
+      type: object
+      required: [type, title, status]
+      properties: { type: { type: string }, title: { type: string }, status: { type: integer }, detail: { type: string } }
+  responses:
+    Problem: { description: Error, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
+    IdempotencyConflict: { description: Same Idempotency-Key reused with a different body, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
+    Oid4vciError: { description: OpenID4VCI error, content: { application/json: { schema: { $ref: "#/components/schemas/Oid4vciErrorBody" } } } }

@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.difme.local/defs.v1.json",
+  "title": "Shared definitions for DIFME mandate, task and receipt documents",
+  "$defs": {
+    "uuid7": { "type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" },
+    "sha256": { "type": "string", "description": "base64url SHA-256, no padding", "pattern": "^[A-Za-z0-9_-]{43}$" },
+    "digest": { "type": "string", "description": "OCI / Wasm content digest", "pattern": "^sha256:[0-9a-f]{64}$" },
+    "minor": { "type": "integer", "minimum": 0, "description": "money in integer minor units" },
+    "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
+    "epochSeconds": { "type": "integer", "minimum": 0 },
+    "spiffeId": { "type": "string", "pattern": "^spiffe://[a-z0-9.-]+/ns/[a-z0-9-]+/sa/[a-z0-9-]+$" },
+    "didWeb": { "type": "string", "pattern": "^did:web:[A-Za-z0-9.%:-]+$" },
+    "jwk": {
+      "type": "object",
+      "required": ["kty"],
+      "properties": { "kty": { "enum": ["EC", "OKP", "RSA"] }, "crv": { "type": "string" }, "x": { "type": "string" }, "y": { "type": "string" }, "n": { "type": "string" }, "e": { "type": "string" }, "kid": { "type": "string" } },
+      "not": { "anyOf": [{ "required": ["d"] }, { "required": ["p"] }, { "required": ["q"] }] },
+      "description": "public key only: a private member is a schema violation"
+    },
+    "statusReference": {
+      "description": "Token Status List reference (draft-ietf-oauth-status-list): status.status_list.{idx,uri}",
+      "type": "object",
+      "required": ["status_list"],
+      "properties": {
+        "status_list": {
+          "type": "object",
+          "required": ["idx", "uri"],
+          "properties": { "idx": { "type": "integer", "minimum": 0 }, "uri": { "type": "string", "format": "uri" } },
+          "additionalProperties": false
+        }
+      }
+    },
+    "noAadhaarNumber": {
+      "description": "ADR-034 §8: a string that could carry a 12-digit Aadhaar number (with or without separators) is refused",
+      "not": { "type": "string", "pattern": "(^|[^0-9])[2-9][0-9]{3}[ -]?[0-9]{4}[ -]?[0-9]{4}([^0-9]|$)" }
+    }
+  }
+}

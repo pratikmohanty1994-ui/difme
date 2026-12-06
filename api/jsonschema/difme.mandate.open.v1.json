@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.difme.local/difme.mandate.open.v1.json",
+  "title": "Open intent mandate (ADR-034 §3)",
+  "description": "Signed by the human on the edge trusted surface. Its JCS form (RFC 8785) hashed with SHA-256 is the CCA eSign InputHash. Bounds are user-authored; an agent cannot widen them.",
+  "type": "object",
+  "required": ["type", "mandate_id", "iss", "principals", "cnf", "action_schema", "policy_constraints", "disclosure_hashes", "step_up_triggers", "iat", "exp", "status"],
+  "additionalProperties": false,
+  "properties": {
+    "type": { "const": "difme.mandate.open.v1" },
+    "mandate_id": { "$ref": "defs.v1.json#/$defs/uuid7" },
+    "iss": { "type": "string", "description": "the human's holder key thumbprint URI (urn:ietf:params:oauth:jwk-thumbprint:sha-256:...)" },
+    "principals": {
+      "description": "three-principal binding (ADR-034 §2): a presentation missing any one is refused",
+      "type": "object",
+      "required": ["human", "agent", "platform"],
+      "additionalProperties": false,
+      "properties": {
+        "human": {
+          "type": "object", "required": ["holder_jwk", "foundational_vc_digest"], "additionalProperties": false,
+          "properties": {
+            "holder_jwk": { "$ref": "defs.v1.json#/$defs/jwk" },
+            "foundational_vc_digest": { "$ref": "defs.v1.json#/$defs/sha256", "description": "salted digest of the identity VC presentation; never the VC or an Aadhaar number" }
+          }
+        },
+        "agent": {
+          "type": "object", "required": ["workload", "agent_jwk"], "additionalProperties": false,
+          "properties": { "workload": { "$ref": "defs.v1.json#/$defs/spiffeId" }, "agent_jwk": { "$ref": "defs.v1.json#/$defs/jwk" } }
+        },
+        "platform": { "$ref": "defs.v1.json#/$defs/didWeb" }
+      }
+    },
+    "cnf": {
+      "type": "object", "required": ["jwk"], "additionalProperties": false,
+      "description": "the delegated agent key; the closed mandate's signature must verify with it",
+      "properties": { "jwk": { "$ref": "defs.v1.json#/$defs/jwk" } }
+    },
+    "max_delegation_depth": { "type": "integer", "minimum": 0, "maximum": 3, "default": 1, "description": "BoundedDelegationChain in DelegatedMandateLifecycle.tla" },
+    "vertical": { "type": "string", "pattern": "^[a-z0-9-]+$", "description": "vertical pack (e.g. mf-invest, bank-account)" },
+    "action_schema": { "type": "string", "description": "$id of the JSON Schema every closed mandate's action must satisfy" },
+    "policy_constraints": {
+      "type": "object",
+      "description": "deterministic bounds, evaluated by the compiled Rego policy of the vertical (ADR-037 §2)",
+      "required": ["currency", "max_order_minor", "cap_minor"],
+      "properties": {
+        "currency": { "$ref": "defs.v1.json#/$defs/currency" },
+        "max_order_minor": { "$ref": "defs.v1.json#/$defs/minor" },
+        "cap_minor": { "$ref": "defs.v1.json#/$defs/minor", "description": "cumulative cap over the mandate's life (NoCapOverflow)" },
+        "monthly_cap_minor": { "$ref": "defs.v1.json#/$defs/minor" },
+        "allowed_counterparties": { "type": "array", "items": { "type": "string" }, "uniqueItems": true }
+      },
+      "additionalProperties": { "$ref": "defs.v1.json#/$defs/noAadhaarNumber" }
+    },
+    "disclosure_hashes": {
+      "type": "object",
+      "description": "documents the human saw before signing (KFS, SID, riskometer, T&Cs): name to SHA-256",
+      "additionalProperties": { "$ref": "defs.v1.json#/$defs/sha256" }
+    },
+    "step_up_triggers": {
+      "type": "array",
+      "items": { "enum": ["esign", "vcip", "otp", "passkey", "edd", "nominee_change", "cap_breach"] },
+      "uniqueItems": true
+    },
+    "iat": { "$ref": "defs.v1.json#/$defs/epochSeconds" },
+    "exp": { "$ref": "defs.v1.json#/$defs/epochSeconds" },
+    "status": { "$ref": "defs.v1.json#/$defs/statusReference" },
+    "evidence": {
+      "type": "array",
+      "items": {
+        "type": "object", "required": ["kind", "digest"], "additionalProperties": false,
+        "properties": {
+          "kind": { "enum": ["trusted_surface_event", "esign_pkcs7", "device_eat"] },
+          "digest": { "$ref": "defs.v1.json#/$defs/sha256" },
+          "ref": { "type": "string" }
+        }
+      }
+    }
+  }
+}

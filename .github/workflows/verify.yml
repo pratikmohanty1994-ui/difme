@@ -27,13 +27,17 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: "22" }
       - name: OpenAPI lint
-        run: npx -y @stoplight/spectral-cli@6.14.2 lint --ruleset api/openapi/.spectral.yaml --fail-severity error api/openapi/difme.openapi.yaml
+        run: npx -y @stoplight/spectral-cli@6.14.2 lint --ruleset api/openapi/.spectral.yaml --fail-severity error api/openapi/difme.openapi.yaml api/openapi/vc-mandate.openapi.yaml api/openapi/taskspec.openapi.yaml
       - name: AsyncAPI validate
         run: docker run --rm -v "$PWD/api:/api" -w /api/asyncapi asyncapi/cli:2.16.0 validate difme.asyncapi.yaml
       - name: Avro schemas parse
         run: for f in api/avro/*.avsc; do python3 -c "import json,sys; json.load(open('$f'))" || exit 1; done
       - name: CloudEvents envelope schema
         run: npx -y -p ajv-cli@5.0.0 -p ajv-formats@3.0.1 ajv compile --spec=draft2020 -c ajv-formats -s api/cloudevents/envelope.schema.json
+      - name: Mandate, TaskSpec and receipt JSON Schemas (ADR-034/036; examples valid, guards refuse)
+        run: |
+          npm i --no-save --prefix /tmp/ajv ajv-cli@5.0.0 ajv-formats@3.0.1
+          AJV=/tmp/ajv/node_modules/.bin/ajv bash api/jsonschema/check.sh
       - name: GraphQL SDL validate
         run: |
           npm i --no-save --prefix /tmp/gql graphql@16.10.0

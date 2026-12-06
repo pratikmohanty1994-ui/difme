@@ -1,0 +1,23 @@
+{
+ "type": "difme.task.spec.v1",
+ "task_id": "01938f2e-7c00-7000-8000-000000000003",
+ "buyer": "spiffe://difme.local/ns/agents/sa/buyer",
+ "open_mandate_id": "01938f2e-7c00-7000-8000-000000000001",
+ "objective": "Implement a function passing the pinned tests",
+ "verification": {
+  "tier": 2,
+  "kernel_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "public_tests_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "holdout": {
+   "ciphertext_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+   "plaintext_merkle_root": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU"
+  }
+ },
+ "max_fee_minor": 100000,
+ "collateral_bond_minor": 20000,
+ "currency": "INR",
+ "expires_at": 1796601600,
+ "hooks": [
+  "reputation"
+ ]
+}

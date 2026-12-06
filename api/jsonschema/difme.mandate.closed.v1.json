@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.difme.local/difme.mandate.closed.v1.json",
+  "title": "Closed mandate (ADR-034 §3)",
+  "description": "Assembled and signed by the agent with the open mandate's cnf key. Refused before anything executes when outside the open mandate's policy_constraints, after its exp, or when its status is not VALID.",
+  "type": "object",
+  "required": ["type", "mandate_id", "open_mandate_id", "open_mandate_digest", "nonce", "action", "amount_minor", "currency", "counterparty", "document_hashes", "iat"],
+  "additionalProperties": false,
+  "properties": {
+    "type": { "const": "difme.mandate.closed.v1" },
+    "mandate_id": { "$ref": "defs.v1.json#/$defs/uuid7" },
+    "open_mandate_id": { "$ref": "defs.v1.json#/$defs/uuid7" },
+    "open_mandate_digest": { "$ref": "defs.v1.json#/$defs/sha256", "description": "SHA-256 of the open mandate's JCS form" },
+    "delegation_chain": {
+      "type": "array", "maxItems": 3,
+      "description": "dSD-JWT links from the open mandate's cnf key to the signing key, outermost first",
+      "items": { "type": "string" }
+    },
+    "nonce": { "type": "string", "minLength": 16, "maxLength": 64, "description": "explicit nonce: sub-tasks of one open mandate settle in any order, never twice" },
+    "action": { "type": "object", "description": "validated against the open mandate's action_schema", "additionalProperties": { "$ref": "defs.v1.json#/$defs/noAadhaarNumber" } },
+    "amount_minor": { "$ref": "defs.v1.json#/$defs/minor" },
+    "fee_minor": { "$ref": "defs.v1.json#/$defs/minor" },
+    "currency": { "$ref": "defs.v1.json#/$defs/currency" },
+    "counterparty": { "type": "string" },
+    "document_hashes": { "type": "object", "additionalProperties": { "$ref": "defs.v1.json#/$defs/sha256" } },
+    "iat": { "$ref": "defs.v1.json#/$defs/epochSeconds" }
+  }
+}

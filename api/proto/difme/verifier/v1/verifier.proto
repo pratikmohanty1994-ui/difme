@@ -1,0 +1,79 @@
+syntax = "proto3";
+
+// ADR-036 §5 / ADR-037 — the independent verification clearinghouse (services/verifier).
+// Exchange-svc submits work; the verifier never touches escrow. Each receipt is signed by a
+// key made inside the node's isolated runtime and carries that node's EAT (RFC 9334).
+package difme.verifier.v1;
+
+option java_multiple_files = true;
+option java_package = "dev.difme.grpc.verifier.v1";
+
+service VerifierService {
+  // Fresh nonce bound into the next receipt's EAT (replay protection).
+  rpc Challenge(ChallengeRequest) returns (ChallengeResponse);
+  // Starts verification of one submitted artifact against a TaskSpec.
+  rpc Submit(SubmitRequest) returns (SubmitResponse);
+  // Current state; the receipt once the kernel has finished.
+  rpc GetVerification(GetVerificationRequest) returns (GetVerificationResponse);
+  // The node's attestation and the kernels it serves (identity registry input).
+  rpc Describe(DescribeRequest) returns (DescribeResponse);
+}
+
+enum Tier {
+  TIER_UNSPECIFIED = 0;
+  TIER_FORMAL = 1;    // Z3 / TLC now, Lean 4 later
+  TIER_SANDBOX = 2;   // Wasmtime or rootless container, sealed holdout tests
+  TIER_POLICY = 3;    // policy Wasm, issuer VCs, signed API transcripts, agent-integrity score
+  TIER_PHYSICAL = 4;  // schema + saga only
+}
+
+enum Verdict {
+  VERDICT_UNSPECIFIED = 0;
+  VERDICT_AFFIRMED = 1;
+  VERDICT_COUNTEREXAMPLE = 2;
+  VERDICT_INCONCLUSIVE = 3;
+}
+
+enum State {
+  STATE_UNSPECIFIED = 0;
+  STATE_QUEUED = 1;
+  STATE_RUNNING = 2;
+  STATE_DONE = 3;
+  STATE_FAILED = 4;
+}
+
+message ChallengeRequest { string task_id = 1; }
+message ChallengeResponse { bytes nonce = 1; int64 expires_at_ms = 2; }
+
+message SubmitRequest {
+  string task_id = 1;                 // UUIDv7
+  bytes task_spec_jcs = 2;            // difme.task.spec.v1, JCS (RFC 8785)
+  string artifact_digest = 3;         // sha256:<hex>
+  string artifact_uri = 4;            // OCI or object-store reference, fetched by the node
+  bytes nonce = 5;                    // from Challenge
+  bytes holdout_key_wrapped = 6;      // wrapped to the node's attested key; empty below Tier 2
+}
+message SubmitResponse { string verification_id = 1; State state = 2; }
+
+message GetVerificationRequest { string verification_id = 1; }
+message GetVerificationResponse {
+  State state = 1;
+  Tier tier = 2;
+  Verdict verdict = 3;
+  bytes receipt_jws = 4;              // difme.verification.receipt.v1, signed by the node key
+  bytes eat = 5;                      // COSE_Sign1 EAT, nonce = SubmitRequest.nonce
+  string evidence_bundle_uri = 6;     // build log, CycloneDX SBOM, summary
+  string failure = 7;                 // set when state = STATE_FAILED
+}
+
+message DescribeRequest {}
+message DescribeResponse {
+  string spiffe_id = 1;
+  bytes eat = 2;
+  repeated Kernel kernels = 3;
+}
+message Kernel {
+  Tier tier = 1;
+  string digest = 2;                  // sha256:<hex>, pinned by TaskSpecs
+  string name = 3;
+}

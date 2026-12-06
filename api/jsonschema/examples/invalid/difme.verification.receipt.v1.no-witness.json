@@ -1,0 +1,13 @@
+{
+ "type": "difme.verification.receipt.v1",
+ "receipt_id": "01938f2e-7c00-7000-8000-000000000004",
+ "task_id": "01938f2e-7c00-7000-8000-000000000003",
+ "spec_digest": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU",
+ "kernel_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+ "artifact_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+ "verdict": "counterexample",
+ "metered_minor": 60000,
+ "evidence_bundle_digest": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU",
+ "eat": "0oRDoQEmoFhA",
+ "iat": 1796520000
+}

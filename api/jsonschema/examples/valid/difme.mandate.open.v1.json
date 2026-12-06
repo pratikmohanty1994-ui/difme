@@ -1,0 +1,60 @@
+{
+ "type": "difme.mandate.open.v1",
+ "mandate_id": "01938f2e-7c00-7000-8000-000000000001",
+ "iss": "urn:ietf:params:oauth:jwk-thumbprint:sha-256:47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU",
+ "principals": {
+  "human": {
+   "holder_jwk": {
+    "kty": "EC",
+    "crv": "P-256",
+    "x": "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU",
+    "y": "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"
+   },
+   "foundational_vc_digest": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU"
+  },
+  "agent": {
+   "workload": "spiffe://difme.local/ns/agents/sa/mf-agent",
+   "agent_jwk": {
+    "kty": "EC",
+    "crv": "P-256",
+    "x": "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU",
+    "y": "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"
+   }
+  },
+  "platform": "did:web:difme.local"
+ },
+ "cnf": {
+  "jwk": {
+   "kty": "EC",
+   "crv": "P-256",
+   "x": "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU",
+   "y": "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"
+  }
+ },
+ "max_delegation_depth": 1,
+ "vertical": "mf-invest",
+ "action_schema": "https://schemas.difme.local/mf-invest/order.v1.json",
+ "policy_constraints": {
+  "currency": "INR",
+  "max_order_minor": 500000,
+  "cap_minor": 2000000,
+  "monthly_cap_minor": 1000000,
+  "max_sebi_riskometer": "moderate"
+ },
+ "disclosure_hashes": {
+  "sid": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU",
+  "kfs": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU"
+ },
+ "step_up_triggers": [
+  "esign",
+  "cap_breach"
+ ],
+ "iat": 1796515200,
+ "exp": 1828051200,
+ "status": {
+  "status_list": {
+   "idx": 7,
+   "uri": "https://vc.difme.local/status/1"
+  }
+ }
+}

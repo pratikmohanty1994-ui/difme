@@ -1,0 +1,203 @@
+openapi: 3.1.0
+info:
+  title: DIFME TaskSpec market (exchange-svc)
+  version: 0.1.0
+  description: |
+    ADR-036. One TaskSpec job: OPEN → FUNDED → SUBMITTED → COMPLETED | REJECTED | EXPIRED, specified in
+    specs/tla/TaskVerificationClearing.tla. Funding pins the expected budget and spec digest and fails on drift;
+    funding is a dual lock (buyer max_fee_minor + provider collateral_bond_minor, committed or voided together);
+    receipts come only from the independent verifier; the expiry refund is never hookable.
+    Every mutating call requires an `Idempotency-Key` (UUIDv7). Not in Schemathesis until exchange-svc serves it.
+servers: [{ url: https://api.difme.local }]
+security: [{ oauth2: [tasks:write] }]
+tags:
+  - { name: tasks, description: TaskSpec job machine }
+  - { name: registry, description: "Identity, reputation and validation registries" }
+paths:
+  /v1/tasks:
+    post:
+      tags: [tasks]
+      operationId: openTask
+      summary: Open a job from a signed TaskSpec (difme.task.spec.v1)
+      description: The JWS must verify with the buyer's key and the TaskSpec must have passed the spec compiler's audit.
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/TraceParent" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [jws], properties: { jws: { type: string } } } } }
+      responses:
+        "201": { description: Opened, content: { application/json: { schema: { $ref: "#/components/schemas/TaskView" } } } }
+        "409": { $ref: "#/components/responses/IdempotencyConflict" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /v1/tasks/{taskId}:
+    get:
+      tags: [tasks]
+      operationId: getTask
+      description: Current state, escrow legs and receipt of a job.
+      security: [{ oauth2: [tasks:read] }]
+      parameters: [{ $ref: "#/components/parameters/TaskId" }]
+      responses:
+        "200": { description: Task, content: { application/json: { schema: { $ref: "#/components/schemas/TaskView" } } } }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/tasks/{taskId}/bids:
+    post:
+      tags: [tasks]
+      operationId: commitTaskBid
+      summary: Sealed bid commitment (reveal after the bid window)
+      description: The provider commits to a fee and bond with a hash; the kernel's sealed-bid book reveals and ranks.
+      parameters: [{ $ref: "#/components/parameters/TaskId" }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/BidCommit" } } }
+      responses:
+        "202": { description: Committed }
+        "409": { $ref: "#/components/responses/IdempotencyConflict" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /v1/tasks/{taskId}/fund:
+    post:
+      tags: [tasks]
+      operationId: fundTask
+      summary: Dual lock; refused if the terms drifted from what the buyer expects
+      description: Both pending legs are created in one ledger batch, or neither (EscrowConservation).
+      parameters: [{ $ref: "#/components/parameters/TaskId" }, { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/TraceParent" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expected_max_fee_minor, expected_spec_digest, provider]
+              properties:
+                expected_max_fee_minor: { type: integer, minimum: 0 }
+                expected_spec_digest: { type: string }
+                provider: { type: string, description: awarded provider's SPIFFE ID }
+      responses:
+        "200": { description: Funded, content: { application/json: { schema: { $ref: "#/components/schemas/TaskView" } } } }
+        "409": { $ref: "#/components/responses/Problem" }
+  /v1/tasks/{taskId}/submissions:
+    post:
+      tags: [tasks]
+      operationId: submitTaskArtifact
+      description: The provider submits an artifact digest; exchange-svc forwards it to the verifier. Hookable.
+      parameters: [{ $ref: "#/components/parameters/TaskId" }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [artifact_digest, artifact_uri, nonce]
+              properties:
+                artifact_digest: { type: string, pattern: "^sha256:[0-9a-f]{64}$" }
+                artifact_uri: { type: string }
+                nonce: { type: string, minLength: 16, maxLength: 64, description: explicit per-sub-task nonce; replays are refused }
+      responses:
+        "202": { description: Submitted, content: { application/json: { schema: { $ref: "#/components/schemas/TaskView" } } } }
+        "409": { $ref: "#/components/responses/Problem" }
+  /v1/tasks/{taskId}/receipts:
+    post:
+      tags: [tasks]
+      operationId: postVerificationReceipt
+      summary: Verifier receipt; settles, or slashes atomically on a counterexample
+      description: |
+        Accepted only from the verifier's workload identity, with an EAT the attestation service appraises as affirming
+        and a kernel digest equal to the TaskSpec's (NoSettlementWithoutAffirmedReceipt). An affirmed receipt pays
+        metered_minor (≤ max_fee_minor) to the provider and returns the rest; a counterexample refunds the buyer and
+        forfeits the bond in one ledger batch (AtomicSlashingOnCounterexample).
+      security: [{ oauth2: [tasks:verify] }]
+      parameters: [{ $ref: "#/components/parameters/TaskId" }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [receipt_jws, eat], properties: { receipt_jws: { type: string }, eat: { type: string } } } } }
+      responses:
+        "200": { description: Settled or slashed, content: { application/json: { schema: { $ref: "#/components/schemas/TaskView" } } } }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/IdempotencyConflict" }
+  /v1/tasks/{taskId}/refund:
+    post:
+      tags: [tasks]
+      operationId: refundExpiredTask
+      summary: Expiry refund; no hook can block it (NonHookableExpiryLiveness)
+      description: Anyone may call it after expires_at; also run by the exchange's expiry timer.
+      parameters: [{ $ref: "#/components/parameters/TaskId" }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      responses:
+        "200": { description: Expired and refunded, content: { application/json: { schema: { $ref: "#/components/schemas/TaskView" } } } }
+        "409": { $ref: "#/components/responses/Problem" }
+  /v1/registry/agents/{agentId}:
+    get:
+      tags: [registry]
+      operationId: getAgentCard
+      description: Identity registry entry (SPIFFE ID, MCP/A2A endpoints, tiers, platform DID).
+      security: [{ oauth2: [tasks:read] }]
+      parameters: [{ name: agentId, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200": { description: Agent card, content: { application/json: { schema: { $ref: "#/components/schemas/AgentCard" } } } }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/registry/agents/{agentId}/reputation:
+    get:
+      tags: [registry]
+      operationId: getAgentReputation
+      description: Payment-proof-gated, value-weighted EWMA; no self-feedback.
+      security: [{ oauth2: [tasks:read] }]
+      parameters: [{ name: agentId, in: path, required: true, schema: { type: string } }]
+      responses:
+        "200": { description: Reputation, content: { application/json: { schema: { $ref: "#/components/schemas/Reputation" } } } }
+        "404": { $ref: "#/components/responses/Problem" }
+components:
+  securitySchemes:
+    oauth2:
+      type: oauth2
+      flows: { clientCredentials: { tokenUrl: https://idp.difme.local/oauth2/token, scopes: { tasks:write: open fund bid and submit, tasks:read: read tasks and registries, tasks:verify: verifier receipts only } } }
+  parameters:
+    TaskId: { name: taskId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }
+    IdempotencyKey: { name: Idempotency-Key, in: header, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }
+    TraceParent: { name: traceparent, in: header, required: false, schema: { type: string, pattern: "^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$" } }
+  schemas:
+    Uuid7: { type: string, pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" }
+    BidCommit:
+      type: object
+      required: [commitment, provider]
+      properties:
+        commitment: { type: string, description: "base64url SHA-256 of JCS({fee_minor, bond_minor, salt})" }
+        provider: { type: string }
+    TaskView:
+      type: object
+      required: [task_id, state, spec_digest, max_fee_minor, collateral_bond_minor, expires_at]
+      properties:
+        task_id: { $ref: "#/components/schemas/Uuid7" }
+        state: { enum: [OPEN, FUNDED, SUBMITTED, COMPLETED, REJECTED, EXPIRED] }
+        spec_digest: { type: string }
+        provider: { type: string }
+        max_fee_minor: { type: integer, minimum: 0 }
+        collateral_bond_minor: { type: integer, minimum: 0 }
+        paid_minor: { type: integer, minimum: 0 }
+        refunded_minor: { type: integer, minimum: 0 }
+        slashed_minor: { type: integer, minimum: 0 }
+        expires_at: { type: integer }
+        receipt_id: { $ref: "#/components/schemas/Uuid7" }
+        hook_vetoes: { type: array, items: { type: string } }
+    AgentCard:
+      type: object
+      required: [agent_id, spiffe_id, platform]
+      properties:
+        agent_id: { type: string }
+        spiffe_id: { type: string }
+        platform: { type: string, description: did:web of the operating platform }
+        mcp_endpoint: { type: string, format: uri }
+        a2a_endpoint: { type: string, format: uri }
+        tiers: { type: array, items: { type: integer, minimum: 1, maximum: 4 } }
+        erc8004_mirror: { type: string, description: optional mirror id; never in the settlement path }
+    Reputation:
+      type: object
+      required: [agent_id, score, jobs]
+      properties:
+        agent_id: { type: string }
+        score: { type: integer, minimum: 0, maximum: 10000, description: basis points }
+        jobs: { type: integer, minimum: 0 }
+        slashes: { type: integer, minimum: 0 }
+    Problem:
+      type: object
+      required: [type, title, status]
+      properties: { type: { type: string }, title: { type: string }, status: { type: integer }, detail: { type: string } }
+  responses:
+    Problem: { description: Error, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
+    IdempotencyConflict: { description: Same Idempotency-Key reused with a different body, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }

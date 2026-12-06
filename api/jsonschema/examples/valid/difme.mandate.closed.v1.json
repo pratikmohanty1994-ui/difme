@@ -1,0 +1,18 @@
+{
+ "type": "difme.mandate.closed.v1",
+ "mandate_id": "01938f2e-7c00-7000-8000-000000000002",
+ "open_mandate_id": "01938f2e-7c00-7000-8000-000000000001",
+ "open_mandate_digest": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU",
+ "nonce": "n-0001-aaaaaaaaaaaa",
+ "action": {
+  "isin": "INF000000000",
+  "plan": "direct"
+ },
+ "amount_minor": 250000,
+ "currency": "INR",
+ "counterparty": "amc-sim",
+ "document_hashes": {
+  "sid": "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU"
+ },
+ "iat": 1796515300
+}
