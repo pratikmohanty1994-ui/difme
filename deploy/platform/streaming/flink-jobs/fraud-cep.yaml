@@ -19,11 +19,25 @@ spec:
     openlineage.transport.type: http
     openlineage.transport.url: http://marquez.governance.svc:5000
     openlineage.job.namespace: difme
+    # ADR-017: restarts back off (1 s doubling to 2 min, reset after 10 min healthy) instead of hammering Kafka; a
+    # poison record no longer fails the job (it goes to fraud-cep.payments.dlq)
+    restart-strategy.type: exponential-delay
+    restart-strategy.exponential-delay.initial-backoff: 1 s
+    restart-strategy.exponential-delay.max-backoff: 2 min
+    restart-strategy.exponential-delay.backoff-multiplier: "2.0"
+    restart-strategy.exponential-delay.reset-backoff-threshold: 10 min
+    restart-strategy.exponential-delay.jitter-factor: "0.1"
+    # metrics for vmagent (difme-pods scrape: label difme/metrics, port "http"), e.g. the dead-letter counter difme_dlq
+    metrics.reporter.prom.factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
+    metrics.reporter.prom.port: "9249"
   serviceAccount: flink
   podTemplate:
+    metadata:
+      labels: { difme/metrics: "true" }
     spec:
       containers:
         - name: flink-main-container
+          ports: [{ name: http, containerPort: 9249 }]
           env:
             - { name: AWS_ACCESS_KEY_ID, valueFrom: { secretKeyRef: { name: flink-s3, key: access-key } } }
             - { name: AWS_SECRET_ACCESS_KEY, valueFrom: { secretKeyRef: { name: flink-s3, key: secret-key } } }

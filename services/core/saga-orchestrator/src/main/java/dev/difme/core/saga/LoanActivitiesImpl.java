@@ -74,12 +74,12 @@ public class LoanActivitiesImpl implements LoanActivities {
             for (String f : new String[] {"InstdAmt", "EqvtAmt"})
                 ((ObjectNode) tx.path("Amt").path(f).path("Amt")).put("Amt", a.amountMinor() / 100.0).put("Ccy", "INR");
             ((ObjectNode) ci.path("PmtInf").path("DbtrAcct").path("Id").path("Othr").get(0)).put("Id", "client-" + a.fineractClientId());
-            HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create(tms + "/v1/evaluate/iso20022/pain.001.001.11"))
+            HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create(tms + "/v1/evaluate/iso20022/pain.001.001.11")).timeout(Duration.ofSeconds(15))
                     .header("content-type", "application/json").POST(HttpRequest.BodyPublishers.ofString(p.toString())).build(),
                     HttpResponse.BodyHandlers.ofString());
             if (r.statusCode() != 200) return "UNKNOWN";
             for (int i = 0; i < 30; i++) {
-                HttpResponse<String> e = http.send(HttpRequest.newBuilder(URI.create(admin + "/v1/admin/reports/getreportbymsgid?msgid=" + msgId)).GET().build(),
+                HttpResponse<String> e = http.send(HttpRequest.newBuilder(URI.create(admin + "/v1/admin/reports/getreportbymsgid?msgid=" + msgId)).timeout(Duration.ofSeconds(10)).GET().build(),
                         HttpResponse.BodyHandlers.ofString());
                 if (e.statusCode() == 200) return verdict(JSON.readTree(e.body()).path("data"));
                 Thread.sleep(200);
@@ -147,7 +147,7 @@ public class LoanActivitiesImpl implements LoanActivities {
         if (tokenUrl == null || tokenUrl.isBlank()) return "Basic " + basicAuth;
         String form = "grant_type=client_credentials&client_id=" + URLEncoder.encode(clientId, StandardCharsets.UTF_8) + "&client_secret="
                 + URLEncoder.encode(clientSecret, StandardCharsets.UTF_8);
-        HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create(tokenUrl)).header("content-type", "application/x-www-form-urlencoded")
+        HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create(tokenUrl)).timeout(Duration.ofSeconds(10)).header("content-type", "application/x-www-form-urlencoded")
                 .POST(HttpRequest.BodyPublishers.ofString(form)).build(), HttpResponse.BodyHandlers.ofString());
         String t = JSON.readTree(r.body()).path("access_token").asText();
         if (t.isEmpty()) throw new IOException("Keycloak token: HTTP " + r.statusCode());
@@ -155,7 +155,7 @@ public class LoanActivitiesImpl implements LoanActivities {
     }
 
     JsonNode call(String method, String path, JsonNode body) throws IOException, InterruptedException {
-        HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(fineract + "/api/v1/" + path)).header("Fineract-Platform-TenantId", "default")
+        HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(fineract + "/api/v1/" + path)).timeout(Duration.ofSeconds(30)).header("Fineract-Platform-TenantId", "default")
                 .header("content-type", "application/json").header("Authorization", auth());
         b = body == null ? b.GET() : b.method(method, HttpRequest.BodyPublishers.ofString(body.toString()));
         HttpResponse<String> r = http.send(b.build(), HttpResponse.BodyHandlers.ofString());

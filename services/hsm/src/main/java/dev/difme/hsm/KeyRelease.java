@@ -247,8 +247,8 @@ public final class KeyRelease {
         private OpenBao(String addr, String token) { this.addr = addr; this.token = token; }
 
         static OpenBao login(String addr, String role, String jwt) throws IOException, InterruptedException {
-            HttpClient h = HttpClient.newHttpClient();
-            HttpResponse<String> r = h.send(HttpRequest.newBuilder(URI.create(addr + "/v1/auth/kubernetes/login"))
+            HttpClient h = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();   // ADR-017: every call has a timeout
+            HttpResponse<String> r = h.send(HttpRequest.newBuilder(URI.create(addr + "/v1/auth/kubernetes/login")).timeout(Duration.ofSeconds(15))
                     .POST(HttpRequest.BodyPublishers.ofString("{\"role\":\"" + role + "\",\"jwt\":\"" + jwt + "\"}")).build(),
                     HttpResponse.BodyHandlers.ofString());
             var m = java.util.regex.Pattern.compile("\"client_token\"\\s*:\\s*\"([^\"]+)\"").matcher(r.body());
@@ -258,7 +258,7 @@ public final class KeyRelease {
 
         /** Creates a KV v1 entry {data: base64}; the policy allows create only, so an existing entry is never replaced. */
         void create(String path, byte[] value) throws IOException, InterruptedException {
-            HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create(addr + "/v1/" + path)).header("X-Vault-Token", token)
+            HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create(addr + "/v1/" + path)).timeout(Duration.ofSeconds(15)).header("X-Vault-Token", token)
                     .POST(HttpRequest.BodyPublishers.ofString("{\"data\":\"" + Base64.getEncoder().encodeToString(value) + "\"}")).build(),
                     HttpResponse.BodyHandlers.ofString());
             if (r.statusCode() != 204 && r.statusCode() != 200) throw new IOException("OpenBao create " + path + ": HTTP " + r.statusCode());

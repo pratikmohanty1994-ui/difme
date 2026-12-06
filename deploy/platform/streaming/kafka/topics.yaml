@@ -51,3 +51,14 @@ apiVersion: kafka.strimzi.io/v1beta2
 kind: KafkaTopic
 metadata: { name: projection-svc.payments.dlq, labels: { strimzi.io/cluster: difme } }
 spec: { partitions: 3, replicas: 1, config: { retention.ms: "2592000000" } }
+---
+# ADR-017: the Flink fraud job's poison records, and its own replay topic (a replay reaches only that job)
+apiVersion: kafka.strimzi.io/v1beta2
+kind: KafkaTopic
+metadata: { name: fraud-cep.payments.dlq, labels: { strimzi.io/cluster: difme } }
+spec: { partitions: 3, replicas: 1, config: { retention.ms: "2592000000" } }
+---
+apiVersion: kafka.strimzi.io/v1beta2
+kind: KafkaTopic
+metadata: { name: fraud-cep.payments.replay, labels: { strimzi.io/cluster: difme } }
+spec: { partitions: 3, replicas: 1, config: { retention.ms: "86400000" } }

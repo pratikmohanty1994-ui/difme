@@ -26,7 +26,7 @@ public final class Main {
         if ((ca == null || ca.isBlank()) && env.get("EMV_CA_CERT_URL") != null) { // the scheme CA key, as the network publishes it
             for (int i = 0; i < 30 && (ca == null || ca.isBlank()); i++) {
                 try {
-                    var r = java.net.http.HttpClient.newHttpClient().send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(env.get("EMV_CA_CERT_URL"))).build(),
+                    var r = java.net.http.HttpClient.newBuilder().connectTimeout(java.time.Duration.ofSeconds(5)).build().send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(env.get("EMV_CA_CERT_URL"))).timeout(java.time.Duration.ofSeconds(10)).build(),
                             java.net.http.HttpResponse.BodyHandlers.ofString());
                     if (r.statusCode() == 200) ca = HsmServer.parse(r.body()).get("x5c");
                 } catch (IOException e) {

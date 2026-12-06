@@ -214,7 +214,7 @@ public final class PosSim {
     // ---- plumbing ----
 
     String devicePublicKey() throws Exception {
-        HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create(device + "/v1/certs/kex-rsa")).build(), HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create(device + "/v1/certs/kex-rsa")).timeout(Duration.ofSeconds(10)).build(), HttpResponse.BodyHandlers.ofString());
         return HsmServer.parse(r.body()).get("x5c");
     }
 

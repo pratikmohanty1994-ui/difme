@@ -22,7 +22,14 @@ import org.apache.flink.connector.kafka.sink.KafkaSink;
 import org.apache.flink.connector.kafka.source.KafkaSource;
 import org.apache.flink.connector.kafka.source.enumerator.initializer.OffsetsInitializer;
 import org.apache.flink.connector.kafka.source.reader.deserializer.KafkaRecordDeserializationSchema;
+import org.apache.flink.api.common.functions.OpenContext;
+import org.apache.flink.metrics.Counter;
 import org.apache.flink.streaming.api.datastream.DataStream;
+import org.apache.flink.streaming.api.datastream.SingleOutputStreamOperator;
+import org.apache.flink.streaming.api.functions.ProcessFunction;
+import org.apache.flink.util.OutputTag;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.header.internals.RecordHeader;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.util.Collector;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -32,9 +39,26 @@ import org.apache.kafka.clients.consumer.ConsumerRecord;
  *   velocity: ≥ 5 payments from one debit account within 60 s → HARD_BLOCK alert
  *   amount:   single payment above the large-amount threshold → REVIEW_QUEUE alert
  * Alerts go to fraud.alerts.v1 (api/avro/FraudAlert.avsc shape, JSON-encoded).
+ *
+ * <p>ADR-017: a record that cannot be decoded (a poison message) no longer fails the job (which would restart onto the
+ * same record forever): it goes to {@code fraud-cep.payments.dlq} with the original headers plus the standard
+ * {@code dead-letter-*} headers ({@code dead-letter-retryable=false}), and is counted ({@code difme_dlq}, alerted).
  */
 public final class FraudCepJob {
     public record Payment(String paymentId, String debitAccountId, long amountMinor, long eventTimeMs) implements Serializable {}
+
+    public record Header(String key, byte[] value) implements Serializable {}
+
+    /** A record that could not be decoded, with where it came from and why. */
+    public record DeadLetter(String topic, int partition, long offset, long timestampMs, String reason, String cause, byte[] key, byte[] value,
+                             List<Header> headers) implements Serializable {}
+
+    /** What the source reads: a payment, or a dead letter (exactly one is set). */
+    public record In(Payment payment, DeadLetter dead) implements Serializable {}
+
+    static final String DLQ_TOPIC = "fraud-cep.payments.dlq";
+    static final String REPLAY_TOPIC = "fraud-cep.payments.replay";
+    static final OutputTag<DeadLetter> DLQ = new OutputTag<>("dlq", TypeInformation.of(DeadLetter.class)) {};
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -47,14 +71,18 @@ public final class FraudCepJob {
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.enableCheckpointing(10_000);
 
-        KafkaSource<Payment> source = KafkaSource.<Payment>builder()
-                .setBootstrapServers(bootstrap).setTopics("payments.events.v1").setGroupId("fraud-cep")
+        KafkaSource<In> source = KafkaSource.<In>builder()
+                .setBootstrapServers(bootstrap).setTopics("payments.events.v1", REPLAY_TOPIC)   // replays from the DLQ reach only this job (ADR-017).setGroupId("fraud-cep")
                 .setStartingOffsets(OffsetsInitializer.earliest())   // resumes from checkpointed offsets after the first start
                 .setDeserializer(new PaymentDeserializer()).build();
 
-        DataStream<Payment> payments = env.fromSource(source,
-                WatermarkStrategy.<Payment>forBoundedOutOfOrderness(Duration.ofSeconds(5)).withTimestampAssigner((e, ts) -> e.eventTimeMs()),
-                "payments");
+        SingleOutputStreamOperator<Payment> payments = env.fromSource(source,
+                WatermarkStrategy.<In>forBoundedOutOfOrderness(Duration.ofSeconds(5))
+                        .withTimestampAssigner((e, ts) -> e.payment() != null ? e.payment().eventTimeMs() : ts),
+                "payments").process(new Split()).name("decode");
+        payments.getSideOutput(DLQ).sinkTo(KafkaSink.<DeadLetter>builder().setBootstrapServers(bootstrap)
+                .setRecordSerializer(new DeadLetterSerializer(DLQ_TOPIC))
+                .setDeliveryGuarantee(DeliveryGuarantee.EXACTLY_ONCE).setTransactionalIdPrefix("fraud-cep-dlq").build()).name("dlq");
 
         Pattern<Payment, ?> velocity = Pattern.<Payment>begin("burst").where(SimpleCondition.of(x -> true))
                 .times(5).within(Duration.ofSeconds(60));
@@ -84,20 +112,80 @@ public final class FraudCepJob {
                 + "\",\"score\":" + score + ",\"rule\":\"" + rule + "\"}";
     }
 
-    /** Keeps only PaymentInitiated CloudEvents; reads the domain fields from the JSON payload. */
-    static final class PaymentDeserializer implements KafkaRecordDeserializationSchema<Payment> {
+    /**
+     * Keeps only PaymentInitiated CloudEvents; reads the domain fields from the JSON payload. A record it cannot decode
+     * becomes a dead letter instead of an exception (which would fail the job on every restart).
+     */
+    static final class PaymentDeserializer implements KafkaRecordDeserializationSchema<In> {
         @Override
-        public void deserialize(ConsumerRecord<byte[], byte[]> r, Collector<Payment> out) throws java.io.IOException {
+        public void deserialize(ConsumerRecord<byte[], byte[]> r, Collector<In> out) {
             var type = r.headers().lastHeader("ce_type");
             if (type == null || !new String(type.value(), StandardCharsets.UTF_8).endsWith("PaymentInitiated.v1")) return;
-            JsonNode n = JSON.readTree(r.value());
-            out.collect(new Payment(n.path("paymentId").asText(), n.path("debitAccountId").asText(),
-                    n.path("amount").path("amountMinor").asLong(), Instant.parse(n.path("occurredAt").asText()).toEpochMilli()));
+            try {
+                JsonNode n = JSON.readTree(r.value());
+                String id = n.path("paymentId").asText(""), account = n.path("debitAccountId").asText("");
+                if (id.isEmpty() || account.isEmpty() || !n.path("amount").path("amountMinor").canConvertToLong()) {
+                    throw new IllegalArgumentException("PaymentInitiated without paymentId, debitAccountId or amount.amountMinor");
+                }
+                out.collect(new In(new Payment(id, account, n.path("amount").path("amountMinor").asLong(),
+                        Instant.parse(n.path("occurredAt").asText()).toEpochMilli()), null));
+            } catch (Exception e) {   // poison: not JSON, missing fields, a bad timestamp
+                List<Header> headers = new java.util.ArrayList<>();
+                r.headers().forEach(h -> headers.add(new Header(h.key(), h.value())));
+                out.collect(new In(null, new DeadLetter(r.topic(), r.partition(), r.offset(), r.timestamp(), String.valueOf(e.getMessage()),
+                        e.getClass().getName(), r.key(), r.value(), List.copyOf(headers))));
+            }
         }
 
         @Override
-        public TypeInformation<Payment> getProducedType() {
-            return TypeInformation.of(Payment.class);
+        public TypeInformation<In> getProducedType() {
+            return TypeInformation.of(In.class);
+        }
+    }
+
+    /** Payments go on; dead letters go to the side output and are counted (difme_dlq). */
+    static final class Split extends ProcessFunction<In, Payment> {
+        private transient Counter dlq;
+
+        @Override
+        public void open(OpenContext ctx) {
+            dlq = getRuntimeContext().getMetricGroup().counter("difme_dlq");
+        }
+
+        @Override
+        public void processElement(In in, Context ctx, Collector<Payment> out) {
+            if (in.payment() != null) {
+                out.collect(in.payment());
+                return;
+            }
+            if (dlq != null) dlq.inc();
+            ctx.output(DLQ, in.dead());
+        }
+    }
+
+    /** The dead letter as the original key and value, its headers plus ADR-017's dead-letter-* headers (not retryable). */
+    static final class DeadLetterSerializer implements KafkaRecordSerializationSchema<DeadLetter> {
+        private final String topic;
+
+        DeadLetterSerializer(String topic) { this.topic = topic; }
+
+        @Override
+        public ProducerRecord<byte[], byte[]> serialize(DeadLetter d, KafkaSinkContext ctx, Long timestamp) {
+            List<org.apache.kafka.common.header.Header> h = new java.util.ArrayList<>();
+            for (Header x : d.headers()) {
+                if (!x.key().startsWith("dead-letter-")) h.add(new RecordHeader(x.key(), x.value()));
+            }
+            h.add(header("dead-letter-reason", d.reason()));
+            h.add(header("dead-letter-cause", d.cause()));
+            h.add(header("dead-letter-topic", d.topic()));
+            h.add(header("dead-letter-partition", Integer.toString(d.partition())));
+            h.add(header("dead-letter-offset", Long.toString(d.offset())));
+            h.add(header("dead-letter-retryable", "false"));
+            return new ProducerRecord<>(topic, null, d.timestampMs() >= 0 ? d.timestampMs() : null, d.key(), d.value(), h);
+        }
+
+        private static RecordHeader header(String k, String v) {
+            return new RecordHeader(k, String.valueOf(v).getBytes(StandardCharsets.UTF_8));
         }
     }
 }

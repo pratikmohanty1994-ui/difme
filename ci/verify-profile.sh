@@ -443,7 +443,7 @@ fi
 if [ "$P" = streaming ] && kubectl -n core-platform get deploy replay-engine >/dev/null 2>&1 && kubectl -n streaming get pod difme-dual-0 >/dev/null 2>&1; then
   echo "== dead letters: inspect and replay (ADR-017)"
   kubectl -n core-platform port-forward svc/replay-engine 18087:8087 >/dev/null 2>&1 & dpf=$!; sleep 3
-  timeout 300 python3 ci/dlq-check.py --replay http://127.0.0.1:18087 || echo "  dlq: FAILED (informational)"
+  timeout 600 python3 ci/dlq-check.py --replay http://127.0.0.1:18087 || echo "  dlq: FAILED (informational)"
   kubectl -n core-platform logs deploy/replay-engine --tail=200 2>/dev/null | grep -iE "DLQ|error|exception" | tail -4 | cut -c1-220
   kill $dpf 2>/dev/null
 fi

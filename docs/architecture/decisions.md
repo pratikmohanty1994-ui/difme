@@ -215,8 +215,21 @@ sees a duplicate; the `dead-letter-*` / `delayed-retry-*` headers are dropped so
 replayed. Tests: `DeadLettersTest` (Kafka's mock clients); cluster: `ci/dlq-check.py` in the streaming profile (poison
 into the retry topic → DLQ → plain replay refused → forced replay → back in the DLQ with `dlq-replayed-from`).
 
+**Coverage audit (2026-12-06).** Kafka consumers in the repo: projection-svc (SmallRye, retry ladder + DLQ, above),
+rehydration-svc (reads a topic on demand for a gRPC call: no group, nothing to dead-letter) and the Flink fraud job
+`fraud-cep`. Until now a record `fraud-cep` could not decode threw in its deserializer, failing the job, which then
+restarted onto the same record forever. Now it becomes a dead letter on `fraud-cep.payments.dlq` with the original
+headers plus the standard `dead-letter-*` headers (`dead-letter-retryable=false`), counted (`difme_dlq`, alert
+`FlinkDeadLetters`); the job reads its own replay topic `fraud-cep.payments.replay`, which replay-engine replays to, so
+a replay reaches no other consumer. The job restarts with exponential backoff (1 s → 2 min) and `FlinkJobRestarting`
+alerts on a restart loop; Flink metrics go to VictoriaMetrics (Prometheus reporter, `difme/metrics` pod label). Tests:
+`FraudCepJobTest`; cluster: `ci/dlq-check.py` now checks both consumers. Outbound HTTP: every Java `HttpClient` call
+now has a connect and a request timeout (process-gateway `Deployer`, saga-orchestrator Fineract / Keycloak / Tazama
+calls, the hsm's OpenBao calls, pos-sim); the Go clients already had them. Calls made from Temporal activities rely on
+Temporal's bounded retries with backoff rather than a circuit breaker.
+
 **Still to do:**
-- **Coverage:** the same treatment for the remaining consumers and services.
+- The cluster run of the fraud-cep part of `ci/dlq-check.py`.
 
 ## ADR-018 — DIFME product scope and DiscountAI integration choices (owner-approved 2026-11-18)
 Source documents: DIFME PRD/FRD v1.0 and DiscountAI E2E Architecture v4.1. The financial platform built so far is the substrate.

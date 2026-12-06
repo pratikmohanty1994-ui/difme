@@ -18,7 +18,7 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
 public class Deployer {
     public record File(String name, String content) {}
 
-    private final HttpClient http = HttpClient.newHttpClient();
+    private final HttpClient http = HttpClient.newBuilder().connectTimeout(java.time.Duration.ofSeconds(5)).build();   // ADR-017
     @ConfigProperty(name = "quarkus.rest-client.fluxnova.url") String base;
     @ConfigProperty(name = "difme.fluxnova.user") String user;
     @ConfigProperty(name = "difme.fluxnova.password") String password;
@@ -41,7 +41,7 @@ public class Deployer {
         for (File f : files) part(body, boundary, f.name(), f.name(), f.content());
         body.write(("--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
         String auth = java.util.Base64.getEncoder().encodeToString((user + ":" + password).getBytes(StandardCharsets.UTF_8));
-        HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create(base + "/deployment/create"))
+        HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create(base + "/deployment/create")).timeout(java.time.Duration.ofSeconds(60))
                 .header("Authorization", "Basic " + auth)
                 .header("Content-Type", "multipart/form-data; boundary=" + boundary)
                 .POST(HttpRequest.BodyPublishers.ofByteArray(body.toByteArray())).build(), HttpResponse.BodyHandlers.ofString());

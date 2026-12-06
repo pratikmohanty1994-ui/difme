@@ -7,6 +7,8 @@
    failure headers.
 3. A plain replay must be refused (409: poison needs force); a forced replay goes back to the retry topic, and the
    record must come back to the DLQ carrying dlq-replayed-from: proof that the replay reached the consumer again.
+4. The same for the Flink fraud job (fraud-cep): a PaymentInitiated that is not JSON, written to its own replay topic,
+   must land in fraud-cep.payments.dlq (the job keeps running), and a forced replay must bring it back.
 
 usage: dlq-check.py --replay http://127.0.0.1:18087
 """
@@ -19,8 +21,11 @@ import urllib.error
 import urllib.request
 import uuid
 
-DLQ = "projection-svc.payments.dlq"
-RETRY = "projection-svc.payments.retry_1000"
+# (DLQ, the consumer's own input topic for replays, the poison record's CloudEvents type)
+CONSUMERS = [
+    ("projection-svc.payments.dlq", "projection-svc.payments.retry_1000", "dev.difme.payments.PaymentCompleted.v1"),
+    ("fraud-cep.payments.dlq", "fraud-cep.payments.replay", "dev.difme.payments.PaymentInitiated.v1"),
+]
 
 
 def http(method, url, body=None):
@@ -38,31 +43,67 @@ def http(method, url, body=None):
             return e.code, {"raw": raw.decode(errors="replace")[:200]}
 
 
-def produce(key, headers, value):
+def produce(topic, key, headers, value):
     line = ",".join(f"{k}:{v}" for k, v in headers.items()) + "\t" + key + "\t" + value + "\n"
     cmd = ["kubectl", "-n", "streaming", "exec", "-i", "difme-dual-0", "--", "/opt/kafka/bin/kafka-console-producer.sh",
-           "--bootstrap-server", "localhost:9092", "--topic", RETRY,
+           "--bootstrap-server", "localhost:9092", "--topic", topic,
            "--property", "parse.key=true", "--property", "parse.headers=true"]
     p = subprocess.run(cmd, input=line, text=True, capture_output=True, timeout=60)
     return p.returncode, (p.stderr or p.stdout)[-300:]
 
 
-def find(base, key, want_replayed, deadline):
+def find(base, dlq, key, want_replayed, deadline):
     """Our record in the DLQ (any partition), optionally only the copy that came back after a replay."""
     while time.time() < deadline:
         st, q = http("GET", f"{base}/v1/dlq")
         parts = []
         if st == 200:
             for queue in q.get("queues", []):
-                if queue.get("dlq") == DLQ:
+                if queue.get("dlq") == dlq:
                     parts = sorted(int(p) for p in queue.get("depthByPartition", {}))
         for part in parts:
-            st, page = http("GET", f"{base}/v1/dlq/{DLQ}?partition={part}&from=0&limit=200")
+            st, page = http("GET", f"{base}/v1/dlq/{dlq}?partition={part}&from=0&limit=200")
             for r in page.get("records", []) if st == 200 else []:
                 if r.get("key") == key and (("dlq-replayed-from" in r.get("headers", {})) == want_replayed):
                     return r
         time.sleep(3)
     return None
+
+
+def check(base, dlq, topic, ce_type):
+    """One consumer: poison in, dead-lettered with its headers, plain replay refused, forced replay comes back."""
+    fails = []
+    name = dlq.split(".")[0]
+    key = f"dlq-check-{uuid.uuid4().hex[:8]}"
+    rc, out = produce(topic, key, {"ce_type": ce_type, "ce_id": "not-a-uuid"}, "not json")
+    print(f"  dlq[{name}]: poison record {key} -> {topic} (rc {rc}{'' if rc == 0 else ': ' + out})")
+    if rc != 0:
+        return ["could not produce"]
+    rec = find(base, dlq, key, False, time.time() + 120)
+    if not rec:
+        return ["the poison record never reached the DLQ"]
+    h = rec.get("headers", {})
+    print(f"  dlq[{name}]: dead-lettered at {rec['partition']}/{rec['offset']}: reason {h.get('dead-letter-reason', '')[:80]!r},"
+          f" retryable {h.get('dead-letter-retryable')}, from {h.get('dead-letter-topic')}")
+    if h.get("dead-letter-retryable") != "false":
+        fails.append("poison not marked non-retryable")
+    body = {"partition": rec["partition"], "fromOffset": rec["offset"]}
+    st, r = http("POST", f"{base}/v1/dlq/{dlq}/replay", body)
+    print(f"  dlq[{name}]: replay without force -> {st} {r.get('error', '')[:100]}")
+    if st != 409:
+        fails.append("poison replayed without force")
+    st, r = http("POST", f"{base}/v1/dlq/{dlq}/replay", dict(body, force=True))
+    print(f"  dlq[{name}]: forced replay -> {st} {json.dumps(r)[:200]}")
+    if st != 202 or r.get("replayed") != 1 or r.get("replayTo") != topic:
+        fails.append("forced replay")
+    else:
+        back = find(base, dlq, key, True, time.time() + 120)
+        if not back:
+            fails.append("replayed record did not reach the consumer again")
+        else:
+            print(f"  dlq[{name}]: back in the DLQ at {back['partition']}/{back['offset']} with dlq-replayed-from "
+                  f"{back['headers'].get('dlq-replayed-from')} (the consumer saw it again)")
+    return fails
 
 
 def main():
@@ -75,37 +116,8 @@ def main():
     if st != 200:
         print("  dlq: FAILED: replay-engine has no DLQ API")
         return 1
-    key = f"dlq-check-{uuid.uuid4().hex[:8]}"
-    rc, out = produce(key, {"ce_type": "dev.difme.payments.PaymentCompleted.v1", "ce_id": "not-a-uuid"}, "not json")
-    print(f"  dlq: poison record {key} -> {RETRY} (rc {rc}{'' if rc == 0 else ': ' + out})")
-    if rc != 0:
-        print("  dlq: FAILED: could not produce")
-        return 1
-    rec = find(base, key, False, time.time() + 90)
-    if not rec:
-        print("  dlq: FAILED: the poison record never reached the DLQ")
-        return 1
-    h = rec.get("headers", {})
-    print(f"  dlq: dead-lettered at {rec['partition']}/{rec['offset']}: reason {h.get('dead-letter-reason', '')[:80]!r},"
-          f" retryable {h.get('dead-letter-retryable')}, from {h.get('dead-letter-topic')}")
-    if h.get("dead-letter-retryable") != "false":
-        fails.append("poison not marked non-retryable")
-    body = {"partition": rec["partition"], "fromOffset": rec["offset"]}
-    st, r = http("POST", f"{base}/v1/dlq/{DLQ}/replay", body)
-    print(f"  dlq: replay without force -> {st} {r.get('error', '')[:100]}")
-    if st != 409:
-        fails.append("poison replayed without force")
-    st, r = http("POST", f"{base}/v1/dlq/{DLQ}/replay", dict(body, force=True))
-    print(f"  dlq: forced replay -> {st} {json.dumps(r)[:200]}")
-    if st != 202 or r.get("replayed") != 1 or r.get("replayTo") != RETRY:
-        fails.append("forced replay")
-    else:
-        back = find(base, key, True, time.time() + 90)
-        if not back:
-            fails.append("replayed record did not reach projection-svc again")
-        else:
-            print(f"  dlq: back in the DLQ at {back['partition']}/{back['offset']} with dlq-replayed-from "
-                  f"{back['headers'].get('dlq-replayed-from')} (the consumer saw it again)")
+    for dlq, topic, ce_type in CONSUMERS:
+        fails += [f"{dlq.split('.')[0]}: {f}" for f in check(base, dlq, topic, ce_type)]
     st, r = http("POST", f"{base}/v1/dlq/payments.events.v1/replay", {"partition": 0, "fromOffset": 0})
     print(f"  dlq: replay from a non-DLQ topic -> {st}")
     if st != 404:

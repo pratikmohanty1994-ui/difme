@@ -69,6 +69,14 @@ spec:
         - alert: DeadLetterQueueGrowing
           expr: sum by (consumer, reason) (increase(difme_dlq_total[15m])) > 0
           labels: { severity: P2 }
+        - alert: FlinkDeadLetters
+          expr: sum by (job_name) (increase(flink_taskmanager_job_task_operator_difme_dlq[15m])) > 0
+          labels: { severity: P2 }
+          annotations: { summary: "Flink job {{ $labels.job_name }} sent undecodable records to its DLQ (replay-engine /v1/dlq)" }
+        - alert: FlinkJobRestarting
+          expr: sum by (job_name) (increase(flink_jobmanager_job_numRestarts[15m])) > 3
+          labels: { severity: P2 }
+          annotations: { summary: "Flink job {{ $labels.job_name }} keeps restarting" }
         - alert: OutboxRelayDown
           expr: max(kafka_connect_connector_status{connector="core-outbox", status!="running"}) > 0
           for: 2m

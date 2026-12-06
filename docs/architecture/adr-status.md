@@ -18,7 +18,7 @@ ADR-001, 003–010, 013–015, 019, 021, 023 (closed 2026-12-05: count-once prov
 | 011 | Bulk files at 10M records in ≤ 5 min: the YugabyteDB lookup throughput caveat is not re-measured | ADR text |
 | 012 | process-gateway's native-image revisit | ADR text |
 | 016 | Done 2026-12-05: hub WASI plug-in host (`services/hub/wasi-host`: Wasmtime sandbox, Blake3 pin, capability grants, fuel / deadline / memory limits; payment-path plug-ins fail closed) and FR-01 shipped as a WASI component (`services/hub/plugins/fr01-buy`, pinned `fr01_buy.wasm`) | `wasi-host/tests/plugin.rs`, `wasi-host/tests/fr01.rs` |
-| 017 | Same resilience treatment for the remaining consumers and services | ADR text |
+| 017 | Coverage built 2026-12-06: the Flink fraud job dead-letters poison records (`fraud-cep.payments.dlq`, replayable through replay-engine to its own replay topic, counted and alerted), restarts with backoff; every Java outbound HTTP call has connect and request timeouts. Open: the cluster run of the fraud-cep part of `ci/dlq-check.py` | `FraudCepJobTest`, `ci/dlq-check.py` |
 | **018** | **Aeron Cluster**: built 2026-12-05 as ADR-032 step 3 (`ClusteredMatching`, `exchange-engine` StatefulSet, snapshot retention); open only until its cluster run passes | `ClusterFailoverTest`, `LogRetentionTest` |
 | **018** | **CLOB** (continuous limit order book): only the SBBA sealed-bid auction exists | no order-book code; the name appears only in the PWA's simulation data |
 | 018 | Rails: card agentic credentials for a **second network** (Mastercard Agent Pay / MDES role): scheme-sim plays the Visa VIC/VTS role only; Mastercard exists in the hsm (CVN 16–21) and card-issuer chip code | no MDES role in scheme-sim |
