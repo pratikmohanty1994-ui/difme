@@ -23,7 +23,7 @@ jobs:
           mvn -B -ntp -q -f services/core/pom.xml -pl ${{ inputs.module }} -am package -DskipTests
           -Dquarkus.native.enabled=true -Dquarkus.package.jar.enabled=false -Dquarkus.native.container-build=true
           -Dquarkus.native.builder-image=quay.io/quarkus/ubi9-quarkus-mandrel-builder-image:jdk-25
-          ${{ inputs.args != '' && format('-Dquarkus.native.additional-build-args={0}', inputs.args) || '' }} 2>&1 | tail -120
+          ${{ inputs.args != '' && format('-Dquarkus.native.additional-build-args={0}', inputs.args) || '' }} 2>&1 | tail -300
       - name: Start, health, RSS
         run: |
           bin=$(ls services/core/${{ inputs.module }}/target/*-runner)
