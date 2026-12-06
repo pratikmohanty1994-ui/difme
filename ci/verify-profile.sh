@@ -411,6 +411,19 @@ if [ "$rc" -eq 0 ] && [ "$P" = hub ] && kubectl -n quinn-hub get statefulset qui
   pl=$(kubectl -n quinn-hub logs statefulset/quinn-hub --tail=500 2>/dev/null | grep -c "hub: plug-in ")
   echo "  hub: WASI plug-ins loaded: $pl ($([ -n "$(kubectl -n quinn-hub get statefulset quinn-hub -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="HUB_PLUGINS")].value}' 2>/dev/null)" ] && echo "HUB_PLUGINS set" || echo "HUB_PLUGINS not set"))"
 fi
+# Credentials and mandates (ADR-034, gating): issuer key and status lists, OpenID4VCI issue → revoke → status bit,
+# UIDAI sandbox → OVSE (selective disclosure, single-use nonce, refused after revocation, consent deletion receipt),
+# NoAutonomousESign for an agent workload, and no Aadhaar-shaped value in the pod log. The positive mandate and eSign
+# paths need a registered device EAT, which the dev attestation policy has none of; unit tests cover them.
+if [ "$rc" -eq 0 ] && [ "$P" = vc ] && kubectl -n vc get deploy vc-mandate-svc >/dev/null 2>&1; then
+  echo "== vc"
+  kubectl -n vc port-forward svc/vc-mandate-svc 18095:8095 >/dev/null 2>&1 & vpf=$!
+  sleep 3
+  python3 -c "import cryptography" 2>/dev/null || pip install -q --break-system-packages cryptography 2>&1 | tail -1
+  timeout 600 python3 ci/vc-check.py --vc http://127.0.0.1:18095 --log-cmd "kubectl -n vc logs deploy/vc-mandate-svc --tail=5000" 2>&1 | cut -c1-300
+  [ "${PIPESTATUS[0]}" -eq 0 ] || { rc=1; echo "  vc: FAILED (gating)"; kubectl -n vc logs deploy/vc-mandate-svc --tail=400 2>&1 | grep -E 'ERROR|Caused by' | tail -15 | cut -c1-300; }
+  kill $vpf 2>/dev/null
+fi
 # Scale-to-zero (ADR-029, informational): KEDA's view and the replicas it set.
 if [ "$rc" -eq 0 ] && kubectl get crd scaledobjects.keda.sh >/dev/null 2>&1; then
   if [ -n "$(kubectl get scaledobject -A --no-headers 2>/dev/null)" ]; then

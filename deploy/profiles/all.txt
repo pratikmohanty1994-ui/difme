@@ -62,6 +62,7 @@ hyperswitch
 ph-ee
 mojaloop-switch
 exchange-rails
+vc
 tazama
 victoria-metrics
 loki

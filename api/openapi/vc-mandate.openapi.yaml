@@ -36,6 +36,15 @@ paths:
       responses:
         "200": { description: Offer, content: { application/json: { schema: { $ref: "#/components/schemas/CredentialOffer" } } } }
         "404": { $ref: "#/components/responses/Problem" }
+  /.well-known/jwt-vc-issuer:
+    get:
+      tags: [oid4vci]
+      operationId: getJwtVcIssuerMetadata
+      security: []
+      summary: SD-JWT VC issuer metadata with the issuer's public keys inline (jwks)
+      responses:
+        "200": { description: Metadata, content: { application/json: { schema: { type: object, required: [issuer, jwks], properties: { issuer: { type: string }, jwks: { type: object, required: [keys], properties: { keys: { type: array, items: { type: object } } } } } } } } }
+        "503": { $ref: "#/components/responses/Problem" }
   /.well-known/oauth-authorization-server:
     get:
       tags: [oid4vci]

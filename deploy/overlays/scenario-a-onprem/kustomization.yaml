@@ -80,6 +80,7 @@ resources:
 - ../../../deploy/argocd/apps/ph-ee.yaml
 - ../../../deploy/argocd/apps/mojaloop-switch.yaml
 - ../../../deploy/argocd/apps/exchange-rails.yaml
+- ../../../deploy/argocd/apps/vc.yaml
 - ../../../deploy/argocd/apps/tazama.yaml
 - ../../../deploy/argocd/apps/victoria-metrics.yaml
 - ../../../deploy/argocd/apps/loki.yaml

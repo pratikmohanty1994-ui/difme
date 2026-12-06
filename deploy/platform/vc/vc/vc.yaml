@@ -1,0 +1,159 @@
+# vc-mandate-svc (ADR-034): SD-JWT VC, open/closed mandates, UIDAI sandbox, OVSE verifier, CCA eSign bridge (mock ESP),
+# OpenID4VCI issuer. No key is in this pod, its env or a Secret: every signature, HMAC and seal is made in hsm-vc.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: vc-mandate-svc }
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: vc-mandate-svc }
+data:
+  DB_URL: jdbc:postgresql://yb-tservers.database-tier.svc:5433/vc
+  DB_USER: vc
+  DIFME_VC_HSM_URL: http://hsm-vc.vc.svc:8700
+  # the UIDAI sandbox is on in development clusters only (its issuer URL is its own, never UIDAI's)
+  UIDAI_SANDBOX_ENABLED: "true"
+  SUNBIRD_RC_ENABLED: "false"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: vc-mandate-svc, labels: { app: vc-mandate-svc } }
+spec:
+  replicas: 1                       # the mock ESP keeps pending transactions in this process
+  selector: { matchLabels: { app: vc-mandate-svc } }
+  template:
+    metadata: { labels: { app: vc-mandate-svc, difme/team: core, business.metric: credentials } }
+    spec:
+      serviceAccountName: vc-mandate-svc
+      securityContext: { runAsNonRoot: true, runAsUser: 185, runAsGroup: 185, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: vc-mandate-svc
+          image: ghcr.io/pratikmohanty1994-ui/difme-vc-mandate-svc:0.1.0
+          envFrom: [{ configMapRef: { name: vc-mandate-svc } }]
+          env:
+            - { name: QUARKUS_OTEL_SDK_DISABLED, value: "true" }
+          ports: [{ name: http, containerPort: 8095 }]
+          readinessProbe: { httpGet: { path: /q/health/ready, port: 8095 }, periodSeconds: 10 }
+          livenessProbe: { httpGet: { path: /q/health/live, port: 8095 }, periodSeconds: 20, failureThreshold: 6 }
+          startupProbe: { httpGet: { path: /q/health/started, port: 8095 }, periodSeconds: 5, failureThreshold: 60 }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 20m, memory: 192Mi }, limits: { memory: 384Mi } }
+      volumes:
+        - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 16Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: vc-mandate-svc, labels: { istio.io/use-waypoint: vc-waypoint } }
+spec:
+  selector: { app: vc-mandate-svc }
+  ports: [{ name: http, port: 8095 }]
+---
+# L7 callers (ADR-034). Wallets and the bank app come through the edge ingress: OpenID4VCI, status lists, the human's
+# own mandate actions (register, revoke, eSign; each needs the trusted-surface event in its body), the sandbox.
+# DIFME flows (core platform, rails): closed-mandate checks, offers, OVSE verification. eSign is never admitted from
+# anywhere else, and /v1/esign/response is closed: the only ESP is the in-process mock (a licensed ESP would be
+# admitted by its own egress gateway identity).
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: vc-mandate-svc-callers }
+spec:
+  targetRefs: [{ kind: Service, group: "", name: vc-mandate-svc }]
+  action: ALLOW
+  rules:
+    - to: [{ operation: { methods: ["GET"], paths: ["/status/*", "/.well-known/*", "/uidai-sandbox/.well-known/jwks.json", "/uidai-sandbox/credentials/status/*", "/q/health/*"] } }]
+    - from: [{ source: { namespaces: ["ingress-system"] } }]
+      to:
+        - operation: { methods: ["GET", "POST"], paths: ["/oid4vci/*", "/uidai-sandbox/v1/credentials", "/uidai-sandbox/v1/credentials/*"] }
+        - operation: { methods: ["POST"], paths: ["/v1/mandates/open", "/v1/mandates/*/revoke", "/v1/mandates/*/esign"] }
+        - operation: { methods: ["GET"], paths: ["/v1/mandates/*"] }
+    - from: [{ source: { namespaces: ["core-platform", "rails"] } }]
+      to:
+        - operation: { methods: ["POST"], paths: ["/v1/mandates/*/closed", "/v1/issuer/*", "/v1/ovse/presentations"] }
+        - operation: { methods: ["GET"], paths: ["/v1/mandates/*"] }
+        - operation: { methods: ["DELETE"], paths: ["/v1/ovse/consents/*"] }
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: vc-mandate-svc-pods }
+spec:
+  selector: { matchLabels: { app: vc-mandate-svc } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/vc/sa/vc-waypoint"] } }]
+      to: [{ operation: { ports: ["8095"] } }]
+---
+# hsm-vc: the entity's own security module (ADR-026/031). Keys are generated inside it on first start and stored
+# create-only, released afterwards only to this module's attested measurement (svn 11): vc-issuer (PS256),
+# uidai-sandbox, esign-asp, esign-mock-esp (ES256), ovse-subject (HMAC), ovse-claims (AES-GCM).
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: hsm-vc }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: hsm-vc, labels: { app: hsm-vc } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: hsm-vc } }
+  template:
+    metadata: { labels: { app: hsm-vc, difme/team: core, business.metric: security-module } }
+    spec:
+      serviceAccountName: hsm-vc
+      securityContext: { runAsNonRoot: true, runAsUser: 185, runAsGroup: 185, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: hsm
+          image: ghcr.io/pratikmohanty1994-ui/difme-hsm:0.1.0
+          env:
+            - { name: HSM_KBS_URL, value: "http://trustee-kbs.security.svc:8080" }
+            - { name: HSM_KBS_PREFIX, value: "difme/hsm-vc" }
+            - { name: HSM_TEE_SVN, value: "11" }         # emulated TEE: this instance's measurement registered in Trustee (dev)
+            - { name: HSM_TMPFS, value: /run/hsm }
+            - { name: HSM_BOOTSTRAP_OPENBAO, value: "http://openbao.security.svc:8200" }
+            - { name: HSM_BOOTSTRAP_ROLE, value: "hsm-vc-bootstrap" }
+            - { name: HSM_BOOTSTRAP_KEYS, value: "vc-issuer=RSA;uidai-sandbox=EC;esign-asp=EC;esign-mock-esp=EC;ovse-subject=AES/M7;ovse-claims=AES/D0" }
+            - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70 -XX:+DisableAttachMechanism -XX:-CreateCoredumpOnCrash" }
+          ports: [{ name: http, containerPort: 8700 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8700 }, periodSeconds: 10 }
+          volumeMounts:
+            - { name: run, mountPath: /run/hsm }
+            - { name: tmp, mountPath: /tmp }
+            - { name: openbao-token, mountPath: /var/run/secrets/openbao, readOnly: true }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 10m, memory: 96Mi }, limits: { memory: 192Mi } }
+      volumes:
+        - { name: run, emptyDir: { medium: Memory, sizeLimit: 1Mi } }   # LMK never on disk
+        - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 16Mi } }
+        - name: openbao-token   # used only on the first start (create-only role hsm-vc-bootstrap)
+          projected: { sources: [{ serviceAccountToken: { audience: vault, expirationSeconds: 600, path: token } }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: hsm-vc, labels: { istio.io/use-waypoint: vc-waypoint } }
+spec:
+  selector: { app: hsm-vc }
+  ports: [{ name: http, port: 8700 }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: hsm-vc-callers }
+spec:
+  targetRefs: [{ kind: Service, group: "", name: hsm-vc }]
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/vc/sa/vc-mandate-svc"] } }]
+      to:
+        - operation: { methods: ["POST"], paths: ["/v1/sign/ps256", "/v1/sign/es256", "/v1/hmac", "/v1/data/encrypt", "/v1/data/decrypt"] }
+        - operation: { methods: ["GET"], paths: ["/v1/certs/vc-issuer", "/v1/certs/uidai-sandbox", "/v1/certs/esign-asp", "/v1/certs/esign-mock-esp"] }
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: hsm-vc-pods }
+spec:
+  selector: { matchLabels: { app: hsm-vc } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/vc/sa/vc-waypoint"] } }]
+      to: [{ operation: { ports: ["8700"] } }]

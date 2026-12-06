@@ -126,7 +126,7 @@ Every implementation step below names the invariant it must respect; add a code 
 | `services/core/vc-mandate-svc/` | Quarkus service | **to build (Phase 1.4–1.7)** |
 | `services/hsm/` | add ES256 JWS signing + key handles for issuer/status-list keys | **to build (1.4)** |
 | `edge/core/src/vc/` | wallet: store, OID4VCI client, SD-JWT+KB presentation | **to build (1.9)** |
-| `deploy/platform/vc/`, `deploy/profiles/vc.txt`, `ci/vc-check.py` | cluster | **to build (1.8)** |
+| `deploy/platform/vc/`, `deploy/profiles/vc.txt`, `ci/vc-check.py` | cluster | built (1.8); cluster run pending |
 | `services/core/rails-worker`, `processes/ph-ee/DifmeOpenAccount-*.bpmn`, `saga-orchestrator/kyc/` | KYC paths | Phase 2 |
 | `verticals/mf-invest/`, `services/scheme-sim/internal/mf/` | MF vertical + RTA/KRA/order-routing sims | Phase 2 |
 | `services/core/exchange-svc/.../task/` | TaskSpec job machine | Phase 3 |
@@ -196,7 +196,7 @@ Each step: build → unit tests → local checks → commit → (push when allow
 - `IssuerPort` with the built-in issuer; `SunbirdRcAdapter` behind a flag, run only in its own profile (its full stack
   does not fit beside the others on the 16 GB runner). DigiLocker push/pull is a port with a mock.
 
-**1.8 Cluster (cluster)**
+**1.8 Cluster (cluster)** — *built: image, manifests, profile, `ci/vc-check.py` (passes against PostgreSQL in CI), Schemathesis in `core-services.yml`. The cluster run is pending, held until Phase 2 is committed (owner 2026-12-06).*
 - Image (Dockerfile.jvm pattern), `deploy/platform/vc/` manifests (namespace, Istio ambient AuthorizationPolicy
   principals `difme.local/ns/<ns>/sa/<sa>`, Cilium fences, ConfigMaps; no key material), `deploy/profiles/vc.txt`,
   Argo app via `deploy/argocd/render.py`.

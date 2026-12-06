@@ -28,6 +28,24 @@ public class Oid4vciResource {
     private static final String ID = "[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
     @Inject Oid4vci vci;
     @Inject Idempotency idem;
+    @Inject dev.difme.vc.hsm.HsmSigner platform;
+
+    /**
+     * SD-JWT VC issuer metadata ({@code /.well-known/jwt-vc-issuer}): the issuer and its public keys inline, so wallets
+     * and verifiers check credentials and status list tokens. The key comes from the security module's certificate.
+     */
+    @GET
+    @Path(".well-known/jwt-vc-issuer")
+    public Response jwtVcIssuer() {
+        try {
+            com.fasterxml.jackson.databind.node.ObjectNode k = Jwk.fromKey(platform.publicKey()).put("kid", platform.kid()).put("alg", platform.alg()).put("use", "sig");
+            com.fasterxml.jackson.databind.node.ObjectNode o = Jwk.JSON.createObjectNode().put("issuer", vci.issuer());
+            o.putObject("jwks").putArray("keys").add(k);
+            return Response.ok(o.toString()).header("Cache-Control", "max-age=300").build();
+        } catch (IllegalStateException e) {
+            return Problems.of(503, "issuer key unavailable");
+        }
+    }
 
     @GET
     @Path(".well-known/openid-credential-issuer")

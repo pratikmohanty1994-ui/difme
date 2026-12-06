@@ -31,6 +31,8 @@ apply 'sys/policies/acl/hsm-issuervault-bootstrap' '{"policy":"path \"kbs/difme/
 apply 'auth/kubernetes/role/hsm-issuervault-bootstrap' '{"audience":"vault","bound_service_account_names":["hsm-issuervault"],"bound_service_account_namespaces":["rails"],"token_policies":["hsm-issuervault-bootstrap"],"token_ttl":"5m"}'
 apply 'sys/policies/acl/hsm-network-bootstrap' '{"policy":"path \"kbs/difme/hsm-network/*\" { capabilities = [\"create\"] }"}'
 apply 'auth/kubernetes/role/hsm-network-bootstrap' '{"audience":"vault","bound_service_account_names":["hsm-network"],"bound_service_account_namespaces":["card-network"],"token_policies":["hsm-network-bootstrap"],"token_ttl":"5m"}'
+apply 'sys/policies/acl/hsm-vc-bootstrap' '{"policy":"path \"kbs/difme/hsm-vc/*\" { capabilities = [\"create\"] }"}'
+apply 'auth/kubernetes/role/hsm-vc-bootstrap' '{"audience":"vault","bound_service_account_names":["hsm-vc"],"bound_service_account_namespaces":["vc"],"token_policies":["hsm-vc-bootstrap"],"token_ttl":"5m"}'
 apply 'sys/policies/acl/hsm-acquirer-bootstrap' '{"policy":"path \"kbs/difme/hsm-acquirer/*\" { capabilities = [\"create\"] }"}'
 apply 'auth/kubernetes/role/hsm-acquirer-bootstrap' '{"audience":"vault","bound_service_account_names":["hsm-acquirer"],"bound_service_account_namespaces":["acquirer"],"token_policies":["hsm-acquirer-bootstrap"],"token_ttl":"5m"}'
 apply 'sys/policies/acl/hsm-possim-bootstrap' '{"policy":"path \"kbs/difme/hsm-possim/*\" { capabilities = [\"create\"] }"}'

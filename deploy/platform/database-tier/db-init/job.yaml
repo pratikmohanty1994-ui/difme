@@ -18,7 +18,7 @@ spec:
               until pg_isready -q; do sleep 3; done
               psql -v ON_ERROR_STOP=1 -f /sql/init.sql
               for db in difme:difme \
-                        superset:superset feast:feast; do
+                        superset:superset feast:feast vc:vc; do
                 name=${db%%:*}; owner=${db##*:}
                 psql -tAc "SELECT 1 FROM pg_database WHERE datname='$name'" | grep -q 1 || psql -c "CREATE DATABASE $name OWNER $owner"
               done

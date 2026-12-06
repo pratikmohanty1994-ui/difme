@@ -4,7 +4,7 @@ DO $$
 DECLARE r text;
 BEGIN
   FOREACH r IN ARRAY ARRAY['difme','difme_reader','difme_bulk','debezium',
-                           'superset','feast','trino'] LOOP
+                           'superset','feast','trino','vc'] LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
       EXECUTE format('CREATE ROLE %I LOGIN', r);
     END IF;

@@ -1,8 +1,8 @@
 # Builds and tests the Quarkus core (Java 25) and enforces the Semgrep purity gate (PDF §4.5, §9).
 name: core-services
 on:
-  push: { branches: [main, "wip-*"], paths: ["services/core/**", "api/proto/**", "api/openapi/**", "policies/semgrep/**", "services/hub/plugins/fr01-buy/**", ".github/workflows/core-services.yml"] }
-  pull_request: { paths: ["services/core/**", "api/proto/**", "api/openapi/**", "policies/semgrep/**", "services/hub/plugins/fr01-buy/**"] }
+  push: { branches: [main, "wip-*"], paths: ["services/core/**", "services/hsm/**", "ci/vc-check.py", "api/proto/**", "api/openapi/**", "policies/semgrep/**", "services/hub/plugins/fr01-buy/**", ".github/workflows/core-services.yml"] }
+  pull_request: { paths: ["services/core/**", "services/hsm/**", "ci/vc-check.py", "api/proto/**", "api/openapi/**", "policies/semgrep/**", "services/hub/plugins/fr01-buy/**"] }
 permissions: { contents: read }
 jobs:
   semgrep:
@@ -55,9 +55,30 @@ jobs:
           sudo -u postgres psql -c "CREATE ROLE difme LOGIN SUPERUSER PASSWORD 'difme'" -c "CREATE DATABASE difme OWNER difme"
           DIFME_EXCHANGE_STORE_PASSWORD=difme python3 ci/exchange-restart-check.py \
             services/core/exchange-svc/target/quarkus-app/quarkus-run.jar jdbc:postgresql://127.0.0.1:5432/difme
-      - name: exchange-svc log on failure
+      # ADR-034: vc-mandate-svc on PostgreSQL (H2 in unit tests commits DDL itself; PostgreSQL does not, which hid a
+      # schema bug until this ran) with the security module in dev mode for its keys. ci/vc-check.py runs the issue →
+      # present → revoke → refused flows and NoAutonomousESign, then Schemathesis checks the contract for 5xx.
+      - name: vc-mandate-svc flows + contract tests (PostgreSQL, dev security module)
+        run: |
+          pkill -f quarkus-run.jar || true
+          sudo -u postgres psql -c "CREATE ROLE vc LOGIN PASSWORD 'vc'" -c "CREATE DATABASE vc OWNER vc"
+          mvn -B -ntp -q -f services/hsm/pom.xml -DskipTests package dependency:build-classpath -Dmdep.outputFile=/tmp/hsm.cp
+          HSM_DEV_INSECURE=true HSM_DEV_REBUILD_LMK=true HSM_ADDR=127.0.0.1:18702 \
+            HSM_DEV_KEYS="vc-issuer=RSA;uidai-sandbox=EC;esign-asp=EC;esign-mock-esp=EC;ovse-subject=AES/M7;ovse-claims=AES/D0" \
+            java -cp "services/hsm/target/classes:$(cat /tmp/hsm.cp)" dev.difme.hsm.HsmServer > /tmp/hsm.log 2>&1 &
+          for i in $(seq 1 60); do grep -q "signing key esign-mock-esp" /tmp/hsm.log && break; sleep 1; done
+          DB_URL=jdbc:postgresql://127.0.0.1:5432/vc DB_USER=vc DB_PASSWORD=vc DIFME_VC_HSM_URL=http://127.0.0.1:18702 \
+            UIDAI_SANDBOX_ENABLED=true java -jar services/core/vc-mandate-svc/target/quarkus-app/quarkus-run.jar > /tmp/vc.log 2>&1 &
+          for i in $(seq 1 90); do curl -sf localhost:8095/q/health/ready >/dev/null && break; sleep 1; done
+          pip install -q --break-system-packages cryptography
+          python3 ci/vc-check.py --vc http://127.0.0.1:8095 --log /tmp/vc.log
+          st run api/openapi/vc-mandate.openapi.yaml --url http://localhost:8095 --checks not_a_server_error --max-examples 30
+      - name: exchange-svc / vc-mandate-svc logs on failure
         if: failure()
-        run: grep -E 'ERROR|Caused by' /tmp/exchange-svc.log | tail -40 || true
+        run: |
+          grep -E 'ERROR|Caused by' /tmp/exchange-svc.log | tail -40 || true
+          grep -E 'ERROR|Caused by' /tmp/vc.log | tail -40 || true
+          tail -20 /tmp/hsm.log || true
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: surefire-reports, path: "services/core/*/target/surefire-reports/", if-no-files-found: ignore }

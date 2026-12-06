@@ -1,0 +1,21 @@
+# ADR-034: the credentials and mandates entity (vc-mandate-svc and its own security module, hsm-vc). Its own waypoint
+# (L7 caller rules below and in vc.yaml) and a network fence under the mesh rules: only the namespaces that call it
+# (the edge ingress for wallets and the bank app, the core platform and rails for checks and offers, the mesh and
+# metrics) may open connections. Agent namespaces are not among them: an agent never reaches eSign or the issuer.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata: { name: vc-waypoint, labels: { istio.io/waypoint-for: service } }
+spec:
+  gatewayClassName: istio-waypoint
+  listeners: [{ name: mesh, port: 15008, protocol: HBONE }]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: { name: entity-callers }
+spec:
+  endpointSelector: {}
+  ingressDeny:
+    - fromEndpoints:
+        - matchExpressions:
+            - { key: "k8s:io.cilium.k8s.namespace.labels.difme/workload-type", operator: Exists }
+            - { key: "k8s:io.kubernetes.pod.namespace", operator: NotIn, values: [vc, ingress-system, core-platform, rails, observability, istio-system] }

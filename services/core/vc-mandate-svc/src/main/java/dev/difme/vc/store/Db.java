@@ -30,6 +30,7 @@ public final class Db implements AutoCloseable {
         slots = new java.util.concurrent.Semaphore(size);
         try (Connection c = open(); Statement s = c.createStatement()) {
             for (String ddl : DDL) s.execute(ddl);
+            c.commit(); // PostgreSQL DDL is transactional: without this the tables vanish on close (H2 commits DDL itself)
         }
     }
 

@@ -1860,11 +1860,42 @@ Issuance 1.0* (Final, 16 September 2025).
 - *DigiLocker:* `DigiLockerPort` with a mock only (DIFME is not a registered issuer). It pushes a pointer (type, URI,
   digest) and returns a `simulated-dl-` reference.
 
+**As built (Phase 1.8).** The `vc` profile (`deploy/platform/vc/vc/`, Argo app `vc`, wave 1):
+- *Namespace `vc`:* `vc-mandate-svc` and its own security module `hsm-vc`.
+  - The security module makes `vc-issuer=RSA`, `uidai-sandbox=EC`, `esign-asp=EC`, `esign-mock-esp=EC`,
+    `ovse-subject=AES/M7` and `ovse-claims=AES/D0` at first start, through the create-only OpenBao role
+    `hsm-vc-bootstrap`, unwrapped under the Trustee measurement for svn 11.
+  - No key material is in a ConfigMap, Secret, environment variable or the image.
+- *Waypoint (Istio ambient) and Cilium fence:*
+  - Anyone may GET `/status/*`, `/.well-known/*` and the sandbox JWKS/status.
+  - From the edge gateway (`ingress-system`): `/oid4vci/*`, the sandbox's credential calls, and open, revoke and eSign
+    of mandates.
+  - From `core-platform` and `rails`: closed-mandate checks, `/v1/issuer/*`, OVSE presentations and consent deletion.
+  - `/v1/esign/response` is closed, because the only ESP is the in-process mock. A licensed ESP would get its own
+    allow rule.
+  - The security module answers only `vc-mandate-svc`.
+- *Database:* `vc` in YugabyteDB (role and database from `db-init`). Running against PostgreSQL showed that the
+  service's base tables were created on a non-autocommit connection and never committed. H2 in the unit tests commits
+  DDL by itself, which is why the tests missed it. Fixed in `Db`.
+- *Issuer key:* `GET /.well-known/jwt-vc-issuer` (SD-JWT VC issuer metadata) publishes the PS256 key, so status
+  lists and credentials can be checked without calling the security module.
+- *Checks:*
+  - `ci/vc-check.py` covers issuer metadata and both signed status lists, then the OpenID4VCI flow:
+    offer → token (single-use code) → `c_nonce` → proof → credential (verified, key-bound, one disclosure per claim)
+    → notification → revoke → status bit set.
+  - It then covers UIDAI sandbox → OVSE `age_check`: only `AgeAbove18` disclosed, single-use nonce, over-disclosure
+    refused, refusal after revocation, and a signed consent deletion receipt.
+  - It also checks NoAutonomousESign for an agent workload, and that no Aadhaar-shaped value appears in the service
+    log.
+  - It runs in CI (`core-services`, against PostgreSQL and the security module in dev mode, followed by Schemathesis
+    on `vc-mandate.openapi.yaml`) and on the cluster from `ci/verify-profile.sh` (gating for the `vc` profile).
+
 **Open.**
-- Deployment (1.8): the security module in `vc` needs `vc-issuer=RSA`, `uidai-sandbox=EC`, `esign-asp=EC`,
-  `esign-mock-esp=EC`, `ovse-subject=AES/M7` and `ovse-claims=AES/D0`. The waypoint must admit
-  `POST /v1/mandates/*/esign` only from the edge gateway, and `/v1/esign/response` only from the ESP.
+- Device registration for CI. The development attestation policy has no device keys, so every device EAT fails
+  closed. On the cluster, opening a mandate and starting an eSign can therefore only be checked as refusals. The
+  positive paths are covered by unit tests with a test device key.
 - A purge of consents past `retain_until`.
+- k6 p99 for the closed-mandate check (the 400 ms budget) once the positive path can run on the cluster.
 
 ## ADR-035 — Regulated step-ups: RBI KYC paths and SEBI execution-only investing (owner 2026-12-06)
 **Decision.**

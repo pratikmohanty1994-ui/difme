@@ -269,6 +269,23 @@ server:
               token_ttl = "5m"
             }
           }
+          # ADR-034: the credentials entity's own security module (hsm-vc): creates difme/hsm-vc/* once, nothing else.
+          request "hsm-vc-bootstrap-policy" {
+            operation = "update"
+            path = "sys/policies/acl/hsm-vc-bootstrap"
+            data = { policy = "path \"kbs/difme/hsm-vc/*\" { capabilities = [\"create\"] }" }
+          }
+          request "hsm-vc-bootstrap-role" {
+            operation = "update"
+            path = "auth/kubernetes/role/hsm-vc-bootstrap"
+            data = {
+              bound_service_account_names = ["hsm-vc"]
+              bound_service_account_namespaces = ["vc"]
+              audience = "vault"
+              token_policies = ["hsm-vc-bootstrap"]
+              token_ttl = "5m"
+            }
+          }
           # ADR-031: the acquirer entity's own security module (hsm-acquirer): creates difme/hsm-acquirer/* once, nothing else.
           request "hsm-acquirer-bootstrap-policy" {
             operation = "update"
