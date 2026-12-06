@@ -1,0 +1,36 @@
+# DIFME documentation
+
+## Start here
+- [../README.md](../README.md): what DIFME is and how to run it.
+- [architecture/ARCHITECTURE.md](architecture/ARCHITECTURE.md): the system as designed and built (entities, request
+  lifecycle, subsystems, status).
+- [CONVENTIONS.md](CONVENTIONS.md): hard rules on licences, keys, privacy, footprint and the dev loop.
+- [../CONTRIBUTING.md](../CONTRIBUTING.md): where things run, everyday commands, the change flow.
+
+## Architecture
+| Document | What it holds |
+|---|---|
+| [architecture/ARCHITECTURE.md](architecture/ARCHITECTURE.md) | The current architecture |
+| [architecture/decisions.md](architecture/decisions.md) | Every decision (ADR-001…040), with context and reasons |
+| [architecture/adr-status.md](architecture/adr-status.md) | What is built and what is still open, per ADR, with evidence |
+| [architecture/platform-baseline.md](architecture/platform-baseline.md) | The original 11-layer blueprint mapped to DIFME components |
+| [architecture/component-reuse.md](architecture/component-reuse.md) | How vendored systems reuse DIFME's databases, caches, identity and more |
+| [architecture/mifos-reuse.md](architecture/mifos-reuse.md) | Fineract/Mifos reuse for lending |
+| [architecture/card-cryptography-plan.md](architecture/card-cryptography-plan.md) | Card cryptography in the security modules |
+| [deployment-scenarios.md](deployment-scenarios.md) | Scenarios A–D (on-prem, cloud, hybrid, QUIC proxy chain) |
+
+## Product and plan
+| Document | What it holds |
+|---|---|
+| [../verticals/README.md](../verticals/README.md) | One kernel, nine vertical packs: the product model |
+| [plan/delegation-platform.md](plan/delegation-platform.md) | The delegation platform plan: owner decisions, phases, checks |
+| [roadmap.md](roadmap.md) | Candidates beyond the current plan |
+| [status.md](status.md), [next-session.md](next-session.md) | Running status and handoff notes |
+
+## Formal models and contracts
+- [../specs/tla/README.md](../specs/tla/README.md): the TLA+ specs, their invariants and the mutation tests.
+- [../api/](../api/): OpenAPI, AsyncAPI, proto, JSON Schema and Avro contracts.
+
+## Knowledge base
+Lessons learnt the hard way, by area: [knowledge-base/](knowledge-base/README.md) (build, cluster, GitOps, security,
+performance, processes, security-module key rotation).
