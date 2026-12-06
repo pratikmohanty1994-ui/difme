@@ -25,6 +25,11 @@ DelegatedMandateLifecycle   no-cum-cap          NoCapOverflow
 DelegatedMandateLifecycle   agent-esign         NoAutonomousESign
 DelegatedMandateLifecycle   deep-chain          BoundedDelegationChain
 DelegatedMandateLifecycle   stranger-acts       BoundedDelegationChain
+DelegatedMandateLifecycle   lazy-consent        RevocationForcesRefusalReceipt
+DelegatedMandateLifecycle   over-debit          ReserveBlockConservation
+DelegatedMandateLifecycle   stranded-funds      ReserveBlockConservation
+DelegatedMandateLifecycle   silent-escalation   ReadToWriteRequiresEscalation
+DelegatedMandateLifecycle   read-writes         ReadToWriteRequiresEscalation
 TaskVerificationClearing    leaky-meter         EscrowConservation
 TaskVerificationClearing    settle-unverified   NoSettlementWithoutAffirmedReceipt
 TaskVerificationClearing    split-slash         AtomicSlashingOnCounterexample

@@ -10,12 +10,20 @@
 (*                              live trusted-surface event of the human        *)
 (*  BoundedDelegationChain      every holder chains back to the human's key    *)
 (*                              in at most MaxDepth links; only holders act    *)
+(*  ADR-040 (open finance):                                                    *)
+(*  RevocationForcesRefusalReceipt  after consent is revoked no enclave emits  *)
+(*                              a ProcessingReceipt; a dereference is refused  *)
+(*  ReserveBlockConservation    settled + released + still blocked = reserved  *)
+(*  ReadToWriteRequiresEscalation  a write (payment / service initiation)      *)
+(*                              needs a write grant the human upgraded on the  *)
+(*                              trusted surface                                *)
 (*                                                                             *)
 (* Mutants: each name turns on one deliberate bug (mutants.sh); the          *)
 (* normal configuration uses Mutants = {}.                                     *)
 EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS Agents,      \* agent keys that may receive delegation
+          Reserve,     \* single-block multi-debit reservation (minor units)
           Cap,         \* cumulative cap of the open mandate (minor units)
           PerTxCap,    \* per-execution cap
           MaxDepth,    \* longest permitted delegation chain from the human
@@ -33,9 +41,21 @@ VARIABLES
   surface,    \* unconsumed trusted-surface events of the human (count)
   esigns,     \* history: signers of completed eSigns, as a sequence
   surfaceUsed,\* history: trusted-surface events consumed by eSigns
-  execs       \* history: set of [by, amt, revoked] for every execution
+  execs,      \* history: set of [by, amt, revoked] for every execution
+  consent,    \* processing-aware consent for a data reference: "granted" | "revoked"
+  enclaveView,\* what an enclave last received of that consent (push propagation)
+  procReceipts,\* history: ProcessingReceipts, each recording whether consent was revoked then
+  refusals,   \* RefusalReceipts emitted (bounded)
+  grant,      \* RAR grant held by the agent: "read" | "write"
+  upgradedOnSurface, \* TRUE iff the write grant came from a trusted-surface upgrade
+  writes,     \* history: set of grants in force at each write (payment / service initiation)
+  blockState, \* "none" | "active" | "closed"
+  remaining, settled, released
 
-vars == <<status, railView, parent, spent, surface, esigns, surfaceUsed, execs>>
+mVars == <<status, railView, parent, spent, surface, esigns, surfaceUsed, execs>>
+ofVars == <<consent, enclaveView, procReceipts, refusals, grant, upgradedOnSurface, writes,
+            blockState, remaining, settled, released>>
+vars == <<mVars, ofVars>>
 
 TypeOK ==
   /\ status \in {"active", "revoked"}
@@ -61,6 +81,10 @@ Init ==
   /\ esigns = <<>>
   /\ surfaceUsed = 0
   /\ execs = {}
+  /\ consent = "granted" /\ enclaveView = "granted"
+  /\ procReceipts = {} /\ refusals = 0
+  /\ grant = "read" /\ upgradedOnSurface = FALSE /\ writes = {}
+  /\ blockState = "none" /\ remaining = 0 /\ settled = 0 /\ released = 0
 
 (* The human confirms something on the edge trusted surface (device-key signed, *)
 (* attestation-appraised). Bounded so the state space stays finite.            *)
@@ -113,13 +137,83 @@ SyncRail ==
   /\ railView' = status
   /\ UNCHANGED <<status, parent, spent, surface, esigns, surfaceUsed, execs>>
 
+-----------------------------------------------------------------------------
+(* ADR-040: confidential data delegation. The human (or the AA dashboard)      *)
+(* revokes consent; revocation is pushed to every enclave, which re-checks it  *)
+(* on each dereference.                                                        *)
+RevokeConsent ==
+  /\ consent = "granted"
+  /\ consent' = "revoked"
+  /\ enclaveView' = IF "lazy-consent" \in Mutants THEN enclaveView ELSE "revoked"
+  /\ UNCHANGED <<procReceipts, refusals, grant, upgradedOnSurface, writes, blockState, remaining, settled, released>>
+
+PropagateConsent ==
+  /\ enclaveView # consent
+  /\ enclaveView' = consent
+  /\ UNCHANGED <<consent, procReceipts, refusals, grant, upgradedOnSurface, writes, blockState, remaining, settled, released>>
+
+Dereference ==
+  /\ Cardinality(procReceipts) + refusals < 2
+  /\ IF enclaveView = "granted"
+       THEN /\ procReceipts' = procReceipts \cup {Cardinality(procReceipts) + 1 + (IF consent = "revoked" THEN 10 ELSE 0)}
+            /\ UNCHANGED refusals
+       ELSE /\ refusals' = refusals + 1
+            /\ UNCHANGED procReceipts
+  /\ UNCHANGED <<consent, enclaveView, grant, upgradedOnSurface, writes, blockState, remaining, settled, released>>
+
+(* RAR: read grant upgraded to write only by a trusted-surface confirmation.  *)
+Escalate ==
+  /\ grant = "read"
+  /\ IF "silent-escalation" \in Mutants
+       THEN /\ grant' = "write" /\ upgradedOnSurface' = (surface > 0)
+            /\ surface' = IF surface > 0 THEN surface - 1 ELSE 0
+       ELSE /\ surface > 0 /\ surface' = surface - 1
+            /\ grant' = "write" /\ upgradedOnSurface' = TRUE
+  /\ UNCHANGED <<status, railView, parent, spent, esigns, surfaceUsed, execs>>
+  /\ UNCHANGED <<consent, enclaveView, procReceipts, refusals, writes, blockState, remaining, settled, released>>
+
+InitiateWrite ==
+  /\ Cardinality(writes) < 2
+  /\ status = "active"
+  /\ IF "read-writes" \in Mutants THEN TRUE ELSE grant = "write"
+  /\ writes' = writes \cup {[n |-> Cardinality(writes) + 1, grant |-> grant, upgraded |-> upgradedOnSurface]}
+  /\ UNCHANGED <<consent, enclaveView, procReceipts, refusals, grant, upgradedOnSurface, blockState, remaining, settled, released>>
+
+(* Single-block multi-debit: one reservation, several partial debits, the rest *)
+(* released at expiry.                                                         *)
+Block ==
+  /\ blockState = "none" /\ status = "active"
+  /\ blockState' = "active" /\ remaining' = Reserve
+  /\ UNCHANGED <<consent, enclaveView, procReceipts, refusals, grant, upgradedOnSurface, writes, settled, released>>
+
+PartialDebit(n) ==
+  /\ blockState = "active" /\ status = "active"
+  /\ IF "over-debit" \in Mutants THEN n <= remaining + 1 ELSE n <= remaining
+  /\ settled' = settled + n
+  /\ remaining' = IF n > remaining THEN 0 ELSE remaining - n
+  /\ UNCHANGED <<consent, enclaveView, procReceipts, refusals, grant, upgradedOnSurface, writes, blockState, released>>
+
+ExpireBlock ==
+  /\ blockState = "active"
+  /\ blockState' = "closed"
+  /\ IF "stranded-funds" \in Mutants
+       THEN UNCHANGED <<released, remaining>>
+       ELSE /\ released' = released + remaining /\ remaining' = 0
+  /\ UNCHANGED <<consent, enclaveView, procReceipts, refusals, grant, upgradedOnSurface, writes, settled>>
+
 Next ==
-  \/ SurfaceEvent
-  \/ \E k \in Keys : ESign(k)
-  \/ \E f \in Keys, t \in Agents : Delegate(f, t)
-  \/ \E a \in Agents, n \in 1..PerTxCap + 1 : Execute(a, n)
-  \/ Revoke
-  \/ SyncRail
+  \/ /\ \/ SurfaceEvent
+        \/ \E k \in Keys : ESign(k)
+        \/ \E f \in Keys, t \in Agents : Delegate(f, t)
+        \/ \E a \in Agents, n \in 1..PerTxCap + 1 : Execute(a, n)
+        \/ Revoke
+        \/ SyncRail
+     /\ UNCHANGED ofVars
+  \/ /\ \/ RevokeConsent \/ PropagateConsent \/ Dereference \/ InitiateWrite \/ Block
+        \/ \E n \in 1..Reserve : PartialDebit(n)
+        \/ ExpireBlock
+     /\ UNCHANGED mVars
+  \/ Escalate
 
 Spec == Init /\ [][Next]_vars
 
@@ -137,4 +231,11 @@ NoAutonomousESign ==
 BoundedDelegationChain ==
   /\ \A k \in Holders : Depth(k, 0) <= MaxDepth
   /\ \A e \in execs : e.by \in Holders
+
+RevocationForcesRefusalReceipt == \A r \in procReceipts : r < 10
+
+ReserveBlockConservation ==
+  blockState # "none" => settled + released + (IF blockState = "active" THEN remaining ELSE 0) = Reserve
+
+ReadToWriteRequiresEscalation == \A w \in writes : w.grant = "write" /\ w.upgraded
 =============================================================================

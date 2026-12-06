@@ -34,7 +34,9 @@ A truly agentic delegation platform. A customer asks DIFME to do something for t
 | 2026-12-06 | Tier 1 is a **proof checker**; **Lean 4 first-class** (not deferred); every tier checks a certificate, never redoes the work | ADR-037 |
 | 2026-12-06 | One holder wallet core, **embedded in the bank app and a standalone app**; VCs issued in the bank app's flows via OpenID4VCI offers | ADR-039 |
 | 2026-12-06 | Demo bank app = **grow `edge/app`** (Vue 3 + Tauri 2), modelled on the open-source Mifos Mobile app (MPL-2.0) over the Fineract self-service API; built **alongside Phase 1** | `edge/README.md` |
-| earlier | Cards only on card rails; ignore UPI (MF exception above is A2A, still not UPI) | owner |
+| 2026-12-06 | Open banking/open finance agentic profile (Workstream C): FAPI 2.0 + RAR gateway, AA enclave with receipts, `A2AMandateRail`, rule-d05 | ADR-040 |
+| 2026-12-06 | **UPI allowed only as labelled simulators** for agentic A2A mandates behind `A2AMandateRail` (`simulated: true` everywhere); cards and MF unchanged | ADR-040 §3 |
+| earlier | Cards only on card rails; ignore UPI except the ADR-040 simulators (MF stays PH-EE A2A, not UPI) | owner |
 
 ## 3. Standing rules (must follow; violations have been rejected before)
 
@@ -50,6 +52,8 @@ A truly agentic delegation platform. A customer asks DIFME to do something for t
 5. **Grounding:** before coding a standard, read its public text and pin the version in the ADR (see §10). Anything
    UIDAI or a regulator does not publish is marked `simulated`, never presented as their behaviour. Never use, quote or
    name confidential card-network documents (the public Visa Core Rules are fine).
+   Reference material the owner shares for background (for example an industry deck on agentic payments) may inform the
+   design but is **never mentioned, quoted, cited or committed** in the repo; describe the ideas in our own words.
 6. **Nothing runs on the owner's PC.** Everything runs in the cloud session or GitHub Actions.
 7. **Git:**
    - Commit author/committer: `git -c user.name=pratikmohanty1994 -c user.email=pratikmohanty1994@users.noreply.github.com commit …`
@@ -74,6 +78,7 @@ A truly agentic delegation platform. A customer asks DIFME to do something for t
 | ADR-034…037 (VC/mandates, KYC/MF, TaskSpec + verifier, tiers) | done (docs) | ff1d2632, d02c1d36 (vendor names removed) |
 | ADR-038 (front door), ADR-037 Tier 1 amendment, ADR-039 (wallet) | done (docs) | 2668736a, this commit |
 | Phase 1.2 TLA+: `specs/tla/DelegatedMandateLifecycle`, `TaskVerificationClearing`, `mutants.sh` | local green (TLC all 7 specs; 10/10 mutants caught); **done once verify CI runs it** | dfaa5ab6 |
+| ADR-040 + Workstream C TLA+ invariants (`RevocationForcesRefusalReceipt`, `ReserveBlockConservation`, `ReadToWriteRequiresEscalation`) | local green (TLC 2.6M states; 15/15 mutants caught); services not started | this commit |
 | Phase 1.3 contracts: `api/jsonschema/*`, `api/openapi/vc-mandate.openapi.yaml`, `taskspec.openapi.yaml`, `api/proto/difme/verifier/v1`, AsyncAPI channels | local green (ajv, Spectral 0 errors, AsyncAPI parser); `buf lint` only in CI; **done once verify CI passes** | eebe416c |
 | Demo bank app (`edge/app`): accounts, transfers, loans, Ask DIFME, Mandates (trusted surface, kill switch), wallet tab | done on a deterministic simulation (17 vitest tests, typecheck, phone screenshots); **not wired to the backend** | af0e7ebc |
 | Cluster-verify run **47627314016** (profiles incl. hub; per-ADR checks 017, 018, 020, 022, 024, 025 lending diagnostics, 026, 027, 030, 031, 032/033, quinn-hub) | was running when this was written | — |
@@ -265,6 +270,37 @@ Each step: build → unit tests → local checks → commit → (push when allow
 - Tazama `services/fraud-rules/rule-d04` `difme-agent-integrity` (wash bidding, buyer–provider links, velocity,
   evaluator anomaly rates).
 - Bank app: Ask DIFME wired to the front door; task status, bids, receipts, refunds.
+
+### Workstream C — open banking / open finance agentic layer (ADR-040) — after Phase 1.4–1.7, own plan checkpoint first
+
+Done: the TLA+ invariants and mutants. In order:
+- **C.1 `services/core/open-finance-gw`** (Quarkus):
+  - FAPI 2.0: PAR, PKCE, DPoP or mTLS, RFC 9421 message signatures;
+  - RAR `authorization_details` types `account_read`, `payment_initiation`, `service_initiation`;
+  - Grant Management, where read→write needs a fresh trusted-surface RAR (mirror `Escalate` in the spec);
+  - the canonical balance schema `api/jsonschema/difme.balance.v1.json`.
+
+  Tests: a write on a read grant is refused; a DPoP proof replay is refused.
+- **C.2 `services/core/aa-confidential-svc`**:
+  - consent artefacts per the public ReBIT AA specs;
+  - data references opened only in the simulated enclave;
+  - signed `ProcessingReceipt` and `RefusalReceipt`, with schemas in `api/jsonschema`.
+
+  Test: revoke → the next dereference yields a RefusalReceipt.
+- **C.3 `A2AMandateRail`**:
+  - port in `exchange-rails`; cVRP limits plus `GET …/headroom`;
+  - single-block multi-debit (block, partial debits, auto-release on expiry; conservation test);
+  - service-initiation verb schemas `difme.service.initiation.*.v1.json`;
+  - UPI recurring-mandate and single-block simulators in `services/scheme-sim/internal/upisim`, every message
+    `simulated: true`.
+- **C.4 `services/fraud-rules/rule-d05`** `difme-intent-divergence`:
+  - signed intent vs instruction distance, velocity vs policy, payee/device/agent change → `STEP_UP_REQUIRED`;
+  - the hold is released only by a trusted-surface confirmation, or refused on expiry.
+- **C.5 bank app permissions dashboard** (`edge/app/src/views/PermissionsView.vue`):
+  - consents, grants and mandates with mode, limits, headroom and last use;
+  - one-tap revoke;
+  - the receipt audit trail. Vitest tests.
+- **C.6** add the new services to a profile, extend the cluster check, and run one cluster-verify.
 
 ### Phase 4 — breadth (own plan checkpoint first)
 

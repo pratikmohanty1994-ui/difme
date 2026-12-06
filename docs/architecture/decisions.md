@@ -1869,3 +1869,75 @@ owner: the wallet is embedded in the mobile app but also ships as a standalone A
 
 **Open.** All of it: built in Phase 1 (embedded) and Phase 2 (standalone shell, deep links), see
 `docs/plan/delegation-platform.md`.
+
+
+## ADR-040 — Open banking and open finance agentic profile (owner 2026-12-06)
+**Context.** Agents acting for a customer need three things from banks: read data (balances, statements, holdings)
+under consent, move money under a mandate the customer can see and stop, and start non-payment services (open a
+deposit, change a nominee, raise a dispute). The delegation model already in ADR-034 is the base: the customer grants
+an **agency** (who may act), the agency names an **agent** (which software acts), and the mandate bounds the
+**action** (what it may do). Every grant runs in one of three modes:
+- **authorised:** each action is confirmed on the trusted surface;
+- **user-consented:** actions within a signed intent run without a new prompt;
+- **autonomous:** actions run within the mandate policy alone.
+
+The policy carries per-transaction, daily and monthly limits, allowed actions, merchant categories and a time window.
+The customer can see, change or revoke it at any time, and every use leaves an audit record. The ADR number asked for
+in the brief (028) is taken, so this is ADR-040.
+
+**Decision.**
+1. **C1 — `open-finance-gw`** (Quarkus, behind the existing gateway). It follows the FAPI 2.0 security profile (OpenID
+   Foundation, final):
+   - PAR, PKCE, and sender-constrained tokens (DPoP, RFC 9449, or mTLS, RFC 8705).
+   - Rich Authorization Requests (RFC 9396) with typed `authorization_details`: `account_read`, `payment_initiation`,
+     `service_initiation`.
+   - Grant Management: a write is never folded into a read grant. Going from read to write needs a fresh RAR on the
+     trusted surface (an upgrade of the grant), recorded with the grant id.
+   - HTTP Message Signatures (RFC 9421) on requests and responses.
+
+   Balances use one canonical model in minor units (`available_spendable_minor`, `ledger_minor`, `held_minor`,
+   `overdraft_headroom_minor`), mapped from Fineract and the simulators. The field names are our own, documented in
+   `api/jsonschema`.
+2. **C2 — `aa-confidential-svc`**, modelled on the RBI Account Aggregator framework and its public ReBIT API specs.
+   - It handles consent artefacts (purpose, data range, frequency, expiry), a consent manager, and FI data delivered
+     encrypted to the requester.
+   - DIFME takes **data references**, not data. The data is opened only inside the (simulated) enclave, and only the
+     derived answer leaves it, for example "can afford ₹X per month".
+   - Each dereference yields a signed `ProcessingReceipt`. After revocation, a dereference yields a signed
+     `RefusalReceipt`, never data.
+   - Revocation reaches the enclave before the next dereference: the TLA+ invariant `RevocationForcesRefusalReceipt`
+     in `specs/tla/DelegatedMandateLifecycle.tla`.
+   - No raw Aadhaar number ever enters a consent artefact (ADR-034 invariant).
+3. **C3 — `A2AMandateRail`**, one port for agent-initiated account-to-account mandates.
+   - **cVRP-style** variable recurring payments: limits per payment, per period and in total, plus a
+     **headroom endpoint**. The agent asks how much it may still spend before it plans, and never learns why a payment
+     was refused beyond the limit name.
+   - **Single-block multi-debit**: one amount is blocked once, then debited in parts. Its total is conserved:
+     `settled + released + remaining = blocked` (TLA+ `ReserveBlockConservation`). An expired block releases the
+     remainder automatically, so funds are never stranded.
+   - **Service initiation** as typed verbs with JSON Schemas (`open_deposit`, `close_deposit`, `update_nominee`,
+     `raise_dispute`, `stop_cheque`, `update_contact`). Each verb is bound to a write grant and, where the law
+     requires a human, to the trusted surface. eSign stays human-only (ADR-034).
+   - **UPI as labelled simulators (owner 2026-12-06).** The UPI exclusion is lifted **only for agentic A2A mandates**,
+     and only as simulators in `scheme-sim` behind `A2AMandateRail`: a recurring-mandate simulator and a
+     single-block-multi-debit simulator. Every response and event carries `simulated: true`; nothing claims to be NPCI
+     behaviour. Card flows stay on card rails, and mutual funds stay on PH-EE A2A plus the NACH-style SIP debit
+     (ADR-035).
+4. **C4 — fraud rule `rule-d05` `difme-intent-divergence`** (Tazama, next to d01–d04). It scores the distance between
+   the signed intent (amount, payee, category, time window) and the actual instruction. It also weighs velocity against
+   the mandate policy and changes of payee, device or agent. Above the threshold it returns `STEP_UP_REQUIRED`: the
+   rail holds the instruction until a trusted-surface confirmation arrives, or the hold expires and the instruction is
+   refused. The rule never approves on its own.
+5. **Bank app.** `edge/app` gains a **permissions dashboard**:
+   - every consent, grant and mandate, with its mode, limits, headroom and last use;
+   - one-tap revoke, which issues the status-list update and the consent revocation;
+   - the audit trail of receipts.
+6. **Proof.** Three new TLA+ invariants with their mutants in `specs/tla/mutants.sh`:
+   - `RevocationForcesRefusalReceipt` (mutant: lazy consent propagation);
+   - `ReserveBlockConservation` (mutants: over-debit, stranded funds);
+   - `ReadToWriteRequiresEscalation` (mutants: silent escalation, a write on a read grant).
+
+   TLC: 2.6M distinct states, no error; all five mutants are caught.
+
+**Open.** Everything except the TLA+ invariants. This is built after Phase 1.4–1.7, as Workstream C in
+`docs/plan/delegation-platform.md`.
