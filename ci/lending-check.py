@@ -137,6 +137,12 @@ def main():
     finally:
         for p in pfs:
             p.terminate()
+    if any("penal charge" in e for e in errors):
+        # the setup job says why Fineract refused the charge or the product update
+        log = kubectl("-n", "rails", "logs", "job/fineract-service-users", "--tail=200")
+        for line in log.splitlines():
+            if "penal" in line:
+                print(f"    setup job: {line[:400]}")
     for e in errors:
         print(f"  lending: FAILED {e}")
     print("  lending: " + ("PASSED" if not errors else f"{len(errors)} failed"))

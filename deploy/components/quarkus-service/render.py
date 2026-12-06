@@ -50,7 +50,9 @@ def manifests(s: dict) -> list[dict]:
     # Real rails (2026-11-21): the rails profile ships ConfigMap exchange-rails (payment hub URL, partner cards on file).
     # Without it the exchange keeps its simulated rails, so the core profile works on its own.
     if s.get("rails"):
-        container.setdefault("envFrom", []).append({"configMapRef": {"name": "exchange-rails", "optional": True}})
+        # verification clusters' timing (dispute window 0, escrow pass "as of"): in every profile, not only rails
+        container.setdefault("envFrom", []).append({"configMapRef": {"name": "exchange-verification", "optional": True}})
+        container["envFrom"].append({"configMapRef": {"name": "exchange-rails", "optional": True}})
         # D3: PH-EE client credentials and Fluxnova login for escrow movements through PH-EE (PhEePaymentHub)
         container["envFrom"].append({"secretRef": {"name": "exchange-phee", "optional": True}})
     # Loan origination (ADR-025): Fineract/Tazama endpoints and the Keycloak client, shipped by the rails profile.

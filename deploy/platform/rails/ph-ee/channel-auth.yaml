@@ -67,5 +67,7 @@ spec:
   rules:
     - from: [{ source: { namespaces: [observability] } }]
       to: [{ operation: { ports: ["8080"] } }]
-    - from: [{ source: { namespaces: [rails] } }]
+    # FSPIOP callbacks come only from the central switch, in its own namespace since ADR-031 gap c (98acabd9); the
+    # rule still said "rails", so ztunnel reset the switch's PUT /parties callbacks (cluster-verify 2026-12-06)
+    - from: [{ source: { principals: ["difme.local/ns/mojaloop/sa/mojaloop-switch"] } }]
       to: [{ operation: { ports: ["5000"] } }]

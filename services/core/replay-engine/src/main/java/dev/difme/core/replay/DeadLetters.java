@@ -32,7 +32,10 @@ public final class DeadLetters {
     public static final int MAX_REPLAY = 1000;
     static final int MAX_VALUE_CHARS = 8192;
 
-    public record Queue(String dlq, String replayTo, Map<Integer, Long> depthByPartition) {}
+    /** A DLQ and its depth per partition; {@code error} says why it could not be read (e.g. the topic is not there yet). */
+    public record Queue(String dlq, String replayTo, Map<Integer, Long> depthByPartition, String error) {
+        public Queue(String dlq, String replayTo, Map<Integer, Long> depthByPartition) { this(dlq, replayTo, depthByPartition, null); }
+    }
 
     public record Letter(int partition, long offset, long timestamp, String key, Map<String, String> headers, String value,
                          boolean valueTruncated) {}
@@ -77,13 +80,23 @@ public final class DeadLetters {
         List<Queue> out = new ArrayList<>();
         try (Consumer<String, String> c = consumers.get()) {
             for (var e : replayTo.entrySet()) {
-                List<TopicPartition> tps = c.partitionsFor(e.getKey()).stream()
-                        .map(p -> new TopicPartition(p.topic(), p.partition())).toList();
-                Map<TopicPartition, Long> begin = c.beginningOffsets(tps);
-                Map<TopicPartition, Long> end = c.endOffsets(tps);
-                Map<Integer, Long> depth = new LinkedHashMap<>();
-                for (TopicPartition tp : tps) depth.put(tp.partition(), end.get(tp) - begin.get(tp));
-                out.add(new Queue(e.getKey(), e.getValue(), depth));
+                // one queue that cannot be read (its topic not created yet, a broker timeout) must not hide the others:
+                // cluster-verify 2026-12-05/06 got HTTP 500 for the whole list
+                try {
+                    var parts = c.partitionsFor(e.getKey(), java.time.Duration.ofSeconds(10));
+                    if (parts == null || parts.isEmpty()) {
+                        out.add(new Queue(e.getKey(), e.getValue(), Map.of(), "topic not found"));
+                        continue;
+                    }
+                    List<TopicPartition> tps = parts.stream().map(p -> new TopicPartition(p.topic(), p.partition())).toList();
+                    Map<TopicPartition, Long> begin = c.beginningOffsets(tps, java.time.Duration.ofSeconds(10));
+                    Map<TopicPartition, Long> end = c.endOffsets(tps, java.time.Duration.ofSeconds(10));
+                    Map<Integer, Long> depth = new LinkedHashMap<>();
+                    for (TopicPartition tp : tps) depth.put(tp.partition(), end.get(tp) - begin.get(tp));
+                    out.add(new Queue(e.getKey(), e.getValue(), depth));
+                } catch (RuntimeException ex) {
+                    out.add(new Queue(e.getKey(), e.getValue(), Map.of(), ex.getClass().getSimpleName() + ": " + ex.getMessage()));
+                }
             }
         }
         return out;

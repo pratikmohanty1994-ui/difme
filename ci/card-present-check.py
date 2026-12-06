@@ -140,13 +140,24 @@ def fund(account, minor):
         api = "http://127.0.0.1:18295/fineract-provider/api/v1"
         with urllib.request.urlopen(urllib.request.Request(f"{api}/paymenttypes", headers=h), timeout=20) as r:
             pt = json.loads(r.read())[0]["id"]
+        # account 1 is shared with every earlier card flow of the run, whose holds (pre-authorisations awaiting
+        # presentment) reduce what is available: top it up to `minor` available, not by a fixed amount (cluster-verify
+        # 2026-12-06: INR 1000 deposited, still declined 51 after the rails profile's card flows)
+        with urllib.request.urlopen(urllib.request.Request(f"{api}/savingsaccounts/{account}", headers=h), timeout=20) as r:
+            sa = json.loads(r.read())
+        summ = sa.get("summary") or {}
+        avail = round(float(summ.get("availableBalance", summ.get("accountBalance", 0)) or 0) * 100)
+        if avail >= minor:
+            print(f"  card-present: savings account {account} has INR {avail / 100:.2f} available")
+            return
+        minor -= avail
         day = time.strftime("%d %B %Y", time.gmtime(time.time() + 19800))   # Fineract's business date (Asia/Kolkata)
         body = {"transactionDate": day, "transactionAmount": minor / 100, "paymentTypeId": pt, "locale": "en",
                 "dateFormat": "dd MMMM yyyy"}
         req = urllib.request.Request(f"{api}/savingsaccounts/{account}/transactions?command=deposit",
                                      data=json.dumps(body).encode(), method="POST", headers=h)
         with urllib.request.urlopen(req, timeout=20) as r:
-            print(f"  card-present: funded savings account {account} with INR {minor / 100:.2f} -> {r.status}")
+            print(f"  card-present: funded savings account {account} with INR {minor / 100:.2f} (had {avail / 100:.2f} available) -> {r.status}")
     except (OSError, KeyError, IndexError, ValueError) as e:
         print(f"  card-present: could not fund savings account {account}: {e}")
     finally:

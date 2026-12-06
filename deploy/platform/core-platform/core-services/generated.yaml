@@ -499,6 +499,9 @@ spec:
             name: exchange-evidence
             optional: true
         - configMapRef:
+            name: exchange-verification
+            optional: true
+        - configMapRef:
             name: exchange-rails
             optional: true
         - secretRef:

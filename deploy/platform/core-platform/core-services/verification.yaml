@@ -1,0 +1,10 @@
+# Verification clusters' timing for exchange-svc (dev runtime and cluster-verify; a production overlay removes this file):
+# the dispute window is 0, so a delivered order is captured and paid out on the next escrow pass, and a check may run a
+# pass "as of" a later time to reach a pre-authorisation extension. Was in exchange-rails, so profiles before rails kept the
+# pack's 7-day window and never paid out (cluster-verify 2026-12-06).
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: exchange-verification }
+data:
+  DIFME_EXCHANGE_DISPUTE_TAT_OVERRIDE_MS: "0"
+  DIFME_EXCHANGE_ESCROW_RUN_AT_ALLOWED: "true"

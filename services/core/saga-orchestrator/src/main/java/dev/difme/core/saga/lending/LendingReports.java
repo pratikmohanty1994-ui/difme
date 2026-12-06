@@ -65,7 +65,10 @@ public class LendingReports {
         try {
             return table(name, api.call("GET", path(s.fineractName(), q), null));
         } catch (java.io.IOException e) {
-            throw new WebApplicationException("Fineract report " + name + ": " + e.getMessage(), 502);
+            // Fineract's answer in the body (a plain WebApplicationException message is not sent): status and error only
+            String why = String.valueOf(e.getMessage());
+            throw new WebApplicationException(jakarta.ws.rs.core.Response.status(502).type(MediaType.APPLICATION_JSON)
+                    .entity(Map.of("error", "Fineract report " + name, "detail", why.length() > 500 ? why.substring(0, 500) : why)).build());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new WebApplicationException(503);
