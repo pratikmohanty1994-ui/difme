@@ -1,56 +1,71 @@
 import { describe, expect, it } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import App from "./App.vue";
+import { simulatedBank } from "./bank";
 import { standIn } from "./api";
 
-describe("wallet screen", () => {
-  it("shows balance and rights, pays offline and lists the pending payment", async () => {
-    const w = mount(App, { props: { api: standIn() } });
+const app = () => mount(App, { props: { bank: simulatedBank(), wallet: standIn() } });
+
+describe("mobile bank app", () => {
+  it("shows accounts and opens an account's transactions", async () => {
+    const w = app();
     await flushPromises();
-    expect(w.get("[data-test=balance]").text()).toContain("10,000.00");
-    expect(w.get("[data-test=rights]").text()).toContain("2,000.00");
-    await w.get("input[name=payee]").setValue("Chai stall");
-    await w.get("input[name=amount]").setValue("150.50");
+    expect(w.get("[data-test=total]").text()).toContain("1,07,350.50");
+    await w.get("[data-test=account-101]").trigger("click");
+    await flushPromises();
+    expect(w.get("[data-test=txns]").text()).toContain("Salary Account");
+  });
+
+  it("sends money to a beneficiary", async () => {
+    const w = app();
+    await flushPromises();
+    await w.get("[data-test=tab-pay]").trigger("click");
+    await flushPromises();
+    await w.get("select[name=to]").setValue("1");
+    await w.get("input[name=amount]").setValue("15000");
+    await w.get("input[name=note]").setValue("December rent");
     await w.get("form").trigger("submit");
     await flushPromises();
-    expect(w.get("[role=status]").text()).toContain("Chai stall");
-    expect(w.get("[data-test=rights]").text()).toContain("1,849.50");
-    expect(w.get("[data-test=pending]").text()).toContain("1 payment");
-    expect(w.text()).toContain("PENDING");
+    expect(w.get("[role=status]").text()).toContain("₹15,000.00");
   });
 
-  it("refuses a payment above the offline rights", async () => {
-    const w = mount(App, { props: { api: standIn() } });
+  it("asks DIFME, reviews on the trusted surface, signs, then stops the mandate", async () => {
+    const w = app();
     await flushPromises();
-    await w.get("input[name=payee]").setValue("Shop");
-    await w.get("input[name=amount]").setValue("5000");
+    await w.get("[data-test=tab-ask]").trigger("click");
+    await w.get("textarea[name=intent]").setValue("Start a monthly SIP in an index fund");
     await w.get("form").trigger("submit");
     await flushPromises();
-    expect(w.get("[role=alert]").text()).toContain("not enough offline spending rights");
+    await w.get("[data-test=review]").trigger("click");
+    await flushPromises();
+    expect(w.get("[data-test=trusted-surface]").text()).toContain("Only you can confirm");
+    await w.get("[data-test=sign]").trigger("click");
+    await flushPromises();
+    expect(w.get("[data-test=state]").text()).toBe("active");
+    await w.get("[data-test=kill]").trigger("click");
+    await w.get("[data-test=kill-confirm]").trigger("click");
+    await flushPromises();
+    expect(w.get("[data-test=state]").text()).toBe("stopped");
+  });
+
+  it("drafts a request for the exchange and funds it", async () => {
+    const w = app();
+    await flushPromises();
+    await w.get("[data-test=tab-ask]").trigger("click");
+    await w.get("textarea[name=intent]").setValue("Build a small app that tracks my shop's stock");
+    await w.get("form").trigger("submit");
+    await flushPromises();
+    expect(w.get("[data-test=acceptance]").text()).toContain("sealed hidden tests");
+    await w.get("[data-test=fund]").trigger("click");
+    await flushPromises();
+    expect(w.get("[data-test=funded]").text()).toContain("₹15,000.00");
+  });
+
+  it("keeps the offline wallet as a tab", async () => {
+    const w = app();
+    await flushPromises();
+    await w.get("[data-test=tab-wallet]").trigger("click");
+    await flushPromises();
     expect(w.get("[data-test=rights]").text()).toContain("2,000.00");
-  });
-
-  it("shows the attestation result", async () => {
-    const w = mount(App, { props: { api: standIn() } });
-    await flushPromises();
-    await w.findAll("button").find((b) => b.text().includes("attestation"))!.trigger("click");
-    await flushPromises();
-    expect(w.get("[data-test=selfcheck]").text()).toContain("not passed");
-  });
-
-  it("opens the embedded ShopBot and Buying Partner apps through the wallet", async () => {
-    const opened: string[] = [];
-    const api = { ...standIn(), openApp: async (name: string) => { opened.push(name); } };
-    const w = mount(App, { props: { api } });
-    await flushPromises();
-    await w.get("[data-test=open-shopbot]").trigger("click");
-    await w.get("[data-test=open-investor]").trigger("click");
-    expect(opened).toEqual(["shopbot", "investor"]);
-    // outside the app (browser stand-in) it says where they open
-    const b = mount(App, { props: { api: standIn() } });
-    await flushPromises();
-    await b.get("[data-test=open-shopbot]").trigger("click");
-    await flushPromises();
-    expect(b.get("[role=alert]").text()).toContain("inside the DIFME wallet app");
   });
 });

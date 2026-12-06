@@ -1,121 +1,49 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
-import { api as defaultApi, money, ROLE_APPS, type Attestation, type RoleApp, type WalletApi, type WalletStatus } from "./api";
+import { ref } from "vue";
+import { simulatedBank, type BankApi } from "./bank";
+import { api as walletDefault, type WalletApi } from "./api";
+import HomeView from "./views/HomeView.vue";
+import PayView from "./views/PayView.vue";
+import AskView from "./views/AskView.vue";
+import MandatesView from "./views/MandatesView.vue";
+import WalletView from "./views/WalletView.vue";
 
-const props = defineProps<{ api?: WalletApi }>();
-const api = props.api ?? defaultApi;
+const props = defineProps<{ bank?: BankApi; wallet?: WalletApi }>();
+const bank = props.bank ?? simulatedBank();
+const wallet = props.wallet ?? walletDefault;
 
-const status = ref<WalletStatus | null>(null);
-const attestation = ref<Attestation | null>(null);
-const payee = ref("");
-const amount = ref("");
-const message = ref("");
-const error = ref("");
-const busy = ref(false);
+type Tab = "home" | "pay" | "ask" | "mandates" | "wallet";
+const tab = ref<Tab>("home");
+const focusMandate = ref<string | null>(null);
 
-async function refresh() {
-  status.value = await api.status();
+const TABS: { id: Tab; label: string; icon: string }[] = [
+  { id: "home", label: "Home", icon: "M3 11 12 3l9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" },
+  { id: "pay", label: "Pay", icon: "M4 7h13l-3-3M20 17H7l3 3" },
+  { id: "ask", label: "Ask DIFME", icon: "M12 3a9 9 0 1 0 4.5 16.8L21 21l-1.2-4.5A9 9 0 0 0 12 3zM8 12h.01M12 12h.01M16 12h.01" },
+  { id: "mandates", label: "Mandates", icon: "M7 3h7l5 5v13H7zM14 3v5h5M10 14l2 2 4-4" },
+  { id: "wallet", label: "Wallet", icon: "M3 7h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 7l3-4h11M16 13h.01" },
+];
+
+function openMandate(id: string) {
+  focusMandate.value = id;
+  tab.value = "mandates";
 }
-
-async function run(action: () => Promise<string>) {
-  busy.value = true;
-  error.value = message.value = "";
-  try {
-    message.value = await action();
-    await refresh();
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e);
-  } finally {
-    busy.value = false;
-  }
-}
-
-function pay() {
-  return run(async () => {
-    const minor = Math.round(Number(amount.value) * 100);
-    const p = await api.payOffline(payee.value, minor);
-    payee.value = amount.value = "";
-    return `Paid ${money(p.amountMinor, p.currency)} to ${p.payee} offline; it settles at the next sync.`;
-  });
-}
-
-function sync() {
-  return run(async () => {
-    const s = await api.sync();
-    const r = s.lastSync;
-    return r ? `Synced: ${r.accepted} accepted, ${r.failed} failed.` : "Synced.";
-  });
-}
-
-async function attest() {
-  error.value = "";
-  try {
-    attestation.value = await api.attestation();
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e);
-  }
-}
-
-async function openApp(name: RoleApp) {
-  error.value = "";
-  try {
-    await api.openApp(name);
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : String(e);
-  }
-}
-
-onMounted(refresh);
 </script>
 
 <template>
-  <main>
-    <h1>DIFME wallet</h1>
-    <section v-if="status" aria-label="balance">
-      <p>Balance <strong data-test="balance">{{ money(status.ledgerBalance, status.currency) }}</strong></p>
-      <p>Offline spending rights <strong data-test="rights">{{ money(status.rightsAvailable, status.currency) }}</strong></p>
-      <p data-test="pending">{{ status.pendingCount }} payment(s) waiting for sync</p>
-    </section>
-
-    <form aria-label="pay offline" @submit.prevent="pay">
-      <h2>Pay offline</h2>
-      <label>Payee <input v-model="payee" name="payee" required /></label>
-      <label>Amount <input v-model="amount" name="amount" inputmode="decimal" required /></label>
-      <button type="submit" :disabled="busy">Pay</button>
-    </form>
-
-    <p>
-      <button type="button" :disabled="busy || !status?.hubConfigured" @click="sync">Sync with the hub</button>
-      <button type="button" @click="attest">Check device attestation</button>
-    </p>
-
-    <section aria-label="shopping apps">
-      <h2>Shop and earn</h2>
-      <button v-for="a in ROLE_APPS" :key="a.name" type="button" :data-test="`open-${a.name}`" @click="openApp(a.name)">{{ a.title }}</button>
-    </section>
-
-    <p v-if="message" role="status">{{ message }}</p>
-    <p v-if="error" role="alert" class="error">{{ error }}</p>
-
-    <section v-if="attestation" aria-label="attestation">
-      <h2>Device attestation</h2>
-      <p>Key store: {{ attestation.securityLevel }}, token profile {{ attestation.eatProfile }}</p>
-      <p data-test="selfcheck">Self-check {{ attestation.selfCheck ? "passed" : "not passed" }}</p>
-      <ul><li v-for="c in attestation.caveats" :key="c">{{ c }}</li></ul>
-    </section>
-
-    <section v-if="status?.payments.length" aria-label="payments">
-      <h2>Payments</h2>
-      <ul>
-        <li v-for="p in status.payments" :key="p.id">{{ p.payee }}: {{ money(p.amountMinor, p.currency) }} ({{ p.status }})</li>
-      </ul>
-    </section>
-  </main>
+  <div class="app">
+    <HomeView v-if="tab === 'home'" :bank="bank" @go="(t: Tab) => (tab = t)" />
+    <PayView v-else-if="tab === 'pay'" :bank="bank" />
+    <AskView v-else-if="tab === 'ask'" :bank="bank" @review="openMandate" />
+    <MandatesView v-else-if="tab === 'mandates'" :bank="bank" :focus="focusMandate" @close="focusMandate = null" />
+    <WalletView v-else :api="wallet" />
+  </div>
+  <footer class="tabs">
+    <nav aria-label="main">
+      <button v-for="t in TABS" :key="t.id" type="button" :data-test="`tab-${t.id}`" :aria-current="tab === t.id ? 'page' : undefined" @click="tab = t.id; focusMandate = null">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="t.icon" /></svg>
+        {{ t.label }}
+      </button>
+    </nav>
+  </footer>
 </template>
-
-<style>
-body { font: 16px system-ui, sans-serif; margin: 16px; max-width: 480px; }
-label { display: block; margin: 8px 0; }
-input, button { font: inherit; padding: 8px; }
-.error { color: #b00020; }
-</style>
