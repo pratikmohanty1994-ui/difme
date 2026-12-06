@@ -1,0 +1,44 @@
+package dev.difme.core.common.process;
+
+import io.temporal.workflow.QueryMethod;
+import io.temporal.workflow.SignalMethod;
+import io.temporal.workflow.WorkflowInterface;
+import io.temporal.workflow.WorkflowMethod;
+
+/**
+ * An account opening under one of the three KYC routes (ADR-035), as a Temporal workflow: the human steps (the V-CIP
+ * officer's decision, the customer's eSign, credits into the account) arrive as signals; the 365-day upgrade window of an
+ * OTP e-KYC account is a durable timer. Workflow id = "kyc-" + application id.
+ */
+@WorkflowInterface
+public interface KycOnboardingWorkflow {
+    String TASK_QUEUE = "kyc-onboarding";
+
+    /** The V-CIP officer's decision (officer id, approved or not, a short note). */
+    record Vcip(String officerId, boolean approved, String note) {}
+
+    /** A credit into the account: amount, whether it came from an account of the same customer that is KYC-complete, its reference. */
+    record Credit(long amountMinor, boolean fromOwnKycAccount, String sourceRef) {}
+
+    /** What the workflow holds now. */
+    record State(String path, String status, String accountId, String ckycr, boolean esigned, boolean vcipDone,
+                 long balanceMinor, long creditsThisYearMinor, String financialYear, long upgradeDueEpochMs, String reason) {}
+
+    @WorkflowMethod
+    State run(KycApplication app);
+
+    @SignalMethod
+    void vcip(Vcip outcome);
+
+    @SignalMethod
+    void esign(String documentDigest);
+
+    @SignalMethod
+    void credit(Credit credit);
+
+    @SignalMethod
+    void debit(long amountMinor);
+
+    @QueryMethod
+    State state();
+}

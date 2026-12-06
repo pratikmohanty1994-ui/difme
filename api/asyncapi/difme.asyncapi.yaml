@@ -104,10 +104,16 @@ components:
         required: [application_id, path, step, outcome]
         properties:
           application_id: { type: string }
-          path: { type: string, enum: [FULL_KYC_VCIP, CAPPED_OTP_EKYC, NON_F2F_EDD] }
-          step: { type: string, enum: [esign, vcip, otp, address_confirmation, upgrade_deadline] }
+          path: { type: string, enum: [FULL_KYC_VCIP, CAPPED_OTP_EKYC, NON_F2F_EDD], description: the route now (a capped account upgraded by V-CIP reads FULL_KYC_VCIP) }
+          step: { type: string, enum: [esign, vcip, otp, address_confirmation, upgrade_deadline, cap_breach, first_credit] }
           outcome: { type: string, enum: [requested, completed, failed, expired] }
           subject_digest: { type: string, description: salted digest; never an Aadhaar number }
+          status: { type: string, enum: [STARTED, AWAITING_VCIP, CAPPED, AWAITING_FIRST_CREDIT, FROZEN, ACTIVE, REJECTED] }
+          account_id: { type: string }
+          reason: { type: string }
+          risk: { type: string, enum: [STANDARD, HIGH] }
+          ckycr: { type: string, enum: [found, absent], description: simulated CKYCR lookup }
+          at: { type: string, format: date-time }
     TaskTransitioned:
       traits: [{ $ref: "#/components/messageTraits/cloudEvent" }]
       payload:

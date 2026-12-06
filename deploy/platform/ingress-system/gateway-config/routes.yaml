@@ -294,6 +294,39 @@ spec:
       - action: Allow
         principal: { jwt: { provider: keycloak, claims: [{ name: groups, valueType: StringArray, values: ["collections", "ops"] }] } }
 ---
+# KYC routes (ADR-035): bank staff start an account opening under a route, record the V-CIP officer's decision and the
+# customer's eSign (by document digest), report credits and read the state. kyc-officers and ops only; the customer's own
+# step (eSign) still comes from the Trusted Surface through vc-mandate-svc, never from this route alone.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: back-office-kyc, namespace: ingress-system }
+spec:
+  parentRefs: [{ name: difme-edge, sectionName: https }]
+  hostnames: [ops.difme.local]
+  rules:
+    - matches:
+        - { path: { type: Exact, value: /v1/kyc/applications }, method: POST }
+        - { path: { type: RegularExpression, value: "^/v1/kyc/applications/[A-Za-z0-9_-]{4,64}$" }, method: GET }
+        - { path: { type: RegularExpression, value: "^/v1/kyc/applications/[A-Za-z0-9_-]{4,64}/(vcip|esign|credits)$" }, method: POST }
+      backendRefs: [{ name: saga-orchestrator, namespace: core-platform, port: 8082 }]
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata: { name: back-office-kyc-jwt, namespace: ingress-system }
+spec:
+  targetRefs:
+    - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: back-office-kyc }
+  jwt:
+    providers:
+      - name: keycloak
+        issuer: https://id.difme.local/realms/difme
+        remoteJWKS: { uri: http://keycloak.security.svc:8080/realms/difme/protocol/openid-connect/certs }
+  authorization:
+    defaultAction: Deny
+    rules:
+      - action: Allow
+        principal: { jwt: { provider: keycloak, claims: [{ name: groups, valueType: StringArray, values: ["kyc-officers", "ops"] }] } }
+---
 # Credit decisions (ADR-025): restructuring a loan (Fineract reschedule; an NPA through RBI's specified period) and
 # recording a loan identified as loss (charged off by the next daily run). The ops group only, not collection agents.
 apiVersion: gateway.networking.k8s.io/v1

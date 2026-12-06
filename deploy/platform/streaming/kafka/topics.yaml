@@ -69,3 +69,9 @@ apiVersion: kafka.strimzi.io/v1beta2
 kind: KafkaTopic
 metadata: { name: fineract.loan-events.v1, labels: { strimzi.io/cluster: difme } }
 spec: { partitions: 6, replicas: 1, config: { retention.ms: "604800000" } }
+---
+# ADR-035: KYC route steps (V-CIP, OTP e-KYC caps, upgrade deadline, EDD first credit); key = application id.
+apiVersion: kafka.strimzi.io/v1beta2
+kind: KafkaTopic
+metadata: { name: kyc.stepup.v1, labels: { strimzi.io/cluster: difme } }
+spec: { partitions: 6, replicas: 1, config: { retention.ms: "-1" } }

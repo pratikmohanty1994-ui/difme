@@ -9,6 +9,10 @@ import java.util.Map;
  * Fineract on first use (client + DIFME Wallet / DIFME Settlement savings account, approved and active, external id =
  * the name) and registers its interop identifier ACCOUNT_ID = the name, so PH-EE's transfers can address it. Opening an
  * account that exists only registers a missing identifier: the task is safe to repeat.
+ *
+ * <p>Customer accounts open through a KYC route instead (ADR-035: saga-orchestrator's KycOnboardingWorkflow, with V-CIP,
+ * OTP e-KYC caps or non-face-to-face EDD). A process that names a {@code kycPath} here is refused: this task opens
+ * platform-party wallets and settlement accounts only, which no KYC route covers.
  */
 final class AccountTasks implements Tasks {
     static final String OPEN = "fineract-open-account";
@@ -31,6 +35,11 @@ final class AccountTasks implements Tasks {
     public Map<String, Object> handle(Fluxnova.Task t) {
         String name = t.str("accountName");
         Map<String, Object> out = new LinkedHashMap<>();
+        if (t.str("kycPath") != null) {
+            out.put("accountStatus", "rejected");
+            out.put("accountMessage", "customer accounts open through /v1/kyc/applications (KYC route " + t.str("kycPath") + ")");
+            return out;
+        }
         if (name == null || !name.matches("[a-z0-9][a-z0-9-]{0,47}")) {
             out.put("accountStatus", "rejected");
             out.put("accountMessage", "account name: lower-case letters, digits and -, up to 48");

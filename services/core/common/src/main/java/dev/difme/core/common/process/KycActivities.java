@@ -1,0 +1,35 @@
+package dev.difme.core.common.process;
+
+import io.temporal.activity.ActivityInterface;
+import io.temporal.activity.ActivityMethod;
+import java.util.Map;
+
+/** The side effects of a KYC route (ADR-035): every one idempotent on the application id. */
+@ActivityInterface
+public interface KycActivities {
+    String TASK_QUEUE = "kyc-activities";
+
+    /** The CKYCR record for the person, or "" when there is none (simulated registry). */
+    @ActivityMethod
+    String ckycrLookup(String customerRef);
+
+    /** Opens (or finds) the savings account; {@code capped} accounts carry the OTP e-KYC limits. */
+    @ActivityMethod
+    String openAccount(KycApplication app, boolean capped);
+
+    /** Blocks credits and debits on the account, with the reason. */
+    @ActivityMethod
+    void freeze(String accountId, String reason);
+
+    /** Lifts a freeze or the caps once full KYC is done. */
+    @ActivityMethod
+    void release(String accountId);
+
+    /** Marks the holder's deferred BankAccountVC offer ready with these claims. */
+    @ActivityMethod
+    void credentialReady(String offerId, Map<String, Object> claims);
+
+    /** Publishes a kyc.stepup.v1 event. */
+    @ActivityMethod
+    void stepUp(Map<String, Object> event);
+}

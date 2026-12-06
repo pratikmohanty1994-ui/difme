@@ -33,6 +33,16 @@ class AccountTasksTest {
     }
 
     @Test
+    void customerKycRoutesAreNotOpenedHere() {
+        List<String> opened = new ArrayList<>();
+        AccountTasks tasks = new AccountTasks(name -> { opened.add(name); return 1; });
+        Fluxnova.Task t = task("priya-savings");
+        ((com.fasterxml.jackson.databind.node.ObjectNode) t.variables()).putObject("kycPath").put("value", "CAPPED_OTP_EKYC");
+        assertEquals("rejected", tasks.handle(t).get("accountStatus"));
+        assertEquals(List.of(), opened);
+    }
+
+    @Test
     void combinedTasksRouteByTopic() {
         Tasks all = Tasks.of(new AccountTasks(name -> 1), new CardTasks(null, new CardsOnFile("")));
         assertEquals(List.of(AccountTasks.OPEN), all.topics().subList(0, 1));

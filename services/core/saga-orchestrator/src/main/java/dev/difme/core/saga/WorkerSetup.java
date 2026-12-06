@@ -74,6 +74,16 @@ public class WorkerSetup {
         portfolio.registerWorkflowImplementationTypes(dev.difme.core.saga.lending.PortfolioWorkflowImpl.class);
         portfolio.registerActivitiesImplementations(new dev.difme.core.saga.lending.PortfolioActivities(policy,
                 loans::call, env.getOrDefault("LOAN_CURRENCY", "INR")));   // also the co-lending pay-out (Settlement) and Refresh
+        // KYC routes (ADR-035): account opening with V-CIP / OTP e-KYC caps / non-face-to-face EDD
+        factory.newWorker(dev.difme.core.common.process.KycOnboardingWorkflow.TASK_QUEUE)
+                .registerWorkflowImplementationTypes(dev.difme.core.saga.kyc.KycOnboardingWorkflowImpl.class);
+        String kafkaBootstrap = env.get("KAFKA_BOOTSTRAP");
+        java.util.function.Consumer<java.util.Map<String, Object>> stepUps = kafkaBootstrap == null || kafkaBootstrap.isBlank()
+                ? dev.difme.core.saga.kyc.KycActivitiesImpl::log
+                : new dev.difme.core.saga.kyc.StepUpPublisher(kafkaBootstrap, env.getOrDefault("KYC_STEPUP_TOPIC", "kyc.stepup.v1"));
+        factory.newWorker(dev.difme.core.common.process.KycActivities.TASK_QUEUE).registerActivitiesImplementations(
+                new dev.difme.core.saga.kyc.KycActivitiesImpl(loans::call, env.getOrDefault("VC_MANDATE_URL", "http://vc-mandate-svc.vc.svc:8095"),
+                        env.getOrDefault("KYC_SAVINGS_PRODUCT", "DIFME Savings (KYC)"), stepUps));
         factory.start();
         // Fineract's loan events (ADR-025): changed loans refresh the collections queue between daily runs
         String kafka = env.get("KAFKA_BOOTSTRAP");

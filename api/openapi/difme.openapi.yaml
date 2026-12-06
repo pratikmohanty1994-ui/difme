@@ -460,12 +460,71 @@ paths:
       security: [{ oauth2: [exchange:read] }]
       responses:
         "200": { description: Key name to key, content: { application/json: { schema: { type: object, additionalProperties: { type: string } } } } }
+  /v1/kyc/applications:
+    post:
+      operationId: startKycApplication
+      summary: "ADR-035: open a customer account under a KYC route (V-CIP, capped OTP e-KYC, or non-face-to-face EDD after V-CIP was offered)"
+      security: [{ oauth2: [kyc:write] }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [applicationId, customerRef, path]
+              properties:
+                applicationId: { type: string, pattern: "^[A-Za-z0-9_-]{4,64}$" }
+                customerRef: { type: string, pattern: "^[A-Za-z0-9_-]{8,64}$", description: salted digest of the person; an Aadhaar-like value is refused }
+                path: { type: string, enum: [FULL_KYC_VCIP, CAPPED_OTP_EKYC, NON_F2F_EDD] }
+                vcipOffered: { type: boolean }
+                accountName: { type: string }
+                offerId: { type: string, description: the holder's deferred BankAccountVC offer, marked ready once the account is usable }
+                holderName: { type: string, maxLength: 80 }
+      responses:
+        "202": { description: Started }
+        "200": { description: Already started }
+        "400": { description: Invalid application }
+  /v1/kyc/applications/{applicationId}:
+    get:
+      operationId: getKycApplication
+      summary: The route's state (status, caps used, upgrade deadline)
+      security: [{ oauth2: [kyc:read] }]
+      parameters: [{ $ref: "#/components/parameters/KycApplicationId" }]
+      responses:
+        "200": { description: State, content: { application/json: { schema: { $ref: "#/components/schemas/KycState" } } } }
+        "404": { description: Unknown application }
+  /v1/kyc/applications/{applicationId}/vcip:
+    post:
+      operationId: recordVcip
+      summary: The V-CIP officer's decision
+      security: [{ oauth2: [kyc:write] }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/KycApplicationId" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [officerId, approved], properties: { officerId: { type: string }, approved: { type: boolean }, note: { type: string } } } } } }
+      responses: { "202": { description: Recorded }, "400": { description: Invalid }, "409": { description: The application is closed } }
+  /v1/kyc/applications/{applicationId}/esign:
+    post:
+      operationId: recordKycEsign
+      summary: The customer's eSign of the account terms (the signed document's digest)
+      security: [{ oauth2: [kyc:write] }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/KycApplicationId" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [documentDigest], properties: { documentDigest: { type: string, pattern: "^[A-Za-z0-9_-]{43}$" } } } } } }
+      responses: { "202": { description: Recorded }, "400": { description: Invalid }, "409": { description: The application is closed } }
+  /v1/kyc/applications/{applicationId}/credits:
+    post:
+      operationId: reportKycCredit
+      summary: A credit into the account (checked against the OTP e-KYC caps; the first credit of an EDD account must come from the customer's own KYC-complete account)
+      security: [{ oauth2: [kyc:write] }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/KycApplicationId" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [amountMinor], properties: { amountMinor: { type: integer, minimum: 1 }, fromOwnKycAccount: { type: boolean }, sourceRef: { type: string } } } } } }
+      responses: { "202": { description: Recorded }, "400": { description: Invalid }, "409": { description: The application is closed } }
 components:
   securitySchemes:
     oauth2:
       type: oauth2
-      flows: { clientCredentials: { tokenUrl: https://idp.difme.local/oauth2/token, scopes: { payments:write: create payments, payments:read: read payments, accounts:read: read accounts, exchange:write: open intents and mandates and bid and execute awards, exchange:read: read auctions and evidence, exchange:admin: operate the exchange (vertical attribute catalogs) } } }
+      flows: { clientCredentials: { tokenUrl: https://idp.difme.local/oauth2/token, scopes: { payments:write: create payments, payments:read: read payments, accounts:read: read accounts, exchange:write: open intents and mandates and bid and execute awards, exchange:read: read auctions and evidence, exchange:admin: operate the exchange (vertical attribute catalogs), kyc:write: start KYC applications and record their steps, kyc:read: read KYC applications } } }
   parameters:
+    KycApplicationId: { name: applicationId, in: path, required: true, schema: { type: string, pattern: "^[A-Za-z0-9_-]{4,64}$" } }
     ServiceRequestId: { name: requestId, in: path, required: true, schema: { type: integer, format: int64 } }
     IdempotencyKey:
       name: Idempotency-Key
@@ -488,6 +547,20 @@ components:
       required: true
       schema: { type: integer, format: int64, maximum: 9007199254740991 }
   schemas:
+    KycState:
+      type: object
+      properties:
+        path: { type: string }
+        status: { type: string, enum: [STARTED, AWAITING_VCIP, CAPPED, AWAITING_FIRST_CREDIT, FROZEN, ACTIVE, REJECTED] }
+        accountId: { type: string }
+        ckycr: { type: string }
+        esigned: { type: boolean }
+        vcipDone: { type: boolean }
+        balanceMinor: { type: integer }
+        creditsThisYearMinor: { type: integer }
+        financialYear: { type: string }
+        upgradeDueEpochMs: { type: integer }
+        reason: { type: string }
     ServiceRequest:
       type: object
       required: [requester, budgetMinor, currency, spec]

@@ -5,7 +5,7 @@ rules:
     severity: ERROR
     message: "Pure handler uses the wall clock. Take time from CommandContext.now() / event_timestamp."
     paths:
-      include: ["**/domain/**", "**/common/projection/**", "**/saga/PaymentWorkflowImpl.java"]
+      include: ["**/domain/**", "**/common/projection/**", "**/saga/PaymentWorkflowImpl.java", "**/saga/kyc/KycOnboardingWorkflowImpl.java", "**/saga/kyc/KycPolicy.java"]
     pattern-either:
       - pattern: System.currentTimeMillis()
       - pattern: System.nanoTime()
@@ -19,7 +19,7 @@ rules:
     severity: ERROR
     message: "Pure handler uses randomness. Derive ids with CommandContext.newId() / Uuid7.derived()."
     paths:
-      include: ["**/domain/**", "**/common/projection/**", "**/saga/PaymentWorkflowImpl.java"]
+      include: ["**/domain/**", "**/common/projection/**", "**/saga/PaymentWorkflowImpl.java", "**/saga/kyc/KycOnboardingWorkflowImpl.java", "**/saga/kyc/KycPolicy.java"]
     pattern-either:
       - pattern: UUID.randomUUID()
       - pattern: new Random(...)
