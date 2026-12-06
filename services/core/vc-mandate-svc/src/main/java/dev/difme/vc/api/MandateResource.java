@@ -26,6 +26,16 @@ public class MandateResource {
     private static final String ID = "[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
     @Inject Mandates mandates;
     @Inject Idempotency idem;
+    @Inject dev.difme.vc.esign.Esign esign;
+
+    /** The SPIFFE ids the mesh reports for this request (X-Forwarded-Client-Cert URI=...); a forged header can only refuse. */
+    static List<String> callers(String xfcc) {
+        List<String> out = new ArrayList<>();
+        if (xfcc == null) return out;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("(?:^|[;,])\\s*URI=\"?(spiffe://[^;,\"]+)").matcher(xfcc);
+        while (m.find()) out.add(m.group(1));
+        return out;
+    }
 
     @POST
     @Path("/open")
@@ -69,6 +79,38 @@ public class MandateResource {
             JsonNode b = body(body);
             return Response.ok(mandates.revoke(id, text(b, "event_jws"), text(b, "device_eat"))).build();
         }));
+    }
+
+    @POST
+    @Path("/{id}/esign")
+    public Response startESign(@PathParam("id") String id, @HeaderParam("Idempotency-Key") String key,
+                               @HeaderParam("X-Forwarded-Client-Cert") String xfcc, String body) {
+        if (!id.matches(ID)) return Problems.of(404, "no mandate " + id);
+        List<String> who = callers(xfcc);
+        return idem.run(key, "esign:" + id, body, () -> handle(() -> {
+            JsonNode b = body(body);
+            return Response.status(202).entity(esign.start(id, optText(b, "event_jws"), optText(b, "device_eat"), who)).build();
+        }));
+    }
+
+    @GET
+    @Path("/{id}/esign/{txn}")
+    public Response getESign(@PathParam("id") String id, @PathParam("txn") String txn) {
+        if (!id.matches(ID) || !txn.matches(ID)) return Problems.of(404, "no eSign transaction " + txn);
+        return handle(() -> Response.ok(esign.get(id, txn)).build());
+    }
+
+    /** The document the ESP shows the signer (docUrl): the open mandate's JCS form, whose SHA-256 is the InputHash. */
+    @GET
+    @Path("/{id}/document")
+    public Response document(@PathParam("id") String id) {
+        if (!id.matches(ID)) return Problems.of(404, "no mandate " + id);
+        return handle(() -> Response.ok(esign.document(id), MediaType.APPLICATION_JSON).build());
+    }
+
+    static String optText(JsonNode n, String f) {
+        JsonNode v = n.path(f);
+        return v.isTextual() ? v.asText() : null;
     }
 
     static JsonNode body(String s) {

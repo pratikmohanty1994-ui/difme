@@ -1,5 +1,7 @@
 package dev.difme.vc.api;
 
+import dev.difme.vc.esign.Esign;
+import dev.difme.vc.esign.MockEsp;
 import dev.difme.vc.hsm.HsmData;
 import dev.difme.vc.hsm.HsmSigner;
 import dev.difme.vc.ovse.CompositeTrust;
@@ -91,5 +93,22 @@ public class Wiring {
     Mandates mandates(Db db, Schemas schemas, SurfaceEvents surface) {
         return new Mandates(db, schemas, surface, () -> System.currentTimeMillis() / 1000,
                 new Mandates.Config(platformDid, publicBase, statusListId, statusListSize, 60));
+    }
+
+    // ---- CCA eSign bridge (Phase 1.6, ADR-034 §4) ----
+    @ConfigProperty(name = "difme.esign.asp-id", defaultValue = "difme-asp") String aspId;
+    @ConfigProperty(name = "difme.esign.asp-key", defaultValue = "esign-asp") String aspKey;
+    @ConfigProperty(name = "difme.esign.mock-esp-key", defaultValue = "esign-mock-esp") String mockEspKey;
+    @ConfigProperty(name = "difme.esign.max-wait-minutes", defaultValue = "30") int esignMaxWait;
+    @ConfigProperty(name = "difme.esign.agent-workloads") String agentWorkloads;
+
+    @Produces @Singleton
+    Esign esign(Db db, Mandates mandates, SurfaceEvents surface) {
+        HsmSigner asp = new HsmSigner(hsmUrl, aspKey, "ES256");
+        HsmSigner espSigner = new HsmSigner(hsmUrl, mockEspKey, "ES256");
+        java.util.function.LongSupplier clock = () -> System.currentTimeMillis() / 1000;
+        MockEsp esp = new MockEsp(espSigner, espSigner::certificate, espSigner::publicKey, asp::publicKey, aspId, clock);
+        return new Esign(db, mandates, surface, esp, asp, asp::certificate, clock,
+                new Esign.Config(aspId, publicBase + "/v1/esign/response", publicBase, esignMaxWait, java.util.regex.Pattern.compile(agentWorkloads)));
     }
 }

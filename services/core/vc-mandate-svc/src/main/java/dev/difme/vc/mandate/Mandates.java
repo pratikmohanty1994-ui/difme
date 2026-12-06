@@ -383,7 +383,8 @@ public final class Mandates {
         return new View(id, st, r.statusIdx, r.spent, r.cap, r.esignTxn);
     }
 
-    private static void consume(Connection c, SurfaceEvents.Event ev, long t) throws SQLException {
+    /** Spends a trusted-surface event's jti inside the caller's transaction; a second use is 403. */
+    public static void consume(Connection c, SurfaceEvents.Event ev, long t) throws SQLException {
         try (PreparedStatement p = c.prepareStatement("INSERT INTO vc_surface_event (jti, mandate_id, action, at) VALUES (?,?,?,?)")) {
             p.setString(1, ev.jti());
             p.setString(2, ev.mandateId());

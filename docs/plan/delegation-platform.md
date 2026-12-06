@@ -177,7 +177,7 @@ Each step: build → unit tests → local checks → commit → (push when allow
   `api/jsonschema/examples/invalid/`, which holds made-up numbers on purpose); a unit test that logs and outbox payloads
   never match `(^|\D)[2-9]\d{3}[ -]?\d{4}[ -]?\d{4}(\D|$)`.
 
-**1.6 CCA eSign port + mock ESP (human-only)**
+**1.6 CCA eSign port + mock ESP (human-only)** — done 2026-12-06 (see ADR-034 "As built (Phase 1.6)")
 - `esign/` port; InputHash = SHA-256 of the open mandate's JCS form; mock ESP returns a PKCS#7 signed by an hsm key
   (marked mock: no ESP licence). `POST /v1/mandates/{id}/esign` only with a fresh, unconsumed trusted-surface event;
   a call authenticated as an agent workload → 403 (`NoAutonomousESign`). Re-read the public CCA eSign API 3.3 /

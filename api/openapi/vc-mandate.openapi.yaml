@@ -157,9 +157,11 @@ paths:
         required: true
         content: { application/json: { schema: { $ref: "#/components/schemas/TrustedSurfaceEvent" } } }
       responses:
-        "202": { description: Sent to the (mock) ESP, content: { application/json: { schema: { $ref: "#/components/schemas/ESignView" } } } }
+        "202": { description: "Sent to the (mock) ESP: state signed when the ESP completed at once, sent while it is pending, failed with error_code", content: { application/json: { schema: { $ref: "#/components/schemas/ESignView" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
         "403": { $ref: "#/components/responses/Problem" }
-        "409": { $ref: "#/components/responses/IdempotencyConflict" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { description: "The mandate is already eSigned, revoked or expired, or the Idempotency-Key was reused with another body", content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
   /v1/mandates/{mandateId}/esign/{txnId}:
     get:
       tags: [mandates]
@@ -168,6 +170,33 @@ paths:
       parameters: [{ $ref: "#/components/parameters/MandateId" }, { name: txnId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }]
       responses:
         "200": { description: eSign state, content: { application/json: { schema: { $ref: "#/components/schemas/ESignView" } } } }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/mandates/{mandateId}/document:
+    get:
+      tags: [mandates]
+      operationId: getMandateDocument
+      summary: The document eSign signs (the InputHash's docUrl)
+      description: The open mandate's JCS form (RFC 8785); its SHA-256 in hex is the eSign InputHash.
+      security: [{ oauth2: [mandates:read] }]
+      parameters: [{ $ref: "#/components/parameters/MandateId" }]
+      responses:
+        "200": { description: The JCS bytes, content: { application/json: { schema: { type: object } } } }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/esign/response:
+    post:
+      tags: [mandates]
+      operationId: eSignResponse
+      summary: The ASP responseUrl (CCA eSign API 3.3 §3.5)
+      security: []
+      description: |
+        The ESP posts its EsignResp XML here. It must carry an enveloped XML Signature that verifies under the ESP's
+        pinned key; a signed response also needs a PKCS#7 over exactly the transaction's InputHash.
+      requestBody:
+        required: true
+        content: { application/xml: { schema: { type: string } } }
+      responses:
+        "200": { description: The transaction after the response, content: { application/json: { schema: { $ref: "#/components/schemas/ESignView" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
   /v1/mandates/{mandateId}/revoke:
     post:
@@ -386,8 +415,9 @@ components:
         txn_id: { $ref: "#/components/schemas/Uuid7" }
         state: { enum: [sent, signed, failed] }
         input_hash: { type: string, description: hex SHA-256 of the open mandate's JCS form }
-        pkcs7_digest: { type: string }
+        pkcs7_digest: { type: [string, "null"], description: base64url SHA-256 of the DER PKCS#7 the ESP returned }
         esp: { const: mock, description: no ESP licence; a mock ESP only }
+        error_code: { type: [string, "null"], pattern: "^[0-9]{3}$", description: "CCA eSign API 3.3 §5 error code when state is failed (e.g. 111, 113, 107)" }
     OvsePresentation:
       type: object
       required: [format, presentation, purpose, nonce]

@@ -35,4 +35,26 @@ class MandateResourceTest {
                 .post("/v1/mandates/open").then().statusCode(422);
         given().get("/status/2").then().statusCode(404);
     }
+
+    @Test
+    void eSignIsHumanOnly() {
+        String human = "{\"event_jws\":\"a.b.c\",\"device_eat\":\"ZWF0\"}";
+        given().contentType("application/json").body(human).post("/v1/mandates/" + ID + "/esign").then().statusCode(400);
+        // an agent workload is refused before anything else is looked at
+        given().contentType("application/json").header("Idempotency-Key", "01938f2e-7c00-7000-8000-0000000000b1")
+                .header("X-Forwarded-Client-Cert", "By=spiffe://difme.local/ns/vc/sa/vc-mandate-svc;Hash=00;URI=spiffe://difme.local/ns/partner-agent/sa/partner-agent")
+                .body(human).post("/v1/mandates/" + ID + "/esign").then().statusCode(403).body("title", org.hamcrest.Matchers.containsString("NoAutonomousESign"));
+        given().contentType("application/json").header("Idempotency-Key", "01938f2e-7c00-7000-8000-0000000000b2")
+                .body(human).post("/v1/mandates/" + ID + "/esign").then().statusCode(404);
+        given().get("/v1/mandates/" + ID + "/esign/" + ID).then().statusCode(404);
+        given().get("/v1/mandates/" + ID + "/document").then().statusCode(404);
+        given().contentType("application/xml").body("<not-xml").post("/v1/esign/response").then().statusCode(400);
+    }
+
+    @Test
+    void xfccIdentities() {
+        org.junit.jupiter.api.Assertions.assertEquals(java.util.List.of("spiffe://a/ns/x/sa/y", "spiffe://a/ns/z/sa/w"),
+                MandateResource.callers("By=spiffe://a/ns/vc/sa/v;Hash=1;URI=spiffe://a/ns/x/sa/y,By=b;URI=\"spiffe://a/ns/z/sa/w\""));
+        org.junit.jupiter.api.Assertions.assertEquals(java.util.List.of(), MandateResource.callers(null));
+    }
 }

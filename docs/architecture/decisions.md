@@ -1795,11 +1795,43 @@ with SD-JWT/KB, the status list and the delegation chain written in DIFME; netwo
   - A unit test scans every table the flows write, and the captured logs.
 - *Dependency:* Jackson CBOR (Apache-2.0) decodes. The CBOR encoder, which needs tags and integer keys, is written in DIFME.
 
+**As built (Phase 1.6).** The CCA eSign bridge (`esign/`), DIFME as the ASP. Read against the public *eSign API
+Specifications 3.3* (CCA, 09.12.2020) and *eSign Remote API Specifications 1.1* (09.09.2026); both use the same
+`Esign` / `EsignResp` / `EsignStatus` structures.
+- *Request and response as published:*
+  - `<Esign ver="3.3" ts txn maxWaitPeriod aspId responseUrl signingAlgorithm="ECDSA">`, one
+    `<Docs><InputHash id="1" hashAlgorithm="SHA256" docInfo docUrl responseSigType="pkcs7">`. The InputHash is the hex
+    SHA-256 of the open mandate's JCS form; `docUrl` is `GET /v1/mandates/{id}/document`, which serves exactly those bytes.
+  - `ts` in IST, accepted within 30 minutes. `signerid` is not sent (it is optional and the mock ESP has no accounts).
+  - `<EsignResp ver status ts txn resCode error>` with status 2 (pending, the acknowledgement), 1 or 0;
+    `UserX509Certificate`; `Signatures/DocSignature id sigHashAlgorithm="SHA256" error`. `EsignStatus` asks again.
+  - Error codes 101–114, 199, 201–206, 299, 301–303 and 399 as published; `error_code` in the API carries them.
+  - Both directions carry an enveloped W3C XML Signature (ECDSA P-256, SHA-256, inclusive C14N). DIFME writes the XML
+    directly in canonical form, so the security module signs it; the JDK's XMLDSig verifies it, using the counterparty's
+    pinned key and never the KeyInfo.
+- *NoAutonomousESign, in code:*
+  - A call whose mesh identity (`X-Forwarded-Client-Cert` URI) is an agent workload (`difme.esign.agent-workloads`) or
+    the mandate's own agent principal is refused with 403.
+  - Otherwise a fresh trusted-surface event is required: action `esign`, this mandate, this digest, signed by the holder
+    key, with an affirming device EAT.
+  - Its jti is spent in the transaction that records the eSign transaction, so one event starts one eSign at most, even
+    when the ESP then refuses.
+- *Signed only when it verifies:* the ESP's XML signature; a PKCS#7 (detached CMS SignedData, RFC 5652) whose
+  messageDigest is exactly the InputHash, whose signer is the `UserX509Certificate`, and whose certificate the ESP
+  issues. Then the mandate becomes `signed` and records `esign_txn`. The PKCS#7 is kept with the transaction (`vc_esign`).
+- *Mock ESP (`esp: "mock"`):* checks the request as the specification lays out and answers with its error codes.
+  - Simulated: the signer's authentication at the ESP completes at once (DIFME's gate is the trusted-surface event
+    before submission).
+  - Simulated: the "user certificate" is the mock ESP's own self-signed certificate from the security module, not a
+    per-signer certificate from a licensed CA.
+  - Real: the CMS signature. `openssl cms -verify` accepts it over the JCS document and rejects a changed one.
+- *Keys:* `esign-asp` and `esign-mock-esp`, ECDSA P-256 (type `EC`), generated in the security module.
+
 **Open.**
-- eSign port (1.6).
 - OpenID4VCI issuer and Sunbird RC adapter (1.7).
-- Deployment (1.8): the security module in `vc` needs `vc-issuer=RSA`, `uidai-sandbox=EC`, `ovse-subject=AES/M7` and
-  `ovse-claims=AES/D0`.
+- Deployment (1.8): the security module in `vc` needs `vc-issuer=RSA`, `uidai-sandbox=EC`, `esign-asp=EC`,
+  `esign-mock-esp=EC`, `ovse-subject=AES/M7` and `ovse-claims=AES/D0`. The waypoint must admit
+  `POST /v1/mandates/*/esign` only from the edge gateway, and `/v1/esign/response` only from the ESP.
 - A purge of consents past `retain_until`.
 
 ## ADR-035 — Regulated step-ups: RBI KYC paths and SEBI execution-only investing (owner 2026-12-06)

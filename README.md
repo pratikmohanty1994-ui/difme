@@ -79,7 +79,7 @@ profiles up on a throwaway cluster and runs the end-to-end checks in `ci/`. Day-
 | Platform substrate (the original 11 layers) | verified on cluster runs ([baseline map](docs/architecture/platform-baseline.md)) |
 | Payments core, rails, cards, 3-D Secure, lending, fraud | built; most verified, the rest waiting on cluster runs |
 | OME exchange | built; auctions, CLOB and live buy verified; clustered engine run pending |
-| Mandates and credentials | Phase 1.1–1.5 done (contracts, TLA+, mandate service, UIDAI sandbox and OVSE verifier); 1.6–1.9 next |
+| Mandates and credentials | Phase 1.1–1.6 done (contracts, TLA+, mandate service, UIDAI sandbox, OVSE verifier, human-only eSign bridge); 1.7–1.9 next |
 | KYC paths and mutual funds · task market and verifier · open finance | designed (ADR-035…040) |
 
 The plan for the delegation work is in [docs/plan/delegation-platform.md](docs/plan/delegation-platform.md).
