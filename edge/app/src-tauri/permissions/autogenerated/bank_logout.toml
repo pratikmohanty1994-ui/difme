@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-bank-logout"
+description = "Enables the bank_logout command without any pre-configured scope."
+commands.allow = ["bank_logout"]
+
+[[permission]]
+identifier = "deny-bank-logout"
+description = "Denies the bank_logout command without any pre-configured scope."
+commands.deny = ["bank_logout"]

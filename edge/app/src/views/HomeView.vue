@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
 import { money, type BankApi, type LoanAccount, type SavingsAccount, type Txn } from "../bank";
+import { kycStanding, type CredentialApi, type KycStanding } from "../credentials";
 
-const props = defineProps<{ bank: BankApi }>();
-const emit = defineEmits<{ go: [tab: "pay" | "ask" | "mandates"] }>();
+const props = defineProps<{ bank: BankApi; credentials?: CredentialApi }>();
+const emit = defineEmits<{ go: [tab: "pay" | "ask" | "mandates" | "invest"] }>();
+const kyc = ref<KycStanding | null>(null);
 const profile = ref<{ name: string; kyc: string; simulated: boolean } | null>(null);
 const savings = ref<SavingsAccount[]>([]);
 const loans = ref<LoanAccount[]>([]);
@@ -12,6 +14,8 @@ const txns = ref<Txn[]>([]);
 
 onMounted(async () => {
   [profile.value, savings.value, loans.value] = await Promise.all([props.bank.profile(), props.bank.savings(), props.bank.loans()]);
+  // the KYC standing comes from the customer's own BankAccountVC, held in the wallet
+  if (props.credentials) kyc.value = kycStanding((await props.credentials.list()).credentials);
 });
 
 async function show(a: SavingsAccount) {
@@ -46,7 +50,14 @@ const signed = (t: Txn) => (t.type === "deposit" || t.type === "transfer-in" ? "
         <h1 v-if="profile">Hello, {{ profile.name.split(" ")[0] }}</h1>
         <span v-if="profile?.simulated" class="badge" title="A simulation answers until the gateway is wired">simulated</span>
       </div>
-      <p v-if="profile" class="muted"><span class="badge ok">KYC</span> {{ profile.kyc }}</p>
+      <p v-if="profile && profile.kyc && !kyc" class="muted"><span class="badge ok">KYC</span> {{ profile.kyc }}</p>
+      <div v-if="kyc" class="card" data-test="kyc">
+        <div class="row"><span><span class="badge" :class="{ ok: !kyc.capped }">KYC</span> {{ kyc.label }}</span><span v-if="kyc.simulated" class="badge">simulated</span></div>
+        <p v-if="kyc.capped" class="muted" data-test="kyc-upgrade">
+          Balance up to {{ kyc.balanceCap !== null ? money(kyc.balanceCap) : "a limit" }} until you complete full KYC<template v-if="kyc.upgradeDue"> by {{ kyc.upgradeDue }}</template>.
+          A short video call with the bank and an eSign lift the limits; after that date the account is frozen until you do.
+        </p>
+      </div>
       <div class="card">
         <div class="muted">Total in savings</div>
         <div class="big num" data-test="total">{{ money(total()) }}</div>
@@ -55,6 +66,7 @@ const signed = (t: Txn) => (t.type === "deposit" || t.type === "transfer-in" ? "
         <button type="button" @click="emit('go', 'pay')">Send money</button>
         <button type="button" @click="emit('go', 'ask')">Ask DIFME to do it</button>
         <button type="button" @click="emit('go', 'mandates')">My mandates</button>
+        <button type="button" data-test="go-invest" @click="emit('go', 'invest')">Invest</button>
       </div>
       <h2>Accounts</h2>
       <button v-for="a in savings" :key="a.id" type="button" class="card tap row" :data-test="`account-${a.id}`" @click="show(a)">

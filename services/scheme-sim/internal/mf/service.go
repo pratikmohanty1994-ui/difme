@@ -100,6 +100,9 @@ type Service struct {
 	Mandates Mandates
 	Issuer   Issuer
 	Now      func() time.Time
+	// RequireIdentity: investor routes need the gateway's identity headers (X-Difme-Investor, X-Difme-Account, set
+	// from the customer's token at the edge); the body cannot name another investor or account.
+	RequireIdentity bool
 
 	mu      sync.Mutex
 	orders  map[string]*Order
@@ -107,6 +110,7 @@ type Service struct {
 	byInv   map[string]string // investor_ref|amc -> folio
 	bounds  map[string]Bounds // mandate_id -> bounds the investor set
 	owners  map[string]string // mandate_id -> investor_ref
+	accts   map[string]string // mandate_id -> the investor's account agent orders debit
 	spent   map[string]int64  // mandate_id|yyyy-mm -> placed
 	sips    map[string]*SIP
 	signals []Signal
@@ -116,7 +120,7 @@ type Service struct {
 // New returns an empty service.
 func New(s Settlement, m Mandates, i Issuer) *Service {
 	return &Service{Settle: s, Mandates: m, Issuer: i, Now: time.Now, orders: map[string]*Order{}, folios: map[string]*Folio{},
-		byInv: map[string]string{}, bounds: map[string]Bounds{}, owners: map[string]string{}, spent: map[string]int64{}, sips: map[string]*SIP{}}
+		byInv: map[string]string{}, bounds: map[string]Bounds{}, owners: map[string]string{}, accts: map[string]string{}, spent: map[string]int64{}, sips: map[string]*SIP{}}
 }
 
 var (
@@ -154,10 +158,13 @@ type OrderRequest struct {
 	ClosedMandate   string `json:"closed_mandate"`
 }
 
-// SetBounds records the bounds the investor (not an agent) put on a mandate.
-func (s *Service) SetBounds(investorRef string, b Bounds) error {
+// SetBounds records the bounds the investor (not an agent) put on a mandate, and the account its orders debit.
+func (s *Service) SetBounds(investorRef, account string, b Bounds) error {
 	if err := checkRef("investor_ref", investorRef); err != nil {
 		return err
+	}
+	if !acctRe.MatchString(account) {
+		return bad("investor_account: a DIFME account name")
 	}
 	if err := b.Valid(); err != nil {
 		return bad("%v", err)
@@ -167,7 +174,7 @@ func (s *Service) SetBounds(investorRef string, b Bounds) error {
 	if o, ok := s.owners[b.MandateID]; ok && o != investorRef {
 		return bad("mandate %s belongs to another investor", b.MandateID)
 	}
-	s.bounds[b.MandateID], s.owners[b.MandateID] = b, investorRef
+	s.bounds[b.MandateID], s.owners[b.MandateID], s.accts[b.MandateID] = b, investorRef, account
 	return nil
 }
 
@@ -213,11 +220,14 @@ func (s *Service) Place(ctx context.Context, origin string, r OrderRequest) (*Or
 	if origin == "agent" {
 		s.mu.Lock()
 		b, ok := s.bounds[r.MandateID]
-		owner := s.owners[r.MandateID]
+		owner, acct := s.owners[r.MandateID], s.accts[r.MandateID]
 		spent := s.spent[r.MandateID+"|"+month]
 		s.mu.Unlock()
 		if !ok || owner != r.InvestorRef {
 			return refuse("no bounds set by the investor for mandate " + r.MandateID)
+		}
+		if acct != r.InvestorAccount {
+			return refuse("the mandate's orders debit only the account the investor named")
 		}
 		if why := Check(b, sc, r.AmountMinor, spent, r.NomineeHash); len(why) > 0 {
 			return refuse(why...)
@@ -312,7 +322,8 @@ func (s *Service) Order(id string) *Order {
 }
 
 // RegisterSIP records a SIP on an existing folio, debited NACH-style on debit_day; offers the SIPMandateVC.
-func (s *Service) RegisterSIP(ctx context.Context, p SIP) (*SIP, *Cred, error) {
+// investor, when known (the gateway's identity), must own the folio.
+func (s *Service) RegisterSIP(ctx context.Context, investor string, p SIP) (*SIP, *Cred, error) {
 	if err := checkRef("sip_ref", p.SIPRef); err != nil {
 		return nil, nil, err
 	}
@@ -330,7 +341,7 @@ func (s *Service) RegisterSIP(ctx context.Context, p SIP) (*SIP, *Cred, error) {
 		return nil, nil, bad("amount at least the scheme minimum, investor_account a DIFME account name")
 	}
 	f := s.Folio(p.FolioRef)
-	if f == nil || f.AMC != sc.AMC {
+	if f == nil || f.AMC != sc.AMC || (investor != "" && f.InvestorRef != investor) {
 		return nil, nil, bad("folio %s with %s required (make a first purchase)", p.FolioRef, sc.AMC)
 	}
 	s.mu.Lock()
@@ -450,6 +461,37 @@ func (s *Service) Signals(investor string) []Signal {
 //	POST /nach/v1/run                        present the SIPs due on a date {"date":"2026-12-05"}
 //	POST /aa/v1/signals                      simulated account-aggregator trigger
 //	GET  /aa/v1/signals?investor_ref=        triggers for an investor
+//
+// identity is the investor and account the gateway vouches for (headers set from the customer's token), checked
+// against what the body names. ok is false when the request was answered (refused).
+func (s *Service) identity(w http.ResponseWriter, r *http.Request, investor, account *string) bool {
+	hi, ha := r.Header.Get("X-Difme-Investor"), r.Header.Get("X-Difme-Account")
+	if hi == "" && ha == "" {
+		if s.RequireIdentity {
+			reply(w, 401, map[string]string{"error": "no customer identity from the gateway"})
+			return false
+		}
+		return true
+	}
+	for _, c := range []struct {
+		h string
+		v *string
+	}{{hi, investor}, {ha, account}} {
+		if c.v == nil {
+			continue
+		}
+		if *c.v != "" && *c.v != c.h {
+			reply(w, 403, map[string]string{"error": "the request names another investor or account than the signed-in customer"})
+			return false
+		}
+		*c.v = c.h
+	}
+	return true
+}
+
+// viewer is the signed-in investor for reads ("" when the caller is not the gateway).
+func viewer(r *http.Request) string { return r.Header.Get("X-Difme-Investor") }
+
 func (s *Service) Handler() http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
@@ -468,6 +510,9 @@ func (s *Service) Handler() http.Handler {
 			if !decode(w, r, &req) {
 				return
 			}
+			if origin == "investor" && !s.identity(w, r, &req.InvestorRef, &req.InvestorAccount) {
+				return
+			}
 			o, err := s.Place(r.Context(), origin, req)
 			if err != nil {
 				fail(w, err)
@@ -484,27 +529,28 @@ func (s *Service) Handler() http.Handler {
 	m.HandleFunc("POST /mf/v1/agent/orders", order("agent"))
 	m.HandleFunc("POST /mf/v1/investor/bounds", func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
-			InvestorRef string `json:"investor_ref"`
+			InvestorRef     string `json:"investor_ref"`
+			InvestorAccount string `json:"investor_account"`
 			Bounds
 		}
-		if !decode(w, r, &req) {
+		if !decode(w, r, &req) || !s.identity(w, r, &req.InvestorRef, &req.InvestorAccount) {
 			return
 		}
-		if err := s.SetBounds(req.InvestorRef, req.Bounds); err != nil {
+		if err := s.SetBounds(req.InvestorRef, req.InvestorAccount, req.Bounds); err != nil {
 			fail(w, err)
 			return
 		}
 		w.WriteHeader(204)
 	})
 	m.HandleFunc("GET /mf/v1/orders/{id}", func(w http.ResponseWriter, r *http.Request) {
-		if o := s.Order(r.PathValue("id")); o != nil {
+		if o := s.Order(r.PathValue("id")); o != nil && (viewer(r) == "" || viewer(r) == o.InvestorRef) {
 			reply(w, 200, o)
 			return
 		}
 		reply(w, 404, map[string]string{"error": "no such order"})
 	})
 	m.HandleFunc("GET /rta/v1/folios/{ref}", func(w http.ResponseWriter, r *http.Request) {
-		if f := s.Folio(r.PathValue("ref")); f != nil {
+		if f := s.Folio(r.PathValue("ref")); f != nil && (viewer(r) == "" || viewer(r) == f.InvestorRef) {
 			reply(w, 200, f)
 			return
 		}
@@ -512,10 +558,11 @@ func (s *Service) Handler() http.Handler {
 	})
 	m.HandleFunc("POST /mf/v1/sips", func(w http.ResponseWriter, r *http.Request) {
 		var req SIP
-		if !decode(w, r, &req) {
+		investor := ""
+		if !decode(w, r, &req) || !s.identity(w, r, &investor, &req.InvestorAcct) {
 			return
 		}
-		p, cred, err := s.RegisterSIP(r.Context(), req)
+		p, cred, err := s.RegisterSIP(r.Context(), investor, req)
 		if err != nil {
 			fail(w, err)
 			return

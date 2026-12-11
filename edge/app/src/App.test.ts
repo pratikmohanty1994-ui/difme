@@ -4,6 +4,7 @@ import App from "./App.vue";
 import { simulatedBank } from "./bank";
 import { standIn } from "./api";
 import { simulatedCredentials } from "./credentials";
+import { simulatedInvest } from "./invest";
 import { simulatedConfirm, teeConfirm } from "./trusted";
 
 const app = () => mount(App, { props: { bank: simulatedBank(), wallet: standIn(), credentials: simulatedCredentials(), confirm: simulatedConfirm } });
@@ -116,6 +117,56 @@ describe("mobile bank app", () => {
     await flushPromises();
     expect(w.find("[data-test=cred-BankAccountVC]").exists()).toBe(true);
     expect(w.find("[data-test=pending]").exists()).toBe(false);
+  });
+});
+
+describe("invest, KYC and sign-in", () => {
+  it("shows the capped-KYC limits from the BankAccountVC on Home", async () => {
+    const credentials = simulatedCredentials();
+    await credentials.offer("openid-credential-offer://?credential_offer_uri=x");
+    await credentials.accept("123456");
+    const w = mount(App, { props: { bank: simulatedBank(), wallet: standIn(), credentials, confirm: simulatedConfirm } });
+    await flushPromises();
+    expect(w.get("[data-test=kyc]").text()).toContain("OTP e-KYC, limits apply");
+    expect(w.get("[data-test=kyc-upgrade]").text()).toContain("₹1,00,000.00");
+    expect(w.get("[data-test=kyc-upgrade]").text()).toContain("2027-12-06");
+  });
+
+  it("buys a fund, then takes the folio credential into the wallet with the offer link filled in", async () => {
+    const w = mount(App, { props: { bank: simulatedBank(), wallet: standIn(), credentials: simulatedCredentials(), confirm: simulatedConfirm, invest: simulatedInvest() } });
+    await flushPromises();
+    await w.get("[data-test=go-invest]").trigger("click");
+    await flushPromises();
+    await w.get("[data-test=scheme-SIM-IDX-01]").trigger("click");
+    expect(w.get("[data-test=risk]").text()).toBe("Very high");
+    await w.get("input[name=amount]").setValue("5000");
+    await w.get("form").trigger("submit");
+    await flushPromises();
+    expect(w.get("[data-test=order]").text()).toContain("Allotted 25.2244 units");
+    await w.get("[data-test=take-folio-vc]").trigger("click");
+    await flushPromises();
+    expect(w.text()).toContain("Mutual fund folio");
+  });
+
+  it("asks for sign-in first when the app talks to the real bank, and forgets the password", async () => {
+    const tried: string[] = [];
+    const signIn = async (u: string, p: string) => {
+      tried.push(`${u}:${p}`);
+      if (p !== "right") throw new Error("sign-in refused (HTTP 401)");
+    };
+    const w = mount(App, { props: { bank: simulatedBank(), wallet: standIn(), credentials: simulatedCredentials(), confirm: simulatedConfirm, signIn } });
+    expect(w.find("[data-test=tab-home]").exists()).toBe(false);
+    await w.get("input[name=username]").setValue("priya");
+    await w.get("input[name=password]").setValue("wrong");
+    await w.get("[data-test=sign-in]").trigger("submit");
+    await flushPromises();
+    expect(w.get("[role=alert]").text()).toContain("401");
+    expect((w.get("input[name=password]").element as HTMLInputElement).value).toBe("");
+    await w.get("input[name=password]").setValue("right");
+    await w.get("[data-test=sign-in]").trigger("submit");
+    await flushPromises();
+    expect(w.find("[data-test=tab-home]").exists()).toBe(true);
+    expect(tried).toEqual(["priya:wrong", "priya:right"]);
   });
 });
 

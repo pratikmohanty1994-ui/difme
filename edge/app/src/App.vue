@@ -8,15 +8,44 @@ import AskView from "./views/AskView.vue";
 import MandatesView from "./views/MandatesView.vue";
 import WalletView from "./views/WalletView.vue";
 import CredentialsView from "./views/CredentialsView.vue";
-import type { CredentialApi } from "./credentials";
+import InvestView from "./views/InvestView.vue";
+import { credentials as credentialsDefault, type CredentialApi } from "./credentials";
+import { simulatedInvest, type InvestApi } from "./invest";
 import type { Confirm } from "./trusted";
 
-const props = defineProps<{ bank?: BankApi; wallet?: WalletApi; credentials?: CredentialApi; confirm?: Confirm }>();
+/** signIn: given when the app talks to the real bank (the shell holds the token); until it succeeds, the sign-in form shows. */
+const props = defineProps<{ bank?: BankApi; wallet?: WalletApi; credentials?: CredentialApi; confirm?: Confirm; invest?: InvestApi; signIn?: (user: string, password: string) => Promise<unknown> }>();
 const bank = props.bank ?? simulatedBank();
 const wallet = props.wallet ?? walletDefault;
+const credentials = props.credentials ?? credentialsDefault;
+const invest = props.invest ?? simulatedInvest();
 const walletPart = ref<"credentials" | "cash">("credentials");
+const walletLink = ref<string | undefined>();
+const signedIn = ref(!props.signIn);
+const user = ref("");
+const password = ref("");
+const signInError = ref("");
 
-type Tab = "home" | "pay" | "ask" | "mandates" | "wallet";
+async function doSignIn() {
+  signInError.value = "";
+  try {
+    await props.signIn!(user.value, password.value);
+    signedIn.value = true;
+  } catch (e) {
+    signInError.value = e instanceof Error ? e.message : String(e);
+  } finally {
+    password.value = "";
+  }
+}
+
+/** A credential offer from a bank flow (folio, SIP mandate): the wallet takes it with the code the customer types. */
+function takeOffer(link: string) {
+  walletLink.value = link;
+  walletPart.value = "credentials";
+  tab.value = "wallet";
+}
+
+type Tab = "home" | "pay" | "ask" | "mandates" | "wallet" | "invest";
 const tab = ref<Tab>("home");
 const focusMandate = ref<string | null>(null);
 
@@ -35,8 +64,22 @@ function openMandate(id: string) {
 </script>
 
 <template>
-  <div class="app">
-    <HomeView v-if="tab === 'home'" :bank="bank" @go="(t: Tab) => (tab = t)" />
+  <div v-if="!signedIn" class="app">
+    <section class="view">
+      <h1>Sign in to DIFME Bank</h1>
+      <form data-test="sign-in" @submit.prevent="doSignIn">
+        <label for="si-user">Username</label>
+        <input id="si-user" v-model="user" name="username" autocomplete="username" />
+        <label for="si-pass">Password</label>
+        <input id="si-pass" v-model="password" name="password" type="password" autocomplete="current-password" />
+        <button class="primary" type="submit">Sign in</button>
+      </form>
+      <p v-if="signInError" class="error" role="alert">{{ signInError }}</p>
+    </section>
+  </div>
+  <div v-else class="app">
+    <HomeView v-if="tab === 'home'" :bank="bank" :credentials="credentials" @go="(t: Tab) => (tab = t)" />
+    <InvestView v-else-if="tab === 'invest'" :invest="invest" @back="tab = 'home'" @offer="takeOffer" />
     <PayView v-else-if="tab === 'pay'" :bank="bank" />
     <AskView v-else-if="tab === 'ask'" :bank="bank" :confirm="confirm" @review="openMandate" />
     <MandatesView v-else-if="tab === 'mandates'" :bank="bank" :confirm="confirm" :focus="focusMandate" @close="focusMandate = null" />
@@ -45,11 +88,11 @@ function openMandate(id: string) {
         <button type="button" role="tab" data-test="wallet-credentials" :aria-selected="walletPart === 'credentials'" @click="walletPart = 'credentials'">Credentials</button>
         <button type="button" role="tab" data-test="wallet-cash" :aria-selected="walletPart === 'cash'" @click="walletPart = 'cash'">Offline pay</button>
       </div>
-      <CredentialsView v-if="walletPart === 'credentials'" :api="credentials" />
+      <CredentialsView v-if="walletPart === 'credentials'" :api="credentials" :link="walletLink" />
       <WalletView v-else :api="wallet" />
     </template>
   </div>
-  <footer class="tabs">
+  <footer v-if="signedIn" class="tabs">
     <nav aria-label="main">
       <button v-for="t in TABS" :key="t.id" type="button" :data-test="`tab-${t.id}`" :aria-current="tab === t.id ? 'page' : undefined" @click="tab = t.id; focusMandate = null">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="t.icon" /></svg>

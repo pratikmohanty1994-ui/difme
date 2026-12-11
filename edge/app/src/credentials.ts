@@ -93,7 +93,7 @@ export function simulatedCredentials(now = () => Date.now()): CredentialApi {
   const make = (kind: string): Credential => ({
     id: `sim-${++n}`, kind, vct: `https://vc.difme.local/vct/${kind}`, issuer: "https://vc.difme.local",
     claims: kind === "BankAccountVC"
-      ? [{ name: "account_ref", value: "XXXXXX4821" }, { name: "ifsc", value: "DIFM0000001" }, { name: "account_type", value: "savings" }, { name: "holder_name", value: "Priya S." }, { name: "kyc_path", value: "CAPPED_OTP_EKYC" }]
+      ? [{ name: "account_ref", value: "XXXXXX4821" }, { name: "ifsc", value: "DIFM0000001" }, { name: "account_type", value: "savings" }, { name: "holder_name", value: "Priya S." }, { name: "kyc_path", value: "CAPPED_OTP_EKYC" }, { name: "balance_cap_minor", value: 10_000_000 }, { name: "kyc_upgrade_due", value: "2027-12-06" }]
       : [{ name: "folio_ref", value: "SIM-FOLIO-1" }, { name: "amc", value: "amc-sim" }],
     issuedAt: Math.floor(now() / 1000), expiresAt: Math.floor(now() / 1000) + 365 * 86400, status: { uri: "https://vc.difme.local/status/2", idx: n }, simulated: true,
   });
@@ -136,3 +136,27 @@ export function simulatedCredentials(now = () => Date.now()): CredentialApi {
 }
 
 export const credentials: CredentialApi = isTauri() ? tauri : simulatedCredentials();
+
+/** The customer's KYC standing, read from their BankAccountVC (ADR-035): the bank app shows it without a KYC API. */
+export interface KycStanding {
+  path: string;
+  label: string;
+  capped: boolean;
+  balanceCap: number | null; // minor units
+  upgradeDue: string | null; // ISO date
+  simulated: boolean;
+}
+
+export function kycStanding(held: Credential[]): KycStanding | null {
+  const vc = held.filter((c) => c.kind === "BankAccountVC").sort((a, b) => b.issuedAt - a.issuedAt)[0];
+  if (!vc) return null;
+  const claim = (n: string) => vc.claims.find((c) => c.name === n)?.value;
+  const path = String(claim("kyc_path") ?? "");
+  const cap = claim("balance_cap_minor");
+  const due = claim("kyc_upgrade_due");
+  return {
+    path, label: claimValue(path, "kyc_path") || "KYC on record", capped: path === "CAPPED_OTP_EKYC",
+    balanceCap: typeof cap === "number" ? cap : typeof cap === "string" && /^\d+$/.test(cap) ? Number(cap) : null,
+    upgradeDue: typeof due === "string" ? due : null, simulated: vc.simulated,
+  };
+}

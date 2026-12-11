@@ -3,6 +3,7 @@ package mf
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -108,10 +109,10 @@ func TestAgentOrdersNeedTheInvestorsBoundsAndTheMandate(t *testing.T) {
 	if o, _ := s.Place(context.Background(), "agent", req); o.Status != "refused" || m.calls != 0 {
 		t.Fatalf("no bounds yet: %+v", o)
 	}
-	if err := s.SetBounds(inv, bounds()); err != nil {
+	if err := s.SetBounds(inv, "priya-savings", bounds()); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetBounds("inv_other_01", bounds()); err == nil {
+	if err := s.SetBounds("inv_other_01", "other-savings", bounds()); err == nil {
 		t.Error("another investor took over the mandate's bounds")
 	}
 	req.OrderID = "ag-0002"
@@ -141,7 +142,7 @@ func TestSIPDebitsNACHStyleOnceAMonthAndPausesAfterThreeReturns(t *testing.T) {
 	inv := investor(t)
 	o, _ := s.Place(context.Background(), "investor", OrderRequest{OrderID: "ord-0101", InvestorRef: inv, InvestorAccount: "priya-savings",
 		HolderName: "Priya S", SchemeCode: "SIM-BAF-01", AmountMinor: 1_000_00})
-	p, cred, err := s.RegisterSIP(context.Background(), SIP{SIPRef: "sip-0001", FolioRef: o.FolioRef, SchemeCode: "SIM-BAF-01",
+	p, cred, err := s.RegisterSIP(context.Background(), inv, SIP{SIPRef: "sip-0001", FolioRef: o.FolioRef, SchemeCode: "SIM-BAF-01",
 		AmountMinor: 2_000_00, DebitDay: 5, InvestorAcct: "priya-savings", MandateRef: "nach-umrn-0001"})
 	if err != nil || p.Status != "active" || cred == nil || iss.offered[len(iss.offered)-1] != "SIPMandateVC" {
 		t.Fatalf("sip: %v %+v %+v", err, p, cred)
@@ -186,5 +187,44 @@ func TestHTTPRefusesAadhaarLikeRefsAndServesCatalogue(t *testing.T) {
 	h.ServeHTTP(w, httptest.NewRequest("POST", "/aa/v1/signals", strings.NewReader(`{"investor_ref":"inv_aaaa0001","kind":"salary_credit","amount_minor":8000000}`)))
 	if w.Code != http.StatusCreated {
 		t.Errorf("signal: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestGatewayIdentityBindsInvestorAndAccount(t *testing.T) {
+	s, led, _, _ := setup(t, true)
+	s.RequireIdentity = true
+	inv := investor(t)
+	h := s.Handler()
+	post := func(path, body string, hdr map[string]string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", path, strings.NewReader(body))
+		for k, v := range hdr {
+			r.Header.Set(k, v)
+		}
+		h.ServeHTTP(w, r)
+		return w
+	}
+	order := `{"order_id":"ord-gw01","scheme_code":"SIM-LC-01","amount_minor":10000,"investor_account":"%s"}`
+	if w := post("/mf/v1/investor/orders", fmt.Sprintf(order, "priya-savings"), nil); w.Code != 401 {
+		t.Errorf("no identity: %d", w.Code)
+	}
+	me := map[string]string{"X-Difme-Investor": inv, "X-Difme-Account": "priya-savings"}
+	if w := post("/mf/v1/investor/orders", fmt.Sprintf(order, "someone-else"), me); w.Code != 403 {
+		t.Errorf("another account: %d", w.Code)
+	}
+	if w := post("/mf/v1/investor/orders", `{"order_id":"ord-gw02","scheme_code":"SIM-LC-01","amount_minor":10000}`, me); w.Code != 201 {
+		t.Fatalf("own order: %d %s", w.Code, w.Body)
+	}
+	var o Order
+	json.NewDecoder(post("/mf/v1/investor/orders", `{"order_id":"ord-gw02","scheme_code":"SIM-LC-01","amount_minor":10000}`, me).Body).Decode(&o)
+	g := httptest.NewRecorder()
+	req := httptest.NewRequest("GET", "/rta/v1/folios/"+o.FolioRef, nil)
+	req.Header.Set("X-Difme-Investor", "inv_other_01")
+	h.ServeHTTP(g, req)
+	if g.Code != 404 {
+		t.Errorf("another investor read the folio: %d", g.Code)
+	}
+	if led.Balances["priya-savings"] != 49_900_00 {
+		t.Errorf("debited: %v", led.Balances)
 	}
 }

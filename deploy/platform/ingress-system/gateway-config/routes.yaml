@@ -358,9 +358,53 @@ spec:
       - action: Allow
         principal: { jwt: { provider: keycloak, claims: [{ name: groups, valueType: StringArray, values: ["ops"] }] } }
 ---
+# The customer's bank app (ADR-034/035/039, edge/app): Fineract's self-service API (accounts, transactions, transfers
+# to beneficiaries) and the investor's side of the MF vertical (mf-sim: catalogue, own orders, bounds, SIPs, folios).
+# Customers sign in with Keycloak (client difme-bank-app, group customers). The edge copies the token's subject and
+# account claim into X-Difme-Investor / X-Difme-Account; mf-sim (MF_REQUIRE_IDENTITY) trusts only those, so a body
+# cannot name another investor's account. Fineract maps the token's user to its self-service user itself.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: bank-app, namespace: ingress-system }
+spec:
+  parentRefs: [{ name: difme-edge, sectionName: https }]
+  hostnames: [bank.difme.local]
+  rules:
+    - matches:
+        - { path: { type: PathPrefix, value: /fineract-provider/api/v1/self/ } }
+      backendRefs: [{ name: fineract, namespace: rails, port: 8080 }]
+    - matches:
+        - { path: { type: Exact, value: /mf/v1/schemes }, method: GET }
+        - { path: { type: RegularExpression, value: "^/(mf/v1/orders|rta/v1/folios)/[A-Za-z0-9_-]{1,64}$" }, method: GET }
+        - { path: { type: Exact, value: /mf/v1/investor/orders }, method: POST }
+        - { path: { type: Exact, value: /mf/v1/investor/bounds }, method: POST }
+        - { path: { type: Exact, value: /mf/v1/sips }, method: POST }
+      backendRefs: [{ name: mf-sim, namespace: mf, port: 8080 }]
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata: { name: bank-app-jwt, namespace: ingress-system }
+spec:
+  targetRefs:
+    - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: bank-app }
+  jwt:
+    providers:
+      - name: keycloak
+        issuer: https://id.difme.local/realms/difme
+        audiences: [difme-bank-app]
+        remoteJWKS: { uri: http://keycloak.security.svc:8080/realms/difme/protocol/openid-connect/certs }
+        claimToHeaders:
+          - { claim: sub, header: X-Difme-Investor }
+          - { claim: difme_account, header: X-Difme-Account }
+  authorization:
+    defaultAction: Deny
+    rules:
+      - action: Allow
+        principal: { jwt: { provider: keycloak, claims: [{ name: groups, valueType: StringArray, values: ["customers"] }] } }
+---
 apiVersion: gateway.networking.k8s.io/v1beta1
 kind: ReferenceGrant
 metadata: { name: allow-ingress-system, namespace: rails }
 spec:
   from: [{ group: gateway.networking.k8s.io, kind: HTTPRoute, namespace: ingress-system }]
-  to: [{ group: "", kind: Service, name: card-issuer }]
+  to: [{ group: "", kind: Service, name: card-issuer }, { group: "", kind: Service, name: fineract }]   # fineract: the bank app's self-service API

@@ -68,8 +68,10 @@ async fn forward(base: &reqwest::Url, client: &reqwest::Client, method: &str, pa
 }
 
 /// The bank APIs the wallet window may reach through the gateway (ADR-039).
-const BANK_PREFIXES: [&str; 8] =
-    ["/fineract-provider/api/v1/self/", "/v1/mandates/", "/v1/ovse/", "/v1/tasks/", "/oid4vci/", "/.well-known/", "/status/", "/uidai-sandbox/"];
+const BANK_PREFIXES: [&str; 10] = [
+    "/fineract-provider/api/v1/self/", "/v1/mandates/", "/v1/ovse/", "/v1/tasks/", "/oid4vci/", "/.well-known/", "/status/", "/uidai-sandbox/",
+    "/mf/v1/", "/rta/v1/",
+];
 
 /// A bank API path: one of the prefixes above (or exactly /v1/tasks), no traversal, no other host.
 fn bank_path(path: &str) -> Result<&str, String> {
@@ -78,13 +80,68 @@ fn bank_path(path: &str) -> Result<&str, String> {
     if clean && allowed { Ok(path) } else { Err(format!("not a bank API path: {path}")) }
 }
 
+/// The customer's bank session: the access token from Keycloak (client difme-bank-app), held here and never given to
+/// the page. bank_call sends it to the gateway; the edge checks it and passes the customer's identity on.
+struct BankSession(Mutex<Option<String>>);
+
+/// The identity provider's realm (DIFME_IDP, default https://id.difme.local/realms/difme): https, or http to loopback.
+fn idp_url() -> Result<reqwest::Url, String> {
+    idp_url_from(std::env::var("DIFME_IDP").ok())
+}
+
+fn idp_url_from(raw: Option<String>) -> Result<reqwest::Url, String> {
+    let raw = raw.unwrap_or_else(|| "https://id.difme.local/realms/difme/".into());
+    let raw = if raw.ends_with('/') { raw } else { raw + "/" };
+    gateway_url(&raw).map_err(|_| "DIFME_IDP must be https (http only to localhost)".to_string())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SignedIn {
+    signed_in: bool,
+    expires_in: u64,
+}
+
+/// Signs the customer in. Demo grant: Keycloak's direct access grant on the public client difme-bank-app; the app
+/// moves to authorization code + PKCE in the system browser. The password goes only to the identity provider.
 #[tauri::command]
-async fn bank_call(gw: State<'_, Gateway>, method: String, path: String, body: Option<String>, idempotency_key: Option<String>) -> Result<Reply, String> {
+async fn bank_login(gw: State<'_, Gateway>, session: State<'_, BankSession>, username: String, password: String) -> Result<SignedIn, String> {
+    let (_, client) = gw.0.as_ref().ok_or("no gateway configured (DIFME_GATEWAY)")?;
+    if username.is_empty() || username.len() > 128 || password.is_empty() || password.len() > 256 {
+        return Err("username and password required".into());
+    }
+    let url = idp_url()?.join("protocol/openid-connect/token").map_err(err)?;
+    let form = [("grant_type", "password"), ("client_id", "difme-bank-app"), ("scope", "openid"), ("username", &username), ("password", &password)];
+    // application/x-www-form-urlencoded, encoded with the URL serializer (reqwest's form feature is not enabled).
+    let mut enc = reqwest::Url::parse("http://form.invalid/").map_err(err)?;
+    enc.query_pairs_mut().extend_pairs(form.iter());
+    let body = enc.query().unwrap_or_default().to_string();
+    let r = client.post(url).header("content-type", "application/x-www-form-urlencoded").body(body).send().await.map_err(err)?;
+    let status = r.status().as_u16();
+    let v: serde_json::Value = serde_json::from_slice(&r.bytes().await.map_err(err)?).map_err(err)?;
+    let token = v.get("access_token").and_then(|t| t.as_str()).ok_or_else(|| format!("sign-in refused (HTTP {status})"))?;
+    *session.0.lock().await = Some(token.to_string());
+    Ok(SignedIn { signed_in: true, expires_in: v.get("expires_in").and_then(|e| e.as_u64()).unwrap_or(0) })
+}
+
+#[tauri::command]
+async fn bank_logout(session: State<'_, BankSession>) -> Result<(), String> {
+    *session.0.lock().await = None;
+    Ok(())
+}
+
+#[tauri::command]
+async fn bank_call(gw: State<'_, Gateway>, session: State<'_, BankSession>, method: String, path: String, body: Option<String>, idempotency_key: Option<String>) -> Result<Reply, String> {
     let (base, client) = gw.0.as_ref().ok_or("no gateway configured (DIFME_GATEWAY)")?;
-    send(base, client, &method, bank_path(&path)?, body, idempotency_key.as_deref()).await
+    let token = session.0.lock().await.clone();
+    send_as(base, client, &method, bank_path(&path)?, body, idempotency_key.as_deref(), token.as_deref()).await
 }
 
 async fn send(base: &reqwest::Url, client: &reqwest::Client, method: &str, path: &str, body: Option<String>, idem: Option<&str>) -> Result<Reply, String> {
+    send_as(base, client, method, path, body, idem, None).await
+}
+
+async fn send_as(base: &reqwest::Url, client: &reqwest::Client, method: &str, path: &str, body: Option<String>, idem: Option<&str>, bearer: Option<&str>) -> Result<Reply, String> {
     let url = base.join(path).map_err(err)?;
     let req = match method {
         "GET" => client.get(url),
@@ -94,6 +151,9 @@ async fn send(base: &reqwest::Url, client: &reqwest::Client, method: &str, path:
         m => return Err(format!("method {m} not allowed")),
     };
     let mut req = req.header("accept", "application/json");
+    if let Some(t) = bearer {
+        req = req.bearer_auth(t);
+    }
     if let Some(k) = idem {
         if !k.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') || k.len() > 64 {
             return Err("Idempotency-Key: a UUID is expected".into());
@@ -307,11 +367,12 @@ pub fn run() {
                 Err(_) => None,
             };
             app.manage(Gateway(gateway));
+            app.manage(BankSession(Mutex::new(None)));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             wallet_status, pay_offline, sync, attestation, open_app, exchange_call, bank_call, holder_identity, credentials_list,
-            credential_offer, credential_accept, credentials_poll, credential_present, credential_delete, surface_confirm, mandate_sign, wallet_launch_link
+            credential_offer, credential_accept, credentials_poll, credential_present, credential_delete, surface_confirm, mandate_sign, wallet_launch_link, bank_login, bank_logout
         ])
         .run(tauri::generate_context!())
         .expect("DIFME wallet failed to start");
@@ -354,13 +415,22 @@ mod tests {
     #[test]
     fn only_bank_paths_are_forwarded() {
         for ok in ["/fineract-provider/api/v1/self/clients", "/v1/mandates/open", "/v1/ovse/presentations", "/v1/tasks", "/v1/tasks/1",
-                   "/oid4vci/token", "/.well-known/openid-credential-issuer", "/status/2", "/uidai-sandbox/v1/credentials"] {
+                   "/oid4vci/token", "/.well-known/openid-credential-issuer", "/status/2", "/uidai-sandbox/v1/credentials",
+                   "/mf/v1/schemes", "/mf/v1/orders", "/rta/v1/folios/F1"] {
             assert!(bank_path(ok).is_ok(), "{ok}");
         }
         for bad in ["/v1/mandatesX", "/v1/exchange/x", "/v1/issuer/offers", "/v1/esign/response", "/v1/mandates/../issuer/offers",
                     "/fineract-provider/api/v1/clients", "//evil/v1/mandates/", "/v1/tasks?x#y", "/q/health/ready"] {
             assert!(bank_path(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_identity_provider_must_be_https_or_loopback() {
+        assert!(idp_url_from(Some("http://evil.example/realms/difme".into())).is_err());
+        let u = idp_url_from(Some("http://localhost:8180/realms/difme".into())).unwrap();
+        assert_eq!(u.join("protocol/openid-connect/token").unwrap().path(), "/realms/difme/protocol/openid-connect/token");
+        assert_eq!(idp_url_from(None).unwrap().host_str(), Some("id.difme.local"));
     }
 
     #[test]

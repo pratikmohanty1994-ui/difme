@@ -21,6 +21,8 @@
     "allow-credential-present",
     "allow-credential-delete",
     "allow-surface-confirm",
-    "allow-mandate-sign"
+    "allow-mandate-sign",
+    "allow-bank-login",
+    "allow-bank-logout"
   ]
 }

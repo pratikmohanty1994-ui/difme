@@ -20,6 +20,9 @@
       "name": "kyc-officers"
     },
     {
+      "name": "customers"
+    },
+    {
       "name": "settlements"
     },
     {
@@ -312,6 +315,63 @@
           "config": {
             "claim.name": "fineract_user",
             "claim.value": "mifos",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "difme-bank-app",
+      "name": "difme-bank-app",
+      "description": "The DIFME bank app (edge/app): customers sign in; the token carries groups and the customer's DIFME account (user attribute difme_account). Direct access grants are for the demo only: the app moves to authorization code + PKCE with the system browser.",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": true,
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://127.0.0.1/*",
+        "dev.difme.edge:/oauth/callback"
+      ],
+      "protocol": "openid-connect",
+      "attributes": {
+        "access.token.lifespan": "300",
+        "pkce.code.challenge.method": "S256"
+      },
+      "protocolMappers": [
+        {
+          "name": "audience",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "difme-bank-app",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        },
+        {
+          "name": "groups",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-group-membership-mapper",
+          "config": {
+            "claim.name": "groups",
+            "full.path": "false",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        },
+        {
+          "name": "difme_account",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "difme_account",
+            "claim.name": "difme_account",
             "jsonType.label": "String",
             "access.token.claim": "true",
             "id.token.claim": "false",

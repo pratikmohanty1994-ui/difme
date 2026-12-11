@@ -52,10 +52,14 @@ def run(flux_auth):
         if not ok(code // 100 == 2 and state == "COMPLETED", f"investor funded ₹100 ({i}/2) through the channel", f"{code} {r} {state} {end}"):
             return False
 
+    # the edge sets these from the customer's token; the port-forward stands in for it. Without them: 401.
+    me = {"X-Difme-Investor": inv_ref, "X-Difme-Account": inv_acct}
+    code, r = call("POST", f"{BASE}/mf/v1/investor/orders", {"order_id": f"ord-noid-{rid}", "investor_ref": inv_ref, "investor_account": inv_acct,
+                                                              "scheme_code": "SIM-LC-01", "amount_minor": 10000})
+    good &= ok(code == 401, "investor order without the gateway's identity refused", r)
     order = f"ord-{rid}"
-    code, o = call("POST", f"{BASE}/mf/v1/investor/orders", {"order_id": order, "investor_ref": inv_ref, "investor_account": inv_acct,
-                                                              "holder_name": "MF Check", "scheme_code": "SIM-LC-01", "amount_minor": 10000,
-                                                              "nominee_hash": "nom-check"}, timeout=40)
+    code, o = call("POST", f"{BASE}/mf/v1/investor/orders", {"order_id": order, "holder_name": "MF Check", "scheme_code": "SIM-LC-01",
+                                                              "amount_minor": 10000, "nominee_hash": "nom-check"}, me, timeout=40)
     good &= ok(code == 201 and isinstance(o, dict) and o.get("status") == "allotted" and o.get("units_x1e4", 0) > 0,
                "investor order allotted", o)
     folio = o.get("folio_ref") if isinstance(o, dict) else None
@@ -66,9 +70,9 @@ def run(flux_auth):
     good &= ok(pid and state == "COMPLETED", f"A2A into amc-sim-a-collection: DifmeOnUsTransfer {state or 'not found'}",
                steps(flux_auth, pid) if pid else "")
 
-    bounds = {"investor_ref": inv_ref, "mandate_id": f"mandate-{rid}", "allowed_categories": ["Equity: Large Cap"], "max_sebi_riskometer": 6,
+    bounds = {"mandate_id": f"mandate-{rid}", "allowed_categories": ["Equity: Large Cap"], "max_sebi_riskometer": 6,
               "max_expense_ratio_bps": 100, "max_order_minor": 50000, "monthly_cap_minor": 100000, "locked_nominee_hash": "nom-check"}
-    code, r = call("POST", f"{BASE}/mf/v1/investor/bounds", bounds)
+    code, r = call("POST", f"{BASE}/mf/v1/investor/bounds", bounds, me)
     good &= ok(code == 204, "investor set the mandate's bounds", r)
     agent = f"ag-{rid}"
     code, a = call("POST", f"{BASE}/mf/v1/agent/orders", {"order_id": agent, "investor_ref": inv_ref, "investor_account": inv_acct,
@@ -81,14 +85,14 @@ def run(flux_auth):
     today = time.localtime()
     day = min(today.tm_mday, 28)
     code, s = call("POST", f"{BASE}/mf/v1/sips", {"sip_ref": sip, "folio_ref": folio, "scheme_code": "SIM-LC-01", "amount_minor": 10000,
-                                                  "debit_day": day, "investor_account": inv_acct, "mandate_ref": f"umrn-{rid}"})
+                                                  "debit_day": day, "mandate_ref": f"umrn-{rid}"}, me)
     good &= ok(code == 201 and isinstance(s, dict) and (s.get("credential_offer") or {}).get("type") == "SIPMandateVC",
                "SIP registered and SIPMandateVC offered", s)
     date = time.strftime("%Y-%m-", today) + f"{day:02d}"
     code, n = call("POST", f"{BASE}/nach/v1/run", {"date": date}, timeout=60)
     res = [x for x in (n.get("results") or []) if x.get("sip_ref") == sip] if isinstance(n, dict) else []
     good &= ok(code == 200 and res and res[0]["status"] == "debited", f"NACH-style presentation on {date}", n)
-    code, f = call("GET", f"{BASE}/rta/v1/folios/{folio}")
+    code, f = call("GET", f"{BASE}/rta/v1/folios/{folio}", headers=me)
     units = (f.get("units_x1e4") or {}).get("SIM-LC-01", 0) if isinstance(f, dict) else 0
     good &= ok(code == 200 and units >= 2 * (o.get("units_x1e4") or 1), f"folio {folio} holds the order and the SIP instalment", f)
     return good

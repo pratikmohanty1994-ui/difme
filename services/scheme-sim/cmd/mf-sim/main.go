@@ -8,6 +8,7 @@
 //	PHEE_TOKEN_URL + PHEE_CLIENT_ID + PHEE_CLIENT_SECRET   Keycloak client credentials for the channel (client difme-mf)
 //	VC_MANDATE_URL    vc-mandate-svc: closed-mandate checks and the folio / SIP credential offers; without it agent
 //	                  orders are refused and no credential is offered
+//	MF_REQUIRE_IDENTITY "true": investor routes need the gateway's X-Difme-Investor / X-Difme-Account headers
 //	HTTP_LISTEN       default :8080
 package main
 
@@ -49,6 +50,7 @@ func main() {
 		log.Printf("mf-sim: mandates and credentials through %s", u)
 	}
 	s := mf.New(settle, mandates, issuer)
+	s.RequireIdentity = os.Getenv("MF_REQUIRE_IDENTITY") == "true"
 	srv := &http.Server{Addr: env("HTTP_LISTEN", ":8080"), Handler: s.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	log.Printf("mf-sim: listening on %s (simulated schemes, KRA, RTA, NACH, AA)", srv.Addr)
 	log.Fatal(srv.ListenAndServe())
