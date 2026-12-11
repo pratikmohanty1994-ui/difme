@@ -648,7 +648,7 @@ components:
       required: [allowed]
       properties:
         allowed: { type: boolean }
-        reasons: { type: array, items: { enum: [bad_signature, chain_too_deep, revoked, expired, nonce_reused, over_order_cap, over_cumulative_cap, action_schema, not_signed, principal_missing, malformed, other_mandate, currency_mismatch, counterparty_not_allowed] } }
+        reasons: { type: array, items: { enum: [bad_signature, chain_too_deep, revoked, expired, nonce_reused, over_order_cap, over_cumulative_cap, action_schema, not_signed, principal_missing, malformed, other_mandate, currency_mismatch, counterparty_not_allowed, product_not_in_catalogue, product_interest_below_mandate, product_amb_above_mandate, product_upi_missing] } }
         remaining_minor: { type: integer, minimum: 0 }
     ESignView:
       type: object

@@ -2095,8 +2095,45 @@ Issuance 1.0* (Final, 16 September 2025).
   not set up.
 - The customer's own KYC view is the `BankAccountVC`; `/v1/kyc` is routed for staff only.
 - ~~The bank sign-in is a demo password grant.~~ Done 2026-12-11: authorization code + PKCE (ADR-039).
-- Not built from §1: `AccountOpenMandate` product matching and the Form.io application.
+- ~~Not built from §1: `AccountOpenMandate` product matching~~ (built 2026-12-11, below) and the Form.io application.
 - The RBI figures in `KycPolicy` are still not checked against the text: the RBI site refuses automated clients.
+
+**AccountOpenMandate product match (built 2026-12-11).** An agent can only open a product that the customer's signed
+bounds allow and that the bank actually offers.
+- *Pack `verticals/account-open`* (kind `mandate`):
+  - `mandate_bounds`: `min_interest_bps`, `max_amb_minor`, `upi_required`.
+  - `catalogue.json`: four DIFME savings products, marked `simulated`. They are the platform's demo products, not any
+    bank's published terms.
+  - `rules/product.rego` with tests (`opa test` in CI against the same catalogue file).
+- *Contract `difme.action.account-open.v1`*: `product_code`, `interest_bps`, `amb_minor`, `upi` and the KYC
+  `application_id`. Integer terms only; a float rate is refused (invalid example).
+- *vc-mandate-svc*:
+  - Registering an open mandate whose `action_schema` is this contract needs all three bounds (422 otherwise).
+  - `Mandates.check` adds `ProductMatch` (the catalogue is copied onto the classpath from the pack at build) and
+    refuses with these reasons:
+    - `product_not_in_catalogue`: an unknown code, or terms that differ from the catalogue, so the agent cannot claim
+      a better rate;
+    - `product_interest_below_mandate`;
+    - `product_amb_above_mandate`;
+    - `product_upi_missing`.
+  - Everything else in the closed-mandate check (signature, caps, status, nonce) still applies.
+- *KYC workflow*:
+  - `/v1/kyc/applications` takes `openMandateId` with `closedMandate`, always both or neither.
+  - Before the name match and the Tazama screen (both kept), the activity `checkMandate` posts the closed mandate to
+    vc-mandate-svc with an Idempotency-Key derived from the application. A refusal ends the application as REJECTED
+    with the reasons (`kyc.stepup.v1` step `mandate_check`).
+  - A closed mandate naming another application is refused without being sent.
+  - The account opens with the chosen product: a Fineract savings product per catalogue code, at the catalogue's
+    rate. This is behind `Workflow.getVersion("kyc-account-open-mandate")`.
+- *Tests*:
+  - `AccountOpenMandateTest` (4);
+  - workflow tests: inside, outside, own opening, key;
+  - `CheckMandateTest` against an HTTP stub: allowed, reasons, other application, 404, 503 retried;
+  - Rego 4/4.
+- *Open*:
+  - The minimum-balance requirement is checked against the mandate but not set on the Fineract product (the
+    average-monthly-balance charge is not modelled).
+  - The bank app's screen for an agent's opening is part of the Form.io step.
 
 ## ADR-036 — TaskSpec market and an independent verification clearinghouse (owner 2026-12-06)
 **Context.** The exchange (ADR-018/020/032) already matches, holds escrow, takes collateral, slashes and learns

@@ -7,12 +7,22 @@ package dev.difme.core.common.process;
  * the workflow marks it ready once the account is usable. {@code verifiedName} is the name from the holder's verified
  * Aadhaar VC claims (OVSE), matched against {@code holderName} before anything opens. {@code loginSubject} is the
  * applicant's bank sign-in (the Keycloak user id), linked to the account once it is usable; null for none.
+ * {@code openMandateId} and {@code closedMandate} are set when the customer's agent prepared the opening under an
+ * AccountOpenMandate (ADR-035 §1): the agent's signed closed mandate (a JWS naming the product), checked by
+ * vc-mandate-svc before anything opens; the account is then opened with that product. Null for a customer's own opening.
  */
 public record KycApplication(String applicationId, String customerRef, String path, boolean vcipOffered, String accountName,
-                             String offerId, String holderName, String verifiedName, String loginSubject) {
+                             String offerId, String holderName, String verifiedName, String loginSubject, String openMandateId,
+                             String closedMandate) {
+    /** Before the AccountOpenMandate (2026-12-11). */
+    public KycApplication(String applicationId, String customerRef, String path, boolean vcipOffered, String accountName,
+                          String offerId, String holderName, String verifiedName, String loginSubject) {
+        this(applicationId, customerRef, path, vcipOffered, accountName, offerId, holderName, verifiedName, loginSubject, null, null);
+    }
+
     /** Before sign-in linking (2026-12-11). */
     public KycApplication(String applicationId, String customerRef, String path, boolean vcipOffered, String accountName,
                           String offerId, String holderName, String verifiedName) {
-        this(applicationId, customerRef, path, vcipOffered, accountName, offerId, holderName, verifiedName, null);
+        this(applicationId, customerRef, path, vcipOffered, accountName, offerId, holderName, verifiedName, null, null, null);
     }
 }

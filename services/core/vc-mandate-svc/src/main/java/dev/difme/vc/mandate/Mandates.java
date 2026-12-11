@@ -62,6 +62,8 @@ public final class Mandates {
     private final LongSupplier now;
     private final Config cfg;
 
+    private final ProductMatch products = ProductMatch.fromClasspath();
+
     public Mandates(Db db, Schemas schemas, SurfaceEvents surface, LongSupplier nowSeconds, Config cfg) {
         this.db = db;
         this.schemas = schemas;
@@ -114,6 +116,8 @@ public final class Mandates {
         String action = m.path("action_schema").asText();
         if (!schemas.has(action)) throw new Problem(422, "open mandate: action_schema " + action + " is not a DIFME contract");
         JsonNode pc = m.path("policy_constraints");
+        if (ProductMatch.ACTION.equals(action) && ProductMatch.boundsProblem(pc) != null)
+            throw new Problem(422, "open mandate: an AccountOpenMandate needs policy_constraints." + ProductMatch.boundsProblem(pc));
         long maxOrder = pc.path("max_order_minor").asLong(), cap = pc.path("cap_minor").asLong();
         if (maxOrder > cap) throw new Problem(422, "open mandate: max_order_minor above cap_minor");
         String id = m.path("mandate_id").asText();
@@ -270,6 +274,7 @@ public final class Mandates {
         if (amount > limit) reasons.add("over_order_cap");
         if (o.spent + amount > o.cap) reasons.add("over_cumulative_cap");
         if (!schemas.validate(o.actionSchema, m.path("action")).isEmpty()) reasons.add("action_schema");
+        else if (ProductMatch.ACTION.equals(o.actionSchema)) reasons.addAll(products.check(db.tx(c -> openPayload(c, id)).path("policy_constraints"), m.path("action")));
         if (!reasons.isEmpty()) return new Check(false, reasons, Math.max(0, o.cap - o.spent));
         String nonce = m.path("nonce").asText(), closedId = m.path("mandate_id").asText();
         String month = Instant.ofEpochSecond(t).atOffset(ZoneOffset.ofHoursMinutes(5, 30)).toLocalDate().toString().substring(0, 7);
@@ -426,6 +431,17 @@ public final class Mandates {
                 return new Row(r.getString(1), r.getString(2), read(r.getString(3)), r.getString(4), r.getLong(5), r.getLong(6),
                         r.getLong(7), monthly, cps == null ? null : read(cps), r.getString(10), r.getInt(11), r.getBoolean(12),
                         r.getInt(13), r.getLong(14), r.getString(15));
+            }
+        }
+    }
+
+    /** The registered open mandate's payload (its signed JWS as stored). */
+    private static JsonNode openPayload(Connection c, String id) throws SQLException {
+        try (PreparedStatement p = c.prepareStatement("SELECT jws FROM vc_mandate WHERE id = ?")) {
+            p.setString(1, id);
+            try (ResultSet r = p.executeQuery()) {
+                if (!r.next()) throw new Problem(404, "no mandate " + id);
+                return Jws.parse(r.getString(1)).payload();
             }
         }
     }

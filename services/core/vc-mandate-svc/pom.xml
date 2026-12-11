@@ -31,6 +31,12 @@
         <includes><include>*.json</include><include>*/*.json</include></includes>
         <excludes><exclude>examples/**</exclude></excludes>
       </resource>
+      <!-- the account-open pack's product catalogue (ADR-035 §1), the same file its Rego rules are tested against -->
+      <resource>
+        <directory>${project.basedir}/../../../verticals/account-open</directory>
+        <targetPath>packs/account-open</targetPath>
+        <includes><include>catalogue.json</include></includes>
+      </resource>
     </resources>
     <plugins>
       <plugin><groupId>io.quarkus.platform</groupId><artifactId>quarkus-maven-plugin</artifactId></plugin>

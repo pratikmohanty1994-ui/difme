@@ -482,6 +482,9 @@ paths:
                 offerId: { type: string, description: the holder's deferred BankAccountVC offer, marked ready once the account is usable }
                 holderName: { type: string, maxLength: 80, description: the name the customer applied under }
                 verifiedName: { type: string, maxLength: 80, description: "the name from the holder's verified Aadhaar VC claims; must match holderName (case, order, honorifics and initials aside)" }
+                loginSubject: { type: string, format: uuid, description: "the applicant's bank sign-in (Keycloak user id), linked to the account once it is usable (ADR-035)" }
+                openMandateId: { type: string, pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$", description: "the customer's AccountOpenMandate when their agent prepared the opening; goes with closedMandate" }
+                closedMandate: { type: string, maxLength: 16384, pattern: "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$", description: "the agent's signed closed mandate (action difme.action.account-open.v1 naming this application); vc-mandate-svc checks the product against the mandate and the bank's catalogue before anything opens" }
       responses:
         "202": { description: Started }
         "200": { description: Already started }

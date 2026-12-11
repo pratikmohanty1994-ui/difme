@@ -1,0 +1,23 @@
+# Account opening (ADR-035 §1): a customer's agent prepares an account opening under an AccountOpenMandate the customer
+# signed on the trusted surface. The agent may only pick a product from this bank's catalogue that meets the customer's
+# bounds; vc-mandate-svc checks the closed mandate (Mandates.check, ProductMatch) before the KYC workflow opens anything,
+# and the KYC workflow keeps its Tazama screen, name match and KYC route. Not an auction: a mandate pack.
+id: account-open
+kind: mandate
+name: Open An Account For Me
+goal: A customer's agent opens a savings account only with a product inside the bounds the customer signed.
+status: live
+domain: finance
+mandate_bounds:                    # policy_constraints of the open mandate (action_schema difme.action.account-open.v1)
+  min_interest_bps: { type: integer, minimum: 0, description: lowest interest rate the customer accepts, in basis points a year }
+  max_amb_minor: { type: integer, minimum: 0, description: highest average monthly balance requirement the customer accepts }
+  upi_required: { type: boolean, description: the account must support UPI }
+catalogue: catalogue.json          # simulated products; a product outside it, or with other terms, is refused
+settlement:
+  trigger: the KYC workflow activates the account in Fineract (route per ADR-035 §1)
+  rail: the first deposit, if any, is the closed mandate's amount; no card
+evidence:
+  fulfillment: BankAccountVC issued to the customer's wallet
+rails: [fineract, kyc-workflow]
+dpi: [Aadhaar VC (OVSE), CKYCR (mock), SD-JWT VC]
+rules: [rules/product.rego]

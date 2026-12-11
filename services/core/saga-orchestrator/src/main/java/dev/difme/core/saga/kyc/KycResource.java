@@ -29,7 +29,7 @@ public class KycResource {
     @Inject dev.difme.core.saga.WorkerSetup temporal;
 
     public record Start(String applicationId, String customerRef, String path, Boolean vcipOffered, String accountName, String offerId, String holderName,
-                        String verifiedName, String loginSubject) {}
+                        String verifiedName, String loginSubject, String openMandateId, String closedMandate) {}
 
     public record Esign(String documentDigest) {}
 
@@ -62,8 +62,13 @@ public class KycResource {
                 throw new WebApplicationException(n[0] + ": required, up to 80 characters, no digits", 400);
         if (s.loginSubject() != null && !s.loginSubject().matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"))
             throw new WebApplicationException("loginSubject: the applicant's sign-in id (a UUID)", 400);
+        // an agent's opening (ADR-035 §1): both or neither; the content is checked by vc-mandate-svc in the workflow
+        if ((s.openMandateId() == null) != (s.closedMandate() == null)) throw new WebApplicationException("openMandateId and closedMandate go together", 400);
+        if (s.openMandateId() != null && (!s.openMandateId().matches("[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+                || s.closedMandate().length() > 16384 || !s.closedMandate().matches("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+")))
+            throw new WebApplicationException("openMandateId: a UUIDv7; closedMandate: a compact JWS", 400);
         KycApplication app = new KycApplication(s.applicationId(), s.customerRef(), s.path(), Boolean.TRUE.equals(s.vcipOffered()),
-                s.accountName(), s.offerId(), s.holderName(), s.verifiedName(), s.loginSubject());
+                s.accountName(), s.offerId(), s.holderName(), s.verifiedName(), s.loginSubject(), s.openMandateId(), s.closedMandate());
         KycOnboardingWorkflow wf = client().newWorkflowStub(KycOnboardingWorkflow.class, WorkflowOptions.newBuilder()
                 .setTaskQueue(KycOnboardingWorkflow.TASK_QUEUE).setWorkflowId("kyc-" + s.applicationId()).build());
         try {

@@ -73,6 +73,24 @@ def check_mandate(pack: pathlib.Path, v: dict, where: str, errs: list[str], seen
         errs.append(f"{where}: mandate_bounds must name the bounds")
     for f in v["rules"] + ([v["intent_schema"]] if v.get("intent_schema") else []):
         if not (pack.parent / f).exists(): errs.append(f"{where}: missing file {f}")
+    if v.get("catalogue"):
+        catalogue_ok(pack.parent / v["catalogue"], where, errs)
+
+
+def catalogue_ok(path: pathlib.Path, where: str, errs: list[str]) -> None:
+    """A mandate pack's product catalogue (account-open): unique codes, integer terms, never float money."""
+    import json
+    if not path.exists():
+        errs.append(f"{where}: missing catalogue {path.name}"); return
+    c = json.loads(path.read_text(encoding="utf-8"))
+    codes = set()
+    for p in c.get("products", []):
+        if p.get("code") in codes: errs.append(f"{where}: duplicate product {p.get('code')}")
+        codes.add(p.get("code"))
+        for k in ("interest_bps", "amb_minor"):
+            if type(p.get(k)) is not int or p[k] < 0: errs.append(f"{where}: {p.get('code')}.{k} must be a non-negative integer")
+        if type(p.get("upi")) is not bool: errs.append(f"{where}: {p.get('code')}.upi must be a boolean")
+    if not codes: errs.append(f"{where}: empty catalogue")
 
 
 def main() -> int:

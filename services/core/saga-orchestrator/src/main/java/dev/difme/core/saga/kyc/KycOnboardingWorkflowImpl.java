@@ -24,7 +24,8 @@ import java.util.Map;
  *       credit arrives from the customer's own KYC-complete account (other first credits are refused) and an officer has
  *       confirmed the customer's address.</li>
  * </ul>
- * Before any route: the name on the application must match the verified identity's name, and the opening is screened on
+ * Before any route: when the customer's agent prepared the opening, its closed mandate must pass vc-mandate-svc's check
+ * (the product inside the customer's AccountOpenMandate bounds and in the bank's catalogue); the name on the application must match the verified identity's name, and the opening is screened on
  * Tazama (an alert waits for a fraud analyst's review; an interdiction refuses it).
  * Every change publishes kyc.stepup.v1. No Aadhaar number enters the workflow: the customer is a salted digest.
  */
@@ -67,8 +68,22 @@ public class KycOnboardingWorkflowImpl implements KycOnboardingWorkflow {
         return state();
     }
 
-    /** Name match, then the fraud screen. False when the opening is refused (status and reason set, event sent). */
+    /**
+     * The agent's closed mandate (when an agent prepared the opening), the name match, then the fraud screen. False when
+     * the opening is refused (status and reason set, event sent).
+     */
     private boolean gates() {
+        // the AccountOpenMandate product match came after the first gates; histories started before it replay without it
+        if (Workflow.getVersion("kyc-account-open-mandate", Workflow.DEFAULT_VERSION, 1) >= 1 && app.openMandateId() != null) {
+            KycActivities.MandateDecision d = acts.checkMandate(app);
+            if (!d.allowed()) {
+                status = "REJECTED";
+                reason = "the agent's opening is outside the customer's mandate: " + String.join(", ", d.reasons());
+                emit("mandate_check", "failed");
+                return false;
+            }
+            emit("mandate_check", "completed");
+        }
         if (!KycPolicy.namesMatch(app.holderName(), app.verifiedName())) {
             status = "REJECTED";
             reason = "the name on the application does not match the verified identity";

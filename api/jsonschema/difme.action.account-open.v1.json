@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.difme.local/difme.action.account-open.v1.json",
+  "title": "Account-opening action of a closed mandate (ADR-035 §1)",
+  "description": "The savings product an agent chose under an AccountOpenMandate, with the catalogue's terms as the agent read them. vc-mandate-svc refuses it unless the product is in the account-open pack's catalogue with exactly these terms and meets the open mandate's min_interest_bps, max_amb_minor and upi_required. The closed mandate's amount is the first deposit (0 for none); its counterparty is the bank.",
+  "type": "object",
+  "required": ["kind", "product_code", "interest_bps", "amb_minor", "upi", "application_id"],
+  "additionalProperties": false,
+  "properties": {
+    "kind": { "const": "account_open" },
+    "product_code": { "type": "string", "pattern": "^[a-z0-9-]{3,64}$" },
+    "interest_bps": { "type": "integer", "minimum": 0, "maximum": 10000 },
+    "amb_minor": { "$ref": "defs.v1.json#/$defs/minor" },
+    "upi": { "type": "boolean" },
+    "application_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{4,64}$", "description": "the KYC application this opening becomes" }
+  }
+}

@@ -72,6 +72,56 @@ public final class KycActivitiesImpl implements KycActivities {
         return (h[0] & 0xff) % 3 == 0 ? "" : "CKYC-SIM-" + HexFormat.of().formatHex(h, 0, 5).toUpperCase(Locale.ROOT);
     }
 
+    /** A UUIDv7-shaped key derived from the application, so a retried check is answered from vc-mandate-svc's record. */
+    static String idempotencyKey(String applicationId) {
+        byte[] h = sha256("kyc-mandate:" + applicationId);
+        h[6] = (byte) ((h[6] & 0x0f) | 0x70);
+        h[8] = (byte) ((h[8] & 0x3f) | 0x80);
+        String x = HexFormat.of().formatHex(h, 0, 16);
+        return x.substring(0, 8) + "-" + x.substring(8, 12) + "-" + x.substring(12, 16) + "-" + x.substring(16, 20) + "-" + x.substring(20, 32);
+    }
+
+    /** The payload of a compact JWS (not verified here: vc-mandate-svc verifies it), or null when it is not one. */
+    static JsonNode payload(String jws) {
+        String[] parts = jws == null ? new String[0] : jws.split("\\.");
+        if (parts.length != 3) return null;
+        try {
+            return JSON.readTree(java.util.Base64.getUrlDecoder().decode(parts[1]));
+        } catch (IOException | IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    @Override
+    public KycActivities.MandateDecision checkMandate(KycApplication app) {
+        JsonNode closed = payload(app.closedMandate());
+        if (closed == null) return new KycActivities.MandateDecision(false, java.util.List.of("malformed"));
+        // a closed mandate prepared for another application is not spent on this one
+        if (!app.applicationId().equals(closed.path("action").path("application_id").asText()))
+            return new KycActivities.MandateDecision(false, java.util.List.of("other_application"));
+        if (!app.openMandateId().matches("[0-9a-f-]{36}")) return new KycActivities.MandateDecision(false, java.util.List.of("other_mandate"));
+        try {
+            String body = JSON.writeValueAsString(Map.of("jws", app.closedMandate()));
+            HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create(vcUrl + "/v1/mandates/" + app.openMandateId() + "/closed"))
+                    .timeout(Duration.ofSeconds(10)).header("content-type", "application/json")
+                    .header("Idempotency-Key", idempotencyKey(app.applicationId()))
+                    .POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
+            if (r.statusCode() == 404) return new KycActivities.MandateDecision(false, java.util.List.of("no_mandate"));
+            if (r.statusCode() != 200 && r.statusCode() != 422) throw new IllegalStateException("mandate check: HTTP " + r.statusCode() + " " + r.body());
+            JsonNode c = JSON.readTree(r.body());
+            java.util.List<String> reasons = new java.util.ArrayList<>();
+            c.path("reasons").forEach(x -> reasons.add(x.asText()));
+            boolean allowed = r.statusCode() == 200 && c.path("allowed").asBoolean();
+            if (!allowed && reasons.isEmpty()) reasons.add("refused");
+            return new KycActivities.MandateDecision(allowed, reasons);
+        } catch (IOException e) {
+            throw new IllegalStateException("mandate check: " + e.getMessage(), e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
     @Override
     public String openAccount(KycApplication app, boolean capped) {
         String ext = "kyc-" + app.applicationId();
@@ -87,7 +137,12 @@ public final class KycActivitiesImpl implements KycActivities {
                         .put("lastname", app.holderName() == null || app.holderName().isBlank() ? "Customer" : app.holderName());
                 clientId = fineract.call("POST", "clients", c).path("clientId").asLong();
             }
-            ObjectNode s = dated().put("clientId", clientId).put("productId", product()).put("externalId", ext).put("submittedOnDate", today());
+            // an agent's opening uses the product its allowed closed mandate names (checked before this runs)
+            JsonNode chosen = app.openMandateId() == null ? null : payload(app.closedMandate());
+            long productId = chosen == null ? product(productName, "KYC", 0)
+                    : product(chosen.path("action").path("product_code").asText(), shortName(chosen.path("action").path("product_code").asText()),
+                            chosen.path("action").path("interest_bps").asLong());
+            ObjectNode s = dated().put("clientId", clientId).put("productId", productId).put("externalId", ext).put("submittedOnDate", today());
             long id = fineract.call("POST", "savingsaccounts", s).path("savingsId").asLong();
             fineract.call("POST", "savingsaccounts/" + id + "?command=approve", dated().put("approvedOnDate", today()));
             fineract.call("POST", "savingsaccounts/" + id + "?command=activate", dated().put("activatedOnDate", today()));
@@ -163,11 +218,17 @@ public final class KycActivitiesImpl implements KycActivities {
         publish.accept(event);
     }
 
-    private long product() throws IOException, InterruptedException {
+    /** Fineract's 4-character product short name for a catalogue code (stable, unlikely to collide). */
+    static String shortName(String code) {
+        return "P" + HexFormat.of().formatHex(sha256(code), 0, 2).substring(0, 3).toUpperCase(Locale.ROOT);
+    }
+
+    /** The savings product by name, created on first use with the given annual rate (basis points; a rate, not money). */
+    private long product(String name, String shortName, long interestBps) throws IOException, InterruptedException {
         JsonNode all = fineract.call("GET", "savingsproducts", null);
-        for (JsonNode p : all) if (productName.equals(p.path("name").asText())) return p.path("id").asLong();
-        ObjectNode p = JSON.createObjectNode().put("name", productName).put("shortName", "KYC").put("currencyCode", "INR")
-                .put("digitsAfterDecimal", 2).put("inMultiplesOf", 0).put("nominalAnnualInterestRate", 0)
+        for (JsonNode p : all) if (name.equals(p.path("name").asText())) return p.path("id").asLong();
+        ObjectNode p = JSON.createObjectNode().put("name", name).put("shortName", shortName).put("currencyCode", "INR")
+                .put("digitsAfterDecimal", 2).put("inMultiplesOf", 0).put("nominalAnnualInterestRate", java.math.BigDecimal.valueOf(interestBps, 2))
                 .put("interestCompoundingPeriodType", 1).put("interestPostingPeriodType", 4).put("interestCalculationType", 1)
                 .put("interestCalculationDaysInYearType", 365).put("accountingRule", 1).put("locale", "en");
         return fineract.call("POST", "savingsproducts", p).path("resourceId").asLong();

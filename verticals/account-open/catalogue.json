@@ -1,0 +1,11 @@
+{
+  "description": "DIFME bank's savings products an agent may open under an AccountOpenMandate (ADR-035 §1). Simulated: these are the platform's own demo products, not any bank's published terms. vc-mandate-svc and rules/product.rego both read this file.",
+  "simulated": true,
+  "currency": "INR",
+  "products": [
+    { "code": "difme-sb-basic", "name": "DIFME Basic Savings", "interest_bps": 250, "amb_minor": 0, "upi": true, "fineract_product": "DIFME Basic Savings" },
+    { "code": "difme-sb-plus", "name": "DIFME Savings Plus", "interest_bps": 350, "amb_minor": 1000000, "upi": true, "fineract_product": "DIFME Savings Plus" },
+    { "code": "difme-sb-max", "name": "DIFME Savings Max", "interest_bps": 600, "amb_minor": 10000000, "upi": true, "fineract_product": "DIFME Savings Max" },
+    { "code": "difme-sb-passbook", "name": "DIFME Passbook Savings", "interest_bps": 400, "amb_minor": 50000, "upi": false, "fineract_product": "DIFME Passbook Savings" }
+  ]
+}

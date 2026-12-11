@@ -20,6 +20,16 @@ public interface KycActivities {
     @ActivityMethod
     String screen(KycApplication app);
 
+    /** What vc-mandate-svc decided on the agent's closed mandate: allowed, or the refusal reasons. */
+    record MandateDecision(boolean allowed, java.util.List<String> reasons) {}
+
+    /**
+     * Checks the agent's closed mandate for this application at vc-mandate-svc (product match, caps, status, signature;
+     * ADR-035 §1). The closed mandate must name this application. Idempotent per application.
+     */
+    @ActivityMethod
+    MandateDecision checkMandate(KycApplication app);
+
     /** Opens (or finds) the savings account; {@code capped} accounts carry the OTP e-KYC limits. */
     @ActivityMethod
     String openAccount(KycApplication app, boolean capped);

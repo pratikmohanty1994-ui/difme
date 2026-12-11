@@ -38,6 +38,11 @@ class KycOnboardingWorkflowTest {
             public void release(String id) { log.add("release"); }
             public void credentialReady(String offer, Map<String, Object> claims) { ready.add(claims); }
             public void stepUp(Map<String, Object> e) { events.add(e); }
+            public KycActivities.MandateDecision checkMandate(KycApplication a) {
+                log.add("mandate:" + a.applicationId());
+                return a.closedMandate().contains("outside") ? new KycActivities.MandateDecision(false, List.of("product_interest_below_mandate"))
+                        : new KycActivities.MandateDecision(true, List.of());
+            }
             public void linkSignIn(String subject, String account) {
                 if (subject.startsWith("0000")) throw io.temporal.failure.ApplicationFailure.newNonRetryableFailure("a staff sign-in is never linked", "sign-in-link");
                 log.add("link:" + subject.substring(0, 4) + ":" + account);
@@ -259,6 +264,48 @@ class KycOnboardingWorkflowTest {
                 WorkflowOptions.newBuilder().setTaskQueue(KycOnboardingWorkflow.TASK_QUEUE).setWorkflowId("kyc-bad").build());
         assertThrows(WorkflowFailedException.class, () -> wf.run(new KycApplication("bad", "x2345 6789 0123x", "FULL_KYC_VCIP", false, "a", null, null, null)));
         assertTrue(events.isEmpty());
+    }
+
+    private KycOnboardingWorkflow startByAgent(String id, String closedMandate) {
+        KycOnboardingWorkflow wf = env.getWorkflowClient().newWorkflowStub(KycOnboardingWorkflow.class,
+                WorkflowOptions.newBuilder().setTaskQueue(KycOnboardingWorkflow.TASK_QUEUE).setWorkflowId("kyc-" + id).build());
+        WorkflowClient.start(wf::run, new KycApplication(id, "cust_ref_" + id, "CAPPED_OTP_EKYC", false, "acct-" + id, null, "Priya S", "Priya S",
+                null, "01900000-0000-7000-8000-000000000001", closedMandate));
+        return wf;
+    }
+
+    @Test
+    void anAgentsOpeningInsideTheMandateGoesOn() {
+        KycOnboardingWorkflow wf = startByAgent("agent1", "h.inside.s");
+        env.sleep(Duration.ofMinutes(1));
+        assertEquals("CAPPED", wf.state().status());
+        assertEquals(List.of("mandate:agent1", "open:true"), log);
+        assertEquals(List.of("mandate_check:completed", "name_match:completed", "fraud_screen:completed"), types().subList(0, 3));
+    }
+
+    @Test
+    void anAgentsOpeningOutsideTheMandateIsRefusedBeforeAnythingOpens() {
+        KycOnboardingWorkflow wf = startByAgent("agent2", "h.outside.s");
+        KycOnboardingWorkflow.State s = io.temporal.client.WorkflowStub.fromTyped(wf).getResult(KycOnboardingWorkflow.State.class);
+        assertEquals("REJECTED", s.status());
+        assertTrue(s.reason().contains("product_interest_below_mandate"), s.reason());
+        assertEquals(List.of("mandate:agent2"), log);
+        assertEquals(List.of("mandate_check:failed"), types());
+    }
+
+    @Test
+    void aCustomersOwnOpeningHasNoMandateCheck() {
+        start("own1", "CAPPED_OTP_EKYC", false);
+        env.sleep(Duration.ofMinutes(1));
+        assertFalse(log.contains("mandate:own1"));
+    }
+
+    @Test
+    void theMandateCheckKeyIsAStableUuid7() {
+        String k = KycActivitiesImpl.idempotencyKey("agent1");
+        assertEquals(k, KycActivitiesImpl.idempotencyKey("agent1"));
+        assertTrue(k.matches("^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"), k);
+        assertTrue(KycActivitiesImpl.shortName("difme-sb-plus").matches("P[0-9A-F]{3}"));
     }
 
     @Test

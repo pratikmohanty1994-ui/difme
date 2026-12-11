@@ -105,7 +105,7 @@ components:
         properties:
           application_id: { type: string }
           path: { type: string, enum: [FULL_KYC_VCIP, CAPPED_OTP_EKYC, NON_F2F_EDD], description: the route now (a capped account upgraded by V-CIP reads FULL_KYC_VCIP) }
-          step: { type: string, enum: [name_match, fraud_screen, esign, vcip, otp, address_confirmation, upgrade_deadline, cap_breach, first_credit, sign_in_link] }
+          step: { type: string, enum: [name_match, fraud_screen, esign, vcip, otp, address_confirmation, upgrade_deadline, cap_breach, first_credit, sign_in_link, mandate_check] }
           outcome: { type: string, enum: [requested, completed, failed, expired] }
           subject_digest: { type: string, description: salted digest; never an Aadhaar number }
           status: { type: string, enum: [STARTED, AWAITING_REVIEW, AWAITING_VCIP, CAPPED, AWAITING_FIRST_CREDIT, FROZEN, ACTIVE, REJECTED] }
