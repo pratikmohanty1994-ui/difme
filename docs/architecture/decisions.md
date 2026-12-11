@@ -1984,16 +1984,49 @@ Issuance 1.0* (Final, 16 September 2025).
 - *Bank app* (ADR-039): sign-in, an Invest screen and the KYC card. Fineract self-service runs through the gateway
   when built for it.
 
+**As built (2026-12-11, later).**
+- *Identity headers.* The edge's `ClientTrafficPolicy` removes `X-Difme-Investor` and `X-Difme-Account` with early
+  header mutation (Envoy Gateway v1.4.0 `headers.earlyRequestHeaders`), which runs before the JWT filter copies the
+  claims in. A client can no longer set them itself. mf-sim also refuses an identity with only one of the two.
+- *Reservation release.* `POST /v1/mandates/{id}/release` in vc-mandate-svc gives back what an allowed closed mandate
+  reserved, against both the cumulative and the monthly cap. It works once per closed mandate, and the nonce stays
+  spent. mf-sim calls it when an agent order's payment fails.
+- *Allot on completion.* mf-sim reads the `DifmeOnUsTransfer` outcome from Fluxnova's history, as exchange-svc does,
+  and allots units only when the transfer ended at `done`. A request waits up to 20 s; after that the order answers
+  202 `pending_settlement` and settles in the background. A failed transfer fails the order, gives back the monthly
+  bound and releases the mandate reservation. NACH debits follow the same rule.
+- *NAV cut-off, ISIN, SID.*
+  - The cut-offs are read from SEBI's FAQs for Mutual Fund Investors (September 2024, Q5):
+    - Liquid and overnight funds: cut-off 1.30 pm. The closing NAV of the day before receipt applies; after the
+      cut-off, that of the day before the next business day.
+    - Other schemes: cut-off 3.00 pm. The same day's closing NAV applies; after the cut-off, the next business day's.
+    - The later of receipt and funds availability decides.
+  - Simulated: business days are Monday to Friday (no holiday calendar), and the NAV does not change from date to date.
+  - Each order records `nav_date`.
+  - Schemes carry an ISIN-shaped code (fictitious, with the ISO 6166 check digit).
+  - Each scheme carries the SHA-256 of a simulated scheme information document, served at
+    `/mf/v1/schemes/{code}/sid`. An agent order must name it, and an outdated one is refused.
+- *KYC gates.*
+  - Before any route, the name on the application must match the name in the verified Aadhaar VC claims. This is
+    DIFME's rule: case, order, honorifics and initials are ignored.
+  - The opening is then screened on Tazama, using the loan application's evaluation with a zero-value pain.001 (DIFME's
+    mapping). An interdiction refuses the opening. An alert waits up to 30 days for a fraud analyst's decision
+    (`POST .../review`).
+  - A non-face-to-face EDD account opens for use only after the first credit from the customer's own account and an
+    officer's address confirmation (`POST .../address`; the list of methods is DIFME's and not checked against the text).
+  - The new steps sit behind Temporal version markers.
+- *Fineract self-service does not exist in 1.16.1.* The vendored Fineract (tag 1.16.1) has no `/v1/self` resources;
+  only its legacy static API docs mention them. The bank app's gateway mode for accounts, transactions and transfers
+  (`edge/app/src/gateway.ts`) therefore has no backend to call, and "create the self-service user" cannot be built as
+  planned. The fix is a DIFME customer facade: it maps the token to the customer's own Fineract client and accounts and
+  calls Fineract with its own staff credentials. The owner decides that design.
+
 **Open.**
-- Confirm that the edge replaces or strips client-supplied `X-Difme-Investor`/`X-Difme-Account` headers. This matters
-  most when a token has no `difme_account` claim, where a client could otherwise set the header itself.
-- A closed-mandate reservation is not released when the payment then fails.
-- mf-sim allots on PH-EE's acceptance, not its completion (simulated). There is also no NAV cut-off, no ISIN and no
-  SID hash yet.
+- The customer accounts facade (above), replacing Fineract self-service.
 - The customer's own KYC view is the `BankAccountVC`; `/v1/kyc` is routed for staff only.
-- The bank sign-in is a demo password grant; the next step is authorization code with PKCE.
-- Not built from §1: `AccountOpenMandate` product matching, the Form.io application, name match, the Tazama gate, and
-  EDD address confirmation.
+- The bank sign-in is a demo password grant; the next step is authorization code with PKCE (ADR-039).
+- Not built from §1: `AccountOpenMandate` product matching and the Form.io application.
+- The RBI figures in `KycPolicy` are still not checked against the text: the RBI site refuses automated clients.
 
 ## ADR-036 — TaskSpec market and an independent verification clearinghouse (owner 2026-12-06)
 **Context.** The exchange (ADR-018/020/032) already matches, holds escrow, takes collateral, slashes and learns
