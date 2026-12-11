@@ -1921,7 +1921,57 @@ Issuance 1.0* (Final, 16 September 2025).
 3. Regulatory texts (RBI KYC Directions 2025, SEBI circulars) are read and cited per rule when each path is built;
    numbers in this ADR that are not yet checked against the text are marked so in code.
 
-**Open.** All of it.
+**As built (Phase 2, 2026-12-11).**
+- *Sources.* RBI KYC Directions, 2025 (RBI/DOR/2025-26/169, 28 November 2025) for the three routes. The primary text
+  could not be fetched from this environment (the RBI site refuses automated clients; the copy found has only its
+  first paragraphs). So the caps and windows in `KycPolicy` are marked **not checked against the text**: balance
+  ₹1,00,000 and credits ₹2,00,000 a financial year on the capped route, 365 days to upgrade, 30 days for V-CIP.
+  SEBI's execution-only framework (circular SEBI/HO/IMD/IMD-PoD-1/P/CIR/2023/86, 13 June 2023) is cited in
+  `verticals/mf-invest/vertical.yaml`.
+- *KYC routes as a Temporal workflow* (`saga-orchestrator/.../saga/kyc/`, task queue `kyc-onboarding`, workflow id
+  `kyc-<application>`), not a BPMN retrofit. `DifmeOpenAccount`'s account task now refuses a task that names a KYC
+  route, so customer accounts open only through `/v1/kyc/applications`.
+  - `FULL_KYC_VCIP`: waits for the eSign digest and the V-CIP officer's decision. A refusal or a 30-day lapse rejects
+    the application. Only after both does it open the Fineract savings account (`ACTIVE`).
+  - `CAPPED_OTP_EKYC`: opens at once with the caps. A credit that would breach a cap is refused and freezes the
+    account. The upgrade timer's expiry freezes it too. eSign plus V-CIP lifts the caps (`FULL_KYC_VCIP`, `ACTIVE`).
+  - `NON_F2F_EDD`: rejected unless V-CIP was offered. Otherwise it opens frozen and tagged high risk
+    (`AWAITING_FIRST_CREDIT`); only a first credit from the customer's own KYC'd account releases it.
+  - Credits are de-duplicated by source reference. Freeze and release are Fineract `block`/`unblock`.
+  - The CKYCR lookup is a simulated adapter. A reference that looks like an Aadhaar number is refused (ADR-034 §8).
+  - Every step goes to `kyc.stepup.v1` with a salted subject digest, never an identifier.
+  - The account is offered to the wallet as a `BankAccountVC`. On the capped route its claims add
+    `balance_cap_minor` and `kyc_upgrade_due`, from which the bank app's KYC card reads the customer's standing.
+  - Staff reach the routes through `back-office-kyc` on `ops.difme.local` (groups `kyc-officers`, `ops`). Seven
+    workflow tests cover the routes, the refusals and the financial year.
+- *Mutual funds* (`services/scheme-sim/internal/mf`, deployment `mf/mf-sim`; every answer says `simulated`):
+  - Simulators: six direct-plan schemes with riskometer, TER and NAV; KRA (about one investor in eight is ON_HOLD);
+    RTA folios, one per fund house.
+  - Orders by the investor or by an agent. An agent's order needs the bounds the investor set, and the closed mandate
+    checked at vc-mandate-svc.
+  - Payment: PH-EE account-to-account into the fund house's collection account (on-us, client `difme-mf` with role
+    `ph-ee-transfer`).
+  - SIPs debited NACH-style on their day each month; three returns pause one.
+  - Account-aggregator signals, simulated.
+  - The first folio offers a `MutualFundFolioVC`; each SIP offers an `SIPMandateVC`.
+  - `verticals/mf-invest` is a `kind: mandate` pack with the bounds as Rego (`opa test` in verify).
+  - Through the gateway (route `bank-app` on `bank.difme.local`), the investor and account come from the customer's
+    token (`sub` and `difme_account` claims, set as headers by the edge). A body naming another investor is refused.
+    Reads show only the investor's own orders and folios, and a SIP needs a folio the investor owns.
+  - `ci/mf-check.py` runs it on the cluster (rails profile).
+- *Bank app* (ADR-039): sign-in, an Invest screen and the KYC card. Fineract self-service runs through the gateway
+  when built for it.
+
+**Open.**
+- Confirm that the edge replaces or strips client-supplied `X-Difme-Investor`/`X-Difme-Account` headers. This matters
+  most when a token has no `difme_account` claim, where a client could otherwise set the header itself.
+- A closed-mandate reservation is not released when the payment then fails.
+- mf-sim allots on PH-EE's acceptance, not its completion (simulated). There is also no NAV cut-off, no ISIN and no
+  SID hash yet.
+- The customer's own KYC view is the `BankAccountVC`; `/v1/kyc` is routed for staff only.
+- The bank sign-in is a demo password grant; the next step is authorization code with PKCE.
+- Not built from §1: `AccountOpenMandate` product matching, the Form.io application, name match, the Tazama gate, and
+  EDD address confirmation.
 
 ## ADR-036 — TaskSpec market and an independent verification clearinghouse (owner 2026-12-06)
 **Context.** The exchange (ADR-018/020/032) already matches, holds escrow, takes collateral, slashes and learns
@@ -2040,6 +2090,22 @@ owner: the wallet is embedded in the mobile app but also ships as a standalone A
    trusted-surface confirmation.
 5. The Android builds of both shells follow `edge/README.md` (Tauri Android); they are not built in this environment
    (no Android SDK).
+
+**As built (Phase 2, 2026-12-11).**
+- *Standalone wallet.* `edge/app/wallet.html` with `src/wallet/` and its own Tauri config (`tauri.wallet.conf.json`,
+  identifier `dev.difme.wallet`, window `wallet`).
+  - Offers come in by `openid-credential-offer://` deep link, a QR code, or paste. The shell accepts only that scheme,
+    up to 4096 characters.
+  - The window is granted only the credential commands (`capabilities/wallet.json`).
+- *Bank app.*
+  - The customer signs in (`bank_login`, public client `difme-bank-app`). The shell keeps the token and `bank_call`
+    sends it, so the page never holds it.
+  - Fineract self-service for accounts, loans, transactions, beneficiaries and transfers (`src/gateway.ts`).
+  - Invest: mutual fund orders, folios and SIPs. Their credential offers are handed to the wallet screen with the
+    link filled in.
+  - A KYC card read from the `BankAccountVC`.
+- *Open.* OpenID4VP requests; the Android builds; and routing the delegation flows (Ask, Mandates) for customers
+  through the gateway. In gateway mode those still answer from the simulation.
 
 **As built (Phase 1.9, embedded wallet).**
 - *Keys (`edge/core/src/tee.rs`):* the `Tee` trait gains holder keys (`holder_key`/`holder_sign` by alias) and

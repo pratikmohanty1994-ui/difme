@@ -220,6 +220,12 @@ Each step: build → unit tests → local checks → commit → (push when allow
 
 ### Phase 2 — regulated flows (ADR-035, ADR-039) — **own plan checkpoint with the owner first**
 
+*Built 2026-12-11 (ADR-035 and ADR-039 "As built (Phase 2)"): KYC routes as a Temporal workflow (`saga/kyc/`,
+`/v1/kyc/applications`), MF simulators (`scheme-sim/internal/mf`, `mf/mf-sim`, `ci/mf-check.py`), the `mf-invest` mandate
+pack (Rego), the standalone wallet shell, and bank app sign-in, Invest and the KYC card. The RBI figures are not yet
+checked against the text (primary PDF not reachable from here). Cluster check: one cluster-verify with core, security,
+rails and vc.*
+
 - Read and cite: RBI KYC Directions 2025 (paths, caps, timers), SEBI MF / execution-only circulars. Numbers not yet
   checked against the text are marked so in code.
 - **Account opening** (`DifmeOpenAccount` retrofit): mandate `AccountOpenMandate`; Aadhaar VC claims + PAN/CKYCR mock

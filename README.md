@@ -80,7 +80,8 @@ profiles up on a throwaway cluster and runs the end-to-end checks in `ci/`. Day-
 | Payments core, rails, cards, 3-D Secure, lending, fraud | built; most verified, the rest waiting on cluster runs |
 | OME exchange | built; auctions, CLOB and live buy verified; clustered engine run pending |
 | Mandates and credentials | Phase 1.1–1.8 done (contracts, TLA+, mandate service, UIDAI sandbox, OVSE verifier, human-only eSign bridge, OpenID4VCI issuer, `vc` profile and checks; cluster run pending), 1.9 done (embedded holder wallet); Phase 2 next |
-| KYC paths and mutual funds · task market and verifier · open finance | designed (ADR-035…040) |
+| KYC paths (Temporal: full V-CIP, capped OTP e-KYC, remote EDD) and mutual funds (simulated order routing, RTA, KRA, NACH-style SIP over PH-EE A2A) | built (ADR-035); RBI figures not yet checked against the text |
+| Task market and verifier · open finance | designed (ADR-036…040) |
 
 The plan for the delegation work is in [docs/plan/delegation-platform.md](docs/plan/delegation-platform.md).
 
