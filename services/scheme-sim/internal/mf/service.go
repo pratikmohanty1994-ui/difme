@@ -466,6 +466,12 @@ func (s *Service) Signals(investor string) []Signal {
 // against what the body names. ok is false when the request was answered (refused).
 func (s *Service) identity(w http.ResponseWriter, r *http.Request, investor, account *string) bool {
 	hi, ha := r.Header.Get("X-Difme-Investor"), r.Header.Get("X-Difme-Account")
+	// Both or neither: a token without the account claim gives only the investor header (the edge strips any the
+	// client sent itself), and an order must not then be free to name an account.
+	if (hi == "") != (ha == "") {
+		reply(w, 401, map[string]string{"error": "the gateway's customer identity is incomplete (investor and account both required)"})
+		return false
+	}
 	if hi == "" && ha == "" {
 		if s.RequireIdentity {
 			reply(w, 401, map[string]string{"error": "no customer identity from the gateway"})

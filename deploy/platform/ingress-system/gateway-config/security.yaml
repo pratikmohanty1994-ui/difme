@@ -7,6 +7,12 @@ spec:
   tls: { minVersion: "1.3", alpnProtocols: [h2, http/1.1] }
   http3: {}
   clientIPDetection: { xForwardedFor: { numTrustedHops: 1 } }
+  # Identity headers are set only from a verified token (claimToHeaders, routes.yaml bank-app). Early header
+  # mutation runs before the JWT filter, so whatever a client sent under these names is gone before the claims are
+  # copied in; a token without a claim then leaves its header absent rather than client-chosen (ADR-035).
+  headers:
+    earlyRequestHeaders:
+      remove: [X-Difme-Investor, X-Difme-Account]
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: BackendTrafficPolicy

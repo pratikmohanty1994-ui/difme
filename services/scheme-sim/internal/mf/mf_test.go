@@ -208,6 +208,9 @@ func TestGatewayIdentityBindsInvestorAndAccount(t *testing.T) {
 	if w := post("/mf/v1/investor/orders", fmt.Sprintf(order, "priya-savings"), nil); w.Code != 401 {
 		t.Errorf("no identity: %d", w.Code)
 	}
+	if w := post("/mf/v1/investor/orders", fmt.Sprintf(order, "priya-savings"), map[string]string{"X-Difme-Investor": inv}); w.Code != 401 {
+		t.Errorf("investor without account claim: %d", w.Code)
+	}
 	me := map[string]string{"X-Difme-Investor": inv, "X-Difme-Account": "priya-savings"}
 	if w := post("/mf/v1/investor/orders", fmt.Sprintf(order, "someone-else"), me); w.Code != 403 {
 		t.Errorf("another account: %d", w.Code)
