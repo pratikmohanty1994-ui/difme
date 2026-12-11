@@ -1,0 +1,204 @@
+openapi: 3.1.0
+info:
+  title: DIFME bank app accounts facade (rails-worker /bank/v1)
+  version: 0.1.0
+  description: |
+    ADR-035/039. Apache Fineract 1.16.1 has no self-service API, so the bank app reads a customer's own accounts
+    through this facade. It is reached only through the edge gateway (route bank-app on bank.difme.local), which
+    verifies the customer's Keycloak token (client difme-bank-app, group customers) and copies its `difme_account`
+    claim into `X-Difme-Account`, after removing any copy the client sent. Everything answered is scoped to the
+    Fineract client that owns that account: another customer's account, transactions or payee answers 404.
+    Fineract is called with the facade's own identity (Fineract user customer-bank). Money is integer minor units.
+servers: [{ url: https://bank.difme.local }]
+security: [{ bearer: [] }]
+tags:
+  - { name: accounts, description: "The customer's own accounts, balances (difme.balance.v1) and transactions" }
+  - { name: payments, description: Payees and transfers to them }
+paths:
+  /bank/v1/me:
+    get:
+      tags: [accounts]
+      operationId: me
+      summary: The signed-in customer
+      parameters: [{ $ref: "#/components/parameters/Account" }]
+      responses:
+        "200": { description: Customer, content: { application/json: { schema: { $ref: "#/components/schemas/Me" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /bank/v1/accounts:
+    get:
+      tags: [accounts]
+      operationId: accounts
+      summary: The customer's savings (with balances) and loans
+      parameters: [{ $ref: "#/components/parameters/Account" }]
+      responses:
+        "200": { description: Accounts, content: { application/json: { schema: { $ref: "#/components/schemas/Accounts" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /bank/v1/accounts/{accountId}/transactions:
+    get:
+      tags: [accounts]
+      operationId: transactions
+      summary: Transactions of one of the customer's savings accounts (reversals left out)
+      parameters:
+        - { $ref: "#/components/parameters/Account" }
+        - { name: accountId, in: path, required: true, schema: { type: string, pattern: "^[0-9]{1,18}$" } }
+      responses:
+        "200": { description: Transactions, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Txn" } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /bank/v1/payees:
+    get:
+      tags: [payments]
+      operationId: payees
+      summary: The customer's registered payees
+      parameters: [{ $ref: "#/components/parameters/Account" }]
+      responses:
+        "200":
+          description: Payees
+          content: { application/json: { schema: { type: object, required: [payees], properties: { payees: { type: array, items: { $ref: "#/components/schemas/Payee" } } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [payments]
+      operationId: addPayee
+      summary: Register a payee (an existing DIFME customer account) with a per-payee limit
+      description: The limit is capped by the bank (default 1,00,000.00 INR); at most 20 payees; an account is registered once.
+      parameters: [{ $ref: "#/components/parameters/Account" }, { $ref: "#/components/parameters/IdempotencyKeyOptional" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [label, account, limit_minor]
+              properties:
+                label: { type: string, minLength: 1, maxLength: 64 }
+                account: { type: string, pattern: "^[A-Za-z0-9._-]{1,64}$" }
+                limit_minor: { type: integer, minimum: 1 }
+      responses:
+        "201": { description: Registered, content: { application/json: { schema: { $ref: "#/components/schemas/Payee" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /bank/v1/transfers:
+    post:
+      tags: [payments]
+      operationId: transfer
+      summary: Transfer from one of the customer's savings accounts to a registered payee
+      description: Within the payee's limit and the available balance. The Idempotency-Key is scoped to the customer; a retry with the same key is answered from the first booking.
+      parameters: [{ $ref: "#/components/parameters/Account" }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [from_account_id, payee_id, amount_minor]
+              properties:
+                from_account_id: { type: integer, minimum: 1 }
+                payee_id: { type: integer, minimum: 1 }
+                amount_minor: { type: integer, minimum: 1 }
+                note: { type: string, maxLength: 140 }
+      responses:
+        "200": { description: Booked, content: { application/json: { schema: { $ref: "#/components/schemas/Transfer" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+components:
+  securitySchemes:
+    bearer: { type: http, scheme: bearer, description: "Keycloak access token of client difme-bank-app; checked at the edge gateway" }
+  parameters:
+    Account:
+      name: X-Difme-Account
+      in: header
+      required: false
+      description: Set by the edge gateway from the verified token's difme_account claim; a client-sent value is removed. Missing = 401.
+      schema: { type: string, pattern: "^[A-Za-z0-9._-]{1,64}$" }
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema: { type: string, pattern: "^[A-Za-z0-9._:-]{8,128}$" }
+    IdempotencyKeyOptional:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: Accepted; registering the same account twice is refused (422) whatever the key.
+      schema: { type: string, pattern: "^[A-Za-z0-9._:-]{8,128}$" }
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { type: object, required: [error, message], properties: { error: { type: string }, message: { type: string } } }
+  schemas:
+    Me:
+      type: object
+      required: [client_id, display_name, account]
+      properties: { client_id: { type: integer }, display_name: { type: string }, account: { type: string } }
+    Balance:
+      description: difme.balance.v1 (api/jsonschema/difme.balance.v1.json)
+      type: object
+      required: [account_ref, currency, ledger_minor, available_spendable_minor, held_minor, overdraft_headroom_minor, as_of]
+      properties:
+        account_ref: { type: string }
+        currency: { type: string, pattern: "^[A-Z]{3}$" }
+        ledger_minor: { type: integer }
+        available_spendable_minor: { type: integer, minimum: 0 }
+        held_minor: { type: integer, minimum: 0 }
+        overdraft_headroom_minor: { type: integer, minimum: 0 }
+        as_of: { type: string, format: date-time }
+    Savings:
+      type: object
+      required: [id, account_no, product, currency, active, balance]
+      properties:
+        id: { type: integer }
+        account_no: { type: string }
+        product: { type: string }
+        currency: { type: string }
+        active: { type: boolean }
+        balance: { $ref: "#/components/schemas/Balance" }
+    Loan:
+      type: object
+      required: [id, account_no, product, currency, active, principal_minor, outstanding_minor]
+      properties:
+        id: { type: integer }
+        account_no: { type: string }
+        product: { type: string }
+        currency: { type: string }
+        active: { type: boolean }
+        principal_minor: { type: integer }
+        outstanding_minor: { type: integer }
+    Accounts:
+      type: object
+      required: [savings, loans]
+      properties:
+        savings: { type: array, items: { $ref: "#/components/schemas/Savings" } }
+        loans: { type: array, items: { $ref: "#/components/schemas/Loan" } }
+    Txn:
+      type: object
+      required: [id, date, type, amount_minor, running_balance_minor, description]
+      properties:
+        id: { type: integer }
+        date: { type: string, format: date }
+        type: { enum: [deposit, withdrawal, transfer-in, transfer-out] }
+        amount_minor: { type: integer }
+        running_balance_minor: { type: integer }
+        description: { type: string }
+    Payee:
+      type: object
+      required: [id, label, account, limit_minor]
+      properties: { id: { type: integer }, label: { type: string }, account: { type: string }, limit_minor: { type: integer } }
+    Transfer:
+      type: object
+      required: [transfer_id, from_account_id, payee_id, amount_minor]
+      properties: { transfer_id: { type: integer }, from_account_id: { type: integer }, payee_id: { type: integer }, amount_minor: { type: integer } }

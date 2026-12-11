@@ -69,7 +69,7 @@ async fn forward(base: &reqwest::Url, client: &reqwest::Client, method: &str, pa
 
 /// The bank APIs the wallet window may reach through the gateway (ADR-039).
 const BANK_PREFIXES: [&str; 10] = [
-    "/fineract-provider/api/v1/self/", "/v1/mandates/", "/v1/ovse/", "/v1/tasks/", "/oid4vci/", "/.well-known/", "/status/", "/uidai-sandbox/",
+    "/bank/v1/", "/v1/mandates/", "/v1/ovse/", "/v1/tasks/", "/oid4vci/", "/.well-known/", "/status/", "/uidai-sandbox/",
     "/mf/v1/", "/rta/v1/",
 ];
 
@@ -439,13 +439,13 @@ mod tests {
 
     #[test]
     fn only_bank_paths_are_forwarded() {
-        for ok in ["/fineract-provider/api/v1/self/clients", "/v1/mandates/open", "/v1/ovse/presentations", "/v1/tasks", "/v1/tasks/1",
+        for ok in ["/bank/v1/accounts", "/bank/v1/accounts/11/transactions", "/v1/mandates/open", "/v1/ovse/presentations", "/v1/tasks", "/v1/tasks/1",
                    "/oid4vci/token", "/.well-known/openid-credential-issuer", "/status/2", "/uidai-sandbox/v1/credentials",
                    "/mf/v1/schemes", "/mf/v1/orders", "/rta/v1/folios/F1"] {
             assert!(bank_path(ok).is_ok(), "{ok}");
         }
         for bad in ["/v1/mandatesX", "/v1/exchange/x", "/v1/issuer/offers", "/v1/esign/response", "/v1/mandates/../issuer/offers",
-                    "/fineract-provider/api/v1/clients", "//evil/v1/mandates/", "/v1/tasks?x#y", "/q/health/ready"] {
+                    "/fineract-provider/api/v1/self/clients", "/bank/v1/../../q/health", "/bankX/v1/me", "//evil/v1/mandates/", "/v1/tasks?x#y", "/q/health/ready"] {
             assert!(bank_path(bad).is_err(), "{bad}");
         }
     }

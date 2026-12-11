@@ -93,6 +93,7 @@ spec: { selector: { app: fineract }, ports: [{ name: http, port: 8080 }] }
 # Keycloak as client fineract-admin, whose token says fineract_user=mifos (Fineract's admin user).
 #   ph-ee-ams: role "Payment hub" (interoperation API, savings and client reads; the permission list is in the script)
 #   rails-worker: role "Account opening" (open clients/savings accounts, interop identifiers; no money movement)
+#   customer-bank: role "Customer bank" (a customer's own accounts, payees, transfers to them; datatable difme_payee)
 apiVersion: batch/v1
 kind: Job
 metadata: { name: fineract-service-users, annotations: { argocd.argoproj.io/hook: PostSync, argocd.argoproj.io/hook-delete-policy: BeforeHookCreation } }
@@ -158,6 +159,19 @@ spec:
                 READ_CLIENT CREATE_CLIENT ACTIVATE_CLIENT READ_SAVINGSACCOUNT CREATE_SAVINGSACCOUNT APPROVE_SAVINGSACCOUNT ACTIVATE_SAVINGSACCOUNT \
                 READ_SAVINGSPRODUCT CREATE_SAVINGSPRODUCT READ_INTERID CREATE_INTERID READ_OFFICE)
               user rails-worker "$opener"
+              # customer-bank (rails-worker /bank/v1, the bank app's accounts facade; Fineract 1.16.1 has no self-service
+              # API): reads the signed-in customer's client, savings and loans, keeps their payees in a multi-row client
+              # datatable, and transfers to a registered payee. The datatable is made here (admin), so the facade
+              # needs no schema rights; its row permissions exist only once it does.
+              if ! api "$FINERACT/api/v1/datatables/difme_payee" >/dev/null 2>&1; then
+                api -X POST "$FINERACT/api/v1/datatables" -d '{"datatableName":"difme_payee","apptableName":"m_client","multiRow":true,"columns":[
+              {"name":"label","type":"String","length":64,"mandatory":true},{"name":"account_name","type":"String","length":64,"mandatory":true},
+              {"name":"limit_minor","type":"String","length":20,"mandatory":true}]}' >/dev/null && echo "datatable difme_payee created"
+              fi
+              cbank=$(role "Customer bank" "DIFME customer bank facade: a customer's own accounts, payees and transfers to them" \
+                READ_CLIENT READ_SAVINGSACCOUNT READ_LOAN READ_ACCOUNTTRANSFER CREATE_ACCOUNTTRANSFER \
+                READ_difme_payee CREATE_difme_payee)
+              user customer-bank "$cbank"
               # also the daily portfolio run (ADR-025): reads the book and repayments, posts provision and co-lending journals
               lo=$(role "Loan origination" "DIFME loan origination workflows and the portfolio run: term loans, provision and co-lending journals" \
                 READ_LOAN CREATE_LOAN APPROVE_LOAN DISBURSE_LOAN READ_CLIENT READ_LOANPRODUCT READ_GLACCOUNT READ_JOURNALENTRY CREATE_JOURNALENTRY \

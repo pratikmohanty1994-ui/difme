@@ -25,7 +25,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * own. Money moves as account transfers carrying an {@code Idempotency-Key}: a retried posting is answered from
  * Fineract's record of the first one, never booked twice.
  */
-public final class Fineract {
+public final class Fineract implements CustomerBank.Cbs {
     /** The payer's account can't cover the amount (Fineract domain rule); retrying won't help. */
     public static final class Insufficient extends RuntimeException {
         public Insufficient(String m) { super(m); }
@@ -148,12 +148,7 @@ public final class Fineract {
     /** Moves money between two named accounts; idempotencyKey makes retries safe. Returns Fineract's transfer id. */
     public long transfer(String idempotencyKey, String from, String to, long amountMinor, String note) {
         if (amountMinor <= 0) throw new Rejected("amount must be positive");
-        Account f = account(from), t = account(to);
-        ObjectNode b = dated();
-        b.put("fromOfficeId", f.officeId()).put("fromClientId", f.clientId()).put("fromAccountType", 2).put("fromAccountId", f.id())
-                .put("toOfficeId", t.officeId()).put("toClientId", t.clientId()).put("toAccountType", 2).put("toAccountId", t.id())
-                .put("transferAmount", toMajor(amountMinor)).put("transferDate", today()).put("transferDescription", note);
-        return post("api/v1/accounttransfers", b, idempotencyKey).path("resourceId").asLong();
+        return transfer(idempotencyKey, account(from), account(to), amountMinor, note);
     }
 
     /** Money arriving from outside DIFME's books (a bank transfer in): a deposit, idempotent by key. */
@@ -163,6 +158,56 @@ public final class Fineract {
         b.put("transactionDate", today()).put("transactionAmount", toMajor(amountMinor)).put("paymentTypeId", paymentType()).put("note", note);
         return post("api/v1/savingsaccounts/" + account(to).id() + "/transactions?command=deposit", b, idempotencyKey)
                 .path("resourceId").asLong();
+    }
+
+    // ── the customer's own view (CustomerBank, the bank app's accounts facade) ──────────────────────────────────────
+
+    /** The named account if it exists; never opens one (a read must not create a customer). */
+    @Override
+    public Account existing(String name) {
+        Account known = accounts.get(name);
+        if (known != null) return known;
+        JsonNode a = get("api/v1/savingsaccounts/external-id/" + enc(name));
+        return a == null ? null : new Account(a.path("id").asLong(), a.path("clientId").asLong(), officeOf(a), name, 0);
+    }
+
+    @Override
+    public JsonNode client(long clientId) { return get("api/v1/clients/" + clientId); }
+
+    @Override
+    public JsonNode clientAccounts(long clientId) { return get("api/v1/clients/" + clientId + "/accounts"); }
+
+    @Override
+    public JsonNode savings(long accountId, boolean transactions) {
+        return get("api/v1/savingsaccounts/" + accountId + (transactions ? "?associations=transactions" : ""));
+    }
+
+    /** The customer's payees: rows of the multi-row client datatable difme_payee (made by the provisioning Job). */
+    static final String PAYEES = "difme_payee";
+
+    @Override
+    public JsonNode payees(long clientId) {
+        JsonNode rows = get("api/v1/datatables/" + PAYEES + "/" + clientId);
+        return rows == null ? JSON.createArrayNode() : rows;
+    }
+
+    @Override
+    public long addPayee(long clientId, String label, String accountName, long limitMinor) {
+        ObjectNode b = JSON.createObjectNode();
+        b.put("label", label).put("account_name", accountName).put("limit_minor", Long.toString(limitMinor)).put("locale", "en");
+        JsonNode r = post("api/v1/datatables/" + PAYEES + "/" + clientId, b, null);
+        return r.path("resourceIdentifier").asLong(r.path("resourceId").asLong());
+    }
+
+    /** A transfer between two accounts already resolved (the facade checked ownership); idempotent by key. */
+    @Override
+    public long transfer(String idempotencyKey, Account f, Account t, long amountMinor, String note) {
+        if (amountMinor <= 0) throw new Rejected("amount must be positive");
+        ObjectNode b = dated();
+        b.put("fromOfficeId", f.officeId()).put("fromClientId", f.clientId()).put("fromAccountType", 2).put("fromAccountId", f.id())
+                .put("toOfficeId", t.officeId()).put("toClientId", t.clientId()).put("toAccountType", 2).put("toAccountId", t.id())
+                .put("transferAmount", toMajor(amountMinor)).put("transferDate", today()).put("transferDescription", note);
+        return post("api/v1/accounttransfers", b, idempotencyKey).path("resourceId").asLong();
     }
 
     // ── opening accounts ────────────────────────────────────────────────────────────────────────────────────────────

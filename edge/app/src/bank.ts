@@ -1,5 +1,5 @@
-// Mobile banking for the edge app: the customer's accounts, transfers and loans (shaped on the Apache Fineract
-// self-service API, /fineract-provider/api/v1/self/...), plus DIFME's delegation flows (ADR-034, ADR-038): ask the
+// Mobile banking for the edge app: the customer's accounts, transfers and loans (the bank's accounts facade,
+// /bank/v1, over Apache Fineract), plus DIFME's delegation flows (ADR-034, ADR-038): ask the
 // platform, review and sign mandates on the trusted surface, kill switch.
 //
 // Until the gateway forwards these calls (vc-mandate-svc is Phase 1 work), a deterministic simulation answers.
@@ -129,35 +129,13 @@ export interface BankApi {
   fundTask(draftId: string, ev: SurfaceEvent): Promise<{ taskId: string; state: "FUNDED"; locked: Minor }>;
 }
 
-// ---- Fineract self-service mapping (used by the gateway client; kept here so its shape is tested) -------------
+// ---- Amounts ---------------------------------------------------------------------------------------------------
 
-/** Fineract returns dates as [yyyy, m, d]. */
-export function fineractDate(d: [number, number, number]): string {
-  return `${d[0]}-${String(d[1]).padStart(2, "0")}-${String(d[2]).padStart(2, "0")}`;
-}
-
-/** Fineract amounts are decimals in major units; DIFME holds integer minor units. */
+/** A decimal amount in major units to DIFME's integer minor units. */
 export function toMinor(major: number | string): Minor {
   const [i, f = ""] = String(major).split(".");
   const sign = i.startsWith("-") ? -1 : 1;
   return sign * (Math.abs(Number(i)) * 100 + Number((f + "00").slice(0, 2)));
-}
-
-interface FineractSavings { id: number; accountNo: string; productName: string; status: { active: boolean }; accountBalance?: number; currency: { code: string } }
-export function fromFineractSavings(a: FineractSavings): SavingsAccount {
-  return { id: a.id, accountNo: a.accountNo, productName: a.productName, balance: toMinor(a.accountBalance ?? 0), currency: a.currency.code, active: a.status.active };
-}
-
-/** Body of POST /self/accounttransfers?type=tpt (third-party transfer to a registered beneficiary). */
-export function tptTransferBody(from: { officeId: number; clientId: number; accountId: number }, to: { officeId: number; clientId: number; accountId: number }, amount: Minor, note: string, today: string) {
-  const [y, m, d] = today.split("-").map(Number);
-  const months = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
-  return {
-    fromOfficeId: from.officeId, fromClientId: from.clientId, fromAccountType: 2, fromAccountId: from.accountId,
-    toOfficeId: to.officeId, toClientId: to.clientId, toAccountType: 2, toAccountId: to.accountId,
-    dateFormat: "dd MMMM yyyy", locale: "en", transferDate: `${String(d).padStart(2, "0")} ${months[m - 1]} ${y}`,
-    transferAmount: (amount / 100).toFixed(2), transferDescription: note,
-  };
 }
 
 // ---- The front door's capability check (ADR-038 §1) -----------------------------------------------------------

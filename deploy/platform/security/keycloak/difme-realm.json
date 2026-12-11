@@ -260,6 +260,38 @@
       ]
     },
     {
+      "clientId": "customer-bank",
+      "name": "customer-bank",
+      "description": "DIFME customer bank facade (rails-worker /bank/v1, the bank app's accounts): calls Fineract as Fineract user customer-bank (reads a signed-in customer's own accounts, their payees, transfers to registered payees)",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${CUSTOMER_BANK_CLIENT_SECRET}",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "protocol": "openid-connect",
+      "attributes": {
+        "access.token.lifespan": "900"
+      },
+      "protocolMappers": [
+        {
+          "name": "fineract_user",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-hardcoded-claim-mapper",
+          "config": {
+            "claim.name": "fineract_user",
+            "claim.value": "customer-bank",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
       "clientId": "loan-origination",
       "name": "loan-origination",
       "description": "Loan origination workflows (saga-orchestrator): book and disburse loans in Fineract as Fineract user loan-origination",

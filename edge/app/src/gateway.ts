@@ -1,13 +1,14 @@
 // The bank app against the real platform, through the shell (src-tauri `bank_call`, `bank_login`): accounts, loans,
-// transactions, beneficiaries and transfers come from Apache Fineract's self-service API behind the edge gateway
-// (route bank-app on bank.difme.local, which checks the customer's token). The shell holds the token; the page never
-// sees it. Delegation (ask, mandates, task funding) keeps answering from the given fallback until those flows are routed
-// for customers, and the fallback labels what it returns `simulated`.
+// transactions, payees and transfers come from the bank's accounts facade (rails-worker /bank/v1, api/openapi/
+// bank.openapi.yaml) behind the edge gateway (route bank-app on bank.difme.local, which checks the customer's token and
+// passes only the token's account on). The shell holds the token; the page never sees it. Delegation (ask, mandates,
+// task funding) keeps answering from the given fallback until those flows are routed for customers, and the fallback
+// labels what it returns `simulated`.
 import { invoke } from "@tauri-apps/api/core";
-import { fineractDate, fromFineractSavings, toMinor, tptTransferBody, type BankApi, type Beneficiary, type LoanAccount, type Txn } from "./bank";
+import type { BankApi, Beneficiary, LoanAccount, SavingsAccount, Txn } from "./bank";
 import type { BankCall } from "./invest";
 
-const SELF = "/fineract-provider/api/v1/self";
+const BANK = "/bank/v1";
 
 /** bank_call through the shell; the body goes as JSON text. */
 export const shellCall: BankCall = (method, path, body, idempotencyKey) =>
@@ -18,65 +19,51 @@ export const bankLogout = () => invoke<void>("bank_logout");
 
 async function get<T>(call: BankCall, path: string): Promise<T> {
   const r = await call("GET", path);
-  if (r.status !== 200) throw new Error(r.status === 401 ? "signed out: sign in again" : `bank: HTTP ${r.status}`);
+  if (r.status !== 200) throw new Error(r.status === 401 ? "signed out: sign in again" : r.status === 404 ? "no customer record for this sign-in" : `bank: HTTP ${r.status}`);
   return JSON.parse(r.body) as T;
 }
 
-interface Client { id: number; displayName: string; officeId: number }
-interface Accounts {
-  savingsAccounts?: Parameters<typeof fromFineractSavings>[0][];
-  loanAccounts?: { id: number; accountNo: string; productName: string; originalLoan?: number; loanBalance?: number; currency: { code: string } }[];
-}
-interface FTxn { id: number; date: [number, number, number]; transactionType: { deposit?: boolean; withdrawal?: boolean; value?: string }; amount: number; runningBalance?: number }
-interface FBeneficiary { id: number; name: string; accountNumber: string; officeName: string; transferLimit?: number }
-interface Option { accountId: number; accountNo: string; clientId: number; officeId: number }
+/** difme.balance.v1 as the facade returns it. */
+interface Balance { account_ref: string; currency: string; ledger_minor: number; available_spendable_minor: number; held_minor: number; overdraft_headroom_minor: number; as_of: string }
+interface BSavings { id: number; account_no: string; product: string; currency: string; active: boolean; balance: Balance }
+interface BLoan { id: number; account_no: string; product: string; currency: string; active: boolean; principal_minor: number; outstanding_minor: number }
+interface BTxn { id: number; date: string; type: Txn["type"]; amount_minor: number; running_balance_minor: number; description: string }
+interface BPayee { id: number; label: string; account: string; limit_minor: number }
 
-export function fromFineractTxn(t: FTxn): Txn {
-  const out = !!t.transactionType.withdrawal;
-  return { id: t.id, date: fineractDate(t.date), type: out ? "withdrawal" : "deposit", amount: toMinor(t.amount), runningBalance: toMinor(t.runningBalance ?? 0), description: t.transactionType.value ?? (out ? "Withdrawal" : "Deposit") };
+export function fromBankSavings(a: BSavings): SavingsAccount {
+  // the app shows what the customer can spend; the ledger, holds and overdraft stay in the balance model
+  return { id: a.id, accountNo: a.account_no, productName: a.product, balance: a.balance.available_spendable_minor, currency: a.currency, active: a.active };
 }
 
-export function fromFineractLoan(l: NonNullable<Accounts["loanAccounts"]>[number]): LoanAccount {
-  // the self-service account summary has no schedule; the next instalment shows once the loan detail is read
-  return { id: l.id, accountNo: l.accountNo, productName: l.productName, principal: toMinor(l.originalLoan ?? 0), outstanding: toMinor(l.loanBalance ?? 0), nextDueDate: "", nextDue: 0, currency: l.currency.code };
+export function fromBankLoan(l: BLoan): LoanAccount {
+  // the account summary has no schedule; the next instalment shows once the loan detail is read
+  return { id: l.id, accountNo: l.account_no, productName: l.product, principal: l.principal_minor, outstanding: l.outstanding_minor, nextDueDate: "", nextDue: 0, currency: l.currency };
+}
+
+export function fromBankTxn(t: BTxn): Txn {
+  return { id: t.id, date: t.date, type: t.type, amount: t.amount_minor, runningBalance: t.running_balance_minor, description: t.description };
 }
 
 export function gatewayBank(call: BankCall, delegation: BankApi, today = () => new Date().toISOString().slice(0, 10)): BankApi {
-  let me: Client | null = null;
-  const client = async (): Promise<Client> => {
-    if (!me) {
-      const c = (await get<{ pageItems: Client[] }>(call, `${SELF}/clients`)).pageItems[0];
-      if (!c) throw new Error("no customer record for this sign-in");
-      me = c;
-    }
-    return me;
-  };
-  const accounts = async () => get<Accounts>(call, `${SELF}/clients/${(await client()).id}/accounts`);
+  const accounts = () => get<{ savings: BSavings[]; loans: BLoan[] }>(call, `${BANK}/accounts`);
   return {
     ...delegation,
     profile: async () => {
-      const c = await client();
-      return { name: c.displayName, clientId: c.id, kyc: "", simulated: false };
+      const me = await get<{ client_id: number; display_name: string }>(call, `${BANK}/me`);
+      return { name: me.display_name, clientId: me.client_id, kyc: "", simulated: false };
     },
-    savings: async () => (await accounts()).savingsAccounts?.map(fromFineractSavings) ?? [],
-    loans: async () => (await accounts()).loanAccounts?.map(fromFineractLoan) ?? [],
-    transactions: async (id) => ((await get<{ transactions?: FTxn[] }>(call, `${SELF}/savingsaccounts/${id}?associations=transactions`)).transactions ?? []).map(fromFineractTxn),
+    savings: async () => (await accounts()).savings.map(fromBankSavings),
+    loans: async () => (await accounts()).loans.map(fromBankLoan),
+    transactions: async (id) => (await get<BTxn[]>(call, `${BANK}/accounts/${id}/transactions`)).map(fromBankTxn),
     beneficiaries: async () =>
-      (await get<FBeneficiary[]>(call, `${SELF}/beneficiaries/tpt`)).map((b): Beneficiary => ({ id: b.id, name: b.name, accountNo: b.accountNumber, bank: b.officeName, transferLimit: toMinor(b.transferLimit ?? 0) })),
+      (await get<{ payees: BPayee[] }>(call, `${BANK}/payees`)).payees.map((p): Beneficiary => ({ id: p.id, name: p.label, accountNo: p.account, bank: "DIFME Bank", transferLimit: p.limit_minor })),
     transfer: async (fromId, benId, amount, note) => {
-      const [bens, tpl, c] = await Promise.all([
-        get<FBeneficiary[]>(call, `${SELF}/beneficiaries/tpt`),
-        get<{ fromAccountOptions: Option[]; toAccountOptions: Option[] }>(call, `${SELF}/accounttransfers/template?type=tpt`),
-        client(),
-      ]);
-      const b = bens.find((x) => x.id === benId);
-      const to = b && tpl.toAccountOptions.find((o) => o.accountNo === b.accountNumber);
-      const from = tpl.fromAccountOptions.find((o) => o.accountId === fromId);
-      if (!b || !to || !from) throw new Error("choose an account and a beneficiary");
-      const body = tptTransferBody({ officeId: from.officeId, clientId: c.id, accountId: fromId }, to, amount, note, today());
-      const r = await call("POST", `${SELF}/accounttransfers?type=tpt`, body, `tpt-${fromId}-${benId}-${amount}-${Date.now()}`);
-      if (r.status !== 200) throw new Error(JSON.parse(r.body || "{}").defaultUserMessage ?? `transfer refused (HTTP ${r.status})`);
-      return { id: JSON.parse(r.body).resourceId ?? 0, date: today(), type: "transfer-out", amount, runningBalance: 0, description: `To ${b.name}${note.trim() ? `: ${note.trim()}` : ""}` };
+      const key = `tpt-${fromId}-${benId}-${amount}-${Date.now()}`;
+      const r = await call("POST", `${BANK}/transfers`, { from_account_id: fromId, payee_id: benId, amount_minor: amount, note }, key);
+      if (r.status !== 200) throw new Error(JSON.parse(r.body || "{}").message ?? `transfer refused (HTTP ${r.status})`);
+      const t = JSON.parse(r.body) as { transfer_id: number };
+      const payee = (await get<{ payees: BPayee[] }>(call, `${BANK}/payees`)).payees.find((p) => p.id === benId);
+      return { id: t.transfer_id, date: today(), type: "transfer-out", amount, runningBalance: 0, description: `To ${payee?.label ?? "payee"}${note.trim() ? `: ${note.trim()}` : ""}` };
     },
   };
 }

@@ -352,11 +352,12 @@ spec:
       - action: Allow
         principal: { jwt: { provider: keycloak, claims: [{ name: groups, valueType: StringArray, values: ["ops"] }] } }
 ---
-# The customer's bank app (ADR-034/035/039, edge/app): Fineract's self-service API (accounts, transactions, transfers
-# to beneficiaries) and the investor's side of the MF vertical (mf-sim: catalogue, own orders, bounds, SIPs, folios).
-# Customers sign in with Keycloak (client difme-bank-app, group customers). The edge copies the token's subject and
-# account claim into X-Difme-Investor / X-Difme-Account; mf-sim (MF_REQUIRE_IDENTITY) trusts only those, so a body
-# cannot name another investor's account. Fineract maps the token's user to its self-service user itself.
+# The customer's bank app (ADR-034/035/039, edge/app): the accounts facade (rails-worker /bank/v1: own accounts,
+# transactions, payees, transfers to payees; Fineract 1.16.1 has no self-service API) and the investor's side of the
+# MF vertical (mf-sim: catalogue, own orders, bounds, SIPs, folios). Customers sign in with Keycloak (client
+# difme-bank-app, group customers). The edge copies the token's subject and account claim into X-Difme-Investor /
+# X-Difme-Account; the facade and mf-sim (MF_REQUIRE_IDENTITY) trust only those, so a body cannot name another
+# customer's account.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata: { name: bank-app, namespace: ingress-system }
@@ -365,8 +366,8 @@ spec:
   hostnames: [bank.difme.local]
   rules:
     - matches:
-        - { path: { type: PathPrefix, value: /fineract-provider/api/v1/self/ } }
-      backendRefs: [{ name: fineract, namespace: rails, port: 8080 }]
+        - { path: { type: PathPrefix, value: /bank/v1/ } }
+      backendRefs: [{ name: rails-worker, namespace: rails, port: 8091 }]
     - matches:
         - { path: { type: Exact, value: /mf/v1/schemes }, method: GET }
         - { path: { type: RegularExpression, value: "^/mf/v1/schemes/[A-Z0-9-]{1,32}/sid$" }, method: GET }   # the SID the investor reads
@@ -402,4 +403,4 @@ kind: ReferenceGrant
 metadata: { name: allow-ingress-system, namespace: rails }
 spec:
   from: [{ group: gateway.networking.k8s.io, kind: HTTPRoute, namespace: ingress-system }]
-  to: [{ group: "", kind: Service, name: card-issuer }, { group: "", kind: Service, name: fineract }]   # fineract: the bank app's self-service API
+  to: [{ group: "", kind: Service, name: card-issuer }, { group: "", kind: Service, name: rails-worker }]   # rails-worker: the bank app's accounts facade

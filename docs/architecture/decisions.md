@@ -2035,8 +2035,38 @@ Issuance 1.0* (Final, 16 September 2025).
   planned. The fix is a DIFME customer facade: it maps the token to the customer's own Fineract client and accounts and
   calls Fineract with its own staff credentials. The owner decides that design.
 
+**Customer accounts facade (owner 2026-12-11, built 2026-12-11).** The owner approved the facade in the ADR-035…040 plan.
+- It is served by `rails-worker` at `/bank/v1` (`CustomerBank`, `BankResource`; contract `api/openapi/bank.openapi.yaml`):
+  `me`, `accounts`, `accounts/{id}/transactions`, `payees` and `transfers`. It lives in the worker, not in a new
+  service, because the worker already holds the Fineract client, and the cluster runner has no memory to spare.
+- *Identity.* The edge route `bank-app` checks the customer's token and copies its `difme_account` claim into
+  `X-Difme-Account`, after removing any copy the client sent. That name is the external id of the customer's savings
+  account, and its Fineract client is the customer. Settlement accounts are nobody's login.
+- *Scoping.* Another customer's account, transactions or payee answers 404, never 403, so ids cannot be probed.
+- *Mesh.* Only the gateway's namespace may call the worker's `/bank/v1` paths. The rule is enforced at the rails
+  waypoint, and ztunnel admits the port only from the waypoint and vmagent.
+- *Least privilege.* The facade uses its own Keycloak client `customer-bank`, mapped to Fineract user `customer-bank`
+  with role "Customer bank": reads of clients, savings and loans, account transfers, and rows of the payee datatable.
+  It does not reuse the account-opening worker's identity, which moves no money.
+- *Payees.* They are kept in Fineract, in the multi-row client datatable `difme_payee` (label, account, limit). The
+  provisioning Job creates the datatable, so the facade needs no schema rights. Rules:
+  - a payee is an existing customer account, registered once;
+  - at most 20 payees;
+  - each payee's limit is capped by the bank (default 1,00,000.00 INR).
+  The cap, the count and any cooling period are DIFME's choices, not regulatory figures.
+- *Transfers.* A transfer goes from one of the customer's savings accounts to a registered payee, within the payee's
+  limit and the available balance. The `Idempotency-Key` is scoped to the customer, and Fineract answers a retry from
+  the first booking.
+- *Balances.* Balances use the canonical `difme.balance.v1` (`api/jsonschema`): ledger, available-to-spend, held, and
+  overdraft headroom, in minor units. Workstream C (ADR-040) uses the same model.
+- *Bank app.* The app's gateway mode calls `/bank/v1`; the shell's allow-list replaces the Fineract self-service prefix.
+- *Checks.* Unit tests: `CustomerBankTest` (6) and the Vitest gateway tests. On the cluster, `ci/bank-check.py`
+  (rails profile, informational until it has passed) covers:
+  - two fresh customers, with cross-customer reads giving 404;
+  - payee rules, transfer limits and idempotency;
+  - the edge refusing a forged identity header without a token.
+
 **Open.**
-- The customer accounts facade (above), replacing Fineract self-service.
 - The customer's own KYC view is the `BankAccountVC`; `/v1/kyc` is routed for staff only.
 - The bank sign-in is a demo password grant; the next step is authorization code with PKCE (ADR-039).
 - Not built from §1: `AccountOpenMandate` product matching and the Form.io application.

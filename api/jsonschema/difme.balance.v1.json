@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.difme.local/difme.balance.v1.json",
+  "title": "Account balance (ADR-040 §1, ADR-035)",
+  "description": "One balance model in integer minor units for every account source (Fineract through the bank app's accounts facade, the open-finance gateway, the simulators). The field names are DIFME's own. available_spendable_minor = max(0, available) + overdraft_headroom_minor, where available is the CBS's available balance (ledger less holds when the CBS gives none).",
+  "type": "object",
+  "required": ["account_ref", "currency", "ledger_minor", "available_spendable_minor", "held_minor", "overdraft_headroom_minor", "as_of"],
+  "additionalProperties": false,
+  "properties": {
+    "account_ref": { "type": "string", "minLength": 1, "maxLength": 64, "description": "the institution's account number; never an identity number" },
+    "currency": { "$ref": "defs.v1.json#/$defs/currency" },
+    "ledger_minor": { "type": "integer", "description": "booked balance; negative only on an overdrawn account" },
+    "available_spendable_minor": { "$ref": "defs.v1.json#/$defs/minor" },
+    "held_minor": { "$ref": "defs.v1.json#/$defs/minor", "description": "amounts on hold (card holds, blocks)" },
+    "overdraft_headroom_minor": { "$ref": "defs.v1.json#/$defs/minor" },
+    "as_of": { "type": "string", "format": "date-time" }
+  }
+}

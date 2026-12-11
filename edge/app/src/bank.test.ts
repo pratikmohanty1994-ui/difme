@@ -1,22 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { fineractDate, fromFineractSavings, parseAmount, simulatedBank, surfaceEvent, toMinor, tptTransferBody } from "./bank";
+import { parseAmount, simulatedBank, surfaceEvent, toMinor } from "./bank";
 
-describe("Fineract self-service mapping", () => {
+describe("amounts", () => {
   it("keeps money in integer minor units", () => {
     expect(toMinor(84250.5)).toBe(8_425_050);
     expect(toMinor("0.07")).toBe(7);
     expect(toMinor("-12.3")).toBe(-1230);
     expect(parseAmount("1,500.50")).toBe(150_050);
     expect(parseAmount("1.234")).toBeNaN();
-  });
-  it("maps savings accounts and dates", () => {
-    expect(fineractDate([2026, 3, 9])).toBe("2026-03-09");
-    expect(fromFineractSavings({ id: 7, accountNo: "000000007", productName: "S", status: { active: true }, accountBalance: 12.5, currency: { code: "INR" } }))
-      .toEqual({ id: 7, accountNo: "000000007", productName: "S", balance: 1250, currency: "INR", active: true });
-  });
-  it("builds the third-party transfer body", () => {
-    const b = tptTransferBody({ officeId: 1, clientId: 1, accountId: 101 }, { officeId: 1, clientId: 9, accountId: 377 }, 150_050, "rent", "2026-12-06");
-    expect(b).toMatchObject({ fromAccountType: 2, toAccountType: 2, transferAmount: "1500.50", transferDate: "06 December 2026", dateFormat: "dd MMMM yyyy", locale: "en" });
   });
 });
 

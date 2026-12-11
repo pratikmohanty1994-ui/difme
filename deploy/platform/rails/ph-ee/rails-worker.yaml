@@ -2,7 +2,9 @@
 #   DifmeCardCheckout / DifmeCardRefund: the PSP side of card checkout, through Hyperswitch (fraud check on Tazama);
 #   DifmeOpenAccount: accounts opened in Fineract on first use, with their ACCOUNT_ID (was the interim hub's job).
 # The flows carry only a card reference ("*" or a partner node); the card details live here, next to the PSP call, in
-# Secret rails-worker-cards (dev-secrets.sh; scheme-sim's seeded test cards in dev). No Service: it only calls out.
+# Secret rails-worker-cards (dev-secrets.sh; scheme-sim's seeded test cards in dev).
+# It also serves the bank app's accounts facade (/bank/v1, CustomerBank; Fineract 1.16.1 has no self-service API):
+# reached only from the edge gateway (route bank-app), as its own Fineract user customer-bank.
 # Checkout: authorise (hyperswitch-charge), fraud check on Tazama (tazama-check), capture or cancel; refund separately.
 apiVersion: v1
 kind: ServiceAccount
@@ -37,6 +39,10 @@ spec:
             # superuser client fineract-admin).
             - { name: FINERACT_CLIENT_ID, valueFrom: { secretKeyRef: { name: rails-worker-oauth, key: client-id } } }
             - { name: FINERACT_CLIENT_SECRET, valueFrom: { secretKeyRef: { name: rails-worker-oauth, key: client-secret } } }
+            # The bank app's accounts facade (/bank/v1): its own Keycloak client -> Fineract user customer-bank, role
+            # "Customer bank" (a customer's own accounts, payees, transfers to them).
+            - { name: BANK_FINERACT_CLIENT_ID, valueFrom: { secretKeyRef: { name: customer-bank-oauth, key: client-id, optional: true } } }
+            - { name: BANK_FINERACT_CLIENT_SECRET, valueFrom: { secretKeyRef: { name: customer-bank-oauth, key: client-secret, optional: true } } }
             # Fraud check before capture on Tazama (fraud profile, ADR-023), as the interim hub did: no alert -> capture,
             # alert -> hold for review, interdiction -> cancel the authorisation. No verdict within the budget -> review
             # (fail closed). Without the fraud profile the check answers "no verdict" and payments are held: set
@@ -54,3 +60,38 @@ spec:
           volumeMounts: [{ name: tmp, mountPath: /tmp }]
           resources: { requests: { cpu: 25m, memory: 160Mi }, limits: { memory: 320Mi } }
       volumes: [{ name: tmp, emptyDir: { sizeLimit: 64Mi } }]
+---
+# The facade's callers: the edge gateway only, and only /bank/v1 (L7 rules, so enforced at the rails waypoint). The
+# gateway sets X-Difme-Account from the verified token and removes any client-sent copy (ADR-035), which is why no
+# other caller may reach this port: a direct caller could name any account.
+apiVersion: v1
+kind: Service
+metadata: { name: rails-worker, labels: { istio.io/use-waypoint: rails-waypoint } }
+spec:
+  selector: { app: rails-worker }
+  ports: [{ name: http, port: 8091 }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: rails-worker-callers }
+spec:
+  targetRefs: [{ kind: Service, group: "", name: rails-worker }]
+  action: ALLOW
+  rules:
+    - from: [{ source: { namespaces: ["ingress-system"] } }]
+      to:
+        - operation: { methods: ["GET"], paths: ["/bank/v1/me", "/bank/v1/accounts", "/bank/v1/accounts/*/transactions", "/bank/v1/payees"] }
+        - operation: { methods: ["POST"], paths: ["/bank/v1/payees", "/bank/v1/transfers"] }
+---
+# ztunnel on the worker's pods (L4): the API port only through the waypoint, metrics from vmagent's namespace
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: rails-worker-pods }
+spec:
+  selector: { matchLabels: { app: rails-worker } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/rails/sa/rails-waypoint"] } }]
+      to: [{ operation: { ports: ["8091"] } }]
+    - from: [{ source: { namespaces: [observability] } }]
+      to: [{ operation: { ports: ["8091"] } }]
