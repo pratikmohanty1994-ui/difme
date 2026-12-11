@@ -347,6 +347,15 @@ paths:
       responses:
         "200": { description: Deleted, content: { application/json: { schema: { $ref: "#/components/schemas/DeletionReceipt" } } } }
         "404": { $ref: "#/components/responses/Problem" }
+  /v1/ovse/consents/{receiptId}/deletion:
+    get:
+      tags: [ovse]
+      operationId: getDeletionReceipt
+      summary: The signed deletion receipt of a consent that was withdrawn or deleted when its retention ended (ADR-034 §9)
+      parameters: [{ name: receiptId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }]
+      responses:
+        "200": { description: Deletion receipt, content: { application/json: { schema: { $ref: "#/components/schemas/DeletionReceipt" } } } }
+        "404": { $ref: "#/components/responses/Problem" }
   /uidai-sandbox/.well-known/jwks.json:
     get:
       tags: [uidai-sandbox]

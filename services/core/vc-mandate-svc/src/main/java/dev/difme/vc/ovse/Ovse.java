@@ -84,6 +84,11 @@ public final class Ovse {
                           claim_names TEXT NOT NULL, sealed TEXT NOT NULL, issuer VARCHAR(300) NOT NULL, created_at BIGINT NOT NULL,
                           retain_until BIGINT NOT NULL)""");
                 s.execute("CREATE TABLE IF NOT EXISTS vc_ovse_nonce (nonce VARCHAR(128) PRIMARY KEY, at BIGINT NOT NULL)");
+                // the signed deletion receipts, kept so the data principal can fetch one for a consent that lapsed
+                s.execute("""
+                        CREATE TABLE IF NOT EXISTS vc_ovse_deletion (
+                          receipt_id VARCHAR(36) PRIMARY KEY, reason VARCHAR(16) NOT NULL, deleted_at BIGINT NOT NULL, jws TEXT NOT NULL)""");
+                s.execute("CREATE INDEX IF NOT EXISTS vc_ovse_consent_retain ON vc_ovse_consent (retain_until)");
             }
             return null;
         });
@@ -178,28 +183,76 @@ public final class Ovse {
     /** Withdraws consent: the sealed claims are deleted and a signed deletion receipt returned. */
     public Deletion withdraw(String receiptId) {
         long t = now.getAsLong();
-        String[] row = db.tx(c -> {
-            String[] r;
-            try (PreparedStatement p = c.prepareStatement("SELECT claim_names, sealed, subject_digest, purpose FROM vc_ovse_consent WHERE id = ? FOR UPDATE")) {
-                p.setString(1, receiptId);
+        Deletion d = db.tx(c -> delete(c, receiptId, "withdrawn", t, Long.MAX_VALUE));
+        if (d == null) throw new Mandates.Problem(404, "no consent " + receiptId);
+        return d;
+    }
+
+    /**
+     * Deletes up to {@code limit} consents whose retention ended (DPDP Act 2023 s. 8(7): erase once the purpose is served),
+     * each with a signed deletion receipt kept for the data principal. Each row is deleted in its own transaction and only
+     * if it is still there and still past its date, so replicas purging at once each delete a row at most once.
+     */
+    public int purgeExpired(int limit) {
+        long t = now.getAsLong();
+        List<String> due = db.tx(c -> {
+            List<String> ids = new ArrayList<>();
+            try (PreparedStatement p = c.prepareStatement("SELECT id FROM vc_ovse_consent WHERE retain_until <= ? ORDER BY retain_until LIMIT ?")) {
+                p.setLong(1, t);
+                p.setInt(2, limit);
                 try (ResultSet rs = p.executeQuery()) {
-                    if (!rs.next()) return null;
-                    r = new String[] {rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4)};
+                    while (rs.next()) ids.add(rs.getString(1));
                 }
             }
-            try (PreparedStatement p = c.prepareStatement("DELETE FROM vc_ovse_consent WHERE id = ?")) {
-                p.setString(1, receiptId);
-                p.executeUpdate();
-            }
-            return r;
+            return ids;
         });
-        if (row == null) throw new Mandates.Problem(404, "no consent " + receiptId);
+        int n = 0;
+        for (String id : due) if (db.tx(c -> delete(c, id, "retention", t, t)) != null) n++;
+        return n;
+    }
+
+    /** The deletion receipt of a consent that was withdrawn or purged. */
+    public Deletion deletion(String receiptId) {
+        return db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("SELECT deleted_at, jws FROM vc_ovse_deletion WHERE receipt_id = ?")) {
+                p.setString(1, receiptId);
+                try (ResultSet rs = p.executeQuery()) {
+                    if (!rs.next()) throw new Mandates.Problem(404, "no deletion for " + receiptId);
+                    return new Deletion(receiptId, Instant.ofEpochSecond(rs.getLong(1)).toString(), rs.getString(2));
+                }
+            }
+        });
+    }
+
+    /** Deletes one consent if it exists and its retention ends by {@code dueBy}; null when there was nothing to delete. */
+    private Deletion delete(java.sql.Connection c, String receiptId, String reason, long t, long dueBy) throws SQLException {
+        String[] row;
+        try (PreparedStatement p = c.prepareStatement("SELECT claim_names, sealed, subject_digest, purpose FROM vc_ovse_consent WHERE id = ? AND retain_until <= ? FOR UPDATE")) {
+            p.setString(1, receiptId);
+            p.setLong(2, dueBy);
+            try (ResultSet rs = p.executeQuery()) {
+                if (!rs.next()) return null;
+                row = new String[] {rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4)};
+            }
+        }
+        try (PreparedStatement p = c.prepareStatement("DELETE FROM vc_ovse_consent WHERE id = ?")) {
+            p.setString(1, receiptId);
+            if (p.executeUpdate() != 1) return null;
+        }
         String deletedAt = Instant.ofEpochSecond(t).toString();
         ObjectNode d = Jwk.JSON.createObjectNode();
         d.put("jti", Mandates.uuid7()).put("iat", t).put("iss", cfg.verifierId()).put("receipt_id", receiptId).put("deleted_at", deletedAt)
-                .put("purpose", row[3]).put("subject_digest", row[2]).put("sealed_digest", B64.sha256b64(row[1]));
+                .put("reason", reason).put("purpose", row[3]).put("subject_digest", row[2]).put("sealed_digest", B64.sha256b64(row[1]));
         var names = d.putArray("claims");
         for (String n : row[0].split(",")) if (!n.isEmpty()) names.add(n);
-        return new Deletion(receiptId, deletedAt, Jws.sign(Jwk.JSON.createObjectNode().put("typ", DELETION_TYP), d, platform));
+        String jws = Jws.sign(Jwk.JSON.createObjectNode().put("typ", DELETION_TYP), d, platform);
+        try (PreparedStatement p = c.prepareStatement("INSERT INTO vc_ovse_deletion (receipt_id, reason, deleted_at, jws) VALUES (?,?,?,?)")) {
+            p.setString(1, receiptId);
+            p.setString(2, reason);
+            p.setLong(3, t);
+            p.setString(4, jws);
+            p.executeUpdate();
+        }
+        return new Deletion(receiptId, deletedAt, jws);
     }
 }

@@ -5,6 +5,7 @@ import dev.difme.vc.ovse.Ovse;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
+import jakarta.ws.rs.GET;
 import jakarta.ws.rs.HeaderParam;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
@@ -49,6 +50,14 @@ public class OvseResource {
     public Response withdraw(@PathParam("id") String id, @HeaderParam("Idempotency-Key") String key) {
         if (!id.matches(ID)) return Problems.of(404, "no consent " + id);
         return idem.run(key, "ovse-withdraw:" + id, "", () -> MandateResource.handle(() -> Response.ok(ovse.withdraw(id)).build()));
+    }
+
+    /** The signed deletion receipt of a consent that was withdrawn or deleted when its retention ended. */
+    @GET
+    @Path("/consents/{id}/deletion")
+    public Response deletion(@PathParam("id") String id) {
+        if (!id.matches(ID)) return Problems.of(404, "no deletion for " + id);
+        return MandateResource.handle(() -> Response.ok(ovse.deletion(id)).build());
     }
 
 }

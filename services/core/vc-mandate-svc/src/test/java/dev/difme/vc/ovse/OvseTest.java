@@ -39,6 +39,7 @@ import org.junit.jupiter.api.Test;
 class OvseTest {
     static final String VERIFIER = "https://vc.difme.local/ovse";
     static int seq;
+    static final java.util.regex.Pattern UUID_SHAPE = java.util.regex.Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
     final AtomicLong now = new AtomicLong(1_800_000_000L);
     final TestKeys.Key uidai = TestKeys.es256(), platform = TestKeys.ps256(), holder = TestKeys.es256();
     final List<String> logged = new ArrayList<>();
@@ -199,6 +200,31 @@ class OvseTest {
         assertEquals(r.consent_receipt_id(), j.payload().path("receipt_id").asText());
         assertEquals(OPENING.size(), j.payload().path("claims").size());
         assertProblem(404, "no consent", () -> ovse.withdraw(r.consent_receipt_id()));
+        assertEquals("withdrawn", Jws.verify(ovse.deletion(r.consent_receipt_id()).jws(), platform.pair().getPublic()).payload().path("reason").asText());
+    }
+
+    /** ADR-034 §9: a consent past its retention is deleted by the purge, with a signed receipt the principal can fetch. */
+    @Test
+    void consentsPastTheirRetentionArePurgedWithASignedReceipt() throws Exception {
+        Ovse.Result r = ovse.verify("dc+sd-jwt", present(sdJwt("sbx-asha"), OPENING, "nonce-0000000060"), "account_opening", "nonce-0000000060");
+        ovse.purgeExpired(100); // anything already due from other tests
+        assertEquals(0, ovse.purgeExpired(100), "nothing due before the retention ends");
+        assertEquals(1, count("SELECT COUNT(*) FROM vc_ovse_consent WHERE id = '" + r.consent_receipt_id() + "'"));
+        assertProblem(404, "no deletion", () -> ovse.deletion(r.consent_receipt_id()));
+        long retain = Ovse.PURPOSES.get("account_opening").retainSeconds();
+        now.addAndGet(retain + 1);
+        try {
+            assertEquals(1, ovse.purgeExpired(100));
+            assertEquals(0, ovse.purgeExpired(100), "a consent is purged once");
+            assertEquals(0, count("SELECT COUNT(*) FROM vc_ovse_consent WHERE id = '" + r.consent_receipt_id() + "'"));
+            Ovse.Deletion d = ovse.deletion(r.consent_receipt_id());
+            Jws.Parsed j = Jws.verify(d.jws(), platform.pair().getPublic());
+            assertEquals("retention", j.payload().path("reason").asText());
+            assertEquals(OPENING.size(), j.payload().path("claims").size());
+            assertProblem(404, "no consent", () -> ovse.withdraw(r.consent_receipt_id()));
+        } finally {
+            now.addAndGet(-(retain + 1));
+        }
     }
 
     /** ADR-034 §8: nothing stored or logged by these flows could be an Aadhaar number, and one offered is refused. */
@@ -223,7 +249,12 @@ class OvseTest {
         assertProblem(422, "Aadhaar number", () -> lax.verify("dc+sd-jwt", SdJwt.present(bad, Set.of("AgeAbove18"), holder.signer(), VERIFIER, "nonce-0000000052",
                 now.get()), "age_check", "nonce-0000000052"));
         for (String table : List.of("vc_ovse_consent", "vc_ovse_nonce", "uidai_sbx_credential", "vc_outbox", "vc_idem")) {
-            for (String row : rows("SELECT * FROM " + table)) assertFalse(AadhaarGuard.matches(row), table + ": " + row.length() + " chars");
+            // row ids are random UUIDs, whose last group is 12 hex characters: about 1 in 300 is all digits and shaped
+            // like an Aadhaar number. They are identifiers, not personal data, so they are taken out before the scan.
+            for (String row : rows("SELECT * FROM " + table)) {
+                String scanned = UUID_SHAPE.matcher(row).replaceAll("<uuid>");
+                assertFalse(AadhaarGuard.matches(scanned), table + ": " + row.length() + " chars");
+            }
         }
         for (String l : logged) assertFalse(AadhaarGuard.matches(l), "log line");
     }
