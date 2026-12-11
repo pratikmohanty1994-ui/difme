@@ -34,6 +34,11 @@ export interface CredentialApi {
   accept(txCode?: string): Promise<Received[]>;
   poll(): Promise<Received[]>;
   remove(id: string): Promise<boolean>;
+  /**
+   * Answers an OpenID4VP request (openid4vp:// link) after the holder's consent; resolves with the response code the
+   * verifier's redirect carried (for the bank to collect the result). Absent where the wallet cannot answer here.
+   */
+  answer?(link: string): Promise<{ responseCode: string; simulated?: boolean }>;
 }
 
 const tauri: CredentialApi = {
@@ -99,6 +104,10 @@ export function simulatedCredentials(now = () => Date.now()): CredentialApi {
   });
   return {
     list: async () => ({ credentials: structuredClone(held), pending: pending ? 1 : 0 }),
+    answer: async (link) => {
+      if (!link.startsWith("openid4vp://")) throw new Error("not an openid4vp:// request");
+      return { responseCode: "simulated-response-code-0001", simulated: true };
+    },
     offer: async (link) => {
       if (!/^openid-credential-offer:\/\/\?credential_offer(_uri)?=/.test(link.trim())) throw new Error("not an openid-credential-offer:// link");
       const kind = /folio/i.test(link) ? "MutualFundFolioVC" : "BankAccountVC";

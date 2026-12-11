@@ -1,0 +1,120 @@
+{
+  "title": "Open a savings account",
+  "name": "difmeAccountApplication",
+  "path": "difme-account-application",
+  "display": "form",
+  "description": "The customer's own account application (ADR-035 §1), in Form.io's JSON form-definition format. Rendered by the bank app (edge/app/src/forms); checked again by saga-orchestrator (CustomerApplications), which accepts exactly these keys. Your name and identity are taken from your verified Aadhaar VC presentation, never typed here; no Aadhaar number is ever asked for.",
+  "components": [
+    {
+      "type": "content",
+      "key": "intro",
+      "input": false,
+      "html": "<p>Your verified name and identity come from the credential you shared from your wallet. Tell us the name you want on the account and pick a product.</p>"
+    },
+    {
+      "type": "textfield",
+      "key": "holderName",
+      "label": "Name on the account",
+      "input": true,
+      "validate": {
+        "required": true,
+        "maxLength": 80,
+        "pattern": "^[^0-9]*$",
+        "customMessage": "Up to 80 characters, no digits"
+      }
+    },
+    {
+      "type": "select",
+      "key": "productCode",
+      "label": "Savings product",
+      "input": true,
+      "dataSrc": "values",
+      "data": {
+        "values": [
+          {
+            "label": "DIFME Basic Savings — 2.50% a year, minimum average balance ₹0",
+            "value": "difme-sb-basic"
+          },
+          {
+            "label": "DIFME Savings Plus — 3.50% a year, minimum average balance ₹10,000",
+            "value": "difme-sb-plus"
+          },
+          {
+            "label": "DIFME Savings Max — 6.00% a year, minimum average balance ₹100,000",
+            "value": "difme-sb-max"
+          },
+          {
+            "label": "DIFME Passbook Savings — 4.00% a year, minimum average balance ₹500, no UPI",
+            "value": "difme-sb-passbook"
+          }
+        ]
+      },
+      "validate": {
+        "required": true
+      },
+      "description": "Products and terms from the bank's catalogue (simulated demo products)."
+    },
+    {
+      "type": "radio",
+      "key": "path",
+      "label": "How do you want to complete KYC?",
+      "input": true,
+      "values": [
+        {
+          "label": "Now, with limits until a video KYC within a year (OTP e-KYC)",
+          "value": "CAPPED_OTP_EKYC"
+        },
+        {
+          "label": "By video KYC with a bank officer before the account opens (V-CIP)",
+          "value": "FULL_KYC_VCIP"
+        }
+      ],
+      "validate": {
+        "required": true
+      }
+    },
+    {
+      "type": "checkbox",
+      "key": "taxResidentIndiaOnly",
+      "label": "I am a tax resident of India only (FATCA/CRS self-declaration)",
+      "input": true,
+      "validate": {
+        "required": true
+      }
+    },
+    {
+      "type": "checkbox",
+      "key": "acceptCharges",
+      "label": "I have read the schedule of charges",
+      "input": true,
+      "validate": {
+        "required": true
+      }
+    },
+    {
+      "type": "checkbox",
+      "key": "acceptTerms",
+      "label": "I accept the account terms and conditions",
+      "input": true,
+      "validate": {
+        "required": true
+      }
+    },
+    {
+      "type": "checkbox",
+      "key": "consentKyc",
+      "label": "The bank may use the claims I shared (name, date of birth, gender, address, masked UID) for KYC",
+      "input": true,
+      "validate": {
+        "required": true
+      }
+    },
+    {
+      "type": "button",
+      "key": "submit",
+      "label": "Apply",
+      "action": "submit",
+      "input": true
+    }
+  ]
+}

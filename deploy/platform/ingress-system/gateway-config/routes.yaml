@@ -398,6 +398,40 @@ spec:
       - action: Allow
         principal: { jwt: { provider: keycloak, claims: [{ name: groups, valueType: StringArray, values: ["customers"] }] } }
 ---
+# The customer's own account application (ADR-035 §1, Form.io in the bank app): an OpenID4VP request for the Aadhaar VC
+# claims, then the form. An applicant has no account yet and is not in the customers group, so this route admits any
+# signed-in bank-app user; saga-orchestrator (CustomerKycResource) takes the applicant only from X-Difme-Investor, takes
+# the verified name and subject only from the presentation, and shows an application only to its applicant.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: bank-app-apply, namespace: ingress-system }
+spec:
+  parentRefs: [{ name: difme-edge, sectionName: https }]
+  hostnames: [bank.difme.local]
+  rules:
+    - matches:
+        - { path: { type: PathPrefix, value: /bank/v1/kyc/ }, method: POST }
+        - { path: { type: PathPrefix, value: /bank/v1/kyc/ }, method: GET }
+      filters:
+        - type: URLRewrite
+          urlRewrite: { path: { type: ReplacePrefixMatch, replacePrefixMatch: /v1/kyc/customer/ } }
+      backendRefs: [{ name: saga-orchestrator, namespace: core-platform, port: 8082 }]
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata: { name: bank-app-apply-jwt, namespace: ingress-system }
+spec:
+  targetRefs:
+    - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: bank-app-apply }
+  jwt:
+    providers:
+      - name: keycloak
+        issuer: https://id.difme.local/realms/difme
+        audiences: [difme-bank-app]
+        remoteJWKS: { uri: http://keycloak.security.svc:8080/realms/difme/protocol/openid-connect/certs }
+        claimToHeaders:
+          - { claim: sub, header: X-Difme-Investor }
+---
 apiVersion: gateway.networking.k8s.io/v1beta1
 kind: ReferenceGrant
 metadata: { name: allow-ingress-system, namespace: rails }

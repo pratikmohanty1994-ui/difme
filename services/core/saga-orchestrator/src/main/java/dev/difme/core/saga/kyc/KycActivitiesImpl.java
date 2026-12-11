@@ -137,11 +137,13 @@ public final class KycActivitiesImpl implements KycActivities {
                         .put("lastname", app.holderName() == null || app.holderName().isBlank() ? "Customer" : app.holderName());
                 clientId = fineract.call("POST", "clients", c).path("clientId").asLong();
             }
-            // an agent's opening uses the product its allowed closed mandate names (checked before this runs)
-            JsonNode chosen = app.openMandateId() == null ? null : payload(app.closedMandate());
-            long productId = chosen == null ? product(productName, "KYC", 0)
-                    : product(chosen.path("action").path("product_code").asText(), shortName(chosen.path("action").path("product_code").asText()),
-                            chosen.path("action").path("interest_bps").asLong());
+            // the product: the one an agent's allowed closed mandate names (checked before this runs), else the one the
+            // customer chose; both from the pack's catalogue. Without either, the default product.
+            JsonNode closed = app.openMandateId() == null ? null : payload(app.closedMandate());
+            String code = closed != null ? closed.path("action").path("product_code").asText() : app.productCode();
+            Catalogue.Product chosen = code == null ? null : Catalogue.get().product(code);
+            if (code != null && chosen == null) throw io.temporal.failure.ApplicationFailure.newNonRetryableFailure("unknown product " + code, "open-account");
+            long productId = chosen == null ? product(productName, "KYC", 0) : product(chosen.fineractProduct(), shortName(chosen.code()), chosen.interestBps());
             ObjectNode s = dated().put("clientId", clientId).put("productId", productId).put("externalId", ext).put("submittedOnDate", today());
             long id = fineract.call("POST", "savingsaccounts", s).path("savingsId").asLong();
             fineract.call("POST", "savingsaccounts/" + id + "?command=approve", dated().put("approvedOnDate", today()));

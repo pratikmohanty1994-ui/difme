@@ -2095,7 +2095,7 @@ Issuance 1.0* (Final, 16 September 2025).
   not set up.
 - The customer's own KYC view is the `BankAccountVC`; `/v1/kyc` is routed for staff only.
 - ~~The bank sign-in is a demo password grant.~~ Done 2026-12-11: authorization code + PKCE (ADR-039).
-- ~~Not built from §1: `AccountOpenMandate` product matching~~ (built 2026-12-11, below) and the Form.io application.
+- ~~Not built from §1: `AccountOpenMandate` product matching and the Form.io application~~ (both built 2026-12-11, below).
 - The RBI figures in `KycPolicy` are still not checked against the text: the RBI site refuses automated clients.
 
 **AccountOpenMandate product match (built 2026-12-11).** An agent can only open a product that the customer's signed
@@ -2133,7 +2133,45 @@ bounds allow and that the bank actually offers.
 - *Open*:
   - The minimum-balance requirement is checked against the mandate but not set on the Fineract product (the
     average-monthly-balance charge is not modelled).
-  - The bank app's screen for an agent's opening is part of the Form.io step.
+  - The bank app has no screen for an agent's opening yet; only the customer's own application below has one.
+
+**The customer's own application, Form.io (built 2026-12-11).**
+- *Form.* `verticals/account-open/forms/application.form.json` is a static file in Form.io's JSON form-definition
+  format; there is no Form.io server. It holds:
+  - the name on the account;
+  - a product from the catalogue (`verticals/check.py` keeps the select equal to the catalogue);
+  - the KYC route the customer may choose themselves: `CAPPED_OTP_EKYC` or `FULL_KYC_VCIP`. `NON_F2F_EDD` stays
+    staff-started;
+  - a FATCA/CRS self-declaration and three acceptances.
+
+  It never asks for an Aadhaar number.
+- *Renderer (deviation from the plan, 2026-12-11).* Form.io's renderer `@formio/js` is MIT, but some of its
+  dependencies are not under OSI licences: `dom-set` and `spark-md5` (WTFPL) and `browser-cookies` ("Public Domain").
+  `@formio/core` also pulls in `browser-cookies`. The app's CSP also forbids `eval`. So the bank app renders the
+  definitions itself (`edge/app/src/forms`):
+  - only the components the packs use (content, textfield, select, radio, checkbox, button);
+  - validation follows Form.io's rules (required, maxLength, pattern);
+  - a definition with any other component is not shown;
+  - content HTML is shown as text.
+- *Identity from the wallet, not the form.* The flow runs in two steps through saga-orchestrator's
+  `CustomerKycResource`:
+  - The bank app asks for an OpenID4VP request with purpose `account_opening`. Its redirect is
+    `https://bank.difme.local/kyc/presented`, so the response code reaches only the customer's own app.
+  - The wallet answers the request, and the app submits the form with the request id and the response code.
+  - The saga collects the verified claims once. The verified name is the `ResidentName` claim and the customer
+    reference is the verifier's salted subject digest. The applicant is the edge's `X-Difme-Investor`.
+  - The form is checked again, key by key: unknown keys and Aadhaar-like values are refused. A test keeps the
+    accepted keys equal to the form's.
+  - The KYC workflow then starts with the chosen product.
+  - Only the applicant can read the application (workflow query `applicant()`); for anyone else it reads as not found.
+- *Edge.* Route `bank-app-apply` takes `/bank/v1/kyc/*` and rewrites it to `/v1/kyc/customer/*`. It admits any
+  signed-in bank-app user, because an applicant is not yet in the `customers` group.
+- *Tests:*
+  - `CustomerApplicationsTest` (5);
+  - vitest: renderer, definition, Apply flow, gateway calls (7);
+  - the bank app's Apply screen (`ApplyView.vue`, "Open an account" on Home).
+- *Open.* The wallet's own OpenID4VP consent screen in the bank app is A6 (ADR-039). Until then the bank app answers
+  from the simulation.
 
 ## ADR-036 — TaskSpec market and an independent verification clearinghouse (owner 2026-12-06)
 **Context.** The exchange (ADR-018/020/032) already matches, holds escrow, takes collateral, slashes and learns

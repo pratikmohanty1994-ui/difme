@@ -9,17 +9,20 @@ import MandatesView from "./views/MandatesView.vue";
 import WalletView from "./views/WalletView.vue";
 import CredentialsView from "./views/CredentialsView.vue";
 import InvestView from "./views/InvestView.vue";
+import ApplyView from "./views/ApplyView.vue";
 import { credentials as credentialsDefault, type CredentialApi } from "./credentials";
 import { simulatedInvest, type InvestApi } from "./invest";
+import { simulatedApply, type ApplyApi } from "./apply";
 import type { Confirm } from "./trusted";
 
 /** signIn: given when the app talks to the real bank. The shell opens the identity provider in the system browser
  * (authorization code + PKCE) and keeps the token; the page never sees a password or a token. */
-const props = defineProps<{ bank?: BankApi; wallet?: WalletApi; credentials?: CredentialApi; confirm?: Confirm; invest?: InvestApi; signIn?: () => Promise<unknown> }>();
+const props = defineProps<{ bank?: BankApi; wallet?: WalletApi; credentials?: CredentialApi; confirm?: Confirm; invest?: InvestApi; apply?: ApplyApi; signIn?: () => Promise<unknown> }>();
 const bank = props.bank ?? simulatedBank();
 const wallet = props.wallet ?? walletDefault;
 const credentials = props.credentials ?? credentialsDefault;
 const invest = props.invest ?? simulatedInvest();
+const apply = props.apply ?? simulatedApply();
 const walletPart = ref<"credentials" | "cash">("credentials");
 const walletLink = ref<string | undefined>();
 const signedIn = ref(!props.signIn);
@@ -46,7 +49,7 @@ function takeOffer(link: string) {
   tab.value = "wallet";
 }
 
-type Tab = "home" | "pay" | "ask" | "mandates" | "wallet" | "invest";
+type Tab = "home" | "pay" | "ask" | "mandates" | "wallet" | "invest" | "apply";
 const tab = ref<Tab>("home");
 const focusMandate = ref<string | null>(null);
 
@@ -78,6 +81,7 @@ function openMandate(id: string) {
   <div v-else class="app">
     <HomeView v-if="tab === 'home'" :bank="bank" :credentials="credentials" @go="(t: Tab) => (tab = t)" />
     <InvestView v-else-if="tab === 'invest'" :invest="invest" @back="tab = 'home'" @offer="takeOffer" />
+    <ApplyView v-else-if="tab === 'apply'" :apply="apply" :credentials="credentials" @back="tab = 'home'" />
     <PayView v-else-if="tab === 'pay'" :bank="bank" />
     <AskView v-else-if="tab === 'ask'" :bank="bank" :confirm="confirm" @review="openMandate" />
     <MandatesView v-else-if="tab === 'mandates'" :bank="bank" :confirm="confirm" :focus="focusMandate" @close="focusMandate = null" />

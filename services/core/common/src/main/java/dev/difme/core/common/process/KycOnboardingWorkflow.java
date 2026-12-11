@@ -54,4 +54,8 @@ public interface KycOnboardingWorkflow {
 
     @QueryMethod
     State state();
+
+    /** The applicant's bank sign-in (Keycloak user id), or "" when the application has none: who may read it. */
+    @QueryMethod
+    String applicant();
 }

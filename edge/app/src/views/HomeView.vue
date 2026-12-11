@@ -4,7 +4,7 @@ import { money, type BankApi, type LoanAccount, type SavingsAccount, type Txn } 
 import { kycStanding, type CredentialApi, type KycStanding } from "../credentials";
 
 const props = defineProps<{ bank: BankApi; credentials?: CredentialApi }>();
-const emit = defineEmits<{ go: [tab: "pay" | "ask" | "mandates" | "invest"] }>();
+const emit = defineEmits<{ go: [tab: "pay" | "ask" | "mandates" | "invest" | "apply"] }>();
 const kyc = ref<KycStanding | null>(null);
 const profile = ref<{ name: string; kyc: string; simulated: boolean } | null>(null);
 const savings = ref<SavingsAccount[]>([]);
@@ -12,8 +12,16 @@ const loans = ref<LoanAccount[]>([]);
 const open = ref<SavingsAccount | null>(null);
 const txns = ref<Txn[]>([]);
 
+const notice = ref("");
+
 onMounted(async () => {
-  [profile.value, savings.value, loans.value] = await Promise.all([props.bank.profile(), props.bank.savings(), props.bank.loans()]);
+  try {
+    [profile.value, savings.value, loans.value] = await Promise.all([props.bank.profile(), props.bank.savings(), props.bank.loans()]);
+  } catch (e) {
+    // a signed-in applicant without an account yet (the facade's 404) can still open one from here
+    notice.value = e instanceof Error ? e.message : String(e);
+    return;
+  }
   // the KYC standing comes from the customer's own BankAccountVC, held in the wallet
   if (props.credentials) kyc.value = kycStanding((await props.credentials.list()).credentials);
 });
@@ -50,6 +58,7 @@ const signed = (t: Txn) => (t.type === "deposit" || t.type === "transfer-in" ? "
         <h1 v-if="profile">Hello, {{ profile.name.split(" ")[0] }}</h1>
         <span v-if="profile?.simulated" class="badge" title="A simulation answers until the gateway is wired">simulated</span>
       </div>
+      <p v-if="notice" class="muted" data-test="notice">{{ notice }}. To open an account, choose “Open an account”.</p>
       <p v-if="profile && profile.kyc && !kyc" class="muted"><span class="badge ok">KYC</span> {{ profile.kyc }}</p>
       <div v-if="kyc" class="card" data-test="kyc">
         <div class="row"><span><span class="badge" :class="{ ok: !kyc.capped }">KYC</span> {{ kyc.label }}</span><span v-if="kyc.simulated" class="badge">simulated</span></div>
@@ -67,6 +76,7 @@ const signed = (t: Txn) => (t.type === "deposit" || t.type === "transfer-in" ? "
         <button type="button" @click="emit('go', 'ask')">Ask DIFME to do it</button>
         <button type="button" @click="emit('go', 'mandates')">My mandates</button>
         <button type="button" data-test="go-invest" @click="emit('go', 'invest')">Invest</button>
+        <button type="button" data-test="go-apply" @click="emit('go', 'apply')">Open an account</button>
       </div>
       <h2>Accounts</h2>
       <button v-for="a in savings" :key="a.id" type="button" class="card tap row" :data-test="`account-${a.id}`" @click="show(a)">

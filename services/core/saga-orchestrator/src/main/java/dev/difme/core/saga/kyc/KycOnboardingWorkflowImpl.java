@@ -304,6 +304,11 @@ public class KycOnboardingWorkflowImpl implements KycOnboardingWorkflow {
     }
 
     @Override
+    public String applicant() {
+        return app == null || app.loginSubject() == null ? "" : app.loginSubject();
+    }
+
+    @Override
     public State state() {
         return new State(path, status, accountId, ckycr.isEmpty() ? "" : "found", esigned, vcipDone, balance, credits, fy, upgradeDue, reason, screening,
                 addressConfirmed);

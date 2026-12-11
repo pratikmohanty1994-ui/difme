@@ -13,6 +13,7 @@ mandate_bounds:                    # policy_constraints of the open mandate (act
   max_amb_minor: { type: integer, minimum: 0, description: highest average monthly balance requirement the customer accepts }
   upi_required: { type: boolean, description: the account must support UPI }
 catalogue: catalogue.json          # simulated products; a product outside it, or with other terms, is refused
+forms: [forms/application.form.json]  # the customer's own application, Form.io JSON definition (rendered in edge/app)
 settlement:
   trigger: the KYC workflow activates the account in Fineract (route per ADR-035 §1)
   rail: the first deposit, if any, is the closed mandate's amount; no card

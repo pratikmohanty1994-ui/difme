@@ -10,19 +10,28 @@ package dev.difme.core.common.process;
  * {@code openMandateId} and {@code closedMandate} are set when the customer's agent prepared the opening under an
  * AccountOpenMandate (ADR-035 §1): the agent's signed closed mandate (a JWS naming the product), checked by
  * vc-mandate-svc before anything opens; the account is then opened with that product. Null for a customer's own opening.
+ * {@code productCode} is the catalogue product the customer chose in their own application (verticals/account-open);
+ * null for the default product.
  */
 public record KycApplication(String applicationId, String customerRef, String path, boolean vcipOffered, String accountName,
                              String offerId, String holderName, String verifiedName, String loginSubject, String openMandateId,
-                             String closedMandate) {
+                             String closedMandate, String productCode) {
+    /** Before the customer's own application (2026-12-11). */
+    public KycApplication(String applicationId, String customerRef, String path, boolean vcipOffered, String accountName,
+                          String offerId, String holderName, String verifiedName, String loginSubject, String openMandateId,
+                          String closedMandate) {
+        this(applicationId, customerRef, path, vcipOffered, accountName, offerId, holderName, verifiedName, loginSubject, openMandateId, closedMandate, null);
+    }
+
     /** Before the AccountOpenMandate (2026-12-11). */
     public KycApplication(String applicationId, String customerRef, String path, boolean vcipOffered, String accountName,
                           String offerId, String holderName, String verifiedName, String loginSubject) {
-        this(applicationId, customerRef, path, vcipOffered, accountName, offerId, holderName, verifiedName, loginSubject, null, null);
+        this(applicationId, customerRef, path, vcipOffered, accountName, offerId, holderName, verifiedName, loginSubject, null, null, null);
     }
 
     /** Before sign-in linking (2026-12-11). */
     public KycApplication(String applicationId, String customerRef, String path, boolean vcipOffered, String accountName,
                           String offerId, String holderName, String verifiedName) {
-        this(applicationId, customerRef, path, vcipOffered, accountName, offerId, holderName, verifiedName, null, null, null);
+        this(applicationId, customerRef, path, vcipOffered, accountName, offerId, holderName, verifiedName, null, null, null, null);
     }
 }

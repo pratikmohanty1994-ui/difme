@@ -538,6 +538,63 @@ paths:
       parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/KycApplicationId" }]
       requestBody: { required: true, content: { application/json: { schema: { type: object, required: [amountMinor], properties: { amountMinor: { type: integer, minimum: 1 }, fromOwnKycAccount: { type: boolean }, sourceRef: { type: string } } } } } }
       responses: { "202": { description: Recorded }, "400": { description: Invalid }, "409": { description: The application is closed } }
+  /v1/kyc/customer/presentations:
+    post:
+      operationId: startCustomerKycPresentation
+      summary: "ADR-035: the customer's own application, step 1 - an OpenID4VP request (purpose account_opening) for the wallet to answer"
+      description: Reached from the bank app as /bank/v1/kyc/presentations (route bank-app-apply). The applicant is X-Difme-Investor, set by the edge from the token. The wallet is sent on to an https redirect carrying a response code.
+      security: [{ oauth2: [] }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      responses:
+        "201": { description: The request, content: { application/json: { schema: { type: object, properties: { requestId: { type: string }, authorizationRequest: { type: string, description: "openid4vp:// link" }, expiresAt: { type: integer } } } } } }
+        "401": { description: Not signed in }
+        "503": { description: The verifier is not reachable }
+  /v1/kyc/customer/applications:
+    post:
+      operationId: submitCustomerKycApplication
+      summary: "ADR-035: the customer's own application, step 2 - the Form.io submission with the presentation; starts the KYC workflow"
+      description: The verified name (ResidentName) and the customer reference (the verifier's salted subject digest) come from the presentation, collected once; the form's fields are fixed (unknown fields and Aadhaar-like values are refused). Applicants choose CAPPED_OTP_EKYC or FULL_KYC_VCIP and a catalogue product (verticals/account-open).
+      security: [{ oauth2: [] }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [requestId, responseCode, form]
+              properties:
+                requestId: { type: string, format: uuid }
+                responseCode: { type: string, pattern: "^[A-Za-z0-9_-]{16,128}$" }
+                form:
+                  type: object
+                  additionalProperties: false
+                  required: [holderName, productCode, path, taxResidentIndiaOnly, acceptTerms, acceptCharges, consentKyc]
+                  properties:
+                    holderName: { type: string, maxLength: 80 }
+                    productCode: { type: string }
+                    path: { type: string, enum: [CAPPED_OTP_EKYC, FULL_KYC_VCIP] }
+                    taxResidentIndiaOnly: { type: boolean }
+                    acceptTerms: { type: boolean }
+                    acceptCharges: { type: boolean }
+                    consentKyc: { type: boolean }
+                    submit: { type: boolean }
+      responses:
+        "202": { description: Started, content: { application/json: { schema: { type: object, properties: { applicationId: { type: string } } } } } }
+        "400": { description: Invalid form }
+        "401": { description: Not signed in }
+        "403": { description: The response code does not match the presentation }
+        "409": { description: The presentation was already used }
+        "422": { description: "The presentation is not a verified account_opening presentation, or a declaration needs a branch" }
+  /v1/kyc/customer/applications/{applicationId}:
+    get:
+      operationId: getCustomerKycApplication
+      summary: "ADR-035: the applicant's own application (status, route, reason); anyone else's reads as not found"
+      security: [{ oauth2: [] }]
+      parameters: [{ $ref: "#/components/parameters/KycApplicationId" }]
+      responses:
+        "200": { description: The application, content: { application/json: { schema: { type: object, properties: { applicationId: { type: string }, status: { type: string }, path: { type: string }, reason: { type: string } } } } } }
+        "404": { description: No such application of this applicant }
 components:
   securitySchemes:
     oauth2:

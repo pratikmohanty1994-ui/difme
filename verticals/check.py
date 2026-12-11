@@ -75,6 +75,30 @@ def check_mandate(pack: pathlib.Path, v: dict, where: str, errs: list[str], seen
         if not (pack.parent / f).exists(): errs.append(f"{where}: missing file {f}")
     if v.get("catalogue"):
         catalogue_ok(pack.parent / v["catalogue"], where, errs)
+    for f in v.get("forms", []):
+        form_ok(pack.parent / f, pack.parent / v["catalogue"] if v.get("catalogue") else None, where, errs)
+
+
+# The Form.io component types the bank app's renderer supports (edge/app/src/forms/FormioForm.vue).
+FORM_TYPES = {"content", "textfield", "select", "radio", "checkbox", "button"}
+
+
+def form_ok(path: pathlib.Path, catalogue: pathlib.Path | None, where: str, errs: list[str]) -> None:
+    """A pack's Form.io definition: only supported component types, unique keys, and a product select that lists exactly
+    the catalogue's codes."""
+    import json
+    if not path.exists():
+        errs.append(f"{where}: missing form {path.name}"); return
+    f = json.loads(path.read_text(encoding="utf-8"))
+    keys = set()
+    for c in f.get("components", []):
+        if c.get("type") not in FORM_TYPES: errs.append(f"{where}: {path.name}: unsupported component type {c.get('type')}")
+        if c.get("key") in keys: errs.append(f"{where}: {path.name}: duplicate key {c.get('key')}")
+        keys.add(c.get("key"))
+        if c.get("key") == "productCode" and catalogue is not None:
+            codes = [p["code"] for p in json.loads(catalogue.read_text(encoding="utf-8"))["products"]]
+            listed = [v["value"] for v in c.get("data", {}).get("values", [])]
+            if sorted(codes) != sorted(listed): errs.append(f"{where}: {path.name}: productCode values {listed} differ from the catalogue {codes}")
 
 
 def catalogue_ok(path: pathlib.Path, where: str, errs: list[str]) -> None:

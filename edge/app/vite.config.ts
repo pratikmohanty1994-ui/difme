@@ -6,7 +6,8 @@ import vue from "@vitejs/plugin-vue";
 export default defineConfig({
   plugins: [vue()],
   clearScreen: false,
-  server: { port: 1420, strictPort: true },
+  // the dev server may read the packs' static files (verticals/*/forms, the account-open catalogue) outside edge/app
+  server: { port: 1420, strictPort: true, fs: { allow: [".", "../../verticals"] } },
   build: { rollupOptions: { input: { main: "index.html", wallet: "wallet.html" } } },
   test: { environment: "happy-dom" },
 });
