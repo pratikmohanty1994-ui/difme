@@ -13,8 +13,9 @@ import { credentials as credentialsDefault, type CredentialApi } from "./credent
 import { simulatedInvest, type InvestApi } from "./invest";
 import type { Confirm } from "./trusted";
 
-/** signIn: given when the app talks to the real bank (the shell holds the token); until it succeeds, the sign-in form shows. */
-const props = defineProps<{ bank?: BankApi; wallet?: WalletApi; credentials?: CredentialApi; confirm?: Confirm; invest?: InvestApi; signIn?: (user: string, password: string) => Promise<unknown> }>();
+/** signIn: given when the app talks to the real bank. The shell opens the identity provider in the system browser
+ * (authorization code + PKCE) and keeps the token; the page never sees a password or a token. */
+const props = defineProps<{ bank?: BankApi; wallet?: WalletApi; credentials?: CredentialApi; confirm?: Confirm; invest?: InvestApi; signIn?: () => Promise<unknown> }>();
 const bank = props.bank ?? simulatedBank();
 const wallet = props.wallet ?? walletDefault;
 const credentials = props.credentials ?? credentialsDefault;
@@ -22,19 +23,19 @@ const invest = props.invest ?? simulatedInvest();
 const walletPart = ref<"credentials" | "cash">("credentials");
 const walletLink = ref<string | undefined>();
 const signedIn = ref(!props.signIn);
-const user = ref("");
-const password = ref("");
 const signInError = ref("");
+const signingIn = ref(false);
 
 async function doSignIn() {
   signInError.value = "";
+  signingIn.value = true;
   try {
-    await props.signIn!(user.value, password.value);
+    await props.signIn!();
     signedIn.value = true;
   } catch (e) {
     signInError.value = e instanceof Error ? e.message : String(e);
   } finally {
-    password.value = "";
+    signingIn.value = false;
   }
 }
 
@@ -67,13 +68,10 @@ function openMandate(id: string) {
   <div v-if="!signedIn" class="app">
     <section class="view">
       <h1>Sign in to DIFME Bank</h1>
-      <form data-test="sign-in" @submit.prevent="doSignIn">
-        <label for="si-user">Username</label>
-        <input id="si-user" v-model="user" name="username" autocomplete="username" />
-        <label for="si-pass">Password</label>
-        <input id="si-pass" v-model="password" name="password" type="password" autocomplete="current-password" />
-        <button class="primary" type="submit">Sign in</button>
-      </form>
+      <p>You sign in on the bank's own page in your browser; this app never sees your password.</p>
+      <button class="primary" type="button" data-test="sign-in" :disabled="signingIn" @click="doSignIn">
+        {{ signingIn ? "Waiting for the browser…" : "Sign in" }}
+      </button>
       <p v-if="signInError" class="error" role="alert">{{ signInError }}</p>
     </section>
   </div>

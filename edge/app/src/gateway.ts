@@ -1,4 +1,4 @@
-// The bank app against the real platform, through the shell (src-tauri `bank_call`, `bank_login`): accounts, loans,
+// The bank app against the real platform, through the shell (src-tauri `bank_call`, `bank_sign_in`): accounts, loans,
 // transactions, payees and transfers come from the bank's accounts facade (rails-worker /bank/v1, api/openapi/
 // bank.openapi.yaml) behind the edge gateway (route bank-app on bank.difme.local, which checks the customer's token and
 // passes only the token's account on). The shell holds the token; the page never sees it. Delegation (ask, mandates,
@@ -14,7 +14,8 @@ const BANK = "/bank/v1";
 export const shellCall: BankCall = (method, path, body, idempotencyKey) =>
   invoke("bank_call", { method, path, body: body === undefined ? null : JSON.stringify(body), idempotencyKey: idempotencyKey ?? null });
 
-export const bankLogin = (username: string, password: string) => invoke<{ signedIn: boolean; expiresIn: number }>("bank_login", { username, password });
+/** Authorization code + PKCE in the system browser (src-tauri signin.rs); resolves once the shell holds a token. */
+export const bankSignIn = () => invoke<{ signedIn: boolean; expiresIn: number }>("bank_sign_in");
 export const bankLogout = () => invoke<void>("bank_logout");
 
 async function get<T>(call: BankCall, path: string): Promise<T> {

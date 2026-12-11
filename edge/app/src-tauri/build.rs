@@ -5,7 +5,7 @@ fn main() {
     let commands = &[
         "wallet_status", "pay_offline", "sync", "attestation", "open_app", "exchange_call", "bank_call", "holder_identity",
         "credentials_list", "credential_offer", "credential_accept", "credentials_poll", "credential_present", "credential_delete",
-        "surface_confirm", "mandate_sign", "wallet_launch_link", "bank_login", "bank_logout",
+        "surface_confirm", "mandate_sign", "wallet_launch_link", "bank_sign_in", "bank_logout",
     ];
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(commands)))
         .expect("tauri build");

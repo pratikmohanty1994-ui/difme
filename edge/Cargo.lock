@@ -1168,10 +1168,13 @@ dependencies = [
 name = "difme-edge-app"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "difme-edge-core",
+ "getrandom 0.3.4",
  "reqwest",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "tauri-plugin-deep-link",

@@ -22,7 +22,7 @@
     "allow-credential-delete",
     "allow-surface-confirm",
     "allow-mandate-sign",
-    "allow-bank-login",
+    "allow-bank-sign-in",
     "allow-bank-logout"
   ]
 }

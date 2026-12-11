@@ -2094,7 +2094,7 @@ Issuance 1.0* (Final, 16 September 2025).
 - Keycloak's `manage-users` is wider than linking needs. The narrowing is in code; fine-grained admin permissions are
   not set up.
 - The customer's own KYC view is the `BankAccountVC`; `/v1/kyc` is routed for staff only.
-- The bank sign-in is a demo password grant; the next step is authorization code with PKCE (ADR-039).
+- ~~The bank sign-in is a demo password grant.~~ Done 2026-12-11: authorization code + PKCE (ADR-039).
 - Not built from §1: `AccountOpenMandate` product matching and the Form.io application.
 - The RBI figures in `KycPolicy` are still not checked against the text: the RBI site refuses automated clients.
 
@@ -2223,7 +2223,7 @@ owner: the wallet is embedded in the mobile app but also ships as a standalone A
     up to 4096 characters.
   - The window is granted only the credential commands (`capabilities/wallet.json`).
 - *Bank app.*
-  - The customer signs in (`bank_login`, public client `difme-bank-app`). The shell keeps the token and `bank_call`
+  - The customer signs in (`bank_sign_in`, public client `difme-bank-app`). The shell keeps the token and `bank_call`
     sends it, so the page never holds it.
   - Fineract self-service for accounts, loans, transactions, beneficiaries and transfers (`src/gateway.ts`).
   - Invest: mutual fund orders, folios and SIPs. Their credential offers are handed to the wallet screen with the
@@ -2231,6 +2231,36 @@ owner: the wallet is embedded in the mobile app but also ships as a standalone A
   - A KYC card read from the `BankAccountVC`.
 - *Open.* OpenID4VP requests; the Android builds; and routing the delegation flows (Ask, Mandates) for customers
   through the gateway. In gateway mode those still answer from the simulation.
+
+**PKCE sign-in (built 2026-12-11).** The demo password grant is gone. The bank app signs in the way RFC 8252 asks of
+native apps, and the app never sees the customer's password.
+- *Flow (`edge/app/src-tauri/src/signin.rs`, command `bank_sign_in`).*
+  - The shell binds `127.0.0.1` on a port the OS picks and opens the realm's authorization endpoint in the system
+    browser, not a webview (RFC 8252 §7.3, loopback redirect `http://127.0.0.1:{port}/callback`).
+  - Authorization code with PKCE (RFC 7636): the verifier is 32 random bytes as base64url (43 characters); only the S256
+    challenge leaves the process. A random `state` must come back unchanged, and is compared before anything else in
+    the answer is believed (an `error=` for another attempt is ignored too).
+  - The listener answers stray requests (404) and non-loopback peers are dropped. It takes one callback, replies with a
+    static page that echoes nothing back, and closes. The attempt is dropped after five minutes.
+  - The code is redeemed with the verifier. The token stays in `BankSession`; the page learns only that it is signed in.
+- *Realm.* Client `difme-bank-app` is public, has `pkce.code.challenge.method: S256` and
+  `directAccessGrantsEnabled: false`.
+- *Page.* `App.vue` shows one "Sign in" button and no password field; the Tauri permission is now
+  `allow-bank-sign-in`.
+- *Checked.*
+  - Shell tests: the RFC 7636 Appendix B S256 vector; state, repeated parameters, wrong path and `error=` handling; the
+    token form; a loopback round trip with a stray request first.
+  - Against Keycloak 26.8.2 with this realm:
+    - the password grant is refused (`unauthorized_client`);
+    - an authorization request without a challenge, or with `plain`, is refused (`invalid_request`);
+    - with S256 the login redirects to the loopback with the same `state`;
+    - redeeming without the verifier, or with a wrong one, gives 400;
+    - with the verifier, 200 (azp and aud `difme-bank-app`);
+    - replaying the code gives 400.
+- *Open.*
+  - Mobile: the claimed-scheme redirect `dev.difme.edge:/oauth/callback` is registered in the realm, but the Android
+    path (deep link → `bank_sign_in`) is not built, because there is no Android SDK here.
+  - There are no refresh tokens: the customer signs in again when the 300-second access token ends.
 
 **As built (Phase 1.9, embedded wallet).**
 - *Keys (`edge/core/src/tee.rs`):* the `Tee` trait gains holder keys (`holder_key`/`holder_sign` by alias) and

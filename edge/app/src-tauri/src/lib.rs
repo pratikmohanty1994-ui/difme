@@ -6,7 +6,8 @@
 //! call only `exchange_call` (capabilities/role-apps.json), which forwards exchange API requests to the gateway named
 //! by DIFME_GATEWAY. The webviews' CSP stays IPC-only, so no page reaches the network itself.
 //!
-//! The bank app (ADR-039) calls the bank's APIs through `bank_call` (an allow-list: Fineract self-service, mandates,
+//! The bank app (ADR-039) signs in with `bank_sign_in` (PKCE in the system browser, signin.rs) and calls the bank's
+//! APIs through `bank_call` (an allow-list: the accounts facade, mandates,
 //! OVSE, OpenID4VCI, tasks) and holds credentials through the wallet commands: the core makes the holder keys in the
 //! TEE, seals the store, takes OpenID4VCI offers and builds presentations; the human's confirmations (register,
 //! revoke, esign) are signed there too, never in the page.
@@ -17,6 +18,8 @@ use serde::Serialize;
 use std::time::Duration;
 use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tokio::sync::Mutex;
+
+mod signin;
 
 struct Core(Mutex<EdgeCore>);
 
@@ -102,21 +105,80 @@ struct SignedIn {
     expires_in: u64,
 }
 
-/// Signs the customer in. Demo grant: Keycloak's direct access grant on the public client difme-bank-app; the app
-/// moves to authorization code + PKCE in the system browser. The password goes only to the identity provider.
-#[tauri::command]
-async fn bank_login(gw: State<'_, Gateway>, session: State<'_, BankSession>, username: String, password: String) -> Result<SignedIn, String> {
-    let (_, client) = gw.0.as_ref().ok_or("no gateway configured (DIFME_GATEWAY)")?;
-    if username.is_empty() || username.len() > 128 || password.is_empty() || password.len() > 256 {
-        return Err("username and password required".into());
+/// The system browser opens the identity provider's page; the app never sees the password (RFC 8252).
+fn open_browser(url: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    let mut c = std::process::Command::new("open");
+    #[cfg(target_os = "windows")]
+    let mut c = {
+        let mut c = std::process::Command::new("rundll32");
+        c.arg("url.dll,FileProtocolHandler");
+        c
+    };
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    let mut c = std::process::Command::new("xdg-open");
+    c.arg(url).spawn().map(|_| ()).map_err(|e| format!("could not open the browser: {e}"))
+}
+
+/// How long the app waits for the browser to come back before the attempt is dropped.
+const SIGN_IN_WAIT: Duration = Duration::from_secs(300);
+
+/// Reads one request from the loopback listener and answers it; requests that are not the callback (a favicon, a
+/// probe) are answered and skipped. Returns the authorization code or why there is none.
+async fn await_callback(listener: tokio::net::TcpListener, pending: &signin::Pending) -> Result<String, String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    loop {
+        let (mut sock, peer) = listener.accept().await.map_err(err)?;
+        if !peer.ip().is_loopback() {
+            continue;
+        }
+        let mut buf = vec![0u8; 8192];
+        let mut n = 0;
+        while n < buf.len() && !buf[..n].windows(4).any(|w| w == b"\r\n\r\n") {
+            match tokio::time::timeout(Duration::from_secs(10), sock.read(&mut buf[n..])).await {
+                Ok(Ok(0)) | Err(_) => break,
+                Ok(Ok(k)) => n += k,
+                Ok(Err(_)) => break,
+            }
+        }
+        let head = String::from_utf8_lossy(&buf[..n]);
+        let Some(target) = signin::request_target(&head) else {
+            let _ = sock.write_all(b"HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await;
+            continue;
+        };
+        if !target.starts_with("/callback") {
+            let _ = sock.write_all(b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await;
+            continue;
+        }
+        let got = pending.code_from(target);
+        let _ = sock.write_all(signin::browser_reply(got.is_ok()).as_bytes()).await;
+        let _ = sock.shutdown().await;
+        return got;
     }
-    let url = idp_url()?.join("protocol/openid-connect/token").map_err(err)?;
-    let form = [("grant_type", "password"), ("client_id", "difme-bank-app"), ("scope", "openid"), ("username", &username), ("password", &password)];
-    // application/x-www-form-urlencoded, encoded with the URL serializer (reqwest's form feature is not enabled).
-    let mut enc = reqwest::Url::parse("http://form.invalid/").map_err(err)?;
-    enc.query_pairs_mut().extend_pairs(form.iter());
-    let body = enc.query().unwrap_or_default().to_string();
-    let r = client.post(url).header("content-type", "application/x-www-form-urlencoded").body(body).send().await.map_err(err)?;
+}
+
+/// Signs the customer in: authorization code + PKCE (S256) in the system browser, redirect to a loopback port this
+/// process listens on for one answer (RFC 8252 §7.3). Keycloak's public client difme-bank-app requires S256 and has
+/// the password grant off. The token stays here; the page only learns that it is signed in.
+#[tauri::command]
+async fn bank_sign_in(gw: State<'_, Gateway>, session: State<'_, BankSession>) -> Result<SignedIn, String> {
+    let (_, client) = gw.0.as_ref().ok_or("no gateway configured (DIFME_GATEWAY)")?;
+    let idp = idp_url()?;
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.map_err(err)?;
+    let port = listener.local_addr().map_err(err)?.port();
+    let pending = signin::Pending::new(format!("http://127.0.0.1:{port}/callback"))?;
+    open_browser(pending.authorize_url(&idp)?.as_str())?;
+    let code = tokio::time::timeout(SIGN_IN_WAIT, await_callback(listener, &pending))
+        .await
+        .map_err(|_| "sign-in timed out".to_string())??;
+    let url = idp.join("protocol/openid-connect/token").map_err(err)?;
+    let r = client
+        .post(url)
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(pending.token_form(&code))
+        .send()
+        .await
+        .map_err(err)?;
     let status = r.status().as_u16();
     let v: serde_json::Value = serde_json::from_slice(&r.bytes().await.map_err(err)?).map_err(err)?;
     let token = v.get("access_token").and_then(|t| t.as_str()).ok_or_else(|| format!("sign-in refused (HTTP {status})"))?;
@@ -397,7 +459,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             wallet_status, pay_offline, sync, attestation, open_app, exchange_call, bank_call, holder_identity, credentials_list,
-            credential_offer, credential_accept, credentials_poll, credential_present, credential_delete, surface_confirm, mandate_sign, wallet_launch_link, bank_login, bank_logout
+            credential_offer, credential_accept, credentials_poll, credential_present, credential_delete, surface_confirm, mandate_sign, wallet_launch_link, bank_sign_in, bank_logout
         ])
         .run(tauri::generate_context!())
         .expect("DIFME wallet failed to start");
@@ -406,6 +468,39 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The loopback listener skips stray requests, answers the browser, and takes the code only with this state.
+    #[tokio::test]
+    async fn loopback_callback_takes_one_answer() {
+        use std::io::{Read, Write};
+        for (path, want) in [("/callback?state=st&code=c0de", Ok("c0de".to_string())), ("/callback?state=no&code=c0de", Err(()))] {
+            let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let port = listener.local_addr().unwrap().port();
+            let pending = signin::Pending::fixed("v", "st", &format!("http://127.0.0.1:{port}/callback"));
+            let path = path.to_string();
+            let browser = std::thread::spawn(move || {
+                let mut pages = Vec::new();
+                for p in ["/favicon.ico", path.as_str()] {
+                    let mut c = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+                    write!(c, "GET {p} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").unwrap();
+                    let mut page = String::new();
+                    c.read_to_string(&mut page).unwrap();
+                    pages.push(page);
+                }
+                pages
+            });
+            let got = await_callback(listener, &pending).await;
+            let pages = browser.join().unwrap();
+            assert!(pages[0].starts_with("HTTP/1.1 404"));
+            assert_eq!(got.is_ok(), want.is_ok());
+            if let Ok(code) = want {
+                assert_eq!(got.unwrap(), code);
+                assert!(pages[1].contains("Signed in."));
+            } else {
+                assert!(pages[1].contains("did not complete"));
+            }
+        }
+    }
 
     #[test]
     fn only_credential_offer_links_come_in() {

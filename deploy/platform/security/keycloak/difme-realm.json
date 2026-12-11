@@ -416,11 +416,11 @@
     {
       "clientId": "difme-bank-app",
       "name": "difme-bank-app",
-      "description": "The DIFME bank app (edge/app): customers sign in; the token carries groups and the customer's DIFME account (user attribute difme_account). Direct access grants are for the demo only: the app moves to authorization code + PKCE with the system browser.",
+      "description": "The DIFME bank app (edge/app): customers sign in with authorization code + PKCE S256 in the system browser (loopback redirect, RFC 8252); no password grant. The token carries groups and difme_account.",
       "enabled": true,
       "publicClient": true,
       "standardFlowEnabled": true,
-      "directAccessGrantsEnabled": true,
+      "directAccessGrantsEnabled": false,
       "implicitFlowEnabled": false,
       "serviceAccountsEnabled": false,
       "redirectUris": [

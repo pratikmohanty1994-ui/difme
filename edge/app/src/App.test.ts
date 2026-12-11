@@ -148,25 +148,22 @@ describe("invest, KYC and sign-in", () => {
     expect(w.text()).toContain("Mutual fund folio");
   });
 
-  it("asks for sign-in first when the app talks to the real bank, and forgets the password", async () => {
-    const tried: string[] = [];
-    const signIn = async (u: string, p: string) => {
-      tried.push(`${u}:${p}`);
-      if (p !== "right") throw new Error("sign-in refused (HTTP 401)");
+  it("asks for sign-in first when the app talks to the real bank, with no password field in the page", async () => {
+    let tries = 0;
+    const signIn = async () => {
+      tries++;
+      if (tries === 1) throw new Error("sign-in cancelled");
     };
     const w = mount(App, { props: { bank: simulatedBank(), wallet: standIn(), credentials: simulatedCredentials(), confirm: simulatedConfirm, signIn } });
     expect(w.find("[data-test=tab-home]").exists()).toBe(false);
-    await w.get("input[name=username]").setValue("priya");
-    await w.get("input[name=password]").setValue("wrong");
-    await w.get("[data-test=sign-in]").trigger("submit");
+    expect(w.find("input[type=password]").exists()).toBe(false);
+    await w.get("[data-test=sign-in]").trigger("click");
     await flushPromises();
-    expect(w.get("[role=alert]").text()).toContain("401");
-    expect((w.get("input[name=password]").element as HTMLInputElement).value).toBe("");
-    await w.get("input[name=password]").setValue("right");
-    await w.get("[data-test=sign-in]").trigger("submit");
+    expect(w.get("[role=alert]").text()).toContain("cancelled");
+    await w.get("[data-test=sign-in]").trigger("click");
     await flushPromises();
     expect(w.find("[data-test=tab-home]").exists()).toBe(true);
-    expect(tried).toEqual(["priya:wrong", "priya:right"]);
+    expect(tries).toBe(2);
   });
 });
 
