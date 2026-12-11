@@ -696,8 +696,10 @@ Amex AEVV and AES chip cryptograms.
 **Still open:**
 
 - the KBS/OpenBao round trip of the rotation (first cluster drill);
-- chip ATC replay tracking at clearing;
-- scheme-sim sending field 55 at clearing;
+- ~~chip ATC replay tracking at clearing~~ done 2026-11-23 (8896e03c): a TC with an ATC already cleared is not posted
+  and is held for review (`chip_test.go`);
+- ~~scheme-sim sending field 55 at clearing~~ done 2026-11-23 (8896e03c): the issuer gets the EMV tags at clearing
+  (`issuer_test.go`);
 - ~~the app moving from `appPinBlock` to the reveal endpoint~~ done: `/v1/cards/{id}/pin/generate` returns no PIN
   data and the app gets the PIN once from `/pin/reveal` as a JWE to its own key (`ci/card-issuer-live.sh` checks it,
   including 410 on a second reveal); the module's ISO 4 block under its own PIN key stays inside card-issuer until then.
@@ -2163,9 +2165,9 @@ owner: the wallet is embedded in the mobile app but also ships as a standalone A
   concerns private-key operations, which the wallet never does. Also `aes-gcm` 0.10, `serde_json` and `base64`.
 
 **Open.**
-- The gateway `BankApi` over Fineract self-service (login, accounts, transfers), together with the account-opening
-  flow that creates the self-service user (Phase 2).
-- The standalone shell with deep-link and QR intake (Phase 2).
+- ~~The gateway `BankApi` over Fineract self-service (login, accounts, transfers)~~ built in Phase 2 (above). Still
+  open: the KYC workflow does not yet create the Fineract self-service user the bank sign-in needs.
+- ~~The standalone shell with deep-link and QR intake~~ built in Phase 2 (above).
 - Presenting to a relying party's OpenID4VP request (OpenID4VP 1.0 to be read first). Today a presentation is built for
   a given `aud` and nonce.
 - Hardware KeyMint keys on Android.
