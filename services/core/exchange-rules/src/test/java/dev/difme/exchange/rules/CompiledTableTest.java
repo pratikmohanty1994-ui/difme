@@ -24,12 +24,22 @@ class CompiledTableTest {
     static final Pattern CELL_VAR = Pattern.compile("(?:&lt;|&gt;|<|>)=?\\s*([A-Za-z_]\\w*)");
     static final Pattern DECISION = Pattern.compile("<decision\\s[^>]*id=\"([^\"]+)\"(.*?)</decision>", Pattern.DOTALL);
 
+    static boolean hasTables(Path pack) {
+        if (!Files.isDirectory(pack.resolve("rules"))) return false;
+        try (var dmn = Files.newDirectoryStream(pack.resolve("rules"), "*.dmn")) {
+            return dmn.iterator().hasNext();
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        }
+    }
+
     @Test
     void everyPackTableIsCompiledAndAgreesWithTheEngine() throws Exception {
         Random rnd = new Random(20261205);
         int checked = 0, fast = 0;
         try (Stream<Path> packs = Files.list(Path.of("../../../verticals"))) {
-            for (Path pack : packs.filter(p -> Files.isDirectory(p.resolve("rules"))).sorted().toList()) {
+            // auction packs carry DMN tables; mandate packs (kind: mandate, e.g. mf-invest) carry Rego, checked by opa test
+            for (Path pack : packs.filter(CompiledTableTest::hasTables).sorted().toList()) {
                 PackRules rules = PackRules.load(pack);
                 assertEquals(rules.decisionIds(), rules.compiledIds(), pack + ": every table should compile");
                 StringBuilder xml = new StringBuilder();
