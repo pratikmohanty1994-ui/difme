@@ -158,6 +158,15 @@ public class Exchange {
     @ConfigProperty(name = "difme.exchange.cluster.egress-endpoint", defaultValue = "localhost:0") String clusterEgress;
     /** Overrides every pack's auction window when > 0 (tests: HTTP round trips on a cold JVM exceed 50 ms). */
     @ConfigProperty(name = "difme.exchange.window-override-ms", defaultValue = "0") long windowOverrideMs;
+    /** ADR-036 TaskSpec market: how long sealed commitments are taken after a task opens. */
+    @ConfigProperty(name = "difme.tasks.bid-window-ms", defaultValue = "60000") long taskBidWindowMs;
+    /** How often expired tasks are refunded (0: only on POST /v1/tasks/{id}/refund). Expiry is never hookable. */
+    @ConfigProperty(name = "difme.tasks.expiry-tick-ms", defaultValue = "10000") long taskExpiryTickMs;
+    /** The compliance hook's deny list (SPIFFE IDs): it vetoes their submissions and settlements, never expiry or slashing. */
+    @ConfigProperty(name = "difme.tasks.denied-providers") java.util.Optional<List<String>> taskDeniedProviders;
+    /** The reputation hook vetoes a provider below this reputation (0..100). */
+    @ConfigProperty(name = "difme.tasks.min-reputation", defaultValue = "50") double taskMinReputation;
+    private dev.difme.exchange.svc.task.TaskMarket tasks;
     @Inject MeterRegistry metrics;
     @Inject dev.difme.exchange.svc.fix.FixCredentials fixCredentials;
 
@@ -443,6 +452,7 @@ public class Exchange {
         services = new dev.difme.exchange.svc.fulfil.ServiceExchange(servicePacks, rails.escrow, rails.providers, partyKeys::get,
                 System::currentTimeMillis, windowOverrideMs);
         if (store.enabled()) restoreServices();
+        startTasks();
         clob = new ClobDesk(new ClobDesk.Fills() {
             public void filled(String pack, long intentId, long offerId, int partnerNode, Long mandateId, int priceBps, long amountMinor) {
                 onBookFill(pack, intentId, offerId, partnerNode, mandateId, priceBps, amountMinor);
@@ -1472,6 +1482,61 @@ public class Exchange {
                 store.put("service-score", key, new ServiceScoreRecord(key, reputation, deliveries));
             }
         });
+    }
+
+    /** The TaskSpec job machine (ADR-036). */
+    public dev.difme.exchange.svc.task.TaskMarket tasks() {
+        return tasks;
+    }
+
+    /**
+     * ADR-036: the TaskSpec market on the same escrow rails. Receipts are refused until the verifier and its appraisal
+     * are wired (ReceiptCheck.NONE), so nothing settles without one; the expiry refund runs on its own timer.
+     */
+    private void startTasks() {
+        java.util.Set<String> denied = java.util.Set.copyOf(taskDeniedProviders.orElse(List.of()));
+        java.util.function.ToDoubleFunction<String> rep = p -> dev.difme.exchange.kernel.Reputation.PRIOR_UNVERIFIED;
+        Map<String, dev.difme.exchange.svc.task.TaskMarket.Hook> hooks = Map.of(
+                "compliance", (t, task) -> task.provider() != null && denied.contains(task.provider()) ? "provider is on the deny list" : null,
+                "reputation", (t, task) -> task.provider() != null && rep.applyAsDouble(task.provider()) < taskMinReputation
+                        ? "provider reputation below " + taskMinReputation : null);
+        tasks = new dev.difme.exchange.svc.task.TaskMarket(rails.escrow, partyKeys::get, dev.difme.exchange.svc.task.TaskMarket.ReceiptCheck.NONE,
+                hooks, rep, System::currentTimeMillis, taskBidWindowMs);
+        if (store.enabled()) {
+            try {
+                for (var n : store.load("task")) tasks.restore(StateStore.JSON.treeToValue(n, dev.difme.exchange.svc.task.TaskMarket.Snapshot.class));
+            } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+                throw new IllegalStateException("stored tasks are unreadable: " + e.getMessage(), e);
+            }
+        }
+        tasks.listen(new dev.difme.exchange.svc.task.TaskMarket.Listener() {
+            public void saved(dev.difme.exchange.svc.task.TaskMarket.Snapshot s) {
+                store.put("task", s.taskId(), s);
+                for (String leg : new String[] {"-fee", "-bond"}) {
+                    try {
+                        store.put("escrow", "task-" + s.taskId() + leg, rails.escrow.get("task-" + s.taskId() + leg));
+                    } catch (RuntimeException absent) {
+                        // not held (yet)
+                    }
+                }
+            }
+
+            public void transitioned(dev.difme.exchange.svc.task.TaskMarket.Transition t) {
+                LOG.infof("task %s: %s -> %s%s", t.taskId(), t.from(), t.to(), t.hookVeto() == null ? "" : " (veto: " + t.hookVeto() + ")");
+            }
+        });
+        if (taskExpiryTickMs > 0) {
+            var ticker = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(
+                    t -> Thread.ofPlatform().daemon().name("task-expiry").unstarted(t));
+            ticker.scheduleWithFixedDelay(() -> {
+                try {
+                    tasks.expireDue();
+                } catch (RuntimeException e) {
+                    LOG.warnf("task expiry: %s", e.toString());
+                }
+            }, taskExpiryTickMs, taskExpiryTickMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+            beforeStop(ticker::shutdownNow);
+        }
     }
 
     /** The service verticals' request-for-quotes exchange (FR-02..FR-09). */

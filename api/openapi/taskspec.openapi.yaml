@@ -7,7 +7,9 @@ info:
     specs/tla/TaskVerificationClearing.tla. Funding pins the expected budget and spec digest and fails on drift;
     funding is a dual lock (buyer max_fee_minor + provider collateral_bond_minor, committed or voided together);
     receipts come only from the independent verifier; the expiry refund is never hookable.
-    Every mutating call requires an `Idempotency-Key` (UUIDv7). Not in Schemathesis until exchange-svc serves it.
+    Every mutating call requires an `Idempotency-Key` (UUIDv7). Served by exchange-svc (`task/TaskResource`) since
+    2026-12-11; bids, reveals and submissions are made as the caller's workload identity (mesh), receipts only by the
+    verifier's.
 servers: [{ url: https://api.difme.local }]
 security: [{ oauth2: [tasks:write] }]
 tags:
@@ -52,6 +54,31 @@ paths:
         "202": { description: Committed }
         "409": { $ref: "#/components/responses/IdempotencyConflict" }
         "422": { $ref: "#/components/responses/Problem" }
+  /v1/tasks/{taskId}/bids/reveal:
+    post:
+      tags: [tasks]
+      operationId: revealTaskBid
+      summary: The bid behind a commitment, after the bid window
+      description: "Refused before the window closes, or when the values and salt do not hash to the provider's commitment. The provider is the caller's workload identity."
+      parameters: [{ $ref: "#/components/parameters/TaskId" }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/BidReveal" } } }
+      responses:
+        "200": { description: Revealed, content: { application/json: { schema: { $ref: "#/components/schemas/TaskView" } } } }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /v1/tasks/{taskId}/award:
+    post:
+      tags: [tasks]
+      operationId: awardTask
+      summary: Rank the revealed bids and award the best
+      description: "The kernel's sealed-bid book ranks fee against the ceiling and reputation; a bid over max_fee_minor or short of collateral_bond_minor never ranks."
+      parameters: [{ $ref: "#/components/parameters/TaskId" }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      responses:
+        "200": { description: Awarded, content: { application/json: { schema: { $ref: "#/components/schemas/TaskView" } } } }
+        "409": { $ref: "#/components/responses/Problem" }
   /v1/tasks/{taskId}/fund:
     post:
       tags: [tasks]
@@ -153,6 +180,14 @@ components:
     TraceParent: { name: traceparent, in: header, required: false, schema: { type: string, pattern: "^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$" } }
   schemas:
     Uuid7: { type: string, pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" }
+    BidReveal:
+      type: object
+      required: [provider, fee_minor, bond_minor, salt]
+      properties:
+        provider: { type: string }
+        fee_minor: { type: integer, minimum: 0 }
+        bond_minor: { type: integer, minimum: 0 }
+        salt: { type: string, minLength: 16, maxLength: 64 }
     BidCommit:
       type: object
       required: [commitment, provider]

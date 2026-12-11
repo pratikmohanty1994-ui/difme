@@ -1,0 +1,202 @@
+package dev.difme.exchange.svc.task;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.difme.exchange.svc.Exchange;
+import jakarta.inject.Inject;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.HeaderParam;
+import jakarta.ws.rs.POST;
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.PathParam;
+import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
+
+/**
+ * The TaskSpec market API (api/openapi/taskspec.openapi.yaml, ADR-036) over {@link TaskMarket}.
+ *
+ * <p>Who calls: with {@code difme.tasks.require-identity} (the default) the caller's SPIFFE ID comes from the mesh's
+ * {@code X-Forwarded-Client-Cert}; a provider may commit, reveal and submit only as itself, and receipts are taken only
+ * from the verifier's workload ({@code difme.tasks.verifier-identity}). A forged header can only refuse: the mesh
+ * replaces it. Every mutating call needs an {@code Idempotency-Key} (UUIDv7): the same key with the same body is
+ * answered from the first call, with another body it is a 409.
+ */
+@Path("/v1/tasks")
+@Produces(MediaType.APPLICATION_JSON)
+public class TaskResource {
+    private static final ObjectMapper JSON = new ObjectMapper();
+    private static final Pattern URI = Pattern.compile("(?:^|[;,])\\s*URI=\"?(spiffe://[^;,\"]+)");
+    private static final Map<String, Replay> REPLAYS = new ConcurrentHashMap<>();
+
+    @Inject Exchange exchange;
+    @ConfigProperty(name = "difme.tasks.require-identity", defaultValue = "true") boolean requireIdentity;
+    @ConfigProperty(name = "difme.tasks.verifier-identity", defaultValue = "spiffe://difme.local/ns/verifier/sa/verifier") String verifierIdentity;
+
+    record Replay(String request, int status, Object entity) {}
+
+    @POST
+    public Response open(@HeaderParam("Idempotency-Key") String key, String body) {
+        return once(key, "open", body, () -> {
+            JsonNode b = body(body);
+            return Response.status(201).entity(tasks().open(text(b, "jws"))).build();
+        });
+    }
+
+    @GET
+    @Path("/{id}")
+    public Response get(@PathParam("id") String id) {
+        return run(() -> Response.ok(tasks().view(id)).build());
+    }
+
+    @POST
+    @Path("/{id}/bids")
+    public Response commit(@PathParam("id") String id, @HeaderParam("Idempotency-Key") String key,
+                           @HeaderParam("X-Forwarded-Client-Cert") String xfcc, String body) {
+        return once(key, "bid:" + id, body, () -> {
+            JsonNode b = body(body);
+            String provider = as(xfcc, text(b, "provider"));
+            tasks().commit(id, provider, text(b, "commitment"));
+            return Response.accepted().build();
+        });
+    }
+
+    /** After the bid window: the bid behind a commitment (not in the first contract; added with the job machine). */
+    @POST
+    @Path("/{id}/bids/reveal")
+    public Response reveal(@PathParam("id") String id, @HeaderParam("Idempotency-Key") String key,
+                           @HeaderParam("X-Forwarded-Client-Cert") String xfcc, String body) {
+        return once(key, "reveal:" + id, body, () -> {
+            JsonNode b = body(body);
+            String provider = as(xfcc, text(b, "provider"));
+            return Response.ok(tasks().reveal(id, provider, whole(b, "fee_minor"), whole(b, "bond_minor"), text(b, "salt"))).build();
+        });
+    }
+
+    /** Ranks the revealed bids; the best one is awarded (then the buyer funds it). */
+    @POST
+    @Path("/{id}/award")
+    public Response award(@PathParam("id") String id, @HeaderParam("Idempotency-Key") String key) {
+        return once(key, "award:" + id, "", () -> Response.ok(tasks().award(id)).build());
+    }
+
+    @POST
+    @Path("/{id}/fund")
+    public Response fund(@PathParam("id") String id, @HeaderParam("Idempotency-Key") String key, String body) {
+        return once(key, "fund:" + id, body, () -> {
+            JsonNode b = body(body);
+            return Response.ok(tasks().fund(id, whole(b, "expected_max_fee_minor"), text(b, "expected_spec_digest"), text(b, "provider"))).build();
+        });
+    }
+
+    @POST
+    @Path("/{id}/submissions")
+    public Response submit(@PathParam("id") String id, @HeaderParam("Idempotency-Key") String key,
+                           @HeaderParam("X-Forwarded-Client-Cert") String xfcc, String body) {
+        return once(key, "submit:" + id, body, () -> {
+            JsonNode b = body(body);
+            String provider = as(xfcc, b.path("provider").isTextual() ? b.path("provider").asText() : null);
+            if (provider == null) throw new TaskMarket.Refused(403, "no provider identity");
+            return Response.accepted().entity(tasks().submit(id, provider, text(b, "artifact_digest"), text(b, "artifact_uri"), text(b, "nonce"))).build();
+        });
+    }
+
+    @POST
+    @Path("/{id}/receipts")
+    public Response receipt(@PathParam("id") String id, @HeaderParam("Idempotency-Key") String key,
+                            @HeaderParam("X-Forwarded-Client-Cert") String xfcc, String body) {
+        return once(key, "receipt:" + id, body, () -> {
+            if (requireIdentity && !callers(xfcc).contains(verifierIdentity))
+                throw new TaskMarket.Refused(403, "receipts are taken only from the verifier's workload");
+            JsonNode b = body(body);
+            return Response.ok(tasks().receipt(id, text(b, "receipt_jws"), text(b, "eat"))).build();
+        });
+    }
+
+    /** Anyone, after expires_at; never hookable. */
+    @POST
+    @Path("/{id}/refund")
+    public Response refund(@PathParam("id") String id, @HeaderParam("Idempotency-Key") String key) {
+        return once(key, "refund:" + id, "", () -> Response.ok(tasks().expire(id)).build());
+    }
+
+    private TaskMarket tasks() {
+        TaskMarket t = exchange.tasks();
+        if (t == null) throw new TaskMarket.Refused(503, "the task market is not enabled");
+        return t;
+    }
+
+    /** The caller acting as {@code claimed}: with identity required, only its own SPIFFE ID. */
+    private String as(String xfcc, String claimed) {
+        if (!requireIdentity) return claimed;
+        List<String> who = callers(xfcc);
+        if (who.isEmpty()) throw new TaskMarket.Refused(403, "no workload identity on the call");
+        if (claimed != null && !who.contains(claimed)) throw new TaskMarket.Refused(403, "a provider acts only as itself");
+        return claimed != null ? claimed : who.get(0);
+    }
+
+    static List<String> callers(String xfcc) {
+        List<String> out = new ArrayList<>();
+        if (xfcc == null) return out;
+        Matcher m = URI.matcher(xfcc);
+        while (m.find()) out.add(m.group(1));
+        return out;
+    }
+
+    private static Response once(String key, String op, String body, Supplier<Response> call) {
+        if (key == null || !key.matches(TaskMarket.UUID7)) return problem(400, "Idempotency-Key: a UUIDv7 is required");
+        String request = op + "\n" + (body == null ? "" : body);
+        Replay prior = REPLAYS.get(key);
+        if (prior != null) {
+            if (!prior.request().equals(request)) return problem(409, "Idempotency-Key reused with another request");
+            return Response.status(prior.status()).entity(prior.entity()).build();
+        }
+        Response r = run(call);
+        if (r.getStatus() < 500) REPLAYS.putIfAbsent(key, new Replay(request, r.getStatus(), r.getEntity()));
+        if (REPLAYS.size() > 100_000) REPLAYS.clear();   // bounded; the job machine itself is idempotent per transition
+        return r;
+    }
+
+    private static Response run(Supplier<Response> s) {
+        try {
+            return s.get();
+        } catch (TaskMarket.Refused e) {
+            return problem(e.status, e.getMessage());
+        }
+    }
+
+    static Response problem(int status, String title) {
+        return Response.status(status).type("application/problem+json")
+                .entity(Map.of("type", "about:blank", "title", title, "status", status)).build();
+    }
+
+    private static JsonNode body(String s) {
+        try {
+            JsonNode n = s == null || s.isBlank() ? null : JSON.readTree(s);
+            if (n == null || !n.isObject()) throw new TaskMarket.Refused(400, "a JSON object is required");
+            return n;
+        } catch (java.io.IOException e) {
+            throw new TaskMarket.Refused(400, "unreadable JSON");
+        }
+    }
+
+    private static String text(JsonNode b, String f) {
+        JsonNode v = b.path(f);
+        if (!v.isTextual()) throw new TaskMarket.Refused(400, f + ": a string is required");
+        return v.asText();
+    }
+
+    private static long whole(JsonNode b, String f) {
+        JsonNode v = b.path(f);
+        if (!v.isIntegralNumber() || v.asLong() < 0) throw new TaskMarket.Refused(400, f + ": a non-negative integer is required");
+        return v.asLong();
+    }
+}

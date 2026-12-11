@@ -2206,7 +2206,56 @@ fee. The brief separates matching from clearing.
 6. **Confidential evaluation**: a `ConfidentialEvalProvider` SPI. Its only implementation is a local simulated TEE
    (open source, like the rest of DIFME; ADR-001). No proprietary provider is named or bundled.
 
-**Open.** All of it.
+**Job machine (B1, built 2026-12-11).** `exchange-svc` package `task`: `TaskMarket` (the machine), `TaskSpecs`
+(reading a signed TaskSpec), `TaskResource` (`/v1/tasks`, api/openapi/taskspec.openapi.yaml). The machine follows
+specs/tla/TaskVerificationClearing.tla:
+- *Open.* A `difme.task.spec.v1` compact JWS (EdDSA or ES256) that verifies under the key registered for its
+  `buyer`. The fields are checked as the schema states them, and the spec compiler's audit is required: at least two
+  translators agreed, plus the caveat (ADR-038). The spec digest is the base64url SHA-256 of the JCS form. The same
+  spec again is the same task; another spec under the same `task_id` is a 409.
+- *Sealed bids.* A provider commits `b64u(SHA-256(JCS{bond_minor, fee_minor, salt}))` while the bid window is open
+  (`difme.tasks.bid-window-ms`) and reveals after it. A reveal that does not hash to the commitment is refused. The
+  award ranks revealed bids with the kernel's `BidBook` (fee against the ceiling 0.6, reputation 0.4). A bid over
+  `max_fee_minor` or short of `collateral_bond_minor` never ranks. The buyer cannot bid on its own task. The contract
+  gained `POST /v1/tasks/{id}/bids/reveal` and `/award`.
+- *Fund (dual lock).* The buyer names the budget, spec digest and provider it expects; drift is a 409. The fee is
+  held from the buyer and the bond from the provider. If the bond cannot be held, the fee hold is refunded, so both
+  legs are held or neither. On the in-process escrow rails this is a hold plus compensation, not a ledger batch. A
+  TigerBeetle linked batch comes with the ledger-backed escrow.
+- *Submit.* Only the funded provider. The nonce is used once per open mandate, so parallel sub-tasks of one mandate
+  settle in any order without replay. Hooks may veto; the veto is recorded on the task and in its event.
+- *Receipt.* Only through a `ReceiptCheck` that verifies the verifier node's signature and finds its EAT affirming.
+  The receipt must name this task, its spec digest, the kernel digest the TaskSpec pins (else 403) and the submitted
+  artifact. Each receipt is used once.
+  - Affirmed: hooks may veto; otherwise the provider gets `metered_minor` (at most the ceiling), the rest goes back
+    and the bond returns (COMPLETED).
+  - Counterexample (a witness digest is required): the fee back and the whole bond to the buyer in one step, with no
+    hook asked (REJECTED).
+  - Inconclusive: nothing moves.
+  Until the verifier (B3) and its appraisal (B4) are wired, the service uses `ReceiptCheck.NONE`: every receipt is
+  refused, so nothing can settle.
+- *Expiry.* After `expires_at`, `POST /refund` (anyone) or the expiry timer (`difme.tasks.expiry-tick-ms`) returns
+  both legs. No hook is asked.
+- *Who calls.* With `difme.tasks.require-identity` (the default), commit, reveal and submit act as the caller's SPIFFE
+  ID from the mesh's `X-Forwarded-Client-Cert`. Receipts come only from `difme.tasks.verifier-identity`. Every
+  mutating call needs a UUIDv7 `Idempotency-Key`: the same key and body is answered from the first call, a different
+  body is a 409.
+- *Hooks here.* `compliance` (deny list `difme.tasks.denied-providers`) and `reputation` (below
+  `difme.tasks.min-reputation`). The reputation source is the prior until the registries (B2).
+- *Kept.* Tasks and their escrow legs go to the StateStore (kind `task`) and are restored at start. Transitions are
+  logged. Publishing them on `tasks.events.v1` comes with the registries that consume them (B2).
+- *Checked.* `TaskMarketTest` has one test per TLA+ property:
+  - EscrowConservation, with a ledger of every party's balance;
+  - NoSettlementWithoutAffirmedReceipt: a non-affirming EAT, an unpinned kernel, another artifact, a meter over the
+    ceiling, inconclusive, and no verifier configured;
+  - AtomicSlashingOnCounterexample, with a hook that would veto settle;
+  - NonHookableExpiryLiveness, with a hook that vetoes everything.
+  Plus the guards: drift, dual-lock failure voiding the fee hold, the nonce once per mandate, the sealed-bid rules,
+  the buyer's signature and the audit. `TaskResourceTest` covers HTTP, workload identity, idempotency, and receipts
+  from the verifier only.
+
+**Open.** Registries and events (B2), `services/verifier` (B3), appraisal (B4), MCP/A2A intake, the
+`ConfidentialEvalProvider` SPI.
 
 ## ADR-037 — Verifier kernel tiers and the spec compiler's adversarial audit (owner 2026-12-06)
 **Decision.**
