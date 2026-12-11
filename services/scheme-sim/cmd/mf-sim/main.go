@@ -8,6 +8,8 @@
 //	PHEE_TOKEN_URL + PHEE_CLIENT_ID + PHEE_CLIENT_SECRET   Keycloak client credentials for the channel (client difme-mf)
 //	VC_MANDATE_URL    vc-mandate-svc: closed-mandate checks and the folio / SIP credential offers; without it agent
 //	                  orders are refused and no credential is offered
+//	FLUXNOVA_URL + FLUXNOVA_BASIC   process engine history (.../engine-rest, user:password): units are allotted only
+//	                  when the PH-EE transfer completed; without it the channel's acceptance counts (development only)
 //	MF_REQUIRE_IDENTITY "true": investor routes need the gateway's X-Difme-Investor / X-Difme-Account headers
 //	HTTP_LISTEN       default :8080
 package main
@@ -51,6 +53,12 @@ func main() {
 	}
 	s := mf.New(settle, mandates, issuer)
 	s.RequireIdentity = os.Getenv("MF_REQUIRE_IDENTITY") == "true"
+	if u := os.Getenv("FLUXNOVA_URL"); u != "" {
+		// allot on the transfer's completion (DifmeOnUsTransfer ended at "done"), not on the channel's acceptance
+		s.Completion = mf.Fluxnova{EngineURL: u, Basic: os.Getenv("FLUXNOVA_BASIC"), Tenant: env("PHEE_TENANT", "default"), HTTP: client}
+		s.SettleWait = 20 * time.Second
+		log.Printf("mf-sim: transfer completion from %s", u)
+	}
 	srv := &http.Server{Addr: env("HTTP_LISTEN", ":8080"), Handler: s.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	log.Printf("mf-sim: listening on %s (simulated schemes, KRA, RTA, NACH, AA)", srv.Addr)
 	log.Fatal(srv.ListenAndServe())

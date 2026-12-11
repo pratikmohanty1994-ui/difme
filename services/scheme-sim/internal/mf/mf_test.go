@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -257,5 +258,118 @@ func TestAFailedAgentPaymentReleasesTheMandateReservation(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(o.Reasons, "|"), "mandate reservation released") {
 		t.Errorf("reasons: %v", o.Reasons)
+	}
+}
+
+// fakeCompletion answers each correlation id with its queued states, then the last one forever.
+type fakeCompletion struct {
+	mu     sync.Mutex
+	states map[string][]string
+}
+
+func (f *fakeCompletion) Outcome(_ context.Context, corr string) (string, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	q := f.states[corr]
+	if len(q) == 0 {
+		return "", "", nil
+	}
+	st := q[0]
+	if len(q) > 1 {
+		f.states[corr] = q[1:]
+	}
+	return st, "detail", nil
+}
+
+func TestUnitsAreAllottedOnlyWhenTheTransferCompletes(t *testing.T) {
+	s, _, m, _ := setup(t, true)
+	fc := &fakeCompletion{states: map[string][]string{
+		"mf-ord-c1": {"", "", "DONE"},                 // completes while the request waits
+		"mf-ord-c2": {"REJECTED"},                     // the core banking system refused it
+		"mf-ord-c3": {"", "", "", "", "", "", "DONE"}, // completes after the request returned
+		"mf-ag-c4":  {"FAILED"},                       // an agent order: its reservation goes back
+	}}
+	s.Completion, s.PollEvery, s.SettleWait, s.SettleGiveUp = fc, time.Millisecond, 3*time.Millisecond, time.Second
+	inv := investor(t)
+	order := func(id string) *Order {
+		o, err := s.Place(context.Background(), "investor", OrderRequest{OrderID: id, InvestorRef: inv, InvestorAccount: "priya-savings",
+			SchemeCode: "SIM-LC-01", AmountMinor: 5_000_00})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return o
+	}
+	if o := order("ord-c1"); o.Status != "allotted" || o.UnitsX4 == 0 {
+		t.Errorf("completed: %+v", o)
+	}
+	if o := order("ord-c2"); o.Status != "payment_failed" || o.UnitsX4 != 0 {
+		t.Errorf("rejected: %+v", o)
+	}
+	o3 := order("ord-c3")
+	if o3.Status != "pending_settlement" || o3.UnitsX4 != 0 || o3.FolioRef != "" {
+		t.Fatalf("pending: %+v", o3)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for s.Order("ord-c3").Status != "allotted" && time.Now().Before(deadline) {
+		time.Sleep(2 * time.Millisecond)
+	}
+	if o := s.Order("ord-c3"); o.Status != "allotted" || o.UnitsX4 == 0 {
+		t.Errorf("allotted after completion: %+v", o)
+	}
+	if err := s.SetBounds(inv, "priya-savings", bounds()); err != nil {
+		t.Fatal(err)
+	}
+	closed := "e30." + base64.RawURLEncoding.EncodeToString([]byte(`{"mandate_id":"0193b9a2-0000-7000-8000-000000000004"}`)) + ".sig"
+	o4, _ := s.Place(context.Background(), "agent", OrderRequest{OrderID: "ag-c4", InvestorRef: inv, InvestorAccount: "priya-savings",
+		SchemeCode: "SIM-LC-01", AmountMinor: 8_000_00, NomineeHash: "nom-hash-1", MandateID: "mandate-0001", ClosedMandate: closed})
+	if o4.Status != "payment_failed" || len(m.released) != 1 {
+		t.Errorf("failed agent order: %+v released %v", o4, m.released)
+	}
+	// the failed order no longer counts against the monthly bound: a full-size order still fits
+	fc.states["mf-ag-c5"] = []string{"DONE"}
+	if o5, _ := s.Place(context.Background(), "agent", OrderRequest{OrderID: "ag-c5", InvestorRef: inv, InvestorAccount: "priya-savings",
+		SchemeCode: "SIM-LC-01", AmountMinor: 10_000_00, NomineeHash: "nom-hash-1", MandateID: "mandate-0001", ClosedMandate: closed}); o5.Status != "allotted" {
+		t.Errorf("after a released order: %+v", o5)
+	}
+}
+
+func TestFluxnovaOutcomeReadsTheTransferEnd(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if u, p, _ := r.BasicAuth(); u != "admin" || p != "pw" {
+			w.WriteHeader(401)
+			return
+		}
+		q := r.URL.Query()
+		switch r.URL.Path {
+		case "/engine-rest/history/process-instance":
+			if q.Get("processDefinitionKey") != "DifmeOnUsTransfer-default" {
+				t.Errorf("definition %q", q.Get("processDefinitionKey"))
+			}
+			switch q.Get("variables") {
+			case "clientCorrelationId_eq_mf-done":
+				fmt.Fprint(w, `[{"id":"pi-1","state":"COMPLETED"}]`)
+			case "clientCorrelationId_eq_mf-run":
+				fmt.Fprint(w, `[{"id":"pi-2","state":"ACTIVE"}]`)
+			case "clientCorrelationId_eq_mf-term":
+				fmt.Fprint(w, `[{"id":"pi-3","state":"EXTERNALLY_TERMINATED"}]`)
+			case "clientCorrelationId_eq_mf-refused":
+				fmt.Fprint(w, `[{"id":"pi-4","state":"COMPLETED"}]`)
+			default:
+				fmt.Fprint(w, `[]`)
+			}
+		case "/engine-rest/history/activity-instance":
+			end := map[string]string{"pi-1": "done", "pi-4": "failed"}[q.Get("processInstanceId")]
+			fmt.Fprintf(w, `[{"activityId":%q}]`, end)
+		}
+	}))
+	defer srv.Close()
+	f := Fluxnova{EngineURL: srv.URL + "/engine-rest/", Basic: "admin:pw", Tenant: "default", HTTP: srv.Client()}
+	for corr, want := range map[string]string{"mf-done": "DONE", "mf-run": "", "mf-term": "FAILED", "mf-refused": "REJECTED", "mf-none": ""} {
+		if st, _, err := f.Outcome(context.Background(), corr); err != nil || st != want {
+			t.Errorf("%s: %q %v, want %q", corr, st, err, want)
+		}
+	}
+	if _, _, err := (Fluxnova{EngineURL: srv.URL + "/engine-rest", Basic: "admin:wrong", Tenant: "default", HTTP: srv.Client()}).Outcome(context.Background(), "mf-done"); err == nil {
+		t.Error("a refused login read as an outcome")
 	}
 }

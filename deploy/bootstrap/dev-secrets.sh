@@ -56,6 +56,7 @@ secret rails         fluxnova admin-basic="admin:${FLUX_ADMIN}"
 # ilp-payeefsp; generated inside it), not here.
 secret rails         fineract-admin-oauth client-id=fineract-admin client-secret="$FIN_ADMIN_CS"
 secret mf            mf-sim-oauth client-id=difme-mf client-secret="$MF_CS"   # ADR-035: A2A settlement through the PH-EE channel
+secret mf            mf-sim-fluxnova basic="admin:${FLUX_ADMIN}"   # ADR-035: allot when the transfer completed (Fluxnova history)
 secret core-platform difme-exchange-oauth client-id=difme-exchange client-secret="$EXCHANGE_CS"
 # exchange-svc → PH-EE (D3): the channel token (client difme-exchange) and the Fluxnova login for transfer status
 secret core-platform exchange-phee DIFME_EXCHANGE_PHEE_CLIENT_ID=difme-exchange DIFME_EXCHANGE_PHEE_CLIENT_SECRET="$EXCHANGE_CS" \

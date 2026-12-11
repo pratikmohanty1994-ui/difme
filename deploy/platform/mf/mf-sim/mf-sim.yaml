@@ -35,6 +35,9 @@ spec:
             - { name: PHEE_TOKEN_URL, value: "http://keycloak.security.svc:8080/realms/difme/protocol/openid-connect/token" }
             - { name: PHEE_CLIENT_ID, valueFrom: { secretKeyRef: { name: mf-sim-oauth, key: client-id } } }
             - { name: PHEE_CLIENT_SECRET, valueFrom: { secretKeyRef: { name: mf-sim-oauth, key: client-secret } } }
+            # units are allotted when the transfer completed (Fluxnova history), not when the channel accepted it
+            - { name: FLUXNOVA_URL, value: "http://fluxnova.process.svc:8080/engine-rest" }
+            - { name: FLUXNOVA_BASIC, valueFrom: { secretKeyRef: { name: mf-sim-fluxnova, key: basic } } }
             - { name: VC_MANDATE_URL, value: "http://vc-mandate-svc.vc.svc:8095" }
             # investor routes trust only the edge's identity headers (from the customer's token), never the body
             - { name: MF_REQUIRE_IDENTITY, value: "true" }

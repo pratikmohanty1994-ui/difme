@@ -28,7 +28,7 @@ export interface Order {
   folioRef: string;
   unitsX4: number;
   navX4: number;
-  status: "allotted" | "refused" | "payment_failed";
+  status: "allotted" | "refused" | "payment_failed" | "pending_settlement";
   reasons: string[];
   credentialOffer?: CredentialOffer;
   simulated: boolean;
@@ -114,7 +114,7 @@ export function gatewayInvest(call: BankCall): InvestApi {
     order: async (schemeCode, amount) => {
       const id = newRef("ord");
       // 422 is an answered refusal (bounds, KRA, payment): the order carries the reasons
-      return fromWireOrder(await json<WireOrder>(call("POST", "/mf/v1/investor/orders", { order_id: id, scheme_code: schemeCode, amount_minor: amount }, id), [201, 422]));
+      return fromWireOrder(await json<WireOrder>(call("POST", "/mf/v1/investor/orders", { order_id: id, scheme_code: schemeCode, amount_minor: amount }, id), [201, 202, 422]));
     },
     folio: async (ref) => {
       const f = await json<WireFolio>(call("GET", `/rta/v1/folios/${encodeURIComponent(ref)}`));

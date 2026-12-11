@@ -108,6 +108,7 @@ const take = (o?: CredentialOffer) => o && emit("offer", o.link);
           <div class="muted">Folio {{ last.folioRef }}</div>
           <button v-if="last.credentialOffer" type="button" data-test="take-folio-vc" @click="take(last.credentialOffer)">Add the folio to my wallet</button>
         </template>
+        <p v-else-if="last.status === 'pending_settlement'" role="status" data-test="pending">Paid {{ money(last.amount) }}; units are allotted once your bank confirms the transfer.</p>
         <p v-else class="error" data-test="refused">Not placed: {{ last.reasons.join("; ") }}</p>
       </div>
     </template>

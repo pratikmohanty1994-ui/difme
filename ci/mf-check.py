@@ -60,6 +60,13 @@ def run(flux_auth):
     order = f"ord-{rid}"
     code, o = call("POST", f"{BASE}/mf/v1/investor/orders", {"order_id": order, "holder_name": "MF Check", "scheme_code": "SIM-LC-01",
                                                               "amount_minor": 10000, "nominee_hash": "nom-check"}, me, timeout=40)
+    # units are allotted when the transfer completed; past mf-sim's wait the order is accepted (202) and settles later
+    for _ in range(30):
+        if code != 202:
+            break
+        time.sleep(3)
+        code, o = call("GET", f"{BASE}/mf/v1/orders/{order}", headers=me)
+        code = 201 if code == 200 and isinstance(o, dict) and o.get("status") == "allotted" else 202 if code == 200 and o.get("status") == "pending_settlement" else code
     good &= ok(code == 201 and isinstance(o, dict) and o.get("status") == "allotted" and o.get("units_x1e4", 0) > 0,
                "investor order allotted", o)
     folio = o.get("folio_ref") if isinstance(o, dict) else None
@@ -91,9 +98,13 @@ def run(flux_auth):
     date = time.strftime("%Y-%m-", today) + f"{day:02d}"
     code, n = call("POST", f"{BASE}/nach/v1/run", {"date": date}, timeout=60)
     res = [x for x in (n.get("results") or []) if x.get("sip_ref") == sip] if isinstance(n, dict) else []
-    good &= ok(code == 200 and res and res[0]["status"] == "debited", f"NACH-style presentation on {date}", n)
-    code, f = call("GET", f"{BASE}/rta/v1/folios/{folio}", headers=me)
-    units = (f.get("units_x1e4") or {}).get("SIM-LC-01", 0) if isinstance(f, dict) else 0
+    good &= ok(code == 200 and res and res[0]["status"] in ("debited", "pending"), f"NACH-style presentation on {date}", n)
+    for _ in range(30):   # a pending debit is allotted when its transfer completes
+        code, f = call("GET", f"{BASE}/rta/v1/folios/{folio}", headers=me)
+        units = (f.get("units_x1e4") or {}).get("SIM-LC-01", 0) if isinstance(f, dict) else 0
+        if units >= 2 * (o.get("units_x1e4") or 1):
+            break
+        time.sleep(3)
     good &= ok(code == 200 and units >= 2 * (o.get("units_x1e4") or 1), f"folio {folio} holds the order and the SIP instalment", f)
     return good
 

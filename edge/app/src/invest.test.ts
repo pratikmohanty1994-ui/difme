@@ -47,6 +47,13 @@ describe("mutual funds", () => {
     await expect(g.schemes()).rejects.toThrow(/401/);
   });
 
+  it("reads an accepted order whose transfer has not completed as pending", async () => {
+    const call: BankCall = async () => ({ status: 202, body: JSON.stringify({ order_id: "o2", scheme_code: "SIM-LC-01", amount_minor: 500_000, folio_ref: "", units_x1e4: 0, nav_paise_x1e4: 1, status: "pending_settlement", reasons: ["units are allotted when the transfer completes"], simulated: true }) });
+    const o = await gatewayInvest(call).order("SIM-LC-01", 500_000);
+    expect(o.status).toBe("pending_settlement");
+    expect(o.unitsX4).toBe(0);
+  });
+
   it("maps the credential offer an order carries", () => {
     const o = fromWireOrder({ order_id: "o", scheme_code: "S", amount_minor: 1, folio_ref: "F", units_x1e4: 1, nav_paise_x1e4: 1, status: "allotted", credential_offer: { type: "MutualFundFolioVC", offer_link: "openid-credential-offer://?x", tx_code: "1" }, simulated: true });
     expect(o.credentialOffer).toEqual({ type: "MutualFundFolioVC", link: "openid-credential-offer://?x", txCode: "1" });

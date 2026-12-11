@@ -23,6 +23,72 @@ type Settlement interface {
 	Pay(ctx context.Context, corr, payer, payee string, amountMinor int64, note string) error
 }
 
+// Completion reports how an accepted transfer ended, by its correlation id: "DONE", "REJECTED" or "FAILED" with a
+// detail, or "" while it has not finished.
+type Completion interface {
+	Outcome(ctx context.Context, corr string) (state, detail string, err error)
+}
+
+var errPending = errors.New("transfer accepted, not yet completed")
+
+// pay moves the money and, with a Completion, waits up to SettleWait for the transfer to complete. errPending means
+// the transfer was accepted and has not finished; any other error means no money moved (or it was refused).
+func (s *Service) pay(ctx context.Context, corr, payer, payee string, amount int64, note string) error {
+	if err := s.Settle.Pay(ctx, corr, payer, payee, amount, note); err != nil {
+		return err
+	}
+	if s.Completion == nil {
+		return nil
+	}
+	return s.await(ctx, corr, s.SettleWait)
+}
+
+func (s *Service) await(ctx context.Context, corr string, wait time.Duration) error {
+	every := s.PollEvery
+	if every <= 0 {
+		every = time.Second
+	}
+	deadline := time.Now().Add(wait)
+	for {
+		state, detail, err := s.Completion.Outcome(ctx, corr)
+		switch {
+		case err == nil && state == "DONE":
+			return nil
+		case err == nil && state != "":
+			return fmt.Errorf("transfer %s: %s", strings.ToLower(state), detail)
+		}
+		if !time.Now().Add(every).Before(deadline) {
+			return errPending
+		}
+		select {
+		case <-ctx.Done():
+			return errPending
+		case <-time.After(every):
+		}
+	}
+}
+
+// later settles an order whose transfer was still running when the request returned: allot when it completes,
+// otherwise fail it (and give an agent order's mandate reservation back).
+func (s *Service) later(corr string, done func(ctx context.Context), failed func(ctx context.Context, err error)) {
+	giveUp := s.SettleGiveUp
+	if giveUp <= 0 {
+		giveUp = 10 * time.Minute
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), giveUp+time.Minute)
+		defer cancel()
+		switch err := s.await(ctx, corr, giveUp); {
+		case err == nil:
+			done(ctx)
+		case errors.Is(err, errPending):
+			failed(ctx, fmt.Errorf("transfer did not complete within %s; an operator must look", giveUp))
+		default:
+			failed(ctx, err)
+		}
+	}()
+}
+
 // Mandates checks an agent's closed mandate against the investor's open mandate (vc-mandate-svc), reserving the amount.
 type Mandates interface {
 	Closed(ctx context.Context, mandateID, closedJWS, key string) (allowed bool, reasons []string, err error)
@@ -62,7 +128,7 @@ type Order struct {
 	FolioRef        string   `json:"folio_ref"`
 	UnitsX4         int64    `json:"units_x1e4"`
 	NAVx4           int64    `json:"nav_paise_x1e4"`
-	Status          string   `json:"status"` // allotted | refused | payment_failed
+	Status          string   `json:"status"` // allotted | refused | payment_failed | pending_settlement
 	Reasons         []string `json:"reasons,omitempty"`
 	MandateID       string   `json:"mandate_id,omitempty"`
 	CredentialOffer *Cred    `json:"credential_offer,omitempty"`
@@ -123,6 +189,12 @@ type Service struct {
 	// RequireIdentity: investor routes need the gateway's identity headers (X-Difme-Investor, X-Difme-Account, set
 	// from the customer's token at the edge); the body cannot name another investor or account.
 	RequireIdentity bool
+	// Completion, when set, is asked how each accepted transfer ended; units are allotted only once it completed
+	// (realisation of funds), never on the channel's acceptance. SettleWait bounds how long a request waits for that;
+	// past it the order answers pending_settlement and is settled in the background (up to SettleGiveUp).
+	Completion               Completion
+	SettleWait, SettleGiveUp time.Duration
+	PollEvery                time.Duration
 
 	mu      sync.Mutex
 	orders  map[string]*Order
@@ -265,8 +337,10 @@ func (s *Service) Place(ctx context.Context, origin string, r OrderRequest) (*Or
 	} else if r.AmountMinor < sc.MinOrderMinor {
 		return refuse(fmt.Sprintf("below the scheme minimum %d", sc.MinOrderMinor))
 	}
-	if err := s.Settle.Pay(ctx, "mf-"+r.OrderID, r.InvestorAccount, CollectionAccount(sc.AMC), r.AmountMinor, "MF purchase "+sc.Code); err != nil {
+	failed := func(ctx context.Context, err error) {
+		s.mu.Lock()
 		o.Status, o.Reasons = "payment_failed", []string{err.Error()}
+		s.mu.Unlock()
 		if origin == "agent" {
 			// the closed mandate's reservation goes back; its nonce stays spent, so a retry needs a new closed mandate
 			if id := closedID(r.ClosedMandate); id == "" {
@@ -280,29 +354,58 @@ func (s *Service) Place(ctx context.Context, origin string, r OrderRequest) (*Or
 		s.mu.Lock()
 		s.orders[o.OrderID] = o
 		s.mu.Unlock()
-		return o, nil
 	}
-	created := s.allot(o, sc, r.HolderName, r.NomineeHash)
-	if origin == "agent" {
+	if origin == "agent" { // counted against the investor's monthly bound from the start; given back if the payment fails
 		s.mu.Lock()
 		s.spent[r.MandateID+"|"+month] += r.AmountMinor
 		s.mu.Unlock()
+		inner := failed
+		failed = func(ctx context.Context, err error) {
+			s.mu.Lock()
+			s.spent[r.MandateID+"|"+month] -= r.AmountMinor
+			s.mu.Unlock()
+			inner(ctx, err)
+		}
 	}
+	corr := "mf-" + r.OrderID
+	switch err := s.pay(ctx, corr, r.InvestorAccount, CollectionAccount(sc.AMC), r.AmountMinor, "MF purchase "+sc.Code); {
+	case errors.Is(err, errPending):
+		s.mu.Lock()
+		o.Status, o.Reasons = "pending_settlement", []string{"units are allotted when the transfer completes"}
+		s.orders[o.OrderID] = o
+		c := *o
+		s.mu.Unlock()
+		s.later(corr, func(ctx context.Context) { s.complete(ctx, o, sc, r) }, failed)
+		return &c, nil
+	case err != nil:
+		failed(ctx, err)
+		return o, nil
+	}
+	s.complete(ctx, o, sc, r)
+	return o, nil
+}
+
+// complete allots a paid order and, for a new folio, offers its credential.
+func (s *Service) complete(ctx context.Context, o *Order, sc Scheme, r OrderRequest) {
+	created := s.allot(o, sc, r.HolderName, r.NomineeHash)
 	if created && s.Issuer != nil {
 		f := s.Folio(o.FolioRef)
 		claims := map[string]any{"folio_ref": f.FolioRef, "amc": f.AMC, "holder_name": f.HolderName, "kyc_status": KRAStatus(r.InvestorRef),
 			"rta": "rta-sim", "scheme_codes": []string{sc.Code}, "nominee_registered": f.NomineeHash != ""}
-		if link, tx, err := s.Issuer.Offer(ctx, "MutualFundFolioVC", claims, "folio-"+f.FolioRef); err == nil {
+		link, tx, err := s.Issuer.Offer(ctx, "MutualFundFolioVC", claims, "folio-"+f.FolioRef)
+		s.mu.Lock()
+		if err == nil {
 			o.CredentialOffer = &Cred{Type: "MutualFundFolioVC", Link: link, TxCode: tx}
 		} else {
 			o.Reasons = append(o.Reasons, "folio credential not offered: "+err.Error())
 		}
+		s.mu.Unlock()
 	}
-	return o, nil
 }
 
 // allot records the units at the NAV in the investor's folio with the fund house (opened on first purchase).
-// Simulated: a real RTA allots on realisation of funds at the applicable NAV; here the A2A transfer's acceptance counts.
+// Called once the funds are realised: with a Completion, when the PH-EE transfer completed (not when the channel
+// accepted it). Simulated: the NAV is the scheme's fixed one, not the applicable day's.
 func (s *Service) allot(o *Order, sc Scheme, holder, nominee string) (created bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -318,7 +421,7 @@ func (s *Service) allot(o *Order, sc Scheme, holder, nominee string) (created bo
 	}
 	o.FolioRef = ref
 	o.UnitsX4 = Units(o.AmountMinor, sc.NAVx4)
-	o.Status = "allotted"
+	o.Status, o.Reasons = "allotted", nil
 	s.folios[ref].UnitsX4[sc.Code] += o.UnitsX4
 	s.orders[o.OrderID] = o
 	return created
@@ -399,7 +502,7 @@ func (s *Service) RegisterSIP(ctx context.Context, investor string, p SIP) (*SIP
 type SIPResult struct {
 	SIPRef  string `json:"sip_ref"`
 	OrderID string `json:"order_id"`
-	Status  string `json:"status"` // debited | returned
+	Status  string `json:"status"` // debited | returned | pending (the debit has not settled yet)
 	Reason  string `json:"reason,omitempty"`
 }
 
@@ -423,8 +526,8 @@ func (s *Service) RunNACH(ctx context.Context, date time.Time) []SIPResult {
 		id := "sip-" + p.SIPRef + "-" + month
 		r := SIPResult{SIPRef: p.SIPRef, OrderID: id}
 		f := s.Folio(p.FolioRef)
-		if err := s.Settle.Pay(ctx, "mf-"+id, p.InvestorAcct, CollectionAccount(sc.AMC), p.AmountMinor, "SIP "+p.SIPRef); err != nil {
-			r.Status, r.Reason = "returned", err.Error()
+		p := p
+		returned := func(err error) {
 			s.mu.Lock()
 			p.Returns++
 			p.LastDebitMonth = month
@@ -432,13 +535,34 @@ func (s *Service) RunNACH(ctx context.Context, date time.Time) []SIPResult {
 				p.Status = "paused"
 			}
 			s.mu.Unlock()
-		} else {
-			o := &Order{OrderID: id, Origin: "sip", InvestorRef: f.InvestorRef, SchemeCode: sc.Code, AmountMinor: p.AmountMinor, NAVx4: sc.NAVx4,
-				MandateID: p.MandateRef, Simulated: true}
+		}
+		o := &Order{OrderID: id, Origin: "sip", InvestorRef: f.InvestorRef, SchemeCode: sc.Code, AmountMinor: p.AmountMinor, NAVx4: sc.NAVx4,
+			MandateID: p.MandateRef, Simulated: true}
+		debited := func() {
 			s.allot(o, sc, f.HolderName, f.NomineeHash)
 			s.mu.Lock()
 			p.Returns, p.LastDebitMonth = 0, month
 			s.mu.Unlock()
+		}
+		switch err := s.pay(ctx, "mf-"+id, p.InvestorAcct, CollectionAccount(sc.AMC), p.AmountMinor, "SIP "+p.SIPRef); {
+		case errors.Is(err, errPending):
+			s.mu.Lock()
+			p.LastDebitMonth = month // presented: not again this month while the debit settles
+			o.Status = "pending_settlement"
+			s.orders[id] = o
+			s.mu.Unlock()
+			s.later("mf-"+id, func(context.Context) { debited() }, func(_ context.Context, err error) {
+				s.mu.Lock()
+				o.Status, o.Reasons = "payment_failed", []string{err.Error()}
+				s.mu.Unlock()
+				returned(err)
+			})
+			r.Status = "pending"
+		case err != nil:
+			r.Status, r.Reason = "returned", err.Error()
+			returned(err)
+		default:
+			debited()
 			r.Status = "debited"
 		}
 		out = append(out, r)
@@ -555,7 +679,11 @@ func (s *Service) Handler() http.Handler {
 				return
 			}
 			code := 201
-			if o.Status != "allotted" {
+			switch o.Status {
+			case "allotted":
+			case "pending_settlement":
+				code = 202 // accepted; GET /mf/v1/orders/{id} shows the allotment once the transfer completes
+			default:
 				code = 422
 			}
 			reply(w, code, o)
@@ -759,6 +887,72 @@ func (p *PHEE) Pay(ctx context.Context, corr, payer, payee string, amount int64,
 		return fmt.Errorf("PH-EE channel: HTTP %d %s", r.StatusCode, msg)
 	}
 	return nil
+}
+
+// Fluxnova reads how a PH-EE on-us transfer ended from the process engine's history, as exchange-svc does
+// (PH-EE's operations app is not deployed): the latest DifmeOnUsTransfer instance whose clientCorrelationId is the
+// correlation id; COMPLETED at end event "done" is DONE, at "failed" REJECTED, anywhere else or terminated FAILED.
+type Fluxnova struct {
+	EngineURL, Basic string // .../engine-rest, user:password
+	Tenant           string
+	HTTP             *http.Client
+}
+
+func (f Fluxnova) get(ctx context.Context, path string, out any) error {
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimSuffix(f.EngineURL, "/")+"/"+path, nil)
+	req.Header.Set("Accept", "application/json")
+	if f.Basic != "" {
+		req.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(f.Basic)))
+	}
+	r, err := f.HTTP.Do(req)
+	if err != nil {
+		return err
+	}
+	defer r.Body.Close()
+	if r.StatusCode/100 != 2 {
+		return fmt.Errorf("Fluxnova HTTP %d", r.StatusCode)
+	}
+	return json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(out)
+}
+
+func (f Fluxnova) Outcome(ctx context.Context, corr string) (string, string, error) {
+	var inst []struct {
+		ID    string `json:"id"`
+		State string `json:"state"`
+	}
+	q := url.Values{"processDefinitionKey": {"DifmeOnUsTransfer-" + f.Tenant}, "variables": {"clientCorrelationId_eq_" + corr},
+		"sortBy": {"startTime"}, "sortOrder": {"desc"}}
+	if err := f.get(ctx, "history/process-instance?"+q.Encode(), &inst); err != nil {
+		return "", "", err
+	}
+	if len(inst) == 0 {
+		return "", "", nil
+	}
+	p := inst[0]
+	if p.State != "COMPLETED" {
+		if strings.HasPrefix(p.State, "EXTERNALLY_TERMINATED") || strings.HasPrefix(p.State, "INTERNALLY_TERMINATED") {
+			return "FAILED", "transfer instance " + p.ID + " " + p.State, nil
+		}
+		return "", "", nil
+	}
+	var ends []struct {
+		ActivityID string `json:"activityId"`
+	}
+	q = url.Values{"processInstanceId": {p.ID}, "activityType": {"noneEndEvent"}}
+	if err := f.get(ctx, "history/activity-instance?"+q.Encode(), &ends); err != nil {
+		return "", "", err
+	}
+	end := ""
+	if len(ends) > 0 {
+		end = ends[0].ActivityID
+	}
+	switch end {
+	case "done":
+		return "DONE", p.ID, nil
+	case "failed":
+		return "REJECTED", "refused by the core banking system (DifmeOnUsTransfer failed)", nil
+	}
+	return "FAILED", "transfer ended at '" + end + "': funds may be blocked, an operator must look", nil
 }
 
 // VC talks to vc-mandate-svc: the closed-mandate check and the OpenID4VCI offers.
