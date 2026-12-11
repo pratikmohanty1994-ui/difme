@@ -21,8 +21,11 @@ import java.util.Map;
  *       breach a cap are refused and freeze the account; the 365-day timer freezes it if full KYC is not done in time.
  *       eSign plus V-CIP approval at any point lifts the caps (and a freeze) and the route becomes FULL_KYC_VCIP.</li>
  *   <li>NON_F2F_EDD — refused unless V-CIP was offered first; risk is high; the account stays closed to use until a first
- *       credit arrives from the customer's own KYC-complete account (other first credits are refused).</li>
+ *       credit arrives from the customer's own KYC-complete account (other first credits are refused) and an officer has
+ *       confirmed the customer's address.</li>
  * </ul>
+ * Before any route: the name on the application must match the verified identity's name, and the opening is screened on
+ * Tazama (an alert waits for a fraud analyst's review; an interdiction refuses it).
  * Every change publishes kyc.stepup.v1. No Aadhaar number enters the workflow: the customer is a salted digest.
  */
 public class KycOnboardingWorkflowImpl implements KycOnboardingWorkflow {
@@ -33,7 +36,9 @@ public class KycOnboardingWorkflowImpl implements KycOnboardingWorkflow {
 
     private KycApplication app;
     private String path = "", status = "STARTED", accountId = "", ckycr = "", reason = "", fy = "";
-    private boolean esigned, vcipDone, vcipRefused, firstCredit;
+    private boolean esigned, vcipDone, vcipRefused, firstCredit, addressConfirmed;
+    private String screening = "";
+    private Boolean reviewCleared;
     private long balance, credits, upgradeDue;
     private String breach;
     /** Credits already seen, by source reference: a repeated signal is applied once. */
@@ -52,12 +57,49 @@ public class KycOnboardingWorkflowImpl implements KycOnboardingWorkflow {
         path = p.name();
         fy = KycPolicy.financialYear(Workflow.currentTimeMillis());
         ckycr = acts.ckycrLookup(a.customerRef());
+        // gates added after the first release; histories started before them replay without them
+        if (Workflow.getVersion("kyc-gates", Workflow.DEFAULT_VERSION, 1) >= 1 && !gates()) return state();
         switch (p) {
             case FULL_KYC_VCIP -> full();
             case CAPPED_OTP_EKYC -> capped();
             case NON_F2F_EDD -> edd();
         }
         return state();
+    }
+
+    /** Name match, then the fraud screen. False when the opening is refused (status and reason set, event sent). */
+    private boolean gates() {
+        if (!KycPolicy.namesMatch(app.holderName(), app.verifiedName())) {
+            status = "REJECTED";
+            reason = "the name on the application does not match the verified identity";
+            emit("name_match", "failed");
+            return false;
+        }
+        emit("name_match", "completed");
+        screening = acts.screen(app);
+        switch (screening) {
+            case "INTERDICT" -> {
+                status = "REJECTED";
+                reason = "refused by the fraud screen";
+                emit("fraud_screen", "failed");
+                return false;
+            }
+            case "ALERT" -> {
+                status = "AWAITING_REVIEW";
+                emit("fraud_screen", "requested");
+                boolean decided = Workflow.await(KycPolicy.VCIP_WINDOW, () -> reviewCleared != null);
+                if (!decided || !reviewCleared) {
+                    status = "REJECTED";
+                    reason = decided ? "the fraud analyst did not clear the opening" : "the fraud alert was not reviewed in time";
+                    emit("fraud_screen", decided ? "failed" : "expired");
+                    return false;
+                }
+                status = "STARTED";
+                emit("fraud_screen", "completed");
+            }
+            default -> emit("fraud_screen", "completed"); // NO_ALERT, or UNKNOWN (recorded in the event)
+        }
+        return true;
     }
 
     private void full() {
@@ -120,7 +162,10 @@ public class KycOnboardingWorkflowImpl implements KycOnboardingWorkflow {
         acts.freeze(accountId, "awaiting first credit from the customer's own KYC-complete account");
         status = "AWAITING_FIRST_CREDIT";
         emit("first_credit", "requested");
-        Workflow.await(() -> firstCredit);
+        boolean needsAddress = Workflow.getVersion("kyc-edd-address", Workflow.DEFAULT_VERSION, 1) >= 1;
+        if (needsAddress) emit("address_confirmation", "requested");
+        Workflow.await(() -> firstCredit && (!needsAddress || addressConfirmed));
+        if (needsAddress) emit("address_confirmation", "completed");
         acts.release(accountId);
         status = "ACTIVE";
         ready(null);
@@ -167,6 +212,7 @@ public class KycOnboardingWorkflowImpl implements KycOnboardingWorkflow {
         if (!reason.isEmpty()) e.put("reason", reason);
         e.put("risk", KycPolicy.Path.NON_F2F_EDD.name().equals(path) ? "HIGH" : "STANDARD");
         e.put("ckycr", ckycr.isEmpty() ? "absent" : "found");
+        if (!screening.isEmpty()) e.put("fraud_screen", screening);
         e.put("at", Instant.ofEpochMilli(Workflow.currentTimeMillis()).toString());
         acts.stepUp(e);
     }
@@ -176,6 +222,18 @@ public class KycOnboardingWorkflowImpl implements KycOnboardingWorkflow {
         if (o == null || o.officerId() == null || o.officerId().isBlank()) return;
         if (o.approved()) vcipDone = true;
         else vcipRefused = KycPolicy.Path.FULL_KYC_VCIP.name().equals(path) && !"ACTIVE".equals(status);
+    }
+
+    @Override
+    public void review(Review r) {
+        if (r == null || r.officerId() == null || r.officerId().isBlank() || !"AWAITING_REVIEW".equals(status) || reviewCleared != null) return;
+        reviewCleared = r.cleared();
+    }
+
+    @Override
+    public void address(Address a) {
+        if (a == null || a.officerId() == null || a.officerId().isBlank() || !KycPolicy.ADDRESS_METHODS.contains(a.method())) return;
+        if (KycPolicy.Path.NON_F2F_EDD.name().equals(path)) addressConfirmed = true;
     }
 
     @Override
@@ -223,6 +281,7 @@ public class KycOnboardingWorkflowImpl implements KycOnboardingWorkflow {
 
     @Override
     public State state() {
-        return new State(path, status, accountId, ckycr.isEmpty() ? "" : "found", esigned, vcipDone, balance, credits, fy, upgradeDue, reason);
+        return new State(path, status, accountId, ckycr.isEmpty() ? "" : "found", esigned, vcipDone, balance, credits, fy, upgradeDue, reason, screening,
+                addressConfirmed);
     }
 }

@@ -20,9 +20,16 @@ public interface KycOnboardingWorkflow {
     /** A credit into the account: amount, whether it came from an account of the same customer that is KYC-complete, its reference. */
     record Credit(long amountMinor, boolean fromOwnKycAccount, String sourceRef) {}
 
+    /** A fraud analyst's decision on an opening the fraud screen alerted on. */
+    record Review(String officerId, boolean cleared, String note) {}
+
+    /** An officer's confirmation of an EDD customer's address, and how it was confirmed (KycPolicy.ADDRESS_METHODS). */
+    record Address(String officerId, String method) {}
+
     /** What the workflow holds now. */
     record State(String path, String status, String accountId, String ckycr, boolean esigned, boolean vcipDone,
-                 long balanceMinor, long creditsThisYearMinor, String financialYear, long upgradeDueEpochMs, String reason) {}
+                 long balanceMinor, long creditsThisYearMinor, String financialYear, long upgradeDueEpochMs, String reason,
+                 String screening, boolean addressConfirmed) {}
 
     @WorkflowMethod
     State run(KycApplication app);
@@ -38,6 +45,12 @@ public interface KycOnboardingWorkflow {
 
     @SignalMethod
     void debit(long amountMinor);
+
+    @SignalMethod
+    void review(Review decision);
+
+    @SignalMethod
+    void address(Address confirmation);
 
     @QueryMethod
     State state();

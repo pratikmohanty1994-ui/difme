@@ -83,7 +83,10 @@ public class WorkerSetup {
                 : new dev.difme.core.saga.kyc.StepUpPublisher(kafkaBootstrap, env.getOrDefault("KYC_STEPUP_TOPIC", "kyc.stepup.v1"));
         factory.newWorker(dev.difme.core.common.process.KycActivities.TASK_QUEUE).registerActivitiesImplementations(
                 new dev.difme.core.saga.kyc.KycActivitiesImpl(loans::call, env.getOrDefault("VC_MANDATE_URL", "http://vc-mandate-svc.vc.svc:8095"),
-                        env.getOrDefault("KYC_SAVINGS_PRODUCT", "DIFME Savings (KYC)"), stepUps));
+                        env.getOrDefault("KYC_SAVINGS_PRODUCT", "DIFME Savings (KYC)"), stepUps)
+                        // the opening is screened on Tazama like a loan application (a zero-value pain.001 from the applicant)
+                        .screenedBy(app -> loans.screen(new dev.difme.core.common.process.LoanApplication(null, "kyc-" + app.applicationId(),
+                                app.customerRef(), 0, 0, 0, "account-opening"))));
         factory.start();
         // Fineract's loan events (ADR-025): changed loans refresh the collections queue between daily runs
         String kafka = env.get("KAFKA_BOOTSTRAP");

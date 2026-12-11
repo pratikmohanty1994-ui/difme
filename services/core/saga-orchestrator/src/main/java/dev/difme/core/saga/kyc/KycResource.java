@@ -28,7 +28,8 @@ import java.util.function.Consumer;
 public class KycResource {
     @Inject dev.difme.core.saga.WorkerSetup temporal;
 
-    public record Start(String applicationId, String customerRef, String path, Boolean vcipOffered, String accountName, String offerId, String holderName) {}
+    public record Start(String applicationId, String customerRef, String path, Boolean vcipOffered, String accountName, String offerId, String holderName,
+                        String verifiedName) {}
 
     public record Esign(String documentDigest) {}
 
@@ -56,10 +57,11 @@ public class KycResource {
             throw new WebApplicationException(e.getMessage(), 400);
         }
         if (s.offerId() != null && !s.offerId().matches(ID)) throw new WebApplicationException("offerId: " + ID, 400);
-        if (s.holderName() != null && (s.holderName().length() > 80 || s.holderName().matches(".*\\d{4}.*")))
-            throw new WebApplicationException("holderName: up to 80 characters, no long digit runs", 400);
+        for (String[] n : new String[][] {{"holderName", s.holderName()}, {"verifiedName", s.verifiedName()}})
+            if (n[1] == null || n[1].isBlank() || n[1].length() > 80 || n[1].matches(".*\\d.*"))
+                throw new WebApplicationException(n[0] + ": required, up to 80 characters, no digits", 400);
         KycApplication app = new KycApplication(s.applicationId(), s.customerRef(), s.path(), Boolean.TRUE.equals(s.vcipOffered()),
-                s.accountName(), s.offerId(), s.holderName());
+                s.accountName(), s.offerId(), s.holderName(), s.verifiedName());
         KycOnboardingWorkflow wf = client().newWorkflowStub(KycOnboardingWorkflow.class, WorkflowOptions.newBuilder()
                 .setTaskQueue(KycOnboardingWorkflow.TASK_QUEUE).setWorkflowId("kyc-" + s.applicationId()).build());
         try {
@@ -86,6 +88,26 @@ public class KycResource {
     public Response vcip(@PathParam("id") String id, KycOnboardingWorkflow.Vcip v) {
         if (v == null || v.officerId() == null || !v.officerId().matches(ID)) throw new WebApplicationException("officerId: " + ID, 400);
         return signal(id, w -> w.vcip(v));
+    }
+
+    /** A fraud analyst's decision on an opening the screen alerted on. */
+    @POST
+    @Path("/{id}/review")
+    @Consumes(MediaType.APPLICATION_JSON)
+    public Response review(@PathParam("id") String id, KycOnboardingWorkflow.Review r) {
+        if (r == null || r.officerId() == null || !r.officerId().matches(ID)) throw new WebApplicationException("officerId: " + ID, 400);
+        return signal(id, w -> w.review(r));
+    }
+
+    /** An officer's confirmation of an EDD customer's address. */
+    @POST
+    @Path("/{id}/address")
+    @Consumes(MediaType.APPLICATION_JSON)
+    public Response address(@PathParam("id") String id, KycOnboardingWorkflow.Address a) {
+        if (a == null || a.officerId() == null || !a.officerId().matches(ID)) throw new WebApplicationException("officerId: " + ID, 400);
+        if (!KycPolicy.ADDRESS_METHODS.contains(a.method()))
+            throw new WebApplicationException("method: one of " + new java.util.TreeSet<>(KycPolicy.ADDRESS_METHODS), 400);
+        return signal(id, w -> w.address(a));
     }
 
     @POST

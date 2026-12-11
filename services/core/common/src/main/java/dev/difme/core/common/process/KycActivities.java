@@ -13,6 +13,13 @@ public interface KycActivities {
     @ActivityMethod
     String ckycrLookup(String customerRef);
 
+    /**
+     * The fraud screen of the opening on Tazama: NO_ALERT, ALERT (a person reviews it), INTERDICT (refused) or UNKNOWN
+     * (no FRM reachable; the opening goes on and the events say so).
+     */
+    @ActivityMethod
+    String screen(KycApplication app);
+
     /** Opens (or finds) the savings account; {@code capped} accounts carry the OTP e-KYC limits. */
     @ActivityMethod
     String openAccount(KycApplication app, boolean capped);

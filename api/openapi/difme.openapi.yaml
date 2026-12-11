@@ -472,7 +472,7 @@ paths:
           application/json:
             schema:
               type: object
-              required: [applicationId, customerRef, path]
+              required: [applicationId, customerRef, path, holderName, verifiedName]
               properties:
                 applicationId: { type: string, pattern: "^[A-Za-z0-9_-]{4,64}$" }
                 customerRef: { type: string, pattern: "^[A-Za-z0-9_-]{8,64}$", description: salted digest of the person; an Aadhaar-like value is refused }
@@ -480,7 +480,8 @@ paths:
                 vcipOffered: { type: boolean }
                 accountName: { type: string }
                 offerId: { type: string, description: the holder's deferred BankAccountVC offer, marked ready once the account is usable }
-                holderName: { type: string, maxLength: 80 }
+                holderName: { type: string, maxLength: 80, description: the name the customer applied under }
+                verifiedName: { type: string, maxLength: 80, description: "the name from the holder's verified Aadhaar VC claims; must match holderName (case, order, honorifics and initials aside)" }
       responses:
         "202": { description: Started }
         "200": { description: Already started }
@@ -509,6 +510,22 @@ paths:
       security: [{ oauth2: [kyc:write] }]
       parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/KycApplicationId" }]
       requestBody: { required: true, content: { application/json: { schema: { type: object, required: [documentDigest], properties: { documentDigest: { type: string, pattern: "^[A-Za-z0-9_-]{43}$" } } } } } }
+      responses: { "202": { description: Recorded }, "400": { description: Invalid }, "409": { description: The application is closed } }
+  /v1/kyc/applications/{applicationId}/review:
+    post:
+      operationId: recordKycFraudReview
+      summary: A fraud analyst clears or refuses an opening the fraud screen alerted on
+      security: [{ oauth2: [kyc:write] }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/KycApplicationId" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [officerId, cleared], properties: { officerId: { type: string }, cleared: { type: boolean }, note: { type: string } } } } } }
+      responses: { "202": { description: Recorded }, "400": { description: Invalid }, "409": { description: The application is closed } }
+  /v1/kyc/applications/{applicationId}/address:
+    post:
+      operationId: confirmKycAddress
+      summary: An officer confirms a non-face-to-face (EDD) customer's address; the account opens for use only after this and the first own-account credit
+      security: [{ oauth2: [kyc:write] }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/KycApplicationId" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [officerId, method], properties: { officerId: { type: string }, method: { enum: [officer_visit, officially_valid_document, digilocker_address] } } } } } }
       responses: { "202": { description: Recorded }, "400": { description: Invalid }, "409": { description: The application is closed } }
   /v1/kyc/applications/{applicationId}/credits:
     post:
@@ -551,7 +568,7 @@ components:
       type: object
       properties:
         path: { type: string }
-        status: { type: string, enum: [STARTED, AWAITING_VCIP, CAPPED, AWAITING_FIRST_CREDIT, FROZEN, ACTIVE, REJECTED] }
+        status: { type: string, enum: [STARTED, AWAITING_REVIEW, AWAITING_VCIP, CAPPED, AWAITING_FIRST_CREDIT, FROZEN, ACTIVE, REJECTED] }
         accountId: { type: string }
         ckycr: { type: string }
         esigned: { type: boolean }
@@ -560,6 +577,8 @@ components:
         creditsThisYearMinor: { type: integer }
         financialYear: { type: string }
         upgradeDueEpochMs: { type: integer }
+        screening: { type: string, description: "the fraud screen's verdict (NO_ALERT, ALERT, INTERDICT, UNKNOWN), empty before it ran" }
+        addressConfirmed: { type: boolean }
         reason: { type: string }
     ServiceRequest:
       type: object

@@ -23,6 +23,8 @@ class KycOnboardingWorkflowTest {
     private final List<String> log = new CopyOnWriteArrayList<>();
     private final List<Map<String, Object>> events = new CopyOnWriteArrayList<>();
     private final List<Map<String, Object>> ready = new CopyOnWriteArrayList<>();
+    /** The fraud screen's verdict by application id (NO_ALERT otherwise). */
+    private final Map<String, String> verdicts = new java.util.concurrent.ConcurrentHashMap<>();
 
     @BeforeEach
     void setUp() {
@@ -30,6 +32,7 @@ class KycOnboardingWorkflowTest {
         env.newWorker(KycOnboardingWorkflow.TASK_QUEUE).registerWorkflowImplementationTypes(KycOnboardingWorkflowImpl.class);
         env.newWorker(KycActivities.TASK_QUEUE).registerActivitiesImplementations(new KycActivities() {
             public String ckycrLookup(String ref) { return "CKYC-SIM-1"; }
+            public String screen(KycApplication a) { return verdicts.getOrDefault(a.applicationId(), "NO_ALERT"); }
             public String openAccount(KycApplication a, boolean capped) { log.add("open:" + capped); return "1234567"; }
             public void freeze(String id, String why) { log.add("freeze:" + why); }
             public void release(String id) { log.add("release"); }
@@ -43,9 +46,13 @@ class KycOnboardingWorkflowTest {
     void tearDown() { env.close(); }
 
     private KycOnboardingWorkflow start(String id, String path, boolean vcipOffered) {
+        return start(id, path, vcipOffered, "Priya S");
+    }
+
+    private KycOnboardingWorkflow start(String id, String path, boolean vcipOffered, String verifiedName) {
         KycOnboardingWorkflow wf = env.getWorkflowClient().newWorkflowStub(KycOnboardingWorkflow.class,
                 WorkflowOptions.newBuilder().setTaskQueue(KycOnboardingWorkflow.TASK_QUEUE).setWorkflowId("kyc-" + id).build());
-        WorkflowClient.start(wf::run, new KycApplication(id, "cust_ref_" + id, path, vcipOffered, "acct-" + id, "offer-" + id, "Priya S"));
+        WorkflowClient.start(wf::run, new KycApplication(id, "cust_ref_" + id, path, vcipOffered, "acct-" + id, "offer-" + id, "Priya S", verifiedName));
         return wf;
     }
 
@@ -71,7 +78,7 @@ class KycOnboardingWorkflowTest {
         assertEquals("FULL_KYC_VCIP", ready.get(0).get("kyc_path"));
         assertEquals("XXXXXX4567", ready.get(0).get("account_ref"));
         assertFalse(ready.get(0).containsKey("balance_cap_minor"));
-        assertEquals(List.of("vcip:requested", "vcip:completed"), types());
+        assertEquals(List.of("name_match:completed", "fraud_screen:completed", "vcip:requested", "vcip:completed"), types());
     }
 
     @Test
@@ -112,7 +119,7 @@ class KycOnboardingWorkflowTest {
         assertEquals("ACTIVE", s.status());
         assertEquals("FULL_KYC_VCIP", s.path());
         assertEquals(List.of("open:true", "freeze:credits this financial year would exceed the OTP e-KYC limit", "release"), log);
-        assertEquals(List.of("otp:completed", "upgrade_deadline:requested", "cap_breach:failed", "upgrade_deadline:completed"), types());
+        assertEquals(List.of("name_match:completed", "fraud_screen:completed", "otp:completed", "upgrade_deadline:requested", "cap_breach:failed", "upgrade_deadline:completed"), types());
     }
 
     @Test
@@ -142,6 +149,12 @@ class KycOnboardingWorkflowTest {
         assertEquals("AWAITING_FIRST_CREDIT", wf.state().status());
         assertEquals(0, wf.state().balanceMinor());
         wf.credit(new KycOnboardingWorkflow.Credit(10_000_00L, true, "own-account"));
+        env.sleep(Duration.ofMinutes(1));
+        assertEquals("AWAITING_FIRST_CREDIT", wf.state().status(), "the address is not confirmed yet");
+        wf.address(new KycOnboardingWorkflow.Address("officer-1", "carrier_pigeon"));
+        env.sleep(Duration.ofMinutes(1));
+        assertFalse(wf.state().addressConfirmed());
+        wf.address(new KycOnboardingWorkflow.Address("officer-1", "officer_visit"));
         KycOnboardingWorkflow.State s = io.temporal.client.WorkflowStub.fromTyped(wf).getResult(KycOnboardingWorkflow.State.class);
         assertEquals("ACTIVE", s.status());
         assertEquals(10_000_00L, s.balanceMinor());
@@ -149,10 +162,64 @@ class KycOnboardingWorkflowTest {
     }
 
     @Test
+    void aNameThatDoesNotMatchTheVerifiedIdentityIsRefusedBeforeAnythingOpens() {
+        KycOnboardingWorkflow wf = start("name1", "CAPPED_OTP_EKYC", false, "Ravi Kumar");
+        KycOnboardingWorkflow.State s = io.temporal.client.WorkflowStub.fromTyped(wf).getResult(KycOnboardingWorkflow.State.class);
+        assertEquals("REJECTED", s.status());
+        assertTrue(s.reason().contains("name"));
+        assertTrue(log.isEmpty(), "nothing opened");
+        assertTrue(types().contains("name_match:failed"));
+        // case, order, honorifics and initials aside, the same name passes
+        KycOnboardingWorkflow ok = start("name2", "CAPPED_OTP_EKYC", false, "Smt. SHARMA, PRIYA");
+        env.sleep(Duration.ofMinutes(1));
+        assertEquals("CAPPED", ok.state().status(), "Priya S: S is the initial of Sharma");
+    }
+
+    @Test
+    void theFraudScreenGatesTheOpening() {
+        verdicts.put("fs1", "INTERDICT");
+        KycOnboardingWorkflow refused = start("fs1", "CAPPED_OTP_EKYC", false);
+        KycOnboardingWorkflow.State r = io.temporal.client.WorkflowStub.fromTyped(refused).getResult(KycOnboardingWorkflow.State.class);
+        assertEquals("REJECTED", r.status());
+        assertEquals("INTERDICT", r.screening());
+        assertTrue(log.isEmpty());
+
+        verdicts.put("fs2", "ALERT");
+        KycOnboardingWorkflow wf = start("fs2", "CAPPED_OTP_EKYC", false);
+        env.sleep(Duration.ofMinutes(1));
+        assertEquals("AWAITING_REVIEW", wf.state().status());
+        assertTrue(log.isEmpty(), "nothing opens while the alert waits");
+        wf.review(new KycOnboardingWorkflow.Review("analyst-1", true, "known customer"));
+        env.sleep(Duration.ofMinutes(1));
+        assertEquals("CAPPED", wf.state().status());
+        assertEquals(List.of("open:true"), log);
+
+        verdicts.put("fs3", "ALERT");
+        KycOnboardingWorkflow lapsed = start("fs3", "FULL_KYC_VCIP", false);
+        env.sleep(KycPolicy.VCIP_WINDOW.plusDays(1));
+        KycOnboardingWorkflow.State l = io.temporal.client.WorkflowStub.fromTyped(lapsed).getResult(KycOnboardingWorkflow.State.class);
+        assertEquals("REJECTED", l.status());
+        assertTrue(events.stream().anyMatch(e -> "fs3".equals(e.get("application_id")) && "fraud_screen".equals(e.get("step")) && "expired".equals(e.get("outcome"))));
+    }
+
+    @Test
+    void namesMatchIgnoresCaseOrderHonorificsAndInitials() {
+        assertTrue(KycPolicy.namesMatch("Priya Sharma", "SHARMA PRIYA"));
+        assertTrue(KycPolicy.namesMatch("Smt. Priya Sharma", "priya  sharma"));
+        assertTrue(KycPolicy.namesMatch("P. Sharma", "Priya Sharma"));
+        assertTrue(KycPolicy.namesMatch("Priya Sharma", "Priya S"));
+        assertFalse(KycPolicy.namesMatch("Priya Sharma", "Priya Verma"));
+        assertFalse(KycPolicy.namesMatch("Priya", "Priya Sharma"));
+        assertFalse(KycPolicy.namesMatch("P S", "Q Sharma"));
+        assertFalse(KycPolicy.namesMatch(null, "Priya"));
+        assertFalse(KycPolicy.namesMatch("Priya", null));
+    }
+
+    @Test
     void aadhaarLikeReferenceIsRefused() {
         KycOnboardingWorkflow wf = env.getWorkflowClient().newWorkflowStub(KycOnboardingWorkflow.class,
                 WorkflowOptions.newBuilder().setTaskQueue(KycOnboardingWorkflow.TASK_QUEUE).setWorkflowId("kyc-bad").build());
-        assertThrows(WorkflowFailedException.class, () -> wf.run(new KycApplication("bad", "x2345 6789 0123x", "FULL_KYC_VCIP", false, "a", null, null)));
+        assertThrows(WorkflowFailedException.class, () -> wf.run(new KycApplication("bad", "x2345 6789 0123x", "FULL_KYC_VCIP", false, "a", null, null, null)));
         assertTrue(events.isEmpty());
     }
 

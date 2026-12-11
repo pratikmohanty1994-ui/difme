@@ -30,6 +30,8 @@ import java.util.function.Consumer;
  *       active; a freeze is Fineract's savings-account {@code block} command, a release {@code unblock}.</li>
  *   <li>The BankAccountVC: the deferred offer in vc-mandate-svc marked ready with the account's claims.</li>
  *   <li>kyc.stepup.v1: handed to the publisher (Kafka in the cluster, the log otherwise).</li>
+ *   <li>The fraud screen: Tazama, through the same evaluation as a loan application (DIFME's mapping: Tazama has no
+ *       account-opening message, so the opening goes in as a zero-value pain.001 from the applicant).</li>
  * </ul>
  */
 public final class KycActivitiesImpl implements KycActivities {
@@ -42,6 +44,19 @@ public final class KycActivitiesImpl implements KycActivities {
     private final String productName;
     private final Consumer<Map<String, Object>> publish;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
+    private java.util.function.Function<KycApplication, String> screener = a -> "UNKNOWN";
+
+    /** The fraud screen to use (UNKNOWN when none is configured). */
+    public KycActivitiesImpl screenedBy(java.util.function.Function<KycApplication, String> s) {
+        this.screener = s;
+        return this;
+    }
+
+    @Override
+    public String screen(KycApplication app) {
+        String v = screener.apply(app);
+        return v == null ? "UNKNOWN" : v;
+    }
 
     public KycActivitiesImpl(FineractBook.Api fineract, String vcUrl, String productName, Consumer<Map<String, Object>> publish) {
         this.fineract = fineract;

@@ -65,6 +65,37 @@ public final class KycPolicy {
         return start + "-" + String.format("%02d", (start + 1) % 100);
     }
 
+    /** How an EDD opening's address may be confirmed (DIFME's list; not checked against the text). */
+    public static final java.util.Set<String> ADDRESS_METHODS = java.util.Set.of("officer_visit", "officially_valid_document", "digilocker_address");
+
+    private static final java.util.Set<String> HONORIFICS = java.util.Set.of("MR", "MRS", "MS", "MISS", "DR", "SHRI", "SMT", "KUMARI", "KM");
+
+    /**
+     * Whether the name on the application is the verified one (from the holder's Aadhaar VC claims). DIFME's rule, not
+     * a regulatory text: case, punctuation, spacing, order and honorifics are ignored, and a single letter matches a
+     * name starting with it (an initial); every part of both names must be paired.
+     */
+    public static boolean namesMatch(String applied, String verified) {
+        java.util.List<String> a = new java.util.ArrayList<>(tokens(applied)), b = new java.util.ArrayList<>(tokens(verified));
+        if (a.isEmpty() || a.size() != b.size()) return false;
+        for (java.util.Iterator<String> it = a.iterator(); it.hasNext(); ) if (b.remove(it.next())) it.remove();   // exact pairs
+        for (String t : a) {   // what is left pairs only as an initial with a longer name starting with it, either way
+            String hit = b.stream().filter(u -> t.length() != u.length() && (t.length() == 1 ? u.startsWith(t) : u.length() == 1 && t.startsWith(u)))
+                    .findFirst().orElse(null);
+            if (hit == null) return false;
+            b.remove(hit);
+        }
+        return b.isEmpty();
+    }
+
+    private static java.util.List<String> tokens(String name) {
+        if (name == null) return java.util.List.of();
+        java.util.List<String> out = new java.util.ArrayList<>();
+        for (String t : name.toUpperCase(java.util.Locale.ROOT).replaceAll("[^\\p{L}]+", " ").trim().split(" "))
+            if (!t.isEmpty() && !HONORIFICS.contains(t)) out.add(t);
+        return out;
+    }
+
     /** Why a credit is refused on a capped account, or null when it fits. */
     public static String capBreach(long balanceMinor, long creditsThisYearMinor, long amountMinor) {
         if (balanceMinor + amountMinor > CAPPED_BALANCE_MINOR) return "balance would exceed the OTP e-KYC limit";

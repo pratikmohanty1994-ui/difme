@@ -307,7 +307,7 @@ spec:
     - matches:
         - { path: { type: Exact, value: /v1/kyc/applications }, method: POST }
         - { path: { type: RegularExpression, value: "^/v1/kyc/applications/[A-Za-z0-9_-]{4,64}$" }, method: GET }
-        - { path: { type: RegularExpression, value: "^/v1/kyc/applications/[A-Za-z0-9_-]{4,64}/(vcip|esign|credits)$" }, method: POST }
+        - { path: { type: RegularExpression, value: "^/v1/kyc/applications/[A-Za-z0-9_-]{4,64}/(vcip|esign|credits|review|address)$" }, method: POST }
       backendRefs: [{ name: saga-orchestrator, namespace: core-platform, port: 8082 }]
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1
