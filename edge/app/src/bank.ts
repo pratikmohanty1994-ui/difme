@@ -152,7 +152,7 @@ export const CAPABILITIES: Capability[] = [
 
 /** Requests the market can take: the verifier tier that can check the deliverable (ADR-037). */
 const MARKET: { words: RegExp; tier: 1 | 2 | 3 | 4; tierName: string; acceptance: string[] }[] = [
-  { words: /\b(proof|prove|theorem|lemma|verify .*algorithm)\b/i, tier: 1, tierName: "Formal proof (proof checker)", acceptance: ["a Lean 4 proof of the stated theorem, re-checked by the pinned kernel", "no `sorry`, no new axioms"] },
+  { words: /\b(proof|prove|theorem|lemma|verify .*algorithm)\b/i, tier: 1, tierName: "Formal proof (certificate checker)", acceptance: ["a checkable certificate for the stated property: an SMT model re-evaluated in Z3, an unsat proof in Alethe checked by Carcara, or a DRAT proof checked by drat-trim", "or a TLA+ model check (TLC, Apalache) of the pinned spec"] },
   { words: /\b(app|software|website|script|api|code|program|bot)\b/i, tier: 2, tierName: "Sealed software sandbox", acceptance: ["builds from source in the pinned sandbox", "passes the public tests and the sealed hidden tests", "SBOM with OSI licences only"] },
   { words: /\b(manufacture|fabricate|3d[- ]print|machine|weld)\w*\b|\b(make|build|print)\b.*\b(bracket|part|furniture|enclosure|product|prototype|mould|mold)s?\b/i, tier: 4, tierName: "Physical inspection", acceptance: ["dimensions within the CAD tolerance, from signed metrology logs", "an accredited inspector's credential", "a bonded challenge window before payout"] },
   { words: /\b(report|research|filing|compliance|audit|translate)\b/i, tier: 3, tierName: "Policy and signed records", acceptance: ["sources cited with signed fetch transcripts", "passes the pinned policy checks"] },

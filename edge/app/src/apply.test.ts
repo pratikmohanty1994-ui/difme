@@ -10,6 +10,13 @@ describe("open an account (ADR-035 §1)", () => {
     expect(w.find("[data-test=formio]").exists()).toBe(false);
     await w.get("[data-test=share-identity]").trigger("click");
     await flushPromises();
+    const consent = w.get("[data-test=consent]");
+    expect(consent.get("[data-test=verifier]").text()).toBe("vc.difme.local");
+    expect(consent.text()).toContain("Masked UID");
+    expect(consent.text()).not.toMatch(/\d{12}/);
+    expect(w.find("[data-test=formio]").exists()).toBe(false);
+    await w.get("[data-test=consent-approve]").trigger("click");
+    await flushPromises();
     expect(w.get("[data-test=shared]").text()).toContain("simulated");
     await w.get("input[name=holderName]").setValue("Priya Sharma");
     await w.get("select[name=productCode]").setValue("difme-sb-basic");
@@ -20,12 +27,17 @@ describe("open an account (ADR-035 §1)", () => {
     expect(w.get("[data-test=application]").text()).toContain("CAPPED");
   });
 
-  it("says so when the wallet cannot answer", async () => {
-    const { answer: _drop, ...noAnswer } = simulatedCredentials();
-    const w = mount(ApplyView, { props: { apply: simulatedApply(), credentials: noAnswer } });
+  it("shares nothing when the customer declines", async () => {
+    const creds = simulatedCredentials();
+    const w = mount(ApplyView, { props: { apply: simulatedApply(), credentials: creds } });
     await w.get("[data-test=share-identity]").trigger("click");
     await flushPromises();
-    expect(w.get("[role=alert]").text()).toContain("cannot answer");
+    await w.get("[data-test=consent-decline]").trigger("click");
+    await flushPromises();
+    expect(w.find("[data-test=consent]").exists()).toBe(false);
+    expect(w.find("[data-test=formio]").exists()).toBe(false);
+    expect(w.get("[data-test=declined]").text()).toContain("Nothing was shared");
+    await expect(creds.answerRequest()).rejects.toThrow("no presentation request open");
   });
 
   it("calls the bank's customer routes through the shell", async () => {

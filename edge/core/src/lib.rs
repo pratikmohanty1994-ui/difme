@@ -131,6 +131,28 @@ pub struct EdgeCore {
     hce: hce::HceSession,
     credentials: vc::store::Store,
     offer: Option<vc::oid4vci::Offer>,
+    /// An OpenID4VP request the human is looking at, with the wallet's proposed answer, until they answer or decline.
+    presentation: Option<(vc::oid4vp::AuthRequest, Vec<vc::oid4vp::Selection>)>,
+}
+
+/// An OpenID4VP request as the consent screen shows it: who asks, and per credential query which stored credential
+/// would answer with which claims. Nothing is sent until the human answers.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresentationView {
+    pub verifier: String,
+    pub client_id: String,
+    pub queries: Vec<PresentationQuery>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PresentationQuery {
+    pub query_id: String,
+    pub credential_id: String,
+    pub kind: String,
+    pub claims: Vec<String>,
+    pub simulated: bool,
 }
 
 /// The human's holder identity, as a mandate names it.
@@ -183,6 +205,7 @@ impl EdgeCore {
         let mut core = EdgeCore {
             credentials,
             offer: None,
+            presentation: None,
             wallet,
             tee: Box::new(tee),
             rules: RuleEngine::offline_limit()?,
@@ -364,6 +387,44 @@ impl EdgeCore {
         vc::present(self.tee.as_ref(), &self.credentials, credential_id, claims, aud, nonce, wallet::now_ms() / 1000)
     }
 
+    /// Parses an `openid4vp://` request and matches it against the store; keeps it for [`Self::answer_presentation`].
+    /// A request the wallet cannot answer fails here, before the human is asked anything.
+    pub fn open_presentation(&mut self, link: &str) -> Result<PresentationView, Error> {
+        self.presentation = None;
+        let req = vc::oid4vp::parse_request(link)?;
+        let picked = vc::oid4vp::select(&req, &self.credentials, wallet::now_ms() / 1000)?;
+        let queries = picked
+            .iter()
+            .map(|s| {
+                let c = self.credentials.credentials.iter().find(|c| c.id == s.credential_id).map(|c| c.view());
+                PresentationQuery {
+                    query_id: s.query_id.clone(),
+                    credential_id: s.credential_id.clone(),
+                    kind: c.as_ref().map(|c| c.kind.clone()).unwrap_or_default(),
+                    claims: s.claims.clone(),
+                    simulated: c.is_some_and(|c| c.simulated),
+                }
+            })
+            .collect();
+        let view = PresentationView { verifier: req.verifier_host().to_string(), client_id: req.client_id.clone(), queries };
+        self.presentation = Some((req, picked));
+        Ok(view)
+    }
+
+    /// Answers the open request with exactly the claims shown (the KB-JWTs signed in the TEE) and posts it to the
+    /// verifier; returns the verifier's redirect, if it gave one. The request is used once either way.
+    pub async fn answer_presentation(&mut self, http: &impl vc::oid4vci::Http) -> Result<Option<String>, Error> {
+        let (req, picked) = self.presentation.take().ok_or_else(|| Error::Vc("no presentation request open".into()))?;
+        let body = vc::oid4vp::answer(self.tee.as_ref(), &self.credentials, &req, &picked, wallet::now_ms() / 1000)?;
+        vc::oid4vp::post(http, &req, body).await
+    }
+
+    /// Declines the open request (access_denied to the verifier).
+    pub async fn decline_presentation(&mut self, http: &impl vc::oid4vci::Http) -> Result<Option<String>, Error> {
+        let (req, _) = self.presentation.take().ok_or_else(|| Error::Vc("no presentation request open".into()))?;
+        vc::oid4vp::decline(http, &req).await
+    }
+
     pub fn delete_credential(&mut self, id: &str) -> Result<bool, Error> {
         let gone = self.credentials.remove(id);
         self.save_credentials()?;
@@ -388,5 +449,62 @@ impl EdgeCore {
     /// Simulated NFC: one command APDU from a reader, answered as the HCE service would.
     pub fn hce_apdu(&mut self, apdu: &[u8]) -> Vec<u8> {
         self.hce.process(apdu, self.armed_intent.as_deref())
+    }
+}
+
+#[cfg(test)]
+mod presentation_tests {
+    use super::*;
+    use std::sync::Mutex;
+    use vc::oid4vci::{Http, Request, Response};
+
+    struct Verifier(Mutex<Vec<(String, String)>>);
+
+    impl Http for Verifier {
+        async fn send(&self, r: Request) -> Result<Response, Error> {
+            self.0.lock().unwrap().push((r.url.clone(), r.body.map(|(_, b)| b).unwrap_or_default()));
+            Ok(Response { status: 200, body: r#"{"redirect_uri":"https://bank.difme.local/kyc/presented#response_code=abcdefghijklmnop"}"#.into() })
+        }
+    }
+
+    fn link() -> String {
+        let q = r#"{"credentials":[{"id":"bank","format":"dc+sd-jwt","meta":{"vct_values":["https://vc.difme.local/vct/BankAccountVC"]},"claims":[{"path":["account_ref"]}]}]}"#;
+        let enc = |s: &str| s.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>();
+        format!(
+            "openid4vp://?client_id={}&response_type=vp_token&response_mode=direct_post&response_uri={}&nonce=n0nce-n0nce-n0nce&state=st4te-st4te&dcql_query={}",
+            enc("redirect_uri:https://vc.difme.local/oid4vp/response/1"),
+            enc("https://vc.difme.local/oid4vp/response/1"),
+            enc(q)
+        )
+    }
+
+    #[tokio::test]
+    async fn an_open_request_is_shown_then_declined_once() {
+        let mut edge = EdgeCore::open(EdgeConfig::default()).unwrap();
+        edge.credentials
+            .put(vc::store::Credential {
+                id: "c1".into(), format: "dc+sd-jwt".into(), kind: "BankAccountVC".into(), vct: "https://vc.difme.local/vct/BankAccountVC".into(),
+                issuer: "https://vc.difme.local".into(), holder_alias: "cred-1".into(), sd_jwt: "a.b.c~".into(),
+                claims: vec![vc::store::Claim { name: "account_ref".into(), value: "XXXXXX4821".into() }], issued_at: 1, expires_at: None, status: None, simulated: true,
+            })
+            .unwrap();
+        let view = edge.open_presentation(&link()).unwrap();
+        assert_eq!(view.verifier, "vc.difme.local");
+        assert_eq!(view.queries.len(), 1);
+        assert_eq!((view.queries[0].kind.as_str(), view.queries[0].claims.clone(), view.queries[0].simulated), ("BankAccountVC", vec!["account_ref".to_string()], true));
+        let v = Verifier(Mutex::new(vec![]));
+        let redirect = edge.decline_presentation(&v).await.unwrap();
+        assert_eq!(redirect.as_deref(), Some("https://bank.difme.local/kyc/presented#response_code=abcdefghijklmnop"));
+        {
+            let sent = v.0.lock().unwrap();
+            assert_eq!(sent[0].0, "https://vc.difme.local/oid4vp/response/1");
+            assert!(sent[0].1.contains("error=access_denied") && sent[0].1.contains("state=st4te-st4te"), "{}", sent[0].1);
+        }
+        assert!(edge.answer_presentation(&v).await.is_err(), "a request is used once");
+        // a failed open drops the request that was open before it
+        edge.open_presentation(&link()).unwrap();
+        assert!(edge.open_presentation("https://evil.example/").is_err());
+        assert!(edge.decline_presentation(&v).await.is_err());
+        assert_eq!(v.0.lock().unwrap().len(), 1);
     }
 }

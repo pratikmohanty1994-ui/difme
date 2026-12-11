@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from "vue";
-import { claimLabel, claimValue, credentials as defaultApi, kindLabel, type Credential, type CredentialApi, type Offer } from "../credentials";
+import { claimLabel, claimValue, credentials as defaultApi, kindLabel, type Credential, type CredentialApi, type Offer, type PresentationRequest } from "../credentials";
+import PresentationConsent from "../components/PresentationConsent.vue";
 
 /** link: an offer link handed in from outside (the standalone wallet's deep link or QR code): resolved at once. */
 const props = defineProps<{ api?: CredentialApi; link?: string }>();
@@ -11,6 +12,7 @@ const pending = ref(0);
 const openId = ref<string | null>(null);
 const link = ref("");
 const offer = ref<Offer | null>(null);
+const asked = ref<PresentationRequest | null>(null);
 const code = ref("");
 const message = ref("");
 const error = ref("");
@@ -37,8 +39,19 @@ async function run(fn: () => Promise<string>) {
 }
 
 const resolve = () => run(async () => {
-  offer.value = await api.offer(link.value);
+  if (link.value.trim().startsWith("openid4vp://")) asked.value = await api.openRequest(link.value.trim());
+  else offer.value = await api.offer(link.value);
   return "";
+});
+
+const share = (approve: boolean) => run(async () => {
+  try {
+    const r = approve ? await api.answerRequest() : await api.declineRequest();
+    return approve ? `Shared with ${asked.value?.verifier}.${r.simulated ? " (simulated)" : ""}` : "Nothing was shared.";
+  } finally {
+    asked.value = null;
+    link.value = "";
+  }
 });
 
 const accept = () => run(async () => {
@@ -109,9 +122,10 @@ watch(() => props.link, (l) => {
         <div class="row"><span>{{ pending }} on its way</span><button type="button" :disabled="busy" data-test="poll" @click="poll">Check now</button></div>
       </div>
 
-      <form v-if="!offer" aria-label="add a credential" @submit.prevent="resolve">
-        <h2>Add a credential</h2>
-        <label>Link from your bank <input v-model="link" name="link" placeholder="openid-credential-offer://…" autocomplete="off" required /></label>
+      <PresentationConsent v-if="asked" :request="asked" :busy="busy" @approve="share(true)" @decline="share(false)" />
+      <form v-else-if="!offer" aria-label="add a credential" @submit.prevent="resolve">
+        <h2>Add a credential or answer a request</h2>
+        <label>Link from your bank <input v-model="link" name="link" placeholder="openid-credential-offer://… or openid4vp://…" autocomplete="off" required /></label>
         <button type="submit" :disabled="busy">Continue</button>
       </form>
       <form v-else class="trusted" aria-label="accept the credential" data-test="offer" @submit.prevent="accept">

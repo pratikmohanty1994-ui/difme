@@ -2304,8 +2304,11 @@ owner: the wallet is embedded in the mobile app but also ships as a standalone A
   - Invest: mutual fund orders, folios and SIPs. Their credential offers are handed to the wallet screen with the
     link filled in.
   - A KYC card read from the `BankAccountVC`.
-- *Open.* OpenID4VP requests; the Android builds; and routing the delegation flows (Ask, Mandates) for customers
-  through the gateway. In gateway mode those still answer from the simulation.
+- *Open.* ~~OpenID4VP requests~~ (screens built 2026-12-11, below); the Android builds; and routing the delegation
+  flows (Ask, Mandates) for customers through the gateway. In gateway mode those still answer from the simulation:
+  the platform registers and revokes open mandates (`/v1/mandates/open`, `/revoke`, signed in the core), but a
+  mandate to sign is drafted by the front door (ADR-038), which is not built yet. They move to the gateway with it
+  (plan step B7).
 
 **PKCE sign-in (built 2026-12-11).** The demo password grant is gone. The bank app signs in the way RFC 8252 asks of
 native apps, and the app never sees the customer's password.
@@ -2396,9 +2399,10 @@ native apps, and the app never sees the customer's password.
 - ~~The gateway `BankApi` over Fineract self-service (login, accounts, transfers)~~ built in Phase 2 (above). Still
   open: the KYC workflow does not yet create the Fineract self-service user the bank sign-in needs.
 - ~~The standalone shell with deep-link and QR intake~~ built in Phase 2 (above).
-- ~~Presenting to a relying party's OpenID4VP request~~ built 2026-12-11 (below). Still open: the bank app's
-  screens for it (scan or open the link, the consent screen from `select`, approve or decline), signed requests and the
-  other client identifier prefixes, `credential_sets`, `transaction_data`, `direct_post.jwt` (encrypted responses).
+- ~~Presenting to a relying party's OpenID4VP request~~ built 2026-12-11 (below), with the bank app's screens
+  (below). Still open: signed requests and the other client identifier prefixes, `credential_sets`,
+  `transaction_data`, `direct_post.jwt` (encrypted responses), and `openid4vp://` deep links from the OS (the
+  standalone wallet still takes only credential offers that way).
 
 **OpenID4VP 1.0 (2026-12-11).** Read first: OpenID for Verifiable Presentations 1.0, final, 9 July 2025 (sections
 5.1-5.3, 5.9, 6, 7, 8.1, 8.2, 8.5, 8.6, 14.1-14.3, B.3); 8.3.1, 8.4, 9 and Appendix A were not read and are not used.
@@ -2428,6 +2432,28 @@ native apps, and the app never sees the customer's password.
   (wallet against the running service on PostgreSQL: request → DCQL match → direct_post → result; a second answer
   refused). Schemathesis on the whole contract: no server errors.
 - Hardware KeyMint keys on Android.
+
+**OpenID4VP screens in the bank app (built 2026-12-11).**
+- *Core (`EdgeCore`).* `open_presentation` parses the request and runs `select`, and keeps the request. A request the
+  store cannot answer fails there, before the human is asked anything. It returns what the consent screen shows: the
+  verifier's host, the Client Identifier, and per query the credential type, the claim names and whether the
+  credential is `simulated`. `answer_presentation` or `decline_presentation` then uses that request once. Opening
+  another request, or failing to, drops the one that was open.
+- *Shell.* `presentation_open` (links up to 8 KiB), `presentation_answer` and `presentation_decline` are granted to the
+  bank app and to the standalone wallet. They return the verifier's redirect and the `response_code` taken from its
+  fragment or query (URL-safe characters only). The page never sees the presentation itself. The wallet core reaches
+  the verifier's Response URI (`/oid4vp/response/…`) only on the issuer's host. Fixed while doing this: the core's
+  issuer and verifier requests used to go to the `DIFME_GATEWAY` base. The edge routes `vc.difme.local` by host
+  name, so they now go to the issuer's own origin (`DIFME_VC_ISSUER`, https, or http to loopback).
+- *Page.* `PresentationConsent.vue` says who asks and which details leave the device, with "Share" and "Don't share".
+  Nothing is sent before one of the two. The account application (ADR-035) asks the bank for its request, shows this
+  screen, and goes on to the form only with the response code. Declining shares nothing and returns to the first
+  step. On the Credentials screen, pasting an `openid4vp://` link opens the same screen.
+- *Checked.* Core: a request the store cannot answer fails before anything is sent; open, show, decline (with
+  `access_denied` and the `state` posted to the Response URI) and single use (`presentation_tests`, `presentation`).
+  Shell: response-code parsing, and the Response URI allowed only on the issuer's origin. Vitest: consent then form,
+  decline shares nothing, Credentials screen approve and decline. The live answer to the running verifier is
+  `vc_wallet`.
 
 
 ## ADR-040 — Open banking and open finance agentic profile (owner 2026-12-06)

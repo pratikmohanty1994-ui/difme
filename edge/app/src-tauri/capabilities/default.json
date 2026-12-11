@@ -23,6 +23,9 @@
     "allow-surface-confirm",
     "allow-mandate-sign",
     "allow-bank-sign-in",
-    "allow-bank-logout"
+    "allow-bank-logout",
+    "allow-presentation-open",
+    "allow-presentation-answer",
+    "allow-presentation-decline"
   ]
 }

@@ -99,6 +99,27 @@ describe("mobile bank app", () => {
     expect(w.find("[data-test=cred-BankAccountVC]").exists()).toBe(false);
   });
 
+  it("answers an OpenID4VP request only after the human sees what is asked", async () => {
+    const w = app();
+    await w.get("[data-test=tab-wallet]").trigger("click");
+    await flushPromises();
+    await w.get("input[name=link]").setValue("openid4vp://?client_id=redirect_uri%3Ahttps%3A%2F%2Fvc.difme.local%2Foid4vp%2Fresponse%2F1&dcql_query=BankAccountVC");
+    await w.get("form").trigger("submit");
+    await flushPromises();
+    const consent = w.get("[data-test=consent]");
+    expect(consent.text()).toContain("Bank account");
+    expect(consent.text()).toContain("IFSC");
+    await w.get("[data-test=consent-decline]").trigger("click");
+    await flushPromises();
+    expect(w.get("[role=status]").text()).toContain("Nothing was shared");
+    await w.get("input[name=link]").setValue("openid4vp://?dcql_query=BankAccountVC");
+    await w.get("form").trigger("submit");
+    await flushPromises();
+    await w.get("[data-test=consent-approve]").trigger("click");
+    await flushPromises();
+    expect(w.get("[role=status]").text()).toContain("Shared with vc.difme.local");
+  });
+
   it("waits for a deferred credential and fetches it when asked", async () => {
     const w = app();
     await w.get("[data-test=tab-wallet]").trigger("click");

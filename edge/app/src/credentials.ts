@@ -28,6 +28,15 @@ export type Received =
   | { result: "Issued"; credential: Credential }
   | { result: "Deferred"; transactionId: string; configurationId: string };
 
+/** An OpenID4VP request as the consent screen shows it: who asks, and per query which held credential answers it. */
+export interface PresentationRequest {
+  verifier: string;
+  clientId: string;
+  queries: { queryId: string; credentialId: string; kind: string; claims: string[]; simulated: boolean }[];
+}
+
+export interface PresentationDone { redirect: string | null; responseCode: string | null; simulated?: boolean }
+
 export interface CredentialApi {
   list(): Promise<{ credentials: Credential[]; pending: number }>;
   offer(link: string): Promise<Offer>;
@@ -35,10 +44,13 @@ export interface CredentialApi {
   poll(): Promise<Received[]>;
   remove(id: string): Promise<boolean>;
   /**
-   * Answers an OpenID4VP request (openid4vp:// link) after the holder's consent; resolves with the response code the
-   * verifier's redirect carried (for the bank to collect the result). Absent where the wallet cannot answer here.
+   * OpenID4VP (ADR-039): opens an openid4vp:// request for the consent screen (nothing is sent yet), then answers
+   * it with exactly the claims shown, or declines it. Both resolve with the verifier's redirect and the response_code
+   * it carries (the bank app hands that code to its own backend, which collects the result from the verifier).
    */
-  answer?(link: string): Promise<{ responseCode: string; simulated?: boolean }>;
+  openRequest(link: string): Promise<PresentationRequest>;
+  answerRequest(): Promise<PresentationDone>;
+  declineRequest(): Promise<PresentationDone>;
 }
 
 const tauri: CredentialApi = {
@@ -47,6 +59,9 @@ const tauri: CredentialApi = {
   accept: (txCode) => invoke("credential_accept", { txCode: txCode ?? null }),
   poll: () => invoke("credentials_poll"),
   remove: (id) => invoke("credential_delete", { id }),
+  openRequest: (link) => invoke("presentation_open", { link }),
+  answerRequest: () => invoke("presentation_answer"),
+  declineRequest: () => invoke("presentation_decline"),
 };
 
 /** How the screens name the credential types the platform issues (CredentialTypes in vc-mandate-svc). */
@@ -66,6 +81,7 @@ export function kindLabel(kind: string): string {
 
 const LABELS: Record<string, string> = {
   account_ref: "Account", ifsc: "IFSC", kyc_path: "KYC route", kyc_status: "KYC status", amc: "Fund house", rta: "Registrar",
+  ResidentName: "Name", DateOfBirth: "Date of birth", Gender: "Gender", Address: "Address", MaskedUID: "Masked UID", AgeAbove18: "Over 18",
   sip_ref: "SIP", folio_ref: "Folio", scheme_code: "Scheme", amount_minor: "Amount (paise)", debit_day: "Debit day",
 };
 
@@ -94,6 +110,7 @@ export function simulatedCredentials(now = () => Date.now()): CredentialApi {
   let pending: { id: string; kind: string } | null = null;
   let waiting = 0;
   let offered: { kind: string; deferred: boolean } | null = null;
+  let asked: PresentationRequest | null = null;
   let n = 0;
   const make = (kind: string): Credential => ({
     id: `sim-${++n}`, kind, vct: `https://vc.difme.local/vct/${kind}`, issuer: "https://vc.difme.local",
@@ -104,9 +121,26 @@ export function simulatedCredentials(now = () => Date.now()): CredentialApi {
   });
   return {
     list: async () => ({ credentials: structuredClone(held), pending: pending ? 1 : 0 }),
-    answer: async (link) => {
+    openRequest: async (link) => {
+      asked = null;
       if (!link.startsWith("openid4vp://")) throw new Error("not an openid4vp:// request");
-      return { responseCode: "simulated-response-code-0001", simulated: true };
+      // the simulated verifier asks for the Aadhaar identity claims, or bank-account details when the link says so
+      const aadhaar = !/BankAccountVC/.test(decodeURIComponent(link));
+      const kind = aadhaar ? "AadhaarVC" : "BankAccountVC";
+      const claims = aadhaar ? ["ResidentName", "DateOfBirth", "Gender", "Address", "MaskedUID"] : ["account_ref", "ifsc"];
+      const c = held.find((x) => x.kind === kind);
+      asked = { verifier: "vc.difme.local", clientId: "redirect_uri:https://vc.difme.local/oid4vp/response/sim", queries: [{ queryId: "q0", credentialId: c?.id ?? "sim-aadhaar", kind, claims, simulated: true }] };
+      return structuredClone(asked);
+    },
+    answerRequest: async () => {
+      if (!asked) throw new Error("no presentation request open");
+      asked = null;
+      return { redirect: "https://bank.difme.local/kyc/presented#response_code=simulated-response-code-0001", responseCode: "simulated-response-code-0001", simulated: true };
+    },
+    declineRequest: async () => {
+      if (!asked) throw new Error("no presentation request open");
+      asked = null;
+      return { redirect: null, responseCode: null, simulated: true };
     },
     offer: async (link) => {
       if (!/^openid-credential-offer:\/\/\?credential_offer(_uri)?=/.test(link.trim())) throw new Error("not an openid-credential-offer:// link");

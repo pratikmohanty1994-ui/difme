@@ -5,15 +5,18 @@
 import { ref } from "vue";
 import definition from "../../../../verticals/account-open/forms/application.form.json";
 import FormioForm from "../forms/FormioForm.vue";
+import PresentationConsent from "../components/PresentationConsent.vue";
 import type { FormioDefinition, Submission } from "../forms/formio";
 import type { ApplyApi, ApplicationStatus, Presentation } from "../apply";
-import type { CredentialApi } from "../credentials";
+import type { CredentialApi, PresentationRequest } from "../credentials";
 
 const props = defineProps<{ apply: ApplyApi; credentials: CredentialApi }>();
 const emit = defineEmits<{ back: [] }>();
 
 const form = definition as FormioDefinition;
-const step = ref<"identity" | "form" | "done">("identity");
+const step = ref<"identity" | "consent" | "form" | "done">("identity");
+const asked = ref<PresentationRequest | null>(null);
+const notice = ref("");
 const request = ref<Presentation | null>(null);
 const responseCode = ref("");
 const shared = ref<{ simulated?: boolean } | null>(null);
@@ -34,12 +37,28 @@ async function run(fn: () => Promise<void>) {
 }
 
 const share = () => run(async () => {
-  if (!props.credentials.answer) throw new Error("this wallet cannot answer a presentation request yet");
+  notice.value = "";
   request.value = await props.apply.presentation();
-  const a = await props.credentials.answer(request.value.authorizationRequest);
+  asked.value = await props.credentials.openRequest(request.value.authorizationRequest);
+  step.value = "consent";
+});
+
+const approve = () => run(async () => {
+  const a = await props.credentials.answerRequest();
+  if (!a.responseCode) throw new Error("the bank did not return to the app; start again");
   responseCode.value = a.responseCode;
   shared.value = a;
   step.value = "form";
+});
+
+const decline = () => run(async () => {
+  try {
+    await props.credentials.declineRequest();
+  } finally {
+    asked.value = null;
+    step.value = "identity";
+    notice.value = "Nothing was shared. The bank needs your identity to open an account.";
+  }
 });
 
 const submit = (data: Submission) => run(async () => {
@@ -60,7 +79,9 @@ const refresh = () => run(async () => {
     <template v-if="step === 'identity'">
       <p>First share who you are from your wallet: your name, date of birth, gender, address and masked UID from your Aadhaar credential. Nothing else is shared.</p>
       <button type="button" class="primary" data-test="share-identity" :disabled="busy" @click="share">Share from my wallet</button>
+      <p v-if="notice" class="muted" data-test="declined">{{ notice }}</p>
     </template>
+    <PresentationConsent v-else-if="step === 'consent' && asked" :request="asked" :busy="busy" @approve="approve" @decline="decline" />
     <template v-else-if="step === 'form'">
       <p class="muted" data-test="shared">Identity shared{{ shared?.simulated ? " (simulated)" : "" }}.</p>
       <FormioForm :definition="form" :busy="busy" @submit="submit" />

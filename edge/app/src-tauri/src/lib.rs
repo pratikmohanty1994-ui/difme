@@ -76,9 +76,14 @@ const BANK_PREFIXES: [&str; 10] = [
     "/mf/v1/", "/rta/v1/",
 ];
 
+/// No traversal, no fragment, printable ASCII only.
+fn clean_path(path: &str) -> bool {
+    !path.contains("..") && !path.contains("//") && !path.contains('#') && path.bytes().all(|b| b.is_ascii_graphic())
+}
+
 /// A bank API path: one of the prefixes above (or exactly /v1/tasks), no traversal, no other host.
 fn bank_path(path: &str) -> Result<&str, String> {
-    let clean = !path.contains("..") && !path.contains("//") && !path.contains('#') && path.bytes().all(|b| b.is_ascii_graphic());
+    let clean = clean_path(path);
     let allowed = path == "/v1/tasks" || BANK_PREFIXES.iter().any(|p| path.starts_with(p));
     if clean && allowed { Ok(path) } else { Err(format!("not a bank API path: {path}")) }
 }
@@ -231,8 +236,12 @@ async fn send_as(base: &reqwest::Url, client: &reqwest::Client, method: &str, pa
     Ok(Reply { status, body: r.text().await.map_err(err)? })
 }
 
-/// The wallet core's OpenID4VCI transport: the issuer's identifiers (DIFME_VC_ISSUER, default https://vc.difme.local)
-/// are routed to the same gateway and allow-list as `bank_call`; any other host is refused.
+/// Where the bank's verifier takes OpenID4VP answers (ADR-039); reached only by the wallet core, never by the page.
+const OID4VP_RESPONSE: &str = "/oid4vp/response/";
+
+/// The wallet core's OpenID4VCI / OpenID4VP transport: only the issuer's own host (DIFME_VC_ISSUER, default
+/// https://vc.difme.local, served by the edge gateway) under the same allow-list as `bank_call`, plus the verifier's
+/// response_uri there; any other host is refused.
 struct GatewayHttp {
     base: reqwest::Url,
     client: reqwest::Client,
@@ -242,7 +251,9 @@ struct GatewayHttp {
 impl GatewayHttp {
     fn path<'a>(&self, url: &'a str) -> Result<&'a str, difme_edge_core::Error> {
         let rest = url.strip_prefix(self.issuer.as_str()).filter(|r| r.starts_with('/'));
-        rest.and_then(|p| bank_path(p).ok()).ok_or_else(|| difme_edge_core::Error::Vc(format!("the wallet reaches only the bank's issuer, not {url}")))
+        // the bank's verifier takes OpenID4VP answers at its response_uri (direct_post), on the same host
+        let answer = |p: &&str| p.starts_with(OID4VP_RESPONSE) && clean_path(p);
+        rest.and_then(|p| bank_path(p).ok().or(Some(p).filter(answer))).ok_or_else(|| difme_edge_core::Error::Vc(format!("the wallet reaches only the bank's issuer, not {url}")))
     }
 }
 
@@ -268,9 +279,20 @@ impl Http for GatewayHttp {
 }
 
 fn issuer_http(gw: &Gateway) -> Result<GatewayHttp, String> {
-    let (base, client) = gw.0.as_ref().ok_or("no gateway configured (DIFME_GATEWAY)")?;
+    let (_, client) = gw.0.as_ref().ok_or("no gateway configured (DIFME_GATEWAY)")?;
     let issuer = std::env::var("DIFME_VC_ISSUER").unwrap_or_else(|_| "https://vc.difme.local".into());
-    Ok(GatewayHttp { base: base.clone(), client: client.clone(), issuer: issuer.trim_end_matches('/').into() })
+    issuer_on(&issuer, client.clone())
+}
+
+/// The issuer's own origin is the base: the edge routes vc.difme.local by hostname (HTTPRoute vc-wallet), so its
+/// requests must carry that host and TLS name, not the bank's.
+fn issuer_on(issuer: &str, client: reqwest::Client) -> Result<GatewayHttp, String> {
+    let issuer = issuer.trim_end_matches('/');
+    let base = gateway_url(&format!("{issuer}/")).map_err(|_| "DIFME_VC_ISSUER must be https (http only to localhost)".to_string())?;
+    if base.path() != "/" || base.query().is_some() {
+        return Err("DIFME_VC_ISSUER must be an origin (no path)".into());
+    }
+    Ok(GatewayHttp { base, client, issuer: issuer.into() })
 }
 
 #[derive(Serialize)]
@@ -332,6 +354,51 @@ async fn credential_present(core: State<'_, Core>, id: String, claims: Vec<Strin
 #[tauri::command]
 async fn credential_delete(core: State<'_, Core>, id: String) -> Result<bool, String> {
     core.0.lock().await.delete_credential(&id).map_err(err)
+}
+
+/// What the page learns after answering or declining: where the verifier sends the customer next, and the
+/// `response_code` from that redirect (the bank app hands it to its own backend, which redeems it with the verifier).
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+struct PresentationDone {
+    redirect: Option<String>,
+    response_code: Option<String>,
+}
+
+/// The `response_code` of a verifier redirect, from the fragment or the query; URL-safe characters only.
+fn response_code(redirect: &str) -> Option<String> {
+    let u = reqwest::Url::parse(redirect).ok()?;
+    let from = |s: &str| s.split('&').find_map(|kv| kv.strip_prefix("response_code=")).map(str::to_string);
+    let code = u.fragment().and_then(from).or_else(|| u.query().and_then(from))?;
+    (!code.is_empty() && code.len() <= 512 && code.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.~".contains(&b))).then_some(code)
+}
+
+fn done(redirect: Option<String>) -> PresentationDone {
+    PresentationDone { response_code: redirect.as_deref().and_then(response_code), redirect }
+}
+
+/// Opens an `openid4vp://` request for the consent screen: who asks, and which credential and claims would answer.
+/// Nothing is sent to the verifier until the human answers or declines.
+#[tauri::command]
+async fn presentation_open(core: State<'_, Core>, link: String) -> Result<difme_edge_core::PresentationView, String> {
+    if link.len() > 8192 {
+        return Err("request link too long".into());
+    }
+    core.0.lock().await.open_presentation(&link).map_err(err)
+}
+
+/// The human approved: exactly the claims shown are disclosed, bound to the request's nonce by a key-binding JWT
+/// signed in the TEE.
+#[tauri::command]
+async fn presentation_answer(core: State<'_, Core>, gw: State<'_, Gateway>) -> Result<PresentationDone, String> {
+    let http = issuer_http(&gw)?;
+    core.0.lock().await.answer_presentation(&http).await.map(done).map_err(err)
+}
+
+#[tauri::command]
+async fn presentation_decline(core: State<'_, Core>, gw: State<'_, Gateway>) -> Result<PresentationDone, String> {
+    let http = issuer_http(&gw)?;
+    core.0.lock().await.decline_presentation(&http).await.map(done).map_err(err)
 }
 
 /// The human's confirmation of `action` on a mandate, made only from the wallet window (capabilities/default.json).
@@ -459,7 +526,8 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             wallet_status, pay_offline, sync, attestation, open_app, exchange_call, bank_call, holder_identity, credentials_list,
-            credential_offer, credential_accept, credentials_poll, credential_present, credential_delete, surface_confirm, mandate_sign, wallet_launch_link, bank_sign_in, bank_logout
+            credential_offer, credential_accept, credentials_poll, credential_present, credential_delete, surface_confirm, mandate_sign, wallet_launch_link, bank_sign_in, bank_logout,
+            presentation_open, presentation_answer, presentation_decline
         ])
         .run(tauri::generate_context!())
         .expect("DIFME wallet failed to start");
@@ -499,6 +567,29 @@ mod tests {
             } else {
                 assert!(pages[1].contains("did not complete"));
             }
+        }
+    }
+
+    #[test]
+    fn the_response_code_comes_from_the_verifier_redirect() {
+        assert_eq!(response_code("https://bank.difme.local/kyc/presented#response_code=abc-DEF_1"), Some("abc-DEF_1".into()));
+        assert_eq!(response_code("https://bank.difme.local/kyc/presented?x=1&response_code=q1"), Some("q1".into()));
+        assert_eq!(response_code("https://bank.difme.local/kyc/presented#response_code=<script>"), None);
+        assert_eq!(response_code("https://bank.difme.local/kyc/presented"), None);
+        assert_eq!(done(None), PresentationDone { redirect: None, response_code: None });
+    }
+
+    #[test]
+    fn the_wallet_core_reaches_the_verifier_response_uri_only_on_the_issuer() {
+        let h = issuer_on("https://vc.difme.local/", reqwest::Client::new()).unwrap();
+        assert_eq!(h.base.as_str(), "https://vc.difme.local/");
+        assert!(issuer_on("http://vc.difme.local", reqwest::Client::new()).is_err());
+        assert!(issuer_on("https://vc.difme.local/x", reqwest::Client::new()).is_err());
+        assert!(issuer_on("http://127.0.0.1:8095", reqwest::Client::new()).is_ok());
+        assert_eq!(h.path("https://vc.difme.local/oid4vp/response/0190a5e4-0000-7000-8000-000000000001").unwrap(), "/oid4vp/response/0190a5e4-0000-7000-8000-000000000001");
+        assert_eq!(h.path("https://vc.difme.local/oid4vci/credential").unwrap(), "/oid4vci/credential");
+        for bad in ["https://evil.example/oid4vp/response/1", "https://vc.difme.local/oid4vp/response/../admin", "https://vc.difme.local/oid4vp/requests/1", "https://vc.difme.local/v1/admin"] {
+            assert!(h.path(bad).is_err(), "{bad}");
         }
     }
 

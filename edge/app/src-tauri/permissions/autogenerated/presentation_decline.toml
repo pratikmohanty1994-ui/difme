@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-presentation-decline"
+description = "Enables the presentation_decline command without any pre-configured scope."
+commands.allow = ["presentation_decline"]
+
+[[permission]]
+identifier = "deny-presentation-decline"
+description = "Denies the presentation_decline command without any pre-configured scope."
+commands.deny = ["presentation_decline"]
