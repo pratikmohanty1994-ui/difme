@@ -13,6 +13,10 @@ verified token):
     answered from the first booking, a transfer above the limit 422, B moving money out of A's account 404;
   - B sees the credit.
 And through the edge gateway: /bank/v1/me with a forged X-Difme-Account and no token is refused (401).
+The customer's own application (saga-orchestrator /v1/kyc/customer, route bank-app-apply), when saga-orchestrator is
+up: a presentation request is an openid4vp:// link for the verifier's Response URI (redirect_uri client prefix), the
+same Idempotency-Key gives the same request, a wrong response code starts nothing, an unknown application is 404, and
+through the edge the route without a token is 401.
 Exit 1 on a failed check."""
 import base64
 import datetime
@@ -25,7 +29,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-FINERACT, KEYCLOAK, BANK, EDGE = 18491, 18492, 18493, 18494
+FINERACT, KEYCLOAK, BANK, EDGE, SAGA = 18491, 18492, 18493, 18494, 18495
 
 
 def kubectl(*args):
@@ -83,13 +87,46 @@ def check(name, ok, detail=""):
         fails.append(name)
 
 
+def apply_checks(esvc):
+    """The customer's account application (ADR-035 §1 / ADR-039): saga-orchestrator straight, then the edge."""
+    k = f"http://127.0.0.1:{SAGA}/v1/kyc/customer"
+    me = {"X-Difme-Investor": f"bankcheck-applicant-{int(time.time())}"}
+    key = {"Idempotency-Key": f"bank-check-apply-{int(time.time())}"}
+    s, r = call("POST", f"{k}/presentations", None, {**me, **key})
+    link = r.get("authorizationRequest", "") if isinstance(r, dict) else ""
+    q = urllib.parse.parse_qs(urllib.parse.urlsplit(link).query)
+    rid = r.get("requestId") if isinstance(r, dict) else None
+    check("apply: presentation request is an openid4vp:// link to the verifier's Response URI",
+          s == 201 and link.startswith("openid4vp://") and q.get("client_id", [""])[0] == "redirect_uri:" + q.get("response_uri", ["?"])[0]
+          and q.get("response_uri", [""])[0].startswith("https://vc.difme.local/oid4vp/response/") and "dcql_query" in q, f"{s} {str(r)[:200]}")
+    s2, r2 = call("POST", f"{k}/presentations", None, {**me, **key})
+    check("apply: the same Idempotency-Key gives the same request", s2 == 201 and isinstance(r2, dict) and r2.get("requestId") == rid, f"{s2} {str(r2)[:120]}")
+    form = {"holderName": "Check Applicant", "productCode": "difme-sb-basic", "path": "CAPPED_OTP_EKYC", "taxResidentIndiaOnly": True,
+            "acceptCharges": True, "acceptTerms": True, "consentKyc": True}
+    s, r = call("POST", f"{k}/applications", {"requestId": rid, "responseCode": "not-the-right-code-0000", "form": form}, me)
+    check("apply: an unanswered request or a wrong response code starts nothing", s in (403, 409, 422), f"{s} {r}")
+    s, r = call("POST", f"{k}/applications", {"requestId": rid, "responseCode": "not-the-right-code-0000", "form": {**form, "holderName": "x 2345 6789 0123"}}, me)
+    check("apply: an Aadhaar-shaped form value is refused", s == 400, f"{s} {r}")
+    s, r = call("GET", f"{k}/applications/c-{rid}", headers=me)
+    check("apply: no application was started", s == 404, f"{s} {r}")
+    if esvc:
+        out = subprocess.run(["curl", "-sk", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "10", "-X", "POST", "--resolve", f"bank.difme.local:{EDGE}:127.0.0.1",
+                              "-H", f"X-Difme-Investor: {me['X-Difme-Investor']}", f"https://bank.difme.local:{EDGE}/bank/v1/kyc/presentations"], capture_output=True, text=True).stdout
+        check("apply: edge without a token is 401", out == "401", out)
+
+
 def main():
     procs = [forward("rails", "svc/fineract", FINERACT, 8080), forward("security", "svc/keycloak", KEYCLOAK, 8080),
              forward("rails", "svc/rails-worker", BANK, 8091)]
     esvc = kubectl("-n", "ingress-system", "get", "svc", "-l", "gateway.envoyproxy.io/owning-gateway-name=difme-edge", "-o", "name").split("\n")[0]
     if esvc:
         procs.append(forward("ingress-system", esvc, EDGE, 443))
+    saga = kubectl("-n", "core-platform", "get", "svc", "saga-orchestrator", "-o", "name")
+    if saga:
+        procs.append(forward("core-platform", "svc/saga-orchestrator", SAGA, 8082))
     try:
+        if saga:
+            apply_checks(esvc)
         auth = {"Authorization": admin_token(), "Fineract-Platform-TenantId": "default"}
         f = f"http://127.0.0.1:{FINERACT}/fineract-provider/api/v1"
         today = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=5, minutes=30))).strftime("%d %B %Y")

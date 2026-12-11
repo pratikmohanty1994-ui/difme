@@ -1931,7 +1931,14 @@ Issuance 1.0* (Final, 16 September 2025).
   through the port-forward and reports p50 and p99. This is a functional latency check, not a k6 load test.
 
 **Open.**
-- A k6 load profile (concurrent closed-mandate checks) if the 400 ms budget needs to be shown under load.
+- ~~A k6 load profile (concurrent closed-mandate checks) if the 400 ms budget needs to be shown under load~~ built
+  2026-12-11: `tests/perf/closed-mandates.js` (k6 1.8.2, open model: 5 s warm-up, then `RATE` checks/s for
+  `SECONDS`; thresholds p99 < 400 ms and every check allowed). `ci/vc-check.py --k6 RATE:SECONDS` runs it after the
+  sequential checks and before the revoke. The cluster profile uses 20/s for 45 s (`VC_K6`). The closed mandates
+  are signed in vc-check's memory with the agent key, and k6 gets only single-use tokens (one mandate id, nonce and
+  Idempotency-Key each), so no key reaches k6 or the disk. It runs through the port-forward, so the p99 is an
+  upper bound for a caller inside the mesh. k6 runs locally if installed, else as the `grafana/k6` image on the
+  runner. Checked locally against a stand-in server: 175 requests, every token used once, none dropped.
 
 ## ADR-035 — Regulated step-ups: RBI KYC paths and SEBI execution-only investing (owner 2026-12-06)
 **Decision.**

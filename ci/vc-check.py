@@ -19,7 +19,9 @@
    through POST /v1/surface/challenges and an EAT over it: open a mandate (201, registered), the same event again is
    refused (single-use nonce), closed-mandate checks within bounds (p50/p99 measured; budget p99 <= 400 ms, ADR-034),
    eSign started by the human (202, then signed by the mock ESP), revoke (then a closed mandate is refused).
-   The test device's key lives only in this process's memory.
+   The test device's key lives only in this process's memory. With --k6 RATE:SECONDS, before the revoke, k6 sends
+   closed-mandate checks at RATE/s (open model) and the p99 must stay <= 400 ms; the tokens are signed here, k6 holds
+   no key.
 
   vc-check.py --vc http://127.0.0.1:18095 [--log <file with the pod log> | --log-cmd '<command printing it>']
 Exit 1 when a step fails.
@@ -317,7 +319,56 @@ def surface_event(vc, dev, human, action, mandate_id, digest):
     return {"event_jws": human.sign({"alg": "ES256", "typ": "surface-event+jwt"}, p), "device_eat": b64u(eat)}, ""
 
 
-def mandate_positive(vc, status_uri="https://vc.difme.local/status/1", platform="did:web:vc.difme.local"):
+def closed_load(vc, mid, digest, agent, rate, seconds, warmup=5):
+    """k6 (tests/perf/closed-mandates.js, open model) at `rate` checks/s for `seconds`, through the port-forward.
+
+    The closed mandates are signed here with the agent key this process holds; k6 gets only the single-use tokens.
+    The port-forward adds its own latency under concurrency, so the p99 is an upper bound for an in-mesh caller."""
+    import os
+    import shutil
+    import tempfile
+    local = shutil.which("k6")
+    if not local and not shutil.which("docker"):
+        print("  · k6 closed-mandate load: skipped (neither k6 nor docker on this host)")
+        return
+    n = max(1, rate // 4) * warmup + rate * seconds + rate  # a second's slack
+    toks = []
+    for _ in range(n):
+        c = {"type": "difme.mandate.closed.v1", "mandate_id": uuid7(), "open_mandate_id": mid, "open_mandate_digest": digest,
+             "nonce": "k6-" + secrets.token_hex(12), "amount_minor": 100, "currency": "INR", "counterparty": "m-ci", "iat": int(time.time()),
+             "action": {"kind": "purchase", "item_ref": "sku:ci", "quantity": 1}, "document_hashes": {"cart": b64u(hashlib.sha256(b"cart").digest())}}
+        toks.append({"jws": agent.sign({"alg": "ES256", "typ": "mandate+jwt"}, c), "key": uuid7()})
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    with tempfile.TemporaryDirectory() as d:
+        with open(os.path.join(d, "tokens.json"), "w") as f:
+            json.dump(toks, f)
+        env = {"TARGET": vc, "MANDATE": mid, "RATE": str(rate), "SECONDS": str(seconds), "WARMUP": str(warmup)}
+        if local:
+            cmd = [local, "run", "--quiet", "--summary-export", f"{d}/summary.json", f"{root}/tests/perf/closed-mandates.js"]
+            env["TOKENS"] = f"{d}/tokens.json"
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=seconds + warmup + 240, env={**os.environ, **env})
+        else:
+            cmd = ["docker", "run", "--rm", "--network", "host", "-v", f"{d}:/work", "-v", f"{root}/tests/perf:/scripts:ro"]
+            cmd += [x for k, v in env.items() for x in ("-e", f"{k}={v}")]
+            cmd += ["grafana/k6:1.8.2", "run", "--quiet", "--summary-export", "/work/summary.json", "/scripts/closed-mandates.js"]
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=seconds + warmup + 240)
+        try:
+            summ = json.load(open(os.path.join(d, "summary.json")))
+        except (OSError, ValueError):
+            step("k6 closed-mandate load ran", False, (r.stderr or r.stdout)[-300:])
+            return
+    dur = summ["metrics"].get("http_req_duration{phase:steady}") or summ["metrics"]["http_req_duration"]
+    chk = summ["metrics"].get("checks{phase:steady}") or summ["metrics"].get("checks", {})
+    reqs = summ["metrics"].get("http_reqs", {}).get("count", 0)
+    dropped = summ["metrics"].get("dropped_iterations", {}).get("count", 0)
+    p99 = dur.get("p(99)", float("inf"))
+    step(f"k6: closed-mandate checks at {rate}/s for {seconds} s all allowed", chk.get("value", chk.get("rate", 0)) == 1 and dropped == 0,
+         f"{reqs} requests, checks {chk.get('passes', '?')}/{chk.get('passes', 0) + chk.get('fails', 0)}, dropped {dropped}")
+    step(f"k6: closed-mandate check p99 <= 400 ms at {rate}/s (through the port-forward)", p99 <= 400,
+         f"p50 {dur.get('p(50)', 0):.1f} ms, p95 {dur.get('p(95)', 0):.1f} ms, p99 {p99:.1f} ms, max {dur.get('max', 0):.1f} ms")
+
+
+def mandate_positive(vc, status_uri="https://vc.difme.local/status/1", platform="did:web:vc.difme.local", k6=None):
     dev, human, agent = Device(), Wallet(), Wallet()
     if not register_device(dev):
         return
@@ -364,6 +415,8 @@ def mandate_positive(vc, status_uri="https://vc.difme.local/status/1", platform=
         p50, p99 = times[len(times) // 2], times[int(len(times) * 0.99) - 1]
         step("closed-mandate checks within bounds allowed", refused == 0, f"{refused} of {len(times)} refused")
         step("closed-mandate check p99 <= 400 ms (through the port-forward)", p99 <= 400, f"p50 {p50:.1f} ms, p99 {p99:.1f} ms")
+        if k6:
+            closed_load(vc, mid, digest, agent, *k6)
         # eSign started by the human on the trusted surface (no agent identity on the call)
         ev, why = surface_event(vc, dev, human, "esign", mid, digest)
         st, t, _ = call("POST", f"{vc}/v1/mandates/{mid}/esign", ev or {}, {"Idempotency-Key": uuid7()})
@@ -403,6 +456,7 @@ def main():
     ap.add_argument("--verifier-id", default="https://vc.difme.local/ovse")
     ap.add_argument("--log", help="file with the service log, read after the flows ran")
     ap.add_argument("--log-cmd", help="shell command printing the service log (e.g. kubectl logs), run after the flows")
+    ap.add_argument("--k6", metavar="RATE:SECONDS", help="with --register-device: a k6 open-model load of closed-mandate checks (tests/perf/closed-mandates.js, docker)")
     ap.add_argument("--register-device", action="store_true", help="register a throwaway test device with the attestation verifier (kubectl) and run the positive mandate and eSign paths")
     a = ap.parse_args()
     print("== credentials and mandates (ADR-034)")
@@ -412,7 +466,8 @@ def main():
     uidai_ovse(a.vc, a.verifier_id)
     esign_refusals(a.vc)
     if a.register_device:
-        mandate_positive(a.vc)
+        k6 = tuple(int(x) for x in a.k6.split(":")) if a.k6 else None
+        mandate_positive(a.vc, k6=k6)
     lines = None
     if a.log:
         lines = open(a.log, encoding="utf-8", errors="replace").read().splitlines()
