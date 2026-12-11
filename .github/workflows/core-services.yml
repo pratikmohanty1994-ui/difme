@@ -72,7 +72,10 @@ jobs:
           for i in $(seq 1 90); do curl -sf localhost:8095/q/health/ready >/dev/null && break; sleep 1; done
           pip install -q --break-system-packages cryptography
           python3 ci/vc-check.py --vc http://127.0.0.1:8095 --log /tmp/vc.log
-          st run api/openapi/vc-mandate.openapi.yaml --url http://localhost:8095 --checks not_a_server_error --max-examples 30
+          # /v1/surface/challenges relays to the attestation verifier, which this job does not run (its 503 is the
+          # documented answer then); vc-check.py and the vc cluster profile exercise it with a verifier.
+          st run api/openapi/vc-mandate.openapi.yaml --url http://localhost:8095 --checks not_a_server_error --max-examples 30 \
+            --exclude-path /v1/surface/challenges
       # ADR-039: the edge wallet core against the same service — OpenID4VCI (immediate and deferred), UIDAI sandbox →
       # OVSE presentation with only the chosen claim, and a mandate registration that must fail only at the EAT step
       # (the holder signature, JCS digest and surface-event format are the platform's).
