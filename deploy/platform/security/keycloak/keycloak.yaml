@@ -37,6 +37,7 @@ spec:
             - { name: CARD_ISSUER_CLIENT_SECRET, valueFrom: { secretKeyRef: { name: keycloak-clients, key: card-issuer } } }
             - { name: RAILS_WORKER_CLIENT_SECRET, valueFrom: { secretKeyRef: { name: keycloak-clients, key: rails-worker } } }
             - { name: CUSTOMER_BANK_CLIENT_SECRET, valueFrom: { secretKeyRef: { name: keycloak-clients, key: customer-bank } } }
+            - { name: KYC_ONBOARDING_CLIENT_SECRET, valueFrom: { secretKeyRef: { name: keycloak-clients, key: kyc-onboarding } } }
             - { name: LOAN_ORIGINATION_CLIENT_SECRET, valueFrom: { secretKeyRef: { name: keycloak-clients, key: loan-origination } } }
             # Identity provider for back-office logins, not a hot path: Tier 2 low-footprint JVM flags. JAVA_OPTS replaces
             # kc.sh's defaults (which select G1: appending SerialGC made the JVM refuse to start, "Multiple garbage

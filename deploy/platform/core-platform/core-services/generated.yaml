@@ -223,6 +223,9 @@ spec:
         - secretRef:
             name: loan-origination-oauth
             optional: true
+        - secretRef:
+            name: kyc-onboarding-oauth
+            optional: true
         volumeMounts:
         - name: tmp
           mountPath: /tmp

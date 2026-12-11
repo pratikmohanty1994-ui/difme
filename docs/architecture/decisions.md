@@ -2066,7 +2066,33 @@ Issuance 1.0* (Final, 16 September 2025).
   - payee rules, transfer limits and idempotency;
   - the edge refusing a forged identity header without a token.
 
+**Sign-in linked by the KYC workflow (2026-12-11).** An application may name the applicant's bank sign-in
+(`loginSubject`, the Keycloak user id).
+- *When.* The workflow links it when the account becomes usable (V-CIP done, capped account opened, or EDD released),
+  behind version marker `kyc-link-sign-in`.
+- *What.* `SignInLink` sets the user's `difme_account` to the account's name (`kyc-<application>`) and adds the user to
+  group `customers`. It calls Keycloak's admin API as client `kyc-onboarding`.
+- *The attribute.* The realm's user profile declares `difme_account` as admin-only, so a customer cannot change it.
+  The bank app's token then carries it, and the edge passes it to the accounts facade and mf-sim.
+- *Refusals.* Keycloak's `manage-users` role can change any user, so the code refuses:
+  - a user in any group other than `customers` (staff are never linked);
+  - a user already linked to another account.
+
+  Linking again to the same account changes nothing.
+- *Failure.* A failed link is reported as `sign_in_link:failed` on `kyc.stepup.v1`. The account stays open.
+- *Checked on Keycloak 26.8.2* (local import of the realm):
+  - link, re-link, both refusals, and an unknown user;
+  - the bank-app token carrying `difme_account` and `customers`;
+  - the realm import itself.
+
+  That check found two Keycloak behaviours:
+  - the admin API admits only tokens with the `kc-admin-api` scope; the realm now declares that scope, because
+    otherwise clients cannot reference it at import;
+  - client descriptions are limited to 255 characters.
+
 **Open.**
+- Keycloak's `manage-users` is wider than linking needs. The narrowing is in code; fine-grained admin permissions are
+  not set up.
 - The customer's own KYC view is the `BankAccountVC`; `/v1/kyc` is routed for staff only.
 - The bank sign-in is a demo password grant; the next step is authorization code with PKCE (ADR-039).
 - Not built from §1: `AccountOpenMandate` product matching and the Form.io application.

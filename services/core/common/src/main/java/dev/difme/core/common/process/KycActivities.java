@@ -36,6 +36,13 @@ public interface KycActivities {
     @ActivityMethod
     void credentialReady(String offerId, Map<String, Object> claims);
 
+    /**
+     * Links the applicant's bank sign-in to the opened account: the sign-in's {@code difme_account} becomes the account's
+     * name and it joins the customers group. Refused (not retried) for a staff sign-in or one already linked elsewhere.
+     */
+    @ActivityMethod
+    void linkSignIn(String loginSubject, String accountName);
+
     /** Publishes a kyc.stepup.v1 event. */
     @ActivityMethod
     void stepUp(Map<String, Object> event);

@@ -86,7 +86,12 @@ public class WorkerSetup {
                         env.getOrDefault("KYC_SAVINGS_PRODUCT", "DIFME Savings (KYC)"), stepUps)
                         // the opening is screened on Tazama like a loan application (a zero-value pain.001 from the applicant)
                         .screenedBy(app -> loans.screen(new dev.difme.core.common.process.LoanApplication(null, "kyc-" + app.applicationId(),
-                                app.customerRef(), 0, 0, 0, "account-opening"))));
+                                app.customerRef(), 0, 0, 0, "account-opening")))
+                        // the applicant's bank sign-in, linked once the account is usable (Keycloak client kyc-onboarding)
+                        .linkingSignInWith(env.getOrDefault("KYC_KEYCLOAK_CLIENT_SECRET", "").isBlank() ? null
+                                : new dev.difme.core.saga.kyc.SignInLink(env.getOrDefault("KYC_KEYCLOAK_URL", "http://keycloak.security.svc:8080"),
+                                        env.getOrDefault("KYC_KEYCLOAK_REALM", "difme"), env.getOrDefault("KYC_KEYCLOAK_CLIENT_ID", "kyc-onboarding"),
+                                        env.get("KYC_KEYCLOAK_CLIENT_SECRET"))));
         factory.start();
         // Fineract's loan events (ADR-025): changed loans refresh the collections queue between daily runs
         String kafka = env.get("KAFKA_BOOTSTRAP");

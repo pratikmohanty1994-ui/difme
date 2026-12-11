@@ -38,6 +38,10 @@ class KycOnboardingWorkflowTest {
             public void release(String id) { log.add("release"); }
             public void credentialReady(String offer, Map<String, Object> claims) { ready.add(claims); }
             public void stepUp(Map<String, Object> e) { events.add(e); }
+            public void linkSignIn(String subject, String account) {
+                if (subject.startsWith("0000")) throw io.temporal.failure.ApplicationFailure.newNonRetryableFailure("a staff sign-in is never linked", "sign-in-link");
+                log.add("link:" + subject.substring(0, 4) + ":" + account);
+            }
         });
         env.start();
     }
@@ -213,6 +217,40 @@ class KycOnboardingWorkflowTest {
         assertFalse(KycPolicy.namesMatch("P S", "Q Sharma"));
         assertFalse(KycPolicy.namesMatch(null, "Priya"));
         assertFalse(KycPolicy.namesMatch("Priya", null));
+    }
+
+    private KycOnboardingWorkflow startWithSignIn(String id, String subject) {
+        KycOnboardingWorkflow wf = env.getWorkflowClient().newWorkflowStub(KycOnboardingWorkflow.class,
+                WorkflowOptions.newBuilder().setTaskQueue(KycOnboardingWorkflow.TASK_QUEUE).setWorkflowId("kyc-" + id).build());
+        WorkflowClient.start(wf::run, new KycApplication(id, "cust_ref_" + id, "CAPPED_OTP_EKYC", false, "acct-" + id, "offer-" + id, "Priya S", "Priya S", subject));
+        return wf;
+    }
+
+    @Test
+    void signInIsLinkedOnceTheAccountIsUsable() {
+        KycOnboardingWorkflow wf = startWithSignIn("link1", "9b2e6c1a-1111-4222-8333-944455556666");
+        env.sleep(Duration.ofMinutes(1));
+        assertEquals("CAPPED", wf.state().status());
+        assertEquals(List.of("open:true", "link:9b2e:kyc-link1"), log);
+        assertTrue(types().contains("sign_in_link:completed"));
+        assertEquals(1, ready.size(), "the credential is still offered");
+    }
+
+    @Test
+    void aRefusedLinkIsReportedAndTheAccountStaysOpen() {
+        KycOnboardingWorkflow wf = startWithSignIn("link2", "00000000-1111-4222-8333-944455556666");
+        env.sleep(Duration.ofMinutes(1));
+        assertEquals("CAPPED", wf.state().status());
+        assertTrue(types().contains("sign_in_link:failed"));
+        assertEquals(1, ready.size());
+    }
+
+    @Test
+    void withoutASignInNothingIsLinked() {
+        KycOnboardingWorkflow wf = start("link3", "CAPPED_OTP_EKYC", false);
+        env.sleep(Duration.ofMinutes(1));
+        assertEquals(List.of("open:true"), log);
+        assertTrue(types().stream().noneMatch(t -> t.startsWith("sign_in_link")));
     }
 
     @Test

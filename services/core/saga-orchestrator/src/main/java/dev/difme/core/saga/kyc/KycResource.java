@@ -29,7 +29,7 @@ public class KycResource {
     @Inject dev.difme.core.saga.WorkerSetup temporal;
 
     public record Start(String applicationId, String customerRef, String path, Boolean vcipOffered, String accountName, String offerId, String holderName,
-                        String verifiedName) {}
+                        String verifiedName, String loginSubject) {}
 
     public record Esign(String documentDigest) {}
 
@@ -60,8 +60,10 @@ public class KycResource {
         for (String[] n : new String[][] {{"holderName", s.holderName()}, {"verifiedName", s.verifiedName()}})
             if (n[1] == null || n[1].isBlank() || n[1].length() > 80 || n[1].matches(".*\\d.*"))
                 throw new WebApplicationException(n[0] + ": required, up to 80 characters, no digits", 400);
+        if (s.loginSubject() != null && !s.loginSubject().matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"))
+            throw new WebApplicationException("loginSubject: the applicant's sign-in id (a UUID)", 400);
         KycApplication app = new KycApplication(s.applicationId(), s.customerRef(), s.path(), Boolean.TRUE.equals(s.vcipOffered()),
-                s.accountName(), s.offerId(), s.holderName(), s.verifiedName());
+                s.accountName(), s.offerId(), s.holderName(), s.verifiedName(), s.loginSubject());
         KycOnboardingWorkflow wf = client().newWorkflowStub(KycOnboardingWorkflow.class, WorkflowOptions.newBuilder()
                 .setTaskQueue(KycOnboardingWorkflow.TASK_QUEUE).setWorkflowId("kyc-" + s.applicationId()).build());
         try {

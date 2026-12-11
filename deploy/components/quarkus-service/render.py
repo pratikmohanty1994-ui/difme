@@ -59,6 +59,8 @@ def manifests(s: dict) -> list[dict]:
     if s.get("loans"):
         container.setdefault("envFrom", []).append({"configMapRef": {"name": "loan-origination", "optional": True}})
         container["envFrom"].append({"secretRef": {"name": "loan-origination-oauth", "optional": True}})
+        # KYC routes (ADR-035): the Keycloak client that links an applicant's bank sign-in to the opened account
+        container["envFrom"].append({"secretRef": {"name": "kyc-onboarding-oauth", "optional": True}})
         # also as optional volumes: envFrom is read once at start, and the rails profile may ship the ConfigMap after this
         # pod started; the kubelet fills the volumes in once they exist, and the loan activities read them on every call
         volumes.append({"name": "loan-config", "configMap": {"name": "loan-origination", "optional": True}})

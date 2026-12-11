@@ -184,6 +184,15 @@ public class KycOnboardingWorkflowImpl implements KycOnboardingWorkflow {
     }
 
     private void ready(String upgradeDueDate) {
+        // the sign-in is linked when the account becomes usable; histories started before this replay without it
+        if (Workflow.getVersion("kyc-link-sign-in", Workflow.DEFAULT_VERSION, 1) >= 1 && app.loginSubject() != null && !app.loginSubject().isBlank()) {
+            try {   // the account is open either way: a link that cannot be made is reported, not undone
+                acts.linkSignIn(app.loginSubject(), "kyc-" + app.applicationId());
+                emit("sign_in_link", "completed");
+            } catch (io.temporal.failure.ActivityFailure e) {
+                emit("sign_in_link", "failed");
+            }
+        }
         if (app.offerId() == null || app.offerId().isBlank()) return;
         Map<String, Object> claims = new LinkedHashMap<>();
         claims.put("account_ref", "XXXXXX" + (accountId.length() > 4 ? accountId.substring(accountId.length() - 4) : accountId));

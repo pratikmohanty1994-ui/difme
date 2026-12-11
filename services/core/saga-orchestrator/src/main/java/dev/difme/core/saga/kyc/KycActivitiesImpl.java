@@ -30,6 +30,7 @@ import java.util.function.Consumer;
  *       active; a freeze is Fineract's savings-account {@code block} command, a release {@code unblock}.</li>
  *   <li>The BankAccountVC: the deferred offer in vc-mandate-svc marked ready with the account's claims.</li>
  *   <li>kyc.stepup.v1: handed to the publisher (Kafka in the cluster, the log otherwise).</li>
+ *   <li>The bank sign-in: linked to the account in Keycloak ({@link SignInLink}).</li>
  *   <li>The fraud screen: Tazama, through the same evaluation as a loan application (DIFME's mapping: Tazama has no
  *       account-opening message, so the opening goes in as a zero-value pain.001 from the applicant).</li>
  * </ul>
@@ -136,6 +137,24 @@ public final class KycActivitiesImpl implements KycActivities {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(e);
+        }
+    }
+
+    private SignInLink signIn;
+
+    /** Links applicants' bank sign-ins through Keycloak (null: not configured, and a requested link fails). */
+    public KycActivitiesImpl linkingSignInWith(SignInLink s) {
+        this.signIn = s;
+        return this;
+    }
+
+    @Override
+    public void linkSignIn(String loginSubject, String accountName) {
+        if (signIn == null) throw io.temporal.failure.ApplicationFailure.newNonRetryableFailure("sign-in linking is not configured", "sign-in-link");
+        try {
+            signIn.link(loginSubject, accountName);
+        } catch (SignInLink.Refused e) {
+            throw io.temporal.failure.ApplicationFailure.newNonRetryableFailure(e.getMessage(), "sign-in-link");
         }
     }
 
