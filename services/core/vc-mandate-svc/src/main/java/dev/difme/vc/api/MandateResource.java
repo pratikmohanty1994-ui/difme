@@ -71,6 +71,21 @@ public class MandateResource {
         }));
     }
 
+    /** The payment after an allowed closed mandate failed: give the reservation back (ADR-035). Rails and mf only. */
+    @POST
+    @Path("/{id}/release")
+    public Response release(@PathParam("id") String id, @HeaderParam("Idempotency-Key") String key, String body) {
+        if (!id.matches(ID)) return Problems.of(404, "no mandate " + id);
+        return idem.run(key, "release:" + id, body, () -> handle(() -> {
+            JsonNode b = body(body);
+            String closed = text(b, "closed_mandate_id"), reason = b.path("reason").asText("payment_failed");
+            if (!closed.matches(ID)) throw new Mandates.Problem(400, "closed_mandate_id: a UUIDv7");
+            if (!java.util.Set.of("payment_failed", "payment_reversed", "order_cancelled").contains(reason))
+                throw new Mandates.Problem(400, "reason: payment_failed, payment_reversed or order_cancelled");
+            return Response.ok(mandates.release(id, closed, reason)).build();
+        }));
+    }
+
     @POST
     @Path("/{id}/revoke")
     public Response revoke(@PathParam("id") String id, @HeaderParam("Idempotency-Key") String key, String body) {

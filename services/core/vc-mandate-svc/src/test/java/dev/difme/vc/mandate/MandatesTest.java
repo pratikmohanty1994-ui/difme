@@ -127,6 +127,29 @@ class MandatesTest {
     }
 
     @Test
+    void aFailedPaymentGivesTheReservationBackOnce() {
+        ObjectNode o = open(Mandates.uuid7(), 50_000, 100_000, false);
+        String id = o.path("mandate_id").asText();
+        register(o);
+        ObjectNode first = closed(o, 50_000, "nonce-000000000001");
+        assertTrue(mandates.check(id, sign(first, agent), null).allowed());
+        assertTrue(mandates.check(id, sign(closed(o, 50_000, "nonce-000000000002"), agent), null).allowed());
+        assertEquals(List.of("over_cumulative_cap"), mandates.check(id, sign(closed(o, 1_000, "nonce-000000000003"), agent), null).reasons());
+        Mandates.Release r = mandates.release(id, first.path("mandate_id").asText(), "payment_failed");
+        assertEquals(50_000L, r.releasedMinor());
+        assertFalse(r.alreadyReleased());
+        assertEquals(50_000L, r.remainingMinor());
+        Mandates.Release again = mandates.release(id, first.path("mandate_id").asText(), "payment_failed");
+        assertTrue(again.alreadyReleased());
+        assertEquals(50_000L, mandates.get(id).spent_minor());
+        // the released closed mandate stays spent: its nonce cannot be presented again
+        assertEquals(List.of("nonce_reused"), mandates.check(id, sign(first, agent), null).reasons());
+        assertTrue(mandates.check(id, sign(closed(o, 40_000, "nonce-000000000004"), agent), null).allowed());
+        Mandates.Problem none = assertThrows(Mandates.Problem.class, () -> mandates.release(id, Mandates.uuid7(), "payment_failed"));
+        assertEquals(404, none.status);
+    }
+
+    @Test
     void nonceIsSpentOnce() {
         ObjectNode o = open(Mandates.uuid7(), 50_000, 100_000, false);
         String id = o.path("mandate_id").asText();

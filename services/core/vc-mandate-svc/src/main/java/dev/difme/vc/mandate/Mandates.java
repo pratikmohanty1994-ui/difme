@@ -332,6 +332,59 @@ public final class Mandates {
         }
     }
 
+    /** What a release did: the amount given back (0 when it was already released) and the cap left. */
+    public record Release(String closedMandateId, long releasedMinor, boolean alreadyReleased, long remainingMinor) {}
+
+    /**
+     * Gives back what an allowed closed mandate reserved when its payment then failed (ADR-035). The nonce stays
+     * consumed, so the same closed mandate cannot be presented again; the agent signs a new one. Idempotent per closed
+     * mandate: a second release returns the first one's amount with alreadyReleased set and changes nothing.
+     */
+    public Release release(String id, String closedId, String reason) {
+        long t = now.getAsLong();
+        return db.tx(c -> {
+            long amount, at;
+            try (PreparedStatement p = c.prepareStatement("SELECT amount, at FROM vc_nonce WHERE mandate_id = ? AND closed_id = ?")) {
+                p.setString(1, id);
+                p.setString(2, closedId);
+                try (ResultSet r = p.executeQuery()) {
+                    if (!r.next()) throw new Problem(404, "no allowed closed mandate " + closedId + " under " + id);
+                    amount = r.getLong(1);
+                    at = r.getLong(2);
+                }
+            }
+            try (PreparedStatement p = c.prepareStatement("INSERT INTO vc_release (mandate_id, closed_id, amount, reason, at) VALUES (?,?,?,?,?)")) {
+                p.setString(1, id);
+                p.setString(2, closedId);
+                p.setLong(3, amount);
+                p.setString(4, reason);
+                p.setLong(5, t);
+                p.executeUpdate();
+            } catch (SQLException e) {
+                if (!Db.duplicate(e)) throw e;
+                c.rollback();
+                Row o = row(c, id);
+                return new Release(closedId, amount, true, Math.max(0, o.cap - o.spent));
+            }
+            try (PreparedStatement p = c.prepareStatement("UPDATE vc_mandate SET spent = spent - ? WHERE id = ? AND spent >= ?")) {
+                p.setLong(1, amount);
+                p.setString(2, id);
+                p.setLong(3, amount);
+                if (p.executeUpdate() != 1) throw new IllegalStateException("mandate " + id + " spent below a reservation");
+            }
+            String month = Instant.ofEpochSecond(at).atOffset(ZoneOffset.ofHoursMinutes(5, 30)).toLocalDate().toString().substring(0, 7);
+            try (PreparedStatement p = c.prepareStatement("UPDATE vc_spend_month SET spent = spent - ? WHERE mandate_id = ? AND period = ? AND spent >= ?")) {
+                p.setLong(1, amount);
+                p.setString(2, id);
+                p.setString(3, month);
+                p.setLong(4, amount);
+                p.executeUpdate(); // no row when the mandate has no monthly cap
+            }
+            Row o = row(c, id);
+            return new Release(closedId, amount, false, o.cap - o.spent);
+        });
+    }
+
     private static Check refuse(String reason) {
         return new Check(false, List.of(reason), null);
     }

@@ -3,6 +3,7 @@ package mf
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -25,6 +26,25 @@ type Settlement interface {
 // Mandates checks an agent's closed mandate against the investor's open mandate (vc-mandate-svc), reserving the amount.
 type Mandates interface {
 	Closed(ctx context.Context, mandateID, closedJWS, key string) (allowed bool, reasons []string, err error)
+	// Release gives back what an allowed closed mandate reserved when the payment then failed (ADR-035).
+	Release(ctx context.Context, mandateID, closedMandateID, reason, key string) error
+}
+
+// closedID is the closed mandate's own id (its JWS payload's mandate_id); the signature was checked by vc-mandate-svc.
+func closedID(jws string) string {
+	parts := strings.Split(jws, ".")
+	if len(parts) != 3 {
+		return ""
+	}
+	b, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return ""
+	}
+	var p struct {
+		MandateID string `json:"mandate_id"`
+	}
+	json.Unmarshal(b, &p)
+	return p.MandateID
 }
 
 // Issuer offers a credential to the holder's wallet (vc-mandate-svc OpenID4VCI): the link and the transaction code.
@@ -247,6 +267,16 @@ func (s *Service) Place(ctx context.Context, origin string, r OrderRequest) (*Or
 	}
 	if err := s.Settle.Pay(ctx, "mf-"+r.OrderID, r.InvestorAccount, CollectionAccount(sc.AMC), r.AmountMinor, "MF purchase "+sc.Code); err != nil {
 		o.Status, o.Reasons = "payment_failed", []string{err.Error()}
+		if origin == "agent" {
+			// the closed mandate's reservation goes back; its nonce stays spent, so a retry needs a new closed mandate
+			if id := closedID(r.ClosedMandate); id == "" {
+				o.Reasons = append(o.Reasons, "reservation not released: no closed mandate id")
+			} else if rerr := s.Mandates.Release(ctx, r.MandateID, id, "payment_failed", "mf-release-"+r.OrderID); rerr != nil {
+				o.Reasons = append(o.Reasons, "reservation not released: "+rerr.Error())
+			} else {
+				o.Reasons = append(o.Reasons, "mandate reservation released")
+			}
+		}
 		s.mu.Lock()
 		s.orders[o.OrderID] = o
 		s.mu.Unlock()
@@ -766,6 +796,17 @@ func (v VC) Closed(ctx context.Context, id, jws, key string) (bool, []string, er
 		return false, []string{fmt.Sprintf("mandate service HTTP %d", code)}, nil
 	}
 	return code == 200 && res.Allowed, res.Reasons, nil
+}
+
+func (v VC) Release(ctx context.Context, id, closed, reason, key string) error {
+	code, err := v.post(ctx, "/v1/mandates/"+id+"/release", key, map[string]string{"closed_mandate_id": closed, "reason": reason}, nil)
+	if err != nil {
+		return err
+	}
+	if code != 200 {
+		return fmt.Errorf("mandate service HTTP %d", code)
+	}
+	return nil
 }
 
 func (v VC) Offer(ctx context.Context, config string, claims map[string]any, key string) (string, string, error) {

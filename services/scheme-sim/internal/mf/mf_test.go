@@ -2,6 +2,7 @@ package mf
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -12,8 +13,14 @@ import (
 )
 
 type fakeMandates struct {
-	allow bool
-	calls int
+	allow    bool
+	calls    int
+	released []string
+}
+
+func (f *fakeMandates) Release(_ context.Context, id, closed, reason, key string) error {
+	f.released = append(f.released, id+"/"+closed+"/"+reason)
+	return nil
 }
 
 func (f *fakeMandates) Closed(_ context.Context, id, jws, key string) (bool, []string, error) {
@@ -229,5 +236,26 @@ func TestGatewayIdentityBindsInvestorAndAccount(t *testing.T) {
 	}
 	if led.Balances["priya-savings"] != 49_900_00 {
 		t.Errorf("debited: %v", led.Balances)
+	}
+}
+
+func TestAFailedAgentPaymentReleasesTheMandateReservation(t *testing.T) {
+	s, led, m, _ := setup(t, true)
+	inv := investor(t)
+	if err := s.SetBounds(inv, "priya-savings", bounds()); err != nil {
+		t.Fatal(err)
+	}
+	led.Balances["priya-savings"] = 1_000_00 // less than the order
+	closed := "eyJhbGciOiJFUzI1NiJ9." + base64.RawURLEncoding.EncodeToString([]byte(`{"mandate_id":"0193b9a2-0000-7000-8000-000000000001"}`)) + ".sig"
+	o, err := s.Place(context.Background(), "agent", OrderRequest{OrderID: "ag-fail-01", InvestorRef: inv, InvestorAccount: "priya-savings",
+		SchemeCode: "SIM-LC-01", AmountMinor: 8_000_00, NomineeHash: "nom-hash-1", MandateID: "mandate-0001", ClosedMandate: closed})
+	if err != nil || o.Status != "payment_failed" {
+		t.Fatalf("order: %v %+v", err, o)
+	}
+	if len(m.released) != 1 || m.released[0] != "mandate-0001/0193b9a2-0000-7000-8000-000000000001/payment_failed" {
+		t.Errorf("released: %v", m.released)
+	}
+	if !strings.Contains(strings.Join(o.Reasons, "|"), "mandate reservation released") {
+		t.Errorf("reasons: %v", o.Reasons)
 	}
 }

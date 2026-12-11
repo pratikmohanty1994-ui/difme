@@ -253,6 +253,40 @@ paths:
         "200": { description: Within the mandate, content: { application/json: { schema: { $ref: "#/components/schemas/ClosedCheck" } } } }
         "409": { $ref: "#/components/responses/IdempotencyConflict" }
         "422": { description: Refused, content: { application/json: { schema: { $ref: "#/components/schemas/ClosedCheck" } } } }
+  /v1/mandates/{mandateId}/release:
+    post:
+      tags: [mandates]
+      operationId: releaseClosedMandate
+      summary: Give back what an allowed closed mandate reserved when its payment failed (ADR-035)
+      description: Called by the rail that executed the closed mandate. The nonce stays consumed, so the agent must sign a new closed mandate. Idempotent per closed mandate; a second release changes nothing and says so.
+      parameters: [{ $ref: "#/components/parameters/MandateId" }, { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/TraceParent" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [closed_mandate_id]
+              properties:
+                closed_mandate_id: { type: string, pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" }
+                reason: { enum: [payment_failed, payment_reversed, order_cancelled], default: payment_failed }
+      responses:
+        "200":
+          description: Released, or already released
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [closedMandateId, releasedMinor, alreadyReleased, remainingMinor]
+                properties:
+                  closedMandateId: { type: string }
+                  releasedMinor: { type: integer, format: int64, minimum: 0 }
+                  alreadyReleased: { type: boolean }
+                  remainingMinor: { type: integer, format: int64 }
+        "400": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/IdempotencyConflict" }
   /v1/mandates/{mandateId}/esign:
     post:
       tags: [mandates]

@@ -70,7 +70,7 @@ spec:
         - operation: { methods: ["GET"], paths: ["/v1/mandates/*"] }
     - from: [{ source: { namespaces: ["core-platform", "rails", "mf"] } }]   # mf: the MF simulator's closed-mandate checks and folio / SIP offers (ADR-035)
       to:
-        - operation: { methods: ["POST"], paths: ["/v1/mandates/*/closed", "/v1/issuer/*", "/v1/ovse/presentations"] }
+        - operation: { methods: ["POST"], paths: ["/v1/mandates/*/closed", "/v1/mandates/*/release", "/v1/issuer/*", "/v1/ovse/presentations"] }
         - operation: { methods: ["GET"], paths: ["/v1/mandates/*"] }
         - operation: { methods: ["DELETE"], paths: ["/v1/ovse/consents/*"] }
         - operation: { methods: ["GET"], paths: ["/v1/ovse/consents/*/deletion"] }

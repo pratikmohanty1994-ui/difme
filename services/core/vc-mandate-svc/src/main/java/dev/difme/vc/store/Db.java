@@ -64,6 +64,11 @@ public final class Db implements AutoCloseable {
         CREATE TABLE IF NOT EXISTS vc_nonce (
           mandate_id VARCHAR(36) NOT NULL, nonce VARCHAR(64) NOT NULL, closed_id VARCHAR(36) NOT NULL, amount BIGINT NOT NULL,
           at BIGINT NOT NULL, PRIMARY KEY (mandate_id, nonce))""",
+        "CREATE INDEX IF NOT EXISTS vc_nonce_closed ON vc_nonce (mandate_id, closed_id)",
+        """
+        CREATE TABLE IF NOT EXISTS vc_release (
+          mandate_id VARCHAR(36) NOT NULL, closed_id VARCHAR(36) NOT NULL, amount BIGINT NOT NULL, reason VARCHAR(32) NOT NULL,
+          at BIGINT NOT NULL, PRIMARY KEY (mandate_id, closed_id))""",
         """
         CREATE TABLE IF NOT EXISTS vc_surface_event (
           jti VARCHAR(64) PRIMARY KEY, mandate_id VARCHAR(36) NOT NULL, action VARCHAR(16) NOT NULL, at BIGINT NOT NULL)""",
