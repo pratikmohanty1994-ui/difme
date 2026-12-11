@@ -120,14 +120,17 @@ type Issuer interface {
 
 // Order is one purchase, allotted at the scheme's NAV once paid.
 type Order struct {
-	OrderID         string   `json:"order_id"`
-	Origin          string   `json:"origin"` // investor | agent | sip
-	InvestorRef     string   `json:"investor_ref"`
-	SchemeCode      string   `json:"scheme_code"`
-	AmountMinor     int64    `json:"amount_minor"`
-	FolioRef        string   `json:"folio_ref"`
-	UnitsX4         int64    `json:"units_x1e4"`
-	NAVx4           int64    `json:"nav_paise_x1e4"`
+	OrderID         string `json:"order_id"`
+	Origin          string `json:"origin"` // investor | agent | sip
+	InvestorRef     string `json:"investor_ref"`
+	SchemeCode      string `json:"scheme_code"`
+	AmountMinor     int64  `json:"amount_minor"`
+	FolioRef        string `json:"folio_ref"`
+	UnitsX4         int64  `json:"units_x1e4"`
+	NAVx4           int64  `json:"nav_paise_x1e4"`
+	NAVDate         string `json:"nav_date,omitempty"` // whose closing NAV applied (SEBI cut-off rules, cutoff.go)
+	SIDSHA256       string `json:"sid_sha256,omitempty"`
+	applied         time.Time
 	Status          string   `json:"status"` // allotted | refused | payment_failed | pending_settlement
 	Reasons         []string `json:"reasons,omitempty"`
 	MandateID       string   `json:"mandate_id,omitempty"`
@@ -248,6 +251,9 @@ type OrderRequest struct {
 	NomineeHash     string `json:"nominee_hash"`
 	MandateID       string `json:"mandate_id"`
 	ClosedMandate   string `json:"closed_mandate"`
+	// SIDSHA256 is the scheme information document the investor (or their agent) acted on. Required for agent
+	// orders; when given it must be the current one.
+	SIDSHA256 string `json:"sid_sha256"`
 }
 
 // SetBounds records the bounds the investor (not an agent) put on a mandate, and the account its orders debit.
@@ -297,13 +303,19 @@ func (s *Service) Place(ctx context.Context, origin string, r OrderRequest) (*Or
 	}
 	s.mu.Unlock()
 	o := &Order{OrderID: r.OrderID, Origin: origin, InvestorRef: r.InvestorRef, SchemeCode: sc.Code, AmountMinor: r.AmountMinor,
-		NAVx4: sc.NAVx4, MandateID: r.MandateID, Simulated: true}
+		NAVx4: sc.NAVx4, MandateID: r.MandateID, SIDSHA256: sc.SIDSHA256, applied: s.Now(), Simulated: true}
 	refuse := func(why ...string) (*Order, error) {
 		o.Status, o.Reasons = "refused", why
 		s.mu.Lock()
 		s.orders[o.OrderID] = o
 		s.mu.Unlock()
 		return o, nil
+	}
+	if r.SIDSHA256 != "" && r.SIDSHA256 != sc.SIDSHA256 {
+		return refuse("the scheme information document changed: review the current one (GET /mf/v1/schemes/" + sc.Code + "/sid)")
+	}
+	if origin == "agent" && r.SIDSHA256 == "" {
+		return refuse("sid_sha256: an agent order names the scheme information document the investor's agent acted on")
 	}
 	if k := KRAStatus(r.InvestorRef); k == "ON_HOLD" {
 		return refuse("KRA: KYC on hold")
@@ -422,6 +434,11 @@ func (s *Service) allot(o *Order, sc Scheme, holder, nominee string) (created bo
 	o.FolioRef = ref
 	o.UnitsX4 = Units(o.AmountMinor, sc.NAVx4)
 	o.Status, o.Reasons = "allotted", nil
+	applied := o.applied
+	if applied.IsZero() {
+		applied = s.Now()
+	}
+	o.NAVDate = NAVDate(sc, applied, s.Now()).Format("2006-01-02")
 	s.folios[ref].UnitsX4[sc.Code] += o.UnitsX4
 	s.orders[o.OrderID] = o
 	return created
@@ -537,7 +554,7 @@ func (s *Service) RunNACH(ctx context.Context, date time.Time) []SIPResult {
 			s.mu.Unlock()
 		}
 		o := &Order{OrderID: id, Origin: "sip", InvestorRef: f.InvestorRef, SchemeCode: sc.Code, AmountMinor: p.AmountMinor, NAVx4: sc.NAVx4,
-			MandateID: p.MandateRef, Simulated: true}
+			MandateID: p.MandateRef, SIDSHA256: sc.SIDSHA256, applied: s.Now(), Simulated: true}
 		debited := func() {
 			s.allot(o, sc, f.HolderName, f.NomineeHash)
 			s.mu.Lock()
@@ -604,7 +621,8 @@ func (s *Service) Signals(investor string) []Signal {
 
 // Handler serves the simulator. Paths by role (the mesh and the gateway decide who reaches which):
 //
-//	GET  /mf/v1/schemes                      catalogue (simulated, direct plans)
+//	GET  /mf/v1/schemes                      catalogue (simulated, direct plans; ISIN-shaped codes, SID hashes)
+//	GET  /mf/v1/schemes/{code}/sid           the scheme's simulated scheme information document (its SHA-256 is sid_sha256)
 //	GET  /kra/v1/status/{investor_ref}       simulated KRA
 //	POST /mf/v1/investor/orders              the investor's own order (bank app)
 //	POST /mf/v1/investor/bounds              the investor sets a mandate's bounds (bank app)
@@ -656,6 +674,16 @@ func (s *Service) Handler() http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { w.Write([]byte("ok")) })
 	m.HandleFunc("GET /mf/v1/schemes", func(w http.ResponseWriter, _ *http.Request) { reply(w, 200, Catalog) })
+	m.HandleFunc("GET /mf/v1/schemes/{code}/sid", func(w http.ResponseWriter, r *http.Request) {
+		sc, ok := Find(r.PathValue("code"))
+		if !ok {
+			reply(w, 404, map[string]string{"error": "no scheme " + r.PathValue("code")})
+			return
+		}
+		w.Header().Set("content-type", "text/plain; charset=utf-8")
+		w.Header().Set("x-sid-sha256", sc.SIDSHA256)
+		w.Write([]byte(SID(sc)))
+	})
 	m.HandleFunc("GET /kra/v1/status/{ref}", func(w http.ResponseWriter, r *http.Request) {
 		ref := r.PathValue("ref")
 		if err := checkRef("investor_ref", ref); err != nil {

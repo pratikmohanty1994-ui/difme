@@ -66,11 +66,11 @@ spec:
   rules:
     - from: [{ source: { namespaces: ["ingress-system"] } }]
       to:
-        - operation: { methods: ["GET"], paths: ["/mf/v1/schemes", "/mf/v1/orders/*", "/rta/v1/folios/*", "/kra/v1/status/*", "/aa/v1/signals"] }
+        - operation: { methods: ["GET"], paths: ["/mf/v1/schemes", "/mf/v1/schemes/*", "/mf/v1/orders/*", "/rta/v1/folios/*", "/kra/v1/status/*", "/aa/v1/signals"] }
         - operation: { methods: ["POST"], paths: ["/mf/v1/investor/orders", "/mf/v1/investor/bounds", "/mf/v1/sips"] }
     - from: [{ source: { namespaces: ["partner-agent"] } }]
       to:
-        - operation: { methods: ["GET"], paths: ["/mf/v1/schemes", "/mf/v1/orders/*", "/aa/v1/signals"] }
+        - operation: { methods: ["GET"], paths: ["/mf/v1/schemes", "/mf/v1/schemes/*", "/mf/v1/orders/*", "/aa/v1/signals"] }
         - operation: { methods: ["POST"], paths: ["/mf/v1/agent/orders"] }
     - from: [{ source: { namespaces: ["rails", "core-platform"] } }]
       to:

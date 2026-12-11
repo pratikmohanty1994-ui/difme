@@ -17,6 +17,9 @@ export interface Scheme {
   plan: string;
   minOrder: Minor;
   simulated: boolean;
+  isin?: string;
+  /** SHA-256 of the scheme information document the investor is shown; sent with the order so a changed SID is refused. */
+  sidSha256?: string;
 }
 
 export interface CredentialOffer { type: string; link: string; txCode?: string }
@@ -81,7 +84,7 @@ export function newRef(prefix: string, now = Date.now()): string {
 
 // ---- mf-sim wire format ---------------------------------------------------------------------------------------
 
-interface WireScheme { code: string; name: string; amc: string; category: string; riskometer: number; expense_ratio_bps: number; nav_paise_x1e4: number; plan: string; min_order_minor: number; simulated: boolean }
+interface WireScheme { code: string; name: string; amc: string; category: string; riskometer: number; expense_ratio_bps: number; nav_paise_x1e4: number; plan: string; min_order_minor: number; simulated: boolean; isin?: string; sid_sha256?: string }
 interface WireCred { type: string; offer_link: string; tx_code?: string }
 interface WireOrder { order_id: string; scheme_code: string; amount_minor: number; folio_ref: string; units_x1e4: number; nav_paise_x1e4: number; status: Order["status"]; reasons?: string[]; credential_offer?: WireCred; simulated: boolean }
 interface WireFolio { folio_ref: string; amc: string; units_x1e4: Record<string, number>; simulated: boolean }
@@ -90,7 +93,7 @@ interface WireSip { sip_ref: string; folio_ref: string; scheme_code: string; amo
 const cred = (c?: WireCred): CredentialOffer | undefined => (c ? { type: c.type, link: c.offer_link, txCode: c.tx_code } : undefined);
 
 export function fromWireScheme(s: WireScheme): Scheme {
-  return { code: s.code, name: s.name, amc: s.amc, category: s.category, riskometer: s.riskometer, expenseRatioBps: s.expense_ratio_bps, navX4: s.nav_paise_x1e4, plan: s.plan, minOrder: s.min_order_minor, simulated: s.simulated };
+  return { code: s.code, name: s.name, amc: s.amc, category: s.category, riskometer: s.riskometer, expenseRatioBps: s.expense_ratio_bps, navX4: s.nav_paise_x1e4, plan: s.plan, minOrder: s.min_order_minor, simulated: s.simulated, isin: s.isin, sidSha256: s.sid_sha256 };
 }
 
 export function fromWireOrder(o: WireOrder): Order {
@@ -109,12 +112,18 @@ async function json<T>(r: Promise<{ status: number; body: string }>, ok: number[
 
 /** mf-sim through the gateway. The investor and account are the signed-in customer's: the edge sets them from the token. */
 export function gatewayInvest(call: BankCall): InvestApi {
+  const sids = new Map<string, string>(); // scheme code -> the SID hash the investor was shown with the catalogue
   return {
-    schemes: async () => (await json<WireScheme[]>(call("GET", "/mf/v1/schemes"))).map(fromWireScheme),
+    schemes: async () => {
+      const list = (await json<WireScheme[]>(call("GET", "/mf/v1/schemes"))).map(fromWireScheme);
+      for (const s of list) if (s.sidSha256) sids.set(s.code, s.sidSha256);
+      return list;
+    },
     order: async (schemeCode, amount) => {
       const id = newRef("ord");
-      // 422 is an answered refusal (bounds, KRA, payment): the order carries the reasons
-      return fromWireOrder(await json<WireOrder>(call("POST", "/mf/v1/investor/orders", { order_id: id, scheme_code: schemeCode, amount_minor: amount }, id), [201, 202, 422]));
+      const sid = sids.get(schemeCode);
+      // 422 is an answered refusal (bounds, KRA, SID, payment): the order carries the reasons; 202 settles later
+      return fromWireOrder(await json<WireOrder>(call("POST", "/mf/v1/investor/orders", { order_id: id, scheme_code: schemeCode, amount_minor: amount, ...(sid ? { sid_sha256: sid } : {}) }, id), [201, 202, 422]));
     },
     folio: async (ref) => {
       const f = await json<WireFolio>(call("GET", `/rta/v1/folios/${encodeURIComponent(ref)}`));

@@ -47,6 +47,19 @@ describe("mutual funds", () => {
     await expect(g.schemes()).rejects.toThrow(/401/);
   });
 
+  it("sends the SID hash the investor was shown with the catalogue", async () => {
+    const sent: unknown[] = [];
+    const call: BankCall = async (method, path, body) => {
+      if (path === "/mf/v1/schemes") return { status: 200, body: JSON.stringify([{ code: "SIM-LC-01", name: "n", amc: "a", category: "c", riskometer: 6, expense_ratio_bps: 95, nav_paise_x1e4: 1, plan: "direct", min_order_minor: 1, simulated: true, isin: "INFSIMMLC01X", sid_sha256: "ab".repeat(32) }]) };
+      sent.push(body);
+      return { status: 201, body: JSON.stringify({ order_id: "o", scheme_code: "SIM-LC-01", amount_minor: 1, folio_ref: "F", units_x1e4: 1, nav_paise_x1e4: 1, status: "allotted", simulated: true }) };
+    };
+    const g = gatewayInvest(call);
+    expect((await g.schemes())[0].isin).toBe("INFSIMMLC01X");
+    await g.order("SIM-LC-01", 100);
+    expect(sent[0]).toMatchObject({ sid_sha256: "ab".repeat(32) });
+  });
+
   it("reads an accepted order whose transfer has not completed as pending", async () => {
     const call: BankCall = async () => ({ status: 202, body: JSON.stringify({ order_id: "o2", scheme_code: "SIM-LC-01", amount_minor: 500_000, folio_ref: "", units_x1e4: 0, nav_paise_x1e4: 1, status: "pending_settlement", reasons: ["units are allotted when the transfer completes"], simulated: true }) });
     const o = await gatewayInvest(call).order("SIM-LC-01", 500_000);

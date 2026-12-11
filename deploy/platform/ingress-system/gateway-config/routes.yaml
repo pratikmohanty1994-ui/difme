@@ -375,6 +375,7 @@ spec:
       backendRefs: [{ name: fineract, namespace: rails, port: 8080 }]
     - matches:
         - { path: { type: Exact, value: /mf/v1/schemes }, method: GET }
+        - { path: { type: RegularExpression, value: "^/mf/v1/schemes/[A-Z0-9-]{1,32}/sid$" }, method: GET }   # the SID the investor reads
         - { path: { type: RegularExpression, value: "^/(mf/v1/orders|rta/v1/folios)/[A-Za-z0-9_-]{1,64}$" }, method: GET }
         - { path: { type: Exact, value: /mf/v1/investor/orders }, method: POST }
         - { path: { type: Exact, value: /mf/v1/investor/bounds }, method: POST }

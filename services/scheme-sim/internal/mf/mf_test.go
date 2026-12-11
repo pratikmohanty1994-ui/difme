@@ -2,7 +2,9 @@ package mf
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -113,7 +115,7 @@ func TestAgentOrdersNeedTheInvestorsBoundsAndTheMandate(t *testing.T) {
 	s, led, m, _ := setup(t, true)
 	inv := investor(t)
 	req := OrderRequest{OrderID: "ag-0001", InvestorRef: inv, InvestorAccount: "priya-savings", SchemeCode: "SIM-LC-01",
-		AmountMinor: 8_000_00, NomineeHash: "nom-hash-1", MandateID: "mandate-0001", ClosedMandate: "jws"}
+		AmountMinor: 8_000_00, NomineeHash: "nom-hash-1", MandateID: "mandate-0001", SIDSHA256: sid("SIM-LC-01"), ClosedMandate: "jws"}
 	if o, _ := s.Place(context.Background(), "agent", req); o.Status != "refused" || m.calls != 0 {
 		t.Fatalf("no bounds yet: %+v", o)
 	}
@@ -131,12 +133,12 @@ func TestAgentOrdersNeedTheInvestorsBoundsAndTheMandate(t *testing.T) {
 	if o, _ := s.Place(context.Background(), "agent", req); o.Status != "refused" || !strings.Contains(o.Reasons[0], "monthly cap") {
 		t.Errorf("monthly cap: %+v", o)
 	}
-	req.OrderID, req.SchemeCode, req.AmountMinor = "ag-0004", "SIM-SC-01", 1_000_00
+	req.OrderID, req.SchemeCode, req.AmountMinor, req.SIDSHA256 = "ag-0004", "SIM-SC-01", 1_000_00, sid("SIM-SC-01")
 	if o, _ := s.Place(context.Background(), "agent", req); o.Status != "refused" {
 		t.Errorf("small cap is not an allowed category: %+v", o)
 	}
 	m.allow = false
-	req.OrderID, req.SchemeCode = "ag-0005", "SIM-IDX-01"
+	req.OrderID, req.SchemeCode, req.SIDSHA256 = "ag-0005", "SIM-IDX-01", sid("SIM-IDX-01")
 	if o, _ := s.Place(context.Background(), "agent", req); o.Status != "refused" || o.Reasons[1] != "over_cumulative_cap" {
 		t.Errorf("closed mandate refused: %+v", o)
 	}
@@ -249,7 +251,7 @@ func TestAFailedAgentPaymentReleasesTheMandateReservation(t *testing.T) {
 	led.Balances["priya-savings"] = 1_000_00 // less than the order
 	closed := "eyJhbGciOiJFUzI1NiJ9." + base64.RawURLEncoding.EncodeToString([]byte(`{"mandate_id":"0193b9a2-0000-7000-8000-000000000001"}`)) + ".sig"
 	o, err := s.Place(context.Background(), "agent", OrderRequest{OrderID: "ag-fail-01", InvestorRef: inv, InvestorAccount: "priya-savings",
-		SchemeCode: "SIM-LC-01", AmountMinor: 8_000_00, NomineeHash: "nom-hash-1", MandateID: "mandate-0001", ClosedMandate: closed})
+		SchemeCode: "SIM-LC-01", AmountMinor: 8_000_00, NomineeHash: "nom-hash-1", MandateID: "mandate-0001", SIDSHA256: sid("SIM-LC-01"), ClosedMandate: closed})
 	if err != nil || o.Status != "payment_failed" {
 		t.Fatalf("order: %v %+v", err, o)
 	}
@@ -321,14 +323,14 @@ func TestUnitsAreAllottedOnlyWhenTheTransferCompletes(t *testing.T) {
 	}
 	closed := "e30." + base64.RawURLEncoding.EncodeToString([]byte(`{"mandate_id":"0193b9a2-0000-7000-8000-000000000004"}`)) + ".sig"
 	o4, _ := s.Place(context.Background(), "agent", OrderRequest{OrderID: "ag-c4", InvestorRef: inv, InvestorAccount: "priya-savings",
-		SchemeCode: "SIM-LC-01", AmountMinor: 8_000_00, NomineeHash: "nom-hash-1", MandateID: "mandate-0001", ClosedMandate: closed})
+		SchemeCode: "SIM-LC-01", AmountMinor: 8_000_00, NomineeHash: "nom-hash-1", MandateID: "mandate-0001", SIDSHA256: sid("SIM-LC-01"), ClosedMandate: closed})
 	if o4.Status != "payment_failed" || len(m.released) != 1 {
 		t.Errorf("failed agent order: %+v released %v", o4, m.released)
 	}
 	// the failed order no longer counts against the monthly bound: a full-size order still fits
 	fc.states["mf-ag-c5"] = []string{"DONE"}
 	if o5, _ := s.Place(context.Background(), "agent", OrderRequest{OrderID: "ag-c5", InvestorRef: inv, InvestorAccount: "priya-savings",
-		SchemeCode: "SIM-LC-01", AmountMinor: 10_000_00, NomineeHash: "nom-hash-1", MandateID: "mandate-0001", ClosedMandate: closed}); o5.Status != "allotted" {
+		SchemeCode: "SIM-LC-01", AmountMinor: 10_000_00, NomineeHash: "nom-hash-1", MandateID: "mandate-0001", SIDSHA256: sid("SIM-LC-01"), ClosedMandate: closed}); o5.Status != "allotted" {
 		t.Errorf("after a released order: %+v", o5)
 	}
 }
@@ -371,5 +373,71 @@ func TestFluxnovaOutcomeReadsTheTransferEnd(t *testing.T) {
 	}
 	if _, _, err := (Fluxnova{EngineURL: srv.URL + "/engine-rest", Basic: "admin:wrong", Tenant: "default", HTTP: srv.Client()}).Outcome(context.Background(), "mf-done"); err == nil {
 		t.Error("a refused login read as an outcome")
+	}
+}
+
+func sid(code string) string {
+	sc, _ := Find(code)
+	return sc.SIDSHA256
+}
+
+func TestSchemesCarryAValidISINAndTheirSIDHash(t *testing.T) {
+	seen := map[string]bool{}
+	for _, sc := range Catalog {
+		if len(sc.ISIN) != 12 || !strings.HasPrefix(sc.ISIN, "INFSIM") || seen[sc.ISIN] {
+			t.Errorf("%s: ISIN %q", sc.Code, sc.ISIN)
+		}
+		seen[sc.ISIN] = true
+		if got := isinCheck(sc.ISIN[:11]); int(sc.ISIN[11]-'0') != got {
+			t.Errorf("%s: check digit %c, want %d", sc.Code, sc.ISIN[11], got)
+		}
+		sum := sha256.Sum256([]byte(SID(sc)))
+		if sc.SIDSHA256 != hex.EncodeToString(sum[:]) || !strings.Contains(SID(sc), "SIMULATED") {
+			t.Errorf("%s: SID hash", sc.Code)
+		}
+	}
+	// the ISO 6166 check digit of a published example ISIN (US0378331005)
+	if isinCheck("US037833100") != 5 {
+		t.Error("ISIN check digit algorithm")
+	}
+}
+
+func TestAnOrderOnAnOutdatedSIDIsRefused(t *testing.T) {
+	s, _, _, _ := setup(t, true)
+	o, _ := s.Place(context.Background(), "investor", OrderRequest{OrderID: "ord-sid1", InvestorRef: investor(t), InvestorAccount: "priya-savings",
+		SchemeCode: "SIM-LC-01", AmountMinor: 5_000_00, SIDSHA256: strings.Repeat("0", 64)})
+	if o.Status != "refused" || !strings.Contains(o.Reasons[0], "scheme information document changed") {
+		t.Errorf("%+v", o)
+	}
+}
+
+func TestNAVDateFollowsTheSEBICutOffs(t *testing.T) {
+	at := func(d, hm string) time.Time {
+		v, err := time.ParseInLocation("2006-01-02 15:04", d+" "+hm, ist)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	lc, _ := Find("SIM-LC-01")
+	liq, _ := Find("SIM-LIQ-01")
+	for _, c := range []struct {
+		sc             Scheme
+		applied, funds time.Time
+		want           string
+	}{
+		// 2026-12-07 is a Monday, 2026-12-11 a Friday
+		{lc, at("2026-12-07", "10:00"), at("2026-12-07", "14:59"), "2026-12-07"},  // before 3 pm: that day
+		{lc, at("2026-12-07", "10:00"), at("2026-12-07", "15:00"), "2026-12-08"},  // funds at 3 pm: next business day
+		{lc, at("2026-12-11", "16:00"), at("2026-12-11", "16:00"), "2026-12-14"},  // Friday evening: Monday
+		{lc, at("2026-12-07", "09:00"), at("2026-12-09", "11:00"), "2026-12-09"},  // funds later: the day they are available
+		{liq, at("2026-12-08", "13:30"), at("2026-12-08", "13:30"), "2026-12-07"}, // liquid up to 1.30 pm: previous day
+		{liq, at("2026-12-08", "13:31"), at("2026-12-08", "13:31"), "2026-12-08"}, // after: day before the next business day
+		{liq, at("2026-12-11", "14:00"), at("2026-12-11", "14:00"), "2026-12-13"}, // Friday after cut-off: Sunday (day before Monday)
+		{liq, at("2026-12-12", "10:00"), at("2026-12-12", "10:00"), "2026-12-13"}, // Saturday: day before Monday
+	} {
+		if got := NAVDate(c.sc, c.applied, c.funds).Format("2006-01-02"); got != c.want {
+			t.Errorf("%s applied %s funds %s: %s, want %s", c.sc.Code, c.applied, c.funds, got, c.want)
+		}
 	}
 }

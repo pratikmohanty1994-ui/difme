@@ -10,10 +10,12 @@ credentials through vc-mandate-svc. Needs the rails and vc profiles.
   4. an agent's order under a mandate the investor bounded but vc-mandate-svc does not know is refused (before any payment);
   5. a SIP on the folio, presented NACH-style on today's debit day: debited and allotted, offered as a SIPMandateVC.
 Exit 1 on a failed check."""
+import hashlib
 import importlib.util
 import pathlib
 import sys
 import time
+import urllib.request
 import uuid
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -36,6 +38,15 @@ def run(flux_auth):
     good = True
     code, cat = call("GET", f"{BASE}/mf/v1/schemes")
     good &= ok(code == 200 and isinstance(cat, list) and cat and all(s.get("simulated") for s in cat), "catalogue (simulated, direct plans)", cat)
+    lc = next((s for s in cat if s.get("code") == "SIM-LC-01"), {}) if isinstance(cat, list) else {}
+    sid = lc.get("sid_sha256", "")
+    try:
+        with urllib.request.urlopen(f"{BASE}/mf/v1/schemes/SIM-LC-01/sid", timeout=10) as r:
+            text = r.read()
+    except OSError as e:
+        text = str(e).encode()
+    good &= ok(len(str(lc.get("isin", ""))) == 12 and hashlib.sha256(text).hexdigest() == sid,
+               "scheme carries an ISIN-shaped code and the SHA-256 of its scheme information document", lc)
     code, k = call("GET", f"{BASE}/kra/v1/status/{inv_ref}")
     good &= ok(code == 200 and isinstance(k, dict) and k.get("simulated"), f"KRA status {k.get('status') if isinstance(k, dict) else k}")
     if isinstance(k, dict) and k.get("status") == "ON_HOLD":   # the simulated KRA holds about one in eight
@@ -59,7 +70,7 @@ def run(flux_auth):
     good &= ok(code == 401, "investor order without the gateway's identity refused", r)
     order = f"ord-{rid}"
     code, o = call("POST", f"{BASE}/mf/v1/investor/orders", {"order_id": order, "holder_name": "MF Check", "scheme_code": "SIM-LC-01",
-                                                              "amount_minor": 10000, "nominee_hash": "nom-check"}, me, timeout=40)
+                                                              "amount_minor": 10000, "nominee_hash": "nom-check", "sid_sha256": sid}, me, timeout=40)
     # units are allotted when the transfer completed; past mf-sim's wait the order is accepted (202) and settles later
     for _ in range(30):
         if code != 202:
@@ -84,7 +95,7 @@ def run(flux_auth):
     agent = f"ag-{rid}"
     code, a = call("POST", f"{BASE}/mf/v1/agent/orders", {"order_id": agent, "investor_ref": inv_ref, "investor_account": inv_acct,
                                                           "scheme_code": "SIM-LC-01", "amount_minor": 10000, "nominee_hash": "nom-check",
-                                                          "mandate_id": f"mandate-{rid}", "closed_mandate": "not.a.mandate"})
+                                                          "mandate_id": f"mandate-{rid}", "closed_mandate": "not.a.mandate", "sid_sha256": sid})
     good &= ok(code == 422 and isinstance(a, dict) and a.get("status") == "refused" and "closed mandate refused" in a.get("reasons", []),
                "agent order without a valid closed mandate refused", a)
 
