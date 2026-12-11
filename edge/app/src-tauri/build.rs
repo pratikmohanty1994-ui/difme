@@ -1,10 +1,11 @@
 // The app's commands are declared so each window gets only the ones its capability grants (capabilities/*.json):
-// the wallet window the wallet, credential and bank commands and open_app, the embedded role apps only exchange_call.
+// the wallet window the wallet, credential and bank commands and open_app, the embedded role apps only exchange_call,
+// the standalone wallet (window "wallet", tauri.wallet.conf.json) only the credential commands and its launch link.
 fn main() {
     let commands = &[
         "wallet_status", "pay_offline", "sync", "attestation", "open_app", "exchange_call", "bank_call", "holder_identity",
         "credentials_list", "credential_offer", "credential_accept", "credentials_poll", "credential_present", "credential_delete",
-        "surface_confirm", "mandate_sign",
+        "surface_confirm", "mandate_sign", "wallet_launch_link",
     ];
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(commands)))
         .expect("tauri build");

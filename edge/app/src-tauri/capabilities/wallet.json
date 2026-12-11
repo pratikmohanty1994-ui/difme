@@ -1,0 +1,17 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "wallet",
+  "description": "The standalone holder wallet (ADR-039; window \"wallet\", tauri.wallet.conf.json): the bank app's wallet code (TEE-held holder key, sealed credential store; its own as a separate app), but only the credential commands and the deep link it was opened with. No bank calls, no payments, no mandate signatures, no role apps.",
+  "windows": ["wallet"],
+  "permissions": [
+    "core:default",
+    "allow-holder-identity",
+    "allow-credentials-list",
+    "allow-credential-offer",
+    "allow-credential-accept",
+    "allow-credentials-poll",
+    "allow-credential-present",
+    "allow-credential-delete",
+    "allow-wallet-launch-link"
+  ]
+}

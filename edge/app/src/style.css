@@ -62,3 +62,5 @@ dl.kv dt { color: var(--muted); font-size: .9rem; }
 dl.kv dd { margin: 0; text-align: right; }
 .chips button[aria-selected="true"] { background: var(--brand); color: var(--brand-ink); border-color: var(--brand); font-weight: 600; }
 .trusted label { color: var(--trusted-ink); }
+/* standalone wallet (wallet.html) */
+.wallet-head { display: flex; flex-direction: column; gap: 2px; padding: 16px 0 4px; }

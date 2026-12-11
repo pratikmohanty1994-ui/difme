@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { onMounted, ref, watch } from "vue";
 import { claimLabel, claimValue, credentials as defaultApi, kindLabel, type Credential, type CredentialApi, type Offer } from "../credentials";
 
-const props = defineProps<{ api?: CredentialApi }>();
+/** link: an offer link handed in from outside (the standalone wallet's deep link or QR code): resolved at once. */
+const props = defineProps<{ api?: CredentialApi; link?: string }>();
 const api = props.api ?? defaultApi;
 
 const held = ref<Credential[]>([]);
@@ -65,6 +66,12 @@ const date = (s: number) => new Date(s * 1000).toISOString().slice(0, 10);
 const open = () => held.value.find((c) => c.id === openId.value) ?? null;
 
 onMounted(refresh);
+watch(() => props.link, (l) => {
+  if (!l) return;
+  link.value = l;
+  openId.value = null;
+  resolve();
+}, { immediate: true });
 </script>
 
 <template>

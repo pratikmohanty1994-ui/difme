@@ -11,7 +11,12 @@ spending rights and syncs with the QUIC hub (services/hub) when connected.
 | `app/` | Vue 3 UI: balance and offline rights, pay offline, sync, device attestation (`src/api.ts` calls the core; outside Tauri a stand-in with the same rules answers), and buttons that open the embedded ShopBot and Buying Partner apps (ADR-020; `scripts/embed-pwas.sh` builds them from `pwa/discountai` into `dist/shopbot`, `dist/investor`) | `npm test` (vitest), `npm run typecheck` |
 | `app/src-tauri/` | Tauri 2 shell: the core behind the wallet commands (`wallet_status`, `pay_offline`, `sync`, `attestation`), the credential commands (`credentials_list`, `credential_offer`, `credential_accept`, `credentials_poll`, `credential_present`, `credential_delete`, `holder_identity`), the human's confirmations (`surface_confirm`, `mandate_sign`) and `bank_call` (an allow-list of bank API paths through `DIFME_GATEWAY`; the issuer `DIFME_VC_ISSUER`, default `https://vc.difme.local`, is routed there too), state in the app's data directory, strict IPC-only CSP. `open_app` opens a role app in its own window; those windows are granted only `exchange_call` (`capabilities/role-apps.json`), which forwards `/v1/exchange/` requests to the gateway in `DIFME_GATEWAY` (https, or http to loopback) | `cargo test -p difme-edge-app` |
 
-Run on desktop: `cd app && npm ci && npx tauri dev` (needs WebKitGTK 4.1 on Linux).
+| `app/wallet.html`, `app/src/wallet/` | The standalone holder wallet (ADR-039): the bank app's wallet code (core holder key, sealed credential store, OpenID4VCI) with only the credential screens; as its own app (identifier `dev.difme.wallet`) it keeps its own key and store. Offers arrive as an `openid-credential-offer://` deep link (Tauri's deep-link plugin; the shell keeps the launch link for `wallet_launch_link` and sends later ones to the `wallet` window as `credential-offer-link`; any other scheme is dropped), as a QR code (read with the web view's `BarcodeDetector` where it has one; otherwise the page says so and takes a pasted link), or pasted. Its window gets only the credential commands (`capabilities/wallet.json`): no bank calls, payments, mandate signatures or role apps. Outside the app, `wallet.html?offer=<link>` stands in for the deep link | `npm test` (`src/wallet/WalletApp.test.ts`); `cargo test -p difme-edge-app` (only offer links come in) |
+
+Run on desktop: `cd app && npm ci && npx tauri dev` (needs WebKitGTK 4.1 on Linux). The standalone wallet:
+`npm run tauri:wallet` (dev) or `npm run build:wallet` (`src-tauri/tauri.wallet.conf.json`: product "DIFME Wallet",
+identifier `dev.difme.wallet`, the `wallet` window on `wallet.html`, the `openid-credential-offer` scheme). On Linux the
+scheme is registered by the installed bundle (deb/AppImage .desktop entry); `tauri dev` also tries to register it.
 
 ## Android (not built here: no Android SDK/NDK in this environment)
 
@@ -24,3 +29,15 @@ Still to add for the phone: the Kotlin side of NFC and background sync.
 - A WorkManager job that calls `sync` when the device is online.
 - A real StrongBox/KeyMint key store behind the core's `Tee` trait, in place of the software one.
 - ONNX scoring on the device: the core has the interface (`core/src/ml.rs`); no model is shipped yet.
+
+Standalone wallet on Android (ADR-039; not built here):
+- Initialise with the wallet config: `npx tauri android init --config src-tauri/tauri.wallet.conf.json`, so the package
+  is `dev.difme.wallet` and the window loads `wallet.html`.
+- Offer links: the desktop scheme list does not reach Android. Add an intent filter for the custom scheme to the
+  generated `MainActivity` in `AndroidManifest.xml` (`<action android:name="android.intent.action.VIEW"/>`, categories
+  `DEFAULT` and `BROWSABLE`, `<data android:scheme="openid-credential-offer"/>`). The deep-link plugin then delivers the
+  link to `on_open_url`, as on desktop. Do not add an `autoVerify` App Link: the scheme is not an https domain.
+- QR codes: Android's WebView has no `BarcodeDetector`, so the page falls back to pasted links. A camera scan needs
+  Tauri's barcode-scanner plugin (mobile only) wired to the same `OFFER` check in `src/wallet/links.ts`.
+- Keys: the holder key and the store's sealing key belong in StrongBox/KeyMint behind the core's `Tee` trait, as for the
+  bank app; the software key store is for development only.

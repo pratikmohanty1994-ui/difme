@@ -158,6 +158,20 @@ struct Credentials {
     pending: usize,
 }
 
+/// The `openid-credential-offer://` link the standalone wallet was opened with, not yet shown (ADR-039, deep link).
+struct LaunchLink(std::sync::Mutex<Option<String>>);
+
+/// Only credential-offer links are accepted from the OS; anything else that arrives through the deep link is dropped.
+fn offer_link(url: &str) -> Option<String> {
+    (url.starts_with("openid-credential-offer://") && url.len() <= 4096).then(|| url.to_string())
+}
+
+/// Hands the pending deep link to the wallet page once (the page also listens for "credential-offer-link").
+#[tauri::command]
+fn wallet_launch_link(link: State<'_, LaunchLink>) -> Option<String> {
+    link.0.lock().ok().and_then(|mut l| l.take())
+}
+
 #[tauri::command]
 async fn holder_identity(core: State<'_, Core>) -> Result<Holder, String> {
     core.0.lock().await.holder().map_err(err)
@@ -263,7 +277,26 @@ async fn attestation(core: State<'_, Core>) -> Result<AttestationStatus, String>
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_deep_link::init())
         .setup(|app| {
+            // Standalone wallet (tauri.wallet.conf.json): offer links from the OS go to the "wallet" window
+            use tauri::Emitter;
+            use tauri_plugin_deep_link::DeepLinkExt;
+            let first = app.deep_link().get_current().ok().flatten().unwrap_or_default();
+            app.manage(LaunchLink(std::sync::Mutex::new(first.iter().find_map(|u| offer_link(u.as_str())))));
+            #[cfg(any(target_os = "linux", all(debug_assertions, windows)))]
+            let _ = app.deep_link().register_all(); // the scheme is registered by the installer elsewhere; best effort here
+            let handle = app.handle().clone();
+            app.deep_link().on_open_url(move |event| {
+                for link in event.urls().iter().filter_map(|u| offer_link(u.as_str())) {
+                    if let Some(l) = handle.try_state::<LaunchLink>()
+                        && let Ok(mut l) = l.0.lock()
+                    {
+                        *l = Some(link.clone());
+                    }
+                    let _ = handle.emit_to("wallet", "credential-offer-link", link);
+                }
+            });
             let cfg = EdgeConfig { data_dir: Some(app.path().app_data_dir()?), ..EdgeConfig::default() };
             app.manage(Core(Mutex::new(EdgeCore::open(cfg).map_err(|e| e.to_string())?)));
             let gateway = match std::env::var("DIFME_GATEWAY") {
@@ -278,7 +311,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             wallet_status, pay_offline, sync, attestation, open_app, exchange_call, bank_call, holder_identity, credentials_list,
-            credential_offer, credential_accept, credentials_poll, credential_present, credential_delete, surface_confirm, mandate_sign
+            credential_offer, credential_accept, credentials_poll, credential_present, credential_delete, surface_confirm, mandate_sign, wallet_launch_link
         ])
         .run(tauri::generate_context!())
         .expect("DIFME wallet failed to start");
@@ -287,6 +320,14 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_credential_offer_links_come_in() {
+        assert!(offer_link("openid-credential-offer://?credential_offer_uri=https%3A%2F%2Fvc.difme.local%2Fx").is_some());
+        assert!(offer_link("https://evil.example/").is_none());
+        assert!(offer_link("openid4vp://?request_uri=x").is_none());
+        assert!(offer_link(&format!("openid-credential-offer://?{}", "a".repeat(5000))).is_none());
+    }
 
     #[test]
     fn gateway_must_be_https_or_loopback() {

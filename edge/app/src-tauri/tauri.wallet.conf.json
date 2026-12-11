@@ -1,0 +1,11 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "DIFME Wallet",
+  "identifier": "dev.difme.wallet",
+  "app": {
+    "windows": [{ "label": "wallet", "title": "DIFME Wallet", "url": "wallet.html", "width": 420, "height": 760 }]
+  },
+  "plugins": {
+    "deep-link": { "desktop": { "schemes": ["openid-credential-offer"] } }
+  }
+}
