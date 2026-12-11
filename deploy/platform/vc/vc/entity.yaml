@@ -39,4 +39,5 @@ spec:
         - { path: { type: PathPrefix, value: /uidai-sandbox } }
         - { path: { type: PathPrefix, value: /v1/mandates } }
         - { path: { type: Exact, value: /v1/surface/challenges }, method: POST }   # the device's attestation nonce
+        - { path: { type: PathPrefix, value: /oid4vp/response }, method: POST }   # OpenID4VP Response URI (direct_post, ADR-039)
       backendRefs: [{ name: vc-mandate-svc, port: 8095 }]

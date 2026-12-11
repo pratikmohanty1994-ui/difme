@@ -91,7 +91,7 @@ pub fn parse_offer_link(link: &str) -> Result<OfferRef, Error> {
     Err(vc("the link has neither credential_offer nor credential_offer_uri"))
 }
 
-fn percent_decode(s: &str) -> Result<String, Error> {
+pub(crate) fn percent_decode(s: &str) -> Result<String, Error> {
     let b = s.as_bytes();
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -115,7 +115,7 @@ fn percent_decode(s: &str) -> Result<String, Error> {
     String::from_utf8(out).map_err(|_| vc("percent-encoded text is not UTF-8"))
 }
 
-fn form(pairs: &[(&str, &str)]) -> String {
+pub(crate) fn form(pairs: &[(&str, &str)]) -> String {
     let enc = |s: &str| {
         s.bytes()
             .map(|c| match c {

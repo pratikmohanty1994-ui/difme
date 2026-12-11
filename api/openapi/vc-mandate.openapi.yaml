@@ -15,6 +15,7 @@ tags:
   - { name: status, description: Token Status List }
   - { name: mandates, description: "Open and closed mandates, eSign, kill switch" }
   - { name: ovse, description: Offline verification of Aadhaar VCs }
+  - { name: oid4vp, description: "OpenID4VP 1.0 (final, 2025-07-09) verifier in front of the OVSE checks: redirect_uri client prefix, direct_post, DCQL" }
   - { name: uidai-sandbox, description: "UIDAI sandbox: a simulated Aadhaar credential issuer for CI and the cluster (not UIDAI)" }
 paths:
   /.well-known/openid-credential-issuer:
@@ -372,6 +373,67 @@ paths:
         "200": { description: Verified, content: { application/json: { schema: { $ref: "#/components/schemas/OvseResult" } } } }
         "409": { $ref: "#/components/responses/IdempotencyConflict" }
         "422": { $ref: "#/components/responses/Problem" }
+  /v1/oid4vp/requests:
+    post:
+      tags: [oid4vp]
+      operationId: createPresentationRequest
+      security: [{ oauth2: [ovse:verify] }]
+      summary: Create an OpenID4VP authorization request for an OVSE purpose (ADR-039)
+      description: "The request is not signed (Client Identifier Prefix redirect_uri, OpenID4VP 5.9.3); the client_id is the Response URI with that prefix. The authorization_request is an openid4vp:// link for the holder's wallet. Lives 300 s, answered once."
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/TraceParent" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [purpose]
+              properties:
+                purpose: { enum: [account_opening, mf_kyc, age_check] }
+                redirect_uri: { type: string, format: uri, pattern: "^https://[^#]{1,392}$", description: "same-device flow: where the wallet sends the user afterwards, with #response_code=... (OpenID4VP 14.2)" }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/PresentationRequest" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/IdempotencyConflict" }
+  /v1/oid4vp/requests/{requestId}:
+    get:
+      tags: [oid4vp]
+      operationId: getPresentationResult
+      security: [{ oauth2: [ovse:verify] }]
+      summary: The outcome of a presentation request; verified claims are handed over once
+      parameters:
+        - { name: requestId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }
+        - { name: response_code, in: query, required: false, description: required when the request had a redirect_uri, schema: { type: string, maxLength: 64 } }
+      responses:
+        "200": { description: Outcome, content: { application/json: { schema: { $ref: "#/components/schemas/PresentationResult" } } } }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "410": { $ref: "#/components/responses/Problem" }
+  /oid4vp/response/{requestId}:
+    post:
+      tags: [oid4vp]
+      operationId: postPresentationResponse
+      security: []
+      summary: Response URI (OpenID4VP 8.2, direct_post) for the holder's wallet
+      description: "vp_token is a JSON object keyed by the credential query id (aadhaar) holding one SD-JWT+KB presentation; the Key Binding JWT's aud is the request's client_id (with its redirect_uri: prefix) and its nonce the request's (B.3.6)."
+      parameters: [{ name: requestId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }]
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                vp_token: { type: string }
+                state: { type: string }
+                error: { type: string }
+                error_description: { type: string }
+      responses:
+        "200":
+          description: Received
+          content: { application/json: { schema: { type: object, properties: { redirect_uri: { type: string, format: uri } } } } }
+        "400": { description: OAuth error (OpenID4VP 8.5), content: { application/json: { schema: { $ref: "#/components/schemas/WalletError" } } } }
+        "404": { description: Unknown request, content: { application/json: { schema: { $ref: "#/components/schemas/WalletError" } } } }
   /v1/ovse/consents/{receiptId}:
     delete:
       tags: [ovse]
@@ -606,6 +668,29 @@ components:
         presentation: { type: string }
         purpose: { enum: [account_opening, mf_kyc, age_check] }
         nonce: { type: string, minLength: 16 }
+    PresentationRequest:
+      type: object
+      required: [request_id, client_id, authorization_request, expires_at]
+      properties:
+        request_id: { $ref: "#/components/schemas/Uuid7" }
+        client_id: { type: string, pattern: "^redirect_uri:https://" }
+        authorization_request: { type: string, pattern: "^openid4vp://\\?", description: "client_id, response_type=vp_token, response_mode=direct_post, response_uri, nonce, state, dcql_query, client_metadata" }
+        expires_at: { type: integer, format: int64 }
+    PresentationResult:
+      type: object
+      required: [request_id, purpose, status]
+      properties:
+        request_id: { $ref: "#/components/schemas/Uuid7" }
+        purpose: { enum: [account_opening, mf_kyc, age_check] }
+        status: { enum: [pending, answered, verified, failed, declined, expired] }
+        error: { type: string }
+        result: { $ref: "#/components/schemas/OvseResult" }
+    WalletError:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+        error_description: { type: string }
     OvseResult:
       type: object
       required: [verified, claims, consent_receipt_id]

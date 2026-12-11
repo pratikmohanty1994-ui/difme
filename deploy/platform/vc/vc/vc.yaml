@@ -66,12 +66,12 @@ spec:
     - from: [{ source: { namespaces: ["ingress-system"] } }]
       to:
         - operation: { methods: ["GET", "POST"], paths: ["/oid4vci/*", "/uidai-sandbox/v1/credentials", "/uidai-sandbox/v1/credentials/*"] }
-        - operation: { methods: ["POST"], paths: ["/v1/mandates/open", "/v1/mandates/*/revoke", "/v1/mandates/*/esign", "/v1/surface/challenges"] }
+        - operation: { methods: ["POST"], paths: ["/v1/mandates/open", "/v1/mandates/*/revoke", "/v1/mandates/*/esign", "/v1/surface/challenges", "/oid4vp/response/*"] }   # ADR-039: OpenID4VP Response URI
         - operation: { methods: ["GET"], paths: ["/v1/mandates/*"] }
     - from: [{ source: { namespaces: ["core-platform", "rails", "mf"] } }]   # mf: the MF simulator's closed-mandate checks and folio / SIP offers (ADR-035)
       to:
-        - operation: { methods: ["POST"], paths: ["/v1/mandates/*/closed", "/v1/mandates/*/release", "/v1/issuer/*", "/v1/ovse/presentations"] }
-        - operation: { methods: ["GET"], paths: ["/v1/mandates/*"] }
+        - operation: { methods: ["POST"], paths: ["/v1/mandates/*/closed", "/v1/mandates/*/release", "/v1/issuer/*", "/v1/ovse/presentations", "/v1/oid4vp/requests"] }
+        - operation: { methods: ["GET"], paths: ["/v1/mandates/*", "/v1/oid4vp/requests/*"] }
         - operation: { methods: ["DELETE"], paths: ["/v1/ovse/consents/*"] }
         - operation: { methods: ["GET"], paths: ["/v1/ovse/consents/*/deletion"] }
 ---

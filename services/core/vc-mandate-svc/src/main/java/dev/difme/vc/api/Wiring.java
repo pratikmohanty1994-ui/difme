@@ -86,6 +86,12 @@ public class Wiring {
         return new Ovse(db, trust, keys, platform, () -> System.currentTimeMillis() / 1000, new Ovse.Config(ovseVerifierId, 60, 300));
     }
 
+    /** OpenID4VP 1.0 requests in front of the OVSE checks (ADR-039). */
+    @Produces @Singleton
+    dev.difme.vc.ovse.Oid4vp oid4vp(Db db, Ovse ovse) {
+        return new dev.difme.vc.ovse.Oid4vp(db, ovse, publicBase, () -> System.currentTimeMillis() / 1000);
+    }
+
     @Produces @Singleton
     SurfaceEvents surface(EatAppraiser eat) { return new SurfaceEvents(eat, surfaceMaxAge); }
 

@@ -2,12 +2,14 @@
 //!
 //! * [`store`]    credentials sealed under the TEE's sealing key;
 //! * [`oid4vci`]  OpenID4VCI 1.0 pre-authorized issuance into that store, one TEE holder key per credential;
+//! * [`oid4vp`]   OpenID4VP 1.0 requests answered from that store, with the claims the human approved;
 //! * [`sdjwt`]    issued-credential checks and SD-JWT+KB presentations of the claims the human chose;
 //! * [`surface`]  trusted-surface events and mandate signatures with the human's holder key;
 //! * [`jose`]     the JWS, JWK and JCS pieces they share.
 
 pub mod jose;
 pub mod oid4vci;
+pub mod oid4vp;
 pub mod sdjwt;
 pub mod store;
 pub mod surface;

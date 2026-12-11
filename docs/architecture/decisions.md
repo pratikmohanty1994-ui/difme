@@ -2235,8 +2235,37 @@ owner: the wallet is embedded in the mobile app but also ships as a standalone A
 - ~~The gateway `BankApi` over Fineract self-service (login, accounts, transfers)~~ built in Phase 2 (above). Still
   open: the KYC workflow does not yet create the Fineract self-service user the bank sign-in needs.
 - ~~The standalone shell with deep-link and QR intake~~ built in Phase 2 (above).
-- Presenting to a relying party's OpenID4VP request (OpenID4VP 1.0 to be read first). Today a presentation is built for
-  a given `aud` and nonce.
+- ~~Presenting to a relying party's OpenID4VP request~~ built 2026-12-11 (below). Still open: the bank app's
+  screens for it (scan or open the link, the consent screen from `select`, approve or decline), signed requests and the
+  other client identifier prefixes, `credential_sets`, `transaction_data`, `direct_post.jwt` (encrypted responses).
+
+**OpenID4VP 1.0 (2026-12-11).** Read first: OpenID for Verifiable Presentations 1.0, final, 9 July 2025 (sections
+5.1-5.3, 5.9, 6, 7, 8.1, 8.2, 8.5, 8.6, 14.1-14.3, B.3); 8.3.1, 8.4, 9 and Appendix A were not read and are not used.
+- *Verifier (vc-mandate-svc, `Oid4vp`, tag `oid4vp`).* A relying party inside DIFME (mesh-internal, as OVSE) creates a
+  request for an OVSE purpose: `POST /v1/oid4vp/requests` gives an `openid4vp://` link with `client_id` =
+  `redirect_uri:` + the Response URI (5.9.3; such requests cannot be signed, so none is), `response_type=vp_token`,
+  `response_mode=direct_post`, `response_uri`, a fresh `nonce` and `state`, and a DCQL query: one `dc+sd-jwt`
+  credential query `aadhaar` with the purpose's claims by `path` and `claim_sets` (required + optional first, required
+  alone second). The wallet posts form-encoded `vp_token` (JSON object keyed by query id, one presentation) and `state`
+  to `/oid4vp/response/{id}` (routed on vc.difme.local); the presentation goes through the OVSE checks with the Key
+  Binding JWT's `aud` = the full Client Identifier and `nonce` = the request's (B.3.6, 14.1.2), so over-disclosure,
+  status, Aadhaar-shaped values and nonce reuse are refused as before. One answer per request, 300 s; the verifier
+  answers 200 JSON, with `redirect_uri` + `#response_code=` when the relying party gave one, and then requires that
+  code to read the result (14.2). `GET /v1/oid4vp/requests/{id}` hands the verified claims over once, then deletes them.
+- *Wallet (edge/core `vc/oid4vp.rs`).* `parse_request` accepts only the `redirect_uri` prefix with `client_id` equal to
+  the Response URI, `vp_token`, `direct_post`, https, URL-safe `nonce`/`state`, a `dcql_query`; signed requests,
+  `scope`, `transaction_data` and repeated parameters are refused with a reason. `select` matches each credential query
+  (`dc+sd-jwt`, `meta.vct_values`, top-level claim paths, the first satisfiable claim set) against the sealed store;
+  the human approves; `answer` builds SD-JWT+KB presentations bound to the Client Identifier and nonce in the TEE;
+  `decline` sends `access_denied`.
+- *DIFME's mapping (not from the specification or UIDAI):* UIDAI's published Aadhaar SD-JWT has no `vct`, so the
+  query names it `in.gov.uidai.aadhaar.1` (the docType UIDAI publishes for mdoc) and the wallet maps a `vc+sd-jwt`
+  credential carrying `MaskedUID` to it.
+- Tests: `Oid4vpTest` (request shape, verified once, response code, prefix-less `aud` and wrong nonce refused, wrong
+  state not consuming the request, over-disclosure, expiry, decline), `Oid4vpFormTest` (a malformed body is a 400:
+  Schemathesis found the framework's form parser answering 500), `oid4vp` unit tests in edge/core, and `vc_wallet`
+  (wallet against the running service on PostgreSQL: request → DCQL match → direct_post → result; a second answer
+  refused). Schemathesis on the whole contract: no server errors.
 - Hardware KeyMint keys on Android.
 
 

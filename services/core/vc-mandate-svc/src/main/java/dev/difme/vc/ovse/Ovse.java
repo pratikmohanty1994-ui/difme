@@ -96,6 +96,14 @@ public final class Ovse {
 
     /** Verifies one presentation; problems are {@link Mandates.Problem}s with the HTTP status to answer. */
     public Result verify(String format, String presentation, String purposeName, String nonce) {
+        return verify(format, presentation, purposeName, nonce, cfg.verifierId());
+    }
+
+    /**
+     * As {@link #verify(String, String, String, String)}, with the audience the holder's binding must name: the
+     * verifier's own identifier for direct calls, an OpenID4VP request's Client Identifier (prefix included) there.
+     */
+    public Result verify(String format, String presentation, String purposeName, String nonce, String aud) {
         Purpose purpose = PURPOSES.get(purposeName);
         if (purpose == null) throw new Mandates.Problem(400, "purpose: " + String.join(", ", new TreeSet<>(PURPOSES.keySet())));
         if (nonce == null || nonce.length() < 16 || nonce.length() > 128) throw new Mandates.Problem(400, "nonce: 16 to 128 characters");
@@ -112,7 +120,7 @@ public final class Ovse {
                     PublicKey k = trust.key(iss, j.header().path("kid").asText(null));
                     if (k == null) throw new Mandates.Problem(422, "issuer not trusted");
                     SdJwt.Verified v = SdJwt.verify(presentation, k,
-                            new SdJwt.Expect(AadhaarVc.TYP, cfg.verifierId(), nonce, t, cfg.skewSeconds(), cfg.kbMaxAgeSeconds()));
+                            new SdJwt.Expect(AadhaarVc.TYP, aud, nonce, t, cfg.skewSeconds(), cfg.kbMaxAgeSeconds()));
                     if (v.holderJwk() == null) throw new Mandates.Problem(422, "the credential is not bound to a holder key");
                     String status = trust.status(iss, v.claims().path("status").asText(null));
                     if (!"active".equals(status)) throw new Mandates.Problem(422, "credential " + status);
@@ -121,7 +129,7 @@ public final class Ovse {
                     holderJwk = v.holderJwk();
                 }
                 case "mso_mdoc" -> {
-                    Mdoc.Verified v = Mdoc.verify(presentation, AadhaarVc.MDOC_DOCTYPE, trust.mdocKeys(), cfg.verifierId(), nonce, Instant.ofEpochSecond(t));
+                    Mdoc.Verified v = Mdoc.verify(presentation, AadhaarVc.MDOC_DOCTYPE, trust.mdocKeys(), aud, nonce, Instant.ofEpochSecond(t));
                     iss = "mdoc:" + AadhaarVc.MDOC_DOCTYPE; // validity window only: UIDAI publishes no status for mdoc
                     claims = Jwk.JSON.createObjectNode();
                     v.claims().properties().forEach(e -> claims.set(AadhaarVc.claimName(e.getKey()), e.getValue()));

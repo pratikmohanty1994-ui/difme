@@ -151,6 +151,25 @@ async fn wallet_against_the_platform() {
     assert_eq!(v["verified"], true);
     assert_eq!(v["claims"].as_object().unwrap().keys().collect::<Vec<_>>(), ["AgeAbove18"]);
 
+    // 3b. The same check through OpenID4VP 1.0 (ADR-039): the relying party's request link, the wallet's DCQL match
+    //     (the required claims only for age_check), direct_post to the Response URI, the result collected once.
+    let r = http.call("POST", &format!("{}/v1/oid4vp/requests", http.0), &[idem()], Some(("application/json", json!({"purpose": "age_check"}).to_string()))).unwrap();
+    assert_eq!(r.status, 201, "{}", r.body);
+    let created: Value = serde_json::from_str(&r.body).unwrap();
+    let req = vc::oid4vp::parse_request(created["authorization_request"].as_str().unwrap()).unwrap();
+    assert_eq!(req.client_id, created["client_id"]);
+    let picked = vc::oid4vp::select(&req, &store, now()).unwrap();
+    assert_eq!(picked.len(), 1);
+    assert_eq!(picked[0].credential_id, aadhaar.id);
+    assert_eq!(picked[0].claims, ["AgeAbove18"]);
+    let body = vc::oid4vp::answer(&tee, &store, &req, &picked, now()).unwrap();
+    assert_eq!(vc::oid4vp::post(&http, &req, body.clone()).await.unwrap(), None, "cross-device: no redirect");
+    assert!(vc::oid4vp::post(&http, &req, body).await.unwrap_err().to_string().contains("already been answered"));
+    let rid = created["request_id"].as_str().unwrap();
+    let res: Value = serde_json::from_str(&http.call("GET", &format!("{}/v1/oid4vp/requests/{rid}", http.0), &[], None).unwrap().body).unwrap();
+    assert_eq!(res["status"], "verified", "{res}");
+    assert_eq!(res["result"]["claims"].as_object().unwrap().keys().collect::<Vec<_>>(), ["AgeAbove18"]);
+
     // 4. The store seals and reopens only under this key store.
     let blob = store.seal(&tee).unwrap();
     assert_eq!(Store::open(&tee, Some(&blob)).unwrap().credentials.len(), 3);
