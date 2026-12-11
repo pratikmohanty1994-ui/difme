@@ -58,6 +58,7 @@ paths:
       tags: [oid4vci]
       operationId: token
       security: []
+      parameters: [{ name: Idempotency-Key, in: header, required: false, schema: { type: string, maxLength: 128 }, description: "Optional: the caller is an outside party (an OpenID4VCI wallet) that cannot be required to send it; the operation is idempotent by the single-use pre-authorized code" }]
       summary: Token endpoint, pre-authorized code grant (OpenID4VCI §6.1)
       description: The code is single use; three wrong tx_code values withdraw the offer.
       requestBody:
@@ -297,6 +298,7 @@ paths:
       operationId: eSignResponse
       summary: The ASP responseUrl (CCA eSign API 3.3 §3.5)
       security: []
+      parameters: [{ name: Idempotency-Key, in: header, required: false, schema: { type: string, maxLength: 128 }, description: "Optional: the caller is an outside party (the ESP) that cannot be required to send it; the operation is idempotent by the eSign transaction id" }]
       description: |
         The ESP posts its EsignResp XML here. It must carry an enveloped XML Signature that verifies under the ESP's
         pinned key; a signed response also needs a PKCS#7 over exactly the transaction's InputHash.
