@@ -410,6 +410,34 @@
  {
   "block": "key-release",
   "data": {
+   "policy": "path \"kbs/difme/fix-edge/*\" { capabilities = [\"create\"] }"
+  },
+  "name": "fix-edge-bootstrap-policy",
+  "operation": "update",
+  "path": "sys/policies/acl/fix-edge-bootstrap"
+ },
+ {
+  "block": "key-release",
+  "data": {
+   "audience": "vault",
+   "bound_service_account_names": [
+    "fix-edge"
+   ],
+   "bound_service_account_namespaces": [
+    "core-platform"
+   ],
+   "token_policies": [
+    "fix-edge-bootstrap"
+   ],
+   "token_ttl": "5m"
+  },
+  "name": "fix-edge-bootstrap-role",
+  "operation": "update",
+  "path": "auth/kubernetes/role/fix-edge-bootstrap"
+ },
+ {
+  "block": "key-release",
+  "data": {
    "policy": "path \"kbs/difme/hsm-acquirer/*\" { capabilities = [\"create\"] }"
   },
   "name": "hsm-acquirer-bootstrap-policy",

@@ -1502,7 +1502,21 @@ over HTTP/JSON (`POST /v1/exchange/auctions/{id}/bids`). Owner: buying partners 
      pods are enrolled in the ambient mesh at pod level (2026-12-05: EnvoyProxy `difme-proxy` pod label
      `istio.io/dataplane-mode: ambient`; PeerAuthentication `edge-proxy-permissive` keeps their listeners open to
      clients outside the mesh), so the hop edge → exchange-svc is HBONE with the proxy's identity and passes
-     core-platform's STRICT mTLS (confirmed by the next cluster run). Open: the edge certificate key is a cert-manager Secret like the HTTPS listener's, not yet in the emulated TEE.
+     core-platform's STRICT mTLS (confirmed by the next cluster run). Superseded 2026-12-11: the edge key is in the emulated TEE (below).
+   **FIX edge key in the emulated TEE (2026-12-11).** Envoy cannot complete a handshake with a key it does not hold,
+   so the listener `fix` now passes TLS through by server name (TLSRoute `fix-gateway`, core-platform) to `fix-edge`,
+   the security module image in TLS edge mode (`HSM_MODE=tls-edge`, `TlsEdge`). It attests to Trustee and is released
+   `difme/fix-edge/key` (PKCS#8, EC P-256) and `difme/fix-edge/cert` only for its own measurement (svn 12,
+   `resource-policy.rego`); on the first start it generates both inside the module and stores them through the
+   create-only role `fix-edge-bootstrap`; one present without the other is refused, so a key never silently replaces
+   a pinned certificate. The key store is built in memory, never on disk; TLS 1.3 only; at most 256 sessions, 10 s
+   handshake, 300 s idle; plain FIX goes to exchange-svc:9878 over ztunnel mTLS. The certificate is self-signed
+   (subjectAltName fix.difme.local, serverAuth, not a CA) and public: partners pin it from
+   `GET /v1/tls-edge/certificate` (with its SHA-256 in `X-Certificate-Sha256`). ztunnel admits the TLS port only from
+   envoy-gateway-system. Tests: `TlsEdgeTest` (TLS 1.3 round trip through to a stand-in acceptor; TLS 1.2, another
+   server name and another pinned certificate refused; key/certificate mismatch refused; no key endpoint). The cluster
+   check moved to the security profile (`fix-check.py --tls-ca` with the pinned certificate; informational until its
+   first pass). Open: certificate renewal before its 365 days (a new key generation, as the LMK rotation does).
    Tests: `QuoteCodecTest`; `FixGatewayTest` (a real Artio initiator over TCP: wrong password refused, QuoteRequest with
    A, another partner's mandate refused, quote accepted, second quote refused, WON at close, resting bids again after
    logout); `ci/fix-check.py` (stdlib FIX client) passed against the production jar and runs in cluster-verify's core

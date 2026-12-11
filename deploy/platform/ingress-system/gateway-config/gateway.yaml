@@ -11,7 +11,7 @@ spec:
     kubernetes:
       envoyService: { type: LoadBalancer, externalTrafficPolicy: Local }   # source IP preserved (§4.3)
       # ADR-032: the proxy pods join the ambient mesh (pod-level, the namespace stays out: it hosts node agents), so the hops
-      # edge -> core-platform (HTTPS routes, the FIX TCPRoute) carry the proxy's SPIFFE identity over HBONE and pass the
+      # edge -> core-platform (HTTPS routes, the FIX TLSRoute) carry the proxy's SPIFFE identity over HBONE and pass the
       # mesh-wide STRICT mTLS; the PeerAuthentication below keeps their own listeners open to clients outside the mesh.
       envoyDeployment:
         replicas: 1
@@ -37,10 +37,11 @@ spec:
     - { name: https, protocol: HTTPS, port: 443, hostname: "*.difme.local",
         tls: { mode: Terminate, certificateRefs: [{ name: difme-wildcard-tls }] },
         allowedRoutes: { namespaces: { from: All } } }
-    # ADR-032: buying partners' FIX 4.4 sessions over TLS. Artio has no TLS of its own, so the edge terminates it and
-    # forwards the plain FIX stream to exchange-svc (TCPRoute `fix-gateway`); inside the mesh it is ztunnel mTLS.
+    # ADR-032: buying partners' FIX 4.4 sessions over TLS. Artio has no TLS of its own, and the edge key lives only in
+    # the emulated TEE, so the edge passes TLS through by server name (TLSRoute `fix-gateway`) to the security module in
+    # TLS edge mode (core-platform/fix-edge), which terminates it and forwards plain FIX to exchange-svc over the mesh.
     - { name: fix, protocol: TLS, port: 9878, hostname: fix.difme.local,
-        tls: { mode: Terminate, certificateRefs: [{ name: difme-wildcard-tls }] },
-        allowedRoutes: { namespaces: { from: All }, kinds: [{ kind: TCPRoute }] } }
+        tls: { mode: Passthrough },
+        allowedRoutes: { namespaces: { from: All }, kinds: [{ kind: TLSRoute }] } }
     # QUIC/WebTransport direct path (PDF §4.3): UDP 4443 → Quinn hub, no L7 termination at the edge.
     - { name: quic, protocol: UDP, port: 4443, allowedRoutes: { namespaces: { from: All }, kinds: [{ kind: UDPRoute }] } }

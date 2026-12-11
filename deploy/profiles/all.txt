@@ -12,6 +12,7 @@ istio-config
 attestation
 notary
 exchange-evidence
+fix-edge
 keycloak
 openbao-config
 tee-key-release

@@ -154,6 +154,10 @@ public final class HsmServer {
             SealServer.start(env);
             return;
         }
+        if ("tls-edge".equals(env.get("HSM_MODE"))) { // the FIX edge's TLS key only, terminated here (ADR-032)
+            TlsEdge.start(env);
+            return;
+        }
         if (env.get("HSM_KBS_URL") != null) { // the only mode for clusters: keys through attested release (ADR-026)
             KeyRelease.Loaded l = KeyRelease.start(env);
             System.out.println("hsm: keys released by attestation" + (l.bootstrapped() ? " (first start: generated in the module, stored create-only)" : ""));

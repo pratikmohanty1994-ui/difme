@@ -1,0 +1,78 @@
+# ADR-032: the FIX edge's TLS key in the emulated TEE. The edge gateway's `fix` listener passes TLS through (Envoy
+# cannot sign a handshake with a key it does not hold); this security module in TLS edge mode completes the TLS 1.3
+# handshake and forwards the plain FIX stream to exchange-svc's Artio acceptor over the mesh. Its EC P-256 key and
+# self-signed certificate (fix.difme.local) are generated inside it on the first start and stored create-only, then
+# released only to this module's attested measurement (svn 12). The certificate is public: partners pin it from
+# GET /v1/tls-edge/certificate. In the security profile because it needs Trustee and OpenBao.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: fix-edge }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: fix-edge, labels: { app: fix-edge } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: fix-edge } }
+  template:
+    metadata: { labels: { app: fix-edge, difme/team: exchange, business.metric: security-module } }
+    spec:
+      serviceAccountName: fix-edge
+      securityContext: { runAsNonRoot: true, runAsUser: 185, runAsGroup: 185, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: hsm
+          image: ghcr.io/pratikmohanty1994-ui/difme-hsm:0.1.0
+          env:
+            - { name: HSM_MODE, value: tls-edge }
+            - { name: HSM_KBS_URL, value: "http://trustee-kbs.security.svc:8080" }
+            - { name: HSM_KBS_PREFIX, value: "difme/fix-edge" }
+            - { name: HSM_TEE_SVN, value: "12" }         # emulated TEE: this instance's measurement registered in Trustee (dev)
+            - { name: HSM_ADDR, value: "0.0.0.0:8700" }
+            - { name: HSM_BOOTSTRAP_OPENBAO, value: "http://openbao.security.svc:8200" }
+            - { name: HSM_BOOTSTRAP_ROLE, value: "fix-edge-bootstrap" }
+            - { name: TLS_EDGE_NAMES, value: "fix.difme.local" }
+            - { name: TLS_EDGE_LISTEN, value: "0.0.0.0:9878" }
+            - { name: TLS_EDGE_UPSTREAM, value: "exchange-svc.core-platform.svc:9878" }
+            - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70 -XX:+DisableAttachMechanism -XX:-CreateCoredumpOnCrash" }
+          ports: [{ name: tls-fix, containerPort: 9878 }, { name: http, containerPort: 8700 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8700 }, periodSeconds: 10 }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+            - { name: openbao-token, mountPath: /var/run/secrets/openbao, readOnly: true }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 10m, memory: 96Mi }, limits: { memory: 192Mi } }
+      volumes:
+        - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 16Mi } }
+        - name: openbao-token   # used only on the first start (create-only role fix-edge-bootstrap)
+          projected: { sources: [{ serviceAccountToken: { audience: vault, expirationSeconds: 600, path: token } }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: fix-edge }
+spec:
+  selector: { app: fix-edge }
+  ports: [{ name: tls-fix, port: 9878, appProtocol: tls }, { name: http, port: 8700 }]
+---
+# ztunnel (L4): the TLS stream only from the edge proxies; the certificate endpoint from the edge and monitoring.
+# The edge proxy's service account name carries a generated suffix, so the rule names its namespace.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: fix-edge-callers }
+spec:
+  selector: { matchLabels: { app: fix-edge } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { namespaces: ["envoy-gateway-system"] } }]
+      to: [{ operation: { ports: ["9878"] } }]
+    - from: [{ source: { namespaces: ["envoy-gateway-system", "observability"] } }]
+      to: [{ operation: { ports: ["8700"] } }]
+---
+# The edge's FIX listener (TLS passthrough, ingress-system/gateway-config) to this module.
+apiVersion: gateway.networking.k8s.io/v1alpha2
+kind: TLSRoute
+metadata: { name: fix-gateway }
+spec:
+  parentRefs: [{ name: difme-edge, namespace: ingress-system, sectionName: fix }]
+  hostnames: [fix.difme.local]
+  rules: [{ backendRefs: [{ name: fix-edge, port: 9878 }] }]

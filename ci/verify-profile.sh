@@ -511,20 +511,29 @@ if [ "$rc" -eq 0 ] && [ "$P" = core ] && kubectl -n core-platform get svc exchan
   kubectl -n core-platform port-forward svc/exchange-svc 18489:8089 19878:9878 >/dev/null 2>&1 & fpf=$!; sleep 3
   timeout 120 python3 ci/fix-check.py --exchange http://127.0.0.1:18489 --fix 127.0.0.1:19878 || rc=1
   kubectl -n core-platform logs deploy/exchange-svc --tail=400 2>/dev/null | grep -E "FIX|matching transport" | tail -6 | cut -c1-220
-  # The same partner flow over TLS through the edge gateway (listener `fix`, TCPRoute fix-gateway). Informational on
-  # its first run.
-  esvc=$(kubectl -n envoy-gateway-system get svc -l gateway.envoyproxy.io/owning-gateway-name=difme-edge -o name 2>/dev/null | head -1)
-  if [ -n "$esvc" ] && kubectl -n core-platform get tcproute fix-gateway >/dev/null 2>&1; then
-    echo "== buying partner over FIX/TLS through the edge (ADR-032)"
-    kubectl -n core-platform get tcproute fix-gateway \
-      -o jsonpath='{range .status.parents[*].conditions[?(@.type=="Accepted")]}  route: {.status} {.message}{"\n"}{end}' 2>/dev/null | cut -c1-220
-    kubectl -n ingress-system get secret difme-ca -o jsonpath='{.data.ca\.crt}' | base64 -d > /tmp/difme-ca.crt   # public CA cert only
-    kubectl -n envoy-gateway-system port-forward "$esvc" 29878:9878 >/dev/null 2>&1 & tpf=$!; sleep 3
-    timeout 120 python3 ci/fix-check.py --exchange http://127.0.0.1:18489 --fix 127.0.0.1:29878 --tls-ca /tmp/difme-ca.crt --sni fix.difme.local \
-      || echo "  fix/tls: FAILED (informational)"
-    kill $tpf 2>/dev/null
-  fi
   kill $fpf 2>/dev/null
+fi
+# ADR-032: the same partner flow over FIX/TLS through the edge: listener `fix` passes TLS through (TLSRoute fix-gateway)
+# to fix-edge, the security module in TLS edge mode whose key exists only there (emulated TEE, released by Trustee).
+# The client pins the module's self-signed certificate (public, from its own endpoint). Informational on its first run.
+if [ "$rc" -eq 0 ] && [ "$P" = security ] && kubectl -n core-platform get deploy fix-edge >/dev/null 2>&1; then
+  echo "== buying partner over FIX/TLS through the edge (ADR-032)"
+  kubectl -n core-platform rollout status deploy/fix-edge --timeout=300s 2>&1 | tail -1
+  kubectl -n core-platform logs deploy/fix-edge --tail=20 2>/dev/null | grep -E "tls edge|Exception|refus" | tail -3 | cut -c1-260
+  kubectl -n core-platform get tlsroute fix-gateway \
+    -o jsonpath='{range .status.parents[*].conditions[?(@.type=="Accepted")]}  route: {.status} {.message}{"\n"}{end}' 2>/dev/null | cut -c1-220
+  esvc=$(kubectl -n envoy-gateway-system get svc -l gateway.envoyproxy.io/owning-gateway-name=difme-edge -o name 2>/dev/null | head -1)
+  kubectl -n core-platform port-forward deploy/fix-edge 18700:8700 >/dev/null 2>&1 & cpf=$!
+  kubectl -n core-platform port-forward svc/exchange-svc 18489:8089 >/dev/null 2>&1 & fpf=$!
+  kubectl -n envoy-gateway-system port-forward "$esvc" 29878:9878 >/dev/null 2>&1 & tpf=$!; sleep 3
+  if curl -sf -m 10 http://127.0.0.1:18700/v1/tls-edge/certificate -o /tmp/fix-edge.crt; then   # public certificate only
+    openssl x509 -in /tmp/fix-edge.crt -noout -subject -ext subjectAltName -enddate 2>/dev/null | tr '\n' ' ' | cut -c1-220; echo
+    timeout 120 python3 ci/fix-check.py --exchange http://127.0.0.1:18489 --fix 127.0.0.1:29878 --tls-ca /tmp/fix-edge.crt --sni fix.difme.local \
+      || echo "  fix/tls: FAILED (informational)"
+  else
+    echo "  fix/tls: FAILED (informational): no certificate from fix-edge"
+  fi
+  kill $cpf $fpf $tpf 2>/dev/null
 fi
 # Exchange restart smoke (informational): a mandate registered before the pod is replaced must still be there after
 # (StateStore in YugabyteDB). Runs only where exchange-svc has its store configured.

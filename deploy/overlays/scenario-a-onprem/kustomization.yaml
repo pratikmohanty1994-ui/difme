@@ -29,6 +29,7 @@ resources:
 - ../../../deploy/argocd/apps/attestation.yaml
 - ../../../deploy/argocd/apps/notary.yaml
 - ../../../deploy/argocd/apps/exchange-evidence.yaml
+- ../../../deploy/argocd/apps/fix-edge.yaml
 - ../../../deploy/argocd/apps/keycloak.yaml
 - ../../../deploy/argocd/apps/openbao-config.yaml
 - ../../../deploy/argocd/apps/tee-key-release.yaml

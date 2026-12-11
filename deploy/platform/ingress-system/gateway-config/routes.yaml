@@ -193,14 +193,8 @@ spec:
   parentRefs: [{ name: difme-edge, namespace: ingress-system, sectionName: quic }]
   rules: [{ backendRefs: [{ name: quinn-hub, port: 4443 }] }]
 ---
-# ADR-032: FIX over TLS (listener `fix`, terminated at the edge) to the exchange's FIX gateway.
-apiVersion: gateway.networking.k8s.io/v1alpha2
-kind: TCPRoute
-metadata: { name: fix-gateway, namespace: core-platform }
-spec:
-  parentRefs: [{ name: difme-edge, namespace: ingress-system, sectionName: fix }]
-  rules: [{ backendRefs: [{ name: exchange-svc, port: 9878 }] }]
----
+# ADR-032: FIX over TLS (listener `fix`) is a TLSRoute in core-platform/fix-edge: TLS passes through to the security
+# module that holds the edge key (emulated TEE).
 # Cross-namespace backends referenced from ingress-system routes.
 apiVersion: gateway.networking.k8s.io/v1beta1
 kind: ReferenceGrant

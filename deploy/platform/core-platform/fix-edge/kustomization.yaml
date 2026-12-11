@@ -1,0 +1,2 @@
+# Namespace from the Argo CD application (core-platform).
+resources: [fix-edge.yaml]
