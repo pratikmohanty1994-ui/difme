@@ -424,6 +424,18 @@ if [ "$rc" -eq 0 ] && [ "$P" = vc ] && kubectl -n vc get deploy vc-mandate-svc >
   [ "${PIPESTATUS[0]}" -eq 0 ] || { rc=1; echo "  vc: FAILED (gating)"; kubectl -n vc logs deploy/vc-mandate-svc --tail=400 2>&1 | grep -E 'ERROR|Caused by' | tail -15 | cut -c1-300; }
   kill $vpf 2>/dev/null
 fi
+# MF vertical (ADR-035, gating when rails is up): mf-sim's investor order paid A2A through the PH-EE channel into the
+# fund house's collection account, folio credential offered, agent order without a valid closed mandate refused, SIP
+# presented NACH-style. Without the rails profile there is no PH-EE to settle through, so the check is skipped.
+if [ "$rc" -eq 0 ] && [ "$P" = vc ] && kubectl -n mf get deploy mf-sim >/dev/null 2>&1; then
+  echo "== mf"
+  if kubectl -n rails get deploy ph-ee-connector-channel >/dev/null 2>&1; then
+    timeout 600 python3 ci/mf-check.py 2>&1 | cut -c1-300
+    [ "${PIPESTATUS[0]}" -eq 0 ] || { rc=1; echo "  mf: FAILED (gating)"; kubectl -n mf logs deploy/mf-sim --tail=60 2>&1 | cut -c1-300; }
+  else
+    echo "  mf: skipped (no PH-EE channel: the rails profile is not deployed)"
+  fi
+fi
 # Scale-to-zero (ADR-029, informational): KEDA's view and the replicas it set.
 if [ "$rc" -eq 0 ] && kubectl get crd scaledobjects.keda.sh >/dev/null 2>&1; then
   if [ -n "$(kubectl get scaledobject -A --no-headers 2>/dev/null)" ]; then

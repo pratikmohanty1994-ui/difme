@@ -1,0 +1,30 @@
+# MF Invest (ADR-035): an investor's agent buys direct-plan mutual-fund units within bounds the investor set and signed
+# (an open mandate in vc-mandate-svc), through DIFME acting as an execution-only platform. Not an auction: the scheme is
+# the investor's choice within the bounds, so the pack is a mandate pack (kind: mandate) with no bidding, weights or
+# collateral. The fund houses, RTA, KRA, NACH and AA parties are simulators (services/scheme-sim cmd/mf-sim).
+id: mf-invest
+kind: mandate
+name: Invest For Me
+goal: An investor's agent places mutual-fund orders and SIPs only inside the bounds the investor signed.
+status: live
+domain: finance
+mandate_bounds:                    # every agent order is checked against these (rules/eop.rego; mf.Check in mf-sim)
+  allowed_categories: { type: array, description: SEBI scheme categories the investor allows, e.g. "Equity: Large Cap" }
+  max_sebi_riskometer: { type: integer, minimum: 1, maximum: 6, description: "SEBI riskometer: 1 Low … 6 Very High" }
+  max_expense_ratio_bps: { type: integer, minimum: 1 }
+  max_order_minor: { type: integer, minimum: 1 }
+  monthly_cap_minor: { type: integer, minimum: 1 }
+  locked_nominee_hash: { type: string, description: salted digest of the nominee the investor fixed; orders must carry it }
+execution_only:                    # SEBI EOP framework (circular SEBI/HO/IMD/IMD-PoD-1/P/CIR/2023/86, 13 June 2023)
+  plans: [direct]                  # direct plans only
+  advice: none                     # no advice, no rankings or recommendations shown by the platform
+  kyc_before_onboarding: true      # KRA status checked before any order (simulated KRA)
+settlement:
+  trigger: units allotted by the RTA at the applicable NAV (simulated)
+  rail: account-to-account through the Mifos payment hub into the fund house's collection account; SIPs debited NACH-style (simulated); no UPI, no card
+evidence:
+  fulfillment: MutualFundFolioVC and SIPMandateVC issued to the investor's wallet
+rails: [ph-ee-a2a, nach-sim, rta-sim, kra-sim, aa-sim]
+dpi: [Account Aggregator, CKYCR, SD-JWT VC]
+rules: [rules/eop.rego]
+intent_schema: intent.schema.json

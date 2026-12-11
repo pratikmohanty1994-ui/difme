@@ -32,6 +32,7 @@ spec:
             # connector and the exchange (component reuse: Keycloak is the identity provider for copied-in systems too).
             - { name: PH_EE_AMS_CLIENT_SECRET, valueFrom: { secretKeyRef: { name: keycloak-clients, key: ph-ee-ams } } }
             - { name: DIFME_EXCHANGE_CLIENT_SECRET, valueFrom: { secretKeyRef: { name: keycloak-clients, key: difme-exchange } } }
+            - { name: DIFME_MF_CLIENT_SECRET, valueFrom: { secretKeyRef: { name: keycloak-clients, key: difme-mf } } }
             - { name: FINERACT_ADMIN_CLIENT_SECRET, valueFrom: { secretKeyRef: { name: keycloak-clients, key: fineract-admin } } }
             - { name: CARD_ISSUER_CLIENT_SECRET, valueFrom: { secretKeyRef: { name: keycloak-clients, key: card-issuer } } }
             - { name: RAILS_WORKER_CLIENT_SECRET, valueFrom: { secretKeyRef: { name: keycloak-clients, key: rails-worker } } }

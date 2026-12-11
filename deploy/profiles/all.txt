@@ -63,6 +63,7 @@ ph-ee
 mojaloop-switch
 exchange-rails
 vc
+mf-sim
 tazama
 victoria-metrics
 loki

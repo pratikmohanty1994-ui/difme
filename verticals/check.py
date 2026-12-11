@@ -13,6 +13,8 @@ STATUS = {"live", "planned"}
 AUCTIONS = {"sbba", "rfq"}
 REQUIRED = ["id", "name", "goal", "status", "domain", "weights", "collateral", "auction", "price_basis", "settlement",
             "evidence", "rails", "dpi"]
+# A mandate pack (ADR-035, kind: mandate) has no auction: the principal chooses within bounds they signed.
+MANDATE_REQUIRED = ["id", "name", "goal", "status", "domain", "mandate_bounds", "settlement", "evidence", "rails", "dpi", "rules"]
 
 
 def weights_ok(w, where, errs):
@@ -27,6 +29,9 @@ def weights_ok(w, where, errs):
 def check(pack: pathlib.Path, errs: list[str], seen: set[str]) -> None:
     v = yaml.safe_load(pack.read_text(encoding="utf-8"))
     where = pack.parent.name
+    if v.get("kind") == "mandate":
+        check_mandate(pack, v, where, errs, seen)
+        return
     for k in REQUIRED:
         if k not in v: errs.append(f"{where}: missing '{k}'")
     if errs and errs[-1].startswith(where): return
@@ -56,12 +61,27 @@ def check(pack: pathlib.Path, errs: list[str], seen: set[str]) -> None:
         errs.append(f"{where}: a live vertical needs eligibility rules")
 
 
+def check_mandate(pack: pathlib.Path, v: dict, where: str, errs: list[str], seen: set[str]) -> None:
+    for k in MANDATE_REQUIRED:
+        if k not in v: errs.append(f"{where}: missing '{k}'")
+    if errs and errs[-1].startswith(where): return
+    if v["id"] in seen: errs.append(f"{where}: duplicate id {v['id']}")
+    seen.add(v["id"])
+    if v["status"] not in STATUS: errs.append(f"{where}: status must be one of {STATUS}")
+    if v["domain"] not in DOMAINS: errs.append(f"{where}: domain must be one of {DOMAINS}")
+    if not isinstance(v["mandate_bounds"], dict) or not v["mandate_bounds"]:
+        errs.append(f"{where}: mandate_bounds must name the bounds")
+    for f in v["rules"] + ([v["intent_schema"]] if v.get("intent_schema") else []):
+        if not (pack.parent / f).exists(): errs.append(f"{where}: missing file {f}")
+
+
 def main() -> int:
     errs: list[str] = []
     seen: set[str] = set()
     packs = sorted(ROOT.glob("*/vertical.yaml"))
     for p in packs: check(p, errs, seen)
-    if len(packs) != 9: errs.append(f"expected the 9 DIFME verticals, found {len(packs)}")
+    auctions = [p for p in packs if "kind: mandate" not in p.read_text(encoding="utf-8")]
+    if len(auctions) != 9: errs.append(f"expected the 9 DIFME exchange verticals, found {len(auctions)}")
     for e in errs: print("✗", e)
     if not errs: print(f"✓ {len(packs)} vertical packs valid ({sum(1 for p in packs if 'status: live' in p.read_text())} live)")
     return 1 if errs else 0

@@ -103,6 +103,7 @@ components:
 
   # ── Credentials and delegated mandates (profile: vc; owner 2026-12-06, ADR-034) ─────
   - { name: vc,                ns: vc,              kind: path, profile: vc, wave: 1, pdf: "ADR-034" }   # vc-mandate-svc + its own security module hsm-vc (needs core + security)
+  - { name: mf-sim,            ns: mf,              kind: path, profile: vc, wave: 2, pdf: "ADR-035" }   # simulated MF parties; A2A settlement through PH-EE (rails), credentials through vc
 
   # ── Fraud and AML monitoring (profile: fraud; owner 2026-11-22, ADR-023) ─────
   - { name: tazama,            ns: fraud,           kind: path, profile: fraud, wave: 2, pdf: "5.7" }   # Tazama on Kafka, shared Postgres/Valkey

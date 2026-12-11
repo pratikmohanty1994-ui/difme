@@ -1,0 +1,93 @@
+# ADR-035: the simulated mutual-fund parties (services/scheme-sim cmd/mf-sim): fund houses and RTA (orders, allotment,
+# folios), KRA, the execution-only platform's intake with the investor's mandate bounds, NACH-style SIP debits and
+# account-aggregator triggers. Money moves account to account through the Mifos payment hub channel (client difme-mf,
+# role ph-ee-transfer) into each fund house's collection account in Fineract; no UPI, no card. Agent orders are checked
+# against the closed mandate in vc-mandate-svc, which also issues the folio and SIP credentials. State in memory.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata: { name: mf-waypoint, labels: { istio.io/waypoint-for: service } }
+spec:
+  gatewayClassName: istio-waypoint
+  listeners: [{ name: mesh, port: 15008, protocol: HBONE }]
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: mf-sim }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: mf-sim, labels: { app: mf-sim } }
+spec:
+  replicas: 1                       # orders, folios and SIPs live in this process
+  selector: { matchLabels: { app: mf-sim } }
+  template:
+    metadata: { labels: { app: mf-sim, difme/team: rails, business.metric: mf-orders } }
+    spec:
+      serviceAccountName: mf-sim
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: mf-sim
+          image: ghcr.io/pratikmohanty1994-ui/difme-scheme-sim:0.1.0
+          command: [/usr/local/bin/mf-sim]
+          env:
+            - { name: PHEE_CHANNEL_URL, value: "http://ph-ee-connector-channel.rails.svc:8080" }
+            - { name: PHEE_TOKEN_URL, value: "http://keycloak.security.svc:8080/realms/difme/protocol/openid-connect/token" }
+            - { name: PHEE_CLIENT_ID, valueFrom: { secretKeyRef: { name: mf-sim-oauth, key: client-id } } }
+            - { name: PHEE_CLIENT_SECRET, valueFrom: { secretKeyRef: { name: mf-sim-oauth, key: client-secret } } }
+            - { name: VC_MANDATE_URL, value: "http://vc-mandate-svc.vc.svc:8095" }
+          ports: [{ name: http, containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 10 }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { memory: 64Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: mf-sim, labels: { istio.io/use-waypoint: mf-waypoint } }   # paths are L7: the waypoint enforces them
+spec:
+  selector: { app: mf-sim }
+  ports: [{ name: http, port: 8080 }]
+---
+# Callers: the bank app through the edge (the investor's own orders, bounds and SIPs, reading folios); the agents DIFME
+# hosts (partner-agent) only for agent orders under a mandate, the catalogue and the investor's AA triggers. An agent
+# can never set bounds, register a SIP or place an "investor" order. NACH presentation and AA triggers come from the
+# rails side (the simulated sponsor bank and account aggregator) and from the core platform's schedulers.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: mf-sim-callers }
+spec:
+  targetRefs: [{ kind: Service, group: "", name: mf-sim }]   # at the waypoint
+  action: ALLOW
+  rules:
+    - from: [{ source: { namespaces: ["ingress-system"] } }]
+      to:
+        - operation: { methods: ["GET"], paths: ["/mf/v1/schemes", "/mf/v1/orders/*", "/rta/v1/folios/*", "/kra/v1/status/*", "/aa/v1/signals"] }
+        - operation: { methods: ["POST"], paths: ["/mf/v1/investor/orders", "/mf/v1/investor/bounds", "/mf/v1/sips"] }
+    - from: [{ source: { namespaces: ["partner-agent"] } }]
+      to:
+        - operation: { methods: ["GET"], paths: ["/mf/v1/schemes", "/mf/v1/orders/*", "/aa/v1/signals"] }
+        - operation: { methods: ["POST"], paths: ["/mf/v1/agent/orders"] }
+    - from: [{ source: { namespaces: ["rails", "core-platform"] } }]
+      to:
+        - operation: { methods: ["POST"], paths: ["/nach/v1/run", "/aa/v1/signals"] }
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: mf-sim-pods }
+spec:
+  selector: { matchLabels: { app: mf-sim } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/mf/sa/mf-waypoint"] } }]
+      to: [{ operation: { ports: ["8080"] } }]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: { name: entity-callers }
+spec:
+  endpointSelector: {}
+  ingressDeny:
+    - fromEndpoints:
+        - matchExpressions:
+            - { key: "k8s:io.cilium.k8s.namespace.labels.difme/workload-type", operator: Exists }
+            - { key: "k8s:io.kubernetes.pod.namespace", operator: NotIn, values: [mf, ingress-system, partner-agent, rails, core-platform, observability, istio-system] }

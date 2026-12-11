@@ -1,0 +1,190 @@
+package mf
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+type fakeMandates struct {
+	allow bool
+	calls int
+}
+
+func (f *fakeMandates) Closed(_ context.Context, id, jws, key string) (bool, []string, error) {
+	f.calls++
+	if !f.allow {
+		return false, []string{"over_cumulative_cap"}, nil
+	}
+	return true, nil, nil
+}
+
+type fakeIssuer struct{ offered []string }
+
+func (f *fakeIssuer) Offer(_ context.Context, config string, claims map[string]any, key string) (string, string, error) {
+	f.offered = append(f.offered, config)
+	return "openid-credential-offer://?credential_offer_uri=x", "123456", nil
+}
+
+// an investor ref the simulated KRA validates (not ON_HOLD)
+func investor(t *testing.T) string {
+	for _, r := range []string{"inv_aaaa0001", "inv_aaaa0002", "inv_aaaa0003", "inv_aaaa0004", "inv_aaaa0005"} {
+		if KRAStatus(r) != "ON_HOLD" {
+			return r
+		}
+	}
+	t.Fatal("no KRA-valid investor")
+	return ""
+}
+
+func bounds() Bounds {
+	return Bounds{MandateID: "mandate-0001", AllowedCategories: []string{"Equity: Large Cap", "Other: Index Fund"}, MaxSEBIRiskometer: 6,
+		MaxExpenseRatioBps: 100, MaxOrderMinor: 10_000_00, MonthlyCapMinor: 15_000_00, LockedNomineeHash: "nom-hash-1"}
+}
+
+func setup(t *testing.T, allow bool) (*Service, *Memory, *fakeMandates, *fakeIssuer) {
+	led := &Memory{Balances: map[string]int64{}, Opening: 50_000_00}
+	m, i := &fakeMandates{allow: allow}, &fakeIssuer{}
+	s := New(led, m, i)
+	s.Now = func() time.Time { return time.Date(2026, 12, 5, 10, 0, 0, 0, ist) }
+	return s, led, m, i
+}
+
+func TestCheckNamesEveryBreach(t *testing.T) {
+	sc, _ := Find("SIM-SC-01")
+	b := bounds()
+	b.MaxSEBIRiskometer = 5
+	why := Check(b, sc, 12_000_00, 5_000_00, "other")
+	for _, want := range []string{"category", "riskometer", "order", "monthly cap", "nominee"} {
+		if !strings.Contains(strings.Join(why, "|"), want) {
+			t.Errorf("missing %q in %v", want, why)
+		}
+	}
+	lc, _ := Find("SIM-LC-01")
+	if why := Check(bounds(), lc, 5_000_00, 0, "nom-hash-1"); len(why) != 0 {
+		t.Errorf("within bounds refused: %v", why)
+	}
+}
+
+func TestInvestorOrderPaysA2AAndOpensFolioWithCredential(t *testing.T) {
+	s, led, _, iss := setup(t, true)
+	inv := investor(t)
+	o, err := s.Place(context.Background(), "investor", OrderRequest{OrderID: "ord-0001", InvestorRef: inv, InvestorAccount: "priya-savings",
+		HolderName: "Priya S", SchemeCode: "SIM-LC-01", AmountMinor: 5_000_00, NomineeHash: "nom-hash-1"})
+	if err != nil || o.Status != "allotted" {
+		t.Fatalf("order: %v %+v", err, o)
+	}
+	if led.Balances["amc-sim-a-collection"] != 5_000_00 || led.Balances["priya-savings"] != 45_000_00 {
+		t.Errorf("A2A into the collection account: %v", led.Balances)
+	}
+	// ₹5,000 at ₹523.4123 = 9.55269… units, rounded down
+	if o.UnitsX4 != 95526 {
+		t.Errorf("units x1e4 = %d", o.UnitsX4)
+	}
+	if o.CredentialOffer == nil || iss.offered[0] != "MutualFundFolioVC" {
+		t.Errorf("folio credential not offered: %+v", o.CredentialOffer)
+	}
+	again, _ := s.Place(context.Background(), "investor", OrderRequest{OrderID: "ord-0001", InvestorRef: inv, InvestorAccount: "priya-savings",
+		SchemeCode: "SIM-LC-01", AmountMinor: 5_000_00})
+	if again.FolioRef != o.FolioRef || len(led.Paid) != 1 {
+		t.Errorf("a repeated order paid twice: %v", led.Paid)
+	}
+	o2, _ := s.Place(context.Background(), "investor", OrderRequest{OrderID: "ord-0002", InvestorRef: inv, InvestorAccount: "priya-savings",
+		SchemeCode: "SIM-IDX-01", AmountMinor: 1_000_00})
+	if o2.FolioRef != o.FolioRef || len(iss.offered) != 1 {
+		t.Errorf("same fund house, same folio, no second credential: %s %s %v", o2.FolioRef, o.FolioRef, iss.offered)
+	}
+}
+
+func TestAgentOrdersNeedTheInvestorsBoundsAndTheMandate(t *testing.T) {
+	s, led, m, _ := setup(t, true)
+	inv := investor(t)
+	req := OrderRequest{OrderID: "ag-0001", InvestorRef: inv, InvestorAccount: "priya-savings", SchemeCode: "SIM-LC-01",
+		AmountMinor: 8_000_00, NomineeHash: "nom-hash-1", MandateID: "mandate-0001", ClosedMandate: "jws"}
+	if o, _ := s.Place(context.Background(), "agent", req); o.Status != "refused" || m.calls != 0 {
+		t.Fatalf("no bounds yet: %+v", o)
+	}
+	if err := s.SetBounds(inv, bounds()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetBounds("inv_other_01", bounds()); err == nil {
+		t.Error("another investor took over the mandate's bounds")
+	}
+	req.OrderID = "ag-0002"
+	if o, _ := s.Place(context.Background(), "agent", req); o.Status != "allotted" {
+		t.Fatalf("within bounds: %+v", o)
+	}
+	req.OrderID = "ag-0003" // 8k + 8k > 15k monthly cap
+	if o, _ := s.Place(context.Background(), "agent", req); o.Status != "refused" || !strings.Contains(o.Reasons[0], "monthly cap") {
+		t.Errorf("monthly cap: %+v", o)
+	}
+	req.OrderID, req.SchemeCode, req.AmountMinor = "ag-0004", "SIM-SC-01", 1_000_00
+	if o, _ := s.Place(context.Background(), "agent", req); o.Status != "refused" {
+		t.Errorf("small cap is not an allowed category: %+v", o)
+	}
+	m.allow = false
+	req.OrderID, req.SchemeCode = "ag-0005", "SIM-IDX-01"
+	if o, _ := s.Place(context.Background(), "agent", req); o.Status != "refused" || o.Reasons[1] != "over_cumulative_cap" {
+		t.Errorf("closed mandate refused: %+v", o)
+	}
+	if len(led.Paid) != 1 {
+		t.Errorf("only the allowed order paid: %v", led.Paid)
+	}
+}
+
+func TestSIPDebitsNACHStyleOnceAMonthAndPausesAfterThreeReturns(t *testing.T) {
+	s, led, _, iss := setup(t, true)
+	inv := investor(t)
+	o, _ := s.Place(context.Background(), "investor", OrderRequest{OrderID: "ord-0101", InvestorRef: inv, InvestorAccount: "priya-savings",
+		HolderName: "Priya S", SchemeCode: "SIM-BAF-01", AmountMinor: 1_000_00})
+	p, cred, err := s.RegisterSIP(context.Background(), SIP{SIPRef: "sip-0001", FolioRef: o.FolioRef, SchemeCode: "SIM-BAF-01",
+		AmountMinor: 2_000_00, DebitDay: 5, InvestorAcct: "priya-savings", MandateRef: "nach-umrn-0001"})
+	if err != nil || p.Status != "active" || cred == nil || iss.offered[len(iss.offered)-1] != "SIPMandateVC" {
+		t.Fatalf("sip: %v %+v %+v", err, p, cred)
+	}
+	day := time.Date(2026, 12, 5, 0, 0, 0, 0, ist)
+	if r := s.RunNACH(context.Background(), day); len(r) != 1 || r[0].Status != "debited" {
+		t.Fatalf("debit: %+v", r)
+	}
+	if r := s.RunNACH(context.Background(), day); len(r) != 0 {
+		t.Errorf("presented twice in a month: %+v", r)
+	}
+	if f := s.Folio(o.FolioRef); f.UnitsX4["SIM-BAF-01"] <= o.UnitsX4 {
+		t.Errorf("SIP units not allotted: %+v", f)
+	}
+	led.Balances["priya-savings"] = 0
+	for m := 1; m <= 3; m++ {
+		r := s.RunNACH(context.Background(), day.AddDate(0, m, 0))
+		if len(r) != 1 || r[0].Status != "returned" {
+			t.Fatalf("month %d: %+v", m, r)
+		}
+	}
+	if r := s.RunNACH(context.Background(), day.AddDate(0, 4, 0)); len(r) != 0 {
+		t.Errorf("a paused SIP was presented: %+v", r)
+	}
+}
+
+func TestHTTPRefusesAadhaarLikeRefsAndServesCatalogue(t *testing.T) {
+	s, _, _, _ := setup(t, true)
+	h := s.Handler()
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/kra/v1/status/x2345-6789-0123x", nil))
+	if w.Code != 400 {
+		t.Errorf("aadhaar-like ref: %d", w.Code)
+	}
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/mf/v1/schemes", nil))
+	var cat []Scheme
+	if json.NewDecoder(w.Body).Decode(&cat); len(cat) != len(Catalog) || !cat[0].Simulated {
+		t.Errorf("catalogue: %d %+v", w.Code, cat)
+	}
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("POST", "/aa/v1/signals", strings.NewReader(`{"investor_ref":"inv_aaaa0001","kind":"salary_credit","amount_minor":8000000}`)))
+	if w.Code != http.StatusCreated {
+		t.Errorf("signal: %d %s", w.Code, w.Body)
+	}
+}

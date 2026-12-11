@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://difme.dev/verticals/mf-invest/intent.schema.json",
+  "title": "Invest For Me order (agent, under a mandate)",
+  "type": "object",
+  "required": ["order_id", "investor_ref", "investor_account", "scheme_code", "amount_minor", "mandate_id", "closed_mandate"],
+  "additionalProperties": false,
+  "properties": {
+    "order_id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{4,64}$", "description": "also the idempotency key" },
+    "investor_ref": { "type": "string", "pattern": "^[A-Za-z0-9_-]{4,64}$", "description": "salted digest of the investor; never a PAN or Aadhaar number" },
+    "investor_account": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,47}$", "description": "the DIFME account the A2A transfer debits" },
+    "holder_name": { "type": "string", "maxLength": 80 },
+    "scheme_code": { "type": "string" },
+    "amount_minor": { "type": "integer", "minimum": 1 },
+    "nominee_hash": { "type": "string" },
+    "mandate_id": { "type": "string" },
+    "closed_mandate": { "type": "string", "description": "the agent's closed mandate (JWS), checked by vc-mandate-svc before money moves" }
+  }
+}

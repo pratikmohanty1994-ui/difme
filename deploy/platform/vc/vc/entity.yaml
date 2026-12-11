@@ -18,7 +18,7 @@ spec:
     - fromEndpoints:
         - matchExpressions:
             - { key: "k8s:io.cilium.k8s.namespace.labels.difme/workload-type", operator: Exists }
-            - { key: "k8s:io.kubernetes.pod.namespace", operator: NotIn, values: [vc, ingress-system, core-platform, rails, observability, istio-system] }
+            - { key: "k8s:io.kubernetes.pod.namespace", operator: NotIn, values: [vc, ingress-system, core-platform, rails, mf, observability, istio-system] }
 ---
 # The wallet's way in (ADR-039): vc.difme.local on the edge gateway, only what a holder wallet calls. The issuer's
 # identifier is https://vc.difme.local, so offers, metadata, status lists and the OpenID4VCI endpoints resolve here.

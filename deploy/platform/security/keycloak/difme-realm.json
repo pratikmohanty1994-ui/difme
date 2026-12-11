@@ -161,6 +161,38 @@
       ]
     },
     {
+      "clientId": "difme-mf",
+      "name": "difme-mf",
+      "description": "DIFME MF simulator (ADR-035): A2A settlement into fund-house collection accounts through the Mifos payment hub channel API (role ph-ee-transfer)",
+      "enabled": true,
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "secret": "${DIFME_MF_CLIENT_SECRET}",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "protocol": "openid-connect",
+      "attributes": {
+        "access.token.lifespan": "900"
+      },
+      "protocolMappers": [
+        {
+          "name": "authorities",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "config": {
+            "claim.name": "authorities",
+            "multivalued": "true",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ]
+    },
+    {
       "clientId": "card-issuer",
       "name": "card-issuer",
       "description": "DIFME card issuer: calls Fineract (savings holds/withdrawals, credit-line disbursements) as Fineract user card-issuer",
@@ -237,14 +269,22 @@
       "directAccessGrantsEnabled": false,
       "implicitFlowEnabled": false,
       "protocol": "openid-connect",
-      "attributes": { "access.token.lifespan": "900" },
+      "attributes": {
+        "access.token.lifespan": "900"
+      },
       "protocolMappers": [
         {
           "name": "fineract_user",
           "protocol": "openid-connect",
           "protocolMapper": "oidc-hardcoded-claim-mapper",
-          "config": { "claim.name": "fineract_user", "claim.value": "loan-origination", "jsonType.label": "String",
-                      "access.token.claim": "true", "id.token.claim": "false", "userinfo.token.claim": "false" }
+          "config": {
+            "claim.name": "fineract_user",
+            "claim.value": "loan-origination",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
         }
       ]
     },
@@ -294,6 +334,14 @@
       "username": "service-account-difme-exchange",
       "enabled": true,
       "serviceAccountClientId": "difme-exchange",
+      "realmRoles": [
+        "ph-ee-transfer"
+      ]
+    },
+    {
+      "username": "service-account-difme-mf",
+      "enabled": true,
+      "serviceAccountClientId": "difme-mf",
       "realmRoles": [
         "ph-ee-transfer"
       ]

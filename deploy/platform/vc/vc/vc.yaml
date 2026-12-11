@@ -68,7 +68,7 @@ spec:
         - operation: { methods: ["GET", "POST"], paths: ["/oid4vci/*", "/uidai-sandbox/v1/credentials", "/uidai-sandbox/v1/credentials/*"] }
         - operation: { methods: ["POST"], paths: ["/v1/mandates/open", "/v1/mandates/*/revoke", "/v1/mandates/*/esign"] }
         - operation: { methods: ["GET"], paths: ["/v1/mandates/*"] }
-    - from: [{ source: { namespaces: ["core-platform", "rails"] } }]
+    - from: [{ source: { namespaces: ["core-platform", "rails", "mf"] } }]   # mf: the MF simulator's closed-mandate checks and folio / SIP offers (ADR-035)
       to:
         - operation: { methods: ["POST"], paths: ["/v1/mandates/*/closed", "/v1/issuer/*", "/v1/ovse/presentations"] }
         - operation: { methods: ["GET"], paths: ["/v1/mandates/*"] }
