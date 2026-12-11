@@ -522,11 +522,13 @@ if [ "$rc" -eq 0 ] && [ "$P" = security ] && kubectl -n core-platform get deploy
   kubectl -n core-platform logs deploy/fix-edge --tail=20 2>/dev/null | grep -E "tls edge|Exception|refus" | tail -3 | cut -c1-260
   kubectl -n core-platform get tlsroute fix-gateway \
     -o jsonpath='{range .status.parents[*].conditions[?(@.type=="Accepted")]}  route: {.status} {.message}{"\n"}{end}' 2>/dev/null | cut -c1-220
-  esvc=$(kubectl -n envoy-gateway-system get svc -l gateway.envoyproxy.io/owning-gateway-name=difme-edge -o name 2>/dev/null | head -1)
+  esvc=$(kubectl -n ingress-system get svc -l gateway.envoyproxy.io/owning-gateway-name=difme-edge -o name 2>/dev/null | head -1)
   kubectl -n core-platform port-forward deploy/fix-edge 18700:8700 >/dev/null 2>&1 & cpf=$!
   kubectl -n core-platform port-forward svc/exchange-svc 18489:8089 >/dev/null 2>&1 & fpf=$!
-  kubectl -n envoy-gateway-system port-forward "$esvc" 29878:9878 >/dev/null 2>&1 & tpf=$!; sleep 3
-  if curl -sf -m 10 http://127.0.0.1:18700/v1/tls-edge/certificate -o /tmp/fix-edge.crt; then   # public certificate only
+  kubectl -n ingress-system port-forward "$esvc" 29878:9878 >/dev/null 2>&1 & tpf=$!; sleep 3
+  if [ -z "$esvc" ]; then
+    echo "  fix/tls: FAILED (informational): no edge proxy service for difme-edge in ingress-system"
+  elif curl -sf -m 10 http://127.0.0.1:18700/v1/tls-edge/certificate -o /tmp/fix-edge.crt; then   # public certificate only
     openssl x509 -in /tmp/fix-edge.crt -noout -subject -ext subjectAltName -enddate 2>/dev/null | tr '\n' ' ' | cut -c1-220; echo
     timeout 120 python3 ci/fix-check.py --exchange http://127.0.0.1:18489 --fix 127.0.0.1:29878 --tls-ca /tmp/fix-edge.crt --sni fix.difme.local \
       || echo "  fix/tls: FAILED (informational)"

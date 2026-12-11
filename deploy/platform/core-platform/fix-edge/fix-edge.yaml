@@ -55,7 +55,7 @@ spec:
   ports: [{ name: tls-fix, port: 9878, appProtocol: tls }, { name: http, port: 8700 }]
 ---
 # ztunnel (L4): the TLS stream only from the edge proxies; the certificate endpoint from the edge and monitoring.
-# The edge proxy's service account name carries a generated suffix, so the rule names its namespace.
+# The edge proxy (ingress-system, where Envoy Gateway runs) has a generated service account name, so the rule names its namespace.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata: { name: fix-edge-callers }
@@ -63,9 +63,9 @@ spec:
   selector: { matchLabels: { app: fix-edge } }
   action: ALLOW
   rules:
-    - from: [{ source: { namespaces: ["envoy-gateway-system"] } }]
+    - from: [{ source: { namespaces: ["ingress-system"] } }]
       to: [{ operation: { ports: ["9878"] } }]
-    - from: [{ source: { namespaces: ["envoy-gateway-system", "observability"] } }]
+    - from: [{ source: { namespaces: ["ingress-system", "observability"] } }]
       to: [{ operation: { ports: ["8700"] } }]
 ---
 # The edge's FIX listener (TLS passthrough, ingress-system/gateway-config) to this module.
