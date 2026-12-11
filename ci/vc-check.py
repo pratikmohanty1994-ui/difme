@@ -17,8 +17,9 @@
    verifier (ConfigMap attestation-devices-ci, deleted afterwards; the verifier re-reads its device-key files every
    10 s, so nothing restarts and the first open is retried for up to 150 s while the ConfigMap reaches the pod). Each human action takes a fresh verifier challenge
    through POST /v1/surface/challenges and an EAT over it: open a mandate (201, registered), the same event again is
-   refused (single-use nonce), closed-mandate checks within bounds (p50/p99 measured; budget p99 <= 400 ms, ADR-034),
-   eSign started by the human (202, then signed by the mock ESP), revoke (then a closed mandate is refused).
+   refused (single-use nonce), eSign started by the human (202, then signed by the mock ESP; the mandate's esign
+   step-up refuses every closed mandate until then), closed-mandate checks within bounds (p50/p99 measured; budget
+   p99 <= 400 ms, ADR-034), revoke (then a closed mandate is refused).
    The test device's key lives only in this process's memory. With --k6 RATE:SECONDS, before the revoke, k6 sends
    closed-mandate checks at RATE/s (open model) and the p99 must stay <= 400 ms; the tokens are signed here, k6 holds
    no key.
@@ -401,22 +402,6 @@ def mandate_positive(vc, status_uri="https://vc.difme.local/status/1", platform=
             return
         st2, t2, _ = call("POST", f"{vc}/v1/mandates/open", body, {"Idempotency-Key": uuid7()})
         step("the same surface event is refused a second time", st2 in (403, 409), f"{st2} {t2[:120]}")
-        # closed-mandate checks within bounds, timed (ADR-034 budget: p99 <= 400 ms)
-        times, refused = [], 0
-        for i in range(200):
-            c = {"type": "difme.mandate.closed.v1", "mandate_id": uuid7(), "open_mandate_id": mid, "open_mandate_digest": digest,
-                 "nonce": "ci-" + secrets.token_hex(12), "amount_minor": 100, "currency": "INR", "counterparty": "m-ci", "iat": int(time.time()),
-                 "action": {"kind": "purchase", "item_ref": "sku:ci", "quantity": 1}, "document_hashes": {"cart": b64u(hashlib.sha256(b"cart").digest())}}
-            t0 = time.perf_counter()
-            stc, _, _ = call("POST", f"{vc}/v1/mandates/{mid}/closed", {"jws": agent.sign({"alg": "ES256", "typ": "mandate+jwt"}, c)}, {"Idempotency-Key": uuid7()})
-            times.append((time.perf_counter() - t0) * 1000)
-            refused += stc != 200
-        times.sort()
-        p50, p99 = times[len(times) // 2], times[int(len(times) * 0.99) - 1]
-        step("closed-mandate checks within bounds allowed", refused == 0, f"{refused} of {len(times)} refused")
-        step("closed-mandate check p99 <= 400 ms (through the port-forward)", p99 <= 400, f"p50 {p50:.1f} ms, p99 {p99:.1f} ms")
-        if k6:
-            closed_load(vc, mid, digest, agent, *k6)
         # eSign started by the human on the trusted surface (no agent identity on the call)
         ev, why = surface_event(vc, dev, human, "esign", mid, digest)
         st, t, _ = call("POST", f"{vc}/v1/mandates/{mid}/esign", ev or {}, {"Idempotency-Key": uuid7()})
@@ -431,6 +416,25 @@ def mandate_positive(vc, status_uri="https://vc.difme.local/status/1", platform=
             time.sleep(1)
         if ok:
             step("the mock ESP signs it", state == "signed", state)
+        # closed-mandate checks within bounds, timed, once the human has signed (the mandate has an esign step-up,
+        # so until then every closed mandate is refused "not_signed") (ADR-034 budget: p99 <= 400 ms)
+        times, refused, why_refused = [], 0, ""
+        for i in range(200):
+            c = {"type": "difme.mandate.closed.v1", "mandate_id": uuid7(), "open_mandate_id": mid, "open_mandate_digest": digest,
+                 "nonce": "ci-" + secrets.token_hex(12), "amount_minor": 100, "currency": "INR", "counterparty": "m-ci", "iat": int(time.time()),
+                 "action": {"kind": "purchase", "item_ref": "sku:ci", "quantity": 1}, "document_hashes": {"cart": b64u(hashlib.sha256(b"cart").digest())}}
+            t0 = time.perf_counter()
+            stc, tc, _ = call("POST", f"{vc}/v1/mandates/{mid}/closed", {"jws": agent.sign({"alg": "ES256", "typ": "mandate+jwt"}, c)}, {"Idempotency-Key": uuid7()})
+            times.append((time.perf_counter() - t0) * 1000)
+            refused += stc != 200
+            if stc != 200 and not why_refused:
+                why_refused = f"first: {stc} {tc[:160]}"
+        times.sort()
+        p50, p99 = times[len(times) // 2], times[int(len(times) * 0.99) - 1]
+        step("closed-mandate checks within bounds allowed", refused == 0, f"{refused} of {len(times)} refused {why_refused}")
+        step("closed-mandate check p99 <= 400 ms (through the port-forward)", p99 <= 400, f"p50 {p50:.1f} ms, p99 {p99:.1f} ms")
+        if k6:
+            closed_load(vc, mid, digest, agent, *k6)
         ev, why = surface_event(vc, dev, human, "revoke", mid, None)
         st, t, _ = call("POST", f"{vc}/v1/mandates/{mid}/revoke", ev or {}, {"Idempotency-Key": uuid7()})
         step("revoked on the trusted surface", st == 200 and js(t).get("state") == "revoked", f"{st} {t[:120]} {why}")
