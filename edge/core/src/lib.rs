@@ -371,8 +371,13 @@ impl EdgeCore {
     }
 
     /// A trusted-surface confirmation by the human (register, revoke or esign a mandate) with a fresh device EAT.
-    pub fn surface_event(&self, action: &str, mandate_id: &str, digest: Option<&str>) -> Result<vc::surface::SurfaceEvent, Error> {
-        vc::surface::event(self.tee.as_ref(), self.rules.sha256(), action, mandate_id, digest, wallet::now_ms() / 1000)
+    pub fn surface_event(&self, action: &str, mandate_id: &str, digest: Option<&str>, challenge: Option<&[u8]>) -> Result<vc::surface::SurfaceEvent, Error> {
+        vc::surface::event(self.tee.as_ref(), self.rules.sha256(), action, mandate_id, digest, wallet::now_ms() / 1000, challenge)
+    }
+
+    /// The device id the attestation verifier knows this device by (its EATs name it).
+    pub fn device_id(&self) -> &str {
+        self.tee.device_id()
     }
 
     /// Signs an open mandate the human reviewed; returns the JWS and the digest the surface event must name.

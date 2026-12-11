@@ -347,6 +347,28 @@ paths:
       responses:
         "200": { description: Deleted, content: { application/json: { schema: { $ref: "#/components/schemas/DeletionReceipt" } } } }
         "404": { $ref: "#/components/responses/Problem" }
+  /v1/surface/challenges:
+    post:
+      tags: [mandates]
+      operationId: surfaceChallenge
+      summary: The attestation verifier's single-use nonce for a device's next EAT (ADR-034 §5)
+      parameters: [{ $ref: "#/components/parameters/OptionalIdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [device_id], properties: { device_id: { type: string, pattern: "^[A-Za-z0-9._:-]{1,128}$" } } }
+      responses:
+        "200":
+          description: Challenge
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [device_id, nonce, expires_at_ms]
+                properties: { device_id: { type: string }, nonce: { type: string, description: base64url }, expires_at_ms: { type: integer, format: int64 } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
   /v1/ovse/consents/{receiptId}/deletion:
     get:
       tags: [ovse]

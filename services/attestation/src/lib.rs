@@ -18,7 +18,7 @@ use p256::ecdsa::{Signature, VerifyingKey};
 use proto::attestation_verifier_service_server::AttestationVerifierService;
 use proto::{ChallengeRequest, ChallengeResponse, VerifyRequest, VerifyResponse};
 use std::collections::{HashMap, HashSet};
-use std::sync::Mutex;
+use std::sync::{Mutex, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// EAT nonce claim key (RFC 9711, CWT claim 10).
@@ -36,7 +36,7 @@ pub struct Policy {
 }
 
 pub struct Verifier {
-    policy: Policy,
+    policy: RwLock<Policy>,
     nonces: Mutex<HashMap<Vec<u8>, (String, i64)>>,   // nonce → (device, expires_at_ms)
 }
 
@@ -46,7 +46,16 @@ fn now_ms() -> i64 {
 
 impl Verifier {
     pub fn new(policy: Policy) -> Self {
-        Verifier { policy, nonces: Mutex::new(HashMap::new()) }
+        Verifier { policy: RwLock::new(policy), nonces: Mutex::new(HashMap::new()) }
+    }
+
+    /// Replaces the registered device keys (the files changed); issued nonces and the rest of the policy stay.
+    pub fn set_device_keys(&self, keys: HashMap<String, VerifyingKey>) {
+        self.policy.write().unwrap().device_keys = keys;
+    }
+
+    pub fn device_count(&self) -> usize {
+        self.policy.read().unwrap().device_keys.len()
     }
 
     pub fn challenge(&self, device_id: &str, now: i64) -> (Vec<u8>, i64) {
@@ -73,8 +82,11 @@ impl Verifier {
             _ => failed.push("freshness"),
         }
         if !self.signature_ok(r) { failed.push("signature"); }
-        if !self.policy.approved_wasm.contains(&r.wasm_module_sha256.to_ascii_lowercase()) { failed.push("binary_hash"); }
-        if self.policy.revoked.contains(&r.device_id) { failed.push("revoked_platform"); }
+        {
+            let policy = self.policy.read().unwrap();
+            if !policy.approved_wasm.contains(&r.wasm_module_sha256.to_ascii_lowercase()) { failed.push("binary_hash"); }
+            if policy.revoked.contains(&r.device_id) { failed.push("revoked_platform"); }
+        }
         let trusted = failed.is_empty();
         VerifyResponse {
             trusted,
@@ -84,7 +96,7 @@ impl Verifier {
     }
 
     fn signature_ok(&self, r: &VerifyRequest) -> bool {
-        let Some(key) = self.policy.device_keys.get(&r.device_id) else { return false };
+        let Some(key) = self.policy.read().unwrap().device_keys.get(&r.device_id).copied() else { return false };
         let sign1 = CoseSign1::from_tagged_slice(&r.eat_token).or_else(|_| CoseSign1::from_slice(&r.eat_token));
         let Ok(sign1) = sign1 else { return false };
         let sig_ok = sign1
@@ -120,20 +132,37 @@ impl AttestationVerifierService for Verifier {
     }
 }
 
-/// Policy from the environment: `VERIFIER_DEVICE_KEYS_FILE` (lines "device-id <SEC1 public key, hex>"),
+/// Policy from the environment: `VERIFIER_DEVICE_KEYS_FILE` (comma-separated paths; each file has lines
+/// "device-id <SEC1 public key, hex>"; a path that does not exist is skipped, so an optional ConfigMap can add devices),
 /// `VERIFIER_APPROVED_WASM` and `VERIFIER_REVOKED` (comma-separated). Missing entries mean "none".
 pub fn policy_from_env() -> Result<Policy, Box<dyn std::error::Error + Send + Sync>> {
     let list = |name: &str| -> HashSet<String> {
         std::env::var(name).unwrap_or_default().split(',').map(|s| s.trim().to_ascii_lowercase()).filter(|s| !s.is_empty()).collect()
     };
+    Ok(Policy { device_keys: device_keys_from_env()?, approved_wasm: list("VERIFIER_APPROVED_WASM"), revoked: list("VERIFIER_REVOKED") })
+}
+
+/// The device keys from every file in `VERIFIER_DEVICE_KEYS_FILE` that exists (read again when the files change).
+pub fn device_keys_from_env() -> Result<HashMap<String, VerifyingKey>, Box<dyn std::error::Error + Send + Sync>> {
     let mut device_keys = HashMap::new();
-    if let Ok(path) = std::env::var("VERIFIER_DEVICE_KEYS_FILE") {
-        for line in std::fs::read_to_string(path)?.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
-            let (device, hex) = line.split_once(char::is_whitespace).ok_or("device key line needs '<device> <hex>'")?;
-            device_keys.insert(device.to_string(), VerifyingKey::from_sec1_bytes(&decode_hex(hex.trim())?)?);
+    for path in std::env::var("VERIFIER_DEVICE_KEYS_FILE").unwrap_or_default().split(',').map(str::trim).filter(|p| !p.is_empty()) {
+        match std::fs::read_to_string(path) {
+            Ok(text) => device_keys.extend(device_keys_from(&text)?),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
         }
     }
-    Ok(Policy { device_keys, approved_wasm: list("VERIFIER_APPROVED_WASM"), revoked: list("VERIFIER_REVOKED") })
+    Ok(device_keys)
+}
+
+/// Device keys from one file's text: "device-id <SEC1 hex>" per line; blank lines and `#` comments ignored.
+pub fn device_keys_from(text: &str) -> Result<HashMap<String, VerifyingKey>, Box<dyn std::error::Error + Send + Sync>> {
+    let mut keys = HashMap::new();
+    for line in text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        let (device, hex) = line.split_once(char::is_whitespace).ok_or("device key line needs '<device> <hex>'")?;
+        keys.insert(device.to_string(), VerifyingKey::from_sec1_bytes(&decode_hex(hex.trim())?)?);
+    }
+    Ok(keys)
 }
 
 fn decode_hex(s: &str) -> Result<Vec<u8>, Box<dyn std::error::Error + Send + Sync>> {

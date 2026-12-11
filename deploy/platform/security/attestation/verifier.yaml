@@ -11,16 +11,27 @@ spec:
       containers:
         - name: verifier
           image: ghcr.io/pratikmohanty1994-ui/difme-attestation-verifier:0.1.0
-          # Policy (empty in dev, so every device fails closed to the server-side fraud check): device keys file
-          # ("device-id <SEC1 hex>"), approved Wasm module hashes from SLSA provenance, revoked devices.
+          # Policy: device keys ("device-id <SEC1 hex>" per line), approved Wasm module hashes, revoked devices.
+          # No device is registered in git, so every real device fails closed to the server-side fraud check until
+          # it is. The cluster check registers a throwaway test device by creating the ConfigMap
+          # attestation-devices-ci (not managed by Argo CD; optional, so the verifier starts without it). The
+          # verifier re-reads the key files every 10 s, so no restart (which would drop issued nonces) is needed;
+          # ci/vc-check.py deletes the ConfigMap again when it is done.
+          # The approved hash is the edge's pinned rule component (edge/core/rules/offline_limit.wasm, SHA-256);
+          # edge/core's test `the_attestation_verifier_approves_the_pinned_rule` keeps the two in step.
           env:
-            - { name: VERIFIER_APPROVED_WASM, value: "" }
+            - { name: VERIFIER_APPROVED_WASM, value: "c17fc2a8bbed8c38cd3a320ff15640b612c5a0769d6846891eff05cdcd22878f" }
+            - { name: VERIFIER_DEVICE_KEYS_FILE, value: /etc/attestation/ci/devices }
             - { name: VERIFIER_REVOKED, value: "" }
             - { name: VERIFIER_WORKER_THREADS, value: "1" }   # appraisal is microseconds; one runtime worker
+          volumeMounts: [{ name: ci-devices, mountPath: /etc/attestation/ci, readOnly: true }]
           ports: [{ containerPort: 8443 }]
           readinessProbe: { tcpSocket: { port: 8443 }, periodSeconds: 10 }
           # Measured 2026-11-20: 3.7 MiB RSS, 2 threads idle (release build).
           resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { memory: 64Mi } }
+      volumes:
+        - name: ci-devices
+          configMap: { name: attestation-devices-ci, optional: true }
 ---
 apiVersion: v1
 kind: Service

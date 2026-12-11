@@ -38,4 +38,5 @@ spec:
         - { path: { type: PathPrefix, value: /status }, method: GET }
         - { path: { type: PathPrefix, value: /uidai-sandbox } }
         - { path: { type: PathPrefix, value: /v1/mandates } }
+        - { path: { type: Exact, value: /v1/surface/challenges }, method: POST }   # the device's attestation nonce
       backendRefs: [{ name: vc-mandate-svc, port: 8095 }]

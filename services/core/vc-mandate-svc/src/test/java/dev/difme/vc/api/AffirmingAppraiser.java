@@ -15,4 +15,9 @@ public class AffirmingAppraiser implements EatAppraiser {
     public Appraisal appraise(String deviceId, byte[] eat, byte[] nonce, String binarySha256) {
         return new Appraisal(true, List.of());
     }
+
+    @Override
+    public java.util.Optional<Challenge> challenge(String deviceId) {
+        return java.util.Optional.of(new Challenge(("nonce-for-" + deviceId).getBytes(java.nio.charset.StandardCharsets.UTF_8), 1L));
+    }
 }

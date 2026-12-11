@@ -88,3 +88,49 @@ fn high_fraud_score_falls_back_even_when_trusted() {
     assert!(r.trusted);
     assert!(r.fallback_server_check);
 }
+
+#[test]
+fn device_key_files_skip_comments_and_refuse_bad_lines() {
+    let k = key(7);
+    let hex: String = k.verifying_key().to_encoded_point(false).as_bytes().iter().map(|b| format!("{b:02x}")).collect();
+    let keys = difme_attestation_verifier::device_keys_from(&format!("# CI device\n\nci-device-1 {hex}\n")).unwrap();
+    assert_eq!(keys.len(), 1);
+    assert!(keys.contains_key("ci-device-1"));
+    assert!(difme_attestation_verifier::device_keys_from("ci-device-1").is_err());
+    assert!(difme_attestation_verifier::device_keys_from("ci-device-1 zz").is_err());
+}
+
+/// ci/vc-check.py builds its test device's EAT by hand (Python CBOR + COSE_Sign1). This vector, made by that code,
+/// must pass every check here except freshness (its nonce was not issued by this verifier instance).
+#[test]
+fn the_cluster_checks_test_device_eat_verifies() {
+    let pub_hex = "04f53704d9c96e2239c1b45e1b75cb95166a66db6f627906ace723d74dd9b48d33daa64c698a98b2b4a8eb43498d401b74ece0dc7a0fcc8e151646b9bbd8dee2f7";
+    let token_hex = "d28443a10126a05891a30a5820000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f1901005821018c2c7cf11e9d907d894bf656c22ba6ffe7951c2392f7bc2882714a3093708b0c3a000111707840633137666332613862626564386333386364336133323066663135363430623631326335613037363964363834363839316566663035636463643232383738665840e818471e767dfe19b48965d14395686ba609eee2470c6460729f886baa8517f312f327bf781761a5187d304807c6d6cf7499ced42ae4b664e9ad2c3af9d8b416";
+    let unhex = |s: &str| (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect::<Vec<u8>>();
+    let keys = difme_attestation_verifier::device_keys_from(&format!("ci-device-a74a82f730b6 {pub_hex}")).unwrap();
+    let v = Verifier::new(Policy {
+        device_keys: keys,
+        approved_wasm: HashSet::from(["c17fc2a8bbed8c38cd3a320ff15640b612c5a0769d6846891eff05cdcd22878f".to_string()]),
+        revoked: HashSet::new(),
+    });
+    let nonce: Vec<u8> = (0u8..32).collect();
+    let r = v.verify(&req("ci-device-a74a82f730b6", unhex(token_hex), &nonce, "c17fc2a8bbed8c38cd3a320ff15640b612c5a0769d6846891eff05cdcd22878f", 0.0), NOW);
+    assert_eq!(r.failed_checks, vec!["freshness".to_string()]);
+}
+
+#[test]
+fn a_device_registered_after_start_verifies_without_a_restart() {
+    let (pub_hex, token_hex) = ("04f53704d9c96e2239c1b45e1b75cb95166a66db6f627906ace723d74dd9b48d33daa64c698a98b2b4a8eb43498d401b74ece0dc7a0fcc8e151646b9bbd8dee2f7", "d28443a10126a05891a30a5820000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f1901005821018c2c7cf11e9d907d894bf656c22ba6ffe7951c2392f7bc2882714a3093708b0c3a000111707840633137666332613862626564386333386364336133323066663135363430623631326335613037363964363834363839316566663035636463643232383738665840e818471e767dfe19b48965d14395686ba609eee2470c6460729f886baa8517f312f327bf781761a5187d304807c6d6cf7499ced42ae4b664e9ad2c3af9d8b416");
+    let unhex = |s: &str| (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect::<Vec<u8>>();
+    let rule = "c17fc2a8bbed8c38cd3a320ff15640b612c5a0769d6846891eff05cdcd22878f";
+    let v = Verifier::new(Policy { device_keys: Default::default(), approved_wasm: HashSet::from([rule.to_string()]), revoked: HashSet::new() });
+    let nonce: Vec<u8> = (0u8..32).collect();
+    let before = v.verify(&req("ci-device-a74a82f730b6", unhex(token_hex), &nonce, rule, 0.0), NOW);
+    assert!(before.failed_checks.contains(&"signature".to_string()), "{:?}", before.failed_checks);
+    v.set_device_keys(difme_attestation_verifier::device_keys_from(&format!("ci-device-a74a82f730b6 {pub_hex}")).unwrap());
+    assert_eq!(v.device_count(), 1);
+    let after = v.verify(&req("ci-device-a74a82f730b6", unhex(token_hex), &nonce, rule, 0.0), NOW);
+    assert_eq!(after.failed_checks, vec!["freshness".to_string()]);
+    v.set_device_keys(Default::default());
+    assert!(v.verify(&req("ci-device-a74a82f730b6", unhex(token_hex), &nonce, rule, 0.0), NOW).failed_checks.contains(&"signature".to_string()));
+}

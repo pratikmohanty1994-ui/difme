@@ -420,7 +420,7 @@ if [ "$rc" -eq 0 ] && [ "$P" = vc ] && kubectl -n vc get deploy vc-mandate-svc >
   kubectl -n vc port-forward svc/vc-mandate-svc 18095:8095 >/dev/null 2>&1 & vpf=$!
   sleep 3
   python3 -c "import cryptography" 2>/dev/null || pip install -q --break-system-packages cryptography 2>&1 | tail -1
-  timeout 600 python3 ci/vc-check.py --vc http://127.0.0.1:18095 --log-cmd "kubectl -n vc logs deploy/vc-mandate-svc --tail=5000" 2>&1 | cut -c1-300
+  timeout 900 python3 ci/vc-check.py --vc http://127.0.0.1:18095 --register-device --log-cmd "kubectl -n vc logs deploy/vc-mandate-svc --tail=5000" 2>&1 | cut -c1-300
   [ "${PIPESTATUS[0]}" -eq 0 ] || { rc=1; echo "  vc: FAILED (gating)"; kubectl -n vc logs deploy/vc-mandate-svc --tail=400 2>&1 | grep -E 'ERROR|Caused by' | tail -15 | cut -c1-300; }
   kill $vpf 2>/dev/null
 fi

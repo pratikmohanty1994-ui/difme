@@ -51,14 +51,19 @@ pub fn sign_open_mandate(t: &dyn Tee, mandate: &Value) -> Result<(String, String
     Ok((jose::sign_es256(t, HUMAN, h, mandate)?, mandate_digest(mandate)?))
 }
 
-/// A confirmation of `action` on `mandate_id` over `digest` (what was shown), with a fresh EAT.
-pub fn event(t: &dyn Tee, rule_sha256: &str, action: &str, mandate_id: &str, digest: Option<&str>, now: i64) -> Result<SurfaceEvent, Error> {
+/// A confirmation of `action` on `mandate_id` over `digest` (what was shown), with a fresh EAT. `challenge` is the
+/// attestation verifier's nonce for this device (the platform checks it was issued to the device and is used once);
+/// without one (no platform reachable, development) the EAT carries a local random nonce, which the platform refuses.
+pub fn event(t: &dyn Tee, rule_sha256: &str, action: &str, mandate_id: &str, digest: Option<&str>, now: i64, challenge: Option<&[u8]>) -> Result<SurfaceEvent, Error> {
     if !ACTIONS.contains(&action) {
         return Err(vc(format!("no trusted-surface action {action}")));
     }
+    if challenge.is_some_and(|c| c.is_empty() || c.len() > 64) {
+        return Err(vc("attestation challenge: 1 to 64 bytes"));
+    }
     let mut r = [0u8; 48];
     getrandom::fill(&mut r).map_err(|e| Error::Tee(e.to_string()))?;
-    let (jti, nonce) = (b64e(&r[..18]), &r[18..]);
+    let (jti, nonce) = (b64e(&r[..18]), challenge.unwrap_or(&r[18..]));
     let eat = tee::attest(t, &tee::Evidence { nonce, rule_sha256, intent_b3: None })?;
     let mut p = json!({
         "jti": jti, "action": action, "mandate_id": mandate_id, "iat": now, "device_id": t.device_id(),
@@ -80,7 +85,7 @@ mod tests {
     #[test]
     fn event_binds_the_eat_and_verifies_under_the_human_key() {
         let t = SoftwareTee::from_seed("dev-1", [9; 32]).unwrap();
-        let e = event(&t, "ab", "esign", "m-1", Some("dg"), 1_000).unwrap();
+        let e = event(&t, "ab", "esign", "m-1", Some("dg"), 1_000, None).unwrap();
         let (h, p) = jose::verify(&e.event_jws, &human_jwk(&t).unwrap()).unwrap();
         assert_eq!(h["typ"], TYP);
         assert_eq!((p["action"].as_str(), p["mandate_id"].as_str(), p["digest"].as_str()), (Some("esign"), Some("m-1"), Some("dg")));
@@ -90,7 +95,14 @@ mod tests {
         let payload = tee::verify_sign1(&eat, &t.public_key_sec1()).unwrap();
         let n = tee::claim(&payload, tee::claims::NONCE).and_then(|v| v.as_bytes().cloned()).unwrap();
         assert_eq!(b64e(&n), p["eat_nonce"]);
-        assert!(event(&t, "ab", "transfer", "m-1", None, 1).is_err());
+        assert!(event(&t, "ab", "transfer", "m-1", None, 1, None).is_err());
+        // with the verifier's challenge, the EAT and the event carry exactly that nonce
+        let c = event(&t, "ab", "register", "m-2", None, 1_000, Some(b"verifier-nonce-1")).unwrap();
+        let (_, cp) = jose::verify(&c.event_jws, &human_jwk(&t).unwrap()).unwrap();
+        assert_eq!(cp["eat_nonce"], b64e(b"verifier-nonce-1"));
+        let ceat = tee::verify_sign1(&jose::b64d(&c.device_eat).unwrap(), &t.public_key_sec1()).unwrap();
+        assert_eq!(tee::claim(&ceat, tee::claims::NONCE).and_then(|v| v.as_bytes().cloned()).unwrap(), b"verifier-nonce-1".to_vec());
+        assert!(event(&t, "ab", "register", "m-2", None, 1_000, Some(b"")).is_err());
         // device key and human key differ
         assert_ne!(t.public_key_sec1(), t.holder_key(HUMAN).unwrap());
     }

@@ -1892,12 +1892,32 @@ Issuance 1.0* (Final, 16 September 2025).
   - It runs in CI (`core-services`, against PostgreSQL and the security module in dev mode, followed by Schemathesis
     on `vc-mandate.openapi.yaml`) and on the cluster from `ci/verify-profile.sh` (gating for the `vc` profile).
 
+**As built (2026-12-11).**
+- *Consent purge.* `ConsentPurge` runs every `difme.ovse.purge-interval-seconds` (default 900; 0 turns it off). It
+  deletes consents past `retain_until`, at most 500 per run and one transaction per consent, through the same path as a
+  withdrawal. Each deletion leaves a signed receipt with a `reason` claim (`withdrawn` or `retention_expired`) in
+  `vc_ovse_deletion`, served at `GET /v1/ovse/consents/{id}/deletion`.
+- *Verifier challenge.* A device EAT is only fresh if its nonce was issued by the attestation verifier to that device
+  (single use, 60 s). The edge used to put a local random nonce in it, which can never pass. `POST
+  /v1/surface/challenges {device_id}` now relays the verifier's `Challenge` (503 if the verifier is down). The bank
+  app takes one before each human action, and the edge core puts it in the EAT and the surface event.
+- *Device registration for CI.* The verifier reads device keys from a comma-separated list of files
+  (`VERIFIER_DEVICE_KEYS_FILE`; a missing file is skipped) and reads them again every 10 s, so a device added or
+  removed takes effect without a restart. A restart would drop the issued nonces. The deployment mounts the optional
+  ConfigMap `attestation-devices-ci`, which Argo CD does not manage. `ci/vc-check.py --register-device` creates it
+  with a throwaway P-256 key held only in the check's memory, and deletes it in a `finally` block. It then builds real
+  COSE_Sign1 EATs over verifier challenges, with the pinned rule hash that the verifier's `VERIFIER_APPROVED_WASM`
+  now approves. The steps are:
+  1. Open a mandate (201). The first open is retried for up to 150 s while the ConfigMap reaches the pod.
+  2. Replay the same event; it is refused.
+  3. Run 200 closed-mandate checks.
+  4. Start an eSign as the human (202, then signed).
+  5. Revoke the mandate, after which a closed mandate is refused.
+- *Closed-mandate latency.* The 400 ms p99 budget is measured by `ci/vc-check.py`, which times 200 sequential checks
+  through the port-forward and reports p50 and p99. This is a functional latency check, not a k6 load test.
+
 **Open.**
-- Device registration for CI. The development attestation policy has no device keys, so every device EAT fails
-  closed. On the cluster, opening a mandate and starting an eSign can therefore only be checked as refusals. The
-  positive paths are covered by unit tests with a test device key.
-- A purge of consents past `retain_until`.
-- k6 p99 for the closed-mandate check (the 400 ms budget) once the positive path can run on the cluster.
+- A k6 load profile (concurrent closed-mandate checks) if the 400 ms budget needs to be shown under load.
 
 ## ADR-035 — Regulated step-ups: RBI KYC paths and SEBI execution-only investing (owner 2026-12-06)
 **Decision.**

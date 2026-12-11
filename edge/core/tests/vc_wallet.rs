@@ -173,7 +173,7 @@ async fn wallet_against_the_platform() {
         "iat": t, "exp": t + 86_400, "status": {"status_list": {"idx": 9_000 + (t % 1_000), "uri": "https://vc.difme.local/status/1"}},
     });
     let (jws, digest) = surface::sign_open_mandate(&tee, &m).unwrap();
-    let ev = surface::event(&tee, "0".repeat(64).as_str(), "register", &id, Some(&digest), t).unwrap();
+    let ev = surface::event(&tee, "0".repeat(64).as_str(), "register", &id, Some(&digest), t, None).unwrap();
     let r = http.call("POST", &format!("{}/v1/mandates/open", http.0), &[idem()],
                       Some(("application/json", json!({"jws": jws, "surface_event": {"event_jws": ev.event_jws, "device_eat": ev.device_eat}}).to_string()))).unwrap();
     assert_eq!(r.status, 403, "{}", r.body);

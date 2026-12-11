@@ -13,8 +13,13 @@
    deleted with a signed deletion receipt.
 4. NoAutonomousESign: an agent workload's eSign call is refused (403), whatever it carries.
 5. No value shaped like an Aadhaar number in the service's log.
-The positive mandate and eSign paths need a device registered with the attestation verifier (none in development:
-every device fails closed); they are covered by the unit tests (MandatesTest, EsignTest).
+6. With --register-device (kubectl on the cluster): a throwaway test device is registered with the attestation
+   verifier (ConfigMap attestation-devices-ci, deleted afterwards; the verifier re-reads its device-key files every
+   10 s, so nothing restarts and the first open is retried for up to 150 s while the ConfigMap reaches the pod). Each human action takes a fresh verifier challenge
+   through POST /v1/surface/challenges and an EAT over it: open a mandate (201, registered), the same event again is
+   refused (single-use nonce), closed-mandate checks within bounds (p50/p99 measured; budget p99 <= 400 ms, ADR-034),
+   eSign started by the human (202, then signed by the mock ESP), revoke (then a closed mandate is refused).
+   The test device's key lives only in this process's memory.
 
   vc-check.py --vc http://127.0.0.1:18095 [--log <file with the pod log> | --log-cmd '<command printing it>']
 Exit 1 when a step fails.
@@ -234,6 +239,157 @@ def uidai_ovse(vc, verifier_id):
         step("consent deleted with a signed receipt", st6 == 200 and js(t6).get("jws", "").count(".") == 2, f"{st6} {t6[:120]}")
 
 
+# ---- a test device (ADR-034 §5): EAT as COSE_Sign1 (RFC 9052), ES256, CWT claims with the nonce in claim 10 ----
+
+APPROVED_RULE = "c17fc2a8bbed8c38cd3a320ff15640b612c5a0769d6846891eff05cdcd22878f"  # edge/core/rules/offline_limit.wasm
+
+
+def cbor(v):
+    """A minimal deterministic CBOR encoder: ints, bytes, text, lists, dicts (enough for an EAT)."""
+    def head(major, n):
+        if n < 24:
+            return bytes([major << 5 | n])
+        for ai, size in ((24, 1), (25, 2), (26, 4), (27, 8)):
+            if n < 1 << (8 * size):
+                return bytes([major << 5 | ai]) + n.to_bytes(size, "big")
+        raise ValueError("too large")
+    if isinstance(v, bool) or v is None:
+        raise ValueError("unsupported")
+    if isinstance(v, int):
+        return head(0, v) if v >= 0 else head(1, -1 - v)
+    if isinstance(v, bytes):
+        return head(2, len(v)) + v
+    if isinstance(v, str):
+        b = v.encode()
+        return head(3, len(b)) + b
+    if isinstance(v, list):
+        return head(4, len(v)) + b"".join(cbor(x) for x in v)
+    if isinstance(v, dict):
+        return head(5, len(v)) + b"".join(cbor(k) + cbor(x) for k, x in v.items())
+    raise ValueError(type(v))
+
+
+class Device:
+    """A throwaway test device: its own P-256 key (the device key; the human's key is a separate Wallet)."""
+
+    def __init__(self):
+        self.id = "ci-device-" + secrets.token_hex(6)
+        self.key = ec.generate_private_key(ec.SECP256R1())
+        n = self.key.public_key().public_numbers()
+        self.sec1 = b"\x04" + n.x.to_bytes(32, "big") + n.y.to_bytes(32, "big")
+
+    def eat(self, nonce):
+        protected = cbor({1: -7})  # alg ES256
+        payload = cbor({10: nonce, 256: b"\x01" + hashlib.sha256(self.sec1).digest(), -70001: APPROVED_RULE})
+        to_sign = cbor(["Signature1", protected, b"", payload])
+        r, s_ = decode_dss_signature(self.key.sign(to_sign, ec.ECDSA(hashes.SHA256())))
+        sign1 = cbor([protected, {}, payload, r.to_bytes(32, "big") + s_.to_bytes(32, "big")])
+        return b"\xd2" + sign1  # tag 18, COSE_Sign1
+
+
+def register_device(dev, ns="security"):
+    line = f"{dev.id} {dev.sec1.hex()}\n"
+    cm = subprocess.run(["kubectl", "-n", ns, "create", "configmap", "attestation-devices-ci", f"--from-literal=devices={line}",
+                         "--dry-run=client", "-o", "yaml"], capture_output=True, text=True)
+    ok = cm.returncode == 0 and subprocess.run(["kubectl", "apply", "-f", "-"], input=cm.stdout, capture_output=True, text=True).returncode == 0
+    return step("test device registered with the attestation verifier", ok, dev.id)
+
+
+def unregister_device(ns="security"):
+    subprocess.run(["kubectl", "-n", ns, "delete", "configmap", "attestation-devices-ci", "--ignore-not-found"], capture_output=True)
+
+
+def jcs(o):
+    """RFC 8785 for what the mandates carry here (ASCII keys, strings, integers): sorted keys, no spaces."""
+    return json.dumps(o, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+
+
+def surface_event(vc, dev, human, action, mandate_id, digest):
+    st, t, _ = call("POST", f"{vc}/v1/surface/challenges", {"device_id": dev.id})
+    if st != 200:
+        return None, f"challenge {st} {t[:120]}"
+    nonce = unb64u(js(t)["nonce"])
+    eat = dev.eat(nonce)
+    p = {"jti": b64u(secrets.token_bytes(18)), "action": action, "mandate_id": mandate_id, "iat": int(time.time()), "device_id": dev.id,
+         "eat_nonce": b64u(nonce), "eat_digest": b64u(hashlib.sha256(eat).digest()), "binary_sha256": APPROVED_RULE}
+    if digest:
+        p["digest"] = digest
+    return {"event_jws": human.sign({"alg": "ES256", "typ": "surface-event+jwt"}, p), "device_eat": b64u(eat)}, ""
+
+
+def mandate_positive(vc, status_uri="https://vc.difme.local/status/1", platform="did:web:vc.difme.local"):
+    dev, human, agent = Device(), Wallet(), Wallet()
+    if not register_device(dev):
+        return
+    try:
+        thumb = b64u(hashlib.sha256(jcs({"crv": "P-256", "kty": "EC", "x": human.jwk["x"], "y": human.jwk["y"]})).digest())
+        mid, now = uuid7(), int(time.time())
+        m = {"type": "difme.mandate.open.v1", "mandate_id": mid, "iss": "urn:ietf:params:oauth:jwk-thumbprint:sha-256:" + thumb,
+             "principals": {"human": {"holder_jwk": human.jwk, "foundational_vc_digest": b64u(hashlib.sha256(b"vc").digest())},
+                            "agent": {"workload": "spiffe://difme.local/ns/partner-agent/sa/partner-agent", "agent_jwk": agent.jwk},
+                            "platform": platform},
+             "cnf": {"jwk": agent.jwk}, "max_delegation_depth": 1, "action_schema": "https://schemas.difme.local/difme.action.purchase.v1.json",
+             "policy_constraints": {"currency": "INR", "max_order_minor": 50_000, "cap_minor": 100_000_000, "allowed_counterparties": ["m-ci"]},
+             "disclosure_hashes": {"tnc": b64u(hashlib.sha256(b"tnc").digest())}, "step_up_triggers": ["esign"],
+             "iat": now, "exp": now + 3600, "status": {"status_list": {"idx": secrets.randbelow(100_000) + 1000, "uri": status_uri}}}
+        digest = b64u(hashlib.sha256(jcs(m)).digest())
+        jws = human.sign({"alg": "ES256", "typ": "mandate+jwt"}, m)
+        # A mounted ConfigMap reaches the pod within the kubelet sync period (about a minute) and the verifier reads
+        # it on its next 10 s tick; until then the EAT fails "signature". Each attempt takes a fresh challenge.
+        deadline = time.time() + 150
+        while True:
+            ev, why = surface_event(vc, dev, human, "register", mid, digest)
+            if not step("verifier challenge relayed (POST /v1/surface/challenges)", ev is not None, why):
+                return
+            body = {"jws": jws, "surface_event": ev}
+            st, t, _ = call("POST", f"{vc}/v1/mandates/open", body, {"Idempotency-Key": uuid7()})
+            if st == 201 or "signature" not in t or time.time() > deadline:
+                break
+            time.sleep(10)
+        if not step("mandate opened with a TEE-signed surface event and an affirming EAT", st == 201 and js(t).get("state") == "registered", f"{st} {t[:160]}"):
+            return
+        st2, t2, _ = call("POST", f"{vc}/v1/mandates/open", body, {"Idempotency-Key": uuid7()})
+        step("the same surface event is refused a second time", st2 in (403, 409), f"{st2} {t2[:120]}")
+        # closed-mandate checks within bounds, timed (ADR-034 budget: p99 <= 400 ms)
+        times, refused = [], 0
+        for i in range(200):
+            c = {"type": "difme.mandate.closed.v1", "mandate_id": uuid7(), "open_mandate_id": mid, "open_mandate_digest": digest,
+                 "nonce": "ci-" + secrets.token_hex(12), "amount_minor": 100, "currency": "INR", "counterparty": "m-ci", "iat": int(time.time()),
+                 "action": {"kind": "purchase", "item_ref": "sku:ci", "quantity": 1}, "document_hashes": {"cart": b64u(hashlib.sha256(b"cart").digest())}}
+            t0 = time.perf_counter()
+            stc, _, _ = call("POST", f"{vc}/v1/mandates/{mid}/closed", {"jws": agent.sign({"alg": "ES256", "typ": "mandate+jwt"}, c)}, {"Idempotency-Key": uuid7()})
+            times.append((time.perf_counter() - t0) * 1000)
+            refused += stc != 200
+        times.sort()
+        p50, p99 = times[len(times) // 2], times[int(len(times) * 0.99) - 1]
+        step("closed-mandate checks within bounds allowed", refused == 0, f"{refused} of {len(times)} refused")
+        step("closed-mandate check p99 <= 400 ms (through the port-forward)", p99 <= 400, f"p50 {p50:.1f} ms, p99 {p99:.1f} ms")
+        # eSign started by the human on the trusted surface (no agent identity on the call)
+        ev, why = surface_event(vc, dev, human, "esign", mid, digest)
+        st, t, _ = call("POST", f"{vc}/v1/mandates/{mid}/esign", ev or {}, {"Idempotency-Key": uuid7()})
+        txn = js(t).get("txn_id")
+        ok = step("eSign started by the human (202)", st == 202 and bool(txn), f"{st} {t[:160]} {why}")
+        state = ""
+        for _ in range(30 if ok else 0):
+            _, tt, _ = call("GET", f"{vc}/v1/mandates/{mid}/esign/{txn}")
+            state = js(tt).get("state", "")
+            if state in ("signed", "failed"):
+                break
+            time.sleep(1)
+        if ok:
+            step("the mock ESP signs it", state == "signed", state)
+        ev, why = surface_event(vc, dev, human, "revoke", mid, None)
+        st, t, _ = call("POST", f"{vc}/v1/mandates/{mid}/revoke", ev or {}, {"Idempotency-Key": uuid7()})
+        step("revoked on the trusted surface", st == 200 and js(t).get("state") == "revoked", f"{st} {t[:120]} {why}")
+        c = {"type": "difme.mandate.closed.v1", "mandate_id": uuid7(), "open_mandate_id": mid, "open_mandate_digest": digest,
+             "nonce": "ci-" + secrets.token_hex(12), "amount_minor": 100, "currency": "INR", "counterparty": "m-ci", "iat": int(time.time()),
+             "action": {"kind": "purchase", "item_ref": "sku:ci", "quantity": 1}, "document_hashes": {"cart": b64u(hashlib.sha256(b"cart").digest())}}
+        st, t, _ = call("POST", f"{vc}/v1/mandates/{mid}/closed", {"jws": agent.sign({"alg": "ES256", "typ": "mandate+jwt"}, c)}, {"Idempotency-Key": uuid7()})
+        step("after revocation a closed mandate is refused", st == 422, f"{st} {t[:120]}")
+    finally:
+        unregister_device()
+
+
 def esign_refusals(vc):
     agent = "By=spiffe://difme.local/ns/vc/sa/vc-mandate-svc;Hash=0;URI=spiffe://difme.local/ns/partner-agent/sa/partner-agent"
     st, t, _ = call("POST", f"{vc}/v1/mandates/{uuid7()}/esign", {"event_jws": "a.b.c", "device_eat": "ZWF0"},
@@ -247,6 +403,7 @@ def main():
     ap.add_argument("--verifier-id", default="https://vc.difme.local/ovse")
     ap.add_argument("--log", help="file with the service log, read after the flows ran")
     ap.add_argument("--log-cmd", help="shell command printing the service log (e.g. kubectl logs), run after the flows")
+    ap.add_argument("--register-device", action="store_true", help="register a throwaway test device with the attestation verifier (kubectl) and run the positive mandate and eSign paths")
     a = ap.parse_args()
     print("== credentials and mandates (ADR-034)")
     jwk = issuer_and_status(a.vc)
@@ -254,6 +411,8 @@ def main():
         oid4vci(a.vc, jwk)
     uidai_ovse(a.vc, a.verifier_id)
     esign_refusals(a.vc)
+    if a.register_device:
+        mandate_positive(a.vc)
     lines = None
     if a.log:
         lines = open(a.log, encoding="utf-8", errors="replace").read().splitlines()

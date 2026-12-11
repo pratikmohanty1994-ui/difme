@@ -274,8 +274,33 @@ async fn credential_delete(core: State<'_, Core>, id: String) -> Result<bool, St
 
 /// The human's confirmation of `action` on a mandate, made only from the wallet window (capabilities/default.json).
 #[tauri::command]
-async fn surface_confirm(core: State<'_, Core>, action: String, mandate_id: String, digest: Option<String>) -> Result<difme_edge_core::vc::surface::SurfaceEvent, String> {
-    core.0.lock().await.surface_event(&action, &mandate_id, digest.as_deref()).map_err(err)
+async fn surface_confirm(core: State<'_, Core>, gw: State<'_, Gateway>, action: String, mandate_id: String, digest: Option<String>) -> Result<difme_edge_core::vc::surface::SurfaceEvent, String> {
+    // With a platform to talk to, the EAT carries the attestation verifier's challenge for this device (fresh, single
+    // use); without one (development) the core uses a local nonce, which the platform would refuse.
+    let challenge = match gw.0.as_ref() {
+        Some((base, client)) => {
+            let device = core.0.lock().await.device_id().to_string();
+            Some(challenge_for(base, client, &device).await?)
+        }
+        None => None,
+    };
+    core.0.lock().await.surface_event(&action, &mandate_id, digest.as_deref(), challenge.as_deref()).map_err(err)
+}
+
+/// The attestation verifier's nonce for `device`, through vc-mandate-svc's relay (POST /v1/surface/challenges).
+async fn challenge_for(base: &reqwest::Url, client: &reqwest::Client, device: &str) -> Result<Vec<u8>, String> {
+    let body = serde_json::json!({ "device_id": device }).to_string();
+    let r = send(base, client, "POST", "/v1/surface/challenges", Some(body), None).await?;
+    if r.status != 200 {
+        return Err(format!("attestation challenge: HTTP {}", r.status));
+    }
+    challenge_nonce(&r.body)
+}
+
+fn challenge_nonce(body: &str) -> Result<Vec<u8>, String> {
+    let v: serde_json::Value = serde_json::from_str(body).map_err(err)?;
+    let n = v.get("nonce").and_then(|n| n.as_str()).ok_or("attestation challenge: no nonce")?;
+    difme_edge_core::vc::jose::b64d(n).map_err(err)
 }
 
 #[derive(Serialize)]
@@ -423,6 +448,12 @@ mod tests {
                     "/fineract-provider/api/v1/clients", "//evil/v1/mandates/", "/v1/tasks?x#y", "/q/health/ready"] {
             assert!(bank_path(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_challenge_nonce_is_read_from_the_relay() {
+        assert_eq!(challenge_nonce(r#"{"device_id":"d","nonce":"bm9uY2U","expires_at_ms":1}"#).unwrap(), b"nonce".to_vec());
+        assert!(challenge_nonce(r#"{"device_id":"d"}"#).is_err());
     }
 
     #[test]
