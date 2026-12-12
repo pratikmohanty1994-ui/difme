@@ -1,5 +1,6 @@
 //! The gRPC service end to end, with an in-memory test signer standing in for the security module (test only; the
-//! node itself signs only through the module). The full path needs Z3 (`VERIFIER_Z3`); the refusals do not.
+//! node itself signs only through the module). The full path needs Z3 (`VERIFIER_Z3`); the refusals do not. The
+//! test signer "unwraps" a Tier 2 holdout key by stripping a `wrapped:` prefix, standing in for RSA-OAEP in the module.
 
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
@@ -28,6 +29,12 @@ impl Signer for TestSigner {
     async fn certificate(&self, _key: &str) -> Result<String, String> {
         Ok(STANDARD.encode(b"test certificate"))
     }
+    async fn decrypt_rsa_oaep(&self, key: &str, data: &[u8]) -> Result<Vec<u8>, String> {
+        match (key, data.strip_prefix(b"wrapped:")) {
+            ("verifier-holdout", Some(k)) => Ok(k.to_vec()),
+            _ => Err("security module: 500 Internal Server Error".into()),
+        }
+    }
 }
 
 const TASK: &str = "019b1a2c-3d4e-7f00-8a00-0123456789ab";
@@ -40,6 +47,7 @@ async fn start(kernels: Vec<Kernel>, tb: Toolbox) -> VerifierServiceClient<Chann
     let cfg = Config {
         spiffe_id: "spiffe://difme.local/ns/verifier/sa/verifier".into(),
         keys: Keys { receipt: "verifier-receipt".into(), eat: "verifier-eat".into() },
+        holdout_key: "verifier-holdout".into(),
         image_digest: None,
         exchange: None,
         artifact_hosts: vec![],
@@ -232,4 +240,72 @@ async fn a_tier_3_run_needs_the_policy_module_the_spec_pins() {
     let n = nonce(&mut c).await;
     let r = SubmitRequest { task_id: TASK.into(), task_spec_jcs: spec(&format!("sha256:{wasm}")), artifact_digest: d, artifact_uri: uri, nonce: n, holdout_key_wrapped: vec![] };
     assert!(c.submit(r).await.is_ok(), "the pinned module is the one the kernel runs");
+}
+
+/// A Tier 2 job end to end: the holdout key unwrapped by the (test) security module, the tests run, and the evidence
+/// carrying the summary and the SBOM but no holdout case.
+#[tokio::test]
+async fn a_tier_2_run_unwraps_the_holdout_key_and_signs_the_result() {
+    use aes_gcm::aead::{Aead, KeyInit, Payload};
+    let tb = Toolbox::default();
+    let k = kernels::kernels(&tb).unwrap().into_iter().find(|k| k.kind == Kind::SandboxWasi).unwrap();
+    let kernel_digest = k.digest.clone();
+    let mut c = start(vec![k], tb).await;
+    let cat = wat::parse_str(
+        r#"(module
+          (import "wasi_snapshot_preview1" "fd_read" (func $read (param i32 i32 i32 i32) (result i32)))
+          (import "wasi_snapshot_preview1" "fd_write" (func $write (param i32 i32 i32 i32) (result i32)))
+          (memory (export "memory") 1)
+          (func (export "_start") (local $n i32)
+            (block $done (loop $more
+              (i32.store (i32.const 0) (i32.const 64)) (i32.store (i32.const 4) (i32.const 4096))
+              (br_if $done (call $read (i32.const 0) (i32.const 0) (i32.const 1) (i32.const 16)))
+              (local.set $n (i32.load (i32.const 16))) (br_if $done (i32.eqz (local.get $n)))
+              (i32.store (i32.const 4) (local.get $n))
+              (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 20))) (br $more)))))"#,
+    )
+    .unwrap();
+    let key = [5u8; 32];
+    let cases = [json!({"input": "the hidden case", "output": "the hidden case"})];
+    let ct = aes_gcm::Aes256Gcm::new((&key).into()).encrypt(&aes_gcm::Nonce::from([1u8; 12]), Payload { msg: json!(cases).to_string().as_bytes(), aad: TASK.as_bytes() }).unwrap();
+    let sealed = [&[1u8; 12][..], &ct].concat();
+    let public = json!([{"input": "hi", "output": "hi"}]);
+    let job = |wrapped: &[u8]| {
+        let problem = json!({"public_tests": public, "holdout": {"ciphertext": STANDARD.encode(&sealed), "wrapped_key": STANDARD.encode(wrapped)}});
+        let spec = json!({"type": "difme.task.spec.v1", "task_id": TASK, "verification": {
+            "tier": 2, "kernel_digest": kernel_digest, "problem_digest": spec::json_digest(&problem).unwrap(),
+            "public_tests_digest": format!("sha256:{}", kernels::hex(&Sha256::digest(jcs::canonical(&public).unwrap().as_bytes()))),
+            "holdout": {"ciphertext_digest": format!("sha256:{}", kernels::hex(&Sha256::digest(&sealed))),
+                        "plaintext_merkle_root": kernels::sandbox::merkle_root(&cases).unwrap()}}});
+        let bytes = json!({"kind": "sandbox-wasi", "module": STANDARD.encode(&cat), "problem": problem}).to_string().into_bytes();
+        let digest = format!("sha256:{}", kernels::hex(&Sha256::digest(&bytes)));
+        (jcs::canonical(&spec).unwrap().into_bytes(), digest, format!("data:application/json;base64,{}", STANDARD.encode(&bytes)))
+    };
+
+    let (spec_jcs, digest, uri) = job(&[b"wrapped:".as_slice(), &key].concat());
+    let n = nonce(&mut c).await;
+    let r = SubmitRequest { task_id: TASK.into(), task_spec_jcs: spec_jcs.clone(), artifact_digest: digest.clone(), artifact_uri: uri.clone(), nonce: n.clone(), holdout_key_wrapped: vec![] };
+    let id = c.submit(r).await.unwrap().into_inner().verification_id;
+    let r = finished(&mut c, &id).await;
+    assert_eq!((r.state, r.verdict, r.tier), (State::Done as i32, Verdict::Affirmed as i32, Tier::Sandbox as i32), "{}", r.failure);
+    let receipt = open(&r, &n);
+    assert_eq!(receipt["kernel_digest"].as_str(), Some(kernel_digest.as_str()));
+    let evidence = String::from_utf8(STANDARD.decode(r.evidence_bundle_uri.strip_prefix("data:application/json;base64,").unwrap()).unwrap()).unwrap();
+    let e: Value = serde_json::from_str(&evidence).unwrap();
+    assert_eq!((e["details"]["tests"]["passed"].as_u64(), e["details"]["sbom"]["bomFormat"].as_str()), (Some(2), Some("CycloneDX")));
+    assert!(!evidence.contains("the hidden case"), "no holdout case in the evidence");
+
+    // the wrapped key travels in the pinned problem, never on the side
+    let n = nonce(&mut c).await;
+    let r = SubmitRequest { task_id: TASK.into(), task_spec_jcs: spec_jcs, artifact_digest: digest, artifact_uri: uri, nonce: n, holdout_key_wrapped: vec![1] };
+    assert_eq!(c.submit(r).await.unwrap_err().code(), tonic::Code::InvalidArgument);
+
+    // a key the module cannot unwrap: no verdict at all (nothing to settle or slash), and no receipt
+    let (spec_jcs, digest, uri) = job(b"garbage");
+    let n = nonce(&mut c).await;
+    let r = SubmitRequest { task_id: TASK.into(), task_spec_jcs: spec_jcs, artifact_digest: digest, artifact_uri: uri, nonce: n, holdout_key_wrapped: vec![] };
+    let id = c.submit(r).await.unwrap().into_inner().verification_id;
+    let r = finished(&mut c, &id).await;
+    assert_eq!(r.state, State::Failed as i32);
+    assert!(r.failure.contains("holdout key not unwrapped") && r.receipt_jws.is_empty(), "{}", r.failure);
 }

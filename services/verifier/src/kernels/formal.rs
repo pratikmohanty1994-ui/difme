@@ -33,7 +33,7 @@ pub async fn check(kernel: &Kernel, tb: &Toolbox, job: &Job<'_>, dir: &Path) -> 
         Kind::SmtUnsatCpc => smt_unsat(kernel, tb, job, dir, Format::Cpc).await,
         Kind::SatDrat => sat_drat(kernel, tb, job, dir).await,
         Kind::TlaTlc | Kind::TlaApalache => tla(kernel, tb, job, dir).await,
-        Kind::Fulfil => return Outcome::new(Verdict::Inconclusive, format!("{} is not a formal kernel", kernel.name())),
+        Kind::Fulfil | Kind::SandboxWasi => return Outcome::new(Verdict::Inconclusive, format!("{} is not a formal kernel", kernel.name())),
     };
     r.unwrap_or_else(|e| e)
 }

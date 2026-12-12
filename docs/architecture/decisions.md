@@ -2429,7 +2429,36 @@ Instead the two implementations are held to one set of vectors: 45 cases in `pol
 pack's passing proof and its failure modes. Both the node's Wasm (`tests/policy.rs`) and the exchange's rules
 (`FulfilVectorsTest`) must give the same answer on every case.
 
-**Open.** Tier 1 and Tier 3: the cluster check. Tiers 2 and 4 and the spec compiler.
+**As built (2026-12-12): Tier 2, sealed sandbox.** Kernel `sandbox-wasi`. The artifact is a WebAssembly module for
+WASI preview 1 (a command exporting `_start`), run by Wasmtime 50.0.4 inside the node. Each test case is
+`{input, output}` text: the input is the whole of stdin, and stdout must equal the output exactly, with exit status 0.
+Each case gets a fresh instance and nothing but stdin and stdout: no arguments, environment, files or sockets, and stderr
+is discarded. Clocks are fixed at the epoch and "random" bytes are a fixed sequence. The engine runs without threads,
+with NaNs canonicalised and relaxed SIMD deterministic, so every node gives the same result. Limits apply per case:
+fuel (2·10⁹), WASI calls (10⁶; fuel counts only Wasm instructions, so a loop on host calls is stopped by count, not by
+the clock), memory (256 MiB) and stdout (1 MiB). The kernel's description names the runtime and every limit, so its
+digest changes when any of them does.
+The buyer's pinned problem carries `public_tests` and the sealed `holdout`. The holdout is the cases as JSON, sealed with
+AES-256-GCM with the task id as additional data. Its key is wrapped with RSA-OAEP-256 to `verifier-holdout`, a key
+created inside the node's own security module (`hsm-verifier`); only the node may unwrap with it (waypoint rule), and the
+exchange publishes its public half at `GET /v1/tasks/holdout-key`. The node checks `ciphertext_digest`, unwraps the key
+through the module, opens the holdout, and checks the cases against `plaintext_merkle_root` (RFC 6962: leaf
+`SHA-256(0x00 ‖ JCS(case))`, node `SHA-256(0x01 ‖ left ‖ right)`).
+Verdicts: a pin that does not match, or a holdout that does not open, is the buyer's defect (inconclusive). A key the
+module will not unwrap gives no verdict at all, because the module's answer does not say whose fault it is. An invalid
+module, a missing import, a trap, a non-zero exit, exhausted fuel or WASI calls, too much output, or a wrong answer is
+the provider's (counterexample). Neither the reasons nor the evidence ever contain a holdout case: a failing case is
+named by its position and leaf hash, which the buyer can match against its own copy. The evidence bundle adds the
+test summary and a CycloneDX 1.6 record of the module (its SHA-256 and the WASI functions it imports).
+
+*Deviations from the decision text.* (1) The wrapped key travels inside the pinned problem rather than in
+`SubmitRequest.holdout_key_wrapped`, so the TaskSpec binds it; the node refuses a non-empty field. (2) The record of the
+artifact is written by the node, not by Syft. Syft catalogues packages from an image or a file tree, and a single Wasm
+binary carries no package metadata for it to read. The verifier image's own SBOM is still Syft's, attested in CI.
+(3) There is no build step: the provider submits the compiled module, so the "build log" is the compilation result
+(an invalid module is a counterexample). Building from source would need the toolchain inside the node and is not done.
+
+**Open.** Tier 1, Tier 2 and Tier 3: the cluster check. Tier 4 and the spec compiler.
 
 ## ADR-038 — The delegation front door: do it ourselves, else draft a TaskSpec for the market (owner 2026-12-06)
 **Context.** The owner's aim is a truly agentic delegation platform: a customer asks DIFME to do something for them.

@@ -19,6 +19,19 @@ pub struct Spec {
     pub problem_digest: Option<String>,
     /// Tier 3: the policy module the buyer pinned (`sha256:<hex>` of `policy.wasm`), when it pins one.
     pub policy_wasm_digest: Option<String>,
+    /// Tier 2: `sha256:<hex>` of the JCS of the problem's public tests.
+    pub public_tests_digest: Option<String>,
+    /// Tier 2: what the sealed holdout must be.
+    pub holdout: Option<Holdout>,
+}
+
+/// `verification.holdout`: the sealed bytes' digest and the Merkle root of the cases inside.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Holdout {
+    /// `sha256:<hex>` of the sealed bytes (nonce, ciphertext, tag).
+    pub ciphertext_digest: String,
+    /// base64url RFC 6962 root over the cases.
+    pub plaintext_merkle_root: String,
 }
 
 pub fn parse(bytes: &[u8]) -> Result<Spec, String> {
@@ -47,7 +60,20 @@ pub fn parse(bytes: &[u8]) -> Result<Spec, String> {
         None => None,
         Some(d) => Some(d.as_str().filter(|d| is_digest(d)).ok_or("verification.policy_wasm_digest: sha256:<hex>")?.to_string()),
     };
-    Ok(Spec { task_id, digest: b64_sha256(bytes), tier, kernel_digest, formal_constraints, problem_digest, policy_wasm_digest })
+    let public_tests_digest = match ver.get("public_tests_digest") {
+        None => None,
+        Some(d) => Some(d.as_str().filter(|d| is_digest(d)).ok_or("verification.public_tests_digest: sha256:<hex>")?.to_string()),
+    };
+    let holdout = match ver.get("holdout") {
+        None => None,
+        Some(h) => {
+            let o = h.as_object().filter(|o| o.len() == 2).ok_or("verification.holdout: exactly {ciphertext_digest, plaintext_merkle_root}")?;
+            let ciphertext_digest = o.get("ciphertext_digest").and_then(Value::as_str).filter(|d| is_digest(d)).ok_or("verification.holdout.ciphertext_digest: sha256:<hex>")?;
+            let root = o.get("plaintext_merkle_root").and_then(Value::as_str).filter(|d| is_b64_sha256(d)).ok_or("verification.holdout.plaintext_merkle_root: base64url sha256")?;
+            Some(Holdout { ciphertext_digest: ciphertext_digest.to_string(), plaintext_merkle_root: root.to_string() })
+        }
+    };
+    Ok(Spec { task_id, digest: b64_sha256(bytes), tier, kernel_digest, formal_constraints, problem_digest, policy_wasm_digest, public_tests_digest, holdout })
 }
 
 pub fn b64_sha256(bytes: &[u8]) -> String {
@@ -104,6 +130,12 @@ mod tests {
         let w = format!("sha256:{}", "c".repeat(64));
         assert_eq!(parse(&spec(json!({"tier": 3, "kernel_digest": k, "policy_wasm_digest": w}))).unwrap().policy_wasm_digest.as_deref(), Some(w.as_str()));
         assert!(parse(&spec(json!({"tier": 3, "kernel_digest": k, "policy_wasm_digest": "A".repeat(43)}))).is_err());
+        let h = json!({"ciphertext_digest": w, "plaintext_merkle_root": "B".repeat(43)});
+        let s = parse(&spec(json!({"tier": 2, "kernel_digest": k, "public_tests_digest": w, "holdout": h}))).unwrap();
+        assert_eq!(s.public_tests_digest.as_deref(), Some(w.as_str()));
+        assert_eq!(s.holdout, Some(Holdout { ciphertext_digest: w.clone(), plaintext_merkle_root: "B".repeat(43) }));
+        assert!(parse(&spec(json!({"tier": 2, "kernel_digest": k, "holdout": {"ciphertext_digest": w}}))).is_err());
+        assert!(parse(&spec(json!({"tier": 2, "kernel_digest": k, "holdout": {"ciphertext_digest": w, "plaintext_merkle_root": w}}))).is_err());
     }
 
     #[test]

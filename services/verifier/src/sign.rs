@@ -1,7 +1,8 @@
 //! Signatures made inside the security module (the emulated TEE). The verifier never holds a private key: it names
 //! a key by label, sends the bytes to be signed and gets back an ES256 signature (raw `r‖s`, 64 bytes), and reads
 //! the key's certificate to put in its JWS headers. The keys are created inside the module at bootstrap and
-//! released to it only by the key broker after attestation (ADR-026/031), as for every other DIFME signer.
+//! released to it only by the key broker after attestation (ADR-026/031), as for every other DIFME signer. The same
+//! holds for the Tier 2 holdout key: buyers wrap it to the module's RSA encryption key, and only the module unwraps it.
 
 use std::future::Future;
 
@@ -10,9 +11,12 @@ pub trait Signer: Send + Sync + 'static {
     fn sign_es256(&self, key: &str, data: &[u8]) -> impl Future<Output = Result<Vec<u8>, String>> + Send;
     /// The key's X.509 certificate, DER in standard base64 (an `x5c` entry).
     fn certificate(&self, key: &str) -> impl Future<Output = Result<String, String>> + Send;
+    /// RSA-OAEP with SHA-256 and MGF1-SHA-256 (JWE `RSA-OAEP-256`): unwraps `data` with the module's encryption key.
+    fn decrypt_rsa_oaep(&self, key: &str, data: &[u8]) -> impl Future<Output = Result<Vec<u8>, String>> + Send;
 }
 
-/// The security module's HTTP API: `POST /v1/sign/es256 {"key","data":hex}` and `GET /v1/certs/<label>`.
+/// The security module's HTTP API: `POST /v1/sign/es256 {"key","data":hex}`, `POST /v1/rsa/decrypt {"key","data":hex}`
+/// and `GET /v1/certs/<label>`.
 pub struct HsmSigner {
     base: String,
     http: reqwest::Client,
@@ -58,6 +62,12 @@ impl Signer for HsmSigner {
         let cert = self.field(self.http.get(format!("{}/v1/certs/{key}", self.base)), "x5c").await?;
         // the module may wrap the base64; an x5c entry must not be
         Ok(cert.split_whitespace().collect())
+    }
+
+    async fn decrypt_rsa_oaep(&self, key: &str, data: &[u8]) -> Result<Vec<u8>, String> {
+        let body = serde_json::json!({"key": key, "data": crate::kernels::hex(data)}).to_string();
+        let req = self.http.post(format!("{}/v1/rsa/decrypt", self.base)).header("content-type", "application/json").body(body);
+        unhex(&self.field(req, "data").await?)
     }
 }
 

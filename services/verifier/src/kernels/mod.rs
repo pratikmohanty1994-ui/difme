@@ -10,6 +10,7 @@
 
 pub mod formal;
 pub mod policy;
+pub mod sandbox;
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -39,6 +40,8 @@ pub struct Outcome {
     pub verdict: Verdict,
     pub reason: String,
     pub checker: Option<CheckerReport>,
+    /// What else the kernel puts in the evidence bundle (Tier 2: the test summary and the artifact's SBOM).
+    pub details: Option<Value>,
 }
 
 #[derive(Debug, Clone)]
@@ -50,7 +53,7 @@ pub struct CheckerReport {
 
 impl Outcome {
     pub fn new(verdict: Verdict, reason: impl Into<String>) -> Self {
-        Outcome { verdict, reason: reason.into(), checker: None }
+        Outcome { verdict, reason: reason.into(), checker: None, details: None }
     }
     fn with(mut self, run: &crate::tools::Run) -> Self {
         let out = run.output();
@@ -70,6 +73,8 @@ pub struct Job<'a> {
     pub problem: Option<&'a Value>,
     /// The provider's artifact (a JSON document whose `kind` names this kernel).
     pub artifact: &'a Value,
+    /// Tier 2: the TaskSpec's test pins and the unwrapped holdout key.
+    pub sealed: Option<sandbox::Sealed<'a>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,6 +94,8 @@ pub enum Kind {
     /// Tier 3: a vertical's fulfilment rules, an OPA policy compiled to Wasm and run in Wasmtime, over attestations
     /// whose signatures the node checks against the issuer keys the buyer pinned. One kernel per pack entrypoint.
     Fulfil,
+    /// Tier 2: the provider's WASI preview 1 module run in Wasmtime against the buyer's public and sealed tests.
+    SandboxWasi,
 }
 
 impl Kind {
@@ -104,6 +111,7 @@ impl Kind {
             Kind::TlaTlc => "tla-tlc",
             Kind::TlaApalache => "tla-apalache",
             Kind::Fulfil => "fulfil",
+            Kind::SandboxWasi => "sandbox-wasi",
         }
     }
 
@@ -111,13 +119,14 @@ impl Kind {
     pub fn tier(self) -> u8 {
         match self {
             Kind::Fulfil => 3,
+            Kind::SandboxWasi => 2,
             _ => 1,
         }
     }
 
     /// Whether a TaskSpec using this kernel must pin a problem (`verification.problem_digest`).
     pub fn needs_problem(self) -> bool {
-        matches!(self, Kind::SatDrat | Kind::TlaTlc | Kind::TlaApalache | Kind::Fulfil)
+        matches!(self, Kind::SatDrat | Kind::TlaTlc | Kind::TlaApalache | Kind::Fulfil | Kind::SandboxWasi)
     }
 }
 
@@ -196,6 +205,8 @@ impl Toolbox {
                 let wasm = self.policy.as_ref()?.join("policy.wasm");
                 (wasm.clone(), vec![("policy.wasm".to_string(), wasm)])
             }
+            // in-process: the runtime and limits are in its description, not in files
+            Kind::SandboxWasi => (PathBuf::new(), Vec::new()),
         };
         Some((program, pinned))
     }
@@ -265,17 +276,19 @@ pub fn kernels(tb: &Toolbox) -> std::io::Result<Vec<Kernel>> {
     let mut out = Vec::new();
     for kind in Kind::FORMAL {
         let Some((program, pinned)) = tb.tool(kind) else { continue };
-        out.push(kernel(kind, kind.name().to_string(), None, program, &pinned)?);
+        out.push(kernel(kind, kind.name().to_string(), None, program, &pinned, None)?);
     }
     if let Some((program, pinned)) = tb.tool(Kind::Fulfil) {
         for (pack, entrypoint) in policy::entrypoints(tb.policy.as_ref().expect("tool exists only with a policy"))? {
-            out.push(kernel(Kind::Fulfil, format!("fulfil-{pack}"), Some(entrypoint), program.clone(), &pinned)?);
+            out.push(kernel(Kind::Fulfil, format!("fulfil-{pack}"), Some(entrypoint), program.clone(), &pinned, None)?);
         }
     }
+    let (program, pinned) = tb.tool(Kind::SandboxWasi).expect("always present");
+    out.push(kernel(Kind::SandboxWasi, Kind::SandboxWasi.name().to_string(), None, program, &pinned, Some(sandbox::description()))?);
     Ok(out)
 }
 
-fn kernel(kind: Kind, name: String, entrypoint: Option<String>, program: PathBuf, pinned: &[(String, PathBuf)]) -> std::io::Result<Kernel> {
+fn kernel(kind: Kind, name: String, entrypoint: Option<String>, program: PathBuf, pinned: &[(String, PathBuf)], extra: Option<Value>) -> std::io::Result<Kernel> {
     let mut files = serde_json::Map::new();
     for (role, p) in pinned {
         files.insert(role.clone(), Value::String(sha256_file(p).map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", p.display())))?));
@@ -288,6 +301,11 @@ fn kernel(kind: Kind, name: String, entrypoint: Option<String>, program: PathBuf
     });
     if let Some(e) = &entrypoint {
         description["entrypoint"] = json!(e);
+    }
+    if let Some(Value::Object(extra)) = extra {
+        for (k, v) in extra {
+            description[k.as_str()] = v;
+        }
     }
     let jcs = crate::jcs::canonical(&description).expect("integers and strings only");
     let digest = format!("sha256:{}", hex(&Sha256::digest(jcs.as_bytes())));
@@ -305,6 +323,7 @@ pub async fn check(kernel: &Kernel, tb: &Toolbox, job: &Job<'_>, dir: &Path) -> 
     }
     match kernel.kind {
         Kind::Fulfil => policy::check(kernel, tb, job).await,
+        Kind::SandboxWasi => sandbox::check(tb, job).await,
         _ => formal::check(kernel, tb, job, dir).await,
     }
 }

@@ -28,7 +28,7 @@ fn kernel(kind: Kind) -> Option<(Toolbox, Kernel)> {
 
 async fn verdict(tb: &Toolbox, k: &Kernel, constraints: &[String], problem: Option<&Value>, artifact: Value) -> (Verdict, String) {
     let dir = tempfile::tempdir().unwrap();
-    let o = kernels::check(k, tb, &Job { constraints, problem, artifact: &artifact }, dir.path()).await;
+    let o = kernels::check(k, tb, &Job { constraints, problem, artifact: &artifact, sealed: None }, dir.path()).await;
     (o.verdict, o.reason)
 }
 

@@ -2,7 +2,8 @@
 //! receipt, and the hand-off of the receipt to the exchange. The node has no escrow access of any kind: all it can
 //! do to a task is deliver a signed receipt, which the exchange appraises before anything moves.
 
-use crate::kernels::{self, Job, Kernel, Outcome, Toolbox, Verdict};
+use crate::kernels::sandbox::Sealed;
+use crate::kernels::{self, Job, Kernel, Kind, Outcome, Toolbox, Verdict};
 use crate::receipt::{self, Keys, Node};
 use crate::sign::Signer;
 use crate::spec::{self, Spec};
@@ -32,6 +33,8 @@ pub const MAX_ARTIFACT: usize = 8 << 20;
 pub struct Config {
     pub spiffe_id: String,
     pub keys: Keys,
+    /// The security module's RSA encryption key Tier 2 holdout keys are wrapped to.
+    pub holdout_key: String,
     pub image_digest: Option<String>,
     /// exchange-svc base URL; receipts are POSTed to `{exchange}/v1/tasks/{task_id}/receipts`
     pub exchange: Option<String>,
@@ -50,6 +53,7 @@ impl Config {
                 receipt: var("VERIFIER_RECEIPT_KEY").unwrap_or_else(|| "verifier-receipt".into()),
                 eat: var("VERIFIER_EAT_KEY").unwrap_or_else(|| "verifier-eat".into()),
             },
+            holdout_key: var("VERIFIER_HOLDOUT_KEY").unwrap_or_else(|| "verifier-holdout".into()),
             image_digest: var("VERIFIER_IMAGE_DIGEST"),
             exchange: var("VERIFIER_EXCHANGE_URL").map(|u| u.trim_end_matches('/').to_string()),
             artifact_hosts: var("VERIFIER_ARTIFACT_HOSTS").map(|v| v.split(',').map(|h| h.trim().to_string()).filter(|h| !h.is_empty()).collect()).unwrap_or_default(),
@@ -204,9 +208,33 @@ impl<S: Signer> Verifier<S> {
                 _ => return Ok(Outcome::new(Verdict::Counterexample, "artifact.problem is not the problem the TaskSpec pins")),
             },
         };
+        let key = match (kernel.kind, problem.and_then(|p| p.get("holdout"))) {
+            (Kind::SandboxWasi, Some(h)) => match self.holdout_key(h).await? {
+                Ok(k) => Some(k),
+                Err(e) => return Ok(Outcome::new(Verdict::Inconclusive, format!("problem: {e}"))),
+            },
+            _ => None,
+        };
+        let sealed = (kernel.kind == Kind::SandboxWasi).then(|| Sealed {
+            task_id: &spec.task_id,
+            public_tests_digest: spec.public_tests_digest.as_deref(),
+            holdout: spec.holdout.as_ref(),
+            key: key.as_ref(),
+        });
         let dir = tempfile::Builder::new().prefix("job-").tempdir_in(&self.inner.cfg.work_dir).map_err(|e| format!("scratch directory: {e}"))?;
-        let job = Job { constraints: &spec.formal_constraints, problem, artifact: &artifact };
+        let job = Job { constraints: &spec.formal_constraints, problem, artifact: &artifact, sealed };
         Ok(kernels::check(kernel, &self.inner.toolbox, &job, dir.path()).await)
+    }
+
+    /// The holdout's AES-256 key, unwrapped by the security module. The outer `Err` is no verdict at all (the module
+    /// could not unwrap it, which may be the module's fault as much as the buyer's); the inner one is the buyer's
+    /// defect (inconclusive).
+    async fn holdout_key(&self, holdout: &Value) -> Result<Result<[u8; 32], String>, String> {
+        let Some(wrapped) = holdout.get("wrapped_key").and_then(Value::as_str).and_then(|w| STANDARD.decode(w).ok()) else {
+            return Ok(Err("holdout.wrapped_key: base64".into()));
+        };
+        let key = self.inner.signer.decrypt_rsa_oaep(&self.inner.cfg.holdout_key, &wrapped).await.map_err(|e| format!("holdout key not unwrapped: {e}"))?;
+        Ok(<[u8; 32]>::try_from(key.as_slice()).map_err(|_| format!("holdout.wrapped_key holds {} bytes, not an AES-256 key", key.len())))
     }
 
     async fn run(self, id: String, spec: Spec, kernel: Kernel, artifact_digest: String, artifact_uri: String, nonce: Vec<u8>) {
@@ -259,6 +287,10 @@ impl<S: Signer> Verifier<S> {
             "reason": o.reason,
             "checker": checker,
         });
+        let mut evidence = evidence;
+        if let Some(d) = &o.details {
+            evidence["details"] = d.clone();
+        }
         let (evidence_uri, evidence_digest) = receipt::data_uri(&evidence)?;
         let iat = now_ms() / 1000;
         let mut r = Map::new();
@@ -383,8 +415,10 @@ impl<S: Signer> VerifierService for Verifier<S> {
                 return Err(Status::invalid_argument(format!("kernel {} does not run the policy module the TaskSpec pins", kernel.name())));
             }
         }
-        if spec.tier < 2 && !r.holdout_key_wrapped.is_empty() {
-            return Err(Status::invalid_argument("holdout_key_wrapped is for Tier 2 and above"));
+        // the TaskSpec binds the problem, and the wrapped key travels in it (problem.holdout.wrapped_key); a key on
+        // the side would be one the buyer never committed to
+        if !r.holdout_key_wrapped.is_empty() {
+            return Err(Status::invalid_argument("holdout_key_wrapped: unused; the wrapped key travels in the pinned problem (holdout.wrapped_key)"));
         }
         let id = uuid::Uuid::now_v7().to_string();
         {

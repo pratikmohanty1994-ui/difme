@@ -20,13 +20,17 @@
         "tier": { "enum": [1, 2, 3, 4] },
         "kernel_digest": { "$ref": "defs.v1.json#/$defs/digest", "description": "the verifier kernel the receipt must name (NoSettlementWithoutAffirmedReceipt)" },
         "policy_wasm_digest": { "$ref": "defs.v1.json#/$defs/digest", "description": "Tier 3: SHA-256 of the policy.wasm the kernel must run; the node refuses the run otherwise" },
-        "public_tests_digest": { "$ref": "defs.v1.json#/$defs/digest" },
+        "public_tests_digest": { "$ref": "defs.v1.json#/$defs/digest", "description": "Tier 2: SHA-256 of the JCS of the problem's public_tests" },
         "holdout": {
           "type": "object", "required": ["ciphertext_digest", "plaintext_merkle_root"], "additionalProperties": false,
-          "properties": { "ciphertext_digest": { "$ref": "defs.v1.json#/$defs/digest" }, "plaintext_merkle_root": { "$ref": "defs.v1.json#/$defs/sha256" } }
+          "description": "Tier 2: the sealed holdout tests (AES-256-GCM, additional data the task id; key wrapped with RSA-OAEP-256 to GET /v1/tasks/holdout-key)",
+          "properties": {
+            "ciphertext_digest": { "$ref": "defs.v1.json#/$defs/digest", "description": "SHA-256 of the sealed bytes: 12-byte nonce, ciphertext, 16-byte tag" },
+            "plaintext_merkle_root": { "$ref": "defs.v1.json#/$defs/sha256", "description": "RFC 6962 tree over the cases: leaf SHA-256(0x00 || JCS(case)), node SHA-256(0x01 || left || right)" }
+          }
         },
         "formal_constraints": { "type": "array", "items": { "type": "string" }, "description": "SMT-LIB2 assertions agreed by the translators (Tier 1)" },
-        "problem_digest": { "$ref": "defs.v1.json#/$defs/sha256", "description": "base64url SHA-256 of the JCS of the problem the artifact answers when it is not formal_constraints. Tier 1: a DIMACS CNF string, or {module, cfg, length?} for TLA+. Tier 3: {auction_id, provider, principal_minor, spec, keys} (the request's terms and the attestation issuers' Ed25519 keys)" },
+        "problem_digest": { "$ref": "defs.v1.json#/$defs/sha256", "description": "base64url SHA-256 of the JCS of the problem the artifact answers when it is not formal_constraints. Tier 1: a DIMACS CNF string, or {module, cfg, length?} for TLA+. Tier 2: {public_tests?, holdout?: {ciphertext, wrapped_key}}, each case {input, output}. Tier 3: {auction_id, provider, principal_minor, spec, keys} (the request's terms and the attestation issuers' Ed25519 keys)" },
         "challenge_window_s": { "type": "integer", "minimum": 0, "description": "Tier 4 bonded challenge window" }
       }
     },

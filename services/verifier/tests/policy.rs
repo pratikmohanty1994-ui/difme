@@ -70,7 +70,7 @@ fn pnr(k: &SigningKey, issuer: &str, auction: i64, at: i64, fare: i64) -> Value 
 
 async fn verdict(tb: &Toolbox, k: &Kernel, problem: Option<&Value>, artifact: Value) -> (Verdict, String) {
     let dir = tempfile::tempdir().unwrap();
-    let o = kernels::check(k, tb, &Job { constraints: &[], problem, artifact: &artifact }, dir.path()).await;
+    let o = kernels::check(k, tb, &Job { constraints: &[], problem, artifact: &artifact, sealed: None }, dir.path()).await;
     (o.verdict, o.reason)
 }
 

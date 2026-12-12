@@ -182,6 +182,8 @@ public class Exchange {
     @ConfigProperty(name = "difme.tasks.verifier.security-module", defaultValue = "http://hsm-verifier.verifier.svc:8700") String taskVerifierModule;
     @ConfigProperty(name = "difme.tasks.verifier.receipt-key", defaultValue = "verifier-receipt") String taskVerifierReceiptKey;
     @ConfigProperty(name = "difme.tasks.verifier.eat-key", defaultValue = "verifier-eat") String taskVerifierEatKey;
+    /** Tier 2: the node's RSA encryption key buyers wrap their holdout keys to, published at GET /v1/tasks/holdout-key. */
+    @ConfigProperty(name = "difme.tasks.verifier.holdout-key", defaultValue = "verifier-holdout") String taskVerifierHoldoutKey;
     /** Reference kernel digests (sha256:<hex>); unset takes any kernel the TaskSpec pins. */
     @ConfigProperty(name = "difme.tasks.verifier.kernels") java.util.Optional<List<String>> taskVerifierKernels;
     /** Reference image digest of the node, matched against the EAT's image claim; unset does not pin one. */
@@ -189,6 +191,7 @@ public class Exchange {
     @io.quarkus.grpc.GrpcClient("verifier") dev.difme.grpc.verifier.v1.VerifierServiceGrpc.VerifierServiceBlockingStub verifierStub;
     private dev.difme.exchange.svc.task.Registries registries;
     private volatile dev.difme.exchange.svc.task.VerifierDispatch verifierDispatch;
+    private volatile dev.difme.exchange.svc.task.HoldoutKey holdoutKey;
     private dev.difme.exchange.svc.task.TaskEvents taskEvents;
     @Inject MeterRegistry metrics;
     @Inject dev.difme.exchange.svc.fix.FixCredentials fixCredentials;
@@ -1544,6 +1547,11 @@ public class Exchange {
     }
 
     /** The TaskSpec job machine (ADR-036). */
+    /** The verifier node's holdout key for buyers, or null without a verifier node. */
+    public dev.difme.exchange.svc.task.HoldoutKey holdoutKey() {
+        return holdoutKey;
+    }
+
     public dev.difme.exchange.svc.task.TaskMarket tasks() {
         return tasks;
     }
@@ -1571,6 +1579,8 @@ public class Exchange {
                 hooks, rep, System::currentTimeMillis, taskBidWindowMs);
         verifierDispatch = taskVerifierEnabled
                 ? new dev.difme.exchange.svc.task.VerifierDispatch(tasks, new dev.difme.exchange.svc.task.GrpcVerifierPort(verifierStub)) : null;
+        holdoutKey = taskVerifierEnabled ? new dev.difme.exchange.svc.task.HoldoutKey(
+                dev.difme.exchange.svc.task.HoldoutKey.securityModule(taskVerifierModule), taskVerifierHoldoutKey, System::currentTimeMillis) : null;
         java.util.List<dev.difme.exchange.svc.task.TaskEvents.Pending> unsent = new java.util.ArrayList<>();
         if (store.enabled()) {
             try {

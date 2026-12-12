@@ -51,7 +51,7 @@ message SubmitRequest {
   string artifact_digest = 3;         // sha256:<hex>
   string artifact_uri = 4;            // OCI or object-store reference, fetched by the node
   bytes nonce = 5;                    // from Challenge
-  bytes holdout_key_wrapped = 6;      // wrapped to the node's attested key; empty below Tier 2
+  bytes holdout_key_wrapped = 6;      // must be empty: the wrapped key travels in the pinned problem (holdout.wrapped_key), so the TaskSpec binds it
 }
 message SubmitResponse { string verification_id = 1; State state = 2; }
 

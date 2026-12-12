@@ -55,9 +55,10 @@ spec:
     - from: [{ source: { principals: ["difme.local/ns/core-platform/sa/exchange-svc"] } }]
       to: [{ operation: { ports: ["8443"] } }]
 ---
-# hsm-verifier: the node's own security module (ADR-026/031). Its two ES256 keys are generated inside it on first start
-# and stored create-only, released afterwards only to this module's attested measurement (svn 13): verifier-receipt
-# (receipt JWS) and verifier-eat (the node's EAT).
+# hsm-verifier: the node's own security module (ADR-026/031). Its keys are generated inside it on first start and stored
+# create-only, released afterwards only to this module's attested measurement (svn 13): verifier-receipt (receipt JWS)
+# and verifier-eat (the node's EAT), both ES256, and verifier-holdout (RSA-OAEP-256), which Tier 2 buyers wrap the keys
+# of their sealed holdout tests to; only the node may unwrap with it.
 apiVersion: v1
 kind: ServiceAccount
 metadata: { name: hsm-verifier }
@@ -84,7 +85,7 @@ spec:
             - { name: HSM_TMPFS, value: /run/hsm }
             - { name: HSM_BOOTSTRAP_OPENBAO, value: "http://openbao.security.svc:8200" }
             - { name: HSM_BOOTSTRAP_ROLE, value: "hsm-verifier-bootstrap" }
-            - { name: HSM_BOOTSTRAP_KEYS, value: "verifier-receipt=EC;verifier-eat=EC" }
+            - { name: HSM_BOOTSTRAP_KEYS, value: "verifier-receipt=EC;verifier-eat=EC;verifier-holdout=RSA-ENC" }
             - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70 -XX:+DisableAttachMechanism -XX:-CreateCoredumpOnCrash" }
           ports: [{ name: http, containerPort: 8700 }]
           readinessProbe: { httpGet: { path: /healthz, port: 8700 }, periodSeconds: 10 }
@@ -116,11 +117,12 @@ spec:
   rules:
     - from: [{ source: { principals: ["difme.local/ns/verifier/sa/verifier"] } }]
       to:
-        - operation: { methods: ["POST"], paths: ["/v1/sign/es256"] }
+        - operation: { methods: ["POST"], paths: ["/v1/sign/es256", "/v1/rsa/decrypt"] }
         - operation: { methods: ["GET"], paths: ["/v1/certs/verifier-receipt", "/v1/certs/verifier-eat"] }
-    # the exchange appraises receipts against the certificates the module publishes (public keys only)
+    # the exchange appraises receipts against the certificates the module publishes, and relays the holdout key to
+    # buyers (GET /v1/tasks/holdout-key): public keys only
     - from: [{ source: { principals: ["difme.local/ns/core-platform/sa/exchange-svc"] } }]
-      to: [{ operation: { methods: ["GET"], paths: ["/v1/certs/verifier-receipt", "/v1/certs/verifier-eat"] } }]
+      to: [{ operation: { methods: ["GET"], paths: ["/v1/certs/verifier-receipt", "/v1/certs/verifier-eat", "/v1/certs/verifier-holdout"] } }]
 ---
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy

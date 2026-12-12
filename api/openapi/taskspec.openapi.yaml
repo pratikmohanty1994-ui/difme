@@ -30,6 +30,18 @@ paths:
         "201": { description: Opened, content: { application/json: { schema: { $ref: "#/components/schemas/TaskView" } } } }
         "409": { $ref: "#/components/responses/IdempotencyConflict" }
         "422": { $ref: "#/components/responses/Problem" }
+  /v1/tasks/holdout-key:
+    get:
+      tags: [tasks]
+      operationId: getHoldoutKey
+      description: >-
+        Tier 2 (ADR-037): the verifier node's RSA encryption key. A buyer seals its hidden tests with a fresh
+        AES-256-GCM key (additional data: the task id) and wraps that key to this one with RSA-OAEP-256; the wrapped key
+        travels in the pinned problem (holdout.wrapped_key). The private half exists only in the node's security module.
+      security: [{ oauth2: [tasks:read] }]
+      responses:
+        "200": { description: The key, content: { application/json: { schema: { $ref: "#/components/schemas/HoldoutKey" } } } }
+        "503": { $ref: "#/components/responses/Problem" }
   /v1/tasks/{taskId}:
     get:
       tags: [tasks]
@@ -245,6 +257,25 @@ components:
       properties:
         commitment: { type: string, description: "base64url SHA-256 of JCS({fee_minor, bond_minor, salt})" }
         provider: { type: string }
+    HoldoutKey:
+      type: object
+      required: [kid, alg, spki, jwk]
+      additionalProperties: false
+      properties:
+        kid: { type: string, description: the key's label in the node's security module }
+        alg: { type: string, enum: [RSA-OAEP-256] }
+        spki: { type: string, contentEncoding: base64, description: X.509 SubjectPublicKeyInfo, DER }
+        jwk:
+          type: object
+          required: [kty, kid, use, alg, n, e]
+          additionalProperties: false
+          properties:
+            kty: { type: string, enum: [RSA] }
+            kid: { type: string }
+            use: { type: string, enum: [enc] }
+            alg: { type: string, enum: [RSA-OAEP-256] }
+            n: { type: string, description: base64url modulus }
+            e: { type: string, description: base64url exponent }
     TaskView:
       type: object
       required: [task_id, state, spec_digest, max_fee_minor, collateral_bond_minor, expires_at]

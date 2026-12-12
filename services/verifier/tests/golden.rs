@@ -20,6 +20,9 @@ impl Signer for TestSigner {
     async fn certificate(&self, _key: &str) -> Result<String, String> {
         Ok(STANDARD.encode(b"test certificate"))
     }
+    async fn decrypt_rsa_oaep(&self, _key: &str, _data: &[u8]) -> Result<Vec<u8>, String> {
+        Err("no encryption key here".into())
+    }
 }
 
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/receipt.golden.json");

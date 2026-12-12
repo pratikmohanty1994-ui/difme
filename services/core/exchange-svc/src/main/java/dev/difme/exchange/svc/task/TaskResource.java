@@ -53,6 +53,17 @@ public class TaskResource {
         });
     }
 
+    /** Tier 2: the key a buyer wraps its holdout key to (ADR-037); public, so no caller identity is needed. */
+    @GET
+    @Path("/holdout-key")
+    public Response holdoutKey() {
+        return run(() -> {
+            HoldoutKey k = exchange.holdoutKey();
+            if (k == null) throw new TaskMarket.Refused(503, "no verifier node is configured");
+            return Response.ok(k.get()).header("Cache-Control", "max-age=300").build();
+        });
+    }
+
     @GET
     @Path("/{id}")
     public Response get(@PathParam("id") String id) {
