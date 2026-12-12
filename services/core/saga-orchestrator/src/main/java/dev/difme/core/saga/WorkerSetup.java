@@ -77,6 +77,11 @@ public class WorkerSetup {
         // KYC routes (ADR-035): account opening with V-CIP / OTP e-KYC caps / non-face-to-face EDD
         factory.newWorker(dev.difme.core.common.process.KycOnboardingWorkflow.TASK_QUEUE)
                 .registerWorkflowImplementationTypes(dev.difme.core.saga.kyc.KycOnboardingWorkflowImpl.class);
+        // ADR-037 Tier 4 (schema and saga only): the saga runs; its activities fail visibly until they are wired
+        factory.newWorker(dev.difme.core.common.process.PhysicalVerificationWorkflow.TASK_QUEUE)
+                .registerWorkflowImplementationTypes(dev.difme.core.saga.verification.PhysicalVerificationWorkflowImpl.class);
+        factory.newWorker(dev.difme.core.common.process.PhysicalVerificationActivities.TASK_QUEUE)
+                .registerActivitiesImplementations(new dev.difme.core.saga.verification.UnwiredPhysicalActivities());
         String kafkaBootstrap = env.get("KAFKA_BOOTSTRAP");
         java.util.function.Consumer<java.util.Map<String, Object>> stepUps = kafkaBootstrap == null || kafkaBootstrap.isBlank()
                 ? dev.difme.core.saga.kyc.KycActivitiesImpl::log

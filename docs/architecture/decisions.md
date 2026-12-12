@@ -2458,7 +2458,24 @@ binary carries no package metadata for it to read. The verifier image's own SBOM
 (3) There is no build step: the provider submits the compiled module, so the "build log" is the compilation result
 (an invalid module is a counterexample). Building from source would need the toolchain inside the node and is not done.
 
-**Open.** Tier 1, Tier 2 and Tier 3: the cluster check. Tier 4 and the spec compiler.
+**As built (2026-12-12): Tier 4, schema and saga.** As the decision says, only the schema and the saga.
+`difme.verification.physical.v1` is the provider's evidence package:
+- the tolerances, as the CAD model's digest and its toleranced features;
+- each measurement, with its instrument, the digest of the instrument's calibration certificate and the date it runs
+  out, and the instrument's or IoT gateway's signed log entry;
+- the accredited inspector's SD-JWT VC.
+Quantities are decimal strings, and a float is refused.
+
+`PhysicalVerificationWorkflow` (Temporal, `saga-orchestrator`, id `tier4-<task id>`) works on digests only. It waits
+for the evidence and the inspection until the deadline, and refunds the buyer when either is missing. Then it appraises
+them. A part out of tolerance is slashed, with the evidence as witness. A conforming part waits out the TaskSpec's
+`challenge_window_s`. The first well-formed, bonded challenge inside the window goes to an adjudicator; upheld
+counter-evidence slashes the provider, with the counter-evidence as witness, and otherwise the escrow settles. A challenge
+before the window opens or after it closes does not count. The activities behind the saga (metrology appraisal,
+adjudication, the escrow calls) are not built. The worker registers a stand-in that fails each one without retrying, so a
+Tier 4 task stops visibly instead of settling or slashing on nothing.
+
+**Open.** Tiers 1, 2 and 3: the cluster check. Tier 4: the activities behind the saga. The spec compiler.
 
 ## ADR-038 — The delegation front door: do it ourselves, else draft a TaskSpec for the market (owner 2026-12-06)
 **Context.** The owner's aim is a truly agentic delegation platform: a customer asks DIFME to do something for them.

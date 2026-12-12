@@ -1,0 +1,16 @@
+{
+  "type": "difme.verification.physical.v1",
+  "task_id": "019b1a2c-3d4e-7f00-8a00-0123456789ab",
+  "spec_digest": "q7mX2iDqgO8vC0rQyP3m1k5d9xEaP0b6y4mTt2oVw3s",
+  "tolerance": {
+    "model_digest": "sha256:9f2b6d0c3e4a5b6c7d8e9f00112233445566778899aabbccddeeff0011223344",
+    "features": [{ "id": "bore-1", "nominal": "12.000", "plus": "0.018", "minus": "0", "unit": "mm" }]
+  },
+  "measurements": [{
+    "feature_id": "bore-1",
+    "value": "12.009",
+    "instrument": { "id": "cmm-04", "calibration_digest": "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0U1v", "calibrated_until": 1798761600 },
+    "log_entry": "eyJhbGciOiJFUzI1NiJ9.eyJmZWF0dXJlIjoiYm9yZS0xIn0.c2lnbmF0dXJl"
+  }],
+  "inspection": { "inspector": "did:web:inspect.example", "credential": "eyJhbGciOiJFUzI1NiJ9.eyJ2Y3QiOiJpbnNwZWN0aW9uIn0.c2ln~" }
+}
