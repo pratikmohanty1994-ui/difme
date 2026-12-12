@@ -26,6 +26,7 @@
           "properties": { "ciphertext_digest": { "$ref": "defs.v1.json#/$defs/digest" }, "plaintext_merkle_root": { "$ref": "defs.v1.json#/$defs/sha256" } }
         },
         "formal_constraints": { "type": "array", "items": { "type": "string" }, "description": "SMT-LIB2 assertions agreed by the translators (Tier 1)" },
+        "problem_digest": { "$ref": "defs.v1.json#/$defs/sha256", "description": "Tier 1: base64url SHA-256 of the JCS of the problem the artifact answers when it is not formal_constraints (a DIMACS CNF string, or {module, cfg, length?} for TLA+)" },
         "challenge_window_s": { "type": "integer", "minimum": 0, "description": "Tier 4 bonded challenge window" }
       }
     },

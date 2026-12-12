@@ -1,0 +1,37 @@
+[package]
+name = "difme-verifier"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "ADR-036 §5 / ADR-037 verifier node: checks a provider's certificate against a TaskSpec with a pinned kernel and answers with a receipt signed in the emulated TEE and the node's EAT."
+
+[dependencies]
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "sync", "time", "signal", "process", "fs", "io-util"] }
+tonic = "0.14"
+tonic-prost = "0.14"
+prost = "0.14"
+coset = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+base64 = "0.22"
+uuid = { version = "1", features = ["v7"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+getrandom = "0.3"
+tempfile = "3"
+libc = "0.2"
+
+[build-dependencies]
+tonic-prost-build = "0.14"
+protoc-bin-vendored = "3"
+
+[dev-dependencies]
+p256 = { version = "0.13", features = ["ecdsa"] }
+tokio-stream = { version = "0.1", features = ["net"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

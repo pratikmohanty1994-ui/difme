@@ -23,7 +23,7 @@ final class TaskSpecs {
     private static final Set<String> FIELDS = Set.of("type", "task_id", "buyer", "open_mandate_id", "objective", "verification", "audit",
             "max_fee_minor", "collateral_bond_minor", "currency", "expires_at", "hooks");
     private static final Set<String> VERIFICATION = Set.of("tier", "kernel_digest", "policy_wasm_digest", "public_tests_digest", "holdout",
-            "formal_constraints", "challenge_window_s");
+            "formal_constraints", "problem_digest", "challenge_window_s");
     static final String CAVEAT = "formal checks show consistency with the encoded spec, not that the spec is complete";
 
     private TaskSpecs() {}
@@ -111,6 +111,7 @@ final class TaskSpecs {
         for (Object k : v.keySet()) if (!VERIFICATION.contains(String.valueOf(k))) throw new TaskMarket.Refused(422, "verification: unexpected field " + k);
         req(s, "verification.tier", v.get("tier") instanceof Integer t && t >= 1 && t <= 4);
         req(s, "verification.kernel_digest", v.get("kernel_digest") instanceof String d && d.matches(TaskMarket.DIGEST));
+        req(s, "verification.problem_digest", v.get("problem_digest") == null || v.get("problem_digest") instanceof String d && d.matches(TaskMarket.SHA256));
         if (s.get("hooks") != null && !(s.get("hooks") instanceof List<?> h && h.stream().allMatch(x -> TaskMarket.HOOKS.contains(String.valueOf(x)))
                 && h.size() == Set.copyOf(h).size()))
             throw new TaskMarket.Refused(422, "hooks: distinct values of reputation, compliance");

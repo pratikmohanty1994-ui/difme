@@ -1,6 +1,7 @@
 package dev.difme.exchange.svc.task;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -295,6 +296,13 @@ class TaskMarketTest {
         assertEquals(422, assertThrows(TaskMarket.Refused.class, () -> m.open(sign(oneTranslator, buyerKey.getPrivate()))).status);
         Map<String, Object> unknownHook = spec(14, List.of("reputation"));
         assertEquals(422, assertThrows(TaskMarket.Refused.class, () -> m.open(sign(unknownHook, buyerKey.getPrivate()))).status, "a hook not offered here");
+        Map<String, Object> badProblem = spec(16, null);
+        badProblem.put("verification", Map.of("tier", 1, "kernel_digest", KERNEL, "problem_digest", "sha256:" + "ab".repeat(32)));
+        assertTrue(assertThrows(TaskMarket.Refused.class, () -> m.open(sign(badProblem, buyerKey.getPrivate()))).getMessage().contains("problem_digest"),
+                "problem_digest is base64url SHA-256, as spec digests are");
+        Map<String, Object> pinnedProblem = spec(17, null);
+        pinnedProblem.put("verification", Map.of("tier", 1, "kernel_digest", KERNEL, "problem_digest", "A".repeat(43)));
+        assertNotNull(m.open(sign(pinnedProblem, buyerKey.getPrivate())));
         Map<String, Object> s = spec(15, null);
         TaskMarket.View v = m.open(sign(s, buyerKey.getPrivate()));
         assertEquals(v, m.open(sign(s, buyerKey.getPrivate())), "the same spec again is the same task");

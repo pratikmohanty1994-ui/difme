@@ -1,0 +1,17 @@
+# The Rust verifier node (ADR-036 §5, ADR-037): locked build, clippy, and the tests. Kernel tests whose checker is not
+# installed here say they were skipped; the image build (images.yml) runs all of them with every checker present.
+name: verifier
+on:
+  push: { branches: [main, "wip-*"], paths: ["services/verifier/**", "api/proto/**", ".github/workflows/verifier.yml"] }
+  pull_request: { paths: ["services/verifier/**", "api/proto/**"] }
+permissions: { contents: read }
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    defaults: { run: { working-directory: services/verifier } }
+    steps:
+      - uses: actions/checkout@v4
+      - name: cargo clippy (locked, warnings are errors)
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: cargo test (locked)
+        run: cargo test --locked

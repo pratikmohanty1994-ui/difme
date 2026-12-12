@@ -30,6 +30,7 @@ jobs:
       formio: ${{ steps.d.outputs.formio }}
       hub: ${{ steps.d.outputs.hub }}
       attestation: ${{ steps.d.outputs.attestation }}
+      verifier: ${{ steps.d.outputs.verifier }}
       feast: ${{ steps.d.outputs.feast }}
       notary: ${{ steps.d.outputs.notary }}
       fraud: ${{ steps.d.outputs.fraud }}
@@ -248,6 +249,33 @@ jobs:
     with:
       name: difme-attestation-verifier
       dockerfile: deploy/images/attestation-verifier/Dockerfile
+  verifier:
+    # ADR-037 verifier node: native Rust plus checkers built from source (Carcara, Ethos, drat-trim), so per arch on a
+    # matching runner, joined below. The build runs every kernel test with every checker present.
+    needs: changes
+    if: needs.changes.outputs.verifier == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    uses: ./.github/workflows/_image.yml
+    with:
+      name: difme-verifier
+      dockerfile: deploy/images/verifier/Dockerfile
+      platforms: linux/${{ matrix.arch }}
+      runner: ${{ matrix.runner }}
+      tag-suffix: -${{ matrix.arch }}
+      sign: false
+
+  verifier-manifest:
+    needs: [changes, verifier]
+    if: ${{ !cancelled() && needs.changes.outputs.verifier == 'true' }}
+    uses: ./.github/workflows/_manifest.yml
+    with:
+      name: difme-verifier
+
   feast:
     needs: changes
     if: needs.changes.outputs.feast == 'true'

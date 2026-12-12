@@ -2332,10 +2332,19 @@ ERC-8183 mirrors are not built (Phase 4, off by default).
      holdout to the provider or the code to the buyer before escrow clears, and emits an evidence bundle: build log,
      CycloneDX SBOM (Syft, as in CI), pass/fail summary with a counterexample witness hash, signed receipt.
    - **Tier 1, formal proof (first-class, owner 2026-12-06):** the model is a proof checker. The provider hands in a
-     certificate (a Lean 4 proof term, a Z3 unsat proof / model, a TLC run on the pinned spec) and a small trusted
-     kernel re-checks it; nothing the provider says is trusted. Lean 4 (Apache-2.0) is built in the same phase as
-     Tiers 2–3, not deferred; its image size is measured against the runner budget and, if too large, it runs as its
-     own verifier node rather than being dropped.
+     certificate and a small checker, independent of the tool that produced it, re-checks it; nothing the provider
+     says is trusted:
+     - an SMT model: evaluated by Z3 (MIT) in strict SMT-LIB mode against the TaskSpec's `formal_constraints`;
+     - an SMT unsatisfiability proof from cvc5 (BSD-3-Clause): in Alethe, checked by Carcara (Apache-2.0), or in CPC,
+       checked by Ethos (BSD-3-Clause, from the cvc5 project) against the constraints themselves. Both, because
+       cvc5's own rewrite rules are published only in CPC syntax: theory steps Carcara cannot check make the proof
+       `holey` (inconclusive), which Ethos can check;
+     - a SAT refutation in DRAT, checked by drat-trim (MIT) against the CNF the TaskSpec pins;
+     - a TLA+ module, model-checked by TLC (MIT) and bounded-checked by Apalache (Apache-2.0) against the properties
+       module and configuration the TaskSpec pins.
+     *Owner 2026-12-11: Lean 4 is dropped from Tier 1 for now* (it was listed here and in the dependencies); the other
+     open-source checkers above take its place under the same "check a certificate" rule. All of them ship in the
+     verifier image; its size is measured, and a heavier checker gets its own verifier node rather than being dropped.
    The common rule for every tier: **check a certificate, do not redo the work**. Each kernel is small, pinned by
    digest, and its verdict is reproducible by anyone holding the TaskSpec, the artifact and the kernel.
    - **Tier 4, physical oracle (schema + Temporal saga only):** CAD tolerance → signed metrology/IoT logs → accredited
@@ -2349,10 +2358,29 @@ ERC-8183 mirrors are not built (Phase 4, off by default).
    tightens the spec **before** signing and funding. Formal checks show consistency with the encoded spec, not that the
    spec is complete; the surface says so.
 
-**Dependencies (all OSI).** OPA (Apache-2.0), Chicory (Apache-2.0), Wasmtime (Apache-2.0), Z3 (MIT), Lean 4
-(Apache-2.0), Syft (Apache-2.0).
+**Dependencies (all OSI).** OPA (Apache-2.0), Chicory (Apache-2.0), Wasmtime (Apache-2.0), Z3 (MIT), cvc5
+(BSD-3-Clause, proofs only, never run by the verifier), Carcara (Apache-2.0), Ethos (BSD-3-Clause), drat-trim (MIT),
+TLC (MIT), Apalache (Apache-2.0), Syft (Apache-2.0).
 
-**Open.** All of it.
+**As built (2026-12-12): Tier 1.** `services/verifier` (Rust, `difme.verifier.v1`) serves six kernels: `smt-model`,
+`smt-unsat-alethe`, `smt-unsat-cpc`, `sat-drat`, `tla-tlc`, `tla-apalache`. A kernel's digest is the sha256 of the JCS
+description of its name, the verifier version and the sha256 of every file that decides its answers (checker binary,
+JDK module image, jar, CPC signature), so the digest a TaskSpec pins names exact bytes. Verdicts: *affirmed* only when
+the checker accepts the certificate; *counterexample* (which slashes the bond) only when the provider's artifact is at
+fault; *inconclusive* for everything else, including a defect in the buyer's pinned problem (checkers name the file at
+fault), a timeout, a `holey` or `incomplete` proof, and TLC/Apalache parse errors, which cannot be told apart by module.
+The buyer's constraints may use only `set-logic`, sort/const/fun declarations, `define-fun` and `assert`; proofs only
+their format's step commands, so nothing that reads files or consults an oracle reaches a checker. Each checker runs in
+its own scratch directory with an empty environment, its own process group, CPU/file/address-space limits and a wall
+timeout. A problem other than SMT constraints (a CNF, or a TLA+ properties module and configuration) is pinned by the new
+optional `verification.problem_digest` (base64url sha256 of its JCS). Receipts are compact JWS (ES256, `x5c`) and each
+carries the node's EAT (COSE_Sign1: nonce from Challenge, kernel digest, and the hash of the receipt itself), both
+signed through the security module (emulated TEE); the evidence bundle (checker exit and output tail) is hashed into
+the receipt. The image builds every checker from a pinned commit or a checksum-checked release and runs all kernel
+tests with every checker present; the image is not built if one fails.
+
+**Open.** Tier 1: the verifier namespace and its security-module keys, the exchange's appraisal of receipts (B4), the
+cluster check. Tiers 2, 3 and 4 and the spec compiler: all of it.
 
 ## ADR-038 — The delegation front door: do it ourselves, else draft a TaskSpec for the market (owner 2026-12-06)
 **Context.** The owner's aim is a truly agentic delegation platform: a customer asks DIFME to do something for them.
