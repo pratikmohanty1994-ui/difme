@@ -9,6 +9,7 @@
 //! counterexample slashes the provider's bond, so it is never inferred from silence.
 
 pub mod formal;
+pub mod policy;
 
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -85,10 +86,14 @@ pub enum Kind {
     TlaTlc,
     /// The same, bounded and symbolic, by Apalache.
     TlaApalache,
+    /// Tier 3: a vertical's fulfilment rules, an OPA policy compiled to Wasm and run in Wasmtime, over attestations
+    /// whose signatures the node checks against the issuer keys the buyer pinned. One kernel per pack entrypoint.
+    Fulfil,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 6] = [Kind::SmtModel, Kind::SmtUnsatAlethe, Kind::SmtUnsatCpc, Kind::SatDrat, Kind::TlaTlc, Kind::TlaApalache];
+    /// The Tier 1 kinds, one kernel each.
+    pub const FORMAL: [Kind; 6] = [Kind::SmtModel, Kind::SmtUnsatAlethe, Kind::SmtUnsatCpc, Kind::SatDrat, Kind::TlaTlc, Kind::TlaApalache];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -98,17 +103,21 @@ impl Kind {
             Kind::SatDrat => "sat-drat",
             Kind::TlaTlc => "tla-tlc",
             Kind::TlaApalache => "tla-apalache",
+            Kind::Fulfil => "fulfil",
         }
     }
 
     /// The `verification.tier` this kernel serves (ADR-037).
     pub fn tier(self) -> u8 {
-        1
+        match self {
+            Kind::Fulfil => 3,
+            _ => 1,
+        }
     }
 
     /// Whether a TaskSpec using this kernel must pin a problem (`verification.problem_digest`).
     pub fn needs_problem(self) -> bool {
-        matches!(self, Kind::SatDrat | Kind::TlaTlc | Kind::TlaApalache)
+        matches!(self, Kind::SatDrat | Kind::TlaTlc | Kind::TlaApalache | Kind::Fulfil)
     }
 }
 
@@ -124,6 +133,8 @@ pub struct Toolbox {
     pub java: Option<PathBuf>,
     pub tla2tools: Option<PathBuf>,
     pub apalache: Option<PathBuf>,
+    /// Tier 3: the OPA Wasm bundle directory (`policy.wasm` and the `.manifest` naming its entrypoints).
+    pub policy: Option<PathBuf>,
     pub limits: crate::tools::Limits,
     /// `-Xmx` for TLC and Apalache, MiB.
     pub jvm_heap_mb: u64,
@@ -143,6 +154,7 @@ impl Toolbox {
             java: path("VERIFIER_JAVA"),
             tla2tools: path("VERIFIER_TLA2TOOLS"),
             apalache: path("VERIFIER_APALACHE"),
+            policy: path("VERIFIER_POLICY"),
             limits: crate::tools::Limits {
                 wall: std::time::Duration::from_secs(secs),
                 cpu_s: secs,
@@ -179,6 +191,10 @@ impl Toolbox {
                 let mut v = jdk()?;
                 v.push(one("apalache.jar", &self.apalache)?);
                 (self.java.clone()?, v)
+            }
+            Kind::Fulfil => {
+                let wasm = self.policy.as_ref()?.join("policy.wasm");
+                (wasm.clone(), vec![("policy.wasm".to_string(), wasm)])
             }
         };
         Some((program, pinned))
@@ -227,6 +243,10 @@ pub fn hex(b: &[u8]) -> String {
 #[derive(Clone, Debug)]
 pub struct Kernel {
     pub kind: Kind,
+    /// `smt-model` …, or `fulfil-<pack>` for a Tier 3 kernel; the artifact's `kind` must be this.
+    pub name: String,
+    /// The policy rule a Tier 3 kernel evaluates (`difme/fulfil/<pack>/problems`).
+    pub entrypoint: Option<String>,
     /// `sha256:<hex>` of the JCS description: kernel name, verifier version and the sha256 of every pinned file.
     pub digest: String,
     /// The checker program (for TLC and Apalache, the JVM).
@@ -235,31 +255,43 @@ pub struct Kernel {
 }
 
 impl Kernel {
-    pub fn name(&self) -> &'static str {
-        self.kind.name()
+    pub fn name(&self) -> &str {
+        &self.name
     }
 }
 
 /// The kernels whose tools are present, each with its digest. Reads every pinned file once (startup only).
 pub fn kernels(tb: &Toolbox) -> std::io::Result<Vec<Kernel>> {
     let mut out = Vec::new();
-    for kind in Kind::ALL {
+    for kind in Kind::FORMAL {
         let Some((program, pinned)) = tb.tool(kind) else { continue };
-        let mut files = serde_json::Map::new();
-        for (role, p) in &pinned {
-            files.insert(role.clone(), Value::String(sha256_file(p).map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", p.display())))?));
+        out.push(kernel(kind, kind.name().to_string(), None, program, &pinned)?);
+    }
+    if let Some((program, pinned)) = tb.tool(Kind::Fulfil) {
+        for (pack, entrypoint) in policy::entrypoints(tb.policy.as_ref().expect("tool exists only with a policy"))? {
+            out.push(kernel(Kind::Fulfil, format!("fulfil-{pack}"), Some(entrypoint), program.clone(), &pinned)?);
         }
-        let description = json!({
-            "kernel": kind.name(),
-            "tier": kind.tier(),
-            "verifier": concat!("difme-verifier/", env!("CARGO_PKG_VERSION")),
-            "files": files,
-        });
-        let jcs = crate::jcs::canonical(&description).expect("integers and strings only");
-        let digest = format!("sha256:{}", hex(&Sha256::digest(jcs.as_bytes())));
-        out.push(Kernel { kind, digest, program, description });
     }
     Ok(out)
+}
+
+fn kernel(kind: Kind, name: String, entrypoint: Option<String>, program: PathBuf, pinned: &[(String, PathBuf)]) -> std::io::Result<Kernel> {
+    let mut files = serde_json::Map::new();
+    for (role, p) in pinned {
+        files.insert(role.clone(), Value::String(sha256_file(p).map_err(|e| std::io::Error::new(e.kind(), format!("{}: {e}", p.display())))?));
+    }
+    let mut description = json!({
+        "kernel": name,
+        "tier": kind.tier(),
+        "verifier": concat!("difme-verifier/", env!("CARGO_PKG_VERSION")),
+        "files": files,
+    });
+    if let Some(e) = &entrypoint {
+        description["entrypoint"] = json!(e);
+    }
+    let jcs = crate::jcs::canonical(&description).expect("integers and strings only");
+    let digest = format!("sha256:{}", hex(&Sha256::digest(jcs.as_bytes())));
+    Ok(Kernel { kind, name, entrypoint, digest, program, description })
 }
 
 /// Runs `kernel` on `job` in the scratch directory `dir` (empty, owned by this job).
@@ -271,5 +303,8 @@ pub async fn check(kernel: &Kernel, tb: &Toolbox, job: &Job<'_>, dir: &Path) -> 
     if kernel.kind.needs_problem() && job.problem.is_none() {
         return Outcome::new(Verdict::Inconclusive, format!("{} needs a problem pinned by verification.problem_digest", kernel.name()));
     }
-    formal::check(kernel, tb, job, dir).await
+    match kernel.kind {
+        Kind::Fulfil => policy::check(kernel, tb, job).await,
+        _ => formal::check(kernel, tb, job, dir).await,
+    }
 }

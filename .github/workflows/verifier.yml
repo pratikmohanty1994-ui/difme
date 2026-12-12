@@ -13,5 +13,12 @@ jobs:
       - uses: actions/checkout@v4
       - name: cargo clippy (locked, warnings are errors)
         run: cargo clippy --locked --all-targets -- -D warnings
+      # Tier 3: the fulfilment policies compiled to Wasm with the OPA release the image pins, so their tests run here too
+      - name: Fulfilment policies to Wasm (OPA 1.4.2)
+        run: |
+          curl -fsSL -o /tmp/opa https://github.com/open-policy-agent/opa/releases/download/v1.4.2/opa_linux_amd64_static
+          echo "2c0ccdbbe0b8e2a5d12d9c42d92f1f34f494ffb32d1f3c4ddc36101be637d66f  /tmp/opa" | sha256sum -c - && chmod +x /tmp/opa
+          policies/build.sh /tmp/opa /tmp/policy
       - name: cargo test (locked)
         run: cargo test --locked
+        env: { VERIFIER_POLICY: /tmp/policy }

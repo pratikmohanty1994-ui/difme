@@ -158,7 +158,7 @@ async fn a_model_is_judged_and_the_receipt_is_signed_and_bound_to_its_eat() {
 
 #[tokio::test]
 async fn submissions_need_a_fresh_nonce_a_canonical_spec_and_a_served_kernel() {
-    let fake = Kernel { kind: Kind::SmtModel, digest: format!("sha256:{}", "b".repeat(64)), program: "/nonexistent".into(), description: json!({}) };
+    let fake = Kernel { kind: Kind::SmtModel, name: "smt-model".into(), entrypoint: None, digest: format!("sha256:{}", "b".repeat(64)), program: "/nonexistent".into(), description: json!({}) };
     let digest = fake.digest.clone();
     let mut c = start(vec![fake], Toolbox::default()).await;
 
@@ -193,7 +193,7 @@ async fn submissions_need_a_fresh_nonce_a_canonical_spec_and_a_served_kernel() {
 
 #[tokio::test]
 async fn an_artifact_that_is_not_the_committed_one_gets_no_receipt() {
-    let fake = Kernel { kind: Kind::SmtModel, digest: format!("sha256:{}", "b".repeat(64)), program: "/nonexistent".into(), description: json!({}) };
+    let fake = Kernel { kind: Kind::SmtModel, name: "smt-model".into(), entrypoint: None, digest: format!("sha256:{}", "b".repeat(64)), program: "/nonexistent".into(), description: json!({}) };
     let digest = fake.digest.clone();
     let mut c = start(vec![fake], Toolbox::default()).await;
     let n = nonce(&mut c).await;
@@ -203,4 +203,33 @@ async fn an_artifact_that_is_not_the_committed_one_gets_no_receipt() {
     let r = finished(&mut c, &id).await;
     assert_eq!(r.state, State::Failed as i32);
     assert!(r.failure.contains("not sha256:") && r.receipt_jws.is_empty(), "{}", r.failure);
+}
+
+#[tokio::test]
+async fn a_tier_3_run_needs_the_policy_module_the_spec_pins() {
+    let wasm = "c".repeat(64);
+    let fake = Kernel {
+        kind: Kind::Fulfil,
+        name: "fulfil-fr02-book".into(),
+        entrypoint: Some("difme/fulfil/fr02_book/problems".into()),
+        digest: format!("sha256:{}", "d".repeat(64)),
+        program: "/nonexistent/policy.wasm".into(),
+        description: json!({"files": {"policy.wasm": wasm}}),
+    };
+    let digest = fake.digest.clone();
+    let mut c = start(vec![fake], Toolbox::default()).await;
+    let (d, uri) = artifact("4");
+    let spec = |pinned: &str| {
+        let v = json!({"type": "difme.task.spec.v1", "task_id": TASK,
+            "verification": {"tier": 3, "kernel_digest": digest, "policy_wasm_digest": pinned, "problem_digest": "A".repeat(43)}});
+        jcs::canonical(&v).unwrap().into_bytes()
+    };
+    let n = nonce(&mut c).await;
+    let r = SubmitRequest { task_id: TASK.into(), task_spec_jcs: spec(&format!("sha256:{}", "e".repeat(64))), artifact_digest: d.clone(), artifact_uri: uri.clone(), nonce: n, holdout_key_wrapped: vec![] };
+    let e = c.submit(r).await.unwrap_err();
+    assert_eq!(e.code(), tonic::Code::InvalidArgument);
+    assert!(e.message().contains("policy module"), "{}", e.message());
+    let n = nonce(&mut c).await;
+    let r = SubmitRequest { task_id: TASK.into(), task_spec_jcs: spec(&format!("sha256:{wasm}")), artifact_digest: d, artifact_uri: uri, nonce: n, holdout_key_wrapped: vec![] };
+    assert!(c.submit(r).await.is_ok(), "the pinned module is the one the kernel runs");
 }

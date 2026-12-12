@@ -17,6 +17,8 @@ pub struct Spec {
     pub kernel_digest: String,
     pub formal_constraints: Vec<String>,
     pub problem_digest: Option<String>,
+    /// Tier 3: the policy module the buyer pinned (`sha256:<hex>` of `policy.wasm`), when it pins one.
+    pub policy_wasm_digest: Option<String>,
 }
 
 pub fn parse(bytes: &[u8]) -> Result<Spec, String> {
@@ -41,7 +43,11 @@ pub fn parse(bytes: &[u8]) -> Result<Spec, String> {
         None => None,
         Some(d) => Some(d.as_str().filter(|d| is_b64_sha256(d)).ok_or("verification.problem_digest: base64url sha256")?.to_string()),
     };
-    Ok(Spec { task_id, digest: b64_sha256(bytes), tier, kernel_digest, formal_constraints, problem_digest })
+    let policy_wasm_digest = match ver.get("policy_wasm_digest") {
+        None => None,
+        Some(d) => Some(d.as_str().filter(|d| is_digest(d)).ok_or("verification.policy_wasm_digest: sha256:<hex>")?.to_string()),
+    };
+    Ok(Spec { task_id, digest: b64_sha256(bytes), tier, kernel_digest, formal_constraints, problem_digest, policy_wasm_digest })
 }
 
 pub fn b64_sha256(bytes: &[u8]) -> String {
@@ -94,6 +100,10 @@ mod tests {
         assert_eq!((s.tier, s.kernel_digest.as_str(), s.formal_constraints.len()), (1, k.as_str(), 1));
         assert_eq!(s.digest, b64_sha256(&bytes));
         assert_eq!(s.problem_digest.as_deref(), Some("A".repeat(43).as_str()));
+        assert_eq!(s.policy_wasm_digest, None);
+        let w = format!("sha256:{}", "c".repeat(64));
+        assert_eq!(parse(&spec(json!({"tier": 3, "kernel_digest": k, "policy_wasm_digest": w}))).unwrap().policy_wasm_digest.as_deref(), Some(w.as_str()));
+        assert!(parse(&spec(json!({"tier": 3, "kernel_digest": k, "policy_wasm_digest": "A".repeat(43)}))).is_err());
     }
 
     #[test]

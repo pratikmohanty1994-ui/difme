@@ -1,8 +1,8 @@
 # Builds and tests the Quarkus core (Java 25) and enforces the Semgrep purity gate (PDF §4.5, §9).
 name: core-services
 on:
-  push: { branches: [main, "wip-*"], paths: ["services/core/**", "services/hsm/**", "ci/vc-check.py", "edge/core/**", "edge/Cargo.lock", "api/proto/**", "api/openapi/**", "policies/semgrep/**", "services/hub/plugins/fr01-buy/**", ".github/workflows/core-services.yml"] }
-  pull_request: { paths: ["services/core/**", "services/hsm/**", "ci/vc-check.py", "edge/core/**", "edge/Cargo.lock", "api/proto/**", "api/openapi/**", "policies/semgrep/**", "services/hub/plugins/fr01-buy/**"] }
+  push: { branches: [main, "wip-*"], paths: ["services/core/**", "services/hsm/**", "services/verifier/policies/vectors.json", "services/verifier/tests/fixtures/receipt.golden.json", "ci/vc-check.py", "edge/core/**", "edge/Cargo.lock", "api/proto/**", "api/openapi/**", "policies/semgrep/**", "services/hub/plugins/fr01-buy/**", ".github/workflows/core-services.yml"] }
+  pull_request: { paths: ["services/core/**", "services/hsm/**", "services/verifier/policies/vectors.json", "services/verifier/tests/fixtures/receipt.golden.json", "ci/vc-check.py", "edge/core/**", "edge/Cargo.lock", "api/proto/**", "api/openapi/**", "policies/semgrep/**", "services/hub/plugins/fr01-buy/**"] }
 permissions: { contents: read }
 jobs:
   semgrep:

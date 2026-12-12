@@ -2410,7 +2410,26 @@ with a fixed key, nonce and time (RFC 6979 makes the bytes stable), and the exch
 that same file and every tampered form of it. The ome profile turns this on (ConfigMap `exchange-verifier`, which also
 restarts exchange-svc). The waypoint lets exchange-svc read the two certificates and nothing else.
 
-**Open.** Tier 1: the cluster check. Tiers 2, 3 and 4 and the spec compiler: all of it.
+**As built (2026-12-12): Tier 3, fulfilment policies.** Each vertical's fulfilment rules (ADR-020, packs FR-02 to
+FR-09) are now Rego (`services/verifier/policies/fulfil`). They are compiled to one Wasm module by OPA 1.4.2 at image
+build time (reproducible: the same bytes wherever it is built) and run by the node in Wasmtime through the opa-wasm SDK
+(Apache-2.0). OPA itself is not in the image. Each evaluation runs in a fresh store with a fuel budget, a 256 MiB memory
+cap and the kernel's wall timeout. There is one kernel per pack, `fulfil-<pack>`, and its digest covers the module's
+bytes and its entrypoint. A TaskSpec may also pin the module itself (`verification.policy_wasm_digest`); the node
+refuses a run whose kernel does not run that module. The artifact is the set of signed attestations; the buyer's
+pinned problem gives the request's terms and the issuers' Ed25519 keys. Before any rule runs, the node checks each
+attestation itself: it is for this auction, not dated in the future, from an issuer the buyer pinned, and its
+signature verifies over the JCS of everything but the signature. A failed check or a broken rule is a counterexample.
+A malformed problem, or a policy that runs out of fuel, memory or time, is inconclusive.
+
+*Deviation from the plan.* The plan was to move the logic out of the exchange's `fulfil/Verifiers` and have the
+exchange call the node instead. The auction service exchange (ADR-020, core profile) keeps its in-process rules. It
+settles inside the exchange, with no TaskSpec for a receipt to name, and it runs where no verifier node is deployed.
+Instead the two implementations are held to one set of vectors: 45 cases in `policies/vectors.json`, covering every
+pack's passing proof and its failure modes. Both the node's Wasm (`tests/policy.rs`) and the exchange's rules
+(`FulfilVectorsTest`) must give the same answer on every case.
+
+**Open.** Tier 1 and Tier 3: the cluster check. Tiers 2 and 4 and the spec compiler.
 
 ## ADR-038 — The delegation front door: do it ourselves, else draft a TaskSpec for the market (owner 2026-12-06)
 **Context.** The owner's aim is a truly agentic delegation platform: a customer asks DIFME to do something for them.

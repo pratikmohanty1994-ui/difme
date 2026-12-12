@@ -21,6 +21,10 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 getrandom = "0.3"
 tempfile = "3"
 libc = "0.2"
+# Tier 3: OPA policies compiled to Wasm, run in Wasmtime (Apache-2.0); attestation signatures (BSD-3-Clause)
+opa-wasm = { version = "0.3.4", default-features = false, features = ["fast"] }
+anyhow = "1"
+ed25519-dalek = "2"
 
 [build-dependencies]
 tonic-prost-build = "0.14"

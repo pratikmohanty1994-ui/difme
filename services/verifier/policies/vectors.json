@@ -1,0 +1,1496 @@
+{
+ "comment": "Fulfilment rule vectors (ADR-020 packs, ADR-037 Tier 3). The verifier's Rego kernels and the exchange's in-process Verifiers must give the same answer for each; attestation signatures are checked before either runs and are not part of these.",
+ "vectors": [
+  {
+   "name": "fr02-book: the provider's proof holds",
+   "pack": "fr02-book",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 5000,
+    "spec": {
+     "passengerRef": "abababababababababababababababababababababababababababababababab",
+     "origin": "BLR",
+     "destination": "DEL"
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "PNR",
+     "issuer": "carrier:6E",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "pnr": "X7K2QP",
+      "status": "TICKETED",
+      "fareMinor": 5000,
+      "passengerRef": "abababababababababababababababababababababababababababababababab",
+      "bookedBy": "provider:3"
+     }
+    }
+   ],
+   "ok": true
+  },
+  {
+   "name": "fr03-build: the provider's proof holds",
+   "pack": "fr03-build",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 9000,
+    "spec": {
+     "kind": "software",
+     "testSuiteSha256": "abababababababababababababababababababababababababababababababab"
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "TEST_SUITE",
+     "issuer": "ci:runner-1",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "testSuiteSha256": "abababababababababababababababababababababababababababababababab",
+      "result": "PASS",
+      "artifactSha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "builtBy": "provider:3"
+     }
+    }
+   ],
+   "ok": true
+  },
+  {
+   "name": "fr04-sell: the provider's proof holds",
+   "pack": "fr04-sell",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 10000,
+    "spec": {
+     "listingId": "L-1",
+     "returnWindowDays": 7
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "DELIVERY",
+     "issuer": "carrier:dl",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "status": "DELIVERED",
+      "listingId": "L-1",
+      "deliveredAtMs": 1799308800000
+     }
+    }
+   ],
+   "ok": true
+  },
+  {
+   "name": "fr05-grow: the provider's proof holds",
+   "pack": "fr05-grow",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 20000,
+    "spec": {
+     "isin": "INE002A01018",
+     "quantity": 10,
+     "accountRef": "abababababababababababababababababababababababababababababababab"
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "DEPOSITORY_CONFIRMATION",
+     "issuer": "depository:nsdl",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "isin": "INE002A01018",
+      "quantity": 10,
+      "accountRef": "abababababababababababababababababababababababababababababababab",
+      "considerationMinor": 20000,
+      "status": "CREDITED"
+     }
+    }
+   ],
+   "ok": true
+  },
+  {
+   "name": "fr06-rent: the provider's proof holds",
+   "pack": "fr06-rent",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 3000,
+    "spec": {
+     "resource": "gpu:a100/1",
+     "consumer": "consumer:7",
+     "fromMs": 1000,
+     "toMs": 2000
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "TELEMETRY",
+     "issuer": "provider:3",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "sessionId": "s-1",
+      "digest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "fromMs": 1000,
+      "toMs": 2000
+     }
+    },
+    {
+     "type": "TELEMETRY",
+     "issuer": "consumer:7",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "sessionId": "s-1",
+      "digest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "fromMs": 900,
+      "toMs": 2100
+     }
+    }
+   ],
+   "ok": true
+  },
+  {
+   "name": "fr07-run: the provider's proof holds",
+   "pack": "fr07-run",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 4000,
+    "spec": {
+     "jobSha256": "abababababababababababababababababababababababababababababababab",
+     "measurements": [
+      "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"
+     ]
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "TEE_QUOTE",
+     "issuer": "attestation:trustee",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "tee": "SEV-SNP",
+      "measurement": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+      "reportData": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+     }
+    },
+    {
+     "type": "RESULT",
+     "issuer": "provider:3",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "resultSha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "jobSha256": "abababababababababababababababababababababababababababababababab"
+     }
+    }
+   ],
+   "ok": true
+  },
+  {
+   "name": "fr08-hold: the provider's proof holds",
+   "pack": "fr08-hold",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 50000,
+    "spec": {
+     "release": "DUAL_SIGN",
+     "signers": [
+      "owner:1",
+      "beneficiary:2"
+     ]
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "CUSTODY",
+     "issuer": "custodian:3",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "amountMinor": 50000
+     }
+    },
+    {
+     "type": "RELEASE",
+     "issuer": "owner:1",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {}
+    },
+    {
+     "type": "RELEASE",
+     "issuer": "beneficiary:2",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {}
+    }
+   ],
+   "ok": true
+  },
+  {
+   "name": "fr09-check: the provider's proof holds",
+   "pack": "fr09-check",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 1500,
+    "spec": {
+     "subjectRef": "abababababababababababababababababababababababababababababababab",
+     "checks": [
+      "KYC",
+      "SANCTIONS"
+     ]
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "VERIFIABLE_PRESENTATION",
+     "issuer": "verifier:3",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "subjectRef": "abababababababababababababababababababababababababababababababab",
+      "checks": [
+       "KYC",
+       "SANCTIONS",
+       "PEP"
+      ],
+      "auditTrail": [
+       "kyc:ok"
+      ],
+      "outcome": "VERIFIED"
+     }
+    }
+   ],
+   "ok": true
+  },
+  {
+   "name": "fr02: not ticketed",
+   "pack": "fr02-book",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 5000,
+    "spec": {
+     "passengerRef": "abababababababababababababababababababababababababababababababab",
+     "origin": "BLR",
+     "destination": "DEL"
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "PNR",
+     "issuer": "carrier:6E",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "pnr": "X7K2QP",
+      "status": "ON_HOLD",
+      "fareMinor": 5000,
+      "passengerRef": "abababababababababababababababababababababababababababababababab",
+      "bookedBy": "provider:3"
+     }
+    }
+   ],
+   "ok": false
+  },
+  {
+   "name": "fr02: lower-case PNR",
+   "pack": "fr02-book",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 5000,
+    "spec": {
+     "passengerRef": "abababababababababababababababababababababababababababababababab",
+     "origin": "BLR",
+     "destination": "DEL"
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "PNR",
+     "issuer": "carrier:6E",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "pnr": "x7k2qp",
+      "status": "TICKETED",
+      "fareMinor": 5000,
+      "passengerRef": "abababababababababababababababababababababababababababababababab",
+      "bookedBy": "provider:3"
+     }
+    }
+   ],
+   "ok": false
+  },
+  {
+   "name": "fr02: fare differs from the amount paid",
+   "pack": "fr02-book",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 4999,
+    "spec": {
+     "passengerRef": "abababababababababababababababababababababababababababababababab",
+     "origin": "BLR",
+     "destination": "DEL"
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "PNR",
+     "issuer": "carrier:6E",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "pnr": "X7K2QP",
+      "status": "TICKETED",
+      "fareMinor": 5000,
+      "passengerRef": "abababababababababababababababababababababababababababababababab",
+      "bookedBy": "provider:3"
+     }
+    }
+   ],
+   "ok": false
+  },
+  {
+   "name": "fr02: booked by another agent",
+   "pack": "fr02-book",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 5000,
+    "spec": {
+     "passengerRef": "abababababababababababababababababababababababababababababababab",
+     "origin": "BLR",
+     "destination": "DEL"
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "PNR",
+     "issuer": "carrier:6E",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "pnr": "X7K2QP",
+      "status": "TICKETED",
+      "fareMinor": 5000,
+      "passengerRef": "abababababababababababababababababababababababababababababababab",
+      "bookedBy": "provider:9"
+     }
+    }
+   ],
+   "ok": false
+  },
+  {
+   "name": "fr02: no carrier PNR",
+   "pack": "fr02-book",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 5000,
+    "spec": {
+     "passengerRef": "abababababababababababababababababababababababababababababababab",
+     "origin": "BLR",
+     "destination": "DEL"
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "PNR",
+     "issuer": "agent:3",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "pnr": "X7K2QP",
+      "status": "TICKETED",
+      "fareMinor": 5000,
+      "passengerRef": "abababababababababababababababababababababababababababababababab",
+      "bookedBy": "provider:3"
+     }
+    }
+   ],
+   "ok": false
+  },
+  {
+   "name": "fr03: test suite failed",
+   "pack": "fr03-build",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 9000,
+    "spec": {
+     "kind": "software",
+     "testSuiteSha256": "abababababababababababababababababababababababababababababababab"
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "TEST_SUITE",
+     "issuer": "ci:runner-1",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "testSuiteSha256": "abababababababababababababababababababababababababababababababab",
+      "result": "FAIL",
+      "artifactSha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "builtBy": "provider:3"
+     }
+    }
+   ],
+   "ok": false
+  },
+  {
+   "name": "fr03: another test suite",
+   "pack": "fr03-build",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 9000,
+    "spec": {
+     "kind": "software",
+     "testSuiteSha256": "abababababababababababababababababababababababababababababababab"
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "TEST_SUITE",
+     "issuer": "ci:runner-1",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "testSuiteSha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "result": "PASS",
+      "artifactSha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "builtBy": "provider:3"
+     }
+    }
+   ],
+   "ok": false
+  },
+  {
+   "name": "fr03: artefact hash malformed",
+   "pack": "fr03-build",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 9000,
+    "spec": {
+     "kind": "software",
+     "testSuiteSha256": "abababababababababababababababababababababababababababababababab"
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "TEST_SUITE",
+     "issuer": "ci:runner-1",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "testSuiteSha256": "abababababababababababababababababababababababababababababababab",
+      "result": "PASS",
+      "artifactSha256": "XYZ",
+      "builtBy": "provider:3"
+     }
+    }
+   ],
+   "ok": false
+  },
+  {
+   "name": "fr03: QC credential for the parts ordered",
+   "pack": "fr03-build",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 9000,
+    "spec": {
+     "kind": "parts",
+     "testSuiteSha256": "abababababababababababababababababababababababababababababababab",
+     "partNumber": "P-9",
+     "quantity": 100
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "QC_CREDENTIAL",
+     "issuer": "qc:lab-1",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "partNumber": "P-9",
+      "result": "PASS",
+      "quantity": 100,
+      "manufacturer": "provider:3"
+     }
+    }
+   ],
+   "ok": true
+  },
+  {
+   "name": "fr03: QC passed fewer parts",
+   "pack": "fr03-build",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 9000,
+    "spec": {
+     "kind": "parts",
+     "testSuiteSha256": "abababababababababababababababababababababababababababababababab",
+     "partNumber": "P-9",
+     "quantity": 100
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "QC_CREDENTIAL",
+     "issuer": "qc:lab-1",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "partNumber": "P-9",
+      "result": "PASS",
+      "quantity": 99,
+      "manufacturer": "provider:3"
+     }
+    }
+   ],
+   "ok": false
+  },
+  {
+   "name": "fr04: return window still open",
+   "pack": "fr04-sell",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 10000,
+    "spec": {
+     "listingId": "L-1",
+     "returnWindowDays": 7
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "DELIVERY",
+     "issuer": "carrier:dl",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "status": "DELIVERED",
+      "listingId": "L-1",
+      "deliveredAtMs": 1799481600000
+     }
+    }
+   ],
+   "ok": false
+  },
+  {
+   "name": "fr04: returned",
+   "pack": "fr04-sell",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 10000,
+    "spec": {
+     "listingId": "L-1",
+     "returnWindowDays": 7
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "DELIVERY",
+     "issuer": "carrier:dl",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "status": "DELIVERED",
+      "listingId": "L-1",
+      "deliveredAtMs": 1799308800000
+     }
+    },
+    {
+     "type": "RETURN",
+     "issuer": "carrier:dl",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {}
+    }
+   ],
+   "ok": false
+  },
+  {
+   "name": "fr04: not delivered",
+   "pack": "fr04-sell",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 10000,
+    "spec": {
+     "listingId": "L-1",
+     "returnWindowDays": 7
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "DELIVERY",
+     "issuer": "carrier:dl",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "status": "IN_TRANSIT",
+      "listingId": "L-1",
+      "deliveredAtMs": 1799308800000
+     }
+    }
+   ],
+   "ok": false
+  },
+  {
+   "name": "fr05: short quantity",
+   "pack": "fr05-grow",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 20000,
+    "spec": {
+     "isin": "INE002A01018",
+     "quantity": 10,
+     "accountRef": "abababababababababababababababababababababababababababababababab"
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "DEPOSITORY_CONFIRMATION",
+     "issuer": "depository:nsdl",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "isin": "INE002A01018",
+      "quantity": 9,
+      "accountRef": "abababababababababababababababababababababababababababababababab",
+      "considerationMinor": 20000,
+      "status": "CREDITED"
+     }
+    }
+   ],
+   "ok": false
+  },
+  {
+   "name": "fr05: paid more than the principal",
+   "pack": "fr05-grow",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 20000,
+    "spec": {
+     "isin": "INE002A01018",
+     "quantity": 10,
+     "accountRef": "abababababababababababababababababababababababababababababababab"
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "DEPOSITORY_CONFIRMATION",
+     "issuer": "depository:nsdl",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "isin": "INE002A01018",
+      "quantity": 10,
+      "accountRef": "abababababababababababababababababababababababababababababababab",
+      "considerationMinor": 20001,
+      "status": "CREDITED"
+     }
+    }
+   ],
+   "ok": false
+  },
+  {
+   "name": "fr05: malformed ISIN",
+   "pack": "fr05-grow",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 20000,
+    "spec": {
+     "isin": "INE002A0101X",
+     "quantity": 10,
+     "accountRef": "abababababababababababababababababababababababababababababababab"
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "DEPOSITORY_CONFIRMATION",
+     "issuer": "depository:nsdl",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "isin": "INE002A0101X",
+      "quantity": 10,
+      "accountRef": "abababababababababababababababababababababababababababababababab",
+      "considerationMinor": 20000,
+      "status": "CREDITED"
+     }
+    }
+   ],
+   "ok": false
+  },
+  {
+   "name": "fr05: pending at the depository",
+   "pack": "fr05-grow",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 20000,
+    "spec": {
+     "isin": "INE002A01018",
+     "quantity": 10,
+     "accountRef": "abababababababababababababababababababababababababababababababab"
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "DEPOSITORY_CONFIRMATION",
+     "issuer": "depository:nsdl",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "isin": "INE002A01018",
+      "quantity": 10,
+      "accountRef": "abababababababababababababababababababababababababababababababab",
+      "considerationMinor": 20000,
+      "status": "PENDING"
+     }
+    }
+   ],
+   "ok": false
+  },
+  {
+   "name": "fr06: handshake differs",
+   "pack": "fr06-rent",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 3000,
+    "spec": {
+     "resource": "gpu:a100/1",
+     "consumer": "consumer:7",
+     "fromMs": 1000,
+     "toMs": 2000
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "TELEMETRY",
+     "issuer": "provider:3",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "sessionId": "s-1",
+      "digest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "fromMs": 1000,
+      "toMs": 2000
+     }
+    },
+    {
+     "type": "TELEMETRY",
+     "issuer": "consumer:7",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "sessionId": "s-2",
+      "digest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "fromMs": 900,
+      "toMs": 2100
+     }
+    }
+   ],
+   "ok": false
+  },
+  {
+   "name": "fr06: window not covered",
+   "pack": "fr06-rent",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 3000,
+    "spec": {
+     "resource": "gpu:a100/1",
+     "consumer": "consumer:7",
+     "fromMs": 1000,
+     "toMs": 2000
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "TELEMETRY",
+     "issuer": "provider:3",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "sessionId": "s-1",
+      "digest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "fromMs": 1000,
+      "toMs": 1999
+     }
+    },
+    {
+     "type": "TELEMETRY",
+     "issuer": "consumer:7",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "sessionId": "s-1",
+      "digest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "fromMs": 900,
+      "toMs": 2100
+     }
+    }
+   ],
+   "ok": false
+  },
+  {
+   "name": "fr06: only one end",
+   "pack": "fr06-rent",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 3000,
+    "spec": {
+     "resource": "gpu:a100/1",
+     "consumer": "consumer:7",
+     "fromMs": 1000,
+     "toMs": 2000
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "TELEMETRY",
+     "issuer": "provider:3",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "sessionId": "s-1",
+      "digest": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "fromMs": 1000,
+      "toMs": 2000
+     }
+    }
+   ],
+   "ok": false
+  },
+  {
+   "name": "fr06: HTTP 402 receipt",
+   "pack": "fr06-rent",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 3000,
+    "spec": {
+     "resource": "gpu:a100/1",
+     "consumer": "consumer:7",
+     "fromMs": 1000,
+     "toMs": 2000
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "HTTP402_RECEIPT",
+     "issuer": "provider:3",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "amountMinor": 3000,
+      "resource": "gpu:a100/1"
+     }
+    }
+   ],
+   "ok": true
+  },
+  {
+   "name": "fr06: 402 receipt for another amount",
+   "pack": "fr06-rent",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 3000,
+    "spec": {
+     "resource": "gpu:a100/1",
+     "consumer": "consumer:7",
+     "fromMs": 1000,
+     "toMs": 2000
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "HTTP402_RECEIPT",
+     "issuer": "provider:3",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "amountMinor": 2999,
+      "resource": "gpu:a100/1"
+     }
+    }
+   ],
+   "ok": false
+  },
+  {
+   "name": "fr07: measurement not allowed",
+   "pack": "fr07-run",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 4000,
+    "spec": {
+     "jobSha256": "abababababababababababababababababababababababababababababababab",
+     "measurements": [
+      "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"
+     ]
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "TEE_QUOTE",
+     "issuer": "attestation:trustee",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "tee": "SEV-SNP",
+      "measurement": "abababababababababababababababababababababababababababababababab",
+      "reportData": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+     }
+    },
+    {
+     "type": "RESULT",
+     "issuer": "provider:3",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "resultSha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "jobSha256": "abababababababababababababababababababababababababababababababab"
+     }
+    }
+   ],
+   "ok": false
+  },
+  {
+   "name": "fr07: TEE not accepted",
+   "pack": "fr07-run",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 4000,
+    "spec": {
+     "jobSha256": "abababababababababababababababababababababababababababababababab",
+     "measurements": [
+      "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"
+     ]
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "TEE_QUOTE",
+     "issuer": "attestation:trustee",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "tee": "SGX",
+      "measurement": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+      "reportData": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+     }
+    },
+    {
+     "type": "RESULT",
+     "issuer": "provider:3",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "resultSha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "jobSha256": "abababababababababababababababababababababababababababababababab"
+     }
+    }
+   ],
+   "ok": false
+  },
+  {
+   "name": "fr07: report data is not the result",
+   "pack": "fr07-run",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 4000,
+    "spec": {
+     "jobSha256": "abababababababababababababababababababababababababababababababab",
+     "measurements": [
+      "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"
+     ]
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "TEE_QUOTE",
+     "issuer": "attestation:trustee",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "tee": "SEV-SNP",
+      "measurement": "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef",
+      "reportData": "abababababababababababababababababababababababababababababababab"
+     }
+    },
+    {
+     "type": "RESULT",
+     "issuer": "provider:3",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "resultSha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "jobSha256": "abababababababababababababababababababababababababababababababab"
+     }
+    }
+   ],
+   "ok": false
+  },
+  {
+   "name": "fr07: no quote",
+   "pack": "fr07-run",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 4000,
+    "spec": {
+     "jobSha256": "abababababababababababababababababababababababababababababababab",
+     "measurements": [
+      "efefefefefefefefefefefefefefefefefefefefefefefefefefefefefefefef"
+     ]
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "RESULT",
+     "issuer": "provider:3",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "resultSha256": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd",
+      "jobSha256": "abababababababababababababababababababababababababababababababab"
+     }
+    }
+   ],
+   "ok": false
+  },
+  {
+   "name": "fr08: one signer missing",
+   "pack": "fr08-hold",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 50000,
+    "spec": {
+     "release": "DUAL_SIGN",
+     "signers": [
+      "owner:1",
+      "beneficiary:2"
+     ]
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "CUSTODY",
+     "issuer": "custodian:3",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "amountMinor": 50000
+     }
+    },
+    {
+     "type": "RELEASE",
+     "issuer": "owner:1",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {}
+    }
+   ],
+   "ok": false
+  },
+  {
+   "name": "fr08: another custodian",
+   "pack": "fr08-hold",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 50000,
+    "spec": {
+     "release": "DUAL_SIGN",
+     "signers": [
+      "owner:1",
+      "beneficiary:2"
+     ]
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "CUSTODY",
+     "issuer": "custodian:9",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "amountMinor": 50000
+     }
+    },
+    {
+     "type": "RELEASE",
+     "issuer": "owner:1",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {}
+    },
+    {
+     "type": "RELEASE",
+     "issuer": "beneficiary:2",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {}
+    }
+   ],
+   "ok": false
+  },
+  {
+   "name": "fr08: time lock expired",
+   "pack": "fr08-hold",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 50000,
+    "spec": {
+     "release": "TIME_LOCK",
+     "signers": [
+      "owner:1",
+      "beneficiary:2"
+     ],
+     "unlockAtMs": 1799999999999
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "CUSTODY",
+     "issuer": "custodian:3",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "amountMinor": 50000,
+      "unlockAtMs": 1799999999999
+     }
+    }
+   ],
+   "ok": true
+  },
+  {
+   "name": "fr08: time lock not expired",
+   "pack": "fr08-hold",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 50000,
+    "spec": {
+     "release": "TIME_LOCK",
+     "signers": [
+      "owner:1",
+      "beneficiary:2"
+     ],
+     "unlockAtMs": 1800086400000
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "CUSTODY",
+     "issuer": "custodian:3",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "amountMinor": 50000,
+      "unlockAtMs": 1800086400000
+     }
+    }
+   ],
+   "ok": false
+  },
+  {
+   "name": "fr08: oracle condition met",
+   "pack": "fr08-hold",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 50000,
+    "spec": {
+     "release": "CONDITION",
+     "signers": [
+      "owner:1",
+      "beneficiary:2"
+     ],
+     "conditionId": "C-1"
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "CUSTODY",
+     "issuer": "custodian:3",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "amountMinor": 50000
+     }
+    },
+    {
+     "type": "CONDITION_MET",
+     "issuer": "oracle:1",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "conditionId": "C-1"
+     }
+    }
+   ],
+   "ok": true
+  },
+  {
+   "name": "fr08: oracle condition for another",
+   "pack": "fr08-hold",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 50000,
+    "spec": {
+     "release": "CONDITION",
+     "signers": [
+      "owner:1",
+      "beneficiary:2"
+     ],
+     "conditionId": "C-1"
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "CUSTODY",
+     "issuer": "custodian:3",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "amountMinor": 50000
+     }
+    },
+    {
+     "type": "CONDITION_MET",
+     "issuer": "oracle:1",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "conditionId": "C-2"
+     }
+    }
+   ],
+   "ok": false
+  },
+  {
+   "name": "fr08: unknown release mode",
+   "pack": "fr08-hold",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 50000,
+    "spec": {
+     "release": "ANY",
+     "signers": [
+      "owner:1",
+      "beneficiary:2"
+     ]
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "CUSTODY",
+     "issuer": "custodian:3",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "amountMinor": 50000
+     }
+    },
+    {
+     "type": "RELEASE",
+     "issuer": "owner:1",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {}
+    },
+    {
+     "type": "RELEASE",
+     "issuer": "beneficiary:2",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {}
+    }
+   ],
+   "ok": false
+  },
+  {
+   "name": "fr09: a check not done",
+   "pack": "fr09-check",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 1500,
+    "spec": {
+     "subjectRef": "abababababababababababababababababababababababababababababababab",
+     "checks": [
+      "KYC",
+      "SANCTIONS"
+     ]
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "VERIFIABLE_PRESENTATION",
+     "issuer": "verifier:3",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "subjectRef": "abababababababababababababababababababababababababababababababab",
+      "checks": [
+       "KYC"
+      ],
+      "auditTrail": [
+       "kyc:ok"
+      ],
+      "outcome": "VERIFIED"
+     }
+    }
+   ],
+   "ok": false
+  },
+  {
+   "name": "fr09: no audit trail",
+   "pack": "fr09-check",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 1500,
+    "spec": {
+     "subjectRef": "abababababababababababababababababababababababababababababababab",
+     "checks": [
+      "KYC",
+      "SANCTIONS"
+     ]
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "VERIFIABLE_PRESENTATION",
+     "issuer": "verifier:3",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "subjectRef": "abababababababababababababababababababababababababababababababab",
+      "checks": [
+       "KYC",
+       "SANCTIONS",
+       "PEP"
+      ],
+      "auditTrail": [],
+      "outcome": "VERIFIED"
+     }
+    }
+   ],
+   "ok": false
+  },
+  {
+   "name": "fr09: outcome unknown",
+   "pack": "fr09-check",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 1500,
+    "spec": {
+     "subjectRef": "abababababababababababababababababababababababababababababababab",
+     "checks": [
+      "KYC",
+      "SANCTIONS"
+     ]
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "VERIFIABLE_PRESENTATION",
+     "issuer": "verifier:3",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "subjectRef": "abababababababababababababababababababababababababababababababab",
+      "checks": [
+       "KYC",
+       "SANCTIONS",
+       "PEP"
+      ],
+      "auditTrail": [
+       "kyc:ok"
+      ],
+      "outcome": "MAYBE"
+     }
+    }
+   ],
+   "ok": false
+  },
+  {
+   "name": "fr09: another verifier",
+   "pack": "fr09-check",
+   "context": {
+    "provider": "provider:3",
+    "principalMinor": 1500,
+    "spec": {
+     "subjectRef": "abababababababababababababababababababababababababababababababab",
+     "checks": [
+      "KYC",
+      "SANCTIONS"
+     ]
+    },
+    "nowMs": 1800000000000
+   },
+   "proof": [
+    {
+     "type": "VERIFIABLE_PRESENTATION",
+     "issuer": "verifier:4",
+     "auctionId": 7,
+     "issuedAtMs": 1799999999000,
+     "claims": {
+      "subjectRef": "abababababababababababababababababababababababababababababababab",
+      "checks": [
+       "KYC",
+       "SANCTIONS",
+       "PEP"
+      ],
+      "auditTrail": [
+       "kyc:ok"
+      ],
+      "outcome": "VERIFIED"
+     }
+    }
+   ],
+   "ok": false
+  }
+ ]
+}

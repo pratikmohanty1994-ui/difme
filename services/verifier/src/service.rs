@@ -377,6 +377,12 @@ impl<S: Signer> VerifierService for Verifier<S> {
         if kernel.kind.tier() != spec.tier {
             return Err(Status::invalid_argument(format!("kernel {} is tier {}, the TaskSpec says {}", kernel.name(), kernel.kind.tier(), spec.tier)));
         }
+        if let Some(pinned) = &spec.policy_wasm_digest {
+            let served = kernel.description["files"]["policy.wasm"].as_str().map(|h| format!("sha256:{h}"));
+            if served.as_deref() != Some(pinned.as_str()) {
+                return Err(Status::invalid_argument(format!("kernel {} does not run the policy module the TaskSpec pins", kernel.name())));
+            }
+        }
         if spec.tier < 2 && !r.holdout_key_wrapped.is_empty() {
             return Err(Status::invalid_argument("holdout_key_wrapped is for Tier 2 and above"));
         }
