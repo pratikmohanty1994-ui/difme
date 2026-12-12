@@ -254,6 +254,8 @@ export interface CardRef {
 /** The agent PSP's hosted page where the card is entered and the passkey made; the app opens it, never the number. */
 export interface CardEnrolment {
   consentUrl: string;
+  /** The page takes a card until then (single use). */
+  expiresAtMs: number;
 }
 
 export interface Address {

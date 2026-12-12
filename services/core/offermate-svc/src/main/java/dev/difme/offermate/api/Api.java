@@ -89,6 +89,14 @@ final class Api {
      * 5xx, after which the same key may be tried again); a repeat with the same body gets that answer, with another
      * body a 422.
      */
+    /** The operation as stored (at most 80 ASCII characters): a path id that is long or not ASCII goes in by its digest. */
+    static String opKey(String op) {
+        if (op.length() <= 80 && op.chars().allMatch(ch -> ch >= 0x20 && ch < 0x7f)) return op;
+        int colon = op.indexOf(':');
+        String name = colon > 0 && colon <= 30 ? op.substring(0, colon) : "op";
+        return name + ":#" + Jose.b64(Jose.sha256(op.getBytes(StandardCharsets.UTF_8)));
+    }
+
     static Response write(Store store, LongSupplier clock, Who who, String op, String raw, int status, Supplier<Object> f) {
         String sub;
         try {
@@ -98,6 +106,7 @@ final class Api {
             return error(e);
         }
         String hash = Jose.b64(Jose.sha256((raw == null ? "" : raw).getBytes(StandardCharsets.UTF_8)));
+        op = opKey(op);
         Optional<Store.Idem> seen = store.claim(sub, who.key, op, hash, clock.getAsLong());
         if (seen.isPresent()) {
             Store.Idem i = seen.get();

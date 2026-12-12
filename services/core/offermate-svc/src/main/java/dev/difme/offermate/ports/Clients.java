@@ -23,15 +23,20 @@ public final class Clients {
     private Clients() {}
 
     /** One downstream service at {@code base}, named {@code name} in errors. */
-    record Service(String base, String name) {
+    record Service(String base, String name, String bearer) {
         Service {
             base = base.endsWith("/") ? base.substring(0, base.length() - 1) : base;
+        }
+
+        Service(String base, String name) {
+            this(base, name, null);
         }
 
         JsonNode call(String method, String path, JsonNode body, String idempotencyKey, Duration timeout, int... ok) {
             HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(base + path)).timeout(timeout).header("Accept", "application/json");
             if (body != null) b.header("Content-Type", "application/json");
             if (idempotencyKey != null) b.header("Idempotency-Key", idempotencyKey);
+            if (bearer != null) b.header("Authorization", "Bearer " + bearer);
             b.method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body.toString()));
             HttpResponse<String> r;
             try {
@@ -104,6 +109,17 @@ public final class Clients {
             @Override public JsonNode release(String id, String closedId, String reason, String key) {
                 return s.call("POST", "/v1/mandates/" + id + "/release", Jose.JSON.createObjectNode().put("closed_mandate_id", closedId).put("reason", reason), key, FAST, 200);
             }
+        };
+    }
+
+    /** The agent PSP's owner API, with the owner token (it stands for the cardholder's session in the PSP's app). */
+    public static Ports.AgentPsp agentPsp(String base, String ownerToken) {
+        Service s = new Service(base, "agent PSP", ownerToken.isBlank() ? null : ownerToken);
+        return new Ports.AgentPsp() {
+            @Override public JsonNode startEnrolment(String cardholderId) {
+                return s.call("POST", "/v1/cardholders/" + cardholderId + "/enrolments", null, null, FAST, 201);
+            }
+            @Override public JsonNode enrolment(String id) { return s.call("GET", "/v1/enrolments/" + id, null, null, FAST, 200); }
         };
     }
 

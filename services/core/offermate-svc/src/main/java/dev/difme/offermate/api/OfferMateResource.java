@@ -233,6 +233,15 @@ public class OfferMateResource {
         return Api.read(() -> people.cards(who.sub()));
     }
 
+    @POST
+    @Path("/cards/enrolments")
+    public Response startCardEnrolment(@BeanParam Api.Who who, String raw) {
+        return write(who, "card-enrol", raw, 201, () -> {
+            noBody(raw);
+            return people.startCardEnrolment(who.sub());
+        });
+    }
+
     @DELETE
     @Path("/cards/{ref}")
     public Response removeCard(@BeanParam Api.Who who, @PathParam("ref") String ref, String raw) {

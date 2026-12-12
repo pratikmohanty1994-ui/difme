@@ -50,6 +50,10 @@ public class World {
     public volatile boolean fulfilled = true;
     public volatile boolean vcDown;
     public volatile boolean paidOut;
+    public volatile boolean pspDown;
+    /** The agent PSP's card pages: id -> {enrolmentId, cardholderId, status, consentUrl, expiresAt, card?}. */
+    public final Map<String, ObjectNode> enrolments = new HashMap<>();
+    private int enrolmentSeq;
     public final List<ObjectNode> intents = new ArrayList<>();
     public final List<ObjectNode> frontDoorIntents = new ArrayList<>();
     public final Map<Long, ObjectNode> executions = new HashMap<>();
@@ -67,14 +71,49 @@ public class World {
         now.set(T0);
         route = "in_house";
         headroom = 10_000_000_000L;
-        auctionOpen = noAward = exchangeFindings = vcDown = paidOut = false;
+        auctionOpen = noAward = exchangeFindings = vcDown = paidOut = pspDown = false;
         fulfilled = true;
         synchronized (this) {                                   // auction ids stay unique: intents are kept
             frontDoorIntents.clear();
             executions.clear();
             releases.clear();
             delivered.clear();
+            enrolments.clear();                                 // page ids stay unique: the sequence is kept
         }
+    }
+
+    /** The shopper finished the agent PSP's page: card typed, tokenised, passkey made. */
+    public synchronized void finishEnrolment(String id, String bin, String last4, String network) {
+        ObjectNode e = enrolments.get(id).put("status", "DONE");
+        e.putObject("card").put("cardRef", "card_" + id).put("bin", bin).put("last4", last4).put("network", network).put("passkey", true);
+    }
+
+    @Produces
+    @Singleton
+    Ports.AgentPsp agentPsp() {
+        return new Ports.AgentPsp() {
+            @Override public JsonNode startEnrolment(String cardholderId) {
+                if (pspDown) throw new Ports.Unavailable("agent PSP: HTTP 503");
+                synchronized (World.this) {
+                    String id = "enr_" + (++enrolmentSeq);
+                    ObjectNode e = Jose.JSON.createObjectNode().put("enrolmentId", id).put("cardholderId", cardholderId).put("status", "OPEN")
+                            .put("consentUrl", "https://agent-psp.difme.local/consent/card/" + id).put("expiresAt", now.get() / 1000 + 900);
+                    enrolments.put(id, e);
+                    return e.deepCopy();
+                }
+            }
+
+            @Override public JsonNode enrolment(String id) {
+                if (pspDown) throw new Ports.Unavailable("agent PSP: HTTP 503");
+                synchronized (World.this) {
+                    ObjectNode e = enrolments.get(id);
+                    if (e == null) throw new Ports.Refused(404, Jose.JSON.createObjectNode().put("error", "not found"));
+                    ObjectNode v = e.deepCopy();
+                    if ("OPEN".equals(v.path("status").asText()) && now.get() >= v.path("expiresAt").asLong() * 1000) v.put("status", "EXPIRED");
+                    return v;
+                }
+            }
+        };
     }
 
     /** The token the test device "signs" for an action on a subject over a digest. */

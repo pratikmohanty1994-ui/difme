@@ -2,11 +2,16 @@ package dev.difme.offermate.agent;
 
 import dev.difme.offermate.agent.Model.Address;
 import dev.difme.offermate.agent.Model.AddressIn;
+import com.fasterxml.jackson.databind.JsonNode;
+import dev.difme.offermate.agent.Model.CardEnrolment;
 import dev.difme.offermate.agent.Model.CardRef;
 import dev.difme.offermate.agent.Model.Notice;
 import dev.difme.offermate.agent.Model.Profile;
 import dev.difme.offermate.jose.Jose;
+import dev.difme.offermate.ports.Ports;
 import dev.difme.offermate.store.Store;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
@@ -24,6 +29,11 @@ public final class People {
     private static final Pattern TEXT = Pattern.compile("^[\\p{L}\\p{M}\\p{N} ,./#&()'-]+$");
     private static final Pattern PINCODE = Pattern.compile("^[1-9]\\d{5}$");
     private static final Pattern MOBILE = Pattern.compile("^[6-9]\\d{9}$");
+    public static final int MAX_OPEN_ENROLMENTS = 3;
+    /** A card typed but its passkey never made: the page is read for a day after it expired, then forgotten. */
+    static final long PASSKEY_GRACE_MS = 86_400_000L;
+    private static final Pattern PSP_ID = Pattern.compile("^[A-Za-z0-9_-]{1,64}$");
+    private static final Set<String> NETWORKS = Set.of("Visa", "Mastercard", "RuPay", "Amex");
 
     private final Context x;
 
@@ -106,8 +116,77 @@ public final class People {
 
     // ---- cards and notices -----------------------------------------------------------------------------------------
 
+    /**
+     * Cards are typed only on the agent PSP's own page (the number never reaches OfferMate): this opens one. The PSP
+     * knows the shopper by a keyed pseudonym of the subject, not by who they are.
+     */
+    public CardEnrolment startCardEnrolment(String sub) {
+        long now = x.now();
+        if (x.store().enrolments(sub).stream().filter(e -> e.expiresAt() > now).count() >= MAX_OPEN_ENROLMENTS)
+            throw new Problem(409, "Finish adding the card on the page that's already open, or try again in a few minutes.");
+        JsonNode e;
+        try {
+            e = x.agentPsp().startEnrolment(cardholder(sub));
+        } catch (Ports.Refused r) {
+            throw new Problem(409, "Finish adding the card on the page that's already open, or try again in a few minutes.");
+        }
+        String id = e.path("enrolmentId").asText(""), url = e.path("consentUrl").asText("");
+        long expiresAtMs = e.path("expiresAt").asLong(0) * 1000;
+        if (!PSP_ID.matcher(id).matches() || !web(url) || expiresAtMs <= now) throw new Ports.Unavailable("agent PSP: an unusable card page");
+        x.store().addEnrolment(sub, id, now, expiresAtMs);
+        return new CardEnrolment(url, expiresAtMs);
+    }
+
     public List<CardRef> cards(String sub) {
+        settleEnrolments(sub);
         return x.store().cards(sub).stream().map(c -> new CardRef(c.ref(), c.bank(), c.network(), c.last4())).toList();
+    }
+
+    /** Takes the cards of finished card pages (card and passkey made); forgets pages that expired. */
+    private void settleEnrolments(String sub) {
+        long now = x.now();
+        for (Store.Enrolment e : x.store().enrolments(sub)) {
+            JsonNode v;
+            try {
+                v = x.agentPsp().enrolment(e.id());
+            } catch (Ports.Refused r) {
+                if (r.status == 404) x.store().removeEnrolment(sub, e.id());
+                continue;
+            } catch (Ports.Unavailable u) {
+                return; // read again next time; the cards already on file still show
+            }
+            switch (v.path("status").asText("")) {
+                case "DONE" -> {
+                    JsonNode c = v.path("card");
+                    String ref = c.path("cardRef").asText(""), bin = c.path("bin").asText(""), last4 = c.path("last4").asText(""), net = c.path("network").asText("");
+                    if (!PSP_ID.matcher(ref).matches() || !bin.matches("^[0-9]{6}$") || !last4.matches("^[0-9]{4}$") || !NETWORKS.contains(net)) {
+                        x.store().removeEnrolment(sub, e.id()); // not a card the agent can use: say nothing it can't keep
+                        continue;
+                    }
+                    String bank = x.catalogue().bankOf(bin).orElse("Other bank");
+                    if (x.store().addCard(sub, new Store.Card(ref, bank, net, last4), now)) x.notify(sub, bank + " card ending " + last4 + " added.");
+                    x.store().removeEnrolment(sub, e.id());
+                }
+                case "EXPIRED" -> x.store().removeEnrolment(sub, e.id());
+                default -> {
+                    if (now > e.expiresAt() + PASSKEY_GRACE_MS) x.store().removeEnrolment(sub, e.id());
+                }
+            }
+        }
+    }
+
+    private String cardholder(String sub) {
+        return "om-" + Jose.b64(x.keys().subjectDigest(("offermate:cardholder:" + sub).getBytes(StandardCharsets.UTF_8))).substring(0, 32);
+    }
+
+    private static boolean web(String url) {
+        try {
+            URI u = new URI(url);
+            return ("https".equals(u.getScheme()) || "http".equals(u.getScheme())) && u.getHost() != null && u.getRawPath() != null
+                    && u.getRawPath().startsWith("/consent/card/");
+        } catch (URISyntaxException e) {
+            return false;
+        }
     }
 
     public void removeCard(String sub, String ref) {

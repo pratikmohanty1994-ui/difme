@@ -63,6 +63,11 @@ public final class Db implements AutoCloseable {
           ref VARCHAR(64) PRIMARY KEY, customer VARCHAR(128) NOT NULL, bank VARCHAR(40) NOT NULL, network VARCHAR(12) NOT NULL,
           last4 CHAR(4) NOT NULL, created_at BIGINT NOT NULL)""",
         "CREATE INDEX IF NOT EXISTS om_card_customer ON om_card (customer)",
+        // a card page the agent PSP opened for the shopper (enrolment id), until it gives a card or expires
+        """
+        CREATE TABLE IF NOT EXISTS om_card_enrolment (
+          id VARCHAR(64) PRIMARY KEY, customer VARCHAR(128) NOT NULL, created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL)""",
+        "CREATE INDEX IF NOT EXISTS om_card_enrolment_customer ON om_card_enrolment (customer)",
         // the shopper's open mandate for the agent (vc-mandate-svc holds the signed one): DRAFT until registered
         """
         CREATE TABLE IF NOT EXISTS om_allowance (

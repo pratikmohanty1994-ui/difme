@@ -2,6 +2,7 @@ package dev.difme.offermate.agent;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import dev.difme.offermate.agent.Model.Catalog;
+import dev.difme.offermate.agent.Model.Issuer;
 import dev.difme.offermate.agent.Model.Item;
 import dev.difme.offermate.agent.Model.Offer;
 import dev.difme.offermate.agent.Model.Product;
@@ -38,6 +39,7 @@ public final class Catalogue {
     private static final Pattern STORE_ID = Pattern.compile("^[a-z0-9-]{2,24}$");
     private static final Pattern HOST = Pattern.compile("^(?=.{3,63}$)[a-z0-9-]+(\\.[a-z0-9-]+)+$");
     private static final Pattern ID = Pattern.compile("^[A-Za-z0-9-]{1,24}$");
+    private static final Pattern BIN = Pattern.compile("^[0-9]{6}$");
     private static final Pattern WORDS = Pattern.compile("^[\\p{L}\\p{N} .,&'()/+-]{2,80}$");
     /** Other kinds of purchase, in the order they are checked (the first that matches names it). */
     private static final List<Map.Entry<Pattern, String>> OTHER_PACKS = List.of(
@@ -79,7 +81,7 @@ public final class Catalogue {
         if (in == null) throw new Problem(400, "The catalogue is not a stores/offers/products document.");
         List<String> problems = check(in);
         if (!problems.isEmpty()) throw new Problem(422, "The catalogue has problems.", problems.subList(0, Math.min(20, problems.size())));
-        Catalog c = new Catalog(in.stores(), in.offers(), in.products(), false);
+        Catalog c = new Catalog(in.stores(), in.offers(), in.products(), in.issuers(), false);
         store.putCatalogue(write(c), false, clock.getAsLong());
         cached = c;
         cachedAt = clock.getAsLong();
@@ -91,6 +93,7 @@ public final class Catalogue {
         if (c.stores() == null || c.stores().isEmpty() || c.stores().size() > 50) p.add("stores: 1 to 50");
         if (c.offers() == null || c.offers().size() > 500) p.add("offers: at most 500");
         if (c.products() == null || c.products().size() > 2_000) p.add("products: at most 2000");
+        if (c.issuers().size() > 500) p.add("issuers: at most 500");
         if (!p.isEmpty()) return p;
         Set<String> stores = new HashSet<>(), hosts = new HashSet<>(), offers = new HashSet<>(), products = new HashSet<>();
         for (Store s : c.stores()) {
@@ -115,7 +118,17 @@ public final class Catalogue {
             if (x.listMinor() < 100 || x.listMinor() > MAX_LIST_MINOR) p.add("product " + x.id() + ": listMinor ₹1 to ₹10,00,000");
             if (!KINDS.contains(x.kind())) p.add("product " + x.id() + ": kind one of " + new java.util.TreeSet<>(KINDS));
         }
+        Set<String> bins = new HashSet<>();
+        for (Issuer i : c.issuers()) {
+            if (i == null || i.bin() == null || !BIN.matcher(i.bin()).matches() || !bins.add(i.bin())) { p.add("issuer bin: six digits, unique"); continue; }
+            if (i.bank() == null || !WORDS.matcher(i.bank()).matches()) p.add("issuer " + i.bin() + ": a bank name");
+        }
         return p;
+    }
+
+    /** The bank that issues cards of this BIN, if the operator named it. */
+    public Optional<String> bankOf(String bin) {
+        return get().issuers().stream().filter(i -> i.bin().equals(bin)).map(Issuer::bank).findFirst();
     }
 
     // ---- reading an ask --------------------------------------------------------------------------------------------

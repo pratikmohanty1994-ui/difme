@@ -60,6 +60,7 @@ type Config struct {
 // Card is an enrolled card: the network token the PSP requested for it, never the card number.
 type Card struct {
 	Ref, CardholderID, TokenID, Last4 string
+	BIN, Network                      string // the first six digits and the network: shown with the last four, never the number
 	Passkey                           bool
 	pendingOTP                        string // device-binding step-up identifier, when the OTP is still to come
 }
@@ -102,22 +103,23 @@ type agent struct{ ID, Name string }
 
 // PSP is the agent PSP.
 type PSP struct {
-	cfg       Config
-	http      *http.Client
-	mu        sync.Mutex
-	cards     map[string]*Card    // ref
-	mand      map[string]*Mandate // id
-	creds     map[string]*Credential
-	agents    map[string]*agent         // id
-	keys      map[string]string         // sha256(api key) -> agent id
-	ctl       map[string]*Controls      // cardholder -> owner controls
-	approvals map[string]*approval      // purchase approvals
-	changes   map[string]*change        // settings changes waiting for the passkey
-	reg       bool                      // registered with the network (agent key, encryption key)
-	events    map[string][]NetworkEvent // mandate id -> the network's commerce events
-	seen      map[string]bool           // event ids taken
-	debits    map[string]*Debit         // pre-notified debits (RBI rules)
-	nonceID   int
+	cfg        Config
+	http       *http.Client
+	mu         sync.Mutex
+	cards      map[string]*Card    // ref
+	mand       map[string]*Mandate // id
+	creds      map[string]*Credential
+	agents     map[string]*agent         // id
+	keys       map[string]string         // sha256(api key) -> agent id
+	ctl        map[string]*Controls      // cardholder -> owner controls
+	approvals  map[string]*approval      // purchase approvals
+	changes    map[string]*change        // settings changes waiting for the passkey
+	reg        bool                      // registered with the network (agent key, encryption key)
+	events     map[string][]NetworkEvent // mandate id -> the network's commerce events
+	seen       map[string]bool           // event ids taken
+	debits     map[string]*Debit         // pre-notified debits (RBI rules)
+	nonceID    int
+	enrolments map[string]*Enrolment // hosted card entry pages
 }
 
 var (
@@ -138,7 +140,7 @@ func New(cfg Config) *PSP {
 	}
 	return &PSP{cfg: cfg, http: &http.Client{Timeout: 20 * time.Second}, cards: map[string]*Card{}, mand: map[string]*Mandate{},
 		creds: map[string]*Credential{}, agents: map[string]*agent{}, keys: map[string]string{}, ctl: map[string]*Controls{},
-		approvals: map[string]*approval{}, changes: map[string]*change{}, events: map[string][]NetworkEvent{}, seen: map[string]bool{}, debits: map[string]*Debit{}}
+		approvals: map[string]*approval{}, changes: map[string]*change{}, events: map[string][]NetworkEvent{}, seen: map[string]bool{}, debits: map[string]*Debit{}, enrolments: map[string]*Enrolment{}}
 }
 
 func newID(prefix string) string {
@@ -262,7 +264,7 @@ func (p *PSP) EnrollCard(cardholderID, pan, expMonth, expYear string) (*Card, er
 	if err != nil {
 		return nil, err
 	}
-	c := &Card{Ref: newID("card_"), CardholderID: cardholderID, Last4: pan[len(pan)-4:]}
+	c := &Card{Ref: newID("card_"), CardholderID: cardholderID, Last4: pan[len(pan)-4:], BIN: pan[:6], Network: networkOf(pan)}
 	c.TokenID, _ = pt["vProvisionedTokenID"].(string)
 	db, err := p.call("POST", "/vts/provisionedTokens/"+c.TokenID+"/deviceBinding", map[string]any{"intent": "FIDO", "clientReferenceId": c.Ref})
 	if err != nil {

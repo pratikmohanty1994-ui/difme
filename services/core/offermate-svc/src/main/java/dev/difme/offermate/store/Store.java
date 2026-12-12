@@ -139,8 +139,9 @@ public final class Store {
         });
     }
 
-    public void addCard(String sub, Card card, long now) {
-        db.tx(c -> {
+    /** Adds the card once (the same enrolment read twice adds nothing); true when this call added it. */
+    public boolean addCard(String sub, Card card, long now) {
+        return db.tx(c -> {
             try (PreparedStatement p = c.prepareStatement("INSERT INTO om_card (ref, customer, bank, network, last4, created_at) VALUES (?,?,?,?,?,?)")) {
                 p.setString(1, card.ref());
                 p.setString(2, sub);
@@ -148,13 +149,41 @@ public final class Store {
                 p.setString(4, card.network());
                 p.setString(5, card.last4());
                 p.setLong(6, now);
-                return p.executeUpdate();
+                return p.executeUpdate() == 1;
+            } catch (SQLException e) {
+                if (!Db.duplicate(e)) throw e;
+                c.rollback();                                   // added meanwhile by a concurrent read of the same page
+                return false;
             }
         });
     }
 
     public boolean removeCard(String sub, String ref) {
         return db.tx(c -> update(c, "DELETE FROM om_card WHERE customer = ? AND ref = ?", sub, ref) == 1);
+    }
+
+    /** A card page the agent PSP opened for the shopper, read until it gives a card or expires. */
+    public record Enrolment(String id, long expiresAt) {}
+
+    public void addEnrolment(String sub, String id, long now, long expiresAt) {
+        db.tx(c -> update(c, "INSERT INTO om_card_enrolment (id, customer, created_at, expires_at) VALUES (?,?,?,?)", id, sub, now, expiresAt));
+    }
+
+    public List<Enrolment> enrolments(String sub) {
+        return db.tx(c -> {
+            List<Enrolment> out = new ArrayList<>();
+            try (PreparedStatement p = c.prepareStatement("SELECT id, expires_at FROM om_card_enrolment WHERE customer = ? ORDER BY created_at, id")) {
+                p.setString(1, sub);
+                try (ResultSet r = p.executeQuery()) {
+                    while (r.next()) out.add(new Enrolment(r.getString(1), r.getLong(2)));
+                }
+            }
+            return out;
+        });
+    }
+
+    public void removeEnrolment(String sub, String id) {
+        db.tx(c -> update(c, "DELETE FROM om_card_enrolment WHERE customer = ? AND id = ?", sub, id));
     }
 
     // ---- allowances ------------------------------------------------------------------------------------------------

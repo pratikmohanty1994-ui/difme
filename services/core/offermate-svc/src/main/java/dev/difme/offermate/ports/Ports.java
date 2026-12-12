@@ -91,4 +91,13 @@ public final class Ports {
 
         JsonNode release(String mandateId, String closedMandateId, String reason, String idempotencyKey);
     }
+
+    /** The agent PSP's owner API (agent-psp): hosted card enrolment for one cardholder. */
+    public interface AgentPsp {
+        /** Opens a card page: {enrolmentId, status, consentUrl, expiresAt}. */
+        JsonNode startEnrolment(String cardholderId);
+
+        /** The page's state and, once added, its card: {cardRef, bin, last4, network, passkey}. */
+        JsonNode enrolment(String enrolmentId);
+    }
 }

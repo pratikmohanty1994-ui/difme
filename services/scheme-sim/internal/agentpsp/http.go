@@ -15,6 +15,8 @@ import (
 // Handler is the PSP's HTTP API:
 //
 //	POST /v1/agents                               (admin token) {"name"} -> {agentId, apiKey}: once
+//	POST /v1/cardholders/{cid}/enrolments         (owner) a hosted card page (enrol.go): the number is typed only there
+//	GET  /v1/enrolments/{id}                      (owner) its state and the card it added (reference, BIN, last four)
 //	POST /v1/cardholders/{cid}/cards              {pan, expMonth, expYear} -> {cardRef, last4, passkeyUrl}
 //	POST /v1/cards/{ref}/otp                      {otp}: device binding when the OTP was sent to the cardholder
 //	POST /v1/mandates                             (agent) MandateRequest -> {mandateId, status, consentUrl}
@@ -27,7 +29,7 @@ import (
 //	PUT  /v1/cardholders/{cid}/controls           (owner) {"dailyCapMinor"}
 //	PUT  /v1/cardholders/{cid}/agents/{agentId}/controls  (owner) AgentControls; 202 + confirmUrl when it loosens
 //	PUT  /v1/agents/{id}/status                   (admin token) {"status","reason"}: the agent in the network's registry
-//	GET  /consent/passkey/{cardRef}, /consent/mandate/{id}, /consent/purchase/{id}, /consent/controls/{id}
+//	GET  /consent/card/{id}, /consent/passkey/{cardRef}, /consent/mandate/{id}, /consent/purchase/{id}, /consent/controls/{id}
 //	                                              the cardholder's pages (WebAuthn in their browser)
 //	POST /consent/api/{kind}/{id}/options, /consent/api/{kind}/{id}
 //
@@ -123,6 +125,7 @@ func (p *PSP) Handler() http.Handler {
 			f(w, r, id)
 		}
 	}
+	p.enrolmentRoutes(mux, admin)
 	p.eventRoutes(mux, agentOnly)
 	p.mppRoutes(mux, agentOnly)
 	p.ucpRoutes(mux, agentOnly)

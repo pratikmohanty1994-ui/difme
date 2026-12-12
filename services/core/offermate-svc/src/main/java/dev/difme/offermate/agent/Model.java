@@ -21,7 +21,14 @@ public final class Model {
 
     public record Product(String id, String name, String category, String store, long listMinor, String kind) {}
 
-    public record Catalog(List<Store> stores, List<Offer> offers, List<Product> products, boolean sample) {}
+    /** Which bank issues the cards of a BIN (the first six digits): the operator's table, so offers match enrolled cards. */
+    public record Issuer(String bin, String bank) {}
+
+    public record Catalog(List<Store> stores, List<Offer> offers, List<Product> products, List<Issuer> issuers, boolean sample) {
+        public Catalog {
+            if (issuers == null) issuers = List.of();
+        }
+    }
 
     // ---- the shopper's agent ---------------------------------------------------------------------------------------
 
@@ -121,6 +128,9 @@ public final class Model {
     public record AddressIn(String label, String name, String line, String city, String pincode, String phone) {}
 
     public record CardRef(String ref, String bank, String network, String last4) {}
+
+    /** The agent PSP's page where the shopper types the card and makes the payment passkey. */
+    public record CardEnrolment(String consentUrl, long expiresAtMs) {}
 
     public record Profile(String name, String phoneMasked, boolean devCluster) {}
 

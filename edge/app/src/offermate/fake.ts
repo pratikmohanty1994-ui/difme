@@ -646,7 +646,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       if (!next) throw new ApiError(409, "All the sample cards are already added.");
       // the sample PSP's consent page "completes" at once; the real one comes back when the passkey is made
       cards.push({ ...next, ref: id("card") });
-      return { consentUrl: "sample:" + next.last4 };
+      return { consentUrl: "sample:" + next.last4, expiresAtMs: now() + 15 * 60_000 };
     },
     async removeCard(ref) {
       need();

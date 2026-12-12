@@ -9,7 +9,7 @@ import java.util.function.LongSupplier;
 
 /** What every part of the agent works with: the store, the catalogue, the ports, the settings and the clock. */
 public record Context(Store store, Catalogue catalogue, Ports.FrontDoor frontDoor, Ports.Exchange exchange, Ports.Mandates mandates,
-                      Ports.Keys keys, Config cfg, LongSupplier clock) {
+                      Ports.Keys keys, Ports.AgentPsp agentPsp, Config cfg, LongSupplier clock) {
 
     /**
      * platformDid, statusUri, statusSize: vc-mandate-svc's platform principal and the status list open mandates name.

@@ -195,5 +195,27 @@
    "kind": "home"
   }
  ],
- "sample": true
+ "sample": true,
+ "issuers": [
+  {
+   "bin": "437551",
+   "bank": "HDFC Bank"
+  },
+  {
+   "bin": "437552",
+   "bank": "ICICI Bank"
+  },
+  {
+   "bin": "437553",
+   "bank": "Axis Bank"
+  },
+  {
+   "bin": "608001",
+   "bank": "SBI Card"
+  },
+  {
+   "bin": "522222",
+   "bank": "Kotak Bank"
+  }
+ ]
 }

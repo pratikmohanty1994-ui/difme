@@ -34,6 +34,8 @@ public class Wiring {
     @ConfigProperty(name = "difme.offermate.exchange-url") String exchangeUrl;
     @ConfigProperty(name = "difme.offermate.vc-url") String vcUrl;
     @ConfigProperty(name = "difme.offermate.hsm-url") String hsmUrl;
+    @ConfigProperty(name = "difme.offermate.agent-psp-url") String agentPspUrl;
+    @ConfigProperty(name = "difme.offermate.agent-psp-token") Optional<String> agentPspToken;
     @ConfigProperty(name = "difme.offermate.keys.agent") String agentKey;
     @ConfigProperty(name = "difme.offermate.keys.address") String addressKey;
     @ConfigProperty(name = "difme.offermate.keys.subject") String subjectKey;
@@ -90,6 +92,13 @@ public class Wiring {
 
     @Produces
     @Singleton
+    @DefaultBean
+    Ports.AgentPsp agentPsp() {
+        return Clients.agentPsp(agentPspUrl, agentPspToken.orElse(""));
+    }
+
+    @Produces
+    @Singleton
     Store store(Db db) {
         return new Store(db);
     }
@@ -103,8 +112,8 @@ public class Wiring {
     @Produces
     @Singleton
     Context context(Store store, Catalogue catalogue, Ports.FrontDoor frontDoor, Ports.Exchange exchange, Ports.Mandates mandates, Ports.Keys keys,
-                    LongSupplier clock) {
-        return new Context(store, catalogue, frontDoor, exchange, mandates, keys,
+                    Ports.AgentPsp agentPsp, LongSupplier clock) {
+        return new Context(store, catalogue, frontDoor, exchange, mandates, keys, agentPsp,
                 new Context.Config(platformDid, statusUri, statusSize, agentWorkload, devCluster), clock);
     }
 

@@ -329,6 +329,21 @@ paths:
       responses:
         "200": { description: "The cards", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/CardRef" } } } } }
         "401": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/cards/enrolments:
+    post:
+      tags: [account]
+      operationId: startCardEnrolment
+      description: >-
+        Opens the agent PSP's hosted card page (single use, valid for minutes). The shopper types the card and makes
+        the payment passkey there; OfferMate never receives the number. The card appears in listCards once both are done.
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      responses:
+        "201": { description: "The page to open", content: { application/json: { schema: { $ref: "#/components/schemas/CardEnrolment" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
   /v1/offermate/cards/{cardRef}:
     delete:
       tags: [account]
@@ -468,7 +483,14 @@ components:
         stores: { type: array, maxItems: 50, items: { $ref: "#/components/schemas/Store" } }
         offers: { type: array, maxItems: 500, items: { $ref: "#/components/schemas/Offer" } }
         products: { type: array, maxItems: 2000, items: { $ref: "#/components/schemas/Product" } }
+        issuers: { type: array, maxItems: 500, items: { $ref: "#/components/schemas/Issuer" }, description: "Which bank issues the cards of a BIN, so offers match enrolled cards" }
         sample: { type: boolean, description: True while it is the seeded sample }
+    Issuer:
+      type: object
+      required: [bin, bank]
+      properties:
+        bin: { type: string, pattern: "^[0-9]{6}$" }
+        bank: { type: string, maxLength: 80 }
 
     AskIn:
       type: object
@@ -748,6 +770,12 @@ components:
         city: { type: string, minLength: 1, maxLength: 60 }
         pincode: { type: string, pattern: "^[1-9][0-9]{5}$" }
         phone: { type: string, pattern: "^[6-9][0-9]{9}$", description: A 10-digit Indian mobile number for the courier }
+    CardEnrolment:
+      type: object
+      required: [consentUrl, expiresAtMs]
+      properties:
+        consentUrl: { type: string, format: uri, description: "The agent PSP's card page, opened in the system browser" }
+        expiresAtMs: { type: integer, format: int64 }
     CardRef:
       type: object
       required: [ref, bank, network, last4]
