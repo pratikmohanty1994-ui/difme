@@ -2377,10 +2377,13 @@ optional `verification.problem_digest` (base64url sha256 of its JCS). Receipts a
 carries the node's EAT (COSE_Sign1: nonce from Challenge, kernel digest, and the hash of the receipt itself), both
 signed through the security module (emulated TEE); the evidence bundle (checker exit and output tail) is hashed into
 the receipt. The image builds every checker from a pinned commit or a checksum-checked release and runs all kernel
-tests with every checker present; the image is not built if one fails.
+tests with every checker present; the image is not built if one fails. The node runs as its own entity (namespace
+`verifier`, profile `ome`): its own security module `hsm-verifier` (keys `verifier-receipt`, `verifier-eat` created
+inside it, create-only, released only to measurement 13), a waypoint that lets only the node sign and read those two
+certificates, gRPC callable only by exchange-svc, and a network fence both ways (in from and out to only its own
+namespace, the exchange, the mesh and metrics), so a checker run on a hostile certificate reaches nothing else.
 
-**Open.** Tier 1: the verifier namespace and its security-module keys, the exchange's appraisal of receipts (B4), the
-cluster check. Tiers 2, 3 and 4 and the spec compiler: all of it.
+**Open.** Tier 1: the exchange's appraisal of receipts (B4), the cluster check. Tiers 2, 3 and 4 and the spec compiler: all of it.
 
 ## ADR-038 — The delegation front door: do it ourselves, else draft a TaskSpec for the market (owner 2026-12-06)
 **Context.** The owner's aim is a truly agentic delegation platform: a customer asks DIFME to do something for them.

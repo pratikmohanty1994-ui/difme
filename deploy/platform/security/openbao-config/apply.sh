@@ -33,6 +33,8 @@ apply 'sys/policies/acl/hsm-network-bootstrap' '{"policy":"path \"kbs/difme/hsm-
 apply 'auth/kubernetes/role/hsm-network-bootstrap' '{"audience":"vault","bound_service_account_names":["hsm-network"],"bound_service_account_namespaces":["card-network"],"token_policies":["hsm-network-bootstrap"],"token_ttl":"5m"}'
 apply 'sys/policies/acl/hsm-vc-bootstrap' '{"policy":"path \"kbs/difme/hsm-vc/*\" { capabilities = [\"create\"] }"}'
 apply 'auth/kubernetes/role/hsm-vc-bootstrap' '{"audience":"vault","bound_service_account_names":["hsm-vc"],"bound_service_account_namespaces":["vc"],"token_policies":["hsm-vc-bootstrap"],"token_ttl":"5m"}'
+apply 'sys/policies/acl/hsm-verifier-bootstrap' '{"policy":"path \"kbs/difme/hsm-verifier/*\" { capabilities = [\"create\"] }"}'
+apply 'auth/kubernetes/role/hsm-verifier-bootstrap' '{"audience":"vault","bound_service_account_names":["hsm-verifier"],"bound_service_account_namespaces":["verifier"],"token_policies":["hsm-verifier-bootstrap"],"token_ttl":"5m"}'
 apply 'sys/policies/acl/fix-edge-bootstrap' '{"policy":"path \"kbs/difme/fix-edge/*\" { capabilities = [\"create\"] }"}'
 apply 'auth/kubernetes/role/fix-edge-bootstrap' '{"audience":"vault","bound_service_account_names":["fix-edge"],"bound_service_account_namespaces":["core-platform"],"token_policies":["fix-edge-bootstrap"],"token_ttl":"5m"}'
 apply 'sys/policies/acl/hsm-acquirer-bootstrap' '{"policy":"path \"kbs/difme/hsm-acquirer/*\" { capabilities = [\"create\"] }"}'

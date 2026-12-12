@@ -1,0 +1,130 @@
+# The verifier node (services/verifier): Tier 1 kernels (Z3, Carcara, Ethos, drat-trim, TLC, Apalache) behind
+# difme.verifier.v1. No key is in this pod, its env or a Secret: receipts and EATs are signed in hsm-verifier.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: verifier }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: verifier, labels: { app: verifier } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: verifier } }
+  template:
+    metadata: { labels: { app: verifier, difme/team: exchange, business.metric: task-verification } }
+    spec:
+      serviceAccountName: verifier
+      securityContext: { runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: verifier
+          image: ghcr.io/pratikmohanty1994-ui/difme-verifier:0.1.0
+          env:
+            - { name: VERIFIER_HSM_URL, value: "http://hsm-verifier.verifier.svc:8700" }
+            - { name: VERIFIER_EXCHANGE_URL, value: "http://exchange-svc.core-platform.svc:8089" }
+            - { name: VERIFIER_SPIFFE_ID, value: "spiffe://difme.local/ns/verifier/sa/verifier" }
+            - { name: VERIFIER_WORK_DIR, value: /work }
+            - { name: VERIFIER_CONCURRENCY, value: "1" }        # one checker at a time: memory, not CPU, is the limit
+            - { name: VERIFIER_KERNEL_TIMEOUT_S, value: "120" }
+            - { name: VERIFIER_JVM_HEAP_MB, value: "512" }       # TLC and Apalache
+          ports: [{ name: grpc, containerPort: 8443 }]
+          readinessProbe: { tcpSocket: { port: 8443 }, periodSeconds: 10 }
+          volumeMounts:
+            - { name: work, mountPath: /work }
+            - { name: tmp, mountPath: /tmp }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 20m, memory: 96Mi }, limits: { memory: 1Gi } }
+      volumes:
+        - { name: work, emptyDir: { sizeLimit: 1Gi } }    # one scratch directory per job, removed when it ends
+        - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 16Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: verifier }
+spec:
+  selector: { app: verifier }
+  ports: [{ name: grpc, port: 8443, appProtocol: grpc }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: verifier-callers }
+spec:
+  selector: { matchLabels: { app: verifier } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/core-platform/sa/exchange-svc"] } }]
+      to: [{ operation: { ports: ["8443"] } }]
+---
+# hsm-verifier: the node's own security module (ADR-026/031). Its two ES256 keys are generated inside it on first start
+# and stored create-only, released afterwards only to this module's attested measurement (svn 13): verifier-receipt
+# (receipt JWS) and verifier-eat (the node's EAT).
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: hsm-verifier }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: hsm-verifier, labels: { app: hsm-verifier } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: hsm-verifier } }
+  template:
+    metadata: { labels: { app: hsm-verifier, difme/team: exchange, business.metric: security-module } }
+    spec:
+      serviceAccountName: hsm-verifier
+      securityContext: { runAsNonRoot: true, runAsUser: 185, runAsGroup: 185, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: hsm
+          image: ghcr.io/pratikmohanty1994-ui/difme-hsm:0.1.0
+          env:
+            - { name: HSM_KBS_URL, value: "http://trustee-kbs.security.svc:8080" }
+            - { name: HSM_KBS_PREFIX, value: "difme/hsm-verifier" }
+            - { name: HSM_TEE_SVN, value: "13" }         # emulated TEE: this instance's measurement registered in Trustee (dev)
+            - { name: HSM_TMPFS, value: /run/hsm }
+            - { name: HSM_BOOTSTRAP_OPENBAO, value: "http://openbao.security.svc:8200" }
+            - { name: HSM_BOOTSTRAP_ROLE, value: "hsm-verifier-bootstrap" }
+            - { name: HSM_BOOTSTRAP_KEYS, value: "verifier-receipt=EC;verifier-eat=EC" }
+            - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70 -XX:+DisableAttachMechanism -XX:-CreateCoredumpOnCrash" }
+          ports: [{ name: http, containerPort: 8700 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8700 }, periodSeconds: 10 }
+          volumeMounts:
+            - { name: run, mountPath: /run/hsm }
+            - { name: tmp, mountPath: /tmp }
+            - { name: openbao-token, mountPath: /var/run/secrets/openbao, readOnly: true }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 10m, memory: 96Mi }, limits: { memory: 192Mi } }
+      volumes:
+        - { name: run, emptyDir: { medium: Memory, sizeLimit: 1Mi } }   # LMK never on disk
+        - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 16Mi } }
+        - name: openbao-token   # used only on the first start (create-only role hsm-verifier-bootstrap)
+          projected: { sources: [{ serviceAccountToken: { audience: vault, expirationSeconds: 600, path: token } }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: hsm-verifier, labels: { istio.io/use-waypoint: verifier-waypoint } }
+spec:
+  selector: { app: hsm-verifier }
+  ports: [{ name: http, port: 8700 }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: hsm-verifier-callers }
+spec:
+  targetRefs: [{ kind: Service, group: "", name: hsm-verifier }]
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/verifier/sa/verifier"] } }]
+      to:
+        - operation: { methods: ["POST"], paths: ["/v1/sign/es256"] }
+        - operation: { methods: ["GET"], paths: ["/v1/certs/verifier-receipt", "/v1/certs/verifier-eat"] }
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: hsm-verifier-pods }
+spec:
+  selector: { matchLabels: { app: hsm-verifier } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/verifier/sa/verifier-waypoint"] } }]
+      to: [{ operation: { ports: ["8700"] } }]

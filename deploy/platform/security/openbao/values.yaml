@@ -286,6 +286,23 @@ server:
               token_ttl = "5m"
             }
           }
+          # ADR-037: the verifier node's own security module (hsm-verifier): creates difme/hsm-verifier/* once, nothing else.
+          request "hsm-verifier-bootstrap-policy" {
+            operation = "update"
+            path = "sys/policies/acl/hsm-verifier-bootstrap"
+            data = { policy = "path \"kbs/difme/hsm-verifier/*\" { capabilities = [\"create\"] }" }
+          }
+          request "hsm-verifier-bootstrap-role" {
+            operation = "update"
+            path = "auth/kubernetes/role/hsm-verifier-bootstrap"
+            data = {
+              bound_service_account_names = ["hsm-verifier"]
+              bound_service_account_namespaces = ["verifier"]
+              audience = "vault"
+              token_policies = ["hsm-verifier-bootstrap"]
+              token_ttl = "5m"
+            }
+          }
           # ADR-032: the FIX edge's TLS key (fix-edge, TLS edge mode): creates difme/fix-edge/* once, nothing else.
           request "fix-edge-bootstrap-policy" {
             operation = "update"

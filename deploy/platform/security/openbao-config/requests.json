@@ -410,6 +410,34 @@
  {
   "block": "key-release",
   "data": {
+   "policy": "path \"kbs/difme/hsm-verifier/*\" { capabilities = [\"create\"] }"
+  },
+  "name": "hsm-verifier-bootstrap-policy",
+  "operation": "update",
+  "path": "sys/policies/acl/hsm-verifier-bootstrap"
+ },
+ {
+  "block": "key-release",
+  "data": {
+   "audience": "vault",
+   "bound_service_account_names": [
+    "hsm-verifier"
+   ],
+   "bound_service_account_namespaces": [
+    "verifier"
+   ],
+   "token_policies": [
+    "hsm-verifier-bootstrap"
+   ],
+   "token_ttl": "5m"
+  },
+  "name": "hsm-verifier-bootstrap-role",
+  "operation": "update",
+  "path": "auth/kubernetes/role/hsm-verifier-bootstrap"
+ },
+ {
+  "block": "key-release",
+  "data": {
    "policy": "path \"kbs/difme/fix-edge/*\" { capabilities = [\"create\"] }"
   },
   "name": "fix-edge-bootstrap-policy",

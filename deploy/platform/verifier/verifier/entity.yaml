@@ -1,0 +1,30 @@
+# ADR-036 §5 / ADR-037: the verifier node, its own entity. It has no escrow access of any kind: the only thing it can do
+# to a task is hand the exchange a signed receipt, which the exchange appraises before anything moves. Its own waypoint
+# (the path rules on its security module, verifier.yaml) and a network fence on both sides: only the exchange (and the
+# mesh and metrics) may open connections to it, and it may open them only inside its namespace and to the exchange.
+# Artifacts arrive inline (data: URIs); fetching from an object store needs that store's namespace added below and its
+# host in VERIFIER_ARTIFACT_HOSTS.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata: { name: verifier-waypoint, labels: { istio.io/waypoint-for: service } }
+spec:
+  gatewayClassName: istio-waypoint
+  listeners: [{ name: mesh, port: 15008, protocol: HBONE }]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: { name: entity-fence }
+spec:
+  endpointSelector: {}
+  ingressDeny:
+    - fromEndpoints:
+        - matchExpressions:
+            - { key: "k8s:io.cilium.k8s.namespace.labels.difme/workload-type", operator: Exists }
+            - { key: "k8s:io.kubernetes.pod.namespace", operator: NotIn, values: [verifier, core-platform, observability, istio-system] }
+  # the namespace default (generate-default-deny) allows every DIFME namespace; a checker run on a hostile certificate
+  # must not be able to reach any of them
+  egressDeny:
+    - toEndpoints:
+        - matchExpressions:
+            - { key: "k8s:io.cilium.k8s.namespace.labels.difme/workload-type", operator: Exists }
+            - { key: "k8s:io.kubernetes.pod.namespace", operator: NotIn, values: [verifier, core-platform, observability, istio-system] }

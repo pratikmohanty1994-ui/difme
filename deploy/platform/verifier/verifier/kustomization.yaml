@@ -1,0 +1,2 @@
+resources: [entity.yaml, verifier.yaml]
+namespace: verifier

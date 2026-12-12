@@ -81,6 +81,7 @@ resources:
 - ../../../deploy/argocd/apps/exchange-rails.yaml
 - ../../../deploy/argocd/apps/vc.yaml
 - ../../../deploy/argocd/apps/mf-sim.yaml
+- ../../../deploy/argocd/apps/verifier.yaml
 - ../../../deploy/argocd/apps/tazama.yaml
 - ../../../deploy/argocd/apps/victoria-metrics.yaml
 - ../../../deploy/argocd/apps/loki.yaml

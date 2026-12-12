@@ -65,6 +65,7 @@ mojaloop-switch
 exchange-rails
 vc
 mf-sim
+verifier
 tazama
 victoria-metrics
 loki
