@@ -52,7 +52,9 @@ public final class Mandates {
         }
     }
 
-    public record View(String mandate_id, String state, int status_idx, long spent_minor, long cap_minor, String esign_txn) {}
+    /** The live state of an open mandate, with the bounds a drafter needs (the spec compiler, ADR-038). */
+    public record View(String mandate_id, String state, int status_idx, long spent_minor, long cap_minor, String esign_txn, String currency,
+                       long max_order_minor, String action_schema, boolean needs_esign, long exp) {}
 
     public record Check(boolean allowed, List<String> reasons, Long remaining_minor) {}
 
@@ -449,7 +451,7 @@ public final class Mandates {
     private View view(Connection c, String id) throws SQLException {
         Row r = row(c, id);
         String st = r.state.equals("revoked") || now.getAsLong() <= r.exp ? r.state : "expired";
-        return new View(id, st, r.statusIdx, r.spent, r.cap, r.esignTxn);
+        return new View(id, st, r.statusIdx, r.spent, r.cap, r.esignTxn, r.currency, r.maxOrder, r.actionSchema, r.needsEsign, r.exp);
     }
 
     /** Spends a trusted-surface event's jti inside the caller's transaction; a second use is 403. */

@@ -22,3 +22,4 @@ evidence:
 rails: [fineract, kyc-workflow]
 dpi: [Aadhaar VC (OVSE), CKYCR (mock), SD-JWT VC]
 rules: [rules/product.rego]
+action_schema: https://schemas.difme.local/difme.action.account-open.v1.json   # the front door routes intents under such mandates in-house (ADR-038)

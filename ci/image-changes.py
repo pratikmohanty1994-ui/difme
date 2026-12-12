@@ -26,6 +26,7 @@ GROUPS = [
     ("hub", "quinn-hub", r"^(services/hub/|api/proto/|deploy/images/quinn-hub/)"),
     ("attestation", "attestation-verifier", r"^(services/attestation/|api/proto/|deploy/images/attestation-verifier/)"),
     ("verifier", "verifier", r"^(services/verifier/|api/proto/|deploy/images/verifier/)"),
+    ("speccompiler", "spec-compiler", r"^(services/core/pom.xml|services/core/spec-compiler/|api/jsonschema/|verticals/|deploy/images/spec-compiler/)"),
     ("feast", "feast", r"^(ml/feast/|deploy/images/feast/)"),
     ("notary", "notary", r"^(services/notary/|deploy/images/notary/)"),
     ("fraud", "fraud-scorer", r"^(services/fraud-scorer/|ml/fraud/|deploy/images/fraud-scorer/)"),

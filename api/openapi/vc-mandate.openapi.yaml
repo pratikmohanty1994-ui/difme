@@ -635,7 +635,7 @@ components:
         device_eat: { type: string, description: base64url COSE_Sign1 EAT appraised by services/attestation }
     MandateView:
       type: object
-      required: [mandate_id, state, status_idx, spent_minor, cap_minor]
+      required: [mandate_id, state, status_idx, spent_minor, cap_minor, currency, max_order_minor, action_schema, needs_esign, exp]
       properties:
         mandate_id: { $ref: "#/components/schemas/Uuid7" }
         state: { enum: [registered, signed, revoked, expired] }
@@ -643,6 +643,11 @@ components:
         spent_minor: { type: integer, minimum: 0 }
         cap_minor: { type: integer, minimum: 0 }
         esign_txn: { $ref: "#/components/schemas/Uuid7" }
+        currency: { type: string, pattern: "^[A-Z]{3}$" }
+        max_order_minor: { type: integer, minimum: 0 }
+        action_schema: { type: string, description: "$id of the JSON Schema every closed mandate's action must satisfy" }
+        needs_esign: { type: boolean, description: "usable only once signed when true; usable once registered otherwise" }
+        exp: { type: integer, minimum: 0, description: "expiry, epoch seconds" }
     ClosedCheck:
       type: object
       required: [allowed]

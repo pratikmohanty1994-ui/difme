@@ -42,6 +42,14 @@ fulfilment proof differ. The **kernel** (`services/core/exchange-kernel`) implem
 | [fr08-hold](fr08-hold/vertical.yaml) | **live** (RFQ) | finance | .10 / .85 / .05 | .05 | 2.5 | dual-sign / time-lock / condition proof |
 | [fr09-check](fr09-check/vertical.yaml) | **live** (RFQ) | identity | .20 / .70 / .10 | .10 | 1.0 | verifiable presentation |
 
+## Market templates (ADR-037 §3, ADR-038)
+
+A pack may list `templates:` in its `vertical.yaml`: TaskSpec templates the spec compiler
+(`services/core/spec-compiler`) drafts for the market, in linear integer arithmetic over named parameters and
+deliverables, with the degenerate answers its adversary looks for. Built: `fr05-grow/templates/allocation-3.json`,
+`fr07-run/templates/schedule-4.json`. A mandate pack that names an `action_schema` (`account-open`) is offered
+in-house through the front door.
+
 ## Taking a planned vertical live
 
 FR-02…FR-09 went live on 2026-12-05 on the request-for-quotes exchange (`exchange-svc` `fulfil/ServiceExchange`,

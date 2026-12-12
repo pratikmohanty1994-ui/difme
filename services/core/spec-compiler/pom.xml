@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+  <parent><groupId>dev.difme</groupId><artifactId>difme-core</artifactId><version>0.1.0</version></parent>
+  <artifactId>spec-compiler</artifactId>
+  <description>spec-compiler :8096 (ADR-037 §3, ADR-038): the delegation front door. An intent under an open mandate is
+    routed to DIFME's own agents (closed mandates) or compiled from a pack template into a draft difme.task.spec.v1 by two
+    independent translators, which Z3 and an Ethos-checked cvc5 proof show equivalent; Z3 then checks the draft is
+    satisfiable, within the mandate, and free of the template's degenerate deliverables. No LLM in the trust path.</description>
+  <dependencies>
+    <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-rest-jackson</artifactId></dependency>
+    <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-smallrye-health</artifactId></dependency>
+    <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-micrometer-registry-prometheus</artifactId></dependency>
+    <dependency><groupId>org.postgresql</groupId><artifactId>postgresql</artifactId></dependency>
+    <!-- pack manifests (verticals/*/vertical.yaml); version from the Quarkus BOM (Apache-2.0) -->
+    <dependency><groupId>com.fasterxml.jackson.dataformat</groupId><artifactId>jackson-dataformat-yaml</artifactId></dependency>
+    <!-- JSON Schema 2020-12 (Apache-2.0): every draft is checked against api/jsonschema/difme.task.spec.v1.json -->
+    <dependency><groupId>com.networknt</groupId><artifactId>json-schema-validator</artifactId><version>2.0.1</version></dependency>
+    <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-junit5</artifactId><scope>test</scope></dependency>
+    <dependency><groupId>com.h2database</groupId><artifactId>h2</artifactId><version>2.4.240</version><scope>test</scope></dependency>
+    <dependency><groupId>io.rest-assured</groupId><artifactId>rest-assured</artifactId><scope>test</scope></dependency>
+  </dependencies>
+  <build>
+    <resources>
+      <resource><directory>src/main/resources</directory></resource>
+      <resource>
+        <directory>${project.basedir}/../../../api/jsonschema</directory>
+        <targetPath>jsonschema</targetPath>
+        <includes><include>defs.v1.json</include><include>difme.task.spec.v1.json</include></includes>
+      </resource>
+      <!-- the packs: manifests (what is in-house) and market templates (what can be compiled) -->
+      <resource>
+        <directory>${project.basedir}/../../../verticals</directory>
+        <targetPath>packs</targetPath>
+        <includes><include>*/vertical.yaml</include><include>*/templates/*.json</include></includes>
+      </resource>
+    </resources>
+    <plugins>
+      <plugin><groupId>io.quarkus.platform</groupId><artifactId>quarkus-maven-plugin</artifactId></plugin>
+      <plugin><artifactId>maven-surefire-plugin</artifactId></plugin>
+    </plugins>
+  </build>
+</project>

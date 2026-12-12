@@ -3,7 +3,7 @@ name: images
 on:
   push:
     branches: [main]
-    paths: ["services/**", "ml/fraud/**", "ml/feast/**", "verticals/**", "vendor/**", "backoffice/**", "pwa/**", "analytics/**", "processes/dmn/**", "deploy/images/**", "api/proto/**", ".github/workflows/images.yml", ".github/workflows/_image.yml", ".github/workflows/_manifest.yml"]
+    paths: ["services/**", "ml/fraud/**", "ml/feast/**", "verticals/**", "vendor/**", "backoffice/**", "pwa/**", "analytics/**", "processes/dmn/**", "deploy/images/**", "api/proto/**", "api/jsonschema/**", ".github/workflows/images.yml", ".github/workflows/_image.yml", ".github/workflows/_manifest.yml"]
   workflow_dispatch:
     inputs:
       # Build in waves rather than all ~40 jobs at once (see ci/image-changes.py for the group keys).
@@ -31,6 +31,7 @@ jobs:
       hub: ${{ steps.d.outputs.hub }}
       attestation: ${{ steps.d.outputs.attestation }}
       verifier: ${{ steps.d.outputs.verifier }}
+      speccompiler: ${{ steps.d.outputs.speccompiler }}
       feast: ${{ steps.d.outputs.feast }}
       notary: ${{ steps.d.outputs.notary }}
       fraud: ${{ steps.d.outputs.fraud }}
@@ -275,6 +276,33 @@ jobs:
     uses: ./.github/workflows/_manifest.yml
     with:
       name: difme-verifier
+
+  spec-compiler:
+    # ADR-037 §3 / ADR-038 front door: the Quarkus app with Z3, cvc5 and Ethos, per arch on a matching runner (native
+    # solver binaries), joined below. The build runs the module's tests with every solver present.
+    needs: changes
+    if: needs.changes.outputs.speccompiler == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, runner: ubuntu-24.04 }
+          - { arch: arm64, runner: ubuntu-24.04-arm }
+    uses: ./.github/workflows/_image.yml
+    with:
+      name: difme-spec-compiler
+      dockerfile: deploy/images/spec-compiler/Dockerfile
+      platforms: linux/${{ matrix.arch }}
+      runner: ${{ matrix.runner }}
+      tag-suffix: -${{ matrix.arch }}
+      sign: false
+
+  spec-compiler-manifest:
+    needs: [changes, spec-compiler]
+    if: ${{ !cancelled() && needs.changes.outputs.speccompiler == 'true' }}
+    uses: ./.github/workflows/_manifest.yml
+    with:
+      name: difme-spec-compiler
 
   feast:
     needs: changes

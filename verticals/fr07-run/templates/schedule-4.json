@@ -1,0 +1,496 @@
+{
+  "id": "schedule-4",
+  "version": "1",
+  "title": "Schedule four jobs on two machines so that none overlap and all finish by the deadline",
+  "tier": 1,
+  "kernel": "smt-model",
+  "params": {
+    "d1": {
+      "min": 1,
+      "max": 86400,
+      "description": "how long job 1 runs, in seconds"
+    },
+    "d2": {
+      "min": 1,
+      "max": 86400,
+      "description": "how long job 2 runs, in seconds"
+    },
+    "d3": {
+      "min": 1,
+      "max": 86400,
+      "description": "how long job 3 runs, in seconds"
+    },
+    "d4": {
+      "min": 1,
+      "max": 86400,
+      "description": "how long job 4 runs, in seconds"
+    },
+    "deadline_s": {
+      "min": 1,
+      "max": 604800,
+      "description": "every job must finish by this many seconds after the start"
+    },
+    "max_fee_minor": {
+      "min": 1,
+      "max": 10000000000,
+      "description": "the most the principal pays for the schedule"
+    }
+  },
+  "deliverables": {
+    "s1": {
+      "min": 0,
+      "max": 604800,
+      "description": "when job 1 starts, in seconds after the start"
+    },
+    "s2": {
+      "min": 0,
+      "max": 604800,
+      "description": "when job 2 starts, in seconds after the start"
+    },
+    "s3": {
+      "min": 0,
+      "max": 604800,
+      "description": "when job 3 starts, in seconds after the start"
+    },
+    "s4": {
+      "min": 0,
+      "max": 604800,
+      "description": "when job 4 starts, in seconds after the start"
+    },
+    "m1": {
+      "min": 0,
+      "max": 1,
+      "description": "the machine job 1 runs on (0 or 1)"
+    },
+    "m2": {
+      "min": 0,
+      "max": 1,
+      "description": "the machine job 2 runs on (0 or 1)"
+    },
+    "m3": {
+      "min": 0,
+      "max": 1,
+      "description": "the machine job 3 runs on (0 or 1)"
+    },
+    "m4": {
+      "min": 0,
+      "max": 1,
+      "description": "the machine job 4 runs on (0 or 1)"
+    },
+    "fee_minor": {
+      "min": 0,
+      "max": 10000000000,
+      "description": "the provider's fee"
+    }
+  },
+  "budget_param": "max_fee_minor",
+  "fee": "fee_minor",
+  "constraints": [
+    {
+      "le": [
+        {
+          "add": [
+            {
+              "var": "s1"
+            },
+            {
+              "param": "d1"
+            }
+          ]
+        },
+        {
+          "param": "deadline_s"
+        }
+      ]
+    },
+    {
+      "le": [
+        {
+          "add": [
+            {
+              "var": "s2"
+            },
+            {
+              "param": "d2"
+            }
+          ]
+        },
+        {
+          "param": "deadline_s"
+        }
+      ]
+    },
+    {
+      "le": [
+        {
+          "add": [
+            {
+              "var": "s3"
+            },
+            {
+              "param": "d3"
+            }
+          ]
+        },
+        {
+          "param": "deadline_s"
+        }
+      ]
+    },
+    {
+      "le": [
+        {
+          "add": [
+            {
+              "var": "s4"
+            },
+            {
+              "param": "d4"
+            }
+          ]
+        },
+        {
+          "param": "deadline_s"
+        }
+      ]
+    },
+    {
+      "or": [
+        {
+          "ne": [
+            {
+              "var": "m1"
+            },
+            {
+              "var": "m2"
+            }
+          ]
+        },
+        {
+          "le": [
+            {
+              "add": [
+                {
+                  "var": "s1"
+                },
+                {
+                  "param": "d1"
+                }
+              ]
+            },
+            {
+              "var": "s2"
+            }
+          ]
+        },
+        {
+          "le": [
+            {
+              "add": [
+                {
+                  "var": "s2"
+                },
+                {
+                  "param": "d2"
+                }
+              ]
+            },
+            {
+              "var": "s1"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "or": [
+        {
+          "ne": [
+            {
+              "var": "m1"
+            },
+            {
+              "var": "m3"
+            }
+          ]
+        },
+        {
+          "le": [
+            {
+              "add": [
+                {
+                  "var": "s1"
+                },
+                {
+                  "param": "d1"
+                }
+              ]
+            },
+            {
+              "var": "s3"
+            }
+          ]
+        },
+        {
+          "le": [
+            {
+              "add": [
+                {
+                  "var": "s3"
+                },
+                {
+                  "param": "d3"
+                }
+              ]
+            },
+            {
+              "var": "s1"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "or": [
+        {
+          "ne": [
+            {
+              "var": "m1"
+            },
+            {
+              "var": "m4"
+            }
+          ]
+        },
+        {
+          "le": [
+            {
+              "add": [
+                {
+                  "var": "s1"
+                },
+                {
+                  "param": "d1"
+                }
+              ]
+            },
+            {
+              "var": "s4"
+            }
+          ]
+        },
+        {
+          "le": [
+            {
+              "add": [
+                {
+                  "var": "s4"
+                },
+                {
+                  "param": "d4"
+                }
+              ]
+            },
+            {
+              "var": "s1"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "or": [
+        {
+          "ne": [
+            {
+              "var": "m2"
+            },
+            {
+              "var": "m3"
+            }
+          ]
+        },
+        {
+          "le": [
+            {
+              "add": [
+                {
+                  "var": "s2"
+                },
+                {
+                  "param": "d2"
+                }
+              ]
+            },
+            {
+              "var": "s3"
+            }
+          ]
+        },
+        {
+          "le": [
+            {
+              "add": [
+                {
+                  "var": "s3"
+                },
+                {
+                  "param": "d3"
+                }
+              ]
+            },
+            {
+              "var": "s2"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "or": [
+        {
+          "ne": [
+            {
+              "var": "m2"
+            },
+            {
+              "var": "m4"
+            }
+          ]
+        },
+        {
+          "le": [
+            {
+              "add": [
+                {
+                  "var": "s2"
+                },
+                {
+                  "param": "d2"
+                }
+              ]
+            },
+            {
+              "var": "s4"
+            }
+          ]
+        },
+        {
+          "le": [
+            {
+              "add": [
+                {
+                  "var": "s4"
+                },
+                {
+                  "param": "d4"
+                }
+              ]
+            },
+            {
+              "var": "s2"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "or": [
+        {
+          "ne": [
+            {
+              "var": "m3"
+            },
+            {
+              "var": "m4"
+            }
+          ]
+        },
+        {
+          "le": [
+            {
+              "add": [
+                {
+                  "var": "s3"
+                },
+                {
+                  "param": "d3"
+                }
+              ]
+            },
+            {
+              "var": "s4"
+            }
+          ]
+        },
+        {
+          "le": [
+            {
+              "add": [
+                {
+                  "var": "s4"
+                },
+                {
+                  "param": "d4"
+                }
+              ]
+            },
+            {
+              "var": "s3"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "le": [
+        {
+          "var": "fee_minor"
+        },
+        {
+          "param": "max_fee_minor"
+        }
+      ]
+    }
+  ],
+  "degenerate": [
+    {
+      "id": "one-machine",
+      "description": "every job may run on the same machine, leaving the other idle",
+      "when": {
+        "and": [
+          {
+            "eq": [
+              {
+                "var": "m1"
+              },
+              {
+                "var": "m2"
+              }
+            ]
+          },
+          {
+            "eq": [
+              {
+                "var": "m2"
+              },
+              {
+                "var": "m3"
+              }
+            ]
+          },
+          {
+            "eq": [
+              {
+                "var": "m3"
+              },
+              {
+                "var": "m4"
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,167 @@
+openapi: 3.1.0
+info:
+  title: DIFME delegation front door (spec-compiler)
+  version: 0.1.0
+  description: |
+    ADR-038, ADR-037 §3. An intent under an open mandate is routed in-house (DIFME's own agent, as closed mandates in
+    vc-mandate-svc), to the market (a draft difme.task.spec.v1 compiled from a pack template and audited), or to none
+    with what is missing. The audit: two independent translators whose terms Z3 and an Ethos-checked cvc5 proof show
+    equivalent; satisfiability with an example answer; no answer charging above the mandate's headroom; and an
+    adversary that looks for the template's degenerate answers, returned as counterexamples to tighten before signing.
+    Formal checks show consistency with the encoded spec, not that the spec is complete.
+    Every submission is a recorded round of its intent; `intent_id` is the idempotency key (the same body again is the
+    recorded answer). The buyer is the caller's workload identity (mesh).
+servers: [{ url: https://api.difme.local }]
+security: [{ oauth2: [intents:write] }]
+tags:
+  - { name: intents, description: The front door }
+paths:
+  /v1/intents:
+    post:
+      tags: [intents]
+      operationId: submitIntent
+      summary: Route an intent, and draft and audit a TaskSpec when it goes to the market
+      description: >-
+        One round of the intent: the open mandate is read from vc-mandate-svc, the pack decides the route, and a market
+        template is bound to the parameters and audited. A clean audit returns the draft, its JCS bytes and digest; any
+        finding returns needs_changes with the counterexamples. The round is recorded whatever the outcome.
+      parameters: [{ $ref: "#/components/parameters/TraceParent" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/Intent" } } }
+      responses:
+        "200": { description: The recorded decision for this round, content: { application/json: { schema: { $ref: "#/components/schemas/Decision" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/intents/{intentId}:
+    get:
+      tags: [intents]
+      operationId: getIntent
+      description: Every round of the intent, oldest first, as answered (the evidence of how it was routed and why).
+      security: [{ oauth2: [intents:read] }]
+      parameters: [{ name: intentId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }]
+      responses:
+        "200":
+          description: Rounds
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [intent_id, rounds]
+                properties: { intent_id: { $ref: "#/components/schemas/Uuid7" }, rounds: { type: array, items: { $ref: "#/components/schemas/Decision" } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/templates:
+    get:
+      tags: [intents]
+      operationId: listTemplates
+      description: "What can be asked for: in-house packs (by the action schema their mandates use) and market templates with their parameters."
+      security: [{ oauth2: [intents:read] }]
+      responses:
+        "200": { description: Packs and templates, content: { application/json: { schema: { $ref: "#/components/schemas/Catalogue" } } } }
+components:
+  securitySchemes:
+    oauth2:
+      type: oauth2
+      flows:
+        clientCredentials:
+          tokenUrl: https://auth.difme.local/realms/difme/protocol/openid-connect/token
+          scopes: { "intents:write": submit intents, "intents:read": read intents and templates }
+  parameters:
+    TraceParent: { name: traceparent, in: header, required: false, schema: { type: string, pattern: "^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$" } }
+  schemas:
+    Uuid7: { type: string, pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" }
+    Intent:
+      type: object
+      additionalProperties: false
+      required: [intent_id, open_mandate_id, objective, pack, collateral_bond_minor, expires_at]
+      properties:
+        intent_id: { $ref: "#/components/schemas/Uuid7" }
+        open_mandate_id: { $ref: "#/components/schemas/Uuid7" }
+        objective: { type: string, minLength: 1, maxLength: 4000, description: shown to the principal and signed with the spec; never interpreted }
+        pack: { type: string, pattern: "^[a-z0-9-]{1,64}$" }
+        template: { type: string, pattern: "^[a-z0-9-]{1,64}$", description: market route only }
+        params: { type: object, maxProperties: 64, additionalProperties: { type: integer }, description: "the template's parameters, integers (money in minor units)" }
+        collateral_bond_minor: { type: integer, minimum: 0 }
+        expires_at: { type: integer, minimum: 0, description: epoch seconds; in the future, before the mandate's expiry }
+        buyer: { type: string, description: "the caller's SPIFFE ID; must be one of the call's identities" }
+    Decision:
+      type: object
+      required: [intent_id, round, route, status, reason, missing, recorded_at]
+      properties:
+        intent_id: { $ref: "#/components/schemas/Uuid7" }
+        round: { type: integer, minimum: 1 }
+        route: { enum: [in_house, market, none] }
+        status: { enum: [in_house, draft, needs_changes, refused, deferred] }
+        reason: { type: string }
+        missing: { type: array, items: { type: string }, description: what would let the request go ahead (empty when nothing is missing) }
+        template: { type: string, description: "pack/template@version (market route)" }
+        in_house:
+          type: object
+          properties:
+            pack: { type: string }
+            action_schema: { type: string }
+            closed_mandates: { type: string, description: the vc-mandate-svc path the agent's closed mandates go to }
+            headroom_minor: { type: integer, minimum: 0 }
+            currency: { type: string }
+        spec: { type: object, description: "the draft difme.task.spec.v1 (status draft)" }
+        spec_jcs: { type: string, description: base64url of the spec's JCS bytes, the payload the principal signs }
+        spec_digest: { type: string, pattern: "^[A-Za-z0-9_-]{43}$", description: base64url SHA-256 of the JCS bytes }
+        audit: { $ref: "#/components/schemas/Audit" }
+        recorded_at: { type: integer, description: epoch seconds }
+    Refutation:
+      type: object
+      required: [claim, holds, z3, proof_checked, detail]
+      properties:
+        claim: { type: string }
+        holds: { type: boolean, description: Z3 answered unsat and Ethos accepted cvc5's proof }
+        z3: { enum: [unsat, not unsat] }
+        proof_checked: { type: boolean }
+        proof_sha256: { type: string, description: base64url SHA-256 of the CPC proof Ethos checked }
+        detail: { type: string }
+    Model: { type: object, additionalProperties: { type: integer }, description: an answer, deliverable name to value }
+    Audit:
+      type: object
+      required: [translators, agreement, example, headroom_minor, within_mandate, adversary, counterexamples, counterexamples_resolved, findings, caveat]
+      properties:
+        translators:
+          type: array
+          items: { type: object, required: [name, assertions], properties: { name: { type: string }, assertions: { type: array, items: { type: string } } } }
+        agreement: { $ref: "#/components/schemas/Refutation" }
+        example: { $ref: "#/components/schemas/Model" }
+        headroom_minor: { type: integer, minimum: 0 }
+        within_mandate: { $ref: "#/components/schemas/Refutation" }
+        over_mandate: { $ref: "#/components/schemas/Model" }
+        adversary: { type: array, items: { $ref: "#/components/schemas/Refutation" } }
+        counterexamples:
+          type: array
+          items: { type: object, required: [id, description, model], properties: { id: { type: string }, description: { type: string }, model: { $ref: "#/components/schemas/Model" } } }
+        counterexamples_resolved: { type: integer, minimum: 0 }
+        findings: { type: array, items: { type: string } }
+        caveat: { const: "formal checks show consistency with the encoded spec, not that the spec is complete" }
+    Catalogue:
+      type: object
+      required: [in_house, market, action_schema_market]
+      properties:
+        in_house: { type: array, items: { type: object, properties: { pack: { type: string }, name: { type: string }, action_schema: { type: string } } } }
+        market:
+          type: array
+          items:
+            type: object
+            properties:
+              pack: { type: string }
+              template: { type: string }
+              version: { type: string }
+              title: { type: string }
+              tier: { type: integer }
+              params: { type: object, additionalProperties: { type: object, properties: { min: { type: integer }, max: { type: integer }, description: { type: string } } } }
+              degenerate: { type: array, items: { type: object, properties: { id: { type: string }, description: { type: string } } } }
+        action_schema_market: { type: string, description: the action schema an open mandate needs for the market route }
+    Problem:
+      type: object
+      required: [type, title, status]
+      properties: { type: { type: string }, title: { type: string }, status: { type: integer }, detail: { type: string } }
+  responses:
+    Problem: { description: Error, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }

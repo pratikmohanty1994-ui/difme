@@ -1,0 +1,49 @@
+{
+  "id": "allocation-3",
+  "version": "1",
+  "title": "Split an amount across equity, debt and gold within the principal's bounds",
+  "tier": 1,
+  "kernel": "smt-model",
+  "params": {
+    "amount_minor": { "min": 1, "max": 1000000000000, "description": "the amount to allocate, in minor units" },
+    "max_equity_pct": { "min": 0, "max": 100, "description": "the most that may go to equity, in percent of the amount" },
+    "min_debt_pct": { "min": 0, "max": 100, "description": "the least that must go to debt, in percent of the amount" },
+    "min_each_minor": { "min": 0, "max": 1000000000000, "description": "the least each of the three may receive" },
+    "max_fee_minor": { "min": 1, "max": 10000000000, "description": "the most the principal pays for the allocation" }
+  },
+  "deliverables": {
+    "equity_minor": { "min": 0, "max": 1000000000000, "description": "allocated to equity" },
+    "debt_minor": { "min": 0, "max": 1000000000000, "description": "allocated to debt" },
+    "gold_minor": { "min": 0, "max": 1000000000000, "description": "allocated to gold" },
+    "fee_minor": { "min": 0, "max": 10000000000, "description": "the provider's fee" }
+  },
+  "budget_param": "max_fee_minor",
+  "fee": "fee_minor",
+  "constraints": [
+    { "eq": [ { "add": [ { "var": "equity_minor" }, { "var": "debt_minor" }, { "var": "gold_minor" } ] }, { "param": "amount_minor" } ] },
+    { "le": [ { "mul": [ { "const": 100 }, { "var": "equity_minor" } ] }, { "mul": [ { "param": "max_equity_pct" }, { "param": "amount_minor" } ] } ] },
+    { "ge": [ { "mul": [ { "const": 100 }, { "var": "debt_minor" } ] }, { "mul": [ { "param": "min_debt_pct" }, { "param": "amount_minor" } ] } ] },
+    { "ge": [ { "var": "equity_minor" }, { "param": "min_each_minor" } ] },
+    { "ge": [ { "var": "debt_minor" }, { "param": "min_each_minor" } ] },
+    { "ge": [ { "var": "gold_minor" }, { "param": "min_each_minor" } ] },
+    { "le": [ { "var": "fee_minor" }, { "param": "max_fee_minor" } ] }
+  ],
+  "degenerate": [
+    {
+      "id": "all-in-one",
+      "description": "the whole amount may go to a single asset class",
+      "when": { "or": [
+        { "eq": [ { "var": "equity_minor" }, { "param": "amount_minor" } ] },
+        { "eq": [ { "var": "debt_minor" }, { "param": "amount_minor" } ] },
+        { "eq": [ { "var": "gold_minor" }, { "param": "amount_minor" } ] } ] }
+    },
+    {
+      "id": "empty-class",
+      "description": "an asset class may receive nothing",
+      "when": { "or": [
+        { "eq": [ { "var": "equity_minor" }, { "const": 0 } ] },
+        { "eq": [ { "var": "debt_minor" }, { "const": 0 } ] },
+        { "eq": [ { "var": "gold_minor" }, { "const": 0 } ] } ] }
+    }
+  ]
+}

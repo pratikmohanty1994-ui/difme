@@ -27,7 +27,7 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: "22" }
       - name: OpenAPI lint
-        run: npx -y @stoplight/spectral-cli@6.14.2 lint --ruleset api/openapi/.spectral.yaml --fail-severity error api/openapi/difme.openapi.yaml api/openapi/vc-mandate.openapi.yaml api/openapi/taskspec.openapi.yaml api/openapi/bank.openapi.yaml
+        run: npx -y @stoplight/spectral-cli@6.14.2 lint --ruleset api/openapi/.spectral.yaml --fail-severity error api/openapi/difme.openapi.yaml api/openapi/vc-mandate.openapi.yaml api/openapi/taskspec.openapi.yaml api/openapi/bank.openapi.yaml api/openapi/spec-compiler.openapi.yaml
       - name: AsyncAPI validate
         run: docker run --rm -v "$PWD/api:/api" -w /api/asyncapi asyncapi/cli:2.16.0 validate difme.asyncapi.yaml
       - name: Avro schemas parse

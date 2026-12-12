@@ -2475,7 +2475,37 @@ before the window opens or after it closes does not count. The activities behind
 adjudication, the escrow calls) are not built. The worker registers a stand-in that fails each one without retrying, so a
 Tier 4 task stops visibly instead of settling or slashing on nothing.
 
-**Open.** Tiers 1, 2 and 3: the cluster check. Tier 4: the activities behind the saga. The spec compiler.
+**As built (2026-12-12): the spec compiler.** `services/core/spec-compiler` (Quarkus, :8096), with the front door of
+ADR-038.
+- *Templates, not prose.* A pack's market template (`verticals/<pack>/templates/*.json`, listed in its `vertical.yaml`)
+  states, in a small JSON language of linear integer arithmetic (QF_LIA), the principal's parameters with ranges, the
+  deliverables a provider's answer gives (integers with bounds), the constraints, the budget parameter, the fee
+  deliverable and the degenerate answers to look for. Two are built: `fr05-grow/allocation-3` (split an amount across
+  three asset classes) and `fr07-run/schedule-4` (four jobs on two machines, no overlap, a deadline). Products of two
+  variables are refused at load, so every template stays decidable. The objective text is shown and signed, never
+  interpreted: no LLM is in the trust path.
+- *Two translators.* `Direct` writes each constraint operator for operator (its output is what the TaskSpec carries in
+  `formal_constraints`); `Normal` writes negation normal form over linear atoms (`Σ cᵢxᵢ ≤ k`, `Σ cᵢxᵢ = k`, strict
+  and negated comparisons rewritten over the integers, cancelled comparisons decided). They share no code. Overflow
+  past 64 bits is refused, never wrapped.
+- *The audit.* Every "no" is an unsat answer from Z3 confirmed by a cvc5 1.5.0 CPC proof that Ethos checks against
+  the script itself; every "yes" is a Z3 model shown to the principal.
+  1. The translators agree: no assignment makes any pair of their terms differ.
+  2. The draft is satisfiable; the model is an example answer.
+  3. No answer charges above the mandate's headroom, min(max order, cap − spent), and the budget is within it.
+  4. For each degenerate answer the template names, no valid answer is one; otherwise the model is a counterexample.
+- *Deviation:* the proofs are checked by Ethos (CPC), not Carcara (Alethe). Carcara reports cvc5's Alethe proofs of
+  linear arithmetic as holey, as this ADR's Tier 1 notes; Ethos checks every step. A CPC proof must not declare the
+  constants again (the reference file declares them; a second declaration makes new symbols), so the compiler drops
+  those lines before checking.
+- *Deviation:* both translators read the same template AST, so their agreement guards the translation, not the
+  template's authorship; the adversary and the human reading the counterexamples cover the latter, and the caveat
+  stays on the surface.
+- *Image.* `deploy/images/spec-compiler/Dockerfile`: Z3 4.15.4 and cvc5 1.5.0 (release binaries checked by sha256)
+  and Ethos at the commit cvc5 1.5.0 names; the build runs the module's tests with all three present.
+
+**Open.** Tiers 1, 2 and 3: the cluster check. Tier 4: the activities behind the saga. The spec compiler: the cluster
+check (profile `ome`, step B7).
 
 ## ADR-038 — The delegation front door: do it ourselves, else draft a TaskSpec for the market (owner 2026-12-06)
 **Context.** The owner's aim is a truly agentic delegation platform: a customer asks DIFME to do something for them.
@@ -2507,7 +2537,25 @@ trustworthy is proof of work checked the way a proof assistant checks a proof (A
 4. **Everything open source, no vendor references** (owner 2026-12-06): every component, kernel and dependency is
    OSI-licensed and named as a project, never as a vendor's product.
 
-**Open.** All of it; built after Phase 1 (VC/mandates), in Phase 3 with the spec compiler and verifier.
+**As built (2026-12-12): the front door.** `POST /v1/intents` on `spec-compiler`
+(`api/openapi/spec-compiler.openapi.yaml`).
+- *Intake.* An intent names its open mandate, pack, optional template and parameters; the buyer is the caller's mesh
+  identity. The mandate is read from vc-mandate-svc, whose mandate view now also gives currency, max order, action
+  schema, eSign need and expiry.
+- *In-house.* A live mandate pack (`kind: mandate`) whose `action_schema` is the mandate's: the answer points the
+  agent at the closed-mandate path with the headroom. `account-open` declares its action schema; `mf-invest` has
+  none yet (its orders are checked by the MF simulator), so it is not offered through the front door.
+- *Market.* A live pack's template, under an open mandate for task funding (new contract
+  `difme.action.task.v1`: task id, spec digest, max fee, currency), with the verifier's `smt-model` kernel digest
+  pinned and at least one provider serving Tier 1 in the exchange's identity registry. A clean audit returns the
+  draft `difme.task.spec.v1` (checked against its JSON Schema), its JCS bytes (the payload the principal signs) and
+  digest; findings return `needs_changes` with the counterexamples.
+- *Recorded, never dropped.* Every submission is a round of its intent (table `spec_intent_round`) with route, status,
+  reason and the full answer; `none` and `refused` say what is missing, a dependency that does not answer is a
+  `deferred` round. The same body again is the recorded answer; an intent stays bound to its mandate, buyer and pack.
+  Counterexamples of earlier rounds that the final draft no longer has are counted in `counterexamples_resolved`.
+
+**Open.** The bank app's Ask on the front door and the cluster check (step B7).
 
 
 ## ADR-039 — One holder wallet: embedded in the bank app, also a standalone app (owner 2026-12-06)

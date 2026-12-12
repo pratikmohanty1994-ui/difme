@@ -24,3 +24,4 @@ slashing:                          # FR-15: a provider that accepts the award an
   other_decline_bps: 50            # other declines: 0.5 %
 rules: [rules/request_eligibility.dmn]
 intent_schema: intent.schema.json
+templates: [templates/allocation-3.json]   # market templates the spec compiler drafts TaskSpecs from (ADR-037 §3)

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.difme.local/difme.action.task.v1.json",
+  "title": "Task-funding action of a closed mandate (ADR-036, ADR-038)",
+  "description": "Funding a TaskSpec the principal signed on the trusted surface after the spec compiler's audit. An open mandate whose action_schema is this one lets the front door draft TaskSpecs for the exchange under it; each funding is a closed mandate whose amount is the TaskSpec's max_fee_minor and whose counterparty is the exchange.",
+  "type": "object",
+  "required": ["kind", "task_id", "spec_digest", "max_fee_minor", "currency"],
+  "additionalProperties": false,
+  "properties": {
+    "kind": { "const": "task_fund" },
+    "task_id": { "$ref": "defs.v1.json#/$defs/uuid7" },
+    "spec_digest": { "$ref": "defs.v1.json#/$defs/sha256", "description": "base64url SHA-256 of the TaskSpec's JCS form, as the spec compiler returned it" },
+    "max_fee_minor": { "$ref": "defs.v1.json#/$defs/minor" },
+    "currency": { "$ref": "defs.v1.json#/$defs/currency" }
+  }
+}
