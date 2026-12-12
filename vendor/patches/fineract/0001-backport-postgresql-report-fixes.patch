@@ -1,0 +1,73 @@
+DIFME patch: backport of two changesets upstream Fineract added after 1.16.1 (tenant parts/0293_fix_stretchy_report_sql.xml),
+so the stock Portfolio at Risk and Aging Summary reports run on PostgreSQL: the currencyIdSelectAll parameter typed as a
+string ("-1" was bound as a bigint against a varchar column) and CAST(x AS CHAR) made CAST(x AS VARCHAR) (CHAR(1) on PostgreSQL).
+
+diff --git a/fineract-provider/src/main/resources/db/changelog/tenant/changelog-tenant.xml b/fineract-provider/src/main/resources/db/changelog/tenant/changelog-tenant.xml
+index 40a0163c..38b7e227 100644
+--- a/fineract-provider/src/main/resources/db/changelog/tenant/changelog-tenant.xml
++++ b/fineract-provider/src/main/resources/db/changelog/tenant/changelog-tenant.xml
+@@ -288,4 +288,5 @@
+     <include file="parts/0267_add_retained_earning_wc_report_global_configuration.xml" relativeToChangelogFile="true" />
+     <include file="parts/0268_add_payoff_schedule_preview_max_payoff_periods_configuration.xml" relativeToChangelogFile="true" />
+     <include file="parts/0269_add_payoff_schedule_preview_max_term_periods_configuration.xml" relativeToChangelogFile="true" />
++    <include file="parts/0270_difme_backport_postgresql_report_fixes.xml" relativeToChangelogFile="true" />
+ </databaseChangeLog>
+diff --git a/fineract-provider/src/main/resources/db/changelog/tenant/parts/0270_difme_backport_postgresql_report_fixes.xml b/fineract-provider/src/main/resources/db/changelog/tenant/parts/0270_difme_backport_postgresql_report_fixes.xml
+new file mode 100644
+index 00000000..36027efc
+--- /dev/null
++++ b/fineract-provider/src/main/resources/db/changelog/tenant/parts/0270_difme_backport_postgresql_report_fixes.xml
+@@ -0,0 +1,53 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<!--
++
++    Licensed to the Apache Software Foundation (ASF) under one
++    or more contributor license agreements. See the NOTICE file
++    distributed with this work for additional information
++    regarding copyright ownership. The ASF licenses this file
++    to you under the Apache License, Version 2.0 (the
++    "License"); you may not use this file except in compliance
++    with the License. You may obtain a copy of the License at
++
++    http://www.apache.org/licenses/LICENSE-2.0
++
++    Unless required by applicable law or agreed to in writing,
++    software distributed under the License is distributed on an
++    "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
++    KIND, either express or implied. See the License for the
++    specific language governing permissions and limitations
++    under the License.
++-->
++<!--
++    DIFME backport (vendor/patches/fineract/0001): two changesets that upstream Fineract added after 1.16.1 in
++    parts/0293_fix_stretchy_report_sql.xml, so the stock portfolio reports run on PostgreSQL. Ids carry a difme- prefix;
++    both are idempotent, so an upgrade that also brings upstream's own changesets runs them harmlessly.
++-->
++<databaseChangeLog xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
++                   xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
++                   xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-4.3.xsd">
++
++    <!--
++        On PostgreSQL CHAR without a length is CHAR(1), so CAST(x AS CHAR) keeps only the first character
++        ("Portfolio at Risk %" 12.34 became "1"). Only the AS CHAR casts change; the rest of each query stays as it is.
++    -->
++    <changeSet author="difme" id="difme-backport-postgresql-reports-cast-as-varchar" context="postgresql">
++        <sql>
++            UPDATE stretchy_report
++            SET report_sql = regexp_replace(report_sql, 'AS\s+CHAR\)', 'AS VARCHAR)', 'gi')
++            WHERE report_name IN ('Portfolio at Risk', 'Portfolio at Risk by Branch', 'Active Loans - Summary',
++                'Active Loans in last installment Summary', 'Active Loans Passed Final Maturity Summary')
++        </sql>
++    </changeSet>
++
++    <!--
++        Currency ids are currency codes (INR), used as l.currency_code = '${currencyId}'. With the parameter typed as
++        number, "-1" (all currencies) is bound as a bigint, which PostgreSQL cannot compare with a varchar column.
++    -->
++    <changeSet author="difme" id="difme-backport-report-parameter-currency-id-string-format">
++        <update tableName="stretchy_parameter">
++            <column name="parameter_FormatType" value="string"/>
++            <where>parameter_name = 'currencyIdSelectAll'</where>
++        </update>
++    </changeSet>
++</databaseChangeLog>

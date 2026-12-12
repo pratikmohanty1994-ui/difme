@@ -78,12 +78,15 @@ def run(flux_auth):
         time.sleep(3)
         code, o = call("GET", f"{BASE}/mf/v1/orders/{order}", headers=me)
         code = 201 if code == 200 and isinstance(o, dict) and o.get("status") == "allotted" else 202 if code == 200 and o.get("status") == "pending_settlement" else code
-    good &= ok(code == 201 and isinstance(o, dict) and o.get("status") == "allotted" and o.get("units_x1e4", 0) > 0,
-               "investor order allotted", o)
-    folio = o.get("folio_ref") if isinstance(o, dict) else None
-    offer = (o.get("credential_offer") or {}) if isinstance(o, dict) else {}
+    if not isinstance(o, dict):
+        o = {}
+    first_units = o.get("units_x1e4") or 0
+    good &= ok(code == 201 and o.get("status") == "allotted" and first_units > 0,
+               "investor order allotted", f"{code} status={o.get('status')} reasons={o.get('reasons')}")
+    folio = o.get("folio_ref")
+    offer = o.get("credential_offer") or {}
     good &= ok(offer.get("type") == "MutualFundFolioVC" and str(offer.get("offer_link", "")).startswith("openid-credential-offer://"),
-               "MutualFundFolioVC offered to the investor", o)
+               "MutualFundFolioVC offered to the investor", offer or "no credential_offer")
     pid, state, end = flow_end(flux_auth, "DifmeOnUsTransfer-default", {"variables": "clientCorrelationId_eq_mf-" + order})
     good &= ok(pid and state == "COMPLETED", f"A2A into amc-sim-a-collection: DifmeOnUsTransfer {state or 'not found'}",
                steps(flux_auth, pid) if pid else "")
@@ -97,7 +100,8 @@ def run(flux_auth):
                                                           "scheme_code": "SIM-LC-01", "amount_minor": 10000, "nominee_hash": "nom-check",
                                                           "mandate_id": f"mandate-{rid}", "closed_mandate": "not.a.mandate", "sid_sha256": sid})
     good &= ok(code == 422 and isinstance(a, dict) and a.get("status") == "refused" and "closed mandate refused" in a.get("reasons", []),
-               "agent order without a valid closed mandate refused", a)
+               "agent order without a valid closed mandate refused",
+               f"{code} status={a.get('status')} reasons={a.get('reasons')}" if isinstance(a, dict) else f"{code} {a}")
 
     sip = f"sip-{rid}"
     today = time.localtime()
@@ -113,10 +117,10 @@ def run(flux_auth):
     for _ in range(30):   # a pending debit is allotted when its transfer completes
         code, f = call("GET", f"{BASE}/rta/v1/folios/{folio}", headers=me)
         units = (f.get("units_x1e4") or {}).get("SIM-LC-01", 0) if isinstance(f, dict) else 0
-        if units >= 2 * (o.get("units_x1e4") or 1):
+        if units >= 2 * (first_units or 1):
             break
         time.sleep(3)
-    good &= ok(code == 200 and units >= 2 * (o.get("units_x1e4") or 1), f"folio {folio} holds the order and the SIP instalment", f)
+    good &= ok(code == 200 and units >= 2 * (first_units or 1), f"folio {folio} holds the order and the SIP instalment", f)
     return good
 
 

@@ -291,7 +291,7 @@ spec:
 # ntfy): only the namespaces that call into it may open connections, as for every entity namespace
 # (deploy/platform/card-network/card-network/entity.yaml). Callers: agent-psp (ntfy), card-network (card-issuer, ACS),
 # core-platform (PH-EE channel, Fineract), merchant (issuer hsm), mojaloop (the DFSP
-# connector), ingress-system (the back-office card route).
+# connector), mf (mf-sim's A2A settlement through the PH-EE channel, ADR-035), ingress-system (the back-office card route).
 apiVersion: cilium.io/v2
 kind: CiliumNetworkPolicy
 metadata: { name: entity-callers }
@@ -301,4 +301,4 @@ spec:
     - fromEndpoints:
         - matchExpressions:
             - { key: "k8s:io.cilium.k8s.namespace.labels.difme/workload-type", operator: Exists }
-            - { key: "k8s:io.kubernetes.pod.namespace", operator: NotIn, values: [rails, agent-psp, card-network, core-platform, merchant, mojaloop, ingress-system, observability, istio-system] }
+            - { key: "k8s:io.kubernetes.pod.namespace", operator: NotIn, values: [rails, agent-psp, card-network, core-platform, merchant, mf, mojaloop, ingress-system, observability, istio-system] }

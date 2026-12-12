@@ -288,6 +288,10 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
   timeout 240 python3 ci/hyperswitch-nt-check.py 2>&1 | cut -c1-400
   # ADR-030 step 2 (informational): an agent's VIC credential charged by the merchant through Hyperswitch, marked by the scheme.
   timeout 240 python3 ci/vic-cluster-check.py 2>&1 | cut -c1-400
+  # The card issuer, the ACS and the agent PSP refuse without a risk verdict (TAZAMA_FAIL_OPEN=false): their checks
+  # below pass only where the fraud profile runs too.
+  kubectl -n fraud get svc tazama-tms >/dev/null 2>&1 \
+    || echo "  note: fraud profile not deployed: card, 3-D Secure and agent-PSP checks below fail closed (no risk verdict) by design"
   # ADR-030 step 4 + ADR-027 (informational): the agent PSP with a cardholder in a real browser (Chromium WebAuthn,
   # virtual authenticator), push through ntfy, and the agent's credential charged through Hyperswitch.
   if kubectl -n agent-psp get deploy agent-psp >/dev/null 2>&1; then

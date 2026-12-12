@@ -11,6 +11,11 @@ Building: set `VERSIONING_DISABLE=true` (or `-Dversioning.disable=true`). Upstre
 tags, and this copy lives inside the DIFME repo, which has no Fineract tags. With the switch the jar reports
 `0.0.0-SNAPSHOT`; the real version is the tag above.
 
-Local changes: none yet. Any change is listed here with its reason.
+Local changes (patch files in `vendor/patches/fineract/`, re-applied by `ci/vendor-sync.sh`):
+- `0001-backport-postgresql-report-fixes.patch` (2026-12-12): tenant changelog part `0270_difme_backport_postgresql_report_fixes.xml`,
+  a backport of two changesets upstream added after 1.16.1 (`parts/0293_fix_stretchy_report_sql.xml`). On PostgreSQL,
+  Portfolio at Risk and Aging Summary failed with "data integrity issue": the `currencyIdSelectAll` parameter is typed
+  as a number, so `-1` (all currencies) was bound as a bigint against the varchar `currency_code`; and `CAST(x AS CHAR)`
+  is `CHAR(1)` there, truncating Portfolio at Risk's percentages. Both changesets are idempotent.
 
 Infrastructure it expects and the DIFME component used instead: `docs/architecture/component-reuse.md`.

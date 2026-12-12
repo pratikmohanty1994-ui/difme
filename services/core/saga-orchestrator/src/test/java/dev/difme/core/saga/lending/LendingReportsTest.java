@@ -11,7 +11,7 @@ class LendingReportsTest {
     void reportsRunByTheirFineractNamesWithFixedParameters() {
         var s = LendingReports.REPORTS.get("portfolio-at-risk");
         String p = LendingReports.path(s.fineractName(), Map.of("R_officeId", "1", "R_parType", "4"));
-        assertEquals("runreports/Portfolio%20at%20Risk?genericResultSet=false&R_officeId=1&R_parType=4", p);
+        assertEquals("runreports/Portfolio%20at%20Risk?genericResultSet=true&R_officeId=1&R_parType=4", p);
         assertTrue(LendingReports.path("Aging Summary (Arrears in Months)", Map.of()).startsWith("runreports/Aging%20Summary%20%28Arrears%20in%20Months%29?"));
     }
 

@@ -77,7 +77,8 @@ public class LendingReports {
 
     static String path(String report, Map<String, String> params) {
         StringBuilder b = new StringBuilder("runreports/").append(URLEncoder.encode(report, StandardCharsets.UTF_8).replace("+", "%20"))
-                .append("?genericResultSet=false");
+                // the generic result set carries columnHeaders even with no rows; =false answers a bare array of row objects
+                .append("?genericResultSet=true");
         new java.util.TreeMap<>(params).forEach((k, v) -> b.append('&').append(k).append('=').append(URLEncoder.encode(v, StandardCharsets.UTF_8)));
         return b.toString();
     }

@@ -151,7 +151,10 @@ def main():
         print(f"  lending: loan events enabled {len(EVENTS) - len(missing)}/{len(EVENTS)}")
         if missing:
             errors.append(f"loan events not enabled: {missing}")
-        if not kubectl("-n", "streaming", "get", "kafkatopic", "fineract.loan-events.v1", "-o", "name"):
+        # the topic belongs to the streaming profile (Strimzi): checked only where Kafka is deployed
+        if not kubectl("-n", "streaming", "get", "kafka", "difme", "-o", "name"):
+            print("  lending: loan events topic not checked (streaming profile not deployed)")
+        elif not kubectl("-n", "streaming", "get", "kafkatopic", "fineract.loan-events.v1", "-o", "name"):
             errors.append("KafkaTopic fineract.loan-events.v1 missing")
 
         s = lambda path: call("GET", f"http://127.0.0.1:{SAGA}{path}")

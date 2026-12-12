@@ -171,10 +171,15 @@ spec:
               # API): reads the signed-in customer's client, savings and loans, keeps their payees in a multi-row client
               # datatable, and transfers to a registered payee. The datatable is made here (admin), so the facade
               # needs no schema rights; its row permissions exist only once it does.
+              # Fineract 1.16.1 requires entitySubType on an m_client datatable (Person or Entity); customers are opened as
+              # legal form Person (rails-worker Fineract.open), settlement accounts as Entity.
               if ! api "$FINERACT/api/v1/datatables/difme_payee" >/dev/null 2>&1; then
-                api -X POST "$FINERACT/api/v1/datatables" -d '{"datatableName":"difme_payee","apptableName":"m_client","multiRow":true,"columns":[
+                out=$(curl -s -w ' HTTP %{http_code}' -X POST -H "Authorization: Bearer $TOKEN" -H 'Fineract-Platform-TenantId: default' \
+                  -H 'Content-Type: application/json' "$FINERACT/api/v1/datatables" -d '{"datatableName":"difme_payee","apptableName":"m_client",
+              "entitySubType":"Person","multiRow":true,"columns":[
               {"name":"label","type":"String","length":64,"mandatory":true},{"name":"account_name","type":"String","length":64,"mandatory":true},
-              {"name":"limit_minor","type":"String","length":20,"mandatory":true}]}' >/dev/null && echo "datatable difme_payee created"
+              {"name":"limit_minor","type":"String","length":20,"mandatory":true}]}')
+                case "$out" in *"HTTP 200") echo "datatable difme_payee created";; *) echo "datatable difme_payee refused: ${out:0:400}";; esac
               fi
               cbank=$(role "Customer bank" "DIFME customer bank facade: a customer's own accounts, payees and transfers to them" \
                 READ_CLIENT READ_SAVINGSACCOUNT READ_LOAN READ_ACCOUNTTRANSFER CREATE_ACCOUNTTRANSFER)
@@ -208,24 +213,26 @@ spec:
                 "$FINERACT/api/v1/charges" -d "{\"name\":\"DIFME penal charge\",\"chargeAppliesTo\":1,\"currencyCode\":\"$cur\",
               \"amount\":2,\"chargeTimeType\":9,\"chargeCalculationType\":2,\"chargePaymentMode\":0,\"penalty\":true,\"active\":true,\"locale\":\"en\"}");
                 pc=$(printf '%s' "$out" | sed -n 's/.*"resourceId":\([0-9]*\).*/\1/p'); [ -n "$pc" ] || echo "penal charge refused: ${out:0:600}"; }
+              # Attaching: Fineract 1.16.1's product update compares the charge's currency with the request's currencyCode,
+              # which it reads as "" when absent (JsonCommand.stringValueOfParameterNamed), so the update names it. A charge
+              # whose currency differs (an older one) is renamed out of the way and made again in the product's currency.
+              attach() { out=$(curl -s -w ' HTTP %{http_code}' -X PUT -H "Authorization: Bearer $TOKEN" -H 'Fineract-Platform-TenantId: default' \
+                -H 'Content-Type: application/json' "$FINERACT/api/v1/loanproducts/$dtl" -d "{\"currencyCode\":\"$cur\",\"charges\":[{\"id\":$pc}],\"locale\":\"en\"}"); }
               pc=$(id_of "$(api "$FINERACT/api/v1/charges")" name "DIFME penal charge")
               [ -n "$pc" ] || newpc
-              ccur=$( [ -z "$pc" ] || api "$FINERACT/api/v1/charges/$pc" | curof)
-              if [ -n "$pc" ] && [ "$ccur" != "$cur" ]; then
-                # Fineract keeps a charge's currency once it exists: the old charge is renamed out of the way and a new
-                # one is made in the product's currency
-                echo "penal charge $pc in ${ccur:-unknown}, product in $cur: replacing it"
-                api -X PUT "$FINERACT/api/v1/charges/$pc" -d "{\"name\":\"DIFME penal charge (${ccur:-old} $pc)\",\"active\":false,\"locale\":\"en\"}" >/dev/null \
-                  || echo "old penal charge $pc not renamed"
-                newpc
-                ccur=$( [ -z "$pc" ] || api "$FINERACT/api/v1/charges/$pc" | curof)
+              if [ -n "$pc" ] && [ -n "$dtl" ]; then
+                attach
+                case "$out" in *"same currency"*)
+                  echo "penal charge $pc not in $cur: replacing it"
+                  api -X PUT "$FINERACT/api/v1/charges/$pc" -d "{\"name\":\"DIFME penal charge (old $pc)\",\"active\":false,\"locale\":\"en\"}" >/dev/null \
+                    || echo "old penal charge $pc not renamed"
+                  newpc
+                  [ -z "$pc" ] || attach;;
+                esac
+                case "$out" in *"HTTP 200") echo "penal charge $pc on the term loan ($cur)";; *) echo "penal charge not attached: ${out:0:600}";; esac
+              else
+                echo "penal charge ${pc:-not created}, term loan product ${dtl:-missing}"
               fi
-              echo "penal charge ${pc:-not created} (${ccur:-?}), term loan product ${dtl:-missing} ($cur)"
-              [ -z "$pc" ] || [ -n "$ccur" ] || echo "penal charge $pc as Fineract gives it: $(api "$FINERACT/api/v1/charges/$pc" | head -c 400)"
-              # curl -f hides Fineract's error body: this call keeps it, so a refusal says why
-              [ -z "$pc" ] || [ -z "$dtl" ] || { out=$(curl -s -w ' HTTP %{http_code}' -X PUT -H "Authorization: Bearer $TOKEN" -H 'Fineract-Platform-TenantId: default' \
-                -H 'Content-Type: application/json' "$FINERACT/api/v1/loanproducts/$dtl" -d "{\"charges\":[{\"id\":$pc}],\"locale\":\"en\"}");
-                case "$out" in *"HTTP 200") echo "penal charge on the term loan";; *) echo "penal charge not attached: ${out:0:600}";; esac; }
               pw=$(id_of "$(api "$FINERACT/api/v1/configurations")" name "penalty-wait-period")
               [ -z "$pw" ] || api -X PUT "$FINERACT/api/v1/configurations/$pw" -d '{"value":3}' >/dev/null
               # ADR-025 loan events the portfolio workflow follows (saga-orchestrator LoanEvents.REFRESHING)
