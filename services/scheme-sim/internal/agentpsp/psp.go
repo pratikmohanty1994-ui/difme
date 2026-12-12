@@ -94,6 +94,7 @@ type Credential struct {
 	Currency, Merchant, MerchantID, Confirmed string
 	Network                                   string // the network's response code, from its commerce event
 	Checkout, Order, OrderStatus              string // dev.difme.agentpay: the checkout it was for, the business's order
+	IssuerBIN                                 string // dev.difme.agentpay: the funding card's first six digits (simulated field)
 	cardholderID, agentID                     string
 	issued                                    time.Time
 	confirming                                bool // the PSP is confirming it from an order event (once)

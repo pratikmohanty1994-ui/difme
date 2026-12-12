@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -166,3 +167,34 @@ func TestDirectoryRefreshesStatus(t *testing.T) {
 }
 
 func b64u(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
+
+// A request signed by OfferMate's Java signer (services/core/offermate-svc ports/WebBotAuth, WebBotAuthTest pins the
+// same vector) with the RFC 8032 test key 1: the verifier takes it, and refuses it once its body or path changes.
+func TestJavaSignerVector(t *testing.T) {
+	pub, _ := hex.DecodeString("d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a")
+	if Thumbprint(pub) != "kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k" { // RFC 8037 A.3
+		t.Fatal("thumbprint")
+	}
+	req := func(path, body string) *http.Request {
+		r := httptest.NewRequest("POST", "http://shop.merchant.svc:8080"+path, strings.NewReader(body))
+		r.Header.Set("Content-Digest", "sha-256=:5L60iMXeAmNTWqDGxOVLliGF1KqjFN8nn2KZom04+jw=:")
+		r.Header.Set("Signature-Input", `sig1=("@method" "@authority" "@path" "@query" "content-digest");created=1796000000;expires=1796000060;keyid="kPrK_qmxVWaYVA9wwBF6Iuo3vVzz7TxHCTwXBygrS4k";alg="ed25519";nonce="AAAAAAAAAAAAAAAAAAAAAA";tag="agent-payer-auth"`)
+		r.Header.Set("Signature", "sig1=:7If/nerQo/GtD3CW1npLsKc5hMJnsDkJOTh5UHjtpDRJtBl+Tdqsdo/m6q5xxNjRucxbxe/pKc1Mxu74J+BrDQ==:")
+		return r
+	}
+	v := func() *Verifier {
+		return &Verifier{Keys: func(kid string) (Key, bool) {
+			return Key{AgentID: "agt_offermate", Status: "ACTIVE", Pub: pub}, kid == Thumbprint(pub)
+		},
+			Now: func() time.Time { return time.Unix(1796000010, 0) }}
+	}
+	if signed, agent, tag, err := v().Verify(req("/ucp/checkout-sessions", `{"line_items":[]}`)); err != nil || !signed || agent != "agt_offermate" || tag != "agent-payer-auth" {
+		t.Fatalf("the Java signature: %v %v %q %q", signed, err, agent, tag)
+	}
+	if _, _, _, err := v().Verify(req("/ucp/checkout-sessions", `{"line_items":[1]}`)); err == nil {
+		t.Fatal("another body")
+	}
+	if _, _, _, err := v().Verify(req("/ucp/checkout-sessions/x/complete", `{"line_items":[]}`)); err == nil {
+		t.Fatal("another path")
+	}
+}

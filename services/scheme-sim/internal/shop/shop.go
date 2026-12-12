@@ -5,7 +5,8 @@
 //   - UCP checkout (API agents): GET /.well-known/ucp, POST /ucp/checkout-sessions, GET|PUT …/{id},
 //     POST …/{id}/complete with a network-token instrument from the agent's credential provider (DIFME's agent PSP).
 //     The agent gives the shipping address (the shopper's) per purchase, on the session or at complete: it is not part
-//     of the buyer's mandate; without one the session stays "incomplete".
+//     of the buyer's mandate; without one the session stays "incomplete". An agent may name the card it pays with
+//     ("card_offer", offers.go): the shop's bank offer for that card comes off the total, and only that card may pay.
 //   - MPP (HTTP 402, machine payments): GET /api/insights answers 402 with a Payment challenge; the agent retries with
 //     "Authorization: Payment <credential>" (a network token and cryptogram), the shop charges and answers 200 with
 //     a Payment-Receipt.
@@ -42,8 +43,16 @@ type Item struct {
 
 var Catalog = []Item{{"shoes-run-01", "Running shoes", 12500}, {"socks-03", "Running socks (3 pairs)", 4000}, {"bottle-750", "Steel bottle 750 ml", 2500}}
 
-func item(id string) (Item, bool) {
-	for _, i := range Catalog {
+// items is what the shop sells: Config.Items, or Catalog.
+func (s *Shop) items() []Item {
+	if len(s.cfg.Items) > 0 {
+		return s.cfg.Items
+	}
+	return Catalog
+}
+
+func (s *Shop) item(id string) (Item, bool) {
+	for _, i := range s.items() {
 		if i.ID == id {
 			return i, true
 		}
@@ -66,6 +75,9 @@ type Config struct {
 	// handler spec, and where the shop sends order events for orders paid with its credentials.
 	AgentPayURL string
 	HTTP        *http.Client
+	// Items replace Catalog; Offers are the card offers the shop runs with banks (LoadCatalog reads both).
+	Items  []Item
+	Offers []Offer
 }
 
 type line struct {
@@ -95,6 +107,8 @@ type session struct {
 	Lines                               []line
 	Ship                                *Address
 	Created                             time.Time
+	CardBIN                             string // the card the agent said it pays with ("card_offer"), if it said
+	Offer                               *Offer // the card offer that applies to it
 }
 
 // status is ready_for_complete once the session has a shipping address, incomplete before.
@@ -106,13 +120,22 @@ func (se *session) ready() {
 	}
 }
 
-func (s *session) total() int64 {
+func (s *session) subtotal() int64 {
 	var t int64
 	for _, l := range s.Lines {
 		t += l.Item.Price * int64(l.Quantity)
 	}
 	return t
 }
+
+func (s *session) discount() int64 {
+	if s.Offer == nil {
+		return 0
+	}
+	return s.Offer.discount(s.subtotal())
+}
+
+func (s *session) total() int64 { return s.subtotal() - s.discount() }
 
 type Shop struct {
 	cfg  Config
@@ -188,9 +211,21 @@ func (s *Shop) view(se *session) map[string]any {
 		lines = append(lines, map[string]any{"id": fmt.Sprintf("li_%d", i+1), "item": map[string]any{"id": l.Item.ID, "title": l.Item.Title, "price": l.Item.Price},
 			"quantity": l.Quantity, "totals": []any{map[string]any{"type": "subtotal", "amount": l.Item.Price * int64(l.Quantity)}}})
 	}
-	v := map[string]any{"id": se.ID, "status": se.Status, "currency": "INR", "line_items": lines,
-		"totals": []any{map[string]any{"type": "total", "amount": se.total()}}, "merchant": map[string]any{"name": s.cfg.Name, "id": "HYPERSWITCH"},
-		"payment": map[string]any{"handlers": []any{s.handler()}}}
+	totals := []any{map[string]any{"type": "subtotal", "amount": se.subtotal()}}
+	if d := se.discount(); d > 0 {
+		totals = append(totals, map[string]any{"type": "discount", "amount": d})
+	}
+	totals = append(totals, map[string]any{"type": "total", "amount": se.total()})
+	v := map[string]any{"id": se.ID, "status": se.Status, "currency": "INR", "line_items": lines, "totals": totals,
+		"merchant": map[string]any{"name": s.cfg.Name, "id": "HYPERSWITCH"}, "payment": map[string]any{"handlers": []any{s.handler()}}}
+	if se.CardBIN != "" {
+		co := map[string]any{"issuer_bin": se.CardBIN, "simulated": true}
+		if se.Offer != nil {
+			co["applied"] = map[string]any{"id": se.Offer.ID, "title": fmt.Sprintf("%s cards: %d%% off, up to %s", se.Offer.Bank, se.Offer.Pct, money(se.Offer.CapMinor)),
+				"amount": se.discount()}
+		}
+		v["card_offer"] = co
+	}
 	if se.Ship != nil {
 		v["shipping_address"] = se.Ship
 	}
@@ -258,21 +293,32 @@ func (s *Shop) Handler() http.Handler {
 				Item     struct{ ID string } `json:"item"`
 				Quantity int                 `json:"quantity"`
 			} `json:"line_items"`
-			Ship *Address `json:"shipping_address"`
+			Ship      *Address `json:"shipping_address"`
+			CardOffer *struct {
+				IssuerBIN string `json:"issuer_bin"`
+			} `json:"card_offer"`
 		}
 		if json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&q) != nil || len(q.LineItems) == 0 {
 			writeJSON(w, 400, map[string]string{"error": "line_items required"})
 			return
 		}
+		if q.CardOffer != nil && !validBIN(q.CardOffer.IssuerBIN) {
+			writeJSON(w, 400, map[string]string{"error": "card_offer.issuer_bin is the card's first six digits"})
+			return
+		}
 		se := &session{ID: rid("cs_"), Agent: a, Ship: q.Ship, Created: time.Now()}
 		se.ready()
 		for _, li := range q.LineItems {
-			it, ok := item(li.Item.ID)
+			it, ok := s.item(li.Item.ID)
 			if !ok || li.Quantity <= 0 || li.Quantity > 10 {
 				writeJSON(w, 400, map[string]string{"error": "unknown item or quantity: " + li.Item.ID})
 				return
 			}
 			se.Lines = append(se.Lines, line{Item: it, Quantity: li.Quantity})
+		}
+		if q.CardOffer != nil {
+			se.CardBIN = q.CardOffer.IssuerBIN
+			se.Offer = best(s.cfg.Offers, se.CardBIN, se.subtotal())
 		}
 		s.mu.Lock()
 		s.sess[se.ID] = se
@@ -316,6 +362,13 @@ func (s *Shop) Handler() http.Handler {
 		}
 		if ok && se.Status != "ready_for_complete" {
 			ok = false
+		}
+		if ok && se.Offer != nil && q.Payment.Credential.IssuerBIN != se.CardBIN {
+			v := s.view(se)
+			s.mu.Unlock()
+			writeJSON(w, 409, map[string]any{"error": map[string]string{"code": "card_offer_mismatch",
+				"message": "the card offer on this checkout is for cards of BIN " + se.CardBIN + "; the credential is from another card"}, "checkout": v})
+			return
 		}
 		var total int64
 		if ok {
@@ -368,12 +421,14 @@ func (s *Shop) openAPI() map[string]any {
 		"paths": map[string]any{
 			"/.well-known/ucp": map[string]any{"get": map[string]any{"summary": "UCP discovery", "responses": map[string]any{"200": map[string]any{"description": "UCP profile"}}}},
 			"/ucp/checkout-sessions": map[string]any{"post": map[string]any{"summary": "Create a checkout session", "security": sec, "parameters": []any{idem},
+				"x-card-offer": "card_offer: {issuer_bin} names the card the agent pays with; a bank offer for it is taken off the totals (discount) and " +
+					"complete then needs a credential with that issuer_bin (409 card_offer_mismatch otherwise). DIFME field, simulated: not in UCP.",
 				"responses": map[string]any{"201": map[string]any{"description": "session"}, "401": refusal, "403": refusal}}},
 			"/ucp/checkout-sessions/{id}": map[string]any{"get": map[string]any{"summary": "A checkout session", "security": sec,
 				"responses": map[string]any{"200": map[string]any{"description": "session"}}}},
 			"/ucp/checkout-sessions/{id}/complete": map[string]any{"post": map[string]any{"summary": "Pay and complete", "security": sec, "parameters": []any{idem},
 				"x-payment-info": ucpPay,
-				"responses":      map[string]any{"200": map[string]any{"description": "completed, with the order"}, "402": map[string]any{"description": "payment declined"}, "409": map[string]any{"description": "not ready"}}}},
+				"responses":      map[string]any{"200": map[string]any{"description": "completed, with the order"}, "402": map[string]any{"description": "payment declined"}, "409": map[string]any{"description": "not ready, or card_offer_mismatch"}}}},
 			"/api/insights": map[string]any{"get": map[string]any{"summary": "Market insights report (paid per call)", "security": sec,
 				"x-payment-info": map[string]any{"protocols": []any{"mpp"}, "intent": "charge", "method": "card",
 					"price": map[string]any{"amount": money(insightsPrice), "currency": "INR"}, "source": "network_token", "challenge": "HTTP 402, WWW-Authenticate: Payment",
@@ -487,9 +542,9 @@ func (s *Shop) checkoutPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), webbotauth.StatusOf(err))
 		return
 	}
-	it, ok := item(r.URL.Query().Get("item"))
+	it, ok := s.item(r.URL.Query().Get("item"))
 	if !ok {
-		it = Catalog[0]
+		it = s.items()[0]
 	}
 	w.Header().Set("content-type", "text/html; charset=utf-8")
 	_ = checkoutForm.Execute(w, map[string]any{"Shop": s.cfg.Name, "Item": it.ID, "Title": it.Title, "Amount": money(it.Price)})
@@ -502,7 +557,7 @@ func (s *Shop) checkoutPay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = r.ParseForm()
-	it, ok := item(r.PostFormValue("item"))
+	it, ok := s.item(r.PostFormValue("item"))
 	status, msg := "failed", ""
 	if !ok {
 		msg = "unknown item"
@@ -527,7 +582,8 @@ type Credential struct {
 	ExpYear    string `json:"exp_year"`
 	Cryptogram string `json:"cryptogram"`
 	ECI        string `json:"eci"`
-	Reference  string `json:"reference,omitempty"` // the credential provider's reference (dev.difme.agentpay)
+	Reference  string `json:"reference,omitempty"`  // the credential provider's reference (dev.difme.agentpay)
+	IssuerBIN  string `json:"issuer_bin,omitempty"` // the funding card's first six digits (dev.difme.agentpay, simulated)
 }
 
 // Hyperswitch charges for the shop under merchant account Merchant (its own API key, made once with the admin key).

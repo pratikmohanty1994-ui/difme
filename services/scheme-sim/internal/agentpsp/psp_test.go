@@ -300,7 +300,7 @@ func TestAgentPSP(t *testing.T) {
 	raw, _ = json.Marshal(sess)
 	_ = json.Unmarshal(raw, &co)
 	uc, err := p.UCPCredential(agentID, m.ID, co, "")
-	if err != nil || uc.AmountMinor != 4000 || uc.Checkout != co.ID {
+	if err != nil || uc.AmountMinor != 4000 || uc.Checkout != co.ID || uc.IssuerBIN != "437551" {
 		t.Fatalf("UCP credential: %v %+v", err, uc)
 	}
 	st, done := post("/ucp/checkout-sessions/"+co.ID+"/complete", map[string]any{"payment_data": map[string]any{"handler_id": agentpsp.HandlerName,

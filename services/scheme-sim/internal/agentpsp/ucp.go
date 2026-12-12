@@ -61,6 +61,9 @@ func (p *PSP) UCPCredential(agentID, mandateID string, co Checkout, approvalID s
 	}
 	p.mu.Lock()
 	c.Checkout = co.ID
+	if cd := p.cards[m.CardRef]; cd != nil {
+		c.IssuerBIN = cd.BIN
+	}
 	p.mu.Unlock()
 	return c, nil
 }
@@ -162,7 +165,8 @@ func (p *PSP) handlerSpec() map[string]any {
 	base := p.publicBase()
 	return map[string]any{"name": HandlerName, "version": "2026-01-01", "spec": base + "/ucp/handlers/" + HandlerName,
 		"credential_provider": map[string]any{"name": "DIFME agent PSP", "token_requestor_id": p.cfg.TRID},
-		"instrument_schemas":  []any{map[string]any{"type": "network_token", "required": []string{"token", "exp_month", "exp_year", "cryptogram", "eci", "reference"}}},
+		"instrument_schemas": []any{map[string]any{"type": "network_token", "required": []string{"token", "exp_month", "exp_year", "cryptogram", "eci", "reference"},
+			"optional": map[string]any{"issuer_bin": "the funding card's first six digits, for card-issuer offers (DIFME field, simulated: not in UCP)"}}},
 		"platform": map[string]any{"credential_endpoint": base + "/v1/mandates/{mandate_id}/ucp-credential", "auth": "Bearer <agent API key>",
 			"request": "{checkout: <the UCP checkout session>, approvalId?}"},
 		"business": map[string]any{"order_events": base + "/ucp/handlers/" + HandlerName + "/order-events",
@@ -186,7 +190,7 @@ func (p *PSP) ucpRoutes(mux *http.ServeMux, agentOnly func(func(http.ResponseWri
 			return
 		}
 		reply(w, 200, map[string]any{"handler_id": HandlerName, "credential": map[string]any{"type": "network_token", "token": c.Token, "exp_month": c.ExpMonth,
-			"exp_year": c.ExpYear, "cryptogram": c.Value, "eci": c.ECI, "reference": c.Ref}, "credentialRef": c.Ref}, nil)
+			"exp_year": c.ExpYear, "cryptogram": c.Value, "eci": c.ECI, "reference": c.Ref, "issuer_bin": c.IssuerBIN}, "credentialRef": c.Ref}, nil)
 	}))
 	mux.HandleFunc("GET /v1/credentials/{ref}", agentOnly(func(w http.ResponseWriter, r *http.Request, a string) {
 		v, err := p.CredentialView(a, r.PathValue("ref"))
