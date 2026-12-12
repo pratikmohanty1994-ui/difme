@@ -1,43 +1,44 @@
 // How an order's state reads to a shopper, and the steps its timeline shows.
-import type { OrderState } from "./model";
+import type { Order, OrderState } from "./model";
 
 export const LABEL: Record<OrderState, string> = {
-  AWAITING_PAYMENT: "Waiting for payment",
-  IN_ESCROW: "Finding a cardholder",
-  PLACED: "Ordered",
-  SHIPPED: "On the way",
+  HELD: "Payment held",
+  BUYING: "Buying",
+  PLACED: "On the way",
   DELIVERED: "Delivered",
-  COMPLETED: "Completed",
-  CANCELLED: "Cancelled",
-  REFUNDED: "Refunded",
-  DISPUTED: "Problem reported",
+  SETTLED: "Completed",
+  RETURNED: "Returned",
+  FAILED: "Not bought",
 };
 
 export const TONE: Record<OrderState, "" | "brand" | "good" | "warn" | "bad"> = {
-  AWAITING_PAYMENT: "warn",
-  IN_ESCROW: "brand",
+  HELD: "brand",
+  BUYING: "brand",
   PLACED: "brand",
-  SHIPPED: "brand",
   DELIVERED: "good",
-  COMPLETED: "good",
-  CANCELLED: "",
-  REFUNDED: "",
-  DISPUTED: "bad",
+  SETTLED: "good",
+  RETURNED: "",
+  FAILED: "bad",
 };
 
-/** The happy path, in order; the timeline marks each as done, now or to come. */
-export const PATH: OrderState[] = ["IN_ESCROW", "PLACED", "SHIPPED", "DELIVERED", "COMPLETED"];
+/** The happy path of an order bought through the exchange or with the shopper's own card, in order. */
+export function path(o: Pick<Order, "route">): OrderState[] {
+  return o.route === "exchange" ? ["HELD", "BUYING", "PLACED", "DELIVERED", "SETTLED"] : ["BUYING", "PLACED", "DELIVERED", "SETTLED"];
+}
 
-export const STEP_TEXT: Record<string, string> = {
-  IN_ESCROW: "Paid into escrow",
-  PLACED: "Ordered from the store",
-  SHIPPED: "Shipped",
-  DELIVERED: "Delivered",
-  COMPLETED: "Payment released",
+export const STEP_TEXT: Record<OrderState, string> = {
+  HELD: "Payment held on your card",
+  BUYING: "A partner's agent is buying it",
+  PLACED: "Ordered, on the way",
+  DELIVERED: "Delivered, proof checked",
+  SETTLED: "Return window closed",
+  RETURNED: "Returned",
+  FAILED: "Not bought, hold released",
 };
 
 /** 0..1 along the happy path (for the progress bar on order cards). */
-export function progress(state: OrderState): number {
-  const i = PATH.indexOf(state);
-  return i < 0 ? 0 : (i + 1) / PATH.length;
+export function progress(o: Pick<Order, "route" | "state">): number {
+  const p = path(o);
+  const i = p.indexOf(o.state);
+  return i < 0 ? 1 : (i + 1) / p.length;
 }

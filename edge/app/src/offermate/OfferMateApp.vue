@@ -1,42 +1,50 @@
 <script setup lang="ts">
-// OfferMate's shell: sign-in, first run, the four tabs and the pages and sheets on top of them.
-import { computed, onBeforeUnmount, onMounted, provide, ref, watch } from "vue";
-import { Bell, Package, ShoppingBag, User, Wallet } from "@lucide/vue";
+// OfferMate's shell: sign-in, first run, the four tabs (the shopper's agent, orders, the buying partner's agent,
+// account) and the pages and sheets on top of them.
+import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
+import { Bell, Package, Sparkles, TrendingUp, User } from "@lucide/vue";
 import type { OfferMateApi } from "./api";
-import { APP, ago, type AppContext, type Pick, type Tab } from "./context";
-import { ApiError, type Catalog, type Notice, type Profile, type Quote } from "./model";
+import { APP, ago, type AppContext, type Tab } from "./context";
+import { defaultDevice, type Device } from "./device";
+import { ApiError, type Allowance, type Ask, type Catalog, type Notice, type Profile } from "./model";
 import Welcome from "./views/Welcome.vue";
 import Onboard from "./views/Onboard.vue";
-import ShopView from "./views/ShopView.vue";
+import AgentView from "./views/AgentView.vue";
 import OrdersView from "./views/OrdersView.vue";
-import EarnView from "./views/EarnView.vue";
+import PartnerView from "./views/PartnerView.vue";
 import AccountView from "./views/AccountView.vue";
-import ProductSheet from "./views/ProductSheet.vue";
-import Checkout from "./views/Checkout.vue";
 import OrderDetail from "./views/OrderDetail.vue";
+import AllowanceSheet from "./views/AllowanceSheet.vue";
 import Sheet from "./ui/Sheet.vue";
 
-const props = defineProps<{ api: OfferMateApi }>();
+const props = defineProps<{ api: OfferMateApi; device?: Device }>();
 const api = props.api;
 
 const phase = ref<"loading" | "welcome" | "onboard" | "app">("loading");
 const profile = ref<Profile | null>(null);
 const catalog = ref<Catalog | null>(null);
-const tab = ref<Tab>("shop");
-const picked = ref<Pick | null>(null);
-const quote = ref<Quote | null>(null);
+const allowance = ref<Allowance | null | undefined>(undefined);
+const tab = ref<Tab>("agent");
+const incoming = shallowRef<Ask | null>(null);
 const orderId = ref<string | null>(null);
 const notices = ref<Notice[] | null>(null);
 const showNotices = ref(false);
+const showAllowance = ref(false);
 const toastText = ref("");
 const unread = computed(() => (notices.value ?? []).filter((n) => !n.read).length);
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 let poll: ReturnType<typeof setInterval> | undefined;
 
 const ctx: AppContext = {
-  api, profile, catalog, tab, unread,
-  go(t) { quote.value = null; orderId.value = null; tab.value = t; },
-  pick(p) { picked.value = p; },
+  api, profile, catalog, allowance, tab, unread,
+  device: props.device ?? defaultDevice(api.auth.kind === "sample"),
+  go(t) { orderId.value = null; tab.value = t; },
+  ask(a) {
+    orderId.value = null;
+    tab.value = "agent";
+    incoming.value = a;
+  },
+  openAllowance() { showAllowance.value = true; },
   openOrder(id) { orderId.value = id; },
   openNotices() { showNotices.value = true; },
   toast(text) {
@@ -56,11 +64,12 @@ provide(APP, ctx);
 function reset() {
   clearInterval(poll);
   profile.value = null;
+  allowance.value = undefined;
   notices.value = null;
-  quote.value = null;
   orderId.value = null;
-  picked.value = null;
-  tab.value = "shop";
+  incoming.value = null;
+  showAllowance.value = false;
+  tab.value = "agent";
 }
 
 async function loadNotices() {
@@ -83,6 +92,7 @@ async function enter() {
     return;
   }
   catalog.value ??= await api.catalog().catch(() => null);
+  allowance.value = await api.allowance().catch(() => null);
   phase.value = profile.value.name ? "app" : "onboard";
   void loadNotices();
   clearInterval(poll);
@@ -98,18 +108,9 @@ onBeforeUnmount(() => {
   clearTimeout(toastTimer);
 });
 
-// a new tab starts at the top
-watch([tab, quote, orderId], () => window.scrollTo?.({ top: 0 }));
+// a new page starts at the top
+watch([tab, orderId], () => window.scrollTo?.({ top: 0 }));
 
-function quoted(q: Quote) {
-  picked.value = null;
-  quote.value = q;
-}
-function ordered(id: string) {
-  quote.value = null;
-  tab.value = "orders";
-  orderId.value = id;
-}
 // opening the sheet refreshes it; closing it marks what was shown as read
 watch(showNotices, async (open) => {
   if (open) await loadNotices();
@@ -120,9 +121,9 @@ watch(showNotices, async (open) => {
 });
 
 const TABS: { id: Tab; label: string; icon: unknown }[] = [
-  { id: "shop", label: "Shop", icon: ShoppingBag },
+  { id: "agent", label: "Agent", icon: Sparkles },
   { id: "orders", label: "Orders", icon: Package },
-  { id: "earn", label: "Earn", icon: Wallet },
+  { id: "partner", label: "Partner", icon: TrendingUp },
   { id: "account", label: "Account", icon: User },
 ];
 </script>
@@ -135,23 +136,22 @@ const TABS: { id: Tab; label: string; icon: unknown }[] = [
     <Welcome v-else-if="phase === 'welcome'" :auth="api.auth" @signed-in="enter" />
     <Onboard v-else-if="phase === 'onboard'" @done="phase = 'app'" />
     <template v-else>
-      <Checkout v-if="quote" :quote="quote" @back="quote = null" @done="ordered" />
-      <OrderDetail v-else-if="orderId" :id="orderId" @back="orderId = null" />
+      <OrderDetail v-if="orderId" :id="orderId" @back="orderId = null" />
       <template v-else>
-        <ShopView v-if="tab === 'shop'" />
+        <AgentView v-if="tab === 'agent'" :incoming="incoming" @taken="incoming = null" />
         <OrdersView v-else-if="tab === 'orders'" />
-        <EarnView v-else-if="tab === 'earn'" />
+        <PartnerView v-else-if="tab === 'partner'" />
         <AccountView v-else />
       </template>
 
-      <nav v-if="!quote" class="om-tabs" aria-label="OfferMate">
+      <nav class="om-tabs" aria-label="OfferMate">
         <button v-for="t in TABS" :key="t.id" type="button" :aria-current="tab === t.id && !orderId ? 'page' : undefined" @click="ctx.go(t.id)">
           <component :is="t.icon" :size="22" :stroke-width="tab === t.id ? 2.2 : 1.8" />
           {{ t.label }}
         </button>
       </nav>
 
-      <ProductSheet v-if="picked" :pick="picked" @close="picked = null" @quoted="quoted" />
+      <AllowanceSheet v-if="showAllowance" @close="showAllowance = false" />
       <Sheet v-if="showNotices" label="Notifications" @close="showNotices = false">
         <h2 class="om-h2 mb-8">Notifications</h2>
         <div v-if="notices?.length" class="om-list">

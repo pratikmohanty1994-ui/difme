@@ -1,0 +1,84 @@
+// The device side of OfferMate: what only the shopper's own phone can do. In the app the edge core signs with the
+// holder key in the TEE and binds a fresh device EAT (src-tauri mandate_sign, surface_confirm, presentation_*), so the
+// page never holds a key and no agent, server or script can approve in the shopper's name. In a browser there is no
+// device key: the web build sends approvals to the app, and the sample simulates them and says so.
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { ApiError, type SurfaceProof } from "./model";
+
+/** What the trusted surface confirms: an allowance (open mandate), its revocation, or one purchase. */
+export type SurfaceAction = "register" | "revoke" | "approve";
+
+export interface Device {
+  /** "tee": signed in the app; "simulated": the browser sample; "none": a browser with no device (web build). */
+  kind: "tee" | "simulated" | "none";
+  signMandate(mandate: Record<string, unknown>): Promise<{ jws: string; digest: string }>;
+  confirm(action: SurfaceAction, subject: string, digest?: string): Promise<SurfaceProof>;
+  /** Opens an OpenID4VP request in the wallet and answers it with the holder's consent; returns the claims shared. */
+  present(link: string): Promise<string[]>;
+  /** Opens the agent PSP's consent page (card entry and passkey) in the system browser; "sample:" links are no-ops. */
+  open(url: string): Promise<void>;
+}
+
+/** What a person reads when the phone didn't confirm (cancelled, locked, or the platform refused the key). */
+const NOT_CONFIRMED = "Your phone didn't confirm it. Please try again.";
+
+interface CoreEvent { eventJws: string; deviceEat: string; jti: string }
+interface View { verifier: string; queries: { claims: string[] }[] }
+
+export function teeDevice(call: typeof invoke = invoke): Device {
+  // the shell's errors are strings meant for logs; the person gets one plain sentence
+  const ask = async <T>(cmd: string, args?: Record<string, unknown>): Promise<T> => {
+    try {
+      return await call<T>(cmd, args);
+    } catch {
+      throw new ApiError(0, NOT_CONFIRMED);
+    }
+  };
+  return {
+    kind: "tee",
+    signMandate: (mandate) => ask<{ jws: string; digest: string }>("mandate_sign", { mandate }),
+    async confirm(action, subject, digest) {
+      const e = await ask<CoreEvent>("surface_confirm", { action, mandateId: subject, digest: digest ?? null });
+      return { action, subject, eventJws: e.eventJws, deviceEat: e.deviceEat, simulated: false };
+    },
+    async present(link) {
+      const v = await ask<View>("presentation_open", { link });
+      await ask("presentation_answer");
+      return v.queries.flatMap((q) => q.claims);
+    },
+    open: (url) => ask("offermate_open", { url }),
+  };
+}
+
+/** The browser sample: no key, so nothing it "signs" would be accepted by the platform; every proof says simulated. */
+export function simulatedDevice(): Device {
+  const b64 = (o: unknown) => btoa(JSON.stringify(o)).replace(/=+$/, "");
+  return {
+    kind: "simulated",
+    signMandate: async (mandate) => ({ jws: `${b64({ alg: "none" })}.${b64(mandate)}.`, digest: "sample" }),
+    confirm: async (action, subject) => ({ action, subject, eventJws: "sample", deviceEat: "sample", simulated: true }),
+    present: async () => ["AgeAbove18", "MaskedUID"],
+    open: async () => undefined,
+  };
+}
+
+/** A browser without the app: approvals cannot be made here. */
+export function noDevice(): Device {
+  const refuse = async (): Promise<never> => {
+    throw new ApiError(0, "Approve this in the OfferMate app on your phone.");
+  };
+  return {
+    kind: "none", signMandate: refuse, confirm: refuse, present: refuse,
+    // the web build opens the consent page itself, only on its own origin (the edge serves /consent/ there too)
+    async open(url) {
+      const u = new URL(url, window.location.href);
+      if (u.origin !== window.location.origin || !u.pathname.startsWith("/consent/")) throw new ApiError(0, "That link can't be opened here.");
+      window.open(u.href, "_blank", "noopener,noreferrer");
+    },
+  };
+}
+
+export function defaultDevice(sample: boolean): Device {
+  if (isTauri()) return teeDevice();
+  return sample ? simulatedDevice() : noDevice();
+}

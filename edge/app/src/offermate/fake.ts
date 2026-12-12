@@ -1,20 +1,25 @@
-// The sample stand-in for offermate-svc: the same contract and rules, in memory, with OfferMate's original sample
-// products, offers and shopper requests. Orders move on by the clock (paid → placed by a cardholder's agent → shipped →
-// delivered) so the screens can be seen working; nothing here moves money, and every screen it feeds says "sample".
+// The sample stand-in for offermate-svc: the same contract and rules, in memory, so every screen can be seen working
+// without a cluster. It plays the services the real facade calls (the front door, the catalogue, the agent PSP, the
+// exchange's auction and escrow, vc-mandate-svc) with fixed sample partners and the clock; nothing here moves money,
+// no proof it makes is signed, and every screen it feeds says "sample".
 import {
   ApiError,
-  type Address, type AddressIn, type Card, type Catalog, type Claim, type EarnRules, type EarnSummary, type Earnings, type ManualRequest,
-  type Notice, type Offer, type Order, type OrderState, type PayMethod, type Product, type Profile, type ProofIn, type Quote, type Store,
+  type Address, type Allowance, type AgentStep, type Ask, type Bid, type CardRef, type Catalog, type CustomTable, type Deal, type Evidence,
+  type Mandate, type Notice, type Offer, type Order, type OrderState, type Partner, type Product, type Profile, type Route, type Run,
+  type Store, type SurfaceProof,
 } from "./model";
-import { split } from "./money";
-import type { Auth, OfferMateApi } from "./api";
+import { bestOffer, discount, exchangeBounds, rupees, splitOf } from "./money";
+import { decide } from "./rules";
+import { DAY_MS, istDay, nextIstDay } from "./dates";
+import { parseLink } from "./links";
 import { storeName } from "./stores";
+import type { Auth, OfferMateApi } from "./api";
 
 export const STORES: Store[] = [
-  { id: "amazon", name: "Amazon", hosts: ["amazon.in", "amzn.in"], home: "https://www.amazon.in/" },
-  { id: "flipkart", name: "Flipkart", hosts: ["flipkart.com", "fkrt.it"], home: "https://www.flipkart.com/" },
-  { id: "myntra", name: "Myntra", hosts: ["myntra.com"], home: "https://www.myntra.com/" },
-  { id: "meesho", name: "Meesho", hosts: ["meesho.com"], home: "https://www.meesho.com/" },
+  { id: "amazon", name: "Amazon", hosts: ["amazon.in", "amzn.in"] },
+  { id: "flipkart", name: "Flipkart", hosts: ["flipkart.com", "fkrt.it"] },
+  { id: "myntra", name: "Myntra", hosts: ["myntra.com"] },
+  { id: "meesho", name: "Meesho", hosts: ["meesho.com"] },
 ];
 
 const r = (rupees: number) => rupees * 100;
@@ -45,20 +50,44 @@ export const PRODUCTS: Product[] = [
   { id: "p10", name: "King-size bedsheet set", category: "Home", store: "meesho", listMinor: r(1899), kind: "home" },
 ];
 
-/** Requests from other (sample) shoppers; only the city is shown until one is claimed. */
-const REQUESTS: (ManualRequest & { deliverTo: Claim["deliverTo"]; storeUrl: string })[] = [
-  { id: "r1", product: "Noise-cancelling headphones", store: "amazon", bank: "SBI Card", orderMinor: r(24990), earnMinor: r(450), city: "Bengaluru", claimMinutes: 30,
-    deliverTo: { name: "Meera K", line: "21 Church Street", city: "Bengaluru", pincode: "560001", phone: "+91 98•••••210" }, storeUrl: "https://www.amazon.in/s?k=noise+cancelling+headphones" },
-  { id: "r2", product: "Front-load washing machine, 8 kg", store: "flipkart", bank: "ICICI Bank", orderMinor: r(32490), earnMinor: r(975), city: "Pune", claimMinutes: 30,
-    deliverTo: { name: "Vikram P", line: "14 MG Road, Camp", city: "Pune", pincode: "411001", phone: "+91 97•••••118" }, storeUrl: "https://www.flipkart.com/search?q=front+load+washing+machine+8+kg" },
-  { id: "r3", product: "55-inch 4K smart TV", store: "flipkart", bank: "HDFC Bank", orderMinor: r(46990), earnMinor: r(1410), city: "Hyderabad", claimMinutes: 30,
-    deliverTo: { name: "Sana R", line: "Road No. 12, Banjara Hills", city: "Hyderabad", pincode: "500034", phone: "+91 99•••••407" }, storeUrl: "https://www.flipkart.com/search?q=55+inch+4k+smart+tv" },
-  { id: "r4", product: "Running shoes", store: "myntra", bank: "HDFC Bank", orderMinor: r(8999), earnMinor: r(225), city: "Chennai", claimMinutes: 20,
-    deliverTo: { name: "Arjun M", line: "5 Besant Avenue, Adyar", city: "Chennai", pincode: "600020", phone: "+91 90•••••655" }, storeUrl: "https://www.myntra.com/running-shoes" },
+/** Cards the sample agent PSP "enrols", in turn (the real one takes the card on its own consent page). */
+const CARD_POOL: Omit<CardRef, "ref">[] = [
+  { bank: "Axis Bank", network: "Visa", last4: "4417" },
+  { bank: "HDFC Bank", network: "Mastercard", last4: "0921" },
+  { bank: "ICICI Bank", network: "RuPay", last4: "3306" },
+  { bank: "SBI Card", network: "Visa", last4: "7742" },
 ];
 
+/** Other buying partners at the sample exchange: reputation, how fast they answer, and how hard they bid. */
+const PARTNERS = [
+  { nodeRef: 12, reputation: 0.97, latencyMs: 9, askShare: 0.7, tier: "ESTABLISHED" as const },
+  { nodeRef: 31, reputation: 0.91, latencyMs: 14, askShare: 0.62, tier: "ESTABLISHED" as const },
+  { nodeRef: 7, reputation: 0.88, latencyMs: 6, askShare: 0.78, tier: "ESTABLISHED" as const },
+  { nodeRef: 44, reputation: 0.5, latencyMs: 21, askShare: 0.55, tier: "COLD_START" as const },
+];
+
+/** fr01-buy's numbers (verticals/fr01-buy/vertical.yaml). */
+const WEIGHTS = { price: 0.6, reputation: 0.25, latency: 0.15 };
+const DEPOSIT_BPS = 500;
+const SLASH_ISO51_BPS = 200;
+const RETURN_WINDOW_MS = 10 * 86_400_000;
+
 /** How long each step takes in the sample (ms): long enough to watch, short enough to wait for. */
-export const STEP_MS = 6_000;
+export const STEP_MS = 4_000;
+export const AUCTION_MS = 1_200;
+/** A partner's sample agent wins at most AWARDS_PER_DAY orders per IST day, one per AWARD_MS. */
+export const AWARD_MS = 9_000;
+const AWARDS_PER_DAY = 3;
+const DAY = DAY_MS;
+const CITIES = ["Bengaluru", "Pune", "Hyderabad", "Chennai", "Mumbai"];
+
+const OTHER_PACKS: [RegExp, string][] = [
+  [/\b(flights?|hotels?|trains?|bus|travel|trip)\b/i, "Travel bookings"],
+  [/\b(loans?|emi|credit line)\b/i, "Loans"],
+  [/\b(mutual funds?|invest\w*|sip|stocks?|gold)\b/i, "Investments"],
+  [/\b(insurance|policy)\b/i, "Insurance"],
+  [/\b(bills?|recharge|electricity)\b/i, "Bills and recharges"],
+];
 
 export interface SampleOptions {
   now?: () => number;
@@ -66,21 +95,45 @@ export interface SampleOptions {
   signedIn?: Partial<Profile>;
 }
 
+interface PartnerMandate extends Mandate {
+  createdAtMs: number;
+  nextAwardAtMs: number;
+  inflight: { aMinor: number; releaseAtMs: number }[];
+  perDay: Record<string, number>;
+  seq: number;
+  rules?: CustomTable;
+}
+
+/** A sample digest (not cryptographic: the sample's chain says so). */
+function digest(text: string): string {
+  let out = "";
+  for (let seed = 0; seed < 4; seed++) {
+    let h = 0x811c9dc5 ^ seed;
+    for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
+    out += (h >>> 0).toString(16).padStart(8, "0");
+  }
+  return out;
+}
+
 export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
   const now = opts.now ?? Date.now;
   let seq = 100;
   const id = (p: string) => `${p}-${++seq}`;
   let session = !!opts.signedIn;
-  let profile: Profile = { name: "", phoneMasked: "", shopper: true, earner: false, payoutVerified: false, ...opts.signedIn };
+  let profile: Profile = { name: "", phoneMasked: "", devCluster: true, ...opts.signedIn };
   const addresses: Address[] = [];
-  const quotes = new Map<string, Quote>();
+  const cards: CardRef[] = [];
+  let allowance: Allowance | null = null;
+  const drafts = new Map<string, { perOrderMaxMinor: number; monthlyMaxMinor: number; expiresAtMs: number }>();
+  const runs: Run[] = [];
+  const auctionsAt = new Map<string, number>();
   const orders: Order[] = [];
-  const cards: Card[] = [];
-  let rules: EarnRules | null = null;
-  const claims: (Claim & { requestId: string })[] = [];
-  const taken = new Set<string>();
   const notices: Notice[] = [];
-  const earnings: Earnings = { items: [], payouts: [] };
+  const kycRequests = new Set<string>();
+  const partner: Omit<Partner, "mandates"> & { mandates: PartnerMandate[] } = {
+    kyc: { verified: false, claims: [] }, tier: "COLD_START", reputation: null, verifiedDeliveries: 0, mandates: [], activity: [],
+  };
+  let auctionSeq = 7000;
 
   const auth: Auth = {
     kind: "sample",
@@ -95,99 +148,450 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
   };
 
   const need = () => { if (!session) throw new ApiError(401, "Please sign in again."); };
-  const notify = (text: string) => { notices.unshift({ id: id("n"), text, atMs: now(), read: false }); };
+  const copy = <T>(v: T): T => structuredClone(v);
+  const notify = (text: string, at = now()) => { notices.unshift({ id: id("n"), text, atMs: at, read: false }); };
+  const step = (service: string, title: string, detail: string, facts?: [string, string][], ok = true, at = now()): AgentStep =>
+    ({ id: id("s"), service, title, detail, ok, atMs: at, facts });
+  const findRun = (rid: string) => {
+    const run = runs.find((x) => x.id === rid);
+    if (!run) throw new ApiError(404, "We couldn't find that request.");
+    return run;
+  };
   const findOrder = (oid: string) => {
     const o = orders.find((x) => x.id === oid);
     if (!o) throw new ApiError(404, "We couldn't find that order.");
     return o;
   };
-  const move = (o: Order, state: OrderState, note: string, at = now()) => {
+  const activeAllowance = () => (allowance && allowance.status === "ACTIVE" && allowance.expiresAtMs > now() ? allowance : null);
+  const requireProof = (p: SurfaceProof | undefined, action: string, subject: string) => {
+    if (!p || p.action !== action || p.subject !== subject || !p.eventJws || !p.deviceEat) throw new ApiError(403, "This needs your approval on your phone.");
+  };
+
+  // ── the shopper's agent ──────────────────────────────────────────────────────────────────────────────────────────
+
+  /** What the ask is about: a catalogue product, a linked product, another pack, or nothing we found. */
+  function understand(a: Ask): { product: NonNullable<Run["product"]>; category: string } | { other: string } | { none: string } {
+    if ("productId" in a) {
+      const p = PRODUCTS.find((x) => x.id === a.productId);
+      if (!p) throw new ApiError(404, "That product isn't in the catalogue any more.");
+      return { product: { name: p.name, store: p.store, kind: p.kind, listMinor: p.listMinor }, category: p.category };
+    }
+    if ("link" in a) {
+      const l = parseLink(a.link, STORES);
+      if (!l) throw new ApiError(422, "That isn't a product link from a store OfferMate supports.");
+      if (!Number.isSafeInteger(a.listMinor) || a.listMinor < 100 || a.listMinor > r(10_00_000)) throw new ApiError(422, "Enter the price the store shows.");
+      const title = a.title.trim().slice(0, 80) || l.title || "Product from your link";
+      return { product: { name: title, store: l.store, kind: "other", listMinor: a.listMinor, url: l.url }, category: "Other" };
+    }
+    const text = a.text.trim();
+    if (text.length < 2 || text.length > 200) throw new ApiError(422, "Tell your agent what you'd like to buy.");
+    for (const [re, name] of OTHER_PACKS) if (re.test(text)) return { other: name };
+    const words = text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3);
+    let best: Product | null = null;
+    let bestScore = 0;
+    for (const p of PRODUCTS) {
+      const hay = `${p.name} ${p.category} ${p.kind}`.toLowerCase();
+      const score = words.filter((w) => hay.includes(w) || hay.includes(w.replace(/s$/, ""))).length;
+      if (score > bestScore) { best = p; bestScore = score; }
+    }
+    if (!best) return { none: "I couldn't find that in the catalogue. Paste the product's link from the store, with the price you see." };
+    return { product: { name: best.name, store: best.store, kind: best.kind, listMinor: best.listMinor }, category: best.category };
+  }
+
+  /** Offers, own cards and the allowance: the routes the shopper can choose from, cheapest first. */
+  function propose(run: Run, category: string, allow: Allowance) {
+    const p = run.product!;
+    const offers = OFFERS.filter((o) => o.store === p.store && discount(o, p.listMinor) > 0);
+    run.steps.push(step("Catalogue", offers.length ? `${offers.length} bank offer${offers.length > 1 ? "s" : ""} on ${storeName(p.store)}` : `No bank offer applies on ${storeName(p.store)}`,
+      `${p.name} at ${rupees(p.listMinor)} (${category}).`, offers.map((o): [string, string] => [o.bank, `saves ${rupees(discount(o, p.listMinor))}`]), offers.length > 0));
+    if (!offers.length) {
+      run.state = "NO_DEAL";
+      run.note = "No bank offer applies at this price, so there's nothing to save.";
+      return;
+    }
+    const routes: Route[] = [];
+    const mine = cards.filter((c) => offers.some((o) => o.bank === c.bank));
+    for (const c of mine) {
+      const o = bestOffer(offers.filter((x) => x.bank === c.bank), p.listMinor)!;
+      const d = discount(o, p.listMinor);
+      routes.push({ kind: "own-card", id: id("rt"), offer: o, card: c, payMinor: p.listMinor - d, saveMinor: d });
+    }
+    run.steps.push(step("Agent PSP", mine.length ? `Your ${mine.map((c) => c.bank).join(", ")} card can take an offer` : "None of your cards has these offers",
+      mine.length ? "Your agent can pay with your own card through a network credential, after your passkey." : "Buying partners who hold these cards can buy it for you."));
+    const best = bestOffer(offers.filter((o) => !mine.some((c) => c.bank === o.bank)), p.listMinor);
+    const bounds = best && exchangeBounds(best, p.listMinor);
+    if (best && bounds) routes.push({ kind: "exchange", id: id("rt"), offer: best, ...bounds });
+    const cost = (rt: Route) => (rt.kind === "own-card" ? rt.payMinor : rt.payAtMostMinor);
+    const within = routes.filter((rt) => cost(rt) <= allow.perOrderMaxMinor);
+    run.steps.push(step("Mandates", within.length ? "Within your agent's allowance" : "Over your agent's allowance",
+      `Your agent may spend up to ${rupees(allow.perOrderMaxMinor)} an order.`, [["Allowance", allow.mandateId]], within.length > 0));
+    if (!within.length) {
+      run.state = "NEEDS_ALLOWANCE";
+      run.note = `This costs more than your agent may spend on one order (${rupees(allow.perOrderMaxMinor)}). Raise the allowance to go ahead.`;
+      return;
+    }
+    within.sort((x, y) => cost(x) - cost(y));
+    run.routes = within;
+    run.recommended = within[0].id;
+    run.state = "CHOOSE";
+  }
+
+  /** The 50 ms batch auction at the sample exchange: partners holding the offer's card bid a yield. */
+  function auction(run: Run, rt: Extract<Route, { kind: "exchange" }>): Deal {
+    const bids: Bid[] = PARTNERS.map((pt) => {
+      const ask = Math.max(100, Math.round((rt.maxYieldMinor * pt.askShare) / 100) * 100);
+      const score = WEIGHTS.price * (1 - ask / rt.maxYieldMinor) + WEIGHTS.reputation * pt.reputation + WEIGHTS.latency * (1 - pt.latencyMs / 50);
+      return { nodeRef: pt.nodeRef, askMinor: ask, score: Math.round(score * 1000) / 1000, tier: pt.tier };
+    }).filter((b) => b.askMinor <= rt.maxYieldMinor).sort((a, b) => b.score - a.score);
+    const closedAtMs = auctionsAt.get(run.id)! + 50;
+    if (!bids.length) return { auctionId: ++auctionSeq, closedAtMs, bids, award: null };
+    const split = splitOf(run.product!.listMinor, rt.discountMinor, bids[0].askMinor, rt.feeMinor);
+    return { auctionId: ++auctionSeq, closedAtMs, bids, award: { winner: bids[0], split, collateralMinor: Math.ceil((split.aMinor * DEPOSIT_BPS) / 10_000 / 100) * 100 } };
+  }
+
+  function settleAuction(run: Run) {
+    if (run.state !== "AUCTION" || now() - auctionsAt.get(run.id)! < AUCTION_MS) return;
+    const rt = run.routes.find((x) => x.id === run.chosen) as Extract<Route, { kind: "exchange" }>;
+    const deal = auction(run, rt);
+    run.deal = deal;
+    if (!deal.award) {
+      run.state = "NO_DEAL";
+      run.note = "No buying partner could take this order right now. Nothing was charged.";
+      run.steps.push(step("Exchange", "No partner qualified", "The auction closed with no bid inside your limit.", undefined, false, deal.closedAtMs));
+      return;
+    }
+    const s = deal.award.split;
+    run.steps.push(step("Exchange", `${deal.bids.length} bids in 50 ms, partner #${deal.award.winner.nodeRef} won`,
+      `Ranked on price, reputation and speed. You pay ${rupees(s.bMinor)} and save ${rupees(s.buyerSavesMinor)}.`,
+      [["Auction", `#${deal.auctionId}`], ["Collateral", rupees(deal.award.collateralMinor)]], true, deal.closedAtMs));
+    run.state = "APPROVE";
+  }
+
+  // ── orders ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  const move = (o: Order, state: OrderState, note: string, at: number) => {
     o.state = state;
     o.events.push({ state, atMs: at, note });
   };
 
-  /** Orders move on with the clock, as the exchange and the store would move them. */
-  function advance() {
+  /** Orders move on with the clock, as the exchange, the partner's agent and the store would move them. */
+  function advanceOrders() {
     for (const o of orders) {
-      const last = o.events[o.events.length - 1].atMs;
-      if (o.state === "IN_ESCROW" && now() - last >= STEP_MS) {
-        o.fulfilment = "agent";
-        o.storeOrderId = `OD${String(400000000 + Number(o.id.split("-")[1]) * 7919).slice(0, 9)}`;
-        move(o, "PLACED", `A cardholder's agent placed it on ${storeName(o.quote.product.store)} with ${o.quote.offer.bank}`, last + STEP_MS);
-        notify(`Your ${o.quote.product.name} has been ordered.`);
-      } else if (o.state === "PLACED" && now() - last >= STEP_MS) {
-        o.trackingUrl = "https://tracking.example/" + o.storeOrderId;
-        move(o, "SHIPPED", "Shipped by the store", last + STEP_MS);
-      } else if (o.state === "SHIPPED" && now() - last >= STEP_MS) {
-        move(o, "DELIVERED", "Delivered. Tell us it arrived to release the payment.", last + STEP_MS);
-        notify(`Your ${o.quote.product.name} was delivered.`);
-      } else continue;
-      advance(); // a long gap may cover more than one step
-      return;
-    }
-    for (const c of claims) if (c.state === "CLAIMED" && now() > c.expiresAtMs) {
-      c.state = "EXPIRED";
-      taken.delete(c.requestId);
+      for (;;) {
+        const due = o.events[o.events.length - 1].atMs + STEP_MS;
+        if (o.state === "HELD" && now() >= due) {
+          move(o, "BUYING", `Partner #${o.attempts[0].nodeRef}'s agent is buying it with its own ${o.bank} card`, due);
+        } else if (o.state === "BUYING" && now() >= due) {
+          if (o.route === "exchange") {
+            const ok = o.attempts.find((a) => a.responseCode === "00")!;
+            const declined = o.attempts.find((a) => a.responseCode !== "00");
+            o.boughtBy = ok.nodeRef;
+            if (declined) {
+              o.slashedMinor = Math.round((o.split.aMinor * SLASH_ISO51_BPS) / 10_000);
+              o.events.push({ state: "BUYING", atMs: due, note: `Partner #${declined.nodeRef}'s card was declined (${declined.responseCode}); partner #${ok.nodeRef} took over and #${declined.nodeRef} lost ${rupees(o.slashedMinor)} of its deposit` });
+            }
+          }
+          move(o, "PLACED", o.route === "exchange" ? `Bought on ${storeName(o.product.store)} by partner #${o.boughtBy}, shipping to you` : `Your agent bought it on ${storeName(o.product.store)} with your ${o.bank} card`, due);
+          notify(`Your ${o.product.name} has been ordered.`, due);
+        } else if (o.state === "DELIVERED" && o.yieldReleaseAtMs && now() >= o.yieldReleaseAtMs) {
+          if (o.hold) o.hold = { ...o.hold, releasedMinor: o.hold.heldMinor, state: "CAPTURED" };
+          move(o, "SETTLED", o.route === "exchange" ? "Return window closed; your card was charged and the partner paid" : "Return window closed", o.yieldReleaseAtMs);
+        } else break;
+      }
     }
   }
 
-  const summary = (): EarnSummary => ({
-    cards: cards.map((c) => ({ ...c })),
-    rules: rules && { ...rules, stores: [...rules.stores] },
-    earnedMinor: earnings.items.filter((e) => e.state === "EARNED").reduce((s, e) => s + e.earnMinor, 0),
-    onTheWayMinor: earnings.items.filter((e) => e.state === "ON_THE_WAY").reduce((s, e) => s + e.earnMinor, 0),
-    ordersPlaced: earnings.items.length,
+  // ── the buying partner's agent ───────────────────────────────────────────────────────────────────────────────────
+
+  /** An order the partner's agent can take: an offer on its card's bank, inside its limits and its own rules. */
+  function eligible(m: PartnerMandate, p: Product, city: string): { aMinor: number; yieldMinor: number } | null {
+    const o = bestOffer(OFFERS.filter((x) => x.store === p.store && x.bank === m.card.bank), p.listMinor);
+    const b = o && exchangeBounds(o, p.listMinor);
+    if (!b) return null;
+    const aMinor = p.listMinor - b.discountMinor;
+    const yieldMinor = Math.round((b.maxYieldMinor * 0.65) / 100) * 100;
+    if (aMinor > m.maxPerOrderMinor || aMinor > m.budgetLeftMinor || (yieldMinor * 100) / aMinor < m.minYieldPct) return null;
+    if (m.rules) {
+      const c = decide(m.rules, { amount: aMinor / 100, yieldPct: (yieldMinor * 100) / aMinor, merchant: p.store, category: p.category.toLowerCase(), city: city.toLowerCase() });
+      if (c.outcome?.action === "REJECT") return null;
+    }
+    return { aMinor, yieldMinor };
+  }
+
+  /** Awards since the last look (at most AWARDS_PER_DAY a day), budgets back as return windows close, the tier. */
+  function advancePartner() {
+    for (const m of partner.mandates) {
+      for (const f of m.inflight) if (f.releaseAtMs <= now()) {
+        m.budgetLeftMinor += f.aMinor;
+        partner.verifiedDeliveries++;
+      }
+      m.inflight = m.inflight.filter((f) => f.releaseAtMs > now());
+      const end = m.createdAtMs + m.validityDays * DAY;
+      let t = m.nextAwardAtMs;
+      let misses = 0;
+      while (m.status === "ACTIVE" && t <= now() && t < end) {
+        const day = istDay(t);
+        if ((m.perDay[day] ?? 0) >= AWARDS_PER_DAY || misses >= PRODUCTS.length) {
+          t = nextIstDay(t) + AWARD_MS;
+          misses = 0;
+          continue;
+        }
+        const p = PRODUCTS[m.seq % PRODUCTS.length];
+        const city = CITIES[m.seq % CITIES.length];
+        m.seq++;
+        const e = eligible(m, p, city);
+        if (e) {
+          misses = 0;
+          m.budgetLeftMinor -= e.aMinor;
+          m.inflight.push({ aMinor: e.aMinor, releaseAtMs: t + RETURN_WINDOW_MS + 2 * STEP_MS });
+          m.awards++;
+          m.yieldEarnedMinor += e.yieldMinor;
+          m.yieldByDay[day] = (m.yieldByDay[day] ?? 0) + e.yieldMinor;
+          m.perDay[day] = (m.perDay[day] ?? 0) + 1;
+          partner.activity.unshift({ atMs: t, text: `Won a ${storeName(p.store)} order: ${p.name}, to ${city}`, yieldMinor: e.yieldMinor });
+        } else misses++;
+        t += AWARD_MS;
+      }
+      m.nextAwardAtMs = t;
+      if (m.status !== "REVOKED" && now() >= end) m.status = "REVOKED";
+      m.ageDays = Math.floor((now() - m.createdAtMs) / DAY);
+    }
+    if (partner.verifiedDeliveries >= 5) {
+      partner.tier = "ESTABLISHED";
+      partner.reputation = Math.round((0.8 + Math.min(0.15, partner.verifiedDeliveries * 0.005)) * 100) / 100;
+    }
+  }
+
+  const mandateView = (m: PartnerMandate, from: string): Mandate => ({
+    mandateId: m.mandateId, card: m.card, status: m.status, budgetTotalMinor: m.budgetTotalMinor, budgetLeftMinor: m.budgetLeftMinor,
+    maxPerOrderMinor: m.maxPerOrderMinor, minYieldPct: m.minYieldPct, depositMinor: m.depositMinor, awards: m.awards, yieldEarnedMinor: m.yieldEarnedMinor,
+    ageDays: m.ageDays, validityDays: m.validityDays, yieldByDay: Object.fromEntries(Object.entries(m.yieldByDay).filter(([d]) => d >= from)),
   });
-  const copy = <T>(v: T): T => structuredClone(v);
+  const partnerView = (): Partner => {
+    advancePartner();
+    const from = istDay(now() - 29 * DAY);
+    return copy({ ...partner, mandates: partner.mandates.map((m) => mandateView(m, from)), activity: partner.activity.slice(0, 30) });
+  };
+  const findMandate = (mid: number) => {
+    const m = partner.mandates.find((x) => x.mandateId === mid);
+    if (!m) throw new ApiError(404, "We couldn't find that mandate.");
+    return m;
+  };
 
   return {
     auth,
     async me() { need(); return { ...profile }; },
     async updateMe(p) {
       need();
-      if (p.name !== undefined) {
-        const n = p.name.trim();
-        if (n.length < 2 || n.length > 60) throw new ApiError(422, "Enter your name as on your bank account.");
-        profile.name = n;
-      }
-      if (p.shopper !== undefined) profile.shopper = p.shopper;
-      if (p.earner !== undefined) profile.earner = p.earner;
-      return { ...profile };
-    },
-    async setPayout(upiId) {
-      need();
-      if (!/^[a-z0-9._-]{2,64}@[a-z][a-z0-9]{1,31}$/i.test(upiId.trim())) throw new ApiError(422, "Enter a UPI ID like name@bank.");
-      profile = { ...profile, upiId: upiId.trim().toLowerCase(), payoutVerified: true };
-      return { ...profile };
-    },
-    async setPan(pan) {
-      need();
-      const p = pan.trim().toUpperCase();
-      if (!/^[A-Z]{3}P[A-Z]\d{4}[A-Z]$/.test(p)) throw new ApiError(422, "Enter your PAN (10 characters, the 4th is P for a person).");
-      profile = { ...profile, panMasked: `${p.slice(0, 2)}••••••${p.slice(-2)}` };
+      const n = p.name.trim();
+      if (n.length < 2 || n.length > 60) throw new ApiError(422, "Enter your name as on your bank account.");
+      profile.name = n;
       return { ...profile };
     },
     async catalog(): Promise<Catalog> { return copy({ stores: STORES, offers: OFFERS, products: PRODUCTS, sample: true }); },
-    async quote(input) {
+
+    async ask(a) {
       need();
-      const offer = OFFERS.find((o) => o.id === input.offerId);
-      const product = "productId" in input ? PRODUCTS.find((p) => p.id === input.productId) : undefined;
-      const listMinor = product?.listMinor ?? ("linked" in input ? input.linked.listMinor : 0);
-      const store = product?.store ?? ("linked" in input ? input.linked.store : undefined);
-      if (!offer || !store || offer.store !== store) throw new ApiError(422, "That offer isn't available for this store.");
-      const s = split(offer, listMinor);
-      if (!s) throw new ApiError(422, "This order is below the offer's minimum.");
-      const q: Quote = {
-        id: id("q"),
-        product: product ? { name: product.name, store } : { name: ("linked" in input ? input.linked.title : "") || "Product from your link", store, url: "linked" in input ? input.linked.url : undefined },
-        offer, listMinor, discountMinor: s.discountMinor, feeMinor: s.feeMinor, earnMinor: s.earnMinor, payMinor: s.payMinor, saveMinor: s.saveMinor,
-        expiresAtMs: now() + 15 * 60_000,
-      };
-      quotes.set(q.id, q);
-      return copy(q);
+      const u = understand(a);
+      const askText = "text" in a ? a.text.trim() : "product" in u ? `Buy the ${u.product.name}` : "Buy this";
+      const run: Run = { id: id("run"), ask: askText, state: "THINKING", steps: [], routes: [] };
+      runs.unshift(run);
+      if ("other" in u) {
+        run.steps.push(step("Front door", `That's ${u.other.toLowerCase()}`, "Not a product purchase. OfferMate's agent buys products for now.", [["Route", "not served yet"]], false));
+        run.state = "UNSUPPORTED";
+        run.note = `${u.other} are coming to OfferMate. For now your agent buys products from Amazon, Flipkart, Myntra and Meesho.`;
+        return copy(run);
+      }
+      if ("none" in u) {
+        run.steps.push(step("Front door", "Buy It For Me", "A product purchase, but I need to know which product.", [["Pack", "fr01-buy"]], false));
+        run.state = "NO_DEAL";
+        run.note = u.none;
+        return copy(run);
+      }
+      const allow = activeAllowance();
+      run.product = u.product;
+      run.steps.push(step("Front door", "Buy It For Me", `Understood: ${u.product.name} from ${storeName(u.product.store)}.`,
+        [["Pack", "fr01-buy"], ["Route", allow ? "market" : "needs your allowance"]], !!allow));
+      if (!allow) {
+        run.state = "NEEDS_ALLOWANCE";
+        run.note = "Your agent needs an allowance before it can buy for you: how much it may spend, signed on your phone.";
+        return copy(run);
+      }
+      propose(run, u.category, allow);
+      return copy(run);
     },
+    async run(rid) {
+      need();
+      const run = findRun(rid);
+      settleAuction(run);
+      return copy(run);
+    },
+    async runs() {
+      need();
+      runs.forEach(settleAuction);
+      return copy(runs.slice(0, 20));
+    },
+    async choose(rid, routeId) {
+      need();
+      const run = findRun(rid);
+      if (run.state !== "CHOOSE") throw new ApiError(409, "That request has moved on. Please refresh.");
+      const rt = run.routes.find((x) => x.id === routeId);
+      if (!rt) throw new ApiError(404, "That option isn't available any more.");
+      run.chosen = rt.id;
+      if (rt.kind === "own-card") {
+        run.steps.push(step("Agent PSP", `Ready to pay with your ${rt.card.bank} card`, `A network credential for ${rupees(rt.payMinor)}, once you approve with your passkey.`,
+          [["Card", `${rt.card.network} •• ${rt.card.last4}`]]));
+        run.state = "APPROVE";
+      } else {
+        auctionsAt.set(run.id, now());
+        run.steps.push(step("Exchange", "Intent opened", `Partners holding ${rt.offer.bank} cards bid ${rupees(rt.maxYieldMinor)} at most, so you pay ${rupees(rt.payAtMostMinor)} at most.`,
+          [["Pack", "fr01-buy"], ["Window", "50 ms"]]));
+        run.state = "AUCTION";
+      }
+      return copy(run);
+    },
+    async approve(rid, addressId, cardRef, proof) {
+      need();
+      const run = findRun(rid);
+      settleAuction(run);
+      if (run.state !== "APPROVE") throw new ApiError(409, "That request has moved on. Please refresh.");
+      requireProof(proof, "approve", run.id);
+      const addr = addresses.find((a) => a.id === addressId);
+      if (!addr) throw new ApiError(422, "Choose where it should be delivered.");
+      const card = cards.find((c) => c.ref === cardRef);
+      if (!card) throw new ApiError(422, "Choose a card for the payment.");
+      const rt = run.routes.find((x) => x.id === run.chosen)!;
+      if (rt.kind === "own-card" && rt.card.ref !== cardRef) throw new ApiError(422, `This offer needs your ${rt.card.bank} card.`);
+      const split = rt.kind === "exchange" ? run.deal!.award!.split : splitOf(run.product!.listMinor, rt.saveMinor, 0, 0);
+      const allow = activeAllowance();
+      if (!allow) throw new ApiError(403, "Your agent's allowance has ended. Set a new one in Account.");
+      if (split.bMinor > allow.perOrderMaxMinor || allow.spentMinor + split.bMinor > allow.monthlyMaxMinor) throw new ApiError(403, "This would go over your agent's allowance.");
+      allow.spentMinor += split.bMinor;
+      run.steps.push(step("Mandates", "Checked against your allowance", "A closed mandate for this one purchase, inside your open mandate.", [["Amount", rupees(split.bMinor)]]));
+      const at = now();
+      const p = run.product!;
+      const order: Order = {
+        id: id("ord"), route: rt.kind, product: { name: p.name, store: p.store, kind: p.kind }, bank: rt.offer.bank, split,
+        state: rt.kind === "exchange" ? "HELD" : "BUYING", attempts: [], slashedMinor: 0,
+        deliverTo: { name: addr.name, city: addr.city, pincode: addr.pincode }, events: [], createdAtMs: at,
+      };
+      if (rt.kind === "exchange") {
+        const deal = run.deal!;
+        order.auctionId = deal.auctionId;
+        order.hold = { heldMinor: split.bMinor, releasedMinor: 0, refundedMinor: 0, state: "AUTHORISED" };
+        // every other sample order shows the failover: the winner's card is declined and the first backup buys
+        const failover = orders.filter((o) => o.route === "exchange").length % 2 === 1 && deal.bids.length > 1;
+        order.attempts = failover
+          ? [{ nodeRef: deal.bids[0].nodeRef, responseCode: "51" }, { nodeRef: deal.bids[1].nodeRef, responseCode: "00" }]
+          : [{ nodeRef: deal.bids[0].nodeRef, responseCode: "00" }];
+        order.events.push({ state: "HELD", atMs: at, note: `${rupees(split.bMinor)} held on your ${card.bank} card; your address went to partner #${deal.bids[0].nodeRef} only` });
+        run.steps.push(step("Escrow", "Card hold placed", `${rupees(split.bMinor)} held on your ${card.bank} card ending ${card.last4}, charged only after delivery.`));
+      } else {
+        order.events.push({ state: "BUYING", atMs: at, note: `Your agent is buying it with your ${card.bank} card` });
+      }
+      orders.unshift(order);
+      run.orderId = order.id;
+      run.state = "DONE";
+      notify(`Approved: your agent is getting your ${p.name}.`, at);
+      return copy(order);
+    },
+
+    async allowance() { need(); return copy(activeAllowance() ?? (allowance?.status === "REVOKED" ? allowance : null)); },
+    async draftAllowance(a) {
+      need();
+      const problems: string[] = [];
+      if (!Number.isSafeInteger(a.perOrderMaxMinor) || a.perOrderMaxMinor < r(500)) problems.push("Per order: at least ₹500");
+      if (!Number.isSafeInteger(a.monthlyMaxMinor) || a.monthlyMaxMinor < a.perOrderMaxMinor) problems.push("Per month: at least the per-order amount");
+      if (a.monthlyMaxMinor > r(5_00_000)) problems.push("Per month: at most ₹5,00,000");
+      if (!Number.isInteger(a.validDays) || a.validDays < 1 || a.validDays > 365) problems.push("Valid for 1 to 365 days");
+      if (problems.length) throw new ApiError(422, "Please check: " + problems.join(", ") + ".", problems);
+      const mandateId = `om-${digest(`${now()}|${++seq}`).slice(0, 12)}`;
+      const expiresAtMs = now() + a.validDays * DAY;
+      drafts.set(mandateId, { perOrderMaxMinor: a.perOrderMaxMinor, monthlyMaxMinor: a.monthlyMaxMinor, expiresAtMs });
+      return {
+        mandateId,
+        mandate: { mandate_id: mandateId, kind: "open", purpose: "fr01-buy", payee: "offermate", currency: "INR", max_per_txn_minor: a.perOrderMaxMinor,
+          max_per_month_minor: a.monthlyMaxMinor, expires_at: new Date(expiresAtMs).toISOString(), agent_may_approve: false },
+      };
+    },
+    async registerAllowance(mandateId, jws, proof) {
+      need();
+      const d = drafts.get(mandateId);
+      if (!d) throw new ApiError(404, "That allowance draft has expired. Please start again.");
+      if (!jws) throw new ApiError(422, "The mandate wasn't signed.");
+      requireProof(proof, "register", mandateId);
+      drafts.delete(mandateId);
+      allowance = { mandateId, status: "ACTIVE", spentMinor: 0, ...d };
+      notify(`Your agent may now spend up to ${rupees(d.perOrderMaxMinor)} an order.`);
+      return copy(allowance);
+    },
+    async revokeAllowance(mandateId, proof) {
+      need();
+      if (!allowance || allowance.mandateId !== mandateId) throw new ApiError(404, "We couldn't find that allowance.");
+      requireProof(proof, "revoke", mandateId);
+      allowance.status = "REVOKED";
+      return copy(allowance);
+    },
+
+    async orders() { need(); advanceOrders(); return copy(orders); },
+    async order(oid) { need(); advanceOrders(); return copy(findOrder(oid)); },
+    async evidence(oid) {
+      need();
+      advanceOrders();
+      const o = findOrder(oid);
+      const rows: [string, string][] = [];
+      if (o.route === "exchange") {
+        rows.push(["intent.opened", "your agent"], ["auction.awarded", "exchange"], ["card.hold", "escrow"]);
+        for (const a of o.state === "HELD" ? [] : o.attempts) rows.push([a.responseCode === "00" ? "execute.approved" : `execute.declined.${a.responseCode}`, `partner #${a.nodeRef}`]);
+      } else rows.push(["credential.issued", "agent PSP"], ["payment.approved", "issuer"]);
+      for (const e of o.events) {
+        if (e.state === "PLACED") rows.push(["order.placed", "store"]);
+        if (e.state === "DELIVERED") rows.push(["delivery.proved", "carrier"]);
+        if (e.state === "SETTLED") rows.push([o.route === "exchange" ? "hold.captured" : "window.closed", "escrow"]);
+        if (e.state === "RETURNED") rows.push(["return.refunded", "store"]);
+      }
+      let prev = "0".repeat(32);
+      const artifacts: Evidence["artifacts"] = rows.map(([type, signal], i) => {
+        const hash = digest(`${o.id}|${i}|${type}|${prev}`);
+        const a = { seq: i + 1, type, signal, hash, prevHash: prev, postSeal: false };
+        prev = hash;
+        return a;
+      });
+      const sealed = o.state === "SETTLED" || o.state === "RETURNED";
+      return {
+        chain: o.auctionId ? `auction-${o.auctionId}` : `order-${o.id}`, sealed, artifacts,
+        verdict: { hashes: true, links: true, seal: sealed, witnesses: sealed, notes: ["Sample chain: hashed in the app, not signed by the exchange."] },
+      };
+    },
+    async simulateDelivery(oid) {
+      need();
+      advanceOrders();
+      if (!profile.devCluster) throw new ApiError(403, "Delivery can only be simulated on a development cluster.");
+      const o = findOrder(oid);
+      if (o.state !== "PLACED") throw new ApiError(409, "It can be delivered once it has been ordered.");
+      const at = now();
+      o.yieldReleaseAtMs = at + RETURN_WINDOW_MS;
+      move(o, "DELIVERED", "Delivered; the carrier's signed proof was checked", at);
+      notify(`Your ${o.product.name} was delivered.`, at);
+      return copy(o);
+    },
+    async returnOrder(oid, fractionBps) {
+      need();
+      advanceOrders();
+      const o = findOrder(oid);
+      if (!Number.isInteger(fractionBps) || fractionBps < 1 || fractionBps > 10_000) throw new ApiError(422, "Choose how much you're returning.");
+      if (o.state !== "DELIVERED") throw new ApiError(409, o.state === "SETTLED" ? "The return window has closed." : "You can return it once it's delivered.");
+      const part = (v: number) => Math.round((v * fractionBps) / 10_000);
+      const s = o.split;
+      const a = part(s.aMinor), y = part(s.yieldMinor), f = part(s.feeMinor);
+      o.refund = { fractionBps, merchantRefundMinor: a, yieldVoidedMinor: y, feeReversedMinor: f, partnerClawbackMinor: 0, buyerRefundMinor: a + y + f };
+      if (o.hold) o.hold = { ...o.hold, refundedMinor: a + y + f, releasedMinor: o.hold.heldMinor - (a + y + f), state: fractionBps === 10_000 ? "VOIDED" : "CAPTURED" };
+      move(o, "RETURNED", `${fractionBps === 10_000 ? "Returned" : "Partly returned"}; ${rupees(a + y + f)} back to your card`, now());
+      return copy(o);
+    },
+
     async addresses() { need(); return copy(addresses); },
-    async addAddress(a: AddressIn) {
+    async addAddress(a) {
       need();
       const problems: string[] = [];
       if (a.name.trim().length < 2) problems.push("Name for delivery");
@@ -196,9 +600,9 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       if (!/^[1-9]\d{5}$/.test(a.pincode)) problems.push("6-digit PIN code");
       if (!/^[6-9]\d{9}$/.test(a.phone.replace(/\D/g, "").slice(-10))) problems.push("10-digit mobile number");
       if (problems.length) throw new ApiError(422, "Please check: " + problems.join(", ") + ".", problems);
-      const addr: Address = { ...a, id: id("a"), isDefault: addresses.length === 0 };
+      const addr: Address = { ...a, name: a.name.trim(), line: a.line.trim(), city: a.city.trim(), id: id("a"), isDefault: addresses.length === 0 };
       addresses.push(addr);
-      return { ...addr };
+      return copy(addr);
     },
     async removeAddress(aid) {
       need();
@@ -213,134 +617,81 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       for (const a of addresses) a.isDefault = a.id === aid;
       return copy(addresses);
     },
-    async placeOrder(quoteId, addressId, pay: PayMethod, upiId) {
+
+    async cards() { need(); return copy(cards); },
+    async enrolCard() {
       need();
-      const q = quotes.get(quoteId);
-      if (!q) throw new ApiError(404, "That price has expired. Please choose the offer again.");
-      if (q.expiresAtMs < now()) throw new ApiError(409, "That price has expired. Please choose the offer again.");
-      const a = addresses.find((x) => x.id === addressId);
-      if (!a) throw new ApiError(422, "Choose where to deliver.");
-      if (pay === "upi" && !/^[a-z0-9._-]{2,64}@[a-z][a-z0-9]{1,31}$/i.test(upiId ?? "")) throw new ApiError(422, "Enter a UPI ID like name@bank.");
-      quotes.delete(quoteId);
-      const o: Order = {
-        id: id("om"), quote: q, state: "AWAITING_PAYMENT", payMethod: pay, deliverTo: { name: a.name, city: a.city, pincode: a.pincode },
-        refundMinor: 0, events: [{ state: "AWAITING_PAYMENT", atMs: now(), note: "Waiting for your payment" }], createdAtMs: now(),
-      };
-      orders.unshift(o);
-      return copy(o);
+      const next = CARD_POOL.find((c) => !cards.some((x) => x.last4 === c.last4));
+      if (!next) throw new ApiError(409, "All the sample cards are already added.");
+      // the sample PSP's consent page "completes" at once; the real one comes back when the passkey is made
+      cards.push({ ...next, ref: id("card") });
+      return { consentUrl: "sample:" + next.last4 };
     },
-    async approvePayment(oid) {
+    async removeCard(ref) {
       need();
-      const o = findOrder(oid);
-      if (o.state === "IN_ESCROW") return copy(o);
-      if (o.state !== "AWAITING_PAYMENT") throw new ApiError(409, "This order is already paid.");
-      move(o, "IN_ESCROW", "Paid. Held in escrow by our payment partner until you confirm delivery.");
-      notify(`Payment received for ${o.quote.product.name}.`);
-      return copy(o);
-    },
-    async orders() { need(); advance(); return copy(orders); },
-    async order(oid) { need(); advance(); return copy(findOrder(oid)); },
-    async confirmDelivery(oid) {
-      need();
-      advance();
-      const o = findOrder(oid);
-      if (o.state === "COMPLETED") return copy(o);
-      if (o.state !== "DELIVERED" && o.state !== "SHIPPED") throw new ApiError(409, "You can confirm once it has shipped.");
-      move(o, "COMPLETED", "You confirmed delivery. The cardholder has been paid.");
-      return copy(o);
-    },
-    async cancel(oid) {
-      need();
-      advance();
-      const o = findOrder(oid);
-      if (o.state === "CANCELLED" || o.state === "REFUNDED") return copy(o);
-      if (o.state === "AWAITING_PAYMENT") { move(o, "CANCELLED", "Cancelled before payment"); return copy(o); }
-      if (o.state !== "IN_ESCROW") throw new ApiError(409, "It has already been ordered from the store. Report a problem instead.");
-      o.refundMinor = o.quote.payMinor;
-      move(o, "REFUNDED", "Cancelled. Your money is on its way back from escrow.");
-      return copy(o);
-    },
-    async reportProblem(oid, reason, text) {
-      need();
-      const o = findOrder(oid);
-      if (!reason || text.trim().length < 10) throw new ApiError(422, "Tell us what happened in a sentence or two.");
-      if (!["PLACED", "SHIPPED", "DELIVERED"].includes(o.state)) throw new ApiError(409, "There's nothing to dispute on this order yet.");
-      move(o, "DISPUTED", `Problem reported: ${reason}. The payment stays in escrow while we look into it.`);
-      return copy(o);
-    },
-    async earn() { need(); return summary(); },
-    async addCard(c) {
-      need();
-      if (!/^\d{4}$/.test(c.last4)) throw new ApiError(422, "The card form didn't return the card.");
-      if (c.monthlyLimitMinor < r(1000)) throw new ApiError(422, "Set a monthly limit of at least ₹1,000.");
-      cards.push({ ...c, id: id("c"), usedMinor: 0 });
-      profile.earner = true;
-      if (!rules) rules = { status: "ACTIVE", perOrderMaxMinor: r(50000), monthlyLimitMinor: c.monthlyLimitMinor, minEarnPct: 1, stores: STORES.map((s) => s.id), manual: true };
-      return summary();
-    },
-    async removeCard(cid) {
-      need();
-      const i = cards.findIndex((c) => c.id === cid);
+      if (partner.mandates.some((m) => m.card.ref === ref && m.status !== "REVOKED")) throw new ApiError(409, "A buying mandate uses this card. Revoke it first.");
+      const i = cards.findIndex((c) => c.ref === ref);
       if (i < 0) throw new ApiError(404, "We couldn't find that card.");
       cards.splice(i, 1);
-      return summary();
     },
-    async setRules(next) {
+
+    async partner() { need(); return partnerView(); },
+    async startKyc() {
       need();
-      if (!cards.length) throw new ApiError(409, "Add a card first.");
-      if (next.perOrderMaxMinor < r(500) || next.monthlyLimitMinor < next.perOrderMaxMinor) throw new ApiError(422, "The monthly limit must be at least the per-order limit.");
-      if (!next.stores.length) throw new ApiError(422, "Choose at least one store.");
-      rules = { ...next, stores: [...next.stores] };
-      return summary();
+      const requestId = id("kyc");
+      kycRequests.add(requestId);
+      return { requestId, link: `openid4vp://?client_id=vc.difme.local&request_uri=https%3A%2F%2Fvc.difme.local%2Fv1%2Foid4vp%2Frequests%2F${requestId}` };
     },
-    async requests() {
+    async kycResult(rid) {
       need();
-      advance();
-      if (!rules?.manual || rules.status !== "ACTIVE") return [];
-      const banks = new Set(cards.map((c) => c.bank));
-      return REQUESTS.filter((q) => !taken.has(q.id) && banks.has(q.bank) && rules!.stores.includes(q.store)).map(({ deliverTo: _d, storeUrl: _u, ...q }) => q);
+      if (!kycRequests.delete(rid)) throw new ApiError(404, "That verification has expired. Please start again.");
+      partner.kyc = { verified: true, claims: ["AgeAbove18", "MaskedUID"] };
+      partner.nodeRef = 58;
+      partner.activity.unshift({ atMs: now(), text: "Verified with your wallet credential (adult, masked UID)" });
+      return partnerView();
     },
-    async claim(rid) {
+    async checkRules(table, order) {
       need();
-      advance();
-      const q = REQUESTS.find((x) => x.id === rid);
-      if (!q || taken.has(rid)) throw new ApiError(409, "Someone else took this one.");
-      if (!cards.some((c) => c.bank === q.bank)) throw new ApiError(403, `You need ${q.bank} card on file for this offer.`);
-      if (claims.some((c) => c.state === "CLAIMED")) throw new ApiError(409, "Finish or give back your current order first.");
-      taken.add(rid);
-      const { deliverTo, storeUrl, ...request } = q;
-      const c = { id: id("cl"), requestId: rid, request, deliverTo, storeUrl, expiresAtMs: now() + q.claimMinutes * 60_000, state: "CLAIMED" as const };
-      claims.unshift(c);
-      return copy(c);
+      return decide(table, order);
     },
-    async claims() { need(); advance(); return copy(claims); },
-    async releaseClaim(cid) {
+    async createMandate(m) {
       need();
-      const c = claims.find((x) => x.id === cid);
-      if (!c) throw new ApiError(404, "We couldn't find that order.");
-      if (c.state !== "CLAIMED") throw new ApiError(409, "It's already submitted.");
-      c.state = "RELEASED";
-      taken.delete(c.requestId);
-    },
-    async submitProof(cid, p: ProofIn) {
-      need();
-      advance();
-      const c = claims.find((x) => x.id === cid);
-      if (!c) throw new ApiError(404, "We couldn't find that order.");
-      if (c.state !== "CLAIMED") throw new ApiError(409, c.state === "EXPIRED" ? "The time to place this order ran out." : "Already submitted.");
+      if (!partner.kyc.verified) throw new ApiError(403, "Verify yourself with your wallet first.");
+      const card = cards.find((c) => c.ref === m.cardRef);
       const problems: string[] = [];
-      if (!/^[A-Z0-9-]{6,32}$/i.test(p.storeOrderId.trim())) problems.push(`The order ID doesn't look like a ${storeName(c.request.store)} order ID.`);
-      if (p.amountMinor > c.request.orderMinor) problems.push("You paid more than the shopper's order. Check the item and quantity.");
-      if (!cards.some((k) => k.bank === c.request.bank && k.last4 === p.cardLast4)) problems.push(`Use one of your ${c.request.bank} cards for this offer.`);
-      if (p.pincode !== c.deliverTo.pincode) problems.push("The delivery PIN code doesn't match the shopper's address.");
-      if (problems.length) return { ok: false, problems, claim: copy(c) };
-      c.state = "SUBMITTED";
-      earnings.items.unshift({ orderId: c.id, product: c.request.product, earnMinor: c.request.earnMinor, state: "ON_THE_WAY", atMs: now() });
-      notify(`Order placed for ${c.deliverTo.city}. You'll be paid after delivery.`);
-      return { ok: true, problems: [], claim: copy(c) };
+      if (!card) problems.push("A card you've added");
+      if (!Number.isSafeInteger(m.limitMinor) || m.limitMinor < r(1000) || m.limitMinor > r(10_00_000)) problems.push("Budget: ₹1,000 to ₹10,00,000");
+      if (!Number.isSafeInteger(m.maxPerOrderMinor) || m.maxPerOrderMinor < r(500) || m.maxPerOrderMinor > m.limitMinor) problems.push("Per order: ₹500 up to the budget");
+      if (!(m.minYieldPct >= 0.5 && m.minYieldPct <= 20)) problems.push("Minimum yield: 0.5% to 20%");
+      if (!Number.isInteger(m.validityDays) || m.validityDays < 1 || m.validityDays > 365) problems.push("Valid for 1 to 365 days");
+      if (m.customRules) {
+        const c = decide(m.customRules, { amount: 1, yieldPct: 1, merchant: "", category: "", city: "" });
+        if (!c.ok) problems.push(...(c.problems ?? []));
+      }
+      if (problems.length || !card) throw new ApiError(422, "Please check: " + problems.join(", ") + ".", problems);
+      const at = now();
+      const mandate: PartnerMandate = {
+        mandateId: 901 + partner.mandates.length, card, status: "ACTIVE", budgetTotalMinor: m.limitMinor, budgetLeftMinor: m.limitMinor,
+        maxPerOrderMinor: m.maxPerOrderMinor, minYieldPct: m.minYieldPct, depositMinor: Math.ceil((m.limitMinor * DEPOSIT_BPS) / 10_000), awards: 0,
+        yieldEarnedMinor: 0, ageDays: 0, validityDays: m.validityDays, yieldByDay: {},
+        createdAtMs: at, nextAwardAtMs: at + AWARD_MS, inflight: [], perDay: {}, seq: 0, rules: m.customRules && copy(m.customRules),
+      };
+      partner.mandates.unshift(mandate);
+      partner.activity.unshift({ atMs: at, text: `Mandate #${mandate.mandateId} live: ${rupees(m.limitMinor)} on your ${card.bank} card` });
+      return copy(mandateView(mandate, istDay(at - 29 * DAY)));
     },
-    async earnings() { need(); return copy(earnings); },
-    async notices() { need(); advance(); return copy(notices); },
+    async setMandateStatus(mid, status) {
+      need();
+      advancePartner();
+      const m = findMandate(mid);
+      if (m.status === "REVOKED") throw new ApiError(409, "That mandate has been revoked.");
+      if (status === "ACTIVE" && m.status === "PAUSED") m.nextAwardAtMs = now() + AWARD_MS;
+      m.status = status;
+      partner.activity.unshift({ atMs: now(), text: `Mandate #${mid} ${status === "ACTIVE" ? "resumed" : status === "PAUSED" ? "paused" : "revoked"}` });
+      return copy(mandateView(m, istDay(now() - 29 * DAY)));
+    },
+
+    async notices() { need(); advanceOrders(); return copy(notices.slice(0, 30)); },
     async readNotices() { need(); for (const n of notices) n.read = true; },
   };
 }

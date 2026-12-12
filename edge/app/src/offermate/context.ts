@@ -1,24 +1,27 @@
-// What every OfferMate screen shares: the API, the signed-in person, the catalogue, navigation and the toast.
+// What every OfferMate screen shares: the API, the device, the signed-in person, the catalogue, navigation, the toast.
 // Provided once by OfferMateApp and read with useApp(); screens never reach the transport any other way.
 import { inject, ref, type InjectionKey, type Ref } from "vue";
 import type { OfferMateApi } from "./api";
-import { ApiError, type Catalog, type Product, type Profile } from "./model";
-import type { ParsedLink } from "./links";
+import type { Device } from "./device";
+import { ApiError, type Allowance, type Ask, type Catalog, type Profile } from "./model";
 
-export type Tab = "shop" | "orders" | "earn" | "account";
-
-/** What the product sheet is showing: a catalogue product, or a product from a pasted link. */
-export type Pick = { product: Product } | { link: ParsedLink };
+export type Tab = "agent" | "orders" | "partner" | "account";
 
 export interface AppContext {
   api: OfferMateApi;
+  /** What only the shopper's phone can do: sign mandates, confirm on the trusted surface, present credentials. */
+  device: Device;
   profile: Ref<Profile | null>;
   catalog: Ref<Catalog | null>;
+  /** The shopper's allowance for their agent (undefined until loaded); sheets that change it set it here. */
+  allowance: Ref<Allowance | null | undefined>;
   tab: Ref<Tab>;
   unread: Ref<number>;
   go(tab: Tab): void;
-  /** Opens the product sheet (Shop) for a product or a pasted link. */
-  pick(p: Pick): void;
+  /** Hands a request to the shopper's agent (the Agent tab) from anywhere, e.g. a catalogue product. */
+  ask(a: Ask): void;
+  /** Opens the allowance sheet (the shopper's open mandate for their agent). */
+  openAllowance(): void;
   openOrder(id: string): void;
   openNotices(): void;
   toast(text: string): void;
@@ -65,4 +68,16 @@ export function ago(atMs: number, now = Date.now()): string {
 
 export function greeting(hour = new Date().getHours()): string {
   return hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+}
+
+/**
+ * Starts adding a card at the agent PSP: its consent page takes the card and makes the passkey (the app never sees
+ * the number). Returns true when the card is already there (the sample), false when the person is finishing it on
+ * the consent page and the caller should look again when they come back.
+ */
+export async function startCardEnrolment(app: Pick<AppContext, "api" | "device">): Promise<boolean> {
+  const e = await app.api.enrolCard();
+  if (e.consentUrl.startsWith("sample:")) return true;
+  await app.device.open(e.consentUrl);
+  return false;
 }

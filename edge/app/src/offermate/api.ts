@@ -8,8 +8,9 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
   ApiError,
-  type Address, type AddressIn, type Catalog, type Claim, type EarnRules, type EarnSummary, type Earnings, type LinkedProduct,
-  type ManualRequest, type Notice, type Order, type PayMethod, type Profile, type ProofCheck, type ProofIn, type Quote, type Card,
+  type Address, type AddressIn, type Allowance, type AllowanceDraft, type AllowanceIn, type Ask, type CardEnrolment, type CardRef,
+  type Catalog, type CustomTable, type Evidence, type KycRequest, type Mandate, type MandateIn, type Notice, type Order, type Partner,
+  type Profile, type RuleCheck, type RuleOrder, type Run, type SurfaceProof,
 } from "./model";
 
 export type AuthKind = "shell" | "web" | "sample";
@@ -26,34 +27,54 @@ export interface Auth {
 export interface OfferMateApi {
   auth: Auth;
   me(): Promise<Profile>;
-  updateMe(p: { name?: string; shopper?: boolean; earner?: boolean }): Promise<Profile>;
-  setPayout(upiId: string): Promise<Profile>;
-  setPan(pan: string): Promise<Profile>;
+  updateMe(p: { name: string }): Promise<Profile>;
   catalog(): Promise<Catalog>;
-  quote(input: { productId: string; offerId: string } | { linked: LinkedProduct; offerId: string }): Promise<Quote>;
+
+  /** The shopper's agent: understands the ask (front door), finds offers, checks own cards, proposes routes. */
+  ask(a: Ask): Promise<Run>;
+  run(id: string): Promise<Run>;
+  runs(): Promise<Run[]>;
+  /** The shopper picked a route: own card (agent PSP) or an exchange intent and its auction. */
+  choose(runId: string, routeId: string): Promise<Run>;
+  /**
+   * The shopper approves the deal on the trusted surface. The service checks a closed mandate against the allowance,
+   * places the card hold (B) and only then gives the address to the winning partner's agent.
+   */
+  approve(runId: string, addressId: string, cardRef: string, proof: SurfaceProof): Promise<Order>;
+
+  allowance(): Promise<Allowance | null>;
+  draftAllowance(a: AllowanceIn): Promise<AllowanceDraft>;
+  /** The device signed the draft (mandate JWS) and confirmed it on the trusted surface. */
+  registerAllowance(mandateId: string, jws: string, proof: SurfaceProof): Promise<Allowance>;
+  revokeAllowance(mandateId: string, proof: SurfaceProof): Promise<Allowance>;
+
+  orders(): Promise<Order[]>;
+  order(id: string): Promise<Order>;
+  evidence(id: string): Promise<Evidence>;
+  /** Development clusters only: the simulated store and carrier deliver and sign the proof of delivery. */
+  simulateDelivery(id: string): Promise<Order>;
+  /** A full (10000) or partial return inside the return window. */
+  returnOrder(id: string, fractionBps: number): Promise<Order>;
+
   addresses(): Promise<Address[]>;
   addAddress(a: AddressIn): Promise<Address>;
   removeAddress(id: string): Promise<void>;
   makeDefault(id: string): Promise<Address[]>;
-  placeOrder(quoteId: string, addressId: string, pay: PayMethod, upiId?: string): Promise<Order>;
-  /** The shopper approved the payment on this device's trusted surface; the service then collects it. */
-  approvePayment(orderId: string): Promise<Order>;
-  orders(): Promise<Order[]>;
-  order(id: string): Promise<Order>;
-  confirmDelivery(id: string): Promise<Order>;
-  cancel(id: string): Promise<Order>;
-  reportProblem(id: string, reason: string, text: string): Promise<Order>;
-  earn(): Promise<EarnSummary>;
-  /** Card on file: the payment partner's secure form takes the number; here only what the form returned. */
-  addCard(c: Omit<Card, "id" | "usedMinor">): Promise<EarnSummary>;
-  removeCard(id: string): Promise<EarnSummary>;
-  setRules(r: EarnRules): Promise<EarnSummary>;
-  requests(): Promise<ManualRequest[]>;
-  claim(requestId: string): Promise<Claim>;
-  claims(): Promise<Claim[]>;
-  releaseClaim(claimId: string): Promise<void>;
-  submitProof(claimId: string, p: ProofIn): Promise<ProofCheck>;
-  earnings(): Promise<Earnings>;
+
+  cards(): Promise<CardRef[]>;
+  /** Starts enrolment at the agent PSP; the app opens its consent page (card entry and passkey happen there). */
+  enrolCard(): Promise<CardEnrolment>;
+  removeCard(ref: string): Promise<void>;
+
+  partner(): Promise<Partner>;
+  /** An OpenID4VP request for the KYC credential; the wallet answers it, then the service has the verified claims. */
+  startKyc(): Promise<KycRequest>;
+  kycResult(requestId: string): Promise<Partner>;
+  /** Validates the partner's rules table (at the exchange) and shows what it decides for a sample order. */
+  checkRules(table: CustomTable, order: RuleOrder): Promise<RuleCheck>;
+  createMandate(m: MandateIn): Promise<Mandate>;
+  setMandateStatus(id: number, status: Mandate["status"]): Promise<Mandate>;
+
   notices(): Promise<Notice[]>;
   readNotices(): Promise<void>;
 }
@@ -88,31 +109,34 @@ function client(send: Send, auth: Auth): OfferMateApi {
     auth,
     me: () => call("GET", "/me"),
     updateMe: (p) => call("PUT", "/me", p),
-    setPayout: (upiId) => call("PUT", "/me/payout", { upiId }),
-    setPan: (pan) => call("PUT", "/me/pan", { pan }),
     catalog: () => call("GET", "/catalog"),
-    quote: (input) => call("POST", "/quotes", input),
+    ask: (a) => call("POST", "/runs", a),
+    run: (id) => call("GET", `/runs/${enc(id)}`),
+    runs: () => call("GET", "/runs"),
+    choose: (id, routeId) => call("POST", `/runs/${enc(id)}/choice`, { routeId }),
+    approve: (id, addressId, cardRef, proof) => call("POST", `/runs/${enc(id)}/approval`, { addressId, cardRef, proof }),
+    allowance: async () => (await call<{ allowance: Allowance | null }>("GET", "/allowance")).allowance,
+    draftAllowance: (a) => call("POST", "/allowance/drafts", a),
+    registerAllowance: (mandateId, jws, proof) => call("POST", "/allowance", { mandateId, jws, proof }),
+    revokeAllowance: (mandateId, proof) => call("POST", `/allowance/${enc(mandateId)}/revoke`, { proof }),
+    orders: () => call("GET", "/orders"),
+    order: (id) => call("GET", `/orders/${enc(id)}`),
+    evidence: (id) => call("GET", `/orders/${enc(id)}/evidence`),
+    simulateDelivery: (id) => call("POST", `/orders/${enc(id)}/sim/delivery`),
+    returnOrder: (id, fractionBps) => call("POST", `/orders/${enc(id)}/returns`, { fractionBps }),
     addresses: () => call("GET", "/addresses"),
     addAddress: (a) => call("POST", "/addresses", a),
     removeAddress: (id) => call("DELETE", `/addresses/${enc(id)}`),
     makeDefault: (id) => call("POST", `/addresses/${enc(id)}/default`),
-    placeOrder: (quoteId, addressId, pay, upiId) => call("POST", "/orders", { quoteId, addressId, pay, upiId }),
-    approvePayment: (id) => call("POST", `/orders/${enc(id)}/approve`),
-    orders: () => call("GET", "/orders"),
-    order: (id) => call("GET", `/orders/${enc(id)}`),
-    confirmDelivery: (id) => call("POST", `/orders/${enc(id)}/delivered`),
-    cancel: (id) => call("POST", `/orders/${enc(id)}/cancel`),
-    reportProblem: (id, reason, text) => call("POST", `/orders/${enc(id)}/problems`, { reason, text }),
-    earn: () => call("GET", "/earn"),
-    addCard: (c) => call("POST", "/earn/cards", c),
-    removeCard: (id) => call("DELETE", `/earn/cards/${enc(id)}`),
-    setRules: (r) => call("PUT", "/earn/rules", r),
-    requests: () => call("GET", "/earn/requests"),
-    claim: (id) => call("POST", `/earn/requests/${enc(id)}/claim`),
-    claims: () => call("GET", "/earn/claims"),
-    releaseClaim: (id) => call("POST", `/earn/claims/${enc(id)}/release`),
-    submitProof: (id, p) => call("POST", `/earn/claims/${enc(id)}/proof`, p),
-    earnings: () => call("GET", "/earn/earnings"),
+    cards: () => call("GET", "/cards"),
+    enrolCard: () => call("POST", "/cards/enrolments"),
+    removeCard: (ref) => call("DELETE", `/cards/${enc(ref)}`),
+    partner: () => call("GET", "/partner"),
+    startKyc: () => call("POST", "/partner/kyc"),
+    kycResult: (id) => call("GET", `/partner/kyc/${enc(id)}`),
+    checkRules: (table, order) => call("POST", "/partner/rules/check", { table, order }),
+    createMandate: (m) => call("POST", "/partner/mandates", m),
+    setMandateStatus: (id, status) => call("POST", `/partner/mandates/${id}/status`, { status }),
     notices: () => call("GET", "/notices"),
     readNotices: () => call("POST", "/notices/read"),
   };

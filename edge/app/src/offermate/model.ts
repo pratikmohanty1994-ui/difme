@@ -1,17 +1,21 @@
-// OfferMate's contract with offermate-svc (/v1/offermate/, ADR-042). Money is in paise (integers) on the wire and in
-// the app; only the screens show rupees. Identifiers are opaque strings from the service.
+// OfferMate's contract with offermate-svc (/v1/offermate/, ADR-042): the consumer face of DiscountAI, the FR-01
+// "Buy It For Me" exchange. A shopper's agent finds the deal and, when the best offer needs a card the shopper does
+// not hold, opens an intent on the exchange; buying partners' agents bid in the 50 ms batch auction and the winner
+// buys with its own card and ships to the shopper. Money is in paise (integers) everywhere but the screen.
+//
+// Settlement identity (verticals/fr01-buy/vertical.yaml): A = P − d·P (the partner's card pays the store),
+// B = A + Y + F (the shopper pays, held as a card pre-authorisation), S = P − B (the shopper saves), payout = A + Y.
 
 export type StoreId = "amazon" | "flipkart" | "myntra" | "meesho";
 
 export interface Store {
   id: StoreId;
   name: string;
-  /** The store's own site; product links are recognised against these hosts only. */
+  /** Product links are recognised against these hosts only. */
   hosts: string[];
-  home: string;
 }
 
-/** A card offer the store runs with a bank: pct off, at most capMinor, on orders of at least minOrderMinor. */
+/** A card offer a store runs with a bank: pct off, at most capMinor, on orders of at least minOrderMinor. */
 export interface Offer {
   id: string;
   store: StoreId;
@@ -21,46 +25,220 @@ export interface Offer {
   minOrderMinor: number;
 }
 
+export type ProductKind = "phone" | "laptop" | "washer" | "headphones" | "tv" | "shoe" | "watch" | "tablet" | "kurta" | "home" | "other";
+
 export interface Product {
   id: string;
   name: string;
   category: string;
   store: StoreId;
   listMinor: number;
-  /** Which picture to draw (no store images are shipped). */
   kind: ProductKind;
 }
 
-export type ProductKind = "phone" | "laptop" | "washer" | "headphones" | "tv" | "shoe" | "watch" | "tablet" | "kurta" | "home" | "other";
-
+/** The operator's catalogue. `sample` while it is seeded with samples rather than kept by an operator. */
 export interface Catalog {
   stores: Store[];
   offers: Offer[];
   products: Product[];
-  /** True while offers and products are samples, not a live feed; the screens say so. */
   sample: boolean;
 }
 
-/** A product named by a pasted link: the store is known; the title and price come from the shopper. */
-export interface LinkedProduct {
-  store: StoreId;
-  url: string;
+// ── The shopper's agent ──────────────────────────────────────────────────────────────────────────────────────────
+
+/** What the shopper asked for: words, a catalogue product, or a pasted store link with the price they see. */
+export type Ask =
+  | { text: string }
+  | { productId: string }
+  | { link: string; title: string; listMinor: number };
+
+/** One thing the agent did, shown as a card: which service it asked and what came back. */
+export interface AgentStep {
+  id: string;
+  /** The service the step called (front door, catalogue, agent PSP, exchange, vc-mandate-svc …). */
+  service: string;
   title: string;
-  listMinor: number;
+  detail: string;
+  ok: boolean;
+  atMs: number;
+  /** A few facts worth showing (shown as key/value rows). */
+  facts?: [string, string][];
 }
 
-export interface Quote {
-  id: string;
-  product: { name: string; store: StoreId; url?: string };
-  offer: Offer;
+/** A way to buy, with what it costs the shopper. The agent recommends one; the shopper picks. */
+export type Route =
+  | { kind: "own-card"; id: string; offer: Offer; card: CardRef; payMinor: number; saveMinor: number }
+  | { kind: "exchange"; id: string; offer: Offer; discountMinor: number; feeMinor: number; maxYieldMinor: number; payAtMostMinor: number; saveAtLeastMinor: number };
+
+/** A buying partner's bid in the batch auction (score = price, reputation and latency, the pack's weights). */
+export interface Bid {
+  nodeRef: number;
+  askMinor: number;
+  score: number;
+  tier: "COLD_START" | "ESTABLISHED";
+}
+
+export interface Split {
   listMinor: number;
   discountMinor: number;
+  /** A: what the partner's card pays the store. */
+  aMinor: number;
+  yieldMinor: number;
   feeMinor: number;
-  /** The cardholder's earning on this order (shown to earners, part of the price the shopper pays). */
-  earnMinor: number;
-  payMinor: number;
-  saveMinor: number;
+  /** B: what the shopper pays. */
+  bMinor: number;
+  buyerSavesMinor: number;
+}
+
+/** The auction's result: ranked bids and the award (null when no partner qualified). */
+export interface Deal {
+  auctionId: number;
+  closedAtMs: number;
+  bids: Bid[];
+  award: { winner: Bid; split: Split; collateralMinor: number } | null;
+}
+
+export type RunState =
+  | "THINKING" // the agent is working
+  | "CHOOSE" // routes found; the shopper picks one
+  | "AUCTION" // the exchange intent is open
+  | "APPROVE" // a deal is ready; waiting for the shopper's own approval
+  | "DONE" // approved; see the order
+  | "NEEDS_ALLOWANCE" // the front door needs the shopper's open mandate (their agent's allowance) first
+  | "NO_DEAL" // nothing saves money, or no partner qualified
+  | "UNSUPPORTED"; // the front door routed it to a pack OfferMate does not serve yet
+
+/** One request to the shopper's agent, from ask to approval. */
+export interface Run {
+  id: string;
+  ask: string;
+  product?: { name: string; store: StoreId; kind: ProductKind; listMinor: number; url?: string };
+  state: RunState;
+  steps: AgentStep[];
+  routes: Route[];
+  recommended?: string;
+  chosen?: string;
+  deal?: Deal;
+  orderId?: string;
+  /** Why it stopped, in a sentence, for NEEDS_ALLOWANCE, NO_DEAL and UNSUPPORTED. */
+  note?: string;
+}
+
+// ── Approvals on the trusted surface ─────────────────────────────────────────────────────────────────────────────
+
+/** A confirmation the device signed (ADR-034 §5): the key is in the device's TEE; agents cannot make one. */
+export interface SurfaceProof {
+  action: string;
+  subject: string;
+  eventJws: string;
+  deviceEat: string;
+  /** True only in the browser sample, where no device key exists. */
+  simulated: boolean;
+}
+
+/** The shopper's open mandate for their agent (vc-mandate-svc): every purchase is checked against it first. */
+export interface Allowance {
+  mandateId: string;
+  status: "ACTIVE" | "REVOKED";
+  perOrderMaxMinor: number;
+  monthlyMaxMinor: number;
+  spentMinor: number;
   expiresAtMs: number;
+}
+
+export interface AllowanceIn {
+  perOrderMaxMinor: number;
+  monthlyMaxMinor: number;
+  validDays: number;
+}
+
+/** What the device signs to create an allowance: the mandate and its digest. */
+export interface AllowanceDraft {
+  mandateId: string;
+  mandate: Record<string, unknown>;
+}
+
+// ── Orders ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export type OrderState =
+  | "HELD" // the shopper's card pre-authorisation holds B
+  | "BUYING" // the winning partner's agent is buying (failover to backups if declined)
+  | "PLACED" // bought from the store in the partner's name, shipping to the shopper
+  | "DELIVERED" // proof of delivery verified; the return window runs
+  | "SETTLED" // return window over; the partner's yield released, the shopper's hold captured
+  | "RETURNED" // fully or partly returned and refunded
+  | "FAILED"; // no partner could buy; the hold was voided
+
+export interface Attempt {
+  nodeRef: number;
+  responseCode: string;
+}
+
+export interface Hold {
+  heldMinor: number;
+  releasedMinor: number;
+  refundedMinor: number;
+  state: string;
+}
+
+export interface Refund {
+  fractionBps: number;
+  buyerRefundMinor: number;
+  merchantRefundMinor: number;
+  partnerClawbackMinor: number;
+  yieldVoidedMinor: number;
+  feeReversedMinor: number;
+}
+
+export interface OrderEvent {
+  state: OrderState;
+  atMs: number;
+  note: string;
+}
+
+export interface Order {
+  id: string;
+  auctionId?: number;
+  route: "exchange" | "own-card";
+  product: { name: string; store: StoreId; kind: ProductKind };
+  bank: string;
+  state: OrderState;
+  split: Split;
+  /** Who bought it: the winning partner's node (exchange); absent when the shopper's own card bought it. */
+  boughtBy?: number;
+  attempts: Attempt[];
+  slashedMinor: number;
+  hold?: Hold;
+  deliverTo: { name: string; city: string; pincode: string };
+  yieldReleaseAtMs?: number;
+  refund?: Refund;
+  events: OrderEvent[];
+  createdAtMs: number;
+}
+
+export const ACTIVE: ReadonlySet<OrderState> = new Set(["HELD", "BUYING", "PLACED", "DELIVERED"]);
+
+/** The signed proof chain of an order (exchange evidence): every step hashed and linked, sealed, witnessed. */
+export interface Evidence {
+  chain: string;
+  sealed: boolean;
+  artifacts: { seq: number; type: string; signal: string; hash: string; prevHash: string; postSeal: boolean }[];
+  verdict: { hashes: boolean; links: boolean; seal: boolean; witnesses: boolean; notes: string[] };
+}
+
+// ── Cards, addresses, people ─────────────────────────────────────────────────────────────────────────────────────
+
+/** A card enrolled with the agent PSP (its consent page takes the card; we hold a reference, never the number). */
+export interface CardRef {
+  ref: string;
+  bank: string;
+  network: "Visa" | "Mastercard" | "RuPay" | "Amex";
+  last4: string;
+}
+
+/** The agent PSP's hosted page where the card is entered and the passkey made; the app opens it, never the number. */
+export interface CardEnrolment {
+  consentUrl: string;
 }
 
 export interface Address {
@@ -76,141 +254,85 @@ export interface Address {
 
 export type AddressIn = Omit<Address, "id" | "isDefault">;
 
-export type PayMethod = "upi" | "card";
-
-export type OrderState =
-  | "AWAITING_PAYMENT" // created; the shopper has not approved the payment yet
-  | "IN_ESCROW" // paid; held by the payment partner, waiting for a cardholder
-  | "PLACED" // a cardholder's agent (or the cardholder) placed it with the store
-  | "SHIPPED"
-  | "DELIVERED" // delivered; money released after the shopper confirms (or the window passes)
-  | "COMPLETED"
-  | "CANCELLED"
-  | "REFUNDED"
-  | "DISPUTED";
-
-export type Fulfilment = "agent" | "manual";
-
-export interface OrderEvent {
-  state: OrderState;
-  atMs: number;
-  note: string;
-}
-
-export interface Order {
-  id: string;
-  quote: Quote;
-  state: OrderState;
-  payMethod: PayMethod;
-  deliverTo: { name: string; city: string; pincode: string };
-  /** How it was placed, once it was: by a cardholder's agent (card on file) or by a cardholder (manual). */
-  fulfilment?: Fulfilment;
-  storeOrderId?: string;
-  trackingUrl?: string;
-  refundMinor: number;
-  events: OrderEvent[];
-  createdAtMs: number;
-}
-
-export const ACTIVE: ReadonlySet<OrderState> = new Set(["AWAITING_PAYMENT", "IN_ESCROW", "PLACED", "SHIPPED", "DELIVERED", "DISPUTED"]);
-
 export interface Profile {
   name: string;
   phoneMasked: string;
-  shopper: boolean;
-  earner: boolean;
-  upiId?: string;
-  panMasked?: string;
-  /** Payouts go only to a UPI ID in the earner's own verified name. */
-  payoutVerified: boolean;
+  /** A development cluster: delivery can be simulated there (the store and carrier are simulators). */
+  devCluster: boolean;
 }
 
-/** A card on file. The number is entered in the payment partner's secure form and vaulted there; we hold a token. */
-export interface Card {
-  id: string;
-  bank: string;
-  network: "Visa" | "Mastercard" | "RuPay" | "Amex";
-  last4: string;
-  monthlyLimitMinor: number;
-  usedMinor: number;
+// ── The buying partner's agent ───────────────────────────────────────────────────────────────────────────────────
+
+export type CustomAction = "APPROVE" | "REJECT" | "FLAG";
+
+/** The partner's own rules (the exchange's custom DMN table): FEEL unary tests per field, first match wins. */
+export interface CustomTable {
+  fields: { key: string; label: string; type: "number" | "string" | "boolean"; expr: string }[];
+  rules: { tests: Record<string, string>; action: CustomAction; message: string }[];
+  defaultAction: CustomAction;
 }
 
-export type MandateStatus = "ACTIVE" | "PAUSED" | "REVOKED";
-
-/** What the earner's agent may do with their cards (an exchange mandate). */
-export interface EarnRules {
-  status: MandateStatus;
-  perOrderMaxMinor: number;
-  monthlyLimitMinor: number;
-  minEarnPct: number;
-  stores: StoreId[];
-  /** Also show requests to place by hand when no agent can place them. */
-  manual: boolean;
-}
-
-export interface EarnSummary {
-  cards: Card[];
-  rules: EarnRules | null;
-  earnedMinor: number;
-  onTheWayMinor: number;
-  ordersPlaced: number;
-}
-
-/** A shopper's order waiting for a cardholder to place it by hand. Only the city is shown until it is claimed. */
-export interface ManualRequest {
-  id: string;
-  product: string;
-  store: StoreId;
-  bank: string;
-  orderMinor: number;
-  earnMinor: number;
+/**
+ * The order attributes a rule can test (the exchange's built-ins and fr01-buy's default attributes): amount is the
+ * card price in rupees, yieldPct the bid's yield as a share of it.
+ */
+export interface RuleOrder {
+  amount: number;
+  yieldPct: number;
+  merchant: string;
+  category: string;
   city: string;
-  /** How long a claim holds the request for you. */
-  claimMinutes: number;
 }
 
-export interface Claim {
-  id: string;
-  request: ManualRequest;
-  deliverTo: { name: string; line: string; city: string; pincode: string; phone: string };
-  storeUrl: string;
-  expiresAtMs: number;
-  state: "CLAIMED" | "SUBMITTED" | "VERIFIED" | "RELEASED" | "EXPIRED";
-}
-
-export interface ProofIn {
-  storeOrderId: string;
-  amountMinor: number;
-  cardLast4: string;
-  pincode: string;
-  trackingUrl?: string;
-}
-
-export interface ProofCheck {
+export interface RuleCheck {
   ok: boolean;
-  problems: string[];
-  claim: Claim;
+  problems?: string[];
+  outcome?: { action: CustomAction; message: string; rule: number };
 }
 
-export interface Payout {
-  id: string;
-  amountMinor: number;
-  tdsMinor: number;
-  atMs: number;
-  upiId: string;
+export interface MandateIn {
+  cardRef: string;
+  limitMinor: number;
+  maxPerOrderMinor: number;
+  minYieldPct: number;
+  validityDays: number;
+  customRules?: CustomTable;
 }
 
-export interface Earning {
-  orderId: string;
-  product: string;
-  earnMinor: number;
-  state: "ON_THE_WAY" | "EARNED";
-  atMs: number;
+export interface Mandate {
+  mandateId: number;
+  card: CardRef;
+  status: "ACTIVE" | "PAUSED" | "REVOKED";
+  budgetTotalMinor: number;
+  budgetLeftMinor: number;
+  maxPerOrderMinor: number;
+  minYieldPct: number;
+  /** The security deposit the exchange holds in escrow (a share of the budget, the pack's mandate_deposit_bps). */
+  depositMinor: number;
+  awards: number;
+  yieldEarnedMinor: number;
+  ageDays: number;
+  validityDays: number;
+  /** Net yield per IST day (yyyy-MM-dd → paise), last 30 days. */
+  yieldByDay: Record<string, number>;
 }
 
-export interface Earnings {
-  items: Earning[];
-  payouts: Payout[];
+/** The partner's standing at the exchange and what their agent has done. */
+export interface Partner {
+  /** Verified by presenting a KYC credential from the wallet (OpenID4VP): adult, a masked UID digest; no Aadhaar. */
+  kyc: { verified: boolean; claims: string[] };
+  nodeRef?: number;
+  tier: "COLD_START" | "ESTABLISHED";
+  reputation: number | null;
+  verifiedDeliveries: number;
+  mandates: Mandate[];
+  activity: { atMs: number; text: string; yieldMinor?: number }[];
+}
+
+export interface KycRequest {
+  requestId: string;
+  /** The openid4vp:// link the wallet opens. */
+  link: string;
 }
 
 export interface Notice {

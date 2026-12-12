@@ -1,133 +1,193 @@
 <script setup lang="ts">
-// One order: the timeline and what the shopper can do at this point (confirm delivery, cancel for a refund from escrow,
-// or report a problem, which keeps the money in escrow until it is resolved).
+// One order: where it is, who bought it (and any failover), where the money is (the card hold, released or refunded),
+// the signed proof chain behind it, and what the shopper can do now: return it inside the window, or on a
+// development cluster, have the simulated store and carrier deliver it.
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { Bot, Check, ChevronLeft, Clock, ExternalLink, Hand, ShieldCheck, TriangleAlert, Undo2 } from "@lucide/vue";
+import { Check, ChevronLeft, CircleCheck, CircleMinus, Clock, FileCheck2, Truck, Undo2 } from "@lucide/vue";
 import { ago, useAction, useApp } from "../context";
 import { rupees } from "../money";
-import type { Order } from "../model";
-import { LABEL, PATH, STEP_TEXT, TONE } from "../status";
+import { ACTIVE, type Evidence, type Order, type OrderState } from "../model";
+import { LABEL, STEP_TEXT, TONE, path } from "../status";
+import ProductArt from "../ui/ProductArt.vue";
 import StoreMark from "../ui/StoreMark.vue";
 import Sheet from "../ui/Sheet.vue";
+import { storeName } from "../stores";
 
 const props = defineProps<{ id: string }>();
 const emit = defineEmits<{ back: [] }>();
 const app = useApp();
 const { busy, error, run } = useAction();
 const order = ref<Order | null>(null);
-const reporting = ref(false);
-const reason = ref("Not delivered");
-const text = ref("");
+const evidence = ref<Evidence | null>(null);
+const showProof = ref(false);
+const returning = ref(false);
+const fraction = ref(10_000);
+const FRACTIONS = [[10_000, "All of it"], [5_000, "Half"], [2_500, "A quarter"]] as const;
+const CHECKS = [["hashes", "Hashes match"], ["links", "Links unbroken"], ["seal", "Sealed"], ["witnesses", "Witnessed"]] as const;
 let timer: ReturnType<typeof setInterval> | undefined;
 
 async function load() {
   const o = await run(() => app.api.order(props.id));
   if (o) order.value = o;
+  if (o && !ACTIVE.has(o.state)) clearInterval(timer);
 }
 onMounted(() => {
   void load();
-  timer = setInterval(load, 4000);
+  timer = setInterval(load, 2000);
 });
 onBeforeUnmount(() => clearInterval(timer));
 
-const at = computed(() => (order.value ? PATH.indexOf(order.value.state) : -1));
-function when(s: string) {
-  return order.value?.events.find((e) => e.state === s)?.atMs;
+const steps = computed(() => (order.value ? path(order.value) : []));
+const at = computed(() => (order.value ? steps.value.indexOf(order.value.state) : -1));
+const when = (s: OrderState) => order.value?.events.find((e) => e.state === s)?.atMs;
+const notes = computed(() => [...(order.value?.events ?? [])].reverse());
+const declined = computed(() => order.value?.attempts.filter((a) => a.responseCode !== "00") ?? []);
+const until = (ms: number) => new Date(ms).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+const back = computed(() => {
+  const s = order.value?.split;
+  if (!s) return 0;
+  const part = (v: number) => Math.round((v * fraction.value) / 10_000);
+  return part(s.aMinor) + part(s.yieldMinor) + part(s.feeMinor);
+});
+
+async function deliver() {
+  const o = await run(() => app.api.simulateDelivery(props.id));
+  if (o) order.value = o;
 }
-async function act(fn: (id: string) => Promise<Order>, done: string) {
-  const o = await run(() => fn(props.id));
-  if (o) {
-    order.value = o;
-    app.toast(done);
-  }
+async function doReturn() {
+  const o = await run(() => app.api.returnOrder(props.id, fraction.value));
+  if (!o) return;
+  order.value = o;
+  returning.value = false;
+  app.toast(`${rupees(o.refund!.buyerRefundMinor)} is on its way back to your card.`);
 }
-async function report() {
-  const o = await run(() => app.api.reportProblem(props.id, reason.value, text.value));
-  if (o) {
-    order.value = o;
-    reporting.value = false;
-    app.toast("We've got it. Your money stays in escrow while we look into it.");
-  }
+async function openProof() {
+  showProof.value = true;
+  evidence.value = null;
+  evidence.value = (await run(() => app.api.evidence(props.id))) ?? null;
 }
 </script>
 
 <template>
   <main class="om-page">
-    <button class="om-back" type="button" @click="emit('back')"><ChevronLeft :size="18" /> Orders</button>
-    <div v-if="!order" class="om-stack" aria-busy="true"><div class="om-skel h-90" /><div class="om-skel h-260" /></div>
+    <button class="om-back" type="button" @click="emit('back')"><ChevronLeft :size="20" />Orders</button>
+    <p v-if="error" class="om-error" role="alert">{{ error }}</p>
+    <div v-if="!order" class="om-stack" aria-busy="true"><div class="om-skel h-110" /><div class="om-skel h-220" /></div>
     <template v-else>
-      <div class="om-card om-row mt-8">
-        <StoreMark :store="order.quote.product.store" size="lg" />
+      <header class="om-row mt-8 mb-18">
+        <ProductArt :kind="order.product.kind" small />
         <div class="u-grow u-min0">
-          <div class="om-h3">{{ order.quote.product.name }}</div>
-          <div class="om-small om-muted">{{ order.quote.offer.bank }} offer · {{ order.payMethod === "upi" ? "UPI" : "Card" }}</div>
-          <span class="om-pill mt-8" :class="TONE[order.state]">{{ LABEL[order.state] }}</span>
+          <h1 class="om-h2">{{ order.product.name }}</h1>
+          <div class="om-small om-muted om-row gap-6 mt-4"><StoreMark :store="order.product.store" class="xs" />{{ storeName(order.product.store) }} · {{ order.bank }} offer</div>
         </div>
-      </div>
+        <span class="om-pill" :class="TONE[order.state]">{{ LABEL[order.state] }}</span>
+      </header>
 
-      <section class="om-card om-section" aria-label="Progress">
-        <ol v-if="at >= 0 || order.state === 'AWAITING_PAYMENT'" class="om-steps">
-          <li v-for="(s, i) in PATH" :key="s" :class="{ done: i <= at, now: i === at + 1 }">
-            <span class="bullet"><Check v-if="i <= at" :size="15" /><Clock v-else-if="i === at + 1" :size="15" /></span>
-            <div>
-              <div class="u-bold">{{ STEP_TEXT[s] }}</div>
-              <div v-if="when(s)" class="om-small om-muted">{{ ago(when(s)!) }}</div>
-              <div v-if="s === 'PLACED' && order.fulfilment" class="om-small om-muted om-row gap-6">
-                <component :is="order.fulfilment === 'agent' ? Bot : Hand" :size="14" />
-                {{ order.fulfilment === "agent" ? "By a cardholder's agent" : "By a cardholder" }}<template v-if="order.storeOrderId"> · {{ order.storeOrderId }}</template>
-              </div>
-            </div>
+      <section class="om-card">
+        <ol class="om-steps">
+          <li v-for="(s, i) in steps" :key="s" :class="{ done: i <= at || !ACTIVE.has(order.state), now: i === at + 1 && ACTIVE.has(order.state) }">
+            <span class="bullet"><Check v-if="i <= at || !ACTIVE.has(order.state)" :size="15" /><Clock v-else :size="14" /></span>
+            <span><b>{{ STEP_TEXT[s] }}</b><br /><span class="om-small om-muted">{{ when(s) ? ago(when(s)!) : i === at + 1 ? "Next" : "" }}</span></span>
           </li>
         </ol>
-        <ul v-else class="om-list u-plain m-0 p-0">
-          <li v-for="e in [...order.events].reverse()" :key="e.atMs + e.state" class="om-li">
-            <span class="grow"><span class="title">{{ LABEL[e.state] }}</span><br /><span class="sub">{{ e.note }}</span></span>
-            <span class="om-small om-muted">{{ ago(e.atMs) }}</span>
-          </li>
-        </ul>
+        <div v-if="order.state === 'RETURNED'" class="om-row mt-14"><Undo2 :size="18" class="u-brand" /><b>{{ order.refund?.fractionBps === 10000 ? "Returned" : "Partly returned" }}</b></div>
       </section>
 
-      <section class="om-card om-section" aria-label="Payment">
-        <div class="om-kv"><span>You paid</span><span>{{ rupees(order.quote.payMinor) }}</span></div>
-        <div class="om-kv"><span>You save</span><span class="good">{{ rupees(order.quote.saveMinor) }}</span></div>
-        <div v-if="order.refundMinor" class="om-kv"><span>Refund</span><span class="good">{{ rupees(order.refundMinor) }}</span></div>
-        <div class="om-kv"><span>Delivering to</span><span>{{ order.deliverTo.name }}, {{ order.deliverTo.city }} {{ order.deliverTo.pincode }}</span></div>
-        <div v-if="['IN_ESCROW', 'PLACED', 'SHIPPED', 'DELIVERED', 'DISPUTED'].includes(order.state)" class="om-trust mt-10">
-          <ShieldCheck :size="18" /> {{ rupees(order.quote.payMinor) }} is held in escrow
+      <div v-if="order.state === 'PLACED' && app.profile.value?.devCluster" class="om-card tint dashed mt-12">
+        <div class="om-row u-top"><Truck :size="20" class="u-brand" /><span class="om-small">Development cluster: the store and the carrier are simulators. Have them deliver and sign the proof of delivery.</span></div>
+        <button class="om-btn small alt mt-12" type="button" :disabled="busy" @click="deliver">Simulate delivery</button>
+      </div>
+      <div v-if="order.state === 'DELIVERED'" class="om-card mt-12">
+        <div class="om-row u-top"><Clock :size="20" class="u-brand" /><span class="om-small">Return window open until <b>{{ until(order.yieldReleaseAtMs!) }}</b>. {{ order.route === "exchange" ? "Then your card is charged and the partner is paid." : "" }}</span></div>
+        <button class="om-btn small alt mt-12" type="button" @click="returning = true"><Undo2 :size="16" />Return it</button>
+      </div>
+
+      <section class="om-section">
+        <h2 class="om-h3 mb-12">Money</h2>
+        <div class="om-card">
+          <div class="om-kv"><span>Price at the store</span><span>{{ rupees(order.split.listMinor) }}</span></div>
+          <div class="om-kv"><span>{{ order.bank }} offer</span><span class="good">−{{ rupees(order.split.discountMinor) }}</span></div>
+          <template v-if="order.route === 'exchange'">
+            <div class="om-kv"><span>Partner's yield</span><span>+{{ rupees(order.split.yieldMinor) }}</span></div>
+            <div class="om-kv"><span>OfferMate fee</span><span>+{{ rupees(order.split.feeMinor) }}</span></div>
+          </template>
+          <div class="om-kv total"><span>You pay</span><span>{{ rupees(order.split.bMinor) }}</span></div>
+          <div class="om-kv"><span>You save</span><span class="good">{{ rupees(order.split.buyerSavesMinor) }}</span></div>
+          <template v-if="order.hold">
+            <hr class="om-divider" />
+            <div class="om-kv"><span>Held on your card</span><span>{{ rupees(order.hold.heldMinor) }}</span></div>
+            <div class="om-kv"><span>Charged</span><span>{{ rupees(order.hold.releasedMinor) }}</span></div>
+            <div v-if="order.hold.refundedMinor" class="om-kv"><span>Refunded</span><span class="good">{{ rupees(order.hold.refundedMinor) }}</span></div>
+          </template>
+          <template v-if="order.refund">
+            <hr class="om-divider" />
+            <div class="om-kv"><span>Store refund (to the partner's card)</span><span>{{ rupees(order.refund.merchantRefundMinor) }}</span></div>
+            <div class="om-kv"><span>Yield given back</span><span>{{ rupees(order.refund.yieldVoidedMinor) }}</span></div>
+            <div class="om-kv"><span>Fee reversed</span><span>{{ rupees(order.refund.feeReversedMinor) }}</span></div>
+            <div class="om-kv total"><span>Back to you</span><span class="good">{{ rupees(order.refund.buyerRefundMinor) }}</span></div>
+          </template>
         </div>
       </section>
 
-      <p v-if="error" class="om-error mt-16" role="alert">{{ error }}</p>
-      <div class="om-stack mt-18">
-        <a v-if="order.trackingUrl && order.state === 'SHIPPED'" class="om-btn alt" :href="order.trackingUrl" target="_blank" rel="noopener noreferrer">Track with the courier <ExternalLink :size="16" /></a>
-        <button v-if="order.state === 'DELIVERED' || order.state === 'SHIPPED'" class="om-btn" type="button" :disabled="busy"
-          @click="act(app.api.confirmDelivery, 'Thanks! The payment has been released.')">
-          <Check :size="18" /> I received it
-        </button>
-        <button v-if="['PLACED', 'SHIPPED', 'DELIVERED'].includes(order.state)" class="om-btn alt" type="button" @click="reporting = true">
-          <TriangleAlert :size="18" /> Report a problem
-        </button>
-        <button v-if="order.state === 'IN_ESCROW' || order.state === 'AWAITING_PAYMENT'" class="om-btn danger" type="button" :disabled="busy"
-          @click="act(app.api.cancel, order.state === 'IN_ESCROW' ? 'Cancelled. Your refund is on its way.' : 'Order cancelled.')">
-          <Undo2 :size="18" /> {{ order.state === "IN_ESCROW" ? "Cancel and get a refund" : "Cancel order" }}
-        </button>
-      </div>
-    </template>
+      <section class="om-section">
+        <h2 class="om-h3 mb-12">Who bought it</h2>
+        <div class="om-card">
+          <div v-if="order.route === 'own-card'" class="om-small">Your agent, with your {{ order.bank }} card, through a one-time card credential.</div>
+          <template v-else>
+            <div v-for="a in order.attempts" :key="a.nodeRef" class="om-row between pb-8">
+              <span><b>Partner #{{ a.nodeRef }}</b><br /><span class="om-small om-muted">{{ a.responseCode === "00" ? (order.boughtBy === a.nodeRef ? "Bought it with its own card" : "Buying") : `Card declined (${a.responseCode})` }}</span></span>
+              <span v-if="a.responseCode !== '00' && order.slashedMinor" class="om-pill bad">Lost {{ rupees(order.slashedMinor) }}</span>
+              <span v-else-if="order.boughtBy === a.nodeRef" class="om-pill good">Bought</span>
+            </div>
+            <p v-if="declined.length" class="om-hint m-0">A declined partner loses part of its deposit; you lose nothing and the next partner buys it.</p>
+          </template>
+          <hr class="om-divider" />
+          <div class="om-small"><b>Deliver to</b> {{ order.deliverTo.name }}, {{ order.deliverTo.city }} {{ order.deliverTo.pincode }}</div>
+        </div>
+        <button class="om-btn alt mt-12" type="button" @click="openProof"><FileCheck2 :size="18" />Proof chain</button>
+      </section>
 
-    <Sheet v-if="reporting" label="Report a problem" @close="reporting = false">
-      <h2 class="om-h2 mb-14">Report a problem</h2>
-      <div class="om-stack gap-8" role="radiogroup" aria-label="What went wrong">
-        <button v-for="r in ['Not delivered', 'Wrong or damaged item', 'Charged a different amount', 'Something else']" :key="r" type="button"
-          class="om-option px-14 pt-12 pb-12" role="radio" :aria-checked="reason === r" @click="reason = r">
-          <span class="om-radio" /><span>{{ r }}</span>
-        </button>
-      </div>
-      <div class="om-field mt-14">
-        <label for="om-ptext">What happened?</label>
-        <textarea id="om-ptext" v-model="text" class="om-input px-16 pt-12 pb-12 area" rows="3" maxlength="500" />
-      </div>
-      <p v-if="error" class="om-error" role="alert">{{ error }}</p>
-      <button class="om-btn" type="button" :disabled="busy" @click="report">Send</button>
-    </Sheet>
+      <section class="om-section">
+        <h2 class="om-h3 mb-12">What happened</h2>
+        <div class="om-card pt-4 pb-4">
+          <div class="om-list">
+            <div v-for="(e, i) in notes" :key="i" class="om-li"><span class="grow"><span class="om-small">{{ e.note }}</span><br /><span class="sub">{{ ago(e.atMs) }}</span></span></div>
+          </div>
+        </div>
+      </section>
+
+      <Sheet v-if="returning" label="Return it" @close="returning = false">
+        <h2 class="om-h2 mb-6">Return it</h2>
+        <p class="om-hint mb-16">Send it back through the store; we refund your card as soon as the store confirms.</p>
+        <div class="om-seg" role="tablist" aria-label="How much">
+          <button v-for="[bps, label] in FRACTIONS" :key="bps" type="button" role="tab" :aria-selected="fraction === bps" @click="fraction = bps">{{ label }}</button>
+        </div>
+        <div class="om-kv total"><span>Back to your card</span><span class="good">{{ rupees(back) }}</span></div>
+        <p v-if="error" class="om-error mt-12" role="alert">{{ error }}</p>
+        <button class="om-btn mt-16" type="button" :disabled="busy" @click="doReturn">Return {{ fraction === 10000 ? "it" : "part of it" }}</button>
+      </Sheet>
+
+      <Sheet v-if="showProof" label="Proof chain" @close="showProof = false">
+        <h2 class="om-h2 mb-6">Proof chain</h2>
+        <p class="om-hint mb-14">Every step of this order, hashed and linked to the one before{{ evidence?.sealed ? ", sealed and witnessed" : "" }}.</p>
+        <div v-if="!evidence" class="om-skel h-220" />
+        <template v-else>
+          <div class="om-grid2 mb-14">
+            <span v-for="[k, label] in CHECKS" :key="k" class="om-check" :class="evidence.verdict[k] ? 'ok' : 'no'">
+              <CircleCheck v-if="evidence.verdict[k]" :size="16" /><CircleMinus v-else :size="16" />{{ label }}
+            </span>
+          </div>
+          <ol class="om-chain">
+            <li v-for="a in evidence.artifacts" :key="a.seq">
+              <span class="seq">{{ a.seq }}</span>
+              <span class="u-min0"><b>{{ a.type }}</b><br /><span class="om-mono om-muted">{{ a.hash.slice(0, 16) }}…</span></span>
+              <span class="om-small om-muted u-right">{{ a.signal }}</span>
+            </li>
+          </ol>
+          <p class="om-small om-muted mt-12 om-mono">{{ evidence.chain }}</p>
+          <p v-for="n in evidence.verdict.notes" :key="n" class="om-sample">{{ n }}</p>
+        </template>
+      </Sheet>
+    </template>
   </main>
 </template>

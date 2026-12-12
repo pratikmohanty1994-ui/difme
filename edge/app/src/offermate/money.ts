@@ -1,6 +1,6 @@
-// Rupee formatting and the offer arithmetic, in integer paise. The service is the authority on a quote; the app uses
-// the same rule only to rank offers before asking for one.
-import type { Offer } from "./model";
+// Rupee formatting and the offer arithmetic, in integer paise. The exchange is the authority on a deal; the app uses
+// the same identity only to explain one.
+import type { Offer, Split } from "./model";
 
 const INR = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
 const INR2 = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -16,44 +16,42 @@ export function discount(offer: Offer, listMinor: number): number {
   return Math.min(offer.capMinor, Math.floor((listMinor * offer.pct) / 100));
 }
 
-/** OfferMate's fee: 10 % of the discount, at least ₹49. */
+/** OfferMate's fee F on an exchange order: 10 % of the discount, at least ₹49 (offermate-svc sets it on the intent). */
 export const FEE_PCT = 10, FEE_MIN_MINOR = 4_900;
-/** The cardholder's earning: 30 % of the discount. */
-export const EARN_PCT = 30;
+/** The share of the pool (discount less fee) the shopper keeps at least: the agent caps the partners' yield there. */
+export const MIN_SAVE_SHARE_PCT = 25;
 
-export interface Split {
-  discountMinor: number;
-  feeMinor: number;
-  earnMinor: number;
-  /** What the shopper saves against the list price (never negative: an offer that saves nothing is not offered). */
-  saveMinor: number;
-  /** What the shopper pays into escrow. */
-  payMinor: number;
-  /** What the cardholder pays the store (list price less the bank's discount). */
-  cardholderPaysMinor: number;
+export function fee(discountMinor: number): number {
+  return Math.max(FEE_MIN_MINOR, Math.round((discountMinor * FEE_PCT) / 100));
 }
 
-/** How one order's bank discount is shared: OfferMate's fee, the cardholder's earning, the shopper's saving. */
-export function split(offer: Offer, listMinor: number): Split | null {
+/** The exchange route's bounds: the most yield partners may ask, so the shopper pays at most `payAtMostMinor`. */
+export function exchangeBounds(offer: Offer, listMinor: number): { discountMinor: number; feeMinor: number; maxYieldMinor: number; payAtMostMinor: number; saveAtLeastMinor: number } | null {
   const d = discount(offer, listMinor);
-  if (d <= 0) return null;
-  const fee = Math.max(FEE_MIN_MINOR, Math.round((d * FEE_PCT) / 100));
-  const earn = Math.round((d * EARN_PCT) / 100);
-  const save = d - fee - earn;
-  if (save <= 0) return null;
-  return { discountMinor: d, feeMinor: fee, earnMinor: earn, saveMinor: save, payMinor: listMinor - save, cardholderPaysMinor: listMinor - d };
+  const f = fee(d);
+  const pool = d - f;
+  if (pool <= 0) return null;
+  const keep = Math.ceil((pool * MIN_SAVE_SHARE_PCT) / 100);
+  return { discountMinor: d, feeMinor: f, maxYieldMinor: pool - keep, payAtMostMinor: listMinor - keep, saveAtLeastMinor: keep };
 }
 
-/** The offer that saves the shopper the most (ties: the lower minimum order), or null when none saves anything. */
+/** A = P − d, B = A + Y + F, S = P − B (verticals/fr01-buy/vertical.yaml). */
+export function splitOf(listMinor: number, discountMinor: number, yieldMinor: number, feeMinor: number): Split {
+  const a = listMinor - discountMinor;
+  const b = a + yieldMinor + feeMinor;
+  return { listMinor, discountMinor, aMinor: a, yieldMinor, feeMinor, bMinor: b, buyerSavesMinor: listMinor - b };
+}
+
+/** The offer of `offers` that gives the largest discount at this price (ties: the lower minimum), or null. */
 export function bestOffer(offers: Offer[], listMinor: number): Offer | null {
   let best: Offer | null = null;
-  let bestSave = 0;
+  let bestD = 0;
   for (const o of offers) {
-    const s = split(o, listMinor)?.saveMinor ?? 0;
-    if (s <= 0) continue;
-    if (!best || s > bestSave || (s === bestSave && o.minOrderMinor < best.minOrderMinor)) {
+    const d = discount(o, listMinor);
+    if (d <= 0) continue;
+    if (!best || d > bestD || (d === bestD && o.minOrderMinor < best.minOrderMinor)) {
       best = o;
-      bestSave = s;
+      bestD = d;
     }
   }
   return best;

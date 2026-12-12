@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-offermate-open"
+description = "Enables the offermate_open command without any pre-configured scope."
+commands.allow = ["offermate_open"]
+
+[[permission]]
+identifier = "deny-offermate-open"
+description = "Denies the offermate_open command without any pre-configured scope."
+commands.deny = ["offermate_open"]

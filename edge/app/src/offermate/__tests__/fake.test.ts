@@ -1,12 +1,33 @@
+// The sample service keeps the contract's rules: nothing is bought without an allowance and the shopper's own signed
+// approval, the address goes nowhere before it, the deal follows the pack's identity, and partners bid only inside
+// their mandates and rules.
 import { describe, expect, it } from "vitest";
-import { STEP_MS, sampleApi } from "../fake";
-import { ApiError } from "../model";
+import { AUCTION_MS, AWARD_MS, STEP_MS, sampleApi } from "../fake";
+import { simulatedDevice } from "../device";
+import { ApiError, type CustomTable, type Run } from "../model";
+import type { OfferMateApi } from "../api";
 
 function clock(start = 1_800_000_000_000) {
   let t = start;
   return { now: () => t, tick: (ms: number) => (t += ms) };
 }
 const HOME = { label: "Home" as const, name: "Priya S", line: "12 Park Street", city: "Kolkata", pincode: "700016", phone: "9876543210" };
+const device = simulatedDevice();
+
+async function allow(api: OfferMateApi, perOrderMinor = 70_000_00, monthlyMinor = 2_00_000_00) {
+  const d = await api.draftAllowance({ perOrderMaxMinor: perOrderMinor, monthlyMaxMinor: monthlyMinor, validDays: 30 });
+  const s = await device.signMandate(d.mandate);
+  return api.registerAllowance(d.mandateId, s.jws, await device.confirm("register", d.mandateId, s.digest));
+}
+
+/** Ask for the 256 GB phone (Flipkart, ₹69,999), take the exchange route and let the auction close. */
+async function dealFor(api: OfferMateApi, c: ReturnType<typeof clock>): Promise<Run> {
+  const r = await api.ask({ productId: "p1" });
+  expect(r.state).toBe("CHOOSE");
+  expect((await api.choose(r.id, r.routes.find((x) => x.kind === "exchange")!.id)).state).toBe("AUCTION");
+  c.tick(AUCTION_MS);
+  return api.run(r.id);
+}
 
 describe("the sample service", () => {
   it("needs a session for everything personal", async () => {
@@ -18,90 +39,189 @@ describe("the sample service", () => {
     expect((await api.me()).phoneMasked).toBe("+91 98•••••210");
   });
 
-  it("takes a shopper from quote to escrow to delivery to release", async () => {
-    const c = clock();
-    const api = sampleApi({ now: c.now, signedIn: { name: "Priya S" } });
-    const q = await api.quote({ productId: "p1", offerId: "o1" });
-    expect(q.payMinor).toBe(66_999_00);
-    const a = await api.addAddress(HOME);
-    expect(a.isDefault).toBe(true);
-    await expect(api.placeOrder(q.id, a.id, "upi", "not-upi")).rejects.toMatchObject({ status: 422 });
-    let o = await api.placeOrder(q.id, a.id, "upi", "priya@okbank");
-    expect(o.state).toBe("AWAITING_PAYMENT");
-    await expect(api.placeOrder(q.id, a.id, "upi", "priya@okbank")).rejects.toMatchObject({ status: 404 }); // a quote is used once
-    o = await api.approvePayment(o.id);
-    expect(o.state).toBe("IN_ESCROW");
-    await expect(api.confirmDelivery(o.id)).rejects.toMatchObject({ status: 409 });
-    c.tick(3 * STEP_MS);
-    o = await api.order(o.id);
-    expect(o.state).toBe("DELIVERED");
-    expect(o.fulfilment).toBe("agent");
-    expect(o.events.map((e) => e.state)).toEqual(["AWAITING_PAYMENT", "IN_ESCROW", "PLACED", "SHIPPED", "DELIVERED"]);
-    o = await api.confirmDelivery(o.id);
-    expect(o.state).toBe("COMPLETED");
-    expect((await api.notices()).length).toBeGreaterThan(0);
+  it("asks for an allowance first, signed and confirmed on the device", async () => {
+    const api = sampleApi({ signedIn: { name: "Priya" } });
+    const r = await api.ask({ productId: "p1" });
+    expect(r.state).toBe("NEEDS_ALLOWANCE");
+    expect(r.steps[0]).toMatchObject({ service: "Front door", ok: false });
+    const d = await api.draftAllowance({ perOrderMaxMinor: 70_000_00, monthlyMaxMinor: 2_00_000_00, validDays: 30 });
+    expect(d.mandate).toMatchObject({ kind: "open", agent_may_approve: false });
+    const wrong = await device.confirm("approve", d.mandateId);
+    await expect(api.registerAllowance(d.mandateId, "jws", wrong)).rejects.toMatchObject({ status: 403 });
+    const a = await api.registerAllowance(d.mandateId, "jws", await device.confirm("register", d.mandateId));
+    expect(a).toMatchObject({ status: "ACTIVE", perOrderMaxMinor: 70_000_00, spentMinor: 0 });
+    await expect(api.draftAllowance({ perOrderMaxMinor: 10_000_00, monthlyMaxMinor: 5_000_00, validDays: 30 })).rejects.toMatchObject({ status: 422 });
   });
 
-  it("refunds from escrow only before the order is placed, and disputes after", async () => {
+  it("understands what it can buy, and says what isn't served yet", async () => {
+    const api = sampleApi({ signedIn: { name: "Priya" } });
+    await allow(api);
+    expect(await api.ask({ text: "Book a flight to Goa" })).toMatchObject({ state: "UNSUPPORTED" });
+    expect((await api.ask({ text: "noise cancelling headphones" })).product?.name).toBe("Noise-cancelling headphones");
+    expect(await api.ask({ text: "xyzzy plugh" })).toMatchObject({ state: "NO_DEAL" });
+    const linked = await api.ask({ link: "https://www.amazon.in/Some-Laptop-14/dp/B0X", title: "", listMinor: 60_000_00 });
+    expect(linked.product).toMatchObject({ store: "amazon", name: "Some Laptop 14", listMinor: 60_000_00 });
+    await expect(api.ask({ link: "https://amazon.in.evil.example/x", title: "", listMinor: 100_00 })).rejects.toMatchObject({ status: 422 });
+  });
+
+  it("stops at the allowance when the order costs more than one order may", async () => {
+    const api = sampleApi({ signedIn: { name: "Priya" } });
+    await allow(api, 5_000_00, 50_000_00);
+    const r = await api.ask({ productId: "p1" });
+    expect(r.state).toBe("NEEDS_ALLOWANCE");
+    expect(r.note).toContain("₹5,000");
+  });
+
+  it("runs the exchange route: auction, signed approval, hold, partner buys, delivery, partial return", async () => {
     const c = clock();
     const api = sampleApi({ now: c.now, signedIn: { name: "Priya S" } });
+    await allow(api);
+    const first = await api.ask({ productId: "p1" });
+    const route = first.routes.find((x) => x.id === first.recommended)!;
+    expect(route).toMatchObject({ kind: "exchange", offer: { bank: "HDFC Bank" }, payAtMostMinor: 68_874_00 });
+    expect((await api.choose(first.id, route.id)).state).toBe("AUCTION");
+    expect((await api.run(first.id)).state).toBe("AUCTION"); // the window has not closed yet
+    c.tick(AUCTION_MS);
+    const r = await api.run(first.id);
+    expect(r.state).toBe("APPROVE");
+    const { bids, award } = r.deal!;
+    expect(bids.map((b) => b.score)).toEqual([...bids.map((b) => b.score)].sort((x, y) => y - x));
+    const s = award!.split;
+    expect(s.aMinor + s.yieldMinor + s.feeMinor).toBe(s.bMinor);
+    expect(s.yieldMinor).toBeLessThanOrEqual(route.kind === "exchange" ? route.maxYieldMinor : 0);
+    expect(award!.collateralMinor).toBe(Math.ceil(s.aMinor * 0.05 / 100) * 100); // 5% of A, in whole rupees
+
+    await expect(api.approve(r.id, "a-x", "c-x", { action: "approve", subject: "other", eventJws: "e", deviceEat: "d", simulated: true })).rejects.toMatchObject({ status: 403 });
+    const proof = await device.confirm("approve", r.id);
+    await expect(api.approve(r.id, "a-x", "c-x", proof)).rejects.toMatchObject({ status: 422 });
     const a = await api.addAddress(HOME);
-    const place = async () => api.approvePayment((await api.placeOrder((await api.quote({ productId: "p4", offerId: "o5" })).id, a.id, "card")).id);
-    const first = await place();
-    expect((await api.cancel(first.id))).toMatchObject({ state: "REFUNDED", refundMinor: first.quote.payMinor });
-    const second = await place();
+    await api.enrolCard();
+    const [card] = await api.cards();
+    let o = await api.approve(r.id, a.id, card.ref, proof);
+    expect(o).toMatchObject({ state: "HELD", route: "exchange", hold: { heldMinor: s.bMinor, state: "AUTHORISED" } });
+    expect(o.deliverTo).toEqual({ name: "Priya S", city: "Kolkata", pincode: "700016" });
+    expect((await api.allowance())!.spentMinor).toBe(s.bMinor);
+    expect((await api.run(r.id))).toMatchObject({ state: "DONE", orderId: o.id });
+
     c.tick(STEP_MS);
-    await expect(api.cancel(second.id)).rejects.toMatchObject({ status: 409 });
-    await expect(api.reportProblem(second.id, "Not delivered", "short")).rejects.toMatchObject({ status: 422 });
-    expect((await api.reportProblem(second.id, "Not delivered", "It never arrived at my door.")).state).toBe("DISPUTED");
+    expect((await api.order(o.id)).state).toBe("BUYING");
+    c.tick(STEP_MS);
+    o = await api.order(o.id);
+    expect(o).toMatchObject({ state: "PLACED", boughtBy: award!.winner.nodeRef, slashedMinor: 0 });
+    await expect(api.returnOrder(o.id, 10_000)).rejects.toMatchObject({ status: 409 });
+    o = await api.simulateDelivery(o.id);
+    expect(o.state).toBe("DELIVERED");
+    expect(o.yieldReleaseAtMs).toBe(c.now() + 10 * 86_400_000);
+    o = await api.returnOrder(o.id, 5_000);
+    const half = (v: number) => Math.round(v / 2);
+    expect(o.refund).toEqual({ fractionBps: 5_000, merchantRefundMinor: half(s.aMinor), yieldVoidedMinor: half(s.yieldMinor), feeReversedMinor: half(s.feeMinor),
+      partnerClawbackMinor: 0, buyerRefundMinor: half(s.aMinor) + half(s.yieldMinor) + half(s.feeMinor) });
+    expect(o.state).toBe("RETURNED");
+
+    const ev = await api.evidence(o.id);
+    expect(ev.sealed).toBe(true);
+    ev.artifacts.forEach((x, i) => expect(x.prevHash).toBe(i === 0 ? "0".repeat(32) : ev.artifacts[i - 1].hash));
+    expect(ev.artifacts.map((x) => x.type)).toContain("delivery.proved");
   });
 
-  it("refuses an expired price", async () => {
+  it("fails over to the next partner when the winner's card is declined, and slashes the winner", async () => {
     const c = clock();
     const api = sampleApi({ now: c.now, signedIn: { name: "Priya S" } });
+    await allow(api, 70_000_00, 5_00_000_00);
     const a = await api.addAddress(HOME);
-    const q = await api.quote({ productId: "p1", offerId: "o1" });
-    c.tick(16 * 60_000);
-    await expect(api.placeOrder(q.id, a.id, "card")).rejects.toMatchObject({ status: 409 });
+    await api.enrolCard();
+    const [card] = await api.cards();
+    const orders = [];
+    for (let i = 0; i < 2; i++) {
+      const r = await dealFor(api, c);
+      orders.push(await api.approve(r.id, a.id, card.ref, await device.confirm("approve", r.id)));
+    }
+    c.tick(2 * STEP_MS);
+    const second = await api.order(orders[1].id);
+    expect(second.attempts.map((x) => x.responseCode)).toEqual(["51", "00"]);
+    expect(second.boughtBy).toBe(second.attempts[1].nodeRef);
+    expect(second.slashedMinor).toBe(Math.round(second.split.aMinor * 0.02));
   });
 
-  it("shows a manual request's address only after a claim and checks the proof", async () => {
+  it("buys with the shopper's own card when it holds the offer's bank", async () => {
     const c = clock();
-    const api = sampleApi({ now: c.now, signedIn: { name: "Ravi K" } });
-    expect(await api.requests()).toEqual([]);
-    await api.addCard({ bank: "HDFC Bank", network: "Visa", last4: "4021", monthlyLimitMinor: 50_000_00 });
-    const reqs = await api.requests();
-    expect(reqs.map((r) => r.bank)).toEqual(["HDFC Bank", "HDFC Bank"]); // only the banks of cards on file
-    expect(JSON.stringify(reqs)).not.toMatch(/Banjara|500034|Sana/); // city only
-    const claim = await api.claim("r3");
-    expect(claim.deliverTo.pincode).toBe("500034");
-    await expect(api.claim("r4")).rejects.toMatchObject({ status: 409 }); // one at a time
-    await expect(api.claim("r1")).rejects.toMatchObject({ status: 403 }); // no SBI card on file
-
-    const bad = await api.submitProof(claim.id, { storeOrderId: "x", amountMinor: 50_000_00, cardLast4: "9999", pincode: "110001" });
-    expect(bad.ok).toBe(false);
-    expect(bad.problems).toHaveLength(4);
-    const good = await api.submitProof(claim.id, { storeOrderId: "OD4300012345", amountMinor: 46_990_00, cardLast4: "4021", pincode: "500034" });
-    expect(good).toMatchObject({ ok: true, claim: { state: "SUBMITTED" } });
-    expect((await api.earn()).onTheWayMinor).toBe(1_410_00);
+    const api = sampleApi({ now: c.now, signedIn: { name: "Priya S" } });
+    await allow(api);
+    await api.enrolCard(); // Axis
+    await api.enrolCard(); // HDFC
+    const cards = await api.cards();
+    const hdfc = cards.find((x) => x.bank === "HDFC Bank")!;
+    const r = await api.ask({ productId: "p1" });
+    const best = r.routes.find((x) => x.id === r.recommended)!;
+    expect(best).toMatchObject({ kind: "own-card", card: { ref: hdfc.ref }, payMinor: 64_999_00, saveMinor: 5_000_00 });
+    expect(r.routes.some((x) => x.kind === "exchange" && x.offer.bank === "ICICI Bank")).toBe(true);
+    const chosen = await api.choose(r.id, best.id);
+    expect(chosen.state).toBe("APPROVE");
+    const a = await api.addAddress(HOME);
+    const proof = await device.confirm("approve", r.id);
+    const axis = cards.find((x) => x.bank === "Axis Bank")!;
+    await expect(api.approve(r.id, a.id, axis.ref, proof)).rejects.toMatchObject({ status: 422 });
+    const o = await api.approve(r.id, a.id, hdfc.ref, proof);
+    expect(o).toMatchObject({ state: "BUYING", route: "own-card", split: { yieldMinor: 0, feeMinor: 0, bMinor: 64_999_00 } });
+    expect(o.hold).toBeUndefined();
   });
 
-  it("gives an expired claim back to the queue", async () => {
+  it("lets a verified partner's agent win inside the mandate and its rules, at most three a day", async () => {
     const c = clock();
-    const api = sampleApi({ now: c.now, signedIn: { name: "Ravi K" } });
-    await api.addCard({ bank: "HDFC Bank", network: "Visa", last4: "4021", monthlyLimitMinor: 50_000_00 });
-    const claim = await api.claim("r4");
-    c.tick(21 * 60_000);
-    expect((await api.claims())[0].state).toBe("EXPIRED");
-    expect((await api.requests()).some((r) => r.id === "r4")).toBe(true);
-    await expect(api.submitProof(claim.id, { storeOrderId: "OD1234567", amountMinor: 1, cardLast4: "4021", pincode: "600020" })).rejects.toMatchObject({ status: 409 });
+    const api = sampleApi({ now: c.now, signedIn: { name: "Ravi" } });
+    await api.enrolCard();
+    await api.enrolCard();
+    const hdfc = (await api.cards()).find((x) => x.bank === "HDFC Bank")!;
+    const terms = { cardRef: hdfc.ref, limitMinor: 3_00_000_00, maxPerOrderMinor: 80_000_00, minYieldPct: 1, validityDays: 90 };
+    await expect(api.createMandate(terms)).rejects.toMatchObject({ status: 403 });
+    const k = await api.startKyc();
+    expect(k.link).toMatch(/^openid4vp:\/\//);
+    const p = await api.kycResult(k.requestId);
+    expect(p.kyc).toEqual({ verified: true, claims: ["AgeAbove18", "MaskedUID"] });
+    await expect(api.kycResult(k.requestId)).rejects.toMatchObject({ status: 404 }); // single use
+
+    const skipFlipkart = { fields: [], rules: [{ tests: { merchant: '"flipkart"' }, action: "REJECT" as const, message: "no Flipkart" }], defaultAction: "APPROVE" as const };
+    const m = await api.createMandate({ ...terms, customRules: skipFlipkart });
+    expect(m).toMatchObject({ status: "ACTIVE", depositMinor: 15_000_00, budgetLeftMinor: 3_00_000_00 });
+    c.tick(AWARD_MS * 20);
+    let now = (await api.partner()).mandates[0];
+    expect(now.awards).toBeGreaterThan(0);
+    expect(Math.max(...Object.values(now.yieldByDay).map((v) => v))).toBeGreaterThan(0);
+    const activity = (await api.partner()).activity.filter((x) => x.yieldMinor);
+    expect(activity.length).toBe(now.awards);
+    expect(activity.every((x) => !x.text.includes("Flipkart"))).toBe(true);
+    const perDay = activity.reduce<Record<string, number>>((acc, x) => {
+      const d = new Date(x.atMs + 5.5 * 3_600_000).toISOString().slice(0, 10);
+      acc[d] = (acc[d] ?? 0) + 1;
+      return acc;
+    }, {});
+    expect(Math.max(...Object.values(perDay))).toBeLessThanOrEqual(3);
+
+    await api.setMandateStatus(m.mandateId, "PAUSED");
+    const paused = (await api.partner()).mandates[0].awards;
+    c.tick(86_400_000);
+    expect((await api.partner()).mandates[0].awards).toBe(paused);
+    await expect(api.removeCard(hdfc.ref)).rejects.toMatchObject({ status: 409 });
+    await api.setMandateStatus(m.mandateId, "REVOKED");
+    await expect(api.setMandateStatus(m.mandateId, "ACTIVE")).rejects.toMatchObject({ status: 409 });
+    now = (await api.partner()).mandates[0];
+    expect(now.status).toBe("REVOKED");
   });
 
-  it("checks payout details", async () => {
-    const api = sampleApi({ signedIn: { name: "Ravi K" } });
-    await expect(api.setPayout("ravi")).rejects.toMatchObject({ status: 422 });
-    expect((await api.setPayout("Ravi.K@okbank")).upiId).toBe("ravi.k@okbank");
-    await expect(api.setPan("ABCDE1234F")).rejects.toMatchObject({ status: 422 }); // 4th letter must be P
-    expect((await api.setPan("abcpe1234f")).panMasked).toBe("AB••••••4F");
+  it("checks a rules table against a sample order, first match wins", async () => {
+    const api = sampleApi({ signedIn: { name: "Ravi" } });
+    const table: CustomTable = {
+      fields: [],
+      rules: [
+        { tests: { amount: "> 50000" }, action: "REJECT", message: "too big" },
+        { tests: { city: '"pune"' }, action: "FLAG", message: "pune" },
+      ],
+      defaultAction: "APPROVE",
+    };
+    const order = { amount: 40_000, yieldPct: 1.2, merchant: "amazon", category: "audio", city: "pune" };
+    expect(await api.checkRules(table, order)).toEqual({ ok: true, outcome: { action: "FLAG", message: "pune", rule: 2 } });
+    expect(await api.checkRules(table, { ...order, amount: 60_000 })).toMatchObject({ outcome: { action: "REJECT", rule: 1 } });
+    expect(await api.checkRules(table, { ...order, city: "goa" })).toMatchObject({ outcome: { action: "APPROVE", rule: 0 } });
+    expect((await api.checkRules({ ...table, rules: [{ tests: { pan: '"x"' }, action: "REJECT", message: "" }] }, order)).ok).toBe(false);
   });
 });

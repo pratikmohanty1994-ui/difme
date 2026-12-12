@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// First run: the person's name and what they came for (shopping, earning with a card, or both).
+// First run: the person's name and what they came for (their agent shops for them, or their card earns yield, or both).
 import { computed, ref } from "vue";
 import { CreditCard, ShoppingBag } from "@lucide/vue";
 import { useAction, useApp } from "../context";
@@ -13,10 +13,10 @@ const { busy, error, run } = useAction();
 const ok = computed(() => name.value.trim().length >= 2 && (shop.value || earn.value));
 
 async function save() {
-  const p = await run(() => app.api.updateMe({ name: name.value, shopper: shop.value, earner: earn.value }));
+  const p = await run(() => app.api.updateMe({ name: name.value }));
   if (!p) return;
   app.profile.value = p;
-  app.go(earn.value && !shop.value ? "earn" : "shop");
+  app.go(earn.value && !shop.value ? "partner" : "agent");
   emit("done");
 }
 </script>
@@ -35,7 +35,7 @@ async function save() {
         <span class="om-mark u-bg-brand"><ShoppingBag :size="20" /></span>
         <span class="grow u-grow">
           <span class="om-h3">Shop and save</span><br />
-          <span class="om-small om-muted">Get bank discounts without the bank's card</span>
+          <span class="om-small om-muted">Your agent gets any bank's card offer, even without that card</span>
         </span>
         <span class="om-radio" />
       </button>
@@ -43,7 +43,7 @@ async function save() {
         <span class="om-mark u-bg-ink"><CreditCard :size="20" /></span>
         <span class="grow u-grow">
           <span class="om-h3">Earn with my card</span><br />
-          <span class="om-small om-muted">Your card's offers help others; you earn on each order</span>
+          <span class="om-small om-muted">Your agent buys for others with your card's offers; you earn yield</span>
         </span>
         <span class="om-radio" />
       </button>

@@ -1,19 +1,36 @@
 <script setup lang="ts">
-// Account: profile, addresses, payouts, notifications, sign out, and what OfferMate is.
+// Account: profile, the agent's allowance, cards (at the agent PSP), addresses, this device, notifications, sign out.
 import { onMounted, ref } from "vue";
-import { Bell, ChevronRight, CreditCard, Info, LogOut, MapPin, Plus, ShieldCheck, Trash2, Wallet } from "@lucide/vue";
-import { useAction, useApp } from "../context";
-import type { Address } from "../model";
+import { Bell, ChevronRight, CreditCard, Fingerprint, Info, LogOut, MapPin, Plus, ShieldCheck, Trash2 } from "@lucide/vue";
+import { startCardEnrolment, useAction, useApp } from "../context";
+import type { Address, CardRef } from "../model";
+import { rupees } from "../money";
 import AddressForm from "../ui/AddressForm.vue";
 
 const app = useApp();
 const { error, run } = useAction();
 const addresses = ref<Address[] | null>(null);
+const cards = ref<CardRef[] | null>(null);
 const adding = ref(false);
 onMounted(async () => {
-  const a = await run(() => app.api.addresses());
-  if (a) addresses.value = a;
+  const [a, c] = (await run(() => Promise.all([app.api.addresses(), app.api.cards()]))) ?? [null, null];
+  addresses.value = a;
+  cards.value = c;
 });
+
+async function addCard() {
+  const done = await run(() => startCardEnrolment(app));
+  if (done) cards.value = (await run(() => app.api.cards())) ?? cards.value;
+  else if (done === false) app.toast("Finish adding the card on the page that opened, then come back.");
+}
+async function removeCard(ref: string) {
+  if (await run(async () => { await app.api.removeCard(ref); return true; })) cards.value = (cards.value ?? []).filter((c) => c.ref !== ref);
+}
+const DEVICE = {
+  tee: "Approvals are signed by the key in this phone's secure hardware.",
+  simulated: "Sample: there is no device key here, so approvals are simulated.",
+  none: "Approvals happen in the OfferMate app on your phone.",
+};
 
 async function remove(id: string) {
   if ((await run(async () => { await app.api.removeAddress(id); return true; }))) addresses.value = await app.api.addresses();
@@ -36,13 +53,32 @@ function added(a: Address) {
       <div class="u-grow">
         <div class="om-h2">{{ app.profile.value?.name }}</div>
         <div class="om-small om-muted">{{ app.profile.value?.phoneMasked }}</div>
-        <div class="om-row gap-6 mt-6">
-          <span v-if="app.profile.value?.shopper" class="om-pill brand">Shopper</span>
-          <span v-if="app.profile.value?.earner" class="om-pill">Earner</span>
-        </div>
       </div>
     </section>
     <p v-if="error" class="om-error mt-14" role="alert">{{ error }}</p>
+
+    <section class="om-section">
+      <button type="button" class="om-strip" @click="app.openAllowance()">
+        <ShieldCheck :size="20" :class="app.allowance.value?.status === 'ACTIVE' ? 'u-good' : ''" />
+        <span class="u-grow"><b>Your agent's allowance</b><br /><span class="om-small om-muted">{{
+          app.allowance.value?.status === "ACTIVE" ? `${rupees(app.allowance.value.perOrderMaxMinor)} an order, ${rupees(app.allowance.value.monthlyMaxMinor)} a month` : "Not set: your agent can't buy yet" }}</span></span>
+        <ChevronRight :size="18" class="om-muted" />
+      </button>
+    </section>
+
+    <section class="om-section" aria-label="Cards">
+      <div class="om-section-head"><h2 class="om-h2">Cards</h2>
+        <button class="om-btn ghost small" type="button" @click="addCard"><Plus :size="16" /> Add</button>
+      </div>
+      <div class="om-card om-list px-18 pt-2 pb-2">
+        <div v-for="c in cards ?? []" :key="c.ref" class="om-li">
+          <span class="om-mark u-cardart"><CreditCard :size="18" /></span>
+          <span class="grow"><span class="title">{{ c.bank }}</span><br /><span class="sub">{{ c.network }} •• {{ c.last4 }} · held as a network token</span></span>
+          <button class="om-icon-btn" type="button" :aria-label="`Remove ${c.bank} card ending ${c.last4}`" @click="removeCard(c.ref)"><Trash2 :size="16" /></button>
+        </div>
+        <p v-if="cards && !cards.length" class="om-small om-muted pt-14 pb-14 m-0">No cards yet. They're added on the card network's own page, with your passkey.</p>
+      </div>
+    </section>
 
     <section class="om-section" aria-label="Addresses">
       <div class="om-section-head"><h2 class="om-h2">Addresses</h2>
@@ -65,16 +101,10 @@ function added(a: Address) {
 
     <section class="om-section">
       <div class="om-card om-list px-18 pt-2 pb-2">
-        <button type="button" class="om-li" @click="app.go('earn')">
-          <Wallet :size="20" class="om-muted" />
-          <span class="grow"><span class="title">UPI ID for payouts</span><br /><span class="sub">{{ app.profile.value?.upiId ?? "Not set" }}</span></span>
-          <ChevronRight :size="18" class="om-muted" />
-        </button>
-        <button type="button" class="om-li" @click="app.go('earn')">
-          <CreditCard :size="20" class="om-muted" />
-          <span class="grow"><span class="title">Cards and agent</span><br /><span class="sub">Cards you earn with, limits, pause</span></span>
-          <ChevronRight :size="18" class="om-muted" />
-        </button>
+        <div class="om-li">
+          <Fingerprint :size="20" class="om-muted" />
+          <span class="grow"><span class="title">This device</span><br /><span class="sub">{{ DEVICE[app.device.kind] }}</span></span>
+        </div>
         <button type="button" class="om-li" @click="app.openNotices()">
           <Bell :size="20" class="om-muted" />
           <span class="grow"><span class="title">Notifications</span><br /><span class="sub">{{ app.unread.value ? `${app.unread.value} new` : "All caught up" }}</span></span>
@@ -87,7 +117,7 @@ function added(a: Address) {
       <div class="om-row u-top"><ShieldCheck :size="20" class="u-good u-none" />
         <div class="om-small">
           <b>How we keep you safe</b>
-          <p class="om-muted mt-4 mb-0">Payments are held in escrow until delivery. Card numbers stay with our payment partner. Addresses are shown to a cardholder only while they place your order. We never ask for your Aadhaar number, OTPs from your bank, or your PIN.</p>
+          <p class="om-muted mt-4 mb-0">Your agent can't approve a payment, share your address or sign anything: those take your tap on this phone. Your card is held, not charged, until delivery is proved. Card numbers stay with the card network; we keep tokens. Your address goes only to the partner who wins your order. We never ask for your Aadhaar number, bank OTPs or PIN.</p>
         </div>
       </div>
     </section>

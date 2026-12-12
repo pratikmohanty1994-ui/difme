@@ -218,6 +218,20 @@ fn offermate_path(path: &str) -> Result<&str, String> {
     if clean_path(path) && path.starts_with("/v1/offermate/") { Ok(path) } else { Err(format!("not an OfferMate API path: {path}")) }
 }
 
+/// The only pages the OfferMate window may open in the system browser: the agent PSP's consent pages (card entry and
+/// passkey happen there, never in the app), served through the gateway this app is configured for.
+fn consent_url(base: &reqwest::Url, url: &str) -> Result<reqwest::Url, String> {
+    let u = reqwest::Url::parse(url).map_err(|_| "not a link".to_string())?;
+    let same_origin = u.scheme() == "https" && u.origin() == base.origin() && u.username().is_empty() && u.password().is_none();
+    if same_origin && clean_path(u.path()) && u.path().starts_with("/consent/") { Ok(u) } else { Err("not a consent page of this platform".into()) }
+}
+
+#[tauri::command]
+async fn offermate_open(gw: State<'_, Gateway>, url: String) -> Result<(), String> {
+    let (base, _) = gw.0.as_ref().ok_or("no platform configured")?;
+    open_browser(consent_url(base, &url)?.as_str())
+}
+
 #[tauri::command]
 async fn offermate_sign_in(gw: State<'_, Gateway>, session: State<'_, OfferMateSession>) -> Result<SignedIn, String> {
     sign_in(&gw, &session.0, signin::OFFERMATE_CLIENT).await
@@ -571,7 +585,7 @@ pub fn run() {
             wallet_status, pay_offline, sync, attestation, open_app, exchange_call, bank_call, holder_identity, credentials_list,
             credential_offer, credential_accept, credentials_poll, credential_present, credential_delete, surface_confirm, mandate_sign, wallet_launch_link, bank_sign_in, bank_logout,
             presentation_open, presentation_answer, presentation_decline, offermate_sign_in, offermate_logout, offermate_session,
-            offermate_call
+            offermate_call, offermate_open
         ])
         .run(tauri::generate_context!())
         .expect("DIFME wallet failed to start");
@@ -674,6 +688,17 @@ mod tests {
         for bad in ["/v1/exchange/fr01-buy/intents", "/bank/v1/accounts", "/v1/offermate/../exchange/keys", "/v1/offermate//x",
                     "/v1/offermate/a#b", "/v1/offermate/a b", "https://evil.example/v1/offermate/x", "/v1/offermatex"] {
             assert!(offermate_path(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn only_consent_pages_are_opened() {
+        let base = reqwest::Url::parse("https://gw.difme.local").unwrap();
+        assert!(consent_url(&base, "https://gw.difme.local/consent/mandates/m-1?x=1").is_ok());
+        for bad in ["http://gw.difme.local/consent/m", "https://evil.example/consent/m", "https://gw.difme.local:8443/consent/m",
+                    "https://u:p@gw.difme.local/consent/m", "https://gw.difme.local/v1/offermate/me", "https://gw.difme.local/consent/../v1/x",
+                    "javascript:alert(1)", "file:///etc/passwd"] {
+            assert!(consent_url(&base, bad).is_err(), "{bad}");
         }
     }
 

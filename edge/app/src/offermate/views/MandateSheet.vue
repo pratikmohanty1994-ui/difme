@@ -1,0 +1,155 @@
+<script setup lang="ts">
+// The mandate factory: the partner sets what their agent may buy with their card (budget, per-order cap, the least
+// yield worth bidding for, how long) and, if they like, their own rules. The exchange checks the rules and shows what
+// they would decide for a sample order before the mandate goes live; the deposit is held in escrow while it runs.
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
+import { Plus, Trash2 } from "@lucide/vue";
+import { startCardEnrolment, useAction, useApp } from "../context";
+import type { CardRef, CustomAction, Mandate, RuleCheck, RuleOrder } from "../model";
+import { parseRupees, rupees } from "../money";
+import { KEYS, sentence, toTable, type Condition, type Op } from "../rules";
+import Sheet from "../ui/Sheet.vue";
+
+const emit = defineEmits<{ close: []; created: [m: Mandate] }>();
+const app = useApp();
+const { busy, error, run } = useAction();
+
+const DEPOSIT_PCT = 5;
+const YIELDS = [1, 1.5, 2, 3];
+const DAYS = [30, 90, 180];
+const OPS: Op[] = ["<", "<=", ">", ">=", "="];
+const ACTIONS: [CustomAction, string][] = [["REJECT", "Skip"], ["FLAG", "Flag"], ["APPROVE", "Bid"]];
+
+const cards = ref<CardRef[] | null>(null);
+const cardRef = ref<string>();
+const budget = ref("1,00,000");
+const perOrder = ref("50,000");
+const minYield = ref(1.5);
+const days = ref(90);
+const conds = ref<Condition[]>([]);
+const otherwise = ref<CustomAction>("APPROVE");
+const check = ref<RuleCheck | null>(null);
+const sample = reactive<RuleOrder>({ amount: 62_999, yieldPct: 1.4, merchant: "flipkart", category: "mobiles", city: "pune" });
+
+const budgetMinor = computed(() => parseRupees(budget.value));
+const perOrderMinor = computed(() => parseRupees(perOrder.value));
+const deposit = computed(() => (budgetMinor.value ? Math.ceil((budgetMinor.value * DEPOSIT_PCT) / 100) : 0));
+const table = computed(() => (conds.value.length ? toTable(conds.value, otherwise.value) : null));
+const ok = computed(() => !!cardRef.value && !!budgetMinor.value && !!perOrderMinor.value && perOrderMinor.value <= budgetMinor.value && !(table.value && "problems" in table.value));
+
+async function loadCards() {
+  cards.value = await app.api.cards();
+  cardRef.value ??= cards.value[0]?.ref;
+}
+const onFocus = () => void loadCards().catch(() => undefined);
+onMounted(async () => {
+  await run(loadCards);
+  window.addEventListener("focus", onFocus);
+});
+onBeforeUnmount(() => window.removeEventListener("focus", onFocus));
+
+async function addCard() {
+  const done = await run(() => startCardEnrolment(app));
+  if (done) await run(loadCards);
+  else if (done === false) app.toast("Finish adding the card on the page that opened, then come back.");
+}
+
+function addRule() {
+  conds.value.push({ key: "amount", op: ">", value: "50000", action: "REJECT" });
+  check.value = null;
+}
+
+async function preview() {
+  const t = table.value;
+  if (!t || "problems" in t) return;
+  check.value = (await run(() => app.api.checkRules(t.table, { ...sample }))) ?? null;
+}
+
+async function create() {
+  const t = table.value && "table" in table.value ? table.value.table : undefined;
+  const m = await run(() => app.api.createMandate({
+    cardRef: cardRef.value!, limitMinor: budgetMinor.value!, maxPerOrderMinor: perOrderMinor.value!, minYieldPct: minYield.value, validityDays: days.value, customRules: t,
+  }));
+  if (m) emit("created", m);
+}
+</script>
+
+<template>
+  <Sheet label="New buying mandate" @close="emit('close')">
+    <h2 class="om-h2 mb-6">New buying mandate</h2>
+    <p class="om-hint mb-16">Your agent bids only inside these limits and buys only with this card.</p>
+
+    <h3 class="om-h3 mb-8">Card</h3>
+    <div v-if="cards === null" class="om-skel h-72" />
+    <div v-else class="om-stack" role="radiogroup" aria-label="Card">
+      <button v-for="c in cards" :key="c.ref" type="button" class="om-option" role="radio" :aria-checked="cardRef === c.ref" @click="cardRef = c.ref">
+        <span class="om-radio" /><span class="u-grow">{{ c.bank }} · {{ c.network }} •• {{ c.last4 }}</span>
+      </button>
+    </div>
+    <button class="om-btn ghost mt-4" type="button" :disabled="busy" @click="addCard"><Plus :size="18" />Add a card</button>
+
+    <div class="om-grid2 mt-12">
+      <div class="om-field">
+        <label for="om-m-budget">Budget (₹)</label>
+        <input id="om-m-budget" v-model="budget" class="om-input" inputmode="decimal" autocomplete="off" />
+      </div>
+      <div class="om-field">
+        <label for="om-m-order">Per order, at most (₹)</label>
+        <input id="om-m-order" v-model="perOrder" class="om-input" inputmode="decimal" autocomplete="off" />
+      </div>
+    </div>
+    <p class="om-label mb-6">Least yield worth a bid</p>
+    <div class="om-seg" role="tablist" aria-label="Least yield">
+      <button v-for="y in YIELDS" :key="y" type="button" role="tab" :aria-selected="minYield === y" @click="minYield = y">{{ y }}%</button>
+    </div>
+    <p class="om-label mb-6">Valid for</p>
+    <div class="om-seg" role="tablist" aria-label="Valid for">
+      <button v-for="d in DAYS" :key="d" type="button" role="tab" :aria-selected="days === d" @click="days = d">{{ d }} days</button>
+    </div>
+    <div class="om-card tint mb-16">
+      <div class="om-kv pt-0"><span>Deposit held in escrow ({{ DEPOSIT_PCT }}%)</span><b>{{ rupees(deposit) }}</b></div>
+      <p class="om-hint m-0">Returned when the mandate ends. A partner whose card is declined on a won order loses part of it.</p>
+    </div>
+
+    <div class="om-section-head mt-8"><h3 class="om-h3">Your rules</h3><span class="om-small om-muted">Optional, first match wins</span></div>
+    <div class="om-stack">
+      <div v-for="(c, i) in conds" :key="i" class="om-rule">
+        <select v-model="c.key" class="om-input sm" :aria-label="`Rule ${i + 1}: what`" @change="check = null">
+          <option v-for="k in KEYS" :key="k.key" :value="k.key">{{ k.label }}</option>
+        </select>
+        <select v-model="c.op" class="om-input sm" :aria-label="`Rule ${i + 1}: comparison`" @change="check = null">
+          <option v-for="o in OPS" :key="o" :value="o">{{ o === "=" ? "is" : o }}</option>
+        </select>
+        <input v-model="c.value" class="om-input sm" :aria-label="`Rule ${i + 1}: value`" maxlength="40" @input="check = null" />
+        <select v-model="c.action" class="om-input sm" :aria-label="`Rule ${i + 1}: then`" @change="check = null">
+          <option v-for="[a, label] in ACTIONS" :key="a" :value="a">{{ label }}</option>
+        </select>
+        <div class="full om-row between">
+          <span class="om-small om-muted">{{ sentence(c) }}</span>
+          <button class="om-icon-btn u-none" type="button" :aria-label="`Remove rule ${i + 1}`" @click="conds.splice(i, 1); check = null"><Trash2 :size="16" /></button>
+        </div>
+      </div>
+    </div>
+    <button class="om-btn ghost mt-4" type="button" @click="addRule"><Plus :size="18" />Add a rule</button>
+
+    <template v-if="conds.length">
+      <p class="om-label mt-8 mb-6">Otherwise</p>
+      <div class="om-seg" role="tablist" aria-label="Otherwise">
+        <button v-for="[a, label] in ACTIONS" :key="a" type="button" role="tab" :aria-selected="otherwise === a" @click="otherwise = a; check = null">{{ label }}</button>
+      </div>
+      <p v-if="table && 'problems' in table" class="om-error" role="alert">{{ table.problems.join(" ") }}</p>
+      <div class="om-card tint">
+        <div class="om-small">Try it on a sample order: <b>₹{{ sample.amount.toLocaleString("en-IN") }}</b> {{ sample.category }} on {{ sample.merchant }}, to {{ sample.city }}, yield {{ sample.yieldPct }}%</div>
+        <button class="om-btn small alt mt-10" type="button" :disabled="busy || !table || 'problems' in table" @click="preview">Check my rules</button>
+        <p v-if="check?.ok && check.outcome" class="om-small mt-10 mb-0">
+          <b>{{ check.outcome.action === "REJECT" ? "Skipped" : check.outcome.action === "FLAG" ? "Flagged" : "Would bid" }}</b>
+          {{ check.outcome.rule ? `by rule ${check.outcome.rule}: ${check.outcome.message}` : "(no rule matched)" }}
+        </p>
+        <p v-else-if="check && !check.ok" class="om-error mt-10 mb-0">{{ (check.problems ?? []).join(" ") }}</p>
+      </div>
+    </template>
+
+    <p v-if="error" class="om-error mt-12" role="alert">{{ error }}</p>
+    <button class="om-btn mt-16" type="button" :disabled="!ok || busy" @click="create">Start the mandate</button>
+  </Sheet>
+</template>
