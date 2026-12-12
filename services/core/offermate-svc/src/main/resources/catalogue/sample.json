@@ -29,6 +29,14 @@
    "hosts": [
     "meesho.com"
    ]
+  },
+  {
+   "id": "difme-shop",
+   "name": "DIFME shop",
+   "hosts": [
+    "shop.difme.local"
+   ],
+   "ucp": "http://shop.merchant.svc:8080/ucp"
   }
  ],
  "offers": [
@@ -111,6 +119,22 @@
    "pct": 10,
    "capMinor": 20000,
    "minOrderMinor": 99900
+  },
+  {
+   "id": "o11",
+   "store": "difme-shop",
+   "bank": "HDFC Bank",
+   "pct": 10,
+   "capMinor": 100000,
+   "minOrderMinor": 300000
+  },
+  {
+   "id": "o12",
+   "store": "difme-shop",
+   "bank": "ICICI Bank",
+   "pct": 5,
+   "capMinor": 75000,
+   "minOrderMinor": 200000
   }
  ],
  "products": [
@@ -193,6 +217,22 @@
    "store": "meesho",
    "listMinor": 189900,
    "kind": "home"
+  },
+  {
+   "id": "p11",
+   "name": "Wireless earbuds with case",
+   "category": "Audio",
+   "store": "difme-shop",
+   "listMinor": 499900,
+   "kind": "headphones"
+  },
+  {
+   "id": "p12",
+   "name": "Smart fitness watch",
+   "category": "Wearables",
+   "store": "difme-shop",
+   "listMinor": 1299900,
+   "kind": "watch"
   }
  ],
  "sample": true,

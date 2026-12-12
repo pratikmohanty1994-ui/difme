@@ -58,12 +58,12 @@ const pct = (score: number) => ({ width: `${Math.round((score / topScore.value) 
           <span class="om-radio" />
           <span class="u-grow u-min0">
             <span class="om-row between gap-8">
-              <span class="u-bold">{{ rt.kind === "own-card" ? `Your ${rt.card.bank} card` : `A partner's ${rt.offer.bank} card` }}</span>
+              <span class="u-bold">{{ rt.kind === "own-card" ? `Your ${rt.card?.bank} card` : `A partner's ${rt.offer.bank} card` }}</span>
               <span v-if="rt.id === run.recommended" class="om-pill brand">Best</span>
             </span>
             <span class="om-small om-muted">{{ offerLine(rt.offer) }}</span><br />
             <template v-if="rt.kind === 'own-card'">
-              <span class="om-small">You pay <b class="om-num">{{ rupees(rt.payMinor) }}</b> · save <b class="u-good om-num">{{ rupees(rt.saveMinor) }}</b></span><br />
+              <span class="om-small">You pay <b class="om-num">{{ rupees(rt.payAtMostMinor) }}</b> · save <b class="u-good om-num">{{ rupees(rt.saveAtLeastMinor) }}</b></span><br />
               <span class="om-small om-muted">Your agent pays with a one-time card credential</span>
             </template>
             <template v-else>
@@ -112,10 +112,10 @@ const pct = (score: number) => ({ width: `${Math.round((score / topScore.value) 
       </template>
       <template v-else-if="chosen.kind === 'own-card'">
         <h3 class="om-h3 mb-6">Ready to buy</h3>
-        <div class="om-kv"><span>Price at the store</span><span>{{ rupees(chosen.payMinor + chosen.saveMinor) }}</span></div>
-        <div class="om-kv"><span>{{ chosen.offer.bank }} offer</span><span class="good">−{{ rupees(chosen.saveMinor) }}</span></div>
-        <div class="om-kv total"><span>You pay</span><span>{{ rupees(chosen.payMinor) }}</span></div>
-        <p class="om-hint mt-8 mb-0">With your {{ chosen.card.network }} card ending {{ chosen.card.last4 }}.</p>
+        <div class="om-kv"><span>Price at the store</span><span>{{ rupees(chosen.payAtMostMinor + chosen.discountMinor) }}</span></div>
+        <div class="om-kv"><span>{{ chosen.offer.bank }} offer</span><span class="good">−{{ rupees(chosen.discountMinor) }}</span></div>
+        <div class="om-kv total"><span>You pay</span><span>{{ rupees(chosen.payAtMostMinor) }}</span></div>
+        <p v-if="chosen.card" class="om-hint mt-8 mb-0">With your {{ chosen.card.network }} card ending {{ chosen.card.last4 }}.</p>
       </template>
       <button class="om-btn mt-16" type="button" :disabled="busy" @click="emit('approve')"><Lock :size="18" />Review and approve</button>
     </section>

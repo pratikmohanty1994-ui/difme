@@ -124,15 +124,16 @@ public final class Store {
 
     // ---- cards ---------------------------------------------------------------------------------------------------
 
-    public record Card(String ref, String bank, String network, String last4) {}
+    /** An enrolled card: the agent PSP's reference, its bank, network, BIN (first six digits) and last four; never the number. */
+    public record Card(String ref, String bank, String network, String bin, String last4) {}
 
     public List<Card> cards(String sub) {
         return db.tx(c -> {
             List<Card> out = new ArrayList<>();
-            try (PreparedStatement p = c.prepareStatement("SELECT ref, bank, network, last4 FROM om_card WHERE customer = ? ORDER BY created_at, ref")) {
+            try (PreparedStatement p = c.prepareStatement("SELECT ref, bank, network, bin, last4 FROM om_card WHERE customer = ? ORDER BY created_at, ref")) {
                 p.setString(1, sub);
                 try (ResultSet r = p.executeQuery()) {
-                    while (r.next()) out.add(new Card(r.getString(1), r.getString(2), r.getString(3), r.getString(4)));
+                    while (r.next()) out.add(new Card(r.getString(1), r.getString(2), r.getString(3), r.getString(4), r.getString(5)));
                 }
             }
             return out;
@@ -142,13 +143,14 @@ public final class Store {
     /** Adds the card once (the same enrolment read twice adds nothing); true when this call added it. */
     public boolean addCard(String sub, Card card, long now) {
         return db.tx(c -> {
-            try (PreparedStatement p = c.prepareStatement("INSERT INTO om_card (ref, customer, bank, network, last4, created_at) VALUES (?,?,?,?,?,?)")) {
+            try (PreparedStatement p = c.prepareStatement("INSERT INTO om_card (ref, customer, bank, network, bin, last4, created_at) VALUES (?,?,?,?,?,?,?)")) {
                 p.setString(1, card.ref());
                 p.setString(2, sub);
                 p.setString(3, card.bank());
                 p.setString(4, card.network());
-                p.setString(5, card.last4());
-                p.setLong(6, now);
+                p.setString(5, card.bin());
+                p.setString(6, card.last4());
+                p.setLong(7, now);
                 return p.executeUpdate() == 1;
             } catch (SQLException e) {
                 if (!Db.duplicate(e)) throw e;

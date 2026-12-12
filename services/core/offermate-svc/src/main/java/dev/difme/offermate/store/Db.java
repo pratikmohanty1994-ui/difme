@@ -57,11 +57,11 @@ public final class Db implements AutoCloseable {
           id VARCHAR(36) PRIMARY KEY, customer VARCHAR(128) NOT NULL, sealed TEXT NOT NULL, is_default BOOLEAN NOT NULL,
           created_at BIGINT NOT NULL)""",
         "CREATE INDEX IF NOT EXISTS om_address_customer ON om_address (customer)",
-        // a card the agent PSP enrolled: a reference, the bank and the last four digits; never the number
+        // a card the agent PSP enrolled: a reference, the bank, the BIN and the last four digits; never the number
         """
         CREATE TABLE IF NOT EXISTS om_card (
           ref VARCHAR(64) PRIMARY KEY, customer VARCHAR(128) NOT NULL, bank VARCHAR(40) NOT NULL, network VARCHAR(12) NOT NULL,
-          last4 CHAR(4) NOT NULL, created_at BIGINT NOT NULL)""",
+          bin CHAR(6) NOT NULL, last4 CHAR(4) NOT NULL, created_at BIGINT NOT NULL)""",
         "CREATE INDEX IF NOT EXISTS om_card_customer ON om_card (customer)",
         // a card page the agent PSP opened for the shopper (enrolment id), until it gives a card or expires
         """
@@ -86,7 +86,7 @@ public final class Db implements AutoCloseable {
         // checked_at: when the exchange was last asked about it
         """
         CREATE TABLE IF NOT EXISTS om_order (
-          id VARCHAR(36) PRIMARY KEY, customer VARCHAR(128) NOT NULL, doc TEXT NOT NULL, work TEXT NOT NULL, state VARCHAR(10) NOT NULL,
+          id VARCHAR(36) PRIMARY KEY, customer VARCHAR(128) NOT NULL, doc TEXT NOT NULL, work TEXT NOT NULL, state VARCHAR(16) NOT NULL,
           reserved BOOLEAN NOT NULL, due BOOLEAN NOT NULL, lease_until BIGINT NOT NULL, checked_at BIGINT NOT NULL, created_at BIGINT NOT NULL)""",
         "CREATE INDEX IF NOT EXISTS om_order_customer ON om_order (customer, created_at)",
         "CREATE INDEX IF NOT EXISTS om_order_due ON om_order (due, lease_until)",

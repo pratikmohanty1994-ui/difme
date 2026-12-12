@@ -23,6 +23,7 @@ import dev.difme.offermate.ports.Ports;
 import dev.difme.offermate.store.Store;
 import dev.difme.offermate.store.Store.AllowanceRow;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -67,6 +68,7 @@ public final class Runs {
         public String allowanceId;
         public long limitMinor;
         public String category;
+        public String productId;                                // the catalogue's (and its store's) id; null for a link
         public Long auctionId;
         public Pending pending;
     }
@@ -97,6 +99,7 @@ public final class Runs {
                 r.ask = in.text() != null ? in.text().strip() : f.item().name();
                 r.product = f.item();
                 d.category = f.category();
+                d.productId = f.productId();
                 step(r, "catalogue", "Found the product", f.item().name() + " at " + storeName(f.item().store()) + ".",
                         true, List.of(List.of("Store", storeName(f.item().store())), List.of("Price", Pricing.rupees(f.item().listMinor()))));
                 plan(sub, d);
@@ -162,34 +165,86 @@ public final class Runs {
                 List.of(List.of("Route", "in-house agent"), List.of("Allowance left", Pricing.rupees(d.limitMinor))));
 
         long list = r.product.listMinor();
+        String store = storeName(r.product.store());
         List<Offer> offers = x.catalogue().get().offers().stream().filter(o -> o.store().equals(r.product.store())).toList();
         Offer best = Pricing.best(offers, list);
+        Route exchange = null;
         if (best == null) {
-            step(r, "catalogue", "Checked bank offers", "No bank offer at " + storeName(r.product.store()) + " applies at this price.", false, null);
-            stop(r, "NO_DEAL", "No bank offer applies to this at " + storeName(r.product.store()) + " right now.");
+            step(r, "catalogue", "Checked bank offers", "No bank offer at " + store + " applies at this price.", false, null);
+        } else {
+            Pricing.Bounds b = Pricing.bounds(best, list);
+            step(r, "catalogue", "Found the best bank offer", best.bank() + " cards: " + best.pct() + "% off, up to " + Pricing.rupees(best.capMinor()) + ".",
+                    b != null, List.of(List.of("Offer", best.bank() + " " + best.pct() + "%"), List.of("Discount", Pricing.rupees(Pricing.discount(best, list)))));
+            if (b != null)
+                exchange = new Route("exchange", "exchange-" + best.id(), best, b.discountMinor(), b.feeMinor(), b.maxYieldMinor(), b.payAtMostMinor(),
+                        b.saveAtLeastMinor(), null);
+        }
+        Route own = ownCard(sub, d, a, offers, best);
+        if (own == null && exchange == null) {
+            stop(r, "NO_DEAL", best == null ? "No bank offer applies to this at " + store + " right now."
+                    : "The bank offer saves too little to share after OfferMate's fee.");
             return;
         }
-        Pricing.Bounds b = Pricing.bounds(best, list);
-        step(r, "catalogue", "Found the best bank offer", best.bank() + " cards: " + best.pct() + "% off, up to " + Pricing.rupees(best.capMinor()) + ".",
-                b != null, List.of(List.of("Offer", best.bank() + " " + best.pct() + "%"), List.of("Discount", Pricing.rupees(Pricing.discount(best, list)))));
-        if (b == null) {
-            stop(r, "NO_DEAL", "The bank offer saves too little to share after OfferMate's fee.");
-            return;
-        }
-        Route route = new Route("exchange", "exchange-" + best.id(), best, b.discountMinor(), b.feeMinor(), b.maxYieldMinor(), b.payAtMostMinor(), b.saveAtLeastMinor());
-        if (route.payAtMostMinor() > d.limitMinor) {
-            step(r, "agent", "Checked your allowance", "This could cost up to " + Pricing.rupees(route.payAtMostMinor()) + "; your allowance has "
+        List<Route> fit = new ArrayList<>();
+        for (Route t : new Route[] {own, exchange}) if (t != null && t.payAtMostMinor() <= d.limitMinor) fit.add(t);
+        if (fit.isEmpty()) {
+            long least = Math.min(own == null ? Long.MAX_VALUE : own.payAtMostMinor(), exchange == null ? Long.MAX_VALUE : exchange.payAtMostMinor());
+            step(r, "agent", "Checked your allowance", "This could cost up to " + Pricing.rupees(least) + "; your allowance has "
                     + Pricing.rupees(d.limitMinor) + " left for it.", false, null);
-            stop(r, "NEEDS_ALLOWANCE", "This needs up to " + Pricing.rupees(route.payAtMostMinor()) + " of your allowance, which has " + Pricing.rupees(d.limitMinor)
+            stop(r, "NEEDS_ALLOWANCE", "This needs up to " + Pricing.rupees(least) + " of your allowance, which has " + Pricing.rupees(d.limitMinor)
                     + " left. Set a larger allowance to buy it.");
             return;
         }
-        r.routes = new ArrayList<>(List.of(route));
-        r.recommended = route.id();
-        step(r, "agent", "Recommended a way to buy", "Partners holding a " + best.bank() + " card bid to buy it for you. You pay at most "
-                + Pricing.rupees(route.payAtMostMinor()) + " and save at least " + Pricing.rupees(route.saveAtLeastMinor()) + ".", true,
-                List.of(List.of("You pay at most", Pricing.rupees(route.payAtMostMinor())), List.of("OfferMate fee", Pricing.rupees(route.feeMinor()))));
+        fit.sort(Comparator.comparingLong(Route::payAtMostMinor));   // stable: your own card first on a tie
+        Route pick = fit.get(0);
+        r.routes = fit;
+        r.recommended = pick.id();
+        if ("own-card".equals(pick.kind()))
+            step(r, "agent", "Recommended a way to buy", "Buy it at " + store + " with your own " + pick.offer().bank() + " card: you pay "
+                    + Pricing.rupees(pick.payAtMostMinor()) + " and save " + Pricing.rupees(pick.saveAtLeastMinor()) + ", with no OfferMate fee.", true,
+                    List.of(List.of("You pay", Pricing.rupees(pick.payAtMostMinor())), List.of("OfferMate fee", Pricing.rupees(0))));
+        else
+            step(r, "agent", "Recommended a way to buy", "Partners holding a " + pick.offer().bank() + " card bid to buy it for you. You pay at most "
+                    + Pricing.rupees(pick.payAtMostMinor()) + " and save at least " + Pricing.rupees(pick.saveAtLeastMinor()) + ".", true,
+                    List.of(List.of("You pay at most", Pricing.rupees(pick.payAtMostMinor())), List.of("OfferMate fee", Pricing.rupees(pick.feeMinor()))));
         r.state = "CHOOSE";
+    }
+
+    /**
+     * Your own card, when it can buy this: the store sells through UCP, the product is the catalogue's (so the store
+     * knows it), the allowance covers purchases at stores, and one of the shopper's enrolled cards is of a bank with an
+     * offer here. The card whose offer saves the most; null otherwise (with a hint when only the card is missing).
+     */
+    private Route ownCard(String sub, RunDoc d, AllowanceRow a, List<Offer> offers, Offer best) {
+        Run r = d.run;
+        Optional<Model.Store> st = x.catalogue().store(r.product.store());
+        if (st.isEmpty() || st.get().ucp() == null || d.productId == null || !allows(a, Context.OWN_CARD)) return null;
+        long list = r.product.listMinor();
+        Route pick = null;
+        Store.Card card = null;
+        for (Store.Card c : people.enrolledCards(sub))
+            for (Offer o : offers) {
+                long dm = Pricing.discount(o, list);
+                if (o.bank().equals(c.bank()) && dm > 0 && (pick == null || dm > pick.discountMinor())) {
+                    pick = new Route("own-card", "own-card-" + o.id(), o, dm, 0, 0, list - dm, dm, new Model.CardRef(c.ref(), c.bank(), c.network(), c.last4()));
+                    card = c;
+                }
+            }
+        if (pick == null) {
+            if (best != null)
+                step(r, "agent-psp", "Checked your cards", "Add a " + best.bank() + " card to buy it at " + st.get().name() + " yourself and save "
+                        + Pricing.rupees(Pricing.discount(best, list)) + ".", false, null);
+            return null;
+        }
+        step(r, "agent-psp", "Checked your cards", "Your " + card.bank() + " card ending " + card.last4() + " gets " + pick.offer().pct() + "% off at "
+                + st.get().name() + ".", true, List.of(List.of("Card", card.bank() + " •••• " + card.last4()), List.of("You pay", Pricing.rupees(pick.payAtMostMinor()))));
+        return pick;
+    }
+
+    private boolean allows(AllowanceRow a, String counterparty) {
+        for (JsonNode c : x.read(a.mandate(), JsonNode.class).path("policy_constraints").path("allowed_counterparties"))
+            if (counterparty.equals(c.asText())) return true;
+        return false;
     }
 
     // ---- choose: the exchange intent and its auction -----------------------------------------------------------------
@@ -202,6 +257,11 @@ public final class Runs {
         Route route = r.routes.stream().filter(t -> t.id().equals(routeId)).findFirst().orElseThrow(() -> Problem.notFound("way to buy"));
         AllowanceRow a = allowances.active(sub).filter(t -> t.mandateId().equals(d.allowanceId))
                 .orElseThrow(() -> new Problem(409, "Your allowance changed. Please ask your agent again."));
+        if ("own-card".equals(route.kind())) {
+            chooseOwnCard(sub, d, route);
+            save(sub, id, d, v.version());
+            return r;
+        }
         Pricing.Bounds b = Pricing.bounds(route.offer(), r.product.listMinor());
         if (b == null || b.payAtMostMinor() != route.payAtMostMinor()) throw Problem.movedOn();
         ObjectNode in = Jose.JSON.createObjectNode()
@@ -231,6 +291,19 @@ public final class Runs {
         }
         save(sub, id, d, v.version());
         return r;
+    }
+
+    /** Your own card: no auction; the deal is the store's discounted price, still as the agent found it. */
+    private void chooseOwnCard(String sub, RunDoc d, Route route) {
+        Run r = d.run;
+        Optional<Model.Store> st = x.catalogue().store(r.product.store());
+        Store.Card card = people.enrolledCards(sub).stream().filter(c -> c.ref().equals(route.card().ref())).findFirst().orElse(null);
+        if (st.isEmpty() || st.get().ucp() == null || card == null || !x.catalogue().get().offers().contains(route.offer())
+                || Pricing.discount(route.offer(), r.product.listMinor()) != route.discountMinor()) throw Problem.movedOn();
+        r.chosen = route.id();
+        step(r, "agent", "Chose your own card", "Your agent buys it at " + st.get().name() + " with your " + card.bank() + " card ending " + card.last4()
+                + ", once you approve it on this phone and with your card's passkey.", true, List.of(List.of("You pay", Pricing.rupees(route.payAtMostMinor()))));
+        r.state = "APPROVE";
     }
 
     // ---- reading a run: the auction's result once it closes ---------------------------------------------------------
@@ -312,28 +385,36 @@ public final class Runs {
         Store.Versioned v = load(sub, id);
         RunDoc d = x.read(v.doc(), RunDoc.class);
         Run r = d.run;
-        if (!"APPROVE".equals(r.state) || r.deal == null || r.deal.award() == null) throw Problem.movedOn();
+        if (!"APPROVE".equals(r.state)) throw Problem.movedOn();
+        Route route = chosen(r);
+        boolean own = "own-card".equals(route.kind());
+        if (!own && (r.deal == null || r.deal.award() == null)) throw Problem.movedOn();
         if (addressId == null) throw new Problem(422, "Choose where to deliver it.");
         Address to = people.address(sub, addressId);
-        if (cardRef != null && people.cards(sub).stream().noneMatch(c -> c.ref().equals(cardRef))) throw Problem.notFound("card");
+        if (own) {
+            if (cardRef != null && !cardRef.equals(route.card().ref())) throw new Problem(422, "This deal is for the card your agent chose. Ask again to use another.");
+            if (people.cards(sub).stream().noneMatch(c -> c.ref().equals(route.card().ref()))) throw new Problem(409, "That card was removed. Please ask your agent again.");
+        } else if (cardRef != null && people.cards(sub).stream().noneMatch(c -> c.ref().equals(cardRef))) throw Problem.notFound("card");
         AllowanceRow a = allowances.active(sub).filter(t -> t.mandateId().equals(d.allowanceId))
                 .orElseThrow(() -> new Problem(409, "Your allowance changed. Please ask your agent again."));
-        long b = r.deal.award().split().bMinor();
+        long b = own ? route.payAtMostMinor() : r.deal.award().split().bMinor();
         if (allowances.spentThisMonth(sub, a.mandateId()) + b > a.monthly())
             throw new Problem(409, "This would take you past your monthly allowance of " + Pricing.rupees(a.monthly()) + ".");
         long now = x.now();
         String closedId = Ids.uuid7(now);
+        String card = own ? route.card().ref() : cardRef;
         ObjectNode m = Jose.JSON.createObjectNode();
         m.put("type", "difme.mandate.closed.v1").put("mandate_id", closedId).put("open_mandate_id", a.mandateId())
                 .put("open_mandate_digest", a.digest()).put("nonce", Ids.token(24));
-        m.putObject("action").put("kind", "purchase").put("item_ref", Context.PACK + ":auction:" + d.auctionId).put("quantity", 1).put("order_ref", r.id);
-        m.put("amount_minor", b).put("currency", "INR").put("counterparty", Context.COUNTERPARTY);
+        m.putObject("action").put("kind", "purchase").put("item_ref", own ? "ucp:" + r.product.store() + ":" + d.productId : Context.PACK + ":auction:" + d.auctionId)
+                .put("quantity", 1).put("order_ref", r.id);
+        m.put("amount_minor", b).put("currency", "INR").put("counterparty", own ? Context.OWN_CARD : Context.COUNTERPARTY);
         m.putObject("document_hashes")
-                .put("deal", Jose.digest(Jose.JSON.valueToTree(r.deal)))
+                .put(own ? "route" : "deal", Jose.digest(Jose.JSON.valueToTree(own ? route : r.deal)))
                 .put("ship_to", Jose.digest(Jose.JSON.valueToTree(to)));
         m.put("iat", now / 1000);
         String digest = Jose.digest(m);
-        d.pending = new Pending(closedId, m, digest, addressId, cardRef, now + APPROVAL_TTL_MS);
+        d.pending = new Pending(closedId, m, digest, addressId, card, now + APPROVAL_TTL_MS);
         save(sub, id, d, v.version());
         return new ApprovalDraft(a.mandateId(), closedId, digest, b);
     }
@@ -359,7 +440,7 @@ public final class Runs {
 
         // the order is kept first (unreserved, held by this request), then the run records it, then vc-mandate-svc
         // checks it: a crash at any point leaves an order the worker carries on, never a reservation nobody knows of
-        Order o = orders.open(sub, r, d.auctionId, d.allowanceId, p, jws, proof, to);
+        Order o = orders.open(sub, d, p, jws, proof, to);
         r.state = "DONE";
         r.orderId = o.id;
         d.pending = null;
@@ -378,9 +459,11 @@ public final class Runs {
             x.store().updateRun(sub, id, x.json(d), version);
             throw out.problem();
         }
+        boolean own = "own-card".equals(o.route);
         step(r, "vc-mandate-svc", "Checked your approval", out.kind() == Orders.Kind.RESERVED
-                ? "Your allowance covers it and your phone approved it. Your agent is buying it now."
-                : "Your approval is in. The check against your allowance is finishing; your agent buys it right after.", true,
+                ? "Your allowance covers it and your phone approved it. " + (own ? "Next, approve the payment with your card's passkey." : "Your agent is buying it now.")
+                : "Your approval is in. The check against your allowance is finishing; " + (own ? "then approve the payment with your card's passkey."
+                        : "your agent buys it right after."), true,
                 List.of(List.of("Approved", Pricing.rupees(amount))));
         x.store().updateRun(sub, id, x.json(d), version);
         orders.kick(o.id);
@@ -388,6 +471,10 @@ public final class Runs {
     }
 
     // ---- helpers -----------------------------------------------------------------------------------------------------
+
+    static Route chosen(Run r) {
+        return r.routes.stream().filter(t -> t.id().equals(r.chosen)).findFirst().orElseThrow(Problem::movedOn);
+    }
 
     private Store.Versioned load(String sub, String id) {
         return x.store().run(sub, id).orElseThrow(() -> Problem.notFound("request"));

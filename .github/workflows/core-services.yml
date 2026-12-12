@@ -81,7 +81,8 @@ jobs:
       # needed: a fuzzed shopper has no registered allowance, so the agent stops before the front door. ShopperFlowTest
       # runs the whole flow over in-memory ports in the build above. The notice stream is left out: it stays open for
       # ten minutes by design.
-      # agent-psp (scheme-sim) for the hosted card pages: opening and reading one needs no card network
+      # agent-psp (scheme-sim) for the hosted card pages: opening and reading one needs no card network. No store and no
+      # network registry either: a fuzzed shopper never reaches an own-card checkout (OwnCardTest covers it in the build)
       - uses: actions/setup-go@v5
         with: { go-version-file: services/scheme-sim/go.mod, cache-dependency-path: services/scheme-sim/go.sum }
       - name: offermate-svc contract tests (PostgreSQL, dev security module, agent PSP)
@@ -92,11 +93,11 @@ jobs:
             /tmp/agent-psp > /tmp/agent-psp.log 2>&1 &
           for i in $(seq 1 30); do curl -sf 127.0.0.1:18300/healthz >/dev/null && break; sleep 1; done
           HSM_DEV_INSECURE=true HSM_DEV_REBUILD_LMK=true HSM_ADDR=127.0.0.1:18703 \
-            HSM_DEV_KEYS="offermate-agent=EC;offermate-address=AES/D0;offermate-subject=AES/M7" \
+            HSM_DEV_KEYS="offermate-agent=EC;offermate-web=ED25519;offermate-address=AES/D0;offermate-subject=AES/M7" \
             java -cp "services/hsm/target/classes:$(cat /tmp/hsm.cp)" dev.difme.hsm.HsmServer > /tmp/hsm-offermate.log 2>&1 &
           for i in $(seq 1 60); do grep -q "signing key offermate-agent" /tmp/hsm-offermate.log && break; sleep 1; done
           DB_URL=jdbc:postgresql://127.0.0.1:5432/offermate DB_USER=offermate DB_PASSWORD=offermate OFFERMATE_DEV_CLUSTER=true AGENT_PSP_TOKEN=ci-owner \
-            java -Ddifme.offermate.hsm-url=http://127.0.0.1:18703 -Ddifme.offermate.agent-psp-url=http://127.0.0.1:18300 -jar services/core/offermate-svc/target/quarkus-app/quarkus-run.jar > /tmp/offermate.log 2>&1 &
+            java -Ddifme.offermate.hsm-url=http://127.0.0.1:18703 -Ddifme.offermate.agent-psp-url=http://127.0.0.1:18300 -Ddifme.offermate.network-url=http://127.0.0.1:9 -jar services/core/offermate-svc/target/quarkus-app/quarkus-run.jar > /tmp/offermate.log 2>&1 &
           for i in $(seq 1 90); do curl -sf localhost:8097/q/health/ready >/dev/null && break; sleep 1; done
           st run api/openapi/offermate.openapi.yaml --url http://localhost:8097 --checks not_a_server_error --max-examples 30 \
             --exclude-path /v1/offermate/notices/stream

@@ -1,13 +1,14 @@
 <script setup lang="ts">
 // One order: where it is, who bought it (and any failover), where the money is (the card hold, released or refunded),
 // the signed proof chain behind it, and what the shopper can do now: return it inside the window, or on a
-// development cluster, have the simulated store and carrier deliver it.
+// development cluster, have the simulated store and carrier deliver it. Bought with the shopper's own card: approve
+// the one purchase with the card's passkey on its agent payment page; the store then sells and delivers it.
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { Check, ChevronLeft, CircleCheck, CircleMinus, Clock, FileCheck2, Truck, Undo2 } from "@lucide/vue";
+import { Check, ChevronLeft, CircleCheck, CircleMinus, Clock, CreditCard, FileCheck2, Truck, Undo2 } from "@lucide/vue";
 import { ago, useAction, useApp } from "../context";
 import { rupees } from "../money";
 import { ACTIVE, type Evidence, type Order, type OrderState } from "../model";
-import { LABEL, STEP_TEXT, TONE, path } from "../status";
+import { TONE, label, path, stepText } from "../status";
 import ProductArt from "../ui/ProductArt.vue";
 import StoreMark from "../ui/StoreMark.vue";
 import Sheet from "../ui/Sheet.vue";
@@ -43,6 +44,8 @@ const when = (s: OrderState) => order.value?.events.find((e) => e.state === s)?.
 const notes = computed(() => [...(order.value?.events ?? [])].reverse());
 const declined = computed(() => order.value?.attempts.filter((a) => a.responseCode !== "00") ?? []);
 const until = (ms: number) => new Date(ms).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+const clock = (ms: number) => new Date(ms).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
+const exchange = computed(() => order.value?.route === "exchange");
 const back = computed(() => {
   const s = order.value?.split;
   if (!s) return 0;
@@ -50,6 +53,12 @@ const back = computed(() => {
   return part(s.aMinor) + part(s.yieldMinor) + part(s.feeMinor);
 });
 
+async function approveOnCard() {
+  const url = order.value?.cardApproval?.url;
+  if (!url) return;
+  if (url.startsWith("sample:")) app.toast("Sample: the card's page would ask for your passkey here.");
+  else await run(() => app.device.open(url));
+}
 async function deliver() {
   const o = await run(() => app.api.simulateDelivery(props.id));
   if (o) order.value = o;
@@ -80,25 +89,32 @@ async function openProof() {
           <h1 class="om-h2">{{ order.product.name }}</h1>
           <div class="om-small om-muted om-row gap-6 mt-4"><StoreMark :store="order.product.store" class="xs" />{{ storeName(order.product.store) }} · {{ order.bank }} offer</div>
         </div>
-        <span class="om-pill" :class="TONE[order.state]">{{ LABEL[order.state] }}</span>
+        <span class="om-pill" :class="TONE[order.state]">{{ label(order) }}</span>
       </header>
 
       <section class="om-card">
         <ol class="om-steps">
           <li v-for="(s, i) in steps" :key="s" :class="{ done: i <= at || !ACTIVE.has(order.state), now: i === at + 1 && ACTIVE.has(order.state) }">
             <span class="bullet"><Check v-if="i <= at || !ACTIVE.has(order.state)" :size="15" /><Clock v-else :size="14" /></span>
-            <span><b>{{ STEP_TEXT[s] }}</b><br /><span class="om-small om-muted">{{ when(s) ? ago(when(s)!) : i === at + 1 ? "Next" : "" }}</span></span>
+            <span><b>{{ stepText(order, s) }}</b><br /><span class="om-small om-muted">{{ when(s) ? ago(when(s)!) : i === at + 1 ? "Next" : "" }}</span></span>
           </li>
         </ol>
         <div v-if="order.state === 'RETURNED'" class="om-row mt-14"><Undo2 :size="18" class="u-brand" /><b>{{ order.refund?.fractionBps === 10000 ? "Returned" : "Partly returned" }}</b></div>
       </section>
 
-      <div v-if="order.state === 'PLACED' && app.profile.value?.devCluster" class="om-card tint dashed mt-12">
+      <div v-if="order.state === 'CARD_APPROVAL' && order.cardApproval" class="om-card tint mt-12">
+        <div class="om-row u-top"><CreditCard :size="20" class="u-brand" /><span class="om-small">Approve this one purchase of <b>{{ rupees(order.split.bMinor) }}</b> with your {{ order.bank }} card's passkey. Your agent can't approve it for you. Open until {{ clock(order.cardApproval.expiresAtMs) }}.</span></div>
+        <button class="om-btn small mt-12" type="button" :disabled="busy" @click="approveOnCard">Approve on your card</button>
+      </div>
+      <div v-if="order.storeOrderId" class="om-card mt-12">
+        <div class="om-kv"><span>Store order</span><span class="om-mono">{{ order.storeOrderId }}</span></div>
+      </div>
+      <div v-if="exchange && order.state === 'PLACED' && app.profile.value?.devCluster" class="om-card tint dashed mt-12">
         <div class="om-row u-top"><Truck :size="20" class="u-brand" /><span class="om-small">Development cluster: the store and the carrier are simulators. Have them deliver and sign the proof of delivery.</span></div>
         <button class="om-btn small alt mt-12" type="button" :disabled="busy" @click="deliver">Simulate delivery</button>
       </div>
-      <div v-if="order.state === 'DELIVERED'" class="om-card mt-12">
-        <div class="om-row u-top"><Clock :size="20" class="u-brand" /><span class="om-small">Return window open until <b>{{ until(order.yieldReleaseAtMs!) }}</b>. {{ order.route === "exchange" ? "Then your card is charged and the partner is paid." : "" }}</span></div>
+      <div v-if="exchange && order.state === 'DELIVERED'" class="om-card mt-12">
+        <div class="om-row u-top"><Clock :size="20" class="u-brand" /><span class="om-small">Return window open until <b>{{ until(order.yieldReleaseAtMs!) }}</b>. Then your card is charged and the partner is paid.</span></div>
         <button class="om-btn small alt mt-12" type="button" @click="returning = true"><Undo2 :size="16" />Return it</button>
       </div>
 
@@ -132,7 +148,7 @@ async function openProof() {
       <section class="om-section">
         <h2 class="om-h3 mb-12">Who bought it</h2>
         <div class="om-card">
-          <div v-if="order.route === 'own-card'" class="om-small">Your agent, with your {{ order.bank }} card, through a one-time card credential.</div>
+          <div v-if="!exchange" class="om-small">Your agent, with your {{ order.bank }} card, through a one-purchase card mandate you approve with your passkey. The store delivers it.</div>
           <template v-else>
             <div v-for="a in order.attempts" :key="a.nodeRef" class="om-row between pb-8">
               <span><b>Partner #{{ a.nodeRef }}</b><br /><span class="om-small om-muted">{{ a.responseCode === "00" ? (order.boughtBy === a.nodeRef ? "Bought it with its own card" : "Buying") : `Card declined (${a.responseCode})` }}</span></span>
@@ -144,7 +160,7 @@ async function openProof() {
           <hr class="om-divider" />
           <div class="om-small"><b>Deliver to</b> {{ order.deliverTo.name }}, {{ order.deliverTo.city }} {{ order.deliverTo.pincode }}</div>
         </div>
-        <button class="om-btn alt mt-12" type="button" @click="openProof"><FileCheck2 :size="18" />Proof chain</button>
+        <button v-if="exchange" class="om-btn alt mt-12" type="button" @click="openProof"><FileCheck2 :size="18" />Proof chain</button>
       </section>
 
       <section class="om-section">

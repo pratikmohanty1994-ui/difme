@@ -51,6 +51,20 @@ public class World {
     public volatile boolean vcDown;
     public volatile boolean paidOut;
     public volatile boolean pspDown;
+    public volatile boolean storeDown;
+    public volatile boolean storeDeclines;
+    /** Added to the store's total: a price that changed after the shopper approved. */
+    public volatile long storePriceChange;
+    /** The agent PSP asks the cardholder to approve the purchase itself (its approval of the mandate has lapsed). */
+    public volatile boolean pspAsksPurchaseApproval;
+    /** The agent PSP's mandates on shoppers' cards: id -> {mandateId, status, consentUrl, cardholderId, cardRef, merchant, limit, …}. */
+    public final Map<String, ObjectNode> cardMandates = new HashMap<>();
+    /** Purchase approvals the PSP asked of cardholders: id -> status. */
+    public final Map<String, String> purchaseApprovals = new HashMap<>();
+    /** The UCP store: checkout bodies by idempotency key, completes by key, and the orders it took. */
+    public final Map<String, ObjectNode> checkouts = new HashMap<>();
+    public final Map<String, ObjectNode> completes = new HashMap<>();
+    public final List<String> storeOrders = new ArrayList<>();
     /** The agent PSP's card pages: id -> {enrolmentId, cardholderId, status, consentUrl, expiresAt, card?}. */
     public final Map<String, ObjectNode> enrolments = new HashMap<>();
     private int enrolmentSeq;
@@ -64,6 +78,7 @@ public class World {
     public final Map<String, Long> spent = new HashMap<>();
     private final Set<String> nonces = new HashSet<>();
     private final KeyPair agent = ec();
+    private final KeyPair web = ed25519();
     private final SecretKey aes = aes();
     private final byte[] hmac = new SecureRandom().generateSeed(32);
 
@@ -71,7 +86,8 @@ public class World {
         now.set(T0);
         route = "in_house";
         headroom = 10_000_000_000L;
-        auctionOpen = noAward = exchangeFindings = vcDown = paidOut = pspDown = false;
+        auctionOpen = noAward = exchangeFindings = vcDown = paidOut = pspDown = storeDown = storeDeclines = pspAsksPurchaseApproval = false;
+        storePriceChange = 0;
         fulfilled = true;
         synchronized (this) {                                   // auction ids stay unique: intents are kept
             frontDoorIntents.clear();
@@ -79,7 +95,148 @@ public class World {
             releases.clear();
             delivered.clear();
             enrolments.clear();                                 // page ids stay unique: the sequence is kept
+            cardMandates.clear();
+            purchaseApprovals.clear();
+            checkouts.clear();
+            completes.clear();
+            storeOrders.clear();
         }
+    }
+
+    /** The cardholder approved the agent PSP's mandate (or, with an approval id, the purchase) with the card's passkey. */
+    public synchronized void approveOnCard(String id) {
+        if (purchaseApprovals.containsKey(id)) purchaseApprovals.put(id, "APPROVED");
+        else cardMandates.get(id).put("status", "ACTIVE").put("covers", true);
+    }
+
+    /** DIFME shop's prices and bank offers, as in the sample catalogue (the shop is run from the same document). */
+    private static final Map<String, Long> SHOP_PRICES = Map.of("p11", 499_900L, "p12", 1_299_900L);
+
+    private static long shopDiscount(String bin, long subtotal) {
+        return switch (bin) {
+            case "437551" -> subtotal >= 300_000 ? Math.min(subtotal / 10, 100_000) : 0;    // HDFC 10%, up to ₹1,000, from ₹3,000
+            case "437552" -> subtotal >= 200_000 ? Math.min(subtotal * 5 / 100, 75_000) : 0; // ICICI 5%, up to ₹750, from ₹2,000
+            default -> 0;
+        };
+    }
+
+    @Produces
+    @Singleton
+    Ports.CardAgent cardAgent() {
+        return new Ports.CardAgent() {
+            private int seq;
+
+            @Override public String agentId() { return "agt_offermate"; }
+
+            @Override public synchronized JsonNode requestMandate(ObjectNode q) {
+                if (pspDown) throw new Ports.Unavailable("agent PSP: HTTP 503");
+                String cardRef = q.path("cardRef").asText();
+                boolean known = enrolmentsHave(q.path("cardholderId").asText(), cardRef);
+                if (!known) throw new Ports.Refused(403, Jose.JSON.createObjectNode().put("error", "forbidden"));
+                String id = "mdt_" + (++seq);
+                ObjectNode m = q.deepCopy().put("mandateId", id).put("status", "PENDING_APPROVAL").put("consentUrl", "https://agent-psp.difme.local/consent/mandate/" + id);
+                cardMandates.put(id, m);
+                return m.deepCopy();
+            }
+
+            @Override public synchronized JsonNode mandate(String id) {
+                if (pspDown) throw new Ports.Unavailable("agent PSP: HTTP 503");
+                ObjectNode m = cardMandates.get(id);
+                if (m == null) throw new Ports.Refused(404, Jose.JSON.createObjectNode().put("error", "not found"));
+                return m.deepCopy();
+            }
+
+            @Override public synchronized void cancel(String id) {
+                ObjectNode m = cardMandates.get(id);
+                if (m != null) m.put("status", "CANCELLED");
+            }
+
+            @Override public synchronized JsonNode approval(String id) {
+                if (pspDown) throw new Ports.Unavailable("agent PSP: HTTP 503");
+                return Jose.JSON.createObjectNode().put("approvalId", id).put("status", purchaseApprovals.getOrDefault(id, "PENDING"));
+            }
+
+            @Override public synchronized JsonNode ucpCredential(String id, JsonNode co, String approvalId) {
+                if (pspDown) throw new Ports.Unavailable("agent PSP: HTTP 503");
+                ObjectNode m = cardMandates.get(id);
+                if (m == null || !"ACTIVE".equals(m.path("status").asText())) throw new Ports.Refused(409, Jose.JSON.createObjectNode().put("error", "wrong state"));
+                long total = -1;
+                for (JsonNode t : co.path("totals")) if ("total".equals(t.path("type").asText())) total = t.path("amount").asLong();
+                long limit = Math.round(Double.parseDouble(m.path("limit").asText()) * 100);
+                if (total <= 0 || total > limit || !m.path("merchant").asText().equals(co.path("merchant").path("name").asText()))
+                    throw new Ports.Refused(403, Jose.JSON.createObjectNode().put("code", "mandate_limit").put("error", "over the mandate"));
+                boolean approved = approvalId != null && "APPROVED".equals(purchaseApprovals.get(approvalId));
+                if (!approved && (pspAsksPurchaseApproval || !m.path("covers").asBoolean())) {
+                    String a = approvalId != null && purchaseApprovals.containsKey(approvalId) ? approvalId : "apr_" + (++seq);
+                    purchaseApprovals.putIfAbsent(a, "PENDING");
+                    pspAsksPurchaseApproval = false;
+                    return Jose.JSON.createObjectNode().put("status", "APPROVAL_REQUIRED").put("approvalId", a)
+                            .put("approvalUrl", "https://agent-psp.difme.local/consent/purchase/" + a);
+                }
+                if (approved) purchaseApprovals.put(approvalId, "USED");
+                m.put("covers", false);
+                String bin = enrolments.values().stream().filter(e -> m.path("cardRef").asText().equals(e.path("card").path("cardRef").asText()))
+                        .map(e -> e.path("card").path("bin").asText()).findFirst().orElse("");
+                ObjectNode r = Jose.JSON.createObjectNode().put("handler_id", "dev.difme.agentpay").put("credentialRef", "cr_" + (++seq));
+                r.putObject("credential").put("type", "network_token").put("token", "4895370000000001").put("exp_month", "12").put("exp_year", "2030")
+                        .put("cryptogram", "TAVV:x").put("eci", "07").put("reference", r.path("credentialRef").asText()).put("issuer_bin", bin);
+                return r;
+            }
+        };
+    }
+
+    private boolean enrolmentsHave(String cardholderId, String cardRef) {
+        return enrolments.values().stream().anyMatch(e -> cardholderId.equals(e.path("cardholderId").asText()) && cardRef.equals(e.path("card").path("cardRef").asText()));
+    }
+
+    @Produces
+    @Singleton
+    Ports.Stores stores() {
+        return new Ports.Stores() {
+            private int seq;
+
+            @Override public synchronized JsonNode checkout(String endpoint, ObjectNode q, String key) {
+                if (storeDown) throw new Ports.Unavailable("store: connection refused");
+                if (!"http://shop.merchant.svc:8080/ucp".equals(endpoint)) throw new Ports.Refused(404, Jose.JSON.createObjectNode());
+                ObjectNode was = checkouts.get(key);
+                if (was != null) return was.path("session").deepCopy();          // replayed per key
+                JsonNode li = q.path("line_items").path(0);
+                Long price = SHOP_PRICES.get(li.path("item").path("id").asText());
+                if (price == null || li.path("quantity").asInt() != 1) throw new Ports.Refused(400, Jose.JSON.createObjectNode().put("error", "unknown item"));
+                String bin = q.path("card_offer").path("issuer_bin").asText("");
+                long d = shopDiscount(bin, price);
+                ObjectNode se = Jose.JSON.createObjectNode().put("id", "cs_" + (++seq)).put("currency", "INR")
+                        .put("status", q.path("shipping_address").path("postal_code").isTextual() ? "ready_for_complete" : "incomplete");
+                se.putObject("merchant").put("name", "DIFME shop");
+                ArrayNode t = se.putArray("totals");
+                t.addObject().put("type", "subtotal").put("amount", price);
+                if (d > 0) t.addObject().put("type", "discount").put("amount", d);
+                t.addObject().put("type", "total").put("amount", price - d + storePriceChange);
+                ObjectNode rec = Jose.JSON.createObjectNode().put("bin", bin).put("discount", d);
+                rec.set("request", q.deepCopy());
+                rec.set("session", se.deepCopy());
+                checkouts.put(key, rec);
+                return se;
+            }
+
+            @Override public synchronized JsonNode complete(String endpoint, String id, ObjectNode pay, String key) {
+                if (storeDown) throw new Ports.Unavailable("store: connection refused");
+                ObjectNode was = completes.get(key);
+                if (was != null) return was.deepCopy();
+                ObjectNode rec = checkouts.values().stream().filter(c -> id.equals(c.path("session").path("id").asText())).findFirst()
+                        .orElseThrow(() -> new Ports.Refused(404, Jose.JSON.createObjectNode()));
+                JsonNode cred = pay.path("payment_data").path("credential");
+                if (rec.path("discount").asLong() > 0 && !rec.path("bin").asText().equals(cred.path("issuer_bin").asText()))
+                    throw new Ports.Refused(409, Jose.JSON.createObjectNode().put("error", "card_offer_mismatch"));
+                if (storeDeclines) throw new Ports.Refused(402, Jose.JSON.createObjectNode().put("error", "declined"));
+                String order = "ord_" + (++seq);
+                storeOrders.add(order);
+                ObjectNode r = Jose.JSON.createObjectNode().put("id", id).put("status", "completed");
+                r.putObject("order").put("id", order).put("payment_id", "pay_" + seq);
+                completes.put(key, r);
+                return r.deepCopy();
+            }
+        };
     }
 
     /** The shopper finished the agent PSP's page: card typed, tokenised, passkey made. */
@@ -269,7 +426,9 @@ public class World {
                 if (!verifies(jws, agent)) reasons.add("bad_signature");
                 if (!id.equals(m.path("open_mandate_id").asText()) || !Jose.digest(open).equals(m.path("open_mandate_digest").asText())) reasons.add("other_mandate");
                 if (revoked.contains(id)) reasons.add("revoked");
-                if (!"exchange:fr01-buy".equals(m.path("counterparty").asText())) reasons.add("counterparty_not_allowed");
+                boolean allowed = false;
+                for (JsonNode c : open.path("policy_constraints").path("allowed_counterparties")) allowed |= c.asText().equals(m.path("counterparty").asText());
+                if (!allowed) reasons.add("counterparty_not_allowed");
                 long amount = m.path("amount_minor").asLong();
                 if (amount > open.path("policy_constraints").path("max_order_minor").asLong()) reasons.add("over_order_cap");
                 if (!confirm("approve", id, Jose.digest(m)).equals(ev)) reasons.add(ev == null ? "approval_required" : "approval_refused");
@@ -333,6 +492,21 @@ public class World {
                 }
             }
 
+            @Override public byte[] webPublicKey() {
+                return web.getPublic().getEncoded();
+            }
+
+            @Override public byte[] signEd25519(byte[] input) {
+                try {
+                    Signature s = Signature.getInstance("Ed25519");
+                    s.initSign(web.getPrivate());
+                    s.update(input);
+                    return s.sign();
+                } catch (GeneralSecurityException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+
             @Override public byte[] subjectDigest(byte[] data) {
                 try {
                     Mac m = Mac.getInstance("HmacSHA256");
@@ -362,6 +536,14 @@ public class World {
             KeyPairGenerator g = KeyPairGenerator.getInstance("EC");
             g.initialize(new ECGenParameterSpec("secp256r1"));
             return g.generateKeyPair();
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    public static KeyPair ed25519() {
+        try {
+            return KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException(e);
         }

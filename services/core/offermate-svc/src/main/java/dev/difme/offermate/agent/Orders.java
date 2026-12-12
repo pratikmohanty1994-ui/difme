@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.difme.offermate.agent.Model.Address;
 import dev.difme.offermate.agent.Model.Artifact;
 import dev.difme.offermate.agent.Model.Attempt;
+import dev.difme.offermate.agent.Model.CardApproval;
 import dev.difme.offermate.agent.Model.DeliverTo;
 import dev.difme.offermate.agent.Model.Evidence;
 import dev.difme.offermate.agent.Model.Hold;
@@ -14,18 +15,22 @@ import dev.difme.offermate.agent.Model.OrderItem;
 import dev.difme.offermate.agent.Model.Proof;
 import dev.difme.offermate.agent.Model.Refund;
 import dev.difme.offermate.agent.Model.Run;
+import dev.difme.offermate.agent.Model.Split;
 import dev.difme.offermate.agent.Model.Verdict;
 import dev.difme.offermate.jose.Jose;
 import dev.difme.offermate.ports.Ports;
+import dev.difme.offermate.store.Store;
 import dev.difme.offermate.store.Store.OrderRow;
 import dev.difme.offermate.store.Work;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.function.Consumer;
 
 /**
- * The shopper's orders on the exchange, from approval to settlement:
+ * The shopper's orders, from approval to settlement. On the exchange:
  * <ol>
  *   <li>HELD: approved; vc-mandate-svc reserves the closed mandate against the allowance (retried if it is down);</li>
  *   <li>BUYING: the exchange executes: the shopper's card hold B, then the winning partner's agent buys with their
@@ -33,12 +38,21 @@ import java.util.function.Consumer;
  *   <li>PLACED, DELIVERED (proof of delivery checked), SETTLED (return window over, A and F paid out);</li>
  *   <li>FAILED (nobody could buy: the hold is voided and the reservation given back), RETURNED (refund breakdown).</li>
  * </ol>
+ * With the shopper's own card: HELD and reserved, then CARD_APPROVAL: the agent asks the agent PSP for a mandate of
+ * one purchase of exactly the approved amount at the store, which the shopper approves on the PSP's page with the
+ * card's passkey; then BUYING: a signed UCP checkout at the store (with the address, and the card's BIN so the
+ * store applies its bank offer), a network-token credential from the PSP for that checkout, and the signed complete;
+ * PLACED with the store's order id. The store, not the exchange, handles delivery and returns.
  * Writes to an order are made by whoever holds its lease (the approving request, the worker, or a read refreshing it).
  */
 public final class Orders {
     static final long REFRESH_MS = 5_000;
+    /** How long the shopper has to approve an own-card payment with the card's passkey. */
+    static final long CARD_APPROVAL_TTL_MS = 15 * 60_000;
     static final int LIST = 50;
-    private static final Set<String> SHOWN = Set.of("HELD", "BUYING", "PLACED", "DELIVERED", "SETTLED", "RETURNED", "FAILED");
+    static final String OWN_CARD = "own-card";
+    private static final Set<String> SHOWN = Set.of("HELD", "CARD_APPROVAL", "BUYING", "PLACED", "DELIVERED", "SETTLED", "RETURNED",
+            "FAILED");
 
     private final Context x;
     private final People people;
@@ -61,21 +75,24 @@ public final class Orders {
     public record Outcome(Kind kind, Problem problem) {}
 
     /** The approved order, kept (unreserved, leased to the caller) before vc-mandate-svc is asked. */
-    Order open(String sub, Run r, long auctionId, String allowanceId, Runs.Pending p, String jws, Proof proof, Address to) {
+    Order open(String sub, Runs.RunDoc d, Runs.Pending p, String jws, Proof proof, Address to) {
+        Run r = d.run;
+        Model.Route route = Runs.chosen(r);
+        boolean own = OWN_CARD.equals(route.kind());
         Order o = new Order();
         o.id = p.closedMandateId();
-        o.auctionId = auctionId;
-        o.route = "exchange";
+        o.auctionId = own ? null : d.auctionId;
+        o.route = route.kind();
         o.product = new OrderItem(r.product.name(), r.product.store(), r.product.kind());
-        Model.Route route = r.routes.stream().filter(t -> t.id().equals(r.chosen)).findFirst().orElseThrow();
         o.bank = route.offer().bank();
         o.state = "HELD";
-        o.split = r.deal.award().split();
+        long list = r.product.listMinor(), pay = route.payAtMostMinor();
+        o.split = own ? new Split(list, route.discountMinor(), pay, 0, 0, pay, route.discountMinor()) : r.deal.award().split();
         o.deliverTo = new DeliverTo(to.name(), to.city(), to.pincode());
         o.createdAtMs = x.now();
         event(o, "HELD", "You approved it on your phone.");
-        Work w = new Work(r.id, allowanceId, o.id, jws, proof.eventJws(), proof.deviceEat(), p.addressId(), p.cardRef(), r.product.store(),
-                o.split.bMinor(), false);
+        Work w = new Work(r.id, d.allowanceId, o.id, jws, proof.eventJws(), proof.deviceEat(), p.addressId(), p.cardRef(), r.product.store(),
+                o.split.bMinor(), false, own ? d.productId : null, null, null);
         try {
             x.store().insertOrder(sub, o.id, x.json(o), w.write(), o.state, x.now());
         } catch (RuntimeException e) {
@@ -166,7 +183,7 @@ public final class Orders {
     /** A placed order's delivery and settlement, from the exchange, at most every REFRESH_MS. */
     private Order refresh(OrderRow row) {
         Order o = x.read(row.doc(), Order.class);
-        if (!"PLACED".equals(o.state) && !"DELIVERED".equals(o.state)) return o;
+        if (!"PLACED".equals(o.state) && !"DELIVERED".equals(o.state) || o.auctionId == null) return o;   // own card: the store delivers
         long now = x.now();
         if (now - row.checkedAt() < REFRESH_MS || !x.store().lease(row.id(), now)) return o;
         try {
@@ -215,6 +232,7 @@ public final class Orders {
         OrderRow row = x.store().order(sub, id).orElseThrow(() -> Problem.notFound("order"));
         Order o = x.read(row.doc(), Order.class);
         if (!"PLACED".equals(o.state)) throw new Problem(409, "Only a placed order can be delivered.");
+        if (o.auctionId == null) throw new Problem(409, "The store delivers this order itself; its delivery isn't simulated here.");
         JsonNode r = x.exchange().simDelivery(o.auctionId);
         if (!r.path("verified").asBoolean(false)) {
             List<String> problems = new ArrayList<>();
@@ -229,6 +247,7 @@ public final class Orders {
     public Order returnOrder(String sub, String id, int fractionBps) {
         if (fractionBps < 1 || fractionBps > 10_000) throw new Problem(422, "Return between 0.01% and all of it.");
         Order current = get(sub, id);
+        if (current.auctionId == null) throw new Problem(409, "Return this order to the store you bought it from.");
         if (!"DELIVERED".equals(current.state)) throw new Problem(409, "Only a delivered order can be returned.");
         if (current.yieldReleaseAtMs != null && x.now() >= current.yieldReleaseAtMs) throw new Problem(409, "The return window is over.");
         OrderRow row = x.store().order(sub, id).orElseThrow();
@@ -286,8 +305,176 @@ public final class Orders {
             reserved = true;
             runDone(row.customer(), w.runId(), row.id());
         }
-        if ("HELD".equals(o.state) || "BUYING".equals(o.state)) buy(row, o, w);
+        boolean buying = "HELD".equals(o.state) || "CARD_APPROVAL".equals(o.state) || "BUYING".equals(o.state);
+        if (buying && OWN_CARD.equals(o.route)) buyOwnCard(row, o, w);
+        else if (buying) buy(row, o, w);
         else if (reserved && !w.released()) giveBack(row.customer(), row.id(), o, w, true);
+    }
+
+    // ---- buying with the shopper's own card ------------------------------------------------------------------------
+
+    private void buyOwnCard(OrderRow row, Order o, Work w) {
+        String sub = row.customer();
+        Model.Store st = x.catalogue().store(o.product.store()).filter(s -> s.ucp() != null).orElse(null);
+        Store.Card card = people.enrolledCards(sub).stream().filter(c -> c.ref().equals(w.cardRef())).findFirst().orElse(null);
+        if ("HELD".equals(o.state)) {
+            if (st == null) { fail(row, o, w, "The store no longer takes orders from your agent."); return; }
+            if (card == null) { fail(row, o, w, "The card was removed before it could pay."); return; }
+            ObjectNode q = Jose.JSON.createObjectNode().put("cardholderId", people.cardholder(sub)).put("cardRef", card.ref()).put("merchant", st.name())
+                    .put("description", "OfferMate: " + o.product.name()).put("limit", major(w.amountMinor())).put("currency", "INR").put("validDays", 1)
+                    .put("maxPurchases", 1).put("autonomous", false);
+            JsonNode m;
+            try {
+                m = x.cardAgent().requestMandate(q);
+            } catch (Ports.Unavailable e) {
+                return;
+            } catch (Ports.Refused e) {
+                fail(row, o, w, "Your card's payment service didn't accept the purchase" + (e.reason().isEmpty() ? "." : ": " + e.reason()));
+                return;
+            }
+            // a crash before this is saved asks for a second mandate next time; the first lapses unapproved within a day
+            String url = m.path("consentUrl").asText("");
+            if (!m.path("mandateId").isTextual() || !consentPage(url)) throw new Ports.Unavailable("agent PSP: no mandate or consent page in its answer");
+            o.cardApproval = new CardApproval(url, x.now() + CARD_APPROVAL_TTL_MS);
+            event(o, "CARD_APPROVAL", "Approve the payment of " + Pricing.rupees(w.amountMinor()) + " with your " + card.bank() + " card's passkey.");
+            save(row, o, w.withCardMandate(m.path("mandateId").asText()), true);
+            x.notify(sub, "Approve the payment for " + o.product.name() + " with your " + card.bank() + " card's passkey.");
+            return;
+        }
+        if ("CARD_APPROVAL".equals(o.state)) {
+            // the shopper approves on the PSP's page: the mandate itself, or (when the PSP asked again) this purchase
+            boolean purchase = w.cardApprovalId() != null;
+            String status;
+            try {
+                status = (purchase ? x.cardAgent().approval(w.cardApprovalId()) : x.cardAgent().mandate(w.cardMandateId())).path("status").asText("");
+            } catch (Ports.Unavailable e) {
+                return;
+            } catch (Ports.Refused e) {
+                fail(row, o, w, "Your card's payment service no longer has this purchase, so nothing was bought.");
+                return;
+            }
+            if ("CANCELLED".equals(status)) {
+                fail(row, o, w, "The payment with your card was cancelled, so nothing was bought.");
+                return;
+            }
+            if (!(purchase ? "APPROVED" : "ACTIVE").equals(status)) {
+                if (o.cardApproval != null && x.now() > o.cardApproval.expiresAtMs()) {
+                    cancelCardMandate(w);
+                    fail(row, o, w, "Your card's approval didn't come in time, so nothing was bought.");
+                }
+                return;
+            }
+            o.cardApproval = null;
+            event(o, "BUYING", "Your card approved the payment. Your agent is buying it now.");
+            save(row, o, w, true);
+        }
+        if (st == null) { cancelCardMandate(w); fail(row, o, w, "The store no longer takes orders from your agent."); return; }
+        if (card == null) { cancelCardMandate(w); fail(row, o, w, "The card was removed before it could pay."); return; }
+        checkout(row, o, w, st, card);
+    }
+
+    /** BUYING: the signed UCP checkout, the PSP's credential for it, the signed complete. Each step is safe to repeat. */
+    private void checkout(OrderRow row, Order o, Work w, Model.Store st, Store.Card card) {
+        Address to;
+        try {
+            to = people.address(row.customer(), w.addressId());
+        } catch (Problem e) {
+            cancelCardMandate(w);
+            fail(row, o, w, "The delivery address was removed before it could be bought.");
+            return;
+        }
+        ObjectNode q = Jose.JSON.createObjectNode();
+        q.putArray("line_items").addObject().put("quantity", 1).putObject("item").put("id", w.productId());
+        ObjectNode ship = q.putObject("shipping_address").put("recipient", to.name());
+        ship.putArray("address_line").add(to.line());
+        ship.put("city", to.city()).put("postal_code", to.pincode()).put("country", "IN").put("phone", "+91" + to.phone());
+        q.putObject("card_offer").put("issuer_bin", card.bin());
+        JsonNode session, cred, done;
+        try {
+            session = x.stores().checkout(st.ucp(), q, "om-co-" + o.id);
+            String problem = checkoutProblem(session, st, w);
+            if (problem != null) {
+                cancelCardMandate(w);
+                fail(row, o, w, problem);
+                return;
+            }
+            cred = x.cardAgent().ucpCredential(w.cardMandateId(), session, w.cardApprovalId());
+            if ("APPROVAL_REQUIRED".equals(cred.path("status").asText())) {
+                String url = cred.path("approvalUrl").asText("");
+                if (!cred.path("approvalId").isTextual() || !approvalPage(url)) throw new Ports.Unavailable("agent PSP: no approval page in its answer");
+                o.cardApproval = new CardApproval(url, x.now() + CARD_APPROVAL_TTL_MS);
+                event(o, "CARD_APPROVAL", "Your card's payment service asks you to approve this payment with the card's passkey once more.");
+                save(row, o, w.withCardApproval(cred.path("approvalId").asText()), true);
+                x.notify(row.customer(), "Approve the payment for " + o.product.name() + " with your " + card.bank() + " card's passkey.");
+                return;
+            }
+            ObjectNode pay = Jose.JSON.createObjectNode();
+            pay.putObject("payment_data").put("handler_id", cred.path("handler_id").asText()).set("credential", cred.path("credential"));
+            done = x.stores().complete(st.ucp(), session.path("id").asText(), pay, "om-pay-" + o.id);
+        } catch (Ports.Unavailable e) {
+            return;                                             // asked again: the store replays a checkout and a payment per key
+        } catch (Ports.Refused e) {
+            cancelCardMandate(w);
+            fail(row, o, w, e.status == 402 ? "Your card declined the payment at " + st.name() + ", so nothing was bought."
+                    : st.name() + " or your card's payment service didn't take the order, so nothing was bought.");
+            return;
+        }
+        if (!"completed".equals(done.path("status").asText()) || !done.path("order").path("id").isTextual()) {
+            cancelCardMandate(w);
+            fail(row, o, w, st.name() + " didn't confirm the order, so nothing was bought.");
+            return;
+        }
+        o.cardApproval = null;
+        o.storeOrderId = done.path("order").path("id").asText();
+        event(o, "PLACED", "Bought at " + st.name() + " with your " + card.bank() + " card ending " + card.last4() + " (order " + o.storeOrderId + "). It ships to you.");
+        save(row, o, w, true);
+        x.notify(row.customer(), "Your agent bought " + o.product.name() + " at " + st.name() + ". It ships to " + o.deliverTo.city() + ".");
+    }
+
+    /** Why the store's checkout isn't the purchase the shopper approved, or null when it is. */
+    private static String checkoutProblem(JsonNode session, Model.Store st, Work w) {
+        if (!session.path("id").isTextual() || !"ready_for_complete".equals(session.path("status").asText()))
+            return st.name() + " couldn't prepare the order, so nothing was bought.";
+        if (!st.name().equals(session.path("merchant").path("name").asText()) || !"INR".equals(session.path("currency").asText()))
+            return "The checkout wasn't " + st.name() + "'s, so your agent didn't pay.";
+        long total = -1;
+        for (JsonNode t : session.path("totals")) if ("total".equals(t.path("type").asText())) total = t.path("amount").asLong(-1);
+        if (total != w.amountMinor())
+            return st.name() + " asked " + Pricing.rupees(Math.max(total, 0)) + ", not the " + Pricing.rupees(w.amountMinor()) + " you approved, so your agent didn't pay.";
+        return null;
+    }
+
+    /** Best effort: the card's mandate is withdrawn when the order fails (it would expire on its own within a day). */
+    private void cancelCardMandate(Work w) {
+        if (w.cardMandateId() == null) return;
+        try {
+            x.cardAgent().cancel(w.cardMandateId());
+        } catch (Ports.Unavailable | Ports.Refused e) {
+            // nothing more to do: a one-purchase mandate for this amount lapses by itself
+        }
+    }
+
+    private static boolean consentPage(String url) {
+        return page(url, "/consent/mandate/");
+    }
+
+    private static boolean approvalPage(String url) {
+        return page(url, "/consent/purchase/");
+    }
+
+    private static boolean page(String url, String prefix) {
+        try {
+            URI u = new URI(url);
+            return ("https".equals(u.getScheme()) || "http".equals(u.getScheme())) && u.getHost() != null && u.getRawPath() != null
+                    && u.getRawPath().startsWith(prefix) && u.getRawQuery() == null && u.getRawFragment() == null;
+        } catch (URISyntaxException e) {
+            return false;
+        }
+    }
+
+    /** Paise as the agent PSP's major units: "4599.00". */
+    static String major(long minor) {
+        return minor / 100 + "." + (minor % 100 < 10 ? "0" : "") + minor % 100;
     }
 
     private void buy(OrderRow row, Order o, Work w) {
@@ -330,6 +517,7 @@ public final class Orders {
     }
 
     private void fail(OrderRow row, Order o, Work w, String note) {
+        o.cardApproval = null;
         event(o, "FAILED", note);
         save(row, o, w, true);
         x.notify(row.customer(), "Your purchase of " + o.product.name() + " didn't go through. " + note);
@@ -374,7 +562,7 @@ public final class Orders {
 
     /** The worker has something to do: reserve or buy it, or give back what a failed or fully returned order reserved. */
     static boolean due(Order o, Work w, boolean reserved) {
-        if ("HELD".equals(o.state) || "BUYING".equals(o.state)) return true;
+        if ("HELD".equals(o.state) || "CARD_APPROVAL".equals(o.state) || "BUYING".equals(o.state)) return true;
         boolean back = "FAILED".equals(o.state) || "RETURNED".equals(o.state) && o.refund != null && o.refund.fractionBps() == 10_000;
         return reserved && !w.released() && back;
     }

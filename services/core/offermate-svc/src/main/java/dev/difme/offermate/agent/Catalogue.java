@@ -101,6 +101,7 @@ public final class Catalogue {
             if (s.name() == null || !WORDS.matcher(s.name()).matches()) p.add("store " + s.id() + ": a name");
             if (s.hosts() == null || s.hosts().isEmpty() || s.hosts().size() > 10) p.add("store " + s.id() + ": 1 to 10 hosts");
             else for (String h : s.hosts()) if (h == null || !HOST.matcher(h).matches() || !hosts.add(h)) p.add("store " + s.id() + ": host " + h + " is not a unique domain name");
+            if (s.ucp() != null && !ucpEndpoint(s.ucp())) p.add("store " + s.id() + ": ucp is the store's UCP REST endpoint, an http(s) URL without query or fragment");
         }
         for (Offer o : c.offers()) {
             if (o == null || o.id() == null || !ID.matcher(o.id()).matches() || !offers.add(o.id())) { p.add("offer id: letters, digits and -, unique"); continue; }
@@ -126,6 +127,22 @@ public final class Catalogue {
         return p;
     }
 
+    static boolean ucpEndpoint(String u) {
+        if (u.length() > 200) return false;
+        try {
+            URI uri = new URI(u);
+            return ("https".equals(uri.getScheme()) || "http".equals(uri.getScheme())) && uri.getHost() != null && uri.getRawUserInfo() == null
+                    && uri.getRawQuery() == null && uri.getRawFragment() == null;
+        } catch (URISyntaxException e) {
+            return false;
+        }
+    }
+
+    /** The store, if the catalogue has it. */
+    public Optional<Store> store(String id) {
+        return get().stores().stream().filter(s -> s.id().equals(id)).findFirst();
+    }
+
     /** The bank that issues cards of this BIN, if the operator named it. */
     public Optional<String> bankOf(String bin) {
         return get().issuers().stream().filter(i -> i.bin().equals(bin)).map(Issuer::bank).findFirst();
@@ -135,7 +152,8 @@ public final class Catalogue {
 
     public sealed interface Understood permits Found, Other, Unknown {}
 
-    public record Found(Item item, String category) implements Understood {}
+    /** A product to buy; {@code productId} is the catalogue's (and its store's) id, null for one from a link. */
+    public record Found(Item item, String category, String productId) implements Understood {}
 
     public record Other(String name) implements Understood {}
 
@@ -144,7 +162,7 @@ public final class Catalogue {
     public Understood product(String id) {
         Product p = get().products().stream().filter(x -> x.id().equals(id)).findFirst()
                 .orElseThrow(() -> new Problem(404, "That product isn't in the catalogue any more."));
-        return new Found(new Item(p.name(), p.store(), p.kind(), p.listMinor(), null), p.category());
+        return new Found(new Item(p.name(), p.store(), p.kind(), p.listMinor(), null), p.category(), p.id());
     }
 
     public Understood link(String link, String title, long listMinor) {
@@ -156,7 +174,7 @@ public final class Catalogue {
         if (t.isEmpty()) t = l.get()[2];
         if (t.isEmpty()) t = "Product from your link";
         if (t.length() > 80) t = t.substring(0, 80);
-        return new Found(new Item(t, l.get()[0], "other", listMinor, l.get()[1]), "Other");
+        return new Found(new Item(t, l.get()[0], "other", listMinor, l.get()[1]), "Other", null);
     }
 
     public Understood text(String text) {
@@ -173,7 +191,7 @@ public final class Catalogue {
             if (score > bestScore) { best = p; bestScore = score; }
         }
         if (best == null) return new Unknown("I couldn't find that in the catalogue. Paste the product's link from the store, with the price you see.");
-        return new Found(new Item(best.name(), best.store(), best.kind(), best.listMinor(), null), best.category());
+        return new Found(new Item(best.name(), best.store(), best.kind(), best.listMinor(), null), best.category(), best.id());
     }
 
     /** {store, url without its fragment, a title from the path} for an https link to a catalogue store's host. */

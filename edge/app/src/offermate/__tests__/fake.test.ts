@@ -164,7 +164,7 @@ describe("the sample service", () => {
     const hdfc = cards.find((x) => x.bank === "HDFC Bank")!;
     const r = await api.ask({ productId: "p1" });
     const best = r.routes.find((x) => x.id === r.recommended)!;
-    expect(best).toMatchObject({ kind: "own-card", card: { ref: hdfc.ref }, payMinor: 64_999_00, saveMinor: 5_000_00 });
+    expect(best).toMatchObject({ kind: "own-card", card: { ref: hdfc.ref }, payAtMostMinor: 64_999_00, saveAtLeastMinor: 5_000_00 });
     expect(r.routes.some((x) => x.kind === "exchange" && x.offer.bank === "ICICI Bank")).toBe(true);
     const chosen = await api.choose(r.id, best.id);
     expect(chosen.state).toBe("APPROVE");
@@ -172,8 +172,16 @@ describe("the sample service", () => {
     const axis = cards.find((x) => x.bank === "Axis Bank")!;
     await expect(api.draftApproval(r.id, a.id, axis.ref)).rejects.toMatchObject({ status: 422 });
     const o = await buy(api, r.id, a.id, hdfc.ref);
-    expect(o).toMatchObject({ state: "BUYING", route: "own-card", split: { yieldMinor: 0, feeMinor: 0, bMinor: 64_999_00 } });
+    expect(o).toMatchObject({ state: "HELD", route: "own-card", split: { yieldMinor: 0, feeMinor: 0, bMinor: 64_999_00 } });
     expect(o.hold).toBeUndefined();
+    c.tick(STEP_MS);
+    expect(await api.order(o.id)).toMatchObject({ state: "CARD_APPROVAL", cardApproval: { url: "sample:card-approval" } });
+    c.tick(2 * STEP_MS);
+    const placed = await api.order(o.id);
+    expect(placed.state).toBe("PLACED");
+    expect(placed.cardApproval).toBeUndefined();
+    expect(placed.storeOrderId).toMatch(/^ord_/);
+    await expect(api.returnOrder(o.id, 10_000)).rejects.toMatchObject({ status: 409 });
   });
 
   it("lets a verified partner's agent win inside the mandate and its rules, at most three a day", async () => {

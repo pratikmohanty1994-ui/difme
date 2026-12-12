@@ -9,12 +9,17 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.security.PublicKey;
+import java.security.SecureRandom;
 import java.security.cert.CertificateException;
 import java.security.cert.CertificateFactory;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.Map;
+import java.util.function.Supplier;
 
 /** The HTTP clients of the ports: JSON in and out, a deadline on every call, the mesh supplying the caller identity. */
 public final class Clients {
@@ -32,12 +37,24 @@ public final class Clients {
             this(base, name, null);
         }
 
+        Service as(String token) {
+            return new Service(base, name, token);
+        }
+
         JsonNode call(String method, String path, JsonNode body, String idempotencyKey, Duration timeout, int... ok) {
-            HttpRequest.Builder b = HttpRequest.newBuilder(URI.create(base + path)).timeout(timeout).header("Accept", "application/json");
+            return call(method, path, body, idempotencyKey, null, timeout, ok);
+        }
+
+        /** {@code sign}: headers that sign the request, from its method, URI and body bytes (none: unsigned). */
+        JsonNode call(String method, String path, JsonNode body, String idempotencyKey, Signer sign, Duration timeout, int... ok) {
+            URI uri = URI.create(base + path);
+            byte[] bytes = body == null ? null : body.toString().getBytes(StandardCharsets.UTF_8);
+            HttpRequest.Builder b = HttpRequest.newBuilder(uri).timeout(timeout).header("Accept", "application/json");
             if (body != null) b.header("Content-Type", "application/json");
             if (idempotencyKey != null) b.header("Idempotency-Key", idempotencyKey);
             if (bearer != null) b.header("Authorization", "Bearer " + bearer);
-            b.method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body.toString()));
+            if (sign != null) sign.headers(method, uri, bytes).forEach(b::header);
+            b.method(method, bytes == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofByteArray(bytes));
             HttpResponse<String> r;
             try {
                 r = HTTP.send(b.build(), HttpResponse.BodyHandlers.ofString());
@@ -63,7 +80,13 @@ public final class Clients {
         }
     }
 
+    interface Signer {
+        Map<String, String> headers(String method, URI uri, byte[] body);
+    }
+
     private static final Duration FAST = Duration.ofSeconds(5);
+    /** A store's complete charges the card (an authorisation through its PSP and the network). */
+    private static final Duration CHARGE = Duration.ofSeconds(30);
     /** Buying runs the partners' failover (each a card authorisation): the exchange may take this long to answer. */
     private static final Duration EXECUTE = Duration.ofSeconds(90);
 
@@ -123,8 +146,117 @@ public final class Clients {
         };
     }
 
+    /**
+     * The agent PSP's agent API under this agent's key: {@code agentKey} when one is configured (a Secret), otherwise
+     * registered on first use with the owner token, and again if the PSP no longer knows the key (its state is in
+     * memory, so a restart forgets agents).
+     */
+    public static Ports.CardAgent cardAgent(String base, String agentId, String agentKey, String ownerToken) {
+        Service psp = new Service(base, "agent PSP");
+        boolean fixed = !agentKey.isBlank();
+        if (fixed && agentId.isBlank()) throw new IllegalArgumentException("an agent PSP key needs its agent id");
+        return new Ports.CardAgent() {
+            private volatile String id = fixed ? agentId : null;
+            private volatile Service as = fixed ? psp.as(agentKey) : null;
+
+            private synchronized Service register(Service stale) {
+                if (as != null && as != stale) return as;
+                if (fixed) throw new Ports.Unavailable("agent PSP: it refused OfferMate's configured agent key");
+                JsonNode r = psp.as(ownerToken.isBlank() ? null : ownerToken).call("POST", "/v1/agents",
+                        Jose.JSON.createObjectNode().put("name", "OfferMate"), null, FAST, 201);
+                if (!r.path("agentId").isTextual() || !r.path("apiKey").isTextual()) throw new Ports.Unavailable("agent PSP: no agent key in its answer");
+                id = r.path("agentId").asText();
+                return as = psp.as(r.path("apiKey").asText());
+            }
+
+            private JsonNode call(String method, String path, JsonNode body, int... ok) {
+                Service s = as != null ? as : register(null);
+                try {
+                    return s.call(method, path, body, null, FAST, ok);
+                } catch (Ports.Refused e) {
+                    if (e.status != 401) throw e;
+                    return register(s).call(method, path, body, null, FAST, ok);
+                }
+            }
+
+            @Override public String agentId() {
+                if (id == null) register(null);
+                return id;
+            }
+            @Override public JsonNode requestMandate(ObjectNode q) { return call("POST", "/v1/mandates", q, 201); }
+            @Override public JsonNode mandate(String m) { return call("GET", "/v1/mandates/" + m, null, 200); }
+            @Override public void cancel(String m) { call("DELETE", "/v1/mandates/" + m, null, 200); }
+            @Override public JsonNode approval(String a) { return call("GET", "/v1/approvals/" + a, null, 200); }
+            @Override public JsonNode ucpCredential(String m, JsonNode checkout, String approvalId) {
+                ObjectNode b = Jose.JSON.createObjectNode();
+                b.set("checkout", checkout);
+                if (approvalId != null) b.put("approvalId", approvalId);
+                return call("POST", "/v1/mandates/" + m + "/ucp-credential", b, 200, 202);
+            }
+        };
+    }
+
+    /**
+     * Stores over UCP, each request signed with the agent's web key (WebBotAuth). The key is filed in the card
+     * network's agent registry under the agent's id before the first request, and again when a store does not know it
+     * (the simulated network keeps its registry in memory).
+     */
+    public static Ports.Stores stores(Ports.Keys keys, String networkBase, Supplier<String> agentId) {
+        Service network = new Service(networkBase, "card network");
+        SecureRandom random = new SecureRandom();
+        return new Ports.Stores() {
+            private volatile boolean registered;
+
+            private synchronized void register() {
+                byte[] spki = keys.webPublicKey();
+                String kid = WebBotAuth.thumbprint(raw(spki));
+                network.call("POST", "/vars/v1/agents", Jose.JSON.createObjectNode().put("agentId", agentId.get()).put("keyId", "web-" + kid.substring(0, 8))
+                        .put("alg", "Ed25519").put("publicKey", Base64.getEncoder().encodeToString(spki)), null, FAST, 200, 201);
+                registered = true;
+            }
+
+            private JsonNode signed(String endpoint, String method, String path, JsonNode body, String idem, Duration timeout, int... ok) {
+                if (!registered) register();
+                Service store = new Service(endpoint, "store");
+                Signer sign = (m, uri, bytes) -> {
+                    byte[] n = new byte[16];
+                    random.nextBytes(n);
+                    return WebBotAuth.headers(m, uri, bytes, raw(keys.webPublicKey()), keys::signEd25519, System.currentTimeMillis() / 1000,
+                            Base64.getUrlEncoder().withoutPadding().encodeToString(n));
+                };
+                try {
+                    return store.call(method, path, body, idem, sign, timeout, ok);
+                } catch (Ports.Refused e) {
+                    if (e.status != 401 || !"agent_key_unknown".equals(e.body == null ? null : e.body.path("error").path("code").asText(null))) throw e;
+                    register();
+                    try {
+                        return store.call(method, path, body, idem, sign, timeout, ok);
+                    } catch (Ports.Refused again) {
+                        if (again.status == 401) throw new Ports.Unavailable("store: it doesn't know the agent's key yet");
+                        throw again;
+                    }
+                }
+            }
+
+            @Override public JsonNode checkout(String endpoint, ObjectNode session, String idem) {
+                return signed(endpoint, "POST", "/checkout-sessions", session, idem, FAST, 201);
+            }
+            @Override public JsonNode complete(String endpoint, String id, ObjectNode payment, String idem) {
+                return signed(endpoint, "POST", "/checkout-sessions/" + id + "/complete", payment, idem, CHARGE, 200);
+            }
+        };
+    }
+
+    /** The 32-byte Ed25519 key in a SubjectPublicKeyInfo (RFC 8410: a fixed 12-byte prefix). */
+    static byte[] raw(byte[] spki) {
+        byte[] prefix = HexFormat.of().parseHex("302a300506032b6570032100");
+        if (spki.length != 44 || !Arrays.equals(spki, 0, 12, prefix, 0, 12))
+            throw new Ports.Unavailable("security module: the web key is not an Ed25519 key");
+        return Arrays.copyOfRange(spki, 12, 44);
+    }
+
     /** The security module's keyed operations (services/hsm): signatures, AES-GCM and HMAC by key label. */
-    public static Ports.Keys keys(String base, String agentLabel, String addressLabel, String subjectLabel) {
+    public static Ports.Keys keys(String base, String agentLabel, String webLabel, String addressLabel, String subjectLabel) {
         Service s = new Service(base, "security module");
         HexFormat hex = HexFormat.of();
         return new Ports.Keys() {
@@ -157,6 +289,25 @@ public final class Clients {
 
             @Override public byte[] subjectDigest(byte[] data) {
                 return field(s.call("POST", "/v1/hmac", body(subjectLabel, "data", data, null), null, FAST, 200), "mac");
+            }
+
+            private volatile byte[] webKey;
+
+            @Override public byte[] webPublicKey() {
+                byte[] k = webKey;
+                if (k != null) return k.clone();
+                String x5c = s.call("GET", "/v1/certs/" + webLabel, null, null, FAST, 200).path("x5c").asText();
+                try {
+                    PublicKey pk = CertificateFactory.getInstance("X.509").generateCertificate(new ByteArrayInputStream(Base64.getMimeDecoder().decode(x5c))).getPublicKey();
+                    webKey = k = pk.getEncoded();
+                    return k.clone();
+                } catch (CertificateException | IllegalArgumentException e) {
+                    throw new Ports.Unavailable("security module: unreadable certificate for " + webLabel);
+                }
+            }
+
+            @Override public byte[] signEd25519(byte[] input) {
+                return field(s.call("POST", "/v1/sign/ed25519", body(webLabel, "data", input, null), null, FAST, 200), "signature");
             }
 
             private ObjectNode body(String key, String field, byte[] value, byte[] aad) {

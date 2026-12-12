@@ -36,7 +36,11 @@ public class Wiring {
     @ConfigProperty(name = "difme.offermate.hsm-url") String hsmUrl;
     @ConfigProperty(name = "difme.offermate.agent-psp-url") String agentPspUrl;
     @ConfigProperty(name = "difme.offermate.agent-psp-token") Optional<String> agentPspToken;
+    @ConfigProperty(name = "difme.offermate.agent-psp-agent-id") Optional<String> agentPspAgentId;
+    @ConfigProperty(name = "difme.offermate.agent-psp-agent-key") Optional<String> agentPspAgentKey;
+    @ConfigProperty(name = "difme.offermate.network-url") String networkUrl;
     @ConfigProperty(name = "difme.offermate.keys.agent") String agentKey;
+    @ConfigProperty(name = "difme.offermate.keys.web") String webKey;
     @ConfigProperty(name = "difme.offermate.keys.address") String addressKey;
     @ConfigProperty(name = "difme.offermate.keys.subject") String subjectKey;
     @ConfigProperty(name = "difme.offermate.platform-did") String platformDid;
@@ -87,7 +91,7 @@ public class Wiring {
     @Singleton
     @DefaultBean
     Ports.Keys keys() {
-        return Clients.keys(hsmUrl, agentKey, addressKey, subjectKey);
+        return Clients.keys(hsmUrl, agentKey, webKey, addressKey, subjectKey);
     }
 
     @Produces
@@ -95,6 +99,20 @@ public class Wiring {
     @DefaultBean
     Ports.AgentPsp agentPsp() {
         return Clients.agentPsp(agentPspUrl, agentPspToken.orElse(""));
+    }
+
+    @Produces
+    @Singleton
+    @DefaultBean
+    Ports.CardAgent cardAgent() {
+        return Clients.cardAgent(agentPspUrl, agentPspAgentId.orElse(""), agentPspAgentKey.orElse(""), agentPspToken.orElse(""));
+    }
+
+    @Produces
+    @Singleton
+    @DefaultBean
+    Ports.Stores stores(Ports.Keys keys, Ports.CardAgent cardAgent) {
+        return Clients.stores(keys, networkUrl, cardAgent::agentId);
     }
 
     @Produces
@@ -112,8 +130,8 @@ public class Wiring {
     @Produces
     @Singleton
     Context context(Store store, Catalogue catalogue, Ports.FrontDoor frontDoor, Ports.Exchange exchange, Ports.Mandates mandates, Ports.Keys keys,
-                    Ports.AgentPsp agentPsp, LongSupplier clock) {
-        return new Context(store, catalogue, frontDoor, exchange, mandates, keys, agentPsp,
+                    Ports.AgentPsp agentPsp, Ports.CardAgent cardAgent, Ports.Stores stores, LongSupplier clock) {
+        return new Context(store, catalogue, frontDoor, exchange, mandates, keys, agentPsp, cardAgent, stores,
                 new Context.Config(platformDid, statusUri, statusSize, agentWorkload, devCluster), clock);
     }
 

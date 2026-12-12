@@ -6,13 +6,16 @@
 // Settlement identity (verticals/fr01-buy/vertical.yaml): A = P − d·P (the partner's card pays the store),
 // B = A + Y + F (the shopper pays, held as a card pre-authorisation), S = P − B (the shopper saves), payout = A + Y.
 
-export type StoreId = "amazon" | "flipkart" | "myntra" | "meesho";
+/** A store id from the operator catalogue (the sample one has amazon, flipkart, myntra, meesho and difme-shop). */
+export type StoreId = string;
 
 export interface Store {
   id: StoreId;
   name: string;
   /** Product links are recognised against these hosts only. */
   hosts: string[];
+  /** The store's UCP endpoint: the agent can buy there with the shopper's own card. */
+  ucp?: string;
 }
 
 /** A card offer a store runs with a bank: pct off, at most capMinor, on orders of at least minOrderMinor. */
@@ -66,9 +69,18 @@ export interface AgentStep {
 }
 
 /** A way to buy, with what it costs the shopper. The agent recommends one; the shopper picks. */
-export type Route =
-  | { kind: "own-card"; id: string; offer: Offer; card: CardRef; payMinor: number; saveMinor: number }
-  | { kind: "exchange"; id: string; offer: Offer; discountMinor: number; feeMinor: number; maxYieldMinor: number; payAtMostMinor: number; saveAtLeastMinor: number };
+export interface Route {
+  kind: "exchange" | "own-card";
+  id: string;
+  offer: Offer;
+  discountMinor: number;
+  feeMinor: number;
+  maxYieldMinor: number;
+  payAtMostMinor: number;
+  saveAtLeastMinor: number;
+  /** own-card: the shopper's enrolled card the offer needs. */
+  card?: CardRef;
+}
 
 /** A buying partner's bid in the batch auction (score = price, reputation and latency, the pack's weights). */
 export interface Bid {
@@ -176,7 +188,8 @@ export interface AllowanceDraft {
 // ── Orders ───────────────────────────────────────────────────────────────────────────────────────────────────────
 
 export type OrderState =
-  | "HELD" // the shopper's card pre-authorisation holds B
+  | "HELD" // exchange: the shopper's card pre-authorisation holds B; own card: the agent is asking for a one-purchase mandate
+  | "CARD_APPROVAL" // own card: waiting for the shopper's passkey on the card's agent payment page
   | "BUYING" // the winning partner's agent is buying (failover to backups if declined)
   | "PLACED" // bought from the store in the partner's name, shipping to the shopper
   | "DELIVERED" // proof of delivery verified; the return window runs
@@ -227,11 +240,15 @@ export interface Order {
   deliverTo: { name: string; city: string; pincode: string };
   yieldReleaseAtMs?: number;
   refund?: Refund;
+  /** own card, CARD_APPROVAL: the page where the shopper approves with the card's passkey. */
+  cardApproval?: { url: string; expiresAtMs: number };
+  /** own card: the store's order id, once placed. */
+  storeOrderId?: string;
   events: OrderEvent[];
   createdAtMs: number;
 }
 
-export const ACTIVE: ReadonlySet<OrderState> = new Set(["HELD", "BUYING", "PLACED", "DELIVERED"]);
+export const ACTIVE: ReadonlySet<OrderState> = new Set(["HELD", "CARD_APPROVAL", "BUYING", "PLACED", "DELIVERED"]);
 
 /** The signed proof chain of an order (exchange evidence): every step hashed and linked, sealed, witnessed. */
 export interface Evidence {

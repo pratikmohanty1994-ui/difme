@@ -32,9 +32,10 @@ public final class Allowances {
 
     /** What the shopper reads before setting an allowance up; its digest is in the mandate they sign. */
     public static final String TERMS = """
-            OfferMate's shopping agent may look for bank-offer deals and prepare purchases for you on the DIFME exchange, \
-            within the limits you set here. It never pays on its own: every purchase waits for your approval on this phone. \
-            Your address goes only to the partner whose card buys the item, when you approve it. You can revoke this at any time.""";
+            OfferMate's shopping agent may look for bank-offer deals and prepare purchases for you, on the DIFME exchange or \
+            at a store with your own enrolled card, within the limits you set here. It never pays on its own: every purchase \
+            waits for your approval on this phone, and a purchase with your own card also for your card's passkey. Your address \
+            goes only to whoever buys the item (the partner, or the store), when you approve it. You can revoke this at any time.""";
 
     private final Context x;
 
@@ -96,7 +97,7 @@ public final class Allowances {
         ObjectNode pc = m.putObject("policy_constraints");
         pc.put("currency", "INR").put("max_order_minor", in.perOrderMaxMinor()).put("cap_minor", Math.multiplyExact(in.monthlyMaxMinor(), periods))
                 .put("monthly_cap_minor", in.monthlyMaxMinor());
-        pc.putArray("allowed_counterparties").add(Context.COUNTERPARTY);
+        pc.putArray("allowed_counterparties").add(Context.COUNTERPARTY).add(Context.OWN_CARD);
         m.putObject("disclosure_hashes").put("offermate-terms", Jose.b64(Jose.sha256(TERMS.getBytes(StandardCharsets.UTF_8))));
         m.putArray("step_up_triggers").add("passkey");
         m.put("iat", iat).put("exp", exp);

@@ -33,8 +33,9 @@ public final class Ports {
     }
 
     /**
-     * The entity's security module (emulated TEE): the agent's ES256 key, the AES-GCM key addresses are sealed with,
-     * and the HMAC key for subject digests. No key leaves it; this service only sees signatures, ciphertexts and MACs.
+     * The entity's security module (emulated TEE): the agent's ES256 key, its Ed25519 web key (request signatures at
+     * stores), the AES-GCM key addresses are sealed with, and the HMAC key for subject digests. No key leaves it; this
+     * service only sees public keys, signatures, ciphertexts and MACs.
      */
     public interface Keys {
         /** The agent key's public JWK (the open mandate's cnf and agent principal). */
@@ -49,6 +50,12 @@ public final class Ports {
 
         /** HMAC-SHA256 under the subject key: a salted digest that names a person without revealing who. */
         byte[] subjectDigest(byte[] data);
+
+        /** The web key's public half as SubjectPublicKeyInfo DER (what the card network's agent registry files). */
+        byte[] webPublicKey();
+
+        /** Ed25519 under the web key: the 64-byte signature. */
+        byte[] signEd25519(byte[] input);
     }
 
     /** spec-compiler's front door (ADR-038): {@code POST /v1/intents}. */
@@ -99,5 +106,40 @@ public final class Ports {
 
         /** The page's state and, once added, its card: {cardRef, bin, last4, network, passkey}. */
         JsonNode enrolment(String enrolmentId);
+    }
+
+    /**
+     * The agent's own side of the agent PSP (its agent API key): mandates on a shopper's enrolled card, each approved
+     * by the shopper with the card's passkey on the PSP's page, and UCP credentials under them (dev.difme.agentpay).
+     */
+    public interface CardAgent {
+        /** The agent's id at the PSP, which is also its id in the card network's agent registry. */
+        String agentId();
+
+        /** A mandate awaiting the cardholder's approval: {mandateId, status, consentUrl, …}. */
+        JsonNode requestMandate(ObjectNode request);
+
+        /** {mandateId, status (PENDING_APPROVAL, ACTIVE, STEP_UP_REQUIRED, CANCELLED), …}. */
+        JsonNode mandate(String mandateId);
+
+        void cancel(String mandateId);
+
+        /** A purchase approval the PSP asked of the cardholder: {approvalId, status (PENDING, APPROVED, USED), …}. */
+        JsonNode approval(String approvalId);
+
+        /**
+         * A credential for this checkout: {handler_id, credential, credentialRef}; or, when the cardholder must approve
+         * this purchase first, {status: APPROVAL_REQUIRED, approvalId, approvalUrl}. Both are answers.
+         */
+        JsonNode ucpCredential(String mandateId, JsonNode checkout, String approvalId);
+    }
+
+    /** Stores the agent buys at over UCP (dev.ucp.shopping), every request signed with its web key (WebBotAuth). */
+    public interface Stores {
+        /** A checkout session at the store's UCP endpoint: {id, status, totals, merchant, …}. */
+        JsonNode checkout(String endpoint, ObjectNode session, String idempotencyKey);
+
+        /** Pays and completes it: {status: completed, order: {id}}; {@link Refused} 402 when the payment is declined. */
+        JsonNode complete(String endpoint, String checkoutId, ObjectNode payment, String idempotencyKey);
     }
 }

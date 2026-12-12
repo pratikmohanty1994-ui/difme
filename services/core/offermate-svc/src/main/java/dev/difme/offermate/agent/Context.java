@@ -9,7 +9,7 @@ import java.util.function.LongSupplier;
 
 /** What every part of the agent works with: the store, the catalogue, the ports, the settings and the clock. */
 public record Context(Store store, Catalogue catalogue, Ports.FrontDoor frontDoor, Ports.Exchange exchange, Ports.Mandates mandates,
-                      Ports.Keys keys, Ports.AgentPsp agentPsp, Config cfg, LongSupplier clock) {
+                      Ports.Keys keys, Ports.AgentPsp agentPsp, Ports.CardAgent cardAgent, Ports.Stores stores, Config cfg, LongSupplier clock) {
 
     /**
      * platformDid, statusUri, statusSize: vc-mandate-svc's platform principal and the status list open mandates name.
@@ -18,8 +18,10 @@ public record Context(Store store, Catalogue catalogue, Ports.FrontDoor frontDoo
     public record Config(String platformDid, String statusUri, int statusSize, String agentWorkload, boolean devCluster) {}
 
     public static final String PACK = "fr01-buy";
-    /** The counterparty of every closed mandate: the FR-01 exchange, which holds the money in escrow. */
+    /** The counterparty of an exchange purchase's closed mandate: the FR-01 exchange, which holds the money in escrow. */
     public static final String COUNTERPARTY = "exchange:fr01-buy";
+    /** The counterparty of a closed mandate the agent pays with the shopper's own card: a UCP store, through the agent PSP. */
+    public static final String OWN_CARD = "store:ucp";
     public static final String PURCHASE = "https://schemas.difme.local/difme.action.purchase.v1.json";
 
     public long now() {

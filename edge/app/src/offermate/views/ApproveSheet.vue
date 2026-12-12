@@ -26,12 +26,12 @@ const route = computed(() => props.run.routes.find((r) => r.id === props.run.cho
 const exchange = computed(() => route.value.kind === "exchange");
 const amount = computed(() => {
   const r = route.value;
-  return r.kind === "own-card" ? r.payMinor : props.run.deal?.award?.split.bMinor ?? r.payAtMostMinor;
+  return r.kind === "own-card" ? r.payAtMostMinor : props.run.deal?.award?.split.bMinor ?? r.payAtMostMinor;
 });
 const winner = computed(() => props.run.deal?.award?.winner.nodeRef);
 const usable = computed(() => {
   const r = route.value;
-  return r.kind === "own-card" ? (cards.value ?? []).filter((c) => c.ref === r.card.ref) : cards.value ?? [];
+  return r.kind === "own-card" ? (cards.value ?? []).filter((c) => c.ref === r.card?.ref) : cards.value ?? [];
 });
 const allowance = computed(() => app.allowance.value);
 const monthLeft = computed(() => (allowance.value ? allowance.value.monthlyMaxMinor - allowance.value.spentMinor : 0));

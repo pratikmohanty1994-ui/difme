@@ -14,7 +14,12 @@ public final class Model {
 
     // ---- the operator's catalogue ----------------------------------------------------------------------------------
 
-    public record Store(String id, String name, List<String> hosts) {}
+    /**
+     * A store. {@code ucp}: its UCP shopping endpoint (the REST endpoint its /.well-known/ucp names), when the agent
+     * can buy there itself with the shopper's own card; its name is then the merchant name its checkouts carry.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Store(String id, String name, List<String> hosts, String ucp) {}
 
     /** A card offer a store runs with a bank: pct off, at most capMinor, on orders of at least minOrderMinor. */
     public record Offer(String id, String store, String bank, int pct, long capMinor, long minOrderMinor) {}
@@ -38,9 +43,14 @@ public final class Model {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Step(String id, String service, String title, String detail, boolean ok, long atMs, List<List<String>> facts) {}
 
-    /** The exchange route: partners holding the offer's card bid at most maxYieldMinor, so the shopper pays at most payAtMostMinor. */
+    /**
+     * A way to buy. "exchange": partners holding the offer's card bid at most maxYieldMinor, so the shopper pays at most
+     * payAtMostMinor. "own-card": the agent buys at the store with the shopper's own {@code card} (enrolled in the
+     * agent PSP), which the offer is for: the shopper pays the store's discounted price, with no fee and no yield.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Route(String kind, String id, Offer offer, long discountMinor, long feeMinor, long maxYieldMinor, long payAtMostMinor,
-                        long saveAtLeastMinor) {}
+                        long saveAtLeastMinor, CardRef card) {}
 
     public record Bid(int nodeRef, long askMinor, double score, String tier) {}
 
@@ -95,6 +105,9 @@ public final class Model {
 
     public record DeliverTo(String name, String city, String pincode) {}
 
+    /** The card's own approval an own-card order waits for: the agent PSP's page, where the shopper uses the card's passkey. */
+    public record CardApproval(String url, long expiresAtMs) {}
+
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public static final class Order {
         public String id;
@@ -111,6 +124,8 @@ public final class Model {
         public DeliverTo deliverTo;
         public Long yieldReleaseAtMs;
         public Refund refund;
+        public CardApproval cardApproval;
+        public String storeOrderId;
         public List<OrderEvent> events = new ArrayList<>();
         public long createdAtMs;
     }

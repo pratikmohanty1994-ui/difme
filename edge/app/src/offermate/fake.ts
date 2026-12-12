@@ -216,15 +216,14 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     for (const c of mine) {
       const o = bestOffer(offers.filter((x) => x.bank === c.bank), p.listMinor)!;
       const d = discount(o, p.listMinor);
-      routes.push({ kind: "own-card", id: id("rt"), offer: o, card: c, payMinor: p.listMinor - d, saveMinor: d });
+      routes.push({ kind: "own-card", id: id("rt"), offer: o, card: c, discountMinor: d, feeMinor: 0, maxYieldMinor: 0, payAtMostMinor: p.listMinor - d, saveAtLeastMinor: d });
     }
     run.steps.push(step("Agent PSP", mine.length ? `Your ${mine.map((c) => c.bank).join(", ")} card can take an offer` : "None of your cards has these offers",
       mine.length ? "Your agent can pay with your own card through a network credential, after your passkey." : "Buying partners who hold these cards can buy it for you."));
     const best = bestOffer(offers.filter((o) => !mine.some((c) => c.bank === o.bank)), p.listMinor);
     const bounds = best && exchangeBounds(best, p.listMinor);
     if (best && bounds) routes.push({ kind: "exchange", id: id("rt"), offer: best, ...bounds });
-    const cost = (rt: Route) => (rt.kind === "own-card" ? rt.payMinor : rt.payAtMostMinor);
-    const within = routes.filter((rt) => cost(rt) <= allow.perOrderMaxMinor);
+    const within = routes.filter((rt) => rt.payAtMostMinor <= allow.perOrderMaxMinor);
     run.steps.push(step("Mandates", within.length ? "Within your agent's allowance" : "Over your agent's allowance",
       `Your agent may spend up to ${rupees(allow.perOrderMaxMinor)} an order.`, [["Allowance", allow.mandateId]], within.length > 0));
     if (!within.length) {
@@ -232,14 +231,14 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       run.note = `This costs more than your agent may spend on one order (${rupees(allow.perOrderMaxMinor)}). Raise the allowance to go ahead.`;
       return;
     }
-    within.sort((x, y) => cost(x) - cost(y));
+    within.sort((x, y) => x.payAtMostMinor - y.payAtMostMinor || (x.kind === "own-card" ? -1 : 0) - (y.kind === "own-card" ? -1 : 0));
     run.routes = within;
     run.recommended = within[0].id;
     run.state = "CHOOSE";
   }
 
   /** The 50 ms batch auction at the sample exchange: partners holding the offer's card bid a yield. */
-  function auction(run: Run, rt: Extract<Route, { kind: "exchange" }>): Deal {
+  function auction(run: Run, rt: Route): Deal {
     const bids: Bid[] = PARTNERS.map((pt) => {
       const ask = Math.max(100, Math.round((rt.maxYieldMinor * pt.askShare) / 100) * 100);
       const score = WEIGHTS.price * (1 - ask / rt.maxYieldMinor) + WEIGHTS.reputation * pt.reputation + WEIGHTS.latency * (1 - pt.latencyMs / 50);
@@ -281,7 +280,14 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     for (const o of orders) {
       for (;;) {
         const due = o.events[o.events.length - 1].atMs + STEP_MS;
-        if (o.state === "HELD" && now() >= due) {
+        if (o.state === "HELD" && o.route === "own-card" && now() >= due) {
+          o.cardApproval = { url: "sample:card-approval", expiresAtMs: due + 15 * 60_000 };
+          move(o, "CARD_APPROVAL", `Your ${o.bank} card's agent payment page is waiting for your passkey`, due);
+        } else if (o.state === "CARD_APPROVAL" && now() >= due) {
+          // the sample stands in for the shopper approving on the card's page
+          delete o.cardApproval;
+          move(o, "BUYING", `Approved with your passkey; your agent is checking out at ${storeName(o.product.store)}`, due);
+        } else if (o.state === "HELD" && now() >= due) {
           move(o, "BUYING", `Partner #${o.attempts[0].nodeRef}'s agent is buying it with its own ${o.bank} card`, due);
         } else if (o.state === "BUYING" && now() >= due) {
           if (o.route === "exchange") {
@@ -293,6 +299,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
               o.events.push({ state: "BUYING", atMs: due, note: `Partner #${declined.nodeRef}'s card was declined (${declined.responseCode}); partner #${ok.nodeRef} took over and #${declined.nodeRef} lost ${rupees(o.slashedMinor)} of its deposit` });
             }
           }
+          if (o.route === "own-card") o.storeOrderId = `ord_${o.id.slice(-8)}`;
           move(o, "PLACED", o.route === "exchange" ? `Bought on ${storeName(o.product.store)} by partner #${o.boughtBy}, shipping to you` : `Your agent bought it on ${storeName(o.product.store)} with your ${o.bank} card`, due);
           notify(`Your ${o.product.name} has been ordered.`, due);
         } else if (o.state === "DELIVERED" && o.yieldReleaseAtMs && now() >= o.yieldReleaseAtMs) {
@@ -441,8 +448,8 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       if (!rt) throw new ApiError(404, "That option isn't available any more.");
       run.chosen = rt.id;
       if (rt.kind === "own-card") {
-        run.steps.push(step("Agent PSP", `Ready to pay with your ${rt.card.bank} card`, `A network credential for ${rupees(rt.payMinor)}, once you approve with your passkey.`,
-          [["Card", `${rt.card.network} •• ${rt.card.last4}`]]));
+        run.steps.push(step("Agent PSP", `Ready to pay with your ${rt.card!.bank} card`, `A one-purchase card mandate for ${rupees(rt.payAtMostMinor)}, once you approve with your passkey.`,
+          [["Card", `${rt.card!.network} •• ${rt.card!.last4}`]]));
         run.state = "APPROVE";
       } else {
         auctionsAt.set(run.id, now());
@@ -460,8 +467,8 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       if (!addresses.some((a) => a.id === addressId)) throw new ApiError(422, "Choose where it should be delivered.");
       if (!cards.some((c) => c.ref === cardRef)) throw new ApiError(422, "Choose a card for the payment.");
       const rt = run.routes.find((x) => x.id === run.chosen)!;
-      if (rt.kind === "own-card" && rt.card.ref !== cardRef) throw new ApiError(422, `This offer needs your ${rt.card.bank} card.`);
-      const split = rt.kind === "exchange" ? run.deal!.award!.split : splitOf(run.product!.listMinor, rt.saveMinor, 0, 0);
+      if (rt.kind === "own-card" && rt.card!.ref !== cardRef) throw new ApiError(422, `This offer needs your ${rt.card!.bank} card.`);
+      const split = rt.kind === "exchange" ? run.deal!.award!.split : splitOf(run.product!.listMinor, rt.discountMinor, 0, 0);
       const allow = activeAllowance();
       if (!allow) throw new ApiError(403, "Your agent's allowance has ended. Set a new one in Account.");
       if (split.bMinor > allow.perOrderMaxMinor || allow.spentMinor + split.bMinor > allow.monthlyMaxMinor) throw new ApiError(403, "This would go over your agent's allowance.");
@@ -484,7 +491,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       const card = cards.find((c) => c.ref === prep.cardRef);
       if (!addr || !card) throw new ApiError(409, "Your address or card changed. Please approve again.");
       const rt = run.routes.find((x) => x.id === run.chosen)!;
-      const split = rt.kind === "exchange" ? run.deal!.award!.split : splitOf(run.product!.listMinor, rt.saveMinor, 0, 0);
+      const split = rt.kind === "exchange" ? run.deal!.award!.split : splitOf(run.product!.listMinor, rt.discountMinor, 0, 0);
       if (split.bMinor > allow.perOrderMaxMinor || allow.spentMinor + split.bMinor > allow.monthlyMaxMinor) throw new ApiError(403, "This would go over your agent's allowance.");
       allow.spentMinor += split.bMinor;
       run.steps.push(step("Mandates", "Checked against your allowance", "A closed mandate for this one purchase, inside your open mandate.", [["Amount", rupees(split.bMinor)]]));
@@ -492,7 +499,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       const p = run.product!;
       const order: Order = {
         id: id("ord"), route: rt.kind, product: { name: p.name, store: p.store, kind: p.kind }, bank: rt.offer.bank, split,
-        state: rt.kind === "exchange" ? "HELD" : "BUYING", attempts: [], slashedMinor: 0,
+        state: "HELD", attempts: [], slashedMinor: 0,
         deliverTo: { name: addr.name, city: addr.city, pincode: addr.pincode }, events: [], createdAtMs: at,
       };
       if (rt.kind === "exchange") {
@@ -507,7 +514,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
         order.events.push({ state: "HELD", atMs: at, note: `${rupees(split.bMinor)} held on your ${card.bank} card; your address went to partner #${deal.bids[0].nodeRef} only` });
         run.steps.push(step("Escrow", "Card hold placed", `${rupees(split.bMinor)} held on your ${card.bank} card ending ${card.last4}, charged only after delivery.`));
       } else {
-        order.events.push({ state: "BUYING", atMs: at, note: `Your agent is buying it with your ${card.bank} card` });
+        order.events.push({ state: "HELD", atMs: at, note: `Your agent asked for a one-purchase mandate of ${rupees(split.bMinor)} on your ${card.bank} card` });
       }
       orders.unshift(order);
       run.orderId = order.id;
@@ -589,6 +596,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       advanceOrders();
       if (!profile.devCluster) throw new ApiError(403, "Delivery can only be simulated on a development cluster.");
       const o = findOrder(oid);
+      if (o.route === "own-card") throw new ApiError(409, "The store delivers orders bought with your own card.");
       if (o.state !== "PLACED") throw new ApiError(409, "It can be delivered once it has been ordered.");
       const at = now();
       o.yieldReleaseAtMs = at + RETURN_WINDOW_MS;
@@ -600,6 +608,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       need();
       advanceOrders();
       const o = findOrder(oid);
+      if (o.route === "own-card") throw new ApiError(409, "Return it through the store you bought it from.");
       if (!Number.isInteger(fractionBps) || fractionBps < 1 || fractionBps > 10_000) throw new ApiError(422, "Choose how much you're returning.");
       if (o.state !== "DELIVERED") throw new ApiError(409, o.state === "SETTLED" ? "The return window has closed." : "You can return it once it's delivered.");
       const part = (v: number) => Math.round((v * fractionBps) / 10_000);

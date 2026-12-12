@@ -5,7 +5,7 @@ import { ChevronRight, Package } from "@lucide/vue";
 import { ago, useAction, useApp } from "../context";
 import { rupees } from "../money";
 import { ACTIVE, type Order } from "../model";
-import { LABEL, TONE, progress } from "../status";
+import { label, TONE, progress } from "../status";
 import StoreMark from "../ui/StoreMark.vue";
 import ProductArt from "../ui/ProductArt.vue";
 
@@ -52,7 +52,7 @@ const saved = computed(() => (orders.value ?? []).filter((o) => o.state === "SET
           <ChevronRight :size="18" class="om-muted" />
         </div>
         <div class="om-row between mt-14">
-          <span class="om-pill" :class="TONE[o.state]">{{ LABEL[o.state] }}</span>
+          <span class="om-pill" :class="TONE[o.state]">{{ label(o) }}</span>
           <span class="om-small om-muted">{{ o.route === "exchange" ? `Partner #${o.boughtBy ?? o.attempts[0]?.nodeRef}` : `Your ${o.bank} card` }} · save {{ rupees(o.split.buyerSavesMinor) }}</span>
         </div>
         <div v-if="ACTIVE.has(o.state)" class="om-progress mt-12"><span :style="{ width: `${progress(o) * 100}%` }" /></div>

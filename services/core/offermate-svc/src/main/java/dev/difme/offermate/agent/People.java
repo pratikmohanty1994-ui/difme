@@ -138,8 +138,13 @@ public final class People {
     }
 
     public List<CardRef> cards(String sub) {
+        return enrolledCards(sub).stream().map(c -> new CardRef(c.ref(), c.bank(), c.network(), c.last4())).toList();
+    }
+
+    /** The shopper's enrolled cards as kept (with their BINs), after taking the cards of finished card pages. */
+    List<Store.Card> enrolledCards(String sub) {
         settleEnrolments(sub);
-        return x.store().cards(sub).stream().map(c -> new CardRef(c.ref(), c.bank(), c.network(), c.last4())).toList();
+        return x.store().cards(sub);
     }
 
     /** Takes the cards of finished card pages (card and passkey made); forgets pages that expired. */
@@ -164,7 +169,7 @@ public final class People {
                         continue;
                     }
                     String bank = x.catalogue().bankOf(bin).orElse("Other bank");
-                    if (x.store().addCard(sub, new Store.Card(ref, bank, net, last4), now)) x.notify(sub, bank + " card ending " + last4 + " added.");
+                    if (x.store().addCard(sub, new Store.Card(ref, bank, net, bin, last4), now)) x.notify(sub, bank + " card ending " + last4 + " added.");
                     x.store().removeEnrolment(sub, e.id());
                 }
                 case "EXPIRED" -> x.store().removeEnrolment(sub, e.id());
@@ -175,7 +180,8 @@ public final class People {
         }
     }
 
-    private String cardholder(String sub) {
+    /** The shopper's cardholder id at the agent PSP: a salted digest of who they are, never their identity. */
+    String cardholder(String sub) {
         return "om-" + Jose.b64(x.keys().subjectDigest(("offermate:cardholder:" + sub).getBytes(StandardCharsets.UTF_8))).substring(0, 32);
     }
 

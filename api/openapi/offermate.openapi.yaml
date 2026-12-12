@@ -11,6 +11,12 @@ info:
     exchange holds the shopper's card for B and the winning partner's agent buys it; the address is given to the exchange
     for that agent only at this point.
 
+    At a store that sells through UCP, when the shopper has enrolled a card of a bank with an offer there, the agent
+    also offers the own-card route: no auction and no fee. After the phone's approval the agent asks the agent PSP for a
+    mandate of one purchase of exactly that amount, which the shopper approves with the card's passkey on the PSP's
+    page (CARD_APPROVAL); then it checks out at the store (every request signed, RFC 9421 Web Bot Auth, with its key
+    in the security module), pays with a network-token credential from the PSP, and the store ships the order.
+
     Money is in integer paise. A = P − d, B = A + Y + F, S = P − B; OfferMate's fee F is 10 % of d (at least ₹49) and the
     agent caps the partners' yield Y so the shopper keeps at least a quarter of d − F.
 
@@ -25,7 +31,7 @@ tags:
   - { name: profile, description: The shopper and the operator's catalogue }
   - { name: agent, description: "The shopper's agent, one request (run) at a time" }
   - { name: allowance, description: The shopper's open mandate for their agent }
-  - { name: orders, description: "Purchases on the exchange, from approval to settlement" }
+  - { name: orders, description: "Purchases, from approval to settlement" }
   - { name: account, description: "Addresses, cards and notices" }
   - { name: operator, description: The operator's catalogue }
 paths:
@@ -99,7 +105,9 @@ paths:
     post:
       tags: [agent]
       operationId: chooseRoute
-      description: The shopper picks a route; for the exchange route the agent opens the intent and its auction (AUCTION).
+      description: >-
+        The shopper picks a route: for the exchange route the agent opens the intent and its auction (AUCTION); for the
+        own-card route it goes straight to the approval (APPROVE).
       parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/RunId" }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ChoiceIn" } } } }
       responses:
@@ -116,7 +124,9 @@ paths:
       operationId: draftApproval
       description: >-
         The closed mandate for the deal (amount B, counterparty exchange:fr01-buy, the deal and the delivery address as
-        document hashes), valid for ten minutes. The phone confirms its digest on the trusted surface.
+        document hashes; on the own-card route the store's price, counterparty store:ucp, the route and the address),
+        valid for ten minutes. The phone confirms its digest on the trusted surface. On the own-card route the card is the
+        route's: another cardRef is refused (422).
       parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/RunId" }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ApprovalDraftIn" } } } }
       responses:
@@ -134,8 +144,9 @@ paths:
       description: >-
         The shopper's confirmation of the prepared closed mandate. The agent signs it; vc-mandate-svc checks it with the
         confirmation and reserves it against the allowance (403 when the approval is not accepted, 409 when the allowance
-        does not cover it). The order is then HELD and the agent buys it. When vc-mandate-svc cannot be reached the order
-        is kept HELD and carried on as soon as it can.
+        does not cover it). The order is then HELD and the agent buys it (on the own-card route after the card's passkey
+        approval, CARD_APPROVAL). When vc-mandate-svc cannot be reached the order is kept HELD and carried on as soon as
+        it can.
       parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/RunId" }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ProofIn" } } } }
       responses:
@@ -184,7 +195,8 @@ paths:
       tags: [allowance]
       operationId: draftAllowance
       description: >-
-        The open mandate for the shopper to sign: purchases on the FR-01 exchange (action schema difme.action.purchase.v1),
+        The open mandate for the shopper to sign: purchases (action schema difme.action.purchase.v1) on the FR-01 exchange
+        and at UCP stores with the shopper's own card (counterparties exchange:fr01-buy and store:ucp),
         the limits given, the "passkey" step-up (every purchase needs the shopper's approval), the shopper named only by a
         salted digest. 409 while an allowance is active.
       parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }]
@@ -226,7 +238,9 @@ paths:
     get:
       tags: [orders]
       operationId: getOrder
-      description: The order; a placed or delivered one is brought up to date from the exchange (delivery, settlement).
+      description: >-
+        The order; a placed or delivered exchange order is brought up to date from the exchange (delivery, settlement).
+        The store delivers an own-card order and takes its returns itself.
       parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/OrderId" }]
       responses:
         "200": { description: "The order", content: { application/json: { schema: { $ref: "#/components/schemas/Order" } } } }
@@ -455,7 +469,11 @@ components:
     Store:
       type: object
       required: [id, name, hosts]
-      properties: { id: { type: string }, name: { type: string }, hosts: { type: array, items: { type: string } } }
+      properties:
+        id: { type: string }
+        name: { type: string, description: "With ucp: the merchant name the store's checkouts carry" }
+        hosts: { type: array, items: { type: string } }
+        ucp: { type: string, format: uri, maxLength: 200, description: "The store's UCP REST endpoint: the agent can buy there with the shopper's own card" }
     Offer:
       type: object
       required: [id, store, bank, pct, capMinor, minOrderMinor]
@@ -507,7 +525,7 @@ components:
       required: [id, service, title, detail, ok, atMs]
       properties:
         id: { type: string }
-        service: { type: string, description: "The service the step called: catalogue, front door, exchange, vc-mandate-svc, or the agent itself" }
+        service: { type: string, description: "The service the step called: catalogue, front door, exchange, agent-psp, vc-mandate-svc, or the agent itself" }
         title: { type: string }
         detail: { type: string }
         ok: { type: boolean }
@@ -515,9 +533,11 @@ components:
         facts: { type: array, items: { type: array, minItems: 2, maxItems: 2, items: { type: string } } }
     Route:
       type: object
+      description: "exchange: partners bid; own-card: the shopper's own card buys at the store's price (no fee, no yield)"
       required: [kind, id, offer, discountMinor, feeMinor, maxYieldMinor, payAtMostMinor, saveAtLeastMinor]
       properties:
-        kind: { const: exchange }
+        kind: { enum: [exchange, own-card] }
+        card: { $ref: "#/components/schemas/CardRef" }
         id: { type: string }
         offer: { $ref: "#/components/schemas/Offer" }
         discountMinor: { $ref: "#/components/schemas/Minor" }
@@ -684,7 +704,7 @@ components:
         partnerClawbackMinor: { $ref: "#/components/schemas/Minor" }
         yieldVoidedMinor: { $ref: "#/components/schemas/Minor" }
         feeReversedMinor: { $ref: "#/components/schemas/Minor" }
-    OrderState: { enum: [HELD, BUYING, PLACED, DELIVERED, SETTLED, RETURNED, FAILED] }
+    OrderState: { enum: [HELD, CARD_APPROVAL, BUYING, PLACED, DELIVERED, SETTLED, RETURNED, FAILED] }
     Order:
       type: object
       required: [id, route, product, bank, state, split, attempts, slashedMinor, deliverTo, events, createdAtMs]
@@ -703,10 +723,16 @@ components:
         deliverTo:
           type: object
           required: [name, city, pincode]
-          description: Only the name, city and PIN code are shown; the full address goes only to the exchange at purchase
+          description: Only the name, city and PIN code are shown; the full address goes only to whoever buys it (the exchange for the partner, or the store), at purchase
           properties: { name: { type: string }, city: { type: string }, pincode: { type: string } }
         yieldReleaseAtMs: { type: integer, format: int64 }
         refund: { $ref: "#/components/schemas/Refund" }
+        cardApproval:
+          type: object
+          required: [url, expiresAtMs]
+          description: "CARD_APPROVAL: the agent PSP's page where the shopper approves the payment with the card's passkey"
+          properties: { url: { type: string, format: uri }, expiresAtMs: { type: integer, format: int64 } }
+        storeOrderId: { type: string, description: "Own-card: the store's order id" }
         events:
           type: array
           items:
