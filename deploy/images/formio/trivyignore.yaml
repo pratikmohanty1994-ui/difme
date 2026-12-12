@@ -1,0 +1,5 @@
+# Trivy exceptions for the formio image. Each entry is temporary and expires; remove it once a fixed upstream release is pinned.
+vulnerabilities:
+  - id: CVE-2026-126837
+    statement: Temporary exception pending an upstream fix in the formio base image; revisit before expiry.
+    expired_at: 2027-02-28

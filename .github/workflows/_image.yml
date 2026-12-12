@@ -90,8 +90,20 @@ jobs:
         if: inputs.smoke != ''
         run: ${{ inputs.smoke }}
       - name: Trivy — CRITICAL vulnerabilities block promotion
+        # An image may carry dated, owner-approved exceptions in trivyignore.yaml next to its Dockerfile; each
+        # entry has an expired_at, after which Trivy blocks on it again.
+        env:
+          DOCKERFILE: ${{ inputs.dockerfile }}
         run: |
-          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.59.1             image --severity CRITICAL --ignore-unfixed --exit-code 1 --no-progress "${IMAGE}:scan"
+          ignore=()
+          ignorefile="$(dirname "$DOCKERFILE")/trivyignore.yaml"
+          if [ -f "$ignorefile" ]; then
+            ignore=(-v "$PWD/$ignorefile:/trivyignore.yaml:ro")
+            echo "Using exceptions from $ignorefile"
+          fi
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "${ignore[@]}" aquasec/trivy:0.59.1 \
+            image --severity CRITICAL --ignore-unfixed --exit-code 1 --no-progress \
+            ${ignore:+--ignorefile /trivyignore.yaml} "${IMAGE}:scan"
       - name: Push
         id: push
         uses: docker/build-push-action@v6
