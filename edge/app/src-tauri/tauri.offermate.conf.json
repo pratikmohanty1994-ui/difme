@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "OfferMate",
+  "identifier": "com.kaveq.offermate",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [{ "label": "offermate", "title": "OfferMate", "url": "offermate.html", "width": 412, "height": 860 }],
+    "security": { "csp": "default-src 'self'; img-src 'self' data:; style-src 'self'; font-src 'self'; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" }
+  },
+  "bundle": { "active": true, "icon": ["icons/icon.png"] }
+}

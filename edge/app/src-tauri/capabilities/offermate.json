@@ -1,0 +1,15 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "offermate",
+  "description": "OfferMate (ADR-042; window \"offermate\", tauri.offermate.conf.json): its own sign-in (client offermate, PKCE in the system browser, token kept in the shell) and offermate_call to /v1/offermate/ on the gateway. No bank calls, offline payments, credentials, mandate signatures or role apps.",
+  "windows": [
+    "offermate"
+  ],
+  "permissions": [
+    "core:default",
+    "allow-offermate-sign-in",
+    "allow-offermate-logout",
+    "allow-offermate-session",
+    "allow-offermate-call"
+  ]
+}

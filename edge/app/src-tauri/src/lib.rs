@@ -167,11 +167,16 @@ async fn await_callback(listener: tokio::net::TcpListener, pending: &signin::Pen
 /// the password grant off. The token stays here; the page only learns that it is signed in.
 #[tauri::command]
 async fn bank_sign_in(gw: State<'_, Gateway>, session: State<'_, BankSession>) -> Result<SignedIn, String> {
+    sign_in(&gw, &session.0, signin::BANK_CLIENT).await
+}
+
+/// One PKCE sign-in for `client_id`; the access token goes into `slot` and nowhere else.
+async fn sign_in(gw: &Gateway, slot: &Mutex<Option<String>>, client_id: &'static str) -> Result<SignedIn, String> {
     let (_, client) = gw.0.as_ref().ok_or("no gateway configured (DIFME_GATEWAY)")?;
     let idp = idp_url()?;
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.map_err(err)?;
     let port = listener.local_addr().map_err(err)?.port();
-    let pending = signin::Pending::new(format!("http://127.0.0.1:{port}/callback"))?;
+    let pending = signin::Pending::new(client_id, format!("http://127.0.0.1:{port}/callback"))?;
     open_browser(pending.authorize_url(&idp)?.as_str())?;
     let code = tokio::time::timeout(SIGN_IN_WAIT, await_callback(listener, &pending))
         .await
@@ -187,7 +192,7 @@ async fn bank_sign_in(gw: State<'_, Gateway>, session: State<'_, BankSession>) -
     let status = r.status().as_u16();
     let v: serde_json::Value = serde_json::from_slice(&r.bytes().await.map_err(err)?).map_err(err)?;
     let token = v.get("access_token").and_then(|t| t.as_str()).ok_or_else(|| format!("sign-in refused (HTTP {status})"))?;
-    *session.0.lock().await = Some(token.to_string());
+    *slot.lock().await = Some(token.to_string());
     Ok(SignedIn { signed_in: true, expires_in: v.get("expires_in").and_then(|e| e.as_u64()).unwrap_or(0) })
 }
 
@@ -202,6 +207,43 @@ async fn bank_call(gw: State<'_, Gateway>, session: State<'_, BankSession>, meth
     let (base, client) = gw.0.as_ref().ok_or("no gateway configured (DIFME_GATEWAY)")?;
     let token = session.0.lock().await.clone();
     send_as(base, client, &method, bank_path(&path)?, body, idempotency_key.as_deref(), token.as_deref()).await
+}
+
+/// OfferMate (tauri.offermate.conf.json, window "offermate"): its own sign-in (client offermate) and session, and only
+/// its own API on the gateway (offermate-svc, ADR-042). The token never reaches the page.
+struct OfferMateSession(Mutex<Option<String>>);
+
+/// The OfferMate API the offermate window may reach: offermate-svc only (it talks to the exchange itself).
+fn offermate_path(path: &str) -> Result<&str, String> {
+    if clean_path(path) && path.starts_with("/v1/offermate/") { Ok(path) } else { Err(format!("not an OfferMate API path: {path}")) }
+}
+
+#[tauri::command]
+async fn offermate_sign_in(gw: State<'_, Gateway>, session: State<'_, OfferMateSession>) -> Result<SignedIn, String> {
+    sign_in(&gw, &session.0, signin::OFFERMATE_CLIENT).await
+}
+
+#[tauri::command]
+async fn offermate_logout(session: State<'_, OfferMateSession>) -> Result<(), String> {
+    *session.0.lock().await = None;
+    Ok(())
+}
+
+/// Whether this app holds an OfferMate session (the page never learns the token itself).
+#[tauri::command]
+async fn offermate_session(session: State<'_, OfferMateSession>) -> Result<bool, String> {
+    Ok(session.0.lock().await.is_some())
+}
+
+/// One OfferMate API request; every write carries an idempotency key (a UUID), so a retried tap cannot pay twice.
+#[tauri::command]
+async fn offermate_call(gw: State<'_, Gateway>, session: State<'_, OfferMateSession>, method: String, path: String, body: Option<String>, idempotency_key: Option<String>) -> Result<Reply, String> {
+    let (base, client) = gw.0.as_ref().ok_or("no gateway configured (DIFME_GATEWAY)")?;
+    if method != "GET" && idempotency_key.is_none() {
+        return Err("Idempotency-Key: required on writes".into());
+    }
+    let token = session.0.lock().await.clone().ok_or("not signed in")?;
+    send_as(base, client, &method, offermate_path(&path)?, body, idempotency_key.as_deref(), Some(&token)).await
 }
 
 async fn send(base: &reqwest::Url, client: &reqwest::Client, method: &str, path: &str, body: Option<String>, idem: Option<&str>) -> Result<Reply, String> {
@@ -522,12 +564,14 @@ pub fn run() {
             };
             app.manage(Gateway(gateway));
             app.manage(BankSession(Mutex::new(None)));
+            app.manage(OfferMateSession(Mutex::new(None)));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             wallet_status, pay_offline, sync, attestation, open_app, exchange_call, bank_call, holder_identity, credentials_list,
             credential_offer, credential_accept, credentials_poll, credential_present, credential_delete, surface_confirm, mandate_sign, wallet_launch_link, bank_sign_in, bank_logout,
-            presentation_open, presentation_answer, presentation_decline
+            presentation_open, presentation_answer, presentation_decline, offermate_sign_in, offermate_logout, offermate_session,
+            offermate_call
         ])
         .run(tauri::generate_context!())
         .expect("DIFME wallet failed to start");
@@ -621,6 +665,16 @@ mod tests {
         // a forwarded path never leaves the gateway's host
         let base = gateway_url("https://gateway.difme.example/").unwrap();
         assert_eq!(base.join(exchange_path("/v1/exchange/x").unwrap()).unwrap().host_str(), Some("gateway.difme.example"));
+    }
+
+    #[test]
+    fn only_offermate_paths_are_forwarded() {
+        assert!(offermate_path("/v1/offermate/orders").is_ok());
+        assert!(offermate_path("/v1/offermate/orders/o-1/confirm-delivery").is_ok());
+        for bad in ["/v1/exchange/fr01-buy/intents", "/bank/v1/accounts", "/v1/offermate/../exchange/keys", "/v1/offermate//x",
+                    "/v1/offermate/a#b", "/v1/offermate/a b", "https://evil.example/v1/offermate/x", "/v1/offermatex"] {
+            assert!(offermate_path(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

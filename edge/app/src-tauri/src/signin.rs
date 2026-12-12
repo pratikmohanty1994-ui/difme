@@ -10,10 +10,14 @@
 use base64::Engine;
 use sha2::{Digest, Sha256};
 
-const CLIENT: &str = "difme-bank-app";
+/// The bank app's public client in the realm.
+pub const BANK_CLIENT: &str = "difme-bank-app";
+/// OfferMate's public client in the realm (same rules: S256 required, password grant off).
+pub const OFFERMATE_CLIENT: &str = "offermate";
 
 /// What one sign-in attempt must remember until the callback: never leaves the shell.
 pub struct Pending {
+    client: &'static str,
     verifier: String,
     state: String,
     pub redirect: String,
@@ -36,20 +40,20 @@ pub fn challenge(verifier: &str) -> String {
 }
 
 impl Pending {
-    pub fn new(redirect: String) -> Result<Self, String> {
-        Ok(Pending { verifier: random()?, state: random()?, redirect })
+    pub fn new(client: &'static str, redirect: String) -> Result<Self, String> {
+        Ok(Pending { client, verifier: random()?, state: random()?, redirect })
     }
 
     #[cfg(test)]
     pub(crate) fn fixed(verifier: &str, state: &str, redirect: &str) -> Self {
-        Pending { verifier: verifier.into(), state: state.into(), redirect: redirect.into() }
+        Pending { client: BANK_CLIENT, verifier: verifier.into(), state: state.into(), redirect: redirect.into() }
     }
 
     /// The authorization request to open in the browser (`idp` is the realm URL, ending in '/').
     pub fn authorize_url(&self, idp: &reqwest::Url) -> Result<reqwest::Url, String> {
         let mut u = idp.join("protocol/openid-connect/auth").map_err(|e| e.to_string())?;
         u.query_pairs_mut()
-            .append_pair("client_id", CLIENT)
+            .append_pair("client_id", self.client)
             .append_pair("response_type", "code")
             .append_pair("scope", "openid")
             .append_pair("redirect_uri", &self.redirect)
@@ -100,7 +104,7 @@ impl Pending {
         let mut u = reqwest::Url::parse("http://form.invalid/").expect("static url");
         u.query_pairs_mut()
             .append_pair("grant_type", "authorization_code")
-            .append_pair("client_id", CLIENT)
+            .append_pair("client_id", self.client)
             .append_pair("code", code)
             .append_pair("redirect_uri", &self.redirect)
             .append_pair("code_verifier", &self.verifier);
@@ -140,8 +144,8 @@ mod tests {
 
     #[test]
     fn fresh_attempts_are_unpredictable_and_long_enough() {
-        let a = Pending::new("http://127.0.0.1:1/callback".into()).unwrap();
-        let b = Pending::new("http://127.0.0.1:1/callback".into()).unwrap();
+        let a = Pending::new(BANK_CLIENT, "http://127.0.0.1:1/callback".into()).unwrap();
+        let b = Pending::new(BANK_CLIENT, "http://127.0.0.1:1/callback".into()).unwrap();
         assert_eq!(a.verifier.len(), 43);
         assert_ne!(a.verifier, b.verifier);
         assert_ne!(a.state, b.state);
