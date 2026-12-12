@@ -43,7 +43,8 @@ class HsmServerTest {
         String[] ca = hsm.generateRsaCaKey("DIFME Card Scheme Root CA");
         String[] acs = hsm.generateRsaSigningKey("DIFME acs-sign (dev)");
         String[] ec = hsm.generateEcSigningKey("DIFME uidai-sandbox (dev)");
-        keys.putRsa("scheme-ca", ca[0], ca[1]).putRsa("acs-sign", acs[0], acs[1]).putRsa("uidai-sandbox", ec[0], ec[1]);
+        String[] ed = hsm.generateEd25519SigningKey("DIFME offermate-web (dev)");
+        keys.putRsa("scheme-ca", ca[0], ca[1]).putRsa("acs-sign", acs[0], acs[1]).putRsa("uidai-sandbox", ec[0], ec[1]).putRsa("offermate-web", ed[0], ed[1]);
         http = HsmServer.serve(new HsmServer(hsm, keys), "127.0.0.1:0");
         base = "http://127.0.0.1:" + http.getAddress().getPort();
     }
@@ -207,6 +208,20 @@ class HsmServerTest {
         ev.update("tbs".getBytes());
         assertTrue(ev.verify(ISOUtil.hex2byte(es)));
         assertEquals(500, post("/v1/sign/es256", Map.of("key", "acs-sign", "data", "00")).statusCode(), "an RSA key is not an EC signing key");
+        // Ed25519 (an agent's request signatures): verifies with the key's certificate; EC and RSA keys refused, and back
+        String edCert = C.send(HttpRequest.newBuilder(URI.create(base + "/v1/certs/offermate-web")).GET().build(), HttpResponse.BodyHandlers.ofString())
+                .body().replaceAll(".*\"x5c\":\"([^\"]+)\".*", "$1");
+        var edPub = cf.generateCertificate(new java.io.ByteArrayInputStream(java.util.Base64.getDecoder().decode(edCert))).getPublicKey();
+        String ed = post("/v1/sign/ed25519", Map.of("key", "offermate-web", "data", ISOUtil.hexString("tbs".getBytes()))).body()
+                .replaceAll(".*\"signature\":\"([0-9A-F]+)\".*", "$1");
+        assertEquals(128, ed.length(), "64 bytes");
+        var dv = java.security.Signature.getInstance("Ed25519");
+        dv.initVerify(edPub);
+        dv.update("tbs".getBytes());
+        assertTrue(dv.verify(ISOUtil.hex2byte(ed)));
+        assertEquals(500, post("/v1/sign/ed25519", Map.of("key", "uidai-sandbox", "data", "00")).statusCode(), "an EC key is not an Ed25519 key");
+        assertEquals(500, post("/v1/sign/ed25519", Map.of("key", "acs-sign", "data", "00")).statusCode(), "an RSA key is not an Ed25519 key");
+        assertEquals(500, post("/v1/sign/es256", Map.of("key", "offermate-web", "data", "00")).statusCode(), "an Ed25519 key does not sign ES256");
         assertEquals(500, post("/v1/sign/ps256", Map.of("key", "uidai-sandbox", "data", "00")).statusCode(), "an EC key does not sign PS256");
         // CA keys: not through the generic signing path, no CSR for them; names are checked
         assertEquals(400, post("/v1/sign/ps256", Map.of("key", "scheme-ca", "data", "00")).statusCode());

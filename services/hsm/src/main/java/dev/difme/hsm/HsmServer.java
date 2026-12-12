@@ -408,6 +408,8 @@ public final class HsmServer {
             }
             // ES256 with an EC P-256 signing key (bootstrap type EC): issuers whose credential format fixes ES256 (ADR-034)
             case "/v1/sign/es256" -> out.put("signature", ISOUtil.hexString(hsm.signEs256(keys.rsa(in.get("key")), h(in, "data"))));
+            // Ed25519 with an Ed25519 signing key (bootstrap type ED25519): an agent's RFC 9421 request signatures
+            case "/v1/sign/ed25519" -> out.put("signature", ISOUtil.hexString(hsm.signEd25519(keys.rsa(in.get("key")), h(in, "data"))));
             // ADR-030: the card network's signature on agent credentials (PS256, key vic-sign); only the scheme simulator
             // reaches this path (AuthorizationPolicy hsm-callers), so no other card caller can sign as the network
             case "/v1/vic/sign" -> out.put("signature", ISOUtil.hexString(hsm.signPs256(keys.rsa("vic-sign"), h(in, "data"))));
