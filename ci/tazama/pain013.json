@@ -1,0 +1,219 @@
+{
+  "TxTp": "pain.013.001.09",
+  "CdtrPmtActvtnReq": {
+    "GrpHdr": {
+      "MsgId": "6c42f8e4457633a68cc232e070610809",
+      "CreDtTm": "2026-12-12T10:00:00Z",
+      "NbOfTxs": 1,
+      "InitgPty": {
+        "Nm": "spiffe://difme.local/ns/agents/sa/b",
+        "Id": {
+          "PrvtId": {
+            "DtAndPlcOfBirth": {
+              "BirthDt": "1970-01-01",
+              "CityOfBirth": "Unknown",
+              "CtryOfBirth": "ZZ"
+            },
+            "Othr": [
+              {
+                "Id": "spiffe://difme.local/ns/agents/sa/b",
+                "SchmeNm": {
+                  "Prtry": "SPIFFE"
+                }
+              }
+            ]
+          }
+        },
+        "CtctDtls": {
+          "MobNb": "+00-000000000"
+        }
+      }
+    },
+    "PmtInf": {
+      "PmtInfId": "33bf403c1d9a3964b4cceff081d33105",
+      "PmtMtd": "TRA",
+      "ReqdAdvcTp": {
+        "DbtAdvc": {
+          "Cd": "ADWD",
+          "Prtry": "Advice with transaction details"
+        }
+      },
+      "ReqdExctnDt": {
+        "DtTm": "2026-12-12T10:00:00Z"
+      },
+      "XpryDt": {
+        "DtTm": "2026-12-12T10:00:00Z"
+      },
+      "Dbtr": {
+        "Nm": "spiffe://difme.local/ns/agents/sa/b",
+        "Id": {
+          "PrvtId": {
+            "DtAndPlcOfBirth": {
+              "BirthDt": "1970-01-01",
+              "CityOfBirth": "Unknown",
+              "CtryOfBirth": "ZZ"
+            },
+            "Othr": [
+              {
+                "Id": "spiffe://difme.local/ns/agents/sa/b",
+                "SchmeNm": {
+                  "Prtry": "SPIFFE"
+                }
+              }
+            ]
+          }
+        },
+        "CtctDtls": {
+          "MobNb": "+00-000000000"
+        }
+      },
+      "DbtrAcct": {
+        "Id": {
+          "Othr": [
+            {
+              "Id": "spiffe://difme.local/ns/agents/sa/b",
+              "SchmeNm": {
+                "Prtry": "SPIFFE"
+              }
+            }
+          ]
+        },
+        "Nm": "spiffe://difme.local/ns/agents/sa/b"
+      },
+      "DbtrAgt": {
+        "FinInstnId": {
+          "ClrSysMmbId": {
+            "MmbId": "difme-exchange"
+          }
+        }
+      },
+      "CdtTrfTxInf": {
+        "PmtId": {
+          "EndToEndId": "966d862cd68436f3b90eef5392a87ced"
+        },
+        "PmtTpInf": {
+          "CtgyPurp": {
+            "Prtry": "TASK-AWARD"
+          }
+        },
+        "Amt": {
+          "InstdAmt": {
+            "Amt": {
+              "Amt": 600.5,
+              "Ccy": "INR"
+            }
+          },
+          "EqvtAmt": {
+            "Amt": {
+              "Amt": 600.5,
+              "Ccy": "INR"
+            },
+            "CcyOfTrf": "INR"
+          }
+        },
+        "ChrgBr": "DEBT",
+        "CdtrAgt": {
+          "FinInstnId": {
+            "ClrSysMmbId": {
+              "MmbId": "difme-exchange"
+            }
+          }
+        },
+        "Cdtr": {
+          "Nm": "spiffe://difme.local/ns/p/sa/x",
+          "Id": {
+            "PrvtId": {
+              "DtAndPlcOfBirth": {
+                "BirthDt": "1970-01-01",
+                "CityOfBirth": "Unknown",
+                "CtryOfBirth": "ZZ"
+              },
+              "Othr": [
+                {
+                  "Id": "spiffe://difme.local/ns/p/sa/x",
+                  "SchmeNm": {
+                    "Prtry": "SPIFFE"
+                  }
+                }
+              ]
+            }
+          },
+          "CtctDtls": {
+            "MobNb": "+00-000000000"
+          }
+        },
+        "CdtrAcct": {
+          "Id": {
+            "Othr": [
+              {
+                "Id": "spiffe://difme.local/ns/p/sa/x",
+                "SchmeNm": {
+                  "Prtry": "SPIFFE"
+                }
+              }
+            ]
+          },
+          "Nm": "spiffe://difme.local/ns/p/sa/x"
+        },
+        "Purp": {
+          "Cd": "SCVE"
+        },
+        "RgltryRptg": {
+          "Dtls": {
+            "Tp": "TASK MARKET",
+            "Cd": "100"
+          }
+        },
+        "RmtInf": {
+          "Ustrd": "Task 0190a5e4-0000-7000-8000-000000000001 awarded"
+        },
+        "SplmtryData": {
+          "Envlp": {
+            "Doc": {
+              "PyeeRcvAmt": {
+                "Amt": {
+                  "Amt": 600.5,
+                  "Ccy": "INR"
+                }
+              },
+              "PyeeFinSvcsPrvdrFee": {
+                "Amt": {
+                  "Amt": 0,
+                  "Ccy": "INR"
+                }
+              },
+              "PyeeFinSvcsPrvdrComssn": {
+                "Amt": {
+                  "Amt": 0,
+                  "Ccy": "INR"
+                }
+              },
+              "DifmeAgentCtx": {
+                "channel": "task-award",
+                "selfAward": true,
+                "linked": false,
+                "linkedBids": 2,
+                "buyerAwards30d": 6,
+                "winnerShare30d": 0.9,
+                "providerAwards24h": 3,
+                "affirmZ": 0.0
+              }
+            }
+          }
+        }
+      }
+    },
+    "SplmtryData": {
+      "Envlp": {
+        "Doc": {
+          "InitgPty": {
+            "Glctn": {
+              "Lat": "0",
+              "Long": "0"
+            }
+          }
+        }
+      }
+    }
+  }
+}

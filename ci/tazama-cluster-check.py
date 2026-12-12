@@ -13,11 +13,15 @@ Sends real messages to the deployed TMS (kubectl port-forward) and reads Tazama'
      and two payments in the day; counted authentications would make them .02/.03); D02 must say .x01 (fewer than 5
      earlier payments) on purchases 1-5 and .03 on purchase 6 (INR 200 against 100, 110, 90, 105, 95: z = 12.65, value
      1265; counted authentications or re-sent reports would change the history and the value).
+  4. a task award as exchange-svc sends it (ci/tazama/pain013.json, produced by TazamaIntegrity) -> scored by
+     difme-agent-integrity (rule D04) only: the buyer's own agent wins with two linked co-bidders and concentrated awards
+     (150 + 150 + 100), so D04 says .03 with value 400 and the typology scores 400 (ADR-037 §1).
 Exact typology scores depend on the deployed fraud scorer and on earlier traffic, so they are printed, not asserted
 (the local test, with a fixed stand-in scorer and an empty database, asserts them); part 3 uses its own debtor, so its
 rule results are asserted. Exit 1 on a failed check.
 
-Templates: ci/tazama/pacs008.json and pacs002.json (frms-coe-lib's test samples, extracted), the ACS's pain.001."""
+Templates: ci/tazama/pacs008.json and pacs002.json (frms-coe-lib's test samples, extracted), the ACS's pain.001 and
+the exchange's pain.013."""
 import json
 import pathlib
 import socket
@@ -147,8 +151,38 @@ def run():
         print("  tazama 3DS: FAILED - expected difme-3ds-risk only (no double counting of authentications)")
         ok = False
     ok = count_once() and ok
+    ok = award() and ok
     print("  tazama end to end: " + ("ok" if ok else "FAILED"))
     return 0 if ok else 1
+
+
+def award():
+    """Part 4: a task award (pain.013) reaches rule D04 alone, with the exchange's context."""
+    e4 = "award-" + new_id()
+    m = json.loads((ROOT / "ci/tazama/pain013.json").read_text())
+    now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
+    m["CdtrPmtActvtnReq"]["GrpHdr"].update({"MsgId": new_id(), "CreDtTm": now})
+    tx = m["CdtrPmtActvtnReq"]["PmtInf"]["CdtTrfTxInf"]
+    tx["PmtId"]["EndToEndId"] = e4
+    tx["SplmtryData"]["Envlp"]["Doc"]["DifmeAgentCtx"] = {
+        "channel": "task-award", "selfAward": True, "linked": False, "linkedBids": 2, "buyerAwards30d": 6,
+        "winnerShare30d": 0.9, "providerAwards24h": 3, "affirmZ": 0}
+    code = post("pain.013.001.09", m)
+    if code != 200:
+        print(f"  tazama award: FAILED - TMS answered {code} to pain.013")
+        return False
+    got = typologies(e4)
+    ref, val = rule_result(e4, "D04@")
+    print(f"  tazama award {e4}: typologies {got or 'none'}; rule D04 {ref} {val}")
+    cfg, _, score = got.partition("=")
+    try:
+        scored = float(score) == 400
+    except ValueError:
+        scored = False
+    if cfg != "difme-agent-integrity@1.0.0" or not scored or ref != ".03" or val.split(".")[0] != "400":
+        print("  tazama award: FAILED - expected difme-agent-integrity only, D04 .03 400, typology 400")
+        return False
+    return True
 
 
 def count_once():

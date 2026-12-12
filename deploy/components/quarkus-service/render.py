@@ -51,6 +51,9 @@ def manifests(s: dict) -> list[dict]:
     # the service's outbox (StateStore) and go out once the broker answers.
     if s.get("taskevents"):
         env.append({"name": "DIFME_TASKS_EVENTS_BOOTSTRAP", "value": "difme-kafka-bootstrap.streaming.svc:9092"})
+        # agent integrity (ADR-037 §1): each award goes to Tazama as a pain.013 for rule D04 (fraud profile). Without the
+        # fraud profile the send fails and is logged; the award is never affected.
+        env.append({"name": "DIFME_TASKS_INTEGRITY_TMS_URL", "value": "http://tazama-tms.fraud.svc:3000"})
         # the verifier node (ADR-037): the ome profile ships ConfigMap exchange-verifier; without it receipts are refused
         container.setdefault("envFrom", []).append({"configMapRef": {"name": "exchange-verifier", "optional": True}})
     # Real rails (2026-11-21): the rails profile ships ConfigMap exchange-rails (payment hub URL, partner cards on file).

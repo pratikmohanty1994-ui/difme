@@ -2,7 +2,8 @@
 -- to the alert threshold (200) on every first payment, and real-time card checkout cancelled every purchase. Normal
 -- velocity weighs 0; elevated (.02) 100 each, high (.03) 200 each: both elevated alert, both high interdict.
 -- DIFME configuration (ADR-023): a typology from public rules 901 + 902 and one from DIFME's fraud-model rule D01, and a
--- network map routing pacs.002.001.12 to both and pain.001.001.11 (3-D Secure risk) to the fraud model only. Loaded after vendor/tazama/stack-postgres/config/00-public-base.sql.
+-- network map routing pacs.002.001.12 to both, pain.001.001.11 (3-D Secure risk) to the fraud model only and
+-- pain.013.001.09 (task awards, ADR-037) to agent integrity only. Loaded after vendor/tazama/stack-postgres/config/00-public-base.sql.
 \connect configuration;
 insert into typology (configuration) values ('{
   "typology_name": "DIFME-test-901-902", "id": "typology-processor", "cfg": "difme-901-902@1.0.0", "tenantId": "DEFAULT",
@@ -59,6 +60,21 @@ insert into rule (configuration) values ('{
   }
 }');
 
+-- DIFME rule D04 (services/fraud-rules/rule-d04): agent integrity on the task market (ADR-037 §1, ADR-038 §2): the
+-- exchange's facts about an award (DifmeAgentCtx in a pain.013's supplementary data): self-dealing, links to the buyer,
+-- wash bidding, award concentration and velocity, evaluator anomaly. Points, banded.
+insert into rule (configuration) values ('{
+  "id": "D04@1.0.0", "cfg": "1.0.0", "tenantId": "DEFAULT", "desc": "Agent integrity: self-dealing, wash bidding, award velocity, evaluator anomaly",
+  "config": {
+    "exitConditions": [{"subRuleRef": ".x01", "reason": "No DIFME task-award context"}],
+    "bands": [
+      {"subRuleRef": ".01", "upperLimit": 200, "reason": "Usual award"},
+      {"subRuleRef": ".02", "lowerLimit": 200, "upperLimit": 400, "reason": "Award linked to the buyer or concentrated: review"},
+      {"subRuleRef": ".03", "lowerLimit": 400, "reason": "Award looks collusive"}
+    ]
+  }
+}');
+
 -- REVIEW alerts (200), BLOCK interdicts (400); no score (.err) carries no weight.
 insert into typology (configuration) values ('{
   "typology_name": "DIFME-fraud-model", "id": "typology-processor", "cfg": "difme-fraud-model@1.0.0", "tenantId": "DEFAULT",
@@ -82,6 +98,18 @@ insert into typology (configuration) values ('{
   "expression": ["Add", "vD01at100at100", "vD03at100at100"]
 }');
 
+-- Task-market integrity (ADR-037 §1): the exchange sends a creditor payment activation request (pain.013: creditor the
+-- winning provider, debtor the buyer) when it awards a task; only D04 scores it. The result flags the award for review;
+-- it never blocks the award (the verifier's receipt still decides payment).
+insert into typology (configuration) values ('{
+  "typology_name": "DIFME-agent-integrity", "id": "typology-processor", "cfg": "difme-agent-integrity@1.0.0", "tenantId": "DEFAULT",
+  "workflow": {"alertThreshold": 200, "interdictionThreshold": 400},
+  "rules": [
+    {"id": "D04@1.0.0", "cfg": "1.0.0", "termId": "vD04at100at100", "wghts": [{"ref": ".err", "wght": "0"}, {"ref": ".x01", "wght": "0"}, {"ref": ".01", "wght": "0"}, {"ref": ".02", "wght": "200"}, {"ref": ".03", "wght": "400"}]}
+  ],
+  "expression": ["Add", "vD04at100at100", 0]
+}');
+
 insert into network_map (configuration) values ('{
   "active": true, "name": "DIFME test network map", "cfg": "1.0.0", "tenantId": "DEFAULT",
   "messages": [{"id": "004@4.0.0", "cfg": "4.0.0", "txTp": "pacs.002.001.12",
@@ -91,5 +119,8 @@ insert into network_map (configuration) values ('{
       "rules": [{"id": "D01@1.0.0", "cfg": "1.0.0"}, {"id": "D02@1.0.0", "cfg": "1.0.0"}]}]},
    {"id": "004@4.0.0", "cfg": "4.0.0", "txTp": "pain.001.001.11",
     "typologies": [{"id": "typology-processor", "cfg": "difme-3ds-risk@1.0.0",
-      "rules": [{"id": "D01@1.0.0", "cfg": "1.0.0"}, {"id": "D03@1.0.0", "cfg": "1.0.0"}]}]}]
+      "rules": [{"id": "D01@1.0.0", "cfg": "1.0.0"}, {"id": "D03@1.0.0", "cfg": "1.0.0"}]}]},
+   {"id": "004@4.0.0", "cfg": "4.0.0", "txTp": "pain.013.001.09",
+    "typologies": [{"id": "typology-processor", "cfg": "difme-agent-integrity@1.0.0",
+      "rules": [{"id": "D04@1.0.0", "cfg": "1.0.0"}]}]}]
 }');

@@ -20,6 +20,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
 import java.util.function.ToDoubleFunction;
+import org.jboss.logging.Logger;
 
 /**
  * The TaskSpec job machine (ADR-036, api/openapi/taskspec.openapi.yaml), specified by
@@ -158,6 +159,7 @@ public final class TaskMarket {
         String bondHold() { return "task-" + id + "-bond"; }
     }
 
+    private static final Logger LOG = Logger.getLogger(TaskMarket.class);
     private static final Weights WEIGHTS = new Weights(0.6, 0.4, 0.0);
 
     private final Map<String, Task> tasks = new ConcurrentHashMap<>();
@@ -172,6 +174,8 @@ public final class TaskMarket {
     private final LongSupplier clock;
     private final long bidWindowMs;
     private volatile Listener listener = Listener.NONE;
+    private volatile Integrity.Port integrity = Integrity.Port.NONE;
+    private volatile String marketDomain;
 
     /**
      * @param keys        registered keys by name; the buyer's under its SPIFFE ID
@@ -191,6 +195,15 @@ public final class TaskMarket {
     }
 
     public void listen(Listener l) { this.listener = l == null ? Listener.NONE : l; }
+
+    /**
+     * Agent integrity (ADR-037 §1): {@code p} is told of every award with its {@link Integrity.Context}; it never
+     * affects the award. {@code marketDomain} is the market's own SPIFFE trust domain.
+     */
+    public void watchAwards(Integrity.Port p, String marketDomain) {
+        this.marketDomain = marketDomain;
+        this.integrity = p == null ? Integrity.Port.NONE : p;
+    }
 
     // ---- open ------------------------------------------------------------------------------------------------------
 
@@ -256,6 +269,8 @@ public final class TaskMarket {
     /** Ranks the revealed bids (kernel BidBook); the best one is awarded. Bids over the ceiling or short of the bond never rank. */
     public View award(String id) {
         Task t = task(id);
+        Integrity.Award award;
+        View result;
         synchronized (t) {
             if (t.state != State.OPEN) throw new Refused(409, "task is " + t.state);
             if (t.awarded != null) return view(t);
@@ -267,10 +282,34 @@ public final class TaskMarket {
             for (int i = 0; i < valid.size(); i++)
                 book.add(i, valid.get(i).feeMinor(), Math.max(0, Math.min(100, reputation.applyAsDouble(valid.get(i).provider()))), 0);
             book.rank(t.maxFee, WEIGHTS, 1);
-            t.awarded = valid.get(book.node(book.atRank(0))).provider();
+            Bid won = valid.get(book.node(book.atRank(0)));
+            t.awarded = won.provider();
             save(t);
-            return view(t);
+            award = new Integrity.Award(t.id, t.buyer, won.provider(), won.feeMinor(), t.currency,
+                    t.bids.stream().map(Bid::provider).toList(), t.bidsCloseAtMs);
+            result = view(t);
         }
+        // Outside the task's lock: the context reads every task under its own lock, one at a time.
+        Integrity.Port p = integrity;
+        if (p != Integrity.Port.NONE) {
+            try {
+                p.awarded(award, Integrity.context(award, facts(), marketDomain));
+            } catch (RuntimeException e) {
+                LOG.warnf("tasks: integrity context for %s not sent: %s", id, e.toString());
+            }
+        }
+        return result;
+    }
+
+    /** What the market knows about each task, each read under its own lock. */
+    private List<Integrity.Fact> facts() {
+        List<Integrity.Fact> out = new ArrayList<>(tasks.size());
+        for (Task x : tasks.values()) {
+            synchronized (x) {
+                out.add(new Integrity.Fact(x.buyer, x.awarded, x.bidsCloseAtMs, x.provider, x.state));
+            }
+        }
+        return out;
     }
 
     // ---- fund (dual lock) ------------------------------------------------------------------------------------------

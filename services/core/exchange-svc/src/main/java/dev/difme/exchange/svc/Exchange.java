@@ -176,6 +176,10 @@ public class Exchange {
     /** Kafka for tasks.events.v1; absent → events are kept in the outbox and sent once a broker is configured. */
     @ConfigProperty(name = "difme.tasks.events.bootstrap") java.util.Optional<String> taskEventsBootstrap;
     @ConfigProperty(name = "difme.tasks.events.topic", defaultValue = "tasks.events.v1") String taskEventsTopic;
+    /** Tazama TMS for agent integrity (ADR-037 §1, rule D04): each award is sent as a pain.013; absent → not sent. */
+    @ConfigProperty(name = "difme.tasks.integrity.tms-url") java.util.Optional<String> taskIntegrityTms;
+    /** The market's own SPIFFE trust domain: shared by every operator, so it links no buyer to a provider. */
+    @ConfigProperty(name = "difme.tasks.integrity.market-domain", defaultValue = "difme.local") String taskIntegrityDomain;
     /** The verifier node (ADR-037): off, receipts are refused and nothing is sent to a node. */
     @ConfigProperty(name = "difme.tasks.verifier.enabled", defaultValue = "false") boolean taskVerifierEnabled;
     /** The node's security module, which publishes the receipt and EAT certificates the appraisal pins. */
@@ -1577,6 +1581,9 @@ public class Exchange {
         if (!taskVerifierEnabled) LOG.warn("tasks: no verifier node configured; every receipt is refused (difme.tasks.verifier.enabled)");
         tasks = new dev.difme.exchange.svc.task.TaskMarket(rails.escrow, partyKeys::get, receiptCheck,
                 hooks, rep, System::currentTimeMillis, taskBidWindowMs);
+        taskIntegrityTms.filter(u -> !u.isBlank()).ifPresentOrElse(
+                u -> tasks.watchAwards(new dev.difme.exchange.svc.task.TazamaIntegrity(u, java.time.InstantSource.system()), taskIntegrityDomain),
+                () -> LOG.info("tasks: no Tazama TMS configured; awards are not scored for agent integrity (difme.tasks.integrity.tms-url)"));
         verifierDispatch = taskVerifierEnabled
                 ? new dev.difme.exchange.svc.task.VerifierDispatch(tasks, new dev.difme.exchange.svc.task.GrpcVerifierPort(verifierStub)) : null;
         holdoutKey = taskVerifierEnabled ? new dev.difme.exchange.svc.task.HoldoutKey(

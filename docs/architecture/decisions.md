@@ -2504,8 +2504,26 @@ ADR-038.
 - *Image.* `deploy/images/spec-compiler/Dockerfile`: Z3 4.15.4 and cvc5 1.5.0 (release binaries checked by sha256)
   and Ethos at the commit cvc5 1.5.0 names; the build runs the module's tests with all three present.
 
+**As built (2026-12-12): agent integrity.** Tazama rule D04 `difme-agent-integrity` (`services/fraud-rules/rule-d04`).
+- *Message.* When it awards a task, exchange-svc (`task/TazamaIntegrity`) sends a creditor payment activation request,
+  pain.013.001.09: debtor the buyer, creditor the winner, amount the winning fee, and the facts only the exchange knows
+  in `CdtTrfTxInf.SplmtryData.Envlp.Doc.DifmeAgentCtx`. The parties are workloads named by SPIFFE ID; the personal
+  fields the TMS schema requires carry fixed placeholders. The network map routes pain.013 to typology
+  `difme-agent-integrity` with D04 alone, so no payment rule counts an award. Sending is fire and forget (at most 32
+  in flight; failures are logged and counted): an award never waits for Tazama and is never changed by it.
+- *Signals* (`task/Integrity`, points): the winner is in the buyer's own namespace, 150; otherwise in the buyer's
+  federated trust domain (not the market's own, which every operator shares), 100; each other bid from the winner's
+  or the buyer's namespace (wash bidding), 100 for the first and 50 more each, at most 300; the buyer's 30-day awards
+  are at least 5 and at least 80 % went to this winner, 100; the winner's awards in 24 hours reach 10, 100, or 30,
+  200; the winner's affirm rate (completed against rejected tasks) is at least 3 standard deviations above the market's
+  over providers with 5 outcomes or more (at least 5 such providers), 150. Banded .01 below 200, .02 from 200 (alert),
+  .03 from 400 (interdict, for review).
+- *Deviation:* award time is taken as the bid-close time, which the market keeps for every task. The evaluator anomaly
+  is per provider, not per verifier operator: there is one verifier operator today, so a per-operator rate says nothing
+  yet.
+
 **Open.** Tiers 1, 2 and 3: the cluster check. Tier 4: the activities behind the saga. The spec compiler: the cluster
-check (profile `ome`, step B7).
+check (profile `ome`, step B7). Agent integrity: the cluster check (`ci/tazama-cluster-check.py` part 4, fraud profile).
 
 ## ADR-038 — The delegation front door: do it ourselves, else draft a TaskSpec for the market (owner 2026-12-06)
 **Context.** The owner's aim is a truly agentic delegation platform: a customer asks DIFME to do something for them.

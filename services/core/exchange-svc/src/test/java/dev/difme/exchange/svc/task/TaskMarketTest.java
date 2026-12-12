@@ -370,4 +370,21 @@ class TaskMarketTest {
         assertEquals(0L, balance.getOrDefault("escrow", 0L));
         assertEquals(before, total());
     }
+
+    @Test
+    void awardTellsIntegrityOnceAndNeverDependsOnIt() throws Exception {
+        TaskMarket m = market();
+        List<Integrity.Award> seen = new java.util.ArrayList<>();
+        m.watchAwards((a, c) -> {
+            seen.add(a);
+            assertEquals(1, c.providerAwards24h());
+            throw new IllegalStateException("Tazama down");
+        }, "difme.local");
+        TaskMarket.View v = awarded(m, 71, null);
+        assertEquals(P2, seen.get(0).winner(), "the lower fee wins");
+        assertEquals(List.of(P1, P2), seen.get(0).bidders());
+        m.award(v.taskId());
+        assertEquals(1, seen.size(), "a repeated award is not re-sent");
+        assertEquals(TaskMarket.State.FUNDED, m.fund(v.taskId(), FEE, v.specDigest(), P2).state(), "the award stood although the port failed");
+    }
 }

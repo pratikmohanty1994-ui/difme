@@ -29,10 +29,10 @@ jobs:
       - name: rule 901 dependencies (its source runs in the count-once test)
         working-directory: vendor/tazama/rule-901
         run: npm pkg delete scripts.prepare && npm ci --install-links --ignore-scripts --no-audit --no-fund
-      - name: D01-D03
+      - name: D01-D04
         env: { TAZAMA_EVENT_HISTORY_PG: "postgres://postgres:ci@127.0.0.1:5432/event_history" }
         run: |
-          for r in rule-d01 rule-d02 rule-d03; do
+          for r in rule-d01 rule-d02 rule-d03 rule-d04; do
             (cd services/fraud-rules/$r && npm ci --install-links --ignore-scripts --no-audit --no-fund && npx jest --verbose 2>&1 | tee /tmp/$r.txt)
           done
           ! grep -q 'skipped' /tmp/rule-d02.txt
