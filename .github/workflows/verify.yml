@@ -107,6 +107,24 @@ jobs:
               except yaml.YAMLError as e: bad.append(f"{f}: {str(e).splitlines()[0]}")
           print("\n".join(bad)); sys.exit(1 if bad else 0)
           PY
+      # Gateway API validates HTTPRoutes at admission, which only a cluster run reaches: a rule with a ReplacePrefixMatch
+      # rewrite and two matches failed the whole gateway-config sync (cluster-verify 2026-12-11). Check it here.
+      - name: HTTPRoute prefix rewrites have exactly one PathPrefix match
+        run: |
+          python - <<'PY'
+          import yaml, pathlib, sys
+          bad = []
+          for f in pathlib.Path("deploy").rglob("*.yaml"):
+              for d in yaml.safe_load_all(f.read_text()):
+                  if not isinstance(d, dict) or d.get("kind") != "HTTPRoute": continue
+                  for i, r in enumerate((d.get("spec") or {}).get("rules") or []):
+                      rewrite = any(((fl.get("urlRewrite") or {}).get("path") or {}).get("type") == "ReplacePrefixMatch"
+                                    for fl in r.get("filters") or [])
+                      m = r.get("matches") or []
+                      if rewrite and not (len(m) == 1 and (m[0].get("path") or {}).get("type") == "PathPrefix"):
+                          bad.append(f"{f}: HTTPRoute {d['metadata']['name']} rule {i}")
+          print("\n".join(bad)); sys.exit(1 if bad else 0)
+          PY
       - name: Kustomize build every path component
         run: |
           curl -fsSL https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize%2Fv5.6.0/kustomize_v5.6.0_linux_amd64.tar.gz | tar xz -C /usr/local/bin

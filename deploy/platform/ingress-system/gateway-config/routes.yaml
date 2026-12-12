@@ -408,10 +408,14 @@ metadata: { name: bank-app-apply, namespace: ingress-system }
 spec:
   parentRefs: [{ name: difme-edge, sectionName: https }]
   hostnames: [bank.difme.local]
+  # One rule per method: Gateway API allows a ReplacePrefixMatch rewrite only on a rule with exactly one PathPrefix match.
   rules:
-    - matches:
-        - { path: { type: PathPrefix, value: /bank/v1/kyc/ }, method: POST }
-        - { path: { type: PathPrefix, value: /bank/v1/kyc/ }, method: GET }
+    - matches: [{ path: { type: PathPrefix, value: /bank/v1/kyc/ }, method: POST }]
+      filters:
+        - type: URLRewrite
+          urlRewrite: { path: { type: ReplacePrefixMatch, replacePrefixMatch: /v1/kyc/customer/ } }
+      backendRefs: [{ name: saga-orchestrator, namespace: core-platform, port: 8082 }]
+    - matches: [{ path: { type: PathPrefix, value: /bank/v1/kyc/ }, method: GET }]
       filters:
         - type: URLRewrite
           urlRewrite: { path: { type: ReplacePrefixMatch, replacePrefixMatch: /v1/kyc/customer/ } }
