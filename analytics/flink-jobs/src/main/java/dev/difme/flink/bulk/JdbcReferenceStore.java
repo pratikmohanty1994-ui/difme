@@ -12,7 +12,8 @@ import java.util.function.BiConsumer;
 
 /**
  * YugabyteDB YSQL (PostgreSQL wire). Static data: one streamed scan from follower replicas. Live data: every query
- * takes a whole batch of keys via {@code = ANY(?)}; nothing is queried per record.
+ * takes a whole batch of keys via {@code = ANY(?)} on a read-only session, also from follower replicas; nothing is
+ * queried per record.
  */
 public class JdbcReferenceStore implements ReferenceStore {
     private final String url, user, password;
@@ -27,6 +28,16 @@ public class JdbcReferenceStore implements ReferenceStore {
     @Override
     public void open() throws Exception {
         liveConn = DriverManager.getConnection(url, user, password);
+        // ADR-011: lookups only read; on YugabyteDB they read from the nearest replica (follower reads, at most
+        // yb_follower_read_staleness_ms old). PostgreSQL has no such setting: autocommit, so its refusal changes nothing.
+        try (var s = liveConn.createStatement()) {
+            s.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY");
+            try {
+                s.execute("SET yb_read_from_followers = true");
+            } catch (java.sql.SQLException notYugabyte) {
+                // PostgreSQL: reads go to the one server
+            }
+        }
     }
 
     @Override
