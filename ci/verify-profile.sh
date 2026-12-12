@@ -545,6 +545,12 @@ if [ "$rc" -eq 0 ] && [ "$P" = security ] && kubectl -n core-platform get deploy
   fi
   kill $cpf $fpf $tpf 2>/dev/null
 fi
+# ADR-020: the request-for-quotes service exchange (FR-07 run-it-for-me: quotes, award, escrow, proof, refund).
+# Counts: a failure fails the profile.
+if [ "$rc" -eq 0 ] && [ "$P" = core ] && kubectl -n core-platform get deploy exchange-svc >/dev/null 2>&1; then
+  echo "== service exchange (ADR-020)"
+  timeout 180 python3 ci/service-exchange-check.py || rc=1
+fi
 # ADR-018 / ADR-032 step 3: the three-member matching cluster: one leader, the order book and sealed-bid auctions
 # across the leader's loss, the projectors' archive written once, a restart of all members from a snapshot. Stops
 # engine members, so it runs after the other exchange checks. Counts: a failure fails the profile.
