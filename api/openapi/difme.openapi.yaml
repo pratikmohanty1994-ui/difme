@@ -857,6 +857,7 @@ components:
         pack: { type: string }
         ranked: { type: integer }
         top: { type: array, items: { type: object, properties: { nodeRef: { type: integer }, askMinor: { type: integer, format: int64 }, score: { type: number } } } }
+        lost: { type: boolean, description: "the matching cluster never held the open (lost in a leader election, ADR-018): closed with no award; the buyer may ask again" }
         award:
           type: object
           properties:

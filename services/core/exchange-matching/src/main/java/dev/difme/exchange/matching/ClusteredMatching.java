@@ -66,6 +66,7 @@ public final class ClusteredMatching implements ClusteredService {
     private final long[] latencyMaxMicros;
     private final int[] packOf; // by slot
     private Cluster cluster;
+    private volatile Cluster.Role role = Cluster.Role.FOLLOWER;
     private IdleStrategy idle;
 
     private final MessageHeaderDecoder header = new MessageHeaderDecoder();
@@ -145,6 +146,9 @@ public final class ClusteredMatching implements ClusteredService {
             restoring = -1;
             fromSnapshot = true;
         }
+        // a log line (ADR-018): the cluster check reads where a restarted member's state came from
+        System.out.printf("engine start: member %d from %s (before the log replays: %d auctions open, close sequence %d)%n",
+                cluster.memberId(), fromSnapshot ? "a snapshot" : "the log alone", openAuctions(), closeSeq());
     }
 
     @Override
@@ -410,7 +414,16 @@ public final class ClusteredMatching implements ClusteredService {
     public void onSessionClose(ClientSession session, long timestamp, CloseReason closeReason) {}
 
     @Override
-    public void onRoleChange(Cluster.Role newRole) {}
+    public void onRoleChange(Cluster.Role newRole) {
+        role = newRole;
+        // a log line for the operator and the cluster check to find the leader by (ADR-018); not service state
+        System.out.printf("engine role: %s (member %d)%n", newRole, cluster == null ? -1 : cluster.memberId());
+    }
+
+    /** This member's role now (FOLLOWER until the consensus module says otherwise). */
+    public Cluster.Role role() {
+        return role;
+    }
 
     @Override
     public void onTerminate(Cluster cluster) {}

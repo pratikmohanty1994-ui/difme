@@ -30,9 +30,8 @@ import org.agrona.concurrent.ShutdownSignalBarrier;
  * separated), {@code DIFME_ENGINE_MEMBER_ID} (default: the ordinal at the end of the host name, as a StatefulSet
  * names its pods), {@code DIFME_ENGINE_DIR}, {@code DIFME_ENGINE_PACKS} (number of vertical packs, default 9),
  * {@code DIFME_ENGINE_MAX_AUCTIONS} (default 4096), {@code DIFME_ENGINE_BIDS_PER_AUCTION} (default 256),
- * {@code DIFME_ENGINE_SNAPSHOT_MINUTES} (default 10: each member asks for a snapshot this often; only the leader's
- * request is acted on, and it snapshots every member at the same log position, so a restart replays at most that
- * much log), {@code DIFME_ENGINE_KEEP_SNAPSHOTS} (default 2: after each snapshot the log before the second-newest one is
+ * {@code DIFME_ENGINE_SNAPSHOT_MINUTES} (default 10: whichever member leads asks for a snapshot this often, and every
+ * member writes one at the same log position, so a restart replays at most that much log), {@code DIFME_ENGINE_KEEP_SNAPSHOTS} (default 2: after each snapshot the log before the second-newest one is
  * purged, {@link LogRetention}).
  */
 public final class EngineNode implements AutoCloseable {
@@ -160,10 +159,13 @@ public final class EngineNode implements AutoCloseable {
                 java.io.File clusterDir = c.dir().resolve("cluster").toFile();
                 var quiet = new java.io.PrintStream(java.io.OutputStream.nullOutputStream());
                 snapshots.scheduleWithFixedDelay(() -> {
-                    try {
-                        if (io.aeron.cluster.ClusterTool.snapshot(clusterDir, quiet)) System.out.println("snapshot taken");
-                    } catch (RuntimeException e) {
-                        System.out.println("snapshot not taken: " + e.getMessage());
+                    // the leader takes it and every member writes its own copy at the same log position (ADR-018)
+                    if (n.service().role() == io.aeron.cluster.service.Cluster.Role.LEADER) {
+                        try {
+                            System.out.println(io.aeron.cluster.ClusterTool.snapshot(clusterDir, quiet) ? "snapshot taken" : "snapshot not taken");
+                        } catch (RuntimeException e) {
+                            System.out.println("snapshot not taken: " + e.getMessage());
+                        }
                     }
                     try {   // every member purges its own log (the leader's snapshot is taken on all of them)
                         long start = n.purgeLog(keep);

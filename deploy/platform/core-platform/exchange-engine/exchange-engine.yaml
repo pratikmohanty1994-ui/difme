@@ -1,8 +1,9 @@
 # The matching cluster (ADR-032 step 3, ADR-033): the sealed-bid engine as an Aeron Cluster service, one process per
 # member (media driver, archive, consensus module, ClusteredMatching), its Raft log and snapshots on the member's own
-# volume. exchange-svc is its client over UDP (services.yaml `engine:`; DIFME_EXCHANGE_TRANSPORT=cluster). One member
-# in the dev cluster; production runs 3 (a majority holds every bid before the engine acts) and sets DIFME_ENGINE_HOSTS
-# to all three. Same image as exchange-svc: the engine's classes and Aeron are in its lib/main.
+# volume. exchange-svc is its client over UDP (services.yaml `engine:`; DIFME_EXCHANGE_TRANSPORT=cluster). Three
+# members, in dev as in production (ADR-018): a majority (2) holds every message before the engine acts on it, so one
+# member can be lost or restarted without losing an accepted bid or stopping matching beyond an election. Same image
+# as exchange-svc: the engine's classes and Aeron are in its lib/main.
 apiVersion: v1
 kind: Service
 metadata: { name: exchange-engine, labels: { app: exchange-engine } }
@@ -25,7 +26,7 @@ kind: StatefulSet
 metadata: { name: exchange-engine, labels: { app: exchange-engine } }
 spec:
   serviceName: exchange-engine
-  replicas: 1
+  replicas: 3
   podManagementPolicy: Parallel       # members start together and elect; ordered start would wait on readiness
   selector: { matchLabels: { app: exchange-engine } }
   template:
@@ -33,6 +34,11 @@ spec:
       labels: { app: exchange-engine, version: stable, difme/team: exchange, business.metric: exchange-matching }
     spec:
       serviceAccountName: exchange-engine
+      affinity:                           # spread over nodes where there are several (k3d dev: best effort)
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm: { topologyKey: kubernetes.io/hostname, labelSelector: { matchLabels: { app: exchange-engine } } }
       enableServiceLinks: false
       securityContext: { fsGroup: 185 }   # the image's user writes the member's volume
       containers:
@@ -44,11 +50,12 @@ spec:
                  --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED, --add-opens=java.base/sun.nio.ch=ALL-UNNAMED,
                  -cp, "/deployments/lib/main/*", dev.difme.exchange.matching.EngineNode]
           env:
-            - { name: DIFME_ENGINE_HOSTS, value: exchange-engine-0.exchange-engine.core-platform.svc }
+            - { name: DIFME_ENGINE_HOSTS, value: "exchange-engine-0.exchange-engine.core-platform.svc,exchange-engine-1.exchange-engine.core-platform.svc,exchange-engine-2.exchange-engine.core-platform.svc" }
             - { name: DIFME_ENGINE_DIR, value: /var/lib/difme-engine }
             - { name: DIFME_ENGINE_PACKS, value: "9" }
             - { name: DIFME_ENGINE_MAX_AUCTIONS, value: "1024" }
             - { name: DIFME_ENGINE_BIDS_PER_AUCTION, value: "256" }
+            - { name: DIFME_ENGINE_SNAPSHOT_MINUTES, value: "3" }   # dev: short, so the cluster check sees a snapshot and a purge
             - { name: DIFME_ENGINE_KEEP_SNAPSHOTS, value: "2" }   # log retention (ADR-033): purge before the second-newest snapshot
           ports:
             - { name: udp-ingress, containerPort: 9010, protocol: UDP }
@@ -62,7 +69,8 @@ spec:
         # ADR-033 tier 4: the projector replays this member's archived log and the cluster's closes into YugabyteDB
         # (the queryable archive; idempotent on log position and close sequence). Same image; the member's media driver
         # and archive over IPC through the shared volume. Never on the matching path: if the database is slow, only
-        # this lags (and the member's log purge keeps two snapshots' worth, ~20 min at the default snapshot interval).
+        # this lags (and the member's log purge keeps two snapshots' worth: ~6 min at dev's 3-minute interval). Each
+        # member has one; their rows are keyed by log position and close sequence, so three write each row once.
         - name: projector
           image: ghcr.io/pratikmohanty1994-ui/difme-exchange-svc:0.1.0
           command: [java]
@@ -73,10 +81,18 @@ spec:
             - { name: DIFME_ENGINE_DIR, value: /var/lib/difme-engine }
             - { name: DIFME_PROJECTOR_JDBC_URL, value: "jdbc:postgresql://yb-tservers.database-tier.svc:5433/difme" }
             - { name: DIFME_PROJECTOR_USER, value: difme }   # dev YugabyteDB, as exchange-svc's state store
-            - { name: DIFME_PROJECTOR_INGRESS, value: "0=exchange-engine-0.exchange-engine.core-platform.svc:9010" }
+            - { name: DIFME_PROJECTOR_INGRESS, value: "0=exchange-engine-0.exchange-engine.core-platform.svc:9010,1=exchange-engine-1.exchange-engine.core-platform.svc:9010,2=exchange-engine-2.exchange-engine.core-platform.svc:9010" }
           resources: { requests: { cpu: 10m, memory: 128Mi }, limits: { memory: 160Mi } }
           volumeMounts: [{ name: data, mountPath: /var/lib/difme-engine }, { name: tmp, mountPath: /tmp }]
       volumes: [{ name: tmp, emptyDir: { sizeLimit: 16Mi } }]   # read-only root filesystem (kyverno mutate-defaults)
   volumeClaimTemplates:
     - metadata: { name: data }
       spec: { accessModes: [ReadWriteOnce], resources: { requests: { storage: 2Gi } } }
+---
+# Voluntary evictions (node drains, upgrades) never take the cluster below its majority.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata: { name: exchange-engine, labels: { app: exchange-engine } }
+spec:
+  minAvailable: 2
+  selector: { matchLabels: { app: exchange-engine } }

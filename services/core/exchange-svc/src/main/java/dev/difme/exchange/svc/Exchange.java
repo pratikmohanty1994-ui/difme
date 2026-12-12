@@ -15,6 +15,7 @@ import dev.difme.exchange.matching.AeronBridge;
 import dev.difme.exchange.matching.AeronIntake;
 import dev.difme.exchange.matching.Intake;
 import dev.difme.exchange.matching.MatchingIntake;
+import dev.difme.exchange.matching.ClusterConnection;
 import dev.difme.exchange.matching.ClusterEgress;
 import dev.difme.exchange.matching.ClusterIntake;
 import dev.difme.exchange.matching.Ranking;
@@ -71,7 +72,8 @@ public class Exchange {
     public record Context(long cardPriceMinor, long yieldRoomMinor, Map<String, Object> facts) {}
 
     /** closedAtMs: when the auction closed (0 in records stored before it was kept). */
-    public record Result(long auctionId, String pack, int ranked, List<Ranked> top, Award award, long closedAtMs) {}
+    /** {@code lost}: the engine never had the open (lost in an election, ADR-018); closed here with no award. */
+    public record Result(long auctionId, String pack, int ranked, List<Ranked> top, Award award, long closedAtMs, boolean lost) {}
 
     /**
      * The award carried out over the rails: the buyer's B pre-authorised on the buyer's card and recorded in escrow as
@@ -156,6 +158,8 @@ public class Exchange {
     @ConfigProperty(name = "difme.exchange.cluster.ingress-endpoints") java.util.Optional<String> clusterIngress;
     /** cluster: this service's egress endpoint as the members reach it (host:port; port 0 picks one). */
     @ConfigProperty(name = "difme.exchange.cluster.egress-endpoint", defaultValue = "localhost:0") String clusterEgress;
+    /** cluster: an auction still open this long after its close time was lost by the engine (ADR-018, {@link LostOpens}). */
+    @ConfigProperty(name = "difme.exchange.cluster.lost-after-ms", defaultValue = "60000") long clusterLostAfterMs;
     /** Overrides every pack's auction window when > 0 (tests: HTTP round trips on a cold JVM exceed 50 ms). */
     @ConfigProperty(name = "difme.exchange.window-override-ms", defaultValue = "0") long windowOverrideMs;
     /** ADR-036 TaskSpec market: how long sealed commitments are taken after a task opens. */
@@ -181,7 +185,8 @@ public class Exchange {
     private final Map<String, Intake> intakes = new ConcurrentHashMap<>();
     private io.aeron.driver.MediaDriver aeronDriver;
     private io.aeron.Aeron aeron;
-    private io.aeron.cluster.client.AeronCluster cluster;
+    private ClusterConnection cluster;
+    private LostOpens lostOpens;   // cluster transport only
     private final Map<Integer, String> packByIndex = new ConcurrentHashMap<>();
     private final List<AgentRunner> runners = new ArrayList<>();
     private final Map<Long, String> openAuctions = new ConcurrentHashMap<>();
@@ -575,10 +580,11 @@ public class Exchange {
     }
 
     /**
-     * cluster: the client of the clustered engine (ADR-032 step 3), connected once, with a shared ingress so every
-     * request thread claims its own space, and an agent that polls the egress (closes) and keeps the session alive.
+     * cluster: the client of the clustered engine (ADR-032 step 3), with a shared ingress so every request thread claims
+     * its own space, and an agent that polls the egress (closes), keeps the session alive and, when the session is gone
+     * (every member restarted, or a timeout), opens a new one and asks for the closes it missed (ADR-018).
      */
-    private io.aeron.cluster.client.AeronCluster cluster() {
+    private ClusterConnection cluster() {
         if (cluster == null) {
             String endpoints = clusterIngress.filter(e -> !e.isBlank())
                     .orElseThrow(() -> new IllegalStateException("difme.exchange.cluster.ingress-endpoints is required for the cluster transport"));
@@ -602,18 +608,50 @@ public class Exchange {
             metrics.gauge("difme_exchange_engine_close_gaps", egress, ClusterEgress::gaps);
             metrics.gauge("difme_exchange_engine_catchups", egress, ClusterEgress::catchUps);
             metrics.gauge("difme_exchange_engine_close_seq", egress, ClusterEgress::lastSeq);
-            cluster = io.aeron.cluster.client.AeronCluster.connect(new io.aeron.cluster.client.AeronCluster.Context()
-                    .aeronDirectoryName(aeron().context().aeronDirectoryName()).egressListener(egress).isIngressExclusive(false)
-                    .ingressChannel(CLUSTER_CHANNEL).ingressEndpoints(endpoints).egressChannel(CLUSTER_CHANNEL + "|endpoint=" + clusterEgress));
+            String aeronDir = aeron().context().aeronDirectoryName();
+            cluster = ClusterConnection.reconnecting(() -> new io.aeron.cluster.client.AeronCluster.Context()
+                    .aeronDirectoryName(aeronDir).egressListener(egress).isIngressExclusive(false)
+                    .ingressChannel(CLUSTER_CHANNEL).ingressEndpoints(endpoints).egressChannel(CLUSTER_CHANNEL + "|endpoint=" + clusterEgress),
+                    new org.agrona.concurrent.SystemEpochClock(), m -> LOG.info(m));
             egress.attach(cluster);
+            metrics.gauge("difme_exchange_engine_sessions", cluster, ClusterConnection::sessions);
+            metrics.gauge("difme_exchange_engine_connect_failures", cluster, ClusterConnection::failures);
             clusterEgressAgent = egress;
             metrics.gauge("difme_exchange_state_published", statePublished, AtomicLong::get);
             metrics.gauge("difme_exchange_state_applied", stateApplied, AtomicLong::get);
             metrics.gauge("difme_exchange_state_refused", stateRefused, AtomicLong::get);
+            LostOpens lost = new LostOpens(clusterLostAfterMs);
+            lostOpens = lost;
+            metrics.gauge("difme_exchange_engine_awaiting_close", lost, LostOpens::tracked);
+            org.agrona.concurrent.Agent closes = new org.agrona.concurrent.Agent() {
+                private long nextSweep;
+
+                @Override
+                public int doWork() {
+                    int work = egress.doWork();
+                    long now = System.currentTimeMillis();
+                    if (now >= nextSweep) {
+                        nextSweep = now + 1_000;
+                        closeLost(now);
+                    }
+                    return work;
+                }
+
+                @Override
+                public String roleName() {
+                    return egress.roleName();
+                }
+            };
             AgentRunner runner = new AgentRunner(new BackoffIdleStrategy(100, 10, 1_000, 1_000_000),
-                    e -> metrics.counter("difme_exchange_engine_errors_total", "pack", "cluster").increment(), null, egress);
+                    e -> metrics.counter("difme_exchange_engine_errors_total", "pack", "cluster").increment(), null, closes);
             AgentRunner.startOnThread(runner);
             runners.add(runner);
+            // the packs go live only with a session (as a blocking connect did); a pod with none restarts and retries
+            long until = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+            while (cluster.current() == null) {
+                if (System.nanoTime() > until) throw new IllegalStateException("no matching cluster leader answered at " + endpoints + " within 30 s");
+                java.util.concurrent.locks.LockSupport.parkNanos(10_000_000L);
+            }
             LOG.infof("matching transport: Aeron Cluster at %s", endpoints);
         }
         return cluster;
@@ -881,13 +919,15 @@ public class Exchange {
         openAuctions.put(id, pack);
         terms.put(id, t);
         long window = windowOverrideMs > 0 ? windowOverrideMs * 1_000_000L : settings(pack).windowMs() * 1_000_000L;
+        long closesAt = System.currentTimeMillis() + window / 1_000_000L;
+        if (lostOpens != null) lostOpens.track(id, closesAt);   // before the open: its close may come back at once
         if (!intakes.get(pack).open(id, maxAcceptableMinor, window)) {
+            if (lostOpens != null) lostOpens.forget(id);
             openAuctions.remove(id);
             terms.remove(id);
             contexts.remove(id);
             return -1;
         }
-        long closesAt = System.currentTimeMillis() + window / 1_000_000L;
         Context opened = contexts.get(id);
         for (AuctionListener l : listeners) {
             try {
@@ -2008,6 +2048,32 @@ public class Exchange {
 
     /** Engine thread: copy the winner plus hot backups (PRD: silent failover) out of the reusable book. */
     private void onClosed(String pack, int backups, long auctionId, Ranking closed) {
+        onClosed(pack, backups, auctionId, closed, false);
+    }
+
+    private static final Ranking NO_BIDS = new Ranking() {
+        @Override public int ranked() { return 0; }
+        @Override public int node(int rank) { throw new IndexOutOfBoundsException(rank); }
+        @Override public long ask(int rank) { throw new IndexOutOfBoundsException(rank); }
+        @Override public double score(int rank) { throw new IndexOutOfBoundsException(rank); }
+    };
+
+    /**
+     * ADR-018: closes, with no award, every auction the engine lost (see {@link LostOpens}). On the egress agent's
+     * thread, the one that applies the engine's closes, so a lost auction and its close are never applied at once.
+     */
+    private void closeLost(long nowMs) {
+        lostOpens.due(nowMs, id -> {
+            String pack = openAuctions.get(id);
+            if (pack == null) return;                 // closed meanwhile (or a book order): nothing lost
+            LOG.warnf("auction %d (%s) lost by the matching cluster (no close %d ms after its window): closed with no award",
+                    id, pack, clusterLostAfterMs);
+            metrics.counter("difme_exchange_auctions_lost_total", "pack", pack).increment();
+            onClosed(pack, settings(pack).backups(), id, NO_BIDS, true);
+        });
+    }
+
+    private void onClosed(String pack, int backups, long auctionId, Ranking closed, boolean lost) {
         int ranked = closed.ranked();
         int keep = Math.min(ranked, 1 + backups);
         List<Ranked> top = new ArrayList<>(keep);
@@ -2066,7 +2132,7 @@ public class Exchange {
                 seal(pack, auctionId, chain);
             }
         }
-        Result result = new Result(auctionId, pack, ranked, List.copyOf(top), award, System.currentTimeMillis());
+        Result result = new Result(auctionId, pack, ranked, List.copyOf(top), award, System.currentTimeMillis(), lost);
         results.put(auctionId, result);
         for (AuctionListener l : listeners) {
             try {
@@ -2076,6 +2142,7 @@ public class Exchange {
             }
         }
         openAuctions.remove(auctionId);
+        if (lostOpens != null) lostOpens.forget(auctionId);
         saveAuction(auctionId);
         metrics.counter("difme_exchange_auctions_closed_total", "pack", pack, "matched", ranked > 0 ? "yes" : "no").increment();
     }

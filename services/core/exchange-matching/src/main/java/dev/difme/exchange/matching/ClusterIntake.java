@@ -12,11 +12,12 @@ import io.aeron.logbuffer.BufferClaim;
  * through the cluster's ingress. Many request threads may publish: each claims its own space in the ingress
  * publication (the client must be connected with a non-exclusive ingress, {@code isIngressExclusive(false)}) and
  * writes the SBE message in place after the cluster's session header: no copy, no lock, no garbage. {@code false}:
- * back pressure, no leader right now (an election) or the client closed; the caller sheds or retries.
+ * back pressure, no leader right now (an election) or no live client (between sessions, {@link ClusterConnection});
+ * the caller sheds or retries.
  */
 public final class ClusterIntake implements Intake {
     private static final int ADMIN_RETRIES = 3;
-    private final AeronCluster cluster;
+    private final ClusterConnection connection;
     private final int pack;
 
     private static final class Producer {
@@ -29,9 +30,14 @@ public final class ClusterIntake implements Intake {
 
     private final ThreadLocal<Producer> producers = ThreadLocal.withInitial(Producer::new);
 
-    public ClusterIntake(AeronCluster cluster, int pack) {
-        this.cluster = cluster;
+    /** Through whichever client is live: refused while the connection is between sessions. */
+    public ClusterIntake(ClusterConnection connection, int pack) {
+        this.connection = connection;
         this.pack = pack;
+    }
+
+    public ClusterIntake(AeronCluster cluster, int pack) {
+        this(ClusterConnection.of(cluster), pack);
     }
 
     @Override
@@ -89,6 +95,8 @@ public final class ClusterIntake implements Intake {
         Producer p = producers.get();
         int length = p.encoders.state(p.stateBuf, 0, kind, key, body);
         if (length > Wire.STATE_MAX) return false;
+        AeronCluster cluster = connection.current();
+        if (cluster == null) return false;
         for (int i = 0; i < ADMIN_RETRIES; i++) {
             long r = cluster.offer(p.stateBuf, 0, length);
             if (r > 0) return true;
@@ -103,6 +111,8 @@ public final class ClusterIntake implements Intake {
     }
 
     private boolean claim(BufferClaim c, int length) {
+        AeronCluster cluster = connection.current();
+        if (cluster == null) return false;
         for (int i = 0; i < ADMIN_RETRIES; i++) {
             long r = cluster.tryClaim(length, c);
             if (r > 0) return true;

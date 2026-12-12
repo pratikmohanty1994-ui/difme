@@ -545,6 +545,14 @@ if [ "$rc" -eq 0 ] && [ "$P" = security ] && kubectl -n core-platform get deploy
   fi
   kill $cpf $fpf $tpf 2>/dev/null
 fi
+# ADR-018 / ADR-032 step 3: the three-member matching cluster: one leader, the order book and sealed-bid auctions
+# across the leader's loss, the projectors' archive written once, a restart of all members from a snapshot. Stops
+# engine members, so it runs after the other exchange checks. Counts: a failure fails the profile.
+if [ "$rc" -eq 0 ] && [ "$P" = core ] && kubectl -n core-platform get statefulset exchange-engine >/dev/null 2>&1; then
+  echo "== matching cluster: election, failover, snapshot (ADR-018)"
+  timeout 1200 python3 ci/engine-check.py || rc=1
+  kubectl -n core-platform logs deploy/exchange-svc --tail=2000 2>/dev/null | grep -E "cluster session|cluster connect|lost by the matching" | tail -6 | cut -c1-220
+fi
 # Exchange restart smoke (informational): a mandate registered before the pod is replaced must still be there after
 # (StateStore in YugabyteDB). Runs only where exchange-svc has its store configured.
 if [ "$rc" -eq 0 ] && kubectl -n core-platform get deploy exchange-svc -o yaml 2>/dev/null | grep -q DIFME_EXCHANGE_STORE_URL; then

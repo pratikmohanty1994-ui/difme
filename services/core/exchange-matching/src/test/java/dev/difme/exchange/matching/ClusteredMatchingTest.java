@@ -624,6 +624,68 @@ class ClusteredMatchingTest {
         }
     }
 
+    /**
+     * ADR-018: a client whose session is gone is replaced by its connection, after the backoff and not before, request
+     * threads are refused in between, and the new session asks for the close it missed while it was away.
+     */
+    @Test
+    void aLostSessionIsReplacedAndCatchesUpOnWhatItMissed() {
+        start();
+        List<Long> got = new java.util.concurrent.CopyOnWriteArrayList<>();
+        List<String> said = new java.util.concurrent.CopyOnWriteArrayList<>();
+        AtomicLong now = new AtomicLong();
+        ClusterEgress egress = new ClusterEgress((pack, id, r) -> got.add(id), now::get);
+        ClusterConnection connection = ClusterConnection.reconnecting(() -> new AeronCluster.Context().egressListener(egress)
+                .isIngressExclusive(false).egressChannel("aeron:udp?endpoint=localhost:0")
+                .aeronDirectoryName(clientDriver.aeronDirectoryName()).ingressChannel("aeron:udp")
+                .ingressEndpoints("0=localhost:" + port), now::get, said::add);
+        egress.attach(connection);
+        java.util.concurrent.atomic.AtomicBoolean drop = new java.util.concurrent.atomic.AtomicBoolean();
+        org.agrona.concurrent.Agent agent = new org.agrona.concurrent.Agent() {
+            public int doWork() {
+                // the session ends on the agent's own thread, as a closed session does inside pollEgress
+                if (drop.compareAndSet(true, false)) connection.current().close();
+                return egress.doWork();
+            }
+            public String roleName() { return "test-egress"; }
+        };
+        org.agrona.concurrent.AgentRunner runner = new org.agrona.concurrent.AgentRunner(
+                new org.agrona.concurrent.SleepingMillisIdleStrategy(1), errors::add, null, agent);
+        org.agrona.concurrent.AgentRunner.startOnThread(runner);
+        try {
+            ClusterIntake intake = new ClusterIntake(connection, 0);
+            awaitTrue(() -> intake.open(41, 10_000, 50_000_000L), "first session");
+            awaitTrue(() -> intake.bid(41, 101, 9_000, 0.9, 20_000), "bid");
+            awaitTrue(() -> got.contains(41L), "close of 41");
+            AeronCluster first = connection.current();
+            drop.set(true);
+            awaitTrue(() -> first.isClosed() && connection.current() == null, "session dropped");
+            assertFalse(intake.open(43, 10_000, HOUR_NS), "no session: refused, the caller sheds");
+            openAuction(42, 10_000, 50_000_000L);       // through another client, while this one is away
+            sendBids(42, 0, 2);
+            awaitClosed(42);
+            assertFalse(got.contains(42L));
+            assertEquals(1, connection.sessions(), "no reconnect before the backoff");
+            now.addAndGet(ClusterConnection.MIN_BACKOFF_MS);
+            awaitTrue(() -> got.contains(42L), "close of 42 by CatchUp on the new session");
+            assertEquals(2, connection.sessions());
+            assertTrue(connection.current() != first && !connection.current().isClosed());
+            assertTrue(egress.catchUps() >= 1);
+            assertTrue(said.stream().anyMatch(m -> m.startsWith("cluster session lost")), said.toString());
+        } finally {
+            runner.close();
+            connection.close();
+        }
+    }
+
+    static void awaitTrue(java.util.function.BooleanSupplier condition, String what) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (!condition.getAsBoolean()) {
+            if (System.nanoTime() > deadline) throw new AssertionError(what + ": not within 20 s");
+            Thread.onSpinWait();
+        }
+    }
+
     /** The client side: a gap in the close sequence is counted and answered with a CatchUp from the last seen. */
     @Test
     void egressCountsGapsInTheCloseSequence() {

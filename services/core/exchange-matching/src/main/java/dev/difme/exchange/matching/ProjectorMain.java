@@ -45,9 +45,11 @@ public final class ProjectorMain {
                     closeRows.closed(seq, id, pack, at, bids, r);
                 }
             }, new SystemEpochClock());
-            AeronCluster cluster = AeronCluster.connect(new AeronCluster.Context().aeronDirectoryName(aeronDir)
+            // a new session whenever the old one is gone (ADR-018); it asks for the closes after the last one written
+            ClusterConnection cluster = ClusterConnection.reconnecting(() -> new AeronCluster.Context().aeronDirectoryName(aeronDir)
                     .egressListener(egress).ingressChannel("aeron:udp?term-length=1m").ingressEndpoints(ingress)
-                    .egressChannel("aeron:udp?term-length=1m|endpoint=localhost:0"));
+                    .egressChannel("aeron:udp?term-length=1m|endpoint=localhost:0"), new SystemEpochClock(),
+                    m -> System.out.println("close projector: " + m));
             egress.attach(cluster);
             egress.requestCatchUp(closeRows.lastSeq());
             Agent closes = new Agent() {

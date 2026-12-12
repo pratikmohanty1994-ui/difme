@@ -494,7 +494,7 @@ spec:
         - name: DIFME_EXCHANGE_TRANSPORT
           value: cluster
         - name: DIFME_EXCHANGE_CLUSTER_INGRESS_ENDPOINTS
-          value: 0=exchange-engine-0.exchange-engine.core-platform.svc:9010
+          value: 0=exchange-engine-0.exchange-engine.core-platform.svc:9010,1=exchange-engine-1.exchange-engine.core-platform.svc:9010,2=exchange-engine-2.exchange-engine.core-platform.svc:9010
         - name: DIFME_EXCHANGE_CLUSTER_EGRESS_ENDPOINT
           value: $(POD_IP):9020
         readinessProbe:
