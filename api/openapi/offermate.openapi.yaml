@@ -1,0 +1,762 @@
+openapi: 3.1.0
+info:
+  title: OfferMate (DIFME's shopping agent, Buy It For Me)
+  version: 0.1.0
+  description: |
+    The shopper's API behind the OfferMate app (ADR-038, FR-01). The shopper asks their agent for something; the agent
+    understands it (catalogue, then spec-compiler's front door, which routes a purchase under the shopper's allowance to
+    DIFME's own agent), finds the best bank offer, and opens an FR-01 exchange intent whose auction finds a partner
+    holding that bank's card. The agent prepares the purchase as a vc-mandate-svc closed mandate; only the shopper's
+    phone approves it (a trusted-surface event over its digest, required by the allowance's passkey step-up). Then the
+    exchange holds the shopper's card for B and the winning partner's agent buys it; the address is given to the exchange
+    for that agent only at this point.
+
+    Money is in integer paise. A = P − d, B = A + Y + F, S = P − B; OfferMate's fee F is 10 % of d (at least ₹49) and the
+    agent caps the partners' yield Y so the shopper keeps at least a quarter of d − F.
+
+    Identity: the edge validates the shopper's token, strips any client-sent `X-Difme-Customer` and sets it from the
+    token's subject (and `X-Difme-Customer-Phone` from its phone claim). Every object is the caller's own: another
+    customer's run, order, address or allowance is 404. Every write carries an `Idempotency-Key`; the same key with the
+    same body returns the first answer, with another body 422. Request bodies are exactly the schemas here: unknown
+    members are refused (400).
+servers: [{ url: https://offermate.difme.local/api }]
+security: [{ offermate: [] }]
+tags:
+  - { name: profile, description: The shopper and the operator's catalogue }
+  - { name: agent, description: "The shopper's agent, one request (run) at a time" }
+  - { name: allowance, description: The shopper's open mandate for their agent }
+  - { name: orders, description: "Purchases on the exchange, from approval to settlement" }
+  - { name: account, description: "Addresses, cards and notices" }
+  - { name: operator, description: The operator's catalogue }
+paths:
+  /v1/offermate/me:
+    get:
+      tags: [profile]
+      operationId: getProfile
+      description: "The shopper, created on first sight."
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/CustomerPhone" }]
+      responses:
+        "200": { description: "The shopper, created on first sight", content: { application/json: { schema: { $ref: "#/components/schemas/Profile" } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [profile]
+      operationId: renameProfile
+      description: "Sets the name the shopper is greeted by."
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/CustomerPhone" }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/NameIn" } } } }
+      responses:
+        "200": { description: "The shopper", content: { application/json: { schema: { $ref: "#/components/schemas/Profile" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/catalog:
+    get:
+      tags: [profile]
+      operationId: getCatalog
+      description: "The operator's catalogue: stores, their bank offers and products."
+      parameters: [{ $ref: "#/components/parameters/Customer" }]
+      responses:
+        "200": { description: "Stores, their bank offers and products", content: { application/json: { schema: { $ref: "#/components/schemas/Catalog" } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+
+  /v1/offermate/runs:
+    post:
+      tags: [agent]
+      operationId: ask
+      description: >-
+        A new request to the agent. It ends in CHOOSE (routes found), NEEDS_ALLOWANCE, NO_DEAL or UNSUPPORTED, each with
+        the steps the agent took.
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/AskIn" } } } }
+      responses:
+        "201": { description: "The run", content: { application/json: { schema: { $ref: "#/components/schemas/Run" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+    get:
+      tags: [agent]
+      operationId: listRuns
+      description: "The shopper's latest runs, newest first."
+      parameters: [{ $ref: "#/components/parameters/Customer" }]
+      responses:
+        "200": { description: "The latest runs, newest first", content: { application/json: { schema: { type: array, maxItems: 20, items: { $ref: "#/components/schemas/Run" } } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/runs/{runId}:
+    get:
+      tags: [agent]
+      operationId: getRun
+      description: The run; while its auction is open, reading it asks the exchange for the result (AUCTION → APPROVE or NO_DEAL).
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/RunId" }]
+      responses:
+        "200": { description: "The run", content: { application/json: { schema: { $ref: "#/components/schemas/Run" } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/runs/{runId}/choice:
+    post:
+      tags: [agent]
+      operationId: chooseRoute
+      description: The shopper picks a route; for the exchange route the agent opens the intent and its auction (AUCTION).
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/RunId" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ChoiceIn" } } } }
+      responses:
+        "200": { description: "The run", content: { application/json: { schema: { $ref: "#/components/schemas/Run" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/runs/{runId}/approval/draft:
+    post:
+      tags: [agent]
+      operationId: draftApproval
+      description: >-
+        The closed mandate for the deal (amount B, counterparty exchange:fr01-buy, the deal and the delivery address as
+        document hashes), valid for ten minutes. The phone confirms its digest on the trusted surface.
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/RunId" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ApprovalDraftIn" } } } }
+      responses:
+        "201": { description: "What the phone confirms", content: { application/json: { schema: { $ref: "#/components/schemas/ApprovalDraft" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/runs/{runId}/approval:
+    post:
+      tags: [agent]
+      operationId: approve
+      description: >-
+        The shopper's confirmation of the prepared closed mandate. The agent signs it; vc-mandate-svc checks it with the
+        confirmation and reserves it against the allowance (403 when the approval is not accepted, 409 when the allowance
+        does not cover it). The order is then HELD and the agent buys it. When vc-mandate-svc cannot be reached the order
+        is kept HELD and carried on as soon as it can.
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/RunId" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ProofIn" } } } }
+      responses:
+        "200": { description: "The order", content: { application/json: { schema: { $ref: "#/components/schemas/Order" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+
+  /v1/offermate/allowance:
+    get:
+      tags: [allowance]
+      operationId: getAllowance
+      description: "The shopper's current allowance (active or revoked), or null when there is none or it has expired."
+      parameters: [{ $ref: "#/components/parameters/Customer" }]
+      responses:
+        "200":
+          description: The current allowance (active or revoked), or null
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [allowance]
+                properties: { allowance: { oneOf: [{ $ref: "#/components/schemas/Allowance" }, { type: "null" }] } }
+        "401": { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [allowance]
+      operationId: registerAllowance
+      description: The device signed the draft with its holder key and confirmed it; vc-mandate-svc verifies both and registers it.
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/RegisterIn" } } } }
+      responses:
+        "200": { description: "The allowance", content: { application/json: { schema: { $ref: "#/components/schemas/Allowance" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/allowance/drafts:
+    post:
+      tags: [allowance]
+      operationId: draftAllowance
+      description: >-
+        The open mandate for the shopper to sign: purchases on the FR-01 exchange (action schema difme.action.purchase.v1),
+        the limits given, the "passkey" step-up (every purchase needs the shopper's approval), the shopper named only by a
+        salted digest. 409 while an allowance is active.
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/AllowanceIn" } } } }
+      responses:
+        "201": { description: "The draft", content: { application/json: { schema: { $ref: "#/components/schemas/AllowanceDraft" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/allowance/{mandateId}/revoke:
+    post:
+      tags: [allowance]
+      operationId: revokeAllowance
+      description: "The phone confirms the revocation on the trusted surface; vc-mandate-svc revokes the open mandate at once."
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/MandateId" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ProofIn" } } } }
+      responses:
+        "200": { description: "The allowance, revoked", content: { application/json: { schema: { $ref: "#/components/schemas/Allowance" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+
+  /v1/offermate/orders:
+    get:
+      tags: [orders]
+      operationId: listOrders
+      description: "The shopper's latest orders, newest first."
+      parameters: [{ $ref: "#/components/parameters/Customer" }]
+      responses:
+        "200": { description: "The latest orders, newest first", content: { application/json: { schema: { type: array, maxItems: 50, items: { $ref: "#/components/schemas/Order" } } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/orders/{orderId}:
+    get:
+      tags: [orders]
+      operationId: getOrder
+      description: The order; a placed or delivered one is brought up to date from the exchange (delivery, settlement).
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/OrderId" }]
+      responses:
+        "200": { description: "The order", content: { application/json: { schema: { $ref: "#/components/schemas/Order" } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/orders/{orderId}/evidence:
+    get:
+      tags: [orders]
+      operationId: getOrderEvidence
+      description: The exchange's signed proof chain of the order (each step hashed, linked, sealed and witnessed), without payloads.
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/OrderId" }]
+      responses:
+        "200": { description: "The chain and its verdict", content: { application/json: { schema: { $ref: "#/components/schemas/Evidence" } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/orders/{orderId}/sim/delivery:
+    post:
+      tags: [orders]
+      operationId: simulateDelivery
+      description: Development clusters only (404 elsewhere); the simulated store and carrier deliver and sign the proof of delivery.
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/OrderId" }]
+      responses:
+        "200": { description: "The order", content: { application/json: { schema: { $ref: "#/components/schemas/Order" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/orders/{orderId}/returns:
+    post:
+      tags: [orders]
+      operationId: returnOrder
+      description: A full (10000) or partial return while the return window is open; a full one gives the allowance back.
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/OrderId" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ReturnIn" } } } }
+      responses:
+        "200": { description: "The order with its refund", content: { application/json: { schema: { $ref: "#/components/schemas/Order" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+
+  /v1/offermate/addresses:
+    get:
+      tags: [account]
+      operationId: listAddresses
+      description: "The shopper's address book."
+      parameters: [{ $ref: "#/components/parameters/Customer" }]
+      responses:
+        "200": { description: "The address book", content: { application/json: { schema: { type: array, maxItems: 10, items: { $ref: "#/components/schemas/Address" } } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [account]
+      operationId: addAddress
+      description: Kept sealed under the entity's AES key, bound to the shopper and the address; at most ten.
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/AddressIn" } } } }
+      responses:
+        "201": { description: "The address", content: { application/json: { schema: { $ref: "#/components/schemas/Address" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/addresses/{addressId}:
+    delete:
+      tags: [account]
+      operationId: removeAddress
+      description: "Removes an address; the oldest remaining one becomes the default when this was it."
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/AddressId" }]
+      responses:
+        "204": { description: Removed; the oldest remaining address becomes the default when this was it }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/addresses/{addressId}/default:
+    post:
+      tags: [account]
+      operationId: makeDefaultAddress
+      description: "Makes this the address the agent suggests first."
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/AddressId" }]
+      responses:
+        "200": { description: "The address book", content: { application/json: { schema: { type: array, maxItems: 10, items: { $ref: "#/components/schemas/Address" } } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/cards:
+    get:
+      tags: [account]
+      operationId: listCards
+      description: Cards enrolled with the agent PSP, by reference (never a card number).
+      parameters: [{ $ref: "#/components/parameters/Customer" }]
+      responses:
+        "200": { description: "The cards", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/CardRef" } } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/cards/{cardRef}:
+    delete:
+      tags: [account]
+      operationId: removeCard
+      description: "Removes the card reference (the card itself stays with the agent PSP until the shopper removes it there)."
+      parameters:
+        - { $ref: "#/components/parameters/Customer" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { name: cardRef, in: path, required: true, schema: { type: string, maxLength: 64 } }
+      responses:
+        "204": { description: Removed }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/notices:
+    get:
+      tags: [account]
+      operationId: listNotices
+      description: "The shopper's latest notices, newest first."
+      parameters: [{ $ref: "#/components/parameters/Customer" }]
+      responses:
+        "200": { description: "The latest notices, newest first", content: { application/json: { schema: { type: array, maxItems: 50, items: { $ref: "#/components/schemas/Notice" } } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/notices/read:
+    post:
+      tags: [account]
+      operationId: readNotices
+      description: "Marks every notice read."
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      responses:
+        "204": { description: All marked read }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/notices/stream:
+    get:
+      tags: [account]
+      operationId: streamNotices
+      description: New notices as server-sent events (each a Notice in JSON), oldest first, for ten minutes; then the client reconnects.
+      parameters: [{ $ref: "#/components/parameters/Customer" }]
+      responses:
+        "200": { description: "The event stream", content: { text/event-stream: { schema: { type: string } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+
+  /v1/operator/offermate/catalog:
+    get:
+      tags: [operator]
+      operationId: getOperatorCatalog
+      description: "The catalogue as the operator keeps it."
+      parameters: [{ $ref: "#/components/parameters/Operator" }]
+      responses:
+        "200": { description: "The catalogue", content: { application/json: { schema: { $ref: "#/components/schemas/Catalog" } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [operator]
+      operationId: putOperatorCatalog
+      description: Replaces the catalogue after checking it is consistent (422 with every problem); it is no longer the sample.
+      parameters: [{ $ref: "#/components/parameters/Operator" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/Catalog" } } } }
+      responses:
+        "200": { description: "The catalogue", content: { application/json: { schema: { $ref: "#/components/schemas/Catalog" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+
+components:
+  securitySchemes:
+    offermate:
+      type: oauth2
+      description: The edge runs the sign-in (Keycloak client offermate, authorization code with PKCE) and sets the identity headers.
+      flows:
+        authorizationCode:
+          authorizationUrl: https://auth.difme.local/realms/difme/protocol/openid-connect/auth
+          tokenUrl: https://auth.difme.local/realms/difme/protocol/openid-connect/token
+          scopes: {}
+  parameters:
+    Customer: { name: X-Difme-Customer, in: header, required: true, description: Set by the edge from the token subject, schema: { type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$" } }
+    CustomerPhone: { name: X-Difme-Customer-Phone, in: header, required: false, description: Set by the edge from the token's phone claim, schema: { type: string, pattern: "^\\+91[6-9]\\d{9}$" } }
+    Operator: { name: X-Difme-Operator, in: header, required: true, description: Set by the edge on the operator console's route, schema: { type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$" } }
+    IdempotencyKey: { name: Idempotency-Key, in: header, required: true, schema: { type: string, pattern: "^[A-Za-z0-9-]{8,64}$" } }
+    RunId: { name: runId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }
+    OrderId: { name: orderId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }
+    MandateId: { name: mandateId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }
+    AddressId: { name: addressId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }
+  responses:
+    Problem:
+      description: What went wrong, in a sentence a shopper can act on, and (for 400 and 422) what to fix
+      content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } }
+  schemas:
+    Uuid7: { type: string, pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" }
+    Minor: { type: integer, format: int64, minimum: 0, description: Paise }
+    Problem:
+      type: object
+      required: [error]
+      properties: { error: { type: string }, problems: { type: array, items: { type: string } } }
+    Profile:
+      type: object
+      required: [name, phoneMasked, devCluster]
+      properties: { name: { type: string }, phoneMasked: { type: [string, "null"] }, devCluster: { type: boolean } }
+    NameIn:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties: { name: { type: string, minLength: 1, maxLength: 60 } }
+
+    Store:
+      type: object
+      required: [id, name, hosts]
+      properties: { id: { type: string }, name: { type: string }, hosts: { type: array, items: { type: string } } }
+    Offer:
+      type: object
+      required: [id, store, bank, pct, capMinor, minOrderMinor]
+      properties:
+        id: { type: string }
+        store: { type: string }
+        bank: { type: string }
+        pct: { type: integer, minimum: 1, maximum: 90 }
+        capMinor: { $ref: "#/components/schemas/Minor" }
+        minOrderMinor: { $ref: "#/components/schemas/Minor" }
+    Product:
+      type: object
+      required: [id, name, category, store, listMinor, kind]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        category: { type: string }
+        store: { type: string }
+        listMinor: { $ref: "#/components/schemas/Minor" }
+        kind: { enum: [phone, laptop, washer, headphones, tv, shoe, watch, tablet, kurta, home, other] }
+    Catalog:
+      type: object
+      required: [stores, offers, products]
+      properties:
+        stores: { type: array, maxItems: 50, items: { $ref: "#/components/schemas/Store" } }
+        offers: { type: array, maxItems: 500, items: { $ref: "#/components/schemas/Offer" } }
+        products: { type: array, maxItems: 2000, items: { $ref: "#/components/schemas/Product" } }
+        sample: { type: boolean, description: True while it is the seeded sample }
+
+    AskIn:
+      type: object
+      additionalProperties: false
+      description: "Exactly one of: text; productId; link with title and listMinor (the price the store shows)."
+      properties:
+        text: { type: string, minLength: 1, maxLength: 300 }
+        productId: { type: string, maxLength: 64 }
+        link: { type: string, maxLength: 2000 }
+        title: { type: string, maxLength: 200 }
+        listMinor: { type: integer, format: int64, minimum: 100, maximum: 100000000 }
+    Step:
+      type: object
+      required: [id, service, title, detail, ok, atMs]
+      properties:
+        id: { type: string }
+        service: { type: string, description: "The service the step called: catalogue, front door, exchange, vc-mandate-svc, or the agent itself" }
+        title: { type: string }
+        detail: { type: string }
+        ok: { type: boolean }
+        atMs: { type: integer, format: int64 }
+        facts: { type: array, items: { type: array, minItems: 2, maxItems: 2, items: { type: string } } }
+    Route:
+      type: object
+      required: [kind, id, offer, discountMinor, feeMinor, maxYieldMinor, payAtMostMinor, saveAtLeastMinor]
+      properties:
+        kind: { const: exchange }
+        id: { type: string }
+        offer: { $ref: "#/components/schemas/Offer" }
+        discountMinor: { $ref: "#/components/schemas/Minor" }
+        feeMinor: { $ref: "#/components/schemas/Minor" }
+        maxYieldMinor: { $ref: "#/components/schemas/Minor" }
+        payAtMostMinor: { $ref: "#/components/schemas/Minor" }
+        saveAtLeastMinor: { $ref: "#/components/schemas/Minor" }
+    Bid:
+      type: object
+      required: [nodeRef, askMinor, score, tier]
+      properties:
+        nodeRef: { type: integer }
+        askMinor: { $ref: "#/components/schemas/Minor" }
+        score: { type: number }
+        tier: { enum: [COLD_START, ESTABLISHED, ENTERPRISE] }
+    Split:
+      type: object
+      required: [listMinor, discountMinor, aMinor, yieldMinor, feeMinor, bMinor, buyerSavesMinor]
+      properties:
+        listMinor: { $ref: "#/components/schemas/Minor" }
+        discountMinor: { $ref: "#/components/schemas/Minor" }
+        aMinor: { $ref: "#/components/schemas/Minor" }
+        yieldMinor: { $ref: "#/components/schemas/Minor" }
+        feeMinor: { $ref: "#/components/schemas/Minor" }
+        bMinor: { $ref: "#/components/schemas/Minor" }
+        buyerSavesMinor: { $ref: "#/components/schemas/Minor" }
+    Deal:
+      type: object
+      required: [auctionId, closedAtMs, bids, award]
+      properties:
+        auctionId: { type: integer, format: int64 }
+        closedAtMs: { type: integer, format: int64 }
+        bids: { type: array, items: { $ref: "#/components/schemas/Bid" } }
+        award:
+          oneOf:
+            - { type: "null" }
+            - type: object
+              required: [winner, split, collateralMinor]
+              properties:
+                winner: { $ref: "#/components/schemas/Bid" }
+                split: { $ref: "#/components/schemas/Split" }
+                collateralMinor: { $ref: "#/components/schemas/Minor" }
+    Run:
+      type: object
+      required: [id, ask, state, steps, routes]
+      properties:
+        id: { $ref: "#/components/schemas/Uuid7" }
+        ask: { type: string }
+        product:
+          type: object
+          required: [name, store, kind, listMinor]
+          properties:
+            name: { type: string }
+            store: { type: string }
+            kind: { type: string }
+            listMinor: { $ref: "#/components/schemas/Minor" }
+            url: { type: string }
+        state: { enum: [THINKING, CHOOSE, AUCTION, APPROVE, DONE, NEEDS_ALLOWANCE, NO_DEAL, UNSUPPORTED] }
+        steps: { type: array, items: { $ref: "#/components/schemas/Step" } }
+        routes: { type: array, items: { $ref: "#/components/schemas/Route" } }
+        recommended: { type: string }
+        chosen: { type: string }
+        deal: { $ref: "#/components/schemas/Deal" }
+        orderId: { $ref: "#/components/schemas/Uuid7" }
+        note: { type: string }
+    ChoiceIn:
+      type: object
+      additionalProperties: false
+      required: [routeId]
+      properties: { routeId: { type: string, maxLength: 64 } }
+    ApprovalDraftIn:
+      type: object
+      additionalProperties: false
+      required: [addressId]
+      properties:
+        addressId: { $ref: "#/components/schemas/Uuid7" }
+        cardRef: { type: [string, "null"], maxLength: 64, description: The card the hold is placed on (enrolled with the agent PSP) }
+    ApprovalDraft:
+      type: object
+      required: [mandateId, closedMandateId, digest, amountMinor]
+      properties:
+        mandateId: { $ref: "#/components/schemas/Uuid7" }
+        closedMandateId: { $ref: "#/components/schemas/Uuid7" }
+        digest: { type: string, pattern: "^[A-Za-z0-9_-]{43}$", description: "base64url SHA-256 of the closed mandate's JCS form" }
+        amountMinor: { $ref: "#/components/schemas/Minor" }
+    Proof:
+      type: object
+      additionalProperties: false
+      required: [action, subject, eventJws, deviceEat, simulated]
+      description: A trusted-surface confirmation signed in the phone's TEE (ADR-034 §5); simulated ones are refused.
+      properties:
+        action: { enum: [register, revoke, approve] }
+        subject: { type: string }
+        eventJws: { type: string }
+        deviceEat: { type: string }
+        simulated: { type: boolean }
+    ProofIn:
+      type: object
+      additionalProperties: false
+      required: [proof]
+      properties: { proof: { $ref: "#/components/schemas/Proof" } }
+
+    Allowance:
+      type: object
+      required: [mandateId, status, perOrderMaxMinor, monthlyMaxMinor, spentMinor, expiresAtMs]
+      properties:
+        mandateId: { $ref: "#/components/schemas/Uuid7" }
+        status: { enum: [ACTIVE, REVOKED] }
+        perOrderMaxMinor: { $ref: "#/components/schemas/Minor" }
+        monthlyMaxMinor: { $ref: "#/components/schemas/Minor" }
+        spentMinor: { $ref: "#/components/schemas/Minor", description: Reserved this calendar month (India time) }
+        expiresAtMs: { type: integer, format: int64 }
+    Holder:
+      type: object
+      additionalProperties: false
+      required: [jwk, iss]
+      description: The phone's holder key (public) and its RFC 7638 thumbprint URI.
+      properties:
+        jwk: { type: object, required: [kty, crv, x, y], properties: { kty: { const: EC }, crv: { const: P-256 }, x: { type: string }, y: { type: string } } }
+        iss: { type: string }
+    AllowanceIn:
+      type: object
+      additionalProperties: false
+      required: [perOrderMaxMinor, monthlyMaxMinor, validDays, holder]
+      properties:
+        perOrderMaxMinor: { type: integer, format: int64, minimum: 50000, maximum: 50000000 }
+        monthlyMaxMinor: { type: integer, format: int64, minimum: 50000, maximum: 50000000 }
+        validDays: { type: integer, minimum: 1, maximum: 365 }
+        holder: { $ref: "#/components/schemas/Holder" }
+    AllowanceDraft:
+      type: object
+      required: [mandateId, mandate]
+      properties:
+        mandateId: { $ref: "#/components/schemas/Uuid7" }
+        mandate: { type: object, description: "A difme.mandate.open.v1 (api/jsonschema) for the phone to sign as is" }
+    RegisterIn:
+      type: object
+      additionalProperties: false
+      required: [mandateId, jws, proof]
+      properties:
+        mandateId: { $ref: "#/components/schemas/Uuid7" }
+        jws: { type: string, maxLength: 16384 }
+        proof: { $ref: "#/components/schemas/Proof" }
+
+    Attempt:
+      type: object
+      required: [nodeRef, responseCode]
+      properties: { nodeRef: { type: integer, format: int64 }, responseCode: { type: string } }
+    Hold:
+      type: object
+      required: [heldMinor, releasedMinor, refundedMinor, state]
+      properties:
+        heldMinor: { $ref: "#/components/schemas/Minor" }
+        releasedMinor: { $ref: "#/components/schemas/Minor" }
+        refundedMinor: { $ref: "#/components/schemas/Minor" }
+        state: { type: string }
+    Refund:
+      type: object
+      required: [fractionBps, buyerRefundMinor, merchantRefundMinor, partnerClawbackMinor, yieldVoidedMinor, feeReversedMinor]
+      properties:
+        fractionBps: { type: integer, minimum: 1, maximum: 10000 }
+        buyerRefundMinor: { $ref: "#/components/schemas/Minor" }
+        merchantRefundMinor: { $ref: "#/components/schemas/Minor" }
+        partnerClawbackMinor: { $ref: "#/components/schemas/Minor" }
+        yieldVoidedMinor: { $ref: "#/components/schemas/Minor" }
+        feeReversedMinor: { $ref: "#/components/schemas/Minor" }
+    OrderState: { enum: [HELD, BUYING, PLACED, DELIVERED, SETTLED, RETURNED, FAILED] }
+    Order:
+      type: object
+      required: [id, route, product, bank, state, split, attempts, slashedMinor, deliverTo, events, createdAtMs]
+      properties:
+        id: { $ref: "#/components/schemas/Uuid7" }
+        auctionId: { type: integer, format: int64 }
+        route: { enum: [exchange, own-card] }
+        product: { type: object, required: [name, store, kind], properties: { name: { type: string }, store: { type: string }, kind: { type: string } } }
+        bank: { type: string }
+        state: { $ref: "#/components/schemas/OrderState" }
+        split: { $ref: "#/components/schemas/Split" }
+        boughtBy: { type: integer, format: int64, description: The winning partner's node }
+        attempts: { type: array, items: { $ref: "#/components/schemas/Attempt" } }
+        slashedMinor: { $ref: "#/components/schemas/Minor" }
+        hold: { $ref: "#/components/schemas/Hold" }
+        deliverTo:
+          type: object
+          required: [name, city, pincode]
+          description: Only the name, city and PIN code are shown; the full address goes only to the exchange at purchase
+          properties: { name: { type: string }, city: { type: string }, pincode: { type: string } }
+        yieldReleaseAtMs: { type: integer, format: int64 }
+        refund: { $ref: "#/components/schemas/Refund" }
+        events:
+          type: array
+          items:
+            type: object
+            required: [state, atMs, note]
+            properties: { state: { $ref: "#/components/schemas/OrderState" }, atMs: { type: integer, format: int64 }, note: { type: string } }
+        createdAtMs: { type: integer, format: int64 }
+    Evidence:
+      type: object
+      required: [chain, sealed, artifacts, verdict]
+      properties:
+        chain: { type: string }
+        sealed: { type: boolean }
+        artifacts:
+          type: array
+          items:
+            type: object
+            required: [seq, type, signal, hash, prevHash, postSeal]
+            properties:
+              seq: { type: integer }
+              type: { type: string }
+              signal: { type: string }
+              hash: { type: string }
+              prevHash: { type: string }
+              postSeal: { type: boolean }
+        verdict:
+          type: object
+          required: [hashes, links, seal, witnesses, notes]
+          properties:
+            hashes: { type: boolean }
+            links: { type: boolean }
+            seal: { type: boolean }
+            witnesses: { type: boolean }
+            notes: { type: array, items: { type: string } }
+    ReturnIn:
+      type: object
+      additionalProperties: false
+      required: [fractionBps]
+      properties: { fractionBps: { type: integer, minimum: 1, maximum: 10000 } }
+
+    Address:
+      type: object
+      required: [id, label, name, line, city, pincode, phone, isDefault]
+      properties:
+        id: { $ref: "#/components/schemas/Uuid7" }
+        label: { enum: [Home, Work, Other] }
+        name: { type: string }
+        line: { type: string }
+        city: { type: string }
+        pincode: { type: string }
+        phone: { type: string }
+        isDefault: { type: boolean }
+    AddressIn:
+      type: object
+      additionalProperties: false
+      required: [label, name, line, city, pincode, phone]
+      properties:
+        label: { enum: [Home, Work, Other] }
+        name: { type: string, minLength: 1, maxLength: 60 }
+        line: { type: string, minLength: 1, maxLength: 200 }
+        city: { type: string, minLength: 1, maxLength: 60 }
+        pincode: { type: string, pattern: "^[1-9][0-9]{5}$" }
+        phone: { type: string, pattern: "^[6-9][0-9]{9}$", description: A 10-digit Indian mobile number for the courier }
+    CardRef:
+      type: object
+      required: [ref, bank, network, last4]
+      properties:
+        ref: { type: string }
+        bank: { type: string }
+        network: { enum: [Visa, Mastercard, RuPay, Amex] }
+        last4: { type: string, pattern: "^[0-9]{4}$" }
+    Notice:
+      type: object
+      required: [id, text, atMs, read]
+      properties: { id: { type: string }, text: { type: string }, atMs: { type: integer, format: int64 }, read: { type: boolean } }

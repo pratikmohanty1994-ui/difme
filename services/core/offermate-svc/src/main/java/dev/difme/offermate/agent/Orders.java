@@ -1,0 +1,392 @@
+package dev.difme.offermate.agent;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import dev.difme.offermate.agent.Model.Address;
+import dev.difme.offermate.agent.Model.Artifact;
+import dev.difme.offermate.agent.Model.Attempt;
+import dev.difme.offermate.agent.Model.DeliverTo;
+import dev.difme.offermate.agent.Model.Evidence;
+import dev.difme.offermate.agent.Model.Hold;
+import dev.difme.offermate.agent.Model.Order;
+import dev.difme.offermate.agent.Model.OrderEvent;
+import dev.difme.offermate.agent.Model.OrderItem;
+import dev.difme.offermate.agent.Model.Proof;
+import dev.difme.offermate.agent.Model.Refund;
+import dev.difme.offermate.agent.Model.Run;
+import dev.difme.offermate.agent.Model.Verdict;
+import dev.difme.offermate.jose.Jose;
+import dev.difme.offermate.ports.Ports;
+import dev.difme.offermate.store.Store.OrderRow;
+import dev.difme.offermate.store.Work;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.function.Consumer;
+
+/**
+ * The shopper's orders on the exchange, from approval to settlement:
+ * <ol>
+ *   <li>HELD: approved; vc-mandate-svc reserves the closed mandate against the allowance (retried if it is down);</li>
+ *   <li>BUYING: the exchange executes: the shopper's card hold B, then the winning partner's agent buys with their
+ *       card, with failover to the backups; only now is the address handed over (to the exchange, for that agent);</li>
+ *   <li>PLACED, DELIVERED (proof of delivery checked), SETTLED (return window over, A and F paid out);</li>
+ *   <li>FAILED (nobody could buy: the hold is voided and the reservation given back), RETURNED (refund breakdown).</li>
+ * </ol>
+ * Writes to an order are made by whoever holds its lease (the approving request, the worker, or a read refreshing it).
+ */
+public final class Orders {
+    static final long REFRESH_MS = 5_000;
+    static final int LIST = 50;
+    private static final Set<String> SHOWN = Set.of("HELD", "BUYING", "PLACED", "DELIVERED", "SETTLED", "RETURNED", "FAILED");
+
+    private final Context x;
+    private final People people;
+    private volatile Consumer<String> kicker = id -> {};
+
+    public Orders(Context x, People people) {
+        this.x = x;
+        this.people = people;
+    }
+
+    /** What runs the worker for an order now (the scheduler's executor); by default the next scheduled pass does. */
+    public void kicker(Consumer<String> k) {
+        this.kicker = k;
+    }
+
+    // ---- placing ---------------------------------------------------------------------------------------------------
+
+    public enum Kind { RESERVED, PENDING, REFUSED }
+
+    public record Outcome(Kind kind, Problem problem) {}
+
+    /** The approved order, kept (unreserved, leased to the caller) before vc-mandate-svc is asked. */
+    Order open(String sub, Run r, long auctionId, String allowanceId, Runs.Pending p, String jws, Proof proof, Address to) {
+        Order o = new Order();
+        o.id = p.closedMandateId();
+        o.auctionId = auctionId;
+        o.route = "exchange";
+        o.product = new OrderItem(r.product.name(), r.product.store(), r.product.kind());
+        Model.Route route = r.routes.stream().filter(t -> t.id().equals(r.chosen)).findFirst().orElseThrow();
+        o.bank = route.offer().bank();
+        o.state = "HELD";
+        o.split = r.deal.award().split();
+        o.deliverTo = new DeliverTo(to.name(), to.city(), to.pincode());
+        o.createdAtMs = x.now();
+        event(o, "HELD", "You approved it on your phone.");
+        Work w = new Work(r.id, allowanceId, o.id, jws, proof.eventJws(), proof.deviceEat(), p.addressId(), p.cardRef(), r.product.store(),
+                o.split.bMinor(), false);
+        try {
+            x.store().insertOrder(sub, o.id, x.json(o), w.write(), o.state, x.now());
+        } catch (RuntimeException e) {
+            if (x.store().orderForWork(o.id).isPresent()) throw Problem.movedOn();      // the same approval, sent twice
+            throw e;
+        }
+        return o;
+    }
+
+    /** vc-mandate-svc checks the closed mandate with the shopper's approval and reserves it against the allowance. */
+    Outcome reserve(String id) {
+        OrderRow row = x.store().orderForWork(id).orElseThrow(() -> Problem.notFound("order"));
+        Work w = Work.read(row.work());
+        JsonNode c;
+        try {
+            c = x.mandates().closed(w.allowanceId(), w.closedJws(), w.eventJws(), w.deviceEat(), w.closedMandateId());
+        } catch (Ports.Unavailable e) {
+            return new Outcome(Kind.PENDING, null);
+        } catch (Ports.Refused e) {
+            return new Outcome(Kind.REFUSED, Proofs.refusal(e, "DIFME's mandate service didn't accept this purchase"));
+        }
+        List<String> reasons = new ArrayList<>();
+        c.path("reasons").forEach(n -> reasons.add(n.asText()));
+        // the nonce is this closed mandate's own: "reused" means an earlier attempt of this order was allowed
+        if (c.path("allowed").asBoolean(false) || reasons.equals(List.of("nonce_reused"))) {
+            Order o = x.read(row.doc(), Order.class);
+            Work reserved = w.reserved();
+            save(row, o, reserved, true);
+            return new Outcome(Kind.RESERVED, null);
+        }
+        return new Outcome(Kind.REFUSED, refused(reasons));
+    }
+
+    private static Problem refused(List<String> reasons) {
+        if (reasons.contains("approval_required") || reasons.contains("approval_refused") || reasons.contains("bad_signature"))
+            return new Problem(403, "Your phone's approval wasn't accepted. Please approve again.", reasons);
+        if (reasons.contains("revoked") || reasons.contains("expired"))
+            return new Problem(409, "Your allowance is no longer active. Set a new one to buy this.", reasons);
+        if (reasons.contains("over_order_cap") || reasons.contains("over_cumulative_cap"))
+            return new Problem(409, "This is more than your allowance has left.", reasons);
+        return new Problem(422, "DIFME's mandate service didn't accept this purchase.", reasons);
+    }
+
+    /** Drops an order that was never reserved (its approval was refused, or the run moved on meanwhile). */
+    void abandon(String id) {
+        x.store().deleteOrder(id);
+    }
+
+    /** Hands the order to the worker now. */
+    void kick(String id) {
+        x.store().unlease(id);
+        kicker.accept(id);
+    }
+
+    // ---- reading -----------------------------------------------------------------------------------------------------
+
+    public Order get(String sub, String id) {
+        OrderRow row = x.store().order(sub, id).orElseThrow(() -> Problem.notFound("order"));
+        return refresh(row);
+    }
+
+    public List<Order> list(String sub) {
+        List<Order> out = new ArrayList<>();
+        for (String id : x.store().orderIds(sub, LIST)) x.store().order(sub, id).ifPresent(r -> out.add(refresh(r)));
+        return out;
+    }
+
+    public Evidence evidence(String sub, String id) {
+        Order o = get(sub, id);
+        if ("HELD".equals(o.state) || o.auctionId == null) throw new Problem(404, "The proof chain starts once the order is being bought.");
+        JsonNode e;
+        try {
+            e = x.exchange().evidence(o.auctionId);
+        } catch (Ports.Refused r) {
+            throw new Problem(404, "The exchange has no proof chain for this order yet.");
+        }
+        List<Artifact> artifacts = new ArrayList<>();
+        for (JsonNode a : e.path("artifacts"))
+            artifacts.add(new Artifact(a.path("seq").asInt(), a.path("type").asText(), a.path("signal").asText(), a.path("hash").asText(),
+                    a.path("prevHash").asText(), a.path("postSeal").asBoolean()));
+        JsonNode v = e.path("verdict");
+        List<String> notes = new ArrayList<>();
+        v.path("notes").forEach(n -> notes.add(n.asText()));
+        return new Evidence(e.path("chain").asText(), e.path("sealed").asBoolean(), artifacts,
+                new Verdict(v.path("hashes").asBoolean(), v.path("links").asBoolean(), v.path("seal").asBoolean(), v.path("witnesses").asBoolean(), notes));
+    }
+
+    /** A placed order's delivery and settlement, from the exchange, at most every REFRESH_MS. */
+    private Order refresh(OrderRow row) {
+        Order o = x.read(row.doc(), Order.class);
+        if (!"PLACED".equals(o.state) && !"DELIVERED".equals(o.state)) return o;
+        long now = x.now();
+        if (now - row.checkedAt() < REFRESH_MS || !x.store().lease(row.id(), now)) return o;
+        try {
+            Work w = Work.read(row.work());
+            try {
+                JsonNode f = x.exchange().fulfilment(o.auctionId);
+                if (f.path("verified").asBoolean(false)) {
+                    o.hold = hold(f.path("escrow"), o.hold);
+                    o.yieldReleaseAtMs = f.path("yieldReleaseAtMs").asLong();
+                    if ("PLACED".equals(o.state)) {
+                        event(o, "DELIVERED", "Delivered. The proof of delivery checked out; the return window is open.");
+                        x.notify(row.customer(), o.product.name() + " was delivered.");
+                    }
+                    if (now >= o.yieldReleaseAtMs && paidOut(o.auctionId)) {
+                        event(o, "SETTLED", "The return window is over. The partner is paid and your deal is closed.");
+                        x.notify(row.customer(), "Your deal for " + o.product.name() + " is settled.");
+                    }
+                }
+            } catch (Ports.Refused e) {
+                if (e.status != 404) throw e;                    // no proof of delivery yet
+            }
+            save(row, o, w, row.reserved(), now);
+        } catch (Ports.Unavailable | Ports.Refused e) {
+            // shown as last known; asked again on the next read
+        } finally {
+            x.store().unlease(row.id());
+        }
+        return o;
+    }
+
+    private boolean paidOut(long auctionId) {
+        try {
+            x.exchange().payout(auctionId);
+            return true;
+        } catch (Ports.Refused e) {
+            if (e.status == 404) return false;
+            throw e;
+        }
+    }
+
+    // ---- what the shopper may do with an order ------------------------------------------------------------------------
+
+    /** Development clusters only: the simulated store and carrier deliver and sign the proof of delivery. */
+    public Order simulateDelivery(String sub, String id) {
+        if (!x.cfg().devCluster()) throw Problem.notFound("order action");
+        OrderRow row = x.store().order(sub, id).orElseThrow(() -> Problem.notFound("order"));
+        Order o = x.read(row.doc(), Order.class);
+        if (!"PLACED".equals(o.state)) throw new Problem(409, "Only a placed order can be delivered.");
+        JsonNode r = x.exchange().simDelivery(o.auctionId);
+        if (!r.path("verified").asBoolean(false)) {
+            List<String> problems = new ArrayList<>();
+            r.path("problems").forEach(p -> problems.add(p.asText()));
+            throw new Problem(422, "The simulated delivery didn't check out.", problems);
+        }
+        x.store().saveOrder(row.id(), row.doc(), row.work(), row.state(), row.reserved(), due(o, Work.read(row.work()), row.reserved()), 0);
+        return get(sub, id);
+    }
+
+    /** A full (10000) or partial return while the return window is open; a full one gives the allowance back. */
+    public Order returnOrder(String sub, String id, int fractionBps) {
+        if (fractionBps < 1 || fractionBps > 10_000) throw new Problem(422, "Return between 0.01% and all of it.");
+        Order current = get(sub, id);
+        if (!"DELIVERED".equals(current.state)) throw new Problem(409, "Only a delivered order can be returned.");
+        if (current.yieldReleaseAtMs != null && x.now() >= current.yieldReleaseAtMs) throw new Problem(409, "The return window is over.");
+        OrderRow row = x.store().order(sub, id).orElseThrow();
+        if (!x.store().lease(id, x.now())) throw Problem.movedOn();
+        try {
+            Order o = x.read(row.doc(), Order.class);
+            Work w = Work.read(row.work());
+            JsonNode r;
+            try {
+                r = x.exchange().returnOrder(o.auctionId, fractionBps);
+            } catch (Ports.Refused e) {
+                throw new Problem(409, "The exchange didn't accept the return.", e.reason().isEmpty() ? List.of() : List.of(e.reason()));
+            }
+            o.refund = new Refund(r.path("fractionBps").asInt(), r.path("buyerRefundMinor").asLong(), r.path("merchantRefundMinor").asLong(),
+                    r.path("partnerClawbackMinor").asLong(), r.path("yieldVoidedMinor").asLong(), r.path("feeReversedMinor").asLong());
+            o.hold = hold(r.path("escrow"), o.hold);
+            event(o, "RETURNED", "Returned" + (fractionBps == 10_000 ? "" : " in part") + ". " + Pricing.rupees(o.refund.buyerRefundMinor()) + " comes back to you.");
+            save(row, o, w, row.reserved());
+            x.notify(sub, Pricing.rupees(o.refund.buyerRefundMinor()) + " is on its way back to you for " + o.product.name() + ".");
+            if (fractionBps == 10_000) giveBack(row.customer(), row.id(), o, w, row.reserved());
+            return o;
+        } finally {
+            x.store().unlease(id);
+        }
+    }
+
+    // ---- the worker --------------------------------------------------------------------------------------------------
+
+    /** Carries an order on as far as it can go now: reserve it, buy it, or give its reservation back. */
+    public void carry(String id) {
+        OrderRow row = x.store().orderForWork(id).orElse(null);
+        if (row == null || !x.store().lease(id, x.now())) return;
+        try {
+            carry(row);
+        } finally {
+            x.store().unlease(id);
+        }
+    }
+
+    private void carry(OrderRow row) {
+        Order o = x.read(row.doc(), Order.class);
+        Work w = Work.read(row.work());
+        boolean reserved = row.reserved();
+        if ("HELD".equals(o.state) && !reserved) {
+            Outcome out = reserve(row.id());
+            if (out.kind() == Kind.PENDING) return;
+            if (out.kind() == Kind.REFUSED) {
+                event(o, "FAILED", out.problem().getMessage());
+                save(row, o, w, false);
+                x.notify(row.customer(), "Your purchase of " + o.product.name() + " didn't go through: " + out.problem().getMessage());
+                return;
+            }
+            row = x.store().orderForWork(row.id()).orElseThrow();
+            w = Work.read(row.work());
+            reserved = true;
+            runDone(row.customer(), w.runId(), row.id());
+        }
+        if ("HELD".equals(o.state) || "BUYING".equals(o.state)) buy(row, o, w);
+        else if (reserved && !w.released()) giveBack(row.customer(), row.id(), o, w, true);
+    }
+
+    private void buy(OrderRow row, Order o, Work w) {
+        if ("HELD".equals(o.state)) {
+            event(o, "BUYING", "Your card hold is being placed and the partner's agent is buying it.");
+            save(row, o, w, true);
+        }
+        Address to;
+        try {
+            to = people.address(row.customer(), w.addressId());
+        } catch (Problem e) {
+            fail(row, o, w, "The delivery address was removed before it could be bought.");
+            return;
+        }
+        ObjectNode body = Jose.JSON.createObjectNode().put("merchantId", w.merchant());
+        ObjectNode ship = body.putObject("shipTo").put("recipient", to.name());
+        ship.putArray("addressLine").add(to.line());
+        ship.put("city", to.city()).put("postalCode", to.pincode()).put("country", "IN").put("phone", "+91" + to.phone());
+        JsonNode e;
+        try {
+            e = x.exchange().execute(o.auctionId, body);
+        } catch (Ports.Unavailable u) {
+            return;                                             // execute is idempotent per auction: asked again
+        } catch (Ports.Refused r) {
+            fail(row, o, w, "The exchange couldn't carry out this deal.");
+            return;
+        }
+        o.attempts = new ArrayList<>();
+        for (JsonNode a : e.path("attempts")) o.attempts.add(new Attempt(a.path("partnerId").asLong(), a.path("responseCode").asText()));
+        o.slashedMinor = e.path("slashedMinor").asLong();
+        o.hold = hold(e.path("escrow"), o.hold);
+        if (!e.path("fulfilled").asBoolean(false)) {
+            fail(row, o, w, "No partner could buy it, so your card hold was released.");
+            return;
+        }
+        o.boughtBy = e.path("boughtBy").asLong();
+        event(o, "PLACED", "Partner #" + o.boughtBy + " bought it with their card. It ships to you.");
+        save(row, o, w, true);
+        x.notify(row.customer(), "Your agent bought " + o.product.name() + ". It ships to " + o.deliverTo.city() + ".");
+    }
+
+    private void fail(OrderRow row, Order o, Work w, String note) {
+        event(o, "FAILED", note);
+        save(row, o, w, true);
+        x.notify(row.customer(), "Your purchase of " + o.product.name() + " didn't go through. " + note);
+        giveBack(row.customer(), row.id(), o, w, true);
+    }
+
+    /** Gives the reservation back to the allowance (failed or fully returned); retried by the worker until it is. */
+    private void giveBack(String sub, String id, Order o, Work w, boolean reserved) {
+        String reason = "FAILED".equals(o.state) ? "payment_failed" : "payment_reversed";
+        try {
+            x.mandates().release(w.allowanceId(), w.closedMandateId(), reason, "om-release-" + w.closedMandateId());
+        } catch (Ports.Unavailable e) {
+            return;
+        } catch (Ports.Refused e) {
+            // nothing reserved under it any more: the release already happened
+        }
+        OrderRow row = x.store().orderForWork(id).orElseThrow();
+        save(row, o, w.releasedNow(), reserved);
+    }
+
+    /** An approval whose request ended before it recorded the order on its run (a crash): the run shows it now. */
+    private void runDone(String sub, String runId, String orderId) {
+        x.store().run(sub, runId).ifPresent(v -> {
+            Runs.RunDoc d = x.read(v.doc(), Runs.RunDoc.class);
+            if (!"APPROVE".equals(d.run.state) || d.pending == null || !orderId.equals(d.pending.closedMandateId())) return;
+            d.run.state = "DONE";
+            d.run.orderId = orderId;
+            d.pending = null;
+            x.store().updateRun(sub, runId, x.json(d), v.version());
+        });
+    }
+
+    // ---- helpers -----------------------------------------------------------------------------------------------------
+
+    private void save(OrderRow row, Order o, Work w, boolean reserved) {
+        save(row, o, w, reserved, row.checkedAt());
+    }
+
+    private void save(OrderRow row, Order o, Work w, boolean reserved, long checkedAt) {
+        x.store().saveOrder(row.id(), x.json(o), w.write(), o.state, reserved, due(o, w, reserved), checkedAt);
+    }
+
+    /** The worker has something to do: reserve or buy it, or give back what a failed or fully returned order reserved. */
+    static boolean due(Order o, Work w, boolean reserved) {
+        if ("HELD".equals(o.state) || "BUYING".equals(o.state)) return true;
+        boolean back = "FAILED".equals(o.state) || "RETURNED".equals(o.state) && o.refund != null && o.refund.fractionBps() == 10_000;
+        return reserved && !w.released() && back;
+    }
+
+    private void event(Order o, String state, String note) {
+        if (!SHOWN.contains(state)) throw new IllegalArgumentException(state);
+        o.state = state;
+        o.events.add(new OrderEvent(state, x.now(), note));
+    }
+
+    private static Hold hold(JsonNode h, Hold before) {
+        if (h == null || !h.isObject()) return before;
+        return new Hold(h.path("heldMinor").asLong(), h.path("releasedMinor").asLong(), h.path("refundedMinor").asLong(), h.path("state").asText());
+    }
+}

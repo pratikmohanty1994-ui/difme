@@ -5,6 +5,7 @@ name: Buy It For Me
 goal: A buyer gets an item at the best all-in price; a buying partner whose card offer qualifies buys it in their own name and ships it to the buyer.
 status: live
 domain: physical
+action_schema: https://schemas.difme.local/difme.action.purchase.v1.json   # the front door routes a shopper's purchase under such an open mandate to DIFME's shopping agent (ADR-038, OfferMate)
 # FR-17 domain profile (PRD §5.4.1). The engine uses flow_weights when the bid names a settlement flow.
 weights: { price: 0.60, reputation: 0.25, latency: 0.15 }
 flow_weights:                      # v4.1 §3.2 (prototype DEFAULT_CONFIG)

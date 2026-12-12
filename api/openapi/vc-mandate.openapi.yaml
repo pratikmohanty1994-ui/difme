@@ -245,7 +245,7 @@ paths:
       tags: [mandates]
       operationId: checkClosedMandate
       summary: Check a closed mandate against its open mandate before anything executes
-      description: Verifies the agent's signature (cnf key, dSD-JWT chain within max_delegation_depth), live status (never a cache), the nonce, the per-order and cumulative caps and the action schema. Reserves the amount against the cap on success.
+      description: Verifies the agent's signature (cnf key, dSD-JWT chain within max_delegation_depth), live status (never a cache), the nonce, the per-order and cumulative caps and the action schema. When the open mandate lists the passkey step-up (or a surface_event is sent), the human's "approve" event over this closed mandate's JCS digest is verified and spent with the reservation, so an agent cannot approve a purchase itself. Reserves the amount against the cap on success.
       parameters: [{ $ref: "#/components/parameters/MandateId" }, { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/TraceParent" }]
       requestBody:
         required: true
@@ -653,7 +653,7 @@ components:
       required: [allowed]
       properties:
         allowed: { type: boolean }
-        reasons: { type: array, items: { enum: [bad_signature, chain_too_deep, revoked, expired, nonce_reused, over_order_cap, over_cumulative_cap, action_schema, not_signed, principal_missing, malformed, other_mandate, currency_mismatch, counterparty_not_allowed, product_not_in_catalogue, product_interest_below_mandate, product_amb_above_mandate, product_upi_missing] } }
+        reasons: { type: array, items: { enum: [bad_signature, chain_too_deep, revoked, expired, nonce_reused, over_order_cap, over_cumulative_cap, action_schema, not_signed, approval_required, approval_refused, principal_missing, malformed, other_mandate, currency_mismatch, counterparty_not_allowed, product_not_in_catalogue, product_interest_below_mandate, product_amb_above_mandate, product_upi_missing] } }
         remaining_minor: { type: integer, minimum: 0 }
     ESignView:
       type: object

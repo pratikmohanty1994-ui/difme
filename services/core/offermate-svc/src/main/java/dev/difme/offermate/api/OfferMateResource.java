@@ -1,0 +1,292 @@
+package dev.difme.offermate.api;
+
+import dev.difme.offermate.agent.Allowances;
+import dev.difme.offermate.agent.Catalogue;
+import dev.difme.offermate.agent.Context;
+import dev.difme.offermate.agent.Model.AddressIn;
+import dev.difme.offermate.agent.Model.AllowanceIn;
+import dev.difme.offermate.agent.Model.Notice;
+import dev.difme.offermate.agent.Model.Proof;
+import dev.difme.offermate.agent.Orders;
+import dev.difme.offermate.agent.People;
+import dev.difme.offermate.agent.Problem;
+import dev.difme.offermate.agent.Runs;
+import io.smallrye.mutiny.Multi;
+import io.smallrye.mutiny.infrastructure.Infrastructure;
+import jakarta.inject.Inject;
+import jakarta.ws.rs.BeanParam;
+import jakarta.ws.rs.DELETE;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.POST;
+import jakarta.ws.rs.PUT;
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.PathParam;
+import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicLong;
+import org.jboss.resteasy.reactive.RestStreamElementType;
+
+/** The shopper's API (api/openapi/offermate.openapi.yaml), every object scoped to the calling customer. */
+@Path("/v1/offermate")
+@Produces(MediaType.APPLICATION_JSON)
+public class OfferMateResource {
+    static final Duration STREAM_TICK = Duration.ofSeconds(3);
+    static final Duration STREAM_FOR = Duration.ofMinutes(10);
+
+    @Inject Context x;
+    @Inject Catalogue catalogue;
+    @Inject People people;
+    @Inject Allowances allowances;
+    @Inject Runs runs;
+    @Inject Orders orders;
+
+    record NameIn(String name) {}
+
+    record ChoiceIn(String routeId) {}
+
+    record ApprovalDraftIn(String addressId, String cardRef) {}
+
+    record ProofIn(Proof proof) {}
+
+    record RegisterIn(String mandateId, String jws, Proof proof) {}
+
+    record ReturnIn(int fractionBps) {}
+
+    private Response write(Api.Who who, String op, String raw, int status, java.util.function.Supplier<Object> f) {
+        return Api.write(x.store(), x.clock(), who, op, raw, status, f);
+    }
+
+    // ---- profile and catalogue -----------------------------------------------------------------------------------
+
+    @GET
+    @Path("/me")
+    public Response me(@BeanParam Api.Who who) {
+        return Api.read(() -> people.me(who.sub(), who.phoneMasked()));
+    }
+
+    @PUT
+    @Path("/me")
+    public Response rename(@BeanParam Api.Who who, String raw) {
+        return write(who, "rename", raw, 200, () -> people.rename(who.sub(), who.phoneMasked(), Api.body(raw, NameIn.class).name()));
+    }
+
+    @GET
+    @Path("/catalog")
+    public Response catalog(@BeanParam Api.Who who) {
+        return Api.read(() -> {
+            who.sub();
+            return catalogue.get();
+        });
+    }
+
+    // ---- the agent -----------------------------------------------------------------------------------------------
+
+    @POST
+    @Path("/runs")
+    public Response ask(@BeanParam Api.Who who, String raw) {
+        return write(who, "ask", raw, 201, () -> runs.ask(who.sub(), Api.body(raw, Runs.AskIn.class)));
+    }
+
+    @GET
+    @Path("/runs")
+    public Response runs(@BeanParam Api.Who who) {
+        return Api.read(() -> runs.list(who.sub()));
+    }
+
+    @GET
+    @Path("/runs/{id}")
+    public Response run(@BeanParam Api.Who who, @PathParam("id") String id) {
+        return Api.read(() -> runs.get(who.sub(), id));
+    }
+
+    @POST
+    @Path("/runs/{id}/choice")
+    public Response choose(@BeanParam Api.Who who, @PathParam("id") String id, String raw) {
+        return write(who, "choose:" + id, raw, 200, () -> runs.choose(who.sub(), id, Api.body(raw, ChoiceIn.class).routeId()));
+    }
+
+    @POST
+    @Path("/runs/{id}/approval/draft")
+    public Response draftApproval(@BeanParam Api.Who who, @PathParam("id") String id, String raw) {
+        return write(who, "approval-draft:" + id, raw, 201, () -> {
+            ApprovalDraftIn in = Api.body(raw, ApprovalDraftIn.class);
+            return runs.draft(who.sub(), id, in.addressId(), in.cardRef());
+        });
+    }
+
+    @POST
+    @Path("/runs/{id}/approval")
+    public Response approve(@BeanParam Api.Who who, @PathParam("id") String id, String raw) {
+        return write(who, "approve:" + id, raw, 200, () -> runs.approve(who.sub(), id, Api.body(raw, ProofIn.class).proof()));
+    }
+
+    // ---- the allowance -------------------------------------------------------------------------------------------
+
+    @GET
+    @Path("/allowance")
+    public Response allowance(@BeanParam Api.Who who) {
+        return Api.read(() -> {
+            Map<String, Object> m = new java.util.HashMap<>();
+            m.put("allowance", allowances.view(who.sub()));
+            return m;
+        });
+    }
+
+    @POST
+    @Path("/allowance/drafts")
+    public Response draftAllowance(@BeanParam Api.Who who, String raw) {
+        return write(who, "allowance-draft", raw, 201, () -> allowances.draft(who.sub(), Api.body(raw, AllowanceIn.class)));
+    }
+
+    @POST
+    @Path("/allowance")
+    public Response registerAllowance(@BeanParam Api.Who who, String raw) {
+        return write(who, "allowance-register", raw, 200, () -> {
+            RegisterIn in = Api.body(raw, RegisterIn.class);
+            return allowances.register(who.sub(), in.mandateId(), in.jws(), in.proof());
+        });
+    }
+
+    @POST
+    @Path("/allowance/{id}/revoke")
+    public Response revokeAllowance(@BeanParam Api.Who who, @PathParam("id") String id, String raw) {
+        return write(who, "allowance-revoke:" + id, raw, 200, () -> allowances.revoke(who.sub(), id, Api.body(raw, ProofIn.class).proof()));
+    }
+
+    // ---- orders --------------------------------------------------------------------------------------------------
+
+    @GET
+    @Path("/orders")
+    public Response orders(@BeanParam Api.Who who) {
+        return Api.read(() -> orders.list(who.sub()));
+    }
+
+    @GET
+    @Path("/orders/{id}")
+    public Response order(@BeanParam Api.Who who, @PathParam("id") String id) {
+        return Api.read(() -> orders.get(who.sub(), id));
+    }
+
+    @GET
+    @Path("/orders/{id}/evidence")
+    public Response evidence(@BeanParam Api.Who who, @PathParam("id") String id) {
+        return Api.read(() -> orders.evidence(who.sub(), id));
+    }
+
+    @POST
+    @Path("/orders/{id}/sim/delivery")
+    public Response simulateDelivery(@BeanParam Api.Who who, @PathParam("id") String id, String raw) {
+        return write(who, "sim-delivery:" + id, raw, 200, () -> {
+            noBody(raw);
+            return orders.simulateDelivery(who.sub(), id);
+        });
+    }
+
+    @POST
+    @Path("/orders/{id}/returns")
+    public Response returnOrder(@BeanParam Api.Who who, @PathParam("id") String id, String raw) {
+        return write(who, "return:" + id, raw, 200, () -> orders.returnOrder(who.sub(), id, Api.body(raw, ReturnIn.class).fractionBps()));
+    }
+
+    // ---- addresses, cards ----------------------------------------------------------------------------------------
+
+    @GET
+    @Path("/addresses")
+    public Response addresses(@BeanParam Api.Who who) {
+        return Api.read(() -> people.addresses(who.sub()));
+    }
+
+    @POST
+    @Path("/addresses")
+    public Response addAddress(@BeanParam Api.Who who, String raw) {
+        return write(who, "address-add", raw, 201, () -> people.add(who.sub(), Api.body(raw, AddressIn.class)));
+    }
+
+    @DELETE
+    @Path("/addresses/{id}")
+    public Response removeAddress(@BeanParam Api.Who who, @PathParam("id") String id, String raw) {
+        return write(who, "address-remove:" + id, raw, 200, () -> {
+            noBody(raw);
+            people.remove(who.sub(), id);
+            return null;
+        });
+    }
+
+    @POST
+    @Path("/addresses/{id}/default")
+    public Response makeDefault(@BeanParam Api.Who who, @PathParam("id") String id, String raw) {
+        return write(who, "address-default:" + id, raw, 200, () -> {
+            noBody(raw);
+            return people.makeDefault(who.sub(), id);
+        });
+    }
+
+    @GET
+    @Path("/cards")
+    public Response cards(@BeanParam Api.Who who) {
+        return Api.read(() -> people.cards(who.sub()));
+    }
+
+    @DELETE
+    @Path("/cards/{ref}")
+    public Response removeCard(@BeanParam Api.Who who, @PathParam("ref") String ref, String raw) {
+        return write(who, "card-remove:" + ref, raw, 200, () -> {
+            noBody(raw);
+            people.removeCard(who.sub(), ref);
+            return null;
+        });
+    }
+
+    // ---- notices -------------------------------------------------------------------------------------------------
+
+    @GET
+    @Path("/notices")
+    public Response notices(@BeanParam Api.Who who) {
+        return Api.read(() -> people.notices(who.sub(), 0));
+    }
+
+    @POST
+    @Path("/notices/read")
+    public Response readNotices(@BeanParam Api.Who who, String raw) {
+        return write(who, "notices-read", raw, 200, () -> {
+            noBody(raw);
+            people.readNotices(who.sub());
+            return null;
+        });
+    }
+
+    /** New notices as server-sent events, oldest first, for ten minutes; the app reconnects. */
+    @GET
+    @Path("/notices/stream")
+    @Produces(MediaType.SERVER_SENT_EVENTS)
+    @RestStreamElementType(MediaType.APPLICATION_JSON)
+    public Multi<Notice> stream(@BeanParam Api.Who who) {
+        String sub;
+        try {
+            sub = who.sub();
+        } catch (Problem e) {
+            return Multi.createFrom().failure(new jakarta.ws.rs.NotAuthorizedException("Bearer"));
+        }
+        AtomicLong after = new AtomicLong(x.now());
+        return Multi.createFrom().ticks().every(STREAM_TICK)
+                .onOverflow().drop()
+                .emitOn(Infrastructure.getDefaultWorkerPool())
+                .onItem().transformToIterable(t -> {
+                    List<Notice> fresh = new ArrayList<>(people.notices(sub, after.get()));
+                    fresh.sort(Comparator.comparingLong(Notice::atMs).thenComparing(Notice::id));
+                    if (!fresh.isEmpty()) after.set(fresh.getLast().atMs());
+                    return fresh;
+                })
+                .select().first(STREAM_FOR);
+    }
+
+    private static void noBody(String raw) {
+        if (raw != null && !raw.isBlank()) throw new Problem(400, "This request takes no body.");
+    }
+}

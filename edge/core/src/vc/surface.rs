@@ -10,7 +10,8 @@ use serde_json::{Map, Value, json};
 /// The holder key alias for the human's own confirmations and mandate signatures.
 pub const HUMAN: &str = "human";
 pub const TYP: &str = "surface-event+jwt";
-pub const ACTIONS: [&str; 3] = ["register", "revoke", "esign"];
+/// approve: one purchase under an open mandate with the passkey step-up (the closed mandate's digest), OfferMate.
+pub const ACTIONS: [&str; 4] = ["register", "revoke", "esign", "approve"];
 const THUMB: &str = "urn:ietf:params:oauth:jwk-thumbprint:sha-256:";
 
 #[derive(Clone, Debug, serde::Serialize)]

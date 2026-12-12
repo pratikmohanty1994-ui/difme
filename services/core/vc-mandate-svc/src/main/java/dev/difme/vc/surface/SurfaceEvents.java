@@ -15,7 +15,8 @@ import java.util.Set;
  */
 public final class SurfaceEvents {
     public static final String TYP = "surface-event+jwt";
-    public static final Set<String> ACTIONS = Set.of("register", "revoke", "esign");
+    /** approve: one purchase (a closed mandate's digest) under an open mandate that asks for it (passkey step-up). */
+    public static final Set<String> ACTIONS = Set.of("register", "revoke", "esign", "approve");
     private final EatAppraiser eat;
     private final long maxAgeSeconds;
 

@@ -66,8 +66,9 @@ async function addCard() {
 
 async function approve() {
   const order = await act(async () => {
-    const proof = await app.device.confirm("approve", props.run.id);
-    const o = await app.api.approve(props.run.id, addressId.value!, cardRef.value!, proof);
+    const d = await app.api.draftApproval(props.run.id, addressId.value!, cardRef.value!);
+    const proof = await app.device.confirm("approve", d.mandateId, d.digest);
+    const o = await app.api.approve(props.run.id, proof);
     app.allowance.value = await app.api.allowance().catch(() => app.allowance.value);
     return o;
   });

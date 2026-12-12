@@ -1,0 +1,128 @@
+package dev.difme.offermate.agent;
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * OfferMate's contract (api/openapi/offermate.openapi.yaml; the app's edge/app/src/offermate/model.ts). Money is in
+ * paise everywhere. Runs and orders are kept as documents: the mutable classes are what the service stores and,
+ * through {@code view}, what the shopper sees.
+ */
+public final class Model {
+    private Model() {}
+
+    // ---- the operator's catalogue ----------------------------------------------------------------------------------
+
+    public record Store(String id, String name, List<String> hosts) {}
+
+    /** A card offer a store runs with a bank: pct off, at most capMinor, on orders of at least minOrderMinor. */
+    public record Offer(String id, String store, String bank, int pct, long capMinor, long minOrderMinor) {}
+
+    public record Product(String id, String name, String category, String store, long listMinor, String kind) {}
+
+    public record Catalog(List<Store> stores, List<Offer> offers, List<Product> products, boolean sample) {}
+
+    // ---- the shopper's agent ---------------------------------------------------------------------------------------
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Item(String name, String store, String kind, long listMinor, String url) {}
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Step(String id, String service, String title, String detail, boolean ok, long atMs, List<List<String>> facts) {}
+
+    /** The exchange route: partners holding the offer's card bid at most maxYieldMinor, so the shopper pays at most payAtMostMinor. */
+    public record Route(String kind, String id, Offer offer, long discountMinor, long feeMinor, long maxYieldMinor, long payAtMostMinor,
+                        long saveAtLeastMinor) {}
+
+    public record Bid(int nodeRef, long askMinor, double score, String tier) {}
+
+    public record Split(long listMinor, long discountMinor, long aMinor, long yieldMinor, long feeMinor, long bMinor, long buyerSavesMinor) {}
+
+    public record Award(Bid winner, Split split, long collateralMinor) {}
+
+    public record Deal(long auctionId, long closedAtMs, List<Bid> bids, Award award) {}
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public static final class Run {
+        public String id;
+        public String ask;
+        public Item product;
+        public String state;
+        public List<Step> steps = new ArrayList<>();
+        public List<Route> routes = new ArrayList<>();
+        public String recommended;
+        public String chosen;
+        public Deal deal;
+        public String orderId;
+        public String note;
+    }
+
+    /** What the shopper confirms on the phone before the agent may buy: one closed mandate, by its digest. */
+    public record ApprovalDraft(String mandateId, String closedMandateId, String digest, long amountMinor) {}
+
+    /** A confirmation the device signed in its TEE (ADR-034 §5). */
+    public record Proof(String action, String subject, String eventJws, String deviceEat, Boolean simulated) {}
+
+    public record Allowance(String mandateId, String status, long perOrderMaxMinor, long monthlyMaxMinor, long spentMinor, long expiresAtMs) {}
+
+    /** The device's holder key (edge holder_identity): the open mandate names it as the human principal and its issuer. */
+    public record Holder(com.fasterxml.jackson.databind.JsonNode jwk, String iss) {}
+
+    public record AllowanceIn(long perOrderMaxMinor, long monthlyMaxMinor, int validDays, Holder holder) {}
+
+    public record AllowanceDraft(String mandateId, Object mandate) {}
+
+    // ---- orders ----------------------------------------------------------------------------------------------------
+
+    public record Attempt(long nodeRef, String responseCode) {}
+
+    public record Hold(long heldMinor, long releasedMinor, long refundedMinor, String state) {}
+
+    public record Refund(int fractionBps, long buyerRefundMinor, long merchantRefundMinor, long partnerClawbackMinor, long yieldVoidedMinor,
+                         long feeReversedMinor) {}
+
+    public record OrderEvent(String state, long atMs, String note) {}
+
+    public record OrderItem(String name, String store, String kind) {}
+
+    public record DeliverTo(String name, String city, String pincode) {}
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public static final class Order {
+        public String id;
+        public Long auctionId;
+        public String route;
+        public OrderItem product;
+        public String bank;
+        public String state;
+        public Split split;
+        public Long boughtBy;
+        public List<Attempt> attempts = new ArrayList<>();
+        public long slashedMinor;
+        public Hold hold;
+        public DeliverTo deliverTo;
+        public Long yieldReleaseAtMs;
+        public Refund refund;
+        public List<OrderEvent> events = new ArrayList<>();
+        public long createdAtMs;
+    }
+
+    public record Artifact(int seq, String type, String signal, String hash, String prevHash, boolean postSeal) {}
+
+    public record Verdict(boolean hashes, boolean links, boolean seal, boolean witnesses, List<String> notes) {}
+
+    public record Evidence(String chain, boolean sealed, List<Artifact> artifacts, Verdict verdict) {}
+
+    // ---- people --------------------------------------------------------------------------------------------------
+
+    public record Address(String id, String label, String name, String line, String city, String pincode, String phone, boolean isDefault) {}
+
+    public record AddressIn(String label, String name, String line, String city, String pincode, String phone) {}
+
+    public record CardRef(String ref, String bank, String network, String last4) {}
+
+    public record Profile(String name, String phoneMasked, boolean devCluster) {}
+
+    public record Notice(String id, String text, long atMs, boolean read) {}
+}

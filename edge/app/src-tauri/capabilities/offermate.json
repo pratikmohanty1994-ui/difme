@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "offermate",
-  "description": "OfferMate (ADR-042; window \"offermate\", tauri.offermate.conf.json): its own sign-in (client offermate, PKCE in the system browser, token kept in the shell), offermate_call to /v1/offermate/ on the gateway, offermate_open for the agent PSP's consent pages, and the trusted-surface commands a human approval needs: mandate_sign (the shopper's allowance), surface_confirm (register, revoke, approve) and presentation_* (the partner's KYC credential). No bank calls, offline payments, credential issuance or role apps.",
+  "description": "OfferMate (ADR-042; window \"offermate\", tauri.offermate.conf.json): its own sign-in (client offermate, PKCE in the system browser, token kept in the shell), offermate_call to /v1/offermate/ on the gateway, offermate_open for the agent PSP's consent pages, and the trusted-surface commands a human approval needs: holder_identity (the public holder key that issues the allowance), mandate_sign (the shopper's allowance), surface_confirm (register, revoke, approve) and presentation_* (the partner's KYC credential). No bank calls, offline payments, credential issuance or role apps.",
   "windows": [
     "offermate"
   ],
@@ -12,6 +12,7 @@
     "allow-offermate-session",
     "allow-offermate-call",
     "allow-offermate-open",
+    "allow-holder-identity",
     "allow-mandate-sign",
     "allow-surface-confirm",
     "allow-presentation-open",

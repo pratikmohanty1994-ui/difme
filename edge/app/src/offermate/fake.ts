@@ -126,6 +126,8 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
   let allowance: Allowance | null = null;
   const drafts = new Map<string, { perOrderMaxMinor: number; monthlyMaxMinor: number; expiresAtMs: number }>();
   const runs: Run[] = [];
+  /** Purchases the agent prepared and the phone has not yet confirmed: run → what the closed mandate binds. */
+  const prepared = new Map<string, { addressId: string; cardRef: string; digest: string; expiresAtMs: number }>();
   const auctionsAt = new Map<string, number>();
   const orders: Order[] = [];
   const notices: Notice[] = [];
@@ -450,21 +452,39 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       }
       return copy(run);
     },
-    async approve(rid, addressId, cardRef, proof) {
+    async draftApproval(rid, addressId, cardRef) {
       need();
       const run = findRun(rid);
       settleAuction(run);
       if (run.state !== "APPROVE") throw new ApiError(409, "That request has moved on. Please refresh.");
-      requireProof(proof, "approve", run.id);
-      const addr = addresses.find((a) => a.id === addressId);
-      if (!addr) throw new ApiError(422, "Choose where it should be delivered.");
-      const card = cards.find((c) => c.ref === cardRef);
-      if (!card) throw new ApiError(422, "Choose a card for the payment.");
+      if (!addresses.some((a) => a.id === addressId)) throw new ApiError(422, "Choose where it should be delivered.");
+      if (!cards.some((c) => c.ref === cardRef)) throw new ApiError(422, "Choose a card for the payment.");
       const rt = run.routes.find((x) => x.id === run.chosen)!;
       if (rt.kind === "own-card" && rt.card.ref !== cardRef) throw new ApiError(422, `This offer needs your ${rt.card.bank} card.`);
       const split = rt.kind === "exchange" ? run.deal!.award!.split : splitOf(run.product!.listMinor, rt.saveMinor, 0, 0);
       const allow = activeAllowance();
       if (!allow) throw new ApiError(403, "Your agent's allowance has ended. Set a new one in Account.");
+      if (split.bMinor > allow.perOrderMaxMinor || allow.spentMinor + split.bMinor > allow.monthlyMaxMinor) throw new ApiError(403, "This would go over your agent's allowance.");
+      const d = digest(`${run.id}|${addressId}|${cardRef}|${split.bMinor}|${++seq}`);
+      prepared.set(run.id, { addressId, cardRef, digest: d, expiresAtMs: now() + 10 * 60_000 });
+      return { mandateId: allow.mandateId, closedMandateId: `cm-${d.slice(0, 12)}`, digest: d, amountMinor: split.bMinor };
+    },
+    async approve(rid, proof) {
+      need();
+      const run = findRun(rid);
+      settleAuction(run);
+      if (run.state !== "APPROVE") throw new ApiError(409, "That request has moved on. Please refresh.");
+      const prep = prepared.get(run.id);
+      if (!prep || prep.expiresAtMs <= now()) throw new ApiError(409, "That approval has timed out. Please approve again.");
+      const allow = activeAllowance();
+      if (!allow) throw new ApiError(403, "Your agent's allowance has ended. Set a new one in Account.");
+      requireProof(proof, "approve", allow.mandateId);
+      prepared.delete(run.id);
+      const addr = addresses.find((a) => a.id === prep.addressId);
+      const card = cards.find((c) => c.ref === prep.cardRef);
+      if (!addr || !card) throw new ApiError(409, "Your address or card changed. Please approve again.");
+      const rt = run.routes.find((x) => x.id === run.chosen)!;
+      const split = rt.kind === "exchange" ? run.deal!.award!.split : splitOf(run.product!.listMinor, rt.saveMinor, 0, 0);
       if (split.bMinor > allow.perOrderMaxMinor || allow.spentMinor + split.bMinor > allow.monthlyMaxMinor) throw new ApiError(403, "This would go over your agent's allowance.");
       allow.spentMinor += split.bMinor;
       run.steps.push(step("Mandates", "Checked against your allowance", "A closed mandate for this one purchase, inside your open mandate.", [["Amount", rupees(split.bMinor)]]));
@@ -500,6 +520,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     async draftAllowance(a) {
       need();
       const problems: string[] = [];
+      if (!a.holder || typeof a.holder.iss !== "string" || !a.holder.jwk) problems.push("This phone's key is missing");
       if (!Number.isSafeInteger(a.perOrderMaxMinor) || a.perOrderMaxMinor < r(500)) problems.push("Per order: at least ₹500");
       if (!Number.isSafeInteger(a.monthlyMaxMinor) || a.monthlyMaxMinor < a.perOrderMaxMinor) problems.push("Per month: at least the per-order amount");
       if (a.monthlyMaxMinor > r(5_00_000)) problems.push("Per month: at most ₹5,00,000");

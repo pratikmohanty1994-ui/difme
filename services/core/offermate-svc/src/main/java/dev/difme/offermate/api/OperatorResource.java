@@ -1,0 +1,55 @@
+package dev.difme.offermate.api;
+
+import dev.difme.offermate.agent.Catalogue;
+import dev.difme.offermate.agent.Problem;
+import jakarta.inject.Inject;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.HeaderParam;
+import jakarta.ws.rs.PUT;
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
+import java.util.regex.Pattern;
+import org.jboss.logging.Logger;
+
+/**
+ * The operator's catalogue: stores, their bank offers and products. Reached only through the operator console's
+ * route, where the edge sets {@code X-Difme-Operator} from the operator's token (and strips it everywhere else).
+ */
+@Path("/v1/operator/offermate")
+@Produces(MediaType.APPLICATION_JSON)
+public class OperatorResource {
+    static final String OPERATOR = "X-Difme-Operator";
+    private static final Pattern WHO = Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._:@-]{0,127}$");
+    private static final Logger LOG = Logger.getLogger(OperatorResource.class);
+
+    @Inject Catalogue catalogue;
+
+    @GET
+    @Path("/catalog")
+    public Response get(@HeaderParam(OPERATOR) String operator) {
+        return Api.read(() -> {
+            operator(operator);
+            return catalogue.get();
+        });
+    }
+
+    /** Replaces the whole catalogue (checked for consistency first); it is no longer the sample from then on. */
+    @PUT
+    @Path("/catalog")
+    public Response put(@HeaderParam(OPERATOR) String operator, String raw) {
+        return Api.read(() -> {
+            String who = operator(operator);
+            if (raw == null || raw.isBlank()) throw new Problem(400, "A JSON body is required.");
+            var c = catalogue.replace(raw);
+            LOG.infof("catalogue replaced by %s: %d stores, %d offers, %d products", who, c.stores().size(), c.offers().size(), c.products().size());
+            return c;
+        });
+    }
+
+    private static String operator(String h) {
+        if (h == null || !WHO.matcher(h).matches()) throw new Problem(401, "An operator sign-in is required.");
+        return h;
+    }
+}

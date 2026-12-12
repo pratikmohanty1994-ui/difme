@@ -76,6 +76,23 @@ jobs:
           # documented answer then); vc-check.py and the vc cluster profile exercise it with a verifier.
           st run api/openapi/vc-mandate.openapi.yaml --url http://localhost:8095 --checks not_a_server_error --max-examples 30 \
             --exclude-path /v1/surface/challenges
+      # OfferMate (ADR-038): the shopper's API on PostgreSQL with its own dev security module (the agent's signing key,
+      # the address key and the subject key); Schemathesis checks the contract for 5xx. The downstream services are not
+      # needed: a fuzzed shopper has no registered allowance, so the agent stops before the front door. ShopperFlowTest
+      # runs the whole flow over in-memory ports in the build above. The notice stream is left out: it stays open for
+      # ten minutes by design.
+      - name: offermate-svc contract tests (PostgreSQL, dev security module)
+        run: |
+          sudo -u postgres psql -c "CREATE ROLE offermate LOGIN PASSWORD 'offermate'" -c "CREATE DATABASE offermate OWNER offermate"
+          HSM_DEV_INSECURE=true HSM_DEV_REBUILD_LMK=true HSM_ADDR=127.0.0.1:18703 \
+            HSM_DEV_KEYS="offermate-agent=EC;offermate-address=AES/D0;offermate-subject=AES/M7" \
+            java -cp "services/hsm/target/classes:$(cat /tmp/hsm.cp)" dev.difme.hsm.HsmServer > /tmp/hsm-offermate.log 2>&1 &
+          for i in $(seq 1 60); do grep -q "signing key offermate-agent" /tmp/hsm-offermate.log && break; sleep 1; done
+          DB_URL=jdbc:postgresql://127.0.0.1:5432/offermate DB_USER=offermate DB_PASSWORD=offermate OFFERMATE_DEV_CLUSTER=true \
+            java -Ddifme.offermate.hsm-url=http://127.0.0.1:18703 -jar services/core/offermate-svc/target/quarkus-app/quarkus-run.jar > /tmp/offermate.log 2>&1 &
+          for i in $(seq 1 90); do curl -sf localhost:8097/q/health/ready >/dev/null && break; sleep 1; done
+          st run api/openapi/offermate.openapi.yaml --url http://localhost:8097 --checks not_a_server_error --max-examples 30 \
+            --exclude-path /v1/offermate/notices/stream
       # ADR-039: the edge wallet core against the same service — OpenID4VCI (immediate and deferred), UIDAI sandbox →
       # OVSE presentation with only the chosen claim, and a mandate registration that must fail only at the EAT step
       # (the holder signature, JCS digest and surface-event format are the platform's).
@@ -83,11 +100,12 @@ jobs:
         working-directory: edge
         env: { DIFME_VC_URL: "http://127.0.0.1:8095", CARGO_PROFILE_DEV_DEBUG: "0" }
         run: cargo test --locked -p difme-edge-core --test vc_wallet
-      - name: exchange-svc / vc-mandate-svc logs on failure
+      - name: exchange-svc / vc-mandate-svc / offermate-svc logs on failure
         if: failure()
         run: |
           grep -E 'ERROR|Caused by' /tmp/exchange-svc.log | tail -40 || true
           grep -E 'ERROR|Caused by' /tmp/vc.log | tail -40 || true
+          grep -E 'ERROR|Caused by' /tmp/offermate.log | tail -40 || true
           tail -20 /tmp/hsm.log || true
       - uses: actions/upload-artifact@v4
         if: always()

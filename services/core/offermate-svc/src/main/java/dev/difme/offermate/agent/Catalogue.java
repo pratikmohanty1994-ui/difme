@@ -1,0 +1,233 @@
+package dev.difme.offermate.agent;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import dev.difme.offermate.agent.Model.Catalog;
+import dev.difme.offermate.agent.Model.Item;
+import dev.difme.offermate.agent.Model.Offer;
+import dev.difme.offermate.agent.Model.Product;
+import dev.difme.offermate.agent.Model.Store;
+import dev.difme.offermate.jose.Jose;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.URI;
+import java.net.URISyntaxException;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.function.LongSupplier;
+import java.util.regex.Pattern;
+
+/**
+ * The operator's catalogue of stores, bank offers and products. It starts as the seeded sample (flagged
+ * {@code sample}) and an operator replaces it through the operator API; every instance re-reads it within
+ * {@link #TTL_MS}. It also reads what a shopper asks for: a catalogue product, a store link with the price the
+ * shopper sees, or words matched against the catalogue (another kind of purchase is recognised and declined).
+ */
+public final class Catalogue {
+    static final long TTL_MS = 30_000;
+    public static final Set<String> KINDS = Set.of("phone", "laptop", "washer", "headphones", "tv", "shoe", "watch", "tablet", "kurta", "home", "other");
+    /** The highest price the agent takes (₹10,00,000), as the exchange's sample merchants do. */
+    public static final long MAX_LIST_MINOR = 100_000_000L;
+
+    private static final Pattern STORE_ID = Pattern.compile("^[a-z0-9-]{2,24}$");
+    private static final Pattern HOST = Pattern.compile("^(?=.{3,63}$)[a-z0-9-]+(\\.[a-z0-9-]+)+$");
+    private static final Pattern ID = Pattern.compile("^[A-Za-z0-9-]{1,24}$");
+    private static final Pattern WORDS = Pattern.compile("^[\\p{L}\\p{N} .,&'()/+-]{2,80}$");
+    /** Other kinds of purchase, in the order they are checked (the first that matches names it). */
+    private static final List<Map.Entry<Pattern, String>> OTHER_PACKS = List.of(
+            Map.entry(Pattern.compile("\\b(flights?|hotels?|trains?|bus|travel|trip)\\b", Pattern.CASE_INSENSITIVE), "Travel bookings"),
+            Map.entry(Pattern.compile("\\b(loans?|emi|credit line)\\b", Pattern.CASE_INSENSITIVE), "Loans"),
+            Map.entry(Pattern.compile("\\b(mutual funds?|invest\\w*|sip|stocks?|gold)\\b", Pattern.CASE_INSENSITIVE), "Investments"),
+            Map.entry(Pattern.compile("\\b(insurance|policy)\\b", Pattern.CASE_INSENSITIVE), "Insurance"),
+            Map.entry(Pattern.compile("\\b(bills?|recharge|electricity)\\b", Pattern.CASE_INSENSITIVE), "Bills and recharges"));
+
+    private final dev.difme.offermate.store.Store store;
+    private final LongSupplier clock;
+    private volatile Catalog cached;
+    private volatile long cachedAt;
+
+    public Catalogue(dev.difme.offermate.store.Store store, LongSupplier clock) {
+        this.store = store;
+        this.clock = clock;
+        store.putCatalogue(write(sample()), true, clock.getAsLong());
+    }
+
+    public Catalog get() {
+        long now = clock.getAsLong();
+        Catalog c = cached;
+        if (c != null && now - cachedAt < TTL_MS) return c;
+        c = read(store.catalogue().orElseThrow());
+        cached = c;
+        cachedAt = now;
+        return c;
+    }
+
+    /** The operator's catalogue replaces the sample; refused (422, with every problem) unless it is consistent. */
+    public Catalog replace(String body) {
+        Catalog in;
+        try {
+            in = Jose.JSON.readValue(body, Catalog.class);
+        } catch (IOException e) {
+            throw new Problem(400, "The catalogue is not a stores/offers/products document.");
+        }
+        if (in == null) throw new Problem(400, "The catalogue is not a stores/offers/products document.");
+        List<String> problems = check(in);
+        if (!problems.isEmpty()) throw new Problem(422, "The catalogue has problems.", problems.subList(0, Math.min(20, problems.size())));
+        Catalog c = new Catalog(in.stores(), in.offers(), in.products(), false);
+        store.putCatalogue(write(c), false, clock.getAsLong());
+        cached = c;
+        cachedAt = clock.getAsLong();
+        return c;
+    }
+
+    static List<String> check(Catalog c) {
+        List<String> p = new ArrayList<>();
+        if (c.stores() == null || c.stores().isEmpty() || c.stores().size() > 50) p.add("stores: 1 to 50");
+        if (c.offers() == null || c.offers().size() > 500) p.add("offers: at most 500");
+        if (c.products() == null || c.products().size() > 2_000) p.add("products: at most 2000");
+        if (!p.isEmpty()) return p;
+        Set<String> stores = new HashSet<>(), hosts = new HashSet<>(), offers = new HashSet<>(), products = new HashSet<>();
+        for (Store s : c.stores()) {
+            if (s == null || s.id() == null || !STORE_ID.matcher(s.id()).matches() || !stores.add(s.id())) { p.add("store id: lowercase letters, digits and -, unique"); continue; }
+            if (s.name() == null || !WORDS.matcher(s.name()).matches()) p.add("store " + s.id() + ": a name");
+            if (s.hosts() == null || s.hosts().isEmpty() || s.hosts().size() > 10) p.add("store " + s.id() + ": 1 to 10 hosts");
+            else for (String h : s.hosts()) if (h == null || !HOST.matcher(h).matches() || !hosts.add(h)) p.add("store " + s.id() + ": host " + h + " is not a unique domain name");
+        }
+        for (Offer o : c.offers()) {
+            if (o == null || o.id() == null || !ID.matcher(o.id()).matches() || !offers.add(o.id())) { p.add("offer id: letters, digits and -, unique"); continue; }
+            if (!stores.contains(o.store())) p.add("offer " + o.id() + ": unknown store");
+            if (o.bank() == null || !WORDS.matcher(o.bank()).matches()) p.add("offer " + o.id() + ": a bank name");
+            if (o.pct() < 1 || o.pct() > 90) p.add("offer " + o.id() + ": pct 1 to 90");
+            if (o.capMinor() < 100 || o.capMinor() > MAX_LIST_MINOR) p.add("offer " + o.id() + ": capMinor ₹1 to ₹10,00,000");
+            if (o.minOrderMinor() < 0 || o.minOrderMinor() > MAX_LIST_MINOR) p.add("offer " + o.id() + ": minOrderMinor up to ₹10,00,000");
+        }
+        for (Product x : c.products()) {
+            if (x == null || x.id() == null || !ID.matcher(x.id()).matches() || !products.add(x.id())) { p.add("product id: letters, digits and -, unique"); continue; }
+            if (x.name() == null || !WORDS.matcher(x.name()).matches()) p.add("product " + x.id() + ": a name");
+            if (x.category() == null || !WORDS.matcher(x.category()).matches()) p.add("product " + x.id() + ": a category");
+            if (!stores.contains(x.store())) p.add("product " + x.id() + ": unknown store");
+            if (x.listMinor() < 100 || x.listMinor() > MAX_LIST_MINOR) p.add("product " + x.id() + ": listMinor ₹1 to ₹10,00,000");
+            if (!KINDS.contains(x.kind())) p.add("product " + x.id() + ": kind one of " + new java.util.TreeSet<>(KINDS));
+        }
+        return p;
+    }
+
+    // ---- reading an ask --------------------------------------------------------------------------------------------
+
+    public sealed interface Understood permits Found, Other, Unknown {}
+
+    public record Found(Item item, String category) implements Understood {}
+
+    public record Other(String name) implements Understood {}
+
+    public record Unknown(String note) implements Understood {}
+
+    public Understood product(String id) {
+        Product p = get().products().stream().filter(x -> x.id().equals(id)).findFirst()
+                .orElseThrow(() -> new Problem(404, "That product isn't in the catalogue any more."));
+        return new Found(new Item(p.name(), p.store(), p.kind(), p.listMinor(), null), p.category());
+    }
+
+    public Understood link(String link, String title, long listMinor) {
+        Catalog c = get();
+        Optional<String[]> l = parseLink(link, c.stores());
+        if (l.isEmpty()) throw new Problem(422, "That isn't a product link from a store OfferMate supports.");
+        if (listMinor < 100 || listMinor > MAX_LIST_MINOR) throw new Problem(422, "Enter the price the store shows.");
+        String t = title == null ? "" : title.strip();
+        if (t.isEmpty()) t = l.get()[2];
+        if (t.isEmpty()) t = "Product from your link";
+        if (t.length() > 80) t = t.substring(0, 80);
+        return new Found(new Item(t, l.get()[0], "other", listMinor, l.get()[1]), "Other");
+    }
+
+    public Understood text(String text) {
+        String t = text.strip();
+        for (var e : OTHER_PACKS) if (e.getKey().matcher(t).find()) return new Other(e.getValue());
+        List<String> words = new ArrayList<>();
+        for (String w : t.toLowerCase(Locale.ROOT).split("[^\\p{L}\\p{N}]+")) if (w.length() >= 3) words.add(w);
+        Product best = null;
+        int bestScore = 0;
+        for (Product p : get().products()) {
+            String hay = (p.name() + " " + p.category() + " " + p.kind()).toLowerCase(Locale.ROOT);
+            int score = 0;
+            for (String w : words) if (hay.contains(w) || w.endsWith("s") && hay.contains(w.substring(0, w.length() - 1))) score++;
+            if (score > bestScore) { best = p; bestScore = score; }
+        }
+        if (best == null) return new Unknown("I couldn't find that in the catalogue. Paste the product's link from the store, with the price you see.");
+        return new Found(new Item(best.name(), best.store(), best.kind(), best.listMinor(), null), best.category());
+    }
+
+    /** {store, url without its fragment, a title from the path} for an https link to a catalogue store's host. */
+    static Optional<String[]> parseLink(String text, List<Store> stores) {
+        String t = text == null ? "" : text.strip();
+        if (t.length() > 2_000) return Optional.empty();
+        if (t.regionMatches(true, 0, "www.", 0, 4)) t = "https://" + t;
+        URI u;
+        try {
+            u = new URI(t);
+        } catch (URISyntaxException e) {
+            return Optional.empty();
+        }
+        if (!"https".equalsIgnoreCase(u.getScheme()) || u.getRawUserInfo() != null || u.getPort() != -1 || u.getHost() == null) return Optional.empty();
+        String host = u.getHost().toLowerCase(Locale.ROOT);
+        for (Store s : stores) {
+            for (String h : s.hosts()) {
+                if (host.equals(h) || host.endsWith("." + h)) {
+                    int hash = t.indexOf('#');
+                    return Optional.of(new String[] {s.id(), hash < 0 ? t : t.substring(0, hash), titleFrom(u.getRawPath())});
+                }
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** "/Phone-Model-256GB/dp/B0X" → "Phone Model 256GB": the longest wordy path segment. */
+    private static String titleFrom(String rawPath) {
+        String best = "";
+        if (rawPath == null) return best;
+        for (String part : rawPath.split("/")) {
+            String d;
+            try {
+                d = URLDecoder.decode(part.replace("+", "%2B"), StandardCharsets.UTF_8);
+            } catch (IllegalArgumentException e) {
+                d = part;
+            }
+            if (d.length() > 3 && d.matches(".*[A-Za-z].*") && !d.matches("(?i)dp|p|s|search|buy|product") && d.length() > best.length()) best = d;
+        }
+        String title = best.replaceAll("[-_+]+", " ").replaceAll("\\s+", " ").strip();
+        title = title.replaceAll("[^\\p{L}\\p{N} .,&'()/-]", "");
+        return title.length() > 80 ? title.substring(0, 80) : title;
+    }
+
+    private static Catalog sample() {
+        try (InputStream in = Catalogue.class.getResourceAsStream("/catalogue/sample.json")) {
+            Catalog c = Jose.JSON.readValue(in, Catalog.class);
+            if (!check(c).isEmpty()) throw new IllegalStateException("the sample catalogue is inconsistent: " + check(c));
+            return c;
+        } catch (IOException e) {
+            throw new IllegalStateException("the sample catalogue is missing", e);
+        }
+    }
+
+    private static String write(Catalog c) {
+        try {
+            return Jose.JSON.writeValueAsString(c);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static Catalog read(String s) {
+        try {
+            return Jose.JSON.readValue(s, Catalog.class);
+        } catch (IOException e) {
+            throw new IllegalStateException("the stored catalogue is unreadable", e);
+        }
+    }
+}

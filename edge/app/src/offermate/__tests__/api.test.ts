@@ -60,13 +60,15 @@ describe("the web transport", () => {
     const calls = stubFetch(() => json(200, {}));
     const api = webApi();
     const proof = { action: "approve", subject: "run-1", eventJws: "e", deviceEat: "d", simulated: false };
-    await api.approve("run-1", "a-1", "card-1", proof);
+    await api.draftApproval("run-1", "a-1", "card-1");
+    await api.approve("run-1", proof);
     await api.registerAllowance("om-1", "jws", { ...proof, action: "register", subject: "om-1" });
     await api.checkRules({ fields: [], rules: [], defaultAction: "APPROVE" }, { amount: 1, yieldPct: 1, merchant: "m", category: "c", city: "x" });
-    expect(calls.map((c) => c.url)).toEqual(["/api/v1/offermate/runs/run-1/approval", "/api/v1/offermate/allowance", "/api/v1/offermate/partner/rules/check"]);
-    expect(JSON.parse(calls[0].init.body as string)).toEqual({ addressId: "a-1", cardRef: "card-1", proof });
-    expect(JSON.parse(calls[1].init.body as string)).toMatchObject({ mandateId: "om-1", jws: "jws" });
-    expect(JSON.parse(calls[2].init.body as string)).toHaveProperty("order.merchant", "m");
+    expect(calls.map((c) => c.url)).toEqual(["/api/v1/offermate/runs/run-1/approval/draft", "/api/v1/offermate/runs/run-1/approval", "/api/v1/offermate/allowance", "/api/v1/offermate/partner/rules/check"]);
+    expect(JSON.parse(calls[0].init.body as string)).toEqual({ addressId: "a-1", cardRef: "card-1" });
+    expect(JSON.parse(calls[1].init.body as string)).toEqual({ proof });
+    expect(JSON.parse(calls[2].init.body as string)).toMatchObject({ mandateId: "om-1", jws: "jws" });
+    expect(JSON.parse(calls[3].init.body as string)).toHaveProperty("order.merchant", "m");
   });
 
   it("says so when the network is down", async () => {

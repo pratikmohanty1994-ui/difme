@@ -22,10 +22,13 @@ public class ExchangeResource {
     /**
      * A buyer's intent, all amounts in minor units. The exchange derives the rest from it: A = P − d·P (card price),
      * the DMN inputs (in major units, as the rule tables are written), and the auction's maximum acceptable yield,
-     * Y_max = d·P − F − 1, so the buyer always pays less than list (vertical.yaml price_basis).
+     * Y_max = d·P − F − 1, so the buyer always pays less than list (vertical.yaml price_basis). {@code maxYieldMinor}
+     * (optional): the buyer's agent's own lower cap on Y, so the buyer keeps a share of the pool (OfferMate keeps the
+     * shopper at least a quarter of d·P − F); never raises Y_max.
      */
     public record Intent(double riskScore, boolean offerSanctioned, long listMinor, int discountBps, long feeMinor,
-                         long maxPriceMinor, FraudScorer.Features fraudFeatures, Order order, Map<String, Object> attributes) {}
+                         long maxPriceMinor, FraudScorer.Features fraudFeatures, Order order, Map<String, Object> attributes,
+                         Long maxYieldMinor) {}
 
     /** What the buyer's agent knows about the item, for buying partners' custom rules (all optional). */
     public record Order(String merchant, String category, String brand, String mcc, Integer quantity, String city, String pincode) {}
@@ -169,8 +172,9 @@ public class ExchangeResource {
         VerticalPack pack = exchange.pack(packId);
         if (pack == null) return Response.status(404).entity(Map.of("error", "unknown vertical pack " + packId)).build();
         if (in == null) return Response.status(400).entity(Map.of("error", "an intent body is required")).build();
-        if (in.listMinor() <= 0 || in.discountBps() <= 0 || in.discountBps() >= 10_000 || in.feeMinor() < 0) {
-            return Response.status(400).entity(Map.of("error", "listMinor > 0, 0 < discountBps < 10000, feeMinor >= 0")).build();
+        if (in.listMinor() <= 0 || in.discountBps() <= 0 || in.discountBps() >= 10_000 || in.feeMinor() < 0
+                || in.maxYieldMinor() != null && in.maxYieldMinor() <= 0) {
+            return Response.status(400).entity(Map.of("error", "listMinor > 0, 0 < discountBps < 10000, feeMinor >= 0, maxYieldMinor > 0 when given")).build();
         }
         // §11.1 FAIL path: raw features instead of an attested edge score → the exchange scores them server-side and
         // that score replaces the client's. No score (scorer down, slow, erroring) fails closed: RISK_UNSCORED blocks.
@@ -193,6 +197,7 @@ public class ExchangeResource {
                 "offerSanctioned", in.offerSanctioned()));
         if (!PackRules.allowed(findings)) return Response.status(422).entity(Map.of("findings", findings)).build();
         long maxYield = discount - in.feeMinor() - 1;
+        if (in.maxYieldMinor() != null) maxYield = Math.min(maxYield, in.maxYieldMinor());
         if (maxYield <= 0) return Response.status(422).entity(Map.of("error", "the fee leaves no yield inside the discount")).build();
         Map<String, Object> evidence = new LinkedHashMap<>();       // canonical JSON: integers, strings, booleans
         evidence.put("riskScore", Math.round(riskScore));
@@ -592,6 +597,14 @@ public class ExchangeResource {
         } catch (java.security.GeneralSecurityException | IllegalArgumentException e) {
             return Response.status(400).entity(Map.of("error", "publicKey is not an Ed25519 X.509 key")).build();
         }
+    }
+
+    /** The proof of delivery as checked (verified, problems, escrow, release times); 404 before one was submitted. */
+    @GET
+    @Path("/auctions/{id}/fulfilment")
+    public Response fulfilmentOf(@PathParam("id") long auctionId) {
+        Exchange.Fulfilment f = exchange.fulfilment(auctionId);
+        return f == null ? Response.status(404).entity(Map.of("error", "no proof of delivery yet")).build() : Response.ok(f).build();
     }
 
     /** FR-01 proof of delivery: signed merchant invoice + carrier delivery event. */

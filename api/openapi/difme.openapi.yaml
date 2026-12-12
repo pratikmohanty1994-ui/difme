@@ -386,6 +386,14 @@ paths:
         "200": { description: Reputation, content: { application/json: { schema: { type: object, properties: { pack: { type: string }, providerId: { type: integer }, reputation: { type: number } } } } } }
         "404": { description: Unknown pack }
   /v1/exchange/auctions/{auctionId}/fulfilment:
+    get:
+      operationId: getFulfilment
+      summary: The proof of delivery as the exchange checked it (verified, problems, escrow, yield release and pay-out times)
+      security: [{ oauth2: [exchange:read] }]
+      parameters: [{ $ref: "#/components/parameters/AuctionId" }]
+      responses:
+        "200": { description: The checked proof, content: { application/json: { schema: { $ref: "#/components/schemas/Fulfilment" } } } }
+        "404": { $ref: "#/components/responses/ExchangeError" }
     post:
       operationId: submitFulfilment
       summary: FR-01 proof of delivery (signed merchant invoice for exactly A + signed carrier DELIVERED event); releases fee F, schedules yield Y
@@ -742,6 +750,11 @@ components:
         discountBps: { type: integer, minimum: 1, maximum: 9999 }
         feeMinor: { type: integer, format: int64, minimum: 0 }
         maxPriceMinor: { type: integer, format: int64, minimum: 1 }
+        maxYieldMinor:
+          description: "Optional: the buyer's agent's own cap on the yield partners may ask (it can only lower d·P − F − 1), so the buyer keeps a share of the pool"
+          type: integer
+          format: int64
+          minimum: 1
         attributes:
           description: "Values for the vertical's order attributes (GET /v1/exchange/{pack}/attributes), type-checked; an unknown name or wrong type is a 400"
           type: object

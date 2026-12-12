@@ -13,9 +13,17 @@ function clock(start = 1_800_000_000_000) {
 }
 const HOME = { label: "Home" as const, name: "Priya S", line: "12 Park Street", city: "Kolkata", pincode: "700016", phone: "9876543210" };
 const device = simulatedDevice();
+const HOLDER = { jwk: { kty: "EC", crv: "P-256", x: "x", y: "y" }, iss: "urn:ietf:params:oauth:jwk-thumbprint:sha-256:t" };
+const terms = (perOrderMaxMinor: number, monthlyMaxMinor: number, validDays = 30) => ({ perOrderMaxMinor, monthlyMaxMinor, validDays, holder: HOLDER });
+
+/** The two-step approval: the agent prepares the purchase, the phone confirms its digest, the service places it. */
+async function buy(api: OfferMateApi, runId: string, addressId: string, cardRef: string) {
+  const d = await api.draftApproval(runId, addressId, cardRef);
+  return api.approve(runId, await device.confirm("approve", d.mandateId, d.digest));
+}
 
 async function allow(api: OfferMateApi, perOrderMinor = 70_000_00, monthlyMinor = 2_00_000_00) {
-  const d = await api.draftAllowance({ perOrderMaxMinor: perOrderMinor, monthlyMaxMinor: monthlyMinor, validDays: 30 });
+  const d = await api.draftAllowance(terms(perOrderMinor, monthlyMinor));
   const s = await device.signMandate(d.mandate);
   return api.registerAllowance(d.mandateId, s.jws, await device.confirm("register", d.mandateId, s.digest));
 }
@@ -44,13 +52,13 @@ describe("the sample service", () => {
     const r = await api.ask({ productId: "p1" });
     expect(r.state).toBe("NEEDS_ALLOWANCE");
     expect(r.steps[0]).toMatchObject({ service: "Front door", ok: false });
-    const d = await api.draftAllowance({ perOrderMaxMinor: 70_000_00, monthlyMaxMinor: 2_00_000_00, validDays: 30 });
+    const d = await api.draftAllowance(terms(70_000_00, 2_00_000_00));
     expect(d.mandate).toMatchObject({ kind: "open", agent_may_approve: false });
     const wrong = await device.confirm("approve", d.mandateId);
     await expect(api.registerAllowance(d.mandateId, "jws", wrong)).rejects.toMatchObject({ status: 403 });
     const a = await api.registerAllowance(d.mandateId, "jws", await device.confirm("register", d.mandateId));
     expect(a).toMatchObject({ status: "ACTIVE", perOrderMaxMinor: 70_000_00, spentMinor: 0 });
-    await expect(api.draftAllowance({ perOrderMaxMinor: 10_000_00, monthlyMaxMinor: 5_000_00, validDays: 30 })).rejects.toMatchObject({ status: 422 });
+    await expect(api.draftAllowance(terms(10_000_00, 5_000_00))).rejects.toMatchObject({ status: 422 });
   });
 
   it("understands what it can buy, and says what isn't served yet", async () => {
@@ -91,13 +99,16 @@ describe("the sample service", () => {
     expect(s.yieldMinor).toBeLessThanOrEqual(route.kind === "exchange" ? route.maxYieldMinor : 0);
     expect(award!.collateralMinor).toBe(Math.ceil(s.aMinor * 0.05 / 100) * 100); // 5% of A, in whole rupees
 
-    await expect(api.approve(r.id, "a-x", "c-x", { action: "approve", subject: "other", eventJws: "e", deviceEat: "d", simulated: true })).rejects.toMatchObject({ status: 403 });
-    const proof = await device.confirm("approve", r.id);
-    await expect(api.approve(r.id, "a-x", "c-x", proof)).rejects.toMatchObject({ status: 422 });
+    await expect(api.draftApproval(r.id, "a-x", "c-x")).rejects.toMatchObject({ status: 422 });
     const a = await api.addAddress(HOME);
     await api.enrolCard();
     const [card] = await api.cards();
-    let o = await api.approve(r.id, a.id, card.ref, proof);
+    const proof = await device.confirm("approve", (await api.allowance())!.mandateId);
+    await expect(api.approve(r.id, proof)).rejects.toMatchObject({ status: 409 }); // nothing prepared yet
+    const d = await api.draftApproval(r.id, a.id, card.ref);
+    expect(d.amountMinor).toBe(s.bMinor);
+    await expect(api.approve(r.id, { ...proof, subject: "other" })).rejects.toMatchObject({ status: 403 });
+    let o = await api.approve(r.id, await device.confirm("approve", d.mandateId, d.digest));
     expect(o).toMatchObject({ state: "HELD", route: "exchange", hold: { heldMinor: s.bMinor, state: "AUTHORISED" } });
     expect(o.deliverTo).toEqual({ name: "Priya S", city: "Kolkata", pincode: "700016" });
     expect((await api.allowance())!.spentMinor).toBe(s.bMinor);
@@ -134,7 +145,7 @@ describe("the sample service", () => {
     const orders = [];
     for (let i = 0; i < 2; i++) {
       const r = await dealFor(api, c);
-      orders.push(await api.approve(r.id, a.id, card.ref, await device.confirm("approve", r.id)));
+      orders.push(await buy(api, r.id, a.id, card.ref));
     }
     c.tick(2 * STEP_MS);
     const second = await api.order(orders[1].id);
@@ -158,10 +169,9 @@ describe("the sample service", () => {
     const chosen = await api.choose(r.id, best.id);
     expect(chosen.state).toBe("APPROVE");
     const a = await api.addAddress(HOME);
-    const proof = await device.confirm("approve", r.id);
     const axis = cards.find((x) => x.bank === "Axis Bank")!;
-    await expect(api.approve(r.id, a.id, axis.ref, proof)).rejects.toMatchObject({ status: 422 });
-    const o = await api.approve(r.id, a.id, hdfc.ref, proof);
+    await expect(api.draftApproval(r.id, a.id, axis.ref)).rejects.toMatchObject({ status: 422 });
+    const o = await buy(api, r.id, a.id, hdfc.ref);
     expect(o).toMatchObject({ state: "BUYING", route: "own-card", split: { yieldMinor: 0, feeMinor: 0, bMinor: 64_999_00 } });
     expect(o.hold).toBeUndefined();
   });

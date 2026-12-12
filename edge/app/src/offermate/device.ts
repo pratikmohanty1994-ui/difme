@@ -3,7 +3,7 @@
 // page never holds a key and no agent, server or script can approve in the shopper's name. In a browser there is no
 // device key: the web build sends approvals to the app, and the sample simulates them and says so.
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { ApiError, type SurfaceProof } from "./model";
+import { ApiError, type Holder, type SurfaceProof } from "./model";
 
 /** What the trusted surface confirms: an allowance (open mandate), its revocation, or one purchase. */
 export type SurfaceAction = "register" | "revoke" | "approve";
@@ -11,6 +11,8 @@ export type SurfaceAction = "register" | "revoke" | "approve";
 export interface Device {
   /** "tee": signed in the app; "simulated": the browser sample; "none": a browser with no device (web build). */
   kind: "tee" | "simulated" | "none";
+  /** The phone's public holder key and its thumbprint URI: who issues the allowance. */
+  holder(): Promise<Holder>;
   signMandate(mandate: Record<string, unknown>): Promise<{ jws: string; digest: string }>;
   confirm(action: SurfaceAction, subject: string, digest?: string): Promise<SurfaceProof>;
   /** Opens an OpenID4VP request in the wallet and answers it with the holder's consent; returns the claims shared. */
@@ -36,6 +38,7 @@ export function teeDevice(call: typeof invoke = invoke): Device {
   };
   return {
     kind: "tee",
+    holder: () => ask<Holder>("holder_identity"),
     signMandate: (mandate) => ask<{ jws: string; digest: string }>("mandate_sign", { mandate }),
     async confirm(action, subject, digest) {
       const e = await ask<CoreEvent>("surface_confirm", { action, mandateId: subject, digest: digest ?? null });
@@ -55,6 +58,7 @@ export function simulatedDevice(): Device {
   const b64 = (o: unknown) => btoa(JSON.stringify(o)).replace(/=+$/, "");
   return {
     kind: "simulated",
+    holder: async () => ({ jwk: { kty: "EC", crv: "P-256", x: "sample", y: "sample" }, iss: "urn:ietf:params:oauth:jwk-thumbprint:sha-256:sample" }),
     signMandate: async (mandate) => ({ jws: `${b64({ alg: "none" })}.${b64(mandate)}.`, digest: "sample" }),
     confirm: async (action, subject) => ({ action, subject, eventJws: "sample", deviceEat: "sample", simulated: true }),
     present: async () => ["AgeAbove18", "MaskedUID"],
@@ -68,7 +72,7 @@ export function noDevice(): Device {
     throw new ApiError(0, "Approve this in the OfferMate app on your phone.");
   };
   return {
-    kind: "none", signMandate: refuse, confirm: refuse, present: refuse,
+    kind: "none", holder: refuse, signMandate: refuse, confirm: refuse, present: refuse,
     // the web build opens the consent page itself, only on its own origin (the edge serves /consent/ there too)
     async open(url) {
       const u = new URL(url, window.location.href);

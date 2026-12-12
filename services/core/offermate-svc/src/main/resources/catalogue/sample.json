@@ -1,0 +1,199 @@
+{
+ "stores": [
+  {
+   "id": "amazon",
+   "name": "Amazon",
+   "hosts": [
+    "amazon.in",
+    "amzn.in"
+   ]
+  },
+  {
+   "id": "flipkart",
+   "name": "Flipkart",
+   "hosts": [
+    "flipkart.com",
+    "fkrt.it"
+   ]
+  },
+  {
+   "id": "myntra",
+   "name": "Myntra",
+   "hosts": [
+    "myntra.com"
+   ]
+  },
+  {
+   "id": "meesho",
+   "name": "Meesho",
+   "hosts": [
+    "meesho.com"
+   ]
+  }
+ ],
+ "offers": [
+  {
+   "id": "o1",
+   "store": "flipkart",
+   "bank": "HDFC Bank",
+   "pct": 10,
+   "capMinor": 500000,
+   "minOrderMinor": 1500000
+  },
+  {
+   "id": "o2",
+   "store": "flipkart",
+   "bank": "ICICI Bank",
+   "pct": 10,
+   "capMinor": 450000,
+   "minOrderMinor": 1000000
+  },
+  {
+   "id": "o3",
+   "store": "flipkart",
+   "bank": "Axis Bank",
+   "pct": 10,
+   "capMinor": 400000,
+   "minOrderMinor": 1000000
+  },
+  {
+   "id": "o4",
+   "store": "amazon",
+   "bank": "SBI Card",
+   "pct": 10,
+   "capMinor": 150000,
+   "minOrderMinor": 500000
+  },
+  {
+   "id": "o5",
+   "store": "amazon",
+   "bank": "HDFC Bank",
+   "pct": 10,
+   "capMinor": 300000,
+   "minOrderMinor": 1000000
+  },
+  {
+   "id": "o6",
+   "store": "amazon",
+   "bank": "Kotak Bank",
+   "pct": 10,
+   "capMinor": 250000,
+   "minOrderMinor": 1000000
+  },
+  {
+   "id": "o7",
+   "store": "myntra",
+   "bank": "HDFC Bank",
+   "pct": 10,
+   "capMinor": 75000,
+   "minOrderMinor": 350000
+  },
+  {
+   "id": "o8",
+   "store": "myntra",
+   "bank": "Axis Bank",
+   "pct": 10,
+   "capMinor": 50000,
+   "minOrderMinor": 300000
+  },
+  {
+   "id": "o9",
+   "store": "meesho",
+   "bank": "ICICI Bank",
+   "pct": 10,
+   "capMinor": 25000,
+   "minOrderMinor": 99900
+  },
+  {
+   "id": "o10",
+   "store": "meesho",
+   "bank": "Axis Bank",
+   "pct": 10,
+   "capMinor": 20000,
+   "minOrderMinor": 99900
+  }
+ ],
+ "products": [
+  {
+   "id": "p1",
+   "name": "Smartphone, 256 GB",
+   "category": "Mobiles",
+   "store": "flipkart",
+   "listMinor": 6999900,
+   "kind": "phone"
+  },
+  {
+   "id": "p2",
+   "name": "14-inch thin laptop",
+   "category": "Laptops",
+   "store": "amazon",
+   "listMinor": 8299000,
+   "kind": "laptop"
+  },
+  {
+   "id": "p3",
+   "name": "Front-load washing machine, 8 kg",
+   "category": "Appliances",
+   "store": "flipkart",
+   "listMinor": 3249000,
+   "kind": "washer"
+  },
+  {
+   "id": "p4",
+   "name": "Noise-cancelling headphones",
+   "category": "Audio",
+   "store": "amazon",
+   "listMinor": 2499000,
+   "kind": "headphones"
+  },
+  {
+   "id": "p5",
+   "name": "55-inch 4K smart TV",
+   "category": "Appliances",
+   "store": "flipkart",
+   "listMinor": 4699000,
+   "kind": "tv"
+  },
+  {
+   "id": "p6",
+   "name": "Running shoes",
+   "category": "Fashion",
+   "store": "myntra",
+   "listMinor": 899900,
+   "kind": "shoe"
+  },
+  {
+   "id": "p7",
+   "name": "Smartwatch with GPS",
+   "category": "Wearables",
+   "store": "amazon",
+   "listMinor": 1899900,
+   "kind": "watch"
+  },
+  {
+   "id": "p8",
+   "name": "11-inch tablet",
+   "category": "Mobiles",
+   "store": "flipkart",
+   "listMinor": 3499900,
+   "kind": "tablet"
+  },
+  {
+   "id": "p9",
+   "name": "Cotton kurta set, pack of 3",
+   "category": "Fashion",
+   "store": "meesho",
+   "listMinor": 249900,
+   "kind": "kurta"
+  },
+  {
+   "id": "p10",
+   "name": "King-size bedsheet set",
+   "category": "Home",
+   "store": "meesho",
+   "listMinor": 189900,
+   "kind": "home"
+  }
+ ],
+ "sample": true
+}

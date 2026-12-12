@@ -140,6 +140,19 @@ class ExchangeResourceTest {
     }
 
     @Test
+    void theBuyersAgentMayCapTheYieldBelowThePool() {
+        String capped = """
+                {"riskScore": 900, "offerSanctioned": true, "listMinor": 10000000, "discountBps": 2000,
+                 "feeMinor": 100000, "maxPriceMinor": 9500000, "maxYieldMinor": %d}""";
+        // a cap below the pool lowers Y_max; one above it changes nothing (Y_max = d·P − F − 1 at most); 0 is refused
+        given().contentType(ContentType.JSON).body(capped.formatted(1_425_000)).post("/v1/exchange/fr01-buy/intents")
+                .then().statusCode(202).body("maxYieldMinor", equalTo(1_425_000));
+        given().contentType(ContentType.JSON).body(capped.formatted(5_000_000)).post("/v1/exchange/fr01-buy/intents")
+                .then().statusCode(202).body("maxYieldMinor", equalTo(1_899_999));
+        given().contentType(ContentType.JSON).body(capped.formatted(0)).post("/v1/exchange/fr01-buy/intents").then().statusCode(400);
+    }
+
+    @Test
     void unknownPackIs404() {
         given().contentType(ContentType.JSON).body(intent(900, 9_500_000))
                 .post("/v1/exchange/nope/intents").then().statusCode(404);
@@ -285,12 +298,14 @@ class ExchangeResourceTest {
             Thread.sleep(20);
         }
         given().post("/v1/exchange/auctions/" + id + "/sim/delivery").then().statusCode(409);     // not executed yet
+        given().get("/v1/exchange/auctions/" + id + "/fulfilment").then().statusCode(404);      // nothing delivered yet
         given().contentType(ContentType.JSON).body("{\"merchantId\": \"m-7\"}")
                 .post("/v1/exchange/auctions/" + id + "/execute").then().statusCode(200).body("fulfilled", equalTo(true));
         given().post("/v1/exchange/auctions/" + id + "/sim/delivery").then().statusCode(200)
                 .body("verified", equalTo(true))
                 .body("escrow.releasedMinor", equalTo(0));                                       // paid out after capture
         given().post("/v1/exchange/auctions/" + id + "/sim/delivery").then().statusCode(200).body("verified", equalTo(true));
+        given().get("/v1/exchange/auctions/" + id + "/fulfilment").then().statusCode(200).body("verified", equalTo(true));
         given().get("/v1/exchange/auctions/" + id + "/evidence").then().statusCode(200)
                 .body("artifacts.type", hasItem("fulfillment"));
     }

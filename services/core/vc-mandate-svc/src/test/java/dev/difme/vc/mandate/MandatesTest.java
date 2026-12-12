@@ -153,6 +153,30 @@ class MandatesTest extends MandateFixture {
     }
 
     @Test
+    void aPasskeyMandateNeedsTheHumansApprovalOfEachPurchase() {
+        ObjectNode o = open(Mandates.uuid7(), 50_000, 100_000, false);
+        ((com.fasterxml.jackson.databind.node.ArrayNode) o.path("step_up_triggers")).add("passkey");
+        String id = o.path("mandate_id").asText();
+        register(o);
+        ObjectNode buy = closed(o, 10_000, "nonce-000000000001");
+        String jws = sign(buy, agent), digest = B64.enc(Mandates.jcsHash(buy));
+        // the agent alone cannot buy: no approval, an approval signed with the agent's key, or one for another purchase
+        assertEquals(List.of("approval_required"), mandates.check(id, jws, null).reasons());
+        String[] byAgent = surface(agent, "approve", id, digest);
+        assertEquals(List.of("approval_refused"), mandates.check(id, jws, null, byAgent[0], byAgent[1]).reasons());
+        String[] other = surface(human, "approve", id, B64.sha256b64("another basket"));
+        assertEquals(List.of("approval_refused"), mandates.check(id, jws, null, other[0], other[1]).reasons());
+        String[] register = surface(human, "register", id, digest);
+        assertEquals(List.of("approval_refused"), mandates.check(id, jws, null, register[0], register[1]).reasons());
+        assertEquals(0L, mandates.get(id).spent_minor());
+        // the human's approval of exactly this purchase: reserved once
+        String[] ok = surface(human, "approve", id, digest);
+        assertTrue(mandates.check(id, jws, null, ok[0], ok[1]).allowed());
+        assertEquals(10_000L, mandates.get(id).spent_minor());
+        assertEquals(List.of("nonce_reused"), mandates.check(id, jws, null, ok[0], ok[1]).reasons());
+    }
+
+    @Test
     void boundedDelegationChain() {
         ObjectNode o = open(Mandates.uuid7(), 50_000, 100_000, false);
         String id = o.path("mandate_id").asText();

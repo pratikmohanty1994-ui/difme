@@ -1,0 +1,159 @@
+package dev.difme.offermate.store;
+
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * The service's own tables in YugabyteDB (PostgreSQL protocol; H2 in PostgreSQL mode in tests), over a small fixed
+ * pool of JDBC connections, each operation one transaction (the same pool as spec-compiler's and vc-mandate-svc's).
+ */
+public final class Db implements AutoCloseable {
+    @FunctionalInterface
+    public interface Tx<T> { T run(Connection c) throws SQLException; }
+
+    private final BlockingQueue<Connection> idle;
+    private final java.util.concurrent.Semaphore slots;
+    private final String url, user, password;
+
+    public Db(String url, String user, String password, int size) throws SQLException {
+        this.url = url;
+        this.user = user;
+        this.password = password;
+        idle = new ArrayBlockingQueue<>(size);
+        slots = new java.util.concurrent.Semaphore(size);
+        try (Connection c = open(); Statement s = c.createStatement()) {
+            for (String ddl : DDL) s.execute(ddl);
+            c.commit(); // PostgreSQL DDL is transactional: without this the tables vanish on close (H2 commits DDL itself)
+        }
+    }
+
+    private Connection open() throws SQLException {
+        // the driver from this class's loader (DriverManager checks the caller's loader, which differs under Quarkus tests)
+        java.util.Properties p = new java.util.Properties();
+        p.setProperty("user", user);
+        p.setProperty("password", password);
+        Connection c = null;
+        for (java.sql.Driver d : java.util.ServiceLoader.load(java.sql.Driver.class, Db.class.getClassLoader())) {
+            if (d.acceptsURL(url)) { c = d.connect(url, p); break; }
+        }
+        if (c == null) c = DriverManager.getConnection(url, user, password);
+        c.setAutoCommit(false);
+        return c;
+    }
+
+    static final String[] DDL = {
+        // the shopper is the verified token subject the edge sets (X-Difme-Customer); the phone is kept masked only
+        """
+        CREATE TABLE IF NOT EXISTS om_customer (
+          sub VARCHAR(128) PRIMARY KEY, name VARCHAR(60) NOT NULL, phone_masked VARCHAR(24) NOT NULL, created_at BIGINT NOT NULL)""",
+        // an address is one AES-GCM ciphertext sealed by the security module, bound to its owner and id (AAD)
+        """
+        CREATE TABLE IF NOT EXISTS om_address (
+          id VARCHAR(36) PRIMARY KEY, customer VARCHAR(128) NOT NULL, sealed TEXT NOT NULL, is_default BOOLEAN NOT NULL,
+          created_at BIGINT NOT NULL)""",
+        "CREATE INDEX IF NOT EXISTS om_address_customer ON om_address (customer)",
+        // a card the agent PSP enrolled: a reference, the bank and the last four digits; never the number
+        """
+        CREATE TABLE IF NOT EXISTS om_card (
+          ref VARCHAR(64) PRIMARY KEY, customer VARCHAR(128) NOT NULL, bank VARCHAR(40) NOT NULL, network VARCHAR(12) NOT NULL,
+          last4 CHAR(4) NOT NULL, created_at BIGINT NOT NULL)""",
+        "CREATE INDEX IF NOT EXISTS om_card_customer ON om_card (customer)",
+        // the shopper's open mandate for the agent (vc-mandate-svc holds the signed one): DRAFT until registered
+        """
+        CREATE TABLE IF NOT EXISTS om_allowance (
+          mandate_id VARCHAR(36) PRIMARY KEY, customer VARCHAR(128) NOT NULL, state VARCHAR(10) NOT NULL, mandate TEXT NOT NULL,
+          digest VARCHAR(43) NOT NULL, per_order BIGINT NOT NULL, monthly BIGINT NOT NULL, expires_at BIGINT NOT NULL,
+          created_at BIGINT NOT NULL)""",
+        "CREATE INDEX IF NOT EXISTS om_allowance_customer ON om_allowance (customer, created_at)",
+        // a request to the agent, from ask to approval; version guards concurrent moves of the same run
+        """
+        CREATE TABLE IF NOT EXISTS om_run (
+          id VARCHAR(36) PRIMARY KEY, customer VARCHAR(128) NOT NULL, doc TEXT NOT NULL, version INT NOT NULL,
+          created_at BIGINT NOT NULL)""",
+        "CREATE INDEX IF NOT EXISTS om_run_customer ON om_run (customer, created_at)",
+        // an approved purchase. reserved: vc-mandate-svc allowed its closed mandate; due: the worker has something to do
+        // (reserve, buy, or give the reservation back); lease_until: whoever carries it out holds it until then;
+        // checked_at: when the exchange was last asked about it
+        """
+        CREATE TABLE IF NOT EXISTS om_order (
+          id VARCHAR(36) PRIMARY KEY, customer VARCHAR(128) NOT NULL, doc TEXT NOT NULL, work TEXT NOT NULL, state VARCHAR(10) NOT NULL,
+          reserved BOOLEAN NOT NULL, due BOOLEAN NOT NULL, lease_until BIGINT NOT NULL, checked_at BIGINT NOT NULL, created_at BIGINT NOT NULL)""",
+        "CREATE INDEX IF NOT EXISTS om_order_customer ON om_order (customer, created_at)",
+        "CREATE INDEX IF NOT EXISTS om_order_due ON om_order (due, lease_until)",
+        """
+        CREATE TABLE IF NOT EXISTS om_notice (
+          id VARCHAR(36) PRIMARY KEY, customer VARCHAR(128) NOT NULL, text VARCHAR(200) NOT NULL, at BIGINT NOT NULL,
+          seen BOOLEAN NOT NULL)""",
+        "CREATE INDEX IF NOT EXISTS om_notice_customer ON om_notice (customer, at)",
+        // every write is idempotent per customer and key: the same key with the same body returns the first answer
+        """
+        CREATE TABLE IF NOT EXISTS om_idem (
+          customer VARCHAR(128) NOT NULL, idem_key VARCHAR(64) NOT NULL, op VARCHAR(80) NOT NULL, body_hash VARCHAR(43) NOT NULL,
+          status INT NOT NULL, response TEXT NOT NULL, at BIGINT NOT NULL, PRIMARY KEY (customer, idem_key))""",
+        // the operator's catalogue (one document); sample while it is the seeded one
+        """
+        CREATE TABLE IF NOT EXISTS om_catalogue (
+          id INT PRIMARY KEY, doc TEXT NOT NULL, updated_at BIGINT NOT NULL)""",
+    };
+
+    /** Runs {@code tx} in one transaction: commits on return, rolls back on any exception. */
+    public <T> T tx(Tx<T> tx) {
+        try {
+            if (!slots.tryAcquire(5, TimeUnit.SECONDS)) throw new IllegalStateException("database: no free connection");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("interrupted");
+        }
+        Connection c = idle.poll();
+        try {
+            if (c == null) c = open(); // a slot without an idle connection (first use, or one dropped after a failure)
+        } catch (SQLException e) {
+            slots.release();
+            throw new IllegalStateException("database: " + e.getMessage(), e);
+        }
+        boolean healthy = true;
+        try {
+            T r = tx.run(c);
+            c.commit();
+            return r;
+        } catch (SQLException e) {
+            healthy = rollback(c);
+            throw new IllegalStateException("database: " + e.getMessage(), e);
+        } catch (RuntimeException e) {
+            healthy = rollback(c);
+            throw e;
+        } finally {
+            if (healthy) idle.add(c);
+            else try { c.close(); } catch (SQLException ignored) { }
+            slots.release();
+        }
+    }
+
+    private static boolean rollback(Connection c) {
+        try {
+            c.rollback();
+            return c.isValid(1);
+        } catch (SQLException e) {
+            return false;
+        }
+    }
+
+    /** SQLSTATE 23505: a unique or primary key already holds this value. */
+    public static boolean duplicate(SQLException e) {
+        for (Throwable t = e; t != null; t = t.getCause()) if (t instanceof SQLException s && "23505".equals(s.getSQLState())) return true;
+        return false;
+    }
+
+    @Override
+    public void close() {
+        Connection c;
+        while ((c = idle.poll()) != null) {
+            try { c.close(); } catch (SQLException ignored) { }
+        }
+    }
+}

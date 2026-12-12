@@ -1,0 +1,531 @@
+package dev.difme.offermate.store;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+
+/**
+ * Every read and write of OfferMate's tables. Anything a shopper owns is read by (customer, id), never by id alone,
+ * so another customer's id finds nothing: the API answers 404 for it as for an id that does not exist.
+ */
+public final class Store {
+    private final Db db;
+
+    public Store(Db db) {
+        this.db = db;
+    }
+
+    // ---- customers -------------------------------------------------------------------------------------------------
+
+    public record Customer(String sub, String name, String phoneMasked) {}
+
+    /** The customer, created on first sight; a newer masked phone from the edge replaces the stored one. */
+    public Customer customer(String sub, String phoneMasked, long now) {
+        return db.tx(c -> {
+            Customer found = findCustomer(c, sub);
+            if (found == null) {
+                try (PreparedStatement p = c.prepareStatement("INSERT INTO om_customer (sub, name, phone_masked, created_at) VALUES (?,?,?,?)")) {
+                    p.setString(1, sub);
+                    p.setString(2, "");
+                    p.setString(3, phoneMasked == null ? "" : phoneMasked);
+                    p.setLong(4, now);
+                    p.executeUpdate();
+                } catch (SQLException e) {
+                    if (!Db.duplicate(e)) throw e;
+                    c.rollback();                               // created meanwhile by a concurrent first request
+                }
+                found = findCustomer(c, sub);
+            } else if (phoneMasked != null && !phoneMasked.equals(found.phoneMasked())) {
+                update(c, "UPDATE om_customer SET phone_masked = ? WHERE sub = ?", phoneMasked, sub);
+                found = new Customer(sub, found.name(), phoneMasked);
+            }
+            return found;
+        });
+    }
+
+    public void setName(String sub, String name) {
+        db.tx(c -> update(c, "UPDATE om_customer SET name = ? WHERE sub = ?", name, sub));
+    }
+
+    private static Customer findCustomer(Connection c, String sub) throws SQLException {
+        try (PreparedStatement p = c.prepareStatement("SELECT name, phone_masked FROM om_customer WHERE sub = ?")) {
+            p.setString(1, sub);
+            try (ResultSet r = p.executeQuery()) {
+                return r.next() ? new Customer(sub, r.getString(1), r.getString(2)) : null;
+            }
+        }
+    }
+
+    // ---- addresses -------------------------------------------------------------------------------------------------
+
+    public record SealedAddress(String id, String sealed, boolean isDefault) {}
+
+    public List<SealedAddress> addresses(String sub) {
+        return db.tx(c -> {
+            List<SealedAddress> out = new ArrayList<>();
+            try (PreparedStatement p = c.prepareStatement("SELECT id, sealed, is_default FROM om_address WHERE customer = ? ORDER BY created_at, id")) {
+                p.setString(1, sub);
+                try (ResultSet r = p.executeQuery()) {
+                    while (r.next()) out.add(new SealedAddress(r.getString(1), r.getString(2), r.getBoolean(3)));
+                }
+            }
+            return out;
+        });
+    }
+
+    public Optional<SealedAddress> address(String sub, String id) {
+        return addresses(sub).stream().filter(a -> a.id().equals(id)).findFirst();
+    }
+
+    /** Adds an address (the first is the default); false when the customer already has {@code max}. */
+    public boolean addAddress(String sub, String id, String sealed, int max, long now) {
+        return db.tx(c -> {
+            long n = count(c, "SELECT COUNT(*) FROM om_address WHERE customer = ?", sub);
+            if (n >= max) return false;
+            try (PreparedStatement p = c.prepareStatement("INSERT INTO om_address (id, customer, sealed, is_default, created_at) VALUES (?,?,?,?,?)")) {
+                p.setString(1, id);
+                p.setString(2, sub);
+                p.setString(3, sealed);
+                p.setBoolean(4, n == 0);
+                p.setLong(5, now);
+                p.executeUpdate();
+            }
+            return true;
+        });
+    }
+
+    /** Removes an address; when it was the default, the oldest remaining one becomes the default. */
+    public boolean removeAddress(String sub, String id) {
+        return db.tx(c -> {
+            if (update(c, "DELETE FROM om_address WHERE customer = ? AND id = ?", sub, id) == 0) return false;
+            if (count(c, "SELECT COUNT(*) FROM om_address WHERE customer = ? AND is_default = TRUE", sub) == 0) {
+                try (PreparedStatement p = c.prepareStatement("SELECT id FROM om_address WHERE customer = ? ORDER BY created_at, id")) {
+                    p.setString(1, sub);
+                    try (ResultSet r = p.executeQuery()) {
+                        if (r.next()) update(c, "UPDATE om_address SET is_default = TRUE WHERE id = ?", r.getString(1));
+                    }
+                }
+            }
+            return true;
+        });
+    }
+
+    public boolean makeDefault(String sub, String id) {
+        return db.tx(c -> {
+            if (count(c, "SELECT COUNT(*) FROM om_address WHERE customer = ? AND id = ?", sub, id) == 0) return false;
+            update(c, "UPDATE om_address SET is_default = (id = ?) WHERE customer = ?", id, sub);
+            return true;
+        });
+    }
+
+    // ---- cards ---------------------------------------------------------------------------------------------------
+
+    public record Card(String ref, String bank, String network, String last4) {}
+
+    public List<Card> cards(String sub) {
+        return db.tx(c -> {
+            List<Card> out = new ArrayList<>();
+            try (PreparedStatement p = c.prepareStatement("SELECT ref, bank, network, last4 FROM om_card WHERE customer = ? ORDER BY created_at, ref")) {
+                p.setString(1, sub);
+                try (ResultSet r = p.executeQuery()) {
+                    while (r.next()) out.add(new Card(r.getString(1), r.getString(2), r.getString(3), r.getString(4)));
+                }
+            }
+            return out;
+        });
+    }
+
+    public void addCard(String sub, Card card, long now) {
+        db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("INSERT INTO om_card (ref, customer, bank, network, last4, created_at) VALUES (?,?,?,?,?,?)")) {
+                p.setString(1, card.ref());
+                p.setString(2, sub);
+                p.setString(3, card.bank());
+                p.setString(4, card.network());
+                p.setString(5, card.last4());
+                p.setLong(6, now);
+                return p.executeUpdate();
+            }
+        });
+    }
+
+    public boolean removeCard(String sub, String ref) {
+        return db.tx(c -> update(c, "DELETE FROM om_card WHERE customer = ? AND ref = ?", sub, ref) == 1);
+    }
+
+    // ---- allowances ------------------------------------------------------------------------------------------------
+
+    public record AllowanceRow(String mandateId, String state, String mandate, String digest, long perOrder, long monthly, long expiresAt,
+                               long createdAt) {}
+
+    private static final String ALLOWANCE = "SELECT mandate_id, state, mandate, digest, per_order, monthly, expires_at, created_at FROM om_allowance ";
+
+    /** Keeps a draft for the device to sign; drafts older than a day are dropped as new ones come. */
+    public void draft(String sub, AllowanceRow a) {
+        db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("DELETE FROM om_allowance WHERE customer = ? AND state = 'DRAFT' AND created_at < ?")) {
+                p.setString(1, sub);
+                p.setLong(2, a.createdAt() - 86_400_000L);
+                p.executeUpdate();
+            }
+            try (PreparedStatement p = c.prepareStatement("""
+                    INSERT INTO om_allowance (mandate_id, customer, state, mandate, digest, per_order, monthly, expires_at, created_at)
+                    VALUES (?,?,?,?,?,?,?,?,?)""")) {
+                p.setString(1, a.mandateId());
+                p.setString(2, sub);
+                p.setString(3, "DRAFT");
+                p.setString(4, a.mandate());
+                p.setString(5, a.digest());
+                p.setLong(6, a.perOrder());
+                p.setLong(7, a.monthly());
+                p.setLong(8, a.expiresAt());
+                p.setLong(9, a.createdAt());
+                return p.executeUpdate();
+            }
+        });
+    }
+
+    public Optional<AllowanceRow> allowance(String sub, String mandateId) {
+        return db.tx(c -> Optional.ofNullable(oneAllowance(c, ALLOWANCE + "WHERE customer = ? AND mandate_id = ?", sub, mandateId)));
+    }
+
+    /** The newest registered allowance (active, revoked or past its expiry), if any. */
+    public Optional<AllowanceRow> latestAllowance(String sub) {
+        return db.tx(c -> Optional.ofNullable(oneAllowance(c, ALLOWANCE + "WHERE customer = ? AND state <> 'DRAFT' ORDER BY created_at DESC, mandate_id DESC", sub)));
+    }
+
+    /** Moves an allowance from one state to another; false when it was not in {@code from} (raced, or not the customer's). */
+    public boolean moveAllowance(String sub, String mandateId, String from, String to) {
+        return db.tx(c -> update(c, "UPDATE om_allowance SET state = ? WHERE customer = ? AND mandate_id = ? AND state = ?", to, sub, mandateId, from) == 1);
+    }
+
+    private static AllowanceRow oneAllowance(Connection c, String sql, String... args) throws SQLException {
+        try (PreparedStatement p = c.prepareStatement(sql)) {
+            for (int i = 0; i < args.length; i++) p.setString(i + 1, args[i]);
+            try (ResultSet r = p.executeQuery()) {
+                if (!r.next()) return null;
+                return new AllowanceRow(r.getString(1), r.getString(2), r.getString(3), r.getString(4), r.getLong(5), r.getLong(6), r.getLong(7), r.getLong(8));
+            }
+        }
+    }
+
+    // ---- runs ----------------------------------------------------------------------------------------------------
+
+    public record Versioned(String doc, int version) {}
+
+    public void insertRun(String sub, String id, String doc, long now) {
+        db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("INSERT INTO om_run (id, customer, doc, version, created_at) VALUES (?,?,?,0,?)")) {
+                p.setString(1, id);
+                p.setString(2, sub);
+                p.setString(3, doc);
+                p.setLong(4, now);
+                return p.executeUpdate();
+            }
+        });
+    }
+
+    public Optional<Versioned> run(String sub, String id) {
+        return db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("SELECT doc, version FROM om_run WHERE customer = ? AND id = ?")) {
+                p.setString(1, sub);
+                p.setString(2, id);
+                try (ResultSet r = p.executeQuery()) {
+                    return r.next() ? Optional.of(new Versioned(r.getString(1), r.getInt(2))) : Optional.empty();
+                }
+            }
+        });
+    }
+
+    /** Replaces a run if nobody moved it since {@code version} was read. */
+    public boolean updateRun(String sub, String id, String doc, int version) {
+        return db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("UPDATE om_run SET doc = ?, version = version + 1 WHERE customer = ? AND id = ? AND version = ?")) {
+                p.setString(1, doc);
+                p.setString(2, sub);
+                p.setString(3, id);
+                p.setInt(4, version);
+                return p.executeUpdate() == 1;
+            }
+        });
+    }
+
+    public List<String> runIds(String sub, int limit) {
+        return ids("SELECT id FROM om_run WHERE customer = ? ORDER BY created_at DESC, id DESC", sub, limit);
+    }
+
+    // ---- orders --------------------------------------------------------------------------------------------------
+
+    public record OrderRow(String id, String customer, String doc, String work, String state, boolean reserved, long checkedAt, long createdAt) {}
+
+    private static final String ORDER = "SELECT id, customer, doc, work, state, reserved, checked_at, created_at FROM om_order ";
+
+    /** An approved order, not yet reserved against the allowance (the worker retries the reservation if it is left so). */
+    public void insertOrder(String sub, String id, String doc, String work, String state, long now) {
+        db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("""
+                    INSERT INTO om_order (id, customer, doc, work, state, reserved, due, lease_until, checked_at, created_at)
+                    VALUES (?,?,?,?,?,FALSE,TRUE,?,0,?)""")) {
+                p.setString(1, id);
+                p.setString(2, sub);
+                p.setString(3, doc);
+                p.setString(4, work);
+                p.setString(5, state);
+                p.setLong(6, now + LEASE_MS);                // the approving request carries it out first
+                p.setLong(7, now);
+                return p.executeUpdate();
+            }
+        });
+    }
+
+    /** How long a worker (or the approving request) holds an order it is carrying out. */
+    public static final long LEASE_MS = 120_000;
+
+    public void deleteOrder(String id) {
+        db.tx(c -> update(c, "DELETE FROM om_order WHERE id = ? AND reserved = FALSE", id));
+    }
+
+    public void saveOrder(String id, String doc, String work, String state, boolean reserved, boolean due, long checkedAt) {
+        db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("UPDATE om_order SET doc = ?, work = ?, state = ?, reserved = ?, due = ?, checked_at = ? WHERE id = ?")) {
+                p.setString(1, doc);
+                p.setString(2, work);
+                p.setString(3, state);
+                p.setBoolean(4, reserved);
+                p.setBoolean(5, due);
+                p.setLong(6, checkedAt);
+                p.setString(7, id);
+                return p.executeUpdate();
+            }
+        });
+    }
+
+    /** A shopper's order: shown from the moment they approve it, reserved against the allowance or still being checked. */
+    public Optional<OrderRow> order(String sub, String id) {
+        return db.tx(c -> Optional.ofNullable(oneOrder(c, ORDER + "WHERE customer = ? AND id = ?", sub, id)));
+    }
+
+    public Optional<OrderRow> orderForWork(String id) {
+        return db.tx(c -> Optional.ofNullable(oneOrder(c, ORDER + "WHERE id = ?", id)));
+    }
+
+    public List<String> orderIds(String sub, int limit) {
+        return ids("SELECT id FROM om_order WHERE customer = ? ORDER BY created_at DESC, id DESC", sub, limit);
+    }
+
+    /** Orders the worker has something to do for (reserve, buy, give a reservation back) and nobody holds. */
+    public List<String> dueOrders(long now, int limit) {
+        return db.tx(c -> {
+            List<String> out = new ArrayList<>();
+            try (PreparedStatement p = c.prepareStatement("""
+                    SELECT id FROM om_order WHERE due = TRUE AND lease_until < ?
+                    ORDER BY created_at LIMIT ?""")) {
+                p.setLong(1, now);
+                p.setInt(2, limit);
+                try (ResultSet r = p.executeQuery()) {
+                    while (r.next()) out.add(r.getString(1));
+                }
+            }
+            return out;
+        });
+    }
+
+    /** Takes an order for {@code LEASE_MS}; false when another worker holds it. */
+    public boolean lease(String id, long now) {
+        return db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("UPDATE om_order SET lease_until = ? WHERE id = ? AND lease_until < ?")) {
+                p.setLong(1, now + LEASE_MS);
+                p.setString(2, id);
+                p.setLong(3, now);
+                return p.executeUpdate() == 1;
+            }
+        });
+    }
+
+    public void unlease(String id) {
+        db.tx(c -> update(c, "UPDATE om_order SET lease_until = 0 WHERE id = ?", id));
+    }
+
+    /** What the allowance has reserved since {@code fromMs}: orders reserved and not failed or fully returned. */
+    public long reservedSince(String sub, String allowanceId, long fromMs) {
+        return db.tx(c -> {
+            long sum = 0;
+            try (PreparedStatement p = c.prepareStatement("SELECT work FROM om_order WHERE customer = ? AND reserved = TRUE AND created_at >= ?")) {
+                p.setString(1, sub);
+                p.setLong(2, fromMs);
+                try (ResultSet r = p.executeQuery()) {
+                    while (r.next()) sum += Work.read(r.getString(1)).heldAgainst(allowanceId);
+                }
+            }
+            return sum;
+        });
+    }
+
+    private static OrderRow oneOrder(Connection c, String sql, String... args) throws SQLException {
+        try (PreparedStatement p = c.prepareStatement(sql)) {
+            for (int i = 0; i < args.length; i++) p.setString(i + 1, args[i]);
+            try (ResultSet r = p.executeQuery()) {
+                if (!r.next()) return null;
+                return new OrderRow(r.getString(1), r.getString(2), r.getString(3), r.getString(4), r.getString(5), r.getBoolean(6), r.getLong(7), r.getLong(8));
+            }
+        }
+    }
+
+    // ---- notices -------------------------------------------------------------------------------------------------
+
+    public record NoticeRow(String id, String text, long at, boolean seen) {}
+
+    public void notice(String sub, String id, String text, long at) {
+        db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("INSERT INTO om_notice (id, customer, text, at, seen) VALUES (?,?,?,?,FALSE)")) {
+                p.setString(1, id);
+                p.setString(2, sub);
+                p.setString(3, text.length() > 200 ? text.substring(0, 199) + "…" : text);
+                p.setLong(4, at);
+                return p.executeUpdate();
+            }
+        });
+    }
+
+    /** The newest notices, or only those after {@code afterAt} (the stream). */
+    public List<NoticeRow> notices(String sub, long afterAt, int limit) {
+        return db.tx(c -> {
+            List<NoticeRow> out = new ArrayList<>();
+            try (PreparedStatement p = c.prepareStatement("SELECT id, text, at, seen FROM om_notice WHERE customer = ? AND at > ? ORDER BY at DESC, id DESC LIMIT ?")) {
+                p.setString(1, sub);
+                p.setLong(2, afterAt);
+                p.setInt(3, limit);
+                try (ResultSet r = p.executeQuery()) {
+                    while (r.next()) out.add(new NoticeRow(r.getString(1), r.getString(2), r.getLong(3), r.getBoolean(4)));
+                }
+            }
+            return out;
+        });
+    }
+
+    public void readNotices(String sub) {
+        db.tx(c -> update(c, "UPDATE om_notice SET seen = TRUE WHERE customer = ? AND seen = FALSE", sub));
+    }
+
+    // ---- idempotency ---------------------------------------------------------------------------------------------
+
+    /** status 0: the first request with this key is still being answered. */
+    public record Idem(String op, String bodyHash, int status, String response) {}
+
+    /** Claims {@code key} for this request; empty when claimed, else what was recorded for it. */
+    public Optional<Idem> claim(String sub, String key, String op, String bodyHash, long now) {
+        return db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("INSERT INTO om_idem (customer, idem_key, op, body_hash, status, response, at) VALUES (?,?,?,?,0,'',?)")) {
+                p.setString(1, sub);
+                p.setString(2, key);
+                p.setString(3, op);
+                p.setString(4, bodyHash);
+                p.setLong(5, now);
+                p.executeUpdate();
+                return Optional.empty();
+            } catch (SQLException e) {
+                if (!Db.duplicate(e)) throw e;
+                c.rollback();
+            }
+            try (PreparedStatement p = c.prepareStatement("SELECT op, body_hash, status, response FROM om_idem WHERE customer = ? AND idem_key = ?")) {
+                p.setString(1, sub);
+                p.setString(2, key);
+                try (ResultSet r = p.executeQuery()) {
+                    if (!r.next()) throw new SQLException("idempotency key vanished", "40001");
+                    return Optional.of(new Idem(r.getString(1), r.getString(2), r.getInt(3), r.getString(4)));
+                }
+            }
+        });
+    }
+
+    public void answer(String sub, String key, int status, String response) {
+        db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("UPDATE om_idem SET status = ?, response = ? WHERE customer = ? AND idem_key = ?")) {
+                p.setInt(1, status);
+                p.setString(2, response);
+                p.setString(3, sub);
+                p.setString(4, key);
+                return p.executeUpdate();
+            }
+        });
+    }
+
+    /** A request that failed without an answer worth keeping (5xx): the same key may be tried again. */
+    public void release(String sub, String key) {
+        db.tx(c -> update(c, "DELETE FROM om_idem WHERE customer = ? AND idem_key = ? AND status = 0", sub, key));
+    }
+
+    // ---- catalogue -----------------------------------------------------------------------------------------------
+
+    public Optional<String> catalogue() {
+        return db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("SELECT doc FROM om_catalogue WHERE id = 1")) {
+                try (ResultSet r = p.executeQuery()) {
+                    return r.next() ? Optional.of(r.getString(1)) : Optional.empty();
+                }
+            }
+        });
+    }
+
+    /** Stores the catalogue; {@code onlyIfAbsent} seeds it without replacing an operator's. */
+    public void putCatalogue(String doc, boolean onlyIfAbsent, long now) {
+        db.tx(c -> {
+            if (count(c, "SELECT COUNT(*) FROM om_catalogue WHERE id = 1") == 0) {
+                try (PreparedStatement p = c.prepareStatement("INSERT INTO om_catalogue (id, doc, updated_at) VALUES (1,?,?)")) {
+                    p.setString(1, doc);
+                    p.setLong(2, now);
+                    p.executeUpdate();
+                } catch (SQLException e) {
+                    if (!Db.duplicate(e)) throw e;
+                    c.rollback();                               // seeded meanwhile by another instance
+                }
+                return null;
+            }
+            if (!onlyIfAbsent) {
+                try (PreparedStatement p = c.prepareStatement("UPDATE om_catalogue SET doc = ?, updated_at = ? WHERE id = 1")) {
+                    p.setString(1, doc);
+                    p.setLong(2, now);
+                    p.executeUpdate();
+                }
+            }
+            return null;
+        });
+    }
+
+    // ---- helpers -------------------------------------------------------------------------------------------------
+
+    private List<String> ids(String sql, String sub, int limit) {
+        return db.tx(c -> {
+            List<String> out = new ArrayList<>();
+            try (PreparedStatement p = c.prepareStatement(sql + " LIMIT ?")) {
+                p.setString(1, sub);
+                p.setInt(2, limit);
+                try (ResultSet r = p.executeQuery()) {
+                    while (r.next()) out.add(r.getString(1));
+                }
+            }
+            return out;
+        });
+    }
+
+    private static int update(Connection c, String sql, Object... args) throws SQLException {
+        try (PreparedStatement p = c.prepareStatement(sql)) {
+            for (int i = 0; i < args.length; i++) p.setObject(i + 1, args[i]);
+            return p.executeUpdate();
+        }
+    }
+
+    private static long count(Connection c, String sql, String... args) throws SQLException {
+        try (PreparedStatement p = c.prepareStatement(sql)) {
+            for (int i = 0; i < args.length; i++) p.setString(i + 1, args[i]);
+            try (ResultSet r = p.executeQuery()) {
+                r.next();
+                return r.getLong(1);
+            }
+        }
+    }
+}

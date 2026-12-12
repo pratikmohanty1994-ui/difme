@@ -75,7 +75,7 @@ export interface Bid {
   nodeRef: number;
   askMinor: number;
   score: number;
-  tier: "COLD_START" | "ESTABLISHED";
+  tier: "COLD_START" | "ESTABLISHED" | "ENTERPRISE";
 }
 
 export interface Split {
@@ -146,10 +146,25 @@ export interface Allowance {
   expiresAtMs: number;
 }
 
+/** The phone's holder key (public) and its thumbprint URI: the human principal and issuer of the allowance. */
+export interface Holder {
+  jwk: Record<string, unknown>;
+  iss: string;
+}
+
 export interface AllowanceIn {
   perOrderMaxMinor: number;
   monthlyMaxMinor: number;
   validDays: number;
+  holder: Holder;
+}
+
+/** What the phone confirms for one purchase: the closed mandate the agent prepared, by its digest, under the allowance. */
+export interface ApprovalDraft {
+  mandateId: string;
+  closedMandateId: string;
+  digest: string;
+  amountMinor: number;
 }
 
 /** What the device signs to create an allowance: the mandate and its digest. */

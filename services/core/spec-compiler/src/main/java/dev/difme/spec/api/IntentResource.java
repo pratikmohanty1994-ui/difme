@@ -102,7 +102,7 @@ public class IntentResource {
         List<Map<String, Object>> inHouse = new ArrayList<>(), market = new ArrayList<>();
         for (Packs.Pack p : packs.all()) {
             if (!p.live()) continue;
-            if (p.mandate() && p.actionSchema() != null) inHouse.add(Map.of("pack", p.id(), "name", p.name(), "action_schema", p.actionSchema()));
+            if (p.actionSchema() != null) inHouse.add(Map.of("pack", p.id(), "name", p.name(), "action_schema", p.actionSchema()));
             for (Template t : p.templates().values()) {
                 Map<String, Object> params = new LinkedHashMap<>();
                 t.params().forEach((k, r) -> params.put(k, Map.of("min", r.min(), "max", r.max(), "description", r.description())));

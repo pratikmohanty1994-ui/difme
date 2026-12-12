@@ -34,6 +34,7 @@ class FrontDoorTest {
     static final String BUYER = "spiffe://difme.local/ns/partner-agent/sa/partner-agent";
     static final String KERNEL = "sha256:" + "ab".repeat(32);
     static final String ACCOUNT_OPEN = "https://schemas.difme.local/difme.action.account-open.v1.json";
+    static final String PURCHASE = "https://schemas.difme.local/difme.action.purchase.v1.json";
     static final ObjectMapper JSON = new ObjectMapper();
 
     final Map<String, Ports.Mandate> mandates = new HashMap<>();
@@ -63,6 +64,7 @@ class FrontDoorTest {
         door = door(KERNEL, false);
         mandates.put(uuid7(1), new Ports.Mandate(uuid7(1), "signed", 0, 50_000, "INR", 10_000, FrontDoor.TASK_ACTION, true, NOW + 86_400 * 60));
         mandates.put(uuid7(2), new Ports.Mandate(uuid7(2), "registered", 0, 500_000, "INR", 100_000, ACCOUNT_OPEN, false, NOW + 86_400));
+        mandates.put(uuid7(4), new Ports.Mandate(uuid7(4), "registered", 20_000, 200_000, "INR", 50_000, PURCHASE, false, NOW + 86_400));
         mandates.put(uuid7(3), new Ports.Mandate(uuid7(3), "revoked", 0, 50_000, "INR", 10_000, FrontDoor.TASK_ACTION, false, NOW + 86_400));
     }
 
@@ -116,6 +118,19 @@ class FrontDoorTest {
         // the same pack under a task-funding mandate is not in-house work
         FrontDoor.Intent other = new FrontDoor.Intent(uuid7(31), uuid7(1), "Open a savings account for me", "account-open", null, Map.of(), 0, NOW + 60);
         assertEquals("none", submit(other).get("route"));
+    }
+
+    @Test
+    void a_purchase_on_the_exchange_is_the_shopping_agents_work_under_a_purchase_mandate() {
+        // fr01-buy is an exchange vertical, not a mandate pack: it names the purchase action schema, so DIFME's
+        // shopping agent buys under the shopper's open mandate (OfferMate); headroom is min(max order, cap − spent)
+        Map<String, Object> r = submit(new FrontDoor.Intent(uuid7(40), uuid7(4), "Buy this phone for me", "fr01-buy", null, Map.of(), 0, NOW + 60));
+        assertEquals("in_house", r.get("route"));
+        @SuppressWarnings("unchecked") Map<String, Object> h = (Map<String, Object>) r.get("in_house");
+        assertEquals(PURCHASE, h.get("action_schema"));
+        assertEquals(50_000L, ((Number) h.get("headroom_minor")).longValue());
+        // an account-opening mandate cannot buy things
+        assertEquals("none", submit(new FrontDoor.Intent(uuid7(41), uuid7(2), "Buy this phone for me", "fr01-buy", null, Map.of(), 0, NOW + 60)).get("route"));
     }
 
     @Test

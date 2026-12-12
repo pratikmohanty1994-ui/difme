@@ -25,7 +25,7 @@ const spentShare = computed(() => (current.value ? { width: `${Math.min(100, Mat
 
 async function sign() {
   const a = await run(async () => {
-    const draft = await app.api.draftAllowance({ perOrderMaxMinor: perOrderMinor.value!, monthlyMaxMinor: perMonthMinor.value!, validDays: days.value });
+    const draft = await app.api.draftAllowance({ perOrderMaxMinor: perOrderMinor.value!, monthlyMaxMinor: perMonthMinor.value!, validDays: days.value, holder: await app.device.holder() });
     const signed = await app.device.signMandate(draft.mandate);
     const proof = await app.device.confirm("register", draft.mandateId, signed.digest);
     return app.api.registerAllowance(draft.mandateId, signed.jws, proof);

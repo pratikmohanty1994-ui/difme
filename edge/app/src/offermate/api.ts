@@ -8,7 +8,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
   ApiError,
-  type Address, type AddressIn, type Allowance, type AllowanceDraft, type AllowanceIn, type Ask, type CardEnrolment, type CardRef,
+  type Address, type AddressIn, type Allowance, type AllowanceDraft, type AllowanceIn, type ApprovalDraft, type Ask, type CardEnrolment, type CardRef,
   type Catalog, type CustomTable, type Evidence, type KycRequest, type Mandate, type MandateIn, type Notice, type Order, type Partner,
   type Profile, type RuleCheck, type RuleOrder, type Run, type SurfaceProof,
 } from "./model";
@@ -36,11 +36,13 @@ export interface OfferMateApi {
   runs(): Promise<Run[]>;
   /** The shopper picked a route: own card (agent PSP) or an exchange intent and its auction. */
   choose(runId: string, routeId: string): Promise<Run>;
+  /** The agent prepares the purchase as a closed mandate for this address and card; the phone confirms its digest. */
+  draftApproval(runId: string, addressId: string, cardRef: string): Promise<ApprovalDraft>;
   /**
-   * The shopper approves the deal on the trusted surface. The service checks a closed mandate against the allowance,
-   * places the card hold (B) and only then gives the address to the winning partner's agent.
+   * The shopper approved the prepared purchase on the trusted surface. The service checks the closed mandate against
+   * the allowance, places the card hold (B) and only then gives the address to the winning partner's agent.
    */
-  approve(runId: string, addressId: string, cardRef: string, proof: SurfaceProof): Promise<Order>;
+  approve(runId: string, proof: SurfaceProof): Promise<Order>;
 
   allowance(): Promise<Allowance | null>;
   draftAllowance(a: AllowanceIn): Promise<AllowanceDraft>;
@@ -114,7 +116,8 @@ function client(send: Send, auth: Auth): OfferMateApi {
     run: (id) => call("GET", `/runs/${enc(id)}`),
     runs: () => call("GET", "/runs"),
     choose: (id, routeId) => call("POST", `/runs/${enc(id)}/choice`, { routeId }),
-    approve: (id, addressId, cardRef, proof) => call("POST", `/runs/${enc(id)}/approval`, { addressId, cardRef, proof }),
+    draftApproval: (id, addressId, cardRef) => call("POST", `/runs/${enc(id)}/approval/draft`, { addressId, cardRef }),
+    approve: (id, proof) => call("POST", `/runs/${enc(id)}/approval`, { proof }),
     allowance: async () => (await call<{ allowance: Allowance | null }>("GET", "/allowance")).allowance,
     draftAllowance: (a) => call("POST", "/allowance/drafts", a),
     registerAllowance: (mandateId, jws, proof) => call("POST", "/allowance", { mandateId, jws, proof }),

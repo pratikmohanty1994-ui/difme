@@ -29,6 +29,7 @@
     <module>rails-worker</module>
     <module>vc-mandate-svc</module>
     <module>spec-compiler</module>
+    <module>offermate-svc</module>
   </modules>
 
   <properties>

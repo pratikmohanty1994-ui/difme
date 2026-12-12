@@ -1,0 +1,134 @@
+package dev.difme.offermate.api;
+
+import dev.difme.offermate.agent.Allowances;
+import dev.difme.offermate.agent.Catalogue;
+import dev.difme.offermate.agent.Context;
+import dev.difme.offermate.agent.Orders;
+import dev.difme.offermate.agent.People;
+import dev.difme.offermate.agent.Runs;
+import dev.difme.offermate.ports.Clients;
+import dev.difme.offermate.ports.Ports;
+import dev.difme.offermate.store.Db;
+import dev.difme.offermate.store.Store;
+import io.quarkus.arc.DefaultBean;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.inject.Disposes;
+import jakarta.enterprise.inject.Produces;
+import jakarta.inject.Singleton;
+import java.sql.SQLException;
+import java.util.Optional;
+import java.util.function.LongSupplier;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
+
+/**
+ * Builds the agent from configuration; the ports and the clock are default beans, so tests can put their own in place.
+ * The agent's parts are plain (final) classes and records, so they are singletons: no client proxy is needed.
+ */
+@ApplicationScoped
+public class Wiring {
+    @ConfigProperty(name = "difme.offermate.db.url") String dbUrl;
+    @ConfigProperty(name = "difme.offermate.db.user") String dbUser;
+    @ConfigProperty(name = "difme.offermate.db.password") Optional<String> dbPassword;
+    @ConfigProperty(name = "difme.offermate.db.pool", defaultValue = "6") int dbPool;
+    @ConfigProperty(name = "difme.offermate.front-door-url") String frontDoorUrl;
+    @ConfigProperty(name = "difme.offermate.exchange-url") String exchangeUrl;
+    @ConfigProperty(name = "difme.offermate.vc-url") String vcUrl;
+    @ConfigProperty(name = "difme.offermate.hsm-url") String hsmUrl;
+    @ConfigProperty(name = "difme.offermate.keys.agent") String agentKey;
+    @ConfigProperty(name = "difme.offermate.keys.address") String addressKey;
+    @ConfigProperty(name = "difme.offermate.keys.subject") String subjectKey;
+    @ConfigProperty(name = "difme.offermate.platform-did") String platformDid;
+    @ConfigProperty(name = "difme.offermate.status-uri") String statusUri;
+    @ConfigProperty(name = "difme.offermate.status-size") int statusSize;
+    @ConfigProperty(name = "difme.offermate.agent-workload") String agentWorkload;
+    @ConfigProperty(name = "difme.offermate.dev-cluster") boolean devCluster;
+
+    @Produces
+    @Singleton
+    Db db() throws SQLException {
+        return new Db(dbUrl, dbUser, dbPassword.orElse(""), dbPool);
+    }
+
+    void close(@Disposes Db db) {
+        db.close();
+    }
+
+    @Produces
+    @Singleton
+    @DefaultBean
+    LongSupplier clock() {
+        return System::currentTimeMillis;
+    }
+
+    @Produces
+    @Singleton
+    @DefaultBean
+    Ports.FrontDoor frontDoor() {
+        return Clients.frontDoor(frontDoorUrl);
+    }
+
+    @Produces
+    @Singleton
+    @DefaultBean
+    Ports.Exchange exchange() {
+        return Clients.exchange(exchangeUrl);
+    }
+
+    @Produces
+    @Singleton
+    @DefaultBean
+    Ports.Mandates mandates() {
+        return Clients.mandates(vcUrl);
+    }
+
+    @Produces
+    @Singleton
+    @DefaultBean
+    Ports.Keys keys() {
+        return Clients.keys(hsmUrl, agentKey, addressKey, subjectKey);
+    }
+
+    @Produces
+    @Singleton
+    Store store(Db db) {
+        return new Store(db);
+    }
+
+    @Produces
+    @Singleton
+    Catalogue catalogue(Store store, LongSupplier clock) {
+        return new Catalogue(store, clock);
+    }
+
+    @Produces
+    @Singleton
+    Context context(Store store, Catalogue catalogue, Ports.FrontDoor frontDoor, Ports.Exchange exchange, Ports.Mandates mandates, Ports.Keys keys,
+                    LongSupplier clock) {
+        return new Context(store, catalogue, frontDoor, exchange, mandates, keys,
+                new Context.Config(platformDid, statusUri, statusSize, agentWorkload, devCluster), clock);
+    }
+
+    @Produces
+    @Singleton
+    People people(Context x) {
+        return new People(x);
+    }
+
+    @Produces
+    @Singleton
+    Allowances allowances(Context x) {
+        return new Allowances(x);
+    }
+
+    @Produces
+    @Singleton
+    Orders orders(Context x, People people) {
+        return new Orders(x, people);
+    }
+
+    @Produces
+    @Singleton
+    Runs runs(Context x, Allowances allowances, People people, Orders orders) {
+        return new Runs(x, allowances, people, orders);
+    }
+}

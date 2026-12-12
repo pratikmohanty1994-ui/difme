@@ -1793,6 +1793,11 @@ public class Exchange {
         }
     }
 
+    /** The checked proof of delivery of an auction's order, or null before one was submitted. */
+    public Fulfilment fulfilment(long auctionId) {
+        return fulfilments.get(auctionId);
+    }
+
     public Return returned(long auctionId) {
         return returns.get(auctionId);
     }

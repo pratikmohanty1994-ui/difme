@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Test;
 
 /** The audit against the real solvers and checker, on the packaged templates. */
 class AuditTest {
-    static final Packs PACKS = Packs.load(List.of("account-open", "fr05-grow", "fr07-run"), AuditTest.class.getClassLoader());
+    static final Packs PACKS = Packs.load(List.of("account-open", "fr01-buy", "fr05-grow", "fr07-run"), AuditTest.class.getClassLoader());
 
     static Template template(String pack, String id) {
         return PACKS.pack(pack).orElseThrow().templates().get(id);

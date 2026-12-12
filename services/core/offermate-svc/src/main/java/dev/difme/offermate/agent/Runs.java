@@ -1,0 +1,412 @@
+package dev.difme.offermate.agent;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import dev.difme.offermate.agent.Catalogue.Found;
+import dev.difme.offermate.agent.Catalogue.Other;
+import dev.difme.offermate.agent.Catalogue.Understood;
+import dev.difme.offermate.agent.Catalogue.Unknown;
+import dev.difme.offermate.agent.Model.Address;
+import dev.difme.offermate.agent.Model.ApprovalDraft;
+import dev.difme.offermate.agent.Model.Award;
+import dev.difme.offermate.agent.Model.Bid;
+import dev.difme.offermate.agent.Model.Deal;
+import dev.difme.offermate.agent.Model.Offer;
+import dev.difme.offermate.agent.Model.Order;
+import dev.difme.offermate.agent.Model.Proof;
+import dev.difme.offermate.agent.Model.Route;
+import dev.difme.offermate.agent.Model.Run;
+import dev.difme.offermate.agent.Model.Split;
+import dev.difme.offermate.agent.Model.Step;
+import dev.difme.offermate.jose.Jose;
+import dev.difme.offermate.ports.Ports;
+import dev.difme.offermate.store.Store;
+import dev.difme.offermate.store.Store.AllowanceRow;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * The shopper's agent, one request at a time (a run): it understands the ask (the catalogue, then the front door,
+ * which routes a purchase under the shopper's allowance to DIFME's own agent), finds the best bank offer, opens an
+ * exchange intent whose auction finds a partner holding that bank's card, and prepares the purchase as a closed
+ * mandate for the shopper to approve on their phone. Each thing it does is a step the shopper sees.
+ *
+ * <p>It never approves on its own: the closed mandate is signed by the agent key only after the shopper's trusted
+ * surface confirmed its digest, and vc-mandate-svc refuses it without that confirmation (the allowance's "passkey"
+ * step-up). The address is given to nobody until then.
+ */
+public final class Runs {
+    static final long INTENT_TTL_S = 900;
+    static final long APPROVAL_TTL_MS = 600_000;
+    static final int MAX_ASK = 300;
+    static final int LIST = 20;
+
+    private final Context x;
+    private final Allowances allowances;
+    private final People people;
+    private final Orders orders;
+    private final Risk risk;
+
+    public Runs(Context x, Allowances allowances, People people, Orders orders) {
+        this.x = x;
+        this.allowances = allowances;
+        this.people = people;
+        this.orders = orders;
+        this.risk = new Risk(x);
+    }
+
+    /** What the shopper asked: words, a catalogue product, or a store link with the price they see. Exactly one. */
+    public record AskIn(String text, String productId, String link, String title, Long listMinor) {}
+
+    /** What the service keeps of a run: the run as shown, and what the agent needs to carry it on. */
+    public static final class RunDoc {
+        public Run run;
+        public String allowanceId;
+        public long limitMinor;
+        public String category;
+        public Long auctionId;
+        public Pending pending;
+    }
+
+    /** A closed mandate prepared for the shopper's approval: valid for APPROVAL_TTL_MS, for this address and card. */
+    public record Pending(String closedMandateId, ObjectNode mandate, String digest, String addressId, String cardRef, long expiresAtMs) {}
+
+    // ---- ask ---------------------------------------------------------------------------------------------------------
+
+    public Run ask(String sub, AskIn in) {
+        Understood u = understand(in);
+        RunDoc d = new RunDoc();
+        Run r = d.run = new Run();
+        r.id = Ids.uuid7(x.now());
+        r.state = "THINKING";
+        switch (u) {
+            case Other o -> {
+                r.ask = in.text().strip();
+                step(r, "agent", "Understood your request", "That's " + o.name() + ". OfferMate's agent buys from stores for now.", false, null);
+                stop(r, "UNSUPPORTED", o.name() + " is coming soon. For now, ask for something from a store.");
+            }
+            case Unknown n -> {
+                r.ask = in.text().strip();
+                step(r, "catalogue", "Looked for it", n.note(), false, null);
+                stop(r, "NO_DEAL", n.note());
+            }
+            case Found f -> {
+                r.ask = in.text() != null ? in.text().strip() : f.item().name();
+                r.product = f.item();
+                d.category = f.category();
+                step(r, "catalogue", "Found the product", f.item().name() + " at " + storeName(f.item().store()) + ".",
+                        true, List.of(List.of("Store", storeName(f.item().store())), List.of("Price", Pricing.rupees(f.item().listMinor()))));
+                plan(sub, d);
+            }
+        }
+        x.store().insertRun(sub, r.id, x.json(d), x.now());
+        return r;
+    }
+
+    private Understood understand(AskIn in) {
+        if (in == null) throw new Problem(422, "Tell your agent what to buy.");
+        int given = (in.text() != null ? 1 : 0) + (in.productId() != null ? 1 : 0) + (in.link() != null ? 1 : 0);
+        if (given != 1) throw new Problem(422, "Ask with words, a product or a link: one of them.");
+        if (in.text() != null) {
+            if ((in.title() != null || in.listMinor() != null)) throw new Problem(422, "A title and price go with a link.");
+            String t = in.text().strip();
+            if (t.isEmpty() || t.length() > MAX_ASK || t.codePoints().anyMatch(c -> Character.isISOControl(c)))
+                throw new Problem(422, "Ask in up to " + MAX_ASK + " characters.");
+            return x.catalogue().text(t);
+        }
+        if (in.productId() != null) {
+            if (in.title() != null || in.listMinor() != null) throw new Problem(422, "A title and price go with a link.");
+            return x.catalogue().product(in.productId());
+        }
+        if (in.listMinor() == null) throw new Problem(422, "Enter the price the store shows.");
+        return x.catalogue().link(in.link(), in.title(), in.listMinor());
+    }
+
+    /** The front door's decision, then the best offer and the exchange route, bounded by what the allowance has left. */
+    private void plan(String sub, RunDoc d) {
+        Run r = d.run;
+        Optional<AllowanceRow> active = allowances.active(sub);
+        if (active.isEmpty()) {
+            step(r, "agent", "Checked your allowance", "Your agent has no allowance yet.", false, null);
+            stop(r, "NEEDS_ALLOWANCE", "Set your agent's allowance first: the most it may spend per order and per month. You still approve every purchase.");
+            return;
+        }
+        AllowanceRow a = active.get();
+        d.allowanceId = a.mandateId();
+        ObjectNode intent = Jose.JSON.createObjectNode()
+                .put("intent_id", Ids.uuid7(x.now()))
+                .put("open_mandate_id", a.mandateId())
+                .put("objective", "Buy " + r.product.name() + " from " + storeName(r.product.store()) + " with the best bank offer")
+                .put("pack", Context.PACK)
+                .put("collateral_bond_minor", 0)
+                .put("expires_at", Math.min(x.now() / 1000 + INTENT_TTL_S, a.expiresAt() / 1000))
+                .put("buyer", x.cfg().agentWorkload());
+        JsonNode fd;
+        try {
+            fd = x.frontDoor().submit(intent);
+        } catch (Ports.Refused e) {
+            throw new Ports.Unavailable("the front door refused the agent's intent: " + e.reason());
+        }
+        if (!"in_house".equals(fd.path("route").asText())) {
+            step(r, "front door", "Asked DIFME's front door", fd.path("reason").asText("It could not route this request."), false, null);
+            stop(r, "NEEDS_ALLOWANCE", "Your allowance can't be used for this purchase any more. Set it up again.");
+            return;
+        }
+        long headroom = fd.path("in_house").path("headroom_minor").asLong(0);
+        long monthLeft = Math.max(0, a.monthly() - allowances.spentThisMonth(sub, a.mandateId()));
+        d.limitMinor = Math.min(Math.min(headroom, a.perOrder()), monthLeft);
+        step(r, "front door", "Routed to Buy It For Me", "DIFME's own agent buys this for you under your allowance (fr01-buy).", true,
+                List.of(List.of("Route", "in-house agent"), List.of("Allowance left", Pricing.rupees(d.limitMinor))));
+
+        long list = r.product.listMinor();
+        List<Offer> offers = x.catalogue().get().offers().stream().filter(o -> o.store().equals(r.product.store())).toList();
+        Offer best = Pricing.best(offers, list);
+        if (best == null) {
+            step(r, "catalogue", "Checked bank offers", "No bank offer at " + storeName(r.product.store()) + " applies at this price.", false, null);
+            stop(r, "NO_DEAL", "No bank offer applies to this at " + storeName(r.product.store()) + " right now.");
+            return;
+        }
+        Pricing.Bounds b = Pricing.bounds(best, list);
+        step(r, "catalogue", "Found the best bank offer", best.bank() + " cards: " + best.pct() + "% off, up to " + Pricing.rupees(best.capMinor()) + ".",
+                b != null, List.of(List.of("Offer", best.bank() + " " + best.pct() + "%"), List.of("Discount", Pricing.rupees(Pricing.discount(best, list)))));
+        if (b == null) {
+            stop(r, "NO_DEAL", "The bank offer saves too little to share after OfferMate's fee.");
+            return;
+        }
+        Route route = new Route("exchange", "exchange-" + best.id(), best, b.discountMinor(), b.feeMinor(), b.maxYieldMinor(), b.payAtMostMinor(), b.saveAtLeastMinor());
+        if (route.payAtMostMinor() > d.limitMinor) {
+            step(r, "agent", "Checked your allowance", "This could cost up to " + Pricing.rupees(route.payAtMostMinor()) + "; your allowance has "
+                    + Pricing.rupees(d.limitMinor) + " left for it.", false, null);
+            stop(r, "NEEDS_ALLOWANCE", "This needs up to " + Pricing.rupees(route.payAtMostMinor()) + " of your allowance, which has " + Pricing.rupees(d.limitMinor)
+                    + " left. Set a larger allowance to buy it.");
+            return;
+        }
+        r.routes = new ArrayList<>(List.of(route));
+        r.recommended = route.id();
+        step(r, "agent", "Recommended a way to buy", "Partners holding a " + best.bank() + " card bid to buy it for you. You pay at most "
+                + Pricing.rupees(route.payAtMostMinor()) + " and save at least " + Pricing.rupees(route.saveAtLeastMinor()) + ".", true,
+                List.of(List.of("You pay at most", Pricing.rupees(route.payAtMostMinor())), List.of("OfferMate fee", Pricing.rupees(route.feeMinor()))));
+        r.state = "CHOOSE";
+    }
+
+    // ---- choose: the exchange intent and its auction -----------------------------------------------------------------
+
+    public Run choose(String sub, String id, String routeId) {
+        Store.Versioned v = load(sub, id);
+        RunDoc d = x.read(v.doc(), RunDoc.class);
+        Run r = d.run;
+        if (!"CHOOSE".equals(r.state)) throw Problem.movedOn();
+        Route route = r.routes.stream().filter(t -> t.id().equals(routeId)).findFirst().orElseThrow(() -> Problem.notFound("way to buy"));
+        AllowanceRow a = allowances.active(sub).filter(t -> t.mandateId().equals(d.allowanceId))
+                .orElseThrow(() -> new Problem(409, "Your allowance changed. Please ask your agent again."));
+        Pricing.Bounds b = Pricing.bounds(route.offer(), r.product.listMinor());
+        if (b == null || b.payAtMostMinor() != route.payAtMostMinor()) throw Problem.movedOn();
+        ObjectNode in = Jose.JSON.createObjectNode()
+                .put("riskScore", 0)
+                .put("offerSanctioned", true)                    // the offer is the operator's catalogue's, not the shopper's claim
+                .put("listMinor", r.product.listMinor())
+                .put("discountBps", b.discountBps())
+                .put("feeMinor", b.feeMinor())
+                .put("maxPriceMinor", b.payAtMostMinor())
+                .put("maxYieldMinor", b.maxYieldMinor());
+        in.set("fraudFeatures", risk.features(sub, a, b.payAtMostMinor()));
+        in.putObject("order").put("merchant", r.product.store()).put("category", d.category).put("quantity", 1);
+        r.chosen = routeId;
+        try {
+            JsonNode opened = x.exchange().openIntent(Context.PACK, in);
+            d.auctionId = opened.path("auctionId").asLong();
+            step(r, "exchange", "Opened the auction", "Partners with a " + route.offer().bank() + " card are bidding to buy it for you.", true,
+                    List.of(List.of("Auction", "#" + d.auctionId), List.of("Most a partner may earn", Pricing.rupees(opened.path("maxYieldMinor").asLong())),
+                            List.of("Risk check", opened.path("riskSource").asText("server"))));
+            r.state = "AUCTION";
+        } catch (Ports.Refused e) {
+            if (e.status != 422) throw new Ports.Unavailable("the exchange refused the intent: HTTP " + e.status);
+            JsonNode first = e.body == null ? null : e.body.path("findings").path(0);
+            String why = first == null || first.isMissingNode() ? "The exchange didn't take this order." : first.path("message").asText();
+            step(r, "exchange", "Asked the exchange", why, false, first == null || first.isMissingNode() ? null : List.of(List.of("Check", first.path("code").asText())));
+            stop(r, "NO_DEAL", why);
+        }
+        save(sub, id, d, v.version());
+        return r;
+    }
+
+    // ---- reading a run: the auction's result once it closes ---------------------------------------------------------
+
+    public Run get(String sub, String id) {
+        Store.Versioned v = load(sub, id);
+        RunDoc d = x.read(v.doc(), RunDoc.class);
+        if ("AUCTION".equals(d.run.state) && settle(d) && !x.store().updateRun(sub, id, x.json(d), v.version()))
+            return x.read(load(sub, id).doc(), RunDoc.class).run;   // moved meanwhile: show what is stored
+        return d.run;
+    }
+
+    public List<Run> list(String sub) {
+        List<Run> out = new ArrayList<>();
+        for (String id : x.store().runIds(sub, LIST)) out.add(get(sub, id));
+        return out;
+    }
+
+    /** True when the auction closed and the run moved on; false while it is open or the exchange cannot be asked. */
+    private boolean settle(RunDoc d) {
+        Run r = d.run;
+        JsonNode res;
+        Map<Integer, String> tiers = new HashMap<>();
+        try {
+            res = x.exchange().result(d.auctionId);
+            if ("OPEN".equals(res.path("status").asText())) return false;
+            for (JsonNode t : res.path("top")) {
+                int node = t.path("nodeRef").asInt();
+                if (!tiers.containsKey(node)) tiers.put(node, x.exchange().partner(Context.PACK, node).path("tier").asText("COLD_START"));
+            }
+        } catch (Ports.Unavailable | Ports.Refused e) {
+            return false;                                       // asked again on the next read
+        }
+        Route route = r.routes.stream().filter(t -> t.id().equals(r.chosen)).findFirst().orElseThrow();
+        if (res.path("lost").asBoolean(false)) {
+            step(r, "exchange", "The auction was interrupted", "The exchange restarted while it ran.", false, null);
+            stop(r, "NO_DEAL", "The auction was interrupted. Please ask again.");
+            return true;
+        }
+        List<Bid> bids = new ArrayList<>();
+        for (JsonNode t : res.path("top")) bids.add(bid(t, tiers.get(t.path("nodeRef").asInt())));
+        JsonNode aw = res.path("award");
+        Award award = null;
+        if (aw.isObject()) {
+            JsonNode s = aw.path("split");
+            Split split = new Split(s.path("list").asLong(), s.path("discount").asLong(), s.path("a").asLong(), s.path("yield").asLong(),
+                    s.path("fee").asLong(), s.path("b").asLong(), s.path("buyerSaves").asLong());
+            int winner = aw.path("winner").path("nodeRef").asInt();
+            award = new Award(bid(aw.path("winner"), aw.path("tier").asText(tiers.getOrDefault(winner, "COLD_START"))), split, aw.path("collateralMinor").asLong());
+        }
+        r.deal = new Deal(d.auctionId, res.path("closedAtMs").asLong(), bids, award);
+        if (award == null) {
+            step(r, "exchange", "The auction closed", bids.size() + " bid" + (bids.size() == 1 ? "" : "s") + "; no partner qualified this time.", false, null);
+            stop(r, "NO_DEAL", "No partner with a " + route.offer().bank() + " card could take it this time. Please try again later.");
+            return true;
+        }
+        Split s = award.split();
+        if (s.bMinor() > route.payAtMostMinor() || s.listMinor() != r.product.listMinor()) {
+            step(r, "exchange", "The auction closed", "The deal came back above the price agreed, so your agent didn't take it.", false, null);
+            stop(r, "NO_DEAL", "The deal came back above the price agreed. Please ask again.");
+            return true;
+        }
+        step(r, "exchange", "Found your deal", "Partner #" + award.winner().nodeRef() + " buys it with a " + route.offer().bank() + " card. You pay "
+                + Pricing.rupees(s.bMinor()) + " and save " + Pricing.rupees(s.buyerSavesMinor()) + ".", true,
+                List.of(List.of("You pay", Pricing.rupees(s.bMinor())), List.of("You save", Pricing.rupees(s.buyerSavesMinor())),
+                        List.of("Partner earns", Pricing.rupees(s.yieldMinor())), List.of("Bids", Integer.toString(bids.size()))));
+        r.state = "APPROVE";
+        return true;
+    }
+
+    private static Bid bid(JsonNode t, String tier) {
+        return new Bid(t.path("nodeRef").asInt(), t.path("askMinor").asLong(), t.path("score").asDouble(), tier == null ? "COLD_START" : tier);
+    }
+
+    // ---- approval: prepared by the agent, approved only by the shopper ----------------------------------------------
+
+    /** The closed mandate for this deal, to this address, for the shopper's phone to confirm by its digest. */
+    public ApprovalDraft draft(String sub, String id, String addressId, String cardRef) {
+        Store.Versioned v = load(sub, id);
+        RunDoc d = x.read(v.doc(), RunDoc.class);
+        Run r = d.run;
+        if (!"APPROVE".equals(r.state) || r.deal == null || r.deal.award() == null) throw Problem.movedOn();
+        if (addressId == null) throw new Problem(422, "Choose where to deliver it.");
+        Address to = people.address(sub, addressId);
+        if (cardRef != null && people.cards(sub).stream().noneMatch(c -> c.ref().equals(cardRef))) throw Problem.notFound("card");
+        AllowanceRow a = allowances.active(sub).filter(t -> t.mandateId().equals(d.allowanceId))
+                .orElseThrow(() -> new Problem(409, "Your allowance changed. Please ask your agent again."));
+        long b = r.deal.award().split().bMinor();
+        if (allowances.spentThisMonth(sub, a.mandateId()) + b > a.monthly())
+            throw new Problem(409, "This would take you past your monthly allowance of " + Pricing.rupees(a.monthly()) + ".");
+        long now = x.now();
+        String closedId = Ids.uuid7(now);
+        ObjectNode m = Jose.JSON.createObjectNode();
+        m.put("type", "difme.mandate.closed.v1").put("mandate_id", closedId).put("open_mandate_id", a.mandateId())
+                .put("open_mandate_digest", a.digest()).put("nonce", Ids.token(24));
+        m.putObject("action").put("kind", "purchase").put("item_ref", Context.PACK + ":auction:" + d.auctionId).put("quantity", 1).put("order_ref", r.id);
+        m.put("amount_minor", b).put("currency", "INR").put("counterparty", Context.COUNTERPARTY);
+        m.putObject("document_hashes")
+                .put("deal", Jose.digest(Jose.JSON.valueToTree(r.deal)))
+                .put("ship_to", Jose.digest(Jose.JSON.valueToTree(to)));
+        m.put("iat", now / 1000);
+        String digest = Jose.digest(m);
+        d.pending = new Pending(closedId, m, digest, addressId, cardRef, now + APPROVAL_TTL_MS);
+        save(sub, id, d, v.version());
+        return new ApprovalDraft(a.mandateId(), closedId, digest, b);
+    }
+
+    /**
+     * The shopper confirmed the prepared closed mandate on their phone. The agent signs it, vc-mandate-svc checks it
+     * with the confirmation and reserves it against the allowance, and the order is placed for the worker to buy.
+     */
+    public Order approve(String sub, String id, Proof proof) {
+        Store.Versioned v = load(sub, id);
+        RunDoc d = x.read(v.doc(), RunDoc.class);
+        Run r = d.run;
+        if ("DONE".equals(r.state) && r.orderId != null) return orders.get(sub, r.orderId);
+        if (!"APPROVE".equals(r.state)) throw Problem.movedOn();
+        Pending p = d.pending;
+        if (p == null || p.expiresAtMs() < x.now()) throw new Problem(409, "That approval has expired. Please review the deal again.");
+        Proofs.require(proof, "approve", d.allowanceId);
+        if (allowances.active(sub).filter(t -> t.mandateId().equals(d.allowanceId)).isEmpty())
+            throw new Problem(409, "Your allowance changed. Please ask your agent again.");
+        Address to = people.address(sub, p.addressId());
+        ObjectNode header = Jose.JSON.createObjectNode().put("typ", "mandate+jwt");
+        String jws = Jose.signEs256(header, p.mandate(), x.keys()::signEs256);
+
+        // the order is kept first (unreserved, held by this request), then the run records it, then vc-mandate-svc
+        // checks it: a crash at any point leaves an order the worker carries on, never a reservation nobody knows of
+        Order o = orders.open(sub, r, d.auctionId, d.allowanceId, p, jws, proof, to);
+        r.state = "DONE";
+        r.orderId = o.id;
+        d.pending = null;
+        if (!x.store().updateRun(sub, id, x.json(d), v.version())) {
+            orders.abandon(o.id);
+            throw Problem.movedOn();
+        }
+        int version = v.version() + 1;
+        Orders.Outcome out = orders.reserve(o.id);
+        long amount = p.mandate().path("amount_minor").asLong();
+        if (out.kind() == Orders.Kind.REFUSED) {
+            orders.abandon(o.id);
+            r.state = "APPROVE";
+            r.orderId = null;
+            step(r, "vc-mandate-svc", "Checked your approval", out.problem().getMessage(), false, null);
+            x.store().updateRun(sub, id, x.json(d), version);
+            throw out.problem();
+        }
+        step(r, "vc-mandate-svc", "Checked your approval", out.kind() == Orders.Kind.RESERVED
+                ? "Your allowance covers it and your phone approved it. Your agent is buying it now."
+                : "Your approval is in. The check against your allowance is finishing; your agent buys it right after.", true,
+                List.of(List.of("Approved", Pricing.rupees(amount))));
+        x.store().updateRun(sub, id, x.json(d), version);
+        orders.kick(o.id);
+        return orders.get(sub, o.id);
+    }
+
+    // ---- helpers -----------------------------------------------------------------------------------------------------
+
+    private Store.Versioned load(String sub, String id) {
+        return x.store().run(sub, id).orElseThrow(() -> Problem.notFound("request"));
+    }
+
+    private void save(String sub, String id, RunDoc d, int version) {
+        if (!x.store().updateRun(sub, id, x.json(d), version)) throw Problem.movedOn();
+    }
+
+    private String storeName(String id) {
+        return x.catalogue().get().stores().stream().filter(s -> s.id().equals(id)).map(Model.Store::name).findFirst().orElse(id);
+    }
+
+    private void step(Run r, String service, String title, String detail, boolean ok, List<List<String>> facts) {
+        r.steps.add(new Step(Ids.uuid7(x.now()), service, title, detail, ok, x.now(), facts));
+    }
+
+    private static void stop(Run r, String state, String note) {
+        r.state = state;
+        r.note = note;
+    }
+}

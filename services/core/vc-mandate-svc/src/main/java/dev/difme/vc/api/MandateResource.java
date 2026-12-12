@@ -66,7 +66,9 @@ public class MandateResource {
                 chain = new ArrayList<>();
                 for (JsonNode l : b.path("delegation_chain")) chain.add(l.asText());
             }
-            Mandates.Check c = mandates.check(id, text(b, "jws"), chain);
+            JsonNode ev = b.path("surface_event");
+            Mandates.Check c = mandates.check(id, text(b, "jws"), chain, ev.isObject() ? text(ev, "event_jws") : null,
+                    ev.isObject() ? text(ev, "device_eat") : null);
             return Response.status(c.allowed() ? 200 : 422).entity(c).build();
         }));
     }

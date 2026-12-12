@@ -239,6 +239,16 @@ public final class Mandates {
     // -------------------------------------------------------------------------------------------------------- closed
 
     public Check check(String id, String jws, List<String> chain) {
+        return check(id, jws, chain, null, null);
+    }
+
+    /**
+     * {@code eventJws}/{@code deviceEat}: the human's "approve" event for this one purchase, signed on the trusted
+     * surface over the closed mandate's JCS digest. Required when the open mandate lists the passkey step-up (OfferMate:
+     * the shopping agent prepares, only the shopper approves); verified whenever one is sent, and spent with the
+     * reservation, so it approves exactly one closed mandate, once.
+     */
+    public Check check(String id, String jws, List<String> chain, String eventJws, String deviceEat) {
         long t = now.getAsLong();
         Row o = db.tx(c -> row(c, id));
         Jws.Parsed parsed;
@@ -253,6 +263,7 @@ public final class Mandates {
         List<String> links = chain != null ? chain : new ArrayList<>();
         if (chain == null) m.path("delegation_chain").forEach(l -> links.add(l.asText()));
         List<String> reasons = new ArrayList<>();
+        JsonNode open = db.tx(c -> openPayload(c, id));
         long limit = o.maxOrder;
         try {
             DelegationChain.Result d = DelegationChain.verify(links, id, o.cnf, o.maxOrder, o.maxDepth, t);
@@ -276,8 +287,23 @@ public final class Mandates {
         if (amount > limit) reasons.add("over_order_cap");
         if (o.spent + amount > o.cap) reasons.add("over_cumulative_cap");
         if (!schemas.validate(o.actionSchema, m.path("action")).isEmpty()) reasons.add("action_schema");
-        else if (ProductMatch.ACTION.equals(o.actionSchema)) reasons.addAll(products.check(db.tx(c -> openPayload(c, id)).path("policy_constraints"), m.path("action")));
+        else if (ProductMatch.ACTION.equals(o.actionSchema)) reasons.addAll(products.check(open.path("policy_constraints"), m.path("action")));
+        boolean approvalNeeded = false;
+        for (JsonNode s : open.path("step_up_triggers")) approvalNeeded |= "passkey".equals(s.asText());
+        SurfaceEvents.Event approval = null;
+        if (eventJws != null || deviceEat != null || approvalNeeded) {
+            if (eventJws == null || deviceEat == null) reasons.add("approval_required");
+            else {
+                try {
+                    approval = surface.verify(eventJws, deviceEat, open.path("principals").path("human").path("holder_jwk"), "approve", id,
+                            B64.enc(jcsHash(m)), t);
+                } catch (SurfaceEvents.Refused e) {
+                    reasons.add("approval_refused");
+                }
+            }
+        }
         if (!reasons.isEmpty()) return new Check(false, reasons, Math.max(0, o.cap - o.spent));
+        SurfaceEvents.Event approved = approval;
         String nonce = m.path("nonce").asText(), closedId = m.path("mandate_id").asText();
         String month = Instant.ofEpochSecond(t).atOffset(ZoneOffset.ofHoursMinutes(5, 30)).toLocalDate().toString().substring(0, 7);
         return db.tx(c -> {
@@ -292,6 +318,14 @@ public final class Mandates {
                 if (!Db.duplicate(e)) throw e;
                 c.rollback();
                 return refuse("nonce_reused");
+            }
+            if (approved != null) {
+                try {
+                    consume(c, approved, t);
+                } catch (Problem e) {
+                    c.rollback();
+                    return refuse("approval_refused");     // the same approval a second time
+                }
             }
             // the live re-check: state, expiry and cap in one conditional update (a revoke committed since the read wins)
             int n;

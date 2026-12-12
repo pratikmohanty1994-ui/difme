@@ -25,8 +25,9 @@ import java.util.function.LongSupplier;
  * The delegation front door (ADR-038 §1): one intake, two routes.
  * <ol>
  *   <li>The open mandate must be registered and usable (vc-mandate-svc).</li>
- *   <li><b>In-house:</b> a live mandate pack whose action schema is the mandate's. DIFME's own agent does the work as
- *       closed mandates on the rails; nothing is drafted.</li>
+ *   <li><b>In-house:</b> a live pack that names an action schema (a mandate pack, or an exchange vertical such as
+ *       fr01-buy whose purchases DIFME's shopping agent makes) when it is the mandate's. DIFME's own agent does the
+ *       work as closed mandates; nothing is drafted.</li>
  *   <li><b>Market:</b> a live pack's template, under a mandate whose action schema is task funding, with a verifier
  *       kernel pinned and at least one provider serving the tier. The template is bound to the principal's values and
  *       audited ({@link Audit}); a clean audit gives a draft {@code difme.task.spec.v1} (checked against its JSON
@@ -144,7 +145,7 @@ public final class FrontDoor {
             return none("no live pack " + in.pack(), List.of("a live pack; templates that can be drafted: " + String.join(", ", packs.templates())));
 
         // in-house: DIFME's own agent, as closed mandates under this open mandate
-        if (pack.mandate()) {
+        if (pack.mandate() || pack.actionSchema() != null) {
             if (pack.actionSchema() == null) return none(pack.id() + " is not offered through the front door", List.of("an in-house pack with an action schema"));
             if (!pack.actionSchema().equals(m.actionSchema()))
                 return none("the open mandate's action schema is " + m.actionSchema() + "; " + pack.id() + " acts under " + pack.actionSchema(),
