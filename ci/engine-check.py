@@ -285,7 +285,8 @@ def step_snapshot(interval_min):
         s0 = sessions()
         stop(*PODS)
         until("all three members restarted with one leader", one_leader, 300, every=2)
-        starts = {p: (re.findall(r"engine start: member \d+ from ([a-z ]+)", logs(p)) or ["?"])[-1] for p in PODS}
+        # onStart runs before Aeron assigns the member id, so the line reads "member -1"
+        starts = {p: (re.findall(r"engine start: member -?\d+ from (a snapshot|the log alone)", logs(p)) or ["?"])[-1] for p in PODS}
         if not any(v == "a snapshot" for v in starts.values()):
             raise Failed(f"snapshot: no member started from a snapshot: {starts}")
         intent = fills(offer, mid, 180)
