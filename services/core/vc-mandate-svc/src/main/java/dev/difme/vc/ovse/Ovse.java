@@ -45,6 +45,8 @@ public final class Ovse {
     /** The purposes in api/openapi/vc-mandate.openapi.yaml (OvsePresentation.purpose). */
     public static final Map<String, Purpose> PURPOSES = Map.of(
             "age_check", new Purpose(Set.of("AgeAbove18"), Set.of(), 0),
+            // a buying partner on OfferMate: an adult with a UIDAI-backed credential, the subject digest naming one person
+            "partner_kyc", new Purpose(Set.of("AgeAbove18", "MaskedUID"), Set.of(), 0),
             "account_opening", new Purpose(Set.of("ResidentName", "Dob", "Gender", "Address", "MaskedUID"),
                     Set.of("ResidentImage", "Pincode", "AgeAbove18", "MaskedMobile", "CareOf"), 30L * 24 * 3600),
             "mf_kyc", new Purpose(Set.of("ResidentName", "Dob", "Address", "MaskedUID"),

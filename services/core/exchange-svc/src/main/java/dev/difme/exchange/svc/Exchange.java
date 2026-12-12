@@ -1236,11 +1236,17 @@ public class Exchange {
     private final Map<Long, Map<Integer, Long>> bidMandates = new ConcurrentHashMap<>();
 
     public long registerMandate(String pack, ExchangeResource.Mandate m) {
+        return registerMandate(pack, m, MandateStatus.ACTIVE);
+    }
+
+    /** {@code status}: ACTIVE, or PAUSED for a mandate that must not bid until its owner's other approvals are in. */
+    public long registerMandate(String pack, ExchangeResource.Mandate m, MandateStatus status) {
+        if (status == MandateStatus.REVOKED) throw new IllegalArgumentException("a mandate starts ACTIVE or PAUSED");
         long id = mandateIds.incrementAndGet();
         if (m.customRules() != null) customRules.put(id, dev.difme.exchange.rules.CustomRules.compile(m.customRules(), "mandate_custom_" + id, ruleNames(pack)));
         mandates.put(id, new MandateState(pack, m, System.currentTimeMillis(), new AtomicLong(m.budgetTotalMinor()),
                 nodeRefOf(m.partnerRef()), new java.util.concurrent.atomic.AtomicInteger(), new AtomicLong(),
-                new java.util.concurrent.atomic.AtomicReference<>(MandateStatus.ACTIVE), new java.util.concurrent.ConcurrentSkipListMap<>()));
+                new java.util.concurrent.atomic.AtomicReference<>(status), new java.util.concurrent.ConcurrentSkipListMap<>()));
         saveMandate(id);
         return id;
     }

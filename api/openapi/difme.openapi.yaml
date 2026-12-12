@@ -72,8 +72,12 @@ paths:
     post:
       operationId: registerMandate
       summary: Register a buying partner's standing mandate (deposit requirement computed by the exchange)
+      description: "A mandate without a deposit (0) is given the required one. With status=PAUSED it bids only once resumed (POST .../status), e.g. while the partner's card mandate waits for the cardholder's passkey."
       security: [{ oauth2: [exchange:write] }]
-      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/Pack" }]
+      parameters:
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { $ref: "#/components/parameters/Pack" }
+        - { name: status, in: query, required: false, schema: { type: string, enum: [ACTIVE, PAUSED], default: ACTIVE } }
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/Mandate" } } } }
       responses:
         "201": { description: Registered, content: { application/json: { schema: { $ref: "#/components/schemas/MandateRegistered" } } } }
@@ -841,6 +845,9 @@ components:
       properties:
         mandateId: { type: integer, format: int64 }
         depositRequiredMinor: { type: integer, format: int64 }
+        depositMinor: { type: integer, format: int64, description: "The mandate's deposit: the partner's, or the required one when it gave none" }
+        nodeRef: { type: integer, description: "The partner's node at the exchange (bids, awards and the partner agent use it)" }
+        status: { type: string, enum: [ACTIVE, PAUSED] }
         findings: { type: array, items: { $ref: "#/components/schemas/Finding" } }
     Bid:
       type: object

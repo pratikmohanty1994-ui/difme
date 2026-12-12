@@ -16,6 +16,7 @@ import (
 //	GET  /v1/partners/{id}                             the partner's agent and mandate ids (no key)
 //	POST /v1/partners/{id}/mandate    MandateRequest   ask the PSP for the standing autonomous mandate (partner app; admin)
 //	GET  /v1/partners/{id}/mandate                     the mandate as the PSP has it
+//	DELETE /v1/partners/{id}/mandate                   cancel it at the PSP (partner app; admin)
 //	POST /v1/partners/{id}/credentials CredentialRequest  OME: one credential for an awarded purchase
 //	POST /v1/partners/{id}/credentials/{ref}/confirmation {status}  OME: the purchase's outcome
 //
@@ -57,6 +58,12 @@ func (s *Service) Handler(admin string) http.Handler {
 	mux.HandleFunc("GET /v1/partners/{id}/mandate", func(w http.ResponseWriter, r *http.Request) {
 		m, err := s.Mandate(r.PathValue("id"))
 		reply(w, 200, m, err)
+	})
+	mux.HandleFunc("DELETE /v1/partners/{id}/mandate", func(w http.ResponseWriter, r *http.Request) {
+		if !isAdmin(w, r) {
+			return
+		}
+		reply(w, 200, map[string]string{"status": "CANCELLED"}, s.CancelMandate(r.PathValue("id")))
 	})
 	mux.HandleFunc("POST /v1/partners/{id}/credentials", func(w http.ResponseWriter, r *http.Request) {
 		var q CredentialRequest

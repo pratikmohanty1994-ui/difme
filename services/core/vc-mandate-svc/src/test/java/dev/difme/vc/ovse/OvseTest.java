@@ -145,6 +145,22 @@ class OvseTest {
     }
 
     @Test
+    void partnerKycTakesAnAdultAndAMaskedUidOnly() {
+        Ovse.Result r = ovse.verify("dc+sd-jwt", present(sdJwt("sbx-asha"), Set.of("AgeAbove18", "MaskedUID"), "nonce-0000000050"), "partner_kyc", "nonce-0000000050");
+        assertTrue(r.verified());
+        assertEquals(Set.of("AgeAbove18", "MaskedUID"), names(r.claims().fieldNames()));
+        assertProblem(422, "over_disclosure", () -> ovse.verify("dc+sd-jwt", present(sdJwt("sbx-asha"), Set.of("AgeAbove18", "MaskedUID", "ResidentName"),
+                "nonce-0000000051"), "partner_kyc", "nonce-0000000051"));
+        assertProblem(422, "missing claims", () -> ovse.verify("dc+sd-jwt", present(sdJwt("sbx-asha"), Set.of("AgeAbove18"), "nonce-0000000052"), "partner_kyc", "nonce-0000000052"));
+    }
+
+    private static Set<String> names(java.util.Iterator<String> it) {
+        Set<String> s = new java.util.TreeSet<>();
+        it.forEachRemaining(s::add);
+        return s;
+    }
+
+    @Test
     void refusals() {
         String cred = sdJwt("sbx-asha");
         assertProblem(422, "over_disclosure", () -> ovse.verify("dc+sd-jwt", present(cred, Set.of("AgeAbove18", "Dob"), "nonce-0000000010"), "age_check", "nonce-0000000010"));

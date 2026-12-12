@@ -389,7 +389,7 @@ paths:
               type: object
               required: [purpose]
               properties:
-                purpose: { enum: [account_opening, mf_kyc, age_check] }
+                purpose: { enum: [account_opening, mf_kyc, age_check, partner_kyc] }
                 redirect_uri: { type: string, format: uri, pattern: "^https://[^#]{1,392}$", description: "same-device flow: where the wallet sends the user afterwards, with #response_code=... (OpenID4VP 14.2)" }
       responses:
         "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/PresentationRequest" } } } }
@@ -671,7 +671,7 @@ components:
       properties:
         format: { enum: [dc+sd-jwt, mso_mdoc] }
         presentation: { type: string }
-        purpose: { enum: [account_opening, mf_kyc, age_check] }
+        purpose: { enum: [account_opening, mf_kyc, age_check, partner_kyc] }
         nonce: { type: string, minLength: 16 }
     PresentationRequest:
       type: object
@@ -686,7 +686,7 @@ components:
       required: [request_id, purpose, status]
       properties:
         request_id: { $ref: "#/components/schemas/Uuid7" }
-        purpose: { enum: [account_opening, mf_kyc, age_check] }
+        purpose: { enum: [account_opening, mf_kyc, age_check, partner_kyc] }
         status: { enum: [pending, answered, verified, failed, declined, expired] }
         error: { type: string }
         result: { $ref: "#/components/schemas/OvseResult" }

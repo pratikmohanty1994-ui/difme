@@ -57,14 +57,20 @@ public class ExchangeResource {
 
     /**
      * Registers a mandate after the pack's mandate_validation rules. The required security deposit is computed by the
-     * exchange (vertical.yaml collateral.mandate_deposit_bps of the budget), never taken from the partner.
+     * exchange (vertical.yaml collateral.mandate_deposit_bps of the budget), never taken from the partner; a mandate
+     * without a deposit (0) is given the required one. {@code ?status=PAUSED} registers it paused: it bids only once
+     * resumed (a partner whose card mandate still waits for the cardholder's passkey).
      */
     @POST
     @Path("/{pack}/mandates")
-    public Response mandate(@PathParam("pack") String packId, Mandate m) {
+    public Response mandate(@PathParam("pack") String packId, @jakarta.ws.rs.QueryParam("status") String status, Mandate m) {
         VerticalPack pack = exchange.pack(packId);
         if (pack == null) return Response.status(404).entity(Map.of("error", "unknown vertical pack " + packId)).build();
         if (m == null) return Response.status(400).entity(Map.of("error", "a mandate body is required")).build();
+        Exchange.MandateStatus initial;
+        if (status == null || status.equals("ACTIVE")) initial = Exchange.MandateStatus.ACTIVE;
+        else if (status.equals("PAUSED")) initial = Exchange.MandateStatus.PAUSED;
+        else return Response.status(400).entity(Map.of("error", "status must be ACTIVE or PAUSED")).build();
         if (!pack.rules().decisionIds().contains("mandate_validation")) {
             return Response.status(400).entity(Map.of("error", "this vertical takes no mandates")).build();
         }
@@ -77,6 +83,10 @@ public class ExchangeResource {
         long onLargestOrder = m.maxPerOrderMinor() <= 0 ? 0
                 : dev.difme.exchange.kernel.Risk.requiredCollateral(m.maxPerOrderMinor(), c.alpha(), c.gammaRev(), tier, c.minMinor());
         long depositRequired = Math.max(onBudget, onLargestOrder);
+        if (m.depositMinor() <= 0) {
+            m = new Mandate(m.partnerRef(), m.limitMinor(), m.maxPerOrderMinor(), m.minYieldPct(), depositRequired, m.budgetTotalMinor(),
+                    m.merchantCount(), m.goodsCount(), m.validityDays(), m.cardJurisdiction(), m.customRules());
+        }
         Map<String, Object> in = new java.util.HashMap<>();
         in.put("maxPerOrder", m.maxPerOrderMinor() / 100.0);
         in.put("limit", m.limitMinor() / 100.0);
@@ -98,11 +108,12 @@ public class ExchangeResource {
         }
         long id;
         try {
-            id = exchange.registerMandate(packId, m);
+            id = exchange.registerMandate(packId, m, initial);
         } catch (IllegalArgumentException e) {   // custom rules that pass the checks but don't compile
             return Response.status(422).entity(Map.of("error", "custom rules not accepted", "problems", List.of(e.getMessage()))).build();
         }
-        return Response.status(201).entity(Map.of("mandateId", id, "depositRequiredMinor", depositRequired, "findings", findings)).build();
+        return Response.status(201).entity(Map.of("mandateId", id, "depositRequiredMinor", depositRequired, "depositMinor", m.depositMinor(),
+                "nodeRef", exchange.mandate(id).nodeRef(), "status", initial.name(), "findings", findings)).build();
     }
 
     @POST

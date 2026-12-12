@@ -220,6 +220,19 @@ func (s *Service) Mandate(partnerID string) (map[string]any, error) {
 	return m, s.call("GET", "/v1/mandates/"+a.MandateID, key, nil, &m)
 }
 
+// CancelMandate cancels the partner's standing mandate at the PSP (the partner stopped its agent); the agent then gets no
+// credential until the partner approves a new mandate.
+func (s *Service) CancelMandate(partnerID string) error {
+	a, key, err := s.agent(partnerID)
+	if err != nil {
+		return err
+	}
+	if a.MandateID == "" {
+		return ErrNoMandate
+	}
+	return s.call("DELETE", "/v1/mandates/"+a.MandateID, key, nil, nil)
+}
+
 // CredentialRequest is OME's ask for one awarded purchase.
 type CredentialRequest struct {
 	Merchant    string `json:"merchant"`

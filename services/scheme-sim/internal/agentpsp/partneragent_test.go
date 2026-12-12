@@ -121,4 +121,21 @@ func TestPartnerAgents(t *testing.T) {
 	if code, _, _ := call("POST", "/v1/partners/999/credentials", "", map[string]any{"merchant": "DIFME marketplace", "amountMinor": 100}); code != 404 {
 		t.Fatalf("an unknown partner: %d", code)
 	}
+
+	// the partner stops its agent: only the partner app can, and then no credential is issued
+	if code, _, _ := call("DELETE", "/v1/partners/1000006/mandate", "", nil); code != 401 {
+		t.Fatalf("cancel without the partner app's session: %d", code)
+	}
+	if code, c, _ := call("DELETE", "/v1/partners/1000007/mandate", "partner-app", nil); code != 409 || c["code"] != "no_mandate" {
+		t.Fatalf("cancel without a mandate: %d %v", code, c)
+	}
+	if code, c, raw := call("DELETE", "/v1/partners/1000006/mandate", "partner-app", nil); code != 200 || c["status"] != "CANCELLED" {
+		t.Fatalf("cancel: %d %s", code, raw)
+	}
+	if code, m, _ := call("GET", "/v1/partners/1000006/mandate", "", nil); code != 200 || m["status"] != "CANCELLED" {
+		t.Fatalf("the mandate after cancel: %d %v", code, m)
+	}
+	if code, c, _ := call("POST", "/v1/partners/1000006/credentials", "", map[string]any{"merchant": "DIFME marketplace", "amountMinor": 100}); code != 409 || c["code"] != "no_mandate" {
+		t.Fatalf("a credential after cancel: %d %v", code, c)
+	}
 }

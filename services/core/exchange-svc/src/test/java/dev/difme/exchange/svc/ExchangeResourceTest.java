@@ -650,6 +650,26 @@ class ExchangeResourceTest {
         given().get("/v1/exchange/reports/orders?format=pdf").then().statusCode(400);
     }
 
+    /** Registered PAUSED (the partner's card mandate still waits for the passkey) and without a deposit: given the required one. */
+    @Test
+    void mandateCanStartPausedWithTheRequiredDeposit() {
+        given().contentType(ContentType.JSON).body(mandate(0, 5)).queryParam("status", "REVOKED")
+                .post("/v1/exchange/fr01-buy/mandates").then().statusCode(400);
+        var reg = given().contentType(ContentType.JSON).body(mandate(0, 5)).queryParam("status", "PAUSED")
+                .post("/v1/exchange/fr01-buy/mandates").then().statusCode(201)
+                .body("status", equalTo("PAUSED")).body("depositMinor", equalTo(1_440_000)).body("depositRequiredMinor", equalTo(1_440_000))
+                .extract().jsonPath();
+        long m = reg.getLong("mandateId");
+        String path = "/v1/exchange/fr01-buy/mandates/" + m;
+        given().get(path).then().statusCode(200).body("status", equalTo("PAUSED")).body("standing", equalTo(false))
+                .body("nodeRef", equalTo(reg.getInt("nodeRef")));
+        long id = given().contentType(ContentType.JSON).body(intent(900, 9_500_000))
+                .post("/v1/exchange/fr01-buy/intents").then().statusCode(202).extract().jsonPath().getLong("auctionId");
+        expectError(place(id, bid(72, 400_000, 90, 5_000, 6_000_000).replace("\"validityDays\": 30}", "\"validityDays\": 30, \"mandateId\": " + m + "}")),
+                409, "mandate is paused");
+        given().contentType(ContentType.JSON).body("{\"status\":\"REVOKED\"}").post(path + "/status").then().statusCode(200);
+    }
+
     /** A paused mandate stops standing and its bids are refused; resume restores it; revoke is final. */
     @Test
     void mandateCanBePausedResumedAndRevoked() {
