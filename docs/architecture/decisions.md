@@ -24,7 +24,30 @@ DIFME follows Financial Platform Architecture v1.2. These records log every devi
 | Financial message / scenario simulators | Not publicly available | Card-scheme simulator on moov-io/iso8583 (Apache-2.0) plus PSP, CBS and payment hub simulators (ADR-022; replaced the jPOS plan) |
 | Hosted load-test execution | Paid SaaS | k6-operator (Apache-2.0) runs distributed tests in-cluster; results go via remote-write to VictoriaMetrics |
 | Hardware TEE | Hardware needed | The Android emulator has no hardware-backed keystore, so a software-simulated TEE signs EAT tokens; the RATS verifier is Veraison (Apache-2.0) |
-| Three active regions | Paid cloud | Three k3d clusters (or three namespaces with zone labels) simulate the regions; provider-neutral Terraform modules are in `infra/terraform/` |
+| Three active regions | Paid cloud | Three k3d clusters simulate the regions (regions-verify: ClusterMesh, one YugabyteDB universe across them, MirrorMaker 2, WAN delay); provider-neutral OpenTofu modules are in `infra/modules/rke2-node` and `infra/scenarios/{b-cloud,c-hybrid-cloud}` (ADR-028) |
+
+
+**Three regions, reduced simulation (built 2026-12-12; `regions-verify`).** One 16 GB runner cannot hold a full stack
+per region, so only what makes DIFME multi-region runs (`ci/regions/up.sh`):
+- three k3d clusters, `region-a` (primary), `region-b` (replica), `region-c` (disaster recovery), each with Cilium,
+  joined by ClusterMesh, with a global echo service whose backends are in a and b;
+- one YugabyteDB 2.25.1 universe, a node per region (placement `difme.region-<r>.zone-<r>`), replication factor 3
+  across the regions, plus a table partitioned by region whose partitions live in per-region tablespaces;
+- Kafka (KRaft) in a and b with MirrorMaker 2 from a to b, consumer group offsets translated;
+- the rate limiter's PN-counter (`pn_counter.lua`) in a Valkey per region;
+- WAN delay: every container of a region delays what it sends (netem): a and b 20 ms, c 60 ms, with jitter.
+
+The data stores run as containers beside each region's cluster rather than in it: one universe across three clusters
+needs stable node addresses, which the shared Docker network gives without cross-cluster pod DNS.
+
+`ci/regions-check.py` checks: the universe spans the three regions; concurrent serializable transfers from two regions
+move a balance once; losing region c under writes keeps writes going with every acknowledged write kept (RPO 0, RTO
+measured) while c's partition is refused until c returns; replicated PN-counters agree and overshoot the global limit
+by exactly (regions − 1) × the headroom while partitioned; 10,000 events reach b in order per key and a consumer
+group goes on in b from translated offsets after a's broker stops; region c is answered by a and b through the global
+service and by b alone once a's backend is gone. Not simulated: real WAN loss and bandwidth, real sites (BGP,
+WireGuard, provider networks: ADR-028 bring-up), and replication between the regions' Valkeys, which is not built (the
+check merges the counters slot by slot, as a replicator would).
 
 ## ADR-003 — Runtime environment
 **Decision:** GitHub Codespaces (4 cores / 16 GB) is the only runtime; there is no always-on host. The platform is split into profiles that can be switched on and off. CI (GitHub Actions, which is free for public repos) runs each profile's integration tests in ephemeral k3d clusters.

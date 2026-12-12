@@ -235,7 +235,7 @@ def step_auctions(lost_after_s, resume_bound_s):
     stop_at[0] = time.time() + 10
     t.join(30)
     times = sorted([killed_at] + [ts for ts, _, _ in accepted if ts >= killed_at - 1])
-    gap = max(b - a for a, b in zip(times, times[1:]))
+    gap = max(b - a for a, b in zip(times, times[1:], strict=False))
     if gap > resume_bound_s:
         raise Failed(f"auctions: no auction accepted for {gap:.1f} s around the election (bound {resume_bound_s} s)")
     bad = [s for _, _, s in shed if s not in (503, 0)]

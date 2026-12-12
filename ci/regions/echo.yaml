@@ -1,0 +1,15 @@
+# ADR-002 / ADR-028: a stand-in for a regional service, exported as a ClusterMesh global service. Regions a and b run a
+# backend (its pod name names the region); region c has the Service only, so its calls are answered across regions.
+apiVersion: v1
+kind: Namespace
+metadata: { name: regions }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: echo
+  namespace: regions
+  annotations: { service.cilium.io/global: "true" }
+spec:
+  selector: { app: echo }
+  ports: [{ name: http, port: 80, targetPort: 80 }]

@@ -1,0 +1,51 @@
+# ADR-002, reduced three-region simulation on one hosted runner (4 vCPU / 16 GB): three k3d clusters joined by Cilium
+# ClusterMesh, one YugabyteDB universe across them, Kafka with MirrorMaker 2 from a to b, Valkey per region, and WAN
+# delay between regions (ci/regions/up.sh); then ci/regions-check.py. Dispatch only. Shares the cluster-verify
+# concurrency group, so the two big runs never hold a runner at the same time.
+name: regions-verify
+on: { workflow_dispatch: {} }
+permissions: { contents: read }
+concurrency: { group: cluster-verify, cancel-in-progress: false }
+jobs:
+  regions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults: { run: { shell: bash } }   # -eo pipefail: a failing script fails its step through `| tee`
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools (pinned)
+        run: |
+          set -eux
+          B=/usr/local/bin
+          curl -fsSL https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | TAG=v5.8.3 bash
+          curl -fsSL -o /tmp/kubectl "https://dl.k8s.io/release/v1.32.3/bin/linux/amd64/kubectl" && sudo install /tmp/kubectl $B/kubectl
+          curl -fsSL "https://get.helm.sh/helm-v3.17.3-linux-amd64.tar.gz" | sudo tar xz -C $B --strip-components=1 linux-amd64/helm
+          curl -fsSL "https://github.com/cilium/cilium-cli/releases/download/v0.18.3/cilium-linux-amd64.tar.gz" | sudo tar xz -C $B cilium
+          pip install -q --break-system-packages "psycopg[binary]==3.2.3" confluent-kafka==2.6.1 redis==5.2.1
+          cilium version --client
+      - name: Regions up
+        run: bash ci/regions/up.sh 2>&1 | tee /tmp/regions-up.txt
+      - name: Checks
+        run: python3 ci/regions-check.py 2>&1 | tee /tmp/regions-check.txt
+      - name: Report
+        if: always()
+        run: |
+          {
+            echo "## Three-region simulation (ADR-002)"
+            echo '```'
+            cat /tmp/regions-check.txt 2>/dev/null || echo "(checks did not run)"
+            echo '```'
+            echo '```'
+            docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' 2>/dev/null | sort
+            free -m | sed -n 1,2p
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          for r in a b c; do
+            echo "== region-$r"; kubectl --context "k3d-region-$r" get pods -A -o wide 2>&1 | tail -20
+            cilium clustermesh status --context "k3d-region-$r" 2>&1 | tail -15
+            docker logs "yb-$r" 2>&1 | tail -15
+          done
+          for c in kafka-a kafka-b mm2; do echo "== $c"; docker logs "$c" 2>&1 | tail -20; done

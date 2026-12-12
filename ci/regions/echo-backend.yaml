@@ -1,0 +1,15 @@
+# The regional backend of the global echo service; REGION is replaced by ci/regions/up.sh.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: echo-REGION, namespace: regions }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: echo } }
+  template:
+    metadata: { labels: { app: echo } }
+    spec:
+      containers:
+        - name: whoami
+          image: traefik/whoami:v1.10.3
+          ports: [{ containerPort: 80 }]
+          resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { memory: 32Mi } }

@@ -1,0 +1,14 @@
+# ADR-002 regions simulation: Cilium per region cluster (k3d, one server each), joined by ClusterMesh. The data path
+# settings are the dev cluster's (deploy/platform/kube-system/cilium/values.yaml, verified on k3d); cluster name, id and
+# pod CIDR are set per region by ci/regions/up.sh. No WireGuard and no Hubble: neither is under test here.
+kubeProxyReplacement: false
+k8sServiceHost: 127.0.0.1
+k8sServicePort: 6443
+routingMode: tunnel
+tunnelProtocol: vxlan
+bpf: { masquerade: false, hostLegacyRouting: true }
+socketLB: { enabled: false }
+ipam: { mode: cluster-pool, operator: { clusterPoolIPv4MaskSize: 24 } }
+hubble: { enabled: false }
+operator: { replicas: 1 }
+resources: { requests: { cpu: 50m, memory: 128Mi } }

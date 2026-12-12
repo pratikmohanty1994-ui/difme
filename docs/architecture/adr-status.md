@@ -1,4 +1,4 @@
-# ADR status: what is built and what is still open (audit 2026-12-05, re-checked 2026-12-11)
+# ADR status: what is built and what is still open (audit 2026-12-05, re-checked 2026-12-12)
 
 An ADR counts as done only when every open item in it is closed; partly built items stay in this table.
 
@@ -8,16 +8,14 @@ must run. Update this file whenever an ADR item closes. Earlier status answers m
 this list replaces them.
 
 ## No open item stated in the ADR or found in the code
-ADR-001, 003–010, 013–015, 019, 021, 023 (closed 2026-12-05: count-once proven by `rule-d02` in the `fraud-rules` workflow), 029.
+ADR-001, 003–010, 012 (closed 2026-12-06: process-gateway stays on JVM 25 + AOT cache after three native trials, `native-trial.yml`), 013–015, 016 (done 2026-12-05: hub WASI plug-in host and FR-01 as a WASI component, `wasi-host/tests`), 019, 021, 023 (closed 2026-12-05: count-once proven by `rule-d02` in the `fraud-rules` workflow), 029.
 
 ## Open, per ADR
 
 | ADR | Open item | Evidence |
 |---|---|---|
-| 002 | The PDF's multi-region topology: only modelled as overlays (ADR-028), never brought up | no real site |
+| 002 | Reduced three-region simulation built 2026-12-12 (`ci/regions/up.sh`, `ci/regions-check.py`, `regions-verify.yml`: three k3d clusters in ClusterMesh, one YugabyteDB universe RF 3 across them, MirrorMaker 2, per-region PN-counters, WAN delay); open until its run passes. Real sites (BGP, WireGuard, provider networks) stay out of scope (ADR-028 bring-up) | `regions-verify` |
 | 011 | Bulk files at 10M records in ≤ 5 min: the YugabyteDB lookup throughput caveat is not re-measured | ADR text |
-| 012 | Closed 2026-12-06: the process-gateway native revisit was re-tried (3 native-trial runs). It stays on JVM 25 + AOT cache because Temporal 1.41.1's shaded Netty needs ~40 ported substitutions to link at build time. The other four native services are unchanged | ADR text, `.github/workflows/native-trial.yml` |
-| 016 | Done 2026-12-05: hub WASI plug-in host (`services/hub/wasi-host`: Wasmtime sandbox, Blake3 pin, capability grants, fuel / deadline / memory limits; payment-path plug-ins fail closed) and FR-01 shipped as a WASI component (`services/hub/plugins/fr01-buy`, pinned `fr01_buy.wasm`) | `wasi-host/tests/plugin.rs`, `wasi-host/tests/fr01.rs` |
 | 017 | Coverage built 2026-12-06: the Flink fraud job dead-letters poison records (`fraud-cep.payments.dlq`, replayable through replay-engine to its own replay topic, counted and alerted), restarts with backoff; every Java outbound HTTP call has connect and request timeouts. Open: the cluster run of the fraud-cep part of `ci/dlq-check.py` | `FraudCepJobTest`, `ci/dlq-check.py` |
 | **018** | **Aeron Cluster**: built 2026-12-05 as ADR-032 step 3 (`ClusteredMatching`, `exchange-engine` StatefulSet, snapshot retention); open only until its cluster run passes | `ClusterFailoverTest`, `LogRetentionTest` |
 | 018 | CLOB built 2026-12-06: partners' standing liquidity (yield bps of A, capital, max ticket, from a mandate) against buyers' intents (all-or-none, IOC/GTC), price-time priority; kernel `OrderBook` (allocation-free), in the clustered engine (SBE schema 4, events in the close sequence, snapshot), REST under `/{pack}/book`; a fill is an ordinary award. Open: the cluster run (`ci/live-buy.py` clob step); in-process resting orders not persisted | `OrderBookTest`, `ClusteredMatchingTest.orderBookTradesThroughTheLogAndSurvivesASnapshot`, `ExchangeResourceTest.clobOffersAndIntentsTradeAndBecomeAwards`, `ClusterTransportTest.aClobIntentIsFilledThroughTheMatchingCluster` |
