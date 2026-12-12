@@ -90,6 +90,9 @@ public final class TaskMarket {
 
         void transitioned(Transition t);
 
+        /** Every receipt presented for an existing task, whatever became of it (validation registry). */
+        default void validated(Registries.Validation v) {}
+
         Listener NONE = new Listener() {
             public void saved(Snapshot s) {}
 
@@ -309,48 +312,73 @@ public final class TaskMarket {
 
     // ---- receipt: settle or slash ----------------------------------------------------------------------------------
 
+    /**
+     * A verifier receipt for the task. Whatever becomes of it is reported to {@link Listener#validated} (validation
+     * registry), decided under the task's lock: {@code accepted} (it settled or slashed the job), {@code replayed} (the
+     * receipt that already did), {@code vetoed} (affirmed, but a settle hook said no), {@code held} (inconclusive) or
+     * {@code refused}.
+     */
     public View receipt(String id, String receiptJws, String eat) {
         Task t = task(id);
         Appraisal a = receiptCheck.appraise(receiptJws, eat);
-        if (a == null || !a.affirming()) throw new Refused(403, "receipt refused: " + (a == null ? "no appraisal" : a.reason()));
-        Map<String, Object> r = a.receipt();
+        Map<String, Object> r = a == null || a.receipt() == null ? Map.of() : a.receipt();
+        String hash = receiptJws == null ? null : b64(sha256(receiptJws));
         synchronized (t) {
-            String rid = str(r, "receipt_id");
-            if (rid != null && rid.equals(t.receiptId)) return view(t);
-            if (t.state != State.SUBMITTED) throw new Refused(409, "task is " + t.state);
-            if (!"difme.verification.receipt.v1".equals(r.get("type"))) throw new Refused(422, "not a difme.verification.receipt.v1");
-            if (rid == null || !rid.matches(UUID7)) throw new Refused(422, "receipt_id: a UUIDv7");
-            if (!t.id.equals(r.get("task_id"))) throw new Refused(422, "the receipt is for another task");
-            if (!t.digest.equals(r.get("spec_digest"))) throw new Refused(422, "the receipt names another spec digest");
-            if (!t.kernel.equals(r.get("kernel_digest"))) throw new Refused(403, "the receipt's kernel digest is not the one the TaskSpec pins");
-            if (!t.artifact.equals(r.get("artifact_digest"))) throw new Refused(422, "the receipt is for another artifact");
-            String verdict = str(r, "verdict");
-            switch (verdict == null ? "" : verdict) {
-                case "affirmed" -> {
-                    long metered = r.get("metered_minor") instanceof Number n ? n.longValue() : t.maxFee;
-                    if (metered < 0 || metered > t.maxFee) throw new Refused(422, "metered_minor must be within 0.." + t.maxFee);
-                    if (veto(t, "settle") != null) return view(t);
-                    if (!receipts.add(rid)) throw new Refused(409, "receipt already used");
-                    escrow.release(t.feeHold(), "metered", t.provider, metered);
-                    if (t.maxFee > metered) escrow.refund(t.feeHold(), "unspent", t.maxFee - metered);
-                    if (t.bond > 0) escrow.refund(t.bondHold());   // the bond goes back to the provider
-                    t.paid = metered;
-                    t.refunded = t.maxFee - metered;
-                    t.receiptId = rid;
-                    move(t, State.COMPLETED, rid, null);
-                }
-                case "counterexample" -> {
-                    if (!(r.get("counterexample_witness_digest") instanceof String w) || !w.matches(SHA256))
-                        throw new Refused(422, "a counterexample needs counterexample_witness_digest");
-                    if (!receipts.add(rid)) throw new Refused(409, "receipt already used");
-                    slash(t);
-                    t.receiptId = rid;
-                    move(t, State.REJECTED, rid, null);
-                }
-                case "inconclusive" -> { /* nothing moves; a later receipt or the expiry ends the job */ }
-                default -> throw new Refused(422, "verdict: affirmed, counterexample or inconclusive");
+            String outcome = "refused", reason = null;
+            try {
+                outcome = clear(t, a, r);
+                return view(t);
+            } catch (Refused e) {
+                reason = e.getMessage();
+                throw e;
+            } finally {
+                listener.validated(new Registries.Validation(t.id, hash, str(r, "receipt_id"), str(r, "verdict"),
+                        a != null && a.affirming(), outcome, reason, clock.getAsLong()));
             }
-            return view(t);
+        }
+    }
+
+    /** Settles, slashes or holds the job on an appraised receipt; the caller holds the task's lock. Returns the outcome. */
+    private String clear(Task t, Appraisal a, Map<String, Object> r) {
+        if (a == null || !a.affirming()) throw new Refused(403, "receipt refused: " + (a == null ? "no appraisal" : a.reason()));
+        String rid = str(r, "receipt_id");
+        if (rid != null && rid.equals(t.receiptId)) return "replayed";
+        if (t.state != State.SUBMITTED) throw new Refused(409, "task is " + t.state);
+        if (!"difme.verification.receipt.v1".equals(r.get("type"))) throw new Refused(422, "not a difme.verification.receipt.v1");
+        if (rid == null || !rid.matches(UUID7)) throw new Refused(422, "receipt_id: a UUIDv7");
+        if (!t.id.equals(r.get("task_id"))) throw new Refused(422, "the receipt is for another task");
+        if (!t.digest.equals(r.get("spec_digest"))) throw new Refused(422, "the receipt names another spec digest");
+        if (!t.kernel.equals(r.get("kernel_digest"))) throw new Refused(403, "the receipt's kernel digest is not the one the TaskSpec pins");
+        if (!t.artifact.equals(r.get("artifact_digest"))) throw new Refused(422, "the receipt is for another artifact");
+        String verdict = str(r, "verdict");
+        switch (verdict == null ? "" : verdict) {
+            case "affirmed" -> {
+                long metered = r.get("metered_minor") instanceof Number n ? n.longValue() : t.maxFee;
+                if (metered < 0 || metered > t.maxFee) throw new Refused(422, "metered_minor must be within 0.." + t.maxFee);
+                if (veto(t, "settle") != null) return "vetoed";
+                if (!receipts.add(rid)) throw new Refused(409, "receipt already used");
+                escrow.release(t.feeHold(), "metered", t.provider, metered);
+                if (t.maxFee > metered) escrow.refund(t.feeHold(), "unspent", t.maxFee - metered);
+                if (t.bond > 0) escrow.refund(t.bondHold());   // the bond goes back to the provider
+                t.paid = metered;
+                t.refunded = t.maxFee - metered;
+                t.receiptId = rid;
+                move(t, State.COMPLETED, rid, null);
+                return "accepted";
+            }
+            case "counterexample" -> {
+                if (!(r.get("counterexample_witness_digest") instanceof String w) || !w.matches(SHA256))
+                    throw new Refused(422, "a counterexample needs counterexample_witness_digest");
+                if (!receipts.add(rid)) throw new Refused(409, "receipt already used");
+                slash(t);
+                t.receiptId = rid;
+                move(t, State.REJECTED, rid, null);
+                return "accepted";
+            }
+            case "inconclusive" -> {
+                return "held";   // nothing moves; a later receipt or the expiry ends the job
+            }
+            default -> throw new Refused(422, "verdict: affirmed, counterexample or inconclusive");
         }
     }
 

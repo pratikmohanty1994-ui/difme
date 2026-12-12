@@ -119,10 +119,10 @@ components:
       traits: [{ $ref: "#/components/messageTraits/cloudEvent" }]
       payload:
         type: object
-        required: [task_id, from, to]
+        required: [task_id, to]
         properties:
           task_id: { type: string }
-          from: { type: string, enum: [OPEN, FUNDED, SUBMITTED, COMPLETED, REJECTED, EXPIRED] }
+          from: { type: string, enum: [OPEN, FUNDED, SUBMITTED, COMPLETED, REJECTED, EXPIRED], description: "absent on the open; equal to `to` when a hook vetoed (see hook_veto)" }
           to: { type: string, enum: [OPEN, FUNDED, SUBMITTED, COMPLETED, REJECTED, EXPIRED] }
           buyer: { type: string }
           provider: { type: string }

@@ -167,6 +167,13 @@ public class Exchange {
     /** The reputation hook vetoes a provider below this reputation (0..100). */
     @ConfigProperty(name = "difme.tasks.min-reputation", defaultValue = "50") double taskMinReputation;
     private dev.difme.exchange.svc.task.TaskMarket tasks;
+    /** V_ref of the reputation EWMA (minor units): a task worth this moves a score by α·ln 2. */
+    @ConfigProperty(name = "difme.tasks.reputation-reference-minor", defaultValue = "100000") long taskReputationReference;
+    /** Kafka for tasks.events.v1; absent → events are kept in the outbox and sent once a broker is configured. */
+    @ConfigProperty(name = "difme.tasks.events.bootstrap") java.util.Optional<String> taskEventsBootstrap;
+    @ConfigProperty(name = "difme.tasks.events.topic", defaultValue = "tasks.events.v1") String taskEventsTopic;
+    private dev.difme.exchange.svc.task.Registries registries;
+    private dev.difme.exchange.svc.task.TaskEvents taskEvents;
     @Inject MeterRegistry metrics;
     @Inject dev.difme.exchange.svc.fix.FixCredentials fixCredentials;
 
@@ -1495,20 +1502,44 @@ public class Exchange {
      */
     private void startTasks() {
         java.util.Set<String> denied = java.util.Set.copyOf(taskDeniedProviders.orElse(List.of()));
-        java.util.function.ToDoubleFunction<String> rep = p -> dev.difme.exchange.kernel.Reputation.PRIOR_UNVERIFIED;
+        var reg = new dev.difme.exchange.svc.task.Registries(System::currentTimeMillis, taskReputationReference);
+        registries = reg;
+        java.util.function.ToDoubleFunction<String> rep = reg::score;
         Map<String, dev.difme.exchange.svc.task.TaskMarket.Hook> hooks = Map.of(
                 "compliance", (t, task) -> task.provider() != null && denied.contains(task.provider()) ? "provider is on the deny list" : null,
                 "reputation", (t, task) -> task.provider() != null && rep.applyAsDouble(task.provider()) < taskMinReputation
                         ? "provider reputation below " + taskMinReputation : null);
         tasks = new dev.difme.exchange.svc.task.TaskMarket(rails.escrow, partyKeys::get, dev.difme.exchange.svc.task.TaskMarket.ReceiptCheck.NONE,
                 hooks, rep, System::currentTimeMillis, taskBidWindowMs);
+        java.util.List<dev.difme.exchange.svc.task.TaskEvents.Pending> unsent = new java.util.ArrayList<>();
         if (store.enabled()) {
             try {
                 for (var n : store.load("task")) tasks.restore(StateStore.JSON.treeToValue(n, dev.difme.exchange.svc.task.TaskMarket.Snapshot.class));
+                for (var n : store.load("agent")) reg.restore(StateStore.JSON.treeToValue(n, dev.difme.exchange.svc.task.Registries.AgentCard.class));
+                for (var n : store.load("standing")) reg.restore(StateStore.JSON.treeToValue(n, dev.difme.exchange.svc.task.Registries.Standing.class));
+                for (var n : store.load("validation")) reg.restore(StateStore.JSON.treeToValue(n, dev.difme.exchange.svc.task.Registries.Validation.class));
+                for (var n : store.load("taskevents")) unsent.add(StateStore.JSON.treeToValue(n, dev.difme.exchange.svc.task.TaskEvents.Pending.class));
             } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
-                throw new IllegalStateException("stored tasks are unreadable: " + e.getMessage(), e);
+                throw new IllegalStateException("stored tasks or registries are unreadable: " + e.getMessage(), e);
             }
         }
+        reg.journal(new dev.difme.exchange.svc.task.Registries.Journal() {
+            public void agent(dev.difme.exchange.svc.task.Registries.AgentCard c) { store.put("agent", c.agentId(), c); }
+
+            public void standing(dev.difme.exchange.svc.task.Registries.Standing st) { store.put("standing", st.spiffeId(), st); }
+
+            public void validation(String key, dev.difme.exchange.svc.task.Registries.Validation v) { store.put("validation", key, v); }
+        });
+        java.util.Optional<String> broker = taskEventsBootstrap.filter(b -> !b.isBlank());
+        if (broker.isEmpty()) LOG.warn("tasks.events.v1: no broker configured; task events stay in the outbox until one is");
+        dev.difme.exchange.svc.task.TaskEvents.Sink sink = broker.map(dev.difme.exchange.svc.task.TaskEvents::kafka)
+                .orElse((topic, e, h) -> { throw new IllegalStateException("no broker configured (difme.tasks.events.bootstrap)"); });
+        var events = new dev.difme.exchange.svc.task.TaskEvents(sink, taskEventsTopic, "/difme/exchange-svc/tasks",
+                p -> store.put("taskevents", p.taskId(), p));
+        taskEvents = events;
+        events.resend(unsent);
+        beforeStop(events::close);
+        metrics.gauge("difme_task_events_queued", events, dev.difme.exchange.svc.task.TaskEvents::queued);
         tasks.listen(new dev.difme.exchange.svc.task.TaskMarket.Listener() {
             public void saved(dev.difme.exchange.svc.task.TaskMarket.Snapshot s) {
                 store.put("task", s.taskId(), s);
@@ -1523,6 +1554,13 @@ public class Exchange {
 
             public void transitioned(dev.difme.exchange.svc.task.TaskMarket.Transition t) {
                 LOG.infof("task %s: %s -> %s%s", t.taskId(), t.from(), t.to(), t.hookVeto() == null ? "" : " (veto: " + t.hookVeto() + ")");
+                var v = tasks.view(t.taskId());
+                reg.outcome(t, v.maxFeeMinor(), v.collateralBondMinor());
+                events.transitioned(t);
+            }
+
+            public void validated(dev.difme.exchange.svc.task.Registries.Validation v) {
+                reg.validated(v);
             }
         });
         if (taskExpiryTickMs > 0) {
@@ -1537,6 +1575,16 @@ public class Exchange {
             }, taskExpiryTickMs, taskExpiryTickMs, java.util.concurrent.TimeUnit.MILLISECONDS);
             beforeStop(ticker::shutdownNow);
         }
+    }
+
+    /** Identity, reputation and validation registries (ADR-036). */
+    public dev.difme.exchange.svc.task.Registries registries() {
+        return registries;
+    }
+
+    /** The tasks.events.v1 outbox. */
+    public dev.difme.exchange.svc.task.TaskEvents taskEvents() {
+        return taskEvents;
     }
 
     /** The service verticals' request-for-quotes exchange (FR-02..FR-09). */

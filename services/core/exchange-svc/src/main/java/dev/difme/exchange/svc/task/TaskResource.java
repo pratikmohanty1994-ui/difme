@@ -40,6 +40,8 @@ public class TaskResource {
     @Inject Exchange exchange;
     @ConfigProperty(name = "difme.tasks.require-identity", defaultValue = "true") boolean requireIdentity;
     @ConfigProperty(name = "difme.tasks.verifier-identity", defaultValue = "spiffe://difme.local/ns/verifier/sa/verifier") String verifierIdentity;
+    /** A provider bids only with an agent card in the identity registry that takes on the TaskSpec's tier. */
+    @ConfigProperty(name = "difme.tasks.require-agent-card", defaultValue = "true") boolean requireCard;
 
     record Replay(String request, int status, Object entity) {}
 
@@ -64,6 +66,7 @@ public class TaskResource {
         return once(key, "bid:" + id, body, () -> {
             JsonNode b = body(body);
             String provider = as(xfcc, text(b, "provider"));
+            if (requireCard) carded(id, provider);
             tasks().commit(id, provider, text(b, "commitment"));
             return Response.accepted().build();
         });
@@ -128,6 +131,48 @@ public class TaskResource {
         return once(key, "refund:" + id, "", () -> Response.ok(tasks().expire(id)).build());
     }
 
+    /** The buyer's one review of the provider, after settlement or a slash (reputation registry). */
+    @POST
+    @Path("/{id}/feedback")
+    public Response feedback(@PathParam("id") String id, @HeaderParam("Idempotency-Key") String key,
+                             @HeaderParam("X-Forwarded-Client-Cert") String xfcc, String body) {
+        return once(key, "feedback:" + id, body, () -> {
+            JsonNode b = body(body);
+            String reviewer = as(xfcc, b.path("reviewer").isTextual() ? b.path("reviewer").asText() : null);
+            if (reviewer == null) throw new TaskMarket.Refused(403, "no reviewer identity");
+            JsonNode score = b.path("score");
+            if (!score.isIntegralNumber()) throw new TaskMarket.Refused(400, "score: an integer 0 to 100");
+            TaskMarket.View v = tasks().view(id);
+            Registries.Standing st = registries().review(v, String.valueOf(tasks().spec(id).get("buyer")), reviewer, score.asInt());
+            return Response.ok(RegistryResource.reputation(registries().cardOf(st.spiffeId()), st)).build();
+        });
+    }
+
+    /** Every receipt presented for the task (validation registry). */
+    @GET
+    @Path("/{id}/validations")
+    public Response validations(@PathParam("id") String id) {
+        return run(() -> {
+            tasks().view(id);
+            return Response.ok(registries().validations(id)).build();
+        });
+    }
+
+    @SuppressWarnings("unchecked")
+    private void carded(String id, String provider) {
+        Registries.AgentCard c = registries().cardOf(provider);
+        if (c == null) throw new TaskMarket.Refused(403, "register an agent card before bidding");
+        Object tier = ((Map<String, Object>) tasks().spec(id).get("verification")).get("tier");
+        if (!(tier instanceof Number n) || !c.tiers().contains(n.intValue()))
+            throw new TaskMarket.Refused(422, "the agent card does not take on verification tier " + tier);
+    }
+
+    private Registries registries() {
+        Registries r = exchange.registries();
+        if (r == null) throw new TaskMarket.Refused(503, "the registries are not enabled");
+        return r;
+    }
+
     private TaskMarket tasks() {
         TaskMarket t = exchange.tasks();
         if (t == null) throw new TaskMarket.Refused(503, "the task market is not enabled");
@@ -135,7 +180,7 @@ public class TaskResource {
     }
 
     /** The caller acting as {@code claimed}: with identity required, only its own SPIFFE ID. */
-    private String as(String xfcc, String claimed) {
+    String as(String xfcc, String claimed) {
         if (!requireIdentity) return claimed;
         List<String> who = callers(xfcc);
         if (who.isEmpty()) throw new TaskMarket.Refused(403, "no workload identity on the call");
@@ -151,7 +196,7 @@ public class TaskResource {
         return out;
     }
 
-    private static Response once(String key, String op, String body, Supplier<Response> call) {
+    static Response once(String key, String op, String body, Supplier<Response> call) {
         if (key == null || !key.matches(TaskMarket.UUID7)) return problem(400, "Idempotency-Key: a UUIDv7 is required");
         String request = op + "\n" + (body == null ? "" : body);
         Replay prior = REPLAYS.get(key);
@@ -165,7 +210,7 @@ public class TaskResource {
         return r;
     }
 
-    private static Response run(Supplier<Response> s) {
+    static Response run(Supplier<Response> s) {
         try {
             return s.get();
         } catch (TaskMarket.Refused e) {
@@ -178,7 +223,7 @@ public class TaskResource {
                 .entity(Map.of("type", "about:blank", "title", title, "status", status)).build();
     }
 
-    private static JsonNode body(String s) {
+    static JsonNode body(String s) {
         try {
             JsonNode n = s == null || s.isBlank() ? null : JSON.readTree(s);
             if (n == null || !n.isObject()) throw new TaskMarket.Refused(400, "a JSON object is required");

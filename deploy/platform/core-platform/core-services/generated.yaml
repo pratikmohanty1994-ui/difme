@@ -477,6 +477,8 @@ spec:
           value: flagd.core-platform.svc
         - name: DIFME_EXCHANGE_STORE_URL
           value: jdbc:postgresql://yb-tservers.database-tier.svc:5433/difme
+        - name: DIFME_TASKS_EVENTS_BOOTSTRAP
+          value: difme-kafka-bootstrap.streaming.svc:9092
         - name: DIFME_EXCHANGE_FIX_PORT
           value: '9878'
         - name: DIFME_EXCHANGE_FIX_ARCHIVE_DIR

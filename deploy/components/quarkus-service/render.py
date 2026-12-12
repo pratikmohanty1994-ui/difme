@@ -47,6 +47,10 @@ def manifests(s: dict) -> list[dict]:
     # Durable exchange state (StateStore, 2026-11-21): latest version of each record in YugabyteDB, schema "exchange".
     if s.get("store"):
         env.append({"name": "DIFME_EXCHANGE_STORE_URL", "value": "jdbc:postgresql://yb-tservers.database-tier.svc:5433/difme"})
+    # TaskSpec market events (ADR-036): tasks.events.v1 on the streaming profile's Kafka. Without Kafka the events stay in
+    # the service's outbox (StateStore) and go out once the broker answers.
+    if s.get("taskevents"):
+        env.append({"name": "DIFME_TASKS_EVENTS_BOOTSTRAP", "value": "difme-kafka-bootstrap.streaming.svc:9092"})
     # Real rails (2026-11-21): the rails profile ships ConfigMap exchange-rails (payment hub URL, partner cards on file).
     # Without it the exchange keeps its simulated rails, so the core profile works on its own.
     if s.get("rails"):

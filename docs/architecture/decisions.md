@@ -2241,9 +2241,8 @@ specs/tla/TaskVerificationClearing.tla:
   mutating call needs a UUIDv7 `Idempotency-Key`: the same key and body is answered from the first call, a different
   body is a 409.
 - *Hooks here.* `compliance` (deny list `difme.tasks.denied-providers`) and `reputation` (below
-  `difme.tasks.min-reputation`). The reputation source is the prior until the registries (B2).
-- *Kept.* Tasks and their escrow legs go to the StateStore (kind `task`) and are restored at start. Transitions are
-  logged. Publishing them on `tasks.events.v1` comes with the registries that consume them (B2).
+  `difme.tasks.min-reputation`, scored by the reputation registry).
+- *Kept.* Tasks and their escrow legs go to the StateStore (kind `task`) and are restored at start.
 - *Checked.* `TaskMarketTest` has one test per TLA+ property:
   - EscrowConservation, with a ledger of every party's balance;
   - NoSettlementWithoutAffirmedReceipt: a non-affirming EAT, an unpinned kernel, another artifact, a meter over the
@@ -2254,8 +2253,50 @@ specs/tla/TaskVerificationClearing.tla:
   the buyer's signature and the audit. `TaskResourceTest` covers HTTP, workload identity, idempotency, and receipts
   from the verifier only.
 
-**Open.** Registries and events (B2), `services/verifier` (B3), appraisal (B4), MCP/A2A intake, the
-`ConfidentialEvalProvider` SPI.
+**Registries and events (B2, built 2026-12-12).** `exchange-svc` package `task`: `Registries`, `RegistryResource`,
+`TaskEvents`. All three registries are kept in the StateStore (YugabyteDB) and restored at start.
+- *Identity.* `PUT /v1/registry/agents/{agentId}`: an agent registers only its own workload. The card's `spiffe_id`
+  must be the caller's mesh identity. One agent id per workload. Other rules: `platform` is a did:web; MCP and/or A2A
+  endpoints, https only; `tiers` are distinct values 1–4. A provider bids only with a card that takes on the TaskSpec's
+  verification tier (`difme.tasks.require-agent-card`). Discovery: `GET /v1/registry/agents?tier=`.
+- *Reputation.* The kernel's value-weighted asymmetric EWMA (α 0.2, V_ref `difme.tasks.reputation-reference-minor`).
+  It moves only when escrow moved:
+  - a settlement: score 100, weighted by what was paid;
+  - a slash: score 0, weighted by fee + bond;
+  - a funded task the provider let expire: score 0. An expiry after a submission does not count, since the verifier
+    may not have answered.
+
+  `POST /v1/tasks/{id}/feedback` adds the buyer's one review of a settled or slashed task. It is weighted by the
+  task's value and by the reviewer's own standing (reviewer trust). Nobody else may review, never about oneself, and
+  only once per task. The score feeds the auction's ranking and the `reputation` hook. The prior (80) holds until money
+  has moved. `GET …/reputation` gives basis points.
+- *Validation.* Every receipt presented for a task, logged under the task's lock, whatever became of it:
+  - its SHA-256, receipt id and verdict;
+  - whether the EAT appraisal affirmed it;
+  - the outcome: `accepted`, `replayed`, `vetoed`, `held` or `refused`, with the reason.
+
+  `GET /v1/tasks/{id}/validations`.
+- *Events.* `tasks.events.v1`, one CloudEvent per transition (open, moves, hook vetoes), keyed by task id. The
+  AsyncAPI `from` became optional, since an open has none. Delivery uses an outbox: a task's unsent events are kept in
+  one StateStore record (kind `taskevents`) before they are queued, and removed once Kafka acknowledged them
+  (idempotent producer, acks=all). So an outage or a restart delays events but loses none. Order per task is kept, and
+  the outbox grows with tasks, not events. The producer is made on first use, so the core profile starts without
+  Kafka and sends once the streaming profile is up. Topic in `deploy/platform/streaming/kafka/topics.yaml`.
+- *Archive.* The lakehouse `event-archive` Flink job writes `tasks.events.v1` to Iceberg `lake.events.task_events`.
+  Reputation and validation can be recomputed from it; the registry rows themselves stay in YugabyteDB.
+- *Checked.* `RegistriesTest`:
+  - own card only, one card per workload, the shape rules;
+  - reputation fed by the job machine: settle, slash, abandoned funding, and an auction loser untouched;
+  - reviews: buyer only, once, never about oneself, trust-weighted;
+  - the validation log: refused, accepted, replayed.
+
+  `TaskEventsTest`: kept before sending; in order through a broker outage; ids kept; the cloudEvent trait's headers;
+  only pending events resent after a restart. `TaskResourceTest`: card registration as the caller, the tier rule, no
+  bid without a card, the validation log and reviews over HTTP. verify.yml also checks every HTTPRoute's prefix
+  rewrites (a cluster run found one invalid).
+
+**Open.** `services/verifier` (B3), appraisal (B4), MCP/A2A intake, the `ConfidentialEvalProvider` SPI. ERC-8004 and
+ERC-8183 mirrors are not built (Phase 4, off by default).
 
 ## ADR-037 — Verifier kernel tiers and the spec compiler's adversarial audit (owner 2026-12-06)
 **Decision.**

@@ -30,6 +30,12 @@ kind: KafkaTopic
 metadata: { name: crdt.deltas.v1, labels: { strimzi.io/cluster: difme } }
 spec: { partitions: 12, replicas: 1, config: { cleanup.policy: compact, min.compaction.lag.ms: "86400000" } }
 ---
+# ADR-036: TaskSpec job transitions (exchange-svc outbox), for rule-d04 and the Iceberg archive.
+apiVersion: kafka.strimzi.io/v1beta2
+kind: KafkaTopic
+metadata: { name: tasks.events.v1, labels: { strimzi.io/cluster: difme } }
+spec: { partitions: 6, replicas: 1, config: { retention.ms: "-1", cleanup.policy: delete } }
+---
 # ── Retry ladder + dead-letter queue (ADR-017). Consumers create none of these themselves. ─────────────────────
 # Retry topics are short-lived (records come back within seconds); the DLQ keeps 30 days for inspection and replay.
 apiVersion: kafka.strimzi.io/v1beta2

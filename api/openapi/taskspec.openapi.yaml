@@ -149,7 +149,58 @@ paths:
       responses:
         "200": { description: Expired and refunded, content: { application/json: { schema: { $ref: "#/components/schemas/TaskView" } } } }
         "409": { $ref: "#/components/responses/Problem" }
+  /v1/tasks/{taskId}/feedback:
+    post:
+      tags: [registry]
+      operationId: reviewProvider
+      description: |
+        The buyer's one review of the provider of a settled or slashed task (score 0-100). Payment-proof-gated: no other
+        task, no other reviewer, never about oneself, once per task. Weighted by the task's value and by the reviewer's
+        own standing. Made as the caller's workload identity.
+      parameters: [{ $ref: "#/components/parameters/TaskId" }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/Feedback" } } }
+      responses:
+        "200": { description: The provider's reputation after the review, content: { application/json: { schema: { $ref: "#/components/schemas/Reputation" } } } }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /v1/tasks/{taskId}/validations:
+    get:
+      tags: [registry]
+      operationId: listValidations
+      description: Validation registry — every receipt presented for the task, its SHA-256, the appraisal result and what the market did with it.
+      security: [{ oauth2: [tasks:read] }]
+      parameters: [{ $ref: "#/components/parameters/TaskId" }]
+      responses:
+        "200": { description: Validation log, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Validation" } } } } }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/registry/agents:
+    get:
+      tags: [registry]
+      operationId: listAgentCards
+      description: Discovery — the agent cards, optionally only those taking on a verification tier.
+      security: [{ oauth2: [tasks:read] }]
+      parameters: [{ name: tier, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 4 } }]
+      responses:
+        "200": { description: Agent cards, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/AgentCard" } } } } }
   /v1/registry/agents/{agentId}:
+    put:
+      tags: [registry]
+      operationId: registerAgentCard
+      description: |
+        Registers or updates the caller's own card: `spiffe_id` must be the caller's workload identity. One agent id per
+        workload. A provider needs a card that takes on the TaskSpec's tier before it can bid.
+      parameters: [{ name: agentId, in: path, required: true, schema: { type: string, pattern: "^[a-z0-9][a-z0-9._-]{2,63}$" } }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/AgentCardRegistration" } } }
+      responses:
+        "200": { description: Registered, content: { application/json: { schema: { $ref: "#/components/schemas/AgentCard" } } } }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
     get:
       tags: [registry]
       operationId: getAgentCard
@@ -210,6 +261,18 @@ components:
         expires_at: { type: integer }
         receipt_id: { $ref: "#/components/schemas/Uuid7" }
         hook_vetoes: { type: array, items: { type: string } }
+    AgentCardRegistration:
+      type: object
+      required: [spiffe_id, platform, tiers]
+      description: At least one of mcp_endpoint and a2a_endpoint (https).
+      properties:
+        agent_id: { type: string, description: must equal the path when given }
+        spiffe_id: { type: string }
+        platform: { type: string, pattern: "^did:web:", description: did:web of the operating platform }
+        mcp_endpoint: { type: string, format: uri, pattern: "^https://" }
+        a2a_endpoint: { type: string, format: uri, pattern: "^https://" }
+        tiers: { type: array, minItems: 1, uniqueItems: true, items: { type: integer, minimum: 1, maximum: 4 } }
+        erc8004_mirror: { type: string, maxLength: 128, description: optional mirror id; never in the settlement path }
     AgentCard:
       type: object
       required: [agent_id, spiffe_id, platform]
@@ -221,6 +284,25 @@ components:
         a2a_endpoint: { type: string, format: uri }
         tiers: { type: array, items: { type: integer, minimum: 1, maximum: 4 } }
         erc8004_mirror: { type: string, description: optional mirror id; never in the settlement path }
+        registered_at_ms: { type: integer }
+    Feedback:
+      type: object
+      required: [score]
+      properties:
+        score: { type: integer, minimum: 0, maximum: 100 }
+        reviewer: { type: string, description: the caller's SPIFFE ID (defaults to it) }
+    Validation:
+      type: object
+      required: [task_id, outcome, affirming, at_ms]
+      properties:
+        task_id: { $ref: "#/components/schemas/Uuid7" }
+        receipt_sha256: { type: string, description: base64url SHA-256 of the receipt JWS }
+        receipt_id: { type: string }
+        verdict: { enum: [affirmed, counterexample, inconclusive, null] }
+        affirming: { type: boolean, description: the appraisal of the verifier node's EAT }
+        outcome: { enum: [accepted, replayed, vetoed, held, refused], description: "accepted: settled or slashed; replayed: the receipt that already did; vetoed: affirmed, but a settle hook said no; held: inconclusive" }
+        reason: { type: string }
+        at_ms: { type: integer }
     Reputation:
       type: object
       required: [agent_id, score, jobs]

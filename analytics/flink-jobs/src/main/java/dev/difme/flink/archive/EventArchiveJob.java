@@ -43,6 +43,13 @@ public final class EventArchiveJob {
             CREATE TABLE IF NOT EXISTS lake.events.edge_scores (
               device_id STRING, payment_id STRING, score DOUBLE, model_version STRING, attested BOOLEAN, archived_at TIMESTAMP(3))
             """);
+        // TaskSpec job transitions (ADR-036, TaskTransitioned on tasks.events.v1): the registries' history. Reputation
+        // and validation can be recomputed from it; event_id is the CloudEvent id (exchange-svc's outbox id).
+        t.executeSql("""
+            CREATE TABLE IF NOT EXISTS lake.events.task_events (
+              event_id STRING, task_id STRING, from_state STRING, to_state STRING, buyer STRING, provider STRING,
+              paid_minor BIGINT, slashed_minor BIGINT, receipt_id STRING, hook_veto STRING, event_timestamp TIMESTAMP(3))
+            """);
 
         t.executeSql("""
             CREATE TEMPORARY TABLE payments_src (
@@ -66,6 +73,14 @@ public final class EventArchiveJob {
                   'value.json.ignore-parse-errors' = 'true')
             """.formatted(bootstrap));
 
+        t.executeSql("""
+            CREATE TEMPORARY TABLE tasks_src (
+              payload STRING, headers MAP<STRING, BYTES> METADATA FROM 'headers')
+            WITH ('connector' = 'kafka', 'topic' = 'tasks.events.v1', 'properties.bootstrap.servers' = '%s',
+                  'properties.group.id' = 'event-archive-tasks', 'scan.startup.mode' = 'group-offsets',
+                  'properties.auto.offset.reset' = 'earliest', 'value.format' = 'raw')
+            """.formatted(bootstrap));
+
         StatementSet set = t.createStatementSet();
         set.addInsertSql("""
             INSERT INTO lake.events.payment_events
@@ -81,6 +96,15 @@ public final class EventArchiveJob {
         set.addInsertSql("""
             INSERT INTO lake.events.edge_scores
             SELECT deviceId, paymentId, score, modelVersion, attested, LOCALTIMESTAMP FROM edge_src WHERE deviceId IS NOT NULL
+            """);
+        set.addInsertSql("""
+            INSERT INTO lake.events.task_events
+            SELECT CAST(headers['ce_id'] AS STRING), JSON_VALUE(payload, '$.task_id'), JSON_VALUE(payload, '$.from'),
+                   JSON_VALUE(payload, '$.to'), JSON_VALUE(payload, '$.buyer'), JSON_VALUE(payload, '$.provider'),
+                   CAST(JSON_VALUE(payload, '$.paid_minor') AS BIGINT), CAST(JSON_VALUE(payload, '$.slashed_minor') AS BIGINT),
+                   JSON_VALUE(payload, '$.receipt_id'), JSON_VALUE(payload, '$.hook_veto'),
+                   TO_TIMESTAMP(REGEXP_REPLACE(REPLACE(CAST(headers['ce_time'] AS STRING), 'T', ' '), 'Z$', ''))
+            FROM tasks_src
             """);
         set.execute();
     }
