@@ -1,0 +1,53 @@
+# Connects the exchange (core-platform) to the verifier node (ADR-037, namespace verifier, ome profile): with this
+# ConfigMap present, exchange-svc sends each submitted task to the node (Challenge, then Submit over gRPC) and settles a
+# receipt only when it appraises as affirming against the certificates the node's own security module publishes
+# (hsm-verifier, read through its waypoint). Without it every receipt is refused and nothing is sent to a node.
+# Reference values: DIFME_TASKS_VERIFIER_KERNELS (comma-separated sha256:<hex>) and DIFME_TASKS_VERIFIER_IMAGE pin the
+# kernels and the node image; unset, the kernel the TaskSpec pins is the only one taken and the image is not pinned.
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: exchange-verifier, annotations: { argocd.argoproj.io/sync-wave: "0" } }
+data:
+  TASKS_VERIFIER_ENABLED: "true"
+  DIFME_TASKS_VERIFIER_SECURITY_MODULE: "http://hsm-verifier.verifier.svc:8700"
+---
+# exchange-svc reads its environment at start: restart it once after the ConfigMap exists, so it actually sends tasks
+# to the verifier node.
+# Same pattern as exchange-evidence-restart: the Job runs in "security", where the kubectl image is allowed.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: exchange-verifier-restart, namespace: security }
+automountServiceAccountToken: true
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: exchange-verifier-restart }
+rules:
+  - { apiGroups: [apps], resources: [deployments], resourceNames: [exchange-svc], verbs: [get, patch] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: exchange-verifier-restart }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: exchange-verifier-restart }
+subjects: [{ kind: ServiceAccount, name: exchange-verifier-restart, namespace: security }]
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: exchange-verifier-restart
+  namespace: security
+  annotations: { argocd.argoproj.io/sync-wave: "1" }   # after the ConfigMap; applied once, the completed Job is the record
+spec:
+  backoffLimit: 3
+  template:
+    metadata: { labels: { difme/team: exchange, business.metric: exchange-matching } }   # cost attribution (Kyverno)
+    spec:
+      serviceAccountName: exchange-verifier-restart
+      restartPolicy: Never
+      containers:
+        - name: restart
+          image: registry.k8s.io/kubectl:v1.32.3
+          command: [kubectl, --cache-dir=/tmp/kube, -n, core-platform, rollout, restart, deployment/exchange-svc]
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+          resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 96Mi } }
+      volumes: [{ name: tmp, emptyDir: { sizeLimit: 16Mi } }]

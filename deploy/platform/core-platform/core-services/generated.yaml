@@ -518,6 +518,9 @@ spec:
             name: exchange-evidence
             optional: true
         - configMapRef:
+            name: exchange-verifier
+            optional: true
+        - configMapRef:
             name: exchange-verification
             optional: true
         - configMapRef:

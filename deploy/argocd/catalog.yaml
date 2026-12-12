@@ -108,6 +108,7 @@ components:
 
   # ── Task market and verification (profile: ome; ADR-036/037/038) ─────────────
   - { name: verifier,          ns: verifier,        kind: path, profile: ome, wave: 1, pdf: "ADR-037" }   # verifier node + its own security module hsm-verifier (needs core + security)
+  - { name: exchange-verifier, ns: core-platform,   kind: path, profile: ome, wave: 2, pdf: "ADR-037" }   # exchange → verifier node link (ConfigMap) and restart
 
   # ── Fraud and AML monitoring (profile: fraud; owner 2026-11-22, ADR-023) ─────
   - { name: tazama,            ns: fraud,           kind: path, profile: fraud, wave: 2, pdf: "5.7" }   # Tazama on Kafka, shared Postgres/Valkey

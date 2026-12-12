@@ -176,7 +176,19 @@ public class Exchange {
     /** Kafka for tasks.events.v1; absent → events are kept in the outbox and sent once a broker is configured. */
     @ConfigProperty(name = "difme.tasks.events.bootstrap") java.util.Optional<String> taskEventsBootstrap;
     @ConfigProperty(name = "difme.tasks.events.topic", defaultValue = "tasks.events.v1") String taskEventsTopic;
+    /** The verifier node (ADR-037): off, receipts are refused and nothing is sent to a node. */
+    @ConfigProperty(name = "difme.tasks.verifier.enabled", defaultValue = "false") boolean taskVerifierEnabled;
+    /** The node's security module, which publishes the receipt and EAT certificates the appraisal pins. */
+    @ConfigProperty(name = "difme.tasks.verifier.security-module", defaultValue = "http://hsm-verifier.verifier.svc:8700") String taskVerifierModule;
+    @ConfigProperty(name = "difme.tasks.verifier.receipt-key", defaultValue = "verifier-receipt") String taskVerifierReceiptKey;
+    @ConfigProperty(name = "difme.tasks.verifier.eat-key", defaultValue = "verifier-eat") String taskVerifierEatKey;
+    /** Reference kernel digests (sha256:<hex>); unset takes any kernel the TaskSpec pins. */
+    @ConfigProperty(name = "difme.tasks.verifier.kernels") java.util.Optional<List<String>> taskVerifierKernels;
+    /** Reference image digest of the node, matched against the EAT's image claim; unset does not pin one. */
+    @ConfigProperty(name = "difme.tasks.verifier.image") java.util.Optional<String> taskVerifierImage;
+    @io.quarkus.grpc.GrpcClient("verifier") dev.difme.grpc.verifier.v1.VerifierServiceGrpc.VerifierServiceBlockingStub verifierStub;
     private dev.difme.exchange.svc.task.Registries registries;
+    private volatile dev.difme.exchange.svc.task.VerifierDispatch verifierDispatch;
     private dev.difme.exchange.svc.task.TaskEvents taskEvents;
     @Inject MeterRegistry metrics;
     @Inject dev.difme.exchange.svc.fix.FixCredentials fixCredentials;
@@ -1549,8 +1561,16 @@ public class Exchange {
                 "compliance", (t, task) -> task.provider() != null && denied.contains(task.provider()) ? "provider is on the deny list" : null,
                 "reputation", (t, task) -> task.provider() != null && rep.applyAsDouble(task.provider()) < taskMinReputation
                         ? "provider reputation below " + taskMinReputation : null);
-        tasks = new dev.difme.exchange.svc.task.TaskMarket(rails.escrow, partyKeys::get, dev.difme.exchange.svc.task.TaskMarket.ReceiptCheck.NONE,
+        dev.difme.exchange.svc.task.TaskMarket.ReceiptCheck receiptCheck = taskVerifierEnabled
+                ? new dev.difme.exchange.svc.task.ReceiptAppraiser(dev.difme.exchange.svc.task.ReceiptAppraiser.securityModule(taskVerifierModule),
+                        taskVerifierReceiptKey, taskVerifierEatKey, java.util.Set.copyOf(taskVerifierKernels.orElse(List.of())),
+                        taskVerifierImage.orElse(null), System::currentTimeMillis)
+                : dev.difme.exchange.svc.task.TaskMarket.ReceiptCheck.NONE;
+        if (!taskVerifierEnabled) LOG.warn("tasks: no verifier node configured; every receipt is refused (difme.tasks.verifier.enabled)");
+        tasks = new dev.difme.exchange.svc.task.TaskMarket(rails.escrow, partyKeys::get, receiptCheck,
                 hooks, rep, System::currentTimeMillis, taskBidWindowMs);
+        verifierDispatch = taskVerifierEnabled
+                ? new dev.difme.exchange.svc.task.VerifierDispatch(tasks, new dev.difme.exchange.svc.task.GrpcVerifierPort(verifierStub)) : null;
         java.util.List<dev.difme.exchange.svc.task.TaskEvents.Pending> unsent = new java.util.ArrayList<>();
         if (store.enabled()) {
             try {
@@ -1612,9 +1632,23 @@ public class Exchange {
                 } catch (RuntimeException e) {
                     LOG.warnf("task expiry: %s", e.toString());
                 }
+                if (verifierDispatch != null) verifierDispatch.sweep();
             }, taskExpiryTickMs, taskExpiryTickMs, java.util.concurrent.TimeUnit.MILLISECONDS);
             beforeStop(ticker::shutdownNow);
         }
+    }
+
+    /** A task was submitted: send it to the verifier node now, off the request thread (the sweep catches a miss). */
+    public void taskSubmitted(String taskId) {
+        var d = verifierDispatch;
+        if (d == null) return;
+        Thread.ofVirtual().name("verifier-dispatch").start(() -> {
+            try {
+                d.dispatch(taskId);
+            } catch (RuntimeException e) {
+                LOG.warnf("task %s: not sent to the verifier node yet: %s", taskId, e.toString());
+            }
+        });
     }
 
     /** Identity, reputation and validation registries (ADR-036). */

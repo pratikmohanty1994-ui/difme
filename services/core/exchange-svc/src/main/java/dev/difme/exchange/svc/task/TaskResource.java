@@ -108,7 +108,9 @@ public class TaskResource {
             JsonNode b = body(body);
             String provider = as(xfcc, b.path("provider").isTextual() ? b.path("provider").asText() : null);
             if (provider == null) throw new TaskMarket.Refused(403, "no provider identity");
-            return Response.accepted().entity(tasks().submit(id, provider, text(b, "artifact_digest"), text(b, "artifact_uri"), text(b, "nonce"))).build();
+            TaskMarket.View v = tasks().submit(id, provider, text(b, "artifact_digest"), text(b, "artifact_uri"), text(b, "nonce"));
+            if (v.state() == TaskMarket.State.SUBMITTED) exchange.taskSubmitted(id);
+            return Response.accepted().entity(v).build();
         });
     }
 

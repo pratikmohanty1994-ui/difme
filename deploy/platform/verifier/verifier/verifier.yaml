@@ -118,6 +118,9 @@ spec:
       to:
         - operation: { methods: ["POST"], paths: ["/v1/sign/es256"] }
         - operation: { methods: ["GET"], paths: ["/v1/certs/verifier-receipt", "/v1/certs/verifier-eat"] }
+    # the exchange appraises receipts against the certificates the module publishes (public keys only)
+    - from: [{ source: { principals: ["difme.local/ns/core-platform/sa/exchange-svc"] } }]
+      to: [{ operation: { methods: ["GET"], paths: ["/v1/certs/verifier-receipt", "/v1/certs/verifier-eat"] } }]
 ---
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy

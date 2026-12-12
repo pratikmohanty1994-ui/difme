@@ -2383,7 +2383,34 @@ inside it, create-only, released only to measurement 13), a waypoint that lets o
 certificates, gRPC callable only by exchange-svc, and a network fence both ways (in from and out to only its own
 namespace, the exchange, the mesh and metrics), so a checker run on a hostile certificate reaches nothing else.
 
-**Open.** Tier 1: the exchange's appraisal of receipts (B4), the cluster check. Tiers 2, 3 and 4 and the spec compiler: all of it.
+**As built (2026-12-12): appraisal (B4).** The exchange is the relying party and appraises each receipt itself
+(`ReceiptAppraiser`), not through `services/attestation`. That service appraises device EATs against approved binary
+hashes; a verifier receipt is a different evidence shape, and putting a second hop in the settlement path would add a
+place to fail without adding a check. Affirming means all of: the JWS is ES256 with `typ
+difme.verification.receipt.v1+jws`, `kid verifier-receipt`, and an `x5c` leaf equal to the certificate the node's own
+security module publishes. That certificate is fetched by the exchange over the mesh, never taken from the receipt, and
+fetched again at most every 30 s. Header and payload are each in their JCS form. The EAT presented is the one the
+receipt carries: a tagged COSE_Sign1, protected header exactly `{alg: ES256, kid: verifier-eat}`, nothing unprotected,
+read by a strict CBOR reader (definite lengths, no repeated keys, valid UTF-8) and signed with the module's EAT key. Its
+claims must hold too:
+- `ueid` is `0x01 ‖ SHA-256(EAT certificate)[0..16]`.
+- The kernel claim is the receipt's `kernel_digest`.
+- The receipt claim is `SHA-256(JCS(receipt without eat))`.
+- `iat` is not in the future.
+- The image and kernel claims match the reference values, where they are configured (`difme.tasks.verifier.image`,
+  `difme.tasks.verifier.kernels`).
+
+Freshness ties the receipt to the submission. On submit the exchange asks the node for a challenge, records the nonce on
+the task, and only then sends the run (`VerifierDispatch`, gRPC). A receipt settles only if its EAT nonce is the
+challenge recorded for the current run. A repeated submission does not start a second run. A run the node could not
+take is sent again by the expiry sweep. A run the node refused outright is not sent again, and the task ends at its
+expiry with both legs refunded. An unreachable security module answers 503, so the node delivers the receipt again
+later. The wire format is pinned once for both sides: `services/verifier` `tests/golden.rs` issues a receipt and EAT
+with a fixed key, nonce and time (RFC 6979 makes the bytes stable), and the exchange's `ReceiptAppraiserTest` appraises
+that same file and every tampered form of it. The ome profile turns this on (ConfigMap `exchange-verifier`, which also
+restarts exchange-svc). The waypoint lets exchange-svc read the two certificates and nothing else.
+
+**Open.** Tier 1: the cluster check. Tiers 2, 3 and 4 and the spec compiler: all of it.
 
 ## ADR-038 — The delegation front door: do it ourselves, else draft a TaskSpec for the market (owner 2026-12-06)
 **Context.** The owner's aim is a truly agentic delegation platform: a customer asks DIFME to do something for them.

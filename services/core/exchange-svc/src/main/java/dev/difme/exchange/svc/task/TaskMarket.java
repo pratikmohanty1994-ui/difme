@@ -39,7 +39,8 @@ import java.util.function.ToDoubleFunction;
  *       so one mandate fans out sub-tasks that settle in any order without replay. Hooks may veto.
  *   <li>Receipt: only one the {@link ReceiptCheck} finds signed by a verifier node whose EAT appraises as affirming,
  *       naming this task, its spec digest, the kernel digest the TaskSpec pins and the submitted artifact
- *       (NoSettlementWithoutAffirmedReceipt). Affirmed: hooks may veto; else the provider is paid the metered amount
+ *       (NoSettlementWithoutAffirmedReceipt), and whose EAT nonce is the verifier challenge recorded for the current
+ *       run ({@link #challenged}), so a receipt from an earlier run or another task cannot settle this one. Affirmed: hooks may veto; else the provider is paid the metered amount
  *       (at most the ceiling), the rest goes back and the bond returns (COMPLETED). Counterexample: the buyer's fee
  *       comes back and the bond is forfeited to the buyer in the same step, never hookable (REJECTED,
  *       AtomicSlashingOnCounterexample). Inconclusive: nothing moves.
@@ -82,7 +83,12 @@ public final class TaskMarket {
     }
 
     /** @param receipt the receipt's payload (difme.verification.receipt.v1), trusted only when {@code affirming} */
-    public record Appraisal(boolean affirming, Map<String, Object> receipt, String reason) {}
+    public record Appraisal(boolean affirming, Map<String, Object> receipt, String reason, String nonce) {
+        public Appraisal(boolean affirming, Map<String, Object> receipt, String reason) { this(affirming, receipt, reason, null); }
+    }
+
+    /** What the verifier node is sent for a submission: the TaskSpec's JCS bytes, the artifact and where to fetch it. */
+    public record Job(String taskId, byte[] specJcs, String artifactDigest, String artifactUri) {}
 
     /** Every change is saved; every state change is also a {@code tasks.events.v1} TaskTransitioned event. */
     public interface Listener {
@@ -113,7 +119,8 @@ public final class TaskMarket {
     /** A task's whole state (StateStore), read back at start. */
     public record Snapshot(String taskId, Map<String, Object> spec, String specDigest, long openedAtMs, long bidsCloseAtMs, State state,
                            List<Bid> bids, String awarded, String provider, String artifactDigest, String nonce, long paidMinor,
-                           long refundedMinor, long slashedMinor, String receiptId, List<String> hookVetoes) {}
+                           long refundedMinor, long slashedMinor, String receiptId, List<String> hookVetoes, String artifactUri,
+                           String challenge, String verificationId) {}
 
     private static final class Task {
         final String id;
@@ -123,7 +130,9 @@ public final class TaskMarket {
         final List<String> hooks;
         final List<Bid> bids = new ArrayList<>();
         State state = State.OPEN;
-        String awarded, provider, artifact, nonce, receiptId;
+        String awarded, provider, artifact, artifactUri, nonce, receiptId;
+        /** The verifier's challenge nonce (base64url) for the current run, and that run's verification id. */
+        String challenge, verification;
         long paid, refunded, slashed;
         final List<String> vetoes = new ArrayList<>();
 
@@ -304,9 +313,59 @@ public final class TaskMarket {
             if (veto != null) return view(t);
             if (!nonces.add(t.mandate + "|" + nonce)) throw new Refused(409, "nonce already used under this open mandate");
             t.artifact = artifactDigest;
+            t.artifactUri = artifactUri;
             t.nonce = nonce;
             move(t, State.SUBMITTED, null, null);
             return view(t);
+        }
+    }
+
+    // ---- dispatch to the verifier node ------------------------------------------------------------------------------
+
+    /** Submitted tasks no verifier run has accepted yet (the dispatcher's sweep). */
+    public List<String> undispatched() {
+        List<String> ids = new ArrayList<>();
+        for (Task t : tasks.values()) {
+            synchronized (t) {
+                if (t.state == State.SUBMITTED && t.verification == null) ids.add(t.id);
+            }
+        }
+        return ids;
+    }
+
+    /** The verifier job for a submitted task; null when a run the node accepted is already under way. */
+    public Job job(String id) {
+        Task t = task(id);
+        synchronized (t) {
+            if (t.state != State.SUBMITTED) throw new Refused(409, "task is " + t.state);
+            if (t.verification != null) return null;
+            return new Job(t.id, Canonical.json(t.spec).getBytes(StandardCharsets.UTF_8), t.artifact, t.artifactUri);
+        }
+    }
+
+    /**
+     * Records the verifier's challenge nonce (base64url) for a new run on a submitted task, before the run is asked
+     * for; a receipt then settles only if its EAT carries this nonce. A new challenge supersedes the last.
+     */
+    public void challenged(String id, String nonce) {
+        if (nonce == null || !nonce.matches("[A-Za-z0-9_-]{22,128}")) throw new Refused(422, "challenge nonce: base64url, 16 to 96 bytes");
+        Task t = task(id);
+        synchronized (t) {
+            if (t.state != State.SUBMITTED) throw new Refused(409, "task is " + t.state);
+            t.challenge = nonce;
+            t.verification = null;
+            save(t);
+        }
+    }
+
+    /** The verifier accepted the run for this challenge. A run for a superseded challenge is not recorded. */
+    public boolean dispatched(String id, String nonce, String verificationId) {
+        Task t = task(id);
+        synchronized (t) {
+            if (t.state != State.SUBMITTED || !nonce.equals(t.challenge)) return false;
+            t.verification = verificationId;
+            save(t);
+            return true;
         }
     }
 
@@ -344,6 +403,8 @@ public final class TaskMarket {
         String rid = str(r, "receipt_id");
         if (rid != null && rid.equals(t.receiptId)) return "replayed";
         if (t.state != State.SUBMITTED) throw new Refused(409, "task is " + t.state);
+        if (t.challenge == null || !t.challenge.equals(a.nonce()))
+            throw new Refused(403, "the receipt's EAT nonce is not the verifier challenge issued for this submission");
         if (!"difme.verification.receipt.v1".equals(r.get("type"))) throw new Refused(422, "not a difme.verification.receipt.v1");
         if (rid == null || !rid.matches(UUID7)) throw new Refused(422, "receipt_id: a UUIDv7");
         if (!t.id.equals(r.get("task_id"))) throw new Refused(422, "the receipt is for another task");
@@ -435,6 +496,9 @@ public final class TaskMarket {
         t.awarded = s.awarded();
         t.provider = s.provider();
         t.artifact = s.artifactDigest();
+        t.artifactUri = s.artifactUri();
+        t.challenge = s.challenge();
+        t.verification = s.verificationId();
         t.nonce = s.nonce();
         t.paid = s.paidMinor();
         t.refunded = s.refundedMinor();
@@ -469,7 +533,8 @@ public final class TaskMarket {
 
     private void save(Task t) {
         listener.saved(new Snapshot(t.id, t.spec, t.digest, t.openedAtMs, t.bidsCloseAtMs, t.state, List.copyOf(t.bids), t.awarded, t.provider,
-                t.artifact, t.nonce, t.paid, t.refunded, t.slashed, t.receiptId, List.copyOf(t.vetoes)));
+                t.artifact, t.nonce, t.paid, t.refunded, t.slashed, t.receiptId, List.copyOf(t.vetoes), t.artifactUri, t.challenge,
+                t.verification));
     }
 
     private View view(Task t) {

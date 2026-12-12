@@ -51,7 +51,7 @@ class RegistriesTest {
         TaskMarketTest fx = new TaskMarketTest();
         Registries reg = new Registries(fx.now::get, 100_000);
         List<Registries.Validation> log = new ArrayList<>();
-        TaskMarket m = new TaskMarket(fx.escrow, fx.keys::get, (r, eat) -> fx.appraisal, fx.hooks, reg::score, fx.now::get, 1_000);
+        TaskMarket m = new TaskMarket(fx.escrow, fx.keys::get, (r, eat) -> TaskMarketTest.fresh(fx.appraisal), fx.hooks, reg::score, fx.now::get, 1_000);
         m.listen(new TaskMarket.Listener() {
             public void saved(TaskMarket.Snapshot s) {}
 

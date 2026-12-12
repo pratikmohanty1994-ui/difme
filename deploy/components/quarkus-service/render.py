@@ -51,6 +51,8 @@ def manifests(s: dict) -> list[dict]:
     # the service's outbox (StateStore) and go out once the broker answers.
     if s.get("taskevents"):
         env.append({"name": "DIFME_TASKS_EVENTS_BOOTSTRAP", "value": "difme-kafka-bootstrap.streaming.svc:9092"})
+        # the verifier node (ADR-037): the ome profile ships ConfigMap exchange-verifier; without it receipts are refused
+        container.setdefault("envFrom", []).append({"configMapRef": {"name": "exchange-verifier", "optional": True}})
     # Real rails (2026-11-21): the rails profile ships ConfigMap exchange-rails (payment hub URL, partner cards on file).
     # Without it the exchange keeps its simulated rails, so the core profile works on its own.
     if s.get("rails"):

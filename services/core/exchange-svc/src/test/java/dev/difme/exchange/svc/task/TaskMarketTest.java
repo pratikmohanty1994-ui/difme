@@ -1,6 +1,7 @@
 package dev.difme.exchange.svc.task;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -41,6 +42,12 @@ class TaskMarketTest {
     final List<TaskMarket.Transition> events = new ArrayList<>();
     final Map<String, TaskMarket.Hook> hooks = new HashMap<>();
     TaskMarket.Appraisal appraisal;
+    /** The verifier challenge the tests record on each submission; an appraisal without a nonce of its own carries it. */
+    static final String CHALLENGE = "WlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlpaWlo";
+
+    static TaskMarket.Appraisal fresh(TaskMarket.Appraisal a) {
+        return a == null || a.nonce() != null ? a : new TaskMarket.Appraisal(a.affirming(), a.receipt(), a.reason(), CHALLENGE);
+    }
     KeyPair buyerKey;
     int mandate = 1;
 
@@ -67,7 +74,7 @@ class TaskMarketTest {
     TaskMarket market() { return market(escrow); }
 
     TaskMarket market(EscrowPort e) {
-        TaskMarket m = new TaskMarket(e, keys::get, (r, eat) -> appraisal, hooks, p -> 80.0, now::get, 1_000);
+        TaskMarket m = new TaskMarket(e, keys::get, (r, eat) -> fresh(appraisal), hooks, p -> 80.0, now::get, 1_000);
         m.listen(new TaskMarket.Listener() {
             public void saved(TaskMarket.Snapshot s) {}
 
@@ -119,7 +126,9 @@ class TaskMarketTest {
     TaskMarket.View submitted(TaskMarket m, int n, List<String> hookNames) throws Exception {
         TaskMarket.View v = awarded(m, n, hookNames);
         m.fund(v.taskId(), FEE, v.specDigest(), P2);
-        return m.submit(v.taskId(), P2, ARTIFACT, "oci://registry.difme.local/artifacts/x", "nonce-" + n + "-0123456789");
+        TaskMarket.View s = m.submit(v.taskId(), P2, ARTIFACT, "oci://registry.difme.local/artifacts/x", "nonce-" + n + "-0123456789");
+        if (s.state() == TaskMarket.State.SUBMITTED) m.challenged(s.taskId(), CHALLENGE);
+        return s;
     }
 
     Map<String, Object> receipt(TaskMarket.View v, String verdict, Long metered) {
@@ -197,6 +206,34 @@ class TaskMarketTest {
         mandate++;
         TaskMarket.View w = submitted(none, 4, null);
         assertTrue(assertThrows(TaskMarket.Refused.class, () -> none.receipt(w.taskId(), "r", "e")).getMessage().contains("no verifier"));
+    }
+
+    /** A receipt settles only if its EAT nonce is the challenge recorded for the current verifier run. */
+    @Test
+    void onlyTheCurrentChallengeSettles() throws Exception {
+        TaskMarket m = market();
+        TaskMarket.View v = awarded(m, 10, null);
+        m.fund(v.taskId(), FEE, v.specDigest(), P2);
+        m.submit(v.taskId(), P2, ARTIFACT, "oci://registry.difme.local/artifacts/x", "nonce-10-0123456789");
+        assertEquals(List.of(v.taskId()), m.undispatched());
+        TaskMarket.Job job = m.job(v.taskId());
+        assertEquals("oci://registry.difme.local/artifacts/x", job.artifactUri());
+        assertEquals(v.specDigest(), TaskMarket.b64(TaskMarket.sha256(new String(job.specJcs(), StandardCharsets.UTF_8))),
+                "the node is sent the exact JCS bytes the spec digest names");
+        appraisal = new TaskMarket.Appraisal(true, receipt(v, "affirmed", null), "affirming");
+        assertTrue(assertThrows(TaskMarket.Refused.class, () -> m.receipt(v.taskId(), "r", "e")).getMessage().contains("challenge"),
+                "no run was challenged yet");
+        String second = "c2Vjb25kLWNoYWxsZW5nZS1ub25jZS0wMTIzNDU2Nzg5";
+        m.challenged(v.taskId(), CHALLENGE);
+        m.challenged(v.taskId(), second);   // a new run supersedes the first
+        assertFalse(m.dispatched(v.taskId(), CHALLENGE, "run-1"), "a run for the superseded challenge is not recorded");
+        assertTrue(m.dispatched(v.taskId(), second, "run-2"));
+        assertTrue(m.undispatched().isEmpty());
+        assertNull(m.job(v.taskId()), "a repeated submission does not start a second run");
+        assertEquals(403, assertThrows(TaskMarket.Refused.class, () -> m.receipt(v.taskId(), "r", "e")).status, "the first run's receipt");
+        appraisal = new TaskMarket.Appraisal(true, receipt(v, "affirmed", null), "affirming", second);
+        assertEquals(TaskMarket.State.COMPLETED, m.receipt(v.taskId(), "r2", "e2").state());
+        assertEquals(409, assertThrows(TaskMarket.Refused.class, () -> m.challenged(v.taskId(), second)).status);
     }
 
     @Test

@@ -66,6 +66,7 @@ exchange-rails
 vc
 mf-sim
 verifier
+exchange-verifier
 tazama
 victoria-metrics
 loki
