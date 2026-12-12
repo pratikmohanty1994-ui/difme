@@ -129,9 +129,17 @@ spec:
                 name=$1; desc=$2; shift 2
                 id=$(id_of "$(api "$FINERACT/api/v1/roles")" name "$name")
                 [ -n "$id" ] || id=$(api -X POST "$FINERACT/api/v1/roles" -d "{\"name\":\"$name\",\"description\":\"$desc\"}" | sed -n 's/.*"resourceId":\([0-9]*\).*/\1/p')
-                perms=$(for p in "$@"; do printf '"%s":true,' "$p"; done)
-                api -X PUT "$FINERACT/api/v1/roles/$id/permissions" -d "{\"permissions\":{${perms%,}}}" >/dev/null
+                grant "$id" "$name" "$@"
                 echo "$id"
+              }
+              # Fineract applies a role's permission update all or nothing: one unknown code (a datatable's, before the
+              # table exists) leaves the role with none. Say why it refused (to stderr: role's stdout is its id).
+              grant() {  # role-id role-name permission...
+                gid=$1; gname=$2; shift 2
+                perms=$(for p in "$@"; do printf '"%s":true,' "$p"; done)
+                out=$(curl -s -w ' HTTP %{http_code}' -X PUT -H "Authorization: Bearer $TOKEN" -H 'Fineract-Platform-TenantId: default' \
+                  -H 'Content-Type: application/json' "$FINERACT/api/v1/roles/$gid/permissions" -d "{\"permissions\":{${perms%,}}}")
+                case "$out" in *"HTTP 200") echo "role $gname: granted $*" >&2;; *) echo "role $gname refused permissions $*: ${out:0:400}" >&2;; esac
               }
               user() {  # username role-id
                 [ -n "$(id_of "$(api "$FINERACT/api/v1/users")" username "$1")" ] && { echo "user $1 exists"; return; }
@@ -169,8 +177,8 @@ spec:
               {"name":"limit_minor","type":"String","length":20,"mandatory":true}]}' >/dev/null && echo "datatable difme_payee created"
               fi
               cbank=$(role "Customer bank" "DIFME customer bank facade: a customer's own accounts, payees and transfers to them" \
-                READ_CLIENT READ_SAVINGSACCOUNT READ_LOAN READ_ACCOUNTTRANSFER CREATE_ACCOUNTTRANSFER \
-                READ_difme_payee CREATE_difme_payee)
+                READ_CLIENT READ_SAVINGSACCOUNT READ_LOAN READ_ACCOUNTTRANSFER CREATE_ACCOUNTTRANSFER)
+              grant "$cbank" "Customer bank" READ_difme_payee CREATE_difme_payee   # apart: they exist only with the datatable
               user customer-bank "$cbank"
               # also the daily portfolio run (ADR-025): reads the book and repayments, posts provision and co-lending journals
               lo=$(role "Loan origination" "DIFME loan origination workflows and the portfolio run: term loans, provision and co-lending journals" \

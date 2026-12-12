@@ -349,7 +349,10 @@ def closed_load(vc, mid, digest, agent, rate, seconds, warmup=5):
             env["TOKENS"] = f"{d}/tokens.json"
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=seconds + warmup + 240, env={**os.environ, **env})
         else:
-            cmd = ["docker", "run", "--rm", "--network", "host", "-v", f"{d}:/work", "-v", f"{root}/tests/perf:/scripts:ro"]
+            # as this process's user: the token directory is private to it (0700), and the image's own user is another
+            # uid, which could neither read the tokens nor write the summary (cluster-verify 48920791870)
+            cmd = ["docker", "run", "--rm", "--network", "host", "--user", f"{os.getuid()}:{os.getgid()}",
+                   "-v", f"{d}:/work", "-v", f"{root}/tests/perf:/scripts:ro"]
             cmd += [x for k, v in env.items() for x in ("-e", f"{k}={v}")]
             cmd += ["grafana/k6:1.8.2", "run", "--quiet", "--summary-export", "/work/summary.json", "/scripts/closed-mandates.js"]
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=seconds + warmup + 240)

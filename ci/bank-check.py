@@ -28,6 +28,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 
 FINERACT, KEYCLOAK, BANK, EDGE, SAGA = 18491, 18492, 18493, 18494, 18495
 
@@ -90,7 +91,7 @@ def check(name, ok, detail=""):
 def apply_checks(esvc):
     """The customer's account application (ADR-035 §1 / ADR-039): saga-orchestrator straight, then the edge."""
     k = f"http://127.0.0.1:{SAGA}/v1/kyc/customer"
-    me = {"X-Difme-Investor": f"bankcheck-applicant-{int(time.time())}"}
+    me = {"X-Difme-Investor": str(uuid.uuid4())}   # a Keycloak subject, as the edge sets it from the token's sub
     key = {"Idempotency-Key": f"bank-check-apply-{int(time.time())}"}
     s, r = call("POST", f"{k}/presentations", None, {**me, **key})
     link = r.get("authorizationRequest", "") if isinstance(r, dict) else ""
@@ -210,6 +211,11 @@ def main():
 
 if __name__ == "__main__":
     main()
+    if any(not n.startswith("apply") for n in fails):
+        # the Fineract setup job says what it granted the facade's role, or why Fineract refused
+        for line in kubectl("-n", "rails", "logs", "job/fineract-service-users", "--tail=300").splitlines():
+            if "Customer bank" in line or "customer-bank" in line or "difme_payee" in line:
+                print(f"    setup job: {line[:400]}")
     if fails:
         print("  bank: FAILED: " + ", ".join(fails))
         sys.exit(1)
