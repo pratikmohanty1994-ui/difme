@@ -58,7 +58,7 @@ def main():
     a.add_argument("--issuer-logs", required=True)
     a.add_argument("--pos-sim")
     a.add_argument("--fund-from-cluster", action="store_true",
-                   help="deposit into the pos-sim card's Fineract savings account first (kubectl: Fineract and Keycloak)")
+                   help="open and fund a Fineract savings account for the pos-sim card (kubectl: Fineract and Keycloak)")
     o = a.parse_args()
     ci, acq = o.card_issuer.rstrip("/"), o.acquirer.rstrip("/")
     fails = []
@@ -99,17 +99,17 @@ def main():
         fails.append("unknown script accepted")
 
     if o.pos_sim:
-        if o.fund_from_cluster:
-            fund(1, 100000)
-        fails += genuine(ci, o.pos_sim.rstrip("/"))
+        account = own_account(100000) if o.fund_from_cluster else 1
+        fails += genuine(ci, o.pos_sim.rstrip("/"), account) if account else ["no funded account for the pos-sim card"]
 
     print("  card-present: " + ("ok" if not fails else "FAILED: " + ", ".join(fails)))
     return 1 if fails else 0
 
 
-def fund(account, minor):
-    """Deposit into a Fineract savings account, so the genuine-card payments are not declined 51 by an empty account
-    (account 1 is whichever savings account the platform opened first, often a settlement account at zero)."""
+def own_account(minor):
+    """Open a funded Fineract savings account for the pos-sim card (client, savings product, approve, activate,
+    deposit) and return its id, or None. The check owns its account: a fixed id such as 1 is not there in every run
+    (cluster-verify 2026-12-12: account 1 -> 404, so card-issuer answered 96 at the balance step)."""
     def kubectl(*args):
         return subprocess.run(["kubectl", *args], capture_output=True, text=True).stdout.strip()
 
@@ -138,36 +138,49 @@ def fund(account, minor):
             tok = json.loads(r.read())["access_token"]
         h = {"Authorization": "Bearer " + tok, "Fineract-Platform-TenantId": "default", "Content-Type": "application/json"}
         api = "http://127.0.0.1:18295/fineract-provider/api/v1"
-        with urllib.request.urlopen(urllib.request.Request(f"{api}/paymenttypes", headers=h), timeout=20) as r:
-            pt = json.loads(r.read())[0]["id"]
-        # account 1 is shared with every earlier card flow of the run, whose holds (pre-authorisations awaiting
-        # presentment) reduce what is available: top it up to `minor` available, not by a fixed amount (cluster-verify
-        # 2026-12-06: INR 1000 deposited, still declined 51 after the rails profile's card flows)
-        with urllib.request.urlopen(urllib.request.Request(f"{api}/savingsaccounts/{account}", headers=h), timeout=20) as r:
-            sa = json.loads(r.read())
-        summ = sa.get("summary") or {}
-        avail = round(float(summ.get("availableBalance", summ.get("accountBalance", 0)) or 0) * 100)
-        if avail >= minor:
-            print(f"  card-present: savings account {account} has INR {avail / 100:.2f} available")
-            return
-        minor -= avail
+
+        def fin(method, path, body=None):
+            data = json.dumps(body).encode() if body is not None else None
+            with urllib.request.urlopen(urllib.request.Request(f"{api}/{path}", data=data, method=method, headers=h),
+                                        timeout=30) as r:
+                return json.loads(r.read() or b"{}")
+
         day = time.strftime("%d %B %Y", time.gmtime(time.time() + 19800))   # Fineract's business date (Asia/Kolkata)
-        body = {"transactionDate": day, "transactionAmount": minor / 100, "paymentTypeId": pt, "locale": "en",
-                "dateFormat": "dd MMMM yyyy"}
-        req = urllib.request.Request(f"{api}/savingsaccounts/{account}/transactions?command=deposit",
-                                     data=json.dumps(body).encode(), method="POST", headers=h)
-        with urllib.request.urlopen(req, timeout=20) as r:
-            print(f"  card-present: funded savings account {account} with INR {minor / 100:.2f} (had {avail / 100:.2f} available) -> {r.status}")
-    except (OSError, KeyError, IndexError, ValueError) as e:
-        print(f"  card-present: could not fund savings account {account}: {e}")
+        dated = {"locale": "en", "dateFormat": "dd MMMM yyyy"}
+        product = next((p["id"] for p in fin("GET", "savingsproducts") if p.get("name") == "DIFME Wallet"), None)
+        if product is None:
+            product = fin("POST", "savingsproducts", {
+                "name": "DIFME Wallet", "shortName": "DWL", "currencyCode": "INR", "digitsAfterDecimal": 2,
+                "inMultiplesOf": 0, "nominalAnnualInterestRate": 0, "interestCompoundingPeriodType": 1,
+                "interestPostingPeriodType": 4, "interestCalculationType": 1, "interestCalculationDaysInYearType": 365,
+                "accountingRule": 1, "locale": "en"})["resourceId"]
+        name = f"pos-sim-{int(time.time())}"
+        client = fin("POST", "clients", {**dated, "officeId": 1, "legalFormId": 1, "firstname": "Card", "lastname": name,
+                                         "externalId": name, "active": True, "activationDate": day,
+                                         "submittedOnDate": day})["clientId"]
+        sid = fin("POST", "savingsaccounts", {**dated, "clientId": client, "productId": product,
+                                              "submittedOnDate": day})["savingsId"]
+        fin("POST", f"savingsaccounts/{sid}?command=approve", {**dated, "approvedOnDate": day})
+        fin("POST", f"savingsaccounts/{sid}?command=activate", {**dated, "activatedOnDate": day})
+        types = fin("GET", "paymenttypes")
+        pt = types[0]["id"] if types else fin("POST", "paymenttypes", {
+            "name": "Card network", "description": "card payments", "isCashPayment": False, "position": 1})["resourceId"]
+        fin("POST", f"savingsaccounts/{sid}/transactions?command=deposit",
+            {**dated, "transactionDate": day, "transactionAmount": minor / 100, "paymentTypeId": pt})
+        print(f"  card-present: opened savings account {sid} for the pos-sim card, funded INR {minor / 100:.2f}")
+        return sid
+    except (OSError, KeyError, IndexError, TypeError, ValueError) as e:
+        detail = e.read()[:300] if hasattr(e, "read") else b""
+        print(f"  card-present: could not open a funded savings account: {e} {detail!r}")
+        return None
     finally:
         for p in pf:
             p.terminate()
 
 
-def genuine(ci, pos):
+def genuine(ci, pos, account):
     fails = []
-    st, c = call("POST", f"{ci}/v1/cards", {"product": "DEBIT", "account": 1, "holder": "pos-sim"})
+    st, c = call("POST", f"{ci}/v1/cards", {"product": "DEBIT", "account": account, "holder": "pos-sim"})
     pan, cid = c.get("panFull") or c.get("pan"), c.get("id")
     st, r = call("POST", f"{pos}/v1/provision", {})
     print(f"  card-present: pos-sim provisioned (bureau KEK, terminal DUKPT key) -> {st} {r}")

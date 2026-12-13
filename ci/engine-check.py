@@ -285,8 +285,12 @@ def step_snapshot(interval_min):
         s0 = sessions()
         stop(*PODS)
         until("all three members restarted with one leader", one_leader, 300, every=2)
-        # onStart runs before Aeron assigns the member id, so the line reads "member -1"
-        starts = {p: (re.findall(r"engine start: member -?\d+ from (a snapshot|the log alone)", logs(p)) or ["?"])[-1] for p in PODS}
+        # onStart runs before Aeron assigns the member id, so the line reads "member -1". The leader can be known before
+        # every member's start line is in its log (cluster-verify 2026-12-12: read as '?' right after the election, the
+        # lines "member -1 from a snapshot" were there moments later): wait for each member's line first.
+        start = re.compile(r"engine start: member -?\d+ from (a snapshot|the log alone)")
+        until("every member logged how it started", lambda: all(start.search(logs(p)) for p in PODS), 120, every=2)
+        starts = {p: (start.findall(logs(p)) or ["?"])[-1] for p in PODS}
         if not any(v == "a snapshot" for v in starts.values()):
             raise Failed(f"snapshot: no member started from a snapshot: {starts}")
         intent = fills(offer, mid, 180)

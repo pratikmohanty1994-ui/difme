@@ -178,7 +178,13 @@ if [ "$rc" -eq 0 ] && kubectl -n core-platform get svc pwa-shopbot >/dev/null 2>
   echo "== live buy through the PWA"
   # the rails profile restarts exchange-svc to pick up its rails settings (exchange-rails-restart): buy on the new pod
   kubectl -n core-platform rollout status deploy/exchange-svc --timeout=180s >/dev/null 2>&1 || echo "  (exchange-svc rollout not finished)"
-  python3 ci/live-buy.py || true
+  if kubectl -n card-network get deploy scheme-sim >/dev/null 2>&1 && ! kubectl -n fraud get svc tazama-tms >/dev/null 2>&1; then
+    # the card network asks Tazama before each authorisation and fails closed without a verdict: the partner's buy
+    # is declined 59 by design (cluster-verify 2026-12-12, rails without fraud). Run rails with the fraud profile.
+    echo "  live buy: skipped: the card network runs without the fraud profile (fails closed, 59 by design)"
+  else
+    python3 ci/live-buy.py || true
+  fi
 fi
 # Rails checks (informational): settings that only show in healthy pods' logs, which the failing-pod report never sees.
 if [ "$rc" -eq 0 ] && kubectl -n acquirer get deploy hyperswitch >/dev/null 2>&1; then

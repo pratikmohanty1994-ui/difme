@@ -187,7 +187,12 @@ def main():
         code, ar = auth(pan_a, exp_a, 12500, spc=False)
         print(f"  3ds: passkey card INR 125.00 -> ARes {ar.get('transStatus')} ECI {ar.get('eci')} CAVV {'yes' if ar.get('authenticationValue') else 'no'}")
         if ar.get("transStatus") != "Y":
-            fails.append("frictionless")
+            # the ACS grants frictionless only on a NO_ALERT verdict from Tazama; without the fraud profile every verdict
+            # is UNKNOWN and the ACS challenges by design (cluster-verify 2026-12-12, rails without fraud)
+            if subprocess.run(["kubectl", "-n", "fraud", "get", "svc", "tazama-tms"], capture_output=True).returncode:
+                print("  3ds: frictionless not checked: the fraud profile is not deployed (no verdict, so a challenge)")
+            else:
+                fails.append("frictionless")
         # 4. 3RI
         code, ar = auth(pan_a, exp_a, 100, channel="3ri", spc=False, threeRIInd="04", messageCategory="02")
         print(f"  3ds: 3RI (card verification, merchant-initiated, non-payment) -> ARes {ar.get('transStatus')} {ar.get('transStatusReason', '')} ECI {ar.get('eci')} {'' if code == 200 else ar}")
