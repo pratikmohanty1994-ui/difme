@@ -330,6 +330,12 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
   /** Awards since the last look (at most AWARDS_PER_DAY a day), budgets back as return windows close, the tier. */
   function advancePartner() {
     for (const m of partner.mandates) {
+      // Sample: the partner approves the card mandate one step after asking (the real one waits for their passkey).
+      if (m.status === "AWAITING_CARD" && now() >= m.createdAtMs + STEP_MS) {
+        m.status = "ACTIVE";
+        m.cardApproval = undefined;
+        partner.activity.unshift({ atMs: m.createdAtMs + STEP_MS, text: `Mandate #${m.mandateId} live: card mandate approved` });
+      }
       for (const f of m.inflight) if (f.releaseAtMs <= now()) {
         m.budgetLeftMinor += f.aMinor;
         partner.verifiedDeliveries++;
@@ -375,6 +381,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     mandateId: m.mandateId, card: m.card, status: m.status, budgetTotalMinor: m.budgetTotalMinor, budgetLeftMinor: m.budgetLeftMinor,
     maxPerOrderMinor: m.maxPerOrderMinor, minYieldPct: m.minYieldPct, depositMinor: m.depositMinor, awards: m.awards, yieldEarnedMinor: m.yieldEarnedMinor,
     ageDays: m.ageDays, validityDays: m.validityDays, yieldByDay: Object.fromEntries(Object.entries(m.yieldByDay).filter(([d]) => d >= from)),
+    ...(m.cardApproval && { cardApproval: { ...m.cardApproval } }),
   });
   const partnerView = (): Partner => {
     advancePartner();
@@ -691,9 +698,10 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       const problems: string[] = [];
       if (!card) problems.push("A card you've added");
       if (!Number.isSafeInteger(m.limitMinor) || m.limitMinor < r(1000) || m.limitMinor > r(10_00_000)) problems.push("Budget: ₹1,000 to ₹10,00,000");
-      if (!Number.isSafeInteger(m.maxPerOrderMinor) || m.maxPerOrderMinor < r(500) || m.maxPerOrderMinor > m.limitMinor) problems.push("Per order: ₹500 up to the budget");
-      if (!(m.minYieldPct >= 0.5 && m.minYieldPct <= 20)) problems.push("Minimum yield: 0.5% to 20%");
-      if (!Number.isInteger(m.validityDays) || m.validityDays < 1 || m.validityDays > 365) problems.push("Valid for 1 to 365 days");
+      if (!Number.isSafeInteger(m.maxPerOrderMinor) || m.maxPerOrderMinor < r(500) || m.maxPerOrderMinor > Math.min(m.limitMinor, r(25_000))) problems.push("Per order: ₹500 up to the budget and ₹25,000");
+      if (!(m.minYieldPct >= 2 && m.minYieldPct <= 20)) problems.push("Minimum yield: 2% to 20%");
+      if (!Number.isInteger(m.validityDays) || m.validityDays < 1 || m.validityDays > 7) problems.push("Valid for 1 to 7 days");
+      if (partner.mandates.some((x) => x.status !== "REVOKED")) throw new ApiError(409, "You already have a live mandate. Revoke it first.");
       if (m.customRules) {
         const c = decide(m.customRules, { amount: 1, yieldPct: 1, merchant: "", category: "", city: "" });
         if (!c.ok) problems.push(...(c.problems ?? []));
@@ -701,13 +709,14 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       if (problems.length || !card) throw new ApiError(422, "Please check: " + problems.join(", ") + ".", problems);
       const at = now();
       const mandate: PartnerMandate = {
-        mandateId: 901 + partner.mandates.length, card, status: "ACTIVE", budgetTotalMinor: m.limitMinor, budgetLeftMinor: m.limitMinor,
+        mandateId: 901 + partner.mandates.length, card, status: "AWAITING_CARD", budgetTotalMinor: m.limitMinor, budgetLeftMinor: m.limitMinor,
         maxPerOrderMinor: m.maxPerOrderMinor, minYieldPct: m.minYieldPct, depositMinor: Math.ceil((m.limitMinor * DEPOSIT_BPS) / 10_000), awards: 0,
         yieldEarnedMinor: 0, ageDays: 0, validityDays: m.validityDays, yieldByDay: {},
-        createdAtMs: at, nextAwardAtMs: at + AWARD_MS, inflight: [], perDay: {}, seq: 0, rules: m.customRules && copy(m.customRules),
+        cardApproval: { url: "sample:card-mandate", expiresAtMs: at + 15 * 60_000 },
+        createdAtMs: at, nextAwardAtMs: at + STEP_MS + AWARD_MS, inflight: [], perDay: {}, seq: 0, rules: m.customRules && copy(m.customRules),
       };
       partner.mandates.unshift(mandate);
-      partner.activity.unshift({ atMs: at, text: `Mandate #${mandate.mandateId} live: ${rupees(m.limitMinor)} on your ${card.bank} card` });
+      partner.activity.unshift({ atMs: at, text: `Mandate #${mandate.mandateId}: ${rupees(m.limitMinor)} on your ${card.bank} card, waiting for your approval on the card` });
       return copy(mandateView(mandate, istDay(at - 29 * DAY)));
     },
     async setMandateStatus(mid, status) {
@@ -715,6 +724,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       advancePartner();
       const m = findMandate(mid);
       if (m.status === "REVOKED") throw new ApiError(409, "That mandate has been revoked.");
+      if (m.status === "AWAITING_CARD" && status !== "REVOKED") throw new ApiError(409, "Approve the card mandate first, or revoke this one.");
       if (status === "ACTIVE" && m.status === "PAUSED") m.nextAwardAtMs = now() + AWARD_MS;
       m.status = status;
       partner.activity.unshift({ atMs: now(), text: `Mandate #${mid} ${status === "ACTIVE" ? "resumed" : status === "PAUSED" ? "paused" : "revoked"}` });

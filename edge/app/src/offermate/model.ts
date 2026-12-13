@@ -336,7 +336,8 @@ export interface MandateIn {
 export interface Mandate {
   mandateId: number;
   card: CardRef;
-  status: "ACTIVE" | "PAUSED" | "REVOKED";
+  /** AWAITING_CARD until the partner approves the card mandate their agent asked for (passkey, on the card's page). */
+  status: "AWAITING_CARD" | "ACTIVE" | "PAUSED" | "REVOKED";
   budgetTotalMinor: number;
   budgetLeftMinor: number;
   maxPerOrderMinor: number;
@@ -349,6 +350,8 @@ export interface Mandate {
   validityDays: number;
   /** Net yield per IST day (yyyy-MM-dd → paise), last 30 days. */
   yieldByDay: Record<string, number>;
+  /** While AWAITING_CARD: the page where the partner approves the card mandate, and when that request lapses. */
+  cardApproval?: { url: string; expiresAtMs: number };
 }
 
 /** The partner's standing at the exchange and what their agent has done. */
@@ -357,7 +360,8 @@ export interface Partner {
   kyc: { verified: boolean; claims: string[] };
   nodeRef?: number;
   tier: "COLD_START" | "ESTABLISHED";
-  reputation: number | null;
+  /** Absent until the partner has verified deliveries. */
+  reputation?: number | null;
   verifiedDeliveries: number;
   mandates: Mandate[];
   activity: { atMs: number; text: string; yieldMinor?: number }[];

@@ -48,13 +48,21 @@ async function addCard() {
   else if (done === false) app.toast("Finish adding the card on the page that opened, then come back.");
 }
 
+/** The partner, not the agent, approves the card mandate: on the card's own page, with their passkey. */
+async function approveOnCard(m: Mandate) {
+  const url = m.cardApproval?.url;
+  if (!url) return;
+  if (url.startsWith("sample:")) app.toast("Sample: the card's page would ask for your passkey here.");
+  else await run(() => app.device.open(url));
+}
+
 async function setStatus(m: Mandate, status: Mandate["status"]) {
   if (await run(() => app.api.setMandateStatus(m.mandateId, status))) await run(load);
 }
 
 function created() {
   making.value = false;
-  app.toast("Your agent is live: it bids on orders inside your mandate.");
+  app.toast("Approve the card mandate on your card's page. Your agent starts bidding once you have.");
   void run(load);
 }
 
@@ -77,7 +85,9 @@ const chart = computed(() => {
   return days.map((d) => ({ d, v: by[d] ?? 0, h: { height: `${Math.max(4, Math.round(((by[d] ?? 0) / max) * BAR_PX))}px` }, label: d.slice(8) }));
 });
 const share = (m: Mandate) => ({ width: `${Math.round((m.budgetLeftMinor / m.budgetTotalMinor) * 100)}%` });
-const STATUS: Record<Mandate["status"], [string, string]> = { ACTIVE: ["Bidding", "good"], PAUSED: ["Paused", "warn"], REVOKED: ["Ended", ""] };
+const STATUS: Record<Mandate["status"], [string, string]> = {
+  AWAITING_CARD: ["Approve on your card", "warn"], ACTIVE: ["Bidding", "good"], PAUSED: ["Paused", "warn"], REVOKED: ["Ended", ""],
+};
 </script>
 
 <template>
@@ -136,7 +146,7 @@ const STATUS: Record<Mandate["status"], [string, string]> = { ACTIVE: ["Bidding"
         <div class="om-grid3 mt-14">
           <div class="om-stat"><span class="v">{{ totals.awards }}</span><span class="k">orders won</span></div>
           <div class="om-stat"><span class="v">{{ partner.verifiedDeliveries }}</span><span class="k">delivered</span></div>
-          <div class="om-stat"><span class="v">{{ partner.reputation === null ? "—" : partner.reputation.toFixed(2) }}</span><span class="k">reputation</span></div>
+          <div class="om-stat"><span class="v">{{ partner.reputation == null ? "—" : partner.reputation.toFixed(2) }}</span><span class="k">reputation</span></div>
         </div>
       </div>
 
@@ -170,7 +180,8 @@ const STATUS: Record<Mandate["status"], [string, string]> = { ACTIVE: ["Bidding"
               <div class="om-stat"><span class="v u-f18">{{ m.minYieldPct }}%</span><span class="k">least yield</span></div>
             </div>
             <div v-if="m.status !== 'REVOKED'" class="om-grid2 mt-14">
-              <button v-if="m.status === 'ACTIVE'" class="om-btn small alt" type="button" :disabled="busy" @click="setStatus(m, 'PAUSED')"><Pause :size="16" />Pause</button>
+              <button v-if="m.status === 'AWAITING_CARD'" class="om-btn small" type="button" :disabled="busy" @click="approveOnCard(m)"><CreditCard :size="16" />Approve on card</button>
+              <button v-else-if="m.status === 'ACTIVE'" class="om-btn small alt" type="button" :disabled="busy" @click="setStatus(m, 'PAUSED')"><Pause :size="16" />Pause</button>
               <button v-else class="om-btn small alt" type="button" :disabled="busy" @click="setStatus(m, 'ACTIVE')"><Play :size="16" />Resume</button>
               <button class="om-btn small danger" type="button" :disabled="busy" @click="setStatus(m, 'REVOKED')"><XCircle :size="16" />Revoke</button>
             </div>

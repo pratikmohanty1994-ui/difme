@@ -15,27 +15,29 @@ const app = useApp();
 const { busy, error, run } = useAction();
 
 const DEPOSIT_PCT = 5;
-const YIELDS = [1, 1.5, 2, 3];
-const DAYS = [30, 90, 180];
+// The pack's mandate rules (FR-01): at least 2 % yield, 1 to 7 days, at most ₹25,000 an order.
+const YIELDS = [2, 3, 5, 8];
+const DAYS = [1, 3, 7];
+const MAX_PER_ORDER_MINOR = 25_000_00;
 const OPS: Op[] = ["<", "<=", ">", ">=", "="];
 const ACTIONS: [CustomAction, string][] = [["REJECT", "Skip"], ["FLAG", "Flag"], ["APPROVE", "Bid"]];
 
 const cards = ref<CardRef[] | null>(null);
 const cardRef = ref<string>();
 const budget = ref("1,00,000");
-const perOrder = ref("50,000");
-const minYield = ref(1.5);
-const days = ref(90);
+const perOrder = ref("25,000");
+const minYield = ref(2);
+const days = ref(7);
 const conds = ref<Condition[]>([]);
 const otherwise = ref<CustomAction>("APPROVE");
 const check = ref<RuleCheck | null>(null);
-const sample = reactive<RuleOrder>({ amount: 62_999, yieldPct: 1.4, merchant: "flipkart", category: "mobiles", city: "pune" });
+const sample = reactive<RuleOrder>({ amount: 23_999, yieldPct: 2.4, merchant: "flipkart", category: "mobiles", city: "pune" });
 
 const budgetMinor = computed(() => parseRupees(budget.value));
 const perOrderMinor = computed(() => parseRupees(perOrder.value));
 const deposit = computed(() => (budgetMinor.value ? Math.ceil((budgetMinor.value * DEPOSIT_PCT) / 100) : 0));
 const table = computed(() => (conds.value.length ? toTable(conds.value, otherwise.value) : null));
-const ok = computed(() => !!cardRef.value && !!budgetMinor.value && !!perOrderMinor.value && perOrderMinor.value <= budgetMinor.value && !(table.value && "problems" in table.value));
+const ok = computed(() => !!cardRef.value && !!budgetMinor.value && !!perOrderMinor.value && perOrderMinor.value <= budgetMinor.value && perOrderMinor.value <= MAX_PER_ORDER_MINOR && !(table.value && "problems" in table.value));
 
 async function loadCards() {
   cards.value = await app.api.cards();
@@ -55,7 +57,7 @@ async function addCard() {
 }
 
 function addRule() {
-  conds.value.push({ key: "amount", op: ">", value: "50000", action: "REJECT" });
+  conds.value.push({ key: "amount", op: ">", value: "20000", action: "REJECT" });
   check.value = null;
 }
 
@@ -94,7 +96,7 @@ async function create() {
         <input id="om-m-budget" v-model="budget" class="om-input" inputmode="decimal" autocomplete="off" />
       </div>
       <div class="om-field">
-        <label for="om-m-order">Per order, at most (₹)</label>
+        <label for="om-m-order">Per order, at most (₹25,000)</label>
         <input id="om-m-order" v-model="perOrder" class="om-input" inputmode="decimal" autocomplete="off" />
       </div>
     </div>
@@ -104,7 +106,7 @@ async function create() {
     </div>
     <p class="om-label mb-6">Valid for</p>
     <div class="om-seg" role="tablist" aria-label="Valid for">
-      <button v-for="d in DAYS" :key="d" type="button" role="tab" :aria-selected="days === d" @click="days = d">{{ d }} days</button>
+      <button v-for="d in DAYS" :key="d" type="button" role="tab" :aria-selected="days === d" @click="days = d">{{ d }} {{ d === 1 ? "day" : "days" }}</button>
     </div>
     <div class="om-card tint mb-16">
       <div class="om-kv pt-0"><span>Deposit held in escrow ({{ DEPOSIT_PCT }}%)</span><b>{{ rupees(deposit) }}</b></div>

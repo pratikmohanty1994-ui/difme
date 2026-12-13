@@ -139,14 +139,19 @@ describe("OfferMate", () => {
     expect(sheet().textContent).toContain("Deposit held in escrow (5%)");
     expect(sheet().textContent).toContain("₹5,000");
     await click("Add a rule", sheet());
-    expect(sheet().textContent).toContain("Skip when the order amount is above ₹50000");
+    expect(sheet().textContent).toContain("Skip when the order amount is above ₹20000");
     await click("Check my rules", sheet());
     expect(sheet().textContent).toContain("Skipped by rule 1");
     await click("Start the mandate", sheet());
     expect(body().textContent).toContain("Yield won");
     expect(body().textContent).toContain("Mandate #901");
-    await click("Pause");
-    expect(body().textContent).toContain("Paused");
+    // The agent asked for the card mandate; the partner approves it on the card's page, never the agent.
+    expect(body().textContent).toContain("Approve on your card");
+    expect(body().textContent).not.toContain("Pause");
+    await click("Approve on card");
+    expect(body().textContent).toContain("the card's page would ask for your passkey");
+    await click("Revoke");
+    expect(body().textContent).toContain("Ended");
   });
 
   it("can't approve or sign in a browser without the app", async () => {

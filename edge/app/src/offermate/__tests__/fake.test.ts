@@ -190,7 +190,7 @@ describe("the sample service", () => {
     await api.enrolCard();
     await api.enrolCard();
     const hdfc = (await api.cards()).find((x) => x.bank === "HDFC Bank")!;
-    const terms = { cardRef: hdfc.ref, limitMinor: 3_00_000_00, maxPerOrderMinor: 80_000_00, minYieldPct: 1, validityDays: 90 };
+    const terms = { cardRef: hdfc.ref, limitMinor: 3_00_000_00, maxPerOrderMinor: 25_000_00, minYieldPct: 2, validityDays: 7 };
     await expect(api.createMandate(terms)).rejects.toMatchObject({ status: 403 });
     const k = await api.startKyc();
     expect(k.link).toMatch(/^openid4vp:\/\//);
@@ -200,7 +200,14 @@ describe("the sample service", () => {
 
     const skipFlipkart = { fields: [], rules: [{ tests: { merchant: '"flipkart"' }, action: "REJECT" as const, message: "no Flipkart" }], defaultAction: "APPROVE" as const };
     const m = await api.createMandate({ ...terms, customRules: skipFlipkart });
-    expect(m).toMatchObject({ status: "ACTIVE", depositMinor: 15_000_00, budgetLeftMinor: 3_00_000_00 });
+    expect(m).toMatchObject({ status: "AWAITING_CARD", depositMinor: 15_000_00, budgetLeftMinor: 3_00_000_00, cardApproval: { url: "sample:card-mandate" } });
+    // The agent asked for the card mandate; only the partner approves it, and nothing else may happen until then.
+    await expect(api.setMandateStatus(m.mandateId, "ACTIVE")).rejects.toMatchObject({ status: 409 });
+    await expect(api.createMandate(terms)).rejects.toMatchObject({ status: 409 }); // one live mandate
+    c.tick(STEP_MS);
+    const live = (await api.partner()).mandates[0];
+    expect(live.status).toBe("ACTIVE");
+    expect(live.cardApproval).toBeUndefined();
     c.tick(AWARD_MS * 20);
     let now = (await api.partner()).mandates[0];
     expect(now.awards).toBeGreaterThan(0);
