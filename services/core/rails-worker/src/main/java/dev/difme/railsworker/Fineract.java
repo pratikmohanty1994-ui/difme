@@ -25,7 +25,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * own. Money moves as account transfers carrying an {@code Idempotency-Key}: a retried posting is answered from
  * Fineract's record of the first one, never booked twice.
  */
-public final class Fineract implements CustomerBank.Cbs {
+public final class Fineract implements CustomerBank.Cbs, Delegation.Ledger {
     /** The payer's account can't cover the amount (Fineract domain rule); retrying won't help. */
     public static final class Insufficient extends RuntimeException {
         public Insufficient(String m) { super(m); }
@@ -199,6 +199,54 @@ public final class Fineract implements CustomerBank.Cbs {
         return r.path("resourceIdentifier").asLong(r.path("resourceId").asLong());
     }
 
+    // ── task holds: the bank app's delegated tasks (ADR-038 B7) ─────────────────────────────────────────────────────
+
+    /** Holds on customers' savings for delegated tasks: rows of the multi-row client datatable (provisioning Job). */
+    static final String TASK_HOLDS = "difme_task_hold";
+
+    /** Blocks {@code amountMinor} on the savings account (Fineract holdAmount); answers the hold transaction id. */
+    @Override
+    public long holdAmount(long accountId, long amountMinor, String reason) {
+        ObjectNode b = dated();
+        b.put("transactionDate", today()).put("transactionAmount", toMajor(amountMinor)).put("reasonForBlock", reason);
+        return post("api/v1/savingsaccounts/" + accountId + "/transactions?command=holdAmount", b, null).path("resourceId").asLong();
+    }
+
+    @Override
+    public void releaseAmount(long accountId, long holdTxnId) {
+        post("api/v1/savingsaccounts/" + accountId + "/transactions/" + holdTxnId + "?command=releaseAmount", JSON.createObjectNode(), null);
+    }
+
+    @Override
+    public JsonNode taskHolds(long clientId) {
+        JsonNode rows = get("api/v1/datatables/" + TASK_HOLDS + "/" + clientId);
+        return rows == null ? JSON.createArrayNode() : rows;
+    }
+
+    /** Every row in {@code state}, across customers (the sweep). */
+    @Override
+    public JsonNode taskHoldsIn(String state) {
+        JsonNode rows = get("api/v1/datatables/" + TASK_HOLDS + "/query?columnFilter=state&valueFilter=" + enc(state)
+                + "&resultColumns=id,client_id,task_id,account_id,hold_txn,amount_minor,state");
+        return rows == null ? JSON.createArrayNode() : rows;
+    }
+
+    @Override
+    public long addTaskHold(long clientId, String taskId, long accountId, long holdTxn, long amountMinor) {
+        ObjectNode b = JSON.createObjectNode();
+        b.put("task_id", taskId).put("account_id", Long.toString(accountId)).put("hold_txn", Long.toString(holdTxn))
+                .put("amount_minor", Long.toString(amountMinor)).put("state", "OPEN").put("locale", "en");
+        JsonNode r = post("api/v1/datatables/" + TASK_HOLDS + "/" + clientId, b, null);
+        return r.path("resourceIdentifier").asLong(r.path("resourceId").asLong());
+    }
+
+    @Override
+    public void setTaskHoldState(long clientId, long rowId, String state) {
+        ObjectNode b = JSON.createObjectNode();
+        b.put("state", state).put("locale", "en");
+        put("api/v1/datatables/" + TASK_HOLDS + "/" + clientId + "/" + rowId, b);
+    }
+
     /** A transfer between two accounts already resolved (the facade checked ownership); idempotent by key. */
     @Override
     public long transfer(String idempotencyKey, Account f, Account t, long amountMinor, String note) {
@@ -277,6 +325,10 @@ public final class Fineract implements CustomerBank.Cbs {
         HttpRequest.Builder b = req(path).header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body.toString()));
         if (idempotencyKey != null) b.header("Idempotency-Key", idempotencyKey);
         return parse(send(b.build()));
+    }
+
+    private JsonNode put(String path, ObjectNode body) {
+        return parse(send(req(path).header("Content-Type", "application/json").PUT(HttpRequest.BodyPublishers.ofString(body.toString())).build()));
     }
 
     private HttpRequest.Builder req(String path) {

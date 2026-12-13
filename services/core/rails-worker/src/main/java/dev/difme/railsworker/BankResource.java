@@ -31,10 +31,28 @@ public class BankResource {
     @ConfigProperty(name = "difme.railsworker.bank.client-secret") java.util.Optional<String> clientSecret;
     @ConfigProperty(name = "difme.railsworker.bank.max-payee-limit-minor", defaultValue = "10000000") long maxPayeeLimit;
 
+    // ADR-038 B7: the bank app's delegation to the task exchange (Delegation); on only where the ome profile runs
+    @ConfigProperty(name = "difme.railsworker.delegation.enabled", defaultValue = "false") boolean delegationEnabled;
+    @ConfigProperty(name = "difme.railsworker.delegation.spec-compiler-url", defaultValue = "http://spec-compiler.core-platform.svc:8096") String specCompilerUrl;
+    @ConfigProperty(name = "difme.railsworker.delegation.exchange-url", defaultValue = "http://exchange-svc.core-platform.svc:8089") String exchangeUrl;
+    @ConfigProperty(name = "difme.railsworker.delegation.mandates-url", defaultValue = "http://vc-mandate-svc.vc.svc:8095") String mandatesUrl;
+    /** The bank's account that receives what customers pay providers, and pays slashed bonds back. */
+    @ConfigProperty(name = "difme.railsworker.delegation.escrow-account", defaultValue = "DIFME task escrow") String escrowAccount;
+    @ConfigProperty(name = "difme.railsworker.delegation.sweep-seconds", defaultValue = "60") long sweepSeconds;
+    // the account-opening worker's identity: only it may open the bank's escrow account
+    @ConfigProperty(name = "difme.railsworker.fineract.client-id") java.util.Optional<String> workerClientId;
+    @ConfigProperty(name = "difme.railsworker.fineract.client-secret") java.util.Optional<String> workerClientSecret;
+
     private volatile CustomerBank bank;
+    private volatile Fineract cbs;
+    private volatile Delegation delegation;
+    private java.util.concurrent.ScheduledExecutorService sweeper;
 
     /** For tests: a facade over a given CBS. */
     void use(CustomerBank b) { this.bank = b; }
+
+    /** For tests: a delegation over given ports. */
+    void use(Delegation d) { this.delegation = d; }
 
     private CustomerBank bank() {
         CustomerBank b = bank;
@@ -44,10 +62,133 @@ public class BankResource {
                 // its own Fineract identity (user customer-bank), not the account-opening worker's
                 String url = fineractUrl.filter(u -> !u.isBlank()).orElse(null);
                 if (url == null || clientId.filter(c -> !c.isBlank()).isEmpty()) return null;
-                bank = new CustomerBank(new Fineract(url, Fineract.clientCredentials(tokenUrl.orElseThrow(), clientId.orElseThrow(),
-                        clientSecret.orElseThrow()), "default"), maxPayeeLimit, Clock.systemUTC());
+                cbs = new Fineract(url, Fineract.clientCredentials(tokenUrl.orElseThrow(), clientId.orElseThrow(), clientSecret.orElseThrow()), "default");
+                bank = new CustomerBank(cbs, maxPayeeLimit, Clock.systemUTC());
             }
             return bank;
+        }
+    }
+
+    private Delegation delegation() {
+        Delegation d = delegation;
+        if (d != null || !delegationEnabled) return d;
+        synchronized (this) {
+            if (delegation == null && bank() != null && cbs != null && workerClientId.filter(c -> !c.isBlank()).isPresent()) {
+                Fineract worker = new Fineract(fineractUrl.orElseThrow(), Fineract.clientCredentials(tokenUrl.orElseThrow(),
+                        workerClientId.orElseThrow(), workerClientSecret.orElseThrow()), "default");
+                delegation = new Delegation(bank, cbs, new MeshPlatform(), new Delegation.Config(specCompilerUrl, exchangeUrl, mandatesUrl),
+                        () -> worker.account(escrowAccount));
+            }
+            return delegation;
+        }
+    }
+
+    /** Settles every ended task's hold, whether or not its customer opens the app again. */
+    void onStart(@jakarta.enterprise.event.Observes io.quarkus.runtime.StartupEvent e) {
+        if (!delegationEnabled || sweepSeconds <= 0) return;
+        sweeper = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "task-hold-sweep");
+            t.setDaemon(true);
+            return t;
+        });
+        sweeper.scheduleWithFixedDelay(() -> {
+            try {
+                Delegation d = delegation();
+                if (d != null) d.sweep();
+            } catch (RuntimeException ex) {
+                org.jboss.logging.Logger.getLogger(BankResource.class).warnf("task hold sweep: %s", ex.getMessage());
+            }
+        }, sweepSeconds, sweepSeconds, java.util.concurrent.TimeUnit.SECONDS);
+    }
+
+    /** Plain HTTP inside the mesh: the mesh adds mTLS and the workload identity the platform checks. */
+    static final class MeshPlatform implements Delegation.Platform {
+        private final java.net.http.HttpClient http = java.net.http.HttpClient.newBuilder().connectTimeout(java.time.Duration.ofSeconds(5)).build();
+
+        @Override
+        public Delegation.Reply call(String method, String url, String body, String idempotencyKey) {
+            var b = java.net.http.HttpRequest.newBuilder(java.net.URI.create(url)).timeout(java.time.Duration.ofSeconds(30))
+                    .header("Accept", "application/json")
+                    .method(method, body == null ? java.net.http.HttpRequest.BodyPublishers.noBody() : java.net.http.HttpRequest.BodyPublishers.ofString(body));
+            if (body != null) b.header("Content-Type", "application/json");
+            if (idempotencyKey != null) b.header("Idempotency-Key", idempotencyKey);
+            try {
+                var r = http.send(b.build(), java.net.http.HttpResponse.BodyHandlers.ofString());
+                return new Delegation.Reply(r.statusCode(), r.body());
+            } catch (java.io.IOException ex) {
+                return new Delegation.Reply(503, "{\"title\":\"unreachable: " + ex.getClass().getSimpleName() + "\"}");
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                return new Delegation.Reply(503, "{\"title\":\"interrupted\"}");
+            }
+        }
+    }
+
+    // ---- delegation (ADR-038 B7) ---------------------------------------------------------------------------------------
+
+    @POST @Path("/delegation/keys") @Consumes(MediaType.APPLICATION_JSON)
+    public Response delegationKey(@HeaderParam("X-Difme-Account") String account, @HeaderParam("Idempotency-Key") String key,
+                                  com.fasterxml.jackson.databind.JsonNode body) {
+        return delegate(account, d -> d.registerKey(account, key, body == null ? null : body.get("jwk")), 201);
+    }
+
+    @GET @Path("/delegation/templates")
+    public Response delegationTemplates(@HeaderParam("X-Difme-Account") String account) {
+        return delegate(account, d -> d.templates(account), 200);
+    }
+
+    @POST @Path("/delegation/intents") @Consumes(MediaType.APPLICATION_JSON)
+    public Response delegationIntent(@HeaderParam("X-Difme-Account") String account, com.fasterxml.jackson.databind.JsonNode body) {
+        return delegate(account, d -> d.intent(account, body), 200);
+    }
+
+    @POST @Path("/delegation/tasks") @Consumes(MediaType.APPLICATION_JSON)
+    public Response delegationOpen(@HeaderParam("X-Difme-Account") String account, @HeaderParam("Idempotency-Key") String key,
+                                   com.fasterxml.jackson.databind.JsonNode body) {
+        return delegate(account, d -> d.open(account, key, body == null ? null : body.path("jws").asText(null)), 201);
+    }
+
+    @GET @Path("/delegation/tasks/{id}")
+    public Response delegationTask(@HeaderParam("X-Difme-Account") String account, @PathParam("id") String id) {
+        return delegate(account, d -> d.task(account, id), 200);
+    }
+
+    @POST @Path("/delegation/tasks/{id}/award")
+    public Response delegationAward(@HeaderParam("X-Difme-Account") String account, @HeaderParam("Idempotency-Key") String key, @PathParam("id") String id) {
+        return delegate(account, d -> d.award(account, key, id), 200);
+    }
+
+    @POST @Path("/delegation/tasks/{id}/fund") @Consumes(MediaType.APPLICATION_JSON)
+    public Response delegationFund(@HeaderParam("X-Difme-Account") String account, @HeaderParam("Idempotency-Key") String key, @PathParam("id") String id,
+                                   com.fasterxml.jackson.databind.JsonNode b) {
+        if (b == null || !b.path("from_account_id").canConvertToLong() || !b.path("expected_max_fee_minor").canConvertToLong()
+                || !b.path("expected_spec_digest").isTextual() || !b.path("provider").isTextual())
+            return error(400, "invalid_request", "from_account_id, expected_max_fee_minor, expected_spec_digest and provider are required");
+        return delegate(account, d -> d.fund(account, key, id, b.path("from_account_id").asLong(), b.path("expected_max_fee_minor").asLong(),
+                b.path("expected_spec_digest").asText(), b.path("provider").asText()), 200);
+    }
+
+    @POST @Path("/delegation/tasks/{id}/refund")
+    public Response delegationRefund(@HeaderParam("X-Difme-Account") String account, @HeaderParam("Idempotency-Key") String key, @PathParam("id") String id) {
+        return delegate(account, d -> d.refund(account, key, id), 200);
+    }
+
+    private Response delegate(String account, java.util.function.Function<Delegation, Object> f, int okStatus) {
+        if (account == null || account.isBlank()) return error(401, "unauthenticated", "sign in through the bank app");
+        Delegation d = delegation();
+        if (d == null) return error(503, "unavailable", "delegation is not enabled here");
+        try {
+            return Response.status(okStatus).entity(f.apply(d)).build();
+        } catch (Delegation.Failed e) {
+            return error(e.status, e.status == 404 ? "not_found" : e.status >= 500 ? "unavailable" : "refused", e.getMessage());
+        } catch (CustomerBank.NotFound e) {
+            return error(404, "not_found", e.getMessage());
+        } catch (Fineract.Rejected e) {
+            return error(400, "invalid_request", e.getMessage());
+        } catch (Fineract.Insufficient e) {
+            return error(422, "refused", e.getMessage());
+        } catch (IllegalStateException e) {
+            return error(503, "unavailable", "core banking is unavailable; try again");
         }
     }
 
