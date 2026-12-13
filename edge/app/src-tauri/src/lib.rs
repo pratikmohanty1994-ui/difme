@@ -648,8 +648,9 @@ pub fn run() {
             let handle = app.handle().clone();
             app.manage(SignInLink::default());
             app.deep_link().on_open_url(move |event| {
+                let urls = event.urls();
                 // a sign-in redirect (mobile): to the attempt waiting for it, which checks it is its own
-                for url in event.urls().iter().filter(|u| u.as_str().starts_with(signin::OFFERMATE_REDIRECT)) {
+                for url in urls.iter().filter(|u| u.as_str().starts_with(signin::OFFERMATE_REDIRECT)) {
                     if let Some(w) = handle.try_state::<SignInLink>()
                         && let Ok(mut w) = w.0.lock()
                         && let Some(tx) = w.take()
@@ -657,7 +658,7 @@ pub fn run() {
                         let _ = tx.send(url.to_string());
                     }
                 }
-                for link in event.urls().iter().filter_map(|u| offer_link(u.as_str())) {
+                for link in urls.iter().filter_map(|u| offer_link(u.as_str())) {
                     if let Some(l) = handle.try_state::<LaunchLink>()
                         && let Ok(mut l) = l.0.lock()
                     {
