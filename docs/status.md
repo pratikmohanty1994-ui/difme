@@ -326,7 +326,7 @@ thresholds and the other open questions in `owner-decisions.md`.
 - Branch `wip-formio-oss` (not merged), formio made open source only (owner chose "shim it out"):
   - an MIT stand-in for the proprietary `@formio/feature-flags` (in `vendor/formio/server/shims/`);
   - `@formio/vm` (OSL-3.0) and `@formio/nextgen` (ISC) declared;
-  - `ckeditor5` overridden from the commercial 47.x "LTS Edition" to the GPL-2.0-or-later 49.1.0 line;
+  - `ckeditor5` replaced by an MIT stand-in that refuses to load; rich-text fields use Quill (BSD-3-Clause), owner 2026-12-13;
   - a lockfile plus `npm ci`.
   - A full licence scan of the 577 production packages came back clean.
   - Also on this branch: the `canary-gates` no-traffic fix (merged from `wip-canary-nodata`) and better not-ready diagnostics in `ci/verify-profile.sh`.

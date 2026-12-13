@@ -385,8 +385,8 @@ export class Formio {
           return false;
         }
         if (component.type === 'textarea') {
-          // A textarea with `wysiwyg` set and no explicit `editor` defaults to CKEditor at render time.
-          const editor = component.editor || (component.wysiwyg ? 'ckeditor' : '');
+          // A textarea with `wysiwyg` set and no explicit `editor` defaults to Quill at render time (DIFME: no CKEditor).
+          const editor = component.editor || (component.wysiwyg ? 'quill' : '');
           if (['quill', 'ckeditor'].includes(editor)) {
             return true;
           }

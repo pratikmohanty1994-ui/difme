@@ -149,7 +149,7 @@ the session branch; nothing runs on the owner's PC.
 | C4 | Fineract demo user `interopUser` (super user) | **Owner yes/no**, then delete/disable in the bootstrap job |
 | D1–D5 | PH-EE + Mojaloop manifests, Spring Boot 3 / Camel 4 / Java 25 upgrade, switch the exchange and delete the interim hub, known gaps, exchange rails wiring | **Pending** |
 | E1 | Temporal vs Fluxnova | **Owner** |
-| E2 | CKEditor GPL badge vs Quill | **Owner** |
+| E2 | CKEditor GPL badge vs Quill | **Done** 2026-12-13: Quill; CKEditor removed |
 | E3 | WTFPL `dom-set`, `spark-md5` | **Owner** |
 | E4 | Hyperswitch runner vs features | **Resolved** by B3 |
 | E5 | Testing Toolkit reports on FerretDB | **Noted** (only if reports are kept) |

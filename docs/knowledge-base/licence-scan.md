@@ -15,7 +15,7 @@ licences in `ci/licence-reviewed.json`). Package results below; findings outside
 | Terraform (BSL since 1.6) | Not used (`infra/` does not exist). Cloud scenarios, when built, use **OpenTofu** (MPL-2.0) |
 | Semgrep | OSS engine (LGPL-2.1) with DIFME's own rules only (`policies/semgrep`); no registry rules (their licence is not OSI) |
 | dbt | dbt-core (Apache-2.0), not the ELv2 dbt Fusion engine |
-| CKEditor 5 (via Form.io) | GPL-2.0-or-later (dual with commercial): allowed. **Owner question**: in GPL mode it shows a "Powered by CKEditor" badge (removable under the GPL, but close to the no-attribution-display rule); Form.io can use Quill (BSD-3) instead |
+| CKEditor 5 (via Form.io) | **Removed** (owner 2026-12-13: Quill instead). It was GPL-2.0-or-later with a "Powered by CKEditor" badge in GPL mode. Now `ckeditor5` resolves to an MIT stand-in that refuses to load (`vendor/formio/server/shims/ckeditor5`), the Form.io image deletes the CKEditor chunk bundled in `@formio/nextgen` and fails the build if any CKEditor code remains, and the renderer patch `vendor/patches/formio-js/0001` opens rich-text fields in Quill (BSD-3-Clause) |
 | WTFPL: `dom-set`, `spark-md5` (Form.io) | Free (FSF), not OSI-approved: listed for the owner |
 | `ring` 0.16.20 (ISC + OpenSSL licence) | Only in Hyperswitch's test harness, not in the router image (router uses ring 0.17, Apache-2.0 AND ISC) |
 | Public domain / CC0 (reactive-streams, aopalliance, xz, LatencyUtils, tiny-keccak, notify, string-hash), CDLA-Permissive-2.0 (Mozilla CA roots), CC-BY-3.0 (SPDX id list) | Free; not OSI licences because they are dedications or data licences |

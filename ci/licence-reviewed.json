@@ -1,8 +1,7 @@
 {
   "_comment": "Licences checked by hand (2026-11-21) for packages whose metadata declares none or declares it in prose. name: package name or prefix (ending in *); licence: SPDX; why: how it was checked. Applied by ci/licence-scan.py.",
   "reviewed": [
-    {"name": "@ckeditor/*", "licence": "GPL-2.0-or-later", "why": "LICENSE.md: dual GPL-2.0-or-later or commercial; DIFME uses it under the GPL (via Form.io). See owner question on the GPL-mode badge."},
-    {"name": "ckeditor5", "licence": "GPL-2.0-or-later", "why": "as @ckeditor/*"},
+    {"name": "union", "licence": "MIT", "why": "LICENSE file is the MIT text; package.json declares none (dependency of http-server in ci/browser)"},
     {"name": "camel-*", "licence": "Apache-2.0", "why": "Apache Camel Spring Boot starters (Apache Software Foundation)"},
     {"name": "camel-spring-boot-starter*", "licence": "Apache-2.0", "why": "Apache Camel"},
     {"name": "spring-boot-jarmode-*", "licence": "Apache-2.0", "why": "Spring Boot"},

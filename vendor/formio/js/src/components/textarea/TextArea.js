@@ -43,6 +43,12 @@ export default class TextAreaComponent extends TextFieldComponent {
 
     // Never submit on enter for text areas.
     this.options.submitOnEnter = false;
+
+    // DIFME: CKEditor is not used (its open-source licence is GPL with an attribution badge). A field set to
+    // CKEditor, or a rich-text field with no editor, opens in Quill (BSD-3-Clause) instead.
+    if (this.component.editor === 'ckeditor' || (this.component.wysiwyg && !this.component.editor)) {
+      this.component.editor = 'quill';
+    }
   }
 
   get defaultSchema() {
@@ -140,7 +146,7 @@ export default class TextAreaComponent extends TextFieldComponent {
     }
 
     if (this.component.wysiwyg && !this.component.editor) {
-      this.component.editor = 'ckeditor';
+      this.component.editor = 'quill';
     }
 
     let settings = _.isEmpty(this.component.wysiwyg)

@@ -1,0 +1,8 @@
+{
+  "name": "ckeditor5",
+  "version": "0.0.0-difme",
+  "description": "DIFME stand-in that keeps CKEditor 5 (GPL-2.0-or-later, attribution badge) out of the Form.io server. @formio/nextgen only loads it for a text area set to CKEditor, which DIFME's forms never use; the renderer opens such fields in Quill.",
+  "main": "index.js",
+  "license": "MIT",
+  "private": true
+}

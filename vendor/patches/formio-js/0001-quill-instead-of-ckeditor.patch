@@ -1,0 +1,90 @@
+DIFME: no CKEditor in the form renderer and builder (owner 2026-12-13: no licence issues of any kind).
+CKEditor 5 is GPL-2.0-or-later with a "Powered by CKEditor" badge in GPL mode. The builder no longer offers it,
+and a field set to CKEditor (or a rich-text field with no editor) opens in Quill (BSD-3-Clause).
+Upstream unit tests that exercise CKEditor (test/unit/TextArea.unit.js) no longer apply; DIFME CI does not run them.
+
+diff --git a/src/Embed.js b/src/Embed.js
+index 8a12403f..3dc55690 100644
+--- a/src/Embed.js
++++ b/src/Embed.js
+@@ -385,8 +385,8 @@ export class Formio {
+           return false;
+         }
+         if (component.type === 'textarea') {
+-          // A textarea with `wysiwyg` set and no explicit `editor` defaults to CKEditor at render time.
+-          const editor = component.editor || (component.wysiwyg ? 'ckeditor' : '');
++          // A textarea with `wysiwyg` set and no explicit `editor` defaults to Quill at render time (DIFME: no CKEditor).
++          const editor = component.editor || (component.wysiwyg ? 'quill' : '');
+           if (['quill', 'ckeditor'].includes(editor)) {
+             return true;
+           }
+diff --git a/src/components/content/Content.form.js b/src/components/content/Content.form.js
+index e0f0b963..d90e3a86 100644
+--- a/src/components/content/Content.form.js
++++ b/src/components/content/Content.form.js
+@@ -34,7 +34,7 @@ export default function (...extend) {
+     {
+       weight: 0,
+       type: 'textarea',
+-      editor: 'ckeditor',
++      editor: 'quill',
+       label: 'Content',
+       hideLabel: true,
+       input: true,
+diff --git a/src/components/textarea/TextArea.js b/src/components/textarea/TextArea.js
+index 6ebceee0..be7245da 100644
+--- a/src/components/textarea/TextArea.js
++++ b/src/components/textarea/TextArea.js
+@@ -43,6 +43,12 @@ export default class TextAreaComponent extends TextFieldComponent {
+ 
+     // Never submit on enter for text areas.
+     this.options.submitOnEnter = false;
++
++    // DIFME: CKEditor is not used (its open-source licence is GPL with an attribution badge). A field set to
++    // CKEditor, or a rich-text field with no editor, opens in Quill (BSD-3-Clause) instead.
++    if (this.component.editor === 'ckeditor' || (this.component.wysiwyg && !this.component.editor)) {
++      this.component.editor = 'quill';
++    }
+   }
+ 
+   get defaultSchema() {
+@@ -140,7 +146,7 @@ export default class TextAreaComponent extends TextFieldComponent {
+     }
+ 
+     if (this.component.wysiwyg && !this.component.editor) {
+-      this.component.editor = 'ckeditor';
++      this.component.editor = 'quill';
+     }
+ 
+     let settings = _.isEmpty(this.component.wysiwyg)
+diff --git a/src/components/textarea/editForm/TextArea.edit.display.js b/src/components/textarea/editForm/TextArea.edit.display.js
+index 55106db6..d9262e23 100644
+--- a/src/components/textarea/editForm/TextArea.edit.display.js
++++ b/src/components/textarea/editForm/TextArea.edit.display.js
+@@ -54,26 +54,11 @@ export default [
+       values: [
+         { label: 'None', value: '' },
+         { label: 'ACE', value: 'ace' },
+-        { label: 'CKEditor', value: 'ckeditor' },
+         { label: 'Quill', value: 'quill' },
+       ],
+     },
+     weight: 415,
+   },
+-  {
+-    key: 'quillInfo',
+-    weight: 415,
+-    type: 'htmlelement',
+-    tag: 'div',
+-    className: 'alert alert-info',
+-    content:
+-      '<i class="fa fa-info-circle" aria-hidden="true" style="margin-right: 0.5rem;"></i>Quill will be deprecated in an upcoming release. It is recommended to select another Editor.',
+-    conditional: {
+-      json: {
+-        '===': [{ var: 'data.editor' }, 'quill'],
+-      },
+-    },
+-  },
+   {
+     type: 'checkbox',
+     input: true,
