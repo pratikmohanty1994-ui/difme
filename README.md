@@ -13,7 +13,8 @@ To run end to end, DIFME simulates the whole payment universe with open-source s
 network, an acquirer, merchants, buying partners and a real-time switch. Each part is a separate entity with its own
 identity and keys, so any of them can later be replaced by a real company.
 
-📐 **Architecture:** [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) ·
+📐 **Architecture:** [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) (with sequence diagrams for each
+flow) · **Context:** [docs/architecture/context-diagram.md](docs/architecture/context-diagram.md) ·
 **Decisions:** [docs/architecture/decisions.md](docs/architecture/decisions.md) ·
 **Status:** [docs/architecture/adr-status.md](docs/architecture/adr-status.md) ·
 **Docs index:** [docs/README.md](docs/README.md)
@@ -81,8 +82,8 @@ profiles up on a throwaway cluster and runs the end-to-end checks in `ci/`. Day-
 | OME exchange | built; auctions, CLOB and live buy verified; clustered engine run pending |
 | Mandates and credentials | Phase 1.1–1.8 done (contracts, TLA+, mandate service, UIDAI sandbox, OVSE verifier, human-only eSign bridge, OpenID4VCI issuer, `vc` profile and checks; cluster run pending), 1.9 done (embedded holder wallet); Phase 2 next |
 | KYC paths (Temporal: full V-CIP, capped OTP e-KYC, remote EDD) and mutual funds (simulated order routing, RTA, KRA, NACH-style SIP over PH-EE A2A) | built (ADR-035); RBI figures not yet checked against the text |
-| Task market, verifier and front door | built (ADR-036…038): TaskSpec job machine, registries, verifier tiers 1–4 with EAT receipts and appraisal, `spec-compiler` (Z3/cvc5, proofs checked); bank app Ask and the `ome` cluster run open |
-| OfferMate (shopper's and buying partner's agents) | built (ADR-042): app (desktop, Android, web), `offermate-svc`, partner KYC and card mandates, edge sign-in, `offermate` profile, test-signed APK; cluster run open |
+| Task market, verifier and front door | built (ADR-036…038): TaskSpec job machine, registries, verifier tiers 1–4 with EAT receipts and appraisal, `spec-compiler` (Z3/cvc5, proofs checked), confidential evaluation behind one interface (local simulated TEE); the bank app delegates to it with each customer's own device signing and the fee held on their own account ([§3.3](docs/architecture/ARCHITECTURE.md#33-the-bank-app-delegates-to-the-market-adr-038-b7)); the `ome` cluster run is open |
+| OfferMate (shopper's and buying partner's agents) | built (ADR-042): app (desktop, Android, web), `offermate-svc`, partner KYC and card mandates, edge sign-in, `offermate` profile, test-signed APK ([journey](docs/architecture/ARCHITECTURE.md#34-offermate-buy-it-for-me-fr-01)); cluster run open |
 | Open finance | designed (ADR-040); fraud rule D05 (intent divergence) built, gateway, enclave and A2A rail open |
 
 The plan for the delegation work is in [docs/plan/delegation-platform.md](docs/plan/delegation-platform.md).

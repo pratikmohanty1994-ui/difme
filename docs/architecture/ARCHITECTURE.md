@@ -169,17 +169,106 @@ sequenceDiagram
     SC->>H: show spec on trusted surface
     H->>X: sign + fund (budget pinned)
     P->>X: sealed bids + collateral bond
-    X->>X: award; buyer fee and provider bond locked together
+    X->>X: award, buyer fee and provider bond locked together
     P->>X: submit artifact
     X->>V: verify against the pinned kernel
     V-->>X: receipt (JWS + EAT)
     X->>AT: appraise EAT, kernel digest = pinned digest?
-    X->>X: settle, or slash on counterexample; expiry refund can't be blocked
+    X->>X: settle, or slash on counterexample, expiry refund can't be blocked
 ```
 
-The market half is built (ADR-036…038: the TaskSpec job machine in `exchange-svc`, `services/verifier`, `spec-compiler`); its
-cluster run (`ome` profile) is open. Its formal model is `specs/tla/TaskVerificationClearing.tla`. OfferMate (ADR-042) is
-the consumer app on top of the FR-01 half: see [context-diagram.md](context-diagram.md).
+The market half is built (ADR-036…038: the TaskSpec job machine in `exchange-svc`, `services/verifier`, `spec-compiler`);
+its cluster run (`ome` profile) is open. Its formal model is `specs/tla/TaskVerificationClearing.tla`. Confidential
+evaluation goes through one interface, `ConfidentialEvalProvider`, whose only implementation is the local simulated
+TEE (ADR-036 §6). OfferMate (ADR-042) is the consumer app on top of the FR-01 half (§3.4 and
+[context-diagram.md](context-diagram.md)).
+
+### 3.3 The bank app delegates to the market (ADR-038 B7)
+
+The bank's accounts facade (`rails-worker`, `/bank/v1/delegation`) is the TaskSpec's buyer, but it never signs. Each
+customer's own device key signs their TaskSpec, and the fee is locked on the customer's own savings account.
+
+```mermaid
+sequenceDiagram
+    actor C as Customer
+    participant D as Phone (wallet core, TEE key)
+    participant F as Bank facade (rails-worker)
+    participant SC as Front door (spec-compiler)
+    participant VC as vc-mandate-svc
+    participant X as Exchange (exchange-svc)
+    participant CBS as Core banking (Fineract)
+
+    D->>F: public holder key (once)
+    F->>X: register the key for this customer's opaque reference
+    X-->>F: kid (RFC 7638 thumbprint)
+    C->>F: intent: template, parameters, bond, own open mandate
+    F->>SC: draft (the facade is the buyer, the customer never names one)
+    SC-->>F: audited draft: JCS bytes + digest
+    F-->>C: fee ceiling, tier, findings, digest
+    C->>D: tap "Sign on this device"
+    D->>D: check bytes = audited digest and canonical, sign ES256 with kid
+    D->>F: signed TaskSpec
+    F->>VC: open mandate's holder key = kid?
+    F->>X: open the task (verified under buyer#kid)
+    C->>F: award, then fund from my savings account
+    F->>CBS: hold the fee ceiling on the customer's account
+    F->>X: fund (ceiling, digest and provider pinned)
+    Note over F,CBS: a sweep every 60 s settles ended tasks
+    F->>CBS: COMPLETED: release, fee to the task escrow account<br/>REJECTED: release, slashed bond to the customer<br/>EXPIRED: release only
+```
+
+Every other call checks ownership through the exchange (the task's principal must be this customer); another
+customer's task answers "not found". Before an end-to-end run, the bank app needs real open mandates for this route
+(today they are simulated) and the facade needs its own agent key in the emulated TEE.
+
+### 3.4 OfferMate: buy it for me (FR-01)
+
+```mermaid
+sequenceDiagram
+    actor S as Shopper
+    participant OM as OfferMate app
+    participant OS as offermate-svc
+    participant SC as Front door
+    participant X as Exchange (auction)
+    participant PA as Partner agents
+    participant PSP as Agent PSP + card network
+    participant M as Merchant
+
+    S->>OM: allowance (open mandate signed on the phone)
+    S->>OM: ask, or paste a store link
+    OM->>OS: request
+    OS->>SC: route: in-house FR-01
+    OS->>X: intent (no shopper card qualifies)
+    PA->>X: sealed bids (yield, collateral)
+    X-->>OM: ranked bids, winner, split
+    S->>OM: approve on the phone (hold on the shopper's card)
+    OS->>X: execute: the address goes to the winning partner only
+    PA->>PSP: network credential for this purchase (partner's card mandate)
+    PA->>M: buy with the partner's card
+    M-->>X: order and delivery proof
+    X->>X: signed evidence chain, notary-witnessed
+    Note over X: after the return window: the shopper's hold is captured,<br/>the partner is repaid plus yield
+```
+
+Agents bid, buy and check; only a person approves a payment, releases an address or signs.
+
+### 3.5 Who is calling: identity in the mesh
+
+The task market and the front door take the caller's identity from the mesh, never from the request body.
+
+```mermaid
+flowchart LR
+    RW[rails-worker<br/>bank facade] -- mTLS --> WP
+    VER[verifier node] -- mTLS --> WP
+    PRV[provider agents] -- mTLS --> WP
+    WP[core-platform waypoint<br/>sets X-Forwarded-Client-Cert] --> EX[exchange-svc :8089]
+    WP --> SCP[spec-compiler :8096]
+    OTHER[direct caller] -. refused by ztunnel .-> EX
+```
+
+`exchange-svc` and `spec-compiler` admit their API ports only from the waypoint (and metrics from observability), so
+no caller can forge the header. A delegating buyer (`TASKS_DELEGATING_BUYERS`, the bank facade) may register its
+customers' own keys; every other buyer signs as itself.
 
 ---
 
@@ -286,6 +375,10 @@ alert, or voided on an alert or when no verdict arrives.
 ### 4.6 Edge: bank app and wallet — *built, Android build pending*
 
 - **Bank app** (`edge/app`): Vue 3 on Tauri 2. It is the demo bank app, and it embeds the ShopBot and partner PWAs.
+  Accounts, payees and transfers come from the bank's facade after a PKCE sign-in (the shell holds the token). Ask
+  drafts market tasks at the front door, and the core signs the audited TaskSpec with the customer's key (§3.3).
+- **OfferMate** (`edge/app/offermate.html`, ADR-042): the third window of the same shell (desktop, Android, web), with its
+  own sign-in, `offermate_call` and the device commands an approval needs.
 - **Wallet core** (`edge/core`, Rust): automerge CRDT, a simulated TEE that signs EATs, a Wasmtime rule host, an HCE
   responder and hub sync.
 - **One wallet, two shells** (ADR-039): the same core runs inside the bank app and as a standalone wallet app.
@@ -352,7 +445,8 @@ used. Where the original blueprint named a non-free component, the open replacem
 | Platform substrate (11 layers) | verified on cluster runs |
 | Payments core, rails, cards, 3-D Secure, lending, fraud | built; most verified, the rest waiting on cluster runs ([adr-status.md](adr-status.md)) |
 | Exchange: auctions, RFQ, CLOB, FIX, clustered engine | built; CLOB and live buy verified; clustered engine run pending |
-| Mandates and credentials (Phase 1) | 1.1–1.7 done; 1.8–1.9 next |
-| Regulated flows: KYC paths, mutual funds (Phase 2) | designed |
-| Task market, verifier, spec compiler (Phase 3) | designed |
-| Open finance agentic layer (Workstream C) | designed; TLA+ invariants pass |
+| Mandates and credentials (Phase 1) | built; `vc` cluster run open |
+| Regulated flows: KYC paths, mutual funds (Phase 2) | built (ADR-035); RBI figures not yet checked against the text |
+| Task market, verifier, spec compiler (Phase 3) | built (ADR-036…038), including the bank app's delegation (§3.3) and `ConfidentialEvalProvider`; `ome` cluster run open |
+| OfferMate (ADR-042) | built: app, `offermate-svc`, partner side, test-signed APK; cluster run open |
+| Open finance agentic layer (Workstream C) | designed; TLA+ invariants pass; fraud rule D05 built |
