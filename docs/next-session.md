@@ -20,15 +20,15 @@
    (owner 2026-12-13): the fee ceiling is held on the customer's savings account (Fineract holdAmount, datatable
    `difme_task_hold`) before funding, and a 60 s sweep settles ended tasks (COMPLETED: fee to the "DIFME task escrow"
    account; REJECTED: slashed bond credited; EXPIRED: release only). Next, in order:
-   - Deployment for B7b (not built): Fineract setup job creates datatable `difme_task_hold` (multi-row on `m_client`,
-     String columns task_id 40, account_id 20, hold_txn 20, amount_minor 20, state 16) and grants the "Customer
-     bank" role READ/CREATE/UPDATE_difme_task_hold, HOLDAMOUNT_SAVINGSACCOUNT, RELEASEAMOUNT_SAVINGSACCOUNT; the
-     worker opens "DIFME task escrow"; exchange-svc caller identity (waypoint as spec-compiler, or another proven
-     identity); admit `rails/sa/rails-worker` in `spec-compiler-callers` and vc-mandate's L7 policy;
-     `TASKS_DELEGATING_BUYERS=spiffe://difme.local/ns/rails/sa/rails-worker`; enable delegation in the ome profile.
-   - B7c bank app: Tauri command to sign the drafted TaskSpec (ES256 with the HUMAN key, header kid) after a
-     `fund-task` surface event; `bank_call` allow-list for `/bank/v1/delegation/`; AskView task status, bids,
-     receipts, refund; vitest.
+   Deployment b9a8ae14: datatable `difme_task_hold` and the hold/release grants; delegation on in rails-worker and its
+   callers' policy; spec-compiler admits rails-worker; `TASKS_DELEGATING_BUYERS` in the ome overlay; exchange-svc's
+   Service on core-platform's waypoint (XFCC) with its API port admitted only from the waypoint and observability.
+   B7c 1cdf3841: core `sign_task_spec` (the audited JCS bytes, kid = holder-key thumbprint), shell `task_sign`,
+   `delegation.ts` + `TaskDelegation.vue` (draft, audit, sign, award, fund, receipts, refund). Left before an end-to-end
+   run: (1) the customer's open mandate for the task route must be real: the bank app's mandates are still simulated
+   (A6), and vc-mandate-svc needs an agent key distinct from the human's in `principals.agent`/`cnf`, for which the
+   facade has none yet (a facade key made in the emulated TEE, as offermate-svc's agent key); (2) the escrow account
+   starts empty, so a slashed-bond credit waits (row PAYING, retried) until fees have reached it.
    - B7d `ci/ome-check.py` (fund → bid → submit → receipt with EAT → settle) and D's k6 settle p99 ≤ 400 ms on staged
      tasks; `ome` profile run.
    Earlier text: bank app Ask wired to the front door (`spec-compiler`, now deployed in core-platform: admit the bank app's
