@@ -1,4 +1,4 @@
-# DIFME delegation platform: the full plan (handoff, 2026-12-06)
+# DIFME delegation platform: the full plan (handoff, 2026-12-06; status updated 2026-12-13)
 
 This is the working plan for the owner's "Symmetric Agentic Delegation Platform" brief (UIDAI ID'athon 2.0 VC/mandate
 stack + an independent verification clearinghouse). It is written so that **a new session, or another person
@@ -71,19 +71,31 @@ A truly agentic delegation platform. A customer asks DIFME to do something for t
 9. **Local tooling:** Java `export JAVA_HOME=/opt/jdk25 PATH=/opt/jdk25/bin:$PATH; mvn -o …` from `services/core`.
    Session disk is a fixed allowance: delete big scratch build outputs (TLC `states/`, cargo `target/`) when done.
 
-## 4. Where things stand (2026-12-06)
+## 4. Where things stand (2026-12-13)
 
-| Step | State | Commit(s) |
+Per-ADR detail and test counts: [adr-status.md](../architecture/adr-status.md). Live order of work:
+[next-session.md](../next-session.md). Sequence diagrams of the built flows: ARCHITECTURE.md §3.3–3.5.
+
+| Phase / step | State | Commit(s) |
 |---|---|---|
-| ADR-034…037 (VC/mandates, KYC/MF, TaskSpec + verifier, tiers) | done (docs) | ff1d2632, d02c1d36 (vendor names removed) |
-| ADR-038 (front door), ADR-037 Tier 1 amendment, ADR-039 (wallet) | done (docs) | 2668736a, this commit |
-| Phase 1.2 TLA+: `specs/tla/DelegatedMandateLifecycle`, `TaskVerificationClearing`, `mutants.sh` | local green (TLC all 7 specs; 10/10 mutants caught); **done once verify CI runs it** | dfaa5ab6 |
-| ADR-040 + Workstream C TLA+ invariants (`RevocationForcesRefusalReceipt`, `ReserveBlockConservation`, `ReadToWriteRequiresEscalation`) | local green (TLC 2.6M states; 15/15 mutants caught); services not started | this commit |
-| Phase 1.3 contracts: `api/jsonschema/*`, `api/openapi/vc-mandate.openapi.yaml`, `taskspec.openapi.yaml`, `api/proto/difme/verifier/v1`, AsyncAPI channels | local green (ajv, Spectral 0 errors, AsyncAPI parser); `buf lint` only in CI; **done once verify CI passes** | eebe416c |
-| Demo bank app (`edge/app`): accounts, transfers, loans, Ask DIFME, Mandates (trusted surface, kill switch), wallet tab | done on a deterministic simulation (17 vitest tests, typecheck, phone screenshots); **not wired to the backend** | af0e7ebc |
-| Cluster-verify run **47627314016** (profiles incl. hub; per-ADR checks 017, 018, 020, 022, 024, 025 lending diagnostics, 026, 027, 030, 031, 032/033, quinn-hub) | was running when this was written | — |
+| ADR-034…040, 042 decisions; ADR-037 Tier 1 amendment (Lean 4 dropped, other OSI checkers) | done (docs) | ff1d2632, d02c1d36, 2668736a |
+| 1.2 TLA+ (`DelegatedMandateLifecycle`, `TaskVerificationClearing`, Workstream C invariants) and mutants | done: CI `verify` runs TLC and `mutants.sh` (TLC 1.8.0 pinned by checksum) | dfaa5ab6, e7fb9f73 |
+| 1.3 contracts (JSON Schema, OpenAPI, proto, AsyncAPI) | done: CI `verify` green | eebe416c |
+| 1.4–1.7 vc-mandate-svc: SD-JWT+KB, status list, mandates, UIDAI sandbox, OVSE, eSign (human-only), OpenID4VCI issuer | done | see ADR-034 "As built" |
+| 1.8 vc cluster profile, `ci/vc-check.py`, k6 closed-mandate load | done: cluster run 48927188327 (closed-check p99 22 ms, k6 p99 48 ms) | see ADR-034 |
+| 1.9 holder wallet in the bank app; OpenID4VP; PKCE sign-in | built; bank app OpenID4VP screens and Android hardware keys open | see ADR-039 |
+| Phase 2: KYC routes, MF simulators, `mf-invest` pack, standalone wallet, bank app Invest/KYC | built 2026-12-11; RBI figures not yet checked against the text | see ADR-035 |
+| Phase 3: TaskSpec job machine, registries, `services/verifier` tiers 1–4, receipt appraisal, front door + adversarial audit, rule D04 | built 2026-12-11/12; open: MCP/A2A intake, Tier 4 activities, `ome` cluster run | see ADR-036/037/038 |
+| B7: bank app delegates to the market (device-signed TaskSpecs, fee held on the customer's savings account) | B7a–B7c built 2026-12-13; open: B7d `ci/ome-check.py` + `ome` run | 628a74dc, 40c9b689, b9a8ae14, 1cdf3841 |
+| Phase 4 (D): `ConfidentialEvalProvider` SPI with the local simulated TEE | done | e5cbadff |
+| Phase 4: k6 p99 ≤ 400 ms on task settle | open (in B7d) | — |
+| Workstream C (ADR-040) | C4 `rule-d05` built 2026-12-13; C1, C2, C3, C5, C6 open | see ADR-040 |
+| ADR-042 OfferMate (FR-01 consumer app on the whole backend) | built 2026-12-12/13; `offermate` cluster run open | see ADR-042 |
 
-**Immediately next:** (a) when run 47627314016 finishes, read its log (`gh api repos/pratikmohanty1994-ui/difme/actions/runs/47627314016/jobs` → job logs) and report pass/fail per ADR to the owner; (b) then push main + branch; (c) check the verify workflow for the new TLA+/contract steps, then mark 1.2 and 1.3 done; (d) start §7 Phase 1.4.
+**Immediately next** (details in next-session.md): (1) `offermate` profile cluster run; (2) B7 end to end: a real
+open mandate from the bank app (A6) and a facade agent key in the emulated TEE, then B7d (`ci/ome-check.py`, k6 settle
+p99) and the `ome` run; (3) Workstream C: C1 gateway, C2 enclave, C3 rail and UPI simulators, C5 screen, C6 profile;
+(4) the vc profile run with the bank app flows (A2–A7).
 
 ## 5. Architecture at a glance
 
@@ -123,16 +135,19 @@ Every implementation step below names the invariant it must respect; add a code 
 | `api/proto/difme/verifier/v1/verifier.proto` | verifier gRPC | written |
 | `api/asyncapi/difme.asyncapi.yaml` | + `mandates.status.v1`, `kyc.stepup.v1`, `tasks.events.v1` | written |
 | `edge/app/src/bank.ts`, `views/*` | demo bank app + simulation | written |
-| `services/core/vc-mandate-svc/` | Quarkus service | **to build (Phase 1.4–1.7)** |
-| `services/hsm/` | add ES256 JWS signing + key handles for issuer/status-list keys | **to build (1.4)** |
-| `edge/core/src/vc/` | wallet: store, OID4VCI client, SD-JWT+KB presentation | **to build (1.9)** |
-| `deploy/platform/vc/`, `deploy/profiles/vc.txt`, `ci/vc-check.py` | cluster | built (1.8); cluster run pending |
-| `services/core/rails-worker`, `processes/ph-ee/DifmeOpenAccount-*.bpmn`, `saga-orchestrator/kyc/` | KYC paths | Phase 2 |
-| `verticals/mf-invest/`, `services/scheme-sim/internal/mf/` | MF vertical + RTA/KRA/order-routing sims | Phase 2 |
-| `services/core/exchange-svc/.../task/` | TaskSpec job machine | Phase 3 |
-| `services/core/spec-compiler/` | drafting + adversarial audit + front door | Phase 3 |
-| `services/verifier/` | Rust clearinghouse | Phase 3 |
-| `services/fraud-rules/rule-d04/` | `difme-agent-integrity` | Phase 3 |
+| `services/core/vc-mandate-svc/` | Quarkus service | built (1.4–1.7), OpenID4VP verifier 2026-12-11 |
+| `services/hsm/` | add ES256 JWS signing + key handles for issuer/status-list keys | built (1.4); per-service key owners since |
+| `edge/core/src/vc/` | wallet: store, OID4VCI client, SD-JWT+KB presentation | built (1.9), OpenID4VP and `sign_task_spec` since |
+| `deploy/platform/vc/`, `deploy/profiles/vc.txt`, `ci/vc-check.py` | cluster | built (1.8); cluster run passed 2026-12-12 |
+| `services/core/rails-worker`, `processes/ph-ee/DifmeOpenAccount-*.bpmn`, `saga-orchestrator/kyc/` | KYC paths; rails-worker also the bank app's delegation facade (B7b) | built (Phase 2, B7b) |
+| `verticals/mf-invest/`, `services/scheme-sim/internal/mf/` | MF vertical + RTA/KRA/order-routing sims | built (Phase 2) |
+| `services/core/exchange-svc/.../task/` | TaskSpec job machine | built (Phase 3); delegating buyers (B7a) |
+| `services/core/spec-compiler/` | drafting + adversarial audit + front door | built (Phase 3) |
+| `services/verifier/` | Rust clearinghouse | built (Phase 3: tiers 1–4, `ConfidentialEvalProvider`) |
+| `services/fraud-rules/rule-d04/` | `difme-agent-integrity` | built (Phase 3) |
+| `edge/app/src/delegation.ts`, `views/TaskDelegation.vue` | bank app: draft, sign on the device, award, fund, receipts | built (B7c) |
+| `services/fraud-rules/rule-d05/` | `difme-intent-divergence` (ADR-040 C4) | built; deployment waits for C3 |
+| `services/core/offermate-svc/`, `edge/app/src/offermate/` | OfferMate (ADR-042) | built; cluster run open |
 
 ## 7. The steps
 
@@ -196,7 +211,7 @@ Each step: build → unit tests → local checks → commit → (push when allow
 - `IssuerPort` with the built-in issuer; `SunbirdRcAdapter` behind a flag, run only in its own profile (its full stack
   does not fit beside the others on the 16 GB runner). DigiLocker push/pull is a port with a mock.
 
-**1.8 Cluster (cluster)** — *built: image, manifests, profile, `ci/vc-check.py` (passes against PostgreSQL in CI), Schemathesis in `core-services.yml`. The cluster run is pending, held until Phase 2 is committed (owner 2026-12-06).*
+**1.8 Cluster (cluster)** — *done: image, manifests, profile, `ci/vc-check.py`, Schemathesis in `core-services.yml`, k6 closed-mandate load. Cluster run 48927188327 (2026-12-12) passed: 200 closed checks p99 22 ms, k6 900/900 at 20/s p99 48 ms, no Aadhaar-shaped value in the logs (the earlier run 48875062462 found a check-order bug, fixed).*
 - Image (Dockerfile.jvm pattern), `deploy/platform/vc/` manifests (namespace, Istio ambient AuthorizationPolicy
   principals `difme.local/ns/<ns>/sa/<sa>`, Cilium fences, ConfigMaps; no key material), `deploy/profiles/vc.txt`,
   Argo app via `deploy/argocd/render.py`.
@@ -244,6 +259,11 @@ rails and vc.*
 
 ### Phase 3 — the market and the clearinghouse (ADR-036, ADR-037, ADR-038) — **own plan checkpoint first**
 
+*Built 2026-12-11/12 (ADR-036/037/038 "As built"): the job machine, registries, `services/verifier` tiers 1–4 with
+attested receipts and appraisal, the front door with the adversarial audit, rule D04. B7 (the bank app delegating
+to the market) built 2026-12-13 through B7c. Open: MCP + A2A intake, Tier 4 activities, B7d and the `ome` cluster
+run.*
+
 - **TaskSpec job machine** in `exchange-svc` (`task/` package) per `taskspec.openapi.yaml` and
   `TaskVerificationClearing.tla`: funding pins expected budget + spec digest (drift → 409); dual lock (buyer fee +
   provider bond as two pending legs in one ledger batch, TigerBeetle linked transfers where the ledger is used:
@@ -278,6 +298,8 @@ rails and vc.*
 - Bank app: Ask DIFME wired to the front door; task status, bids, receipts, refunds.
 
 ### Workstream C — open banking / open finance agentic layer (ADR-040) — after Phase 1.4–1.7, own plan checkpoint first
+
+*C4 (`rule-d05`) built 2026-12-13. C1, C2, C3, C5 and C6 are open; D05's deployment waits for C3.*
 
 Done: the TLA+ invariants and mutants. In order:
 - **C.1 `services/core/open-finance-gw`** (Quarkus):
@@ -318,6 +340,9 @@ Done: the TLA+ invariants and mutants. In order:
 - **C.6** add the new services to a profile, extend the cluster check, and run one cluster-verify.
 
 ### Phase 4 — breadth (own plan checkpoint first)
+
+*Tier 4 schema + saga built 2026-12-12; `ConfidentialEvalProvider` built (e5cbadff); Syft SBOMs ship with every
+image and Tier 2 evidence bundle. Open: k6 task-settle p99 (in B7d), the ERC-8004/8183 mirror (off by default).*
 
 - Tier 4 physical: schema + Temporal saga (CAD tolerance → signed metrology/IoT logs → accredited inspector VC →
   bonded challenge window, slashing on counter-evidence).
