@@ -126,7 +126,10 @@ def manifests(s: dict) -> list[dict]:
     return [
         {"apiVersion": "apps/v1", "kind": "Deployment", "metadata": {"name": s["name"], "labels": {"app": s["name"]}},
          "spec": deploy_spec},
-        {"apiVersion": "v1", "kind": "Service", "metadata": {"name": s["name"], "labels": {"app": s["name"]}},
+        # waypoint: the Service's calls pass core-platform's waypoint, which sets X-Forwarded-Client-Cert (the caller's
+        # mesh identity); the pods' own policy admits the API port only from it, so nobody else can forge that header
+        {"apiVersion": "v1", "kind": "Service", "metadata": {"name": s["name"], "labels": {"app": s["name"],
+                                                                                        **({"istio.io/use-waypoint": "waypoint"} if s.get("waypoint") else {})}},
          "spec": {"selector": {"app": s["name"]}, "ports": [{"name": "http", "port": s["port"]}, {"name": "grpc", "port": 9000}]
                   + ([{"name": "tcp-fix", "port": s["fix"], "appProtocol": "tcp"}] if s.get("fix") else [])}},
         {"apiVersion": "v1", "kind": "ServiceAccount", "metadata": {"name": s["name"]}},

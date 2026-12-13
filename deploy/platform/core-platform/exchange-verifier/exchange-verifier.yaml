@@ -10,6 +10,8 @@ metadata: { name: exchange-verifier, annotations: { argocd.argoproj.io/sync-wave
 data:
   TASKS_VERIFIER_ENABLED: "true"
   DIFME_TASKS_VERIFIER_SECURITY_MODULE: "http://hsm-verifier.verifier.svc:8700"
+  # ADR-038 B7: the bank app's facade buys for its customers; each customer's own device key signs their TaskSpecs
+  TASKS_DELEGATING_BUYERS: "spiffe://difme.local/ns/rails/sa/rails-worker"
 ---
 # exchange-svc reads its environment at start: restart it once after the ConfigMap exists, so it actually sends tasks
 # to the verifier node.

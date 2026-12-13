@@ -184,6 +184,19 @@ spec:
               cbank=$(role "Customer bank" "DIFME customer bank facade: a customer's own accounts, payees and transfers to them" \
                 READ_CLIENT READ_SAVINGSACCOUNT READ_LOAN READ_ACCOUNTTRANSFER CREATE_ACCOUNTTRANSFER)
               grant "$cbank" "Customer bank" READ_difme_payee CREATE_difme_payee   # apart: they exist only with the datatable
+              # ADR-038 B7: a delegated task's fee ceiling is held on the customer's own savings account before the
+              # exchange funds it (holdAmount), one row per hold in difme_task_hold, settled by the facade's sweep.
+              if ! api "$FINERACT/api/v1/datatables/difme_task_hold" >/dev/null 2>&1; then
+                out=$(curl -s -w ' HTTP %{http_code}' -X POST -H "Authorization: Bearer $TOKEN" -H 'Fineract-Platform-TenantId: default' \
+                  -H 'Content-Type: application/json' "$FINERACT/api/v1/datatables" -d '{"datatableName":"difme_task_hold","apptableName":"m_client",
+              "entitySubType":"Person","multiRow":true,"columns":[
+              {"name":"task_id","type":"String","length":40,"mandatory":true},{"name":"account_id","type":"String","length":20,"mandatory":true},
+              {"name":"hold_txn","type":"String","length":20,"mandatory":true},{"name":"amount_minor","type":"String","length":20,"mandatory":true},
+              {"name":"state","type":"String","length":16,"mandatory":true}]}')
+                case "$out" in *"HTTP 200") echo "datatable difme_task_hold created";; *) echo "datatable difme_task_hold refused: ${out:0:400}";; esac
+              fi
+              grant "$cbank" "Customer bank" HOLDAMOUNT_SAVINGSACCOUNT RELEASEAMOUNT_SAVINGSACCOUNT
+              grant "$cbank" "Customer bank" READ_difme_task_hold CREATE_difme_task_hold UPDATE_difme_task_hold
               user customer-bank "$cbank"
               # also the daily portfolio run (ADR-025): reads the book and repayments, posts provision and co-lending journals
               lo=$(role "Loan origination" "DIFME loan origination workflows and the portfolio run: term loans, provision and co-lending journals" \

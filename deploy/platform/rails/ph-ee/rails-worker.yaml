@@ -43,6 +43,9 @@ spec:
             # "Customer bank" (a customer's own accounts, payees, transfers to them).
             - { name: BANK_FINERACT_CLIENT_ID, valueFrom: { secretKeyRef: { name: customer-bank-oauth, key: client-id, optional: true } } }
             - { name: BANK_FINERACT_CLIENT_SECRET, valueFrom: { secretKeyRef: { name: customer-bank-oauth, key: client-secret, optional: true } } }
+            # ADR-038 B7: the bank app's delegation to the task exchange (/bank/v1/delegation): the customer's device signs,
+            # the fee is held on their own savings account; a 60 s sweep settles ended tasks into "DIFME task escrow".
+            - { name: DIFME_RAILSWORKER_DELEGATION_ENABLED, value: "true" }
             # Fraud check before capture on Tazama (fraud profile, ADR-023), as the interim hub did: no alert -> capture,
             # alert -> hold for review, interdiction -> cancel the authorisation. No verdict within the budget -> review
             # (fail closed). Without the fraud profile the check answers "no verdict" and payments are held: set
@@ -82,6 +85,9 @@ spec:
       to:
         - operation: { methods: ["GET"], paths: ["/bank/v1/me", "/bank/v1/accounts", "/bank/v1/accounts/*/transactions", "/bank/v1/payees"] }
         - operation: { methods: ["POST"], paths: ["/bank/v1/payees", "/bank/v1/transfers"] }
+        - operation: { methods: ["GET"], paths: ["/bank/v1/delegation/templates", "/bank/v1/delegation/tasks/*"] }
+        - operation: { methods: ["POST"], paths: ["/bank/v1/delegation/keys", "/bank/v1/delegation/intents", "/bank/v1/delegation/tasks",
+                                                  "/bank/v1/delegation/tasks/*/award", "/bank/v1/delegation/tasks/*/fund", "/bank/v1/delegation/tasks/*/refund"] }
 ---
 # ztunnel on the worker's pods (L4): the API port only through the waypoint, metrics from vmagent's namespace
 apiVersion: security.istio.io/v1

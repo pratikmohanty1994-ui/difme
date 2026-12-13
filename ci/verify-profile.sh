@@ -159,11 +159,15 @@ fi
 # notary's own key (local dev keys are named exchange-svc / exchange-witness).
 if [ "$rc" -eq 0 ] && kubectl -n core-platform get configmap exchange-evidence >/dev/null 2>&1; then
   echo "== evidence signers"
-  kubectl get --raw /api/v1/namespaces/core-platform/services/exchange-svc:8089/proxy/v1/exchange/keys 2>/dev/null \
+  # port-forward, not the API server's service proxy: exchange-svc's pods admit its API port only from the waypoint
+  # (exchange-identity.yaml), and the API server is outside the mesh
+  kubectl -n core-platform port-forward svc/exchange-svc 18388:8089 >/dev/null 2>&1 & evpf=$!
+  sleep 3
+  curl -s --max-time 10 http://127.0.0.1:18388/v1/exchange/keys 2>/dev/null \
     | python3 -c "import json,sys; k=json.load(sys.stdin); print('  published keys:', sorted(k)); print('  notary witness:', 'yes' if 'notary-1' in k else 'NO (local witness)')" 2>/dev/null \
     || echo "  (exchange-svc keys endpoint not reachable)"
   # During a rolling update the old pod keeps answering with local keys while a new one may be failing: show both.
-  if ! kubectl get --raw /api/v1/namespaces/core-platform/services/exchange-svc:8089/proxy/v1/exchange/keys 2>/dev/null | grep -q notary; then
+  if ! curl -s --max-time 10 http://127.0.0.1:18388/v1/exchange/keys 2>/dev/null | grep -q notary; then
     kubectl -n core-platform get pods -l app=exchange-svc --no-headers 2>&1 | cut -c1-140
     newest=$(kubectl -n core-platform get pods -l app=exchange-svc --sort-by=.metadata.creationTimestamp -o name 2>/dev/null | tail -1)
     [ -n "$newest" ] && kubectl -n core-platform logs "$newest" --tail=30 2>&1 | grep -iE 'evidence|openbao|notary|transit|error|exception|caused' | tail -12 | cut -c1-260
@@ -172,6 +176,7 @@ if [ "$rc" -eq 0 ] && kubectl -n core-platform get configmap exchange-evidence >
     kubectl -n argocd get application exchange-evidence -o jsonpath='  app: {.status.sync.status} {.status.health.status} {.status.operationState.phase} {.status.operationState.message}{"\n"}' 2>&1 | cut -c1-300
     kubectl -n core-platform get events --sort-by=.lastTimestamp 2>/dev/null | grep -iE 'exchange-evidence|exchange-svc' | tail -6 | cut -c1-220
   fi
+  kill "$evpf" 2>/dev/null || true
 fi
 # Live buy smoke (informational): the full FR-01 path through the shopbot PWA's /api proxy.
 if [ "$rc" -eq 0 ] && kubectl -n core-platform get svc pwa-shopbot >/dev/null 2>&1; then

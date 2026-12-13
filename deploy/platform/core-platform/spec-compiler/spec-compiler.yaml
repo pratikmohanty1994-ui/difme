@@ -56,7 +56,8 @@ spec:
   targetRefs: [{ kind: Service, group: "", name: spec-compiler }]
   action: ALLOW
   rules:
-    - from: [{ source: { principals: ["difme.local/ns/core-platform/sa/offermate-svc"] } }]
+    # offermate-svc and the bank app's facade (rails-worker, ADR-038 B7): each is the buyer of what it drafts
+    - from: [{ source: { principals: ["difme.local/ns/core-platform/sa/offermate-svc", "difme.local/ns/rails/sa/rails-worker"] } }]
       to:
         - operation: { methods: ["POST"], paths: ["/v1/intents"] }
         - operation: { methods: ["GET"], paths: ["/v1/intents/*", "/v1/templates"] }

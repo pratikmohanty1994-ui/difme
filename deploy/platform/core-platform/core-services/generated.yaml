@@ -567,6 +567,7 @@ metadata:
   name: exchange-svc
   labels:
     app: exchange-svc
+    istio.io/use-waypoint: waypoint
 spec:
   selector:
     app: exchange-svc

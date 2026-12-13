@@ -1,0 +1,17 @@
+# exchange-svc's task market (ADR-036/038) takes each caller's identity from X-Forwarded-Client-Cert: the buyer (a
+# delegating buyer such as the bank app's facade), providers and the verifier node. Its Service is on core-platform's
+# waypoint, which sets that header from the mTLS peer; ztunnel on the pods admits the API port only from the waypoint
+# (and metrics from observability), so no direct caller can send a forged header. The other ports (gRPC, FIX, the
+# matching cluster) carry no such header and stay as they were.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: exchange-svc-pods }
+spec:
+  selector: { matchLabels: { app: exchange-svc } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/core-platform/sa/waypoint"] } }]
+      to: [{ operation: { ports: ["8089"] } }]
+    - from: [{ source: { namespaces: [observability] } }]
+      to: [{ operation: { ports: ["8089"] } }]
+    - to: [{ operation: { notPorts: ["8089"] } }]
