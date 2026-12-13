@@ -177,7 +177,9 @@ sequenceDiagram
     X->>X: settle, or slash on counterexample; expiry refund can't be blocked
 ```
 
-The market half is designed (ADR-036…038), not yet built. Its formal model is `specs/tla/TaskVerificationClearing.tla`.
+The market half is built (ADR-036…038: the TaskSpec job machine in `exchange-svc`, `services/verifier`, `spec-compiler`); its
+cluster run (`ome` profile) is open. Its formal model is `specs/tla/TaskVerificationClearing.tla`. OfferMate (ADR-042) is
+the consumer app on top of the FR-01 half: see [context-diagram.md](context-diagram.md).
 
 ---
 
@@ -260,8 +262,8 @@ string that could carry one; only selectively disclosed claims and salted digest
 | Accounts | Fineract via Mifos PH-EE (BPMN on Fluxnova) | Account opening, transfers, escrow |
 | Account-to-account | Mojaloop switch (FSPIOP, ILP fulfilment in security modules) | Cross-bank both ways |
 | Lending | Loan origination workflows, Fineract loans | IRAC, provisioning, collections, co-lending, write-off, restructuring, reports (ADR-025) |
-| Open finance (designed) | FAPI 2.0 gateway, account-aggregator processing, A2A mandate rail | ADR-040 |
-| Mutual funds (designed) | PH-EE A2A settlement, NACH-style SIP, RTA/KRA simulators | ADR-035 |
+| Open finance (designed; rule D05 built) | FAPI 2.0 gateway, account-aggregator processing, A2A mandate rail, intent-divergence rule | ADR-040 |
+| Mutual funds (built) | PH-EE A2A settlement, NACH-style SIP, RTA/KRA simulators (`mf-sim`) | ADR-035 |
 
 Card payments are decided by fraud scoring in real time: the card is authorised only, then captured if there is no
 alert, or voided on an alert or when no verdict arrives.

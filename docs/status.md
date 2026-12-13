@@ -1,6 +1,10 @@
 # Status and next steps
 
-Updated 2026-11-29. **Start with docs/next-session.md** (handoff: A–F status, open asks, everything pending), then this file and CONTRIBUTING.md.
+Updated 2026-12-13 (the dated sections below are history). **Latest:** OfferMate (ADR-042) built and green in CI;
+task market, verifier and front door built (ADR-036…038); rule D05 (ADR-040 C4); one-page
+[context diagram](architecture/context-diagram.md). The ordered remaining work is at the top of docs/next-session.md.
+
+**Start with docs/next-session.md** (handoff: A–F status, open asks, everything pending), then this file and CONTRIBUTING.md.
 
 ## Where things stand
 **2026-11-29 (cluster runs 22-48):**

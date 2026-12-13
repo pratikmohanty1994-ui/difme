@@ -81,7 +81,9 @@ profiles up on a throwaway cluster and runs the end-to-end checks in `ci/`. Day-
 | OME exchange | built; auctions, CLOB and live buy verified; clustered engine run pending |
 | Mandates and credentials | Phase 1.1–1.8 done (contracts, TLA+, mandate service, UIDAI sandbox, OVSE verifier, human-only eSign bridge, OpenID4VCI issuer, `vc` profile and checks; cluster run pending), 1.9 done (embedded holder wallet); Phase 2 next |
 | KYC paths (Temporal: full V-CIP, capped OTP e-KYC, remote EDD) and mutual funds (simulated order routing, RTA, KRA, NACH-style SIP over PH-EE A2A) | built (ADR-035); RBI figures not yet checked against the text |
-| Task market and verifier · open finance | designed (ADR-036…040) |
+| Task market, verifier and front door | built (ADR-036…038): TaskSpec job machine, registries, verifier tiers 1–4 with EAT receipts and appraisal, `spec-compiler` (Z3/cvc5, proofs checked); bank app Ask and the `ome` cluster run open |
+| OfferMate (shopper's and buying partner's agents) | built (ADR-042): app (desktop, Android, web), `offermate-svc`, partner KYC and card mandates, edge sign-in, `offermate` profile, test-signed APK; cluster run open |
+| Open finance | designed (ADR-040); fraud rule D05 (intent divergence) built, gateway, enclave and A2A rail open |
 
 The plan for the delegation work is in [docs/plan/delegation-platform.md](docs/plan/delegation-platform.md).
 
