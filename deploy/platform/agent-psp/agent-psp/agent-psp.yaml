@@ -27,9 +27,10 @@ spec:
             - { name: SCHEME_URL, value: "http://scheme-sim.card-network.svc:8080" }
             - { name: HSM_URL, value: "http://hsm-agentpsp.agent-psp.svc:8700" }   # its own security module (ADR-031)
             - { name: PSP_TRID, value: "40010000002" }
-            # where cardholders open the consent pages: the passkey relying party is difme.local, so the origin must be a
-            # difme.local host (http://...:18300 is the cluster check's port-forward, treated as secure by its browser)
-            - { name: PSP_PUBLIC_URL, value: "http://agent-psp.difme.local:18300" }
+            # where cardholders open the consent pages: the edge publishes /consent/ on this origin (HTTPRoute
+            # agent-psp-consent). The passkey relying party is difme.local, so the origin must be a difme.local host;
+            # the cluster check maps it onto its port-forward (ci/agent-psp-check.py), which its browser treats as secure.
+            - { name: PSP_PUBLIC_URL, value: "https://agent-psp.difme.local" }
             - { name: PSP_ADMIN_TOKEN, valueFrom: { secretKeyRef: { name: agent-psp, key: admin-token } } }
             - { name: NTFY_URL, value: "http://ntfy.rails.svc:8080" }
             - { name: PSP_EVENTS_URL, value: "http://agent-psp.agent-psp.svc:8080/network/events" }   # the network's commerce events
@@ -61,6 +62,10 @@ spec:
       to: [{ operation: { notPaths: ["/network/events", "/ucp/handlers/dev.difme.agentpay/order-events"] } }]
     - from: [{ source: { principals: ["difme.local/ns/card-network/sa/scheme-sim"] } }]
       to: [{ operation: { methods: ["POST"], paths: ["/network/events"] } }]
+    # cardholders' browsers, through the edge: the consent pages and their page API only (HTTPRoute agent-psp-consent;
+    # the edge's proxy has a generated service account, so the rule names its namespace)
+    - from: [{ source: { namespaces: ["ingress-system"] } }]
+      to: [{ operation: { methods: ["GET"], paths: ["/consent/*"] } }, { operation: { methods: ["POST"], paths: ["/consent/api/*"] } }]
     # the businesses using its UCP payment handler (dev.difme.agentpay): DIFME shop's order events, and the handler spec
     - from: [{ source: { principals: ["difme.local/ns/merchant/sa/shop"] } }]
       to: [{ operation: { methods: ["POST"], paths: ["/ucp/handlers/dev.difme.agentpay/order-events"] } }]

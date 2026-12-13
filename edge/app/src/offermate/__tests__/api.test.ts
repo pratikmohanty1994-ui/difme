@@ -23,11 +23,11 @@ describe("the web transport", () => {
     await api.me();
     await api.choose("run-1", "rt-2");
     const [read, write] = calls;
-    expect(read.url).toBe("/api/v1/offermate/me");
+    expect(read.url).toBe("/v1/offermate/me");
     expect(read.init).toMatchObject({ method: "GET", credentials: "same-origin", redirect: "manual" });
     expect(read.init.headers).not.toHaveProperty("X-OfferMate");
     expect(read.init.headers).not.toHaveProperty("Idempotency-Key");
-    expect(write.url).toBe("/api/v1/offermate/runs/run-1/choice");
+    expect(write.url).toBe("/v1/offermate/runs/run-1/choice");
     const h = write.init.headers as Record<string, string>;
     expect(h["X-OfferMate"]).toBe("1");
     expect(h["Idempotency-Key"]).toMatch(/^[0-9a-f-]{36}$/);
@@ -37,7 +37,7 @@ describe("the web transport", () => {
   it("escapes ids in paths", async () => {
     const calls = stubFetch(() => json(200, {}));
     await webApi().order("../me?x=1");
-    expect(calls[0].url).toBe("/api/v1/offermate/orders/..%2Fme%3Fx%3D1");
+    expect(calls[0].url).toBe("/v1/offermate/orders/..%2Fme%3Fx%3D1");
   });
 
   it("treats the edge's login redirect as signed out", async () => {
@@ -64,7 +64,7 @@ describe("the web transport", () => {
     await api.approve("run-1", proof);
     await api.registerAllowance("om-1", "jws", { ...proof, action: "register", subject: "om-1" });
     await api.checkRules({ fields: [], rules: [], defaultAction: "APPROVE" }, { amount: 1, yieldPct: 1, merchant: "m", category: "c", city: "x" });
-    expect(calls.map((c) => c.url)).toEqual(["/api/v1/offermate/runs/run-1/approval/draft", "/api/v1/offermate/runs/run-1/approval", "/api/v1/offermate/allowance", "/api/v1/offermate/partner/rules/check"]);
+    expect(calls.map((c) => c.url)).toEqual(["/v1/offermate/runs/run-1/approval/draft", "/v1/offermate/runs/run-1/approval", "/v1/offermate/allowance", "/v1/offermate/partner/rules/check"]);
     expect(JSON.parse(calls[0].init.body as string)).toEqual({ addressId: "a-1", cardRef: "card-1" });
     expect(JSON.parse(calls[1].init.body as string)).toEqual({ proof });
     expect(JSON.parse(calls[2].init.body as string)).toMatchObject({ mandateId: "om-1", jws: "jws" });

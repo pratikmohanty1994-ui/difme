@@ -1,7 +1,7 @@
 // OfferMate's API (offermate-svc, /v1/offermate/) behind one interface, three ways to reach it:
 //  - "shell": inside the Tauri app. offermate_call (src-tauri/src/lib.rs) forwards to the gateway with the customer's
 //    token, which the shell holds and the page never sees; sign-in is PKCE in the system browser (offermate_sign_in).
-//  - "web": the browser build. Same-origin fetch to /api/v1/offermate/ behind the edge's OIDC session cookie (HttpOnly,
+//  - "web": the browser build. Same-origin fetch to /v1/offermate/ behind the edge's OIDC session cookie (HttpOnly,
 //    set and checked at the gateway); sign-in is a redirect to the edge's login. Writes carry a custom header (CSRF).
 //  - "sample": an in-memory stand-in (fake.ts) for development and tests; every screen it feeds says "sample".
 // Every write carries an Idempotency-Key, so a retried tap never orders or pays twice.
@@ -175,8 +175,10 @@ export function shellApi(): OfferMateApi {
   return client(send, auth);
 }
 
-/** The browser build: same origin, session cookie set by the edge; writes carry X-OfferMate (CSRF, with SameSite). */
-export function webApi(base = "/api"): OfferMateApi {
+/** The browser build (offermate.difme.local): the API on the page's own origin, and the session is the edge's OIDC
+ *  cookies (HttpOnly; no script sees a token). Writes carry X-OfferMate and an Idempotency-Key: custom headers a
+ *  cross-site page cannot send without a CORS preflight the edge never answers (CSRF, with SameSite). */
+export function webApi(base = ""): OfferMateApi {
   const send: Send = async (method, path, body, key) => {
     const headers: Record<string, string> = { Accept: "application/json" };
     if (body !== undefined) headers["Content-Type"] = "application/json";
@@ -190,7 +192,8 @@ export function webApi(base = "/api"): OfferMateApi {
   const auth: Auth = {
     kind: "web",
     session: async () => (await send("GET", "/v1/offermate/me", undefined, undefined).catch(() => ({ status: 0, body: "" }))).status === 200,
-    signIn: async () => { window.location.assign("/login?return=" + encodeURIComponent(window.location.pathname)); },
+    // the edge starts the code flow on any request without a session and comes back to the same page
+    signIn: async () => { window.location.assign(window.location.pathname); },
     signOut: async () => { window.location.assign("/logout"); },
   };
   return client(send, auth);

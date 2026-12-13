@@ -1,0 +1,175 @@
+# OfferMate (ADR-042): the customer's agentic shopping and buying-partner app on offermate-svc. Customers sign up
+# themselves in their own Keycloak realm (offermate, security/keycloak/offermate-realm.json), never in difme, so a
+# self-made account cannot hold a token any staff or bank route accepts. The edge copies the verified token's subject
+# into X-Difme-Customer (a client's own value is removed first, security.yaml); offermate-svc trusts only that header and
+# keys every order, card, mandate and address to it. Only /v1/offermate/ is routed for customers: the exchange,
+# agent PSP admin API and the other services stay internal.
+#
+# Two hosts, because Envoy Gateway 1.4's OIDC filter would redirect a bearer-token request to the login page:
+#   offermate-api.difme.local  the native app (edge/app, tauri.offermate.conf.json): PKCE in the system browser, the
+#                              token held in the app's Rust side and sent as a bearer token (SecurityPolicy offermate-api).
+#   offermate.difme.local      the web build: the edge runs the code flow (client offermate-web) and keeps the tokens in
+#                              HttpOnly cookies, so no page script ever holds one (SecurityPolicy offermate-web). Writes
+#                              need an Idempotency-Key header, which a cross-site form cannot send and a cross-site
+#                              fetch cannot send without a CORS preflight this edge never answers: that is the CSRF guard
+#                              on top of the cookies' default SameSite=Lax.
+# Plus agent-psp.difme.local: the agent PSP's consent pages, where the customer types a card and approves with a passkey.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: offermate-api, namespace: ingress-system }
+spec:
+  parentRefs: [{ name: difme-edge, sectionName: https }]
+  hostnames: [offermate-api.difme.local]
+  rules:
+    - matches: [{ path: { type: PathPrefix, value: /v1/offermate/ } }]
+      filters:
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - { name: Strict-Transport-Security, value: "max-age=31536000; includeSubDomains" }
+              - { name: Cache-Control, value: no-store }
+              - { name: X-Content-Type-Options, value: nosniff }
+              - { name: Content-Security-Policy, value: "default-src 'none'; frame-ancestors 'none'" }
+      backendRefs: [{ name: offermate-svc, namespace: core-platform, port: 8097 }]
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata: { name: offermate-api, namespace: ingress-system }
+spec:
+  targetRefs: [{ group: gateway.networking.k8s.io, kind: HTTPRoute, name: offermate-api }]
+  jwt:
+    providers:
+      - name: offermate
+        issuer: https://id.difme.local/realms/offermate
+        audiences: [offermate]
+        remoteJWKS: { uri: http://keycloak.security.svc:8080/realms/offermate/protocol/openid-connect/certs }
+        claimToHeaders:
+          - { claim: sub, header: X-Difme-Customer }
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: offermate-web, namespace: ingress-system }
+spec:
+  parentRefs: [{ name: difme-edge, sectionName: https }]
+  hostnames: [offermate.difme.local]
+  rules:
+    - matches: [{ path: { type: PathPrefix, value: /v1/offermate/ } }]
+      filters:
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - { name: Strict-Transport-Security, value: "max-age=31536000; includeSubDomains" }
+              - { name: Cache-Control, value: no-store }
+              - { name: X-Content-Type-Options, value: nosniff }
+              - { name: Content-Security-Policy, value: "default-src 'none'; frame-ancestors 'none'" }
+      backendRefs: [{ name: offermate-svc, namespace: core-platform, port: 8097 }]
+    # The web build (static files, offermate-web in core-platform). Its scripts and styles are files from this origin
+    # only, no inline code; Vue writes markup only through its own Trusted Types policy ("vue"); fonts are self-hosted.
+    - matches: [{ path: { type: PathPrefix, value: / } }]
+      filters:
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - { name: Strict-Transport-Security, value: "max-age=31536000; includeSubDomains" }
+              - { name: X-Content-Type-Options, value: nosniff }
+              - { name: Referrer-Policy, value: no-referrer }
+              - { name: Cross-Origin-Opener-Policy, value: same-origin }
+              - { name: Cross-Origin-Resource-Policy, value: same-origin }
+              - { name: Permissions-Policy, value: "camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=()" }
+              - name: Content-Security-Policy
+                value: >-
+                  default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self';
+                  connect-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none';
+                  object-src 'none'; require-trusted-types-for 'script'; trusted-types vue
+      backendRefs: [{ name: offermate-web, namespace: core-platform, port: 80 }]
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata: { name: offermate-web, namespace: ingress-system }
+spec:
+  targetRefs: [{ group: gateway.networking.k8s.io, kind: HTTPRoute, name: offermate-web }]
+  oidc:
+    provider:
+      issuer: https://id.difme.local/realms/offermate
+      # given, so the gateway needs no discovery call; the token request goes to Keycloak inside the mesh
+      authorizationEndpoint: https://id.difme.local/realms/offermate/protocol/openid-connect/auth
+      tokenEndpoint: https://id.difme.local/realms/offermate/protocol/openid-connect/token
+      backendRefs: [{ name: keycloak, namespace: security, port: 8080 }]
+    clientID: offermate-web
+    clientSecret: { name: offermate-oidc }   # key client-secret (deploy/bootstrap/dev-secrets.sh)
+    scopes: [openid]
+    redirectURL: https://offermate.difme.local/oauth2/callback
+    logoutPath: /logout
+    forwardAccessToken: true
+    refreshToken: true
+  # The forwarded access token is checked like the app's, and the same header comes from it.
+  jwt:
+    providers:
+      - name: offermate
+        issuer: https://id.difme.local/realms/offermate
+        audiences: [offermate]
+        remoteJWKS: { uri: http://keycloak.security.svc:8080/realms/offermate/protocol/openid-connect/certs }
+        claimToHeaders:
+          - { claim: sub, header: X-Difme-Customer }
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata: { name: offermate-limits, namespace: ingress-system }
+spec:
+  targetRefs:
+    - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: offermate-api }
+    - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: offermate-web }
+  rateLimit:
+    type: Local
+    local: { rules: [{ limit: { requests: 50, unit: Second } }] }
+  timeout: { http: { requestTimeout: 15s } }   # a run's turn calls the front door, the exchange and the PSP in turn
+  # no retry policy at the edge: writes are idempotent by key, and the app retries with the same key itself
+  circuitBreaker: { maxConnections: 256, maxPendingRequests: 128, maxParallelRequests: 256 }
+---
+# The agent PSP's consent pages on its own origin (PSP_PUBLIC_URL). Only /consent/ is published: the cardholder's card
+# entry, OTP and passkey pages and their page API. The admin, agent and network APIs stay inside the mesh, and the PSP's
+# waypoint admits the edge for /consent/ only (agent-psp-callers). The pages set their own CSP.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: agent-psp-consent, namespace: ingress-system }
+spec:
+  parentRefs: [{ name: difme-edge, sectionName: https }]
+  hostnames: [agent-psp.difme.local]
+  rules:
+    - matches:
+        - { path: { type: PathPrefix, value: /consent/ }, method: GET }
+        - { path: { type: PathPrefix, value: /consent/api/ }, method: POST }
+      filters:
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - { name: Strict-Transport-Security, value: "max-age=31536000; includeSubDomains" }
+              - { name: Cache-Control, value: no-store }
+              - { name: Referrer-Policy, value: no-referrer }
+              - { name: X-Content-Type-Options, value: nosniff }
+      backendRefs: [{ name: agent-psp, namespace: agent-psp, port: 8080 }]
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata: { name: agent-psp-consent-limits, namespace: ingress-system }
+spec:
+  targetRefs: [{ group: gateway.networking.k8s.io, kind: HTTPRoute, name: agent-psp-consent }]
+  rateLimit:
+    type: Local
+    local: { rules: [{ limit: { requests: 20, unit: Second } }] }   # card and OTP entry: slow guessing down
+  timeout: { http: { requestTimeout: 15s } }
+---
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata: { name: allow-ingress-system, namespace: agent-psp }
+spec:
+  from: [{ group: gateway.networking.k8s.io, kind: HTTPRoute, namespace: ingress-system }]
+  to: [{ group: "", kind: Service, name: agent-psp }]
+---
+# The OIDC filter's token requests go to Keycloak in the security namespace.
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata: { name: allow-ingress-system-oidc, namespace: security }
+spec:
+  from: [{ group: gateway.envoyproxy.io, kind: SecurityPolicy, namespace: ingress-system }]
+  to: [{ group: "", kind: Service, name: keycloak }]

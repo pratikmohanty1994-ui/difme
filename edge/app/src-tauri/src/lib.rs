@@ -218,8 +218,17 @@ fn offermate_path(path: &str) -> Result<&str, String> {
     if clean_path(path) && path.starts_with("/v1/offermate/") { Ok(path) } else { Err(format!("not an OfferMate API path: {path}")) }
 }
 
+/// The agent PSP's public origin (DIFME_CONSENT_ORIGIN, default https://agent-psp.difme.local): the edge publishes only
+/// its /consent/ pages there (HTTPRoute agent-psp-consent). Its own origin, not the app's API host, because the PSP serves
+/// every agent and wallet; the passkey's relying party is difme.local, so any difme.local origin can use it.
+fn consent_origin() -> Result<reqwest::Url, String> {
+    let raw = std::env::var("DIFME_CONSENT_ORIGIN").unwrap_or_else(|_| "https://agent-psp.difme.local".into());
+    let u = reqwest::Url::parse(raw.trim()).map_err(|e| format!("DIFME_CONSENT_ORIGIN: {e}"))?;
+    if u.scheme() == "https" { Ok(u) } else { Err("DIFME_CONSENT_ORIGIN must be https".into()) }
+}
+
 /// The only pages the OfferMate window may open in the system browser: the agent PSP's consent pages (card entry and
-/// passkey happen there, never in the app), served through the gateway this app is configured for.
+/// passkey happen there, never in the app), on the PSP's https origin.
 fn consent_url(base: &reqwest::Url, url: &str) -> Result<reqwest::Url, String> {
     let u = reqwest::Url::parse(url).map_err(|_| "not a link".to_string())?;
     let same_origin = u.scheme() == "https" && u.origin() == base.origin() && u.username().is_empty() && u.password().is_none();
@@ -227,9 +236,8 @@ fn consent_url(base: &reqwest::Url, url: &str) -> Result<reqwest::Url, String> {
 }
 
 #[tauri::command]
-async fn offermate_open(gw: State<'_, Gateway>, url: String) -> Result<(), String> {
-    let (base, _) = gw.0.as_ref().ok_or("no platform configured")?;
-    open_browser(consent_url(base, &url)?.as_str())
+async fn offermate_open(url: String) -> Result<(), String> {
+    open_browser(consent_url(&consent_origin()?, &url)?.as_str())
 }
 
 #[tauri::command]
@@ -693,10 +701,11 @@ mod tests {
 
     #[test]
     fn only_consent_pages_are_opened() {
-        let base = reqwest::Url::parse("https://gw.difme.local").unwrap();
-        assert!(consent_url(&base, "https://gw.difme.local/consent/mandates/m-1?x=1").is_ok());
-        for bad in ["http://gw.difme.local/consent/m", "https://evil.example/consent/m", "https://gw.difme.local:8443/consent/m",
-                    "https://u:p@gw.difme.local/consent/m", "https://gw.difme.local/v1/offermate/me", "https://gw.difme.local/consent/../v1/x",
+        let base = reqwest::Url::parse("https://agent-psp.difme.local").unwrap();
+        assert!(consent_url(&base, "https://agent-psp.difme.local/consent/mandate/mdt_1").is_ok());
+        for bad in ["http://agent-psp.difme.local/consent/m", "https://evil.example/consent/m", "https://agent-psp.difme.local:8443/consent/m",
+                    "https://u:p@agent-psp.difme.local/consent/m", "https://agent-psp.difme.local/admin/v1/x", "https://agent-psp.difme.local/consent/../v1/x",
+                    "https://offermate-api.difme.local/consent/mandate/mdt_1",
                     "javascript:alert(1)", "file:///etc/passwd"] {
             assert!(consent_url(&base, bad).is_err(), "{bad}");
         }

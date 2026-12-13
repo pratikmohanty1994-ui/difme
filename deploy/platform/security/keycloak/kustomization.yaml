@@ -1,4 +1,5 @@
 resources: [keycloak.yaml]
 configMapGenerator:
   - name: keycloak-realm
-    files: [difme-realm.json]
+    files: [difme-realm.json, offermate-realm.json]   # OfferMate customers sign up themselves: their own realm, so
+    # a self-registered account can never hold a token the staff and bank realm (difme) issues
