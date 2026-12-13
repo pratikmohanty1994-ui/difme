@@ -45,7 +45,7 @@ off, so nothing runs · **kept** = no DIFME equivalent, or the overlap is intend
 | Redis (channel idempotency) | Valkey | done (local runs too) |
 | Login to Fineract (basic, or `authtype: oauth` = "TODO implement" upstream) | Keycloak | done, verified: patch `ph-ee-ams-mifos/0001` (client credentials); cross-bank transfer with it |
 | Metrics (micrometer-core, no registry) | VictoriaMetrics | done: Prometheus registry added by the Gradle init script; `/actuator/prometheus` answers on all three connectors (ams under `/fineract`). Pod labels go into the PH-EE manifests |
-| Keycloak / OAuth for channel APIs (`rest.authorization`) | Keycloak, checked in the Istio mesh | todo with the PH-EE manifests: `RequestAuthentication` (Keycloak keys) + `AuthorizationPolicy` (realm role `ph-ee-transfer`, client `difme-exchange` has it). Upstream's own check is dead code in channel 1.9.0 (controllers drop the `Authorization` header) |
+| Keycloak / OAuth for channel APIs (`rest.authorization`) | Keycloak, checked in the Istio mesh | done (2026-12-11, `deploy/platform/rails/ph-ee/channel-auth.yaml`): the channel Service routes through the rails waypoint; `RequestAuthentication` checks Keycloak realm `difme` tokens and an `AuthorizationPolicy` there admits clients `difme-exchange` and `difme-mf` with realm role `ph-ee-transfer`; ztunnel admits the API port only from the waypoint. Upstream's own check is dead code in channel 1.9.0 (controllers drop the `Authorization` header) |
 | Spring Boot 2.6 runtime | Quarkus is DIFME's Java framework | kept: the connectors stay Spring Boot (upstream code); upgraded to Boot 3 for CVEs |
 | JWS message signing keys | OpenBao (transit) | not used (`security.jws.enable: false`) |
 

@@ -29,7 +29,7 @@ and where it lives, so nothing from the blueprint is lost.
 
 ## Component matrix
 
-Status: ✅ installed and healthy on a cluster · 🟡 partly done (detail in the cell) · ❌ not started · 📋 tracked, not built by design. Live list of what's pending: [../status.md](../status.md).
+Status: ✅ installed and healthy on a cluster · 🟡 partly done (detail in the cell) · ❌ not started · 📋 tracked, not built by design. Live list of what's pending: [../next-session.md](../next-session.md) (status updated 2026-12-13).
 
 Strict OSI licensing applies. Where the blueprint names a non-OSI or paid component, the swap is listed with its reason (see [decisions.md](decisions.md)).
 
@@ -44,7 +44,7 @@ Strict OSI licensing applies. Where the blueprint names a non-OSI or paid compon
 | 4.5 | Financial message / scenario simulators | Card scheme + ISO 8583 adapter + acquirer on **moov-io/iso8583**; PSP **Hyperswitch**; CBS **Fineract**; payment hub **Mifos PH-EE** on Fluxnova + Mojaloop switch (ADR-022) | `services/scheme-sim/`, `services/core/rails-worker/`, `processes/ph-ee/`, `deploy/platform/rails/` | ✅ verified on a cluster (2026-11-29: card checkout DifmeCardCheckout → Hyperswitch → acquirer → scheme, accounts via DifmeOpenAccount, escrow as PH-EE transfers, Mojaloop cross-bank payment; the interim payment hub is retired) |
 | 4.5 | Tekton | Tekton pipelines (on-cluster mirror of GitHub Actions) | `deploy/platform/tekton-pipelines/tekton/` | ✅ verified on a cluster |
 | 4.6 | Cilium eBPF kube-proxy replacement, Hubble | Same (k3d with flannel disabled) | `deploy/platform/kube-system/cilium/` | ✅ verified on a cluster |
-| 5.1 | Vue 3 + Rust (uniffi) app → **Tauri 2 mobile** (ADR-005), **Wasmtime** WASI P2 components (ADR-016) + ONNX, automerge-rs CRDT, StrongBox/KeyMint/Blake3, HCE HostApduService, WorkManager | Same | `edge/` | 🟡 Rust core (automerge CRDT, simulated TEE + EAT, Wasmtime rule host, HCE responder, hub sync) and Vue/Tauri 2 app built and tested; Android build, Kotlin HCE/WorkManager and StrongBox not yet (edge/README.md) |
+| 5.1 | Vue 3 + Rust (uniffi) app → **Tauri 2 mobile** (ADR-005), **Wasmtime** WASI P2 components (ADR-016) + ONNX, automerge-rs CRDT, StrongBox/KeyMint/Blake3, HCE HostApduService, WorkManager | Same | `edge/` | 🟡 Rust core (automerge CRDT, simulated TEE + EAT, Wasmtime rule host, HCE responder, hub sync, holder wallet, task signing) and the Tauri 2 shell with three apps (bank app, standalone wallet, OfferMate) built and tested; OfferMate's test-signed Android APK builds in CI (`offermate-apk`, green 2026-12-13). Not yet: bank-app Android build, Kotlin HCE/WorkManager, StrongBox/KeyMint keys, release signing (edge/README.md) |
 | 5.2 | Quinn hub, session manager, telemetry relay, tonic gRPC bridge, live dashboard relay, rustls+SPIRE, Pyroscope Rust | Same | `services/hub/` | 🟡 hub, session manager, telemetry and dashboard relays, gRPC bridge and QUIC relay built and tested; hub profile converges on a cluster (2026-11-23) |
 | 5.3 | quarkus-cmd-svc, qry-svc, saga-orchestrator, consistency-router, rate-limiter, rehydration-svc | Same, on **Java 25 LTS** (ADR-005) | `services/core/` | ✅ verified on a cluster |
 | 5.4 | Hibernate 6 + Panache, outbox, MyBatis, Caffeine L1, Redisson JCache L2 | Same (L2 on Valkey) | `services/core/` | ✅ verified on a cluster |
@@ -75,7 +75,7 @@ Strict OSI licensing applies. Where the blueprint names a non-OSI or paid compon
 | 7 / 9 | Deterministic replay + Semgrep purity gate | Same | `services/core/replay-engine/`, `policies/semgrep/` | ✅ verified on a cluster |
 | 10 | VictoriaMetrics, Grafana, Loki, Tempo, Pyroscope, Alloy, Alertmanager, vmalert | Same | `deploy/platform/observability/` | ✅ verified on a cluster |
 | 10 | Hosted load-test execution | **k6-operator** (self-hosted) — free replacement | `tests/perf/`, `deploy/platform/k6/` | ✅ verified on a cluster |
-| 11.1 | RATS RFC 9334 (TEE, EAT, verifier) | **Veraison** verifier + software-simulated TEE in the emulator | `services/attestation/` | 🟡 partial (verifier; TEE belongs to the edge app) |
+| 11.1 | RATS RFC 9334 (TEE, EAT, verifier) | **Veraison** verifier + software-simulated TEE in the emulator | `services/attestation/` | 🟡 partial: Veraison verifier; appraisal of the task verifier's EAT-bound receipts before settlement (ADR-036 B4); service keys released only to attested workloads in the emulated TEE (ADR-026/031); device TEE simulated in the edge core. Hardware TEEs not yet |
 | 11.2 | Syft SBOM, Harbor, GUAC | Same | `.github/workflows/`, `deploy/platform/harbor/` | ✅ verified on a cluster |
 | 13 | Scenarios A–D (on-prem, cloud, hybrid, QUIC proxy chain) | Kustomize overlays + OpenTofu modules (Terraform is BSL) + local QUIC relay | `deploy/overlays/`, `infra/`, `services/hub/quic-relay/`, `docs/deployment-scenarios.md` | 🟡 built and CI-validated (overlays build, OpenTofu validates + module test); no real site brought up yet |
 | 14 | `@ConsistencyProfile` routing matrix | Same | `services/core/consistency-router/` | ✅ verified on a cluster |

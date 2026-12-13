@@ -19,6 +19,8 @@
 | [architecture/mifos-reuse.md](architecture/mifos-reuse.md) | Fineract/Mifos reuse for lending |
 | [architecture/card-cryptography-plan.md](architecture/card-cryptography-plan.md) | Card cryptography in the security modules |
 | [deployment-scenarios.md](deployment-scenarios.md) | Scenarios A–D (on-prem, cloud, hybrid, QUIC proxy chain) |
+| [technology.md](technology.md) | Every technology and open-source tool, its licence and where it lives |
+| [branching.md](branching.md) | Branches, what CI runs on each, how `main` reaches the cluster, code layout |
 
 ## Product and plan
 | Document | What it holds |
@@ -26,7 +28,7 @@
 | [../verticals/README.md](../verticals/README.md) | One kernel, nine vertical packs: the product model |
 | [plan/delegation-platform.md](plan/delegation-platform.md) | The delegation platform plan: owner decisions, phases, checks |
 | [roadmap.md](roadmap.md) | Candidates beyond the current plan |
-| [status.md](status.md), [next-session.md](next-session.md) | Running status and handoff notes |
+| [status.md](status.md), [next-session.md](next-session.md) | Where things stand (2026-12-13) and the ordered remaining work |
 
 ## Formal models and contracts
 - [../specs/tla/README.md](../specs/tla/README.md): the TLA+ specs, their invariants and the mutation tests.

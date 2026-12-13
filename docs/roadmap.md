@@ -1,6 +1,6 @@
 # Roadmap — v2.0 candidates (PDF §17)
 
-Tracked here and not built until the owner promotes an item.
+Tracked here and not built until the owner promotes an item. Reviewed 2026-12-13.
 
 | Candidate | Category | Status |
 |---|---|---|
@@ -8,7 +8,7 @@ Tracked here and not built until the owner promotes an item.
 | Apache Paimon | Analytics | Evaluate vs Iceberg for CDC ingest |
 | Kepler energy observability | FinOps | Evaluate |
 | LiteLLM + local LLM for audit queries | AI/ML | Evaluate |
-| WASI Preview 2 | Edge | **Promoted** — Wasmtime (ADR-016); in the pending list |
+| WASI Preview 2 | Edge | **Adopted** — Wasmtime rule host on the edge (ADR-016); Wasmtime also runs the verifier's Tier 2 sandbox (WASI preview 1 modules) and Tier 3 policies |
 | TLA+ specs for CRDT merge | Verification | **Done** — `specs/tla/CrdtMerge.tla` |
 | Multi-party computation for fraud | Security | Research |
 | RSocket | Networking | Evaluate |

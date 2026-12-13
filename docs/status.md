@@ -6,7 +6,41 @@ task market, verifier and front door built (ADR-036…038); rule D05 (ADR-040 C4
 
 **Start with docs/next-session.md** (handoff: A–F status, open asks, everything pending), then this file and CONTRIBUTING.md.
 
-## Where things stand
+## Where things stand (2026-12-13)
+
+Per-ADR detail: [architecture/adr-status.md](architecture/adr-status.md). Delegation platform phases:
+[plan/delegation-platform.md §4](plan/delegation-platform.md). Ordered remaining work: [next-session.md](next-session.md).
+
+**Built:**
+- **Platform:** all 14 profiles have converged on one cluster together (run 45259101257, 2026-11-23); every image is
+  built, signed and SBOM'd in CI.
+- **Rails:** card checkout end to end on PH-EE (Hyperswitch, acquirer, scheme, Tazama), interim hub retired; buyer
+  pre-auth as the exchange's escrow leg (ISO 0100 pre-auth, completion, void, extension; Hyperswitch patch 0004);
+  co-lending payable settled from escrow (ADR-025).
+- **Exchange:** order book in the kernel, the Aeron cluster engine with SBE, and exchange endpoints (ADR-018/020).
+- **Delegation platform (ADR-034…039):** credentials and mandates (vc profile cluster run passed 2026-12-12), KYC and
+  mutual funds, task market, verifier tiers 1–4, front door, and the bank app delegating to the market on the
+  customer's own device key (B7a–B7c). `ConfidentialEvalProvider` with the local simulated TEE.
+- **OfferMate (ADR-042):** the FR-01 consumer app on the whole backend, green in CI; test-signed APK builds in CI.
+- **Open finance (ADR-040):** rule D05 (C4).
+- **Licences:** OSI only. CKEditor removed (Quill instead); Form.io's runtime libraries are served by the back office,
+  not a CDN; the licence scan now covers the back office's pnpm packages ([knowledge-base/licence-scan.md](knowledge-base/licence-scan.md)).
+- **Docs:** diagrams as images, [branching and CI](branching.md), [technologies and tools](technology.md).
+
+**Open, in order** (details in next-session.md):
+1. `offermate` profile cluster run.
+2. B7 end to end: a real open mandate from the bank app (A6) and a facade agent key in the emulated TEE; then B7d
+   (`ci/ome-check.py`, k6 task-settle p99 ≤ 400 ms) and the `ome` run.
+3. ADR-040: C1 FAPI 2.0 gateway, C2 consent-bound enclave, C3 A2A rail and UPI simulators, C5 permissions screen,
+   C6 `openfinance` profile.
+4. vc profile run with the bank app flows (A2–A7).
+5. Cluster runs for ADR-002 (regions), 011 (bulk benchmark), 017 (fraud-cep DLQ), 018 (engine check), 020
+   (service exchange); the rails run 49067430676 was lost at deploy on an overloaded runner, so the fixes for tasks
+   23–25 are not yet confirmed on a cluster (split reruns recommended).
+6. Not reachable here: RBI KYC figures against the regulation text; Android hardware keys (StrongBox/KeyMint) and
+   release signing.
+
+## Where things stood on 2026-11-29 (history)
 **2026-11-29 (cluster runs 22-48):**
 - **Rails on PH-EE (D3):** card checkout works end to end on PH-EE: DifmeCardCheckout → rails-worker → Hyperswitch →
   acquirer → scheme → Tazama → capture or review. Accounts are opened via DifmeOpenAccount, and escrow moves as PH-EE
@@ -30,7 +64,7 @@ task market, verifier and front door built (ADR-036…038); rule D05 (ADR-040 C4
   credit features.
 - **Edge app:** the Tauri UI.
 
-## Pending for completion (2026-11-22)
+## Pending for completion (2026-11-22, history)
 **Done 2026-11-22 (later):** Hyperswitch image built and signed for both platforms (memory: `-j 1`, router opt-level 0;
 arm64: LLD linker); payment hub fraud check on Tazama before capture (verified against the real pipeline: INTERDICT);
 Tazama rule D01 (ONNX model) end to end.
@@ -208,7 +242,7 @@ Details are in docs/knowledge-base/.
     - dev keys are generated at start. Open owner question: who witnesses in production, and where the operator key lives (OpenBao transit?).
   - Next: investor/mandate rules at bid time; an Aeron transport onto the same ring; rail simulators; PWAs.
 
-## HANDOFF 2026-11-20 ~07:00 UTC (session limit reached) — START HERE
+## HANDOFF 2026-11-20 ~07:00 UTC (history)
 Everything is on GitHub: `main` plus the `wip-*` branches below. Rules and decisions: `docs/knowledge-base/owner-decisions.md`.
 cluster-verify now fails fast (`FAILFAST` lines) instead of waiting out 30-minute deadlines.
 Resume by checking each run below (`gh run view <id> --repo pratikmohanty1294/difme`), reading the per-profile
@@ -278,7 +312,7 @@ embedded Envoy workers (4), Argo CD controller GOMEMLIMIT. Then CPU → disk I/O
 open decisions in owner-decisions.md (canary SLO thresholds, saga vs DIRECT, collateral floors, return window 7 d
 placeholder, reputation cold start and V_ref). Revoke the GitHub token pasted in chat on 11-18/11-20.
 
-## PROGRESS LOG (cloud session, 2026-11-20) — read this first; updated after every step
+## PROGRESS LOG (cloud session, 2026-11-20, history)
 How to resume after any stoppage (runner loss, network, session end): every change lives on a pushed `wip-*` branch;
 results are in each run's log (streamed live, kept even if the run dies). Re-dispatch a run with
 `gh workflow run cluster-verify.yml --ref <branch> -f profiles=<list>` (add `-f measure='200 60s'` for the baseline).
@@ -345,7 +379,7 @@ thresholds and the other open questions in `owner-decisions.md`.
 - Maven resolves through a public Central mirror (repo1 returned HTTP 429 to runners).
 - The backoffice and formio builds use lockfiles with frozen installs.
 
-## Next steps (owner decides the order)
+## Next steps (2026-11-20 list, history: the current order is in next-session.md)
 1. **Payment path throughput:** cut the DB checkouts per payment (one connection per request; make the idempotency `find` part of the accept transaction; batch `markDispatched`), and find out where the ~360 ms of YugabyteDB time goes (statement timings; WAL fsync on the Codespace disk; read-committed vs serializable per ADR-001). Then re-run the baseline.
 2. **Footprint candidates, with the numbers above:** TigerBeetle dev sizing (2.2 GiB idle), Istio → Cilium mesh, Argo CD → Flux, native images for the JVM services, and Kyverno report sizing.
 3. **DiscountAI (ADR-020):**
