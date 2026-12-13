@@ -98,8 +98,13 @@ def npm_packages():
     for nm in ROOT.rglob("node_modules"):
         if "node_modules" in nm.parent.parts:
             continue
-        for pj in nm.rglob("package.json"):
+        # npm/yarn layout: node_modules/<name>/package.json. pnpm keeps every package in its store instead:
+        # node_modules/.pnpm/<name>@<version>/node_modules/<name>/package.json (the backoffice workspace).
+        store = list(nm.glob(".pnpm/*/node_modules/*/package.json")) + list(nm.glob(".pnpm/*/node_modules/@*/*/package.json"))
+        for pj in list(nm.rglob("package.json")) + store:
             rel = pj.relative_to(nm).parts
+            if rel[0] == ".pnpm":
+                rel = rel[3:]
             if len(rel) not in (2, 3) or (len(rel) == 3 and not rel[0].startswith("@")):
                 continue
             try:

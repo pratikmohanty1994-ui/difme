@@ -1,6 +1,7 @@
 {
   "_comment": "Licences checked by hand (2026-11-21) for packages whose metadata declares none or declares it in prose. name: package name or prefix (ending in *); licence: SPDX; why: how it was checked. Applied by ci/licence-scan.py.",
   "reviewed": [
+    {"name": "@kie-tools/bpmn-editor-standalone", "licence": "Apache-2.0", "why": "LICENSE file is the Apache-2.0 text; package.json declares none (its sibling dmn-editor-standalone declares Apache-2.0)"},
     {"name": "union", "licence": "MIT", "why": "LICENSE file is the MIT text; package.json declares none (dependency of http-server in ci/browser)"},
     {"name": "camel-*", "licence": "Apache-2.0", "why": "Apache Camel Spring Boot starters (Apache Software Foundation)"},
     {"name": "camel-spring-boot-starter*", "licence": "Apache-2.0", "why": "Apache Camel"},

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { api } from "@difme/auth";
 import { Button, Card } from "@difme/ui";
+import { serveFormioAssetsLocally } from "@difme/formio-assets";
 
 type FormSummary = { path: string; title: string };
 type Meta = { decisionKey?: string; decisionVersion?: string; processKey?: string; owner?: string; [k: string]: string | undefined };
@@ -31,6 +32,7 @@ function Builder() {
     let live = true;
     (async () => {
       const { Formio } = await import(/* webpackChunkName: "formio-builder" */ "@formio/js");
+      serveFormioAssetsLocally(Formio);
       await import("@formio/js/dist/formio.builder.min.css");
       if (!live || !host.current) return;
       builder = (await Formio.builder(host.current, { components: schema.components }, {})) as unknown as typeof builder;

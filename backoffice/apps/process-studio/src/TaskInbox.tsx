@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, session } from "@difme/auth";
 import { Badge, Button, Card, DataTable } from "@difme/ui";
+import { serveFormioAssetsLocally } from "@difme/formio-assets";
 
 type Task = { id: string; name: string; processDefinitionKey: string; created: string; formKey: string | null; assignee: string | null };
 type FieldRule = { required?: boolean | null; visible?: boolean | null; min?: number | null; max?: number | null };
@@ -28,6 +29,7 @@ function TaskForm({ task, onDone }: { task: Task; onDone: () => void }) {
         api<object>(`/api/process/v1/studio/forms/${formPath}`),
       ]);
       await import("@formio/js/dist/formio.form.min.css");
+      serveFormioAssetsLocally(Formio);
       if (!live || !host.current) return;
       form.current = (await Formio.createForm(host.current, schema, { noAlerts: true })) as unknown as FormioForm;
       const applyRules = async (data: Record<string, unknown>) => {

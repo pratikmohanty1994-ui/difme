@@ -1,0 +1,17 @@
+{
+  "name": "@difme/formio-assets",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Serves the libraries the Form.io renderer loads at runtime (Quill, ACE, date-picker add-ons, timezone data) from the app itself instead of Form.io's CDN.",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "bin": { "formio-assets": "copy.mjs" },
+  "dependencies": {
+    "ace-builds": "1.4.12",
+    "flatpickr-formio": "4.6.13-formio.3",
+    "moment-timezone": "0.6.6",
+    "quill": "2.0.0-dev.3",
+    "shortcut-buttons-flatpickr": "0.4.0"
+  }
+}

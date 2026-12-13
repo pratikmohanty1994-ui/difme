@@ -3,3 +3,4 @@ dist/
 .turbo/
 storybook-static/
 .angular/
+apps/*/public/formio-cdn/

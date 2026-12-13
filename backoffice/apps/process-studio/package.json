@@ -3,9 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "scripts": { "dev": "rsbuild dev", "build": "rsbuild build", "typecheck": "tsc -p tsconfig.json" },
+  "scripts": {
+    "dev": "formio-assets public/formio-cdn && rsbuild dev",
+    "build": "formio-assets public/formio-cdn && rsbuild build",
+    "typecheck": "tsc -p tsconfig.json"
+  },
   "dependencies": {
     "@difme/auth": "workspace:*",
+    "@difme/formio-assets": "workspace:*",
     "@difme/tokens": "workspace:*",
     "@difme/ui": "workspace:*",
     "@formio/js": "link:../../../vendor/formio/js",

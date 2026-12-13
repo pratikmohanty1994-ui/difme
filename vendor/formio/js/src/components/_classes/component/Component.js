@@ -3090,12 +3090,8 @@ export default class Component extends Element {
       _.get(this.options, 'editors.quill.src', `${Formio.cdn.quill}/quill.js`),
       true,
     ).then(() => {
-      return Formio.requireLibrary(
-        'quill-table',
-        'Quill',
-        `${Formio.cdn.baseUrl}/quill/quill-table.js`,
-        true,
-      ).then(() => {
+      // DIFME: Quill 2 has its own table module, so Form.io's extra quill-table.js (no stated licence) is not loaded.
+      return Promise.resolve().then(() => {
         if (!element.parentNode) {
           return Promise.reject();
         }

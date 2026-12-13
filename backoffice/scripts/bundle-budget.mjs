@@ -24,7 +24,8 @@ for (const [app, out] of Object.entries(apps)) {
     const gz = gzipSync(readFileSync(f)).length;
     // Lazy = Rspack async chunks (static/js/async/), Angular lazy chunks (chunk-*.js), or named lazy bundles.
     const name = basename(f);
-    const isLazy = /[\/]async[\/]/.test(f) || /^chunk-/.test(name) || lazy.test(name);
+    // formio-cdn/: libraries the Form.io renderer loads on demand (Quill, ACE), served locally (@difme/formio-assets).
+    const isLazy = /[\/]async[\/]/.test(f) || /[\/]formio-cdn[\/]/.test(f) || /^chunk-/.test(name) || lazy.test(name);
     if (isLazy) deferred += gz; else initial += gz;
   }
   const ok = initial <= LIMIT;

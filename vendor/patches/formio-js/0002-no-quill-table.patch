@@ -1,0 +1,23 @@
+DIFME: do not load quill-table.js from the Form.io CDN (owner 2026-12-13: no licence issues, nothing from outside servers).
+The file has no stated licence or source. Quill 2 (BSD-3-Clause) has its own table module, which Form.io already enables
+(modules.table = true), so the editor keeps tables without it.
+
+diff --git a/src/components/_classes/component/Component.js b/src/components/_classes/component/Component.js
+index 1c234473..982040c8 100644
+--- a/src/components/_classes/component/Component.js
++++ b/src/components/_classes/component/Component.js
+@@ -3090,12 +3090,8 @@ export default class Component extends Element {
+       _.get(this.options, 'editors.quill.src', `${Formio.cdn.quill}/quill.js`),
+       true,
+     ).then(() => {
+-      return Formio.requireLibrary(
+-        'quill-table',
+-        'Quill',
+-        `${Formio.cdn.baseUrl}/quill/quill-table.js`,
+-        true,
+-      ).then(() => {
++      // DIFME: Quill 2 has its own table module, so Form.io's extra quill-table.js (no stated licence) is not loaded.
++      return Promise.resolve().then(() => {
+         if (!element.parentNode) {
+           return Promise.reject();
+         }

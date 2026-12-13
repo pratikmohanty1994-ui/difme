@@ -39,7 +39,7 @@ copied-in system reuses DIFME's own database, cache, broker and secrets store is
 | React, ECharts, Storybook, Turborepo, pnpm | MIT / Apache-2.0 / MIT / MIT / MIT | Back office (module federation, monorepo build) | `backoffice/` |
 | Svelte, Angular | MIT | Back-office compliance and analytics modules | `backoffice/` |
 | Form.io renderer (formio.js 5.7) | MIT | Dynamic forms in the bank app and back office | `vendor/formio/js`, `forms/` |
-| Quill | BSD-3-Clause | Rich-text fields in forms (CKEditor is not used) | via the Form.io renderer |
+| Quill, ACE | BSD-3-Clause | Rich-text and code fields in forms (CKEditor is not used); served by the back office itself, not a CDN | `backoffice/packages/formio-assets` |
 | Form.io server 4.11 | OSL-3.0 | Form definitions and submissions | `vendor/formio/server` |
 | Hanken Grotesk, Lucide icons | OFL-1.1 / ISC | OfferMate typeface and icons, self-hosted | `edge/app/` |
 
