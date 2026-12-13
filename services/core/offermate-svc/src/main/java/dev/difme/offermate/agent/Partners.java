@@ -74,7 +74,7 @@ public final class Partners {
         if (verified(sub)) throw new Problem(409, "You're already verified.");
         if (x.store().openKycRequests(sub, x.now()) >= MAX_OPEN_KYC)
             throw new Problem(409, "Finish the request that's already open in your wallet, or try again in a few minutes.");
-        JsonNode r = x.verifier().request(KYC_PURPOSE, "om-kyc-" + Ids.uuid7(x.now()));
+        JsonNode r = x.verifier().request(KYC_PURPOSE, Ids.uuid7(x.now()));   // the verifier takes UUIDv7 keys only
         String id = r.path("request_id").asText(""), link = r.path("authorization_request").asText("");
         long expiresAtMs = r.path("expires_at").asLong(0) * 1000;
         if (!id.matches("^[A-Za-z0-9-]{1,64}$") || !link.startsWith("openid4vp://") || expiresAtMs <= x.now())

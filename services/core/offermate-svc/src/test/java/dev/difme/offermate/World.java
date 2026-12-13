@@ -490,6 +490,9 @@ public class World {
         return new Ports.Verifier() {
             @Override public JsonNode request(String purpose, String key) {
                 if (vcDown) throw new Ports.Unavailable("verifier: down");
+                // as vc-mandate-svc (Idempotency.UUID7): anything else is a 400 there
+                if (key == null || !key.matches("^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"))
+                    throw new Ports.Refused(400, Jose.JSON.createObjectNode().put("error", "Idempotency-Key: a UUIDv7 is required"));
                 synchronized (World.this) {
                     String id = "0190d5b0-0000-7000-8000-" + String.format("%012d", ++kycSeq);
                     kycRequests.put(id, Jose.JSON.createObjectNode().put("status", "pending").put("purpose", purpose));
