@@ -35,8 +35,8 @@ final class TaskSpecs {
         Map<String, Object> header = json(p[0]);
         Map<String, Object> spec = json(p[1]);
         if (!(spec.get("buyer") instanceof String buyer) || !buyer.matches(TaskMarket.SPIFFE)) throw new TaskMarket.Refused(422, "buyer: a SPIFFE ID");
-        PublicKey key = keys.apply(buyer);
-        if (key == null) throw new TaskMarket.Refused(422, "no key is registered for the buyer " + buyer);
+        PublicKey key = keys.apply(signer(header, buyer));
+        if (key == null) throw new TaskMarket.Refused(422, "no key is registered for the buyer " + buyer + (header.containsKey("kid") ? " and kid " + header.get("kid") : ""));
         String alg = String.valueOf(header.get("alg"));
         if (header.containsKey("crit")) throw new TaskMarket.Refused(422, "jws: crit is not supported");
         byte[] input = (p[0] + "." + p[1]).getBytes(StandardCharsets.US_ASCII);
@@ -48,6 +48,28 @@ final class TaskSpecs {
         }
         if (!verify(alg, key, input, sig)) throw new TaskMarket.Refused(422, "the TaskSpec is not signed by the buyer's key");
         return spec;
+    }
+
+    /**
+     * The registered key that must have signed: the buyer's own, or with a {@code kid} the key of a principal the buyer
+     * acts for ({@code <buyer>#<kid>}, the RFC 7638 thumbprint; registered only by that buyer, POST /v1/tasks/principals).
+     * A delegating buyer such as the bank's facade drafts and submits, but each customer's own device key signs.
+     */
+    static String signer(Map<String, Object> header, String buyer) {
+        Object kid = header.get("kid");
+        if (kid == null) return buyer;
+        if (!(kid instanceof String k) || !k.matches(THUMBPRINT)) throw new TaskMarket.Refused(422, "jws: kid must be an RFC 7638 thumbprint");
+        return buyer + "#" + k;
+    }
+
+    /** An RFC 7638 SHA-256 thumbprint in base64url. */
+    static final String THUMBPRINT = "[A-Za-z0-9_-]{43}";
+
+    /** The header of a compact JWS (no checks beyond JSON). */
+    static Map<String, Object> header(String jws) {
+        String[] p = jws == null ? new String[0] : jws.split("\\.", -1);
+        if (p.length != 3) throw new TaskMarket.Refused(422, "jws: a compact JWS");
+        return json(p[0]);
     }
 
     static boolean verify(String alg, PublicKey key, byte[] input, byte[] sig) {

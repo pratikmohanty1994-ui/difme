@@ -121,6 +121,8 @@ public class Exchange {
 
     /** Merchant and carrier signing keys ("merchant:<id>", "carrier:<name>"), registered at /v1/exchange/parties. */
     private final Map<String, PublicKey> partyKeys = new ConcurrentHashMap<>();
+    private final Map<String, String> keyPrincipals = new ConcurrentHashMap<>();
+    private final Map<String, String> taskPrincipals = new ConcurrentHashMap<>();
     /** FR-16 reputation the exchange has learned per partner ("pack:nodeRef"), from execution and fulfilment outcomes. */
     private final Map<String, Double> reputation = new ConcurrentHashMap<>();
     /** Verified deliveries per partner ("pack:nodeRef"): accepted proofs of delivery, the basis of the tier. */
@@ -280,6 +282,12 @@ public class Exchange {
                          int nodeRef, int awards, long yieldEarnedMinor, MandateStatus status, Map<String, Long> yieldByDay) {}
     record ChainRecord(long auctionId, String id, EvidenceChain.Kind kind, List<EvidenceChain.Artifact> artifacts, EvidenceChain.Seal seal) {}
     record KeyRecord(String name, String x509) {}
+
+    /** A principal's key registered by a delegating buyer: {@code <buyer>#<thumbprint>}, the principal's opaque ref. */
+    record PrincipalKeyRecord(String name, String x509, String principal) {}
+
+    /** The principal a task was opened for (its TaskSpec signed by that principal's key). */
+    record TaskPrincipalRecord(String taskId, String principal) {}
     record SettingsRecord(String pack, Settings settings, int version, List<SettingsChange> log) {}
 
     /**
@@ -684,6 +692,16 @@ public class Exchange {
                 KeyRecord k = json.treeToValue(n, KeyRecord.class);
                 partyKeys.put(k.name(), java.security.KeyFactory.getInstance("Ed25519")
                         .generatePublic(new java.security.spec.X509EncodedKeySpec(java.util.Base64.getDecoder().decode(k.x509()))));
+            }
+            for (var n : store.load("principalkey")) {
+                PrincipalKeyRecord k = json.treeToValue(n, PrincipalKeyRecord.class);
+                partyKeys.put(k.name(), java.security.KeyFactory.getInstance("EC")
+                        .generatePublic(new java.security.spec.X509EncodedKeySpec(java.util.Base64.getDecoder().decode(k.x509()))));
+                keyPrincipals.put(k.name(), k.principal());
+            }
+            for (var n : store.load("taskprincipal")) {
+                TaskPrincipalRecord t = json.treeToValue(n, TaskPrincipalRecord.class);
+                taskPrincipals.put(t.taskId(), t.principal());
             }
             for (var n : store.load("settings")) {
                 SettingsRecord r = json.treeToValue(n, SettingsRecord.class);
@@ -1687,6 +1705,34 @@ public class Exchange {
     /** The service verticals' request-for-quotes exchange (FR-02..FR-09). */
     public dev.difme.exchange.svc.fulfil.ServiceExchange services() {
         return services;
+    }
+
+    /**
+     * Registers a principal's P-256 key under {@code name} ({@code <buyer>#<thumbprint>}); false when the name is
+     * already registered for another principal. The name is derived from the key, so a repeat is the same key.
+     */
+    public synchronized boolean registerPrincipalKey(String name, PublicKey key, String principal) {
+        String prior = keyPrincipals.get(name);
+        if (prior != null) return prior.equals(principal);
+        partyKeys.put(name, key);
+        keyPrincipals.put(name, principal);
+        store.put("principalkey", name, new PrincipalKeyRecord(name, java.util.Base64.getEncoder().encodeToString(key.getEncoded()), principal));
+        return true;
+    }
+
+    /** The principal a registered key belongs to, or null. */
+    public String principalOfKey(String name) {
+        return keyPrincipals.get(name);
+    }
+
+    /** Records the principal a task was opened for (once). */
+    public void taskOpenedFor(String taskId, String principal) {
+        if (taskPrincipals.putIfAbsent(taskId, principal) == null) store.put("taskprincipal", taskId, new TaskPrincipalRecord(taskId, principal));
+    }
+
+    /** The principal a task was opened for, or null when its buyer signed it itself. */
+    public String taskPrincipal(String taskId) {
+        return taskPrincipals.get(taskId);
     }
 
     public void registerPartyKey(String name, PublicKey key) {

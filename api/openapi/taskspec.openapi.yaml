@@ -42,6 +42,50 @@ paths:
       responses:
         "200": { description: The key, content: { application/json: { schema: { $ref: "#/components/schemas/HoldoutKey" } } } }
         "503": { $ref: "#/components/responses/Problem" }
+  /v1/tasks/principals:
+    post:
+      tags: [tasks]
+      operationId: registerPrincipalKey
+      description: >-
+        A delegating buyer (the bank's facade; TASKS_DELEGATING_BUYERS) registers a principal's own P-256 device key,
+        named <buyer>#<RFC 7638 thumbprint>. A TaskSpec the buyer submits with that thumbprint as its JWS kid must be
+        signed by that key, so the customer's device signs and the buyer only drafts and submits. A private member (d)
+        or a point off the curve is refused.
+      security: [{ oauth2: [tasks:write] }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [principal, jwk]
+              properties:
+                principal: { type: string, pattern: "^[A-Za-z0-9_-]{1,64}$", description: The buyer's opaque reference for its principal }
+                jwk:
+                  type: object
+                  required: [kty, crv, x, y]
+                  properties: { kty: { const: EC }, crv: { const: P-256 }, x: { type: string }, y: { type: string } }
+      responses:
+        "201":
+          description: Registered
+          content: { application/json: { schema: { type: object, required: [kid, principal], properties: { kid: { type: string }, principal: { type: string } } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+  /v1/tasks/{taskId}/principal:
+    get:
+      tags: [tasks]
+      operationId: getTaskPrincipal
+      description: The principal whose key signed the task's TaskSpec; only the task's buyer may ask. 404 when the buyer signed it itself.
+      security: [{ oauth2: [tasks:read] }]
+      parameters: [{ $ref: "#/components/parameters/TaskId" }]
+      responses:
+        "200":
+          description: The principal
+          content: { application/json: { schema: { type: object, required: [task_id, principal], properties: { task_id: { type: string }, principal: { type: string } } } } }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
   /v1/tasks/{taskId}:
     get:
       tags: [tasks]

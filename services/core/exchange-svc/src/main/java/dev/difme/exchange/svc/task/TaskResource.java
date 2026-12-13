@@ -40,6 +40,8 @@ public class TaskResource {
     @Inject Exchange exchange;
     @ConfigProperty(name = "difme.tasks.require-identity", defaultValue = "true") boolean requireIdentity;
     @ConfigProperty(name = "difme.tasks.verifier-identity", defaultValue = "spiffe://difme.local/ns/verifier/sa/verifier") String verifierIdentity;
+    /** Buyers that act for principals (the bank's facade): they register each principal's own key and draft for it. */
+    @ConfigProperty(name = "difme.tasks.delegating-buyers") java.util.Optional<List<String>> delegatingBuyers;
     /** A provider bids only with an agent card in the identity registry that takes on the TaskSpec's tier. */
     @ConfigProperty(name = "difme.tasks.require-agent-card", defaultValue = "true") boolean requireCard;
 
@@ -49,7 +51,51 @@ public class TaskResource {
     public Response open(@HeaderParam("Idempotency-Key") String key, String body) {
         return once(key, "open", body, () -> {
             JsonNode b = body(body);
-            return Response.status(201).entity(tasks().open(text(b, "jws"))).build();
+            String jws = text(b, "jws");
+            TaskMarket.View v = tasks().open(jws);
+            Object kid = TaskSpecs.header(jws).get("kid");
+            if (kid != null) {
+                // verified under <buyer>#<kid>: the task belongs to that key's principal
+                String principal = exchange.principalOfKey(tasks().spec(v.taskId()).get("buyer") + "#" + kid);
+                if (principal != null) exchange.taskOpenedFor(v.taskId(), principal);
+            }
+            return Response.status(201).entity(v).build();
+        });
+    }
+
+    /**
+     * A delegating buyer registers a principal's own P-256 key (its device key) under {@code <buyer>#<thumbprint>};
+     * TaskSpecs the buyer submits with that {@code kid} must be signed by it. Body: {@code {"principal", "jwk"}}, the
+     * principal an opaque reference of at most 64 base64url characters. Answers the {@code kid}.
+     */
+    @POST
+    @Path("/principals")
+    public Response principal(@HeaderParam("Idempotency-Key") String key, @HeaderParam("X-Forwarded-Client-Cert") String xfcc, String body) {
+        return once(key, "principal", body, () -> {
+            JsonNode b = body(body);
+            String buyer = as(xfcc, b.path("buyer").isTextual() ? b.path("buyer").asText() : null);
+            if (buyer == null) throw new TaskMarket.Refused(400, "buyer: required when the mesh identity is not used");
+            if (!delegatingBuyers.orElse(List.of()).contains(buyer)) throw new TaskMarket.Refused(403, "only a delegating buyer registers principals' keys");
+            String principal = text(b, "principal");
+            if (!principal.matches("[A-Za-z0-9_-]{1,64}")) throw new TaskMarket.Refused(400, "principal: 1 to 64 base64url characters");
+            JsonNode jwk = b.path("jwk");
+            String kid = PrincipalKeys.thumbprint(jwk);
+            if (!exchange.registerPrincipalKey(buyer + "#" + kid, PrincipalKeys.publicKey(jwk), principal))
+                throw new TaskMarket.Refused(409, "this key is registered for another principal");
+            return Response.status(201).entity(Map.of("kid", kid, "principal", principal)).build();
+        });
+    }
+
+    /** The principal a task was opened for; only its buyer may ask. 404 when the buyer signed the TaskSpec itself. */
+    @GET
+    @Path("/{id}/principal")
+    public Response principalOf(@PathParam("id") String id, @HeaderParam("X-Forwarded-Client-Cert") String xfcc) {
+        return run(() -> {
+            Object buyer = tasks().spec(id).get("buyer");
+            if (requireIdentity && !callers(xfcc).contains(String.valueOf(buyer))) throw new TaskMarket.Refused(403, "only the task's buyer may ask");
+            String p = exchange.taskPrincipal(id);
+            if (p == null) throw new TaskMarket.Refused(404, "task " + id + " was signed by its buyer");
+            return Response.ok(Map.of("task_id", id, "principal", p)).build();
         });
     }
 

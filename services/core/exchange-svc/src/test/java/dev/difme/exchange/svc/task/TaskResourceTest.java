@@ -34,6 +34,67 @@ class TaskResourceTest {
 
     static String xfcc(String spiffe) { return "By=spiffe://difme.local/ns/exchange/sa/exchange-svc;Hash=00;URI=" + spiffe; }
 
+    /** A delegating buyer submits a TaskSpec its principal's device key (P-256, kid = thumbprint) signed. */
+    @Test
+    void aPrincipalsOwnKeySigns() throws Exception {
+        TaskMarketTest fx = new TaskMarketTest();
+        fx.now.set(System.currentTimeMillis());
+        KeyPairGenerator g = KeyPairGenerator.getInstance("EC");
+        g.initialize(new java.security.spec.ECGenParameterSpec("secp256r1"));
+        KeyPair device = g.generateKeyPair(), other = g.generateKeyPair();
+        Map<String, String> jwk = jwk((java.security.interfaces.ECPublicKey) device.getPublic());
+        String principal = "cust-" + N.incrementAndGet();
+        // only a delegating buyer, as its own workload, and never a private key
+        given().contentType(ContentType.JSON).header("Idempotency-Key", key()).header("X-Forwarded-Client-Cert", xfcc(PROVIDER))
+                .body(Map.of("principal", principal, "jwk", jwk)).post("/v1/tasks/principals").then().statusCode(403);
+        Map<String, String> priv = new java.util.HashMap<>(jwk);
+        priv.put("d", jwk.get("x"));
+        given().contentType(ContentType.JSON).header("Idempotency-Key", key()).header("X-Forwarded-Client-Cert", xfcc(TaskMarketTest.BUYER))
+                .body(Map.of("principal", principal, "jwk", priv)).post("/v1/tasks/principals").then().statusCode(400);
+        Map<String, String> offCurve = new java.util.HashMap<>(jwk);
+        offCurve.put("y", jwk.get("x"));
+        given().contentType(ContentType.JSON).header("Idempotency-Key", key()).header("X-Forwarded-Client-Cert", xfcc(TaskMarketTest.BUYER))
+                .body(Map.of("principal", principal, "jwk", offCurve)).post("/v1/tasks/principals").then().statusCode(400);
+        String kid = given().contentType(ContentType.JSON).header("Idempotency-Key", key()).header("X-Forwarded-Client-Cert", xfcc(TaskMarketTest.BUYER))
+                .body(Map.of("principal", principal, "jwk", jwk)).post("/v1/tasks/principals").then().statusCode(201)
+                .extract().jsonPath().getString("kid");
+        given().contentType(ContentType.JSON).header("Idempotency-Key", key()).header("X-Forwarded-Client-Cert", xfcc(TaskMarketTest.BUYER))
+                .body(Map.of("principal", "someone-else", "jwk", jwk)).post("/v1/tasks/principals").then().statusCode(409);
+
+        var spec = fx.spec(400 + N.incrementAndGet(), null);
+        // signed by another key under the principal's kid: refused
+        given().contentType(ContentType.JSON).header("Idempotency-Key", key()).body(Map.of("jws", es256(spec, kid, other)))
+                .post("/v1/tasks").then().statusCode(422);
+        String id = given().contentType(ContentType.JSON).header("Idempotency-Key", key()).body(Map.of("jws", es256(spec, kid, device)))
+                .post("/v1/tasks").then().statusCode(201).extract().jsonPath().getString("task_id");
+        given().header("X-Forwarded-Client-Cert", xfcc(PROVIDER)).get("/v1/tasks/" + id + "/principal").then().statusCode(403);
+        given().header("X-Forwarded-Client-Cert", xfcc(TaskMarketTest.BUYER)).get("/v1/tasks/" + id + "/principal").then().statusCode(200)
+                .body("principal", equalTo(principal));
+    }
+
+    static Map<String, String> jwk(java.security.interfaces.ECPublicKey k) {
+        java.util.Base64.Encoder b = java.util.Base64.getUrlEncoder().withoutPadding();
+        return Map.of("kty", "EC", "crv", "P-256", "x", b.encodeToString(fixed(k.getW().getAffineX())), "y", b.encodeToString(fixed(k.getW().getAffineY())));
+    }
+
+    static byte[] fixed(java.math.BigInteger v) {
+        byte[] raw = v.toByteArray(), out = new byte[32];
+        int n = Math.min(raw.length, 32);
+        System.arraycopy(raw, raw.length - n, out, 32 - n, n);
+        return out;
+    }
+
+    /** ES256 compact JWS with a kid; the DER signature turned into JOSE r||s. */
+    static String es256(Map<String, Object> payload, String kid, KeyPair k) throws Exception {
+        java.util.Base64.Encoder b = java.util.Base64.getUrlEncoder().withoutPadding();
+        String h = b.encodeToString(("{\"alg\":\"ES256\",\"typ\":\"taskspec+jwt\",\"kid\":\"" + kid + "\"}").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        String p = b.encodeToString(new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsBytes(payload));
+        java.security.Signature s = java.security.Signature.getInstance("SHA256withECDSAinP1363Format");
+        s.initSign(k.getPrivate());
+        s.update((h + "." + p).getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        return h + "." + p + "." + b.encodeToString(s.sign());
+    }
+
     @Test
     void aTaskOverHttp() throws Exception {
         TaskMarketTest fx = new TaskMarketTest();
