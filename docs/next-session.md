@@ -14,17 +14,18 @@
 2. **B7** (owner 2026-12-13: each customer's own bank-app device key signs their TaskSpecs). Done: B7a 628a74dc
    (exchange: `POST /v1/tasks/principals` for delegating buyers, `kid` = RFC 7638 thumbprint selects
    `<buyer>#<kid>`, `GET /v1/tasks/{id}/principal` for ownership). D's `ConfidentialEvalProvider` is in e5cbadff.
-   Next, in order:
-   - B7b facade in rails-worker `/bank/v1/delegation/*` (behind the bank app's gateway route, `X-Difme-Account`):
-     keys (register the device JWK with principal = b64u(SHA-256(account))), templates, intents (spec-compiler; the
-     client's UUIDv7 intent id), tasks open/view/award/fund/refund with the ownership check through the principal.
-   - Before funding, three things must hold, not yet built: (1) the customer's money is locked, not the facade's:
-     the escrow payer is the TaskSpec buyer (the facade), so the facade must first move the fee from the customer's
-     savings account into the exchange's escrow under that task (CustomerBank + EscrowPort), or the exchange must take
-     a payer per principal; (2) `open_mandate_id` must be the customer's own open mandate (vc-mandate-svc: holder key
-     thumbprint == the JWS kid), checked by the facade before opening; (3) exchange-svc sees no caller identity on
-     plain HTTP: put it on the core-platform waypoint (as spec-compiler) or give the facade's calls another proven
-     identity, and admit `rails/sa/rails-worker` in `spec-compiler-callers`; set `TASKS_DELEGATING_BUYERS`.
+   B7b 40c9b689 (rails-worker `Delegation` + `/bank/v1/delegation/*`, off unless
+   `difme.railsworker.delegation.enabled`): opening needs the device kid and the customer's own open mandate
+   (`holder_jkt` == kid, 3431dc57); every call checks ownership through the exchange's task principal; option A
+   (owner 2026-12-13): the fee ceiling is held on the customer's savings account (Fineract holdAmount, datatable
+   `difme_task_hold`) before funding, and a 60 s sweep settles ended tasks (COMPLETED: fee to the "DIFME task escrow"
+   account; REJECTED: slashed bond credited; EXPIRED: release only). Next, in order:
+   - Deployment for B7b (not built): Fineract setup job creates datatable `difme_task_hold` (multi-row on `m_client`,
+     String columns task_id 40, account_id 20, hold_txn 20, amount_minor 20, state 16) and grants the "Customer
+     bank" role READ/CREATE/UPDATE_difme_task_hold, HOLDAMOUNT_SAVINGSACCOUNT, RELEASEAMOUNT_SAVINGSACCOUNT; the
+     worker opens "DIFME task escrow"; exchange-svc caller identity (waypoint as spec-compiler, or another proven
+     identity); admit `rails/sa/rails-worker` in `spec-compiler-callers` and vc-mandate's L7 policy;
+     `TASKS_DELEGATING_BUYERS=spiffe://difme.local/ns/rails/sa/rails-worker`; enable delegation in the ome profile.
    - B7c bank app: Tauri command to sign the drafted TaskSpec (ES256 with the HUMAN key, header kid) after a
      `fund-task` surface event; `bank_call` allow-list for `/bank/v1/delegation/`; AskView task status, bids,
      receipts, refund; vitest.
@@ -37,11 +38,13 @@
    `aa-confidential-svc` (ReBIT text first), C3 `A2AMandateRail` + `scheme-sim/internal/upisim` (every message
    `simulated: true`) and then D05's image, deployment and network-map entry, C5 `PermissionsView.vue`, C6
    `openfinance` profile and check.
-4. **D:** `ConfidentialEvalProvider` SPI (local simulated TEE only); k6 p99 ≤ 400 ms on task settle.
+4. **D:** `ConfidentialEvalProvider` SPI done (e5cbadff, verifier CI green); k6 p99 ≤ 400 ms on task settle is in B7d.
 5. **A2–A7** cluster run of the vc profile with the bank app flows.
 6. ADR-002 (regions-verify), 011 (bulk benchmark), 017 (fraud-cep DLQ, streaming), 018 (engine-check), 020
    (service-exchange check): their cluster runs.
-7. Fix tasks, fixed and awaiting cluster run 49067430676 (`core,security,fraud,process,rails`, dispatched 2026-12-13):
+7. Fix tasks, fixed; cluster run 49067430676 (`core,security,fraud,process,rails`) failed at deploy, not in the
+   checks: Keycloak "Database operation failed", Temporal crash loops and probe timeouts across core-platform (the
+   runner overloaded by five profiles). Rerun split: `core,security,fraud,rails` then `core,security,process,rails`.
    lending reports and penal charge currency (1cedad13); 3-D Secure frictionless and live buy fail closed without the
    fraud profile, so the checks now say so (71004fb6); the pos-sim card gets its own funded savings account (96 came
    from a missing account 1); the engine snapshot check waits for every member's start line. Read that run's report,
