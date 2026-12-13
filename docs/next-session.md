@@ -1,4 +1,36 @@
-# Next session: start here (updated 2026-12-06)
+# Next session: start here (updated 2026-12-13)
+
+## Where things stand (2026-12-13)
+- **OfferMate (ADR-042) is built and green in CI** (272f7bdf onward): front end, `offermate-svc`, partner side, edge
+  auth, deploy profile `offermate`, web image, test-signed arm64 APK (`offermate-apk` artifact). Not yet run on a
+  cluster: dispatch `cluster-verify` with profiles `core,security,vc,rails,offermate` (one cluster at a time);
+  `ci/offermate-check.py` gates it. For an APK that reaches a dev cluster, dispatch `offermate-apk` with that
+  cluster's CA (`kubectl -n ingress-system get secret difme-ca -o jsonpath='{.data.ca\.crt}'`).
+- **Architecture on one page:** [`architecture/context-diagram.md`](architecture/context-diagram.md).
+- **ADR-040 C4 done:** Tazama `rule-d05` (code and tests; deployment waits for the C3 rail).
+
+## Remaining, in order (each its own commit; read the spec before building; mark anything unpublished `simulated`)
+1. Cluster run of the `offermate` profile; fix what it finds; then close task N2–N5 in `adr-status.md`.
+2. **B7** bank app Ask wired to the front door (`spec-compiler`, now deployed in core-platform: admit the bank app's
+   caller in `spec-compiler-callers`), task status, bids, receipts; `ome` profile run with `ci/ome-check.py`;
+   `SMT_MODEL_KERNEL_DIGEST` from the verifier's Describe RPC.
+3. **ADR-040:** C1 `open-finance-gw` (FAPI 2.0: PAR, PKCE, DPoP, RAR, grant management, RFC 9421), C2
+   `aa-confidential-svc` (ReBIT text first), C3 `A2AMandateRail` + `scheme-sim/internal/upisim` (every message
+   `simulated: true`) and then D05's image, deployment and network-map entry, C5 `PermissionsView.vue`, C6
+   `openfinance` profile and check.
+4. **D:** `ConfidentialEvalProvider` SPI (local simulated TEE only); k6 p99 ≤ 400 ms on task settle.
+5. **A2–A7** cluster run of the vc profile with the bank app flows.
+6. ADR-002 (regions-verify), 011 (bulk benchmark), 017 (fraud-cep DLQ, streaming), 018 (engine-check), 020
+   (service-exchange check): their cluster runs.
+7. Fix tasks: lending reports 401 and penal charge currency; 3DS passkey enrolment; card-present (pos-sim) and
+   live-buy in rails/hub.
+
+Standing rules: no raw Aadhaar number anywhere; no AI-triggered eSign; every private key in the emulated TEE; OSI
+licences only; agents never approve a payment, release an address or sign.
+
+---
+
+## Before 2026-12-13
 
 **Current work: the delegation platform (VC/mandates, front door, TaskSpec market, independent verifier, bank app).
 Read [`docs/plan/delegation-platform.md`](plan/delegation-platform.md) first: it has the owner's decisions, the
