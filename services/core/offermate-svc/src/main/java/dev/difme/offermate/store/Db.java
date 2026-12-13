@@ -104,6 +104,26 @@ public final class Db implements AutoCloseable {
         """
         CREATE TABLE IF NOT EXISTS om_catalogue (
           id INT PRIMARY KEY, doc TEXT NOT NULL, updated_at BIGINT NOT NULL)""",
+        // a buying partner: the verifier's subject digest of the person (one person, one partner; no claim values are
+        // kept), the exchange node, and a short lock while a mandate is being set up (one live mandate at a time)
+        """
+        CREATE TABLE IF NOT EXISTS om_partner (
+          customer VARCHAR(128) PRIMARY KEY, kyc_digest VARCHAR(64) UNIQUE, kyc_claims VARCHAR(120) NOT NULL, kyc_at BIGINT NOT NULL,
+          node_ref INT, creating_at BIGINT NOT NULL)""",
+        """
+        CREATE TABLE IF NOT EXISTS om_kyc_request (
+          id VARCHAR(64) PRIMARY KEY, customer VARCHAR(128) NOT NULL, expires_at BIGINT NOT NULL)""",
+        "CREATE INDEX IF NOT EXISTS om_kyc_request_customer ON om_kyc_request (customer)",
+        // the partner's mandates (the exchange's id); doc holds the terms, the card and the card mandate at the agent PSP
+        """
+        CREATE TABLE IF NOT EXISTS om_partner_mandate (
+          id BIGINT PRIMARY KEY, customer VARCHAR(128) NOT NULL, doc TEXT NOT NULL, state VARCHAR(16) NOT NULL, awards INT NOT NULL,
+          yield_minor BIGINT NOT NULL, created_at BIGINT NOT NULL)""",
+        "CREATE INDEX IF NOT EXISTS om_partner_mandate_customer ON om_partner_mandate (customer, created_at)",
+        """
+        CREATE TABLE IF NOT EXISTS om_partner_event (
+          id VARCHAR(36) PRIMARY KEY, customer VARCHAR(128) NOT NULL, text VARCHAR(200) NOT NULL, yield_minor BIGINT, at BIGINT NOT NULL)""",
+        "CREATE INDEX IF NOT EXISTS om_partner_event_customer ON om_partner_event (customer, at)",
     };
 
     /** Runs {@code tx} in one transaction: commits on return, rolls back on any exception. */

@@ -150,4 +150,39 @@ public final class Model {
     public record Profile(String name, String phoneMasked, boolean devCluster) {}
 
     public record Notice(String id, String text, long atMs, boolean read) {}
+
+    // ---- the buying partner's agent ------------------------------------------------------------------------------
+
+    /** customRules: the exchange's custom rules table (fields, rules, defaultAction), checked there. */
+    public record MandateIn(String cardRef, long limitMinor, long maxPerOrderMinor, double minYieldPct, int validityDays,
+                            com.fasterxml.jackson.databind.JsonNode customRules) {}
+
+    /**
+     * A partner's mandate. AWAITING_CARD: registered at the exchange but paused until the partner approves the standing
+     * card mandate with the card's passkey on the agent PSP's page (cardApproval); then ACTIVE, PAUSED or REVOKED.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record PartnerMandate(long mandateId, CardRef card, String status, long budgetTotalMinor, long budgetLeftMinor, long maxPerOrderMinor,
+                                 double minYieldPct, long depositMinor, int awards, long yieldEarnedMinor, int ageDays, int validityDays,
+                                 java.util.Map<String, Long> yieldByDay, CardApproval cardApproval) {}
+
+    public record Kyc(boolean verified, List<String> claims) {}
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Activity(long atMs, String text, Long yieldMinor) {}
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Partner(Kyc kyc, Integer nodeRef, String tier, Double reputation, int verifiedDeliveries, List<PartnerMandate> mandates,
+                          List<Activity> activity) {}
+
+    public record KycRequest(String requestId, String link) {}
+
+    public record StatusIn(String status) {}
+
+    public record RuleCheckIn(com.fasterxml.jackson.databind.JsonNode table, com.fasterxml.jackson.databind.JsonNode order) {}
+
+    public record RuleOutcome(String action, String message, int rule) {}
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record RuleCheck(boolean ok, List<String> problems, RuleOutcome outcome) {}
 }

@@ -543,6 +543,141 @@ public final class Store {
         });
     }
 
+    // ---- buying partners -------------------------------------------------------------------------------------------
+
+    /** kycDigest null: not verified yet. nodeRef null: no mandate registered at the exchange yet. */
+    public record PartnerRow(String kycDigest, String kycClaims, long kycAt, Integer nodeRef, long creatingAt) {}
+
+    public Optional<PartnerRow> partner(String sub) {
+        return db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("SELECT kyc_digest, kyc_claims, kyc_at, node_ref, creating_at FROM om_partner WHERE customer = ?")) {
+                p.setString(1, sub);
+                try (ResultSet r = p.executeQuery()) {
+                    if (!r.next()) return Optional.empty();
+                    int node = r.getInt(4);
+                    return Optional.of(new PartnerRow(r.getString(1), r.getString(2), r.getLong(3), r.wasNull() ? null : node, r.getLong(5)));
+                }
+            }
+        });
+    }
+
+    /** Records the verified person; false when that person is already the partner of another customer. */
+    public boolean verifyPartner(String sub, String kycDigest, String claims, long now) {
+        return db.tx(c -> {
+            try {
+                if (update(c, "UPDATE om_partner SET kyc_digest = ?, kyc_claims = ?, kyc_at = ? WHERE customer = ?", kycDigest, claims, now, sub) == 1) return true;
+                return update(c, "INSERT INTO om_partner (customer, kyc_digest, kyc_claims, kyc_at, creating_at) VALUES (?,?,?,?,0)", sub, kycDigest, claims, now) == 1;
+            } catch (SQLException e) {
+                if (!Db.duplicate(e)) throw e;
+                c.rollback();
+                return false;
+            }
+        });
+    }
+
+    public void setNodeRef(String sub, int nodeRef) {
+        db.tx(c -> update(c, "UPDATE om_partner SET node_ref = ? WHERE customer = ?", nodeRef, sub));
+    }
+
+    /** Takes the partner's set-up lock (one mandate set up at a time); a lock older than {@code staleBefore} is taken over. */
+    public boolean lockPartner(String sub, long now, long staleBefore) {
+        return db.tx(c -> update(c, "UPDATE om_partner SET creating_at = ? WHERE customer = ? AND (creating_at = 0 OR creating_at < ?)", now, sub, staleBefore) == 1);
+    }
+
+    public void unlockPartner(String sub) {
+        db.tx(c -> update(c, "UPDATE om_partner SET creating_at = 0 WHERE customer = ?", sub));
+    }
+
+    public void addKycRequest(String sub, String id, long expiresAt) {
+        db.tx(c -> update(c, "INSERT INTO om_kyc_request (id, customer, expires_at) VALUES (?,?,?)", id, sub, expiresAt));
+    }
+
+    /** The request's expiry, if it is this customer's. */
+    public Optional<Long> kycRequest(String sub, String id) {
+        return db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("SELECT expires_at FROM om_kyc_request WHERE customer = ? AND id = ?")) {
+                p.setString(1, sub);
+                p.setString(2, id);
+                try (ResultSet r = p.executeQuery()) {
+                    return r.next() ? Optional.of(r.getLong(1)) : Optional.empty();
+                }
+            }
+        });
+    }
+
+    /** Open requests; expired ones are forgotten on the way. */
+    public long openKycRequests(String sub, long now) {
+        return db.tx(c -> {
+            update(c, "DELETE FROM om_kyc_request WHERE customer = ? AND expires_at < ?", sub, now);
+            return count(c, "SELECT COUNT(*) FROM om_kyc_request WHERE customer = ?", sub);
+        });
+    }
+
+    public void removeKycRequest(String sub, String id) {
+        db.tx(c -> update(c, "DELETE FROM om_kyc_request WHERE customer = ? AND id = ?", sub, id));
+    }
+
+    public record PartnerMandateRow(long id, String doc, String state, int awards, long yieldMinor, long createdAt) {}
+
+    public void insertPartnerMandate(String sub, long id, String doc, String state, long now) {
+        db.tx(c -> update(c, "INSERT INTO om_partner_mandate (id, customer, doc, state, awards, yield_minor, created_at) VALUES (?,?,?,?,0,0,?)",
+                id, sub, doc, state, now));
+    }
+
+    public List<PartnerMandateRow> partnerMandates(String sub) {
+        return db.tx(c -> {
+            List<PartnerMandateRow> out = new ArrayList<>();
+            try (PreparedStatement p = c.prepareStatement(
+                    "SELECT id, doc, state, awards, yield_minor, created_at FROM om_partner_mandate WHERE customer = ? ORDER BY created_at DESC, id DESC")) {
+                p.setString(1, sub);
+                try (ResultSet r = p.executeQuery()) {
+                    while (r.next()) out.add(new PartnerMandateRow(r.getLong(1), r.getString(2), r.getString(3), r.getInt(4), r.getLong(5), r.getLong(6)));
+                }
+            }
+            return out;
+        });
+    }
+
+    /** Saves what changed; false when the row was no longer in {@code fromState} (another request moved it first). */
+    public boolean savePartnerMandate(String sub, long id, String fromState, String doc, String state, int awards, long yieldMinor) {
+        return db.tx(c -> update(c, "UPDATE om_partner_mandate SET doc = ?, state = ?, awards = ?, yield_minor = ? WHERE customer = ? AND id = ? AND state = ?",
+                doc, state, awards, yieldMinor, sub, id, fromState) == 1);
+    }
+
+    public record PartnerEvent(String text, Long yieldMinor, long at) {}
+
+    public void partnerEvent(String sub, String id, String text, Long yieldMinor, long at) {
+        db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("INSERT INTO om_partner_event (id, customer, text, yield_minor, at) VALUES (?,?,?,?,?)")) {
+                p.setString(1, id);
+                p.setString(2, sub);
+                p.setString(3, text.length() > 200 ? text.substring(0, 200) : text);
+                if (yieldMinor == null) p.setNull(4, java.sql.Types.BIGINT);
+                else p.setLong(4, yieldMinor);
+                p.setLong(5, at);
+                return p.executeUpdate();
+            }
+        });
+    }
+
+    public List<PartnerEvent> partnerEvents(String sub, int limit) {
+        return db.tx(c -> {
+            List<PartnerEvent> out = new ArrayList<>();
+            try (PreparedStatement p = c.prepareStatement("SELECT text, yield_minor, at FROM om_partner_event WHERE customer = ? ORDER BY at DESC, id DESC")) {
+                p.setString(1, sub);
+                p.setMaxRows(limit);
+                try (ResultSet r = p.executeQuery()) {
+                    while (r.next()) {
+                        long y = r.getLong(2);
+                        Long yieldMinor = r.wasNull() ? null : y;
+                        out.add(new PartnerEvent(r.getString(1), yieldMinor, r.getLong(3)));
+                    }
+                }
+            }
+            return out;
+        });
+    }
+
     private static int update(Connection c, String sql, Object... args) throws SQLException {
         try (PreparedStatement p = c.prepareStatement(sql)) {
             for (int i = 0; i < args.length; i++) p.setObject(i + 1, args[i]);

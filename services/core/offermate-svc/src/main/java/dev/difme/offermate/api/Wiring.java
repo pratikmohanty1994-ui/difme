@@ -4,6 +4,7 @@ import dev.difme.offermate.agent.Allowances;
 import dev.difme.offermate.agent.Catalogue;
 import dev.difme.offermate.agent.Context;
 import dev.difme.offermate.agent.Orders;
+import dev.difme.offermate.agent.Partners;
 import dev.difme.offermate.agent.People;
 import dev.difme.offermate.agent.Runs;
 import dev.difme.offermate.ports.Clients;
@@ -39,6 +40,8 @@ public class Wiring {
     @ConfigProperty(name = "difme.offermate.agent-psp-agent-id") Optional<String> agentPspAgentId;
     @ConfigProperty(name = "difme.offermate.agent-psp-agent-key") Optional<String> agentPspAgentKey;
     @ConfigProperty(name = "difme.offermate.network-url") String networkUrl;
+    @ConfigProperty(name = "difme.offermate.partner-agent-url") String partnerAgentUrl;
+    @ConfigProperty(name = "difme.offermate.partner-agent-token") Optional<String> partnerAgentToken;
     @ConfigProperty(name = "difme.offermate.keys.agent") String agentKey;
     @ConfigProperty(name = "difme.offermate.keys.web") String webKey;
     @ConfigProperty(name = "difme.offermate.keys.address") String addressKey;
@@ -111,6 +114,20 @@ public class Wiring {
     @Produces
     @Singleton
     @DefaultBean
+    Ports.Verifier verifier() {
+        return Clients.verifier(vcUrl);
+    }
+
+    @Produces
+    @Singleton
+    @DefaultBean
+    Ports.PartnerAgents partnerAgents() {
+        return Clients.partnerAgents(partnerAgentUrl, partnerAgentToken.orElse(""), agentPspToken.orElse(""));
+    }
+
+    @Produces
+    @Singleton
+    @DefaultBean
     Ports.Stores stores(Ports.Keys keys, Ports.CardAgent cardAgent) {
         return Clients.stores(keys, networkUrl, cardAgent::agentId);
     }
@@ -130,8 +147,9 @@ public class Wiring {
     @Produces
     @Singleton
     Context context(Store store, Catalogue catalogue, Ports.FrontDoor frontDoor, Ports.Exchange exchange, Ports.Mandates mandates, Ports.Keys keys,
-                    Ports.AgentPsp agentPsp, Ports.CardAgent cardAgent, Ports.Stores stores, LongSupplier clock) {
-        return new Context(store, catalogue, frontDoor, exchange, mandates, keys, agentPsp, cardAgent, stores,
+                    Ports.AgentPsp agentPsp, Ports.CardAgent cardAgent, Ports.Stores stores, Ports.Verifier verifier,
+                    Ports.PartnerAgents partnerAgents, LongSupplier clock) {
+        return new Context(store, catalogue, frontDoor, exchange, mandates, keys, agentPsp, cardAgent, stores, verifier, partnerAgents,
                 new Context.Config(platformDid, statusUri, statusSize, agentWorkload, devCluster), clock);
     }
 
@@ -145,6 +163,12 @@ public class Wiring {
     @Singleton
     Allowances allowances(Context x) {
         return new Allowances(x);
+    }
+
+    @Produces
+    @Singleton
+    Partners partners(Context x, People people) {
+        return new Partners(x, people);
     }
 
     @Produces

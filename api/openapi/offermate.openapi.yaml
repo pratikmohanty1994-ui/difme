@@ -33,6 +33,7 @@ tags:
   - { name: allowance, description: The shopper's open mandate for their agent }
   - { name: orders, description: "Purchases, from approval to settlement" }
   - { name: account, description: "Addresses, cards and notices" }
+  - { name: partner, description: "The buying partner's agent (Investor AI): KYC from the wallet, the mandate and its card mandate, earnings" }
   - { name: operator, description: The operator's catalogue }
 paths:
   /v1/offermate/me:
@@ -374,6 +375,104 @@ paths:
         "404": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/partner:
+    get:
+      tags: [partner]
+      operationId: getPartner
+      description: >-
+        The partner's standing: KYC (whether verified, and which claims; never their values), the node at the exchange,
+        tier, reputation and verified deliveries (the exchange's records), the mandates and what the agent did. Reading
+        brings each mandate up to date: approved on the card → ACTIVE at the exchange; a card mandate that ended or an
+        approval that lapsed → REVOKED.
+      parameters: [{ $ref: "#/components/parameters/Customer" }]
+      responses:
+        "200": { description: The partner, content: { application/json: { schema: { $ref: "#/components/schemas/Partner" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/partner/kyc:
+    post:
+      tags: [partner]
+      operationId: startKyc
+      description: >-
+        An OpenID4VP request (vc-mandate-svc, purpose partner_kyc) for the wallet: an adult (AgeAbove18) with a masked
+        UID, nothing else. The verifier's subject digest names the person, so one person is one partner; no claim value
+        is kept and no Aadhaar number is ever asked for.
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      responses:
+        "201": { description: The request for the wallet, content: { application/json: { schema: { $ref: "#/components/schemas/KycRequest" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/partner/kyc/{requestId}:
+    get:
+      tags: [partner]
+      operationId: getKycResult
+      description: "The request's outcome: the partner (KYC still unverified while the wallet hasn't answered); 409 for a person already a partner on another account, 422 when the credential doesn't show an adult or the request lapsed."
+      parameters:
+        - { $ref: "#/components/parameters/Customer" }
+        - { name: requestId, in: path, required: true, schema: { type: string, pattern: "^[A-Za-z0-9-]{1,64}$" } }
+      responses:
+        "200": { description: The partner, content: { application/json: { schema: { $ref: "#/components/schemas/Partner" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/partner/rules/check:
+    post:
+      tags: [partner]
+      operationId: checkRules
+      description: "Checks the partner's own rules table at the exchange (no state is changed) and, given a sample order, what it decides."
+      parameters: [{ $ref: "#/components/parameters/Customer" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/RuleCheckIn" } } } }
+      responses:
+        "200": { description: The check, content: { application/json: { schema: { $ref: "#/components/schemas/RuleCheck" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/partner/mandates:
+    post:
+      tags: [partner]
+      operationId: createMandate
+      description: >-
+        Sets up the partner's agent: a mandate at the exchange (FR-01 mandate rules: per-order maximum up to ₹25,000,
+        1 to 7 days, minimum yield; the deposit is the one the exchange requires), registered PAUSED; then the partner's
+        own agent asks the agent PSP for a standing card mandate on the chosen enrolled card, which the partner approves
+        with the card's passkey on the PSP's page (cardApproval). Only then does the mandate bid. KYC first; one live
+        mandate at a time.
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/MandateIn" } } } }
+      responses:
+        "201": { description: "Set up, AWAITING_CARD", content: { application/json: { schema: { $ref: "#/components/schemas/PartnerMandate" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/partner/mandates/{partnerMandateId}/status:
+    post:
+      tags: [partner]
+      operationId: setMandateStatus
+      description: "Pause, resume (only while the card mandate stands) or revoke (final; the card mandate is cancelled too). An AWAITING_CARD mandate can only be revoked: approving it is the partner's, on the card's page."
+      parameters:
+        - { $ref: "#/components/parameters/Customer" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { name: partnerMandateId, in: path, required: true, schema: { type: integer, format: int64, minimum: 1 } }
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/StatusIn" } } } }
+      responses:
+        "200": { description: The mandate, content: { application/json: { schema: { $ref: "#/components/schemas/PartnerMandate" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
   /v1/offermate/notices:
     get:
       tags: [account]
@@ -814,3 +913,94 @@ components:
       type: object
       required: [id, text, atMs, read]
       properties: { id: { type: string }, text: { type: string }, atMs: { type: integer, format: int64 }, read: { type: boolean } }
+    KycRequest:
+      type: object
+      required: [requestId, link]
+      properties:
+        requestId: { type: string }
+        link: { type: string, description: "The openid4vp:// request the wallet opens" }
+    Kyc:
+      type: object
+      required: [verified, claims]
+      properties:
+        verified: { type: boolean }
+        claims: { type: array, items: { enum: [AgeAbove18, MaskedUID] }, description: "The claims that were verified (names only)" }
+    CustomTable:
+      type: object
+      required: [defaultAction]
+      description: "The exchange's custom rules table (fields with FEEL expressions, rules with unary tests per field, first match wins); checked by the exchange"
+      properties:
+        fields: { type: array, maxItems: 12, items: { type: object } }
+        rules: { type: array, maxItems: 50, items: { type: object } }
+        defaultAction: { enum: [APPROVE, REJECT, FLAG] }
+    RuleCheckIn:
+      type: object
+      required: [table]
+      properties:
+        table: { $ref: "#/components/schemas/CustomTable" }
+        order:
+          type: object
+          description: "A sample order: amount (rupees), yieldPct, merchant, category, city"
+          properties: { amount: { type: integer, minimum: 0, description: "Whole rupees (the exchange rule attribute)" }, yieldPct: { type: number }, merchant: { type: string }, category: { type: string }, city: { type: string } }
+    RuleCheck:
+      type: object
+      required: [ok]
+      properties:
+        ok: { type: boolean }
+        problems: { type: array, items: { type: string } }
+        outcome:
+          type: object
+          required: [action, message, rule]
+          properties: { action: { enum: [APPROVE, REJECT, FLAG] }, message: { type: string }, rule: { type: integer } }
+    MandateIn:
+      type: object
+      required: [cardRef, limitMinor, maxPerOrderMinor, minYieldPct, validityDays]
+      properties:
+        cardRef: { type: string, description: "One of the partner's enrolled cards" }
+        limitMinor: { type: integer, format: int64, minimum: 100000, maximum: 20000000, description: "The budget, paise" }
+        maxPerOrderMinor: { type: integer, format: int64, minimum: 10000, maximum: 2500000 }
+        minYieldPct: { type: number, minimum: 2, maximum: 50 }
+        validityDays: { type: integer, minimum: 1, maximum: 7 }
+        customRules: { $ref: "#/components/schemas/CustomTable" }
+    StatusIn:
+      type: object
+      required: [status]
+      properties: { status: { enum: [ACTIVE, PAUSED, REVOKED] } }
+    PartnerMandate:
+      type: object
+      required: [mandateId, card, status, budgetTotalMinor, budgetLeftMinor, maxPerOrderMinor, minYieldPct, depositMinor, awards, yieldEarnedMinor, ageDays, validityDays, yieldByDay]
+      properties:
+        mandateId: { type: integer, format: int64 }
+        card: { $ref: "#/components/schemas/CardRef" }
+        status: { enum: [AWAITING_CARD, ACTIVE, PAUSED, REVOKED] }
+        budgetTotalMinor: { $ref: "#/components/schemas/Minor" }
+        budgetLeftMinor: { $ref: "#/components/schemas/Minor" }
+        maxPerOrderMinor: { $ref: "#/components/schemas/Minor" }
+        minYieldPct: { type: number }
+        depositMinor: { $ref: "#/components/schemas/Minor" }
+        awards: { type: integer }
+        yieldEarnedMinor: { $ref: "#/components/schemas/Minor" }
+        ageDays: { type: integer }
+        validityDays: { type: integer }
+        yieldByDay: { type: object, additionalProperties: { type: integer, format: int64 }, description: "Net yield per IST day (yyyy-MM-dd → paise), last 30 days" }
+        cardApproval:
+          type: object
+          required: [url, expiresAtMs]
+          description: "AWAITING_CARD: the agent PSP's page where the partner approves the standing card mandate with the card's passkey"
+          properties: { url: { type: string, format: uri }, expiresAtMs: { type: integer, format: int64 } }
+    Partner:
+      type: object
+      required: [kyc, tier, verifiedDeliveries, mandates, activity]
+      properties:
+        kyc: { $ref: "#/components/schemas/Kyc" }
+        nodeRef: { type: integer, description: "The partner's node at the exchange, once it has a mandate" }
+        tier: { enum: [COLD_START, ESTABLISHED, ENTERPRISE] }
+        reputation: { type: number, description: "The exchange's tracked reputation; absent until the first outcome" }
+        verifiedDeliveries: { type: integer }
+        mandates: { type: array, items: { $ref: "#/components/schemas/PartnerMandate" } }
+        activity:
+          type: array
+          items:
+            type: object
+            required: [atMs, text]
+            properties: { atMs: { type: integer, format: int64 }, text: { type: string }, yieldMinor: { $ref: "#/components/schemas/Minor" } }

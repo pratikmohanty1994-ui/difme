@@ -77,6 +77,18 @@ public class World {
     public final Set<String> revoked = new HashSet<>();
     public final Map<String, Long> spent = new HashMap<>();
     private final Set<String> nonces = new HashSet<>();
+    /** The exchange's partner mandates: id -> {mandateId, partnerRef, nodeRef, status, budget…, awards, yieldEarnedMinor, request}. */
+    public final Map<Long, ObjectNode> exchangeMandates = new HashMap<>();
+    private final Map<String, Integer> partnerNodes = new HashMap<>();
+    private long mandateSeq;
+    /** The verifier's OpenID4VP requests: id -> {status, result?, collected?}. */
+    public final Map<String, ObjectNode> kycRequests = new HashMap<>();
+    private int kycSeq;
+    /** The partner agents' standing card mandates by node: {mandateId, status, consentUrl, cardholderId, cardRef, merchants, limit, validDays}. */
+    public final Map<Integer, ObjectNode> partnerCardMandates = new HashMap<>();
+    public final Set<Integer> partnerAgentsEnrolled = new HashSet<>();
+    private int partnerMandateSeq;
+    public volatile boolean partnerAgentDown;
     private final KeyPair agent = ec();
     private final KeyPair web = ed25519();
     private final SecretKey aes = aes();
@@ -86,7 +98,7 @@ public class World {
         now.set(T0);
         route = "in_house";
         headroom = 10_000_000_000L;
-        auctionOpen = noAward = exchangeFindings = vcDown = paidOut = pspDown = storeDown = storeDeclines = pspAsksPurchaseApproval = false;
+        auctionOpen = noAward = exchangeFindings = vcDown = paidOut = pspDown = storeDown = storeDeclines = pspAsksPurchaseApproval = partnerAgentDown = false;
         storePriceChange = 0;
         fulfilled = true;
         synchronized (this) {                                   // auction ids stay unique: intents are kept
@@ -100,7 +112,29 @@ public class World {
             checkouts.clear();
             completes.clear();
             storeOrders.clear();
+            exchangeMandates.clear();                           // ids and nodes stay unique: the sequences are kept
+            kycRequests.clear();
+            partnerCardMandates.clear();
+            partnerAgentsEnrolled.clear();
         }
+    }
+
+    /** The holder's wallet answered the request: a verified presentation with this subject digest. */
+    public synchronized void walletAnswers(String requestId, String subjectDigest, boolean adult) {
+        ObjectNode res = kycRequests.get(requestId).put("status", "verified").putObject("result").put("verified", true).put("subject_digest", subjectDigest);
+        res.putObject("claims").put("AgeAbove18", adult).put("MaskedUID", "XXXX XXXX 1234");
+    }
+
+    /** The partner approved its standing card mandate with the card's passkey on the agent PSP's page. */
+    public synchronized void approvePartnerCard(int node) {
+        partnerCardMandates.get(node).put("status", "ACTIVE");
+    }
+
+    /** The exchange awarded the mandate an order with this yield. */
+    public synchronized void award(long mandateId, long yieldMinor) {
+        ObjectNode m = exchangeMandates.get(mandateId);
+        m.put("awards", m.path("awards").asInt() + 1).put("yieldEarnedMinor", m.path("yieldEarnedMinor").asLong() + yieldMinor);
+        ((ObjectNode) m.path("yieldByDay")).put("2026-11-30", m.path("yieldEarnedMinor").asLong());
     }
 
     /** The cardholder approved the agent PSP's mandate (or, with an approval id, the purchase) with the card's passkey. */
@@ -385,6 +419,139 @@ public class World {
             @Override public JsonNode payout(long id) {
                 if (!paidOut) throw new Ports.Refused(404, Jose.JSON.createObjectNode().put("error", "not paid out yet"));
                 return Jose.JSON.createObjectNode().put("auctionId", id);
+            }
+
+            @Override public JsonNode registerMandate(String pack, ObjectNode m, boolean paused) {
+                if (m.path("maxPerOrderMinor").asLong() > 2_500_000 || m.path("validityDays").asInt() > 7) {
+                    ObjectNode b = Jose.JSON.createObjectNode();
+                    b.putArray("findings").addObject().put("code", "MAX_ABOVE_ORDER_CAP").put("severity", "BLOCK")
+                            .put("message", "Max per order is above the ₹25,000 per-order cap (DiscountAI policy).");
+                    throw new Ports.Refused(422, b);
+                }
+                synchronized (World.this) {
+                    long id = ++mandateSeq;
+                    int node = partnerNodes.computeIfAbsent(m.path("partnerRef").asText(), k -> 1_000_000 + partnerNodes.size() + 1);
+                    long deposit = m.path("budgetTotalMinor").asLong() / 20;
+                    ObjectNode s = Jose.JSON.createObjectNode().put("mandateId", id).put("partnerRef", m.path("partnerRef").asText()).put("nodeRef", node)
+                            .put("status", paused ? "PAUSED" : "ACTIVE").put("budgetTotalMinor", m.path("budgetTotalMinor").asLong())
+                            .put("budgetLeftMinor", m.path("budgetTotalMinor").asLong()).put("awards", 0).put("yieldEarnedMinor", 0)
+                            .put("minYieldPct", m.path("minYieldPct").asDouble()).put("ageDays", 0).put("validityDays", m.path("validityDays").asInt())
+                            .put("tier", "COLD_START");
+                    s.putObject("yieldByDay");
+                    s.set("request", m.deepCopy());
+                    exchangeMandates.put(id, s);
+                    ObjectNode r = Jose.JSON.createObjectNode().put("mandateId", id).put("depositRequiredMinor", deposit).put("depositMinor", deposit)
+                            .put("nodeRef", node).put("status", paused ? "PAUSED" : "ACTIVE");
+                    r.putArray("findings");
+                    return r;
+                }
+            }
+
+            @Override public JsonNode mandate(String pack, long id) {
+                synchronized (World.this) {
+                    ObjectNode m = exchangeMandates.get(id);
+                    if (m == null) throw new Ports.Refused(404, Jose.JSON.createObjectNode());
+                    ObjectNode v = m.deepCopy();
+                    v.remove("request");
+                    return v;
+                }
+            }
+
+            @Override public JsonNode mandateStatus(String pack, long id, String status) {
+                synchronized (World.this) {
+                    ObjectNode m = exchangeMandates.get(id);
+                    if (m == null) throw new Ports.Refused(404, Jose.JSON.createObjectNode());
+                    if ("REVOKED".equals(m.path("status").asText()) && !"REVOKED".equals(status))
+                        throw new Ports.Refused(409, Jose.JSON.createObjectNode().put("error", "a revoked mandate can't be reactivated"));
+                    m.put("status", status);
+                    return mandate(pack, id);
+                }
+            }
+
+            @Override public JsonNode checkRules(String pack, JsonNode table, JsonNode order) {
+                ObjectNode r = Jose.JSON.createObjectNode();
+                if (!table.path("defaultAction").isTextual()) {
+                    r.put("ok", false).putArray("problems").add("defaultAction must be APPROVE, REJECT or FLAG");
+                    return r;
+                }
+                r.put("ok", true);
+                if (order != null) {
+                    boolean big = order.path("amount").asDouble() > 20_000;
+                    r.putObject("outcome").put("action", big ? "REJECT" : table.path("defaultAction").asText()).put("message", big ? "Too big" : "").put("rule", big ? 1 : 0);
+                }
+                return r;
+            }
+        };
+    }
+
+    @Produces
+    @Singleton
+    Ports.Verifier verifier() {
+        return new Ports.Verifier() {
+            @Override public JsonNode request(String purpose, String key) {
+                if (vcDown) throw new Ports.Unavailable("verifier: down");
+                synchronized (World.this) {
+                    String id = "0190d5b0-0000-7000-8000-" + String.format("%012d", ++kycSeq);
+                    kycRequests.put(id, Jose.JSON.createObjectNode().put("status", "pending").put("purpose", purpose));
+                    return Jose.JSON.createObjectNode().put("request_id", id).put("client_id", "x509_san_dns:vc.difme.local")
+                            .put("authorization_request", "openid4vp://?client_id=x509_san_dns%3Avc.difme.local&request=" + id)
+                            .put("expires_at", now.get() / 1000 + 600);
+                }
+            }
+
+            @Override public JsonNode result(String id) {
+                synchronized (World.this) {
+                    ObjectNode r = kycRequests.get(id);
+                    if (r == null) throw new Ports.Refused(404, Jose.JSON.createObjectNode().put("detail", "unknown request"));
+                    if (r.path("collected").asBoolean()) throw new Ports.Refused(410, Jose.JSON.createObjectNode().put("detail", "already collected"));
+                    if ("verified".equals(r.path("status").asText())) r.put("collected", true);
+                    return r.deepCopy();
+                }
+            }
+        };
+    }
+
+    @Produces
+    @Singleton
+    Ports.PartnerAgents partnerAgents() {
+        return new Ports.PartnerAgents() {
+            @Override public JsonNode enrol(int node, String name) {
+                if (partnerAgentDown) throw new Ports.Unavailable("partner agent: down");
+                synchronized (World.this) {
+                    partnerAgentsEnrolled.add(node);
+                    return Jose.JSON.createObjectNode().put("partnerId", String.valueOf(node)).put("agentId", "agt_p" + node);
+                }
+            }
+
+            @Override public JsonNode requestMandate(int node, ObjectNode q) {
+                if (partnerAgentDown) throw new Ports.Unavailable("partner agent: down");
+                synchronized (World.this) {
+                    if (!partnerAgentsEnrolled.contains(node)) throw new Ports.Refused(404, Jose.JSON.createObjectNode().put("code", "no_partner_agent"));
+                    String id = "mdt_p" + ++partnerMandateSeq;
+                    ObjectNode m = q.deepCopy().put("mandateId", id).put("status", "PENDING").put("purchaseType", "PURCHASE_AUTONOMOUS")
+                            .put("consentUrl", "https://agent-psp.difme.local/consent/mandate/" + id);
+                    partnerCardMandates.put(node, m);
+                    return m.deepCopy();
+                }
+            }
+
+            @Override public JsonNode mandate(int node) {
+                if (partnerAgentDown) throw new Ports.Unavailable("partner agent: down");
+                synchronized (World.this) {
+                    if (!partnerAgentsEnrolled.contains(node)) throw new Ports.Refused(404, Jose.JSON.createObjectNode().put("code", "no_partner_agent"));
+                    ObjectNode m = partnerCardMandates.get(node);
+                    if (m == null) throw new Ports.Refused(409, Jose.JSON.createObjectNode().put("code", "no_mandate"));
+                    return m.deepCopy();
+                }
+            }
+
+            @Override public void cancelMandate(int node) {
+                if (partnerAgentDown) throw new Ports.Unavailable("partner agent: down");
+                synchronized (World.this) {
+                    ObjectNode m = partnerCardMandates.get(node);
+                    if (m == null) throw new Ports.Refused(409, Jose.JSON.createObjectNode().put("code", "no_mandate"));
+                    m.put("status", "CANCELLED");
+                }
             }
         };
     }

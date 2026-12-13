@@ -3,11 +3,13 @@ package dev.difme.offermate.api;
 import dev.difme.offermate.agent.Allowances;
 import dev.difme.offermate.agent.Catalogue;
 import dev.difme.offermate.agent.Context;
+import dev.difme.offermate.agent.Model;
 import dev.difme.offermate.agent.Model.AddressIn;
 import dev.difme.offermate.agent.Model.AllowanceIn;
 import dev.difme.offermate.agent.Model.Notice;
 import dev.difme.offermate.agent.Model.Proof;
 import dev.difme.offermate.agent.Orders;
+import dev.difme.offermate.agent.Partners;
 import dev.difme.offermate.agent.People;
 import dev.difme.offermate.agent.Problem;
 import dev.difme.offermate.agent.Runs;
@@ -45,6 +47,7 @@ public class OfferMateResource {
     @Inject Allowances allowances;
     @Inject Runs runs;
     @Inject Orders orders;
+    @Inject Partners partners;
 
     record NameIn(String name) {}
 
@@ -250,6 +253,50 @@ public class OfferMateResource {
             people.removeCard(who.sub(), ref);
             return null;
         });
+    }
+
+    // ---- the buying partner --------------------------------------------------------------------------------------
+
+    @GET
+    @Path("/partner")
+    public Response partner(@BeanParam Api.Who who) {
+        return Api.read(() -> partners.partner(who.sub()));
+    }
+
+    @POST
+    @Path("/partner/kyc")
+    public Response startKyc(@BeanParam Api.Who who, String raw) {
+        return write(who, "partner-kyc", raw, 201, () -> {
+            noBody(raw);
+            return partners.startKyc(who.sub());
+        });
+    }
+
+    @GET
+    @Path("/partner/kyc/{id}")
+    public Response kycResult(@BeanParam Api.Who who, @PathParam("id") String id) {
+        return Api.read(() -> partners.kycResult(who.sub(), id));
+    }
+
+    @POST
+    @Path("/partner/rules/check")
+    public Response checkRules(@BeanParam Api.Who who, String raw) {
+        return Api.read(() -> {
+            Model.RuleCheckIn in = Api.body(raw, Model.RuleCheckIn.class);
+            return partners.checkRules(in.table(), in.order());
+        });
+    }
+
+    @POST
+    @Path("/partner/mandates")
+    public Response createMandate(@BeanParam Api.Who who, String raw) {
+        return write(who, "partner-mandate", raw, 201, () -> partners.createMandate(who.sub(), Api.body(raw, Model.MandateIn.class)));
+    }
+
+    @POST
+    @Path("/partner/mandates/{id}/status")
+    public Response setMandateStatus(@BeanParam Api.Who who, @PathParam("id") long id, String raw) {
+        return write(who, "partner-mandate-status:" + id, raw, 200, () -> partners.setStatus(who.sub(), id, Api.body(raw, Model.StatusIn.class).status()));
     }
 
     // ---- notices -------------------------------------------------------------------------------------------------

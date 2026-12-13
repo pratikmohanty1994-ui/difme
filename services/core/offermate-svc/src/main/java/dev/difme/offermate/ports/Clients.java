@@ -110,6 +110,46 @@ public final class Clients {
             }
             @Override public JsonNode evidence(long id) { return s.call("GET", "/v1/exchange/auctions/" + id + "/evidence", null, null, FAST, 200); }
             @Override public JsonNode payout(long id) { return s.call("GET", "/v1/exchange/auctions/" + id + "/payout", null, null, FAST, 200); }
+            @Override public JsonNode registerMandate(String pack, ObjectNode m, boolean paused) {
+                return s.call("POST", "/v1/exchange/" + pack + "/mandates" + (paused ? "?status=PAUSED" : ""), m, null, FAST, 201);
+            }
+            @Override public JsonNode mandate(String pack, long id) { return s.call("GET", "/v1/exchange/" + pack + "/mandates/" + id, null, null, FAST, 200); }
+            @Override public JsonNode mandateStatus(String pack, long id, String status) {
+                return s.call("POST", "/v1/exchange/" + pack + "/mandates/" + id + "/status", Jose.JSON.createObjectNode().put("status", status), null, FAST, 200);
+            }
+            @Override public JsonNode checkRules(String pack, JsonNode table, JsonNode order) {
+                ObjectNode b = Jose.JSON.createObjectNode().put("pack", pack);
+                b.set("table", table);
+                if (order != null) b.set("order", order);
+                return s.call("POST", "/v1/exchange/custom-rules/check", b, null, FAST, 200);
+            }
+        };
+    }
+
+    public static Ports.Verifier verifier(String base) {
+        Service s = new Service(base, "verifier");
+        return new Ports.Verifier() {
+            @Override public JsonNode request(String purpose, String key) {
+                return s.call("POST", "/v1/oid4vp/requests", Jose.JSON.createObjectNode().put("purpose", purpose), key, FAST, 201);
+            }
+            @Override public JsonNode result(String id) { return s.call("GET", "/v1/oid4vp/requests/" + id, null, null, FAST, 200); }
+        };
+    }
+
+    /**
+     * The partner agents. Enrolling a partner's agent at the agent PSP takes the PSP's onboarding credential (the owner
+     * token, passed through and not kept there); the partner's own calls take the partner app's token.
+     */
+    public static Ports.PartnerAgents partnerAgents(String base, String appToken, String pspOwnerToken) {
+        Service app = new Service(base, "partner agent", appToken.isBlank() ? null : appToken);
+        Service onboard = app.as(pspOwnerToken.isBlank() ? null : pspOwnerToken);
+        return new Ports.PartnerAgents() {
+            @Override public JsonNode enrol(int node, String name) {
+                return onboard.call("POST", "/v1/partners/" + node + "/agent", Jose.JSON.createObjectNode().put("name", name), null, FAST, 201);
+            }
+            @Override public JsonNode requestMandate(int node, ObjectNode q) { return app.call("POST", "/v1/partners/" + node + "/mandate", q, null, FAST, 201); }
+            @Override public JsonNode mandate(int node) { return app.call("GET", "/v1/partners/" + node + "/mandate", null, null, FAST, 200); }
+            @Override public void cancelMandate(int node) { app.call("DELETE", "/v1/partners/" + node + "/mandate", null, null, FAST, 200); }
         };
     }
 

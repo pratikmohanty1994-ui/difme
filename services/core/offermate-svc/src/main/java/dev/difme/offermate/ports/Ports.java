@@ -85,6 +85,45 @@ public final class Ports {
 
         /** The pay-out after capture; {@link Refused} 404 before it. */
         JsonNode payout(long auctionId);
+
+        /** A buying partner's standing mandate: {mandateId, nodeRef, depositMinor, status, findings}; 422 with findings. */
+        JsonNode registerMandate(String pack, ObjectNode mandate, boolean paused);
+
+        /** The mandate's state at the exchange: status, budget left, awards, yield by day, tier. */
+        JsonNode mandate(String pack, long mandateId);
+
+        /** ACTIVE, PAUSED or REVOKED (final); 409 to reactivate a revoked one. */
+        JsonNode mandateStatus(String pack, long mandateId, String status);
+
+        /** Checks a custom rules table and, given a sample order, what it decides: {ok, problems | outcome}. */
+        JsonNode checkRules(String pack, JsonNode table, JsonNode order);
+    }
+
+    /** vc-mandate-svc's OpenID4VP verifier (ADR-039): a request for one purpose, then its verified outcome, once. */
+    public interface Verifier {
+        /** {request_id, client_id, authorization_request (the openid4vp:// link), expires_at}. */
+        JsonNode request(String purpose, String idempotencyKey);
+
+        /** {status: pending | verified | expired | failed, result: {verified, claims, subject_digest}}; 410 once collected. */
+        JsonNode result(String requestId);
+    }
+
+    /**
+     * The buying partners' agents (scheme-sim partner-agent, ADR-031): each partner's own agent identity at the agent PSP,
+     * its key sealed by that service's security module, its standing autonomous card mandate, and the one network
+     * credential per awarded purchase that exchange-svc asks it for. The partner id is the exchange node ref.
+     */
+    public interface PartnerAgents {
+        /** Enrols the partner's agent at the agent PSP (idempotent): {partnerId, agentId}. */
+        JsonNode enrol(int nodeRef, String name);
+
+        /** Asks the PSP for the standing card mandate: {mandateId, status, consentUrl, ...} (the partner approves it). */
+        JsonNode requestMandate(int nodeRef, ObjectNode request);
+
+        /** The standing mandate as the PSP has it; {@link Refused} 404 (no agent) or 409 (no mandate). */
+        JsonNode mandate(int nodeRef);
+
+        void cancelMandate(int nodeRef);
     }
 
     /** vc-mandate-svc's mandate endpoints (api/openapi/vc-mandate.openapi.yaml). */

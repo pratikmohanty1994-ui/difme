@@ -454,7 +454,7 @@ public final class Orders {
         }
     }
 
-    private static boolean consentPage(String url) {
+    static boolean consentPage(String url) {
         return page(url, "/consent/mandate/");
     }
 
