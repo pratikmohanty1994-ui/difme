@@ -52,6 +52,36 @@ pub fn sign_open_mandate(t: &dyn Tee, mandate: &Value) -> Result<(String, String
     Ok((jose::sign_es256(t, HUMAN, h, mandate)?, mandate_digest(mandate)?))
 }
 
+/// Signs a drafted TaskSpec (ADR-038 B7) with the human's key, `kid` = that key's RFC 7638 thumbprint: the bank's
+/// facade is the TaskSpec's buyer and submits it, but only this device signs, and the exchange verifies it under
+/// `<buyer>#<kid>`. `spec_jcs` (base64url) must be canonical JCS of a `difme.task.spec.v1` whose SHA-256 is `digest`,
+/// the digest the front door audited and the exchange pins at funding; the bytes are signed exactly as given.
+pub fn sign_task_spec(t: &dyn Tee, spec_jcs: &str, digest: &str) -> Result<(String, String), Error> {
+    let bytes = jose::b64d(spec_jcs)?;
+    if b64e(&sha256(&bytes)) != digest {
+        return Err(vc("task spec: the bytes are not the audited digest"));
+    }
+    let spec: Value = serde_json::from_slice(&bytes).map_err(|e| vc(format!("task spec: {e}")))?;
+    if jose::jcs(&spec)?.as_bytes() != bytes.as_slice() {
+        return Err(vc("task spec: not canonical JCS"));
+    }
+    if spec.get("type").and_then(Value::as_str) != Some(TASK_TYPE) {
+        return Err(vc("task spec: not a difme.task.spec.v1"));
+    }
+    for f in ["buyer", "open_mandate_id", "task_id"] {
+        if !spec.get(f).is_some_and(Value::is_string) {
+            return Err(vc(format!("task spec: {f} missing")));
+        }
+    }
+    let kid = jose::thumbprint(&human_jwk(t)?)?;
+    let mut h = Map::new();
+    h.insert("typ".into(), "task-spec+jwt".into());
+    h.insert("kid".into(), Value::String(kid.clone()));
+    Ok((jose::sign_es256_bytes(t, HUMAN, h, &bytes)?, kid))
+}
+
+pub const TASK_TYPE: &str = "difme.task.spec.v1";
+
 /// A confirmation of `action` on `mandate_id` over `digest` (what was shown), with a fresh EAT. `challenge` is the
 /// attestation verifier's nonce for this device (the platform checks it was issued to the device and is used once);
 /// without one (no platform reachable, development) the EAT carries a local random nonce, which the platform refuses.
@@ -82,6 +112,28 @@ pub fn event(t: &dyn Tee, rule_sha256: &str, action: &str, mandate_id: &str, dig
 mod tests {
     use super::*;
     use crate::tee::SoftwareTee;
+
+    #[test]
+    fn a_task_spec_is_signed_as_audited_under_the_human_key() {
+        let t = SoftwareTee::from_seed("dev-1", [9; 32]).unwrap();
+        let spec = json!({"type": TASK_TYPE, "task_id": "t-1", "buyer": "spiffe://difme.local/ns/rails/sa/rails-worker",
+            "open_mandate_id": "m-1", "max_fee_minor": 5000, "objective": "café"});
+        let bytes = jose::jcs(&spec).unwrap();
+        let (jcs, digest) = (b64e(bytes.as_bytes()), b64e(&sha256(bytes.as_bytes())));
+        let (jws, kid) = sign_task_spec(&t, &jcs, &digest).unwrap();
+        assert_eq!(kid, jose::thumbprint(&human_jwk(&t).unwrap()).unwrap());
+        let (h, p) = jose::verify(&jws, &human_jwk(&t).unwrap()).unwrap();
+        assert_eq!((h["kid"].as_str(), h["alg"].as_str()), (Some(kid.as_str()), Some("ES256")));
+        assert_eq!(p, spec);
+        // the payload is the audited bytes themselves
+        assert_eq!(jws.split('.').nth(1), Some(jcs.as_str()));
+        // another digest, bytes that are not JCS, or not a TaskSpec: nothing is signed
+        assert!(sign_task_spec(&t, &jcs, &b64e(&sha256(b"other"))).is_err());
+        let loose = br#"{ "type": "difme.task.spec.v1" }"#;
+        assert!(sign_task_spec(&t, &b64e(loose), &b64e(&sha256(loose))).is_err());
+        let mandate = jose::jcs(&json!({"type": "difme.mandate.open.v1", "task_id": "t", "buyer": "b", "open_mandate_id": "m"})).unwrap();
+        assert!(sign_task_spec(&t, &b64e(mandate.as_bytes()), &b64e(&sha256(mandate.as_bytes()))).is_err());
+    }
 
     #[test]
     fn event_binds_the_eat_and_verifies_under_the_human_key() {

@@ -2,8 +2,12 @@
 import { ref } from "vue";
 import { money, type AskOutcome, type BankApi } from "../bank";
 import { confirmOnSurface, type Confirm } from "../trusted";
+import type { Delegation } from "../delegation";
+import TaskDelegation from "./TaskDelegation.vue";
 
-const props = defineProps<{ bank: BankApi; confirm?: Confirm }>();
+// delegation: given when the app talks to the real bank; the exchange route then runs through the bank's facade and
+// this device signs the spec. Without it (browser, tests) the simulation answers and labels what it returns.
+const props = defineProps<{ bank: BankApi; confirm?: Confirm; delegation?: Delegation }>();
 const confirm = props.confirm ?? confirmOnSurface;
 const emit = defineEmits<{ review: [mandateId: string] }>();
 const intent = ref("");
@@ -49,6 +53,8 @@ async function fund() {
   <section class="view">
     <h1>Ask DIFME</h1>
     <p class="muted">Say what you want done. DIFME does it with its own agents under a mandate you sign, or drafts a request that agents on the exchange can bid for.</p>
+    <TaskDelegation v-if="delegation" :delegation="delegation" :bank="bank" />
+    <template v-else>
     <form class="card" aria-label="ask" @submit.prevent="ask()">
       <label for="intent">What should be done?</label>
       <textarea id="intent" v-model="intent" name="intent" rows="3" required />
@@ -95,5 +101,6 @@ async function fund() {
         <p class="muted">Add: {{ outcome.missing.join(", ") }}.</p>
       </template>
     </div>
+    </template>
   </section>
 </template>

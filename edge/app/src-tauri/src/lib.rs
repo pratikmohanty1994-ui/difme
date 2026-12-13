@@ -588,6 +588,23 @@ async fn mandate_sign(core: State<'_, Core>, mandate: serde_json::Value) -> Resu
     Ok(SignedMandate { jws, digest })
 }
 
+#[derive(Serialize)]
+struct SignedTask {
+    jws: String,
+    kid: String,
+}
+
+/// Signs a TaskSpec the customer reviewed and chose to fund (ADR-038 B7): the front door's audited JCS bytes, base64url,
+/// and their digest. The core refuses bytes that are not that digest, not canonical, or not a TaskSpec.
+#[tauri::command]
+async fn task_sign(core: State<'_, Core>, spec_jcs: String, digest: String) -> Result<SignedTask, String> {
+    if spec_jcs.len() > 65_536 {
+        return Err("task spec too long".into());
+    }
+    let (jws, kid) = core.0.lock().await.sign_task_spec(&spec_jcs, &digest).map_err(err)?;
+    Ok(SignedTask { jws, kid })
+}
+
 /// Opens (or focuses) an embedded role app in its own window.
 #[tauri::command]
 async fn open_app(app: tauri::AppHandle, name: String) -> Result<(), String> {
@@ -683,7 +700,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             wallet_status, pay_offline, sync, attestation, open_app, exchange_call, bank_call, holder_identity, credentials_list,
-            credential_offer, credential_accept, credentials_poll, credential_present, credential_delete, surface_confirm, mandate_sign, wallet_launch_link, bank_sign_in, bank_logout,
+            credential_offer, credential_accept, credentials_poll, credential_present, credential_delete, surface_confirm, mandate_sign, task_sign, wallet_launch_link, bank_sign_in, bank_logout,
             presentation_open, presentation_answer, presentation_decline, offermate_sign_in, offermate_logout, offermate_session,
             offermate_call, offermate_open
         ])

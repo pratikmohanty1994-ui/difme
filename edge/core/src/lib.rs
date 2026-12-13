@@ -446,6 +446,11 @@ impl EdgeCore {
         vc::surface::sign_open_mandate(self.tee.as_ref(), mandate)
     }
 
+    /// Signs a drafted TaskSpec (its JCS bytes, base64url, and their digest) with the human key; returns the JWS and kid.
+    pub fn sign_task_spec(&self, spec_jcs: &str, digest: &str) -> Result<(String, String), Error> {
+        vc::surface::sign_task_spec(self.tee.as_ref(), spec_jcs, digest)
+    }
+
     /// Simulated NFC: one command APDU from a reader, answered as the HCE service would.
     pub fn hce_apdu(&mut self, apdu: &[u8]) -> Vec<u8> {
         self.hce.process(apdu, self.armed_intent.as_deref())

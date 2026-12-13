@@ -5,6 +5,7 @@ import { api as walletDefault, type WalletApi } from "./api";
 import HomeView from "./views/HomeView.vue";
 import PayView from "./views/PayView.vue";
 import AskView from "./views/AskView.vue";
+import type { Delegation } from "./delegation";
 import MandatesView from "./views/MandatesView.vue";
 import WalletView from "./views/WalletView.vue";
 import CredentialsView from "./views/CredentialsView.vue";
@@ -17,7 +18,7 @@ import type { Confirm } from "./trusted";
 
 /** signIn: given when the app talks to the real bank. The shell opens the identity provider in the system browser
  * (authorization code + PKCE) and keeps the token; the page never sees a password or a token. */
-const props = defineProps<{ bank?: BankApi; wallet?: WalletApi; credentials?: CredentialApi; confirm?: Confirm; invest?: InvestApi; apply?: ApplyApi; signIn?: () => Promise<unknown> }>();
+const props = defineProps<{ bank?: BankApi; wallet?: WalletApi; credentials?: CredentialApi; confirm?: Confirm; invest?: InvestApi; apply?: ApplyApi; signIn?: () => Promise<unknown>; delegation?: Delegation }>();
 const bank = props.bank ?? simulatedBank();
 const wallet = props.wallet ?? walletDefault;
 const credentials = props.credentials ?? credentialsDefault;
@@ -83,7 +84,7 @@ function openMandate(id: string) {
     <InvestView v-else-if="tab === 'invest'" :invest="invest" @back="tab = 'home'" @offer="takeOffer" />
     <ApplyView v-else-if="tab === 'apply'" :apply="apply" :credentials="credentials" @back="tab = 'home'" />
     <PayView v-else-if="tab === 'pay'" :bank="bank" />
-    <AskView v-else-if="tab === 'ask'" :bank="bank" :confirm="confirm" @review="openMandate" />
+    <AskView v-else-if="tab === 'ask'" :bank="bank" :confirm="confirm" :delegation="delegation" @review="openMandate" />
     <MandatesView v-else-if="tab === 'mandates'" :bank="bank" :confirm="confirm" :focus="focusMandate" @close="focusMandate = null" />
     <template v-else>
       <div class="chips" role="tablist" aria-label="wallet" style="padding-top: 14px">

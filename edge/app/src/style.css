@@ -64,3 +64,4 @@ dl.kv dd { margin: 0; text-align: right; }
 .trusted label { color: var(--trusted-ink); }
 /* standalone wallet (wallet.html) */
 .wallet-head { display: flex; flex-direction: column; gap: 2px; padding: 16px 0 4px; }
+.stack { display: grid; gap: 8px; }

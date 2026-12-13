@@ -92,9 +92,14 @@ fn write_jcs(v: &Value, out: &mut String) -> Result<(), Error> {
 }
 
 /// Signs `payload` with holder key `alias`; `header` gets `alg: ES256`.
-pub fn sign_es256(tee: &dyn Tee, alias: &str, mut header: Map<String, Value>, payload: &Value) -> Result<String, Error> {
+pub fn sign_es256(tee: &dyn Tee, alias: &str, header: Map<String, Value>, payload: &Value) -> Result<String, Error> {
+    sign_es256_bytes(tee, alias, header, payload.to_string().as_bytes())
+}
+
+/// As [`sign_es256`], over payload bytes exactly as given (a TaskSpec's JCS bytes, whose digest the platform pins).
+pub fn sign_es256_bytes(tee: &dyn Tee, alias: &str, mut header: Map<String, Value>, payload: &[u8]) -> Result<String, Error> {
     header.insert("alg".into(), "ES256".into());
-    let input = format!("{}.{}", b64e(Value::Object(header).to_string().as_bytes()), b64e(payload.to_string().as_bytes()));
+    let input = format!("{}.{}", b64e(Value::Object(header).to_string().as_bytes()), b64e(payload));
     let sig = tee.holder_sign(alias, input.as_bytes())?;
     Ok(format!("{input}.{}", b64e(&sig)))
 }

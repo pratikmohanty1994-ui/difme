@@ -1,18 +1,25 @@
 // The bank app against the real platform, through the shell (src-tauri `bank_call`, `bank_sign_in`): accounts, loans,
 // transactions, payees and transfers come from the bank's accounts facade (rails-worker /bank/v1, api/openapi/
 // bank.openapi.yaml) behind the edge gateway (route bank-app on bank.difme.local, which checks the customer's token and
-// passes only the token's account on). The shell holds the token; the page never sees it. Delegation (ask, mandates,
-// task funding) keeps answering from the given fallback until those flows are routed for customers, and the fallback
-// labels what it returns `simulated`.
+// passes only the token's account on). The shell holds the token; the page never sees it. The exchange route of Ask
+// runs through the facade's /bank/v1/delegation (delegation.ts) with this device signing; mandates and the in-house
+// route keep answering from the given fallback until they are routed for customers, labelled `simulated`.
 import { invoke } from "@tauri-apps/api/core";
 import type { BankApi, Beneficiary, LoanAccount, SavingsAccount, Txn } from "./bank";
 import type { BankCall } from "./invest";
+import type { DeviceSigner } from "./delegation";
 
 const BANK = "/bank/v1";
 
 /** bank_call through the shell; the body goes as JSON text. */
 export const shellCall: BankCall = (method, path, body, idempotencyKey) =>
   invoke("bank_call", { method, path, body: body === undefined ? null : JSON.stringify(body), idempotencyKey: idempotencyKey ?? null });
+
+/** The device's holder key, held in the core's TEE: the public key, and signatures over drafted TaskSpecs only. */
+export const deviceSigner: DeviceSigner = {
+  holder: () => invoke<{ jwk: Record<string, string> }>("holder_identity"),
+  signTask: (specJcs, digest) => invoke<{ jws: string; kid: string }>("task_sign", { specJcs, digest }),
+};
 
 /** Authorization code + PKCE in the system browser (src-tauri signin.rs); resolves once the shell holds a token. */
 export const bankSignIn = () => invoke<{ signedIn: boolean; expiresIn: number }>("bank_sign_in");
