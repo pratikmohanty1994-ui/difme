@@ -1,0 +1,35 @@
+flowchart TB
+  subgraph edge[Edge and front ends]
+    e1[Tauri 2 · Vue 3 · Rust core<br/>Wasmtime · automerge · ONNX Runtime]
+    e2[React back office · PWAs · Form.io renderer]
+  end
+  subgraph ingress[Ingress and mesh]
+    i1[Envoy Gateway + Coraza WAF · MetalLB · cert-manager]
+    i2[Istio ambient · Cilium + Hubble · SPIRE]
+  end
+  subgraph core[Services]
+    c1[Quarkus on Java 25 · Rust services · Go simulators]
+    c2[Temporal · Fluxnova BPMN/DMN · flagd]
+  end
+  subgraph rails[Payment rails and market]
+    r1[Hyperswitch · Fineract · Mifos PH-EE · Mojaloop]
+    r2[moov iso8583 · Tazama fraud · Aeron order book]
+  end
+  subgraph trust[Trust, identity and verification]
+    t1[Keycloak · OpenBao · Warpgate · Kyverno]
+    t2[Veraison · Sunbird RC · TLC · Apalache · Z3 · cvc5 · Carcara · drat-trim · OPA]
+  end
+  subgraph data[Data]
+    d1[YugabyteDB · TigerBeetle · PostgreSQL + pgvector · Valkey]
+    d2[Kafka via Strimzi · Debezium · Flink · RisingWave · Apicurio]
+    d3[Iceberg · Polaris · SeaweedFS · Trino · dbt · Superset · MLflow · Feast]
+  end
+  subgraph ops[Operations]
+    o1[Argo CD · Fleet · Tekton · Velero · Harbor · OpenTofu]
+    o2[VictoriaMetrics · Grafana · Loki · Tempo · Pyroscope · Alloy · OpenCost · Marquez]
+  end
+  edge --> ingress --> core
+  core --> rails
+  core --> trust
+  core --> data
+  ops -.-> core

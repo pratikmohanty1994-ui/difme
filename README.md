@@ -14,7 +14,7 @@ network, an acquirer, merchants, buying partners and a real-time switch. Each pa
 identity and keys, so any of them can later be replaced by a real company.
 
 📐 **Architecture:** [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) (with sequence diagrams for each
-flow) · **Context:** [docs/architecture/context-diagram.md](docs/architecture/context-diagram.md) · **Branching and CI:** [docs/branching.md](docs/branching.md) ·
+flow) · **Context:** [docs/architecture/context-diagram.md](docs/architecture/context-diagram.md) · **Branching and CI:** [docs/branching.md](docs/branching.md) · **Technologies:** [docs/technology.md](docs/technology.md) ·
 **Decisions:** [docs/architecture/decisions.md](docs/architecture/decisions.md) ·
 **Status:** [docs/architecture/adr-status.md](docs/architecture/adr-status.md) ·
 **Docs index:** [docs/README.md](docs/README.md)
