@@ -648,6 +648,7 @@ components:
         action_schema: { type: string, description: "$id of the JSON Schema every closed mandate's action must satisfy" }
         needs_esign: { type: boolean, description: "usable only once signed when true; usable once registered otherwise" }
         exp: { type: integer, minimum: 0, description: "expiry, epoch seconds" }
+        holder_jkt: { type: string, pattern: "^[A-Za-z0-9_-]{43}$", description: "RFC 7638 thumbprint of the human holder's key (a facade checks a mandate is its customer's)" }
     ClosedCheck:
       type: object
       required: [allowed]

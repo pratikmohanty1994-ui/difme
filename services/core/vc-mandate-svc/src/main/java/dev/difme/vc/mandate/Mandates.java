@@ -54,7 +54,7 @@ public final class Mandates {
 
     /** The live state of an open mandate, with the bounds a drafter needs (the spec compiler, ADR-038). */
     public record View(String mandate_id, String state, int status_idx, long spent_minor, long cap_minor, String esign_txn, String currency,
-                       long max_order_minor, String action_schema, boolean needs_esign, long exp) {}
+                       long max_order_minor, String action_schema, boolean needs_esign, long exp, String holder_jkt) {}
 
     public record Check(boolean allowed, List<String> reasons, Long remaining_minor) {}
 
@@ -452,12 +452,13 @@ public final class Mandates {
     // -------------------------------------------------------------------------------------------------------- helpers
 
     record Row(String state, String digest, JsonNode cnf, String currency, long maxOrder, long cap, long spent, Long monthlyCap,
-               JsonNode counterparties, String actionSchema, int maxDepth, boolean needsEsign, int statusIdx, long exp, String esignTxn) {}
+               JsonNode counterparties, String actionSchema, int maxDepth, boolean needsEsign, int statusIdx, long exp, String esignTxn,
+               String holderThumb) {}
 
     private static Row row(Connection c, String id) throws SQLException {
         try (PreparedStatement p = c.prepareStatement("""
                 SELECT state, digest, cnf_jwk, currency, max_order, cap, spent, monthly_cap, counterparties, action_schema,
-                  max_depth, needs_esign, status_idx, exp, esign_txn FROM vc_mandate WHERE id = ?""")) {
+                  max_depth, needs_esign, status_idx, exp, esign_txn, holder_thumb FROM vc_mandate WHERE id = ?""")) {
             p.setString(1, id);
             try (ResultSet r = p.executeQuery()) {
                 if (!r.next()) throw new Problem(404, "no mandate " + id);
@@ -466,7 +467,7 @@ public final class Mandates {
                 String cps = r.getString(9);
                 return new Row(r.getString(1), r.getString(2), read(r.getString(3)), r.getString(4), r.getLong(5), r.getLong(6),
                         r.getLong(7), monthly, cps == null ? null : read(cps), r.getString(10), r.getInt(11), r.getBoolean(12),
-                        r.getInt(13), r.getLong(14), r.getString(15));
+                        r.getInt(13), r.getLong(14), r.getString(15), r.getString(16));
             }
         }
     }
@@ -485,7 +486,8 @@ public final class Mandates {
     private View view(Connection c, String id) throws SQLException {
         Row r = row(c, id);
         String st = r.state.equals("revoked") || now.getAsLong() <= r.exp ? r.state : "expired";
-        return new View(id, st, r.statusIdx, r.spent, r.cap, r.esignTxn, r.currency, r.maxOrder, r.actionSchema, r.needsEsign, r.exp);
+        // holder_jkt: the RFC 7638 thumbprint of the human's key, so a facade can check a mandate is its customer's
+        return new View(id, st, r.statusIdx, r.spent, r.cap, r.esignTxn, r.currency, r.maxOrder, r.actionSchema, r.needsEsign, r.exp, r.holderThumb);
     }
 
     /** Spends a trusted-surface event's jti inside the caller's transaction; a second use is 403. */
