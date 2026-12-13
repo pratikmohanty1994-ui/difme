@@ -88,8 +88,12 @@ secret rails         rails-worker-psp admin-api-key="$(hs admin-api-key)" acquir
 # the acquirer's ISO adapter (its own namespace): the API key Hyperswitch's connector calls it with
 secret acquirer      iso-adapter acquirer-api-key="$(hs acquirer-api-key)"
 # the agent PSP's admin token (registers agents; not a key: keys are in the security module)
-secret agent-psp     agent-psp admin-token="$(rand 32)"
-secret partner-agent partner-agent partner-app-token="$(rand 32)"
+PSP_ADMIN=$(rand 32); PARTNER_APP=$(rand 32)
+secret agent-psp     agent-psp admin-token="$PSP_ADMIN"
+secret partner-agent partner-agent partner-app-token="$PARTNER_APP"
+# OfferMate (ADR-042): the agent PSP's owner token (it stands for the cardholder's session in the PSP's app) and the
+# partner app's token at partner-agent. API tokens only: every private key of OfferMate is made in hsm-offermate.
+secret core-platform offermate-svc agent-psp-token="$PSP_ADMIN" partner-agent-token="$PARTNER_APP"
 # the ACS's issuer endpoints (out-of-band answer, passkey enrolment links): a bearer token besides the mesh identity
 secret rails         acs issuer-token="$(rand 32)"
 secret database-tier hyperswitch-db password="$HYPERSWITCH_PG"

@@ -25,6 +25,7 @@ base64 = "0.22"
 difme-edge-core = { path = "../../core" }
 reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
 tauri-plugin-deep-link = "2"
+tauri-plugin-opener = "2"
 
 [dev-dependencies]
 tokio = { version = "1.54", features = ["rt", "macros"] }

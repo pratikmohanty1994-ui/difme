@@ -67,6 +67,8 @@ vc
 mf-sim
 verifier
 exchange-verifier
+spec-compiler
+offermate
 tazama
 victoria-metrics
 loki

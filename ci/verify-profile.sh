@@ -436,6 +436,16 @@ if [ "$rc" -eq 0 ] && [ "$P" = vc ] && kubectl -n vc get deploy vc-mandate-svc >
   [ "${PIPESTATUS[0]}" -eq 0 ] || { rc=1; echo "  vc: FAILED (gating)"; kubectl -n vc logs deploy/vc-mandate-svc --tail=400 2>&1 | grep -E 'ERROR|Caused by' | tail -15 | cut -c1-300; }
   kill $vpf 2>/dev/null
 fi
+# OfferMate (ADR-042, gating): through the edge only. Two shoppers sign in (code flow + PKCE at the realm offermate);
+# a forged X-Difme-Customer is ignored, one shopper never reaches the other's objects, the agent asks the front door
+# (spec-compiler through core-platform's waypoint), the web build's session is HttpOnly cookies under the strict CSP.
+if [ "$rc" -eq 0 ] && [ "$P" = offermate ] && kubectl -n core-platform get deploy offermate-svc >/dev/null 2>&1; then
+  echo "== offermate"
+  kubectl -n core-platform rollout status deploy/offermate-svc deploy/hsm-offermate deploy/spec-compiler deploy/offermate-web --timeout=300s 2>&1 | tail -4
+  timeout 300 python3 ci/offermate-check.py 2>&1 | cut -c1-300
+  [ "${PIPESTATUS[0]}" -eq 0 ] || { rc=1; echo "  offermate: FAILED (gating)"
+    for d in offermate-svc spec-compiler hsm-offermate; do kubectl -n core-platform logs deploy/$d --tail=300 2>&1 | grep -E 'ERROR|WARN|Caused by' | tail -6 | sed "s/^/    $d: /" | cut -c1-300; done; }
+fi
 # MF vertical (ADR-035, gating when rails is up): mf-sim's investor order paid A2A through the PH-EE channel into the
 # fund house's collection account, folio credential offered, agent order without a valid closed mandate refused, SIP
 # presented NACH-style. Without the rails profile there is no PH-EE to settle through, so the check is skipped.

@@ -3,6 +3,8 @@
 //!
 //! Desktop: a loopback redirect (RFC 8252 §7.3), `http://127.0.0.1:{port}/callback` on a port the OS picks; Keycloak
 //! accepts any port for the registered `http://127.0.0.1/*`. One request is read from the listener, then it closes.
+//! Mobile (Android): a private-use URI scheme redirect (RFC 8252 §7.1), the app id reversed: the OS hands the link to
+//! this app only (its intent filter, tauri.offermate.conf.json), and the deep-link plugin passes it here.
 //! The `state` must come back unchanged (CSRF), and the code is exchanged with the verifier only this process holds.
 //!
 //! Everything here is pure except `random`, so the URL, callback parsing and token form are tested without a browser.
@@ -12,8 +14,10 @@ use sha2::{Digest, Sha256};
 
 /// The bank app's public client in the realm.
 pub const BANK_CLIENT: &str = "difme-bank-app";
-/// OfferMate's public client in the realm (same rules: S256 required, password grant off).
+/// OfferMate's public client in its own realm (same rules: S256 required, password grant off).
 pub const OFFERMATE_CLIENT: &str = "offermate";
+/// OfferMate's redirect on mobile, registered for the client in the realm (offermate-realm.json).
+pub const OFFERMATE_REDIRECT: &str = "com.kaveq.offermate:/oauth/callback";
 
 /// What one sign-in attempt must remember until the callback: never leaves the shell.
 pub struct Pending {
@@ -67,6 +71,21 @@ impl Pending {
     pub fn code_from(&self, target: &str) -> Result<String, String> {
         let (path, query) = target.split_once('?').unwrap_or((target, ""));
         if path != "/callback" {
+            return Err("not the sign-in callback".into());
+        }
+        self.code_from_query(query)
+    }
+
+    /// The code from a link the OS handed to the app (mobile): exactly this attempt's redirect, then its query.
+    pub fn code_from_link(&self, link: &str) -> Result<String, String> {
+        match link.split_once('?') {
+            Some((base, query)) if base == self.redirect => self.code_from_query(query),
+            _ => Err("not the sign-in callback".into()),
+        }
+    }
+
+    fn code_from_query(&self, query: &str) -> Result<String, String> {
+        if query.contains('#') {
             return Err("not the sign-in callback".into());
         }
         let u = reqwest::Url::parse(&format!("http://callback.invalid/?{query}")).map_err(|e| e.to_string())?;
@@ -175,6 +194,17 @@ mod tests {
         assert_eq!(p.code_from("/callback?state=st4te&error=access_denied").unwrap_err(), "sign-in cancelled");
         // an error answer for another attempt is not believed either
         assert_eq!(p.code_from("/callback?state=x&error=access_denied").unwrap_err(), "the sign-in answer was not for this attempt");
+    }
+
+    #[test]
+    fn mobile_link_must_be_this_attempts_redirect() {
+        let p = Pending::fixed("v", "st4te", OFFERMATE_REDIRECT);
+        assert_eq!(p.code_from_link("com.kaveq.offermate:/oauth/callback?state=st4te&code=abc").unwrap(), "abc");
+        assert!(p.code_from_link("com.kaveq.offermate:/oauth/callback?state=other&code=abc").is_err());
+        assert!(p.code_from_link("com.kaveq.offermate:/oauth/other?state=st4te&code=abc").is_err());
+        assert!(p.code_from_link("com.evil.app:/oauth/callback?state=st4te&code=abc").is_err());
+        assert!(p.code_from_link("com.kaveq.offermate:/oauth/callback?state=st4te&code=abc#x").is_err());
+        assert!(p.code_from_link("com.kaveq.offermate:/oauth/callback").is_err());
     }
 
     #[test]

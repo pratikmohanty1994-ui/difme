@@ -320,6 +320,23 @@ server:
               token_ttl = "5m"
             }
           }
+          # ADR-042: OfferMate's own security module (hsm-offermate): creates difme/hsm-offermate/* once, nothing else.
+          request "hsm-offermate-bootstrap-policy" {
+            operation = "update"
+            path = "sys/policies/acl/hsm-offermate-bootstrap"
+            data = { policy = "path \"kbs/difme/hsm-offermate/*\" { capabilities = [\"create\"] }" }
+          }
+          request "hsm-offermate-bootstrap-role" {
+            operation = "update"
+            path = "auth/kubernetes/role/hsm-offermate-bootstrap"
+            data = {
+              bound_service_account_names = ["hsm-offermate"]
+              bound_service_account_namespaces = ["core-platform"]
+              audience = "vault"
+              token_policies = ["hsm-offermate-bootstrap"]
+              token_ttl = "5m"
+            }
+          }
           # ADR-031: the acquirer entity's own security module (hsm-acquirer): creates difme/hsm-acquirer/* once, nothing else.
           request "hsm-acquirer-bootstrap-policy" {
             operation = "update"

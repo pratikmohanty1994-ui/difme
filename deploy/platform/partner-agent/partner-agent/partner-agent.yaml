@@ -39,9 +39,9 @@ spec:
   selector: { app: partner-agent }
   ports: [{ name: http, port: 8080 }]
 ---
-# Callers (ADR-031 rule 4): only OME (exchange-svc in core-platform) reaches the partners' agents through the mesh; the
-# partner apps' calls (enrol, mandate) also need PARTNER_APP_TOKEN. Port-forwards (the cluster check, a partner's
-# browser in development) do not pass through ztunnel, like card-issuer's.
+# Callers (ADR-031 rule 4): only OME (exchange-svc in core-platform) and OfferMate's partner app (offermate-svc) reach the
+# partners' agents through the mesh; the partner apps' calls (enrol, mandate) also need PARTNER_APP_TOKEN. Port-forwards
+# (the cluster check, a partner's browser in development) do not pass through ztunnel, like card-issuer's.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata: { name: partner-agent-callers }
@@ -50,6 +50,9 @@ spec:
   action: ALLOW
   rules:
     - from: [{ source: { principals: ["difme.local/ns/core-platform/sa/exchange-svc"] } }]
+      to: [{ operation: { ports: ["8080"] } }]
+    # OfferMate's partner app (ADR-042): enrols a partner's agent and asks for its card mandate, with PARTNER_APP_TOKEN
+    - from: [{ source: { principals: ["difme.local/ns/core-platform/sa/offermate-svc"] } }]
       to: [{ operation: { ports: ["8080"] } }]
 ---
 # the buying partners' agents (ADR-031): the key that seals their agent PSP keys

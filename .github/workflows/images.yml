@@ -3,7 +3,7 @@ name: images
 on:
   push:
     branches: [main]
-    paths: ["services/**", "ml/fraud/**", "ml/feast/**", "verticals/**", "vendor/**", "backoffice/**", "pwa/**", "analytics/**", "processes/dmn/**", "deploy/images/**", "api/proto/**", "api/jsonschema/**", ".github/workflows/images.yml", ".github/workflows/_image.yml", ".github/workflows/_manifest.yml"]
+    paths: ["services/**", "ml/fraud/**", "ml/feast/**", "verticals/**", "vendor/**", "backoffice/**", "pwa/**", "edge/app/**", "analytics/**", "processes/dmn/**", "deploy/images/**", "api/proto/**", "api/jsonschema/**", ".github/workflows/images.yml", ".github/workflows/_image.yml", ".github/workflows/_manifest.yml"]
   workflow_dispatch:
     inputs:
       # Build in waves rather than all ~40 jobs at once (see ci/image-changes.py for the group keys).
@@ -25,6 +25,7 @@ jobs:
       core: ${{ steps.d.outputs.core }}
       backoffice: ${{ steps.d.outputs.backoffice }}
       pwa: ${{ steps.d.outputs.pwa }}
+      offermateweb: ${{ steps.d.outputs.offermateweb }}
       flink: ${{ steps.d.outputs.flink }}
       dbt: ${{ steps.d.outputs.dbt }}
       formio: ${{ steps.d.outputs.formio }}
@@ -63,7 +64,7 @@ jobs:
       max-parallel: 8          # keeps the dependency download burst moderate
       matrix:
         module: [cmd-svc, qry-svc, saga-orchestrator, rehydration-svc, consistency-router, rate-limiter, projection-svc,
-                 replay-engine, process-gateway, exchange-svc, rails-worker, vc-mandate-svc]
+                 replay-engine, process-gateway, exchange-svc, rails-worker, vc-mandate-svc, offermate-svc]
         arch: [amd64, arm64]
         include:
           - { arch: amd64, runner: ubuntu-24.04 }
@@ -104,7 +105,7 @@ jobs:
       fail-fast: false
       matrix:
         module: [cmd-svc, qry-svc, saga-orchestrator, rehydration-svc, consistency-router, rate-limiter, projection-svc,
-                 replay-engine, process-gateway, exchange-svc, rails-worker, vc-mandate-svc]
+                 replay-engine, process-gateway, exchange-svc, rails-worker, vc-mandate-svc, offermate-svc]
     uses: ./.github/workflows/_manifest.yml
     with:
       name: difme-${{ matrix.module }}
@@ -147,6 +148,16 @@ jobs:
       dockerfile: pwa/discountai/Dockerfile
       build-args: |
         APP=${{ matrix.app }}
+
+  offermate-web:
+    needs: changes
+    if: needs.changes.outputs.offermateweb == 'true'
+    # OfferMate on the web (ADR-042): the edge/app OfferMate page alone, static behind nginx; the edge serves it at
+    # offermate.difme.local behind its OIDC session and sets the headers. Built from the repository root (verticals/).
+    uses: ./.github/workflows/_image.yml
+    with:
+      name: difme-offermate-web
+      dockerfile: deploy/images/offermate-web/Dockerfile
 
   ph-ee:
     needs: changes

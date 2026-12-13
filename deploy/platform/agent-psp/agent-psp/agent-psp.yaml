@@ -62,6 +62,13 @@ spec:
       to: [{ operation: { notPaths: ["/network/events", "/ucp/handlers/dev.difme.agentpay/order-events"] } }]
     - from: [{ source: { principals: ["difme.local/ns/card-network/sa/scheme-sim"] } }]
       to: [{ operation: { methods: ["POST"], paths: ["/network/events"] } }]
+    # OfferMate (ADR-042): its shoppers' cards (the hosted enrolment page), the shoppers' own agent (registration,
+    # mandates the shopper approves on the consent page, approvals, UCP credentials); never the admin or network APIs
+    - from: [{ source: { principals: ["difme.local/ns/core-platform/sa/offermate-svc"] } }]
+      to:
+        - operation: { methods: ["POST"], paths: ["/v1/cardholders/*/enrolments", "/v1/agents", "/v1/mandates", "/v1/mandates/*/ucp-credential"] }
+        - operation: { methods: ["GET"], paths: ["/v1/enrolments/*", "/v1/mandates/*", "/v1/approvals/*"] }
+        - operation: { methods: ["DELETE"], paths: ["/v1/mandates/*"] }
     # cardholders' browsers, through the edge: the consent pages and their page API only (HTTPRoute agent-psp-consent;
     # the edge's proxy has a generated service account, so the rule names its namespace)
     - from: [{ source: { namespaces: ["ingress-system"] } }]
@@ -80,6 +87,10 @@ spec:
   action: ALLOW
   rules:
     - from: [{ source: { principals: ["difme.local/ns/agent-psp/sa/agent-psp-waypoint"] } }]
+      to: [{ operation: { ports: ["8080"] } }]
+    # The edge proxies route to pod addresses (no waypoint on that path): admitted at L4 here, while the edge forwards
+    # only GET /consent/ and POST /consent/api/ (HTTPRoute agent-psp-consent, ADR-042) and the pages need no token.
+    - from: [{ source: { namespaces: ["ingress-system"] } }]
       to: [{ operation: { ports: ["8080"] } }]
 ---
 # the agent PSP (ADR-030): its signing key and the key credentials are encrypted to

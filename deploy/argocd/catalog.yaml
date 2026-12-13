@@ -110,6 +110,10 @@ components:
   - { name: verifier,          ns: verifier,        kind: path, profile: ome, wave: 1, pdf: "ADR-037" }   # verifier node + its own security module hsm-verifier (needs core + security)
   - { name: exchange-verifier, ns: core-platform,   kind: path, profile: ome, wave: 2, pdf: "ADR-037" }   # exchange → verifier node link (ConfigMap) and restart
 
+  # ── OfferMate, the consumer face of the FR-01 exchange (profile: offermate; owner 2026-12-12, ADR-042) ──
+  - { name: spec-compiler,     ns: core-platform,   kind: path, profile: offermate, wave: 2, pdf: "ADR-038" }   # the front door (needs core + security)
+  - { name: offermate,         ns: core-platform,   kind: path, profile: offermate, wave: 3, pdf: "ADR-042" }   # offermate-svc + hsm-offermate + web build (needs core, security, vc, rails)
+
   # ── Fraud and AML monitoring (profile: fraud; owner 2026-11-22, ADR-023) ─────
   - { name: tazama,            ns: fraud,           kind: path, profile: fraud, wave: 2, pdf: "5.7" }   # Tazama on Kafka, shared Postgres/Valkey
 

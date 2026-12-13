@@ -92,15 +92,16 @@ fn bank_path(path: &str) -> Result<&str, String> {
 /// the page. bank_call sends it to the gateway; the edge checks it and passes the customer's identity on.
 struct BankSession(Mutex<Option<String>>);
 
-/// The identity provider's realm (DIFME_IDP, default https://id.difme.local/realms/difme): https, or http to loopback.
+/// The bank's identity provider realm (DIFME_IDP, default https://id.difme.local/realms/difme): https, or http to loopback.
 fn idp_url() -> Result<reqwest::Url, String> {
-    idp_url_from(std::env::var("DIFME_IDP").ok())
+    idp_url_from("DIFME_IDP", std::env::var("DIFME_IDP").ok(), "https://id.difme.local/realms/difme/")
 }
 
-fn idp_url_from(raw: Option<String>) -> Result<reqwest::Url, String> {
-    let raw = raw.unwrap_or_else(|| "https://id.difme.local/realms/difme/".into());
+/// A realm URL (ending in '/') from setting `name`, or `default`.
+fn idp_url_from(name: &str, raw: Option<String>, default: &str) -> Result<reqwest::Url, String> {
+    let raw = raw.unwrap_or_else(|| default.into());
     let raw = if raw.ends_with('/') { raw } else { raw + "/" };
-    gateway_url(&raw).map_err(|_| "DIFME_IDP must be https (http only to localhost)".to_string())
+    gateway_url(&raw).map_err(|_| format!("{name} must be https (http only to localhost)"))
 }
 
 #[derive(Serialize)]
@@ -111,18 +112,11 @@ struct SignedIn {
 }
 
 /// The system browser opens the identity provider's page; the app never sees the password (RFC 8252).
-fn open_browser(url: &str) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    let mut c = std::process::Command::new("open");
-    #[cfg(target_os = "windows")]
-    let mut c = {
-        let mut c = std::process::Command::new("rundll32");
-        c.arg("url.dll,FileProtocolHandler");
-        c
-    };
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    let mut c = std::process::Command::new("xdg-open");
-    c.arg(url).spawn().map(|_| ()).map_err(|e| format!("could not open the browser: {e}"))
+/// Opens `url` in the system browser (desktop: the default browser; Android: an intent the browser answers). Only the
+/// shell calls this, with URLs it built or checked; no page can (the opener plugin's commands are in no capability).
+fn open_browser(app: &tauri::AppHandle, url: &str) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    app.opener().open_url(url, None::<&str>).map_err(|e| format!("could not open the browser: {e}"))
 }
 
 /// How long the app waits for the browser to come back before the attempt is dropped.
@@ -166,21 +160,47 @@ async fn await_callback(listener: tokio::net::TcpListener, pending: &signin::Pen
 /// process listens on for one answer (RFC 8252 §7.3). Keycloak's public client difme-bank-app requires S256 and has
 /// the password grant off. The token stays here; the page only learns that it is signed in.
 #[tauri::command]
-async fn bank_sign_in(gw: State<'_, Gateway>, session: State<'_, BankSession>) -> Result<SignedIn, String> {
-    sign_in(&gw, &session.0, signin::BANK_CLIENT).await
+async fn bank_sign_in(app: tauri::AppHandle, gw: State<'_, Gateway>, session: State<'_, BankSession>) -> Result<SignedIn, String> {
+    let (_, client) = gw.0.as_ref().ok_or("no gateway configured (DIFME_GATEWAY)")?;
+    sign_in(&app, client, &idp_url()?, &session.0, signin::BANK_CLIENT, None).await
 }
 
-/// One PKCE sign-in for `client_id`; the access token goes into `slot` and nowhere else.
-async fn sign_in(gw: &Gateway, slot: &Mutex<Option<String>>, client_id: &'static str) -> Result<SignedIn, String> {
-    let (_, client) = gw.0.as_ref().ok_or("no gateway configured (DIFME_GATEWAY)")?;
-    let idp = idp_url()?;
-    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.map_err(err)?;
-    let port = listener.local_addr().map_err(err)?.port();
-    let pending = signin::Pending::new(client_id, format!("http://127.0.0.1:{port}/callback"))?;
-    open_browser(pending.authorize_url(&idp)?.as_str())?;
-    let code = tokio::time::timeout(SIGN_IN_WAIT, await_callback(listener, &pending))
-        .await
-        .map_err(|_| "sign-in timed out".to_string())??;
+/// The sign-in waiting for its redirect link on mobile (the deep-link handler completes it).
+#[derive(Default)]
+struct SignInLink(std::sync::Mutex<Option<tokio::sync::oneshot::Sender<String>>>);
+
+/// One PKCE sign-in for `client_id` at realm `idp`; the access token goes into `slot` and nowhere else. Desktop: a
+/// loopback redirect. Mobile: `app_redirect`, the app's own scheme, which the OS hands back to this app only; a client
+/// without one cannot sign in on mobile.
+async fn sign_in(app: &tauri::AppHandle, client: &reqwest::Client, idp: &reqwest::Url, slot: &Mutex<Option<String>>, client_id: &'static str,
+                 app_redirect: Option<&'static str>) -> Result<SignedIn, String> {
+    #[cfg(desktop)]
+    let (pending, code) = {
+        let _ = app_redirect;
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.map_err(err)?;
+        let port = listener.local_addr().map_err(err)?.port();
+        let pending = signin::Pending::new(client_id, format!("http://127.0.0.1:{port}/callback"))?;
+        open_browser(app, pending.authorize_url(idp)?.as_str())?;
+        let code = tokio::time::timeout(SIGN_IN_WAIT, await_callback(listener, &pending))
+            .await
+            .map_err(|_| "sign-in timed out".to_string())??;
+        (pending, code)
+    };
+    #[cfg(mobile)]
+    let (pending, code) = {
+        let redirect = app_redirect.ok_or("this sign-in is not available on mobile")?;
+        let pending = signin::Pending::new(client_id, redirect.into())?;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        // a newer attempt replaces an older one: its sender is dropped, so the older attempt ends at once
+        *app.state::<SignInLink>().0.lock().map_err(err)? = Some(tx);
+        open_browser(app, pending.authorize_url(idp)?.as_str())?;
+        let link = tokio::time::timeout(SIGN_IN_WAIT, rx)
+            .await
+            .map_err(|_| "sign-in timed out".to_string())?
+            .map_err(|_| "sign-in replaced by a newer attempt".to_string())?;
+        let code = pending.code_from_link(&link)?;
+        (pending, code)
+    };
     let url = idp.join("protocol/openid-connect/token").map_err(err)?;
     let r = client
         .post(url)
@@ -209,20 +229,79 @@ async fn bank_call(gw: State<'_, Gateway>, session: State<'_, BankSession>, meth
     send_as(base, client, &method, bank_path(&path)?, body, idempotency_key.as_deref(), token.as_deref()).await
 }
 
-/// OfferMate (tauri.offermate.conf.json, window "offermate"): its own sign-in (client offermate) and session, and only
-/// its own API on the gateway (offermate-svc, ADR-042). The token never reaches the page.
-struct OfferMateSession(Mutex<Option<String>>);
+/// OfferMate (tauri.offermate.conf.json, window "offermate", ADR-042): its own realm, client and session, and only its
+/// own API (offermate-svc behind offermate-api.difme.local). The token never reaches the page.
+///
+/// Each setting is read from the environment at start, else from the value given to the build (an Android app has no
+/// environment: the APK workflow passes them to `cargo` as build-time variables), else the default:
+///   DIFME_OFFERMATE_API      https://offermate-api.difme.local
+///   DIFME_OFFERMATE_IDP      https://id.difme.local/realms/offermate
+///   DIFME_CONSENT_ORIGIN     https://agent-psp.difme.local
+///   DIFME_OFFERMATE_CA_PEM   trust only this CA (PEM; public), e.g. a development cluster's own CA
+struct OfferMate {
+    api: reqwest::Url,
+    idp: reqwest::Url,
+    consent: reqwest::Url,
+    client: reqwest::Client,
+    session: Mutex<Option<String>>,
+}
+
+/// OfferMate's configuration, or why it is unusable (the other windows work either way).
+struct OfferMateState(Result<OfferMate, String>);
+
+impl OfferMateState {
+    fn get(&self) -> Result<&OfferMate, String> {
+        self.0.as_ref().map_err(Clone::clone)
+    }
+}
+
+/// The environment's value, else the build's, else `default` (an empty value counts as unset).
+fn setting(name: &str, built: Option<&'static str>, default: &str) -> String {
+    fn set(v: &str) -> bool {
+        !v.trim().is_empty()
+    }
+    std::env::var(name).ok().filter(|v| set(v)).or_else(|| built.filter(|v| set(v)).map(str::to_string)).unwrap_or_else(|| default.to_string())
+}
+
+/// The HTTP client: trusts only `ca_pem` when one is given. Without one, desktop uses the platform's verifier; Android
+/// needs one, because the platform verifier there must be wired to the app's Java side, which this app does not do.
+fn offermate_client(ca_pem: &str) -> Result<reqwest::Client, String> {
+    let builder = reqwest::Client::builder().timeout(Duration::from_secs(8));
+    let builder = if ca_pem.trim().is_empty() {
+        if cfg!(target_os = "android") {
+            return Err("no trust anchor: build the app with DIFME_OFFERMATE_CA_PEM".into());
+        }
+        builder
+    } else {
+        let roots = reqwest::Certificate::from_pem_bundle(ca_pem.as_bytes()).map_err(|e| format!("DIFME_OFFERMATE_CA_PEM: {e}"))?;
+        if roots.is_empty() {
+            return Err("DIFME_OFFERMATE_CA_PEM holds no certificate".into());
+        }
+        builder.tls_certs_only(roots)
+    };
+    builder.build().map_err(err)
+}
+
+impl OfferMate {
+    fn from_settings() -> Result<Self, String> {
+        let api = gateway_url(&setting("DIFME_OFFERMATE_API", option_env!("DIFME_OFFERMATE_API"), "https://offermate-api.difme.local"))
+            .map_err(|_| "DIFME_OFFERMATE_API must be https (http only to localhost)".to_string())?;
+        let idp = idp_url_from("DIFME_OFFERMATE_IDP", Some(setting("DIFME_OFFERMATE_IDP", option_env!("DIFME_OFFERMATE_IDP"), "https://id.difme.local/realms/offermate/")), "")?;
+        let consent = consent_origin(&setting("DIFME_CONSENT_ORIGIN", option_env!("DIFME_CONSENT_ORIGIN"), "https://agent-psp.difme.local"))?;
+        let client = offermate_client(&setting("DIFME_OFFERMATE_CA_PEM", option_env!("DIFME_OFFERMATE_CA_PEM"), ""))?;
+        Ok(OfferMate { api, idp, consent, client, session: Mutex::new(None) })
+    }
+}
 
 /// The OfferMate API the offermate window may reach: offermate-svc only (it talks to the exchange itself).
 fn offermate_path(path: &str) -> Result<&str, String> {
     if clean_path(path) && path.starts_with("/v1/offermate/") { Ok(path) } else { Err(format!("not an OfferMate API path: {path}")) }
 }
 
-/// The agent PSP's public origin (DIFME_CONSENT_ORIGIN, default https://agent-psp.difme.local): the edge publishes only
-/// its /consent/ pages there (HTTPRoute agent-psp-consent). Its own origin, not the app's API host, because the PSP serves
-/// every agent and wallet; the passkey's relying party is difme.local, so any difme.local origin can use it.
-fn consent_origin() -> Result<reqwest::Url, String> {
-    let raw = std::env::var("DIFME_CONSENT_ORIGIN").unwrap_or_else(|_| "https://agent-psp.difme.local".into());
+/// The agent PSP's public origin: the edge publishes only its /consent/ pages there (HTTPRoute agent-psp-consent). Its
+/// own origin, not the app's API host, because the PSP serves every agent and wallet; the passkey's relying party is
+/// difme.local, so any difme.local origin can use it.
+fn consent_origin(raw: &str) -> Result<reqwest::Url, String> {
     let u = reqwest::Url::parse(raw.trim()).map_err(|e| format!("DIFME_CONSENT_ORIGIN: {e}"))?;
     if u.scheme() == "https" { Ok(u) } else { Err("DIFME_CONSENT_ORIGIN must be https".into()) }
 }
@@ -236,36 +315,37 @@ fn consent_url(base: &reqwest::Url, url: &str) -> Result<reqwest::Url, String> {
 }
 
 #[tauri::command]
-async fn offermate_open(url: String) -> Result<(), String> {
-    open_browser(consent_url(&consent_origin()?, &url)?.as_str())
+async fn offermate_open(app: tauri::AppHandle, om: State<'_, OfferMateState>, url: String) -> Result<(), String> {
+    open_browser(&app, consent_url(&om.get()?.consent, &url)?.as_str())
 }
 
 #[tauri::command]
-async fn offermate_sign_in(gw: State<'_, Gateway>, session: State<'_, OfferMateSession>) -> Result<SignedIn, String> {
-    sign_in(&gw, &session.0, signin::OFFERMATE_CLIENT).await
+async fn offermate_sign_in(app: tauri::AppHandle, om: State<'_, OfferMateState>) -> Result<SignedIn, String> {
+    let om = om.get()?;
+    sign_in(&app, &om.client, &om.idp, &om.session, signin::OFFERMATE_CLIENT, Some(signin::OFFERMATE_REDIRECT)).await
 }
 
 #[tauri::command]
-async fn offermate_logout(session: State<'_, OfferMateSession>) -> Result<(), String> {
-    *session.0.lock().await = None;
+async fn offermate_logout(om: State<'_, OfferMateState>) -> Result<(), String> {
+    *om.get()?.session.lock().await = None;
     Ok(())
 }
 
 /// Whether this app holds an OfferMate session (the page never learns the token itself).
 #[tauri::command]
-async fn offermate_session(session: State<'_, OfferMateSession>) -> Result<bool, String> {
-    Ok(session.0.lock().await.is_some())
+async fn offermate_session(om: State<'_, OfferMateState>) -> Result<bool, String> {
+    Ok(om.get()?.session.lock().await.is_some())
 }
 
 /// One OfferMate API request; every write carries an idempotency key (a UUID), so a retried tap cannot pay twice.
 #[tauri::command]
-async fn offermate_call(gw: State<'_, Gateway>, session: State<'_, OfferMateSession>, method: String, path: String, body: Option<String>, idempotency_key: Option<String>) -> Result<Reply, String> {
-    let (base, client) = gw.0.as_ref().ok_or("no gateway configured (DIFME_GATEWAY)")?;
+async fn offermate_call(om: State<'_, OfferMateState>, method: String, path: String, body: Option<String>, idempotency_key: Option<String>) -> Result<Reply, String> {
+    let om = om.get()?;
     if method != "GET" && idempotency_key.is_none() {
         return Err("Idempotency-Key: required on writes".into());
     }
-    let token = session.0.lock().await.clone().ok_or("not signed in")?;
-    send_as(base, client, &method, offermate_path(&path)?, body, idempotency_key.as_deref(), Some(&token)).await
+    let token = om.session.lock().await.clone().ok_or("not signed in")?;
+    send_as(&om.api, &om.client, &method, offermate_path(&path)?, body, idempotency_key.as_deref(), Some(&token)).await
 }
 
 async fn send(base: &reqwest::Url, client: &reqwest::Client, method: &str, path: &str, body: Option<String>, idem: Option<&str>) -> Result<Reply, String> {
@@ -556,6 +636,7 @@ async fn attestation(core: State<'_, Core>) -> Result<AttestationStatus, String>
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             // Standalone wallet (tauri.wallet.conf.json): offer links from the OS go to the "wallet" window
             use tauri::Emitter;
@@ -565,7 +646,17 @@ pub fn run() {
             #[cfg(any(target_os = "linux", all(debug_assertions, windows)))]
             let _ = app.deep_link().register_all(); // the scheme is registered by the installer elsewhere; best effort here
             let handle = app.handle().clone();
+            app.manage(SignInLink::default());
             app.deep_link().on_open_url(move |event| {
+                // a sign-in redirect (mobile): to the attempt waiting for it, which checks it is its own
+                for url in event.urls().iter().filter(|u| u.as_str().starts_with(signin::OFFERMATE_REDIRECT)) {
+                    if let Some(w) = handle.try_state::<SignInLink>()
+                        && let Ok(mut w) = w.0.lock()
+                        && let Some(tx) = w.take()
+                    {
+                        let _ = tx.send(url.to_string());
+                    }
+                }
                 for link in event.urls().iter().filter_map(|u| offer_link(u.as_str())) {
                     if let Some(l) = handle.try_state::<LaunchLink>()
                         && let Ok(mut l) = l.0.lock()
@@ -586,7 +677,7 @@ pub fn run() {
             };
             app.manage(Gateway(gateway));
             app.manage(BankSession(Mutex::new(None)));
-            app.manage(OfferMateSession(Mutex::new(None)));
+            app.manage(OfferMateState(OfferMate::from_settings()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -711,6 +802,23 @@ mod tests {
         }
     }
 
+    /// OfferMate's own realm, API host and consent origin by default; the build's values only where the environment has
+    /// none; never plain http to another host; a CA, when given, must hold a certificate.
+    #[test]
+    fn offermate_settings_are_its_own() {
+        let om = OfferMate::from_settings().unwrap();
+        assert_eq!(om.idp.as_str(), "https://id.difme.local/realms/offermate/");
+        assert_eq!(om.api.as_str(), "https://offermate-api.difme.local/");
+        assert_eq!(om.consent.as_str(), "https://agent-psp.difme.local/");
+        assert_eq!(setting("DIFME_TEST_UNSET_SETTING", Some("https://built.example"), "https://default.example"), "https://built.example");
+        assert_eq!(setting("DIFME_TEST_UNSET_SETTING", Some(" "), "https://default.example"), "https://default.example");
+        assert_eq!(setting("DIFME_TEST_UNSET_SETTING", None, "https://default.example"), "https://default.example");
+        assert!(consent_origin("http://agent-psp.difme.local").is_err());
+        assert!(offermate_client("not a certificate").is_err());
+        let ca = "-----BEGIN CERTIFICATE-----\nMIIBfDCCASGgAwIBAgIUBHGVVHbcDpHm6t7ElTTjrX8z5pAwCgYIKoZIzj0EAwIw\n-----END CERTIFICATE-----\n";
+        assert!(offermate_client(ca).is_err(), "a truncated certificate is refused");
+    }
+
     #[test]
     fn only_bank_paths_are_forwarded() {
         for ok in ["/bank/v1/accounts", "/bank/v1/accounts/11/transactions", "/v1/mandates/open", "/v1/ovse/presentations", "/v1/tasks", "/v1/tasks/1",
@@ -732,10 +840,12 @@ mod tests {
 
     #[test]
     fn the_identity_provider_must_be_https_or_loopback() {
-        assert!(idp_url_from(Some("http://evil.example/realms/difme".into())).is_err());
-        let u = idp_url_from(Some("http://localhost:8180/realms/difme".into())).unwrap();
+        let d = "https://id.difme.local/realms/difme/";
+        assert!(idp_url_from("DIFME_IDP", Some("http://evil.example/realms/difme".into()), d).is_err());
+        let u = idp_url_from("DIFME_IDP", Some("http://localhost:8180/realms/difme".into()), d).unwrap();
         assert_eq!(u.join("protocol/openid-connect/token").unwrap().path(), "/realms/difme/protocol/openid-connect/token");
-        assert_eq!(idp_url_from(None).unwrap().host_str(), Some("id.difme.local"));
+        assert_eq!(idp_url_from("DIFME_IDP", None, d).unwrap().host_str(), Some("id.difme.local"));
+        assert_eq!(idp_url().unwrap().as_str(), d);
     }
 
     #[test]

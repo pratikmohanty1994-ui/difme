@@ -20,6 +20,7 @@ GROUPS = [
     ("core", "core", r"^(services/core/|api/proto/|api/openapi/|verticals/)"),
     ("backoffice", "backoffice", r"^(backoffice/|vendor/formio/js/)"),
     ("pwa", "pwa", r"^pwa/"),
+    ("offermateweb", "offermate-web", r"^(edge/app/(package|vite|tsconfig|index|wallet|offermate)|edge/app/src/|verticals/|deploy/images/offermate-web/)"),
     ("flink", "flink-jobs", r"^(analytics/flink-jobs/|processes/dmn/)"),
     ("dbt", "dbt", r"^analytics/dbt/"),
     ("formio", "formio", r"^(vendor/formio/server/|deploy/images/formio/)"),

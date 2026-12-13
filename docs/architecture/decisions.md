@@ -2881,3 +2881,55 @@ in the brief (028) is taken, so this is ADR-040.
 
 **Open.** Everything except the TLA+ invariants. This is built after Phase 1.4–1.7, as Workstream C in
 `docs/plan/delegation-platform.md`.
+
+## ADR-042 — OfferMate: the consumer face of the FR-01 exchange (owner 2026-12-12)
+ADR-041 is reserved for Workstream D (Hyperswitch patch 0005).
+
+**Context.** The owner: OfferMate is the shopper's agent and the buying partner's agent combined, and it must run on
+the whole DIFME backend, not on samples; its front end may differ from the reference app completely. The first pack is
+Buy It For Me (FR-01); other packs are routed by the front door and shown as coming.
+
+**Decision.**
+1. **One app, three transports.** The Vue app (`edge/app/src/offermate`) runs in the Tauri edge shell
+   (`tauri.offermate.conf.json`, package `com.kaveq.offermate`; desktop and Android) and as a web build
+   (`deploy/images/offermate-web`). Only `/v1/offermate/` is reached: the shell forwards allow-listed calls with the
+   token it keeps (`offermate_call`); the web page uses the edge's cookie session. No page holds a token.
+2. **`offermate-svc` is a customer-scoped facade** (Quarkus, OpenAPI first, `api/openapi/offermate.openapi.yaml`).
+   The customer is the token subject, set by the edge in `X-Difme-Customer` after the client's copy is removed. It owns
+   the customer ↔ run, order, mandate and address mapping, since exchange records carry no customer; every object of
+   another customer is 404. It calls the front door (`spec-compiler`), exchange-svc, agent-psp, the partner agents and
+   vc-mandate-svc; the exchange stays internal.
+3. **Agents act; humans approve.** The shopper's agent finds offers, ranks routes and asks the exchange; the partner's
+   agent bids under its mandate. Paying, releasing an address and signing stay human acts on the trusted surface: the
+   card hold and the own-card purchase are approved with the passkey, the shopper's allowance is a TEE-signed open
+   mandate (ADR-034), and the address goes only to the winning partner at execute.
+4. **Keys in the emulated TEE.** `hsm-offermate` (svn 14) makes the agent's request-signing key (ES256), its web key
+   (Ed25519), the address key and the subject key inside itself; they are released only to its measurement (Trustee,
+   OpenBao create-only). Addresses are sealed and bound to the shopper; partner KYC keeps only the verifier's subject
+   digest, never a claim value and never an Aadhaar number.
+5. **Partners** present a KYC credential (OpenID4VP, `partner_kyc`: `AgeAbove18`, `MaskedUID`), enrol a card at the
+   agent PSP (its consent page, passkey), and register one mandate: PAUSED at the exchange until the card mandate is
+   approved on the card, then ACTIVE; a lapsed card mandate pauses it.
+6. **Edge.** Keycloak realm `offermate`: public client `offermate` (PKCE S256; loopback redirect on desktop,
+   `com.kaveq.offermate:/oauth/callback` on Android) and confidential `offermate-web` (the edge's OIDC filter).
+   Host `offermate-api.difme.local` takes bearer tokens; host `offermate.difme.local` serves the web build behind the
+   OIDC cookie session, with a strict CSP and Trusted Types. Agent PSP consent pages are published at
+   `agent-psp.difme.local/consent/` only.
+
+**As built (2026-12-12/13).** N1 front end, N2 buyer side, N3 partner side, N4 edge, N5 deploy: profile `offermate`
+(`spec-compiler`, `offermate` in core-platform; needs core, security, vc, rails), `ci/offermate-check.py` (gating in
+`ci/verify-profile.sh`), the web image, and `offermate-apk.yml` (arm64 APK signed with a key made and discarded in the
+run).
+
+**Open, stated rather than hidden.**
+- The partner's 5 % deposit is recorded and checked by the exchange, not held in escrow.
+- The partner agents' registry is in memory (scheme-sim `partneragent`); a restart forgets registrations.
+- A buyer whose request finds no partner mandate (`no_mandate`) falls back to the exchange's simulated partner.
+- Sign-in is email and password, with a passkey offered; the SMS one-time code of the reference app is not built, and
+  the realm gives no phone claim, so the courier phone is entered with the address.
+- Envoy Gateway 1.4 cannot take a bearer token and an OIDC session on one route, hence two hosts.
+- The edge routes to pod addresses, bypassing waypoints, so `offermate-svc` and `offermate-web` admit the edge
+  namespace at L4; their own checks (token at the edge, customer scoping in the service) carry the rest.
+- Android: the app trusts only a CA given to the build (`DIFME_OFFERMATE_CA_PEM`); the platform verifier needs its Java
+  side wired, which is not done; hardware-backed keys (StrongBox/KeyMint) behind the core's TEE trait are open; release
+  signing is the owner's.

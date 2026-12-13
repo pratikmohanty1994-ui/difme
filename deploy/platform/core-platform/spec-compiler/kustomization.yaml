@@ -1,0 +1,3 @@
+# The front door (ADR-038): intents to closed mandates or TaskSpec drafts.
+namespace: core-platform
+resources: [spec-compiler.yaml]
