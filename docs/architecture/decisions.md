@@ -2318,8 +2318,15 @@ specs/tla/TaskVerificationClearing.tla:
   bid without a card, the validation log and reviews over HTTP. verify.yml also checks every HTTPRoute's prefix
   rewrites (a cluster run found one invalid).
 
-**Open.** `services/verifier` (B3), appraisal (B4), MCP/A2A intake, the `ConfidentialEvalProvider` SPI. ERC-8004 and
-ERC-8183 mirrors are not built (Phase 4, off by default).
+**Confidential evaluation (built 2026-12-13).** `services/verifier/src/confidential.rs`: the
+`ConfidentialEvalProvider` trait (an identifier and `open_holdout_key`, inside the provider's boundary) and its only
+implementation, `LocalSimulatedTee` (the verifier's isolated runtime plus the security module, whose keys are released
+after attestation). Tier 2 opens every holdout key through it, and the receipt's evidence names the boundary that saw
+the plaintext (`confidential_eval: difme.confidential-eval.local-simulated-tee.v1`). Another provider is another
+implementation of the trait; none is named or bundled.
+
+**Open.** MCP/A2A intake. ERC-8004 and ERC-8183 mirrors are not built (Phase 4, off by default). (B3 and B4 are built,
+above.)
 
 ## ADR-037 — Verifier kernel tiers and the spec compiler's adversarial audit (owner 2026-12-06)
 **Decision.**

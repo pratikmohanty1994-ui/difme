@@ -2,6 +2,7 @@
 //! against a TaskSpec with the kernel the spec pins, and answers with a receipt signed by a key held in the
 //! emulated TEE, carrying the node's EAT. See `kernels` for the verdict rules and `receipt` for the formats.
 
+pub mod confidential;
 pub mod jcs;
 pub mod kernels;
 pub mod receipt;

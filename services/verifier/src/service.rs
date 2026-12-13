@@ -2,6 +2,7 @@
 //! receipt, and the hand-off of the receipt to the exchange. The node has no escrow access of any kind: all it can
 //! do to a task is deliver a signed receipt, which the exchange appraises before anything moves.
 
+use crate::confidential::{ConfidentialEvalProvider, LocalSimulatedTee};
 use crate::kernels::sandbox::Sealed;
 use crate::kernels::{self, Job, Kernel, Kind, Outcome, Toolbox, Verdict};
 use crate::receipt::{self, Keys, Node};
@@ -226,15 +227,19 @@ impl<S: Signer> Verifier<S> {
         Ok(kernels::check(kernel, &self.inner.toolbox, &job, dir.path()).await)
     }
 
-    /// The holdout's AES-256 key, unwrapped by the security module. The outer `Err` is no verdict at all (the module
-    /// could not unwrap it, which may be the module's fault as much as the buyer's); the inner one is the buyer's
+    /// The boundary Tier 2 holdouts are opened in (ADR-036 §6): the local simulated TEE, the only provider.
+    fn confidential(&self) -> LocalSimulatedTee<'_, S> {
+        LocalSimulatedTee { module: &self.inner.signer, key: &self.inner.cfg.holdout_key }
+    }
+
+    /// The holdout's AES-256 key, opened by the confidential evaluation provider. The outer `Err` is no verdict at all
+    /// (the provider could not unwrap it, which may be its fault as much as the buyer's); the inner one is the buyer's
     /// defect (inconclusive).
     async fn holdout_key(&self, holdout: &Value) -> Result<Result<[u8; 32], String>, String> {
         let Some(wrapped) = holdout.get("wrapped_key").and_then(Value::as_str).and_then(|w| STANDARD.decode(w).ok()) else {
             return Ok(Err("holdout.wrapped_key: base64".into()));
         };
-        let key = self.inner.signer.decrypt_rsa_oaep(&self.inner.cfg.holdout_key, &wrapped).await.map_err(|e| format!("holdout key not unwrapped: {e}"))?;
-        Ok(<[u8; 32]>::try_from(key.as_slice()).map_err(|_| format!("holdout.wrapped_key holds {} bytes, not an AES-256 key", key.len())))
+        self.confidential().open_holdout_key(&wrapped).await
     }
 
     async fn run(self, id: String, spec: Spec, kernel: Kernel, artifact_digest: String, artifact_uri: String, nonce: Vec<u8>) {
@@ -290,6 +295,10 @@ impl<S: Signer> Verifier<S> {
         let mut evidence = evidence;
         if let Some(d) = &o.details {
             evidence["details"] = d.clone();
+        }
+        if kernel.kind == Kind::SandboxWasi && spec.holdout.is_some() {
+            // the boundary that saw the holdout's plaintext
+            evidence["confidential_eval"] = json!(self.confidential().id());
         }
         let (evidence_uri, evidence_digest) = receipt::data_uri(&evidence)?;
         let iat = now_ms() / 1000;
