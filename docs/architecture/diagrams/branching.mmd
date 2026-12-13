@@ -1,0 +1,8 @@
+flowchart LR
+  dev[Change on a<br/>wip-* or claude/* branch] -->|push| ci1[Component CI for the<br/>paths touched + verify]
+  ci1 -->|green, merged or pushed| main[(main)]
+  main -->|push| ci2[Component CI + verify]
+  main -->|push, deploy paths| img[images<br/>build changed groups,<br/>publish to ghcr.io :0.1.0]
+  main -->|push, edge paths| apk[offermate-apk<br/>test-signed APK]
+  img --> argo[Argo CD syncs the cluster<br/>from deploy/ on main]
+  main -.->|manual dispatch| cv[cluster-verify<br/>one run at a time, repo-wide]

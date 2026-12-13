@@ -1,0 +1,11 @@
+flowchart LR
+    C([Customer]) -->|asks, signs mandates| APP[Bank app + wallet<br/>edge/app · edge/core]
+    APP -->|intent under an open mandate| FD{Front door<br/>ADR-038}
+    FD -->|DIFME can do it| IN[DIFME agents<br/>vertical packs FR-01…09]
+    FD -->|DIFME can't| SC[Spec compiler<br/>drafts a TaskSpec]
+    SC -->|customer signs + funds| OME[OME exchange<br/>exchange-svc]
+    IN -->|closed mandates| MS[Mandate service<br/>vc-mandate-svc]
+    OME -->|winning agent's work| VF[Independent verifier<br/>services/verifier]
+    VF -->|attested receipt| OME
+    MS -->|allowed / refused| RAILS[Rails<br/>cards · accounts · A2A · funds]
+    OME -->|settle| RAILS

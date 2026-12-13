@@ -1,0 +1,90 @@
+flowchart TB
+  edge[ingress-system<br/>Envoy Gateway: JWT, OIDC session, header stripping,<br/>CSP, rate limits; cert-manager CA]
+
+  subgraph sec[security]
+    keycloak[Keycloak<br/>realms difme, offermate]
+    openbao[OpenBao<br/>create-only key bootstrap]
+    trustee[Trustee KBS<br/>attested key release]
+    spire[SPIRE, Kyverno, Warpgate]
+  end
+
+  subgraph core[core-platform]
+    exchange[exchange-svc<br/>auctions, escrow, FIX gateway,<br/>TaskSpec market ADR-036]
+    engine[exchange-engine<br/>Aeron cluster x3, ADR-018]
+    frontdoor[spec-compiler<br/>front door, Z3 / cvc5, ADR-038]
+    offermatesvc[offermate-svc + hsm-offermate<br/>ADR-042]
+    cqrs[cmd / qry / saga / router<br/>rate-limiter, rehydration]
+    fixedge[fix-edge<br/>TLS edge in emulated TEE]
+  end
+
+  subgraph ent[Entity namespaces, each with its own HSM and waypoint]
+    vc[vc<br/>vc-mandate-svc: SD-JWT VC, mandates,<br/>OVSE, eSign bridge, ADR-034]
+    agentpsp[agent-psp<br/>agents' credential provider, ADR-030/031]
+    partneragent[partner-agent<br/>partners' agents]
+    verifier[verifier<br/>Tier 1-4 receipts, ADR-037]
+    mf[mf<br/>MF simulators, ADR-035]
+    cardnet[card-network / acquirer / merchant<br/>payee-bank / rails card-security]
+  end
+
+  subgraph rails[rails]
+    hub[quinn-hub<br/>QUIC payment hub, WASI plug-ins]
+    fineract[Fineract<br/>core banking]
+    phee[PH-EE / Fluxnova<br/>payment orchestration]
+    mojaloop[mojaloop<br/>interbank switch]
+  end
+
+  subgraph proc[process + temporal + forms]
+    temporal[Temporal workflows<br/>KYC, loans, settlement]
+    formio[Form.io definitions]
+  end
+
+  subgraph fraud[fraud]
+    tazama[Tazama rules d01-d04<br/>risk verdicts]
+  end
+
+  subgraph data[Data tiers]
+    yb[(YugabyteDB / Postgres<br/>database-tier)]
+    valkey[(Valkey<br/>cache-tier)]
+    kafka[[Kafka, Debezium, Flink,<br/>RisingWave: streaming]]
+    lake[(Iceberg on SeaweedFS,<br/>Polaris, Trino, Superset: lakehouse)]
+    ml[ml-platform<br/>Feast, MLflow, ONNX]
+  end
+
+  obs[observability<br/>VictoriaMetrics, Loki, Tempo, Pyroscope, OpenCost]
+
+  edge --> keycloak
+  edge --> offermatesvc
+  edge --> cqrs
+  edge --> vc
+  edge --> agentpsp
+  edge --> fixedge --> exchange
+  offermatesvc --> frontdoor
+  offermatesvc --> exchange
+  offermatesvc --> agentpsp
+  offermatesvc --> partneragent
+  offermatesvc --> vc
+  frontdoor --> vc
+  frontdoor --> exchange
+  exchange --> engine
+  exchange --> verifier
+  exchange --> partneragent
+  exchange --> phee
+  partneragent --> agentpsp
+  agentpsp --> cardnet
+  cqrs --> temporal
+  temporal --> fineract
+  phee --> fineract
+  phee --> mojaloop
+  hub --> cardnet
+  mf --> phee
+  mf --> vc
+  cardnet --> tazama
+  exchange --> tazama
+  core --> yb
+  core --> valkey
+  core --> kafka
+  kafka --> lake
+  lake --> ml
+  trustee -. "releases keys to attested HSMs" .-> ent
+  openbao -. "create-only bootstrap" .-> ent
+  core --> obs

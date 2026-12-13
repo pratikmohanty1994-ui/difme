@@ -1,0 +1,49 @@
+flowchart LR
+  subgraph people[People and their devices]
+    shopper([Shopper])
+    partner([Buying partner])
+    customer([Bank customer / investor])
+    staff([Bank and operations staff])
+    fixp([Institutional partner, FIX 4.4])
+  end
+
+  subgraph apps[Edge apps]
+    offermate[OfferMate<br/>Tauri shell, Android, web<br/>ADR-042]
+    bankapp[Bank app + holder wallet<br/>Tauri, edge/core TEE keys<br/>ADR-005, 039]
+    wallet[Standalone wallet<br/>ADR-039]
+    pwa[DiscountAI PWAs<br/>ShopBot, Buying Partner<br/>ADR-020]
+    backoffice[Back office web]
+  end
+
+  difme{{DIFME platform<br/>Kubernetes, Argo CD, Istio ambient, Cilium}}
+
+  subgraph external[External parties, simulated in-cluster]
+    networks[Card networks<br/>scheme-sim, 3DS directory]
+    banks[Issuing / acquiring banks<br/>card-issuer, ACS, Hyperswitch]
+    merchants[Merchants and stores<br/>shop simulator]
+    switch[Interbank switch<br/>Mojaloop, payee bank]
+    mfparties[MF house, RTA, KRA, AA<br/>mf-sim]
+    uidai[Aadhaar e-KYC, CCA eSign<br/>sandbox and mock ESP]
+    ntfy[Push notifications<br/>ntfy]
+  end
+
+  shopper --> offermate
+  partner --> offermate
+  customer --> bankapp
+  customer --> wallet
+  shopper --> pwa
+  partner --> pwa
+  staff --> backoffice
+  offermate -- "HTTPS, OIDC / PKCE" --> difme
+  bankapp -- "HTTPS, PKCE, OpenID4VCI / VP" --> difme
+  wallet -- "OpenID4VCI / VP" --> difme
+  pwa --> difme
+  backoffice --> difme
+  fixp -- "FIX/TLS, key in emulated TEE" --> difme
+  difme --> networks
+  difme --> banks
+  difme --> merchants
+  difme --> switch
+  difme --> mfparties
+  difme --> uidai
+  difme --> ntfy

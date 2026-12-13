@@ -1,0 +1,18 @@
+sequenceDiagram
+    actor H as Human (phone)
+    participant W as Wallet (TEE keys)
+    participant M as vc-mandate-svc
+    participant A as DIFME agent
+    participant R as Rail
+
+    H->>W: review bounds (caps, counterparties, documents)
+    W->>M: open mandate (JWS by holder key) + trusted-surface event + device EAT
+    M->>M: schema, signature, three principals, EAT appraisal, status index
+    opt step-up required (eSign, V-CIP, EDD)
+        H->>M: confirm on trusted surface (human only)
+    end
+    A->>M: closed mandate (JWS by agent key, nonce, amount, action)
+    M->>M: live status, nonce, per-order + cumulative + monthly caps, action schema
+    M-->>A: allowed (amount reserved) / refused (reasons)
+    A->>R: execute
+    H-->>M: kill switch at any time (status list → INVALID)

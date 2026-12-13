@@ -1,0 +1,24 @@
+sequenceDiagram
+    actor S as Shopper
+    participant OM as OfferMate app
+    participant OS as offermate-svc
+    participant SC as Front door
+    participant X as Exchange (auction)
+    participant PA as Partner agents
+    participant PSP as Agent PSP + card network
+    participant M as Merchant
+
+    S->>OM: allowance (open mandate signed on the phone)
+    S->>OM: ask, or paste a store link
+    OM->>OS: request
+    OS->>SC: route: in-house FR-01
+    OS->>X: intent (no shopper card qualifies)
+    PA->>X: sealed bids (yield, collateral)
+    X-->>OM: ranked bids, winner, split
+    S->>OM: approve on the phone (hold on the shopper's card)
+    OS->>X: execute: the address goes to the winning partner only
+    PA->>PSP: network credential for this purchase (partner's card mandate)
+    PA->>M: buy with the partner's card
+    M-->>X: order and delivery proof
+    X->>X: signed evidence chain, notary-witnessed
+    Note over X: after the return window: the shopper's hold is captured,<br/>the partner is repaid plus yield

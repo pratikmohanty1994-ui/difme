@@ -1,0 +1,45 @@
+flowchart TB
+    subgraph DIFME_core["DIFME (operator)"]
+        OME[OME exchange<br/>exchange-svc · matching engine · FIX gateway]
+        MAND[Mandate & credential service<br/>vc-mandate-svc]
+        CORE[Core payments<br/>cmd-svc · qry-svc · saga-orchestrator]
+    end
+    subgraph Bank["Issuing bank"]
+        CBS[Accounts + loans<br/>Fineract]
+        PHEE[Payment hub<br/>Mifos PH-EE on Fluxnova]
+        CI[Card issuer host + CMS<br/>card-issuer]
+        ACS[3-D Secure ACS]
+        LOS[Loan origination<br/>saga-orchestrator lending]
+    end
+    subgraph Net["Card network"]
+        SCH[Scheme switch · token service ·<br/>directory server · agent registry<br/>scheme-sim]
+    end
+    subgraph Acq["Acquirer / merchant PSP"]
+        HS[Hyperswitch]
+        ISO[ISO 8583 adapter]
+    end
+    subgraph Merch["Merchants"]
+        SHOP[Shop]
+        POS[POS terminal<br/>pos-sim]
+    end
+    subgraph Agents["Agents"]
+        APSP[Agent PSP<br/>agent-psp]
+        PART[Buying partners' agents<br/>partner-agent]
+        BUY[Buyer's agent<br/>ShopBot PWA]
+    end
+    SW[Real-time switch<br/>Mojaloop]
+    PAYEE[Other bank<br/>payee-bank]
+    FRM[Fraud & risk<br/>Tazama + DIFME rules]
+
+    BUY --> OME
+    PART -->|FIX 4.4 quotes| OME
+    OME --> PHEE
+    SHOP --> HS --> ISO --> SCH --> CI
+    POS --> ISO
+    APSP --> SCH
+    SCH --> ACS
+    PHEE --> CBS
+    PHEE --> SW --> PAYEE
+    CI --> CBS
+    CORE --> FRM
+    PHEE --> FRM

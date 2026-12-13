@@ -1,0 +1,26 @@
+sequenceDiagram
+    actor C as Customer
+    participant D as Phone (wallet core, TEE key)
+    participant F as Bank facade (rails-worker)
+    participant SC as Front door (spec-compiler)
+    participant VC as vc-mandate-svc
+    participant X as Exchange (exchange-svc)
+    participant CBS as Core banking (Fineract)
+
+    D->>F: public holder key (once)
+    F->>X: register the key for this customer's opaque reference
+    X-->>F: kid (RFC 7638 thumbprint)
+    C->>F: intent: template, parameters, bond, own open mandate
+    F->>SC: draft (the facade is the buyer, the customer never names one)
+    SC-->>F: audited draft: JCS bytes + digest
+    F-->>C: fee ceiling, tier, findings, digest
+    C->>D: tap "Sign on this device"
+    D->>D: check bytes = audited digest and canonical, sign ES256 with kid
+    D->>F: signed TaskSpec
+    F->>VC: open mandate's holder key = kid?
+    F->>X: open the task (verified under buyer#kid)
+    C->>F: award, then fund from my savings account
+    F->>CBS: hold the fee ceiling on the customer's account
+    F->>X: fund (ceiling, digest and provider pinned)
+    Note over F,CBS: a sweep every 60 s settles ended tasks
+    F->>CBS: COMPLETED: release, fee to the task escrow account<br/>REJECTED: release, slashed bond to the customer<br/>EXPIRED: release only

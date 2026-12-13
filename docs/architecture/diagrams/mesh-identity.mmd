@@ -1,0 +1,7 @@
+flowchart LR
+    RW[rails-worker<br/>bank facade] -- mTLS --> WP
+    VER[verifier node] -- mTLS --> WP
+    PRV[provider agents] -- mTLS --> WP
+    WP[core-platform waypoint<br/>sets X-Forwarded-Client-Cert] --> EX[exchange-svc :8089]
+    WP --> SCP[spec-compiler :8096]
+    OTHER[direct caller] -. refused by ztunnel .-> EX

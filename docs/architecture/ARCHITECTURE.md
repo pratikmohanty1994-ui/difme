@@ -24,19 +24,9 @@ ADR by ADR, is in [adr-status.md](adr-status.md). The delegation work in progres
 
 ## 1. The idea in one picture
 
-```mermaid
-flowchart LR
-    C([Customer]) -->|asks, signs mandates| APP[Bank app + wallet<br/>edge/app · edge/core]
-    APP -->|intent under an open mandate| FD{Front door<br/>ADR-038}
-    FD -->|DIFME can do it| IN[DIFME agents<br/>vertical packs FR-01…09]
-    FD -->|DIFME can't| SC[Spec compiler<br/>drafts a TaskSpec]
-    SC -->|customer signs + funds| OME[OME exchange<br/>exchange-svc]
-    IN -->|closed mandates| MS[Mandate service<br/>vc-mandate-svc]
-    OME -->|winning agent's work| VF[Independent verifier<br/>services/verifier]
-    VF -->|attested receipt| OME
-    MS -->|allowed / refused| RAILS[Rails<br/>cards · accounts · A2A · funds]
-    OME -->|settle| RAILS
-```
+![The idea in one picture](diagrams/idea.png)
+
+<sub>Diagram source: [idea.mmd](diagrams/idea.mmd)</sub>
 
 Three ideas carry the design:
 
@@ -56,53 +46,9 @@ Three ideas carry the design:
 DIFME hosts every party of the payment universe so it can run end to end. Each one is a separate module with its own
 namespace, workload identity, mesh policy and security module.
 
-```mermaid
-flowchart TB
-    subgraph DIFME_core["DIFME (operator)"]
-        OME[OME exchange<br/>exchange-svc · matching engine · FIX gateway]
-        MAND[Mandate & credential service<br/>vc-mandate-svc]
-        CORE[Core payments<br/>cmd-svc · qry-svc · saga-orchestrator]
-    end
-    subgraph Bank["Issuing bank"]
-        CBS[Accounts + loans<br/>Fineract]
-        PHEE[Payment hub<br/>Mifos PH-EE on Fluxnova]
-        CI[Card issuer host + CMS<br/>card-issuer]
-        ACS[3-D Secure ACS]
-        LOS[Loan origination<br/>saga-orchestrator lending]
-    end
-    subgraph Net["Card network"]
-        SCH[Scheme switch · token service ·<br/>directory server · agent registry<br/>scheme-sim]
-    end
-    subgraph Acq["Acquirer / merchant PSP"]
-        HS[Hyperswitch]
-        ISO[ISO 8583 adapter]
-    end
-    subgraph Merch["Merchants"]
-        SHOP[Shop]
-        POS[POS terminal<br/>pos-sim]
-    end
-    subgraph Agents["Agents"]
-        APSP[Agent PSP<br/>agent-psp]
-        PART[Buying partners' agents<br/>partner-agent]
-        BUY[Buyer's agent<br/>ShopBot PWA]
-    end
-    SW[Real-time switch<br/>Mojaloop]
-    PAYEE[Other bank<br/>payee-bank]
-    FRM[Fraud & risk<br/>Tazama + DIFME rules]
+![The entities](diagrams/entities.png)
 
-    BUY --> OME
-    PART -->|FIX 4.4 quotes| OME
-    OME --> PHEE
-    SHOP --> HS --> ISO --> SCH --> CI
-    POS --> ISO
-    APSP --> SCH
-    SCH --> ACS
-    PHEE --> CBS
-    PHEE --> SW --> PAYEE
-    CI --> CBS
-    CORE --> FRM
-    PHEE --> FRM
-```
+<sub>Diagram source: [entities.mmd](diagrams/entities.mmd)</sub>
 
 | Entity in production | DIFME module | Path |
 |---|---|---|
@@ -132,50 +78,15 @@ Rules that follow (ADR-031):
 
 ### 3.1 In-house: a DIFME agent does it
 
-```mermaid
-sequenceDiagram
-    actor H as Human (phone)
-    participant W as Wallet (TEE keys)
-    participant M as vc-mandate-svc
-    participant A as DIFME agent
-    participant R as Rail
+![Sequence: a DIFME agent does it](diagrams/seq-inhouse.png)
 
-    H->>W: review bounds (caps, counterparties, documents)
-    W->>M: open mandate (JWS by holder key) + trusted-surface event + device EAT
-    M->>M: schema, signature, three principals, EAT appraisal, status index
-    opt step-up required (eSign, V-CIP, EDD)
-        H->>M: confirm on trusted surface (human only)
-    end
-    A->>M: closed mandate (JWS by agent key, nonce, amount, action)
-    M->>M: live status, nonce, per-order + cumulative + monthly caps, action schema
-    M-->>A: allowed (amount reserved) / refused (reasons)
-    A->>R: execute
-    H-->>M: kill switch at any time (status list → INVALID)
-```
+<sub>Diagram source: [seq-inhouse.mmd](diagrams/seq-inhouse.mmd)</sub>
 
 ### 3.2 Market: another agent does it
 
-```mermaid
-sequenceDiagram
-    actor H as Human
-    participant SC as Spec compiler
-    participant X as Exchange (task machine)
-    participant P as Provider agents
-    participant V as Verifier (isolated)
-    participant AT as Attestation
+![Sequence: another agent does it through the market](diagrams/seq-market.png)
 
-    H->>SC: request DIFME can't do in-house
-    SC->>SC: draft TaskSpec, translators agree, adversarial audit
-    SC->>H: show spec on trusted surface
-    H->>X: sign + fund (budget pinned)
-    P->>X: sealed bids + collateral bond
-    X->>X: award, buyer fee and provider bond locked together
-    P->>X: submit artifact
-    X->>V: verify against the pinned kernel
-    V-->>X: receipt (JWS + EAT)
-    X->>AT: appraise EAT, kernel digest = pinned digest?
-    X->>X: settle, or slash on counterexample, expiry refund can't be blocked
-```
+<sub>Diagram source: [seq-market.mmd](diagrams/seq-market.mmd)</sub>
 
 The market half is built (ADR-036…038: the TaskSpec job machine in `exchange-svc`, `services/verifier`, `spec-compiler`);
 its cluster run (`ome` profile) is open. Its formal model is `specs/tla/TaskVerificationClearing.tla`. Confidential
@@ -188,34 +99,9 @@ TEE (ADR-036 §6). OfferMate (ADR-042) is the consumer app on top of the FR-01 h
 The bank's accounts facade (`rails-worker`, `/bank/v1/delegation`) is the TaskSpec's buyer, but it never signs. Each
 customer's own device key signs their TaskSpec, and the fee is locked on the customer's own savings account.
 
-```mermaid
-sequenceDiagram
-    actor C as Customer
-    participant D as Phone (wallet core, TEE key)
-    participant F as Bank facade (rails-worker)
-    participant SC as Front door (spec-compiler)
-    participant VC as vc-mandate-svc
-    participant X as Exchange (exchange-svc)
-    participant CBS as Core banking (Fineract)
+![Sequence: the bank app delegates to the market](diagrams/seq-bank-delegation.png)
 
-    D->>F: public holder key (once)
-    F->>X: register the key for this customer's opaque reference
-    X-->>F: kid (RFC 7638 thumbprint)
-    C->>F: intent: template, parameters, bond, own open mandate
-    F->>SC: draft (the facade is the buyer, the customer never names one)
-    SC-->>F: audited draft: JCS bytes + digest
-    F-->>C: fee ceiling, tier, findings, digest
-    C->>D: tap "Sign on this device"
-    D->>D: check bytes = audited digest and canonical, sign ES256 with kid
-    D->>F: signed TaskSpec
-    F->>VC: open mandate's holder key = kid?
-    F->>X: open the task (verified under buyer#kid)
-    C->>F: award, then fund from my savings account
-    F->>CBS: hold the fee ceiling on the customer's account
-    F->>X: fund (ceiling, digest and provider pinned)
-    Note over F,CBS: a sweep every 60 s settles ended tasks
-    F->>CBS: COMPLETED: release, fee to the task escrow account<br/>REJECTED: release, slashed bond to the customer<br/>EXPIRED: release only
-```
+<sub>Diagram source: [seq-bank-delegation.mmd](diagrams/seq-bank-delegation.mmd)</sub>
 
 Every other call checks ownership through the exchange (the task's principal must be this customer); another
 customer's task answers "not found". Before an end-to-end run, the bank app needs real open mandates for this route
@@ -223,32 +109,9 @@ customer's task answers "not found". Before an end-to-end run, the bank app need
 
 ### 3.4 OfferMate: buy it for me (FR-01)
 
-```mermaid
-sequenceDiagram
-    actor S as Shopper
-    participant OM as OfferMate app
-    participant OS as offermate-svc
-    participant SC as Front door
-    participant X as Exchange (auction)
-    participant PA as Partner agents
-    participant PSP as Agent PSP + card network
-    participant M as Merchant
+![Sequence: OfferMate buys it for me](diagrams/seq-offermate.png)
 
-    S->>OM: allowance (open mandate signed on the phone)
-    S->>OM: ask, or paste a store link
-    OM->>OS: request
-    OS->>SC: route: in-house FR-01
-    OS->>X: intent (no shopper card qualifies)
-    PA->>X: sealed bids (yield, collateral)
-    X-->>OM: ranked bids, winner, split
-    S->>OM: approve on the phone (hold on the shopper's card)
-    OS->>X: execute: the address goes to the winning partner only
-    PA->>PSP: network credential for this purchase (partner's card mandate)
-    PA->>M: buy with the partner's card
-    M-->>X: order and delivery proof
-    X->>X: signed evidence chain, notary-witnessed
-    Note over X: after the return window: the shopper's hold is captured,<br/>the partner is repaid plus yield
-```
+<sub>Diagram source: [seq-offermate.mmd](diagrams/seq-offermate.mmd)</sub>
 
 Agents bid, buy and check; only a person approves a payment, releases an address or signs.
 
@@ -256,15 +119,9 @@ Agents bid, buy and check; only a person approves a payment, releases an address
 
 The task market and the front door take the caller's identity from the mesh, never from the request body.
 
-```mermaid
-flowchart LR
-    RW[rails-worker<br/>bank facade] -- mTLS --> WP
-    VER[verifier node] -- mTLS --> WP
-    PRV[provider agents] -- mTLS --> WP
-    WP[core-platform waypoint<br/>sets X-Forwarded-Client-Cert] --> EX[exchange-svc :8089]
-    WP --> SCP[spec-compiler :8096]
-    OTHER[direct caller] -. refused by ztunnel .-> EX
-```
+![Who is calling: identity in the mesh](diagrams/mesh-identity.png)
+
+<sub>Diagram source: [mesh-identity.mmd](diagrams/mesh-identity.mmd)</sub>
 
 `exchange-svc` and `spec-compiler` admit their API ports only from the waypoint (and metrics from observability), so
 no caller can forge the header. A delegating buyer (`TASKS_DELEGATING_BUYERS`, the bank facade) may register its

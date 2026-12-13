@@ -1,0 +1,9 @@
+flowchart LR
+    C([Customer]) --> APP[Bank app + wallet]
+    APP -->|intent under a signed mandate| FD{Can DIFME do it?}
+    FD -->|yes| AG[DIFME agents]
+    FD -->|no| TS[TaskSpec on the OME exchange]
+    AG --> MS[Mandate check]
+    TS --> VF[Independent verifier]
+    MS --> R[Rails: cards · accounts · A2A · funds]
+    VF --> R

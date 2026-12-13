@@ -14,22 +14,14 @@ network, an acquirer, merchants, buying partners and a real-time switch. Each pa
 identity and keys, so any of them can later be replaced by a real company.
 
 📐 **Architecture:** [docs/architecture/ARCHITECTURE.md](docs/architecture/ARCHITECTURE.md) (with sequence diagrams for each
-flow) · **Context:** [docs/architecture/context-diagram.md](docs/architecture/context-diagram.md) ·
+flow) · **Context:** [docs/architecture/context-diagram.md](docs/architecture/context-diagram.md) · **Branching and CI:** [docs/branching.md](docs/branching.md) ·
 **Decisions:** [docs/architecture/decisions.md](docs/architecture/decisions.md) ·
 **Status:** [docs/architecture/adr-status.md](docs/architecture/adr-status.md) ·
 **Docs index:** [docs/README.md](docs/README.md)
 
-```mermaid
-flowchart LR
-    C([Customer]) --> APP[Bank app + wallet]
-    APP -->|intent under a signed mandate| FD{Can DIFME do it?}
-    FD -->|yes| AG[DIFME agents]
-    FD -->|no| TS[TaskSpec on the OME exchange]
-    AG --> MS[Mandate check]
-    TS --> VF[Independent verifier]
-    MS --> R[Rails: cards · accounts · A2A · funds]
-    VF --> R
-```
+![DIFME overview](docs/architecture/diagrams/overview.png)
+
+<sub>Diagram source: [overview.mmd](docs/architecture/diagrams/overview.mmd)</sub>
 
 ## What is in the box
 

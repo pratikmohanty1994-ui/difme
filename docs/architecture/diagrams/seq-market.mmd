@@ -1,0 +1,19 @@
+sequenceDiagram
+    actor H as Human
+    participant SC as Spec compiler
+    participant X as Exchange (task machine)
+    participant P as Provider agents
+    participant V as Verifier (isolated)
+    participant AT as Attestation
+
+    H->>SC: request DIFME can't do in-house
+    SC->>SC: draft TaskSpec, translators agree, adversarial audit
+    SC->>H: show spec on trusted surface
+    H->>X: sign + fund (budget pinned)
+    P->>X: sealed bids + collateral bond
+    X->>X: award, buyer fee and provider bond locked together
+    P->>X: submit artifact
+    X->>V: verify against the pinned kernel
+    V-->>X: receipt (JWS + EAT)
+    X->>AT: appraise EAT, kernel digest = pinned digest?
+    X->>X: settle, or slash on counterexample, expiry refund can't be blocked
