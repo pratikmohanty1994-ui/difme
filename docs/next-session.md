@@ -11,7 +11,26 @@
 
 ## Remaining, in order (each its own commit; read the spec before building; mark anything unpublished `simulated`)
 1. Cluster run of the `offermate` profile; fix what it finds; then close task N2–N5 in `adr-status.md`.
-2. **B7** bank app Ask wired to the front door (`spec-compiler`, now deployed in core-platform: admit the bank app's
+2. **B7** (owner 2026-12-13: each customer's own bank-app device key signs their TaskSpecs). Done: B7a 628a74dc
+   (exchange: `POST /v1/tasks/principals` for delegating buyers, `kid` = RFC 7638 thumbprint selects
+   `<buyer>#<kid>`, `GET /v1/tasks/{id}/principal` for ownership). D's `ConfidentialEvalProvider` is in e5cbadff.
+   Next, in order:
+   - B7b facade in rails-worker `/bank/v1/delegation/*` (behind the bank app's gateway route, `X-Difme-Account`):
+     keys (register the device JWK with principal = b64u(SHA-256(account))), templates, intents (spec-compiler; the
+     client's UUIDv7 intent id), tasks open/view/award/fund/refund with the ownership check through the principal.
+   - Before funding, three things must hold, not yet built: (1) the customer's money is locked, not the facade's:
+     the escrow payer is the TaskSpec buyer (the facade), so the facade must first move the fee from the customer's
+     savings account into the exchange's escrow under that task (CustomerBank + EscrowPort), or the exchange must take
+     a payer per principal; (2) `open_mandate_id` must be the customer's own open mandate (vc-mandate-svc: holder key
+     thumbprint == the JWS kid), checked by the facade before opening; (3) exchange-svc sees no caller identity on
+     plain HTTP: put it on the core-platform waypoint (as spec-compiler) or give the facade's calls another proven
+     identity, and admit `rails/sa/rails-worker` in `spec-compiler-callers`; set `TASKS_DELEGATING_BUYERS`.
+   - B7c bank app: Tauri command to sign the drafted TaskSpec (ES256 with the HUMAN key, header kid) after a
+     `fund-task` surface event; `bank_call` allow-list for `/bank/v1/delegation/`; AskView task status, bids,
+     receipts, refund; vitest.
+   - B7d `ci/ome-check.py` (fund → bid → submit → receipt with EAT → settle) and D's k6 settle p99 ≤ 400 ms on staged
+     tasks; `ome` profile run.
+   Earlier text: bank app Ask wired to the front door (`spec-compiler`, now deployed in core-platform: admit the bank app's
    caller in `spec-compiler-callers`), task status, bids, receipts; `ome` profile run with `ci/ome-check.py`;
    `SMT_MODEL_KERNEL_DIGEST` from the verifier's Describe RPC.
 3. **ADR-040:** C1 `open-finance-gw` (FAPI 2.0: PAR, PKCE, DPoP, RAR, grant management, RFC 9421), C2
