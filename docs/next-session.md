@@ -22,8 +22,11 @@
 5. **A2–A7** cluster run of the vc profile with the bank app flows.
 6. ADR-002 (regions-verify), 011 (bulk benchmark), 017 (fraud-cep DLQ, streaming), 018 (engine-check), 020
    (service-exchange check): their cluster runs.
-7. Fix tasks: lending reports 401 and penal charge currency; 3DS passkey enrolment; card-present (pos-sim) and
-   live-buy in rails/hub.
+7. Fix tasks, fixed and awaiting cluster run 49067430676 (`core,security,fraud,process,rails`, dispatched 2026-12-13):
+   lending reports and penal charge currency (1cedad13); 3-D Secure frictionless and live buy fail closed without the
+   fraud profile, so the checks now say so (71004fb6); the pos-sim card gets its own funded savings account (96 came
+   from a missing account 1); the engine snapshot check waits for every member's start line. Read that run's report,
+   fix what is left, then run `core,security,vc,rails,offermate` for item 1.
 
 Standing rules: no raw Aadhaar number anywhere; no AI-triggered eSign; every private key in the emulated TEE; OSI
 licences only; agents never approve a payment, release an address or sign.
