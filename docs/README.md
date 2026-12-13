@@ -11,7 +11,8 @@
 | Document | What it holds |
 |---|---|
 | [architecture/ARCHITECTURE.md](architecture/ARCHITECTURE.md) | The current architecture |
-| [architecture/decisions.md](architecture/decisions.md) | Every decision (ADR-001…040), with context and reasons |
+| [architecture/context-diagram.md](architecture/context-diagram.md) | The whole platform on one page: users, apps, namespaces, external parties |
+| [architecture/decisions.md](architecture/decisions.md) | Every decision (ADR-001…042), with context and reasons |
 | [architecture/adr-status.md](architecture/adr-status.md) | What is built and what is still open, per ADR, with evidence |
 | [architecture/platform-baseline.md](architecture/platform-baseline.md) | The original 11-layer blueprint mapped to DIFME components |
 | [architecture/component-reuse.md](architecture/component-reuse.md) | How vendored systems reuse DIFME's databases, caches, identity and more |
