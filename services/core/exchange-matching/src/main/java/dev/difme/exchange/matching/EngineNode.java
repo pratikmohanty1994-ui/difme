@@ -12,7 +12,11 @@ import io.aeron.driver.ThreadingMode;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import org.agrona.CloseHelper;
+import org.agrona.ErrorHandler;
+import org.agrona.concurrent.AgentTerminationException;
 import org.agrona.concurrent.BackoffIdleStrategy;
 import org.agrona.concurrent.NoOpLock;
 import org.agrona.concurrent.ShutdownSignalBarrier;
@@ -90,24 +94,38 @@ public final class EngineNode implements AutoCloseable {
     }
 
     public static EngineNode launch(Config c) {
+        return launch(c, why -> { });
+    }
+
+    /**
+     * {@code onEnd} hears when a part of the member ends for good: Aeron ends the archive, the consensus module or the
+     * service when a stall of the machine outlasts its timeouts, and the rest of the process stays up without it. Such a
+     * member answers nobody, so its process has to stop and start again.
+     */
+    static EngineNode launch(Config c, Consumer<String> onEnd) {
+        ErrorHandler errors = e -> {
+            if (e instanceof AgentTerminationException) onEnd.accept(e.toString());
+        };
         String host = c.hosts().get(c.memberId());
         String aeronDir = c.dir().resolve("aeron").toString();
         var idle = new BackoffIdleStrategy(100, 10, 1_000, 1_000_000); // small shared hosts; a pinned core in production
         MediaDriver.Context md = new MediaDriver.Context().aeronDirectoryName(aeronDir).threadingMode(ThreadingMode.SHARED)
-                .sharedIdleStrategy(idle).termBufferSparseFile(true).dirDeleteOnStart(true).dirDeleteOnShutdown(true);
+                .sharedIdleStrategy(idle).termBufferSparseFile(true).dirDeleteOnStart(true).dirDeleteOnShutdown(true)
+                .errorHandler(errors).terminationHook(() -> onEnd.accept("media driver terminated"));
         Archive.Context archive = new Archive.Context().aeronDirectoryName(aeronDir).archiveDir(c.dir().resolve("archive").toFile())
                 .controlChannel("aeron:udp?endpoint=" + host + ":" + c.port(ARCHIVE)).localControlChannel("aeron:ipc?term-length=64k")
                 .replicationChannel("aeron:udp?endpoint=" + host + ":0").recordingEventsEnabled(false)
                 .segmentFileLength(SEGMENT_BYTES)   // retention purges whole segments: 16 MiB steps, not the 128 MiB default
                 .threadingMode(ArchiveThreadingMode.SHARED).idleStrategySupplier(() -> new BackoffIdleStrategy(100, 10, 1_000, 1_000_000))
-                .archiveId(c.memberId());
+                .archiveId(c.memberId()).errorHandler(errors);
         AeronArchive.Context archiveClient = new AeronArchive.Context().lock(NoOpLock.INSTANCE)
                 .controlRequestChannel(archive.localControlChannel()).controlRequestStreamId(archive.localControlStreamId())
                 .controlResponseChannel(archive.localControlChannel()).aeronDirectoryName(aeronDir);
         ConsensusModule.Context cm = new ConsensusModule.Context().clusterMemberId(c.memberId()).clusterMembers(c.members())
                 .clusterDir(c.dir().resolve("cluster").toFile()).archiveContext(archiveClient.clone()).ingressChannel("aeron:udp")
                 .logChannel("aeron:udp?term-length=1m").replicationChannel("aeron:udp?endpoint=" + host + ":0")
-                .aeronDirectoryName(aeronDir).idleStrategySupplier(() -> new BackoffIdleStrategy(100, 10, 1_000, 1_000_000));
+                .aeronDirectoryName(aeronDir).idleStrategySupplier(() -> new BackoffIdleStrategy(100, 10, 1_000, 1_000_000))
+                .errorHandler(errors).terminationHook(() -> onEnd.accept("consensus module terminated"));
         ClusteredMediaDriver node = ClusteredMediaDriver.launch(md, archive, cm);
         Weights[] w = new Weights[c.packs()];
         long[] caps = new long[c.packs()];
@@ -116,7 +134,8 @@ public final class EngineNode implements AutoCloseable {
         ClusteredMatching service = new ClusteredMatching(w, caps, c.maxAuctions(), c.bidsPerAuction());
         ClusteredServiceContainer container = ClusteredServiceContainer.launch(new ClusteredServiceContainer.Context()
                 .aeronDirectoryName(aeronDir).archiveContext(archiveClient.clone()).clusterDir(c.dir().resolve("cluster").toFile())
-                .clusteredService(service).idleStrategySupplier(() -> new BackoffIdleStrategy(100, 10, 1_000, 1_000_000)));
+                .clusteredService(service).idleStrategySupplier(() -> new BackoffIdleStrategy(100, 10, 1_000, 1_000_000))
+                .errorHandler(errors).terminationHook(() -> onEnd.accept("matching service terminated")));
         return new EngineNode(node, container, service, archiveClient, c.dir().resolve("cluster").toFile());
     }
 
@@ -127,6 +146,25 @@ public final class EngineNode implements AutoCloseable {
     @Override
     public void close() {
         CloseHelper.closeAll(container, node);
+    }
+
+    io.aeron.archive.Archive archive() {
+        return node.archive();
+    }
+
+    /** Waits until this host's name leads here: a new pod's name is published after it starts, or still leads to the old one. */
+    static boolean awaitOwnName(String host, long timeoutMs) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        do {
+            try {
+                if (java.net.NetworkInterface.getByInetAddress(java.net.InetAddress.getByName(host)) != null) return true;
+            } catch (java.io.IOException notYet) {
+                // asked again below
+            }
+            Thread.sleep(500);
+        } while (System.currentTimeMillis() < deadline);
+        System.out.println(host + " doesn't lead to this host yet; starting anyway");
+        return false;
     }
 
     static int ordinal(String hostname) {
@@ -153,7 +191,12 @@ public final class EngineNode implements AutoCloseable {
             t.setDaemon(true);
             return t;
         });
-        try (ShutdownSignalBarrier barrier = new ShutdownSignalBarrier(); EngineNode n = launch(c)) {
+        awaitOwnName(hosts.get(member), 60_000);
+        var ended = new AtomicReference<String>();
+        try (ShutdownSignalBarrier barrier = new ShutdownSignalBarrier(); EngineNode n = launch(c, why -> {
+            if (ended.compareAndSet(null, why)) System.out.println("member stops, to start again: " + why);
+            barrier.signal();
+        })) {
             System.out.printf("matching cluster member %d of %s up (ingress %s)%n", member, hosts, c.ingressEndpoints());
             if (every > 0) {
                 java.io.File clusterDir = c.dir().resolve("cluster").toFile();
@@ -179,5 +222,6 @@ public final class EngineNode implements AutoCloseable {
         } finally {
             snapshots.shutdownNow();
         }
+        if (ended.get() != null) System.exit(1);
     }
 }

@@ -37,7 +37,10 @@ public final class ProjectorMain {
 
         awaitDriver(aeronDir, DRIVER_HEARTBEAT_MS);
         try (ShutdownSignalBarrier barrier = new ShutdownSignalBarrier();
-             Aeron aeron = Aeron.connect(new Aeron.Context().aeronDirectoryName(aeronDir));
+             Aeron aeron = Aeron.connect(new Aeron.Context().aeronDirectoryName(aeronDir).errorHandler(e -> {
+                 System.out.println("projector: " + e);
+                 if (e instanceof io.aeron.exceptions.TimeoutException) barrier.signal();    // its client is closed: start again
+             }));
              AeronArchive archive = AeronArchive.connect(new AeronArchive.Context().aeron(aeron).ownsAeronClient(false)
                      .controlRequestChannel("aeron:ipc?term-length=64k").controlResponseChannel("aeron:ipc?term-length=64k"));
              JdbcProjection logRows = new JdbcProjection(url, user, password, batch);
