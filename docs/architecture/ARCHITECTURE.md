@@ -104,8 +104,9 @@ customer's own device key signs their TaskSpec, and the fee is locked on the cus
 <sub>Diagram source: [seq-bank-delegation.mmd](diagrams/seq-bank-delegation.mmd)</sub>
 
 Every other call checks ownership through the exchange (the task's principal must be this customer); another
-customer's task answers "not found". Before an end-to-end run, the bank app needs real open mandates for this route
-(today they are simulated) and the facade needs its own agent key in the emulated TEE.
+customer's task answers "not found". The customer first sets a limit: an open mandate the facade drafts and the phone
+signs. Every funding is a closed mandate under it, signed with the bank's agent key in its security module and reserved
+at `vc-mandate-svc` before the exchange is asked, so the limit and its revocation hold at every funding.
 
 ### 3.4 OfferMate: buy it for me (FR-01)
 

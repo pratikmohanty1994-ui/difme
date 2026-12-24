@@ -26,6 +26,11 @@ for (const f of files) {
       await mermaid.parse(c);
       const { svg } = await mermaid.render("g" + Math.random().toString(36).slice(2), c);
       document.getElementById("d").innerHTML = svg;
+      // Mermaid sizes the drawing to its container (width 100%): give it its own width, or the text is too small to read
+      const e = document.querySelector("#d svg"), { width, height } = e.viewBox.baseVal;
+      e.style.maxWidth = "none";
+      e.setAttribute("width", width);
+      e.setAttribute("height", height);
       return null;
     } catch (e) {
       return String(e.message || e);

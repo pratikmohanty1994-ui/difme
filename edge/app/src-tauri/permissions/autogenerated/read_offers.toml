@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-read-offers"
+description = "Enables the read_offers command without any pre-configured scope."
+commands.allow = ["read_offers"]
+
+[[permission]]
+identifier = "deny-read-offers"
+description = "Denies the read_offers command without any pre-configured scope."
+commands.deny = ["read_offers"]

@@ -1,19 +1,24 @@
 <script setup lang="ts">
-// The market route against the real exchange (ADR-038 B7): draft at the front door, read the audit, sign the audited
+// The market route against the real exchange (ADR-038 B7): the customer first sets a limit (an open mandate signed on
+// this device; every funding is checked against it), then drafts at the front door, read the audit, sign the audited
 // spec on this device, then award, fund from the customer's own savings account, follow the receipts, or take the
 // refund after expiry. Every step is a tap by the customer; nothing here signs or pays on its own.
 import { computed, onMounted, ref } from "vue";
-import { money, toMinor, type BankApi, type Mandate, type SavingsAccount } from "../bank";
-import type { Decision, Delegation, TaskView, Template } from "../delegation";
+import { money, parseAmount, toMinor, type BankApi, type SavingsAccount } from "../bank";
+import type { Decision, Delegation, Limit, LimitDraft, TaskView, Template } from "../delegation";
 
 const props = defineProps<{ delegation: Delegation; bank: BankApi; now?: () => number }>();
 const now = () => (props.now ?? Date.now)();
 
 const templates = ref<Template[]>([]);
-const mandates = ref<Mandate[]>([]);
+const limit = ref<Limit | null>(null);
+const limitDraft = ref<LimitDraft | null>(null);
+const perTask = ref("");
+const total = ref("");
+const limitDays = ref(90);
+const ready = ref(false);
 const accounts = ref<SavingsAccount[]>([]);
 const chosen = ref("");
-const mandateId = ref("");
 const objective = ref("");
 const params = ref<Record<string, number>>({});
 const bond = ref("0");
@@ -52,12 +57,29 @@ async function step(f: () => Promise<void>) {
 
 onMounted(() =>
   step(async () => {
-    [templates.value, mandates.value, accounts.value] = await Promise.all([props.delegation.templates(), props.bank.mandates(), props.bank.savings()]);
-    mandates.value = mandates.value.filter((m) => m.state !== "revoked");
+    [templates.value, limit.value, accounts.value] = await Promise.all([props.delegation.templates(), props.delegation.limit(), props.bank.savings()]);
+    ready.value = true;
     accounts.value = accounts.value.filter((a) => a.active);
     fromAccount.value = accounts.value[0]?.id ?? 0;
   }),
 );
+
+const draftLimit = () =>
+  step(async () => {
+    const most = parseAmount(perTask.value), all = parseAmount(total.value);
+    if (!(most > 0) || !(all >= most)) throw new Error("the total is at least the most for one task");
+    limitDraft.value = await props.delegation.draftLimit(most, all, limitDays.value);
+  });
+const approveLimit = () =>
+  step(async () => {
+    limit.value = await props.delegation.approveLimit(limitDraft.value!);
+    limitDraft.value = null;
+  });
+const revokeLimit = () =>
+  step(async () => {
+    limit.value = await props.delegation.revokeLimit(limit.value!.mandate_id);
+    decision.value = null;
+  });
 
 const draft = () =>
   step(async () => {
@@ -65,7 +87,7 @@ const draft = () =>
     if (!t) throw new Error("choose what kind of work this is");
     task.value = null;
     decision.value = await props.delegation.draft({
-      openMandateId: mandateId.value, objective: objective.value.trim(), pack: t.pack, template: t.template,
+      openMandateId: limit.value!.mandate_id, objective: objective.value.trim(), pack: t.pack, template: t.template,
       params: { ...params.value }, bondMinor: toMinor(bond.value || "0"), expiresAt: Math.floor(now() / 1000) + days.value * 86_400,
     });
   });
@@ -87,6 +109,7 @@ const award = () =>
 const fund = () =>
   step(async () => {
     task.value = await props.delegation.fund(task.value!, fromAccount.value);
+    limit.value = await props.delegation.limit();
   });
 const refund = () =>
   step(async () => {
@@ -97,7 +120,41 @@ const refund = () =>
 
 <template>
   <section aria-label="exchange request">
-    <form class="card" aria-label="draft" @submit.prevent="draft">
+    <template v-if="ready && !limit">
+      <form v-if="!limitDraft" class="card" aria-label="limit" @submit.prevent="draftLimit">
+        <h2>First, set your limit</h2>
+        <p class="muted">DIFME can lock money for work on the exchange only within this limit. You can revoke it at any time.</p>
+        <label for="per-task">Most for one task (₹)</label>
+        <input id="per-task" v-model="perTask" inputmode="decimal" required />
+        <label for="total">Most in total (₹)</label>
+        <input id="total" v-model="total" inputmode="decimal" required />
+        <label for="limit-days">Lasts (days)</label>
+        <input id="limit-days" v-model.number="limitDays" type="number" min="1" max="365" required />
+        <button class="primary" type="submit" :disabled="busy">Review</button>
+      </form>
+      <div v-else class="card" data-test="limit-review">
+        <h2>Your limit</h2>
+        <dl class="kv">
+          <dt>One task</dt><dd class="num">up to {{ money(limitDraft.mandate.policy_constraints.max_order_minor, limitDraft.mandate.policy_constraints.currency) }}</dd>
+          <dt>In total</dt><dd class="num">up to {{ money(limitDraft.mandate.policy_constraints.cap_minor, limitDraft.mandate.policy_constraints.currency) }}</dd>
+          <dt>Until</dt><dd>{{ new Date(limitDraft.mandate.exp * 1000).toLocaleDateString() }}</dd>
+        </dl>
+        <p>{{ limitDraft.terms }}</p>
+        <button class="primary" type="button" data-test="approve-limit" :disabled="busy" @click="approveLimit">Approve and sign on this device</button>
+        <button type="button" :disabled="busy" @click="limitDraft = null">Change</button>
+      </div>
+    </template>
+
+    <div v-if="limit" class="card" data-test="limit">
+      <dl class="kv">
+        <dt>Left of your limit</dt><dd class="num">{{ money(limit.left_minor, limit.currency) }} of {{ money(limit.total_minor, limit.currency) }}</dd>
+        <dt>One task</dt><dd class="num">up to {{ money(limit.per_task_minor, limit.currency) }}</dd>
+        <dt>Until</dt><dd>{{ new Date(limit.expires_at * 1000).toLocaleDateString() }}</dd>
+      </dl>
+      <button type="button" data-test="revoke-limit" :disabled="busy" @click="revokeLimit">Revoke</button>
+    </div>
+
+    <form v-if="limit" class="card" aria-label="draft" @submit.prevent="draft">
       <label for="objective">What should be done?</label>
       <textarea id="objective" v-model="objective" rows="3" maxlength="4000" required />
       <label for="template">Kind of work</label>
@@ -111,11 +168,6 @@ const refund = () =>
           <input :id="`p-${name}`" v-model.number="params[name]" type="number" :min="p.min" :max="p.max" step="1" required />
         </template>
       </template>
-      <label for="mandate">Under your open mandate</label>
-      <select id="mandate" v-model="mandateId" required>
-        <option value="" disabled>Choose</option>
-        <option v-for="m in mandates" :key="m.id" :value="m.id">{{ m.title }}</option>
-      </select>
       <label for="bond">Provider's bond (₹)</label>
       <input id="bond" v-model="bond" inputmode="decimal" pattern="\d+(\.\d{1,2})?" required />
       <label for="days">Expires after (days)</label>

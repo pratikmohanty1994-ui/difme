@@ -7,10 +7,33 @@ import type { BankCall } from "./invest";
 
 const D = "/bank/v1/delegation";
 
-/** The device: the public holder key, and a signature over a drafted TaskSpec. No key ever reaches the page. */
+/**
+ * The device: the public holder key, signatures over a drafted limit or TaskSpec, and the customer's confirmation on the
+ * trusted surface. No key ever reaches the page.
+ */
 export interface DeviceSigner {
   holder(): Promise<{ jwk: Record<string, string> }>;
   signTask(specJcs: string, digest: string): Promise<{ jws: string; kid: string }>;
+  signMandate(mandate: unknown): Promise<{ jws: string; digest: string }>;
+  confirm(action: "register" | "revoke", mandateId: string, digest?: string): Promise<{ eventJws: string; deviceEat: string }>;
+}
+
+/** What the customer lets DIFME fund on the exchange: an open mandate signed on this device, checked at every funding. */
+export interface Limit {
+  mandate_id: string;
+  currency: string;
+  per_task_minor: number;
+  total_minor: number;
+  used_minor: number;
+  left_minor: number;
+  expires_at: number;     // epoch seconds
+}
+
+/** A limit to review: exactly the mandate this device will sign. */
+export interface LimitDraft {
+  mandate_id: string;
+  terms: string;
+  mandate: { exp: number; policy_constraints: { currency: string; max_order_minor: number; cap_minor: number } };
 }
 
 export interface TemplateParam { min: number; max: number; description: string }
@@ -62,6 +85,11 @@ export interface TaskView {
 }
 
 export interface Delegation {
+  limit(): Promise<Limit | null>;
+  draftLimit(perTaskMinor: number, totalMinor: number, validDays: number): Promise<LimitDraft>;
+  /** Signs the reviewed limit on the device, with the customer's confirmation, and registers it. */
+  approveLimit(d: LimitDraft): Promise<Limit | null>;
+  revokeLimit(mandateId: string): Promise<Limit | null>;
   templates(): Promise<Template[]>;
   draft(req: DraftRequest): Promise<Decision>;
   /** Registers this device's key once, signs the audited draft on the device and opens the task. */
@@ -107,7 +135,20 @@ export function gatewayDelegation(call: BankCall, device: DeviceSigner, key: () 
     registered.catch(() => (registered = null));
     return registered;
   };
+  const limitAt = (r: Promise<{ status: number; body: string }>) => ok<{ limit: Limit | null }>(r).then((x) => x.limit);
   return {
+    limit: () => limitAt(call("GET", `${D}/limits`)),
+    draftLimit: async (perTask, total, days) =>
+      ok<LimitDraft>(call("POST", `${D}/limits`, { jwk: (await device.holder()).jwk, per_task_minor: perTask, total_minor: total, valid_days: days })),
+    approveLimit: async (d) => {
+      const signed = await device.signMandate(d.mandate);
+      const e = await device.confirm("register", d.mandate_id, signed.digest);
+      return limitAt(call("POST", `${D}/limits/${encodeURIComponent(d.mandate_id)}/register`, { jws: signed.jws, event_jws: e.eventJws, device_eat: e.deviceEat }));
+    },
+    revokeLimit: async (id) => {
+      const e = await device.confirm("revoke", id);
+      return limitAt(call("POST", `${D}/limits/${encodeURIComponent(id)}/revoke`, { event_jws: e.eventJws, device_eat: e.deviceEat }));
+    },
     templates: async () => (await ok<{ market: Template[] }>(call("GET", `${D}/templates`))).market,
     draft: (r) =>
       ok<Decision>(call("POST", `${D}/intents`, {

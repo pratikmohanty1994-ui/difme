@@ -2,8 +2,8 @@
 // transactions, payees and transfers come from the bank's accounts facade (rails-worker /bank/v1, api/openapi/
 // bank.openapi.yaml) behind the edge gateway (route bank-app on bank.difme.local, which checks the customer's token and
 // passes only the token's account on). The shell holds the token; the page never sees it. The exchange route of Ask
-// runs through the facade's /bank/v1/delegation (delegation.ts) with this device signing; mandates and the in-house
-// route keep answering from the given fallback until they are routed for customers, labelled `simulated`.
+// runs through the facade's /bank/v1/delegation (delegation.ts) with this device signing the limit and every request; the
+// Mandates screen and the in-house route keep answering from the given fallback until they are routed for customers, labelled `simulated`.
 import { invoke } from "@tauri-apps/api/core";
 import type { BankApi, Beneficiary, LoanAccount, SavingsAccount, Txn } from "./bank";
 import type { BankCall } from "./invest";
@@ -15,10 +15,12 @@ const BANK = "/bank/v1";
 export const shellCall: BankCall = (method, path, body, idempotencyKey) =>
   invoke("bank_call", { method, path, body: body === undefined ? null : JSON.stringify(body), idempotencyKey: idempotencyKey ?? null });
 
-/** The device's holder key, held in the core's TEE: the public key, and signatures over drafted TaskSpecs only. */
+/** The device's holder key, held in the core's TEE: the public key, and what the core lets the customer sign with it. */
 export const deviceSigner: DeviceSigner = {
   holder: () => invoke<{ jwk: Record<string, string> }>("holder_identity"),
   signTask: (specJcs, digest) => invoke<{ jws: string; kid: string }>("task_sign", { specJcs, digest }),
+  signMandate: (mandate) => invoke<{ jws: string; digest: string }>("mandate_sign", { mandate }),
+  confirm: (action, mandateId, digest) => invoke<{ eventJws: string; deviceEat: string }>("surface_confirm", { action, mandateId, digest: digest ?? null }),
 };
 
 /** Authorization code + PKCE in the system browser (src-tauri signin.rs); resolves once the shell holds a token. */

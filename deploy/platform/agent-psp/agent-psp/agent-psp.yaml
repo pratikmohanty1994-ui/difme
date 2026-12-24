@@ -67,8 +67,8 @@ spec:
     # hold, and how those ended); never the admin or network APIs
     - from: [{ source: { principals: ["difme.local/ns/core-platform/sa/offermate-svc"] } }]
       to:
-        - operation: { methods: ["POST"], paths: ["/v1/cardholders/*/enrolments", "/v1/agents", "/v1/mandates", "/v1/mandates/*/ucp-credential", "/v1/mandates/*/credentials",
-                                                      "/v1/credentials/*/confirmation"] }
+        - operation: { methods: ["POST"], paths: ["/v1/cardholders/{*}/enrolments", "/v1/agents", "/v1/mandates", "/v1/mandates/{*}/ucp-credential", "/v1/mandates/{*}/credentials",
+                                                      "/v1/credentials/{*}/confirmation"] }
         - operation: { methods: ["GET"], paths: ["/v1/enrolments/*", "/v1/mandates/*", "/v1/approvals/*"] }
         - operation: { methods: ["DELETE"], paths: ["/v1/mandates/*"] }
     # cardholders' browsers, through the edge: the consent pages and their page API only (HTTPRoute agent-psp-consent;

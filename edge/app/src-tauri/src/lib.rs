@@ -575,10 +575,13 @@ async fn presentation_decline(core: State<'_, Core>, gw: State<'_, Gateway>) -> 
     core.0.lock().await.decline_presentation(&http).await.map(done).map_err(err)
 }
 
-/// The human's confirmation of `action` on a mandate, made only from the wallet window (capabilities/default.json).
+/// The human's confirmation of `action` on a mandate, made only from the app's own windows (capabilities/default.json,
+/// offermate.json). Each window's challenge comes through the platform it is signed in to: OfferMate has its own API host.
 #[tauri::command]
-async fn surface_confirm(core: State<'_, Core>, gw: State<'_, Gateway>, action: String, mandate_id: String, digest: Option<String>) -> Result<difme_edge_core::vc::surface::SurfaceEvent, String> {
-    let challenge = challenge(&core, &gw).await?;
+async fn surface_confirm(
+    window: tauri::WebviewWindow, core: State<'_, Core>, gw: State<'_, Gateway>, om: State<'_, OfferMateState>, action: String, mandate_id: String, digest: Option<String>,
+) -> Result<difme_edge_core::vc::surface::SurfaceEvent, String> {
+    let challenge = if window.label() == "offermate" { offermate_challenge(&core, om.get()?).await? } else { challenge(&core, &gw).await? };
     core.0.lock().await.surface_event(&action, &mandate_id, digest.as_deref(), challenge.as_deref()).map_err(err)
 }
 
@@ -596,6 +599,15 @@ async fn challenge(core: &Core, gw: &Gateway) -> Result<Option<Vec<u8>>, String>
     let Some((base, client)) = gw.0.as_ref() else { return Ok(None) };
     let device = core.0.lock().await.device_id().to_string();
     challenge_for(base, client, &device).await.map(Some)
+}
+
+/// The same for OfferMate, once signed in; the demo runs on the device alone and has no platform to ask.
+async fn offermate_challenge(core: &Core, om: &OfferMate) -> Result<Option<Vec<u8>>, String> {
+    if om.session.lock().await.is_none() {
+        return Ok(None);
+    }
+    let device = core.0.lock().await.device_id().to_string();
+    challenge_for(&om.api, &om.client, &device).await.map(Some)
 }
 
 /// The attestation verifier's nonce for `device`, through vc-mandate-svc's relay (POST /v1/surface/challenges).

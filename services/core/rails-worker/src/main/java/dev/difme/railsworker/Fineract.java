@@ -235,7 +235,7 @@ public final class Fineract implements CustomerBank.Cbs, Delegation.Ledger {
     public long addTaskHold(long clientId, String taskId, long accountId, long holdTxn, long amountMinor) {
         ObjectNode b = JSON.createObjectNode();
         b.put("task_id", taskId).put("account_id", Long.toString(accountId)).put("hold_txn", Long.toString(holdTxn))
-                .put("amount_minor", Long.toString(amountMinor)).put("state", "OPEN").put("locale", "en");
+                .put("amount_minor", Long.toString(amountMinor)).put("state", "HELD").put("locale", "en");
         JsonNode r = post("api/v1/datatables/" + TASK_HOLDS + "/" + clientId, b, null);
         return r.path("resourceIdentifier").asLong(r.path("resourceId").asLong());
     }
@@ -245,6 +245,29 @@ public final class Fineract implements CustomerBank.Cbs, Delegation.Ledger {
         ObjectNode b = JSON.createObjectNode();
         b.put("state", state).put("locale", "en");
         put("api/v1/datatables/" + TASK_HOLDS + "/" + clientId + "/" + rowId, b);
+    }
+
+    /** The customer's limits for tasks (TaskLimits): multi-row datatable on the client. */
+    static final String TASK_LIMITS = "difme_task_limit";
+
+    @Override
+    public JsonNode taskLimits(long clientId) {
+        JsonNode rows = get("api/v1/datatables/" + TASK_LIMITS + "/" + clientId);
+        return rows == null ? JSON.createArrayNode() : rows;
+    }
+
+    @Override
+    public void addTaskLimit(long clientId, String mandateId, String digest, String salt, long expiresAt) {
+        ObjectNode b = JSON.createObjectNode();
+        b.put("mandate_id", mandateId).put("digest", digest).put("salt", salt).put("expires_at", Long.toString(expiresAt)).put("state", "DRAFT").put("locale", "en");
+        post("api/v1/datatables/" + TASK_LIMITS + "/" + clientId, b, null);
+    }
+
+    @Override
+    public void setTaskLimitState(long clientId, long rowId, String state) {
+        ObjectNode b = JSON.createObjectNode();
+        b.put("state", state).put("locale", "en");
+        put("api/v1/datatables/" + TASK_LIMITS + "/" + clientId + "/" + rowId, b);
     }
 
     /** A transfer between two accounts already resolved (the facade checked ownership); idempotent by key. */

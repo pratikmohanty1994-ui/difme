@@ -45,6 +45,8 @@ spec:
             - { name: BANK_FINERACT_CLIENT_SECRET, valueFrom: { secretKeyRef: { name: customer-bank-oauth, key: client-secret, optional: true } } }
             # ADR-038 B7: the bank app's delegation to the task exchange (/bank/v1/delegation): the customer's device signs,
             # the fee is held on their own savings account; a 60 s sweep settles ended tasks into "DIFME task escrow".
+            # Each funding is a closed mandate under the limit the customer signed on the phone (vc-mandate-svc), signed
+            # by the bank's agent key in its own security module (hsm-difmefsp, key bank-agent).
             - { name: DIFME_RAILSWORKER_DELEGATION_ENABLED, value: "true" }
             # Fraud check before capture on Tazama (fraud profile, ADR-023), as the interim hub did: no alert -> capture,
             # alert -> hold for review, interdiction -> cancel the authorisation. No verdict within the budget -> review
@@ -83,14 +85,15 @@ spec:
   rules:
     - from: [{ source: { namespaces: ["ingress-system"] } }]
       to:
-        - operation: { methods: ["GET"], paths: ["/bank/v1/me", "/bank/v1/accounts", "/bank/v1/accounts/*/transactions", "/bank/v1/payees"] }
+        - operation: { methods: ["GET"], paths: ["/bank/v1/me", "/bank/v1/accounts", "/bank/v1/accounts/{*}/transactions", "/bank/v1/payees"] }
         - operation: { methods: ["POST"], paths: ["/bank/v1/payees", "/bank/v1/transfers"] }
-        - operation: { methods: ["GET"], paths: ["/bank/v1/delegation/templates", "/bank/v1/delegation/tasks/*"] }
+        - operation: { methods: ["GET"], paths: ["/bank/v1/delegation/templates", "/bank/v1/delegation/limits", "/bank/v1/delegation/tasks/*"] }
         - operation: { methods: ["POST"], paths: ["/bank/v1/delegation/keys", "/bank/v1/delegation/intents", "/bank/v1/delegation/tasks",
-                                                  "/bank/v1/delegation/tasks/*/award", "/bank/v1/delegation/tasks/*/fund", "/bank/v1/delegation/tasks/*/refund"] }
+                                                  "/bank/v1/delegation/tasks/{*}/award", "/bank/v1/delegation/tasks/{*}/fund", "/bank/v1/delegation/tasks/{*}/refund",
+                                                  "/bank/v1/delegation/limits", "/bank/v1/delegation/limits/{*}/register", "/bank/v1/delegation/limits/{*}/revoke"] }
     # The open-finance gateway (ADR-040): balances and transactions of a customer who granted an agent to read them
     - from: [{ source: { principals: ["difme.local/ns/open-finance/sa/open-finance-gw"] } }]
-      to: [{ operation: { methods: ["GET"], paths: ["/bank/v1/accounts", "/bank/v1/accounts/*/transactions"] } }]
+      to: [{ operation: { methods: ["GET"], paths: ["/bank/v1/accounts", "/bank/v1/accounts/{*}/transactions"] } }]
 ---
 # ztunnel on the worker's pods (L4): the API port only through the waypoint, metrics from vmagent's namespace
 apiVersion: security.istio.io/v1

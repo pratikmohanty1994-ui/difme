@@ -210,6 +210,17 @@ spec:
               fi
               grant "$cbank" "Customer bank" HOLDAMOUNT_SAVINGSACCOUNT RELEASEAMOUNT_SAVINGSACCOUNT
               grant "$cbank" "Customer bank" READ_difme_task_hold CREATE_difme_task_hold UPDATE_difme_task_hold
+              # ADR-038: the customer's limits for tasks (open mandates signed on the phone), one row each
+              if ! has_table difme_task_limit; then
+                out=$(curl -s -w ' HTTP %{http_code}' -X POST -H "Authorization: Bearer $TOKEN" -H 'Fineract-Platform-TenantId: default' \
+                  -H 'Content-Type: application/json' "$FINERACT/api/v1/datatables" -d '{"datatableName":"difme_task_limit","apptableName":"m_client",
+              "entitySubType":"Person","multiRow":true,"columns":[
+              {"name":"mandate_id","type":"String","length":40,"mandatory":true},{"name":"digest","type":"String","length":64,"mandatory":true},
+              {"name":"salt","type":"String","length":64,"mandatory":true},{"name":"expires_at","type":"String","length":20,"mandatory":true},
+              {"name":"state","type":"String","length":16,"mandatory":true}]}')
+                case "$out" in *"HTTP 200") echo "datatable difme_task_limit created";; *) echo "datatable difme_task_limit refused: ${out:0:400}";; esac
+              fi
+              grant "$cbank" "Customer bank" READ_difme_task_limit CREATE_difme_task_limit UPDATE_difme_task_limit
               user customer-bank "$cbank"
               # also the daily portfolio run (ADR-025): reads the book and repayments, posts provision and co-lending journals
               lo=$(role "Loan origination" "DIFME loan origination workflows and the portfolio run: term loans, provision and co-lending journals" \

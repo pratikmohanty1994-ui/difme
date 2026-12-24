@@ -2588,7 +2588,8 @@ ADR-038.
   is per provider, not per verifier operator: there is one verifier operator today, so a per-operator rate says nothing
   yet.
 
-**Open.** Tiers 1, 2 and 3: the cluster check. Tier 4: the activities behind the saga. The spec compiler: the cluster
+**Open.** Tiers 1, 2 and 3: the cluster check. Tier 4 is schema and saga by this decision, so its activities are out of
+scope until physical work is offered. The spec compiler: the cluster
 check (profile `ome`, step B7). Agent integrity: the cluster check (`ci/tazama-cluster-check.py` part 4, fraud profile).
 
 ## ADR-038 — The delegation front door: do it ourselves, else draft a TaskSpec for the market (owner 2026-12-06)
@@ -2639,7 +2640,25 @@ trustworthy is proof of work checked the way a proof assistant checks a proof (A
   `deferred` round. The same body again is the recorded answer; an intent stays bound to its mandate, buyer and pack.
   Counterexamples of earlier rounds that the final draft no longer has are counted in `counterexamples_resolved`.
 
-**Open.** The bank app's Ask on the front door and the cluster check (step B7).
+**The customer's limit (built 2026-12-24).** The bank app's exchange route used to name a simulated mandate, so the
+front door could never draft under it, and funding checked no mandate at all. Now:
+
+- *One limit, signed once.* The customer sets the most for one task, the most in total and an end date. The bank's
+  facade (rails-worker, `/bank/v1/delegation/limits`) drafts an open mandate for `difme.action.task.v1`; the phone shows
+  it, signs it with the holder key and confirms it on the trusted surface; vc-mandate-svc checks both. The facade
+  registers only exactly what it drafted (by digest). The app shows what is left and revokes in one tap.
+- *Every funding is a closed mandate* for the task's fee ceiling, bound to the TaskSpec's digest, signed with the bank's
+  agent key (`bank-agent`, in the bank's own security module `hsm-difmefsp`) and reserved at vc-mandate-svc before the
+  exchange is asked. Over the limit, revoked or expired: nothing is funded and the held money is free again.
+- *Interrupted fundings go on from where they were.* The hold's row (`difme_task_hold`) says how far it got: HELD,
+  OPEN, PAYING, SETTLED, or RELEASING and RELEASED for a refusal. A refused, expired or rejected task gives its amount
+  back to the limit. Paid work counts its fee ceiling, not the lower fee paid: the contract's closed-mandate amount.
+- *Found on the way.* Istio takes a `*` in the middle of a policy path literally, so 17 mesh paths (among them
+  OfferMate's card credentials, revocations and the bank app's award and fund) allowed nothing; they are `{*}` now and
+  `ci/mesh-paths-check.py` keeps it so. The phone's attestation challenge was routed only on vc.difme.local: the bank's
+  and OfferMate's API hosts route it too, and OfferMate's window asks its own host once signed in.
+
+**Open.** The cluster check (step B7).
 
 
 ## ADR-039 — One holder wallet: embedded in the bank app, also a standalone app (owner 2026-12-06)
@@ -2680,7 +2699,8 @@ owner: the wallet is embedded in the mobile app but also ships as a standalone A
     link filled in.
   - A KYC card read from the `BankAccountVC`.
 - *Open.* ~~OpenID4VP requests~~ (screens built 2026-12-11, below); the Android builds; and routing the delegation
-  flows (Ask, Mandates) for customers through the gateway. In gateway mode those still answer from the simulation:
+  flows (Ask, Mandates) for customers through the gateway (Ask's exchange route and its limit: built, ADR-038). In
+  gateway mode the Mandates screen and the in-house route still answer from the simulation:
   the platform registers and revokes open mandates (`/v1/mandates/open`, `/revoke`, signed in the core), but a
   mandate to sign is drafted by the front door (ADR-038), which is not built yet. They move to the gateway with it
   (plan step B7).

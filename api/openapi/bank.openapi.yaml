@@ -14,6 +14,7 @@ security: [{ bearer: [] }]
 tags:
   - { name: accounts, description: "The customer's own accounts, balances (difme.balance.v1) and transactions" }
   - { name: payments, description: Payees and transfers to them }
+  - { name: delegation, description: "Work on the task exchange (ADR-038), under a limit the customer signs on the phone" }
 paths:
   /bank/v1/me:
     get:
@@ -113,6 +114,184 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /bank/v1/delegation/limits:
+    get:
+      tags: [delegation]
+      operationId: taskLimit
+      summary: The customer's limit for tasks on the exchange, or null
+      parameters: [{ $ref: "#/components/parameters/Account" }]
+      responses:
+        "200": { description: Limit, content: { application/json: { schema: { $ref: "#/components/schemas/TaskLimitAnswer" } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [delegation]
+      operationId: draftTaskLimit
+      summary: Draft a limit for the phone to show and sign
+      description: An open mandate (difme.mandate.open.v1) whose action is funding a task. Nothing can be funded under it until it is registered; one limit at a time.
+      parameters: [{ $ref: "#/components/parameters/Account" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [jwk, per_task_minor, total_minor, valid_days], properties: { jwk: { type: object, description: "the device's public P-256 key" }, per_task_minor: { type: integer, minimum: 1 }, total_minor: { type: integer, minimum: 1, maximum: 50000000 }, valid_days: { type: integer, minimum: 1, maximum: 365 } } } } } }
+      responses:
+        "201": { description: Draft, content: { application/json: { schema: { type: object, required: [mandate_id, mandate, terms], properties: { mandate_id: { type: string, format: uuid }, mandate: { type: object }, terms: { type: string } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /bank/v1/delegation/limits/{id}/register:
+    post:
+      tags: [delegation]
+      operationId: registerTaskLimit
+      summary: Register the limit the phone signed
+      description: The signed payload must be the draft; vc-mandate-svc checks the signature, the customer's confirmation and the device.
+      parameters: [{ $ref: "#/components/parameters/Account" }, { name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [jws, event_jws, device_eat], properties: { jws: { type: string }, event_jws: { type: string }, device_eat: { type: string } } } } } }
+      responses:
+        "200": { description: Limit, content: { application/json: { schema: { $ref: "#/components/schemas/TaskLimitAnswer" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /bank/v1/delegation/limits/{id}/revoke:
+    post:
+      tags: [delegation]
+      operationId: revokeTaskLimit
+      summary: Revoke the limit; work already funded goes on
+      parameters: [{ $ref: "#/components/parameters/Account" }, { name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [event_jws, device_eat], properties: { event_jws: { type: string }, device_eat: { type: string } } } } } }
+      responses:
+        "200": { description: Limit (null), content: { application/json: { schema: { $ref: "#/components/schemas/TaskLimitAnswer" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /bank/v1/delegation/keys:
+    post:
+      tags: [delegation]
+      operationId: registerDeviceKey
+      summary: Register the device's public key for signing TaskSpecs
+      parameters: [{ $ref: "#/components/parameters/Account" }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [jwk], properties: { jwk: { type: object } } } } } }
+      responses:
+        "201": { description: Registered, content: { application/json: { schema: { type: object, required: [kid], properties: { kid: { type: string } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /bank/v1/delegation/templates:
+    get:
+      tags: [delegation]
+      operationId: taskTemplates
+      summary: The kinds of work that can be drafted
+      parameters: [{ $ref: "#/components/parameters/Account" }]
+      responses:
+        "200": { description: Templates, content: { application/json: { schema: { type: object } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /bank/v1/delegation/intents:
+    post:
+      tags: [delegation]
+      operationId: draftTask
+      summary: Have a request drafted and audited at the front door (spec-compiler.openapi.yaml)
+      description: The facade is the buyer; a body that names one is refused.
+      parameters: [{ $ref: "#/components/parameters/Account" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object } } } }
+      responses:
+        "200": { description: Decision, content: { application/json: { schema: { type: object } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /bank/v1/delegation/tasks:
+    post:
+      tags: [delegation]
+      operationId: openTask
+      summary: Open the TaskSpec the device signed, under the customer's own limit
+      parameters: [{ $ref: "#/components/parameters/Account" }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [jws], properties: { jws: { type: string } } } } } }
+      responses:
+        "201": { description: Task, content: { application/json: { schema: { type: object, description: "the exchange's view of the task (taskspec.openapi.yaml, Task)" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /bank/v1/delegation/tasks/{id}:
+    get:
+      tags: [delegation]
+      operationId: task
+      summary: A task of the customer's, with its verification records
+      parameters: [{ $ref: "#/components/parameters/Account" }, { name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      responses:
+        "200": { description: Task, content: { application/json: { schema: { type: object, required: [task, validations], properties: { task: { type: object }, validations: { type: array, items: { type: object } } } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /bank/v1/delegation/tasks/{id}/award:
+    post:
+      tags: [delegation]
+      operationId: awardTask
+      summary: Award to the best bid
+      parameters: [{ $ref: "#/components/parameters/Account" }, { name: id, in: path, required: true, schema: { type: string, format: uuid } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      responses:
+        "200": { description: Task, content: { application/json: { schema: { type: object, description: "the exchange's view of the task (taskspec.openapi.yaml, Task)" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /bank/v1/delegation/tasks/{id}/refund:
+    post:
+      tags: [delegation]
+      operationId: refundTask
+      summary: Take the refund of a task that ran out of time
+      parameters: [{ $ref: "#/components/parameters/Account" }, { name: id, in: path, required: true, schema: { type: string, format: uuid } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      responses:
+        "200": { description: Task, content: { application/json: { schema: { type: object, description: "the exchange's view of the task (taskspec.openapi.yaml, Task)" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /bank/v1/delegation/tasks/{id}/fund:
+    post:
+      tags: [delegation]
+      operationId: fundTask
+      summary: Lock the fee ceiling on the customer's account and fund the task
+      description: The ceiling is held on the account and reserved against the limit (a closed mandate) before the exchange is asked; a refusal undoes both. 422 when the limit or the balance does not allow it.
+      parameters: [{ $ref: "#/components/parameters/Account" }, { name: id, in: path, required: true, schema: { type: string, format: uuid } }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [from_account_id, expected_max_fee_minor, expected_spec_digest, provider], properties: { from_account_id: { type: integer, minimum: 1 }, expected_max_fee_minor: { type: integer, minimum: 1 }, expected_spec_digest: { type: string }, provider: { type: string } } } } } }
+      responses:
+        "200": { description: Task, content: { application/json: { schema: { type: object, description: "the exchange's view of the task (taskspec.openapi.yaml, Task)" } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     bearer: { type: http, scheme: bearer, description: "Keycloak access token of client difme-bank-app; checked at the edge gateway" }
@@ -141,6 +320,21 @@ components:
         application/json:
           schema: { type: object, required: [error, message], properties: { error: { type: string }, message: { type: string } } }
   schemas:
+    TaskLimitAnswer:
+      type: object
+      required: [limit]
+      properties: { limit: { oneOf: [{ type: "null" }, { $ref: "#/components/schemas/TaskLimit" }] } }
+    TaskLimit:
+      type: object
+      required: [mandate_id, currency, per_task_minor, total_minor, used_minor, left_minor, expires_at]
+      properties:
+        mandate_id: { type: string, format: uuid }
+        currency: { type: string }
+        per_task_minor: { type: integer }
+        total_minor: { type: integer }
+        used_minor: { type: integer, description: "fee ceilings of funded work, less what was given back" }
+        left_minor: { type: integer }
+        expires_at: { type: integer, description: epoch seconds }
     Me:
       type: object
       required: [client_id, display_name, account]

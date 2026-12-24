@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-permission-confirm"
+description = "Enables the permission_confirm command without any pre-configured scope."
+commands.allow = ["permission_confirm"]
+
+[[permission]]
+identifier = "deny-permission-confirm"
+description = "Denies the permission_confirm command without any pre-configured scope."
+commands.deny = ["permission_confirm"]

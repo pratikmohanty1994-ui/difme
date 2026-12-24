@@ -6,12 +6,18 @@
   <artifactId>rails-worker</artifactId>
   <description>rails-worker :8091 — Fluxnova external-task worker for PH-EE's card flows (DifmeCardCheckout, DifmeCardRefund): charges and refunds through Hyperswitch.</description>
   <dependencies>
+    <dependency><groupId>dev.difme</groupId><artifactId>trust-kit</artifactId><version>${project.version}</version></dependency>
     <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-rest-jackson</artifactId></dependency>
     <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-smallrye-health</artifactId></dependency>
     <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-micrometer-registry-prometheus</artifactId></dependency>
     <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-junit5</artifactId><scope>test</scope></dependency>
   </dependencies>
   <build>
+    <testResources>
+      <testResource><directory>src/test/resources</directory></testResource>
+      <!-- the contracts, so the mandates the facade drafts and signs are checked against them -->
+      <testResource><directory>../../../api/jsonschema</directory><targetPath>jsonschema</targetPath><includes><include>*.json</include></includes></testResource>
+    </testResources>
     <plugins>
       <plugin><groupId>io.quarkus.platform</groupId><artifactId>quarkus-maven-plugin</artifactId></plugin>
       <plugin><artifactId>maven-surefire-plugin</artifactId></plugin>

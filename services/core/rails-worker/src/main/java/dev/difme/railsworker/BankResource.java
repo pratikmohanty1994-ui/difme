@@ -36,6 +36,14 @@ public class BankResource {
     @ConfigProperty(name = "difme.railsworker.delegation.spec-compiler-url", defaultValue = "http://spec-compiler.core-platform.svc:8096") String specCompilerUrl;
     @ConfigProperty(name = "difme.railsworker.delegation.exchange-url", defaultValue = "http://exchange-svc.core-platform.svc:8089") String exchangeUrl;
     @ConfigProperty(name = "difme.railsworker.delegation.mandates-url", defaultValue = "http://vc-mandate-svc.vc.svc:8095") String mandatesUrl;
+    // the customer's limit is an open mandate for the bank's agent, whose key stays in the bank's security module
+    @ConfigProperty(name = "difme.railsworker.delegation.hsm-url", defaultValue = "http://hsm-difmefsp.rails.svc:8700") String hsmUrl;
+    @ConfigProperty(name = "difme.railsworker.delegation.agent-key", defaultValue = "bank-agent") String agentKey;
+    @ConfigProperty(name = "difme.railsworker.delegation.agent-workload", defaultValue = "spiffe://difme.local/ns/rails/sa/rails-worker") String agentWorkload;
+    // as vc-mandate-svc's difme.vc.platform-did, difme.vc.public-base/status/difme.vc.status-list-id and difme.vc.status-list-size
+    @ConfigProperty(name = "difme.railsworker.delegation.platform-did", defaultValue = "did:web:vc.difme.local") String platformDid;
+    @ConfigProperty(name = "difme.railsworker.delegation.status-uri", defaultValue = "https://vc.difme.local/status/1") String statusUri;
+    @ConfigProperty(name = "difme.railsworker.delegation.status-size", defaultValue = "131072") int statusSize;
     /** The bank's account that receives what customers pay providers, and pays slashed bonds back. */
     @ConfigProperty(name = "difme.railsworker.delegation.escrow-account", defaultValue = "DIFME task escrow") String escrowAccount;
     @ConfigProperty(name = "difme.railsworker.delegation.sweep-seconds", defaultValue = "60") long sweepSeconds;
@@ -76,7 +84,11 @@ public class BankResource {
             if (delegation == null && bank() != null && cbs != null && workerClientId.filter(c -> !c.isBlank()).isPresent()) {
                 Fineract worker = new Fineract(fineractUrl.orElseThrow(), Fineract.clientCredentials(tokenUrl.orElseThrow(),
                         workerClientId.orElseThrow(), workerClientSecret.orElseThrow()), "default");
-                delegation = new Delegation(bank, cbs, new MeshPlatform(), new Delegation.Config(specCompilerUrl, exchangeUrl, mandatesUrl),
+                Delegation.Platform mesh = new MeshPlatform();
+                var signer = new dev.difme.vc.hsm.HsmSigner(hsmUrl, agentKey, "ES256");
+                TaskLimits limits = new TaskLimits(cbs, mesh, new TaskLimits.Config(mandatesUrl, agentWorkload, platformDid, statusUri, statusSize),
+                        new TaskLimits.AgentKey(signer, signer::publicKey), Clock.systemUTC());
+                delegation = new Delegation(bank, cbs, mesh, new Delegation.Config(specCompilerUrl, exchangeUrl, mandatesUrl), limits,
                         () -> worker.account(escrowAccount));
             }
             return delegation;
@@ -130,6 +142,38 @@ public class BankResource {
     public Response delegationKey(@HeaderParam("X-Difme-Account") String account, @HeaderParam("Idempotency-Key") String key,
                                   com.fasterxml.jackson.databind.JsonNode body) {
         return delegate(account, d -> d.registerKey(account, key, body == null ? null : body.get("jwk")), 201);
+    }
+
+    /** The customer's limit for tasks: drafted here, signed and confirmed on the phone, checked at every funding. */
+    @GET @Path("/delegation/limits")
+    public Response delegationLimit(@HeaderParam("X-Difme-Account") String account) {
+        return delegate(account, d -> d.limit(account), 200);
+    }
+
+    @POST @Path("/delegation/limits") @Consumes(MediaType.APPLICATION_JSON)
+    public Response delegationDraftLimit(@HeaderParam("X-Difme-Account") String account, com.fasterxml.jackson.databind.JsonNode b) {
+        if (b == null || !b.path("jwk").isObject() || !whole(b, "per_task_minor") || !whole(b, "total_minor") || !whole(b, "valid_days"))
+            return error(400, "invalid_request", "jwk, per_task_minor, total_minor and valid_days are required");
+        return delegate(account, d -> d.draftLimit(account, b.get("jwk"), b.path("per_task_minor").asLong(), b.path("total_minor").asLong(),
+                b.path("valid_days").asLong()), 201);
+    }
+
+    @POST @Path("/delegation/limits/{id}/register") @Consumes(MediaType.APPLICATION_JSON)
+    public Response delegationRegisterLimit(@HeaderParam("X-Difme-Account") String account, @PathParam("id") String id, com.fasterxml.jackson.databind.JsonNode b) {
+        if (b == null || !b.path("jws").isTextual() || !b.path("event_jws").isTextual() || !b.path("device_eat").isTextual())
+            return error(400, "invalid_request", "jws, event_jws and device_eat are required");
+        return delegate(account, d -> d.registerLimit(account, id, b.path("jws").asText(), b.path("event_jws").asText(), b.path("device_eat").asText()), 200);
+    }
+
+    @POST @Path("/delegation/limits/{id}/revoke") @Consumes(MediaType.APPLICATION_JSON)
+    public Response delegationRevokeLimit(@HeaderParam("X-Difme-Account") String account, @PathParam("id") String id, com.fasterxml.jackson.databind.JsonNode b) {
+        if (b == null || !b.path("event_jws").isTextual() || !b.path("device_eat").isTextual())
+            return error(400, "invalid_request", "event_jws and device_eat are required");
+        return delegate(account, d -> d.revokeLimit(account, id, b.path("event_jws").asText(), b.path("device_eat").asText()), 200);
+    }
+
+    private static boolean whole(com.fasterxml.jackson.databind.JsonNode b, String f) {
+        return b.path(f).isIntegralNumber() && b.path(f).canConvertToLong();
     }
 
     @GET @Path("/delegation/templates")

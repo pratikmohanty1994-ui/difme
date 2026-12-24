@@ -69,7 +69,7 @@ class TaskResourceTest {
                 .post("/v1/tasks").then().statusCode(201).extract().jsonPath().getString("task_id");
         given().header("X-Forwarded-Client-Cert", xfcc(PROVIDER)).get("/v1/tasks/" + id + "/principal").then().statusCode(403);
         given().header("X-Forwarded-Client-Cert", xfcc(TaskMarketTest.BUYER)).get("/v1/tasks/" + id + "/principal").then().statusCode(200)
-                .body("principal", equalTo(principal));
+                .body("principal", equalTo(principal)).body("open_mandate_id", org.hamcrest.Matchers.matchesPattern(TaskMarket.UUID7));
     }
 
     static Map<String, String> jwk(java.security.interfaces.ECPublicKey k) {

@@ -31,6 +31,7 @@ if want backoffice; then
   echo "✓ backoffice"
 fi
 if want deploy; then
+  python3 ci/mesh-paths-check.py
   python3 deploy/argocd/render.py --check
   # Generated service manifests must match services.yaml (a stale file shipped once; found 2026-11-18).
   python3 deploy/components/quarkus-service/render.py >/dev/null

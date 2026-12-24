@@ -8,6 +8,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.Base64;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Set;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
@@ -25,6 +26,8 @@ import org.jboss.logging.Logger;
  *       holder key thumbprint equals the kid); afterwards the exchange must name this customer as the task's principal.</li>
  *   <li>Every other call checks ownership through the exchange ({@code GET /v1/tasks/{id}/principal}); another
  *       customer's task is "not found".</li>
+ *   <li>Limit ({@link TaskLimits}): a task is opened and funded under the open mandate the customer signed on the
+ *       phone; each funding is a closed mandate vc-mandate-svc reserves against it.</li>
  *   <li>Money (owner decision 2026-12-13, option A): the fee ceiling is held on the customer's own savings account
  *       (Fineract holdAmount) before the exchange funds the task, recorded in the datatable {@code difme_task_hold}.
  *       When the task ends, {@link #reconcile} releases the hold and moves what the provider was paid from the
@@ -40,14 +43,21 @@ public final class Delegation {
     private static final Set<String> INTENT_FIELDS = Set.of("intent_id", "open_mandate_id", "objective", "pack", "template", "params",
             "collateral_bond_minor", "expires_at");
 
+    /** The states of a hold that is not finished (see {@link #fund} and {@link #reconcile}). */
+    private static final List<String> LIVE = List.of("RELEASING", "HELD", "OPEN", "PAYING");
+
     /** Core banking under the bank facade's own identity. */
     public interface Ledger {
         long holdAmount(long accountId, long amountMinor, String reason);
         void releaseAmount(long accountId, long holdTxnId);
         JsonNode taskHolds(long clientId);
         JsonNode taskHoldsIn(String state);
+        /** A new row in state HELD: the money is held, nothing else has happened. */
         long addTaskHold(long clientId, String taskId, long accountId, long holdTxn, long amountMinor);
         void setTaskHoldState(long clientId, long rowId, String state);
+        JsonNode taskLimits(long clientId);
+        void addTaskLimit(long clientId, String mandateId, String digest, String salt, long expiresAt);
+        void setTaskLimitState(long clientId, long rowId, String state);
         JsonNode client(long clientId);
         long transfer(String idempotencyKey, Fineract.Account from, Fineract.Account to, long amountMinor, String note);
     }
@@ -75,13 +85,15 @@ public final class Delegation {
     private final Ledger ledger;
     private final Platform platform;
     private final Config cfg;
+    private final TaskLimits limits;
     private final Supplier<Fineract.Account> escrow;
 
-    public Delegation(CustomerBank bank, Ledger ledger, Platform platform, Config cfg, Supplier<Fineract.Account> escrow) {
+    Delegation(CustomerBank bank, Ledger ledger, Platform platform, Config cfg, TaskLimits limits, Supplier<Fineract.Account> escrow) {
         this.bank = bank;
         this.ledger = ledger;
         this.platform = platform;
         this.cfg = cfg;
+        this.limits = limits;
         this.escrow = escrow;
     }
 
@@ -93,6 +105,24 @@ public final class Delegation {
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    // ---- the customer's limit --------------------------------------------------------------------------------------------
+
+    public JsonNode limit(String account) {
+        return limits.current(bank.self(account));
+    }
+
+    public JsonNode draftLimit(String account, JsonNode jwk, long perTaskMinor, long totalMinor, long validDays) {
+        return limits.draft(bank.self(account), account, jwk, perTaskMinor, totalMinor, validDays);
+    }
+
+    public synchronized JsonNode registerLimit(String account, String mandateId, String jws, String eventJws, String deviceEat) {
+        return limits.register(bank.self(account), mandateId, jws, eventJws, deviceEat);
+    }
+
+    public synchronized JsonNode revokeLimit(String account, String mandateId, String eventJws, String deviceEat) {
+        return limits.revoke(bank.self(account), mandateId, eventJws, deviceEat);
     }
 
     // ---- keys, templates, intents -------------------------------------------------------------------------------------
@@ -127,7 +157,7 @@ public final class Delegation {
 
     /** Opens a task from the TaskSpec the customer's device signed. */
     public JsonNode open(String account, String idempotencyKey, String jws) {
-        bank.self(account);
+        Fineract.Account me = bank.self(account);
         String[] p = jws == null ? new String[0] : jws.split("\\.", -1);
         if (p.length != 3) throw new Failed(400, "jws: the signed TaskSpec");
         JsonNode header = part(p[0]), spec = part(p[1]);
@@ -139,6 +169,7 @@ public final class Delegation {
         if (m.status() == 404) throw new Failed(422, "no open mandate " + mandate);
         if (!kid.equals(ok(m, "the open mandate").path("holder_jkt").asText()))
             throw new Failed(403, "the open mandate is not yours: it is held by another key");
+        limits.own(me, mandate);
         ObjectNode b = JSON.createObjectNode();
         b.put("jws", jws);
         JsonNode view = ok(platform.call("POST", cfg.exchange() + "/v1/tasks", b.toString(), key(idempotencyKey)), "the exchange");
@@ -148,10 +179,9 @@ public final class Delegation {
 
     /** The task, its receipts, and (once it has ended) its hold settled. */
     public JsonNode task(String account, String taskId) {
-        Fineract.Account me = owned(account, taskId);
-        for (JsonNode row : ledger.taskHolds(me.clientId()))
-            if (taskId.equals(row.path("task_id").asText()) && Set.of("OPEN", "PAYING").contains(row.path("state").asText()))
-                reconcile(me.clientId(), row);
+        Fineract.Account me = owned(account, taskId).customer();
+        JsonNode row = liveHold(me, taskId);
+        if (row != null) reconcile(me.clientId(), row);
         ObjectNode out = JSON.createObjectNode();
         out.set("task", ok(platform.call("GET", cfg.exchange() + "/v1/tasks/" + taskId, null, null), "the exchange"));
         out.set("validations", ok(platform.call("GET", cfg.exchange() + "/v1/tasks/" + taskId + "/validations", null, null), "the exchange"));
@@ -164,36 +194,88 @@ public final class Delegation {
     }
 
     /**
-     * Holds the fee ceiling on the customer's savings account, then funds the task at the exchange. A refusal releases
-     * the hold; an unknown outcome (the exchange unreachable) leaves it for the sweep, which releases it once the task
-     * ends unfunded.
+     * Holds the fee ceiling on the customer's savings account, reserves it against their limit, then funds the task at
+     * the exchange. The hold's row says how far that got, so a retry goes on from there:
+     *
+     * <ul>
+     *   <li>HELD: the money is held; the exchange has not been asked, so everything can still be undone;</li>
+     *   <li>OPEN: the limit has reserved it and the exchange may have funded the task; settled when the task ends;</li>
+     *   <li>RELEASING: being undone (a refusal); finished by the next attempt or the sweep, before any new hold.</li>
+     * </ul>
+     *
+     * A refusal undoes the hold and the reservation. An unknown outcome leaves them for a retry or, once the task has
+     * ended, for the sweep.
      */
     public synchronized JsonNode fund(String account, String idempotencyKey, String taskId, long fromAccountId, long maxFeeMinor, String specDigest, String provider) {
-        Fineract.Account me = owned(account, taskId);
+        String fundKey = key(idempotencyKey);
+        Owned o = owned(account, taskId);
+        long client = o.customer().clientId();
         if (maxFeeMinor <= 0) throw new Failed(400, "expected_max_fee_minor: positive");
         boolean mine = bank.accounts(account).savings().stream().anyMatch(s -> s.id() == fromAccountId && s.active());
         if (!mine) throw new Failed(404, "no such account");
-        boolean held = false;
-        for (JsonNode row : ledger.taskHolds(me.clientId()))
-            if (taskId.equals(row.path("task_id").asText()) && "OPEN".equals(row.path("state").asText())) held = true;
-        long rowId = 0, holdTxn = 0;
-        if (!held) {
+        JsonNode limit = limits.own(o.customer(), o.mandate());
+        JsonNode row = liveHold(o.customer(), taskId);
+        if (row != null && "RELEASING".equals(state(row))) {
+            undo(client, row, o.mandate());
+            row = null;
+        }
+        if (row != null && (accountOf(row) != fromAccountId || row.path("amount_minor").asLong() != maxFeeMinor))
+            throw new Failed(409, "this task's fee is already locked with another amount or account");
+        if (row == null) {
+            long holdTxn;
             try {
                 holdTxn = ledger.holdAmount(fromAccountId, maxFeeMinor, "difme-task:" + taskId);
             } catch (Fineract.Insufficient e) {
                 throw new Failed(422, "not enough available balance to lock the fee");
             }
-            rowId = ledger.addTaskHold(me.clientId(), taskId, fromAccountId, holdTxn, maxFeeMinor);
+            long id = ledger.addTaskHold(client, taskId, fromAccountId, holdTxn, maxFeeMinor);
+            row = JSON.createObjectNode().put("id", id).put("task_id", taskId).put("account_id", Long.toString(fromAccountId))
+                    .put("hold_txn", Long.toString(holdTxn)).put("amount_minor", Long.toString(maxFeeMinor)).put("state", "HELD");
+        }
+        boolean first = "HELD".equals(state(row));
+        if (first) {
+            String refused = limits.reserve(limit, taskId, row.path("id").asLong(), specDigest, maxFeeMinor);
+            if (refused != null) {
+                undo(client, row, o.mandate());
+                throw new Failed(422, refused);
+            }
+            ledger.setTaskHoldState(client, row.path("id").asLong(), "OPEN");
         }
         ObjectNode b = JSON.createObjectNode();
         b.put("expected_max_fee_minor", maxFeeMinor).put("expected_spec_digest", specDigest).put("provider", provider);
-        Reply r = platform.call("POST", cfg.exchange() + "/v1/tasks/" + taskId + "/fund", b.toString(), key(idempotencyKey));
-        if (r.status() >= 400 && r.status() < 500 && !held) {
-            ledger.releaseAmount(fromAccountId, holdTxn);
-            ledger.setTaskHoldState(me.clientId(), rowId, "RELEASED");
-        }
+        Reply r = platform.call("POST", cfg.exchange() + "/v1/tasks/" + taskId + "/fund", b.toString(), fundKey);
+        // only a first attempt's refusal is certain to mean "not funded": a later one may refuse because it already is
+        if (r.status() >= 400 && r.status() < 500 && first) undo(client, row, o.mandate());
         return ok(r, "the exchange");
     }
+
+    /** Gives back the reservation, then the held money; the row keeps saying so until both are done. */
+    private void undo(long clientId, JsonNode row, String mandate) {
+        long rowId = row.path("id").asLong();
+        if (!"RELEASING".equals(state(row))) ledger.setTaskHoldState(clientId, rowId, "RELEASING");
+        limits.release(mandate, row.path("task_id").asText(), rowId, "order_cancelled");
+        releaseHold(row);
+        ledger.setTaskHoldState(clientId, rowId, "RELEASED");
+    }
+
+    private void releaseHold(JsonNode row) {
+        try {
+            ledger.releaseAmount(accountOf(row), row.path("hold_txn").asLong());
+        } catch (Fineract.Rejected e) {
+            LOG.infof("task hold %s: release refused (%s); continuing as released", row.path("task_id").asText(), e.getMessage());
+        }
+    }
+
+    /** The task's hold that is not finished yet, if any (at most one: a new one is made only after the last was undone). */
+    private JsonNode liveHold(Fineract.Account me, String taskId) {
+        for (JsonNode row : ledger.taskHolds(me.clientId()))
+            if (taskId.equals(row.path("task_id").asText()) && LIVE.contains(state(row))) return row;
+        return null;
+    }
+
+    private static String state(JsonNode row) { return row.path("state").asText(); }
+
+    private static long accountOf(JsonNode row) { return row.path("account_id").asLong(); }
 
     /** Anyone may ask for the refund after expiry; the hold is released here or by the sweep. */
     public JsonNode refund(String account, String idempotencyKey, String taskId) {
@@ -205,10 +287,10 @@ public final class Delegation {
 
     // ---- settlement -----------------------------------------------------------------------------------------------------
 
-    /** Every open or half-settled hold (scheduled). */
+    /** Every hold that is not finished (scheduled). */
     public int sweep() {
         int n = 0;
-        for (String state : new String[] {"OPEN", "PAYING"}) {
+        for (String state : LIVE) {
             for (JsonNode row : ledger.taskHoldsIn(state)) {
                 try {
                     if (reconcile(row.path("client_id").asLong(), row)) n++;
@@ -223,43 +305,60 @@ public final class Delegation {
     /**
      * Settles one hold once its task has ended. COMPLETED: release, then the paid fee from the customer's account to the
      * task escrow account. REJECTED (a counterexample): release, and the slashed bond to the customer. EXPIRED: release.
-     * PAYING marks a hold released whose transfer may not have happened; the transfer is idempotent by task.
+     * Work that was not paid for gives its amount back to the customer's limit. PAYING marks a hold released whose
+     * transfer may not have happened; every step is idempotent by task.
      */
-    boolean reconcile(long clientId, JsonNode row) {
-        String taskId = row.path("task_id").asText(), state = row.path("state").asText();
-        long rowId = row.path("id").asLong(), accountId = Long.parseLong(row.path("account_id").asText("0"));
-        long holdTxn = Long.parseLong(row.path("hold_txn").asText("0"));
+    synchronized boolean reconcile(long clientId, JsonNode seen) {
+        // as it is now: a funding may have moved the row since it was listed
+        long rowId = seen.path("id").asLong();
+        JsonNode row = null;
+        for (JsonNode x : ledger.taskHolds(clientId)) if (x.path("id").asLong() == rowId && LIVE.contains(state(x))) row = x;
+        if (row == null) return false;
+        String taskId = row.path("task_id").asText();
+        if ("RELEASING".equals(state(row))) {
+            undo(clientId, row, mandateOf(taskId));
+            return true;
+        }
         Reply r = platform.call("GET", cfg.exchange() + "/v1/tasks/" + taskId, null, null);
         if (r.status() == 404) return false;
         JsonNode t = ok(r, "the exchange");
         String s = t.path("state").asText();
         if (!Set.of("COMPLETED", "REJECTED", "EXPIRED").contains(s)) return false;
-        if ("OPEN".equals(state)) {
+        if ("HELD".equals(state(row))) {                 // never sent to the exchange
+            undo(clientId, row, mandateOf(taskId));
+            return true;
+        }
+        if ("OPEN".equals(state(row))) {
             ledger.setTaskHoldState(clientId, rowId, "PAYING");
-            try {
-                ledger.releaseAmount(accountId, holdTxn);
-            } catch (Fineract.Rejected e) {
-                LOG.infof("task hold %s: release refused (%s); continuing as released", taskId, e.getMessage());
-            }
+            releaseHold(row);
         }
         long office = ledger.client(clientId).path("officeId").asLong(1);
-        Fineract.Account customer = new Fineract.Account(accountId, clientId, office, "", 0);
+        Fineract.Account customer = new Fineract.Account(accountOf(row), clientId, office, "", 0);
         long paid = t.path("paid_minor").asLong(0), slashed = t.path("slashed_minor").asLong(0);
         if ("COMPLETED".equals(s) && paid > 0) ledger.transfer("task-" + taskId + "-fee", customer, escrow.get(), paid, "Task " + taskId + ": provider fee");
         if ("REJECTED".equals(s) && slashed > 0) ledger.transfer("task-" + taskId + "-bond", escrow.get(), customer, slashed, "Task " + taskId + ": provider's bond");
+        if (!"COMPLETED".equals(s)) limits.release(mandateOf(taskId), taskId, rowId, "REJECTED".equals(s) ? "payment_reversed" : "order_cancelled");
         ledger.setTaskHoldState(clientId, rowId, "SETTLED");
         return true;
     }
 
     // ---- helpers --------------------------------------------------------------------------------------------------------
 
+    /** A customer's own task: the customer, and the open mandate its TaskSpec names. */
+    private record Owned(Fineract.Account customer, String mandate) {}
+
     /** The customer, if the exchange names them as the task's principal; "not found" otherwise. */
-    private Fineract.Account owned(String account, String taskId) {
+    private Owned owned(String account, String taskId) {
         Fineract.Account me = bank.self(account);
         if (taskId == null || !UUID7.matcher(taskId).matches()) throw new Failed(404, "no such task");
         Reply r = platform.call("GET", cfg.exchange() + "/v1/tasks/" + taskId + "/principal", null, null);
-        if (r.status() != 200 || !principal(account).equals(json(r.body()).path("principal").asText())) throw new Failed(404, "no such task");
-        return me;
+        JsonNode p = json(r.body());
+        if (r.status() != 200 || !principal(account).equals(p.path("principal").asText())) throw new Failed(404, "no such task");
+        return new Owned(me, p.path("open_mandate_id").asText());
+    }
+
+    private String mandateOf(String taskId) {
+        return ok(platform.call("GET", cfg.exchange() + "/v1/tasks/" + taskId + "/principal", null, null), "the exchange").path("open_mandate_id").asText();
     }
 
     private static String key(String k) {
@@ -267,7 +366,7 @@ public final class Delegation {
         return k;
     }
 
-    private static JsonNode ok(Reply r, String what) {
+    static JsonNode ok(Reply r, String what) {
         JsonNode n = json(r.body());
         if (r.status() >= 200 && r.status() < 300) return n;
         String why = n.path("title").asText(n.path("detail").asText(n.path("error").asText("HTTP " + r.status())));
@@ -283,7 +382,7 @@ public final class Delegation {
         }
     }
 
-    private static JsonNode json(String s) {
+    static JsonNode json(String s) {
         try {
             return s == null || s.isBlank() ? JSON.createObjectNode() : JSON.readTree(s);
         } catch (java.io.IOException e) {

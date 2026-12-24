@@ -93,7 +93,7 @@ public class TaskResource {
         });
     }
 
-    /** The principal a task was opened for; only its buyer may ask. 404 when the buyer signed the TaskSpec itself. */
+    /** The principal a task was opened for, and the open mandate its TaskSpec names; only its buyer may ask. 404 when the buyer signed the TaskSpec itself. */
     @GET
     @Path("/{id}/principal")
     public Response principalOf(@PathParam("id") String id, @HeaderParam("X-Forwarded-Client-Cert") String xfcc) {
@@ -101,7 +101,7 @@ public class TaskResource {
             buyerOnly(id, xfcc);
             String p = exchange.taskPrincipal(id);
             if (p == null) throw new TaskMarket.Refused(404, "task " + id + " was signed by its buyer");
-            return Response.ok(Map.of("task_id", id, "principal", p)).build();
+            return Response.ok(Map.of("task_id", id, "principal", p, "open_mandate_id", tasks().spec(id).get("open_mandate_id"))).build();
         });
     }
 

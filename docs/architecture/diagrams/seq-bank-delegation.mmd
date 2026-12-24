@@ -10,7 +10,12 @@ sequenceDiagram
     D->>F: public holder key (once)
     F->>X: register the key for this customer's opaque reference
     X-->>F: kid (RFC 7638 thumbprint)
-    C->>F: intent: template, parameters, bond, own open mandate
+    C->>F: my limit: per task, in total, until when
+    F-->>D: drafted open mandate and its terms
+    C->>D: review, tap "Approve and sign on this device"
+    D->>F: signed mandate, confirmation, device EAT
+    F->>VC: register (signature, confirmation and device checked)
+    C->>F: intent: template, parameters, bond, under my limit
     F->>SC: draft (the facade is the buyer, the customer never names one)
     SC-->>F: audited draft: JCS bytes + digest
     F-->>C: fee ceiling, tier, findings, digest
@@ -18,9 +23,11 @@ sequenceDiagram
     D->>D: check bytes = audited digest and canonical, sign ES256 with kid
     D->>F: signed TaskSpec
     F->>VC: open mandate's holder key = kid?
-    F->>X: open the task (verified under buyer#kid)
+    F->>X: open the task (verified under the registered kid)
     C->>F: award, then fund from my savings account
     F->>CBS: hold the fee ceiling on the customer's account
+    F->>VC: closed mandate for the ceiling (key in the bank's security module)
+    VC-->>F: reserved against the limit, or refused: the hold is released
     F->>X: fund (ceiling, digest and provider pinned)
     Note over F,CBS: a sweep every 60 s settles ended tasks
-    F->>CBS: COMPLETED: release, fee to the task escrow account<br/>REJECTED: release, slashed bond to the customer<br/>EXPIRED: release only
+    F->>CBS: COMPLETED: release, fee to the task escrow account<br/>REJECTED: release, slashed bond to the customer<br/>EXPIRED: release only<br/>not paid: the amount goes back to the limit

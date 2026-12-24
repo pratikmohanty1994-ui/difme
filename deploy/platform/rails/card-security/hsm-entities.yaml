@@ -6,7 +6,8 @@
 # The card network has its own module (hsm-network, below); the shared hsm is now the issuer's (card management, ACS,
 # authorisation) and DIFME's own Mojaloop connector's.
 ---
-# DIFME's own Mojaloop connector (PH-EE connector-mojaloop): its ILP fulfilment key, apart from the issuer's module
+# DIFME the bank, apart from the issuer's module: its Mojaloop connector's ILP fulfilment key (PH-EE connector-mojaloop),
+# and the key of its agent (bank-agent, ES256), which signs the fundings of customers' tasks under their limits (ADR-038)
 apiVersion: v1
 kind: ServiceAccount
 metadata: { name: hsm-difmefsp }
@@ -33,7 +34,7 @@ spec:
             - { name: HSM_TMPFS, value: /run/hsm }
             - { name: HSM_BOOTSTRAP_OPENBAO, value: "http://openbao.security.svc:8200" }
             - { name: HSM_BOOTSTRAP_ROLE, value: "hsm-difmefsp-bootstrap" }
-            - { name: HSM_BOOTSTRAP_KEYS, value: "ilp-difme=AES/M7" }
+            - { name: HSM_BOOTSTRAP_KEYS, value: "ilp-difme=AES/M7;bank-agent=EC" }
             - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70 -XX:+DisableAttachMechanism -XX:-CreateCoredumpOnCrash" }
           ports: [{ name: http, containerPort: 8700 }]
           readinessProbe: { httpGet: { path: /healthz, port: 8700 }, periodSeconds: 10 }
@@ -65,6 +66,10 @@ spec:
   rules:
     - from: [{ source: { principals: ["difme.local/ns/rails/sa/ph-ee-connector-mojaloop"] } }]
       to: [{ operation: { methods: ["POST"], paths: ["/v1/ilp/difme/hmac"] } }]
+    - from: [{ source: { principals: ["difme.local/ns/rails/sa/rails-worker"] } }]
+      to:
+        - operation: { methods: ["POST"], paths: ["/v1/sign/es256"] }
+        - operation: { methods: ["GET"], paths: ["/v1/certs/bank-agent"] }
 ---
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy

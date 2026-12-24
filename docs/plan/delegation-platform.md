@@ -85,7 +85,7 @@ Per-ADR detail and test counts: [adr-status.md](../architecture/adr-status.md). 
 | 1.8 vc cluster profile, `ci/vc-check.py`, k6 closed-mandate load | done: cluster run 48927188327 (closed-check p99 22 ms, k6 p99 48 ms) | see ADR-034 |
 | 1.9 holder wallet in the bank app; OpenID4VP; PKCE sign-in | built; bank app OpenID4VP screens and Android hardware keys open | see ADR-039 |
 | Phase 2: KYC routes, MF simulators, `mf-invest` pack, standalone wallet, bank app Invest/KYC | built 2026-12-11; RBI figures not yet checked against the text | see ADR-035 |
-| Phase 3: TaskSpec job machine, registries, `services/verifier` tiers 1–4, receipt appraisal, front door + adversarial audit, rule D04 | built 2026-12-11/12; MCP/A2A intake 2026-12-24; open: Tier 4 activities, `ome` cluster run | see ADR-036/037/038 |
+| Phase 3: TaskSpec job machine, registries, `services/verifier` tiers 1–4, receipt appraisal, front door + adversarial audit, rule D04 | built 2026-12-11/12; MCP/A2A intake 2026-12-24; open: `ome` cluster run | see ADR-036/037/038 |
 | B7: bank app delegates to the market (device-signed TaskSpecs, fee held on the customer's savings account) | B7a–B7c built 2026-12-13, B7d `ci/ome-check.py` 2026-12-24 (passed locally); open: the `ome` run | 628a74dc, 40c9b689, b9a8ae14, 1cdf3841 |
 | Phase 4 (D): `ConfidentialEvalProvider` SPI with the local simulated TEE | done | e5cbadff |
 | Phase 4: task settle within 400 ms | measured in `ci/ome-check.py` by the exchange's own timer (`difme_task_settle`), since only the verifier can sign receipts, so k6 cannot make them; 20 of 20 locally; open: the `ome` run | — |
@@ -261,8 +261,8 @@ rails and vc.*
 
 *Built 2026-12-11/12 (ADR-036/037/038 "As built"): the job machine, registries, `services/verifier` tiers 1–4 with
 attested receipts and appraisal, the front door with the adversarial audit, rule D04. B7 (the bank app delegating
-to the market) built 2026-12-13 through B7c. MCP + A2A intake built 2026-12-24. B7d built 2026-12-24. Open: Tier 4
-activities and the `ome` cluster run.*
+to the market) built 2026-12-13 through B7c. MCP + A2A intake built 2026-12-24. B7d built 2026-12-24. Bank app limit built
+2026-12-24. Open: the `ome` cluster run (Tier 4 is schema and saga only, by ADR-037).*
 
 - **TaskSpec job machine** in `exchange-svc` (`task/` package) per `taskspec.openapi.yaml` and
   `TaskVerificationClearing.tla`: funding pins expected budget + spec digest (drift → 409); dual lock (buyer fee +

@@ -41,3 +41,15 @@ spec:
         - { path: { type: Exact, value: /v1/surface/challenges }, method: POST }   # the device's attestation nonce
         - { path: { type: PathPrefix, value: /oid4vp/response }, method: POST }   # OpenID4VP Response URI (direct_post, ADR-039)
       backendRefs: [{ name: vc-mandate-svc, port: 8095 }]
+---
+# Each app asks its own host for its device's attestation nonce (edge/app surface_confirm): the bank app and OfferMate,
+# which send every confirmation to their own service. A nonce is no secret and moves nothing, so no token is asked for.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: device-challenge, namespace: vc }
+spec:
+  parentRefs: [{ name: difme-edge, namespace: ingress-system, sectionName: https }]
+  hostnames: [bank.difme.local, offermate-api.difme.local]
+  rules:
+    - matches: [{ path: { type: Exact, value: /v1/surface/challenges }, method: POST }]
+      backendRefs: [{ name: vc-mandate-svc, port: 8095 }]
