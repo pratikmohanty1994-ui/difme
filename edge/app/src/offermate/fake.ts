@@ -7,6 +7,7 @@ import {
   type Address, type Allowance, type AgentStep, type Ask, type Bid, type CardRef, type Catalog, type CustomTable, type Deal, type Evidence,
   type Mandate, type Notice, type Offer, type Order, type OrderState, type Partner, type Product, type Profile, type Route, type Run,
   type Store, type SurfaceProof,
+  type PartnerNotice,
 } from "./model";
 import { bestOffer, discount, exchangeBounds, rupees, splitOf } from "./money";
 import { decide } from "./rules";
@@ -69,6 +70,17 @@ const PARTNERS = [
 /** fr01-buy's numbers (verticals/fr01-buy/vertical.yaml). */
 const WEIGHTS = { price: 0.6, reputation: 0.25, latency: 0.15 };
 const DEPOSIT_BPS = 500;
+/** The sample's copy of offermate-svc's notice (Partners.NOTICE). */
+export const PARTNER_NOTICE: PartnerNotice = {
+  version: "2026-12-24",
+  points: [
+    "Your bank decides how your card may be used. Many card terms allow personal use only, and some offers exclude buying for others. Your bank may block the card, or take back rewards and discounts.",
+    "The shop's bill is in your name, because your card pays. You may be asked for it if the shopper needs a repair or a return.",
+    "What you earn may be taxable, and tax may be deducted before it is paid to you. Large card spending is reported to the tax department, so keep records of these orders.",
+    "You are repaid only after delivery and the 7-day dispute window. Your card bill may fall due before that, and it stays yours to pay.",
+    "If your card is declined on an order you won, you lose part of your deposit.",
+  ],
+};
 const SLASH_ISO51_BPS = 200;
 const RETURN_WINDOW_MS = 10 * 86_400_000;
 
@@ -132,7 +144,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
   const orders: Order[] = [];
   const notices: Notice[] = [];
   const kycRequests = new Set<string>();
-  const partner: Omit<Partner, "mandates"> & { mandates: PartnerMandate[] } = {
+  const partner: Omit<Partner, "mandates" | "notice"> & { mandates: PartnerMandate[] } = {
     kyc: { verified: false, claims: [] }, tier: "COLD_START", reputation: null, verifiedDeliveries: 0, mandates: [], activity: [],
   };
   let auctionSeq = 7000;
@@ -304,7 +316,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
           notify(`Your ${o.product.name} has been ordered.`, due);
         } else if (o.state === "DELIVERED" && o.yieldReleaseAtMs && now() >= o.yieldReleaseAtMs) {
           if (o.hold) o.hold = { ...o.hold, releasedMinor: o.hold.heldMinor, state: "CAPTURED" };
-          move(o, "SETTLED", o.route === "exchange" ? "Return window closed; your card was charged and the partner paid" : "Return window closed", o.yieldReleaseAtMs);
+          move(o, "SETTLED", o.route === "exchange" ? "Return window closed; escrow paid the partner" : "Return window closed", o.yieldReleaseAtMs);
         } else break;
       }
     }
@@ -386,7 +398,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
   const partnerView = (): Partner => {
     advancePartner();
     const from = istDay(now() - 29 * DAY);
-    return copy({ ...partner, mandates: partner.mandates.map((m) => mandateView(m, from)), activity: partner.activity.slice(0, 30) });
+    return copy({ ...partner, mandates: partner.mandates.map((m) => mandateView(m, from)), activity: partner.activity.slice(0, 30), notice: PARTNER_NOTICE });
   };
   const findMandate = (mid: number) => {
     const m = partner.mandates.find((x) => x.mandateId === mid);
@@ -701,6 +713,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       if (!Number.isSafeInteger(m.maxPerOrderMinor) || m.maxPerOrderMinor < r(500) || m.maxPerOrderMinor > Math.min(m.limitMinor, r(25_000))) problems.push("Per order: ₹500 up to the budget and ₹25,000");
       if (!(m.minYieldPct >= 2 && m.minYieldPct <= 20)) problems.push("Minimum yield: 2% to 20%");
       if (!Number.isInteger(m.validityDays) || m.validityDays < 1 || m.validityDays > 7) problems.push("Valid for 1 to 7 days");
+      if (m.noticeVersion !== PARTNER_NOTICE.version) problems.push("The notice on buying for others, read and accepted");
       if (partner.mandates.some((x) => x.status !== "REVOKED")) throw new ApiError(409, "You already have a live mandate. Revoke it first.");
       if (m.customRules) {
         const c = decide(m.customRules, { amount: 1, yieldPct: 1, merchant: "", category: "", city: "" });

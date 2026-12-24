@@ -58,9 +58,9 @@ class ShopperFlowTest {
         // d = 714 bps of ₹69,999 as the exchange rounds it (₹4,997.93); F = 10% of it; the shopper keeps ≥ 25% of d − F
         assertEquals(499_793, route.path("discountMinor").asLong());
         assertEquals(49_979, route.path("feeMinor").asLong());
-        assertEquals(337_360, route.path("maxYieldMinor").asLong());
-        assertEquals(6_887_446, route.path("payAtMostMinor").asLong());
-        assertEquals(112_454, route.path("saveAtLeastMinor").asLong());
+        assertEquals(199_917, route.path("maxYieldMinor").asLong());
+        assertEquals(6_750_003, route.path("payAtMostMinor").asLong());
+        assertEquals(249_897, route.path("saveAtLeastMinor").asLong());
         JsonNode door = world.frontDoorIntents.getLast();
         assertEquals(allowance, door.path("open_mandate_id").asText());
         assertEquals("fr01-buy", door.path("pack").asText());
@@ -71,8 +71,8 @@ class ShopperFlowTest {
         JsonNode intent = world.intents.getLast();
         assertTrue(intent.path("offerSanctioned").asBoolean());
         assertEquals(714, intent.path("discountBps").asInt());
-        assertEquals(6_887_446, intent.path("maxPriceMinor").asLong());
-        assertEquals(337_360, intent.path("maxYieldMinor").asLong());
+        assertEquals(6_750_003, intent.path("maxPriceMinor").asLong());
+        assertEquals(199_917, intent.path("maxYieldMinor").asLong());
         assertEquals(1.0, intent.path("fraudFeatures").path("newDeviceFlag").asDouble());
         assertEquals("flipkart", intent.path("order").path("merchant").asText());
 
@@ -81,19 +81,19 @@ class ShopperFlowTest {
         JsonNode award = deal.path("deal").path("award");
         assertEquals(7, award.path("winner").path("nodeRef").asInt());
         assertEquals("ESTABLISHED", award.path("winner").path("tier").asText());
-        assertEquals(6_887_346, award.path("split").path("bMinor").asLong());
+        assertEquals(6_749_903, award.path("split").path("bMinor").asLong());
         assertEquals("COLD_START", deal.path("deal").path("bids").path(1).path("tier").asText());
         assertTrue(world.executions.isEmpty(), "nothing is bought and no address leaves before the shopper approves");
 
         JsonNode draft = s.json(s.post("/runs/" + id + "/approval/draft", Map.of("addressId", home)), 201);
         assertEquals(allowance, draft.path("mandateId").asText());
-        assertEquals(6_887_346, draft.path("amountMinor").asLong());
+        assertEquals(6_749_903, draft.path("amountMinor").asLong());
         String closed = draft.path("closedMandateId").asText();
         JsonNode order = s.json(s.post("/runs/" + id + "/approval",
                 Map.of("proof", Shopper.proof("approve", allowance, draft.path("digest").asText()))), 200);
         assertEquals(closed, order.path("id").asText());
         assertEquals("HELD", order.path("state").asText());
-        assertEquals(6_887_346L, world.spent.get(allowance));
+        assertEquals(6_749_903L, world.spent.get(allowance));
         JsonNode done = s.json(s.get("/runs/" + id), 200);
         assertEquals("DONE", done.path("state").asText());
         assertEquals(closed, done.path("orderId").asText());
@@ -121,7 +121,7 @@ class ShopperFlowTest {
 
         JsonNode returned = s.json(s.post("/orders/" + closed + "/returns", Map.of("fractionBps", 10_000)), 200);
         assertEquals("RETURNED", returned.path("state").asText());
-        assertEquals(6_887_346, returned.path("refund").path("buyerRefundMinor").asLong());
+        assertEquals(6_749_903, returned.path("refund").path("buyerRefundMinor").asLong());
         assertTrue(world.releases.contains(closed + ":payment_reversed"), world.releases.toString());
         JsonNode a = s.json(s.get("/allowance"), 200).path("allowance");
         assertEquals(0, a.path("spentMinor").asLong(), "a full return gives the allowance back");

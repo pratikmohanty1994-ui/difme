@@ -153,8 +153,11 @@ public final class Model {
 
     // ---- the buying partner's agent ------------------------------------------------------------------------------
 
-    /** customRules: the exchange's custom rules table (fields, rules, defaultAction), checked there. */
-    public record MandateIn(String cardRef, long limitMinor, long maxPerOrderMinor, double minYieldPct, int validityDays,
+    /** What a partner reads and accepts before each mandate; a new version must be accepted again. */
+    public record PartnerNotice(String version, List<String> points) {}
+
+    /** noticeVersion: the notice the partner accepted. customRules: the exchange's custom rules table (fields, rules, defaultAction), checked there. */
+    public record MandateIn(String cardRef, long limitMinor, long maxPerOrderMinor, double minYieldPct, int validityDays, String noticeVersion,
                             com.fasterxml.jackson.databind.JsonNode customRules) {}
 
     /**
@@ -173,7 +176,7 @@ public final class Model {
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Partner(Kyc kyc, Integer nodeRef, String tier, Double reputation, int verifiedDeliveries, List<PartnerMandate> mandates,
-                          List<Activity> activity) {}
+                          List<Activity> activity, PartnerNotice notice) {}
 
     public record KycRequest(String requestId, String link) {}
 

@@ -108,7 +108,7 @@ const pct = (score: number) => ({ width: `${Math.round((score / topScore.value) 
         <div class="om-kv"><span>OfferMate fee</span><span>+{{ rupees(award.split.feeMinor) }}</span></div>
         <div class="om-kv total"><span>You pay</span><span>{{ rupees(award.split.bMinor) }}</span></div>
         <div class="om-kv"><span>You save</span><span class="good">{{ rupees(award.split.buyerSavesMinor) }}</span></div>
-        <p class="om-hint mt-8 mb-0">Partner #{{ award.winner.nodeRef }} puts {{ rupees(award.collateralMinor) }} of its deposit at stake. If its card is declined, the next partner buys it.</p>
+        <p class="om-hint mt-8 mb-0">Partner #{{ award.winner.nodeRef }} puts {{ rupees(award.collateralMinor) }} of its deposit at stake. If its card is declined, the next partner buys it. The shop's bill will be in the partner's name.</p>
       </template>
       <template v-else-if="chosen.kind === 'own-card'">
         <h3 class="om-h3 mb-6">Ready to buy</h3>

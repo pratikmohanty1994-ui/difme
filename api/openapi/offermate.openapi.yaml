@@ -18,7 +18,7 @@ info:
     in the security module), pays with a network-token credential from the PSP, and the store ships the order.
 
     Money is in integer paise. A = P − d, B = A + Y + F, S = P − B; OfferMate's fee F is 10 % of d (at least ₹49) and the
-    agent caps the partners' yield Y so the shopper keeps at least a quarter of d − F.
+    agent caps the partners' yield Y so the shopper keeps at least half of d.
 
     Identity: the edge validates the shopper's token, strips any client-sent `X-Difme-Customer` and sets it from the
     token's subject (and `X-Difme-Customer-Phone` from its phone claim). Every object is the caller's own: another
@@ -954,13 +954,14 @@ components:
           properties: { action: { enum: [APPROVE, REJECT, FLAG] }, message: { type: string }, rule: { type: integer } }
     MandateIn:
       type: object
-      required: [cardRef, limitMinor, maxPerOrderMinor, minYieldPct, validityDays]
+      required: [cardRef, limitMinor, maxPerOrderMinor, minYieldPct, validityDays, noticeVersion]
       properties:
         cardRef: { type: string, description: "One of the partner's enrolled cards" }
         limitMinor: { type: integer, format: int64, minimum: 100000, maximum: 20000000, description: "The budget, paise" }
         maxPerOrderMinor: { type: integer, format: int64, minimum: 10000, maximum: 2500000 }
         minYieldPct: { type: number, minimum: 2, maximum: 50 }
         validityDays: { type: integer, minimum: 1, maximum: 7 }
+        noticeVersion: { type: string, maxLength: 20, description: "The version of the partner's notice (Partner.notice) the partner read and accepted; any other is refused (422)" }
         customRules: { $ref: "#/components/schemas/CustomTable" }
     StatusIn:
       type: object
@@ -988,10 +989,16 @@ components:
           required: [url, expiresAtMs]
           description: "AWAITING_CARD: the agent PSP's page where the partner approves the standing card mandate with the card's passkey"
           properties: { url: { type: string, format: uri }, expiresAtMs: { type: integer, format: int64 } }
+    PartnerNotice:
+      type: object
+      description: "What buying for others means for the partner and their card (bank terms, bill, tax, repayment, deposit)"
+      required: [version, points]
+      properties: { version: { type: string }, points: { type: array, items: { type: string } } }
     Partner:
       type: object
-      required: [kyc, tier, verifiedDeliveries, mandates, activity]
+      required: [kyc, tier, verifiedDeliveries, mandates, activity, notice]
       properties:
+        notice: { $ref: "#/components/schemas/PartnerNotice" }
         kyc: { $ref: "#/components/schemas/Kyc" }
         nodeRef: { type: integer, description: "The partner's node at the exchange, once it has a mandate" }
         tier: { enum: [COLD_START, ESTABLISHED, ENTERPRISE] }

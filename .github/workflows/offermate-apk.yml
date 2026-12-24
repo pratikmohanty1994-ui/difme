@@ -17,6 +17,8 @@ on:
       api:     { description: "OfferMate API (https)", default: "https://offermate-api.difme.local", type: string }
       idp:     { description: "Sign-in realm (https)", default: "https://id.difme.local/realms/offermate", type: string }
       consent: { description: "Agent PSP consent origin (https)", default: "https://agent-psp.difme.local", type: string }
+      terms:   { description: "Published terms and privacy policy (https)", default: "", type: string }
+      grievance: { description: "Grievance officer: name and email", default: "", type: string }
       ca_b64:  { description: "Base64 of the cluster CA's public certificate (PEM); empty = none", default: "", type: string }
 permissions: { contents: read }
 concurrency: { group: "offermate-apk-${{ github.ref }}", cancel-in-progress: true }
@@ -30,6 +32,8 @@ jobs:
       DIFME_OFFERMATE_API: ${{ inputs.api || 'https://offermate-api.difme.local' }}
       DIFME_OFFERMATE_IDP: ${{ inputs.idp || 'https://id.difme.local/realms/offermate' }}
       DIFME_CONSENT_ORIGIN: ${{ inputs.consent || 'https://agent-psp.difme.local' }}
+      VITE_OFFERMATE_TERMS_URL: ${{ inputs.terms }}
+      VITE_OFFERMATE_GRIEVANCE: ${{ inputs.grievance }}
       CA_B64: ${{ inputs.ca_b64 }}
       CARGO_PROFILE_RELEASE_DEBUG: "0"
     steps:

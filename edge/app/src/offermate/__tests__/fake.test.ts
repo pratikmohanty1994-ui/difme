@@ -2,7 +2,7 @@
 // approval, the address goes nowhere before it, the deal follows the pack's identity, and partners bid only inside
 // their mandates and rules.
 import { describe, expect, it } from "vitest";
-import { AUCTION_MS, AWARD_MS, STEP_MS, sampleApi } from "../fake";
+import { AUCTION_MS, AWARD_MS, PARTNER_NOTICE, STEP_MS, sampleApi } from "../fake";
 import { simulatedDevice } from "../device";
 import { ApiError, type CustomTable, type Run } from "../model";
 import type { OfferMateApi } from "../api";
@@ -86,7 +86,7 @@ describe("the sample service", () => {
     await allow(api);
     const first = await api.ask({ productId: "p1" });
     const route = first.routes.find((x) => x.id === first.recommended)!;
-    expect(route).toMatchObject({ kind: "exchange", offer: { bank: "HDFC Bank" }, payAtMostMinor: 68_874_00 });
+    expect(route).toMatchObject({ kind: "exchange", offer: { bank: "HDFC Bank" }, payAtMostMinor: 67_499_00 });
     expect((await api.choose(first.id, route.id)).state).toBe("AUCTION");
     expect((await api.run(first.id)).state).toBe("AUCTION"); // the window has not closed yet
     c.tick(AUCTION_MS);
@@ -190,7 +190,7 @@ describe("the sample service", () => {
     await api.enrolCard();
     await api.enrolCard();
     const hdfc = (await api.cards()).find((x) => x.bank === "HDFC Bank")!;
-    const terms = { cardRef: hdfc.ref, limitMinor: 3_00_000_00, maxPerOrderMinor: 25_000_00, minYieldPct: 2, validityDays: 7 };
+    const terms = { cardRef: hdfc.ref, limitMinor: 3_00_000_00, maxPerOrderMinor: 25_000_00, minYieldPct: 2, validityDays: 7, noticeVersion: PARTNER_NOTICE.version };
     await expect(api.createMandate(terms)).rejects.toMatchObject({ status: 403 });
     const k = await api.startKyc();
     expect(k.link).toMatch(/^openid4vp:\/\//);
@@ -199,6 +199,7 @@ describe("the sample service", () => {
     await expect(api.kycResult(k.requestId)).rejects.toMatchObject({ status: 404 }); // single use
 
     const skipFlipkart = { fields: [], rules: [{ tests: { merchant: '"flipkart"' }, action: "REJECT" as const, message: "no Flipkart" }], defaultAction: "APPROVE" as const };
+    await expect(api.createMandate({ ...terms, noticeVersion: "old" })).rejects.toMatchObject({ status: 422 });
     const m = await api.createMandate({ ...terms, customRules: skipFlipkart });
     expect(m).toMatchObject({ status: "AWAITING_CARD", depositMinor: 15_000_00, budgetLeftMinor: 3_00_000_00, cardApproval: { url: "sample:card-mandate" } });
     // The agent asked for the card mandate; only the partner approves it, and nothing else may happen until then.

@@ -9,13 +9,13 @@ import java.util.Locale;
 /**
  * The shopper's side of FR-01's money (verticals/fr01-buy/vertical.yaml; the app's money.ts): A = P − d, B = A + Y + F,
  * S = P − B. OfferMate's fee F is 10 % of the discount, at least ₹49, and the agent caps the partners' yield so the
- * shopper keeps at least a quarter of the pool d − F. The discount is expressed to the exchange in basis points and
+ * shopper keeps at least half of the whole discount d. The discount is expressed to the exchange in basis points and
  * the exchange rounds it back to paise; the route is priced on that rounded discount, so "you pay at most" holds.
  */
 public final class Pricing {
     public static final int FEE_PCT = 10;
     public static final long FEE_MIN_MINOR = 4_900;
-    public static final int MIN_SAVE_SHARE_PCT = 25;
+    public static final int MIN_SAVE_SHARE_PCT = 50;
 
     private Pricing() {}
 
@@ -44,7 +44,7 @@ public final class Pricing {
         return best;
     }
 
-    /** The exchange route's numbers, or null when the fee leaves nothing to share. */
+    /** The exchange route's numbers, or null when the fee and the shopper's half leave partners nothing. */
     public record Bounds(int discountBps, long discountMinor, long feeMinor, long maxYieldMinor, long payAtMostMinor, long saveAtLeastMinor) {}
 
     public static Bounds bounds(Offer o, long listMinor) {
@@ -56,7 +56,7 @@ public final class Pricing {
         long f = fee(exchanged);
         long pool = exchanged - f;
         if (pool <= 1) return null;
-        long keep = Math.ceilDiv(pool * MIN_SAVE_SHARE_PCT, 100);
+        long keep = Math.ceilDiv(exchanged * MIN_SAVE_SHARE_PCT, 100);
         long maxYield = Math.min(pool - keep, pool - 1);               // the exchange's own room is d·P − F − 1
         if (maxYield <= 0) return null;
         return new Bounds(bps, exchanged, f, maxYield, listMinor - exchanged + maxYield + f, exchanged - maxYield - f);

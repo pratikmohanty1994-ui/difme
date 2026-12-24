@@ -204,6 +204,6 @@ const STATUS: Record<Mandate["status"], [string, string]> = {
     </template>
 
     <p v-if="app.catalog.value?.sample" class="om-sample">Sample: the orders your agent wins here are simulated. No money moves.</p>
-    <MandateSheet v-if="making" @close="making = false" @created="created" />
+    <MandateSheet v-if="making && partner" :notice="partner.notice" @close="making = false" @created="created" />
   </main>
 </template>

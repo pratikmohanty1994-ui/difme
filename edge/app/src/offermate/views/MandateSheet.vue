@@ -5,18 +5,20 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import { Plus, Trash2 } from "@lucide/vue";
 import { startCardEnrolment, useAction, useApp } from "../context";
-import type { CardRef, CustomAction, Mandate, RuleCheck, RuleOrder } from "../model";
+import type { CardRef, CustomAction, Mandate, PartnerNotice, RuleCheck, RuleOrder } from "../model";
 import { parseRupees, rupees } from "../money";
 import { KEYS, sentence, toTable, type Condition, type Op } from "../rules";
 import Sheet from "../ui/Sheet.vue";
 
+const props = defineProps<{ notice: PartnerNotice }>();
 const emit = defineEmits<{ close: []; created: [m: Mandate] }>();
 const app = useApp();
 const { busy, error, run } = useAction();
 
 const DEPOSIT_PCT = 5;
 // The pack's mandate rules (FR-01): at least 2 % yield, 1 to 7 days, at most ₹25,000 an order.
-const YIELDS = [2, 3, 5, 8];
+// A 10 % offer leaves partners at most about 4.4 % (the shopper keeps half of it, OfferMate a tenth).
+const YIELDS = [2, 3, 4];
 const DAYS = [1, 3, 7];
 const MAX_PER_ORDER_MINOR = 25_000_00;
 const OPS: Op[] = ["<", "<=", ">", ">=", "="];
@@ -31,13 +33,14 @@ const days = ref(7);
 const conds = ref<Condition[]>([]);
 const otherwise = ref<CustomAction>("APPROVE");
 const check = ref<RuleCheck | null>(null);
+const accepted = ref(false);
 const sample = reactive<RuleOrder>({ amount: 23_999, yieldPct: 2.4, merchant: "flipkart", category: "mobiles", city: "pune" });
 
 const budgetMinor = computed(() => parseRupees(budget.value));
 const perOrderMinor = computed(() => parseRupees(perOrder.value));
 const deposit = computed(() => (budgetMinor.value ? Math.ceil((budgetMinor.value * DEPOSIT_PCT) / 100) : 0));
 const table = computed(() => (conds.value.length ? toTable(conds.value, otherwise.value) : null));
-const ok = computed(() => !!cardRef.value && !!budgetMinor.value && !!perOrderMinor.value && perOrderMinor.value <= budgetMinor.value && perOrderMinor.value <= MAX_PER_ORDER_MINOR && !(table.value && "problems" in table.value));
+const ok = computed(() => accepted.value && !!cardRef.value && !!budgetMinor.value && !!perOrderMinor.value && perOrderMinor.value <= budgetMinor.value && perOrderMinor.value <= MAX_PER_ORDER_MINOR && !(table.value && "problems" in table.value));
 
 async function loadCards() {
   cards.value = await app.api.cards();
@@ -70,7 +73,7 @@ async function preview() {
 async function create() {
   const t = table.value && "table" in table.value ? table.value.table : undefined;
   const m = await run(() => app.api.createMandate({
-    cardRef: cardRef.value!, limitMinor: budgetMinor.value!, maxPerOrderMinor: perOrderMinor.value!, minYieldPct: minYield.value, validityDays: days.value, customRules: t,
+    cardRef: cardRef.value!, limitMinor: budgetMinor.value!, maxPerOrderMinor: perOrderMinor.value!, minYieldPct: minYield.value, validityDays: days.value, noticeVersion: props.notice.version, customRules: t,
   }));
   if (m) emit("created", m);
 }
@@ -150,6 +153,16 @@ async function create() {
         <p v-else-if="check && !check.ok" class="om-error mt-10 mb-0">{{ (check.problems ?? []).join(" ") }}</p>
       </div>
     </template>
+
+    <section class="om-card tint mt-16" aria-label="Before you start">
+      <h3 class="om-h3 mb-8">Before you start</h3>
+      <ul class="om-small m-0">
+        <li v-for="p in notice.points" :key="p" class="mt-6">{{ p }}</li>
+      </ul>
+      <button type="button" class="om-option mt-12" role="checkbox" :aria-checked="accepted" @click="accepted = !accepted">
+        <span class="om-radio" /><span class="u-grow">I've read this and I accept it</span>
+      </button>
+    </section>
 
     <p v-if="error" class="om-error mt-12" role="alert">{{ error }}</p>
     <button class="om-btn mt-16" type="button" :disabled="!ok || busy" @click="create">Start the mandate</button>

@@ -28,7 +28,7 @@ class PricingTest {
         assertEquals(49_979, Pricing.fee(499_793));
     }
 
-    /** For every price the shopper pays less than list, keeps at least a quarter of d − F, and the exchange accepts it. */
+    /** For every price the shopper pays less than list, keeps at least half of d, and the exchange accepts it. */
     @Test
     void theRouteAlwaysSavesTheShopperMoney() {
         for (long list = 99_900; list <= 20_000_000; list += 7_919) {
@@ -40,7 +40,7 @@ class PricingTest {
                 assertTrue(b.discountMinor() <= Pricing.discount(o, list));
                 long pool = b.discountMinor() - b.feeMinor();
                 assertTrue(b.maxYieldMinor() > 0 && b.maxYieldMinor() <= pool - 1, "within the exchange's Y_max");
-                assertTrue(b.saveAtLeastMinor() * 4 >= pool, "keeps a quarter of the pool");
+                assertTrue(b.saveAtLeastMinor() * 2 >= b.discountMinor(), "keeps half of the discount");
                 assertTrue(b.payAtMostMinor() < list);
                 assertEquals(list, b.payAtMostMinor() + b.saveAtLeastMinor());
             }
@@ -50,6 +50,7 @@ class PricingTest {
     @Test
     void aDiscountTooSmallToShareIsNoRoute() {
         assertNull(Pricing.bounds(new Offer("x", "s", "B", 1, 4_000, 0), 400_000));
+        assertNull(Pricing.bounds(new Offer("x", "s", "B", 1, 9_800, 0), 980_000), "₹98 off: ₹49 fee, ₹49 to the shopper");
     }
 
     @Test

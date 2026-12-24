@@ -6,12 +6,14 @@ import { startCardEnrolment, useAction, useApp } from "../context";
 import type { Address, CardRef } from "../model";
 import { rupees } from "../money";
 import AddressForm from "../ui/AddressForm.vue";
+import LegalSheet from "./LegalSheet.vue";
 
 const app = useApp();
 const { error, run } = useAction();
 const addresses = ref<Address[] | null>(null);
 const cards = ref<CardRef[] | null>(null);
 const adding = ref(false);
+const legal = ref(false);
 onMounted(async () => {
   const [a, c] = (await run(() => Promise.all([app.api.addresses(), app.api.cards()]))) ?? [null, null];
   addresses.value = a;
@@ -122,7 +124,9 @@ function added(a: Address) {
       </div>
     </section>
 
-    <button class="om-btn alt om-section" type="button" @click="app.signOut()"><LogOut :size="18" /> Log out</button>
+    <button class="om-btn ghost om-section" type="button" @click="legal = true">Terms, privacy and help</button>
+    <button class="om-btn alt mt-8" type="button" @click="app.signOut()"><LogOut :size="18" /> Log out</button>
     <p class="om-small om-muted om-row u-jcenter gap-6 mt-16"><Info :size="14" /> OfferMate by Kaveq DIFME Solutions · Buy it for Me</p>
+    <LegalSheet v-if="legal" @close="legal = false" />
   </main>
 </template>

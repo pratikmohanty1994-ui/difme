@@ -18,8 +18,8 @@ export function discount(offer: Offer, listMinor: number): number {
 
 /** OfferMate's fee F on an exchange order: 10 % of the discount, at least ₹49 (offermate-svc sets it on the intent). */
 export const FEE_PCT = 10, FEE_MIN_MINOR = 4_900;
-/** The share of the pool (discount less fee) the shopper keeps at least: the agent caps the partners' yield there. */
-export const MIN_SAVE_SHARE_PCT = 25;
+/** The share of the discount the shopper keeps at least: the agent caps the partners' yield there. */
+export const MIN_SAVE_SHARE_PCT = 50;
 
 export function fee(discountMinor: number): number {
   return Math.max(FEE_MIN_MINOR, Math.round((discountMinor * FEE_PCT) / 100));
@@ -29,10 +29,10 @@ export function fee(discountMinor: number): number {
 export function exchangeBounds(offer: Offer, listMinor: number): { discountMinor: number; feeMinor: number; maxYieldMinor: number; payAtMostMinor: number; saveAtLeastMinor: number } | null {
   const d = discount(offer, listMinor);
   const f = fee(d);
-  const pool = d - f;
-  if (pool <= 0) return null;
-  const keep = Math.ceil((pool * MIN_SAVE_SHARE_PCT) / 100);
-  return { discountMinor: d, feeMinor: f, maxYieldMinor: pool - keep, payAtMostMinor: listMinor - keep, saveAtLeastMinor: keep };
+  const keep = Math.ceil((d * MIN_SAVE_SHARE_PCT) / 100);
+  const maxYieldMinor = d - f - keep;
+  if (maxYieldMinor <= 0) return null;
+  return { discountMinor: d, feeMinor: f, maxYieldMinor, payAtMostMinor: listMinor - keep, saveAtLeastMinor: keep };
 }
 
 /** A = P − d, B = A + Y + F, S = P − B (verticals/fr01-buy/vertical.yaml). */

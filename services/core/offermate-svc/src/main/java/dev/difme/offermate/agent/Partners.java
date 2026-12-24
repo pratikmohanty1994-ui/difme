@@ -49,13 +49,22 @@ public final class Partners {
     static final long MAX_PER_ORDER_MINOR = 2_500_000L;     // ₹25,000: the exchange's per-order cap (mandate_validation)
     static final long MAX_LIMIT_MINOR = 20_000_000L;        // ₹2,00,000
     static final int MAX_VALIDITY_DAYS = 7;
+    /** What a partner accepts before each mandate. Change the version with the words, so everyone reads the new ones. */
+    static final Model.PartnerNotice NOTICE = new Model.PartnerNotice("2026-12-24", List.of(
+            "Your bank decides how your card may be used. Many card terms allow personal use only, and some offers exclude buying for others. Your bank may block the card, or take back rewards and discounts.",
+            "The shop's bill is in your name, because your card pays. You may be asked for it if the shopper needs a repair or a return.",
+            "What you earn may be taxable, and tax may be deducted before it is paid to you. Large card spending is reported to the tax department, so keep records of these orders.",
+            "You are repaid only after delivery and the 7-day dispute window. Your card bill may fall due before that, and it stays yours to pay.",
+            "If your card is declined on an order you won, you lose part of your deposit."));
     private static final Set<String> CARD_ENDED = Set.of("CANCELLED", "EXPIRED", "REVOKED", "REJECTED", "EXHAUSTED");
 
     /** What OfferMate keeps of a mandate beside the exchange's record. */
     record Terms(String cardRef, String bank, String network, String last4, long limitMinor, long maxPerOrderMinor, double minYieldPct,
-                 long depositMinor, int validityDays, String cardMandateId, String approvalUrl, long approvalExpiresAtMs) {
+                 long depositMinor, int validityDays, String cardMandateId, String approvalUrl, long approvalExpiresAtMs,
+                 String noticeVersion, long noticeAcceptedAtMs) {
         Terms approved() {
-            return new Terms(cardRef, bank, network, last4, limitMinor, maxPerOrderMinor, minYieldPct, depositMinor, validityDays, cardMandateId, null, 0);
+            return new Terms(cardRef, bank, network, last4, limitMinor, maxPerOrderMinor, minYieldPct, depositMinor, validityDays, cardMandateId, null, 0,
+                    noticeVersion, noticeAcceptedAtMs);
         }
     }
 
@@ -187,7 +196,7 @@ public final class Partners {
         if (id <= 0 || node <= 0) throw new Ports.Unavailable("exchange: no mandate id or node in its answer");
         x.store().setNodeRef(sub, node);
         Terms t = new Terms(card.ref(), card.bank(), card.network(), card.last4(), in.limitMinor(), in.maxPerOrderMinor(), in.minYieldPct(),
-                reg.path("depositMinor").asLong(0), in.validityDays(), null, null, 0);
+                reg.path("depositMinor").asLong(0), in.validityDays(), null, null, 0, in.noticeVersion(), now);
         x.store().insertPartnerMandate(sub, id, x.json(t), "AWAITING_CARD", now);
         // the partner's own agent at the PSP asks for the standing card mandate; on any failure the exchange mandate goes
         JsonNode cm;
@@ -209,7 +218,7 @@ public final class Partners {
             throw new Ports.Unavailable("partner agent: no mandate or consent page in its answer");
         }
         Terms waiting = new Terms(t.cardRef(), t.bank(), t.network(), t.last4(), t.limitMinor(), t.maxPerOrderMinor(), t.minYieldPct(), t.depositMinor(),
-                t.validityDays(), cardMandateId, url, now + CARD_APPROVAL_TTL_MS);
+                t.validityDays(), cardMandateId, url, now + CARD_APPROVAL_TTL_MS, t.noticeVersion(), t.noticeAcceptedAtMs());
         x.store().savePartnerMandate(sub, id, "AWAITING_CARD", x.json(waiting), "AWAITING_CARD", 0, 0);
         event(sub, "Mandate set up for " + Pricing.rupees(in.limitMinor()) + ". Approve it with your " + card.bank() + " card's passkey to start.", null);
         return view(new Store.PartnerMandateRow(id, x.json(waiting), "AWAITING_CARD", 0, 0, now), exchangeMandate(id));
@@ -224,6 +233,7 @@ public final class Partners {
             bad.add("Set a per-order maximum between ₹100 and the smaller of your budget and ₹25,000.");
         if (!(in.minYieldPct() >= 2 && in.minYieldPct() <= 50)) bad.add("Set a minimum yield between 2% and 50%.");
         if (in.validityDays() < 1 || in.validityDays() > MAX_VALIDITY_DAYS) bad.add("A mandate lasts 1 to 7 days; then you approve a new one.");
+        if (!NOTICE.version().equals(in.noticeVersion())) bad.add("Read and accept what buying for others means for you and your card.");
         return bad;
     }
 
@@ -278,7 +288,7 @@ public final class Partners {
             deliveries = s.path("verifiedDeliveries").asInt(0);
         }
         List<Activity> activity = x.store().partnerEvents(sub, 30).stream().map(e -> new Activity(e.at(), e.text(), e.yieldMinor())).toList();
-        return new Partner(new Kyc(kyc, kyc ? KYC_CLAIMS : List.of()), node, tier, reputation, deliveries, mandates, activity);
+        return new Partner(new Kyc(kyc, kyc ? KYC_CLAIMS : List.of()), node, tier, reputation, deliveries, mandates, activity, NOTICE);
     }
 
     /**

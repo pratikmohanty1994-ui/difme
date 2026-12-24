@@ -114,7 +114,7 @@ async function openProof() {
         <button class="om-btn small alt mt-12" type="button" :disabled="busy" @click="deliver">Simulate delivery</button>
       </div>
       <div v-if="exchange && order.state === 'DELIVERED'" class="om-card mt-12">
-        <div class="om-row u-top"><Clock :size="20" class="u-brand" /><span class="om-small">Return window open until <b>{{ until(order.yieldReleaseAtMs!) }}</b>. Then your card is charged and the partner is paid.</span></div>
+        <div class="om-row u-top"><Clock :size="20" class="u-brand" /><span class="om-small">Return window open until <b>{{ until(order.yieldReleaseAtMs!) }}</b>. Then escrow pays the partner.</span></div>
         <button class="om-btn small alt mt-12" type="button" @click="returning = true"><Undo2 :size="16" />Return it</button>
       </div>
 
@@ -132,7 +132,7 @@ async function openProof() {
           <template v-if="order.hold">
             <hr class="om-divider" />
             <div class="om-kv"><span>Held on your card</span><span>{{ rupees(order.hold.heldMinor) }}</span></div>
-            <div class="om-kv"><span>Charged</span><span>{{ rupees(order.hold.releasedMinor) }}</span></div>
+            <div class="om-kv"><span>Paid out of escrow</span><span>{{ rupees(order.hold.releasedMinor) }}</span></div>
             <div v-if="order.hold.refundedMinor" class="om-kv"><span>Refunded</span><span class="good">{{ rupees(order.hold.refundedMinor) }}</span></div>
           </template>
           <template v-if="order.refund">

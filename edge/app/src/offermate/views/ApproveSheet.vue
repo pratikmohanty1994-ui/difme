@@ -4,7 +4,7 @@
 // its TEE (surface_confirm), the service checks it against the allowance as a closed mandate, places the card hold
 // and only then gives the address to the winning partner.
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { Fingerprint, Lock, MapPin, Plus, ShieldCheck } from "@lucide/vue";
+import { Fingerprint, Lock, ReceiptText, MapPin, Plus, ShieldCheck } from "@lucide/vue";
 import { startCardEnrolment, useAction, useApp } from "../context";
 import type { Address, CardRef, Order, Run } from "../model";
 import { rupees } from "../money";
@@ -85,6 +85,7 @@ async function approve() {
       <div class="om-kv total pt-0"><span>{{ exchange ? "Held on your card" : "You pay" }}</span><span>{{ rupees(amount) }}</span></div>
       <div class="om-trust mt-6"><Lock :size="16" />{{ exchange ? "Charged when the shop takes payment, then kept in escrow until delivery and the 7-day dispute window. Released if it isn't bought." : "Paid now with a one-time card credential." }}</div>
       <div v-if="exchange && winner" class="om-trust mt-6"><MapPin :size="16" />Your address goes to partner #{{ winner }} only, and only after you approve.</div>
+      <div v-if="exchange" class="om-trust mt-6"><ReceiptText :size="16" />The shop's bill will be in the partner's name, not yours. That can affect warranty claims and GST credit. Returns go through OfferMate.</div>
       <div class="om-trust mt-6"><ShieldCheck :size="16" />
         <span v-if="allowance && within">Inside your allowance: {{ rupees(allowance.perOrderMaxMinor) }} an order, {{ rupees(monthLeft) }} left this month.</span>
         <span v-else>This is over your agent's allowance. <button class="om-btn ghost small p-0" type="button" @click="app.openAllowance()">Change it</button></span>

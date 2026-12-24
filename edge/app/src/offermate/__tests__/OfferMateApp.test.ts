@@ -77,7 +77,7 @@ describe("OfferMate", () => {
     const thread = body().querySelector("article")!;
     expect(thread.textContent).toContain("Front door");
     expect(thread.textContent).toContain("A partner's HDFC Bank card");
-    expect(thread.textContent).toContain("₹68,874");
+    expect(thread.textContent).toContain("₹67,499");
     await click("Go with this");
     expect(body().textContent).toContain("Partners are bidding");
     t += AUCTION_MS;
@@ -142,6 +142,10 @@ describe("OfferMate", () => {
     expect(sheet().textContent).toContain("Skip when the order amount is above ₹20000");
     await click("Check my rules", sheet());
     expect(sheet().textContent).toContain("Skipped by rule 1");
+    // nothing starts until the partner accepts what can go wrong with their card
+    expect(button("Start the mandate", sheet()).disabled).toBe(true);
+    expect(sheet().textContent).toContain("Your bank may block the card");
+    await click("I've read this", sheet());
     await click("Start the mandate", sheet());
     expect(body().textContent).toContain("Yield won");
     expect(body().textContent).toContain("Mandate #901");
@@ -164,6 +168,9 @@ describe("OfferMate", () => {
   it("goes back to the welcome screen on log out", async () => {
     await start(sampleApi({ signedIn: { name: "Priya" } }));
     await tab("Account");
+    await click("Terms, privacy and help");
+    expect(sheet().textContent).toContain("The shop's bill is in the partner's name");
+    expect(sheet().textContent).toContain("the grievance contact are not set yet");
     await click("Log out");
     expect(body().textContent).toContain("Bank offers for everyone.");
   });

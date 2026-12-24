@@ -330,6 +330,8 @@ export interface MandateIn {
   maxPerOrderMinor: number;
   minYieldPct: number;
   validityDays: number;
+  /** The version of the partner's notice they accepted; the service refuses any but the current one. */
+  noticeVersion: string;
   customRules?: CustomTable;
 }
 
@@ -354,6 +356,12 @@ export interface Mandate {
   cardApproval?: { url: string; expiresAtMs: number };
 }
 
+/** What buying for others means for the partner and their card; accepted before each mandate. */
+export interface PartnerNotice {
+  version: string;
+  points: string[];
+}
+
 /** The partner's standing at the exchange and what their agent has done. */
 export interface Partner {
   /** Verified by presenting a KYC credential from the wallet (OpenID4VP): adult, a masked UID digest; no Aadhaar. */
@@ -365,6 +373,7 @@ export interface Partner {
   verifiedDeliveries: number;
   mandates: Mandate[];
   activity: { atMs: number; text: string; yieldMinor?: number }[];
+  notice: PartnerNotice;
 }
 
 export interface KycRequest {

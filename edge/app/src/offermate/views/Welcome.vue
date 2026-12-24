@@ -5,6 +5,7 @@ import { computed, nextTick, ref } from "vue";
 import { ArrowRight, BadgeCheck, ChevronLeft, Lock, ShieldCheck, Sparkles } from "@lucide/vue";
 import type { Auth } from "../api";
 import { useAction } from "../context";
+import LegalSheet from "./LegalSheet.vue";
 
 const props = defineProps<{ auth: Auth }>();
 const emit = defineEmits<{ "signed-in": [] }>();
@@ -12,6 +13,7 @@ const emit = defineEmits<{ "signed-in": [] }>();
 const step = ref<"intro" | "phone" | "code">("intro");
 const phone = ref("");
 const code = ref("");
+const legal = ref(false);
 const { busy, error, run } = useAction();
 const codeInput = ref<HTMLInputElement | null>(null);
 const phoneOk = computed(() => /^[6-9]\d{9}$/.test(phone.value));
@@ -71,7 +73,7 @@ function digitsOnly(v: string, n: number) {
       <h1 class="om-h1">Bank offers for everyone.</h1>
       <p class="om-lead">Shop with any bank's card discount, even without that card. Or earn when your card helps someone save.</p>
       <div class="om-stack mb-24">
-        <div class="om-trust"><ShieldCheck :size="18" /> Your money is held in escrow until you confirm delivery</div>
+        <div class="om-trust"><ShieldCheck :size="18" /> Your money stays in escrow until delivery and the 7-day dispute window</div>
         <div class="om-trust"><Lock :size="18" /> We never ask for card numbers or your Aadhaar</div>
       </div>
       <p v-if="error" class="om-error" role="alert">{{ error }}</p>
@@ -79,6 +81,8 @@ function digitsOnly(v: string, n: number) {
         Continue with mobile number <ArrowRight :size="18" />
       </button>
       <p class="om-small om-muted u-center mt-14 mb-0">A Kaveq DIFME Solutions service · Buy it for Me</p>
+      <button class="om-btn ghost small" type="button" @click="legal = true">Terms, privacy and help</button>
+      <LegalSheet v-if="legal" @close="legal = false" />
     </template>
 
     <form v-else-if="step === 'phone'" class="om-page bare pt-40 pb-0" @submit.prevent="sendCode">

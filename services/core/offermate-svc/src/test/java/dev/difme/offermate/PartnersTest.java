@@ -40,8 +40,10 @@ class PartnersTest {
         return s.json(s.get("/cards"), 200).get(0).path("ref").asText();
     }
 
+    private static final String NOTICE = "2026-12-24";
+
     private static Map<String, Object> terms(String card) {
-        return Map.of("cardRef", card, "limitMinor", 5_000_000, "maxPerOrderMinor", 2_000_000, "minYieldPct", 4, "validityDays", 7);
+        return Map.of("cardRef", card, "limitMinor", 5_000_000, "maxPerOrderMinor", 2_000_000, "minYieldPct", 4, "validityDays", 7, "noticeVersion", NOTICE);
     }
 
     @Test
@@ -82,10 +84,20 @@ class PartnersTest {
         String card = card(s);
         s.post("/partner/mandates", terms(card)).then().statusCode(403);          // not verified yet
         verify(s, "digest-of-meera-000003");
-        s.post("/partner/mandates", Map.of("cardRef", "card_x", "limitMinor", 5_000_000, "maxPerOrderMinor", 2_000_000, "minYieldPct", 4, "validityDays", 7))
+        s.post("/partner/mandates", Map.of("cardRef", "card_x", "limitMinor", 5_000_000, "maxPerOrderMinor", 2_000_000, "minYieldPct", 4, "validityDays", 7, "noticeVersion", NOTICE))
                 .then().statusCode(422);
-        s.post("/partner/mandates", Map.of("cardRef", card, "limitMinor", 5_000_000, "maxPerOrderMinor", 2_000_000, "minYieldPct", 4, "validityDays", 30))
+        s.post("/partner/mandates", Map.of("cardRef", card, "limitMinor", 5_000_000, "maxPerOrderMinor", 2_000_000, "minYieldPct", 4, "validityDays", 30, "noticeVersion", NOTICE))
                 .then().statusCode(422);
+
+        // the notice must be accepted, in its current words
+        Map<String, Object> unread = new java.util.HashMap<>(terms(card));
+        unread.remove("noticeVersion");
+        s.post("/partner/mandates", unread).then().statusCode(422);
+        unread.put("noticeVersion", "2020-01-01");
+        s.post("/partner/mandates", unread).then().statusCode(422);
+        JsonNode notice = s.json(s.get("/partner"), 200).path("notice");
+        assertEquals(NOTICE, notice.path("version").asText());
+        assertTrue(notice.path("points").toString().contains("Your bank may block the card"), notice.toString());
 
         JsonNode m = s.json(s.post("/partner/mandates", terms(card)), 201);
         long id = m.path("mandateId").asLong();

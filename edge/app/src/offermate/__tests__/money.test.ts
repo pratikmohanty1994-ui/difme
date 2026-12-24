@@ -13,15 +13,15 @@ describe("offer arithmetic (paise)", () => {
     expect(discount(HDFC, Number.NaN)).toBe(0);
   });
 
-  it("bounds the exchange route: 10% fee (at least ₹49), partners' yield capped so the shopper keeps a quarter of the pool", () => {
+  it("bounds the exchange route: 10% fee (at least ₹49), partners' yield capped so the shopper keeps half of the discount", () => {
     expect(exchangeBounds(HDFC, 69_999_00)).toEqual({
-      discountMinor: 5_000_00, feeMinor: 500_00, maxYieldMinor: 3_375_00, payAtMostMinor: 68_874_00, saveAtLeastMinor: 1_125_00,
+      discountMinor: 5_000_00, feeMinor: 500_00, maxYieldMinor: 2_000_00, payAtMostMinor: 67_499_00, saveAtLeastMinor: 2_500_00,
     });
     const small = exchangeBounds(o("x", 10, 250, 999), 1_899_00)!;
     expect(small.feeMinor).toBe(fee(189_90)); // the minimum fee, ₹49
     expect(fee(189_90)).toBe(49_00);
     expect(small.discountMinor - small.feeMinor - small.maxYieldMinor).toBe(small.saveAtLeastMinor);
-    expect(small.saveAtLeastMinor).toBe(35_23); // ceil(25% of ₹140.90)
+    expect(small.saveAtLeastMinor).toBe(94_95); // half of ₹189.90
   });
 
   it("offers no exchange route when the fee would eat the discount", () => {
