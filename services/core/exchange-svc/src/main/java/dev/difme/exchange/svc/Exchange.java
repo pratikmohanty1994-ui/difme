@@ -10,6 +10,7 @@ import dev.difme.exchange.kernel.CommerceSplit;
 import dev.difme.exchange.kernel.EvidenceChain;
 import dev.difme.exchange.kernel.Reputation;
 import dev.difme.exchange.kernel.Risk;
+import dev.difme.exchange.kernel.Weights;
 import dev.difme.exchange.matching.MatchingEngine;
 import dev.difme.exchange.matching.AeronBridge;
 import dev.difme.exchange.matching.AeronIntake;
@@ -301,8 +302,8 @@ public class Exchange {
         /** Problems in plain words; empty means valid. */
         public List<String> problems() {
             List<String> p = new ArrayList<>();
-            for (double w : new double[] {priceWeight, reputationWeight, latencyWeight}) if (w < 0 || w > 1) { p.add("Each weight must be between 0 and 1."); break; }
-            if (Math.abs(priceWeight + reputationWeight + latencyWeight - 1.0) > 0.001) p.add("The three weights must add up to 1.");
+            for (double w : new double[] {priceWeight, reputationWeight, latencyWeight}) if (!Weights.inRange(w)) { p.add("Each weight must be between 0 and 1."); break; }
+            if (!Weights.sumToOne(priceWeight, reputationWeight, latencyWeight)) p.add("The three weights must add up to 1.");
             if (windowMs < 5 || windowMs > 1000) p.add("The batch window must be 5–1000 ms.");
             if (latencyMaxMs < 1 || latencyMaxMs > 1000) p.add("The latency cap must be 1–1000 ms.");
             if (backups < 0 || backups > 5) p.add("Hot backups must be 0–5.");
