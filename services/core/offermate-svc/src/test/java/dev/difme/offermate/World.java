@@ -491,7 +491,7 @@ public class World {
                 boolean fulfilled = by != 0;
                 long b = result(id).path("award").path("split").path("b").asLong();
                 ObjectNode e = Jose.JSON.createObjectNode().put("auctionId", id).put("merchantId", body.path("merchantId").asText())
-                        .put("boughtBy", by).put("fulfilled", fulfilled).put("slashedMinor", fulfilled ? 0 : 500);
+                        .put("boughtBy", by).put("fulfilled", fulfilled).put("slashedMinor", fulfilled ? 0 : 500).put("compensationMinor", fulfilled ? 0 : 400);
                 e.putArray("attempts").addObject().put("partnerId", 7).put("responseCode", fulfilled ? "00" : "51").put("outcome", "X").put("slashMinor", 0);
                 e.set("escrow", hold(b, fulfilled ? "HELD" : "REFUNDED"));
                 return e;

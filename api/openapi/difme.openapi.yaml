@@ -1051,7 +1051,8 @@ components:
         merchantId: { type: string }
         boughtBy: { type: integer, format: int64, description: "-1 when no partner could buy" }
         fulfilled: { type: boolean }
-        slashedMinor: { type: integer, format: int64 }
+        slashedMinor: { type: integer, format: int64, description: What the partners that declined owe }
+        compensationMinor: { type: integer, format: int64, description: "Paid to the buyer out of their deposits when nobody could buy; with a purchase the backup that bought is paid instead (0 here)" }
         attempts:
           type: array
           items:

@@ -215,7 +215,8 @@ class ExchangeResourceTest {
         exchange.rails().checkout.limit(node, 1);                           // the card can't cover A = 1,600,000, and no backup
         given().contentType(ContentType.JSON).body("{\"merchantId\": \"m-1\"}")
                 .post("/v1/exchange/auctions/" + auction.get() + "/execute").then().statusCode(200)
-                .body("fulfilled", equalTo(false)).body("slashedMinor", equalTo(48_000));      // 1,600,000 × 2 % × 1.5
+                .body("fulfilled", equalTo(false)).body("slashedMinor", equalTo(48_000))       // 1,600,000 × 2 % × 1.5
+                .body("compensationMinor", equalTo(48_000));                                   // nobody bought: the buyer is paid it
         expectDeposit(mandateId, "HELD", 1_452_000, 48_000);
         exchange.returnDeposits(now);
         exchange.returnDeposits(now);
@@ -223,6 +224,32 @@ class ExchangeResourceTest {
         var hold = exchange.rails().escrow.get("deposit-" + mandateId);
         org.junit.jupiter.api.Assertions.assertEquals(1_452_000, hold.refundedMinor());
         org.junit.jupiter.api.Assertions.assertEquals(48_000, hold.releasedMinor());
+    }
+
+    /** FR-15: what the declined winner loses goes to the backup that bought at the winner's price, not to the exchange. */
+    @Test
+    void theBackupThatBuysIsPaidTheWinnersSlash() throws InterruptedException {
+        long[] mandates = new long[2];
+        int[] nodes = new int[2];
+        long id = given().contentType(ContentType.JSON).body("{\"riskScore\": 900, \"offerSanctioned\": true, \"listMinor\": 2000000, \"discountBps\": 2000,"
+                + " \"feeMinor\": 10000, \"maxPriceMinor\": 1900000}").post("/v1/exchange/fr01-buy/intents").then().statusCode(202).extract().jsonPath().getLong("auctionId");
+        for (int i = 0; i < 2; i++) {
+            mandates[i] = given().contentType(ContentType.JSON).body(mandate(1_500_000, 5).replace("bp-7", "bp-slash-" + i))
+                    .post("/v1/exchange/fr01-buy/mandates").then().statusCode(201).extract().jsonPath().getLong("mandateId");
+            nodes[i] = mandateNow(mandates[i]).getInt("nodeRef");
+        }
+        for (int i = 0; i < 2; i++) {
+            expect(place(id, bid(nodes[i], 80_000 + 40_000 * i, 90, 5_000, 0).replace("\"flow\"", "\"mandateId\": " + mandates[i] + ", \"flow\"")), 202, null);
+        }
+        long deadline = System.currentTimeMillis() + 10_000;
+        while (System.currentTimeMillis() < deadline && given().get("/v1/exchange/auctions/" + id).jsonPath().get("award") == null) Thread.sleep(20);
+        exchange.rails().checkout.limit(nodes[0], 1);
+        given().contentType(ContentType.JSON).body("{\"merchantId\": \"m-1\"}").post("/v1/exchange/auctions/" + id + "/execute").then().statusCode(200)
+                .body("boughtBy", equalTo(nodes[1])).body("slashedMinor", equalTo(38_400)).body("compensationMinor", equalTo(0));     // 1,600,000 × 2 % × 1.2
+        expectDeposit(mandates[0], "HELD", 1_461_600, 38_400);
+        expectDeposit(mandates[1], "HELD", 1_500_000, 0);
+        given().get("/v1/exchange/auctions/" + id + "/evidence").then().statusCode(200)
+                .body("artifacts.payload.paidTo", hasItem("partner-" + nodes[1]));
     }
 
     /** A bid answers with the mandate it names, so nobody bids on another partner's deposit. */

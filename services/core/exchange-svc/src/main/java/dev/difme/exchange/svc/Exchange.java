@@ -81,10 +81,11 @@ public class Exchange {
      * pending capture (ADR-018, owner 2026-12-05), the winner and hot backups tried in rank order (silent failover, FR-15
      * slashing). Nothing is paid out yet: the card is captured once the merchant dispute window after delivery has closed,
      * and only then are principal A and fee F released (yield Y after the return window). With nobody able to buy, or the
-     * buyer's card declining the hold, the hold is voided and B refunded.
+     * buyer's card declining the hold, the hold is voided and B refunded. compensationMinor is what the buyer is paid out of
+     * the slashed deposits then.
      */
     public record Execution(long auctionId, String merchantId, long boughtBy, boolean fulfilled, List<Failover.Attempt> attempts,
-                            long slashedMinor, EscrowPort.Hold escrow) {}
+                            long slashedMinor, long compensationMinor, EscrowPort.Hold escrow) {}
 
     /** What a partner who buys in person answered: an ISO 8583 field 39 code ("00" bought) and the store's order number. */
     public record Answer(String responseCode, String reference) {}
@@ -1368,15 +1369,21 @@ public class Exchange {
         return back;
     }
 
-    /** Takes the slashes of an execution from the deposits of the partners who owe them (FR-15). */
-    private void collectSlashes(long auctionId, List<Failover.Attempt> attempts) {
+    /**
+     * Pays the slashes of an execution (FR-15) from the deposits of the partners who owe them to whoever lost by it: the
+     * backup that bought instead, at the winner's price, or the buyer when nobody could buy. The exchange keeps none, so
+     * it never gains by a decline. Answers what was paid.
+     */
+    private long paySlashes(long auctionId, Failover.Result f) {
         AwaitingPurchase a = awaitingPurchase.get(auctionId);
-        for (Failover.Attempt at : attempts) {
+        String payee = f.fulfilled() ? "partner-" + f.winner() : "buyer-" + auctionId;
+        long paid = 0;
+        for (Failover.Attempt at : f.attempts()) {
             if (at.slashMinor() <= 0) continue;
             Long mandateId = a == null ? null : a.mandates().get((int) at.partnerId());
             long taken = 0;
             try {
-                if (mandateId != null) taken = deposits.slash(mandateId, auctionId, at.slashMinor());
+                if (mandateId != null) taken = deposits.slash(mandateId, auctionId, payee, at.slashMinor());
             } catch (RuntimeException e) {
                 LOG.errorf("slash of partner %d for auction %d not taken from its deposit: %s", at.partnerId(), auctionId, e.toString());
             }
@@ -1385,9 +1392,12 @@ public class Exchange {
             p.put("code", at.responseCode());
             p.put("owed", at.slashMinor());
             p.put("taken", taken);
+            p.put("paidTo", payee);
             p.put("currency", "INR");
             evidence(auctionId, "slash from deposit", p);
+            paid += taken;
         }
+        return paid;
     }
 
     private void purchased(long auctionId) {
@@ -1594,7 +1604,7 @@ public class Exchange {
                 && rails.cardHolds.get(cardHoldId(auctionId)).authorised()) {
             presented(auctionId, System.currentTimeMillis());
             synchronized (executions) {
-                e = new Execution(e.auctionId(), e.merchantId(), e.boughtBy(), true, e.attempts(), e.slashedMinor(),
+                e = new Execution(e.auctionId(), e.merchantId(), e.boughtBy(), true, e.attempts(), e.slashedMinor(), e.compensationMinor(),
                         rails.escrow.get("auction-" + auctionId));
                 executions.put(auctionId, e);
                 saveAuction(auctionId);
@@ -1632,7 +1642,7 @@ public class Exchange {
                     }
                     metrics.counter("difme_exchange_executions_total", "pack", r.pack(), "fulfilled", "card-declined").increment();
                     purchased(auctionId);
-                    Execution e = new Execution(auctionId, merchantId, 0, false, List.of(), 0, refunded);
+                    Execution e = new Execution(auctionId, merchantId, 0, false, List.of(), 0, 0, refunded);
                     executions.put(auctionId, e);
                     saveAuction(auctionId);
                     return e;
@@ -1657,7 +1667,7 @@ public class Exchange {
                     learn(r.pack(), at.partnerId(), 0, s.a(), Reputation.PRIOR_UNVERIFIED);
                 }
             }
-            collectSlashes(auctionId, f.attempts());
+            long paid = paySlashes(auctionId, f);
             purchased(auctionId);
             // Bought: nothing is paid out before the dispute window closes (escrowPass). Nobody could buy: release the card.
             if (!f.fulfilled()) rails.cardHolds.voidHold(cardHoldId(auctionId), "no partner could buy");
@@ -1673,7 +1683,7 @@ public class Exchange {
                 }
             }
             metrics.counter("difme_exchange_executions_total", "pack", r.pack(), "fulfilled", f.fulfilled() ? "yes" : "no").increment();
-            Execution e = new Execution(auctionId, merchantId, f.winner(), f.fulfilled(), f.attempts(), f.totalSlashMinor(), hold);
+            Execution e = new Execution(auctionId, merchantId, f.winner(), f.fulfilled(), f.attempts(), f.totalSlashMinor(), f.fulfilled() ? 0 : paid, hold);
             executions.put(auctionId, e);
             saveAuction(auctionId);
             return e;
@@ -2327,6 +2337,7 @@ public class Exchange {
             row.put("boughtBy", e.boughtBy());
             row.put("failovers", Math.max(0, e.attempts().size() - 1));
             row.put("slashedMinor", e.slashedMinor());
+            row.put("compensationMinor", e.compensationMinor());
         }
         if (f != null && f.verified()) { row.put("yieldReleaseAtMs", f.yieldReleaseAtMs()); row.put("payoutAtMs", f.payoutAtMs()); }
         var card = rails.cardHolds.get(cardHoldId(id));

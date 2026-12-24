@@ -192,7 +192,8 @@ async function openProof() {
               <span v-if="a.responseCode !== '00' && order.slashedMinor" class="om-pill bad">Lost {{ rupees(order.slashedMinor) }}</span>
               <span v-else-if="order.boughtBy === a.nodeRef" class="om-pill good">Bought</span>
             </div>
-            <p v-if="declined.length" class="om-hint m-0">A declined partner loses part of its deposit; you lose nothing and the next partner buys it.</p>
+            <p v-if="order.compensationMinor" class="om-hint m-0">None of them bought it, so {{ rupees(order.compensationMinor) }} from their deposits goes to you.</p>
+            <p v-else-if="declined.length" class="om-hint m-0">A declined partner loses part of its deposit to the partner who buys it instead. You lose nothing.</p>
           </template>
           <hr class="om-divider" />
           <div class="om-small"><b>Deliver to</b> {{ order.deliverTo.name }}, {{ order.deliverTo.city }} {{ order.deliverTo.pincode }}</div>

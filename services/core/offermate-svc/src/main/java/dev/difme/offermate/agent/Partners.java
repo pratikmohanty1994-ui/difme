@@ -50,13 +50,13 @@ public final class Partners {
     static final long MAX_LIMIT_MINOR = 20_000_000L;        // ₹2,00,000
     static final int MAX_VALIDITY_DAYS = 7;
     /** What a partner accepts before each mandate. Change the version with the words, so everyone reads the new ones. */
-    static final Model.PartnerNotice NOTICE = new Model.PartnerNotice("2026-12-24.5", List.of(
+    static final Model.PartnerNotice NOTICE = new Model.PartnerNotice("2026-12-24.6", List.of(
             "Your bank decides how your card may be used. Many card terms allow personal use only, and some offers exclude buying for others. Your bank may block the card, or take back rewards and discounts.",
             "The shop's bill is in your name, because your card pays. You may be asked for it if the shopper needs a repair or a return.",
             "What you earn may be taxable, and tax may be deducted before it is paid to you. Large card spending is reported to the tax department, so keep records of these orders.",
             "You are repaid only after delivery and the 7-day dispute window. If the shopper asks to return it, you wait up to 14 more days for the shop to confirm. If they prove they sent it back and the shop still says nothing, we may refund them; you then claim your money back from the shop or your bank. Your card bill may fall due before that, and it stays yours to pay.",
             "Some stores only take a payment from the cardholder in person. You then get 30 minutes to start the order on your own phone, see the shopper's name, address and phone number for that order only, and confirm the payment to your bank yourself. Use them for nothing else.",
-            "If your card is declined on an order you won, or you don't buy one you were asked to, you lose part of your deposit. The rest comes back when your card budget has ended and none of your orders is waiting."));
+            "If your card is declined on an order you won, or you don't buy one you were asked to, part of your deposit goes to the partner who buys it instead, or to the shopper if nobody does. The rest comes back when your card budget has ended and none of your orders is waiting."));
     private static final Set<String> CARD_ENDED = Set.of("CANCELLED", "EXPIRED", "REVOKED", "REJECTED", "EXHAUSTED");
 
     /** What OfferMate keeps of a mandate beside the exchange's record. */

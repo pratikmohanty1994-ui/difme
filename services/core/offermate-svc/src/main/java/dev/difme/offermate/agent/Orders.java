@@ -827,7 +827,10 @@ public final class Orders {
         o.slashedMinor = e.path("slashedMinor").asLong();
         o.hold = hold(e.path("escrow"), o.hold);
         if (!e.path("fulfilled").asBoolean(false)) {
-            fail(row, o, w, o.attempts.isEmpty() ? "Your card declined the hold, so nothing was bought." : "No partner could buy it, so your card hold was released.");
+            long due = e.path("compensationMinor").asLong();
+            if (due > 0) o.compensationMinor = due;
+            fail(row, o, w, o.attempts.isEmpty() ? "Your card declined the hold, so nothing was bought."
+                    : "No partner could buy it, so your card hold was released." + (due > 0 ? " You are paid " + Pricing.rupees(due) + " from their deposits." : ""));
             return;
         }
         o.boughtBy = e.path("boughtBy").asLong();

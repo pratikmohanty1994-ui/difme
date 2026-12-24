@@ -63,7 +63,7 @@ async function pass(reason: DeclineReason) {
 
     <div v-if="!passing" class="mt-12"><button class="om-link" type="button" @click="passing = true">I can't buy this</button></div>
     <div v-else class="om-stack gap-8 mt-12">
-      <span class="om-small om-muted">Another partner is asked. You lose part of your deposit, unless the store changed the order.</span>
+      <span class="om-small om-muted">Another partner is asked. Part of your deposit goes to them, or to the shopper if nobody buys, unless the store changed the order.</span>
       <button v-for="[code, text] in REASONS" :key="code" class="om-btn small alt" type="button" :disabled="busy" @click="pass(code)">{{ text }}</button>
     </div>
   </div>

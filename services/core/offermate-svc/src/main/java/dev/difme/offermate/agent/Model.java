@@ -213,6 +213,8 @@ public final class Model {
         public Long boughtBy;
         public List<Attempt> attempts = new ArrayList<>();
         public long slashedMinor;
+        /** What the shopper is paid out of the partners' deposits when none of them bought it. */
+        public Long compensationMinor;
         public Hold hold;
         public DeliverTo deliverTo;
         public Long yieldReleaseAtMs;

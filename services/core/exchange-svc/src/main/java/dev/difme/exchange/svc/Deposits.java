@@ -59,12 +59,12 @@ final class Deposits {
         return keep(new Deposit(mandateId, nodeRef, Math.max(0, amountMinor), 0, 0, false), h);
     }
 
-    /** Pays a slash for one auction out of the deposit, as far as it goes; answers what was taken. */
-    synchronized long slash(long mandateId, long auctionId, long owedMinor) {
+    /** Pays a slash for one auction out of the deposit to {@code payee}, as far as it goes; answers what was paid. */
+    synchronized long slash(long mandateId, long auctionId, String payee, long owedMinor) {
         Deposit d = byMandate.get(mandateId);
         long taken = d == null ? 0 : Math.min(owedMinor, d.leftMinor());
         if (taken <= 0) return 0;
-        EscrowPort.Hold h = escrow.get().release(holdId(mandateId), "slash-" + auctionId, "exchange", taken);
+        EscrowPort.Hold h = escrow.get().release(holdId(mandateId), "slash-" + auctionId, payee, taken);
         keep(new Deposit(mandateId, d.nodeRef(), d.heldMinor(), d.slashedMinor() + taken, 0, false), h);
         return taken;
     }

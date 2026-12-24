@@ -1181,6 +1181,7 @@ components:
         boughtBy: { type: integer, format: int64, description: The winning partner's node }
         attempts: { type: array, items: { $ref: "#/components/schemas/Attempt" } }
         slashedMinor: { $ref: "#/components/schemas/Minor" }
+        compensationMinor: { type: integer, format: int64, minimum: 1, description: "FAILED: what the shopper is paid out of the partners' deposits, because none of them bought it" }
         hold: { $ref: "#/components/schemas/Hold" }
         deliverTo:
           type: object

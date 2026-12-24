@@ -3123,6 +3123,8 @@ request, so an agent that asks each time is not agentic. This is ADR-027's open 
     partner answers for (FR-15) is paid from it and noted in the evidence, owed and taken. What is left goes back when the
     mandate has ended and no order it won waits to be bought (24 hours at most). A mandate bids only for its own partner,
     and a partner counts once in an auction, by its best bid: it can't be its own backup, or be slashed twice.
+    What a partner loses goes to whoever lost by it, never to the exchange, which must not gain by a decline: to the backup
+    that bought instead, at a price it did not bid, or to the shopper when nobody could buy. The evidence names the payee.
 13. **A return the store never confirms is settled by a person (2026-12-24).** While a return is open the shopper can say it
     was sent back, with the courier and tracking number. It then no longer lapses, and the money stays in escrow until the
     store's credit note arrives or the operator decides in the console (name and reason recorded; the shopper sees the
@@ -3226,7 +3228,7 @@ What public reports on shopping agents say, and what follows here:
   against the store or its bank is made outside the platform.
   A price is watched in the operator's catalogue, not at the store itself.
 - The partner's deposit is in the exchange's escrow (decision 12), which is simulated: no licensed payment aggregator
-  collects it from the partner's bank account yet, and a slash is kept by the exchange, not yet paid to whoever lost by it.
+  collects it from the partner's bank account yet, or pays a slash out to the shopper's.
 - The partner agents are kept in the database `partneragent` (2026-12-24), their keys only as their security module sealed
   them. The agent PSP is a simulator and forgets at a restart; a partner that enrols again then gets a new agent and
   approves a new mandate.

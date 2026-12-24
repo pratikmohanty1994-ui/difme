@@ -271,6 +271,7 @@ class BudgetTest {
         world.fulfilled = false;
         orders.carry(oid);
         assertEquals("FAILED", s(b, "/orders/" + oid).path("state").asText());
+        assertEquals(400, s(b, "/orders/" + oid).path("compensationMinor").asLong(), "paid out of the partners' deposits");
         assertEquals("CANCELLED", world.confirmed.get(world.holdCredentials.get(oid).path("credentialRef").asText()));
         assertEquals("CANCELLED", world.cardMandates.get(mdt).path("status").asText());
         assertTrue(world.releases.contains(oid + ":payment_failed"), "and the allowance has its amount back");

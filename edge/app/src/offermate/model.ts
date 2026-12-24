@@ -332,6 +332,8 @@ export interface Order {
   boughtBy?: number;
   attempts: Attempt[];
   slashedMinor: number;
+  /** What the shopper is paid out of the partners' deposits when none of them bought it. */
+  compensationMinor?: number;
   hold?: Hold;
   deliverTo: { name: string; city: string; pincode: string };
   yieldReleaseAtMs?: number;
