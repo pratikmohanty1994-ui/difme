@@ -129,11 +129,11 @@ if at := says("Search for Products"):
     sh("input", "keyevent", "KEYCODE_ENTER")
     time.sleep(10)
     snap("search")
-    if price := next((at for said, _, at in screen() if re.match(r"₹\s?\d", said) and 500 < at[1] < 2000), None):
-        sh("input", "tap", *map(str, price))
-        time.sleep(12)
-        snap("product-in-store")
-        shown = says("Buy it for me") is not None
+    w, h = map(int, re.findall(r"\d+", sh("wm", "size"))[:2])
+    sh("input", "tap", str(w * 73 // 100), str(h * 70 // 100))   # a product's picture in the results
+    time.sleep(15)
+    snap("product-in-store")
+    shown = says("Buy it for me") is not None
 if shown:
     tap("Buy it for me")
     find("What your agents can take off")
