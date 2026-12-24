@@ -38,6 +38,8 @@ spec:
             - { name: PARTNER_AGENT_TOKEN, valueFrom: { secretKeyRef: { name: offermate-svc, key: partner-agent-token } } }
             # affiliate networks' postback keys (network=key,…), when the operator has agreements (ADR-046)
             - { name: AFFILIATE_POSTBACK_KEYS, valueFrom: { secretKeyRef: { name: offermate-svc, key: affiliate-postback-keys, optional: true } } }
+            # how each network words its reports (JSON, not a secret); see application.properties
+            - { name: AFFILIATE_NETWORKS, valueFrom: { configMapKeyRef: { name: offermate-affiliate-networks, key: networks.json, optional: true } } }
           ports: [{ name: http, containerPort: 8097 }]
           readinessProbe: { httpGet: { path: /q/health/ready, port: 8097 }, periodSeconds: 10 }
           livenessProbe: { httpGet: { path: /q/health/live, port: 8097 }, periodSeconds: 20, failureThreshold: 6 }

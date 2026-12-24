@@ -3174,9 +3174,16 @@ another person.
 is given, the app's "Buy it at …" and its list of visits. `ReferralsTest` covers tracking, forged and repeated reports, and an
 agreement that ends between an approval and the payment.
 
-**Open.** No real network or store has been connected: each needs the operator's account, its link format and its key. Networks
-name their parameters differently, so their postback URL is set up with ours (`click`, `order`, `status`, `sale`,
-`commission`); one that signs its reports needs a small adapter. A key sent in the URL ends up in the access logs, so a
-bearer header is better where the network allows it. If the store's own app opens instead of the browser, tracking depends on
+**Amended 2026-12-24: signed reports, each network's own words, statements.**
+6. **A network is configuration** (`Networks`, `AFFILIATE_NETWORKS`): the names of its parameters, of its statement's columns
+   and of its states. A profile that is incomplete or has no key stops the service at start.
+7. **Reports can be signed:** an HMAC-SHA256 with the network's key over the query as sent. Then the key never travels, so it
+   is in no URL and no access log, and a key sent in place of a signature is refused. A replay changes nothing.
+8. **The operator can load a network's statement** (CSV, `POST /v1/operator/offermate/referrals/{network}/statement`): for
+   networks that send no reports, and to find what a report missed. It lists the lines that don't agree. No money moves.
+
+**Open.** No real network or store has been connected: each needs the operator's account, its link format and its key. A
+network that signs in another way than decision 7 needs a small addition. Where a network can neither sign nor send a header,
+its key is in the URL and so in the access logs. If the store's own app opens instead of the browser, tracking depends on
 the store. Sharing commission with shoppers (cashback) is not built: it needs the programme's consent, payouts and tax rules.
 Consumer-protection wording for the disclosure needs a lawyer's look.

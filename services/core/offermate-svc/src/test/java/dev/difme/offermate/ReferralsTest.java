@@ -137,6 +137,79 @@ class ReferralsTest {
         now.accept("REJECTED");
     }
 
+    /** A made-up network, as its servers behave: it takes the shopper's click and reports in its own words, signed. */
+    private static String signed(String query) throws Exception {
+        javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+        mac.init(new javax.crypto.spec.SecretKeySpec("test-signing-key-01234567890".getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+        return query + "&sig=" + java.util.HexFormat.of().formatHex(mac.doFinal(query.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    private static io.restassured.response.Response signnet(String query) {
+        return given().urlEncodingEnabled(false).get("/v1/referrals/signnet/postback?" + query);
+    }
+
+    private String signnetClick(Shopper s) throws Exception {
+        ObjectNode c = (ObjectNode) Jose.JSON.readTree(before);
+        for (JsonNode x : c.path("stores")) if ("flipkart".equals(x.path("id").asText()))
+            ((ObjectNode) x).putObject("affiliate").put("network", "signnet").put("publisherId", "p").put("link", "https://go.signnet.example/d?sub={click}&to={url}").put("agentOrders", false);
+        put(c.toString()).then().statusCode(200);
+        return visit(s);
+    }
+
+    @Test
+    void aNetworkThatSignsReportsInItsOwnWordsAndItsKeyNeverTravels() throws Exception {
+        String click = signnetClick(new Shopper()), txn = "T%2F" + click.substring(0, 8);
+        String q = "subid=" + click + "&txn=" + txn + "&state=Validated&amount=1499.50&payout=74.97&extra=a%20b";
+        assertEquals("CONFIRMED", signnet(signed(q)).jsonPath().getString("state"));
+        String ok = signed(q);
+        signnet(ok.replace("payout=74.97", "payout=974.97")).then().statusCode(401);
+        signnet(q).then().statusCode(401);
+        signnet(q + "&key=test-signing-key-01234567890").then().statusCode(401);
+        given().header("Authorization", "Bearer test-signing-key-01234567890").urlEncodingEnabled(false).get("/v1/referrals/signnet/postback?" + q).then().statusCode(401);
+        signnet(ok + "&payout=1").then().statusCode(422);                                     // which one was signed?
+        signnet(signed(q.replace("Validated", "maybe"))).then().statusCode(422);
+    }
+
+    @Test
+    void theOperatorLoadsAStatementAndSeesWhatDoesNotAgree() throws Exception {
+        Shopper s = new Shopper();
+        String a = signnetClick(s), b = visit(s), n = a.substring(0, 6);
+        String csv = "\uFEFFOrder ID,subid,state,amount,payout,Store\r\n"
+                + "A" + n + "," + a + ",validated,\"₹ 1,499.50\",74.97,\"Flip, kart\"\r\n"
+                + "B" + n + "," + b + ",rejected,500,0,x\n"
+                + "C1," + "0".repeat(32) + ",pending,10,1,x\n"
+                + "D1," + a + ",odd,10,1,x\n\n";
+        JsonNode r = Jose.JSON.readTree(load("signnet", csv).then().statusCode(200).extract().asString());
+        assertEquals("{\"recorded\":2,\"notOurs\":1}", "{\"recorded\":" + r.path("recorded") + ",\"notOurs\":" + r.path("notOurs") + "}");
+        assertEquals(1, r.path("problems").size());
+        assertEquals(4, r.path("problems").path(0).path("line").asInt());
+        JsonNode again = Jose.JSON.readTree(load("signnet", csv.replace("rejected,500", "validated,500")).then().statusCode(200).extract().asString());
+        assertEquals(1, again.path("recorded").asInt());
+        assertTrue(again.path("problems").path(0).path("problem").asText().contains("already REJECTED"), again.toString());
+        assertEquals(java.util.List.of("CONFIRMED", "REJECTED"), s.json(s.get("/referrals"), 200).findValues("state").stream().map(JsonNode::asText).sorted().toList());
+
+        load("nobody", csv).then().statusCode(404);
+        load("signnet", "").then().statusCode(422);
+        load("signnet", "Order ID,subid\n").then().statusCode(422);
+        load("signnet", "\"open").then().statusCode(422);
+        given().contentType("text/csv").body(csv).post("/v1/operator/offermate/referrals/signnet/statement").then().statusCode(401);
+    }
+
+    private static io.restassured.response.Response load(String network, String csv) {
+        return given().header("X-Difme-Operator", "ops-1").contentType("text/csv; charset=UTF-8").body(csv.getBytes(StandardCharsets.UTF_8)).post("/v1/operator/offermate/referrals/" + network + "/statement");
+    }
+
+    @Test
+    void aNetworkThatIsNotFullyDescribedStopsTheService() {
+        String key = "net=0123456789012345678901234";
+        for (String bad : new String[] {"{", "{\"other\":{}}", "{\"net\":{\"parms\":{}}}", "{\"net\":{\"params\":{\"click\":\"order\"}}}", "{\"net\":{\"params\":{\"clik\":\"x\"}}}",
+                "{\"net\":{\"statuses\":{\"ok\":\"paid\"}}}", "{\"net\":{\"signature\":\"click\"}}"})
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> new dev.difme.offermate.agent.Networks(key, bad), bad);
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> new dev.difme.offermate.agent.Networks("net=short", ""));
+        var one = new dev.difme.offermate.agent.Networks(key, "");
+        assertEquals(422, org.junit.jupiter.api.Assertions.assertThrows(dev.difme.offermate.agent.Problem.class, () -> one.postback("net", "click=%zz", null)).status);
+    }
+
     @Test
     void theAgentsOwnCheckoutTellsTheStoreOnlyWhenTheAgreementCoversIt() throws Exception {
         for (boolean covered : new boolean[] {false, true}) {

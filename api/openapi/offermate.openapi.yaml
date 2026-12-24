@@ -609,6 +609,39 @@ paths:
                     commissionMinor: { $ref: "#/components/schemas/Minor" }
         "401": { $ref: "#/components/responses/Problem" }
 
+  /v1/operator/offermate/referrals/{network}/statement:
+    post:
+      tags: [operator]
+      operationId: loadReferralStatement
+      description: >-
+        Loads a network's statement (its CSV file with a heading, columns named as in the network's profile): records what
+        no postback reported, and lists what doesn't agree. The rules are those of a postback; loading it twice changes nothing.
+      parameters:
+        - { $ref: "#/components/parameters/Operator" }
+        - { name: network, in: path, required: true, schema: { type: string, pattern: "^[a-z0-9-]{2,24}$" } }
+      requestBody: { required: true, content: { text/csv: { schema: { type: string } } } }
+      responses:
+        "200":
+          description: What the file added and what to look at
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [recorded, notOurs, problems]
+                properties:
+                  recorded: { type: integer, description: Orders that are now as the statement says }
+                  notOurs: { type: integer, description: Clicks that were not sent from here }
+                  problems:
+                    type: array
+                    items:
+                      type: object
+                      required: [line, order, problem]
+                      properties: { line: { type: integer }, order: { type: [string, "null"] }, problem: { type: string } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+
   /v1/referrals/{network}/postback:
     get:
       tags: [operator]
@@ -616,7 +649,9 @@ paths:
       description: >-
         An affiliate network reports an order for a click id it was given, server to server. Networks call a URL with the
         values filled in, so it is a GET. Repeating a report changes nothing; a confirmed order may still be rejected, a
-        rejected one stays so. No money moves on a report.
+        rejected one stays so. No money moves on a report. The parameters are named as below unless the operator gave the
+        network a profile with its own names; a network that signs adds an HMAC-SHA256 (hex) with its key over the rest of
+        the query as sent, and then no key is accepted in its place.
       security: []
       parameters:
         - { name: network, in: path, required: true, schema: { type: string, pattern: "^[a-z0-9-]{2,24}$" } }

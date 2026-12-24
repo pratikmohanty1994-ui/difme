@@ -7,10 +7,8 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.util.HashMap;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.LongSupplier;
@@ -28,9 +26,7 @@ public final class Referrals {
     private static final Pattern ORDER = Pattern.compile("^[A-Za-z0-9._:/-]{1,64}$");
     private static final Pattern CLICK = Pattern.compile("^[0-9a-f]{32}$");
     private static final Pattern AMOUNT = Pattern.compile("^[0-9]{1,8}(\\.[0-9]{1,4})?$");
-    private static final Map<String, String> STATES = Map.of("pending", "PENDING", "tracked", "PENDING", "approved", "CONFIRMED", "confirmed", "CONFIRMED",
-            "rejected", "REJECTED", "cancelled", "REJECTED", "canceled", "REJECTED");
-    private static final int MIN_KEY = 24;
+    private static final int MAX_LINES = 5_000;
 
     public record OpenIn(String productId, String url) {}
 
@@ -39,27 +35,14 @@ public final class Referrals {
 
     private final Store store;
     private final Catalogue catalogue;
-    private final Map<String, byte[]> keys;
+    private final Networks networks;
     private final LongSupplier clock;
 
-    /** {@code keys}: "network=key,…", each network's own postback key (at least 24 characters). */
-    public Referrals(Store store, Catalogue catalogue, String keys, LongSupplier clock) {
+    public Referrals(Store store, Catalogue catalogue, Networks networks, LongSupplier clock) {
         this.store = store;
         this.catalogue = catalogue;
-        this.keys = keys(keys);
+        this.networks = networks;
         this.clock = clock;
-    }
-
-    static Map<String, byte[]> keys(String s) {
-        Map<String, byte[]> out = new HashMap<>();
-        for (String part : s.split(",")) {
-            if (part.isBlank()) continue;
-            int eq = part.indexOf('=');
-            String key = eq < 0 ? "" : part.substring(eq + 1).strip();
-            if (eq < 1 || key.length() < MIN_KEY) throw new IllegalArgumentException("difme.offermate.postback-keys: network=key, a key of at least " + MIN_KEY + " characters");
-            out.put(part.substring(0, eq).strip(), key.getBytes(StandardCharsets.UTF_8));
-        }
-        return Map.copyOf(out);
     }
 
     /** The shopper buys at the store by themselves: the product's page there, tracked when the store pays for it. */
@@ -90,17 +73,46 @@ public final class Referrals {
         return store.referralTotals();
     }
 
-    /** A network's report about one order. Repeating it changes nothing; a rejected order stays rejected. */
-    public String report(String network, String key, String click, String order, String status, String sale, String commission) {
-        byte[] want = keys.get(network);
-        if (want == null || key == null || !MessageDigest.isEqual(want, key.getBytes(StandardCharsets.UTF_8))) throw new Problem(401, "Unknown network or key.");
-        String state = status == null ? null : STATES.get(status.toLowerCase(Locale.ROOT));
-        if (click == null || !CLICK.matcher(click).matches() || order == null || !ORDER.matcher(order).matches() || state == null)
+    /** A network's own postback about one order. Repeating it changes nothing; a rejected order stays rejected. */
+    public String postback(String network, String query, String bearer) {
+        return record(network, networks.postback(network, query, bearer))
+                .orElseThrow(() -> new Problem(404, "No visit with that click id came from here to this network."));
+    }
+
+    public record Line(int line, String order, String problem) {}
+
+    /** {@code recorded}: orders now as the statement says; {@code notOurs}: clicks that weren't sent from here. */
+    public record Reconciled(int recorded, int notOurs, List<Line> problems) {}
+
+    /**
+     * The operator loads a network's statement: it records what no postback told us (or for a network that sends none), and
+     * points out what doesn't agree. The rules are those of a postback, so loading a file twice changes nothing.
+     */
+    public Reconciled statement(String network, String csv) {
+        List<Networks.Report> lines = networks.statement(network, csv);
+        if (lines.size() > MAX_LINES) throw new Problem(422, "At most " + MAX_LINES + " lines at a time.");
+        int recorded = 0, notOurs = 0;
+        List<Line> problems = new ArrayList<>();
+        for (int i = 0; i < lines.size(); i++) {
+            Networks.Report r = lines.get(i);
+            try {
+                Optional<String> now = record(network, r);
+                if (now.isEmpty()) notOurs++;
+                else if (now.get().equals(r.state())) recorded++;
+                else problems.add(new Line(i + 1, r.order(), "The statement says " + r.state() + ", but this order is already " + now.get() + "."));
+            } catch (Problem e) {
+                problems.add(new Line(i + 1, null, e.getMessage()));
+            }
+        }
+        return new Reconciled(recorded, notOurs, problems);
+    }
+
+    private Optional<String> record(String network, Networks.Report r) {
+        if (r.click() == null || !CLICK.matcher(r.click()).matches() || r.order() == null || !ORDER.matcher(r.order()).matches() || r.state() == null)
             throw new Problem(422, "click, order and status (pending, approved or rejected) are required.");
-        long saleMinor = minor(sale), commissionMinor = minor(commission);
+        long saleMinor = minor(r.sale()), commissionMinor = minor(r.commission());
         if (commissionMinor > saleMinor) throw new Problem(422, "The commission is more than the sale.");
-        Optional<String> now = store.reportConversion(new Conversion(network, order, click, state, saleMinor, commissionMinor), clock.getAsLong());
-        return now.orElseThrow(() -> new Problem(404, "No visit with that click id came from here to this network."));
+        return store.reportConversion(new Conversion(network, r.order(), r.click(), r.state(), saleMinor, commissionMinor), clock.getAsLong());
     }
 
     private static long minor(String rupees) {

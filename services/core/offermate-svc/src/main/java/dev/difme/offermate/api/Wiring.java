@@ -5,6 +5,7 @@ import dev.difme.offermate.agent.Catalogue;
 import dev.difme.offermate.agent.Context;
 import dev.difme.offermate.agent.Orders;
 import dev.difme.offermate.agent.Partners;
+import dev.difme.offermate.agent.Networks;
 import dev.difme.offermate.agent.People;
 import dev.difme.offermate.agent.Referrals;
 import dev.difme.offermate.agent.Runs;
@@ -52,6 +53,7 @@ public class Wiring {
     @ConfigProperty(name = "difme.offermate.status-size") int statusSize;
     @ConfigProperty(name = "difme.offermate.agent-workload") String agentWorkload;
     @ConfigProperty(name = "difme.offermate.postback-keys") Optional<String> postbackKeys;
+    @ConfigProperty(name = "difme.offermate.postback-networks") Optional<String> postbackNetworks;
     @ConfigProperty(name = "difme.offermate.dev-cluster") boolean devCluster;
 
     @Produces
@@ -176,7 +178,7 @@ public class Wiring {
     @Produces
     @Singleton
     Referrals referrals(Store store, Catalogue catalogue, LongSupplier clock) {
-        return new Referrals(store, catalogue, postbackKeys.orElse(""), clock);
+        return new Referrals(store, catalogue, new Networks(postbackKeys.orElse(""), postbackNetworks.orElse("")), clock);
     }
 
     @Produces

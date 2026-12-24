@@ -4,10 +4,13 @@ import dev.difme.offermate.agent.Catalogue;
 import dev.difme.offermate.agent.Problem;
 import dev.difme.offermate.agent.Referrals;
 import jakarta.inject.Inject;
+import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.HeaderParam;
+import jakarta.ws.rs.POST;
 import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
+import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
@@ -57,6 +60,19 @@ public class OperatorResource {
         return Api.read(() -> {
             operator(operator);
             return referrals.totals();
+        });
+    }
+
+    /** Loads a network's statement (its CSV file): what it adds, what isn't ours, and what doesn't agree. */
+    @POST
+    @Path("/referrals/{network}/statement")
+    @Consumes("text/csv")
+    public Response statement(@HeaderParam(OPERATOR) String operator, @PathParam("network") String network, String csv) {
+        return Api.read(() -> {
+            String who = operator(operator);
+            var r = referrals.statement(network, csv == null ? "" : csv);
+            LOG.infof("statement of %s loaded by %s: %d recorded, %d not ours, %d to look at", network, who, r.recorded(), r.notOurs(), r.problems().size());
+            return r;
         });
     }
 
