@@ -33,7 +33,7 @@
   if (!product && (!ld || /[?&](q|query|k)=/.test(location.search))) return out({ step: 'browsing' });
 
   /* the biggest price a person sees near the top: not struck through */
-  var best = null, seen = {}, els = document.querySelectorAll('span,div,p,h1,h2,h3,h4,strong,b,td');
+  var best = null, els = document.querySelectorAll('span,div,p,h1,h2,h3,h4,strong,b,td');
   for (var j = 0; j < els.length && j < 6000; j++) {
     var el = els[j], s = el.childElementCount > 3 ? '' : clean(el.textContent);
     if (s.length > 14 || !/^(₹|rs\.?)\s?\d[\d,]*(\.\d{1,2})?\/?-?$/i.test(s)) continue;
@@ -43,7 +43,6 @@
     for (var q = el, k = 0; q && k < 3 && !struck; q = q.parentElement, k++) struck = /line-through/.test(getComputedStyle(q).textDecorationLine) || /^(del|s|strike)$/i.test(q.tagName);
     if (struck) continue;
     var size = parseFloat(st.fontSize), v = num(s);
-    if (v) seen[v] = true;
     if (v && (!best || size > best.size + 0.5)) best = { size: size, price: v };
   }
   var h = document.querySelectorAll('h1'), h1 = '';
@@ -52,9 +51,12 @@
   var low = function (t) { return t.toLowerCase().slice(0, 12); };
   var fresh = ld && ld.title && (!h1 || h1.toLowerCase().indexOf(low(ld.title)) >= 0 || ld.title.toLowerCase().indexOf(low(h1)) >= 0);
   var title = (fresh && ld.title) || h1 || clean(document.title);
-  /* the published price when it is on the screen too, else the biggest one there; sold out has none */
-  var gone = /currently unavailable|out of stock|sold out|notify me/i.test(clean(document.body.innerText).slice(0, 3000));
-  var price = (fresh && ld.price && seen[ld.price] && ld.price) || (best && best.price) || (fresh && !gone && ld.price) || 0;
+  /* the published price when the page shows it too, wherever that is (an advert's price can be bigger), else the biggest
+     one a person sees; sold out has none */
+  var words = clean(document.body.innerText);
+  var gone = /currently unavailable|out of stock|sold out|notify me/i.test(words.slice(0, 3000));
+  var printed = function (n) { return (words.match(/(₹|\brs\.?)\s?\d[\d,]*(\.\d{1,2})?/gi) || []).some(function (m) { return num(m.replace(/^rs\.?/i, '')) === n; }); };
+  var price = (fresh && ld.price && printed(ld.price) && ld.price) || (best && best.price) || (fresh && !gone && ld.price) || 0;
 
   /* the offers printed on the page: the smallest piece of it that names a bank, an amount and a discount */
   var BANK = /\b(sbi|state bank|hdfc|icici|axis|kotak|rbl|hsbc|idfc|indusind|yes bank|federal|au (small|bank)|one ?card|bob ?card|bank of baroda|canara|pnb|american express|amex)\b/i;

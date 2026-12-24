@@ -21,6 +21,7 @@ def sh(*a, check=True):
 def screen():
     """Every node on the screen as (what it says, class, centre)."""
     for _ in range(5):
+        sh("rm", "-f", "/sdcard/ui.xml")       # a page that keeps moving can't be read: not the last one's words again
         sh("uiautomator", "dump", "/sdcard/ui.xml", check=False)
         try:
             root = ET.fromstring(adb("exec-out", "cat", "/sdcard/ui.xml"))
@@ -133,13 +134,13 @@ if at := says("Search for Products"):
     sh("input", "tap", str(w * 73 // 100), str(h * 70 // 100))   # a product's picture in the results
     time.sleep(15)
     snap("product-in-store")
-    shown = says("Buy it for me") is not None
+    sh("input", "tap", str(w * 85 // 100), str(h * 942 // 1000))  # our button; the store's page may move too much to read
+    time.sleep(4)
+    shown = says("What your agents can take off") is not None
 if shown:
-    tap("Buy it for me")
-    find("What your agents can take off")
     snap("product")
+    print("read at the store:", [said for said, _, _ in screen() if said][:24])
     back()
-    print("a product was read at the store")
 else:
     print("::warning::no product was read at the store: see the screenshots")
     tap("Close the store")
