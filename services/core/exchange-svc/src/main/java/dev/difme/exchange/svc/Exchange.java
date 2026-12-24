@@ -198,6 +198,7 @@ public class Exchange {
     private dev.difme.exchange.svc.task.Registries registries;
     private volatile dev.difme.exchange.svc.task.VerifierDispatch verifierDispatch;
     private volatile dev.difme.exchange.svc.task.HoldoutKey holdoutKey;
+    private volatile dev.difme.exchange.svc.task.VerifierKernels verifierKernels;
     private dev.difme.exchange.svc.task.TaskEvents taskEvents;
     @Inject MeterRegistry metrics;
     @Inject dev.difme.exchange.svc.fix.FixCredentials fixCredentials;
@@ -1579,12 +1580,17 @@ public class Exchange {
         });
     }
 
-    /** The TaskSpec job machine (ADR-036). */
+    /** The kernels the verifier node serves, or null without a verifier node. */
+    public dev.difme.exchange.svc.task.VerifierKernels verifierKernels() {
+        return verifierKernels;
+    }
+
     /** The verifier node's holdout key for buyers, or null without a verifier node. */
     public dev.difme.exchange.svc.task.HoldoutKey holdoutKey() {
         return holdoutKey;
     }
 
+    /** The TaskSpec job machine (ADR-036). */
     public dev.difme.exchange.svc.task.TaskMarket tasks() {
         return tasks;
     }
@@ -1613,8 +1619,9 @@ public class Exchange {
         taskIntegrityTms.filter(u -> !u.isBlank()).ifPresentOrElse(
                 u -> tasks.watchAwards(new dev.difme.exchange.svc.task.TazamaIntegrity(u, java.time.InstantSource.system()), taskIntegrityDomain),
                 () -> LOG.info("tasks: no Tazama TMS configured; awards are not scored for agent integrity (difme.tasks.integrity.tms-url)"));
-        verifierDispatch = taskVerifierEnabled
-                ? new dev.difme.exchange.svc.task.VerifierDispatch(tasks, new dev.difme.exchange.svc.task.GrpcVerifierPort(verifierStub)) : null;
+        var node = new dev.difme.exchange.svc.task.GrpcVerifierPort(verifierStub);
+        verifierDispatch = taskVerifierEnabled ? new dev.difme.exchange.svc.task.VerifierDispatch(tasks, node) : null;
+        verifierKernels = taskVerifierEnabled ? new dev.difme.exchange.svc.task.VerifierKernels(node::kernels, System::currentTimeMillis) : null;
         holdoutKey = taskVerifierEnabled ? new dev.difme.exchange.svc.task.HoldoutKey(
                 dev.difme.exchange.svc.task.HoldoutKey.securityModule(taskVerifierModule), taskVerifierHoldoutKey, System::currentTimeMillis) : null;
         java.util.List<dev.difme.exchange.svc.task.TaskEvents.Pending> unsent = new java.util.ArrayList<>();

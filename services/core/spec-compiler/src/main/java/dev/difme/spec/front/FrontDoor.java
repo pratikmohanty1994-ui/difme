@@ -57,7 +57,8 @@ public final class FrontDoor {
         }
     }
 
-    public record Config(String kernelDigest, long maxTtlSeconds) {}
+    /** @param kernels which kernel of the exchange's verifier a draft pins, asked for each one */
+    public record Config(Ports.Kernels kernels, long maxTtlSeconds) {}
 
     private final Packs packs;
     private final Ports.Mandates mandates;
@@ -168,8 +169,9 @@ public final class FrontDoor {
         if (!TASK_ACTION.equals(m.actionSchema()))
             return none("the open mandate does not allow funding tasks on the exchange (its action schema is " + m.actionSchema() + ")",
                     List.of("an open mandate for " + TASK_ACTION));
-        if (cfg.kernelDigest() == null || !cfg.kernelDigest().matches("sha256:[0-9a-f]{64}"))
-            return none("no verifier kernel is pinned for smt-model", List.of("the smt-model kernel digest of the exchange's verifier"));
+        String kernel = cfg.kernels().digest("smt-model");
+        if (kernel == null || !kernel.matches("sha256:[0-9a-f]{64}"))
+            return none("the exchange's verifier has no smt-model kernel", List.of("a verifier on the exchange that serves smt-model"));
         if (providers.serving(1) == 0) return none("no provider on the exchange serves Tier 1 yet", List.of("a registered agent serving Tier 1"));
         long t0 = now.getAsLong();
         if (in.expiresAt() <= t0 || in.expiresAt() > Math.min(m.exp(), t0 + cfg.maxTtlSeconds()))
@@ -203,7 +205,7 @@ public final class FrontDoor {
             return new Decision(f, null, current);
         }
         int resolved = (int) seen.stream().filter(id -> !current.contains(id)).count();
-        Map<String, Object> spec = spec(in, buyer, m, bound, r, resolved);
+        Map<String, Object> spec = spec(in, buyer, m, bound, r, resolved, kernel);
         List<String> errors = schema.apply(spec);
         if (!errors.isEmpty()) throw new IllegalStateException("the draft does not conform to difme.task.spec.v1: " + errors);
         String jcs = Jcs.canonicalize(spec);
@@ -229,10 +231,10 @@ public final class FrontDoor {
         return new Decision(f, null, Set.of());
     }
 
-    private Map<String, Object> spec(Intent in, String buyer, Ports.Mandate m, Template.Bound b, Audit.Report r, int resolved) {
+    private Map<String, Object> spec(Intent in, String buyer, Ports.Mandate m, Template.Bound b, Audit.Report r, int resolved, String kernel) {
         Map<String, Object> verification = new LinkedHashMap<>();
         verification.put("tier", 1);
-        verification.put("kernel_digest", cfg.kernelDigest());
+        verification.put("kernel_digest", kernel);
         verification.put("formal_constraints", r.formalConstraints());
         Map<String, Object> au = new LinkedHashMap<>();
         au.put("translators_agreed", r.translators().size());

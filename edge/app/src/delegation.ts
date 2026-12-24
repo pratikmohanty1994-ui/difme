@@ -49,7 +49,9 @@ export interface TaskView {
   task_id: string;
   state: TaskState;
   spec_digest: string;
+  /** The awarded provider and the fee it bid, from the award on. */
   provider: string | null;
+  fee_minor: number | null;
   max_fee_minor: number;
   collateral_bond_minor: number;
   paid_minor: number;

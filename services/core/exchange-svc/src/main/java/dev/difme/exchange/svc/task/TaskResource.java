@@ -38,6 +38,7 @@ public class TaskResource {
     private static final Map<String, Replay> REPLAYS = new ConcurrentHashMap<>();
 
     @Inject Exchange exchange;
+    @Inject io.micrometer.core.instrument.MeterRegistry metrics;
     @ConfigProperty(name = "difme.tasks.require-identity", defaultValue = "true") boolean requireIdentity;
     @ConfigProperty(name = "difme.tasks.verifier-identity", defaultValue = "spiffe://difme.local/ns/verifier/sa/verifier") String verifierIdentity;
     /** Buyers that act for principals (the bank's facade): they register each principal's own key and draft for it. */
@@ -46,6 +47,12 @@ public class TaskResource {
     @ConfigProperty(name = "difme.tasks.require-agent-card", defaultValue = "true") boolean requireCard;
 
     record Replay(String request, int status, Object entity) {}
+
+    /** Appraising a receipt and moving the money (ADR-037: p99 within 400 ms); refused receipts are not counted. */
+    private io.micrometer.core.instrument.Timer settle() {
+        return io.micrometer.core.instrument.Timer.builder("difme_task_settle")
+                .serviceLevelObjectives(java.time.Duration.ofMillis(100), java.time.Duration.ofMillis(400), java.time.Duration.ofSeconds(2)).register(metrics);
+    }
 
     @POST
     public Response open(@HeaderParam("Idempotency-Key") String key, String body) {
@@ -91,8 +98,7 @@ public class TaskResource {
     @Path("/{id}/principal")
     public Response principalOf(@PathParam("id") String id, @HeaderParam("X-Forwarded-Client-Cert") String xfcc) {
         return run(() -> {
-            Object buyer = tasks().spec(id).get("buyer");
-            if (requireIdentity && !callers(xfcc).contains(String.valueOf(buyer))) throw new TaskMarket.Refused(403, "only the task's buyer may ask");
+            buyerOnly(id, xfcc);
             String p = exchange.taskPrincipal(id);
             if (p == null) throw new TaskMarket.Refused(404, "task " + id + " was signed by its buyer");
             return Response.ok(Map.of("task_id", id, "principal", p)).build();
@@ -107,6 +113,17 @@ public class TaskResource {
             HoldoutKey k = exchange.holdoutKey();
             if (k == null) throw new TaskMarket.Refused(503, "no verifier node is configured");
             return Response.ok(k.get()).header("Cache-Control", "max-age=300").build();
+        });
+    }
+
+    /** The verifier node's kernels: what a TaskSpec may pin (ADR-037); public, so no caller identity is needed. */
+    @GET
+    @Path("/kernels")
+    public Response kernels() {
+        return run(() -> {
+            VerifierKernels k = exchange.verifierKernels();
+            if (k == null) throw new TaskMarket.Refused(503, "no verifier node is configured");
+            return Response.ok(Map.of("kernels", k.get())).build();
         });
     }
 
@@ -141,17 +158,22 @@ public class TaskResource {
         });
     }
 
-    /** Ranks the revealed bids; the best one is awarded (then the buyer funds it). */
+    /** Ranks the revealed bids; the best one is awarded (then the buyer funds it). The buyer calls it: whoever calls ends the reveals. */
     @POST
     @Path("/{id}/award")
-    public Response award(@PathParam("id") String id, @HeaderParam("Idempotency-Key") String key) {
-        return once(key, "award:" + id, "", () -> Response.ok(tasks().award(id)).build());
+    public Response award(@PathParam("id") String id, @HeaderParam("Idempotency-Key") String key, @HeaderParam("X-Forwarded-Client-Cert") String xfcc) {
+        return once(key, "award:" + id, "", () -> {
+            buyerOnly(id, xfcc);
+            return Response.ok(tasks().award(id)).build();
+        });
     }
 
     @POST
     @Path("/{id}/fund")
-    public Response fund(@PathParam("id") String id, @HeaderParam("Idempotency-Key") String key, String body) {
+    public Response fund(@PathParam("id") String id, @HeaderParam("Idempotency-Key") String key,
+                         @HeaderParam("X-Forwarded-Client-Cert") String xfcc, String body) {
         return once(key, "fund:" + id, body, () -> {
+            buyerOnly(id, xfcc);
             JsonNode b = body(body);
             return Response.ok(tasks().fund(id, whole(b, "expected_max_fee_minor"), text(b, "expected_spec_digest"), text(b, "provider"))).build();
         });
@@ -179,7 +201,10 @@ public class TaskResource {
             if (requireIdentity && !callers(xfcc).contains(verifierIdentity))
                 throw new TaskMarket.Refused(403, "receipts are taken only from the verifier's workload");
             JsonNode b = body(body);
-            return Response.ok(tasks().receipt(id, text(b, "receipt_jws"), text(b, "eat"))).build();
+            long from = System.nanoTime();
+            TaskMarket.View v = tasks().receipt(id, text(b, "receipt_jws"), text(b, "eat"));
+            settle().record(System.nanoTime() - from, java.util.concurrent.TimeUnit.NANOSECONDS);
+            return Response.ok(v).build();
         });
     }
 
@@ -236,6 +261,11 @@ public class TaskResource {
         TaskMarket t = exchange.tasks();
         if (t == null) throw new TaskMarket.Refused(503, "the task market is not enabled");
         return t;
+    }
+
+    private void buyerOnly(String id, String xfcc) {
+        Object buyer = tasks().spec(id).get("buyer");
+        if (requireIdentity && !callers(xfcc).contains(String.valueOf(buyer))) throw new TaskMarket.Refused(403, "only the task's buyer may do this");
     }
 
     /** The caller acting as {@code claimed}: with identity required, only its own SPIFFE ID. */

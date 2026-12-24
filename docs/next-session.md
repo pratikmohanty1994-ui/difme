@@ -29,15 +29,15 @@
    (A6), and vc-mandate-svc needs an agent key distinct from the human's in `principals.agent`/`cnf`, for which the
    facade has none yet (a facade key made in the emulated TEE, as offermate-svc's agent key); (2) the escrow account
    starts empty, so a slashed-bond credit waits (row PAYING, retried) until fees have reached it.
-   - B7d `ci/ome-check.py` (fund → bid → submit → receipt with EAT → settle) and D's k6 settle p99 ≤ 400 ms on staged
-     tasks; `ome` profile run.
+   - B7d built 2026-12-24: `ci/ome-check.py` (offer → bid → award → fund → submit → receipt with EAT → settle or slash,
+     and 20 jobs each settled within 400 ms); passed locally. Left: the run `core,security,rails,ome`.
    Earlier text: bank app Ask wired to the front door (`spec-compiler`, now deployed in core-platform: admit the bank app's
-   caller in `spec-compiler-callers`), task status, bids, receipts; `ome` profile run with `ci/ome-check.py`;
-   `SMT_MODEL_KERNEL_DIGEST` from the verifier's Describe RPC.
+   caller in `spec-compiler-callers`), task status, bids, receipts; `ome` profile run with `ci/ome-check.py`.
+   The front door asks the exchange for its verifier's kernels since 2026-12-24 (`GET /v1/tasks/kernels`).
 3. **ADR-040:** C1–C6 built (2026-12-24). Left: the cluster run of `openfinance`, the conformance suite against the
    gateway, an edge route for institutions to the confidential runtime.
    **ADR-036 intake** built (2026-12-24): MCP and A2A at `market.difme.local`; its cluster check is in `openfinance`.
-4. **D:** `ConfidentialEvalProvider` SPI done (e5cbadff, verifier CI green); k6 p99 ≤ 400 ms on task settle is in B7d.
+4. **D:** `ConfidentialEvalProvider` SPI done (e5cbadff, verifier CI green); the 400 ms task settle is measured in `ci/ome-check.py`.
 5. **A2–A7** cluster run of the vc profile with the bank app flows.
 6. ADR-011 (bulk benchmark), 017 (fraud-cep DLQ, streaming), 018 (engine-check), 020
    (service-exchange check): their cluster runs.

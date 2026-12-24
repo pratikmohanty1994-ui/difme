@@ -38,13 +38,18 @@ public final class Ports {
         int serving(int tier);
     }
 
+    public interface Kernels {
+        /** The digest of the exchange's verifier kernel of this name, or null when its verifier has none. */
+        String digest(String name);
+    }
+
     /** A dependency did not answer; the front door says so instead of guessing a route. */
     public static final class Unavailable extends RuntimeException {
         public Unavailable(String m) { super(m); }
     }
 
-    /** Both ports over HTTP, inside the mesh (mTLS and identities are the mesh's). */
-    public static final class Http implements Mandates, Providers {
+    /** The ports over HTTP, inside the mesh (mTLS and identities are the mesh's). */
+    public static final class Http implements Mandates, Providers, Kernels {
         private static final ObjectMapper JSON = new ObjectMapper();
         private final HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
         private final URI vc, exchange;
@@ -74,6 +79,14 @@ public final class Ports {
             JsonNode a = read(r.body(), "exchange-svc");
             if (!a.isArray()) throw new Unavailable("exchange-svc registry: not a list");
             return a.size();
+        }
+
+        @Override
+        public String digest(String name) {
+            HttpResponse<String> r = send(exchange.resolve("/v1/tasks/kernels"), "exchange-svc");
+            if (r.statusCode() != 200) throw new Unavailable("exchange-svc: the verifier's kernels are not known (" + r.statusCode() + ")");
+            for (JsonNode k : read(r.body(), "exchange-svc").path("kernels")) if (name.equals(k.path("name").asText())) return k.path("digest").asText();
+            return null;
         }
 
         private HttpResponse<String> send(URI u, String who) {

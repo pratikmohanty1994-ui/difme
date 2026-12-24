@@ -460,6 +460,22 @@ if [ "$rc" -eq 0 ] && [ "$P" = offermate ] && kubectl -n core-platform get deplo
   [ "${PIPESTATUS[0]}" -eq 0 ] || { rc=1; echo "  offermate: FAILED (gating)"
     for d in offermate-svc spec-compiler hsm-offermate; do kubectl -n core-platform logs deploy/$d --tail=300 2>&1 | grep -E 'ERROR|WARN|Caused by' | tail -6 | sed "s/^/    $d: /" | cut -c1-300; done; }
 fi
+# The task market to its settlement (ADR-036/037, gating): two outside agents deal through the edge, the verifier node
+# judges their work, the exchange pays or slashes on its receipt; needs rails for the card network's agent directory.
+if [ "$rc" -eq 0 ] && [ "$P" = ome ] && kubectl -n verifier get deploy verifier >/dev/null 2>&1; then
+  echo "== ome"
+  if kubectl -n card-network get deploy scheme-sim >/dev/null 2>&1; then
+    kubectl -n core-platform rollout status deploy/exchange-svc --timeout=300s 2>&1 | tail -1
+    kubectl -n verifier rollout status deploy/verifier deploy/hsm-verifier --timeout=300s 2>&1 | tail -2
+    python3 -c "import cryptography" 2>/dev/null || pip install -q --break-system-packages cryptography 2>&1 | tail -1
+    timeout 900 python3 ci/ome-check.py 2>&1 | cut -c1-400
+    [ "${PIPESTATUS[0]}" -eq 0 ] || { rc=1; echo "  ome: FAILED (gating)"
+      for d in verifier/verifier verifier/hsm-verifier core-platform/exchange-svc; do
+        kubectl -n "${d%/*}" logs "deploy/${d#*/}" --tail=300 2>&1 | grep -iE 'ERROR|WARN|Caused by|receipt|panic' | tail -8 | sed "s|^|    ${d#*/}: |" | cut -c1-300; done; }
+  else
+    echo "  ome: skipped (no card network, so no agent directory: the rails profile is not deployed)"
+  fi
+fi
 # Open finance and the commerce engine (ADR-040/043, gating): through the edge as agents, sellers and the bank app. An
 # agent reads a balance and buys at two sellers with one approval on an attested device; needs vc and rails.
 if [ "$rc" -eq 0 ] && [ "$P" = openfinance ] && kubectl -n open-finance get deploy open-finance-gw >/dev/null 2>&1; then

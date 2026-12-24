@@ -74,6 +74,15 @@ public class Wiring {
         return new Ports.Http(URI.create(vcUrl), URI.create(exchangeUrl));
     }
 
+    /** The configured digest, else what the exchange says its verifier serves. */
+    @Produces
+    @ApplicationScoped
+    @DefaultBean
+    Ports.Kernels kernels() {
+        Ports.Kernels asked = new Ports.Http(URI.create(vcUrl), URI.create(exchangeUrl));
+        return kernelDigest.isPresent() ? name -> kernelDigest.get() : asked;
+    }
+
     @Produces
     @ApplicationScoped
     Packs packs() {
@@ -82,10 +91,10 @@ public class Wiring {
 
     @Produces
     @ApplicationScoped
-    FrontDoor frontDoor(Packs packs, Ports.Mandates mandates, Ports.Providers providers, Db db) {
+    FrontDoor frontDoor(Packs packs, Ports.Mandates mandates, Ports.Providers providers, Ports.Kernels kernels, Db db) {
         Solvers solvers = new Solvers(new Solvers.Paths(Path.of(z3), Path.of(cvc5), Path.of(ethos), Path.of(cpc)), Duration.ofSeconds(solverTimeout));
         return new FrontDoor(packs, mandates, providers, new Audit(solvers, new Direct(), new Normal()), new Intents(db), taskSpecSchema(),
-                new FrontDoor.Config(kernelDigest.orElse(null), maxTtl), () -> System.currentTimeMillis() / 1000);
+                new FrontDoor.Config(kernels, maxTtl), () -> System.currentTimeMillis() / 1000);
     }
 
     /** Validation against api/jsonschema/difme.task.spec.v1.json, bundled on the class path; nothing is fetched. */

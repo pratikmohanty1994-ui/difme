@@ -169,18 +169,57 @@ class TaskMarketTest {
         TaskMarket m = market();
         long before = total();
         TaskMarket.View v = submitted(m, 2, null);
-        appraisal = new TaskMarket.Appraisal(true, receipt(v, "affirmed", 70_000L), "affirming");
+        appraisal = new TaskMarket.Appraisal(true, receipt(v, "affirmed", 50_000L), "affirming");
         TaskMarket.View done = m.receipt(v.taskId(), "r.jws", "eat");
         assertEquals(TaskMarket.State.COMPLETED, done.state());
-        assertEquals(70_000, done.paidMinor());
-        assertEquals(30_000, done.refundedMinor());
-        assertEquals(FEE - 70_000, balance.get(BUYER));
-        assertEquals(BOND + 70_000, balance.get(P2), "paid the metered amount, bond back");
+        assertEquals(50_000, done.paidMinor());
+        assertEquals(50_000, done.refundedMinor());
+        assertEquals(FEE - 50_000, balance.get(BUYER));
+        assertEquals(BOND + 50_000, balance.get(P2), "paid the metered amount, bond back");
         assertEquals(0L, balance.get("escrow"));
         assertEquals(before, total(), "EscrowConservation");
         assertEquals(done, m.receipt(v.taskId(), "r.jws", "eat"), "the same receipt again is answered, nothing moves twice");
         assertEquals(List.of(TaskMarket.State.OPEN, TaskMarket.State.FUNDED, TaskMarket.State.SUBMITTED, TaskMarket.State.COMPLETED),
                 events.stream().map(TaskMarket.Transition::to).toList());
+    }
+
+    /** The winner bid 60 000 under a ceiling of 100 000: that is the price, whatever a receipt meters above it. */
+    @Test
+    void theProviderIsPaidWhatItBidNotTheCeiling() throws Exception {
+        TaskMarket m = market();
+        TaskMarket.View v = submitted(m, 21, null);
+        assertEquals(60_000L, v.feeMinor());
+        appraisal = new TaskMarket.Appraisal(true, receipt(v, "affirmed", null), "affirming");
+        TaskMarket.View done = m.receipt(v.taskId(), "r.jws", "eat");
+        assertEquals(60_000, done.paidMinor());
+        assertEquals(FEE - 60_000, done.refundedMinor());
+        assertEquals(FEE - 60_000, balance.get(BUYER));
+        assertEquals(0L, balance.get("escrow"));
+
+        TaskMarket over = market();
+        mandate++;
+        balance.put(BUYER, FEE);
+        balance.put(P2, BOND);
+        TaskMarket.View w = submitted(over, 22, null);
+        appraisal = new TaskMarket.Appraisal(true, receipt(w, "affirmed", 70_000L), "affirming");
+        assertEquals(60_000, over.receipt(w.taskId(), "r2.jws", "eat").paidMinor(), "metered above the bid");
+    }
+
+    @Test
+    void aFreeJobSettlesToo() throws Exception {
+        TaskMarket m = market();
+        TaskMarket.View v = m.open(sign(spec(23, null), buyerKey.getPrivate()));
+        m.commit(v.taskId(), P2, TaskMarket.commitment(0, BOND, "salt-two-0123456789"));
+        now.addAndGet(1_001);
+        m.reveal(v.taskId(), P2, 0, BOND, "salt-two-0123456789");
+        assertEquals(P2, m.award(v.taskId()).provider(), "the buyer learns whom to fund from the award");
+        m.fund(v.taskId(), FEE, v.specDigest(), P2);
+        TaskMarket.View s = m.submit(v.taskId(), P2, ARTIFACT, "oci://x", "nonce-23-0123456789");
+        m.challenged(s.taskId(), CHALLENGE);
+        appraisal = new TaskMarket.Appraisal(true, receipt(s, "affirmed", null), "affirming");
+        TaskMarket.View done = m.receipt(v.taskId(), "r.jws", "eat");
+        assertEquals(List.of(TaskMarket.State.COMPLETED, 0L, FEE), List.of(done.state(), done.paidMinor(), done.refundedMinor()));
+        assertEquals(0L, balance.get("escrow"));
     }
 
     @Test

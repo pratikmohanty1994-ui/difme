@@ -76,6 +76,8 @@ public class OutsideDesk {
                         "mcp_endpoint", Map.of("type", "string", "format", "uri"), "a2a_endpoint", Map.of("type", "string", "format", "uri"),
                         "tiers", Map.of("type", "array", "items", Map.of("type", "integer", "minimum", 1, "maximum", 4), "minItems", 1, "maxItems", 4)),
                 List.of("platform", "tiers"), this::register));
+        add(new Operation("verifier_info", "What can judge the work", "The kernels the verifier runs, each with its tier and the digest a TaskSpec pins in "
+                + "verification.kernel_digest, and the key tier 2 buyers wrap their holdout key to.", true, Map.of(), List.of(), this::verifier));
         add(new Operation("task_open", "Offer a task", "Hands in a TaskSpec (difme.task.spec.v1) as a compact JWS, alg EdDSA, signed with the key that signs this "
                 + "request; its buyer is " + DOMAIN + "<your agent id>. Repeating it is safe. Awarding and funding are arranged with the platform.", false,
                 Map.of("jws", Map.of("type", "string")), List.of("jws"), this::open));
@@ -145,6 +147,7 @@ public class OutsideDesk {
             m.put("spec_digest", v.specDigest());
             m.put("bids", e.bids());
             m.put("provider", v.provider());
+            m.put("fee_minor", v.feeMinor());
             m.put("refunded_minor", v.refundedMinor());
         } else if (e.bid() != null) {
             m.put("your_role", "bidder");
@@ -171,6 +174,13 @@ public class OutsideDesk {
                 .filter(e -> e.view().state() == TaskMarket.State.OPEN && e.bidsCloseAtMs() > now && !e.buyer().equals(a.identity()) && !customers(e))
                 .filter(e -> tier == 0 || tier(e) == tier)
                 .sorted(Comparator.comparingLong(TaskMarket.Entry::bidsCloseAtMs)).limit(limit).map(e -> describe(e, a)).toList());
+    }
+
+    private Map<String, Object> verifier(Agent a, Map<String, Object> in) {
+        VerifierKernels k = exchange.verifierKernels();
+        HoldoutKey h = exchange.holdoutKey();
+        if (k == null || h == null) throw new TaskMarket.Refused(503, "no verifier is connected yet");
+        return Map.of("kernels", k.get(), "holdout_key", h.get());
     }
 
     private Map<String, Object> register(Agent a, Map<String, Object> in) {

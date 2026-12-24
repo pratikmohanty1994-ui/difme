@@ -2265,8 +2265,9 @@ specs/tla/TaskVerificationClearing.tla:
 - *Receipt.* Only through a `ReceiptCheck` that verifies the verifier node's signature and finds its EAT affirming.
   The receipt must name this task, its spec digest, the kernel digest the TaskSpec pins (else 403) and the submitted
   artifact. Each receipt is used once.
-  - Affirmed: hooks may veto; otherwise the provider gets `metered_minor` (at most the ceiling), the rest goes back
-    and the bond returns (COMPLETED).
+  - Affirmed: hooks may veto; otherwise the provider gets the fee it bid, or `metered_minor` when that is
+    lower; the rest goes back and the bond returns (COMPLETED). Until 2026-12-24 a receipt without `metered_minor`
+    paid the ceiling, which no bid could change.
   - Counterexample (a witness digest is required): the fee back and the whole bond to the buyer in one step, with no
     hook asked (REJECTED).
   - Inconclusive: nothing moves.
@@ -2275,7 +2276,8 @@ specs/tla/TaskVerificationClearing.tla:
 - *Expiry.* After `expires_at`, `POST /refund` (anyone) or the expiry timer (`difme.tasks.expiry-tick-ms`) returns
   both legs. No hook is asked.
 - *Who calls.* With `difme.tasks.require-identity` (the default), commit, reveal and submit act as the caller's SPIFFE
-  ID from the mesh's `X-Forwarded-Client-Cert`. Receipts come only from `difme.tasks.verifier-identity`. Every
+  ID from the mesh's `X-Forwarded-Client-Cert`. Award and fund are the task's buyer's alone (2026-12-24), and the award
+  answers the provider and its price, which funding must name. Receipts come only from `difme.tasks.verifier-identity`. Every
   mutating call needs a UUIDv7 `Idempotency-Key`: the same key and body is answered from the first call, a different
   body is a 409.
 - *Hooks here.* `compliance` (deny list `difme.tasks.denied-providers`) and `reputation` (below
@@ -2344,7 +2346,8 @@ implementation of the trait; none is named or bundled.
 `IntakeResource` offers them over MCP (`POST /mcp`) and A2A 1.0 (`POST /a2a/v1`, card at
 `/.well-known/agent-card.json`). At the edge they are `market.difme.local`, on those exact paths and no other
 (`gateway-config/market.yaml`). Contract: `api/openapi/task-market.openapi.yaml`.
-- *Operations.* `task_search`, `task_get`, `agent_register`, `task_open`, `bid_commit`, `bid_reveal`, `work_submit`. Award,
+- *Operations.* `task_search`, `task_get`, `agent_register`, `verifier_info` (the kernels a TaskSpec may pin, and the
+  holdout key), `task_open`, `bid_commit`, `bid_reveal`, `work_submit`. Award,
   fund and refund are not among them: money moves only on calls from inside.
 - *Who calls.* The request must be signed (RFC 9421, Web Bot Auth) by an agent of the card network's registry. The same
   filter as for shopping agents checks it; the signature covers the body and is accepted once. The agent acts in the

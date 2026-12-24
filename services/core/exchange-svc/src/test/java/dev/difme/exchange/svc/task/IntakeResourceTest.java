@@ -162,12 +162,14 @@ class IntakeResourceTest {
         assertTrue(t.path("your_bid").path("won").isNull());
 
         // award and funding are calls from inside; the outside agent sees the result and submits
-        given().header("Idempotency-Key", TaskResourceTest.key()).post("/v1/tasks/" + id + "/award").then().statusCode(200);
+        String maker = TaskResourceTest.xfcc(OutsideDesk.DOMAIN + "maker");
+        given().header("Idempotency-Key", TaskResourceTest.key()).header("X-Forwarded-Client-Cert", maker).post("/v1/tasks/" + id + "/award").then().statusCode(200);
+        assertEquals(60_000, tool("maker", "task_get", Map.of("task_id", id)).path("fee_minor").asInt(), "the buyer sees the price before funding");
         assertTrue(tool("doer", "task_get", Map.of("task_id", id)).path("your_bid").path("won").asBoolean());
         Map<String, Object> work = Map.of("task_id", id, "artifact_digest", TaskMarketTest.ARTIFACT, "artifact_uri", "https://agents.example.org/x", "nonce", "nonce-outside-0123456789");
         assertEquals(409, tool("doer", "work_submit", work).path("refused").asInt(), "not funded yet");
         String digest = tool("maker", "task_get", Map.of("task_id", id)).path("spec_digest").asText();
-        given().contentType(ContentType.JSON).header("Idempotency-Key", TaskResourceTest.key())
+        given().contentType(ContentType.JSON).header("Idempotency-Key", TaskResourceTest.key()).header("X-Forwarded-Client-Cert", maker)
                 .body(Map.of("expected_max_fee_minor", TaskMarketTest.FEE, "expected_spec_digest", digest, "provider", OutsideDesk.DOMAIN + "doer"))
                 .post("/v1/tasks/" + id + "/fund").then().statusCode(200);
         assertEquals("TASK_STATE_WORKING", a2a("maker", "GetTask", Map.of("id", id)).path("result").path("status").path("state").asText());
@@ -187,9 +189,10 @@ class IntakeResourceTest {
     void whoIsAnsweredAtAll() throws Exception {
         // descriptions without a signature
         JsonNode tools = JSON.readTree(send(null, "/mcp", rpc("tools/list", Map.of()), Map.of()).then().statusCode(200).extract().asString()).path("result").path("tools");
-        assertEquals(7, tools.size());
-        given().get("/.well-known/agent-card.json").then().statusCode(200).body("skills.size()", org.hamcrest.Matchers.equalTo(7))
+        assertEquals(8, tools.size());
+        given().get("/.well-known/agent-card.json").then().statusCode(200).body("skills.size()", org.hamcrest.Matchers.equalTo(8))
                 .body("supportedInterfaces[0].protocolVersion", org.hamcrest.Matchers.equalTo("1.0"));
+        assertEquals(503, tool("doer", "verifier_info", Map.of()).path("refused").asInt(), "no verifier in this configuration");
         // nothing else
         assertEquals(401, tool(null, "task_search", Map.of()).path("refused").asInt());
         send(null, "/a2a/v1", rpc("ListTasks", Map.of()), Map.of("A2A-Version", "1.0")).then().statusCode(401);

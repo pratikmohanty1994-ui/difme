@@ -33,8 +33,8 @@ Per-ADR detail: [architecture/adr-status.md](architecture/adr-status.md). Delega
 
 **Open, in order** (details in next-session.md):
 1. `offermate` profile cluster run.
-2. B7 end to end: a real open mandate from the bank app (A6) and a facade agent key in the emulated TEE; then B7d
-   (`ci/ome-check.py`, k6 task-settle p99 ≤ 400 ms) and the `ome` run.
+2. B7 end to end: a real open mandate from the bank app (A6) and a facade agent key in the emulated TEE; then
+   the `ome` run (`ci/ome-check.py`, with the 400 ms task settle, built 2026-12-24).
 3. ADR-040/043: first cluster run of the profile `openfinance`; C2's conformance suite through the verifier.
 4. vc profile run with the bank app flows (A2–A7).
 5. Cluster runs for ADR-002 (regions), 011 (bulk benchmark), 017 (fraud-cep DLQ), 018 (engine check), 020

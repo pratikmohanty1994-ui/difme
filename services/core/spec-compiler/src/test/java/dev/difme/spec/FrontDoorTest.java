@@ -56,7 +56,7 @@ class FrontDoorTest {
             return Optional.ofNullable(mandates.get(id));
         };
         return new FrontDoor(AuditTest.PACKS, m, tier -> providers, new Audit(solvers, new Direct(), new Normal()), new Intents(db),
-                Wiring.taskSpecSchema(), new FrontDoor.Config(kernel, 2_592_000), () -> NOW);
+                Wiring.taskSpecSchema(), new FrontDoor.Config(name -> kernel, 2_592_000), () -> NOW);
     }
 
     @BeforeEach
@@ -104,7 +104,7 @@ class FrontDoorTest {
     @Test
     void no_pinned_kernel_means_no_draft() throws Exception {
         door = door(null, false);
-        assertEquals("no verifier kernel is pinned for smt-model", submit(allocation(20, 1, 60, 20, 100_000, 5_000)).get("reason"));
+        assertEquals("the exchange's verifier has no smt-model kernel", submit(allocation(20, 1, 60, 20, 100_000, 5_000)).get("reason"));
     }
 
     @Test

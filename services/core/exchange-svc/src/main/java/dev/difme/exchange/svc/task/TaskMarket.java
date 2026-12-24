@@ -41,8 +41,8 @@ import org.jboss.logging.Logger;
  *   <li>Receipt: only one the {@link ReceiptCheck} finds signed by a verifier node whose EAT appraises as affirming,
  *       naming this task, its spec digest, the kernel digest the TaskSpec pins and the submitted artifact
  *       (NoSettlementWithoutAffirmedReceipt), and whose EAT nonce is the verifier challenge recorded for the current
- *       run ({@link #challenged}), so a receipt from an earlier run or another task cannot settle this one. Affirmed: hooks may veto; else the provider is paid the metered amount
- *       (at most the ceiling), the rest goes back and the bond returns (COMPLETED). Counterexample: the buyer's fee
+ *       run ({@link #challenged}), so a receipt from an earlier run or another task cannot settle this one. Affirmed: hooks may veto; else the provider is paid the fee it bid, or the
+ *       metered amount when the receipt states a lower one; the rest goes back and the bond returns (COMPLETED). Counterexample: the buyer's fee
  *       comes back and the bond is forfeited to the buyer in the same step, never hookable (REJECTED,
  *       AtomicSlashingOnCounterexample). Inconclusive: nothing moves.
  *   <li>Expiry: after {@code expires_at} anyone may end a job that is not over; both legs go back to their owners.
@@ -111,8 +111,9 @@ public final class TaskMarket {
     public record Transition(String taskId, State from, State to, String buyer, String provider, long paidMinor, long slashedMinor,
                              String receiptId, String hookVeto, long atMs) {}
 
+    /** {@code provider} is the awarded one from the award on, and {@code feeMinor} the fee it bid (null before the award). */
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
-    public record View(String taskId, State state, String specDigest, String provider, long maxFeeMinor, long collateralBondMinor,
+    public record View(String taskId, State state, String specDigest, String provider, Long feeMinor, long maxFeeMinor, long collateralBondMinor,
                        long paidMinor, long refundedMinor, long slashedMinor, long expiresAt, String receiptId, List<String> hookVetoes) {}
 
     /**
@@ -460,15 +461,16 @@ public final class TaskMarket {
         String verdict = str(r, "verdict");
         switch (verdict == null ? "" : verdict) {
             case "affirmed" -> {
-                long metered = r.get("metered_minor") instanceof Number n ? n.longValue() : t.maxFee;
+                long bid = agreedFee(t), metered = r.get("metered_minor") instanceof Number n ? n.longValue() : bid;
                 if (metered < 0 || metered > t.maxFee) throw new Refused(422, "metered_minor must be within 0.." + t.maxFee);
                 if (veto(t, "settle") != null) return "vetoed";
                 if (!receipts.add(rid)) throw new Refused(409, "receipt already used");
-                escrow.release(t.feeHold(), "metered", t.provider, metered);
-                if (t.maxFee > metered) escrow.refund(t.feeHold(), "unspent", t.maxFee - metered);
+                long pay = Math.min(metered, bid);   // never more than the provider bid
+                if (pay > 0) escrow.release(t.feeHold(), "metered", t.provider, pay);
+                if (t.maxFee > pay) escrow.refund(t.feeHold(), "unspent", t.maxFee - pay);
                 if (t.bond > 0) escrow.refund(t.bondHold());   // the bond goes back to the provider
-                t.paid = metered;
-                t.refunded = t.maxFee - metered;
+                t.paid = pay;
+                t.refunded = t.maxFee - pay;
                 t.receiptId = rid;
                 move(t, State.COMPLETED, rid, null);
                 return "accepted";
@@ -600,10 +602,13 @@ public final class TaskMarket {
 
     private View view(Task t) {
         synchronized (t) {
-            return new View(t.id, t.state, t.digest, t.provider, t.maxFee, t.bond, t.paid, t.refunded, t.slashed, t.expiresAt, t.receiptId,
+            return new View(t.id, t.state, t.digest, t.awarded, t.awarded == null ? null : agreedFee(t), t.maxFee, t.bond, t.paid, t.refunded, t.slashed, t.expiresAt, t.receiptId,
                     List.copyOf(t.vetoes));
         }
     }
+
+    /** The awarded provider's revealed fee: the price of the job. */
+    private static long agreedFee(Task t) { return t.bids.get(indexOf(t, t.awarded)).feeMinor(); }
 
     private Task task(String id) {
         Task t = id == null ? null : tasks.get(id);

@@ -145,11 +145,18 @@ class TaskResourceTest {
         given().contentType(ContentType.JSON).header("Idempotency-Key", key()).header("X-Forwarded-Client-Cert", xfcc(PROVIDER))
                 .body(Map.of("provider", PROVIDER, "fee_minor", 50_000, "bond_minor", TaskMarketTest.BOND, "salt", "salt-http-0123456789"))
                 .post("/v1/tasks/" + id + "/bids/reveal").then().statusCode(200);
-        given().header("Idempotency-Key", key()).post("/v1/tasks/" + id + "/award").then().statusCode(200);
-        given().contentType(ContentType.JSON).header("Idempotency-Key", key())
+        // only the buyer ends the reveals and commits its money
+        given().header("Idempotency-Key", key()).post("/v1/tasks/" + id + "/award").then().statusCode(403);
+        given().header("Idempotency-Key", key()).header("X-Forwarded-Client-Cert", xfcc(PROVIDER)).post("/v1/tasks/" + id + "/award").then().statusCode(403);
+        given().header("Idempotency-Key", key()).header("X-Forwarded-Client-Cert", xfcc(TaskMarketTest.BUYER)).post("/v1/tasks/" + id + "/award")
+                .then().statusCode(200).body("provider", equalTo(PROVIDER)).body("fee_minor", equalTo(50_000));
+        given().contentType(ContentType.JSON).header("Idempotency-Key", key()).header("X-Forwarded-Client-Cert", xfcc(PROVIDER))
+                .body(Map.of("expected_max_fee_minor", TaskMarketTest.FEE, "expected_spec_digest", digest, "provider", PROVIDER))
+                .post("/v1/tasks/" + id + "/fund").then().statusCode(403);
+        given().contentType(ContentType.JSON).header("Idempotency-Key", key()).header("X-Forwarded-Client-Cert", xfcc(TaskMarketTest.BUYER))
                 .body(Map.of("expected_max_fee_minor", TaskMarketTest.FEE - 1, "expected_spec_digest", digest, "provider", PROVIDER))
                 .post("/v1/tasks/" + id + "/fund").then().statusCode(409).body("title", containsString("drifted"));
-        given().contentType(ContentType.JSON).header("Idempotency-Key", key())
+        given().contentType(ContentType.JSON).header("Idempotency-Key", key()).header("X-Forwarded-Client-Cert", xfcc(TaskMarketTest.BUYER))
                 .body(Map.of("expected_max_fee_minor", TaskMarketTest.FEE, "expected_spec_digest", digest, "provider", PROVIDER))
                 .post("/v1/tasks/" + id + "/fund").then().statusCode(200).body("state", equalTo("FUNDED"));
         given().contentType(ContentType.JSON).header("Idempotency-Key", key()).header("X-Forwarded-Client-Cert", xfcc(PROVIDER))
@@ -170,6 +177,7 @@ class TaskResourceTest {
         given().contentType(ContentType.JSON).header("Idempotency-Key", key()).header("X-Forwarded-Client-Cert", xfcc(PROVIDER))
                 .body(Map.of("score", 100)).post("/v1/tasks/" + id + "/feedback").then().statusCode(409);
         given().header("Idempotency-Key", key()).post("/v1/tasks/" + id + "/refund").then().statusCode(409).body("title", containsString("expires at"));
+        given().get("/v1/tasks/kernels").then().statusCode(503).body("title", containsString("no verifier"));
         given().get("/v1/tasks/" + TaskMarketTest.uuid7(999_999)).then().statusCode(404);
     }
 }

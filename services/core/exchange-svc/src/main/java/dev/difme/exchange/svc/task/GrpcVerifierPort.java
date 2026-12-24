@@ -40,6 +40,16 @@ public final class GrpcVerifierPort implements VerifierDispatch.Port {
         }
     }
 
+    /** What the node serves ({@code Describe}). */
+    public java.util.List<VerifierKernels.Kernel> kernels() {
+        try {
+            return stub.withDeadlineAfter(5, TimeUnit.SECONDS).describe(dev.difme.grpc.verifier.v1.DescribeRequest.getDefaultInstance()).getKernelsList()
+                    .stream().map(k -> new VerifierKernels.Kernel(k.getName(), k.getTierValue(), k.getDigest())).toList();
+        } catch (StatusRuntimeException e) {
+            throw mapped(e);
+        }
+    }
+
     private static RuntimeException mapped(StatusRuntimeException e) {
         Status s = e.getStatus();
         String why = s.getCode() + (s.getDescription() == null ? "" : ": " + s.getDescription());

@@ -42,6 +42,31 @@ paths:
       responses:
         "200": { description: The key, content: { application/json: { schema: { $ref: "#/components/schemas/HoldoutKey" } } } }
         "503": { $ref: "#/components/responses/Problem" }
+  /v1/tasks/kernels:
+    get:
+      tags: [tasks]
+      operationId: getVerifierKernels
+      description: "The kernels the exchange's verifier node serves (ADR-037). A TaskSpec pins one by its digest."
+      security: [{ oauth2: [tasks:read] }]
+      responses:
+        "200":
+          description: The kernels
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [kernels]
+                properties:
+                  kernels:
+                    type: array
+                    items:
+                      type: object
+                      required: [name, tier, digest]
+                      properties:
+                        name: { type: string }
+                        tier: { type: integer, minimum: 1, maximum: 4 }
+                        digest: { type: string, pattern: "^sha256:[0-9a-f]{64}$" }
+        "503": { $ref: "#/components/responses/Problem" }
   /v1/tasks/principals:
     post:
       tags: [tasks]
@@ -130,17 +155,18 @@ paths:
       tags: [tasks]
       operationId: awardTask
       summary: Rank the revealed bids and award the best
-      description: "The kernel's sealed-bid book ranks fee against the ceiling and reputation; a bid over max_fee_minor or short of collateral_bond_minor never ranks."
+      description: "The kernel's sealed-bid book ranks fee against the ceiling and reputation; a bid over max_fee_minor or short of collateral_bond_minor never ranks. Only the task's buyer, as its workload identity."
       parameters: [{ $ref: "#/components/parameters/TaskId" }, { $ref: "#/components/parameters/IdempotencyKey" }]
       responses:
         "200": { description: Awarded, content: { application/json: { schema: { $ref: "#/components/schemas/TaskView" } } } }
+        "403": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
   /v1/tasks/{taskId}/fund:
     post:
       tags: [tasks]
       operationId: fundTask
       summary: Dual lock; refused if the terms drifted from what the buyer expects
-      description: Both pending legs are created in one ledger batch, or neither (EscrowConservation).
+      description: Both pending legs are created in one ledger batch, or neither (EscrowConservation). Only the task's buyer, as its workload identity.
       parameters: [{ $ref: "#/components/parameters/TaskId" }, { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/TraceParent" }]
       requestBody:
         required: true
@@ -155,6 +181,7 @@ paths:
                 provider: { type: string, description: awarded provider's SPIFFE ID }
       responses:
         "200": { description: Funded, content: { application/json: { schema: { $ref: "#/components/schemas/TaskView" } } } }
+        "403": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
   /v1/tasks/{taskId}/submissions:
     post:
@@ -184,7 +211,7 @@ paths:
       description: |
         Accepted only from the verifier's workload identity, with an EAT the attestation service appraises as affirming
         and a kernel digest equal to the TaskSpec's (NoSettlementWithoutAffirmedReceipt). An affirmed receipt pays
-        metered_minor (≤ max_fee_minor) to the provider and returns the rest; a counterexample refunds the buyer and
+        the provider the fee it bid, or metered_minor when that is lower, and returns the rest; a counterexample refunds the buyer and
         forfeits the bond in one ledger batch (AtomicSlashingOnCounterexample).
       security: [{ oauth2: [tasks:verify] }]
       parameters: [{ $ref: "#/components/parameters/TaskId" }, { $ref: "#/components/parameters/IdempotencyKey" }]
@@ -327,7 +354,8 @@ components:
         task_id: { $ref: "#/components/schemas/Uuid7" }
         state: { enum: [OPEN, FUNDED, SUBMITTED, COMPLETED, REJECTED, EXPIRED] }
         spec_digest: { type: string }
-        provider: { type: string }
+        provider: { type: [string, "null"], description: "the awarded provider, from the award on" }
+        fee_minor: { type: [integer, "null"], minimum: 0, description: "the fee the awarded provider bid: the price of the job, at most max_fee_minor" }
         max_fee_minor: { type: integer, minimum: 0 }
         collateral_bond_minor: { type: integer, minimum: 0 }
         paid_minor: { type: integer, minimum: 0 }

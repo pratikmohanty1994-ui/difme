@@ -156,6 +156,7 @@ const refund = () =>
       <dl class="kv">
         <dt>Task</dt><dd><code>{{ task.task_id }}</code></dd>
         <dt>Provider</dt><dd>{{ task.provider ?? "bids are sealed until the window closes" }}</dd>
+        <dt v-if="task.fee_minor != null">Agreed fee</dt><dd v-if="task.fee_minor != null" class="num" data-test="agreed-fee">{{ money(task.fee_minor) }}</dd>
         <dt>Fee ceiling</dt><dd class="num">{{ money(task.max_fee_minor) }}</dd>
         <dt v-if="task.paid_minor">Paid</dt><dd v-if="task.paid_minor" class="num">{{ money(task.paid_minor) }}</dd>
         <dt v-if="task.refunded_minor">Refunded</dt><dd v-if="task.refunded_minor" class="num">{{ money(task.refunded_minor) }}</dd>

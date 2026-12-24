@@ -82,7 +82,7 @@ def run(check, call, http, network):
     url = ((card.get("supportedInterfaces") or [{}])[0]).get("url")
     check("market: the agent card names the edge's address", s == 200 and url == f"https://{HOST}/a2a/v1", f"{s} {str(card)[:200]}")
     s, r = buyer.send("/mcp", "tools/list", {}, signed=False)
-    check("market: the tools are described without a signature", s == 200 and len((r.get("result") or {}).get("tools") or []) == 7, f"{s} {str(r)[:200]}")
+    check("market: the tools are described without a signature", s == 200 and len((r.get("result") or {}).get("tools") or []) == 8, f"{s} {str(r)[:200]}")
     s = buyer.send("/a2a/v1", "ListTasks", {}, signed=False)[0]
     r = buyer.mcp("task_search", {}, signed=False)
     check("market: nothing else is", s == 401 and r.get("refused") == 401, f"{s} {r}")

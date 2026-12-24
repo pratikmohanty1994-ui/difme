@@ -12,7 +12,7 @@ const UUID7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{
 
 const view = (over: Partial<TaskView> = {}): TaskView => ({
   task_id: TASK, state: "OPEN", spec_digest: "dg", provider: null, max_fee_minor: 500_000, collateral_bond_minor: 10_000,
-  paid_minor: 0, refunded_minor: 0, slashed_minor: 0, expires_at: 2_000_000_000, receipt_id: null, ...over,
+  fee_minor: null, paid_minor: 0, refunded_minor: 0, slashed_minor: 0, expires_at: 2_000_000_000, receipt_id: null, ...over,
 });
 
 const decision: Decision = {
