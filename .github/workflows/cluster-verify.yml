@@ -10,9 +10,9 @@ on:
       profiles: { description: "Profiles after base, in order (comma-separated)", default: "core", type: string }
       runner:   { description: "Runner", default: "ubuntu-24.04", type: choice, options: ["ubuntu-24.04", "ubuntu-24.04-arm"] }
       deadline: { description: "Per-profile convergence deadline (s)", default: "1800", type: string }
-      measure:  { description: "Payment baseline after the profiles: ci/measure.sh args, e.g. '200 60s' (empty = skip)", default: "", type: string }
+      measure:  { description: "Payment baseline after the profiles: ci/measure.sh args, e.g. '200 60s' ('-' = skip)", default: "100 30s", type: string }
       settle:   { description: "Seconds to wait after convergence before the process report (idle I/O measurements; 0 = none)", default: "0", type: string }
-permissions: { contents: read }
+permissions: { contents: read, actions: read }   # actions: the run before, to compare with
 # One cluster at a time, repo-wide: each run holds a 16 GB runner for up to ~3 h, and five in parallel on 2026-11-20
 # preceded GitHub disabling Actions for the account. A newer dispatch waits; GitHub keeps only the latest one pending.
 concurrency: { group: cluster-verify, cancel-in-progress: false }
@@ -79,34 +79,50 @@ jobs:
         run: bash ci/verify-profile.sh base "${{ inputs.deadline }}" 2>&1 | tee -a /tmp/report.txt
       - name: Profiles
         run: |
-          rc=0
+          rc=0; at=base
           for p in $(echo "${{ inputs.profiles }}" | tr ',' ' '); do
             echo "::group::$p"
             PROC_SETTLE="${{ inputs.settle }}" bash ci/verify-profile.sh "$p" "${{ inputs.deadline }}" 2>&1 | tee -a /tmp/report.txt
             r=${PIPESTATUS[0]}; echo "::endgroup::"
             echo "$p: $([ $r -eq 0 ] && echo converged || echo FAILED)" >> /tmp/verdicts.txt
+            # ADR-012: what each service costs at this point, for the comparison below
+            at="$at,$p"; [ $r -eq 0 ] && { python3 ci/footprint.py record "$at" /tmp/footprint.json || true; }
             [ $r -ne 0 ] && { rc=$r; break; }    # later profiles would run on a broken base
           done
           exit $rc
       - name: Payment baseline (ci/measure.sh)
-        if: success() && inputs.measure != ''
+        if: success() && inputs.measure != '' && inputs.measure != '-' && contains(inputs.profiles, 'core')
         run: |
           # k6 runs as an in-cluster Job in "k6", a namespace that the script does not make.
           kubectl create namespace k6 --dry-run=client -o yaml | kubectl apply -f -
           set -o pipefail   # a failed baseline must fail the step, not hide behind tee (2026-11-20)
           bash ci/measure.sh ${{ inputs.measure }} 2>&1 | tee /tmp/measure.txt
+          python3 ci/footprint.py payments /tmp/measure.txt /tmp/footprint.json || echo "::warning::the payment figures could not be read"
+      # ADR-012: every service's memory, start-up time and the payment throughput against the run before
+      - name: Footprint against the run before
+        if: always()
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          set +e; [ -s /tmp/footprint.json ] || exit 0
+          mkdir -p /tmp/before; olds=""
+          for id in $(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=12&name=cluster-report-${{ inputs.runner }}" -q '.artifacts[]|select(.expired|not).id'); do
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > /tmp/before/a.zip && unzip -o -q -j /tmp/before/a.zip footprint.json -d "/tmp/before/$id" 2>/dev/null && olds="$olds /tmp/before/$id/footprint.json"
+          done
+          python3 ci/footprint.py compare /tmp/footprint.json $olds | tee /tmp/footprint.txt
+          exit 0
       - name: Summary
         if: always()
         # Never fails the run (all-profiles run 13, 2026-11-23: every profile converged, then a command in the summary block
         # exited 2 under bash -e, the run turned red and no artifact was copied). Artifacts are copied first.
         run: |
           set +e
-          mkdir -p /tmp/out && cp /tmp/report.txt /tmp/verdicts.txt /tmp/measure.txt /tmp/up-*.log /tmp/out/ 2>/dev/null
+          mkdir -p /tmp/out && cp /tmp/report.txt /tmp/verdicts.txt /tmp/measure.txt /tmp/footprint.json /tmp/footprint.txt /tmp/up-*.log /tmp/out/ 2>/dev/null
           {
             echo "## cluster-verify: ${{ inputs.profiles }} on ${{ inputs.runner }} (${GITHUB_REF_NAME})"
             echo '```'; cat /tmp/verdicts.txt 2>/dev/null; echo '```'
             echo '```'; bash ci/mem-report.sh 15 2>/dev/null; echo '```'
             echo '```'; kubectl -n argocd get applications --no-headers 2>/dev/null; echo '```'
+            if [ -s /tmp/footprint.txt ]; then echo '### footprint against the run before'; echo '```'; grep -v '^::' /tmp/footprint.txt; echo '```'; fi
             # if/fi, not `[ ] && {}`: under bash -e a false test as the group's last command failed the step (2026-11-20).
             if [ -s /tmp/measure.txt ]; then echo '### payment baseline'; echo '```'; cat /tmp/measure.txt; echo '```'; fi
           } >> "$GITHUB_STEP_SUMMARY"
