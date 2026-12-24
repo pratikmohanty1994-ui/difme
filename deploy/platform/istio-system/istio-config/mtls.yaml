@@ -11,7 +11,7 @@ spec:
   targetRefs: [{ kind: Service, group: "", name: quarkus-cmd-svc }]
   action: ALLOW
   rules:
-    - from: [{ source: { principals: ["difme.local/ns/quinn-hub/sa/grpc-bridge", "difme.local/ns/core-platform/sa/saga-orchestrator", "difme.local/ns/core-platform/sa/rehydration-svc"] } }]
+    - from: [{ source: { principals: ["difme.local/ns/quinn-hub/sa/grpc-bridge", "difme.local/ns/core-platform/sa/saga-orchestrator", "difme.local/ns/core-platform/sa/rehydration-svc", "difme.local/ns/streaming/sa/bulk-runner"] } }]
 ---
 # lakehouse is outside the mesh, but its pods that use database-tier/cache-tier join it at pod level for mTLS; they keep
 # accepting plaintext from the rest of lakehouse and from ingress (cluster-verify 2026-11-23).

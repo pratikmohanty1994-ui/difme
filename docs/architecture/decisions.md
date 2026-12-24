@@ -186,6 +186,14 @@ Performance budget (PDF §5.9): each remote's **initial** JS must be ≤ 200 KB 
 
 **Throughput caveat:** writing 33k rows/s *into YugabyteDB* needs a multi-node cluster. The single-node Codespace cluster can't sustain it. The 5-minute target is measured by a CI benchmark on a generated 10M-record file, and the measured figure is published rather than assumed.
 
+**In use (2026-12-24).** Until now only the benchmark ran the job. What was built, and where it differs from the above:
+- **Two people.** One member of the settlements or operations team uploads a file in the back office. It is checked, and nothing is paid until a *different* person releases it; the database refuses anything else. Tokens issued to an agent are refused, on both steps.
+- **One pod per file.** KEDA starts a pod when a file waits and none runs otherwise. The pod runs the Flink job in its own JVM. A `FlinkDeployment` per file would need rights over the cluster's API for the same work.
+- **Payments go through the payment API**, one call per record, not straight into the ledger or Kafka: a record in a file gets the same limits, fraud check and saga as any other payment. The idempotency key comes from the upload and the record, and a reference is reserved before it is sent, so a pod that dies half-way does not pay twice.
+- **Both accounts** must be active and in the file's currency. Account opening fills the account master (`bulk_ref`).
+- **The error file** is safe to open in a spreadsheet: a record that begins like a formula is written as text.
+- A file is one Flink split, so reading it is not parallel. The five-minute target is met all the same.
+
 ## ADR-012 — Efficiency rule and service runtimes (owner-approved 2026-11-17)
 **Rule:** everything must be extremely lightweight (low RAM/CPU/I/O) even with the whole platform running, while keeping maximum throughput and minimum latency. Numbers are measured in CI, not assumed.
 
@@ -221,6 +229,8 @@ PDF §4.5 lists nine overlapping tools. Each capability is covered once:
 | Load / performance (a Job in the cluster, results to VictoriaMetrics) | **k6** | Gatling, Locust |
 | Contract + generated tests from OpenAPI / GraphQL specs | **Schemathesis** | LLM-based test generation (paid API; non-deterministic) |
 | ISO 8583 / financial message simulation | **scheme simulator on moov-io/iso8583** (ADR-022; was jPOS) | MSGSIM / FINSIM |
+**Back office in a browser (2026-12-24).** `backoffice/e2e` opens the built shell and every part of it in Chrome, as each team, before an image is made. The first run found that the back office could not open at all: its start-up called a function the flag library does not have. It also found that one failing part blanked the whole page. Both are fixed. Type checks and unit tests of all parts now run in CI too. Layout is checked by position and overflow; pictures are not compared pixel by pixel, because fonts differ between machines.
+
 Unit tests stay in each stack's native runner (JUnit 5, Vitest, Rust `cargo test`). Fewer tools mean less CI time, fewer images and less RAM (ADR-012).
 
 ## ADR-015 — Remove redundant components (owner-approved 2026-11-17)

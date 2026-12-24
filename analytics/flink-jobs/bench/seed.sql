@@ -4,7 +4,7 @@
 CREATE SCHEMA bulk_ref;
 CREATE TABLE bulk_ref.account (account_id text PRIMARY KEY, currency char(3) NOT NULL, risk_level text NOT NULL);
 CREATE TABLE bulk_ref.account_status (account_id text PRIMARY KEY, status text NOT NULL);
-CREATE TABLE bulk_ref.processed_ref (external_ref text PRIMARY KEY);
+CREATE TABLE bulk_ref.processed_ref (external_ref text PRIMARY KEY, outcome text);
 INSERT INTO bulk_ref.account SELECT 'ACC' || g, 'INR', CASE WHEN g % 10 = 0 THEN 'HIGH' WHEN g % 3 = 0 THEN 'MEDIUM' ELSE 'LOW' END FROM generate_series(0, 99999) g;
 INSERT INTO bulk_ref.account SELECT 'ACC' || g, 'INR', CASE WHEN g % 10 = 0 THEN 'HIGH' WHEN g % 3 = 0 THEN 'MEDIUM' ELSE 'LOW' END FROM generate_series(100000, 199999) g;
 INSERT INTO bulk_ref.account SELECT 'ACC' || g, 'INR', CASE WHEN g % 10 = 0 THEN 'HIGH' WHEN g % 3 = 0 THEN 'MEDIUM' ELSE 'LOW' END FROM generate_series(200000, 299999) g;
@@ -25,5 +25,5 @@ INSERT INTO bulk_ref.account_status SELECT 'ACC' || g, CASE WHEN g % 500 = 0 THE
 INSERT INTO bulk_ref.account_status SELECT 'ACC' || g, CASE WHEN g % 500 = 0 THEN 'FROZEN' ELSE 'ACTIVE' END FROM generate_series(700000, 799999) g;
 INSERT INTO bulk_ref.account_status SELECT 'ACC' || g, CASE WHEN g % 500 = 0 THEN 'FROZEN' ELSE 'ACTIVE' END FROM generate_series(800000, 899999) g;
 INSERT INTO bulk_ref.account_status SELECT 'ACC' || g, CASE WHEN g % 500 = 0 THEN 'FROZEN' ELSE 'ACTIVE' END FROM generate_series(900000, 999999) g;
-INSERT INTO bulk_ref.processed_ref SELECT 'REF' || g FROM generate_series(0, 9999) g;
+INSERT INTO bulk_ref.processed_ref SELECT 'REF' || g, 'ACCEPTED' FROM generate_series(0, 9999) g;
 ANALYZE;

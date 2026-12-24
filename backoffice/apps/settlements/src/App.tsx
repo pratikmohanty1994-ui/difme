@@ -4,6 +4,7 @@ import "./styles.css";
 import { useEffect, useState } from "react";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { api, hasGroup } from "@difme/auth";
+import { Bulk } from "./Bulk";
 import { Collections } from "./Collections";
 import { Reports } from "./Reports";
 import { subscribe } from "./sse";
@@ -53,10 +54,10 @@ function Dashboard() {
 function Screens() {
   const settlements = hasGroup("settlements") || hasGroup("ops");
   const collections = hasGroup("collections") || hasGroup("ops");
-  const [tab, setTab] = useState<"settlements" | "collections" | "reports">(settlements ? "settlements" : "collections");
+  const [tab, setTab] = useState<"settlements" | "bulk" | "collections" | "reports">(settlements ? "settlements" : "collections");
   if (!settlements && !collections) return <p className="text-muted">Not allowed for your groups.</p>;
-  const tabs = [...(settlements ? (["settlements"] as const) : []), ...(collections ? (["collections", "reports"] as const) : [])];
-  const label = { settlements: "Settlements", collections: "Collections", reports: "Portfolio reports" } as const;
+  const tabs = [...(settlements ? (["settlements", "bulk"] as const) : []), ...(collections ? (["collections", "reports"] as const) : [])];
+  const label = { settlements: "Settlements", bulk: "Payment files", collections: "Collections", reports: "Portfolio reports" } as const;
   return (
     <div className="space-y-4">
       {tabs.length > 1 ? (
@@ -64,7 +65,7 @@ function Screens() {
           {tabs.map((t) => <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? "font-semibold" : "text-muted"} onClick={() => setTab(t)}>{label[t]}</button>)}
         </nav>
       ) : null}
-      {settlements && tab === "settlements" ? <Dashboard /> : tab === "reports" && collections ? <Reports /> : <Collections />}
+      {settlements && tab === "settlements" ? <Dashboard /> : settlements && tab === "bulk" ? <Bulk /> : tab === "reports" && collections ? <Reports /> : <Collections />}
     </div>
   );
 }

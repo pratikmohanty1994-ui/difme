@@ -638,6 +638,21 @@ if [ "$P" = security ] && kubectl -n ingress-system get sts warpgate >/dev/null 
   fi
   kill $wpf 2>/dev/null
 fi
+# ADR-011: a bulk payment file, uploaded, checked, released by a second person and paid, through the edge. Counts: a
+# failure fails the profile. Needs the streaming profile (KEDA's scaler, the runner) and the security profile (sign-in).
+if [ "$P" = process ] && kubectl -n streaming get scaledjob bulk-runner >/dev/null 2>&1 && kubectl -n security get deploy,sts -o name 2>/dev/null | grep -q keycloak; then
+  echo "== bulk payment file (ADR-011)"
+  esvc=$(kubectl -n ingress-system get svc -l gateway.envoyproxy.io/owning-gateway-name=difme-edge -o name 2>/dev/null | head -1)
+  kubectl -n ingress-system port-forward "$esvc" 28443:443 >/dev/null 2>&1 & bpf=$!; sleep 3
+  if ! timeout 1000 python3 ci/bulk-check.py --edge 127.0.0.1:28443; then
+    rc=1
+    kubectl -n streaming get scaledjob,job,pod -l app=bulk-runner 2>&1 | cut -c1-200
+    kubectl -n streaming describe scaledjob bulk-runner 2>&1 | sed -n '/Conditions/,$p' | tail -20 | cut -c1-250
+    kubectl -n streaming logs -l app=bulk-runner --tail=60 2>&1 | grep -vE "INFO|DEBUG" | tail -25 | cut -c1-300
+    kubectl -n process logs deploy/process-gateway --tail=200 2>&1 | grep -E "ERROR|WARN|Exception" | tail -8 | cut -c1-300
+  fi
+  kill $bpf 2>/dev/null
+fi
 # ADR-020: the request-for-quotes service exchange (FR-07 run-it-for-me: quotes, award, escrow, proof, refund).
 # Counts: a failure fails the profile.
 if [ "$rc" -eq 0 ] && [ "$P" = core ] && kubectl -n core-platform get deploy exchange-svc >/dev/null 2>&1; then

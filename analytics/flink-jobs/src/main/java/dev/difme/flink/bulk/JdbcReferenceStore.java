@@ -69,7 +69,7 @@ public class JdbcReferenceStore implements ReferenceStore {
     @Override
     public synchronized Map<String, Boolean> processedRefs(Collection<String> refs) {
         Map<String, Boolean> out = new HashMap<>();
-        query("SELECT external_ref FROM bulk_ref.processed_ref WHERE external_ref = ANY(?)", refs, rs -> out.put(rs.getString(1), Boolean.TRUE));
+        query("SELECT external_ref FROM bulk_ref.processed_ref WHERE external_ref = ANY(?) AND outcome IS DISTINCT FROM 'REFUSED'", refs, rs -> out.put(rs.getString(1), Boolean.TRUE));
         return out;
     }
 

@@ -69,6 +69,16 @@ public final class BulkFileJob {
         System.out.printf("{\"input\":\"%s\",\"seconds\":%.1f}%n", o.input(), seconds);
     }
 
+    /** Runs in this JVM on an embedded cluster: one pod per file, no cluster to submit to ({@link BulkRunner}). */
+    static void runLocal(Options o, ReferenceStore store, String managedMemory) throws Exception {
+        Configuration conf = new Configuration();
+        conf.set(TaskManagerOptions.MANAGED_MEMORY_SIZE, MemorySize.parse(managedMemory));
+        conf.set(TaskManagerOptions.NUM_TASK_SLOTS, o.parallelism());
+        StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment(conf);
+        build(env, o, store);
+        env.execute("bulk-file " + o.input());
+    }
+
     public static void build(StreamExecutionEnvironment env, Options o, ReferenceStore store) throws Exception {
         env.setRuntimeMode(RuntimeExecutionMode.BATCH);
         env.setParallelism(o.parallelism());
@@ -96,7 +106,7 @@ public final class BulkFileJob {
         List<String> columns = parser.columns();
         DataStream<String> valid = validated.filter(BulkRecord::valid).map(r -> toJson(r, columns)).returns(String.class);
         DataStream<String> rejected = validated.filter(r -> !r.valid())
-                .map(r -> r.offset + "," + csv(r.errors) + "," + csv(r.line())).returns(String.class);
+                .map(r -> r.offset + "," + csv(r.errors) + "," + csv(asText(r.line()))).returns(String.class);
 
         switch (o.validSink()) {
             case "kafka" -> valid.sinkTo(KafkaSink.<String>builder()
@@ -130,6 +140,11 @@ public final class BulkFileJob {
             b.append(",\"").append(columns.get(i)).append("\":\"").append(v.replace("\\", "\\\\").replace("\"", "\\\"")).append('"');
         }
         return b.append('}').toString();
+    }
+
+    /** A record someone typed must stay text when the error file is opened in a spreadsheet, not become a formula. */
+    static String asText(String s) {
+        return !s.isEmpty() && "=+-@\t\r".indexOf(s.charAt(0)) >= 0 ? "'" + s : s;
     }
 
     static String csv(String s) {

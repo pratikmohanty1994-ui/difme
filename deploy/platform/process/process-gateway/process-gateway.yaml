@@ -14,9 +14,15 @@ spec:
             - { name: FLUXNOVA_USER, value: admin }
             - { name: FLUXNOVA_PASSWORD, valueFrom: { secretKeyRef: { name: fluxnova, key: admin-password } } }
             - { name: FORMIO_API_KEY, valueFrom: { secretKeyRef: { name: formio, key: api-key } } }
+            # bulk payment files (ADR-011)
+            - { name: BULK_DB_PASSWORD, valueFrom: { secretKeyRef: { name: bulk-db, key: password } } }
+            - { name: S3_ACCESS_KEY, valueFrom: { secretKeyRef: { name: bulk-s3, key: access-key } } }
+            - { name: S3_SECRET_KEY, valueFrom: { secretKeyRef: { name: bulk-s3, key: secret-key } } }
+          volumeMounts: [{ name: uploads, mountPath: /tmp }]
           ports: [{ containerPort: 8088 }]
           readinessProbe: { httpGet: { path: /q/health/ready, port: 8088 } }
           resources: { requests: { cpu: 50m, memory: 192Mi }, limits: { memory: 384Mi } }
+      volumes: [{ name: uploads, emptyDir: { sizeLimit: 4Gi } }]   # an upload is digested before it goes to the store
 ---
 apiVersion: v1
 kind: Service

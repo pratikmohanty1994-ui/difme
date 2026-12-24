@@ -44,15 +44,16 @@ public class LinkedValidation extends RichAsyncFunction<BulkRecord, BulkRecord> 
         ReferenceStore.Account debit = accounts.get(r.get(PaymentFileRules.DEBIT));
         ReferenceStore.Account credit = accounts.get(r.get(PaymentFileRules.CREDIT));
         if (debit == null) {   // no live lookups needed: the record is already rejected
-            PaymentFileRules.linked(r, null, credit, null, false, limits);
+            PaymentFileRules.linked(r, null, credit, null, null, false, limits);
             out.complete(List.of(r));
             return;
         }
         CompletableFuture<String> st = status.get(r.get(PaymentFileRules.DEBIT));
+        CompletableFuture<String> to = credit == null ? CompletableFuture.completedFuture(null) : status.get(r.get(PaymentFileRules.CREDIT));
         CompletableFuture<Boolean> dup = processed.get(r.get(PaymentFileRules.REF));
-        CompletableFuture.allOf(st, dup).whenComplete((v, err) -> {
+        CompletableFuture.allOf(st, to, dup).whenComplete((v, err) -> {
             if (err != null) r.reject("lookup failed: " + err.getMessage());
-            else PaymentFileRules.linked(r, debit, credit, st.join(), Boolean.TRUE.equals(dup.join()), limits);
+            else PaymentFileRules.linked(r, debit, credit, st.join(), to.join(), Boolean.TRUE.equals(dup.join()), limits);
             out.complete(List.of(r));
         });
     }

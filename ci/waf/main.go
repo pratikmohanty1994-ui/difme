@@ -56,6 +56,7 @@ type request struct {
 	form                    url.Values
 	json                    string
 	jose                    string // a signed request (application/jose)
+	file                    string // an upload (application/octet-stream)
 	headers                 map[string]string
 }
 
@@ -115,6 +116,8 @@ func allowed() []request {
 			form: url.Values{"username": {"a@example.org"}, "password": {"Ck-" + random(18)}}, headers: map[string]string{"Cookie": "AUTH_SESSION_ID=" + random(32) + "; KC_RESTART=" + jws}},
 		{name: "sign-in cookies that spell a file name", host: "id", method: "GET", uri: "/realms/offermate/account",
 			headers: map[string]string{"Cookie": "KEYCLOAK_IDENTITY=eyJ.NSRa; AUTH_SESSION_ID=a.NSRa; KC_RESTART=eyJ.NSRa"}},
+		{name: "bulk payment file", host: "ops", method: "POST", uri: "/api/process/v1/bulk/files?format=csv&name=march%20salaries.csv", headers: bearer,
+			file: strings.Repeat("REF-1; DROP,"+id+","+id+",100,INR,WEB\n<script>alert(1)</script>,' OR 1=1--\n", 2000)},
 		{name: "wallet's presentation", host: "vc", method: "POST", uri: "/oid4vp/response/" + random(24), form: url.Values{"vp_token": {`{"id":["` + jws + "~" + random(80) + "~" + random(80) + "~" + jws + `"]}`}, "state": {random(16)}}},
 	}
 }
@@ -127,6 +130,9 @@ func refused() []request {
 		{name: "signed request type at another host", host: "openfinance", method: "POST", uri: "/of/v1/payments", jose: "eyJ.a.b"},
 		{name: "JSON at the enclave", host: "aa-enclave", method: "POST", uri: "/aa/v1/agent-classes", json: `{"a":1}`},
 		{name: "script in a query, operators", host: "ops", method: "GET", uri: "/x?q=" + script},
+		{name: "upload at another path", host: "ops", method: "POST", uri: "/api/process/v1/bulk/files/x/decision", file: "a,b"},
+		{name: "upload at another host", host: "bank", method: "POST", uri: "/api/process/v1/bulk/files", file: "a,b"},
+		{name: "script in an upload's name", host: "ops", method: "POST", uri: "/api/process/v1/bulk/files?name=" + script, file: "a,b"},
 		{name: "script in JSON", host: "offermate-api", method: "POST", uri: "/v1/offermate/addresses", json: `{"label":"<script>alert(document.cookie)</script>"}`},
 		{name: "SQL injection in a query", host: "openfinance", method: "GET", uri: "/of/v1/accounts/balances?a=1%27%20OR%20%271%27%3D%271%27--%20"},
 		{name: "SQL injection in JSON", host: "commerce", method: "POST", uri: "/mcp", json: tool("catalog_search", `{"query":"x' UNION SELECT password FROM users-- "}`)},
@@ -158,6 +164,8 @@ func send(w coraza.WAF, r request) (bool, string) {
 		h["Content-Type"] = "application/json"
 	} else if r.jose != "" {
 		body, h["Content-Type"] = r.jose, "application/jose"
+	} else if r.file != "" {
+		body, h["Content-Type"] = r.file, "application/octet-stream"
 	} else if r.form != nil {
 		body, h["Content-Type"] = r.form.Encode(), "application/x-www-form-urlencoded"
 	}

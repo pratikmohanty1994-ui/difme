@@ -42,6 +42,7 @@ FINERACT_PG=$(rand)
 ns rails
 secret rails         fineract-db password="$FINERACT_PG" master-password="$(rand)"   # logins go through Keycloak (no Fineract admin password)
 secret database-tier fineract-db password="$FINERACT_PG"
+secret process       bulk-s3 access-key="$S3_KEY" secret-key="$S3_SECRET"   # bulk payment files
 secret rails         fineract-s3 access-key="$S3_KEY" secret-key="$S3_SECRET"   # documents on SeaweedFS (component reuse)
 # Keycloak confidential clients: the same secret in Keycloak's namespace and in each client's namespace.
 PHEE_AMS_CS=$(rand 32); EXCHANGE_CS=$(rand 32); FIN_ADMIN_CS=$(rand 32); CARD_ISSUER_CS=$(rand 32); LOAN_ORIG_CS=$(rand 32); RAILS_WORKER_CS=$(rand 32); MF_CS=$(rand 32); CUSTOMER_BANK_CS=$(rand 32); KYC_ONB_CS=$(rand 32); OFFERMATE_WEB_CS=$(rand 32)
@@ -136,7 +137,7 @@ yb_login() {  # yb_login <role> <namespace>: a service's login file; db-credenti
 yb_role yugabyte
 yb_login difme        core-platform
 yb_login difme_reader core-platform
-yb_role difme_bulk   streaming/bulk-db
+yb_role difme_bulk   streaming/bulk-db process/bulk-db
 yb_role debezium     streaming/debezium-db
 yb_role trino        lakehouse/yb-trino
 yb_role feast        ml-platform/yb-feast

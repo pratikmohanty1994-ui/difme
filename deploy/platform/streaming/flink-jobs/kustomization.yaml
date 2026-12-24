@@ -2,4 +2,4 @@
 # made the two apps re-sync each other every ~2 s (found live).
 # event-archive lives in ../flink-archive (lakehouse profile): it needs the Polaris Iceberg catalog, and while it sat
 # here suspended its FlinkDeployment stayed "Progressing" forever, so streaming never converged (cluster-verify 2026-11-20).
-resources: [fraud-cep.yaml]
+resources: [fraud-cep.yaml, bulk-runner.yaml]

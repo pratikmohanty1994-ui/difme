@@ -34,10 +34,14 @@ public final class PaymentFileRules implements Serializable {
 
     /** Checks against linked records (static snapshot + live) and the DMN limit. */
     public static void linked(BulkRecord r, ReferenceStore.Account debit, ReferenceStore.Account credit,
-                              String debitStatus, boolean alreadyProcessed, DmnRules limits) {
+                              String debitStatus, String creditStatus, boolean alreadyProcessed, DmnRules limits) {
         if (alreadyProcessed) r.reject("external_ref already processed in an earlier run");
         if (debit == null) { r.reject("debit account not found"); return; }
         if (credit == null) r.reject("credit account not found");
+        else {
+            if (!"ACTIVE".equals(creditStatus)) r.reject("credit account is " + (creditStatus == null ? "unknown" : creditStatus));
+            if (!credit.currency().equals(r.get(CURRENCY))) r.reject("currency does not match credit account");
+        }
         if (!"ACTIVE".equals(debitStatus)) r.reject("debit account is " + (debitStatus == null ? "unknown" : debitStatus));
         if (!debit.currency().equals(r.get(CURRENCY))) r.reject("currency does not match debit account");
         Object limit = limits.single("channel", r.get(CHANNEL), "riskLevel", debit.riskLevel());

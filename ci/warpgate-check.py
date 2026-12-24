@@ -5,22 +5,15 @@ admin login; after leaving their group they reach nothing. Needs kubectl, curl a
 
 usage: warpgate-check.py --id 127.0.0.1:<port> --access 127.0.0.1:<port> --db 127.0.0.1:<port>   (forwarded edge ports)
 """
-import argparse, base64, html, json, os, re, secrets, select, subprocess, sys, tempfile, time, uuid
+import argparse, json, os, re, select, subprocess, sys, time
+from edge_staff import CA, ID, Staff as Member, curl, open_edge
 
 ap = argparse.ArgumentParser()
 for a in ("id", "access", "db"):
     ap.add_argument("--" + a, required=True)
 args = ap.parse_args()
-ID, WG = "https://id.difme.local", "https://access.difme.local:8888"
-TMP = tempfile.mkdtemp()
-CA = f"{TMP}/ca.crt"
+WG = "https://access.difme.local:8888"
 failed = False
-
-
-def secret(ns, name, key):
-    out = subprocess.run(["kubectl", "-n", ns, "get", "secret", name, "-o", "jsonpath={.data." + key.replace(".", "\\.") + "}"],
-                         capture_output=True, text=True, timeout=30, check=True).stdout
-    return base64.b64decode(out).decode()
 
 
 def check(what, good, seen=""):
@@ -30,42 +23,13 @@ def check(what, good, seen=""):
     return good
 
 
-def curl(url, jar=None, form=None, body=None, method=None, token=None, follow=False):
-    """(status, final url, body). Secrets go in on stdin, never as arguments."""
-    cmd = ["curl", "-sS", "-m", "25", "--cacert", CA, "--connect-to", f"id.difme.local:443:{args.id}",
-           "--connect-to", f"access.difme.local:8888:{args.access}", "-w", "\n%{http_code} %{url_effective}", "-K", "-"]
-    conf = [f'url = "{url}"']
-    if jar: cmd += ["-b", jar, "-c", jar]
-    if follow: cmd += ["-L"]
-    if method: cmd += ["-X", method]
-    if token: conf.append(f'header = "Authorization: Bearer {token}"')
-    if form: conf += [f'data-urlencode = "{k}={v}"' for k, v in form.items()]
-    if body is not None:
-        conf += ['header = "Content-Type: application/json"', "data = " + json.dumps(json.dumps(body))]
-    r = subprocess.run(cmd, input="\n".join(conf), capture_output=True, text=True, timeout=40)
-    text, _, last = r.stdout.rpartition("\n")
-    status, _, final = last.partition(" ")
-    return int(status or 0), final, text or r.stderr
-
-
-class Staff:
-    def __init__(self, admin, group):
-        self.name, self.password, self.jar = f"check-{uuid.uuid4().hex[:8]}", "Pw-" + secrets.token_urlsafe(18), tempfile.mktemp(dir=TMP)
-        s, _, t = curl(f"{ID}/admin/realms/difme/users", token=admin, body={
-            "username": self.name, "enabled": True, "email": f"{self.name}@difme.local", "emailVerified": True, "firstName": "Check",
-            "lastName": "Staff", "groups": [group], "credentials": [{"type": "password", "value": self.password, "temporary": False}]})
-        if s != 201: raise SystemExit(f"  operator access: FAILED (making a staff member: {s} {t[:200]})")
-        self.uid = json.loads(curl(f"{ID}/admin/realms/difme/users?exact=true&username={self.name}", token=admin)[2])[0]["id"]
-
+class Staff(Member):
     def sign_in(self):
         if os.path.exists(self.jar): os.remove(self.jar)
         s, _, t = curl(f"{WG}/@warpgate/api/sso/providers/difme/start", jar=self.jar)
         if s != 200: return f"start: {s} {t[:160]}"
-        s, _, page = curl(json.loads(t)["url"], jar=self.jar, follow=True)
-        form = re.search(r'action="([^"]+)"', page)
-        if not form: return f"no sign-in page: {s} {page[:160]}"
-        s, final, t = curl(html.unescape(form[1]), jar=self.jar, follow=True, form={"username": self.name, "password": self.password})
-        return "" if s == 200 and final.startswith(WG) else f"{s} at {final}"
+        s, final, t = self.sign_in_at(json.loads(t)["url"])
+        return "" if s == 200 and final.startswith(WG) else f"{s} at {final} {t[:160]}"
 
     def targets(self):
         s, _, t = curl(f"{WG}/@warpgate/api/targets", jar=self.jar)
@@ -92,12 +56,7 @@ class Staff:
         return out + " (no answer in 40 s)"
 
 
-with open(CA, "w") as f:
-    f.write(secret("ingress-system", "warpgate-tls", "ca.crt"))
-s, _, t = curl(f"{ID}/realms/master/protocol/openid-connect/token", form={
-    "grant_type": "password", "client_id": "admin-cli", "username": "admin", "password": secret("security", "keycloak", "admin-password")})
-if s != 200: raise SystemExit(f"  operator access: FAILED (Keycloak's admin sign-in: {s} {t[:200]})")
-admin = json.loads(t)["access_token"]
+admin = open_edge(**{"id.difme.local:443": args.id, "access.difme.local:8888": args.access})
 people = []
 try:
     reader = Staff(admin, "ops"); people.append(reader)
@@ -113,5 +72,5 @@ try:
         check("nothing after leaving the group", not (e := reader.sign_in()) and (x := reader.targets()) == [], e or x)
 finally:
     for p in people:
-        curl(f"{ID}/admin/realms/difme/users/{p.uid}", token=admin, method="DELETE")
+        p.delete()
 sys.exit(failed)

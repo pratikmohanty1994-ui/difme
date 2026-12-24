@@ -30,6 +30,7 @@ class BulkFileJobTest {
                 "OLD1,ACC1,ACC2,1000,INR,MOBILE",        // processed in an earlier run
                 "R7,ACC20,ACC2,2000000,INR,MOBILE",      // HIGH risk → 1,000,000 limit (DMN)
                 "R8,ACC21,ACC2,600000,INR,NFC_POS",      // NFC limit 500,000 (DMN)
+                "R6,ACC1,ACC13,1000,INR,WEB",            // to a frozen account
                 "R9,ACC22,ACC23,400000,INR,NFC_POS"));   // valid
         String dmn = Files.readString(Path.of(System.getProperty("user.dir")).resolve("../../processes/dmn/payment-limits.dmn").normalize());
 
@@ -40,10 +41,10 @@ class BulkFileJobTest {
 
         String report = read(dir.resolve("out/report"));
         assertTrue(report.contains("\"valid\":2"), report);
-        assertTrue(report.contains("\"rejected\":7"), report);
+        assertTrue(report.contains("\"rejected\":8"), report);
         String errors = read(dir.resolve("out/errors"));
         for (String reason : List.of("amount_minor must be positive", "debit account not found", "duplicate external_ref",
-                "debit account is FROZEN", "already processed", "exceeds daily limit 1000000", "exceeds daily limit 500000")) {
+                "debit account is FROZEN", "credit account is FROZEN", "already processed", "exceeds daily limit 1000000", "exceeds daily limit 500000")) {
             assertTrue(errors.contains(reason), "missing rejection: " + reason + "\n" + errors);
         }
     }

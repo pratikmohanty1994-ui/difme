@@ -33,6 +33,12 @@ spec:
             - '  SecRule REQUEST_BODY "!@rx ^[A-Za-z0-9._-]*$" "t:none"'
             # Signing in from an app returns to a loopback address (RFC 8252); Keycloak accepts only the registered ones.
             - SecRule REQUEST_HEADERS:Host "@rx ^id\.difme\.local(?::[0-9]+)?$" "id:900002,phase:1,t:none,t:lowercase,pass,nolog,ctl:ruleRemoveTargetById=931100;ARGS:redirect_uri,ctl:ruleRemoveTargetById=934110;ARGS:redirect_uri"
+            # A bulk payment file (ADR-011) may hold 1 GB and is no text to look for attacks in: staff only (JWT), and every
+            # record is parsed strictly before anything uses it. This one path and type, nothing below it.
+            - 'SecRule REQUEST_HEADERS:Host "@rx ^ops\.difme\.local(?::[0-9]+)?$" "id:900005,phase:1,t:none,t:lowercase,pass,nolog,chain"'
+            - '  SecRule REQUEST_METHOD "@streq POST" "t:none,chain"'
+            - '  SecRule REQUEST_FILENAME "@streq /api/process/v1/bulk/files" "t:none,chain"'
+            - '  SecRule REQUEST_HEADERS:Content-Type "@streq application/octet-stream" "t:none,ctl:requestBodyAccess=Off,setvar:''tx.allowed_request_content_type=|application/octet-stream|''"'
             - Include @owasp_crs/*.conf
             # Random tokens sometimes spell what a rule looks for: a few letters are a command or a file name in any case,
             # and digits with two dashes read as SQL, so one request in some hundreds was refused. The fields below carry

@@ -35,7 +35,11 @@ jobs:
           if grep -nE '^[^#!][^=]*=.*[^\\]\s+#' services/*/*/src/main/resources/application.properties; then
             echo "::error::inline comment in an application.properties value (put the comment on its own line)"; exit 1
           fi
-      - run: mvn -B -ntp -f services/core/pom.xml verify
+      - name: Build and test (the bulk-file API's tests need PostgreSQL)
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres psql -c "CREATE ROLE bulk LOGIN SUPERUSER PASSWORD 'bulk'" -c "CREATE DATABASE bulk OWNER bulk"
+          BULK_TEST_DB='jdbc:postgresql://127.0.0.1:5432/bulk?user=bulk&password=bulk' mvn -B -ntp -f services/core/pom.xml verify
       # ADR-014 contract tests: Schemathesis generates requests from the OpenAPI contract and runs them against the
       # real exchange-svc (in-memory, no cluster needed). Any 5xx fails the build; it found null-body 500s on day one.
       # The FIX gateway runs too (port 19876), so the FIX logon endpoint is exercised rather than answering 503.

@@ -1,0 +1,62 @@
+# Bulk payment files (ADR-011). One pod per waiting file, none in between: KEDA asks the table the back office writes
+# (process-gateway, /v1/bulk/files) and starts BulkRunner, which validates an uploaded file or, once a second person
+# released it, sends its records to the payment API. The query is BulkRunner's claim: waiting, or claimed by a runner
+# that has not been heard of for five minutes.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: bulk-runner }
+automountServiceAccountToken: false
+---
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata: { name: bulk-db }
+spec: { secretTargetRef: [{ parameter: password, name: bulk-db, key: password }] }
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledJob
+metadata: { name: bulk-runner }
+spec:
+  pollingInterval: 15
+  maxReplicaCount: 1        # one file at a time: a runner uses the machine it gets
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  jobTargetRef:
+    backoffLimit: 0         # a file that failed keeps its claim five minutes; then a new job takes it
+    activeDeadlineSeconds: 21600
+    template:
+      metadata: { labels: { app: bulk-runner, difme/team: payments, business.metric: bulk-files } }
+      spec:
+        serviceAccountName: bulk-runner
+        restartPolicy: Never
+        securityContext: { runAsNonRoot: true, runAsUser: 9999, runAsGroup: 9999, fsGroup: 9999, seccompProfile: { type: RuntimeDefault } }
+        containers:
+          - name: runner
+            image: ghcr.io/pratikmohanty1994-ui/difme-flink-jobs:0.1.0
+            command: [java, -XX:MaxRAMPercentage=60, -XX:+UseParallelGC, -cp, "/opt/flink/lib/*:/opt/flink/usrlib/difme-flink-jobs.jar", dev.difme.flink.bulk.BulkRunner]
+            env:
+              - { name: DB_URL, value: "jdbc:postgresql://yb-tservers.database-tier.svc:5433/difme" }
+              - { name: DB_USER, value: difme_bulk }
+              - { name: DB_PASSWORD, valueFrom: { secretKeyRef: { name: bulk-db, key: password } } }
+              - { name: S3_ENDPOINT, value: "http://seaweedfs-s3.lakehouse.svc:8333" }
+              - { name: S3_ACCESS_KEY, valueFrom: { secretKeyRef: { name: flink-s3, key: access-key } } }
+              - { name: S3_SECRET_KEY, valueFrom: { secretKeyRef: { name: flink-s3, key: secret-key } } }
+              - { name: PAYMENTS_URL, value: "http://quarkus-cmd-svc.core-platform.svc:8080/v1/payments" }
+              - { name: MANAGED_MEMORY, value: 256m }
+            volumeMounts: [{ name: work, mountPath: /work }, { name: work, mountPath: /tmp, subPath: tmp }]
+            securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+            # enough for a day's file on a small node; the 10-million-record figure is measured with 4 CPUs and a 10 GB heap
+            resources: { requests: { cpu: 200m, memory: 1Gi }, limits: { memory: 2Gi } }
+        volumes: [{ name: work, emptyDir: { sizeLimit: 8Gi } }]
+  triggers:
+    - type: postgresql
+      authenticationRef: { name: bulk-db }
+      metadata:
+        host: yb-tservers.database-tier.svc
+        port: "5433"
+        userName: difme_bulk
+        dbName: difme
+        sslmode: disable    # the mesh encrypts it
+        targetQueryValue: "1"
+        query: >-
+          SELECT count(*) FROM bulk_ref.file WHERE status IN ('UPLOADED', 'RELEASED')
+          OR (status IN ('VALIDATING', 'RELEASING') AND claimed_at < now() - interval '5 minutes')
