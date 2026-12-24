@@ -85,7 +85,7 @@ copied-in system reuses DIFME's own database, cache, broker and secrets store is
 
 | Technology | Licence | Used for | Where |
 |---|---|---|---|
-| Veraison | Apache-2.0 | Remote attestation verifier (RATS, RFC 9334) | `services/attestation/` |
+| Veraison | Apache-2.0 | Remote attestation verifier (RATS, RFC 9334); deployed, but device evidence goes to our own verifier (`services/attestation/`) | `deploy/platform/security/attestation/` |
 | Sunbird RC | MIT | Credential registry behind the issuer port | `services/core/vc-mandate-svc/` |
 | TLA+ tools (TLC) | MIT | Model checking the specifications and their mutants | `specs/tla/`, verifier image |
 | Apalache 0.63 | Apache-2.0 | Bounded symbolic model checking | verifier image |
@@ -109,7 +109,7 @@ copied-in system reuses DIFME's own database, cache, broker and secrets store is
 | Apache Flink | Apache-2.0 | Stream processing, fraud CEP, Iceberg archive | `analytics/flink-jobs/`, `deploy/platform/streaming/` |
 | RisingWave | Apache-2.0 | Streaming SQL views | `deploy/platform/streaming/` |
 | Apicurio Registry | Apache-2.0 | Schema registry | `deploy/platform/streaming/` |
-| Apache SeaTunnel | Apache-2.0 | Batch and stream data integration | `deploy/platform/streaming/` |
+| Apache SeaTunnel | Apache-2.0 | Batch and stream data integration (optional; no pipeline uses it yet) | `deploy/platform/streaming/` |
 | KEDA | Apache-2.0 | Scaling on Kafka lag | `deploy/platform/streaming/keda/` |
 | Apache Iceberg + Apache Polaris | Apache-2.0 | Lakehouse tables and catalogue | `deploy/platform/lakehouse/` |
 | SeaweedFS | Apache-2.0 | S3-compatible object storage | `deploy/platform/lakehouse/` |

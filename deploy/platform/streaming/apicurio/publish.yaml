@@ -1,0 +1,27 @@
+# ADR-009 (contract first): every contract in api/ is in the registry, with the versions it had. publish.sh explains.
+apiVersion: batch/v1
+kind: Job
+metadata: { name: publish-contracts, annotations: { argocd.argoproj.io/hook: PostSync, argocd.argoproj.io/hook-delete-policy: BeforeHookCreation } }
+spec:
+  backoffLimit: 3
+  template:
+    metadata: { labels: { app: publish-contracts, difme/team: platform, business.metric: contracts } }
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext: { runAsNonRoot: true, runAsUser: 100, runAsGroup: 101, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: publish
+          image: curlimages/curl:8.12.1
+          command: [sh, /publish/publish.sh, /contracts]
+          env: [{ name: REGISTRY, value: "http://apicurio-registry:8080" }]
+          volumeMounts:
+            - { name: contracts, mountPath: /contracts, readOnly: true }
+            - { name: publish, mountPath: /publish, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { memory: 64Mi } }
+      volumes:
+        - { name: contracts, configMap: { name: contracts } }
+        - { name: publish, configMap: { name: publish-contracts } }
+        - { name: tmp, emptyDir: {} }

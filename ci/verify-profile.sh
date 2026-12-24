@@ -610,6 +610,18 @@ if [ "$rc" -eq 0 ] && [ "$P" = core ] && kubectl get crd backendtrafficpolicies.
   done
 fi
 # ADR-017: dead-letter inspect and replay (replay-engine). Informational on its first run, gating once it has passed.
+# The schema registry holds the contracts (job publish-contracts; ci/contracts-check.py keeps its list complete).
+# Informational on its first run.
+if [ "$P" = streaming ] && kubectl -n streaming get deploy apicurio-registry >/dev/null 2>&1; then
+  want=$(grep -c '^      - ' deploy/platform/streaming/apicurio/kustomization.yaml)
+  kubectl -n streaming port-forward deploy/apicurio-registry 18981:8081 >/dev/null 2>&1 & apf=$!
+  sleep 3
+  have=$(curl -s -m 10 'http://127.0.0.1:18981/apis/registry/v3/search/artifacts?groupId=difme&limit=1' | grep -oE '"count" *: *[0-9]+' | grep -oE '[0-9]+$')
+  kill $apf 2>/dev/null || true
+  if [ "$have" = "$want" ]; then echo "  streaming/contracts: ok ($have in the registry)"
+  else echo "  streaming/contracts: FAILED (informational): ${have:-none} of $want in the registry"
+    kubectl -n streaming logs job/publish-contracts --tail=60 2>/dev/null | grep -v ": version" | cut -c1-300; fi
+fi
 if [ "$P" = streaming ] && kubectl -n core-platform get deploy replay-engine >/dev/null 2>&1 && kubectl -n streaming get pod difme-dual-0 >/dev/null 2>&1; then
   echo "== dead letters: inspect and replay (ADR-017)"
   kubectl -n core-platform port-forward svc/replay-engine 18087:8087 >/dev/null 2>&1 & dpf=$!; sleep 3

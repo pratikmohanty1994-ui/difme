@@ -85,7 +85,7 @@ components:
         template: { type: string, pattern: "^[a-z0-9-]{1,64}$", description: market route only }
         params: { type: object, maxProperties: 64, additionalProperties: { type: integer }, description: "the template's parameters, integers (money in minor units)" }
         collateral_bond_minor: { type: integer, minimum: 0 }
-        expires_at: { type: integer, minimum: 0, description: epoch seconds; in the future, before the mandate's expiry }
+        expires_at: { type: integer, minimum: 0, description: "epoch seconds; in the future, before the mandate's expiry" }
         buyer: { type: string, description: "the caller's SPIFFE ID; must be one of the call's identities" }
     Decision:
       type: object
@@ -107,7 +107,7 @@ components:
             headroom_minor: { type: integer, minimum: 0 }
             currency: { type: string }
         spec: { type: object, description: "the draft difme.task.spec.v1 (status draft)" }
-        spec_jcs: { type: string, description: base64url of the spec's JCS bytes, the payload the principal signs }
+        spec_jcs: { type: string, description: "base64url of the spec's JCS bytes, the payload the principal signs" }
         spec_digest: { type: string, pattern: "^[A-Za-z0-9_-]{43}$", description: base64url SHA-256 of the JCS bytes }
         audit: { $ref: "#/components/schemas/Audit" }
         recorded_at: { type: integer, description: epoch seconds }
@@ -121,7 +121,7 @@ components:
         proof_checked: { type: boolean }
         proof_sha256: { type: string, description: base64url SHA-256 of the CPC proof Ethos checked }
         detail: { type: string }
-    Model: { type: object, additionalProperties: { type: integer }, description: an answer, deliverable name to value }
+    Model: { type: object, additionalProperties: { type: integer }, description: "an answer, deliverable name to value" }
     Audit:
       type: object
       required: [translators, agreement, example, headroom_minor, within_mandate, adversary, counterexamples, counterexamples_resolved, findings, caveat]

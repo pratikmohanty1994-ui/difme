@@ -244,7 +244,7 @@ components:
               manifest: { type: object }
               countersigned_by: { type: array, items: { type: string } }
               certification: { type: object, required: [status], properties: { status: { enum: [certified, withdrawn, uncertified] }, suite: { type: string }, level: { $ref: "#/components/schemas/SideEffects" }, at: { type: integer, format: int64 } } }
-              credential: { type: string, description: SD-JWT VC without hidden claims, valid for a day }
+              credential: { type: string, description: "SD-JWT VC without hidden claims, valid for a day" }
     State:
       description: The consent's state
       content: { application/json: { schema: { type: object, required: [consent_handle, state], properties: { consent_handle: { $ref: "#/components/schemas/Uuid7" }, state: { $ref: "#/components/schemas/ConsentState" }, digest: { type: string } } } } }

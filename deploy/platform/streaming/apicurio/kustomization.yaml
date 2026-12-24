@@ -1,1 +1,52 @@
-resources: [apicurio.yaml]
+resources: [apicurio.yaml, publish.yaml]
+configMapGenerator:
+  - name: publish-contracts
+    files: [publish.sh]
+  # every contract in api/ (ci/contracts-check.py fails when one is missing here)
+  - name: contracts
+    files:
+      - ../../../../api/asyncapi/difme.asyncapi.yaml
+      - ../../../../api/avro/CrdtDelta.avsc
+      - ../../../../api/avro/EdgeFraudScore.avsc
+      - ../../../../api/avro/FineractMessageV1.avsc
+      - ../../../../api/avro/FraudAlert.avsc
+      - ../../../../api/avro/PaymentCompensated.avsc
+      - ../../../../api/avro/PaymentCompleted.avsc
+      - ../../../../api/avro/PaymentInitiated.avsc
+      - ../../../../api/avro/SettlementReserved.avsc
+      - ../../../../api/cloudevents/envelope.schema.json
+      - ../../../../api/graphql/backoffice.graphql
+      - ../../../../api/jsonschema/defs.v1.json
+      - ../../../../api/jsonschema/difme.aa.agent-class.v1.json
+      - ../../../../api/jsonschema/difme.aa.consent.processing.v1.json
+      - ../../../../api/jsonschema/difme.aa.dataset.v1.json
+      - ../../../../api/jsonschema/difme.aa.receipt.v1.json
+      - ../../../../api/jsonschema/difme.action.account-open.v1.json
+      - ../../../../api/jsonschema/difme.action.purchase.v1.json
+      - ../../../../api/jsonschema/difme.action.task.v1.json
+      - ../../../../api/jsonschema/difme.balance.v1.json
+      - ../../../../api/jsonschema/difme.mandate.closed.v1.json
+      - ../../../../api/jsonschema/difme.mandate.open.v1.json
+      - ../../../../api/jsonschema/difme.openfinance.authorization-details.v1.json
+      - ../../../../api/jsonschema/difme.service.close-deposit.v1.json
+      - ../../../../api/jsonschema/difme.service.open-deposit.v1.json
+      - ../../../../api/jsonschema/difme.service.raise-dispute.v1.json
+      - ../../../../api/jsonschema/difme.service.stop-cheque.v1.json
+      - ../../../../api/jsonschema/difme.service.update-contact.v1.json
+      - ../../../../api/jsonschema/difme.service.update-nominee.v1.json
+      - ../../../../api/jsonschema/difme.task.spec.v1.json
+      - ../../../../api/jsonschema/difme.verification.physical.v1.json
+      - ../../../../api/jsonschema/difme.verification.receipt.v1.json
+      - ../../../../api/openapi/aa-confidential.openapi.yaml
+      - ../../../../api/openapi/bank.openapi.yaml
+      - ../../../../api/openapi/commerce-engine.openapi.yaml
+      - ../../../../api/openapi/difme.openapi.yaml
+      - ../../../../api/openapi/offermate.openapi.yaml
+      - ../../../../api/openapi/open-finance.openapi.yaml
+      - ../../../../api/openapi/spec-compiler.openapi.yaml
+      - ../../../../api/openapi/task-market.openapi.yaml
+      - ../../../../api/openapi/taskspec.openapi.yaml
+      - ../../../../api/openapi/vc-mandate.openapi.yaml
+      - ../../../../api/proto/difme/attestation/v1/attestation.proto
+      - ../../../../api/proto/difme/payments/v1/payments.proto
+      - ../../../../api/proto/difme/verifier/v1/verifier.proto

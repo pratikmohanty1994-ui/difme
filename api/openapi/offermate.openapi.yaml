@@ -864,7 +864,7 @@ components:
         pct: { type: integer, minimum: 0, maximum: 90, description: "0: capMinor comes off flat" }
         capMinor: { $ref: "#/components/schemas/Minor" }
         minOrderMinor: { $ref: "#/components/schemas/Minor" }
-        untilMs: { type: integer, format: int64, description: Its last moment, when stated }
+        untilMs: { type: integer, format: int64, description: "Its last moment, when stated" }
         source:
           type: object
           description: Where a bank's live offer was read (ADR-045); never in the operator's own catalogue

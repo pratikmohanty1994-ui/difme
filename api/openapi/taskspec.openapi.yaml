@@ -335,7 +335,7 @@ components:
       properties:
         kid: { type: string, description: the key's label in the node's security module }
         alg: { type: string, enum: [RSA-OAEP-256] }
-        spki: { type: string, contentEncoding: base64, description: X.509 SubjectPublicKeyInfo, DER }
+        spki: { type: string, contentEncoding: base64, description: "X.509 SubjectPublicKeyInfo, DER" }
         jwk:
           type: object
           required: [kty, kid, use, alg, n, e]

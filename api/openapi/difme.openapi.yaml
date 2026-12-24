@@ -591,7 +591,7 @@ paths:
                 vcipOffered: { type: boolean }
                 otpDeclaration: { type: boolean, description: "required true for CAPPED_OTP_EKYC: the customer agreed to OTP e-KYC and declared no other account opened that way" }
                 accountName: { type: string }
-                offerId: { type: string, description: the holder's deferred BankAccountVC offer, marked ready once the account is usable }
+                offerId: { type: string, description: "the holder's deferred BankAccountVC offer, marked ready once the account is usable" }
                 holderName: { type: string, maxLength: 80, description: the name the customer applied under }
                 verifiedName: { type: string, maxLength: 80, description: "the name from the holder's verified Aadhaar VC claims; must match holderName (case, order, honorifics and initials aside)" }
                 loginSubject: { type: string, format: uuid, description: "the applicant's bank sign-in (Keycloak user id), linked to the account once it is usable (ADR-035)" }
