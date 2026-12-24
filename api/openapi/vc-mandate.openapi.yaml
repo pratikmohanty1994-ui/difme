@@ -465,6 +465,47 @@ paths:
                 properties: { device_id: { type: string }, nonce: { type: string, description: base64url }, expires_at_ms: { type: integer, format: int64 } }
         "400": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
+  /v1/surface/confirmations:
+    post:
+      tags: [mandates]
+      operationId: confirmSurfaceEvent
+      summary: Check and spend one trusted-surface event for another platform service (ADR-040)
+      description: |
+        The open-finance gateway (grant, instruct, service) and the confidential runtime (consent) have a human's
+        confirmation checked here. The event must be signed by holder_jwk, name the action, the subject and the digest of
+        what the human saw, and carry a device EAT that appraises as affirming. Each event is accepted once.
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, subject_id, digest, holder_jwk, surface_event]
+              properties:
+                action: { type: string, enum: [grant, instruct, service, consent] }
+                subject_id: { $ref: "#/components/schemas/Uuid7" }
+                digest: { type: string, pattern: "^[A-Za-z0-9_-]{43}$", description: base64url SHA-256 of the JCS form of what was shown }
+                holder_jwk: { type: object, description: the human's public holder key }
+                surface_event: { $ref: "#/components/schemas/TrustedSurfaceEvent" }
+      responses:
+        "200":
+          description: Confirmed by the human; the event is spent
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [action, subject_id, jti, holder_jkt, device_id, confirmed_at]
+                properties:
+                  action: { type: string }
+                  subject_id: { type: string }
+                  jti: { type: string }
+                  holder_jkt: { type: string, description: RFC 7638 thumbprint of holder_jwk }
+                  device_id: { type: string }
+                  confirmed_at: { type: integer, format: int64 }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/IdempotencyConflict" }
   /v1/ovse/consents/{receiptId}/deletion:
     get:
       tags: [ovse]

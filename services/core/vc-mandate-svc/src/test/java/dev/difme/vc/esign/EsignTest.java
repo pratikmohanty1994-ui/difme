@@ -43,7 +43,7 @@ class EsignTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        db = new Db("jdbc:h2:mem:esign" + (++dbSeq) + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1", "sa", "", 2);
+        db = new Db("jdbc:h2:mem:esign" + (++dbSeq) + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1", "sa", "", 2, dev.difme.vc.store.VcSchema.DDL);
         EatAppraiser fake = (d, e, n, b) -> new EatAppraiser.Appraisal(eatAffirms.get(), eatAffirms.get() ? List.of() : List.of("signature"));
         SurfaceEvents surface = new SurfaceEvents(fake, 300);
         mandates = new Mandates(db, new Schemas(), surface, now::get, new Mandates.Config("did:web:vc.difme.local", "https://vc.difme.local", 1, 1024, 60));

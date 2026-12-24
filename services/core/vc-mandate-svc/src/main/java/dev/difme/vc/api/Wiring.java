@@ -36,7 +36,7 @@ public class Wiring {
     @ConfigProperty(name = "difme.vc.surface-event-max-age", defaultValue = "300") long surfaceMaxAge;
 
     @Produces @Singleton
-    Db db() throws java.sql.SQLException { return new Db(dbUrl, dbUser, dbPassword.orElse(""), dbPool); }
+    Db db() throws java.sql.SQLException { return new Db(dbUrl, dbUser, dbPassword.orElse(""), dbPool, dev.difme.vc.store.VcSchema.DDL); }
 
     void close(@Disposes Db db) { db.close(); }
 

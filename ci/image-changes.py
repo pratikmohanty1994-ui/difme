@@ -17,7 +17,7 @@ import json, os, re, subprocess, sys
 
 # key, job id in images.yml (its -manifest job counts too), source paths
 GROUPS = [
-    ("core", "core", r"^(services/core/|api/proto/|api/openapi/|verticals/)"),
+    ("core", "core", r"^(services/core/|api/proto/|api/jsonschema/|api/openapi/|verticals/)"),
     ("backoffice", "backoffice", r"^(backoffice/|vendor/formio/js/)"),
     ("pwa", "pwa", r"^pwa/"),
     ("offermateweb", "offermate-web", r"^(edge/app/(package|vite|tsconfig|index|wallet|offermate)|edge/app/src/|verticals/|deploy/images/offermate-web/)"),

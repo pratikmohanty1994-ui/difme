@@ -8,6 +8,7 @@
     SD-JWT credentials with key binding, Token Status Lists. Holds no private key: the platform signs in the security
     module (services/hsm); holders sign with keys made in their device TEE.</description>
   <dependencies>
+    <dependency><groupId>dev.difme</groupId><artifactId>trust-kit</artifactId><version>${project.version}</version></dependency>
     <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-rest-jackson</artifactId></dependency>
     <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-smallrye-health</artifactId></dependency>
     <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-grpc</artifactId></dependency>

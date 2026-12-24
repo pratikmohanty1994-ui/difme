@@ -27,6 +27,7 @@
     <module>replay-engine</module>
     <module>process-gateway</module>
     <module>rails-worker</module>
+    <module>trust-kit</module>
     <module>vc-mandate-svc</module>
     <module>spec-compiler</module>
     <module>offermate-svc</module>

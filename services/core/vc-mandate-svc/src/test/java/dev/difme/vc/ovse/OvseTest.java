@@ -77,7 +77,7 @@ class OvseTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        db = new Db("jdbc:h2:mem:ovse" + (++seq) + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1", "sa", "", 2);
+        db = new Db("jdbc:h2:mem:ovse" + (++seq) + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1", "sa", "", 2, dev.difme.vc.store.VcSchema.DDL);
         sandbox = new Sandbox(db, signerWithKid(uidai), () -> uidai.pair().getPublic(), () -> null, now::get,
                 new Sandbox.Config("https://uidai-sandbox.difme.local", "https://uidai-sandbox.difme.local/uidai-sandbox"));
         ovse = new Ovse(db, new SandboxTrust(sandbox), localKeys(), platform.signer(), now::get, new Ovse.Config(VERIFIER, 60, 300));

@@ -32,7 +32,7 @@ class Oid4vpTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        db = new Db("jdbc:h2:mem:oid4vp" + (++seq) + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1", "sa", "", 2);
+        db = new Db("jdbc:h2:mem:oid4vp" + (++seq) + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1", "sa", "", 2, dev.difme.vc.store.VcSchema.DDL);
         sandbox = new Sandbox(db, OvseTest.signerWithKid(uidai), () -> uidai.pair().getPublic(), () -> null, now::get,
                 new Sandbox.Config("https://uidai-sandbox.difme.local", "https://uidai-sandbox.difme.local/uidai-sandbox"));
         Ovse ovse = new Ovse(db, new SandboxTrust(sandbox), OvseTest.localKeys(), platform.signer(), now::get,

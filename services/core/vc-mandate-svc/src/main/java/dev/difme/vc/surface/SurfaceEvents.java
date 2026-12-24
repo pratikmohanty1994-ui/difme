@@ -15,8 +15,14 @@ import java.util.Set;
  */
 public final class SurfaceEvents {
     public static final String TYP = "surface-event+jwt";
-    /** approve: one purchase (a closed mandate's digest) under an open mandate that asks for it (passkey step-up). */
-    public static final Set<String> ACTIONS = Set.of("register", "revoke", "esign", "approve");
+    /**
+     * approve: one purchase (a closed mandate's digest) under an open mandate that asks for it (passkey step-up).
+     * grant, instruct, service and consent belong to open finance (ADR-040): an authorisation request, one held payment,
+     * one service request, and a processing consent.
+     */
+    public static final Set<String> ACTIONS = Set.of("register", "revoke", "esign", "approve", "grant", "instruct", "service", "consent");
+    /** What another service may have confirmed here; the mandate actions stay with the mandates. */
+    public static final Set<String> CONFIRMABLE = Set.of("grant", "instruct", "service", "consent");
     private final EatAppraiser eat;
     private final long maxAgeSeconds;
 

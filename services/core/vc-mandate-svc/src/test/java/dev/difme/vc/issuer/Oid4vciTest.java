@@ -36,7 +36,7 @@ class Oid4vciTest {
 
     @BeforeEach
     void setUp() throws Exception {
-        db = new Db("jdbc:h2:mem:vci" + (++seq) + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1", "sa", "", 2);
+        db = new Db("jdbc:h2:mem:vci" + (++seq) + ";MODE=PostgreSQL;DB_CLOSE_DELAY=-1", "sa", "", 2, dev.difme.vc.store.VcSchema.DDL);
         vci = new Oid4vci(db, new BuiltinIssuer(platform.signer(), ISS), locker, now::get, new Oid4vci.Config(ISS, 2, 1024, 600, 300, 300, 60, 5));
     }
 
