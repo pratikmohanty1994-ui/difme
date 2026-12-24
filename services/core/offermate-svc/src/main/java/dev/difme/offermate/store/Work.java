@@ -13,8 +13,8 @@ import java.util.Map;
  * <p>An own-card order also keeps the store's product id, the mandate the agent PSP holds on the shopper's card and,
  * when the PSP asked the cardholder to approve the purchase itself, that approval's id. {@code standing}: the card
  * mandate is the budget's, for many purchases, so an order that fails never cancels it.
- * {@code cardCredentialRef}: the credential the budget's card mandate gave for an exchange purchase's hold, which is
- * given back to the budget if the purchase fails.
+ * {@code cardCredentialRef}: the credential the card mandate gave for an exchange purchase's hold, which is given back
+ * if the purchase fails.
  * {@code attribution}: what the store is told about who sent the buyer (ADR-046), fixed when the order is made so that
  * every retry of its checkout is the same request; null when nothing is said.
  */

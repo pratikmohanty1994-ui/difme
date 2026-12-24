@@ -3073,6 +3073,11 @@ request, so an agent that asks each time is not agentic. This is ADR-027's open 
     a retry gets the same credential and the budget is counted once; a purchase that fails gives the amount back, and the
     order is not closed until the PSP has taken that. If the PSP wants the cardholder (RBI rules, their own controls), the
     order waits for the passkey and nothing is bought meanwhile.
+15. **Outside a budget, the hold is on the shopper's card too (2026-12-24).** After the phone's approval the agent asks its
+    PSP for a mandate of one purchase, for OfferMate and exactly the approved amount, on the card the shopper chose; its
+    holder approves it with the card's passkey, and only then is the hold placed (as in decision 14) and the address given
+    to the partner. No passkey within 15 minutes, or no partner able to buy: the mandate is cancelled and the allowance has
+    its amount back. A purchase with no card chosen is refused, except on a development cluster.
 
 What public reports on shopping agents say, and what follows here:
 
@@ -3086,9 +3091,8 @@ What public reports on shopping agents say, and what follows here:
 | Undo and easy returns matter to buyers | Stop before purchase; escrow and a 7-day dispute window after; a return is asked for in the app (decision 11) |
 
 **Open, stated rather than hidden.**
-- An exchange purchase the shopper approves themselves, outside a budget, is still held on the buyer's card the rails are set
-  up with, not on a card of theirs (decision 14 covers budgets). A hold on a credential cannot be re-authorised by the
-  exchange, which keeps no credential: that matters only for a partner whose store presents later than it authorises.
+- A hold on a credential cannot be re-authorised by the exchange, which keeps no credential: that matters only for a partner
+  whose store presents later than it authorises.
 - RBI's e-mandate rules limit debits without the cardholder (24-hour notice, ₹15,000); with
   `PSP_RBI_EMANDATE=true` the PSP asks the cardholder instead. Networks may ask for a new authentication after seven days;
   not built. The budget and waiting flows have not run on a cluster. A lawyer or licensed partner must confirm the model.

@@ -119,7 +119,7 @@ describe("OfferMate", () => {
     const [order] = await api.orders();
     expect(order).toMatchObject({ state: "HELD", route: "exchange" });
     await click("Track the order");
-    expect(body().textContent).toContain("Payment held on your card");
+    expect(body().textContent).toContain("held on your");
     expect(body().textContent).toContain("Proof of purchase");
     // Asking for a return refunds nothing: the screen waits for the store, and the shopper may still keep it.
     t += 60_000;

@@ -34,6 +34,7 @@ import java.util.function.Consumer;
  * The shopper's orders, from approval to settlement. On the exchange:
  * <ol>
  *   <li>HELD: approved; vc-mandate-svc reserves the closed mandate against the allowance (retried if it is down);</li>
+ *   <li>CARD_APPROVAL: outside a budget, the shopper's card approves the hold with its passkey (below);</li>
  *   <li>BUYING: the exchange executes: the shopper's card hold B, then the winning partner's agent buys with their
  *       card, with failover to the backups; only now is the address handed over (to the exchange, for that agent);</li>
  *   <li>PLACED, DELIVERED (proof of delivery checked), SETTLED (return window over, A and F paid out);</li>
@@ -419,31 +420,40 @@ public final class Orders {
                 checkout(row, o, w, st, card);
                 return;
             }
-            ObjectNode q = Jose.JSON.createObjectNode().put("cardholderId", people.cardholder(sub)).put("cardRef", card.ref()).put("merchant", st.name())
-                    .put("description", "OfferMate: " + o.product.name()).put("limit", major(w.amountMinor())).put("currency", "INR").put("validDays", 1)
-                    .put("maxPurchases", 1).put("autonomous", false);
-            JsonNode m;
-            try {
-                m = x.cardAgent().requestMandate(q);
-            } catch (Ports.Unavailable e) {
-                return;
-            } catch (Ports.Refused e) {
-                fail(row, o, w, "Your card's payment service didn't accept the purchase" + (e.reason().isEmpty() ? "." : ": " + e.reason()));
-                return;
-            }
-            // a crash before this is saved asks for a second mandate next time; the first lapses unapproved within a day
-            String url = m.path("consentUrl").asText("");
-            if (!m.path("mandateId").isTextual() || !consentPage(url)) throw new Ports.Unavailable("agent PSP: no mandate or consent page in its answer");
-            o.cardApproval = new CardApproval(url, x.now() + CARD_APPROVAL_TTL_MS);
-            event(o, "CARD_APPROVAL", "Approve the payment of " + Pricing.rupees(w.amountMinor()) + " with your " + card.bank() + " card's passkey.");
-            save(row, o, w.withCardMandate(m.path("mandateId").asText()), true);
-            x.notify(sub, "Approve the payment for " + o.product.name() + " with your " + card.bank() + " card's passkey.");
+            askCard(row, o, w, card, st.name());
             return;
         }
         if ("CARD_APPROVAL".equals(o.state) && !cardApproved(row, o, w)) return;
         if (st == null) { cancelCardMandate(w); fail(row, o, w, "The store no longer takes orders from your agent."); return; }
         if (card == null) { cancelCardMandate(w); fail(row, o, w, "The card was removed before it could pay."); return; }
         checkout(row, o, w, st, card);
+    }
+
+    /**
+     * CARD_APPROVAL: asks the agent PSP for a mandate of this one purchase on the shopper's card, at most the approved
+     * amount and only for {@code payee}, which the shopper approves on the PSP's page with the card's passkey.
+     */
+    private void askCard(OrderRow row, Order o, Work w, Store.Card card, String payee) {
+        String sub = row.customer();
+        ObjectNode q = Jose.JSON.createObjectNode().put("cardholderId", people.cardholder(sub)).put("cardRef", card.ref()).put("merchant", payee)
+                .put("description", "OfferMate: " + o.product.name()).put("limit", major(w.amountMinor())).put("currency", "INR").put("validDays", 1)
+                .put("maxPurchases", 1).put("autonomous", false);
+        JsonNode m;
+        try {
+            m = x.cardAgent().requestMandate(q);
+        } catch (Ports.Unavailable e) {
+            return;
+        } catch (Ports.Refused e) {
+            fail(row, o, w, "Your card's payment service didn't accept the purchase" + (e.reason().isEmpty() ? "." : ": " + e.reason()));
+            return;
+        }
+        // a crash before this is saved asks for a second mandate next time; the first lapses unapproved within a day
+        String url = m.path("consentUrl").asText("");
+        if (!m.path("mandateId").isTextual() || !consentPage(url)) throw new Ports.Unavailable("agent PSP: no mandate or consent page in its answer");
+        o.cardApproval = new CardApproval(url, x.now() + CARD_APPROVAL_TTL_MS);
+        event(o, "CARD_APPROVAL", "Approve " + (OWN_CARD.equals(o.route) ? "the payment of " : "the hold of ") + Pricing.rupees(w.amountMinor()) + " with your " + card.bank() + " card's passkey.");
+        save(row, o, w.withCardMandate(m.path("mandateId").asText()), true);
+        x.notify(sub, "Approve the payment for " + o.product.name() + " with your " + card.bank() + " card's passkey.");
     }
 
     /** CARD_APPROVAL: true once the card's holder approved on the PSP's page; false while waiting, or when it ended there. */
@@ -586,7 +596,14 @@ public final class Orders {
         return minor / 100 + "." + (minor % 100 < 10 ? "0" : "") + minor % 100;
     }
 
-    private void buy(OrderRow row, Order o, Work w) {
+    private void buy(OrderRow row, Order o, Work kept) {
+        Work w = kept;
+        if ("HELD".equals(o.state) && !w.standing() && w.cardRef() != null) {      // approved by the shopper: their card approves the hold
+            Store.Card card = people.enrolledCards(row.customer()).stream().filter(c -> c.ref().equals(kept.cardRef())).findFirst().orElse(null);
+            if (card == null) fail(row, o, w, "The card was removed before it could pay.");
+            else askCard(row, o, w, card, HOLDS_AS);
+            return;
+        }
         if ("HELD".equals(o.state)) {
             event(o, "BUYING", "Your card hold is being placed and the partner's agent is buying it.");
             save(row, o, w, true);
@@ -603,7 +620,7 @@ public final class Orders {
         ObjectNode ship = body.putObject("shipTo").put("recipient", to.name());
         ship.putArray("addressLine").add(to.line());
         ship.put("city", to.city()).put("postalCode", to.pincode()).put("country", "IN").put("phone", "+91" + to.phone());
-        if (w.standing()) {                                     // inside a budget: held on the card its holder approved it with
+        if (w.cardMandateId() != null) {                        // held on the card whose holder approved the budget, or this purchase
             JsonNode c;
             try {
                 c = x.cardAgent().credential(w.cardMandateId(), HOLDS_AS, ACCEPTOR, w.amountMinor(), o.id, w.cardApprovalId());
@@ -671,6 +688,7 @@ public final class Orders {
         String reason = "FAILED".equals(o.state) ? "payment_failed" : "payment_reversed";
         try {
             if ("FAILED".equals(o.state) && w.cardCredentialRef() != null) cancelCredential(w.cardCredentialRef());
+            if ("FAILED".equals(o.state) && !OWN_CARD.equals(o.route)) cancelCardMandate(w);
             x.mandates().release(w.allowanceId(), w.closedMandateId(), reason, "om-release-" + w.closedMandateId());
         } catch (Ports.Unavailable e) {
             return;

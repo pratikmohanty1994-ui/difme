@@ -270,7 +270,7 @@ export interface AllowanceDraft {
 
 export type OrderState =
   | "HELD" // exchange: the shopper's card pre-authorisation holds B; own card: the agent is asking for a one-purchase mandate
-  | "CARD_APPROVAL" // own card: waiting for the shopper's passkey on the card's agent payment page
+  | "CARD_APPROVAL" // waiting for the shopper's passkey on the card's agent payment page
   | "BUYING" // the winning partner's agent is buying (failover to backups if declined)
   | "PLACED" // bought from the store in the partner's name, shipping to the shopper
   | "DELIVERED" // proof of delivery verified; the return window runs
@@ -331,7 +331,7 @@ export interface Order {
   yieldReleaseAtMs?: number;
   returning?: Returning;
   refund?: Refund;
-  /** own card, CARD_APPROVAL: the page where the shopper approves with the card's passkey. */
+  /** CARD_APPROVAL: the page where the shopper approves with the card's passkey. */
   cardApproval?: { url: string; expiresAtMs: number };
   /** own card: the store's order id, once placed. */
   storeOrderId?: string;

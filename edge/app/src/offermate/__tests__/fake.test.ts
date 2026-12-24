@@ -156,7 +156,9 @@ describe("the sample service", () => {
     expect(split.listMinor).toBe(due(r.product!));
     expect(split.bMinor).toBeLessThanOrEqual(r.routes.find((x) => x.kind === "exchange")!.payAtMostMinor);
     expect((await api.draftApproval(r.id, home.id, card.ref)).amountMinor).toBe(split.bMinor);
-    const o = await buy(api, r.id, home.id, card.ref);
+    let o = await buy(api, r.id, home.id, card.ref);
+    c.tick(2 * STEP_MS); // the card's passkey, then the hold
+    o = await api.order(o.id);
     expect(o.hold!.heldMinor).toBe(split.bMinor);
     expect(savesOn(o.split, o.product)).toBe(split.buyerSavesMinor + (o.product.coupon?.offMinor ?? 0));
   });
@@ -190,13 +192,16 @@ describe("the sample service", () => {
     expect(d.amountMinor).toBe(s.bMinor);
     await expect(api.approve(r.id, { ...proof, subject: "other" })).rejects.toMatchObject({ status: 403 });
     let o = await api.approve(r.id, await device.confirm("approve", d.mandateId, d.digest));
-    expect(o).toMatchObject({ state: "HELD", route: "exchange", hold: { heldMinor: s.bMinor, state: "AUTHORISED" } });
+    expect(o).toMatchObject({ state: "HELD", route: "exchange" });
+    expect(o.hold).toBeUndefined(); // nothing is held before the card approves
     expect(o.deliverTo).toEqual({ name: "Priya S", city: "Kolkata", pincode: "700016" });
     expect((await api.allowance())!.spentMinor).toBe(s.bMinor);
     expect((await api.run(r.id))).toMatchObject({ state: "DONE", orderId: o.id });
 
     c.tick(STEP_MS);
-    expect((await api.order(o.id)).state).toBe("BUYING");
+    expect((await api.order(o.id)).state).toBe("CARD_APPROVAL");
+    c.tick(STEP_MS);
+    expect(await api.order(o.id)).toMatchObject({ state: "BUYING", hold: { heldMinor: s.bMinor, state: "AUTHORISED" } });
     c.tick(STEP_MS);
     o = await api.order(o.id);
     expect(o).toMatchObject({ state: "PLACED", boughtBy: award!.winner.nodeRef, slashedMinor: 0 });
@@ -242,7 +247,7 @@ describe("the sample service", () => {
       const r = await dealFor(api, c);
       orders.push(await buy(api, r.id, a.id, card.ref));
     }
-    c.tick(2 * STEP_MS);
+    c.tick(3 * STEP_MS);
     const second = await api.order(orders[1].id);
     expect(second.attempts.map((x) => x.responseCode)).toEqual(["51", "00"]);
     expect(second.boughtBy).toBe(second.attempts[1].nodeRef);

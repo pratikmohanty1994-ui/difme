@@ -130,7 +130,7 @@ async function openProof() {
       </section>
 
       <div v-if="order.state === 'CARD_APPROVAL' && order.cardApproval" class="om-card tint mt-12">
-        <div class="om-row u-top"><CreditCard :size="20" class="u-brand" /><span class="om-small">Approve this one purchase of <b>{{ rupees(order.split.bMinor) }}</b> with your {{ order.bank }} card's passkey. Your agent can't approve it for you. Open until {{ clock(order.cardApproval.expiresAtMs) }}.</span></div>
+        <div class="om-row u-top"><CreditCard :size="20" class="u-brand" /><span class="om-small">Approve {{ exchange ? "the hold" : "this one purchase" }} of <b>{{ rupees(order.split.bMinor) }}</b> with your {{ exchange ? "" : `${order.bank} ` }}card's passkey. Your agent can't approve it for you. Open until {{ clock(order.cardApproval.expiresAtMs) }}.</span></div>
         <button class="om-btn small mt-12" type="button" :disabled="busy" @click="approveOnCard">Approve on your card</button>
       </div>
       <div v-if="order.storeOrderId" class="om-card mt-12">

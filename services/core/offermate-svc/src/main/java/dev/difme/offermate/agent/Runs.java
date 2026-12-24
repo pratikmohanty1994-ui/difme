@@ -670,7 +670,10 @@ public final class Runs {
         if (own) {
             if (cardRef != null && !cardRef.equals(route.card().ref())) throw new Problem(422, "This deal is for the card your agent chose. Ask again to use another.");
             if (people.cards(sub).stream().noneMatch(c -> c.ref().equals(route.card().ref()))) throw new Problem(409, "That card was removed. Please ask your agent again.");
-        } else if (cardRef != null && people.cards(sub).stream().noneMatch(c -> c.ref().equals(cardRef))) throw Problem.notFound("card");
+        } else if (cardRef == null) {
+            // only a development cluster has a card of its own to hold the money on (the rails' simulated buyer card)
+            if (!x.cfg().devCluster()) throw new Problem(422, "Choose the card to hold the money on.");
+        } else if (people.cards(sub).stream().noneMatch(c -> c.ref().equals(cardRef))) throw Problem.notFound("card");
         AllowanceRow a = allowances.active(sub).filter(t -> t.mandateId().equals(d.allowanceId))
                 .orElseThrow(() -> new Problem(409, "Your allowance changed. Please ask your agent again."));
         long b = own ? route.payAtMostMinor() : r.deal.award().split().bMinor();
@@ -741,14 +744,14 @@ public final class Runs {
             x.store().updateRun(sub, id, x.json(d), version);
             throw out.problem();
         }
-        boolean own = "own-card".equals(o.route);
+        boolean card = "own-card".equals(o.route) || p.cardRef() != null;
         if (proof == null) {
             step(r, "vc-mandate-svc", "Checked your budget", out.kind() == Orders.Kind.RESERVED ? "Your budget covers it. Your agent is buying it now."
                     : "The check against your budget is finishing; your agent buys it right after.", true, List.of(List.of("Spending", Pricing.rupees(amount))));
             x.notify(sub, "Your agent is buying " + r.product.name() + " for " + Pricing.rupees(amount) + ", inside your budget.");
         } else step(r, "vc-mandate-svc", "Checked your approval", out.kind() == Orders.Kind.RESERVED
-                ? "Your allowance covers it and your phone approved it. " + (own ? "Next, approve the payment with your card's passkey." : "Your agent is buying it now.")
-                : "Your approval is in. The check against your allowance is finishing; " + (own ? "then approve the payment with your card's passkey."
+                ? "Your allowance covers it and your phone approved it. " + (card ? "Next, approve the payment with your card's passkey." : "Your agent is buying it now.")
+                : "Your approval is in. The check against your allowance is finishing; " + (card ? "then approve the payment with your card's passkey."
                         : "your agent buys it right after."), true,
                 List.of(List.of("Approved", Pricing.rupees(amount))));
         x.store().updateRun(sub, id, x.json(d), version);

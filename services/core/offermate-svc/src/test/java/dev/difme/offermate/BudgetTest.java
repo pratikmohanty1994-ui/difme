@@ -133,6 +133,72 @@ class BudgetTest {
         assertEquals("ACTIVE", world.cardMandates.get(b.cardMandate).path("status").asText());
     }
 
+    /** Outside the budget: the shopper approves the deal on their phone, and the hold of it with their card's passkey. */
+    private String approvedByTheShopper(Set b) throws Exception {
+        JsonNode run = ask(b.s, "p1");
+        String id = run.path("id").asText();
+        if ("CHOOSE".equals(run.path("state").asText()))
+            b.s.json(b.s.post("/runs/" + id + "/choice", Map.of("routeId", run.path("recommended").asText())), 200);
+        assertEquals("APPROVE", s(b, "/runs/" + id).path("state").asText());
+        JsonNode draft = b.s.json(b.s.post("/runs/" + id + "/approval/draft", Map.of("addressId", b.home, "cardRef", b.card)), 201);
+        String oid = b.s.json(b.s.post("/runs/" + id + "/approval", Map.of("proof", Shopper.proof("approve", b.allowance, draft.path("digest").asText()))), 200)
+                .path("id").asText();
+        orders.carry(oid);
+        return oid;
+    }
+
+    private static String page(JsonNode order) {
+        String url = order.path("cardApproval").path("url").asText();
+        return url.substring(url.lastIndexOf('/') + 1);
+    }
+
+    @Test
+    void aPurchaseTheShopperApprovesIsHeldOnTheirCardOnceItsPasskeyAgrees() throws Exception {
+        Set b = budget(PER_ORDER, 100_000, false);
+        String oid = approvedByTheShopper(b);
+        JsonNode order = s(b, "/orders/" + oid);
+        assertEquals("CARD_APPROVAL", order.path("state").asText(), order.toString());
+        String mdt = page(order);
+        JsonNode m = world.cardMandates.get(mdt);
+        assertEquals("OfferMate", m.path("merchant").asText(), "only for the hold");
+        assertEquals("67499.03", m.path("limit").asText(), "exactly the approved amount");
+        assertEquals(1, m.path("maxPurchases").asInt());
+        assertFalse(m.path("autonomous").asBoolean());
+        assertEquals(b.card, m.path("cardRef").asText());
+        orders.carry(oid);
+        assertTrue(world.executions.isEmpty(), "nothing is bought, and no address leaves, before the card agrees");
+
+        world.approveOnCard(mdt);
+        orders.carry(oid);
+        assertEquals("PLACED", s(b, "/orders/" + oid).path("state").asText());
+        ObjectNode held = world.holdCredentials.get(oid);
+        assertEquals(mdt, held.path("mandateId").asText());
+        assertEquals(held.path("cryptogram").asText(), world.executions.values().iterator().next().path("buyerCard").path("cryptogram").asText());
+        assertEquals("APPROVED", world.confirmed.get(held.path("credentialRef").asText()));
+    }
+
+    @Test
+    void aHoldTheCardNeverApprovesOrNobodyCouldUseEndsItsMandate() throws Exception {
+        Set b = budget(PER_ORDER, 100_000, false);
+        String oid = approvedByTheShopper(b), mdt = page(s(b, "/orders/" + oid));
+        world.approveOnCard(mdt);
+        world.fulfilled = false;
+        orders.carry(oid);
+        assertEquals("FAILED", s(b, "/orders/" + oid).path("state").asText());
+        assertEquals("CANCELLED", world.confirmed.get(world.holdCredentials.get(oid).path("credentialRef").asText()));
+        assertEquals("CANCELLED", world.cardMandates.get(mdt).path("status").asText());
+        assertTrue(world.releases.contains(oid + ":payment_failed"), "and the allowance has its amount back");
+        world.fulfilled = true;
+        int bought = world.executions.size();
+
+        String late = approvedByTheShopper(b), unapproved = page(s(b, "/orders/" + late));
+        world.now.addAndGet(16 * 60_000);
+        orders.carry(late);
+        assertEquals("FAILED", s(b, "/orders/" + late).path("state").asText());
+        assertEquals("CANCELLED", world.cardMandates.get(unapproved).path("status").asText());
+        assertEquals(bought, world.executions.size());
+    }
+
     @Test
     void theHoldWaitsForTheCardWhenItsPaymentServiceAsksAgain() throws Exception {
         Set b = budget(PER_ORDER, 100_000, true);

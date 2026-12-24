@@ -390,6 +390,8 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
   const inBudgetOrders = new Set<string>();
 
   /** One purchase, checked against the allowance: the hold or the card mandate, and the address to whoever buys. */
+  const holdOf = (o: Order) => ({ heldMinor: o.split.bMinor, releasedMinor: 0, refundedMinor: 0, state: "AUTHORISED" as const });
+
   function place(run: Run, addressId: string, cardRef: string, inBudget: boolean): Order {
     const allow = activeAllowance();
     if (!allow) throw new ApiError(403, "Your budget has ended. Set a new one in Account.");
@@ -411,14 +413,16 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     if (rt.kind === "exchange") {
       const deal = run.deal!;
       order.auctionId = deal.auctionId;
-      order.hold = { heldMinor: split.bMinor, releasedMinor: 0, refundedMinor: 0, state: "AUTHORISED" };
       // every other sample order shows the failover: the winner's card is declined and the first backup buys
       const failover = orders.filter((o) => o.route === "exchange").length % 2 === 1 && deal.bids.length > 1;
       order.attempts = failover
         ? [{ nodeRef: deal.bids[0].nodeRef, responseCode: "51" }, { nodeRef: deal.bids[1].nodeRef, responseCode: "00" }]
         : [{ nodeRef: deal.bids[0].nodeRef, responseCode: "00" }];
-      order.events.push({ state: "HELD", atMs: at, note: `${rupees(split.bMinor)} held on your ${card.bank} card; your address went to partner #${deal.bids[0].nodeRef} only` });
-      run.steps.push(step("Escrow", "Card hold placed", `${rupees(split.bMinor)} held on your ${card.bank} card ending ${card.last4}, charged when the shop takes payment.`));
+      if (inBudget) {
+        order.hold = holdOf(order);
+        order.events.push({ state: "HELD", atMs: at, note: `${rupees(split.bMinor)} held on your ${card.bank} card; your address went to partner #${deal.bids[0].nodeRef} only` });
+        run.steps.push(step("Escrow", "Card hold placed", `${rupees(split.bMinor)} held on your ${card.bank} card ending ${card.last4}, charged when the shop takes payment.`));
+      } else order.events.push({ state: "HELD", atMs: at, note: `You approved it on your phone. Next, your ${card.bank} card approves the hold of ${rupees(split.bMinor)}` });
     } else {
       order.events.push({ state: "HELD", atMs: at, note: inBudget ? `Inside the budget you approved, so your agent pays with your ${card.bank} card` : `Your agent asked your ${card.bank} card to approve ${rupees(split.bMinor)} for this one order` });
     }
@@ -511,17 +515,17 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     for (const o of orders) {
       for (;;) {
         const due = o.events[o.events.length - 1].atMs + STEP_MS;
-        if (o.state === "HELD" && o.route === "own-card" && inBudgetOrders.has(o.id) && now() >= due) {
-          move(o, "BUYING", `Your agent is checking out at ${storeName(o.product.store)}, inside your budget`, due);
-        } else if (o.state === "HELD" && o.route === "own-card" && now() >= due) {
+        const partners = `Partner #${o.attempts[0]?.nodeRef}'s agent is buying it with its own ${o.bank} card`;
+        if (o.state === "HELD" && inBudgetOrders.has(o.id) && now() >= due) {
+          move(o, "BUYING", o.route === "exchange" ? partners : `Your agent is checking out at ${storeName(o.product.store)}, inside your budget`, due);
+        } else if (o.state === "HELD" && now() >= due) {
           o.cardApproval = { url: opts.interactive ? `sample:order:${o.id}` : "sample:card-approval", expiresAtMs: due + 15 * 60_000 };
-          move(o, "CARD_APPROVAL", `Your ${o.bank} card's agent payment page is waiting for your passkey`, due);
+          move(o, "CARD_APPROVAL", `Your ${o.route === "exchange" ? "" : `${o.bank} `}card's agent payment page is waiting for your passkey`, due);
         } else if (o.state === "CARD_APPROVAL" && now() >= due && (!opts.interactive || approved.has(o.id))) {
           // the sample stands in for the shopper approving on the card's page
           delete o.cardApproval;
-          move(o, "BUYING", `Approved with your passkey; your agent is checking out at ${storeName(o.product.store)}`, opts.interactive ? now() : due);
-        } else if (o.state === "HELD" && now() >= due) {
-          move(o, "BUYING", `Partner #${o.attempts[0].nodeRef}'s agent is buying it with its own ${o.bank} card`, due);
+          if (o.route === "exchange") o.hold = holdOf(o);
+          move(o, "BUYING", o.route === "exchange" ? `Approved with your passkey; ${rupees(o.split.bMinor)} is held. ${partners}` : `Approved with your passkey; your agent is checking out at ${storeName(o.product.store)}`, opts.interactive ? now() : due);
         } else if (o.state === "BUYING" && now() >= due) {
           if (o.route === "exchange") {
             const ok = o.attempts.find((a) => a.responseCode === "00")!;

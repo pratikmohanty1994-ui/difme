@@ -1,8 +1,8 @@
 <script setup lang="ts">
 // A purchase the budget does not cover: the shopper approves it on the trusted surface. Nothing before this tap charges a card or shows the
 // address to anyone; the agent prepared the deal but cannot approve it. The phone signs the approval with the key in
-// its TEE (surface_confirm), the service checks it against the allowance as a closed mandate, places the card hold
-// and only then gives the address to the winning partner.
+// its TEE (surface_confirm), the service checks it against the allowance as a closed mandate, the card's holder approves
+// the hold (or the payment) with the card's passkey, and only then does the address go to the winning partner.
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { Fingerprint, Lock, ReceiptText, MapPin, Plus, ShieldCheck } from "@lucide/vue";
 import { startCardEnrolment, useAction, useApp } from "../context";
@@ -117,6 +117,7 @@ async function approve() {
       <button v-if="exchange || !usable.length" class="om-btn ghost mt-4" type="button" :disabled="busy" @click="addCard"><Plus :size="18" />Add a card</button>
     </template>
 
+    <p class="om-hint mt-12">After this, your card asks for its passkey for this one purchase.</p>
     <p v-if="error" class="om-error mt-12" role="alert">{{ error }}</p>
     <p v-if="app.device.kind === 'none'" class="om-sample">Approve this in the OfferMate app on your phone: its key confirms it's you.</p>
     <button class="om-btn mt-12" type="button" :disabled="!ready || busy" @click="approve"><Fingerprint :size="20" />Approve {{ rupees(amount) }}</button>

@@ -184,7 +184,8 @@ paths:
         The closed mandate for the deal (amount B, counterparty exchange:fr01-buy, the deal and the delivery address as
         document hashes; on the own-card route the store's price, counterparty store:ucp, the route and the address),
         valid for ten minutes. The phone confirms its digest on the trusted surface. On the own-card route the card is the
-        route's: another cardRef is refused (422).
+        route's: another cardRef is refused (422). On the exchange route the card is the one the money is held on; it may
+        be left out only on a development cluster, where the hold is then on a simulated card.
       parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/RunId" }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ApprovalDraftIn" } } } }
       responses:
@@ -202,8 +203,8 @@ paths:
       description: >-
         The shopper's confirmation of the prepared closed mandate. The agent signs it; vc-mandate-svc checks it with the
         confirmation and reserves it against the allowance (403 when the approval is not accepted, 409 when the allowance
-        does not cover it). The order is then HELD and the agent buys it (on the own-card route after the card's passkey
-        approval, CARD_APPROVAL). When vc-mandate-svc cannot be reached the order is kept HELD and carried on as soon as
+        does not cover it). The order is then HELD and the agent buys it (after the card's passkey
+        approval of this one purchase, CARD_APPROVAL). When vc-mandate-svc cannot be reached the order is kept HELD and carried on as soon as
         it can.
       parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/RunId" }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ProofIn" } } } }
