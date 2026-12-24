@@ -1,0 +1,41 @@
+DIFME patch (2026-12-24): Spring Boot 4.1.1 to 4.1.4, for CVE-2026-59414 (Spring Boot) and, through its BOM, CVE-2026-118028
+(Tomcat 11.0.30) and CVE-2026-110985, CVE-2026-111108, CVE-2026-111115 (kafka-clients 4.2.2). Pins older than the new BOM are removed.
+
+diff --git a/build.gradle b/build.gradle
+index 0c5bd3ed..3f95c15c 100644
+--- a/build.gradle
++++ b/build.gradle
+@@ -113,7 +113,7 @@ plugins {
+     id 'org.nosphere.apache.rat' version '0.8.1' apply false
+     id 'com.github.jk1.dependency-license-report' version '3.1.4' apply false
+     id 'org.zeroturnaround.gradle.jrebel' version '1.2.2' apply false
+-    id 'org.springframework.boot' version '4.1.1' apply false
++    id 'org.springframework.boot' version '4.1.4' apply false
+     id 'net.ltgt.errorprone' version '4.4.0' apply false
+     id 'io.swagger.core.v3.swagger-gradle-plugin' version '2.2.49' apply false
+     id 'com.gorylenko.gradle-git-properties' version '2.5.7' apply false
+diff --git a/buildSrc/src/main/groovy/org.apache.fineract.dependencies.gradle b/buildSrc/src/main/groovy/org.apache.fineract.dependencies.gradle
+index e48ce44e..68dfeb23 100644
+--- a/buildSrc/src/main/groovy/org.apache.fineract.dependencies.gradle
++++ b/buildSrc/src/main/groovy/org.apache.fineract.dependencies.gradle
+@@ -20,11 +20,7 @@ apply plugin: 'io.spring.dependency-management'
+ 
+ // Override Spring Boot BOM managed versions to pick up security fixes. Set as project properties so they also
+ // apply to the BOM that the Spring Boot Gradle plugin imports on its own.
+-ext['tomcat.version'] = '11.0.26'
+ ext['jackson-2-bom.version'] = '2.22.3'
+-ext['jackson-bom.version'] = '3.1.7'
+-ext['log4j2.version'] = '2.25.5'
+-ext['httpclient5.version'] = '5.6.4'
+ 
+ // Configuration for the dependency management plugin
+ // https://github.com/spring-gradle-plugins/dependency-management-plugin
+@@ -33,7 +29,7 @@ dependencyManagement {
+         mavenBom 'com.squareup.okhttp3:okhttp-bom:5.5.0'
+         mavenBom 'org.slf4j:slf4j-bom:2.0.17'
+         mavenBom 'io.micrometer:micrometer-bom:1.16.5'
+-        mavenBom 'org.springframework.boot:spring-boot-dependencies:4.1.1'
++        mavenBom 'org.springframework.boot:spring-boot-dependencies:4.1.4'
+         mavenBom 'io.awspring.cloud:spring-cloud-aws-dependencies:4.0.2'
+         mavenBom 'io.opentelemetry:opentelemetry-bom:1.62.0'
+         mavenBom 'org.jetbrains.kotlin:kotlin-bom:2.3.21'

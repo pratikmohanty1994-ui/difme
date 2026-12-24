@@ -20,11 +20,7 @@ apply plugin: 'io.spring.dependency-management'
 
 // Override Spring Boot BOM managed versions to pick up security fixes. Set as project properties so they also
 // apply to the BOM that the Spring Boot Gradle plugin imports on its own.
-ext['tomcat.version'] = '11.0.26'
 ext['jackson-2-bom.version'] = '2.22.3'
-ext['jackson-bom.version'] = '3.1.7'
-ext['log4j2.version'] = '2.25.5'
-ext['httpclient5.version'] = '5.6.4'
 
 // Configuration for the dependency management plugin
 // https://github.com/spring-gradle-plugins/dependency-management-plugin
@@ -33,7 +29,7 @@ dependencyManagement {
         mavenBom 'com.squareup.okhttp3:okhttp-bom:5.5.0'
         mavenBom 'org.slf4j:slf4j-bom:2.0.17'
         mavenBom 'io.micrometer:micrometer-bom:1.16.5'
-        mavenBom 'org.springframework.boot:spring-boot-dependencies:4.1.1'
+        mavenBom 'org.springframework.boot:spring-boot-dependencies:4.1.4'
         mavenBom 'io.awspring.cloud:spring-cloud-aws-dependencies:4.0.2'
         mavenBom 'io.opentelemetry:opentelemetry-bom:1.62.0'
         mavenBom 'org.jetbrains.kotlin:kotlin-bom:2.3.21'

@@ -17,5 +17,7 @@ Local changes (patch files in `vendor/patches/fineract/`, re-applied by `ci/vend
   Portfolio at Risk and Aging Summary failed with "data integrity issue": the `currencyIdSelectAll` parameter is typed
   as a number, so `-1` (all currencies) was bound as a bigint against the varchar `currency_code`; and `CAST(x AS CHAR)`
   is `CHAR(1)` there, truncating Portfolio at Risk's percentages. Both changesets are idempotent.
+- `0002-spring-boot-4.1.4-security.patch` (2026-12-24): Spring Boot 4.1.1 to 4.1.4, for critical CVEs in Spring Boot, Tomcat and
+  kafka-clients. The version pins the newer BOM has overtaken (Tomcat, Jackson 3, Log4j, HttpClient) are gone.
 
 Infrastructure it expects and the DIFME component used instead: `docs/architecture/component-reuse.md`.
