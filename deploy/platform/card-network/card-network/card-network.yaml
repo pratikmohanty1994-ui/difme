@@ -61,25 +61,15 @@ spec:
   ports: [{ name: iso, port: 8583 }, { name: http, port: 8080 }, { name: http-ds, port: 8092 }]
 ---
 # Port 8092 answers with card numbers and with the network's word on agents' mandates: only the directory server may call it
-# (ADR-042, decision 16). At the waypoint and, so that it can't be passed by pod IP, at the pod.
+# (ADR-042, decision 16). Port and identity are L4, so ztunnel enforces it at the pod: no waypoint, and no way round by pod IP.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata: { name: scheme-sim-directory }
 spec:
-  targetRefs: [{ kind: Service, group: "", name: scheme-sim }]
-  action: DENY
-  rules:
-    - from: [{ source: { notPrincipals: ["difme.local/ns/card-network/sa/ds"] } }]
-      to: [{ operation: { ports: ["8092"] } }]
----
-apiVersion: security.istio.io/v1
-kind: AuthorizationPolicy
-metadata: { name: scheme-sim-directory-pods }
-spec:
   selector: { matchLabels: { app: scheme-sim } }
   action: DENY
   rules:
-    - from: [{ source: { notPrincipals: ["difme.local/ns/card-network/sa/card-network-waypoint"] } }]
+    - from: [{ source: { notPrincipals: ["difme.local/ns/card-network/sa/ds"] } }]
       to: [{ operation: { ports: ["8092"] } }]
 ---
 # EMV 3DS around the ACS (ADR-027, services/scheme-sim): the card scheme's directory server (cmd/ds: routes AReqs by

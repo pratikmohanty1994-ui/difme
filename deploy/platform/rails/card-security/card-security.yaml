@@ -129,25 +129,15 @@ spec:
   ports: [{ name: http, port: 8090 }, { name: http-ds, port: 8094 }]
 ---
 # Port 8094 believes what an AReq says about an agent's mandate: only the card scheme's directory server may call it
-# (ADR-042, decision 16). At the waypoint and, so that it can't be passed by pod IP, at the pod.
+# (ADR-042, decision 16). Port and identity are L4, so ztunnel enforces it at the pod: no waypoint, and no way round by pod IP.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata: { name: acs-directory }
 spec:
-  targetRefs: [{ kind: Service, group: "", name: acs }]
-  action: DENY
-  rules:
-    - from: [{ source: { notPrincipals: ["difme.local/ns/card-network/sa/ds"] } }]
-      to: [{ operation: { ports: ["8094"] } }]
----
-apiVersion: security.istio.io/v1
-kind: AuthorizationPolicy
-metadata: { name: acs-directory-pods }
-spec:
   selector: { matchLabels: { app: acs } }
   action: DENY
   rules:
-    - from: [{ source: { notPrincipals: ["difme.local/ns/rails/sa/rails-waypoint"] } }]
+    - from: [{ source: { notPrincipals: ["difme.local/ns/card-network/sa/ds"] } }]
       to: [{ operation: { ports: ["8094"] } }]
 ---
 # Mailpit v1.24.1 (MIT): catches the ACS's passcode emails and email-to-SMS messages in development, with a web inbox

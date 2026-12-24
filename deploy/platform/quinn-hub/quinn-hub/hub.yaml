@@ -37,10 +37,6 @@ kind: ServiceAccount
 metadata: { name: quinn-hub }
 ---
 apiVersion: v1
-kind: ServiceAccount
-metadata: { name: grpc-bridge }
----
-apiVersion: v1
 kind: Service
 metadata: { name: quinn-hub }
 spec:

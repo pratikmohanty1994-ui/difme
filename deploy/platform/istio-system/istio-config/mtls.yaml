@@ -4,14 +4,20 @@ kind: PeerAuthentication
 metadata: { name: default, namespace: istio-system }
 spec: { mtls: { mode: STRICT } }
 ---
+# Who may send payment commands. Bound to the pods, so ztunnel enforces it: a targetRefs policy needs the Service on a
+# waypoint, which this one is not, and until 2026-12-24 it was therefore never applied (ci/mesh-paths-check.py checks this).
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata: { name: core-command-callers, namespace: core-platform }
 spec:
-  targetRefs: [{ kind: Service, group: "", name: quarkus-cmd-svc }]
+  selector: { matchLabels: { app: quarkus-cmd-svc } }
   action: ALLOW
   rules:
-    - from: [{ source: { principals: ["difme.local/ns/quinn-hub/sa/grpc-bridge", "difme.local/ns/core-platform/sa/saga-orchestrator", "difme.local/ns/core-platform/sa/rehydration-svc", "difme.local/ns/streaming/sa/bulk-runner"] } }]
+    - from: [{ source: { namespaces: [ingress-system] } }]   # the public API (api.difme.local, JWT checked at the edge): HTTP only
+      to: [{ operation: { ports: ["8080"] } }]
+    - from: [{ source: { namespaces: [observability] } }]    # metrics
+      to: [{ operation: { ports: ["8080"] } }]
+    - from: [{ source: { principals: ["difme.local/ns/quinn-hub/sa/quinn-hub", "difme.local/ns/core-platform/sa/saga-orchestrator", "difme.local/ns/core-platform/sa/rehydration-svc", "difme.local/ns/streaming/sa/bulk-runner"] } }]
 ---
 # lakehouse is outside the mesh, but its pods that use database-tier/cache-tier join it at pod level for mTLS; they keep
 # accepting plaintext from the rest of lakehouse and from ingress (cluster-verify 2026-11-23).
