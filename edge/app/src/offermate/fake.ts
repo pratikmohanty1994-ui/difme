@@ -614,7 +614,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
               yieldMinor: e.yieldMinor, to: { name: "Sample Shopper", line: "12, Example Street", city, pincode: "100001", phone: "9000000001" },
             };
             m.perDay[day] = (m.perDay[day] ?? 0) + 1;
-            partner.activity.unshift({ atMs: t, text: `Won a ${storeName(p.store)} order that needs you: ${p.name}` });
+            partner.activity.unshift({ atMs: t, text: `Won an order at ${storeName(p.store)} that needs you: ${p.name}` });
             t += AWARD_MS;
             continue;
           }
@@ -623,7 +623,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
           m.yieldEarnedMinor += e.yieldMinor;
           m.yieldByDay[day] = (m.yieldByDay[day] ?? 0) + e.yieldMinor;
           m.perDay[day] = (m.perDay[day] ?? 0) + 1;
-          partner.activity.unshift({ atMs: t, text: `Won a ${storeName(p.store)} order: ${p.name}, to ${city}`, yieldMinor: e.yieldMinor });
+          partner.activity.unshift({ atMs: t, text: `Won an order at ${storeName(p.store)}: ${p.name}, to ${city}`, yieldMinor: e.yieldMinor });
         } else misses++;
         t += AWARD_MS;
       }
