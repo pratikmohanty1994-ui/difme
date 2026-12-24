@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // One order: where it is, who bought it (and any failover), where the money is (the card hold, released or refunded),
-// the signed proof chain behind it, and what the shopper can do now: return it inside the window, or on a
-// development cluster, have the simulated store and carrier deliver it. Bought with the shopper's own card: approve
+// the signed proof chain behind it, and what the shopper can do now: ask to return it inside the window (the refund
+// waits for the store to confirm) or keep it after all; on a development cluster, have the simulated store and carrier
+// deliver it or take it back. Bought with the shopper's own card: approve
 // the one purchase with the card's passkey on its agent payment page; the store then sells and delivers it.
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { Check, ChevronLeft, CircleCheck, CircleMinus, Clock, CreditCard, FileCheck2, Truck, Undo2 } from "@lucide/vue";
@@ -51,12 +52,13 @@ const declined = computed(() => order.value?.attempts.filter((a) => a.responseCo
 const until = (ms: number) => new Date(ms).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
 const clock = (ms: number) => new Date(ms).toLocaleTimeString("en-IN", { hour: "numeric", minute: "2-digit" });
 const exchange = computed(() => order.value?.route === "exchange");
-const back = computed(() => {
+const refundFor = (bps: number) => {
   const s = order.value?.split;
   if (!s) return 0;
-  const part = (v: number) => Math.round((v * fraction.value) / 10_000);
+  const part = (v: number) => Math.round((v * bps) / 10_000);
   return part(s.aMinor) + part(s.yieldMinor) + part(s.feeMinor);
-});
+};
+const back = computed(() => refundFor(fraction.value));
 
 async function approveOnCard() {
   const url = order.value?.cardApproval?.url;
@@ -72,7 +74,17 @@ async function doReturn() {
   if (!o) return;
   order.value = o;
   returning.value = false;
-  app.toast(`${rupees(o.refund!.buyerRefundMinor)} is on its way back to your card.`);
+  app.toast("Return requested. Send it back through the store.");
+}
+async function keep() {
+  const o = await run(() => app.api.keepOrder(props.id));
+  if (o) order.value = o;
+}
+async function storeConfirms() {
+  const o = await run(() => app.api.simulateReturn(props.id));
+  if (!o) return;
+  order.value = o;
+  if (o.refund) app.toast(`${rupees(o.refund.buyerRefundMinor)} is on its way back to your card.`);
 }
 async function openProof() {
   showProof.value = true;
@@ -117,7 +129,17 @@ async function openProof() {
         <div class="om-row u-top"><Truck :size="20" class="u-brand" /><span class="om-small">{{ app.api.demo ? "Demo: no courier is on the way. Skip ahead to see delivery and returns." : "Test system: the store and the courier are simulated." }}</span></div>
         <button class="om-btn small alt mt-12" type="button" :disabled="busy" @click="deliver">Skip to delivery</button>
       </div>
-      <div v-if="exchange && order.state === 'DELIVERED'" class="om-card mt-12">
+      <template v-if="exchange && order.state === 'DELIVERED' && order.returning">
+        <div class="om-card mt-12">
+          <div class="om-row u-top"><Undo2 :size="20" class="u-brand" /><span class="om-small"><b>Waiting for the store.</b> Send it back through {{ storeName(order.product.store) }}. Once the store confirms, {{ rupees(refundFor(order.returning.fractionBps)) }} goes back to your card. If it hasn't confirmed by <b>{{ until(order.returning.confirmByMs) }}</b>, the return closes and the partner is paid.</span></div>
+          <button class="om-btn small alt mt-12" type="button" :disabled="busy" @click="keep">Keep it instead</button>
+        </div>
+        <div v-if="app.profile.value?.devCluster" class="om-card tint dashed mt-12">
+          <div class="om-row u-top"><Truck :size="20" class="u-brand" /><span class="om-small">{{ app.api.demo ? "Demo: no store is waiting for a parcel. Skip ahead to see the refund." : "Test system: the store is simulated." }}</span></div>
+          <button class="om-btn small alt mt-12" type="button" :disabled="busy" @click="storeConfirms">Skip to the store's confirmation</button>
+        </div>
+      </template>
+      <div v-else-if="exchange && order.state === 'DELIVERED'" class="om-card mt-12">
         <div class="om-row u-top"><Clock :size="20" class="u-brand" /><span class="om-small">Return window open until <b>{{ until(order.yieldReleaseAtMs!) }}</b>. Then the partner is paid.</span></div>
         <button class="om-btn small alt mt-12" type="button" @click="returning = true"><Undo2 :size="16" />Return it</button>
       </div>
@@ -178,13 +200,13 @@ async function openProof() {
 
       <Sheet v-if="returning" label="Return it" @close="returning = false">
         <h2 class="om-h2 mb-6">Return it</h2>
-        <p class="om-hint mb-16">Send it back through the store; we refund your card as soon as the store confirms.</p>
+        <p class="om-hint mb-16">Send it back through the store; your card is refunded once the store confirms it has it back.</p>
         <div class="om-seg" role="tablist" aria-label="How much">
           <button v-for="[bps, label] in FRACTIONS" :key="bps" type="button" role="tab" :aria-selected="fraction === bps" @click="fraction = bps">{{ label }}</button>
         </div>
         <div class="om-kv total"><span>Back to your card</span><span class="good">{{ rupees(back) }}</span></div>
         <p v-if="error" class="om-error mt-12" role="alert">{{ error }}</p>
-        <button class="om-btn mt-16" type="button" :disabled="busy" @click="doReturn">Return {{ fraction === 10000 ? "it" : "part of it" }}</button>
+        <button class="om-btn mt-16" type="button" :disabled="busy" @click="doReturn">Ask to return {{ fraction === 10000 ? "it" : "part of it" }}</button>
       </Sheet>
 
       <Sheet v-if="showProof" label="Proof of purchase" @close="showProof = false">

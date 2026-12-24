@@ -643,24 +643,72 @@ public class ExchangeResource {
         return fulfilment(auctionId, exchange.simParties().deliver(auctionId, e.merchantId(), r.award().split().a(), System.currentTimeMillis()));
     }
 
-    public record ReturnRequest(Integer fractionBps) {}
+    public record ReturnIn(Integer fractionBps) {}
 
     /**
-     * FR-01 buyer return inside the return window: full (default) or partial (fractionBps of the order). Two-leg
-     * refund; see Exchange.returnOrder. 409 before delivery is accepted, after the window, or for a second return.
+     * FR-01: the buyer asks to return an order inside the return window: full (default) or partial (fractionBps of the
+     * order). Nothing is refunded until the store confirms; see Exchange.requestReturn. 409 before delivery is accepted,
+     * after the window, or for a second return.
      */
     @POST
     @Path("/auctions/{id}/returns")
-    public Response returnOrder(@PathParam("id") long auctionId, ReturnRequest req) {
+    public Response requestReturn(@PathParam("id") long auctionId, ReturnIn req) {
         int bps = req == null || req.fractionBps() == null ? 10_000 : req.fractionBps();
         if (bps <= 0 || bps > 10_000) return Response.status(400).entity(Map.of("error", "fractionBps must be 1..10000")).build();
         try {
-            Exchange.Return r = exchange.returnOrder(auctionId, bps, System.currentTimeMillis());
-            if (r == null) return Response.status(409).entity(Map.of("error", "no accepted delivery for this order")).build();
-            return Response.ok(r).build();
+            Exchange.ReturnRequest q = exchange.requestReturn(auctionId, bps, System.currentTimeMillis());
+            if (q == null) return Response.status(409).entity(Map.of("error", "no accepted delivery for this order")).build();
+            return Response.ok(q).build();
         } catch (IllegalStateException e) {
             return Response.status(409).entity(Map.of("error", e.getMessage())).build();
         }
+    }
+
+    /** The order's return: the newest request and, once the store confirmed it, the refund. 404 when none was asked for. */
+    @GET
+    @Path("/auctions/{id}/returns")
+    public Response returnOf(@PathParam("id") long auctionId) {
+        Exchange.ReturnRequest q = exchange.returnRequest(auctionId, System.currentTimeMillis());
+        Exchange.Return done = exchange.returned(auctionId);
+        if (q == null && done == null) return Response.status(404).entity(Map.of("error", "no return for this order")).build();
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("request", q);
+        out.put("refund", done);
+        return Response.ok(out).build();
+    }
+
+    /** The buyer keeps the goods after all; 409 when no return is open. */
+    @jakarta.ws.rs.DELETE
+    @Path("/auctions/{id}/returns")
+    public Response withdrawReturn(@PathParam("id") long auctionId) {
+        Exchange.ReturnRequest q = exchange.withdrawReturn(auctionId, System.currentTimeMillis());
+        return q == null ? noOpenReturn() : Response.ok(q).build();
+    }
+
+    /** The store confirms the return with its signed credit note, and the two-leg refund runs; 422 when it doesn't check out. */
+    @POST
+    @Path("/auctions/{id}/returns/credit-note")
+    public Response creditNote(@PathParam("id") long auctionId, ProofOfReturn.CreditNote note) {
+        Exchange.ReturnOutcome o = exchange.confirmReturn(auctionId, note, System.currentTimeMillis());
+        if (o == null) return noOpenReturn();
+        return o.refund() == null ? Response.status(422).entity(Map.of("error", "the credit note does not check out", "problems", o.problems())).build()
+                : Response.ok(o.refund()).build();
+    }
+
+    /** Dev only: the simulated store takes the goods back and signs its credit note, checked exactly like a real one. */
+    @POST
+    @Path("/auctions/{id}/sim/return")
+    public Response simReturn(@PathParam("id") long auctionId) {
+        if (!simParties) return Response.status(404).build();
+        long now = System.currentTimeMillis();
+        Exchange.ReturnRequest open = exchange.openReturn(auctionId, now);
+        if (open == null) return noOpenReturn();
+        return creditNote(auctionId, exchange.simParties().takeBack(auctionId, exchange.execution(auctionId).merchantId(),
+                exchange.returnedPrincipal(auctionId, open.fractionBps()), now));
+    }
+
+    private static Response noOpenReturn() {
+        return Response.status(409).entity(Map.of("error", "no return is open for this order")).build();
     }
 
     /**

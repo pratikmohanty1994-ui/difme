@@ -73,7 +73,12 @@ export interface OfferMateApi {
   /** Development clusters only: the simulated store and carrier deliver and sign the proof of delivery. */
   simulateDelivery(id: string): Promise<Order>;
   /** A full (10000) or partial return inside the return window. */
+  /** Asks for a return; the refund comes once the store confirms. */
   returnOrder(id: string, fractionBps: number): Promise<Order>;
+  /** Cancels an open return: the shopper keeps it. */
+  keepOrder(id: string): Promise<Order>;
+  /** Development clusters and the demo: the simulated store confirms an open return. */
+  simulateReturn(id: string): Promise<Order>;
 
   addresses(): Promise<Address[]>;
   addAddress(a: AddressIn): Promise<Address>;
@@ -146,6 +151,8 @@ function client(send: Send, auth: Auth): OfferMateApi {
     order: (id) => call("GET", `/orders/${enc(id)}`),
     evidence: (id) => call("GET", `/orders/${enc(id)}/evidence`),
     simulateDelivery: (id) => call("POST", `/orders/${enc(id)}/sim/delivery`),
+    keepOrder: (id) => call("DELETE", `/orders/${enc(id)}/returns`),
+    simulateReturn: (id) => call("POST", `/orders/${enc(id)}/sim/return`),
     returnOrder: (id, fractionBps) => call("POST", `/orders/${enc(id)}/returns`, { fractionBps }),
     addresses: () => call("GET", "/addresses"),
     addAddress: (a) => call("POST", "/addresses", a),

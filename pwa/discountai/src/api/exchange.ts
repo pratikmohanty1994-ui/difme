@@ -128,8 +128,12 @@ export const exchange = {
   evidence: (id: number) => call<EvidenceView>('GET', `/auctions/${id}/evidence`),
   /** Dev clusters: the simulated merchant and carrier deliver and submit their signed proof of delivery. */
   simDelivery: (id: number) => call<Fulfilment>('POST', `/auctions/${id}/sim/delivery`),
-  /** FR-01 return inside the return window: full (10000) or partial (fractionBps of the order). */
-  returnOrder: (id: number, fractionBps = 10_000) => call<ReturnResult>('POST', `/auctions/${id}/returns`, { fractionBps }),
+  /** FR-01 return inside the return window: full (10000) or partial (fractionBps of the order). The refund waits for the
+   * store's signed credit note; on development clusters the simulated store signs it straight away. */
+  returnOrder: async (id: number, fractionBps = 10_000) => {
+    await call<unknown>('POST', `/auctions/${id}/returns`, { fractionBps });
+    return call<ReturnResult>('POST', `/auctions/${id}/sim/return`);
+  },
   registerMandate: (m: MandateIn) => call<MandateRegistered>('POST', `/${PACK}/mandates`, m),
   /** Validates a custom rules table and runs it on a sample order (the factory's preview). */
   checkCustomRules: (table: import('../sim/dmn-compile').CustomTable, order: Record<string, unknown>) =>

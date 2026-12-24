@@ -110,9 +110,12 @@ public final class Clients {
             @Override public JsonNode fulfilment(long id) { return s.call("GET", "/v1/exchange/auctions/" + id + "/fulfilment", null, null, FAST, 200); }
             // a proof the exchange rejects (422) is still its answer: the order stays undelivered and says why
             @Override public JsonNode simDelivery(long id) { return s.call("POST", "/v1/exchange/auctions/" + id + "/sim/delivery", null, null, FAST, 200, 422); }
-            @Override public JsonNode returnOrder(long id, int bps) {
+            @Override public JsonNode requestReturn(long id, int bps) {
                 return s.call("POST", "/v1/exchange/auctions/" + id + "/returns", Jose.JSON.createObjectNode().put("fractionBps", bps), null, FAST, 200);
             }
+            @Override public JsonNode returned(long id) { return s.call("GET", "/v1/exchange/auctions/" + id + "/returns", null, null, FAST, 200); }
+            @Override public JsonNode withdrawReturn(long id) { return s.call("DELETE", "/v1/exchange/auctions/" + id + "/returns", null, null, FAST, 200); }
+            @Override public JsonNode simReturn(long id) { return s.call("POST", "/v1/exchange/auctions/" + id + "/sim/return", null, null, FAST, 200); }
             @Override public JsonNode evidence(long id) { return s.call("GET", "/v1/exchange/auctions/" + id + "/evidence", null, null, FAST, 200); }
             @Override public JsonNode payout(long id) { return s.call("GET", "/v1/exchange/auctions/" + id + "/payout", null, null, FAST, 200); }
             @Override public JsonNode registerMandate(String pack, ObjectNode m, boolean paused) {

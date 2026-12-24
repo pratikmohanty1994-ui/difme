@@ -335,16 +335,43 @@ paths:
     post:
       tags: [orders]
       operationId: returnOrder
-      description: A full (10000) or partial return while the return window is open; a full one gives the allowance back.
+      description: >-
+        Asks for a full (10000) or partial return while the return window is open. The order stays DELIVERED with
+        `returning` set; it is refunded (RETURNED) once the store confirms, and a full return then gives the allowance back.
       parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/OrderId" }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ReturnIn" } } } }
       responses:
-        "200": { description: "The order with its refund", content: { application/json: { schema: { $ref: "#/components/schemas/Order" } } } }
+        "200": { description: "The order with its open return", content: { application/json: { schema: { $ref: "#/components/schemas/Order" } } } }
         "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [orders]
+      operationId: keepOrder
+      description: The shopper keeps it after all, before the store confirmed the return.
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/OrderId" }]
+      responses:
+        "200": { description: "The order", content: { application/json: { schema: { $ref: "#/components/schemas/Order" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/orders/{orderId}/sim/return:
+    post:
+      tags: [orders]
+      operationId: simulateReturn
+      description: Development clusters only (404 elsewhere); the simulated store takes the goods back and signs its credit note.
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/OrderId" }]
+      responses:
+        "200": { description: "The order", content: { application/json: { schema: { $ref: "#/components/schemas/Order" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
 
   /v1/offermate/addresses:
@@ -1003,6 +1030,14 @@ components:
         partnerClawbackMinor: { $ref: "#/components/schemas/Minor" }
         yieldVoidedMinor: { $ref: "#/components/schemas/Minor" }
         feeReversedMinor: { $ref: "#/components/schemas/Minor" }
+    Returning:
+      type: object
+      description: A return the store has yet to confirm; it lapses at confirmByMs and the partner is then paid.
+      required: [fractionBps, openedAtMs, confirmByMs]
+      properties:
+        fractionBps: { type: integer, minimum: 1, maximum: 10000 }
+        openedAtMs: { type: integer, format: int64 }
+        confirmByMs: { type: integer, format: int64 }
     OrderState: { enum: [HELD, CARD_APPROVAL, BUYING, PLACED, DELIVERED, SETTLED, RETURNED, FAILED] }
     Order:
       type: object
@@ -1025,6 +1060,7 @@ components:
           description: Only the name, city and PIN code are shown; the full address goes only to whoever buys it (the exchange for the partner, or the store), at purchase
           properties: { name: { type: string }, city: { type: string }, pincode: { type: string } }
         yieldReleaseAtMs: { type: integer, format: int64 }
+        returning: { $ref: "#/components/schemas/Returning" }
         refund: { $ref: "#/components/schemas/Refund" }
         cardApproval:
           type: object

@@ -121,6 +121,22 @@ describe("OfferMate", () => {
     await click("Track the order");
     expect(body().textContent).toContain("Payment held on your card");
     expect(body().textContent).toContain("Proof of purchase");
+    // Asking for a return refunds nothing: the screen waits for the store, and the shopper may still keep it.
+    t += 60_000;
+    await api.simulateDelivery((await api.orders())[0].id);
+    await click("Orders");
+    await click("Smartwatch");
+    await click("Return it");
+    await click("Ask to return it", sheet());
+    expect(body().textContent).toContain("Waiting for the store.");
+    expect((await api.orders())[0].refund).toBeUndefined();
+    await click("Keep it instead");
+    expect(body().textContent).toContain("Return cancelled.");
+    await click("Return it");
+    await click("Ask to return it", sheet());
+    await click("Skip to the store's confirmation");
+    expect(body().textContent).toContain("The store confirmed your return");
+    expect((await api.orders())[0]).toMatchObject({ state: "RETURNED", refund: { fractionBps: 10_000 } });
   });
 
   it("asks the shopper when the budget doesn't cover a purchase", async () => {

@@ -447,6 +447,12 @@ public class Exchange {
                 return size() > keep;
             }
         });
+        returnRequests = Collections.synchronizedMap(new LinkedHashMap<>(1024, 0.75f, false) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<Long, ReturnRequest> e) {
+                return size() > keep;
+            }
+        });
         journalDir.filter(d -> !d.isBlank()).ifPresent(this::startJournal);
         if (storeUrl.filter(u -> !u.isBlank()).isPresent()) {
             try {
@@ -731,6 +737,7 @@ public class Exchange {
             for (var n : store.load("execution")) { Execution e = json.treeToValue(n, Execution.class); executions.put(e.auctionId(), e); }
             for (var n : store.load("fulfilment")) { Fulfilment f = json.treeToValue(n, Fulfilment.class); fulfilments.put(f.auctionId(), f); }
             for (var n : store.load("return")) { Return r = json.treeToValue(n, Return.class); returns.put(r.auctionId(), r); }
+            for (var n : store.load("returnrequest")) { ReturnRequest q = json.treeToValue(n, ReturnRequest.class); returnRequests.put(q.auctionId(), q); }
             for (var n : store.load("escrow")) rails.escrow.restore(json.treeToValue(n, EscrowPort.Hold.class));
             for (var n : store.load("cardhold")) rails.cardHolds.restore(json.treeToValue(n, dev.difme.exchange.rails.CardHoldPort.CardHold.class));
             for (var n : store.load("payout")) { Payout p = json.treeToValue(n, Payout.class); payouts.put(p.auctionId(), p); }
@@ -917,6 +924,8 @@ public class Exchange {
         if (f != null) store.put("fulfilment", auctionId, f);
         Return ret = returns.get(auctionId);
         if (ret != null) store.put("return", auctionId, ret);
+        ReturnRequest asked = returnRequests.get(auctionId);
+        if (asked != null) store.put("returnrequest", auctionId, asked);
         var card = rails.cardHolds.get(cardHoldId(auctionId));
         if (card != null) store.put("cardhold", card.holdId(), card);
         Payout po = payouts.get(auctionId);
@@ -1799,27 +1808,119 @@ public class Exchange {
     }
 
     /**
-     * A buyer's return inside the pack's return window (after an accepted proof of delivery, before the yield is
-     * released). Two legs, as in FR-01: the merchant refunds A·r to the buying partner's card, which the exchange claws
-     * back; the buyer gets B·r at once, made of that A·r, the frozen yield Y·r (refunded from escrow) and the fee F·r
-     * (reversed). The partner is made whole and loses only the yield on what came back.
+     * A completed return. Two legs, as in FR-01: the merchant refunds A·r to the buying partner's card, which the
+     * exchange claws back once the partner was paid; the buyer gets B·r at once, made of that A·r, the frozen yield Y·r
+     * (refunded from escrow) and the fee F·r (reversed). The partner is made whole and loses only the yield on what came
+     * back.
      */
     public record Return(long auctionId, int fractionBps, long buyerRefundMinor, long merchantRefundMinor, long partnerClawbackMinor,
                          long yieldVoidedMinor, long feeReversedMinor, EscrowPort.Hold escrow) {}
 
     private Map<Long, Return> returns;
 
-    public Return returnOrder(long auctionId, int fractionBps, long nowMs) {
+    /** Where a buyer's request to return an order stands. A request nobody confirms in time lapses by itself. */
+    public enum ReturnState { OPEN, CONFIRMED, WITHDRAWN, LAPSED }
+
+    /**
+     * The buyer wants to send an order back, in full or in part. Nothing is refunded yet: the pay-out and the yield wait
+     * until the store confirms (its signed credit note, {@link #confirmReturn}), the buyer withdraws, or confirmByMs passes.
+     */
+    public record ReturnRequest(long auctionId, int fractionBps, long openedAtMs, long confirmByMs, ReturnState state) {
+        ReturnRequest in(ReturnState s) {
+            return new ReturnRequest(auctionId, fractionBps, openedAtMs, confirmByMs, s);
+        }
+
+        /** The request as it stands at a time: an open one past its time has lapsed. */
+        ReturnRequest at(long nowMs) {
+            return state == ReturnState.OPEN && nowMs >= confirmByMs ? in(ReturnState.LAPSED) : this;
+        }
+    }
+
+    /** What the store's credit note came to: the refund, or why it was not accepted (nothing changed). */
+    public record ReturnOutcome(List<String> problems, Return refund) {}
+
+    private Map<Long, ReturnRequest> returnRequests;
+
+    /** How long the store has to confirm a return before the partner is paid after all. */
+    @ConfigProperty(name = "difme.exchange.return-confirm-days", defaultValue = "14") int returnConfirmDays;
+
+    /**
+     * Opens a return inside the pack's return window, after an accepted proof of delivery. Repeating an open request is
+     * answered with it. Null before delivery; refused after the window, for a second return, or while another is open.
+     */
+    public ReturnRequest requestReturn(long auctionId, int fractionBps, long nowMs) {
         if (fractionBps <= 0 || fractionBps > 10_000) throw new IllegalArgumentException("fractionBps must be 1..10000");
-        Fulfilment f = fulfilments.get(auctionId);
+        synchronized (fulfilments) {
+            Fulfilment f = fulfilments.get(auctionId);
+            if (f == null) return null;
+            if (returns.containsKey(auctionId)) throw new IllegalStateException("this order already has a return");
+            ReturnRequest open = openReturn(auctionId, nowMs);
+            if (open != null) {
+                if (open.fractionBps() == fractionBps) return open;
+                throw new IllegalStateException("a return of " + open.fractionBps() + " basis points is already open");
+            }
+            if (nowMs >= f.yieldReleaseAtMs()) throw new IllegalStateException("the return window has closed");
+            ReturnRequest q = new ReturnRequest(auctionId, fractionBps, nowMs, nowMs + returnConfirmDays * 86_400_000L, ReturnState.OPEN);
+            returnRequests.put(auctionId, q);
+            evidence(auctionId, "return requested", Map.of("fractionBps", fractionBps, "confirmByMs", q.confirmByMs()));
+            saveAuction(auctionId);
+            return q;
+        }
+    }
+
+    /** The buyer keeps the goods after all: the pay-out goes on. Null when no return is open. */
+    public ReturnRequest withdrawReturn(long auctionId, long nowMs) {
+        synchronized (fulfilments) {
+            ReturnRequest open = openReturn(auctionId, nowMs);
+            if (open == null) return null;
+            ReturnRequest q = open.in(ReturnState.WITHDRAWN);
+            returnRequests.put(auctionId, q);
+            evidence(auctionId, "return withdrawn", Map.of("atMs", nowMs));
+            saveAuction(auctionId);
+            return q;
+        }
+    }
+
+    /**
+     * The store has the goods back: checks its signed credit note and refunds. The window may have closed since the
+     * request was opened. Null when no return is open.
+     */
+    public ReturnOutcome confirmReturn(long auctionId, ProofOfReturn.CreditNote note, long nowMs) {
+        synchronized (fulfilments) {
+            ReturnRequest open = openReturn(auctionId, nowMs);
+            if (open == null) return null;
+            List<String> problems = ProofOfReturn.check(note, auctionId, executions.get(auctionId).merchantId(),
+                    returnedPrincipal(auctionId, open.fractionBps()), partyKeys);
+            if (!problems.isEmpty()) return new ReturnOutcome(problems, null);
+            Return done = refundReturn(auctionId, open, note);
+            return new ReturnOutcome(List.of(), done);
+        }
+    }
+
+    /** The share of the principal A the store refunds for a return of fractionBps. */
+    long returnedPrincipal(long auctionId, int fractionBps) {
+        return Math.round(results.get(auctionId).award().split().a() * (fractionBps / 10_000.0));
+    }
+
+    /** The return the store still has to confirm, or null. */
+    ReturnRequest openReturn(long auctionId, long nowMs) {
+        ReturnRequest q = returnRequest(auctionId, nowMs);
+        return q != null && q.state() == ReturnState.OPEN ? q : null;
+    }
+
+    /** The newest return request of an order as it stands now, or null. */
+    public ReturnRequest returnRequest(long auctionId, long nowMs) {
+        ReturnRequest q = returnRequests.get(auctionId);
+        return q == null ? null : q.at(nowMs);
+    }
+
+    private Return refundReturn(long auctionId, ReturnRequest request, ProofOfReturn.CreditNote note) {
+        int fractionBps = request.fractionBps();
         Result r = results.get(auctionId);
-        Execution e = executions.get(auctionId);
-        if (f == null || r == null || e == null) return null;
         synchronized (returns) {
             if (returns.containsKey(auctionId)) throw new IllegalStateException("this order already has a return");
-            if (nowMs >= f.yieldReleaseAtMs()) throw new IllegalStateException("the return window has closed");
             CommerceSplit s = r.award().split();
-            long merchant = Math.round(s.a() * (fractionBps / 10_000.0));
+            long merchant = returnedPrincipal(auctionId, fractionBps);
             long yieldBack = Math.round(s.yield() * (fractionBps / 10_000.0));
             long feeBack = Math.round(s.fee() * (fractionBps / 10_000.0));
             String holdId = "auction-" + auctionId;
@@ -1836,13 +1937,17 @@ public class Exchange {
                 p.put("fractionBps", fractionBps);
                 p.put("buyerRefund", ret.buyerRefundMinor());
                 p.put("merchantRefundToPartner", merchant);
-                p.put("partnerClawback", merchant);
+                p.put("partnerClawback", ret.partnerClawbackMinor());
                 p.put("yieldVoided", yieldBack);
                 p.put("feeReversed", feeBack);
                 p.put("currency", "INR");
-                chain.append(EvidenceChain.Type.refund, EvidenceChain.Signal.Asserted, p);
+                p.put("creditNoteId", note.creditNoteId());
+                p.put("merchantId", note.merchantId());
+                p.put("receivedAtMs", note.receivedAtMs());
+                chain.append(EvidenceChain.Type.refund, EvidenceChain.Signal.Attested, p);
             }
             returns.put(auctionId, ret);
+            returnRequests.put(auctionId, request.in(ReturnState.CONFIRMED));
             // The partner earns no yield on what came back: the winning mandate's tally and history go down too.
             Long winnerMandate = r.award().mandateId();
             MandateState wm = winnerMandate == null ? null : mandates.get(winnerMandate);
@@ -1868,11 +1973,16 @@ public class Exchange {
 
     /** Releases the yield Y once the return window has passed. Null when there is no accepted fulfilment. */
     public EscrowPort.Hold settle(long auctionId, long nowMs) {
+        synchronized (fulfilments) { return settleNow(auctionId, nowMs); }
+    }
+
+    private EscrowPort.Hold settleNow(long auctionId, long nowMs) {
         Fulfilment f = fulfilments.get(auctionId);
         Result r = results.get(auctionId);
         Execution e = executions.get(auctionId);
         if (f == null || r == null || e == null) return null;
         if (nowMs < f.yieldReleaseAtMs()) throw new IllegalStateException("return window open for another " + (f.yieldReleaseAtMs() - nowMs) + " ms");
+        if (openReturn(auctionId, nowMs) != null) throw new IllegalStateException("a return is open: the store has not confirmed it yet");
         if (!payouts.containsKey(auctionId)) {
             EscrowPort.Hold h = rails.escrow.get("auction-" + auctionId);
             if (h.state() != EscrowPort.State.REFUNDED) throw new IllegalStateException("not paid out yet (the dispute window is open or the buyer's card is not presented)");
@@ -2025,7 +2135,7 @@ public class Exchange {
      *     see ADR-018); if the issuer declines it, capture now while the hold is still valid;</li>
      * <li>everything came back before capture (a full return): void the hold;</li>
      * <li>captured and the dispute window closed (payoutAtMs after delivery): pay principal A (less any merchant refund
-     *     the partner kept) to the partner and fee F to the exchange out of escrow.</li>
+     *     the partner kept) to the partner and fee F to the exchange out of escrow. An open return holds this back.</li>
      * </ol>
      * A step the card network or the hub cannot answer now is tried again on the next pass.
      */
@@ -2052,6 +2162,7 @@ public class Exchange {
         Fulfilment f = fulfilments.get(id);
         Result r = results.get(id);
         boolean windowClosed = f != null && f.verified() && nowMs >= f.payoutAtMs();
+        boolean returning = openReturn(id, nowMs) != null;                // the pay-out waits for the store
         EscrowPort.Hold escrow = rails.escrow.get(holdId);
         if (card.authorised() && escrow.remainingMinor() == 0) {          // all of B came back before capture
             var v = rails.cardHolds.voidHold(cardId, "returned before capture");
@@ -2077,7 +2188,7 @@ public class Exchange {
             else saveAuction(id);
         }
         card = rails.cardHolds.get(cardId);
-        if (card.state() == dev.difme.exchange.rails.CardHoldPort.State.CAPTURED && windowClosed) payOut(e, r, card, nowMs, done);
+        if (card.state() == dev.difme.exchange.rails.CardHoldPort.State.CAPTURED && windowClosed && !returning) payOut(e, r, card, nowMs, done);
     }
 
     /**

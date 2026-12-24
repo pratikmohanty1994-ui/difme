@@ -75,6 +75,7 @@ public class World {
     public final Map<Long, ObjectNode> executions = new HashMap<>();
     public final List<String> releases = new ArrayList<>();
     public final Set<Long> delivered = new HashSet<>();
+    public final java.util.Map<Long, ObjectNode> returning = new java.util.concurrent.ConcurrentHashMap<>();
     public final Map<String, ObjectNode> openMandates = new HashMap<>();
     public final Set<String> revoked = new HashSet<>();
     public final Map<String, Long> spent = new HashMap<>();
@@ -108,6 +109,7 @@ public class World {
             executions.clear();
             releases.clear();
             delivered.clear();
+            returning.clear();
             enrolments.clear();                                 // page ids stay unique: the sequence is kept
             cardMandates.clear();
             purchaseApprovals.clear();
@@ -408,12 +410,41 @@ public class World {
                 return fulfilment(id);
             }
 
-            @Override public JsonNode returnOrder(long id, int bps) {
+            private JsonNode asked(long id) {
+                ObjectNode q = returning.get(id);
+                if (q == null) throw new Ports.Refused(404, Jose.JSON.createObjectNode().put("error", "no return for this order"));
+                return q;
+            }
+
+            @Override public JsonNode requestReturn(long id, int bps) {
+                returning.put(id, Jose.JSON.createObjectNode().put("auctionId", id).put("fractionBps", bps).put("openedAtMs", now.get())
+                        .put("confirmByMs", now.get() + 14 * 86_400_000L).put("state", "OPEN"));
+                return asked(id);
+            }
+
+            @Override public JsonNode withdrawReturn(long id) {
+                asked(id);
+                returning.get(id).put("state", "WITHDRAWN");
+                return asked(id);
+            }
+
+            @Override public JsonNode simReturn(long id) {
+                asked(id);
+                returning.get(id).put("state", "CONFIRMED");
+                return returned(id).path("refund");
+            }
+
+            @Override public JsonNode returned(long id) {
+                JsonNode q = asked(id);
+                ObjectNode out = Jose.JSON.createObjectNode();
+                out.set("request", q);
+                if (!"CONFIRMED".equals(q.path("state").asText())) return out.putNull("refund");
                 long b = result(id).path("award").path("split").path("b").asLong();
-                ObjectNode r = Jose.JSON.createObjectNode().put("auctionId", id).put("fractionBps", bps).put("buyerRefundMinor", b * bps / 10_000)
+                int bps = q.path("fractionBps").asInt();
+                ObjectNode r = out.putObject("refund").put("auctionId", id).put("fractionBps", bps).put("buyerRefundMinor", b * bps / 10_000)
                         .put("merchantRefundMinor", 0).put("partnerClawbackMinor", 0).put("yieldVoidedMinor", 0).put("feeReversedMinor", 0);
                 r.set("escrow", hold(b, "REFUNDED"));
-                return r;
+                return out;
             }
 
             @Override public JsonNode evidence(long id) {

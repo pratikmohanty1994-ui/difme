@@ -588,14 +588,40 @@ class ExchangeResourceTest {
         // ...so the half return is made at a time inside it. A = 8,000,000, Y = 400,000, F = 100,000, B = 8,500,000.
         // It comes before the pay-out (ADR-018): the buyer's half of B is refunded out of escrow to the buyer's card, and
         // the partner keeps the merchant's refund in place of half of A (no clawback).
-        var ret = exchange.returnOrder(id, 5_000, 0);
+        // Asking refunds nothing: the pay-out and the yield wait for the store's own signed credit note.
+        org.junit.jupiter.api.Assertions.assertNull(exchange.confirmReturn(id, null, 0));        // nothing asked for yet
+        var asked = exchange.requestReturn(id, 5_000, 0);
+        org.junit.jupiter.api.Assertions.assertEquals(asked, exchange.requestReturn(id, 5_000, 1)); // a repeat is the same request
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () -> exchange.requestReturn(id, 10_000, 1));
+        org.junit.jupiter.api.Assertions.assertNull(exchange.returned(id));
+        long lapse = asked.confirmByMs();
+        exchange.escrowPass(lapse - 1);
+        org.junit.jupiter.api.Assertions.assertNull(exchange.payout(id), "the pay-out waits while a return is open");
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () -> exchange.settle(id, lapse - 1));
+        org.junit.jupiter.api.Assertions.assertEquals(Exchange.ReturnState.LAPSED, exchange.returnRequest(id, lapse).state());
+        org.junit.jupiter.api.Assertions.assertEquals(Exchange.ReturnState.WITHDRAWN, exchange.withdrawReturn(id, 1).state());
+        org.junit.jupiter.api.Assertions.assertNull(exchange.confirmReturn(id, exchange.simParties().takeBack(id, "m-8", 4_000_000, 1), 1));
+        exchange.requestReturn(id, 5_000, 2);
+        // Another store's note, another amount, or an altered note changes nothing.
+        var good = exchange.simParties().takeBack(id, "m-8", 4_000_000, 3);
+        for (var bad : java.util.List.of(exchange.simParties().takeBack(id, "m-9", 4_000_000, 3), exchange.simParties().takeBack(id, "m-8", 8_000_000, 3),
+                new ProofOfReturn.CreditNote(good.creditNoteId(), "m-8", id, 4_000_000, "INR", 4, good.signature()))) {
+            var refused = exchange.confirmReturn(id, bad, 3);
+            org.junit.jupiter.api.Assertions.assertFalse(refused.problems().isEmpty());
+            org.junit.jupiter.api.Assertions.assertNull(exchange.returned(id));
+        }
+        var ret = exchange.confirmReturn(id, good, 3).refund();
+        given().get("/v1/exchange/auctions/" + id + "/returns").then().statusCode(200)
+                .body("request.state", equalTo("CONFIRMED")).body("refund.buyerRefundMinor", equalTo(4_250_000));
+        given().delete("/v1/exchange/auctions/" + id + "/returns").then().statusCode(409);
+        given().post("/v1/exchange/auctions/" + id + "/sim/return").then().statusCode(409);
         org.junit.jupiter.api.Assertions.assertEquals(4_000_000, ret.merchantRefundMinor());   // leg 1: merchant → partner card
         org.junit.jupiter.api.Assertions.assertEquals(0, ret.partnerClawbackMinor());          // ...kept, paid less A later
         org.junit.jupiter.api.Assertions.assertEquals(200_000, ret.yieldVoidedMinor());
         org.junit.jupiter.api.Assertions.assertEquals(50_000, ret.feeReversedMinor());
         org.junit.jupiter.api.Assertions.assertEquals(4_250_000, ret.buyerRefundMinor());      // leg 2: half of B
         org.junit.jupiter.api.Assertions.assertEquals(4_250_000, ret.escrow().refundedMinor()); // back to the buyer's card
-        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () -> exchange.returnOrder(id, 5_000, 0));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () -> exchange.requestReturn(id, 5_000, 0));
         given().post("/v1/exchange/escrow/run").then().statusCode(200);                    // pays out the half that was kept
         org.junit.jupiter.api.Assertions.assertEquals(8_500_000, exchange.rails().cardHolds.get("escrow-auction-" + id).capturedMinor());
         given().get("/v1/exchange/auctions/" + id + "/payout").then().statusCode(200)

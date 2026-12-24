@@ -84,7 +84,16 @@ public final class Ports {
 
         JsonNode simDelivery(long auctionId);
 
-        JsonNode returnOrder(long auctionId, int fractionBps);
+        /** Opens a return: {fractionBps, openedAtMs, confirmByMs, state}. Nothing is refunded until the store confirms. */
+        JsonNode requestReturn(long auctionId, int fractionBps);
+
+        /** {request, refund}: refund is null until the store confirmed; {@link Refused} 404 when none was asked for. */
+        JsonNode returned(long auctionId);
+
+        JsonNode withdrawReturn(long auctionId);
+
+        /** Development clusters: the simulated store takes the goods back and signs its credit note. */
+        JsonNode simReturn(long auctionId);
 
         JsonNode evidence(long auctionId);
 

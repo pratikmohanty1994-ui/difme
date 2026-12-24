@@ -39,6 +39,13 @@ final class SimParties {
         return new ProofOfDelivery.Proof(invoice, delivery);
     }
 
+    /** The store has the goods back: its signed credit note for the returned share of what it was paid. */
+    ProofOfReturn.CreditNote takeBack(long auctionId, String merchantId, long amountMinor, long receivedAtMs) {
+        var unsigned = new ProofOfReturn.CreditNote("CN-" + auctionId, merchantId, auctionId, amountMinor, "INR", receivedAtMs, null);
+        return new ProofOfReturn.CreditNote(unsigned.creditNoteId(), merchantId, auctionId, amountMinor, "INR", receivedAtMs,
+                sign("merchant:" + merchantId, unsigned.signed()));
+    }
+
     private String sign(String party, Map<String, Object> payload) {
         try {
             Signature s = Signature.getInstance("Ed25519");

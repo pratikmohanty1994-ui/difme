@@ -42,7 +42,8 @@ srv.listen(18187, async () => {
     for (let i = 0; i < 50 && !(await api('GET', `/auctions/${aid}`)).json.award; i++) await new Promise((r) => setTimeout(r, 100));
     await api('POST', `/auctions/${aid}/execute`, { merchantId: 'M1' });
     await api('POST', `/auctions/${aid}/sim/delivery`);
-    const ret = await api('POST', `/auctions/${aid}/returns`, { fractionBps: 5000 });
+    await api('POST', `/auctions/${aid}/returns`, { fractionBps: 5000 });
+    const ret = await api('POST', `/auctions/${aid}/sim/return`);
     // A request no partner can fill: the fee leaves room for a yield of only ₹10, below every standing floor.
     const none = await api('POST', '/fr01-buy/intents', { riskScore: 900, offerSanctioned: true, listMinor: 100000, discountBps: 2000, feeMinor: 18999, maxPriceMinor: 99000 });
     await new Promise((r) => setTimeout(r, 500));

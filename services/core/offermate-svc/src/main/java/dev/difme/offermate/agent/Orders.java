@@ -14,6 +14,7 @@ import dev.difme.offermate.agent.Model.OrderEvent;
 import dev.difme.offermate.agent.Model.OrderItem;
 import dev.difme.offermate.agent.Model.Proof;
 import dev.difme.offermate.agent.Model.Refund;
+import dev.difme.offermate.agent.Model.Returning;
 import dev.difme.offermate.agent.Model.Run;
 import dev.difme.offermate.agent.Model.Split;
 import dev.difme.offermate.agent.Model.Verdict;
@@ -205,7 +206,8 @@ public final class Orders {
                         event(o, "DELIVERED", "Delivered. The proof of delivery checked out; the return window is open.");
                         x.notify(row.customer(), o.product.name() + " was delivered.");
                     }
-                    if (now >= o.yieldReleaseAtMs && paidOut(o.auctionId)) {
+                    boolean refunded = o.returning != null && returned(row, o);
+                    if (!refunded && o.returning == null && now >= o.yieldReleaseAtMs && paidOut(o.auctionId)) {
                         event(o, "SETTLED", "The return window is over. The partner is paid and your deal is closed.");
                         x.notify(row.customer(), "Your deal for " + o.product.name() + " is settled.");
                     }
@@ -214,6 +216,7 @@ public final class Orders {
                 if (e.status != 404) throw e;                    // no proof of delivery yet
             }
             save(row, o, w, row.reserved(), now);
+            if (o.refund != null && o.refund.fractionBps() == 10_000) giveBack(row.customer(), row.id(), o, w, row.reserved());
         } catch (Ports.Unavailable | Ports.Refused e) {
             // shown as last known; asked again on the next read
         } finally {
@@ -251,35 +254,91 @@ public final class Orders {
         return get(sub, id);
     }
 
-    /** A full (10000) or partial return while the return window is open; a full one gives the allowance back. */
+    /**
+     * Asks for a full (10000) or partial return while the return window is open. The money comes back once the store
+     * confirms that it has the goods ({@link #refresh}); until then the partner isn't paid.
+     */
     public Order returnOrder(String sub, String id, int fractionBps) {
         if (fractionBps < 1 || fractionBps > 10_000) throw new Problem(422, "Return between 0.01% and all of it.");
         Order current = get(sub, id);
         if (current.auctionId == null) throw new Problem(409, "Return this order to the store you bought it from.");
         if (!"DELIVERED".equals(current.state)) throw new Problem(409, "Only a delivered order can be returned.");
+        if (current.returning != null) throw new Problem(409, "A return is already open for this order.");
         if (current.yieldReleaseAtMs != null && x.now() >= current.yieldReleaseAtMs) throw new Problem(409, "The return window is over.");
+        return change(sub, id, "The exchange didn't accept the return.", o -> {
+            JsonNode q = x.exchange().requestReturn(o.auctionId, fractionBps);
+            o.returning = new Returning(q.path("fractionBps").asInt(), q.path("openedAtMs").asLong(), q.path("confirmByMs").asLong());
+            event(o, "DELIVERED", "Return requested. Send it back through the store; your money comes back once the store confirms.");
+        });
+    }
+
+    /** The shopper keeps it after all, before the store confirmed. */
+    public Order keepOrder(String sub, String id) {
+        if (get(sub, id).returning == null) throw new Problem(409, "No return is open for this order.");
+        return change(sub, id, "The return can't be cancelled any more.", o -> {
+            x.exchange().withdrawReturn(o.auctionId);
+            o.returning = null;
+            event(o, "DELIVERED", "Return cancelled. You're keeping it.");
+        });
+    }
+
+    /** Development clusters only: the simulated store takes the goods back and signs its credit note. */
+    public Order simulateReturn(String sub, String id) {
+        if (!x.cfg().devCluster()) throw Problem.notFound("order action");
+        Order current = get(sub, id);
+        if (current.returning == null) {
+            if ("RETURNED".equals(current.state)) return current;
+            throw new Problem(409, "No return is open for this order.");
+        }
+        try {
+            x.exchange().simReturn(current.auctionId);
+        } catch (Ports.Refused e) {
+            throw new Problem(409, "The simulated store couldn't confirm the return.", e.reason().isEmpty() ? List.of() : List.of(e.reason()));
+        }
         OrderRow row = x.store().order(sub, id).orElseThrow();
+        x.store().saveOrder(row.id(), row.doc(), row.work(), row.state(), row.reserved(), due(x.read(row.doc(), Order.class), Work.read(row.work()), row.reserved()), 0);
+        return get(sub, id);
+    }
+
+    /** Changes a delivered order under its lease, on what is stored now. */
+    private Order change(String sub, String id, String refused, java.util.function.Consumer<Order> f) {
         if (!x.store().lease(id, x.now())) throw Problem.movedOn();
         try {
+            OrderRow row = x.store().order(sub, id).orElseThrow();
             Order o = x.read(row.doc(), Order.class);
-            Work w = Work.read(row.work());
-            JsonNode r;
+            if (!"DELIVERED".equals(o.state)) throw Problem.movedOn();
             try {
-                r = x.exchange().returnOrder(o.auctionId, fractionBps);
+                f.accept(o);
             } catch (Ports.Refused e) {
-                throw new Problem(409, "The exchange didn't accept the return.", e.reason().isEmpty() ? List.of() : List.of(e.reason()));
+                throw new Problem(409, refused, e.reason().isEmpty() ? List.of() : List.of(e.reason()));
             }
-            o.refund = new Refund(r.path("fractionBps").asInt(), r.path("buyerRefundMinor").asLong(), r.path("merchantRefundMinor").asLong(),
-                    r.path("partnerClawbackMinor").asLong(), r.path("yieldVoidedMinor").asLong(), r.path("feeReversedMinor").asLong());
-            o.hold = hold(r.path("escrow"), o.hold);
-            event(o, "RETURNED", "Returned" + (fractionBps == 10_000 ? "" : " in part") + ". " + Pricing.rupees(o.refund.buyerRefundMinor()) + " comes back to you.");
-            save(row, o, w, row.reserved());
-            x.notify(sub, Pricing.rupees(o.refund.buyerRefundMinor()) + " is on its way back to you for " + o.product.name() + ".");
-            if (fractionBps == 10_000) giveBack(row.customer(), row.id(), o, w, row.reserved());
+            save(row, o, Work.read(row.work()), row.reserved());
             return o;
         } finally {
             x.store().unlease(id);
         }
+    }
+
+    /** What became of an open return: refunded once the store confirmed, or lapsed. True when the order is refunded. */
+    private boolean returned(OrderRow row, Order o) {
+        JsonNode r = x.exchange().returned(o.auctionId);
+        JsonNode done = r.path("refund");
+        if (done.isObject()) {
+            o.refund = new Refund(done.path("fractionBps").asInt(), done.path("buyerRefundMinor").asLong(), done.path("merchantRefundMinor").asLong(),
+                    done.path("partnerClawbackMinor").asLong(), done.path("yieldVoidedMinor").asLong(), done.path("feeReversedMinor").asLong());
+            o.hold = hold(done.path("escrow"), o.hold);
+            o.returning = null;
+            event(o, "RETURNED", "The store confirmed your return" + (o.refund.fractionBps() == 10_000 ? "" : " in part") + ". "
+                    + Pricing.rupees(o.refund.buyerRefundMinor()) + " comes back to you.");
+            x.notify(row.customer(), Pricing.rupees(o.refund.buyerRefundMinor()) + " is on its way back to you for " + o.product.name() + ".");
+            return true;
+        }
+        if (!"OPEN".equals(r.path("request").path("state").asText())) {
+            o.returning = null;
+            event(o, "DELIVERED", "The store didn't confirm the return in time, so it is closed. Nothing was refunded.");
+            x.notify(row.customer(), "The store didn't confirm your return of " + o.product.name() + " in time. Contact the store, or us if you sent it back.");
+        }
+        return false;
     }
 
     // ---- the worker --------------------------------------------------------------------------------------------------

@@ -94,17 +94,19 @@ const WEIGHTS = { price: 0.6, reputation: 0.25, latency: 0.15 };
 const DEPOSIT_BPS = 500;
 /** The sample's copy of offermate-svc's notice (Partners.NOTICE). */
 export const PARTNER_NOTICE: PartnerNotice = {
-  version: "2026-12-24",
+  version: "2026-12-24.2",
   points: [
     "Your bank decides how your card may be used. Many card terms allow personal use only, and some offers exclude buying for others. Your bank may block the card, or take back rewards and discounts.",
     "The shop's bill is in your name, because your card pays. You may be asked for it if the shopper needs a repair or a return.",
     "What you earn may be taxable, and tax may be deducted before it is paid to you. Large card spending is reported to the tax department, so keep records of these orders.",
-    "You are repaid only after delivery and the 7-day dispute window. Your card bill may fall due before that, and it stays yours to pay.",
+    "You are repaid only after delivery and the 7-day dispute window. If the shopper asks to return it, you wait up to 14 more days for the shop to confirm. Your card bill may fall due before that, and it stays yours to pay.",
     "If your card is declined on an order you won, you lose part of your deposit.",
   ],
 };
 const SLASH_ISO51_BPS = 200;
 const RETURN_WINDOW_MS = 10 * 86_400_000;
+/** How long the store has to confirm a return, as on the exchange. */
+const RETURN_CONFIRM_MS = 14 * 86_400_000;
 
 /** How long each step takes in the sample (ms): long enough to watch, short enough to wait for. */
 export const STEP_MS = 4_000;
@@ -527,7 +529,12 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
           if (o.route === "own-card") o.storeOrderId = `ord_${o.id.slice(-8)}`;
           move(o, "PLACED", o.route === "exchange" ? `Bought on ${storeName(o.product.store)} by partner #${o.boughtBy}, shipping to you` : `Your agent bought it on ${storeName(o.product.store)} with your ${o.bank} card`, due);
           notify(`Your ${o.product.name} has been ordered.`, due);
-        } else if (o.state === "DELIVERED" && o.yieldReleaseAtMs && now() >= o.yieldReleaseAtMs) {
+        } else if (o.returning && now() >= o.returning.confirmByMs) {
+          const lapsed = o.returning.confirmByMs;
+          delete o.returning;
+          move(o, "DELIVERED", "The store didn't confirm the return in time, so it is closed. Nothing was refunded.", lapsed);
+          notify(`The store didn't confirm your return of ${o.product.name} in time.`, lapsed);
+        } else if (o.state === "DELIVERED" && !o.returning && o.yieldReleaseAtMs && now() >= o.yieldReleaseAtMs) {
           if (o.hold) o.hold = { ...o.hold, releasedMinor: o.hold.heldMinor, state: "CAPTURED" };
           move(o, "SETTLED", o.route === "exchange" ? "Return window closed; escrow paid the partner" : "Return window closed", o.yieldReleaseAtMs);
         } else break;
@@ -862,12 +869,35 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       if (o.route === "own-card") throw new ApiError(409, "Return it through the store you bought it from.");
       if (!Number.isInteger(fractionBps) || fractionBps < 1 || fractionBps > 10_000) throw new ApiError(422, "Choose how much you're returning.");
       if (o.state !== "DELIVERED") throw new ApiError(409, o.state === "SETTLED" ? "The return window has closed." : "You can return it once it's delivered.");
+      if (o.returning) throw new ApiError(409, "A return is already open for this order.");
+      o.returning = { fractionBps, openedAtMs: now(), confirmByMs: now() + RETURN_CONFIRM_MS };
+      move(o, "DELIVERED", "Return requested. Send it back through the store; your money comes back once the store confirms.", now());
+      return copy(o);
+    },
+    async keepOrder(oid) {
+      need();
+      advanceOrders();
+      const o = findOrder(oid);
+      if (!o.returning) throw new ApiError(409, "No return is open for this order.");
+      delete o.returning;
+      move(o, "DELIVERED", "Return cancelled. You're keeping it.", now());
+      return copy(o);
+    },
+    async simulateReturn(oid) {
+      need();
+      advanceOrders();
+      if (!profile.devCluster) throw new ApiError(404, "The store confirms this return itself.");
+      const o = findOrder(oid);
+      if (!o.returning) throw new ApiError(409, "No return is open for this order.");
+      const { fractionBps } = o.returning;
       const part = (v: number) => Math.round((v * fractionBps) / 10_000);
       const s = o.split;
       const a = part(s.aMinor), y = part(s.yieldMinor), f = part(s.feeMinor);
       o.refund = { fractionBps, merchantRefundMinor: a, yieldVoidedMinor: y, feeReversedMinor: f, partnerClawbackMinor: 0, buyerRefundMinor: a + y + f };
       if (o.hold) o.hold = { ...o.hold, refundedMinor: a + y + f, releasedMinor: o.hold.heldMinor - (a + y + f), state: fractionBps === 10_000 ? "VOIDED" : "CAPTURED" };
-      move(o, "RETURNED", `${fractionBps === 10_000 ? "Returned" : "Partly returned"}; ${rupees(a + y + f)} back to your card`, now());
+      delete o.returning;
+      move(o, "RETURNED", `The store confirmed your return${fractionBps === 10_000 ? "" : " in part"}; ${rupees(a + y + f)} back to your card`, now());
+      notify(`${rupees(a + y + f)} is on its way back to you for ${o.product.name}.`, now());
       return copy(o);
     },
 

@@ -140,6 +140,9 @@ public final class Model {
     public record Refund(int fractionBps, long buyerRefundMinor, long merchantRefundMinor, long partnerClawbackMinor, long yieldVoidedMinor,
                          long feeReversedMinor) {}
 
+    /** A return the shopper asked for and the store has yet to confirm; it lapses at confirmByMs. */
+    public record Returning(int fractionBps, long openedAtMs, long confirmByMs) {}
+
     public record OrderEvent(String state, long atMs, String note) {}
 
     public record OrderItem(String name, String store, String kind) {}
@@ -164,6 +167,7 @@ public final class Model {
         public Hold hold;
         public DeliverTo deliverTo;
         public Long yieldReleaseAtMs;
+        public Returning returning;
         public Refund refund;
         public CardApproval cardApproval;
         public String storeOrderId;

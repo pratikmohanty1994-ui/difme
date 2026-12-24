@@ -270,7 +270,7 @@ export type OrderState =
   | "PLACED" // bought from the store in the partner's name, shipping to the shopper
   | "DELIVERED" // proof of delivery verified; the return window runs
   | "SETTLED" // return window over; the partner's yield released, the shopper's hold captured
-  | "RETURNED" // fully or partly returned and refunded
+  | "RETURNED" // fully or partly returned; the store confirmed and it is refunded
   | "FAILED"; // no partner could buy; the hold was voided
 
 export interface Attempt {
@@ -294,6 +294,13 @@ export interface Refund {
   feeReversedMinor: number;
 }
 
+/** A return the store has yet to confirm. It lapses at confirmByMs, and the partner is then paid. */
+export interface Returning {
+  fractionBps: number;
+  openedAtMs: number;
+  confirmByMs: number;
+}
+
 export interface OrderEvent {
   state: OrderState;
   atMs: number;
@@ -315,6 +322,7 @@ export interface Order {
   hold?: Hold;
   deliverTo: { name: string; city: string; pincode: string };
   yieldReleaseAtMs?: number;
+  returning?: Returning;
   refund?: Refund;
   /** own card, CARD_APPROVAL: the page where the shopper approves with the card's passkey. */
   cardApproval?: { url: string; expiresAtMs: number };

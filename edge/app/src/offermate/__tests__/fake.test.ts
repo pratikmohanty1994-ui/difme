@@ -180,7 +180,15 @@ describe("the sample service", () => {
     o = await api.simulateDelivery(o.id);
     expect(o.state).toBe("DELIVERED");
     expect(o.yieldReleaseAtMs).toBe(c.now() + 10 * 86_400_000);
+    // Asking refunds nothing; the shopper can still keep it, and an unconfirmed return lapses.
     o = await api.returnOrder(o.id, 5_000);
+    expect(o).toMatchObject({ state: "DELIVERED", returning: { fractionBps: 5_000, confirmByMs: c.now() + 14 * 86_400_000 } });
+    expect(o.refund).toBeUndefined();
+    await expect(api.returnOrder(o.id, 10_000)).rejects.toMatchObject({ status: 409 });
+    expect((await api.keepOrder(o.id)).returning).toBeUndefined();
+    await expect(api.simulateReturn(o.id)).rejects.toMatchObject({ status: 409 });
+    await api.returnOrder(o.id, 5_000);
+    o = await api.simulateReturn(o.id);
     const half = (v: number) => Math.round(v / 2);
     expect(o.refund).toEqual({ fractionBps: 5_000, merchantRefundMinor: half(s.aMinor), yieldVoidedMinor: half(s.yieldMinor), feeReversedMinor: half(s.feeMinor),
       partnerClawbackMinor: 0, buyerRefundMinor: half(s.aMinor) + half(s.yieldMinor) + half(s.feeMinor) });

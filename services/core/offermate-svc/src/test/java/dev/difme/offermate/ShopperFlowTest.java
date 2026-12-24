@@ -119,7 +119,16 @@ class ShopperFlowTest {
         assertEquals("DELIVERED", delivered.path("state").asText(), delivered.toString());
         assertEquals(World.T0 + 7 * 86_400_000L, delivered.path("yieldReleaseAtMs").asLong());
 
-        JsonNode returned = s.json(s.post("/orders/" + closed + "/returns", Map.of("fractionBps", 10_000)), 200);
+        // Asking refunds nothing, and the shopper may change their mind, until the store confirms.
+        JsonNode asked = s.json(s.post("/orders/" + closed + "/returns", Map.of("fractionBps", 5_000)), 200);
+        assertEquals("DELIVERED", asked.path("state").asText());
+        assertEquals(5_000, asked.path("returning").path("fractionBps").asInt());
+        assertTrue(asked.path("refund").isMissingNode() && world.releases.isEmpty(), "nothing is refunded on the shopper's word");
+        s.post("/orders/" + closed + "/returns", Map.of("fractionBps", 10_000)).then().statusCode(409);
+        assertTrue(s.json(s.delete("/orders/" + closed + "/returns"), 200).path("returning").isMissingNode());
+        s.post("/orders/" + closed + "/sim/return", null).then().statusCode(409);
+        s.json(s.post("/orders/" + closed + "/returns", Map.of("fractionBps", 10_000)), 200);
+        JsonNode returned = s.json(s.post("/orders/" + closed + "/sim/return", null), 200);
         assertEquals("RETURNED", returned.path("state").asText());
         assertEquals(6_749_903, returned.path("refund").path("buyerRefundMinor").asLong());
         assertTrue(world.releases.contains(closed + ":payment_reversed"), world.releases.toString());
@@ -128,7 +137,7 @@ class ShopperFlowTest {
 
         List<String> states = new ArrayList<>();
         returned.path("events").forEach(e -> states.add(e.path("state").asText()));
-        assertEquals(List.of("HELD", "BUYING", "PLACED", "DELIVERED", "RETURNED"), states);
+        assertEquals(List.of("HELD", "BUYING", "PLACED", "DELIVERED", "DELIVERED", "DELIVERED", "DELIVERED", "RETURNED"), states);
         assertTrue(s.json(s.get("/notices"), 200).size() >= 4);
     }
 

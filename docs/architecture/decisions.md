@@ -3045,6 +3045,12 @@ request, so an agent that asks each time is not agentic. This is ADR-027's open 
    `offermate-svc` still buys at once). Each price says what it is made of and why it was picked.
 10. **The Android shell** (`edge/app/android/offermate`, put into the generated project by `scripts/offermate-android.mjs`)
    adds Back, the system bars, links shared from other apps, and stores opened inside the app (ADR-045, decision 6).
+11. **A return refunds when the store confirms, not when the shopper asks** (2026-12-24; before, asking was enough to be
+   refunded). Asking inside the return window (`POST /v1/exchange/auctions/{id}/returns`) moves no money; the partner's
+   pay-out and yield wait. The refund runs on the store's credit note, signed with its registered key, for exactly the
+   returned share of what it was paid (`.../returns/credit-note`), even if the window has closed since. The shopper may
+   cancel until then. A request nobody confirms in 14 days (`difme.exchange.return-confirm-days`) lapses and the partner
+   is paid. The partner notice says so.
 
 What public reports on shopping agents say, and what follows here:
 
@@ -3055,14 +3061,16 @@ What public reports on shopping agents say, and what follows here:
 | A purchase is only made at or below the total confirmed | The closed mandate carries the exact amount; a higher price stops |
 | People want to see what an agent did and why | Each step is shown with the service that did it, and kept |
 | Checkout inside a chat was withdrawn for lack of use and of merchants | The product is the saving, not the chat; stores need no integration on the exchange route |
-| Undo and easy returns matter to buyers | Stop before purchase; escrow and a 7-day dispute window after. Self-service return is open |
+| Undo and easy returns matter to buyers | Stop before purchase; escrow and a 7-day dispute window after; a return is asked for in the app (decision 11) |
 
 **Open, stated rather than hidden.**
 - Budgets: on the exchange route the shopper's card hold is on the simulated rail and is not yet tied to the budget's card
   mandate. RBI's e-mandate rules limit debits without the cardholder (24-hour notice, ₹15,000); with
   `PSP_RBI_EMANDATE=true` the PSP asks the cardholder instead. Networks may ask for a new authentication after seven days;
   not built. The budget and waiting flows have not run on a cluster. A lawyer or licensed partner must confirm the model.
-- A shopper cannot yet start a return in the app. A price is watched in the operator's catalogue, not at the store itself.
+- A real store must confirm a return with a signed credit note, as it signs its invoice; no store is connected yet, so only
+  the simulated one does. A shopper whose store never confirms has no dispute path in the app beyond the notice they get.
+  A price is watched in the operator's catalogue, not at the store itself.
 - The partner's 5 % deposit is recorded and checked by the exchange, not held in escrow.
 - The partner agents are kept in the database `partneragent` (2026-12-24), their keys only as their security module sealed
   them. The agent PSP is a simulator and forgets at a restart; a partner that enrols again then gets a new agent and

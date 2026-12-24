@@ -77,7 +77,10 @@ for _ in range(100):
     time.sleep(0.05)
 s, e = call("POST", f"/auctions/{aid}/execute", {"merchantId": "m-restart"})
 s, f = call("POST", f"/auctions/{aid}/sim/delivery")
-s, ret = call("POST", f"/auctions/{aid}/returns", {"fractionBps": 5000})
+s, asked = call("POST", f"/auctions/{aid}/returns", {"fractionBps": 5000})
+check("a return is only asked for: nothing is refunded before the store confirms",
+      s == 200 and asked.get("state") == "OPEN" and call("GET", f"/auctions/{aid}/returns")[1].get("refund") is None)
+s, ret = call("POST", f"/auctions/{aid}/sim/return")
 check("before restart: bought, delivered, half returned", e.get("fulfilled") and f.get("verified") and s == 200)
 before = {"mandate": call("GET", f"/fr01-buy/mandates/{mid}")[1], "result": call("GET", f"/auctions/{aid}")[1],
           "evidence": call("GET", f"/auctions/{aid}/evidence")[1]}
@@ -114,6 +117,9 @@ try:
     v = ev.get("verdict", {})
     check("evidence chain is back with the same artifacts", [a["hash"] for a in ev.get("artifacts", [])] == [a["hash"] for a in before["evidence"]["artifacts"]])
     check("evidence still verifies (hashes, links, operator seal, witness)", v.get("hashes") and v.get("links") and v.get("seal") and v.get("witnesses"))
+    s, q = call("GET", f"/auctions/{aid}/returns")
+    check("the return request is back, confirmed by the store, with its refund",
+          s == 200 and (q.get("request") or {}).get("state") == "CONFIRMED" and q.get("refund") == ret)
     s, again = call("POST", f"/auctions/{aid}/returns", {"fractionBps": 5000})
     check("the return is remembered: a second one is refused", s == 409 and "already" in again.get("error", ""))
     s, ex = call("POST", f"/auctions/{aid}/execute", {"merchantId": "m-restart"})

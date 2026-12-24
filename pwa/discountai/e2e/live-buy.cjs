@@ -24,7 +24,8 @@ const api = {
   'GET /api/v1/exchange/auctions/1795210509895001/evidence': [200, { chain: 'c1', sealed: true, artifacts: [], verdict: { hashes: true, links: true, seal: true, witnesses: true, notes: [] } }],
   'POST /api/v1/exchange/auctions/1795210509895001/sim/delivery': [200, { auctionId: 1795210509895001, verified: true, problems: [],
     escrow: { holdId: 'auction-1795210509895001', heldMinor: 1684000, releasedMinor: 1620000, state: 'PARTLY_RELEASED' }, yieldReleaseAtMs: Date.now() + 7 * 86400000 }],
-  'POST /api/v1/exchange/auctions/1795210509895001/returns': [200, { auctionId: 1795210509895001, fractionBps: 5000 }],
+  'POST /api/v1/exchange/auctions/1795210509895001/returns': [200, { auctionId: 1795210509895001, fractionBps: 5000, state: 'OPEN' }],
+  'POST /api/v1/exchange/auctions/1795210509895001/sim/return': [200, { auctionId: 1795210509895001, fractionBps: 5000 }],
   'GET /api/v1/exchange/keys': [200, { 'exchange-svc': 'k', 'notary-1': 'k' }],
 };
 const srv = http.createServer((req, res) => {
@@ -43,10 +44,10 @@ const srv = http.createServer((req, res) => {
       if (key.endsWith('/intents') && body) split = fromIntent(JSON.parse(body));
       let [code, json] = api[key] ?? [404, { error: 'not faked: ' + key }];
       if (split && json.award) json = { ...json, award: { ...json.award, split } };
-      if (split && key.endsWith('/returns')) { const h = (m) => Math.round(m / 2);
+      if (split && key.endsWith('/sim/return')) { const h = (m) => Math.round(m / 2);
         json = { ...json, merchantRefundMinor: h(split.a), partnerClawbackMinor: h(split.a), yieldVoidedMinor: h(split.yield),
                  feeReversedMinor: h(split.fee), buyerRefundMinor: h(split.a) + h(split.yield) + h(split.fee), escrow: { refundedMinor: h(split.yield) } }; }
-      if (split && json.escrow && !key.endsWith('/returns')) json = { ...json, escrow: { ...json.escrow, heldMinor: split.b,
+      if (split && json.escrow && !key.endsWith('/sim/return')) json = { ...json, escrow: { ...json.escrow, heldMinor: split.b,
         releasedMinor: key.endsWith('/delivery') ? split.a + split.fee : split.a } };
       res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(json));
     }); return;

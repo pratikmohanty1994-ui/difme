@@ -218,6 +218,24 @@ public class OfferMateResource {
         return write(who, "return:" + id, raw, 200, () -> orders.returnOrder(who.sub(), id, Api.body(raw, ReturnIn.class).fractionBps()));
     }
 
+    @DELETE
+    @Path("/orders/{id}/returns")
+    public Response keepOrder(@BeanParam Api.Who who, @PathParam("id") String id, String raw) {
+        return write(who, "keep:" + id, raw, 200, () -> {
+            noBody(raw);
+            return orders.keepOrder(who.sub(), id);
+        });
+    }
+
+    @POST
+    @Path("/orders/{id}/sim/return")
+    public Response simulateReturn(@BeanParam Api.Who who, @PathParam("id") String id, String raw) {
+        return write(who, "sim-return:" + id, raw, 200, () -> {
+            noBody(raw);
+            return orders.simulateReturn(who.sub(), id);
+        });
+    }
+
     // ---- addresses, cards ----------------------------------------------------------------------------------------
 
     @GET

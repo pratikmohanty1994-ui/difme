@@ -421,31 +421,64 @@ paths:
         "422": { description: Proof rejected (problems listed), content: { application/json: { schema: { $ref: "#/components/schemas/Fulfilment" } } } }
   /v1/exchange/auctions/{auctionId}/returns:
     post:
-      operationId: returnOrder
-      summary: FR-01 buyer return inside the return window (full by default, or fractionBps of the order); two-leg refund
-      description: "The merchant refunds A·r to the buying partner's card and the exchange claws it back; the buyer is refunded B·r at once (that A·r, the frozen yield Y·r from escrow and the reversed fee F·r). One return per order."
+      operationId: requestReturn
+      summary: FR-01 buyer asks to return an order inside the return window (full by default, or fractionBps of the order)
+      description: "Refunds nothing by itself: the pay-out and the yield wait until the store confirms with its signed credit note, the buyer withdraws, or confirmByMs passes. Repeating an open request answers with it. One completed return per order."
       security: [{ oauth2: [exchange:write] }]
       parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/AuctionId" }]
       requestBody:
         required: false
         content: { application/json: { schema: { type: object, properties: { fractionBps: { type: integer, minimum: 1, maximum: 10000, default: 10000 } } } } }
       responses:
+        "200": { description: The open request, content: { application/json: { schema: { $ref: "#/components/schemas/ReturnRequest" } } } }
+        "400": { $ref: "#/components/responses/ExchangeError" }
+        "409": { $ref: "#/components/responses/ExchangeError" }
+    get:
+      operationId: getReturn
+      summary: The order's newest return request and, once the store confirmed it, the refund
+      security: [{ oauth2: [exchange:read] }]
+      parameters: [{ $ref: "#/components/parameters/AuctionId" }]
+      responses:
         "200":
-          description: Refunded
+          description: The return
           content:
             application/json:
               schema:
                 type: object
+                required: [request, refund]
                 properties:
-                  auctionId: { type: integer, format: int64 }
-                  fractionBps: { type: integer }
-                  buyerRefundMinor: { type: integer, format: int64 }
-                  merchantRefundMinor: { type: integer, format: int64 }
-                  partnerClawbackMinor: { type: integer, format: int64 }
-                  yieldVoidedMinor: { type: integer, format: int64 }
-                  feeReversedMinor: { type: integer, format: int64 }
-                  escrow: { type: object }
-        "400": { $ref: "#/components/responses/ExchangeError" }
+                  request: { anyOf: [{ $ref: "#/components/schemas/ReturnRequest" }, { type: "null" }] }
+                  refund: { anyOf: [{ $ref: "#/components/schemas/ReturnRefund" }, { type: "null" }] }
+        "404": { $ref: "#/components/responses/ExchangeError" }
+    delete:
+      operationId: withdrawReturn
+      summary: The buyer keeps the goods after all; the pay-out goes on
+      security: [{ oauth2: [exchange:write] }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/AuctionId" }]
+      responses:
+        "200": { description: The withdrawn request, content: { application/json: { schema: { $ref: "#/components/schemas/ReturnRequest" } } } }
+        "409": { $ref: "#/components/responses/ExchangeError" }
+  /v1/exchange/auctions/{auctionId}/returns/credit-note:
+    post:
+      operationId: confirmReturn
+      summary: The store confirms that it has the goods back (its signed credit note); the two-leg refund runs
+      description: "The store refunds A·r to the buying partner's card and the buyer is refunded B·r at once (that A·r, the frozen yield Y·r from escrow and the reversed fee F·r). After the pay-out, A·r is clawed back from the partner."
+      security: [{ oauth2: [exchange:write] }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/AuctionId" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/CreditNote" } } } }
+      responses:
+        "200": { description: Refunded, content: { application/json: { schema: { $ref: "#/components/schemas/ReturnRefund" } } } }
+        "409": { $ref: "#/components/responses/ExchangeError" }
+        "422": { description: The credit note does not check out (problems listed); nothing changed, content: { application/json: { schema: { type: object, properties: { error: { type: string }, problems: { type: array, items: { type: string } } } } } } }
+  /v1/exchange/auctions/{auctionId}/sim/return:
+    post:
+      operationId: simulateReturn
+      summary: Dev and verification clusters only (difme.exchange.sim-parties) - the simulated store takes the goods back and signs its credit note, checked like a real one
+      security: [{ oauth2: [exchange:write] }]
+      parameters: [{ $ref: "#/components/parameters/AuctionId" }]
+      responses:
+        "200": { description: Refunded, content: { application/json: { schema: { $ref: "#/components/schemas/ReturnRefund" } } } }
+        "404": { description: Simulated parties are off }
         "409": { $ref: "#/components/responses/ExchangeError" }
   /v1/exchange/auctions/{auctionId}/settle:
     post:
@@ -909,6 +942,37 @@ components:
             releasedMinor: { type: integer, format: int64 }
             refundedMinor: { type: integer, format: int64 }
             state: { type: string, enum: [HELD, PARTLY_RELEASED, SETTLED, REFUNDED] }
+    ReturnRequest:
+      type: object
+      required: [auctionId, fractionBps, openedAtMs, confirmByMs, state]
+      properties:
+        auctionId: { type: integer, format: int64 }
+        fractionBps: { type: integer, minimum: 1, maximum: 10000 }
+        openedAtMs: { type: integer, format: int64 }
+        confirmByMs: { type: integer, format: int64, description: When an open request lapses }
+        state: { type: string, enum: [OPEN, CONFIRMED, WITHDRAWN, LAPSED] }
+    ReturnRefund:
+      type: object
+      properties:
+        auctionId: { type: integer, format: int64 }
+        fractionBps: { type: integer }
+        buyerRefundMinor: { type: integer, format: int64 }
+        merchantRefundMinor: { type: integer, format: int64 }
+        partnerClawbackMinor: { type: integer, format: int64 }
+        yieldVoidedMinor: { type: integer, format: int64 }
+        feeReversedMinor: { type: integer, format: int64 }
+        escrow: { type: object }
+    CreditNote:
+      type: object
+      required: [creditNoteId, merchantId, auctionId, amountMinor, currency, receivedAtMs, signature]
+      properties:
+        creditNoteId: { type: string }
+        merchantId: { type: string }
+        auctionId: { type: integer, format: int64 }
+        amountMinor: { type: integer, format: int64, description: The returned share of the principal A }
+        currency: { type: string, pattern: "^[A-Z]{3}$" }
+        receivedAtMs: { type: integer, format: int64 }
+        signature: { type: string, contentEncoding: base64, description: Ed25519 over the canonical JSON of the other fields }
     ProofOfDelivery:
       type: object
       required: [invoice, delivery]
