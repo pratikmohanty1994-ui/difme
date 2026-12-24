@@ -7,9 +7,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import dev.difme.offermate.agent.Orders;
+import dev.difme.offermate.jose.Jose;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.inject.Inject;
 import java.util.Map;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -26,6 +28,8 @@ class OwnCardTest {
 
     @Inject World world;
     @Inject Orders orders;
+    @Inject dev.difme.offermate.agent.Catalogue catalogue;
+    private JsonNode sample;
 
     @BeforeEach
     void reset() {
@@ -297,5 +301,129 @@ class OwnCardTest {
         JsonNode second = approved(s, allowance, home);
         assertEquals("HELD", second.path("state").asText());
         assertFalse(toCardApproval(s, second.path("id").asText()).equals(mdt), "a mandate of its own");
+    }
+
+    // ---- a store without an agent protocol: the agent's browser on its card form (ADR-042, decision 16, route 2) ----
+
+    /** DIFME shop without its UCP endpoint: only its checkout page is left. */
+    private void cardFormStore() throws Exception {
+        if (sample == null) sample = Jose.JSON.valueToTree(catalogue.get());
+        var c = (com.fasterxml.jackson.databind.node.ObjectNode) sample.deepCopy();
+        c.remove("sample");
+        for (JsonNode st : c.path("stores")) if (st.has("ucp")) {
+            var o = (com.fasterxml.jackson.databind.node.ObjectNode) st;
+            o.remove("ucp");
+            o.putObject("cardForm").put("cart", "http://shop.merchant.svc:8080/checkout?item={product}&coupon={coupon}&bin={bin}").put("total", "#total").put("pay", "#pay")
+                    .put("done", "#order").put("failed", "#failed").put("bank", "#bank").put("merchantId", "HYPERSWITCH");
+        }
+        catalogue.replace(c.toString());
+    }
+
+    /** Both approvals given and the browser asked to pay: the order's id. */
+    private String paying(Shopper s) throws Exception {
+        cardFormStore();
+        String allowance = s.allowance(PER_ORDER, MONTHLY), home = s.address();
+        hdfcCard(s);
+        String oid = approved(s, allowance, home).path("id").asText();
+        world.approveOnCard(toCardApproval(s, oid));
+        orders.carry(oid);
+        assertEquals("BUYING", order(s, oid).path("state").asText());
+        return oid;
+    }
+
+    private static JsonNode order(Shopper s, String oid) throws Exception {
+        return s.json(s.get("/orders/" + oid), 200);
+    }
+
+    private void ends(String oid, String status, String storeOrderId) {
+        world.browserOutcomes.put(oid, Jose.JSON.createObjectNode().put("status", status).put("storeOrderId", storeOrderId));
+        orders.carry(oid);
+    }
+
+    @AfterEach
+    void sampleCatalogue() {
+        if (sample != null) catalogue.replace(sample.toString());
+    }
+
+    @Test
+    void theAgentsBrowserBuysAtAStoreWithoutAnAgentProtocol() throws Exception {
+        Shopper s = new Shopper();
+        String oid = paying(s);
+        JsonNode job = world.browserJobs.get(oid);
+        assertEquals(PAY, job.path("totalMinor").asLong(), "it pays exactly what was approved, or nothing");
+        assertEquals("p11", job.path("product").asText());
+        assertEquals("437551", job.path("bin").asText());
+        assertEquals("#pay", job.path("recipe").path("pay").asText());
+        assertEquals("4895370000000001", job.path("card").path("number").asText(), "the network token, never the card's number");
+        assertEquals("123", job.path("card").path("code").asText());
+        assertFalse(job.toString().contains("TAVV"));
+        assertTrue(world.checkouts.isEmpty());
+        for (JsonNode st : s.json(s.get("/catalog"), 200).path("stores")) {
+            assertFalse(st.has("cardForm"), "the operator's selectors aren't the shopper's business");
+            if ("difme-shop".equals(st.path("id").asText())) assertTrue(st.path("agentPays").asBoolean());
+        }
+
+        ends(oid, "running", null);
+        assertEquals("BUYING", order(s, oid).path("state").asText());
+        ends(oid, "placed", "OD-77");
+        JsonNode placed = order(s, oid);
+        assertEquals("PLACED", placed.path("state").asText(), placed.toString());
+        assertEquals("OD-77", placed.path("storeOrderId").asText());
+        assertTrue(world.confirmed.containsValue("APPROVED"));
+    }
+
+    @Test
+    void whenTheBrowserCannotSayTheCardNetworkDoesAndNothingIsPaidTwice() throws Exception {
+        Shopper s = new Shopper();
+        String oid = paying(s);
+        orders.carry(oid);                                      // the browser restarted: it knows no such job
+        assertEquals("BUYING", order(s, oid).path("state").asText(), "not failed while the network may still report a charge");
+        world.networkCharged.add(world.holdCredentials.get("om-pay-" + oid).path("credentialRef").asText());
+        orders.carry(oid);
+        JsonNode placed = order(s, oid);
+        assertEquals("PLACED", placed.path("state").asText());
+        assertFalse(placed.has("storeOrderId"));
+        assertTrue(placed.path("events").toString().contains("no order number"), placed.toString());
+        assertEquals(1, world.browserJobs.size());
+    }
+
+    @Test
+    void aPaymentNobodyMadeEndsAndGivesTheMoneyBack() throws Exception {
+        Shopper s = new Shopper();
+        world.browserDown = true;                               // the answer to the start was lost
+        String oid = paying(s);
+        orders.carry(oid);
+        assertEquals("BUYING", order(s, oid).path("state").asText());
+        world.now.addAndGet(11 * 60_000);
+        orders.carry(oid);
+        assertEquals("FAILED", order(s, oid).path("state").asText());
+        assertTrue(world.confirmed.containsValue("CANCELLED"));
+        assertEquals(1, world.browserJobs.size());
+    }
+
+    @Test
+    void aPriceTheBankOrTheCardThatSaysNoBuysNothing() throws Exception {
+        for (var e : Map.of("refused", "you approved", "declined", "declined", "challenge", "in person").entrySet()) {
+            reset();
+            Shopper s = new Shopper();
+            String oid = paying(s);
+            ends(oid, e.getKey(), null);
+            JsonNode o = order(s, oid);
+            assertEquals("FAILED", o.path("state").asText(), e.getKey());
+            assertTrue(o.path("events").toString().contains(e.getValue()), o.toString());
+        }
+    }
+
+    @Test
+    void theOperatorsCardFormIsChecked() {
+        for (String cart : new String[] {"https://{product}.example/x", "ftp://a.example/{product}", "https://a.example/cart", "https://u@a.example/{product}"}) {
+            var c = Jose.JSON.createObjectNode();
+            c.putArray("offers");
+            c.putArray("products");
+            var st = c.putArray("stores").addObject().put("id", "a-store").put("name", "A store");
+            st.putArray("hosts").add("a.example");
+            st.putObject("cardForm").put("cart", cart).put("total", "#t").put("pay", "#p").put("done", "#d").put("failed", "#f");
+            assertEquals(422, org.junit.jupiter.api.Assertions.assertThrows(dev.difme.offermate.agent.Problem.class, () -> catalogue.replace(c.toString())).status, cart);
+        }
     }
 }

@@ -1,0 +1,52 @@
+# The agent's browser (ADR-042, decision 16, route 2): buys on a store's own card form where the operator's catalogue
+# describes one (cardForm). It gets a card's network token and one-time code for one purchase and an address, keeps
+# neither, and signs its requests to the store with the agent's key in hsm-offermate, which it can only ask to sign. One
+# replica: what it knows of a purchase is in memory, and after a restart offermate-svc asks the card network instead.
+# The mesh lets it reach declared hosts only (REGISTRY_ONLY): a real store needs a ServiceEntry for its cart and hosts.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: checkout-browser }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: checkout-browser, labels: { app: checkout-browser } }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: checkout-browser } }
+  template:
+    metadata: { labels: { app: checkout-browser, difme/team: exchange, business.metric: exchange-matching } }
+    spec:
+      serviceAccountName: checkout-browser
+      securityContext: { runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: checkout-browser
+          image: ghcr.io/pratikmohanty1994-ui/difme-checkout-browser:0.1.0
+          env:
+            - { name: HSM_URL, value: "http://hsm-offermate.core-platform.svc:8700" }
+          ports: [{ name: http, containerPort: 8098 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8098 }, periodSeconds: 10 }
+          livenessProbe: { httpGet: { path: /healthz, port: 8098 }, periodSeconds: 30 }
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 10m, memory: 96Mi }, limits: { memory: 768Mi } }
+      volumes:
+        - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 128Mi } }   # the browser's profile: in memory, one per purchase
+---
+apiVersion: v1
+kind: Service
+metadata: { name: checkout-browser }
+spec:
+  selector: { app: checkout-browser }
+  ports: [{ name: http, port: 8098 }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: checkout-browser-callers }
+spec:
+  selector: { matchLabels: { app: checkout-browser } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/core-platform/sa/offermate-svc"] } }]
+      to: [{ operation: { ports: ["8098"] } }]

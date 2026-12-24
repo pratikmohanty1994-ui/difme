@@ -1,7 +1,7 @@
 # OfferMate (ADR-042): the consumer face of the FR-01 exchange. offermate-svc is the customer-scoped facade (the
 # customer is the token subject the edge sets in X-Difme-Customer); it holds no key: the agent's signing keys, the
 # address key and the subject key are made in hsm-offermate (emulated TEE) and never leave it. Only the edge reaches
-# offermate-svc and the web build; only offermate-svc reaches hsm-offermate.
+# offermate-svc and the web build; only offermate-svc reaches hsm-offermate, and the agent's browser to have requests signed.
 apiVersion: v1
 kind: ServiceAccount
 metadata: { name: offermate-svc }
@@ -136,6 +136,10 @@ spec:
       to:
         - operation: { methods: ["POST"], paths: ["/v1/sign/es256", "/v1/sign/ed25519", "/v1/hmac", "/v1/data/encrypt", "/v1/data/decrypt"] }
         - operation: { methods: ["GET"], paths: ["/v1/certs/offermate-agent", "/v1/certs/offermate-web"] }
+    - from: [{ source: { principals: ["difme.local/ns/core-platform/sa/checkout-browser"] } }]
+      to:
+        - operation: { methods: ["POST"], paths: ["/v1/sign/ed25519"] }
+        - operation: { methods: ["GET"], paths: ["/v1/certs/offermate-web"] }
 ---
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy

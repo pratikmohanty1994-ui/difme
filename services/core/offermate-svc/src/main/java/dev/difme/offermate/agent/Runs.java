@@ -461,12 +461,12 @@ public final class Runs {
     }
 
     /**
-     * The shopper's enrolled cards, when their agent can pay with one: the store sells through UCP, the product is the
+     * The shopper's enrolled cards, when their agent can pay with one: at the store's UCP endpoint or on its card form, the product is the
      * catalogue's (so the store knows it) and the allowance covers purchases at stores. Null when it can't.
      */
     private List<Store.Card> ownCards(String sub, RunDoc d, AllowanceRow a) {
         Optional<Model.Store> st = x.catalogue().store(d.run.product.store());
-        return st.isEmpty() || st.get().ucp() == null || d.productId == null || !allows(a, Context.OWN_CARD) ? null : people.enrolledCards(sub);
+        return st.isEmpty() || !st.get().ownCard() || d.productId == null || !allows(a, Context.OWN_CARD) ? null : people.enrolledCards(sub);
     }
 
     /** The shopper's card whose bank's offer here saves the most; null when none has one (with a hint which card would). */
@@ -570,7 +570,7 @@ public final class Runs {
         Run r = d.run;
         Optional<Model.Store> st = x.catalogue().store(r.product.store());
         Store.Card card = people.enrolledCards(sub).stream().filter(c -> c.ref().equals(route.card().ref())).findFirst().orElse(null);
-        if (st.isEmpty() || st.get().ucp() == null || card == null || x.catalogue().offers(r.product.store()).stream().noneMatch(o -> o.id().equals(route.offer().id()) && o.bank().equals(route.offer().bank()))
+        if (st.isEmpty() || !st.get().ownCard() || card == null || x.catalogue().offers(r.product.store()).stream().noneMatch(o -> o.id().equals(route.offer().id()) && o.bank().equals(route.offer().bank()))
                 || Pricing.discount(route.offer(), r.product.listMinor()) != route.discountMinor()) throw Problem.movedOn();
         r.chosen = route.id();
         step(r, "agent", "Chose your own card", "Your agent buys it at " + st.get().name() + " with your " + card.bank() + " card ending " + card.last4()

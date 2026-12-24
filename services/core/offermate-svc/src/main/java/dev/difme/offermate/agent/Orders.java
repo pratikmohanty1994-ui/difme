@@ -107,7 +107,7 @@ public final class Orders {
         Work w = new Work(r.id, d.allowanceId, o.id, jws, proof == null ? null : proof.eventJws(), proof == null ? null : proof.deviceEat(), p.addressId(), p.cardRef(), r.product.store(),
                 o.split.bMinor(), false, d.productId,
                 standingCardMandate, null, standingCardMandate != null, own ? referrals.attribution(sub, o.id, r.product) : null, null,
-                d.productId == null ? asciiPage(r.product.url()) : null);
+                d.productId == null ? asciiPage(r.product.url()) : null, null);
         try {
             x.store().insertOrder(sub, o.id, x.json(o), w.write(), o.state, x.now());
         } catch (RuntimeException e) {
@@ -410,7 +410,7 @@ public final class Orders {
 
     private void buyOwnCard(OrderRow row, Order o, Work w) {
         String sub = row.customer();
-        Model.Store st = x.catalogue().store(o.product.store()).filter(s -> s.ucp() != null).orElse(null);
+        Model.Store st = x.catalogue().store(o.product.store()).filter(Model.Store::ownCard).orElse(null);
         Store.Card card = people.enrolledCards(sub).stream().filter(c -> c.ref().equals(w.cardRef())).findFirst().orElse(null);
         if ("HELD".equals(o.state)) {
             if (st == null) { fail(row, o, w, "The store no longer takes orders from your agent."); return; }
@@ -422,6 +422,10 @@ public final class Orders {
                 return;
             }
             askCard(row, o, w, card, st.name());
+            return;
+        }
+        if (w.cardFormAtMs() != null) {                         // the browser may have paid, whatever was removed since
+            cardFormOutcome(row, o, w, st == null ? "the store" : st.name(), card);
             return;
         }
         if ("CARD_APPROVAL".equals(o.state) && !cardApproved(row, o, w)) return;
@@ -489,6 +493,10 @@ public final class Orders {
 
     /** BUYING: the signed UCP checkout, the PSP's credential for it, the signed complete. Each step is safe to repeat. */
     private void checkout(OrderRow row, Order o, Work w, Model.Store st, Store.Card card) {
+        if (st.ucp() == null) {
+            cardForm(row, o, w, st, card);
+            return;
+        }
         Address to;
         try {
             to = people.address(row.customer(), w.addressId());
@@ -532,11 +540,103 @@ public final class Orders {
             fail(row, o, w, st.name() + " didn't confirm the order, so nothing was bought.");
             return;
         }
+        placed(row, o, w, st.name(), card, done.path("order").path("id").asText());
+    }
+
+    /** {@code storeOrderId}: null when the store took the payment and showed no order number. */
+    private void placed(OrderRow row, Order o, Work w, String store, Store.Card card, String storeOrderId) {
         o.cardApproval = null;
-        o.storeOrderId = done.path("order").path("id").asText();
-        event(o, "PLACED", "Bought at " + st.name() + " with your " + card.bank() + " card ending " + card.last4() + " (order " + o.storeOrderId + "). It ships to you.");
+        o.storeOrderId = storeOrderId;
+        event(o, "PLACED", "Bought at " + store + " with your " + (card == null ? "card" : card.bank() + " card ending " + card.last4())
+                + (storeOrderId == null ? ". The store showed no order number: look for its message to you." : " (order " + storeOrderId + "). It ships to you."));
         save(row, o, w, true);
-        x.notify(row.customer(), "Your agent bought " + o.product.name() + " at " + st.name() + ". It ships to " + o.deliverTo.city() + ".");
+        x.notify(row.customer(), "Your agent bought " + o.product.name() + " at " + store + ". It ships to " + o.deliverTo.city() + ".");
+    }
+
+    /** The browser gives up well before this; what it or the network hasn't said by then never happened. */
+    private static final long CARD_FORM_MS = 10 * 60_000L;
+
+    /**
+     * BUYING at a store without an agent protocol (ADR-042, decision 16, route 2): the agent's browser types the card's
+     * network token and its one-time code on the store's own form. That a payment is about to be made is stored before the
+     * browser is asked, and it is asked once: afterwards only the outcome is read, there or from the card network.
+     */
+    private void cardForm(OrderRow row, Order o, Work w, Model.Store st, Store.Card card) {
+        Address to;
+        try {
+            to = people.address(row.customer(), w.addressId());
+        } catch (Problem e) {
+            cancelCardMandate(w);
+            fail(row, o, w, "The delivery address was removed before it could be bought.");
+            return;
+        }
+        JsonNode c;
+        try {
+            x.stores().identify();
+            c = x.cardAgent().cardForm(w.cardMandateId(), st.name(), st.cardForm().merchantId(), w.amountMinor(), "om-pay-" + o.id, w.cardApprovalId());
+            if (askedAgain(row, o, w, c)) return;
+        } catch (Ports.Unavailable e) {
+            return;
+        } catch (Ports.Refused e) {
+            cancelCardMandate(w);
+            fail(row, o, w, "Your card's payment service didn't allow the payment, so nothing was bought.");
+            return;
+        }
+        Work paying = w.withCardForm(c.path("credentialRef").asText(), x.now());
+        ObjectNode job = Jose.JSON.createObjectNode().put("reference", o.id).put("product", w.productId()).put("bin", card.bin()).put("totalMinor", w.amountMinor());
+        if (o.product.coupon() != null) job.put("coupon", o.product.coupon().code());
+        job.set("recipe", Jose.JSON.valueToTree(st.cardForm()));
+        job.putObject("shipTo").put("name", to.name()).put("line", to.line()).put("city", to.city()).put("pincode", to.pincode()).put("phone", to.phone());
+        job.putObject("card").put("name", to.name()).put("number", c.path("token").asText()).put("expMonth", c.path("tokenExpirationMonth").asText())
+                .put("expYear", c.path("tokenExpirationYear").asText()).put("code", c.path("oneTimeCode").asText());
+        save(row, o, paying, true);
+        try {
+            x.browser().start(job);
+        } catch (Ports.Unavailable e) {
+            // it may have started: only its outcome or the network can tell
+        } catch (Ports.Refused e) {
+            cancelCardMandate(paying);
+            fail(row, o, paying, "Your agent couldn't open " + st.name() + "'s checkout, so nothing was bought.");
+        }
+    }
+
+    private static String sentence(String s) {
+        return Character.toUpperCase(s.charAt(0)) + s.substring(1);
+    }
+
+    private void cardFormOutcome(OrderRow row, Order o, Work w, String store, Store.Card card) {
+        String status = "unknown";
+        JsonNode r = null;
+        try {
+            r = x.browser().outcome(o.id);
+            status = r.path("status").asText("unknown");
+        } catch (Ports.Unavailable | Ports.Refused e) {
+            // restarted meanwhile, or never reached: the network knows whether the card was charged
+        }
+        boolean late = x.now() - w.cardFormAtMs() > CARD_FORM_MS;
+        if ("running".equals(status) && !late) return;
+        String number = r != null && r.path("storeOrderId").isTextual() ? r.path("storeOrderId").asText() : null;
+        boolean bought = "placed".equals(status);
+        if (!bought && !"refused".equals(status)) {              // refused: the pay button was never pressed
+            try {
+                bought = x.cardAgent().charged(w.cardMandateId(), w.cardCredentialRef());
+            } catch (Ports.Unavailable | Ports.Refused e) {
+                return;
+            }
+            if (!bought && !late && !"declined".equals(status) && !"challenge".equals(status)) return;
+        }
+        if (bought) {
+            confirmed(w.cardCredentialRef());
+            placed(row, o, w, store, card, number);
+            return;
+        }
+        cancelCardMandate(w);
+        fail(row, o, w, switch (status) {
+            case "refused" -> sentence(store) + "'s checkout didn't show the " + Pricing.rupees(w.amountMinor()) + " you approved, so your agent didn't pay.";
+            case "declined" -> "Your card declined the payment at " + store + ", so nothing was bought.";
+            case "challenge" -> "Your bank wanted to check with you in person, which your agent can't do for you. Nothing was charged; you can buy it at " + store + " yourself.";
+            default -> sentence(store) + " didn't take the payment, so nothing was bought.";
+        });
     }
 
     /** Whether the PSP answered that the card's holder must approve this purchase too (then the order waits for that). */

@@ -108,6 +108,9 @@ public final class Catalogue {
             else for (String h : s.hosts()) if (h == null || !HOST.matcher(h).matches() || !hosts.add(h)) p.add("store " + s.id() + ": host " + h + " is not a unique domain name");
             if (s.ucp() != null && Boolean.TRUE.equals(s.phoneCheckout())) p.add("store " + s.id() + ": phoneCheckout is for stores without ucp");
             if (s.ucp() != null && !ucpEndpoint(s.ucp())) p.add("store " + s.id() + ": ucp is the store's UCP REST endpoint, an http(s) URL without query or fragment");
+            if (s.ucp() != null && s.cardForm() != null) p.add("store " + s.id() + ": cardForm is for stores without ucp");
+            if (s.cardForm() != null && !cardForm(s.cardForm()))
+                p.add("store " + s.id() + ": cardForm has a cart page (http(s), with {product}), up to 10 further hosts, and the selectors total, pay, done, failed and maybe bank");
             Model.Affiliate a = s.affiliate();
             if (a != null && (a.network() == null || !STORE_ID.matcher(a.network()).matches() || a.publisherId() == null || !ID.matcher(a.publisherId()).matches()
                     || !Referrals.linkTemplate(a.link())))
@@ -243,6 +246,21 @@ public final class Catalogue {
         return new Page(s, p.url() != null ? p.url() : "https://" + s.hosts().get(0) + "/", p.name());
     }
 
+    private static boolean cardForm(Model.CardForm f) {
+        for (String s : new String[] {f.total(), f.pay(), f.done(), f.failed()}) if (s == null || s.isBlank() || s.length() > 200) return false;
+        if (f.bank() != null && (f.bank().isBlank() || f.bank().length() > 200) || f.merchantId() != null && !ID.matcher(f.merchantId()).matches()) return false;
+        if (f.hosts() != null && (f.hosts().size() > 10 || !f.hosts().stream().allMatch(h -> h != null && HOST.matcher(h).matches()))) return false;
+        if (f.cart() == null || f.cart().length() > 500 || !f.cart().contains("{product}")) return false;
+        try {
+            java.net.URI u = new java.net.URI(f.cart().replaceAll("\\{(product|coupon|bin)}", "x"));
+            // the host is the operator's, never the product's: a placeholder may only be in the path or the query
+            return ("https".equals(u.getScheme()) || "http".equals(u.getScheme())) && u.getHost() != null && u.getUserInfo() == null && u.getRawFragment() == null
+                    && f.cart().startsWith(u.getScheme() + "://" + u.getRawAuthority() + "/");
+        } catch (java.net.URISyntaxException e) {
+            return false;
+        }
+    }
+
     public Page page(String link, String name) {
         List<Store> stores = get().stores();
         String[] l = parseLink(link, stores).orElseThrow(() -> new Problem(422, "That isn't a product link from a store OfferMate supports."));
@@ -250,13 +268,16 @@ public final class Catalogue {
         return new Page(stores.stream().filter(s -> s.id().equals(l[0])).findFirst().orElseThrow(), l[1], n);
     }
 
-    /** What a shopper sees: {@code earns} says the store may pay OfferMate, without the terms. */
+    /** What a shopper sees: {@code earns} says the store may pay OfferMate, without the terms; {@code agentPays}, that it has a card form. */
     public com.fasterxml.jackson.databind.JsonNode shoppers() {
         Catalog all = get();
         com.fasterxml.jackson.databind.node.ObjectNode c = Jose.JSON.valueToTree(all);
         c.set("offers", Jose.JSON.valueToTree(all.stores().stream().flatMap(s -> offers(s.id()).stream()).toList()));
-        for (var s : c.path("stores")) if (((com.fasterxml.jackson.databind.node.ObjectNode) s).remove("affiliate") != null)
-            ((com.fasterxml.jackson.databind.node.ObjectNode) s).put("earns", true);
+        for (var n : c.path("stores")) {
+            var s = (com.fasterxml.jackson.databind.node.ObjectNode) n;
+            if (s.remove("affiliate") != null) s.put("earns", true);
+            if (s.remove("cardForm") != null) s.put("agentPays", true);
+        }
         return c;
     }
 

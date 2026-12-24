@@ -18,10 +18,27 @@ public final class Model {
      * A store. {@code ucp}: its UCP shopping endpoint (the REST endpoint its /.well-known/ucp names), when the agent
      * can buy there itself with the shopper's own card; its name is then the merchant name its checkouts carry.
      * {@code phoneCheckout}: it has no agent protocol and its checkout asks for the cardholder, so a buying partner buys
-     * there on their own phone (ADR-042, decision 16).
+     * there on their own phone (ADR-042, decision 16). {@code cardForm}: it has no agent protocol, and the agent pays on
+     * its own card form with the shopper's card (route 2 of that decision).
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record Store(String id, String name, List<String> hosts, String ucp, Affiliate affiliate, Boolean phoneCheckout) {}
+    public record Store(String id, String name, List<String> hosts, String ucp, Affiliate affiliate, Boolean phoneCheckout, CardForm cardForm) {
+        /** Whether the shopper's agent can buy here with the shopper's own card. */
+        boolean ownCard() {
+            return ucp != null || cardForm != null;
+        }
+    }
+
+    /**
+     * How the agent's browser buys at a store, written and tested by the operator. {@code cart}: the checkout page of a
+     * product, with {product} and, where the store takes them, {coupon} and {bin} (the card's first six digits, for the
+     * bank's offer). {@code hosts}: further hosts the page needs, such as its payment frame's; the browser reaches no
+     * other. CSS selectors: {@code total} (the amount to pay), {@code pay} (the button), {@code done} (the order number),
+     * {@code failed} and {@code bank} (the bank wants its cardholder). {@code merchantId}: the store's id at its acquirer,
+     * when the network matches by it rather than by name. Operator only: a shopper sees that the store has one.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record CardForm(String cart, List<String> hosts, String total, String pay, String done, String failed, String bank, String merchantId) {}
 
     /**
      * The operator's agreement to be paid for purchases it sends to a store: the network that reports them, the

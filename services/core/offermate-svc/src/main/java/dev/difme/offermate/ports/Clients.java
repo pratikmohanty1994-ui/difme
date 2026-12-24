@@ -251,14 +251,34 @@ public final class Clients {
                 return call("POST", "/v1/mandates/" + m + "/ucp-credential", b, 200, 202);
             }
             @Override public JsonNode credential(String m, String merchant, String merchantId, long amountMinor, String reference, String approvalId) {
-                ObjectNode b = Jose.JSON.createObjectNode().put("merchant", merchant).put("merchantId", merchantId)
-                        .put("amount", java.math.BigDecimal.valueOf(amountMinor, 2).toPlainString()).put("channel", "api").put("reference", reference);
+                return credential("api", m, merchant, merchantId, amountMinor, reference, approvalId);
+            }
+            @Override public JsonNode cardForm(String m, String merchant, String merchantId, long amountMinor, String reference, String approvalId) {
+                return credential("browser", m, merchant, merchantId, amountMinor, reference, approvalId);
+            }
+            @Override public boolean charged(String m, String ref) {
+                for (JsonNode e : call("GET", "/v1/mandates/" + m + "/events", null, 200).path("events"))
+                    if (e.path("approved").asBoolean() && ref.equals(e.path("credentialRef").asText())) return true;
+                return false;
+            }
+            private JsonNode credential(String channel, String m, String merchant, String merchantId, long amountMinor, String reference, String approvalId) {
+                ObjectNode b = Jose.JSON.createObjectNode().put("merchant", merchant)
+                        .put("amount", java.math.BigDecimal.valueOf(amountMinor, 2).toPlainString()).put("channel", channel).put("reference", reference);
+                if (merchantId != null) b.put("merchantId", merchantId);
                 if (approvalId != null) b.put("approvalId", approvalId);
                 return call("POST", "/v1/mandates/" + m + "/credentials", b, 200, 202);
             }
             @Override public void confirm(String ref, String status) {
                 call("POST", "/v1/credentials/" + ref + "/confirmation", Jose.JSON.createObjectNode().put("status", status), 200);
             }
+        };
+    }
+
+    public static Ports.Browser browser(String base) {
+        Service s = new Service(base, "checkout browser");
+        return new Ports.Browser() {
+            @Override public void start(ObjectNode job) { s.call("POST", "/v1/checkouts", job, null, FAST, 202); }
+            @Override public JsonNode outcome(String reference) { return s.call("GET", "/v1/checkouts/" + reference, null, null, FAST, 200); }
         };
     }
 
@@ -279,6 +299,10 @@ public final class Clients {
                 network.call("POST", "/vars/v1/agents", Jose.JSON.createObjectNode().put("agentId", agentId.get()).put("keyId", "web-" + kid.substring(0, 8))
                         .put("alg", "Ed25519").put("publicKey", Base64.getEncoder().encodeToString(spki)), null, FAST, 200, 201);
                 registered = true;
+            }
+
+            @Override public void identify() {
+                register();
             }
 
             private JsonNode signed(String endpoint, String method, String path, JsonNode body, String idem, Duration timeout, int... ok) {

@@ -200,6 +200,15 @@ public final class Ports {
          */
         JsonNode credential(String mandateId, String merchant, String merchantId, long amountMinor, String reference, String approvalId);
 
+        /**
+         * The same for a store's own card form: {@code oneTimeCode} (three digits, typed as the card's security code)
+         * instead of the cryptogram. {@code merchantId} may be null: the network then matches the store by its name.
+         */
+        JsonNode cardForm(String mandateId, String merchant, String merchantId, long amountMinor, String reference, String approvalId);
+
+        /** Whether the card network reported an approved payment with this credential. */
+        boolean charged(String mandateId, String credentialRef);
+
         /** Tells the PSP how the payment ended: APPROVED, or CANCELLED, which gives the amount back to the mandate. */
         void confirm(String credentialRef, String status);
     }
@@ -211,5 +220,17 @@ public final class Ports {
 
         /** Pays and completes it: {status: completed, order: {id}}; {@link Refused} 402 when the payment is declined. */
         JsonNode complete(String endpoint, String checkoutId, ObjectNode payment, String idempotencyKey);
+
+        /** Files the agent's web key in the card network's registry, where stores check who signed a request. */
+        void identify();
+    }
+
+    /** The agent's browser (services/checkout-browser): one purchase on a store's card form per reference, never repeated. */
+    public interface Browser {
+        /** Starts it; {@link Refused} when it takes no such job. After {@link Unavailable} it may have started all the same. */
+        void start(ObjectNode job);
+
+        /** {status: running | placed | declined | challenge | refused | unknown, storeOrderId?}; {@link Refused} 404 when it has no such job (any more). */
+        JsonNode outcome(String reference);
     }
 }

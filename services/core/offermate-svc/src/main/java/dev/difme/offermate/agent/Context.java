@@ -9,7 +9,7 @@ import java.util.function.LongSupplier;
 
 /** What every part of the agent works with: the store, the catalogue, the ports, the settings and the clock. */
 public record Context(Store store, Catalogue catalogue, Ports.FrontDoor frontDoor, Ports.Exchange exchange, Ports.Mandates mandates,
-                      Ports.Keys keys, Ports.AgentPsp agentPsp, Ports.CardAgent cardAgent, Ports.Stores stores, Ports.Verifier verifier,
+                      Ports.Keys keys, Ports.AgentPsp agentPsp, Ports.CardAgent cardAgent, Ports.Stores stores, Ports.Browser browser, Ports.Verifier verifier,
                       Ports.PartnerAgents partnerAgents, Config cfg, LongSupplier clock) {
 
     /**

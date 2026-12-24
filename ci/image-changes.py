@@ -22,6 +22,7 @@ GROUPS = [
     ("pwa", "pwa", r"^pwa/"),
     ("offermateweb", "offermate-web", r"^(edge/app/(package|vite|tsconfig|index|wallet|offermate)|edge/app/src/|verticals/|deploy/images/offermate-web/)"),
     ("offerfeed", "offer-feed", r"^(edge/app/package|edge/app/scripts/offer-feed\.mjs|edge/app/src/offermate/(offers|robots|stores|model)\.ts|deploy/images/offer-feed/)"),
+    ("checkoutbrowser", "checkout-browser", r"^(services/checkout-browser/|deploy/images/checkout-browser/)"),
     ("flink", "flink-jobs", r"^(analytics/flink-jobs/|processes/dmn/)"),
     ("dbt", "dbt", r"^analytics/dbt/"),
     ("formio", "formio", r"^(vendor/formio/server/|deploy/images/formio/)"),

@@ -64,3 +64,47 @@ func TestCardFormAsksTheBankFirst(t *testing.T) {
 		t.Fatalf("a bad expiry date, or a purchase the bank didn't authenticate, was charged: %s, %d", got, charges)
 	}
 }
+
+// The guest checkout: its page asks what the UCP checkout of the same purchase would, and is paid once.
+func TestTheCardFormHasTheCouponTheOfferAndOneOrder(t *testing.T) {
+	var charged []float64
+	hs := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/payments" {
+			var q map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&q)
+			charged = append(charged, q["amount"].(float64))
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"api_key": "k", "status": "succeeded", "payment_id": "pay_1"})
+	}))
+	defer hs.Close()
+	s := New(Config{PublicURL: "http://shop.test", Name: "DIFME shop", PSP: &Hyperswitch{URL: hs.URL, AdminKey: "a", Merchant: "m1", HTTP: hs.Client()},
+		Items: []Item{{ID: "p12", Title: "Watch", Price: 1299900, Delivery: 9900}}, Coupons: []Coupon{{Code: "WEAR500", CapMinor: 50000, WithBankOffer: true}},
+		Offers: []Offer{{ID: "o9", BINs: []string{"437551"}, Pct: 10, CapMinor: 100000}}})
+	srv := httptest.NewServer(s.Handler())
+	defer srv.Close()
+	read := func(r *http.Response, err error) string {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Body.Close()
+		b, _ := io.ReadAll(r.Body)
+		return string(b)
+	}
+	page := read(http.Get(srv.URL + "/checkout?item=p12&coupon=WEAR500&bin=437551"))
+	if !strings.Contains(page, `<span id="total">INR 11598.00</span>`) {
+		t.Fatalf("total: %s", page)
+	}
+	_, rest, _ := strings.Cut(page, `name="checkout" value="`)
+	id, _, _ := strings.Cut(rest, `"`)
+	pay := url.Values{"checkout": {id}, "number": {"4895370000000001"}, "exp_month": {"12"}, "exp_year": {"2030"}, "cvc": {"123"}, "name": {"A"}, "ship_city": {"Pune"}}
+	if done := read(http.PostForm(srv.URL+"/checkout/pay", pay)); !strings.Contains(done, `data-status="succeeded"`) || !strings.Contains(done, `<b id="order">ord_`) {
+		t.Fatalf("paid: %s", done)
+	}
+	if again := read(http.PostForm(srv.URL+"/checkout/pay", pay)); !strings.Contains(again, `data-status="failed"`) || strings.Contains(again, `id="order"`) {
+		t.Fatalf("paid twice: %s", again)
+	}
+	if len(charged) != 1 || charged[0] != 1159800 {
+		t.Fatalf("charged %v", charged)
+	}
+}

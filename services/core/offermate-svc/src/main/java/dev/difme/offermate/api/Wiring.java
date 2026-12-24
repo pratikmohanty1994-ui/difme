@@ -46,6 +46,7 @@ public class Wiring {
     @ConfigProperty(name = "difme.offermate.network-url") String networkUrl;
     @ConfigProperty(name = "difme.offermate.partner-agent-url") String partnerAgentUrl;
     @ConfigProperty(name = "difme.offermate.partner-agent-token") Optional<String> partnerAgentToken;
+    @ConfigProperty(name = "difme.offermate.checkout-browser-url") String checkoutBrowserUrl;
     @ConfigProperty(name = "difme.offermate.keys.agent") String agentKey;
     @ConfigProperty(name = "difme.offermate.keys.web") String webKey;
     @ConfigProperty(name = "difme.offermate.keys.address") String addressKey;
@@ -154,6 +155,13 @@ public class Wiring {
 
     @Produces
     @Singleton
+    @DefaultBean
+    Ports.Browser browser() {
+        return Clients.browser(checkoutBrowserUrl);
+    }
+
+    @Produces
+    @Singleton
     Store store(Db db) {
         return new Store(db);
     }
@@ -167,9 +175,9 @@ public class Wiring {
     @Produces
     @Singleton
     Context context(Store store, Catalogue catalogue, Ports.FrontDoor frontDoor, Ports.Exchange exchange, Ports.Mandates mandates, Ports.Keys keys,
-                    Ports.AgentPsp agentPsp, Ports.CardAgent cardAgent, Ports.Stores stores, Ports.Verifier verifier,
+                    Ports.AgentPsp agentPsp, Ports.CardAgent cardAgent, Ports.Stores stores, Ports.Browser browser, Ports.Verifier verifier,
                     Ports.PartnerAgents partnerAgents, LongSupplier clock) {
-        return new Context(store, catalogue, frontDoor, exchange, mandates, keys, agentPsp, cardAgent, stores, verifier, partnerAgents,
+        return new Context(store, catalogue, frontDoor, exchange, mandates, keys, agentPsp, cardAgent, stores, browser, verifier, partnerAgents,
                 new Context.Config(platformDid, statusUri, statusSize, agentWorkload, devCluster), clock);
     }
 

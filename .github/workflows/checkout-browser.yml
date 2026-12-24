@@ -1,0 +1,17 @@
+# The agent's browser (ADR-042, decision 16): against fake stores, with the runner's own Chrome.
+name: checkout-browser
+on:
+  push: { branches: [main, "wip-*"], paths: ["services/checkout-browser/**", ".github/workflows/checkout-browser.yml"] }
+  pull_request: { paths: ["services/checkout-browser/**"] }
+permissions: { contents: read }
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    defaults: { run: { working-directory: services/checkout-browser } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: npm, cache-dependency-path: services/checkout-browser/package-lock.json }
+      - run: npm ci
+      - run: npm test
+        env: { CHROMIUM: /usr/bin/google-chrome }

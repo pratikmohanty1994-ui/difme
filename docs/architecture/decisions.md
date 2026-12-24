@@ -3171,6 +3171,17 @@ request, so an agent that asks each time is not agentic. This is ADR-027's open 
     and whether RBI accepts the passkey approval as the factor for a later purchase must be confirmed with them. A cardholder's
     approval is good for seven days here (as Visa's documents ask), then the passkey is asked again.
 
+    *Route 2 in OfferMate* (`services/checkout-browser`, `offermate-svc`; 2026-12-24). For a store without an agent protocol the
+    operator writes a `cardForm` in the catalogue: the checkout page of a product, the further hosts it needs, and where the
+    total, the button, the order number, a failure and the bank's challenge are. The shopper's own card can then buy there as
+    at a store with UCP: a mandate for this purchase or a standing one inside a budget, and a single-use credential with a
+    one-time code. A browser with no other host in reach fills the form by its standard `autocomplete` names, signs its
+    requests as the agent, and presses the button once, only if the page asks exactly what was approved. That a payment is
+    about to be made is stored before the browser is asked, and it is never asked twice; if it cannot say how it ended, the
+    card network's record decides, for up to ten minutes. A bank's challenge ends the purchase and nothing is charged. The
+    sample catalogue has no such store, a real one needs its rules read, a tested `cardForm` and a declared host, and stores
+    that refuse automated visitors are not worked around.
+
     *Routes 3 and 4 as built* (`exchange-svc`, `offermate-svc`, the app). The operator marks a store whose checkout wants the
     cardholder and that has no agent protocol (`phoneCheckout` in the catalogue; the sample marks none). An award there is
     executed `inPerson`: the exchange holds the shopper's money once, then names one partner at a time, the winner first, and

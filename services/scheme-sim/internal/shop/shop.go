@@ -600,9 +600,14 @@ var checkoutForm = template.Must(template.New("c").Parse(`<!doctype html><html l
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Checkout · {{.Shop}}</title>
 <style>body{font:16px system-ui,sans-serif;margin:16px;max-width:420px}input,button{font:inherit;padding:8px;width:100%;margin:4px 0;box-sizing:border-box}
 #result{font-weight:600}</style></head><body>
-{{if .Result}}<h1>{{.Shop}}</h1><p id="result" data-status="{{.Status}}">{{.Result}}</p>
-{{else}}<h1>{{.Shop}}</h1><p>{{.Title}} · INR {{.Amount}}</p>
-<form method="post" action="/checkout/pay"><input type="hidden" name="item" value="{{.Item}}">
+{{if .Result}}<h1>{{.Shop}}</h1><p id="result" data-status="{{.Status}}">{{.Result}}</p>{{if .Order}}<p>Order <b id="order">{{.Order}}</b></p>{{end}}
+{{else}}<h1>{{.Shop}}</h1><p>{{.Title}}{{if .Off}} · INR {{.Off}} off{{end}} · <span id="total">INR {{.Amount}}</span></p>
+<form method="post" action="/checkout/pay"><input type="hidden" name="checkout" value="{{.Checkout}}">
+<label>Deliver to<input name="ship_name" autocomplete="shipping name"></label>
+<label>Address<input name="ship_line" autocomplete="shipping street-address"></label>
+<label>City<input name="ship_city" autocomplete="shipping address-level2"></label>
+<label>PIN code<input name="ship_pin" inputmode="numeric" autocomplete="shipping postal-code"></label>
+<label>Phone<input name="ship_phone" type="tel" autocomplete="shipping tel"></label>
 <label>Name on card<input name="name" autocomplete="cc-name"></label>
 <label>Card number<input name="number" inputmode="numeric" autocomplete="cc-number"></label>
 <label>Expiry month (MM)<input name="exp_month" inputmode="numeric" autocomplete="cc-exp-month"></label>
@@ -616,12 +621,35 @@ func (s *Shop) checkoutPage(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), webbotauth.StatusOf(err))
 		return
 	}
-	it, ok := s.item(r.URL.Query().Get("item"))
+	q := r.URL.Query()
+	it, ok := s.item(q.Get("item"))
 	if !ok {
 		it = s.items()[0]
 	}
+	se := s.cardForm(it, q.Get("coupon"), q.Get("bin"))
+	v := map[string]any{"Shop": s.cfg.Name, "Checkout": se.ID, "Title": it.Title, "Amount": money(se.total())}
+	if d := se.discount(); d > 0 {
+		v["Off"] = money(d)
+	}
 	w.Header().Set("content-type", "text/html; charset=utf-8")
-	_ = checkoutForm.Execute(w, map[string]any{"Shop": s.cfg.Name, "Item": it.ID, "Title": it.Title, "Amount": money(it.Price + it.Delivery)})
+	_ = checkoutForm.Execute(w, v)
+}
+
+// cardForm opens a guest checkout: one item, the discount code and the first six digits of the card it is paid with, for
+// the card's offer (the shop can't tell the funding card from a network token, so it takes the buyer's word: simulated).
+func (s *Shop) cardForm(it Item, coupon, bin string) *session {
+	se := &session{ID: rid("cs_"), Created: time.Now(), Lines: []line{{Item: it, Quantity: 1}}, Status: "ready_for_complete"}
+	if codes := []string{coupon}; coupon != "" && validCodes(codes) {
+		se.Codes = codes
+	}
+	if validBIN(bin) {
+		se.CardBIN = bin
+	}
+	se.price(s.cfg)
+	s.mu.Lock()
+	s.sess[se.ID] = se
+	s.mu.Unlock()
+	return se
 }
 
 func (s *Shop) checkoutPay(w http.ResponseWriter, r *http.Request) {
@@ -631,21 +659,40 @@ func (s *Shop) checkoutPay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_ = r.ParseForm()
-	it, ok := s.item(r.PostFormValue("item"))
-	status, msg := "failed", ""
-	if !ok {
-		msg = "unknown item"
-	} else if why, err := s.cfg.ThreeDS.authenticate(r, it.Price+it.Delivery, s.cfg.Name); err != nil {
-		status, msg = why, err.Error()
-	} else if pay, err := s.cfg.PSP.ChargeCard(it.Price+it.Delivery, "INR", r.PostFormValue("number"), r.PostFormValue("exp_month"), r.PostFormValue("exp_year"),
-		r.PostFormValue("cvc"), r.PostFormValue("name"), "card form "+it.ID+" agent "+a); err != nil {
-		msg = "Payment failed: " + err.Error()
-	} else {
-		status, msg = "succeeded", "Paid INR "+money(it.Price+it.Delivery)+" ("+pay+"). Thank you!"
-		slog.Info("shop: card-form order", "item", it.ID, "agent", a, "payment", pay)
+	id := r.PostFormValue("checkout")
+	if it, ok := s.item(r.PostFormValue("item")); ok && id == "" {
+		id = s.cardForm(it, "", "").ID
+	}
+	s.mu.Lock()
+	se, ok := s.sess[id]
+	if ok = ok && se.Status == "ready_for_complete"; ok {
+		se.Status = "complete_in_progress" // one payment at a time, and none after it is paid
+	}
+	s.mu.Unlock()
+	page := map[string]any{"Shop": s.cfg.Name, "Status": "failed", "Result": "This checkout is over."}
+	if ok {
+		total, item := se.total(), se.Lines[0].Item.ID
+		var pay string
+		why, err := s.cfg.ThreeDS.authenticate(r, total, s.cfg.Name)
+		if err != nil {
+			page["Status"], page["Result"] = why, err.Error()
+		} else if pay, err = s.cfg.PSP.ChargeCard(total, "INR", r.PostFormValue("number"), r.PostFormValue("exp_month"), r.PostFormValue("exp_year"),
+			r.PostFormValue("cvc"), r.PostFormValue("name"), "card form "+item+" agent "+a); err != nil {
+			page["Result"] = "Payment failed: " + err.Error()
+		}
+		s.mu.Lock()
+		if err != nil {
+			se.Status = "ready_for_complete"
+		} else {
+			se.Status, se.OrderID, se.Payment = "completed", rid("ord_"), pay
+			page["Status"], page["Order"] = "succeeded", se.OrderID
+			page["Result"] = "Paid INR " + money(total) + " (" + pay + "). Thank you!"
+			slog.Info("shop: card-form order", "order", se.OrderID, "item", item, "agent", a, "payment", pay, "ship_to", r.PostFormValue("ship_city")+" "+r.PostFormValue("ship_pin"))
+		}
+		s.mu.Unlock()
 	}
 	w.Header().Set("content-type", "text/html; charset=utf-8")
-	_ = checkoutForm.Execute(w, map[string]any{"Shop": s.cfg.Name, "Result": msg, "Status": status})
+	_ = checkoutForm.Execute(w, page)
 }
 
 // ThreeDS is the shop's 3-D Secure server (cmd/threeds-server).

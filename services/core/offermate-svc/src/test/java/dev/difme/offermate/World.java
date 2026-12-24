@@ -122,6 +122,10 @@ public class World {
             cardMandates.clear();
             purchaseApprovals.clear();
             holdCredentials.clear();
+            browserJobs.clear();
+            browserOutcomes.clear();
+            networkCharged.clear();
+            browserDown = false;
             confirmed.clear();
             checkouts.clear();
             completes.clear();
@@ -257,6 +261,17 @@ public class World {
                 return c.deepCopy();
             }
 
+            @Override public synchronized JsonNode cardForm(String id, String merchant, String merchantId, long amountMinor, String reference, String approvalId) {
+                JsonNode c = credential(id, merchant, merchantId, amountMinor, reference, approvalId);
+                if (c.has("token")) ((ObjectNode) c).put("oneTimeCode", "123").remove("cryptogram");
+                return c;
+            }
+
+            @Override public synchronized boolean charged(String mandateId, String ref) {
+                if (pspDown) throw new Ports.Unavailable("agent PSP: HTTP 503");
+                return networkCharged.contains(ref);
+            }
+
             @Override public synchronized void confirm(String ref, String status) {
                 if (pspDown) throw new Ports.Unavailable("agent PSP: HTTP 503");
                 confirmed.put(ref, status);
@@ -268,11 +283,37 @@ public class World {
         return enrolments.values().stream().anyMatch(e -> cardholderId.equals(e.path("cardholderId").asText()) && cardRef.equals(e.path("card").path("cardRef").asText()));
     }
 
+    /** The agent's browser: what it was asked to buy and, by reference, how that ended (none: it doesn't know the job). */
+    public final Map<String, ObjectNode> browserJobs = new java.util.concurrent.ConcurrentHashMap<>();
+    public final Map<String, ObjectNode> browserOutcomes = new java.util.concurrent.ConcurrentHashMap<>();
+    public final java.util.Set<String> networkCharged = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    public volatile boolean browserDown;
+
+    @Produces
+    @Singleton
+    Ports.Browser browser() {
+        return new Ports.Browser() {
+            @Override public void start(ObjectNode job) {
+                if (browserJobs.put(job.path("reference").asText(), job.deepCopy()) != null) throw new AssertionError("asked to pay twice");
+                if (browserDown) throw new Ports.Unavailable("checkout browser: connection reset");
+            }
+
+            @Override public JsonNode outcome(String reference) {
+                if (browserDown) throw new Ports.Unavailable("checkout browser: connection refused");
+                ObjectNode o = browserOutcomes.get(reference);
+                if (o == null) throw new Ports.Refused(404, Jose.JSON.createObjectNode());
+                return o.deepCopy();
+            }
+        };
+    }
+
     @Produces
     @Singleton
     Ports.Stores stores() {
         return new Ports.Stores() {
             private int seq;
+
+            @Override public void identify() { }
 
             @Override public synchronized JsonNode checkout(String endpoint, ObjectNode q, String key) {
                 if (storeDown) throw new Ports.Unavailable("store: connection refused");

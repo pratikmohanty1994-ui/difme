@@ -1,0 +1,5 @@
+*
+!services/checkout-browser/*.mjs
+!services/checkout-browser/package.json
+!services/checkout-browser/package-lock.json
+services/checkout-browser/*.test.mjs

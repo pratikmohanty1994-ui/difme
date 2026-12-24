@@ -21,7 +21,7 @@ import java.util.Map;
  */
 public record Work(String runId, String allowanceId, String closedMandateId, String closedJws, String eventJws, String deviceEat, String addressId,
                    String cardRef, String merchant, long amountMinor, boolean released, String productId, String cardMandateId, String cardApprovalId,
-                   boolean standing, Map<String, String> attribution, String cardCredentialRef, String productUrl) {
+                   boolean standing, Map<String, String> attribution, String cardCredentialRef, String productUrl, Long cardFormAtMs) {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     /** What this order holds of allowance {@code id}'s budget: its amount until the reservation is given back. */
@@ -32,27 +32,33 @@ public record Work(String runId, String allowanceId, String closedMandateId, Str
     /** Once reserved, the approval is spent: it is not kept any longer than it is needed. */
     public Work reserved() {
         return new Work(runId, allowanceId, closedMandateId, closedJws, null, null, addressId, cardRef, merchant, amountMinor, released, productId,
-                cardMandateId, cardApprovalId, standing, attribution, cardCredentialRef, productUrl);
+                cardMandateId, cardApprovalId, standing, attribution, cardCredentialRef, productUrl, cardFormAtMs);
     }
 
     public Work releasedNow() {
         return new Work(runId, allowanceId, closedMandateId, closedJws, eventJws, deviceEat, addressId, cardRef, merchant, amountMinor, true, productId,
-                cardMandateId, cardApprovalId, standing, attribution, cardCredentialRef, productUrl);
+                cardMandateId, cardApprovalId, standing, attribution, cardCredentialRef, productUrl, cardFormAtMs);
     }
 
     public Work withCardMandate(String id) {
         return new Work(runId, allowanceId, closedMandateId, closedJws, eventJws, deviceEat, addressId, cardRef, merchant, amountMinor, released, productId,
-                id, null, false, attribution, cardCredentialRef, productUrl);
+                id, null, false, attribution, cardCredentialRef, productUrl, cardFormAtMs);
     }
 
     public Work withCardApproval(String id) {
         return new Work(runId, allowanceId, closedMandateId, closedJws, eventJws, deviceEat, addressId, cardRef, merchant, amountMinor, released, productId,
-                cardMandateId, id, standing, attribution, cardCredentialRef, productUrl);
+                cardMandateId, id, standing, attribution, cardCredentialRef, productUrl, cardFormAtMs);
     }
 
     public Work withCardCredential(String ref) {
         return new Work(runId, allowanceId, closedMandateId, closedJws, eventJws, deviceEat, addressId, cardRef, merchant, amountMinor, released, productId,
-                cardMandateId, cardApprovalId, standing, attribution, ref, productUrl);
+                cardMandateId, cardApprovalId, standing, attribution, ref, productUrl, cardFormAtMs);
+    }
+
+    /** The agent's browser is about to pay with this credential: written first, so that no restart ever pays again. */
+    public Work withCardForm(String ref, long atMs) {
+        return new Work(runId, allowanceId, closedMandateId, closedJws, eventJws, deviceEat, addressId, cardRef, merchant, amountMinor, released, productId,
+                cardMandateId, cardApprovalId, standing, attribution, ref, productUrl, atMs);
     }
 
     public String write() {

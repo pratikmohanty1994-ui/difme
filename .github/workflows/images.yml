@@ -27,6 +27,7 @@ jobs:
       pwa: ${{ steps.d.outputs.pwa }}
       offermateweb: ${{ steps.d.outputs.offermateweb }}
       offerfeed: ${{ steps.d.outputs.offerfeed }}
+      checkoutbrowser: ${{ steps.d.outputs.checkoutbrowser }}
       flink: ${{ steps.d.outputs.flink }}
       dbt: ${{ steps.d.outputs.dbt }}
       formio: ${{ steps.d.outputs.formio }}
@@ -171,6 +172,21 @@ jobs:
       smoke: |
         docker run -d --name feed -p 18096:8096 "$IMAGE:scan" && sleep 3
         curl -fsS localhost:18096/v1/offers | grep -q '"offers":\[\]' || { docker logs feed; exit 1; }
+
+  checkout-browser:
+    needs: changes
+    if: needs.changes.outputs.checkoutbrowser == 'true'
+    # ADR-042 decision 16: the agent's browser. The smoke opens a page with the image's own Chromium as the pod runs it.
+    uses: ./.github/workflows/_image.yml
+    with:
+      name: difme-checkout-browser
+      dockerfile: deploy/images/checkout-browser/Dockerfile
+      smoke: |
+        docker run --rm --read-only --tmpfs /tmp --cap-drop ALL "$IMAGE:scan" node -e "
+          const { chromium } = require('playwright-core');
+          chromium.launch({ executablePath: process.env.CHROMIUM }).then(async (b) => {
+            const p = await b.newPage(); await p.setContent('<b id=t>ok</b>');
+            if (await p.textContent('#t') !== 'ok') process.exit(1); await b.close(); });"
 
   ph-ee:
     needs: changes

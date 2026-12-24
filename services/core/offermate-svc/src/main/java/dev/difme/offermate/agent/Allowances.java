@@ -124,7 +124,7 @@ public final class Allowances {
                 .put("description", "Your OfferMate budget: up to " + Pricing.rupees(a.perOrder()) + " an order")
                 .put("limit", Orders.major(cap(a))).put("currency", "INR").put("validDays", days).put("autonomous", true);
         ArrayNode merchants = q.putArray("merchants").add(Orders.HOLDS_AS);
-        x.catalogue().get().stores().stream().filter(s -> s.ucp() != null).limit(MAX_STORES).forEach(s -> merchants.add(s.name()));
+        x.catalogue().get().stores().stream().filter(Model.Store::ownCard).limit(MAX_STORES).forEach(s -> merchants.add(s.name()));
         JsonNode m = x.cardAgent().requestMandate(q);
         String id = m.path("mandateId").asText(""), url = m.path("consentUrl").asText("");
         if (id.isEmpty() || !Orders.consentPage(url)) throw new Ports.Unavailable("agent PSP: no mandate or consent page in its answer");
