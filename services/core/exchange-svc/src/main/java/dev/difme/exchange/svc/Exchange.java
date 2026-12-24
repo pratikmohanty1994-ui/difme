@@ -307,6 +307,9 @@ public class Exchange {
     record ChainRecord(long auctionId, String id, EvidenceChain.Kind kind, List<EvidenceChain.Artifact> artifacts, EvidenceChain.Seal seal) {}
     record KeyRecord(String name, String x509) {}
 
+    /** A buyer's intent resting in a book, with what its award needs; order only, once it is over. */
+    record BookIntent(ClobDesk.Order order, Terms terms, Context context, ChainRecord chain) {}
+
     /** A principal's key registered by a delegating buyer: {@code <buyer>#<thumbprint>}, the principal's opaque ref. */
     record PrincipalKeyRecord(String name, String x509, String principal) {}
 
@@ -538,11 +541,33 @@ public class Exchange {
                     clob.restore(o);
                     maxOrder = Math.max(maxOrder, o.orderId());
                 }
+                for (var n : store.load("bookintent")) {
+                    BookIntent b = StateStore.JSON.treeToValue(n, BookIntent.class);
+                    long id = b.order().orderId();
+                    maxOrder = Math.max(maxOrder, id);
+                    if (b.chain() == null || results.containsKey(id)) continue;      // over, or awarded just before the stop
+                    terms.put(id, b.terms());
+                    contexts.put(id, b.context());
+                    chains.put(id, EvidenceChain.restore(b.chain().id(), b.chain().kind(), b.chain().artifacts(), b.chain().seal()));
+                    openAuctions.put(id, b.order().pack());
+                    clob.restore(b.order());
+                }
                 ids.accumulateAndGet(maxOrder, Math::max);      // order ids share the auction id counter
             } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
                 throw new IllegalStateException("stored CLOB orders are unreadable: " + e.getMessage(), e);
             }
-            clob.journal(o -> store.put("cloborder", o.orderId(), o));
+            clob.journal(o -> {
+                long id = o.orderId();
+                if ("OFFER".equals(o.side())) {
+                    store.put("cloborder", id, o);
+                    return;
+                }
+                Terms t = terms.get(id);
+                Context c = contexts.get(id);
+                EvidenceChain e = chains.get(id);
+                boolean open = t != null && c != null && e != null && ("PENDING".equals(o.state()) || "RESTING".equals(o.state()));
+                store.put("bookintent", id, open ? new BookIntent(o, t, c, new ChainRecord(id, e.id(), e.kind(), e.artifacts(), e.seal())) : new BookIntent(o, null, null, null));
+            });
         }
         for (String id : packIds) {
             VerticalPack pack;
@@ -605,6 +630,7 @@ public class Exchange {
         // the closes it resends with them are for auctions this process does not have, and are dropped)
         if (clusterEgressAgent != null) clusterEgressAgent.requestCatchUp(0);
         connectRails();   // after restore(): restored holds were booked when they were made, not again now
+        clob.reopen();
     }
 
     /**

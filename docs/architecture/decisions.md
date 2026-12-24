@@ -356,8 +356,10 @@ Source documents: DIFME PRD/FRD v1.0 and DiscountAI E2E Architecture v4.1. The f
     fill is an ordinary award: the offer's partner wins at the offer's yield, the mandate's budget is drawn, and the
     order executes, escrows and pays out like an auction's; an unfilled or cancelled intent is no match. With the
     in-process transports the book lives in exchange-svc; with the cluster transport in the clustered engine.
-  - Not done: in-process resting orders are not in the StateStore (lost on restart; the cluster keeps them in its
-    snapshot); over the cluster `GET /book` shows only the instance's own orders.
+  - Orders survive a restart of exchange-svc (offers earlier, buyers' intents 2026-12-24): each is in the StateStore, an
+    intent with its terms, facts and evidence, so a fill still becomes an award. A book in the process is rebuilt from
+    them, oldest first; the clustered engine keeps its own in its snapshot. Over the cluster `GET /book` shows only the
+    instance's own orders.
   - Lost orders (2026-12-24, found by the cluster check): an order sent on a session that had just died with all three
     members never reached the log and stayed `PENDING`. The book answers every order it has, so one without an answer after
     `difme.exchange.cluster.lost-after-ms` (60 s, as for auctions) now ends as `LOST`: an intent is no match and the buyer

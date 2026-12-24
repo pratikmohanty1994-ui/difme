@@ -5,6 +5,8 @@
 |---|---|---|
 | First | 855 s | 11,695 rec/s |
 | Optimised | **56 s** | **178,571 rec/s** |
+| 2026-12-12, PostgreSQL 17 | 81 s | 123,456 rec/s |
+| 2026-12-12, YugabyteDB 2.25.1: 3 nodes, replication factor 3, follower reads, all on the same runner | **72 s** | **138,888 rec/s** |
 
 What made the difference:
 1. A JVM-wide shared account snapshot: one scan, zero per-record queries.

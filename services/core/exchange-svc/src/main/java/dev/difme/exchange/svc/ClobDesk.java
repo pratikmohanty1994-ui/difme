@@ -55,8 +55,8 @@ public final class ClobDesk {
     private final Map<String, Engine> remote = new ConcurrentHashMap<>();
     private final Map<String, Handler> handlers = new ConcurrentHashMap<>();
     private final Map<Long, Order> mine = new ConcurrentHashMap<>();
-    /** Offers are journaled: they rest in the clustered engine across this instance's restart, and their fills must
-     *  still name the mandate that pays (an offer known only in memory filled after a restart with no mandate). */
+    /** Orders are journaled: they rest in the clustered engine across this instance's restart, and what becomes of them must
+     *  still find the mandate that pays and the buyer's intent (an offer known only in memory filled with no mandate). */
     private volatile java.util.function.Consumer<Order> journal = o -> { };
 
     private final LostOpens unanswered;      // orders sent to the clustered engine
@@ -73,12 +73,27 @@ public final class ClobDesk {
 
     void journal(java.util.function.Consumer<Order> j) { journal = j; }
 
-    /** At start: an offer of this instance from the journal (finished ones are kept for lookups, not acted on). */
+    /** At start: an order of this instance from the journal (finished ones are kept for lookups, not acted on). */
     void restore(Order o) { mine.put(o.orderId(), o); }
 
     private void put(Order o) {
         mine.put(o.orderId(), o);
-        if ("OFFER".equals(o.side())) journal.accept(o);
+        // an immediate-or-cancel intent into a book in this process is over before anyone could restart
+        if (!(o.immediateOrCancel() && local.containsKey(o.pack()))) journal.accept(o);
+    }
+
+    /**
+     * At start, once the exchange can award: the restored orders of the books in this process rest again, oldest first, so
+     * each keeps its place. The clustered engine keeps its own.
+     */
+    void reopen() {
+        local.forEach((pack, b) -> mine.values().stream().filter(o -> o.pack().equals(pack) && live(o))
+                .sorted(Comparator.comparingLong(Order::orderId)).toList().forEach(o -> {
+                    synchronized (b) {
+                        if ("OFFER".equals(o.side())) b.offer(o.orderId(), o.owner(), o.priceBps(), o.remainingMinor(), o.maxTicketMinor(), handlers.get(pack));
+                        else b.intent(o.orderId(), o.owner(), o.priceBps(), o.remainingMinor(), o.immediateOrCancel(), handlers.get(pack));
+                    }
+                }));
     }
 
     /** This instance's live offers drawn on a mandate. */
@@ -156,7 +171,7 @@ public final class ClobDesk {
     boolean intent(String pack, long orderId, int maxPriceBps, long amountMinor, boolean immediateOrCancel) {
         Handler h = handlers.get(pack);
         if (h == null) return false;
-        mine.put(orderId, new Order(orderId, pack, "INTENT", 0, maxPriceBps, amountMinor, amountMinor, 0, null, immediateOrCancel, "PENDING"));
+        put(new Order(orderId, pack, "INTENT", 0, maxPriceBps, amountMinor, amountMinor, 0, null, immediateOrCancel, "PENDING"));
         OrderBook b = local.get(pack);
         if (b != null) {
             synchronized (b) { b.intent(orderId, 0, maxPriceBps, amountMinor, immediateOrCancel, h); }
@@ -165,6 +180,7 @@ public final class ClobDesk {
         unanswered.track(orderId, clock.getAsLong());
         if (remote.get(pack).place(orderId, OrderBook.INTENT, 0, maxPriceBps, amountMinor, 0, immediateOrCancel)) return true;
         unanswered.forget(orderId);
+        put(mine.get(orderId).with(0, "NOT_PLACED"));
         mine.remove(orderId);
         return false;
     }
@@ -257,7 +273,7 @@ public final class ClobDesk {
             // the award first, then FILLED: a reader that sees FILLED must find the award (the cluster check once read
             // the auction between the two and got none)
             fills.filled(pack, intentId, offerId, partner, offer == null ? null : offer.mandateId(), priceBps, amountMinor);
-            mine.put(intentId, intent.with(0, "FILLED"));
+            put(intent.with(0, "FILLED"));
         }
 
         @Override
