@@ -30,12 +30,35 @@ pub const MAX_FRAME: usize = 64 * 1024;
 /// Hub reset code: the core was unavailable.
 pub const RESET_CORE_UNAVAILABLE: u32 = 1;
 
-/// Where the hub is and the certificate (or CA) to trust for it. Production pins the SPIFFE trust bundle.
+/// Where the hub is (host:port, looked up at each connect: the phone may start offline) and the certificate or CA to
+/// trust for it, and nothing else.
 #[derive(Clone, Debug)]
 pub struct HubEndpoint {
-    pub addr: SocketAddr,
+    pub addr: String,
     pub server_name: String,
     pub trusted_certs_der: Vec<Vec<u8>>,
+}
+
+impl HubEndpoint {
+    /// From the app's settings: `addr` is host:port, `ca_pem` the CA that issued the hub's certificate. No address: no hub.
+    pub fn from_settings(addr: &str, ca_pem: &str) -> Result<Option<Self>, Error> {
+        use rustls::pki_types::{CertificateDer, pem::PemObject};
+        if addr.is_empty() {
+            return Ok(None);
+        }
+        let host = match addr.rsplit_once(':') {
+            Some((h, port)) if !h.is_empty() && port.parse::<u16>().is_ok_and(|p| p > 0) => h.trim_matches(['[', ']']),
+            _ => return Err(Error::Sync(format!("hub address {addr:?} is not host:port"))),
+        };
+        let trusted: Vec<Vec<u8>> = CertificateDer::pem_slice_iter(ca_pem.as_bytes())
+            .map(|c| c.map(|c| c.to_vec()))
+            .collect::<Result<_, _>>()
+            .map_err(|e| Error::Sync(format!("hub CA certificate: {e}")))?;
+        if trusted.is_empty() {
+            return Err(Error::Sync("a hub address needs the CA certificate to trust for it".into()));
+        }
+        Ok(Some(HubEndpoint { addr: addr.into(), server_name: host.into(), trusted_certs_der: trusted }))
+    }
 }
 
 pub struct HubClient {
@@ -56,10 +79,15 @@ impl HubClient {
             .with_no_client_auth();
         tls.alpn_protocols = vec![ALPN.to_vec()];
         let crypto = quinn::crypto::rustls::QuicClientConfig::try_from(tls).map_err(|e| Error::Sync(e.to_string()))?;
-        let bind: SocketAddr = if hub.addr.is_ipv6() { "[::]:0".parse().expect("addr") } else { "0.0.0.0:0".parse().expect("addr") };
+        let addr = tokio::net::lookup_host(&hub.addr)
+            .await
+            .ok()
+            .and_then(|mut found| found.next())
+            .ok_or_else(|| Error::Sync(format!("hub address {} not found", hub.addr)))?;
+        let bind: SocketAddr = if addr.is_ipv6() { "[::]:0".parse().expect("addr") } else { "0.0.0.0:0".parse().expect("addr") };
         let mut endpoint = quinn::Endpoint::client(bind).map_err(|e| Error::Sync(e.to_string()))?;
         endpoint.set_default_client_config(quinn::ClientConfig::new(Arc::new(crypto)));
-        let connecting = endpoint.connect(hub.addr, &hub.server_name).map_err(|e| Error::Sync(e.to_string()))?;
+        let connecting = endpoint.connect(addr, &hub.server_name).map_err(|e| Error::Sync(e.to_string()))?;
         let conn = tokio::time::timeout(std::time::Duration::from_secs(5), connecting)
             .await
             .map_err(|_| Error::Sync("hub connect timed out".into()))?
@@ -210,4 +238,21 @@ pub async fn sync_pending(
     }
     report.finished_ms = crate::wallet::now_ms();
     report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_hub_needs_an_address_and_a_certificate_to_trust() {
+        const CA: &str = "-----BEGIN CERTIFICATE-----\nAQID\n-----END CERTIFICATE-----\n";
+        assert!(HubEndpoint::from_settings("", CA).unwrap().is_none());
+        let hub = HubEndpoint::from_settings("hub.difme.local:4443", CA).unwrap().unwrap();
+        assert_eq!((hub.addr.as_str(), hub.server_name.as_str(), hub.trusted_certs_der), ("hub.difme.local:4443", "hub.difme.local", vec![vec![1, 2, 3]]));
+        assert_eq!(HubEndpoint::from_settings("[::1]:4443", CA).unwrap().unwrap().server_name, "::1");
+        for (addr, ca) in [("hub.difme.local", CA), (":4443", CA), ("hub:0", CA), ("hub:4443", ""), ("hub:4443", "nonsense")] {
+            assert!(HubEndpoint::from_settings(addr, ca).is_err(), "{addr} {ca}");
+        }
+    }
 }

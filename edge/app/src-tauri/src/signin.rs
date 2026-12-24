@@ -84,6 +84,7 @@ impl Pending {
     }
 
     /// The code from a link the OS handed to the app (mobile): exactly this attempt's redirect, then its query.
+    #[cfg_attr(desktop, allow(dead_code))]
     pub fn code_from_link(&self, link: &str) -> Result<String, String> {
         match link.split_once('?') {
             Some((base, query)) if base == self.redirect => self.code_from_query(query),

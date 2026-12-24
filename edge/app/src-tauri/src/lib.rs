@@ -758,7 +758,11 @@ pub fn run() {
                     let _ = handle.emit_to("main", "approval-link", link);
                 }
             });
-            let cfg = EdgeConfig { data_dir: Some(app.path().app_data_dir()?), ..EdgeConfig::default() };
+            let hub = difme_edge_core::sync::HubEndpoint::from_settings(
+                &setting("DIFME_HUB_ADDR", option_env!("DIFME_HUB_ADDR"), ""),
+                &setting("DIFME_HUB_CERT", option_env!("DIFME_HUB_CERT"), ""),
+            )?;
+            let cfg = EdgeConfig { data_dir: Some(app.path().app_data_dir()?), hub, ..EdgeConfig::default() };
             app.manage(Core(Mutex::new(EdgeCore::open(cfg).map_err(|e| e.to_string())?)));
             let gateway = match std::env::var("DIFME_GATEWAY") {
                 Ok(raw) => {

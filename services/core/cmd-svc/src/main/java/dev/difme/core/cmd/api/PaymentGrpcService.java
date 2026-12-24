@@ -31,10 +31,12 @@ public class PaymentGrpcService implements PaymentCommandService {
         if (!Uuid7.isValid(r.getIdempotencyKey())) {
             return Uni.createFrom().failure(Status.INVALID_ARGUMENT.withDescription("idempotency_key must be UUIDv7").asRuntimeException());
         }
-        SubmitPayment cmd = new SubmitPayment(UUID.fromString(r.getIdempotencyKey()), UUID.fromString(r.getDebitAccountId()),
-                UUID.fromString(r.getCreditAccountId()), new Money(r.getAmount().getAmountMinor(), r.getAmount().getCurrency()),
-                r.getChannel().name().replace("CHANNEL_", ""), edge(r),
-                r.getTargetBank().isEmpty() ? null : r.getTargetBank());
+        SubmitPayment cmd;
+        try {
+            cmd = command(r);
+        } catch (IllegalArgumentException e) {   // an account that is no UUID, an amount or currency that can't be
+            return Uni.createFrom().failure(Status.INVALID_ARGUMENT.withDescription(e.getMessage()).asRuntimeException());
+        }
         PaymentService.Outcome o = service.submit(cmd, r.getTraceId());
         SubmitPaymentResponse.Status status = switch (o.status()) {
             case "DUPLICATE" -> SubmitPaymentResponse.Status.STATUS_DUPLICATE;
@@ -46,5 +48,12 @@ public class PaymentGrpcService implements PaymentCommandService {
         if (o.paymentId() != null) b.setPaymentId(o.paymentId().toString());
         if (o.workflowId() != null) b.setWorkflowId(o.workflowId());
         return Uni.createFrom().item(b.build());
+    }
+
+    static SubmitPayment command(SubmitPaymentRequest r) {
+        return new SubmitPayment(UUID.fromString(r.getIdempotencyKey()), UUID.fromString(r.getDebitAccountId()),
+                UUID.fromString(r.getCreditAccountId()), new Money(r.getAmount().getAmountMinor(), r.getAmount().getCurrency()),
+                r.getChannel().name().replace("CHANNEL_", ""), edge(r),
+                r.getTargetBank().isEmpty() ? null : r.getTargetBank());
     }
 }

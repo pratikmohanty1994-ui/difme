@@ -74,7 +74,7 @@ async fn start_hub_with(core: Arc<FakeCore>, attestation_url: Option<String>) ->
         .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)));
     let state = difme_quinn_hub::State::with_options(&format!("http://{addr}"), difme_quinn_hub::HubOptions { attestation_url, ..Default::default() }).unwrap();
     let server = difme_quinn_hub::bind_quic("127.0.0.1:0".parse().unwrap(), None).unwrap();
-    let hub = HubEndpoint { addr: server.endpoint.local_addr().unwrap(), server_name: "localhost".into(), trusted_certs_der: vec![server.cert_der.clone()] };
+    let hub = HubEndpoint { addr: server.endpoint.local_addr().unwrap().to_string(), server_name: "localhost".into(), trusted_certs_der: vec![server.cert_der.clone()] };
     tokio::spawn(difme_quinn_hub::serve_quic(server.endpoint, state.clone()));
     (hub, state)
 }
