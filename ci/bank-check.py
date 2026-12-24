@@ -103,7 +103,7 @@ def apply_checks(esvc):
     s2, r2 = call("POST", f"{k}/presentations", None, {**me, **key})
     check("apply: the same Idempotency-Key gives the same request", s2 == 201 and isinstance(r2, dict) and r2.get("requestId") == rid, f"{s2} {str(r2)[:120]}")
     form = {"holderName": "Check Applicant", "productCode": "difme-sb-basic", "path": "CAPPED_OTP_EKYC", "taxResidentIndiaOnly": True,
-            "acceptCharges": True, "acceptTerms": True, "consentKyc": True}
+            "acceptCharges": True, "acceptTerms": True, "consentKyc": True, "otpDeclaration": True}
     s, r = call("POST", f"{k}/applications", {"requestId": rid, "responseCode": "not-the-right-code-0000", "form": form}, me)
     check("apply: an unanswered request or a wrong response code starts nothing", s in (403, 409, 422), f"{s} {r}")
     s, r = call("POST", f"{k}/applications", {"requestId": rid, "responseCode": "not-the-right-code-0000", "form": {**form, "holderName": "x 2345 6789 0123"}}, me)

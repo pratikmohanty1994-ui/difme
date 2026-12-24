@@ -14,8 +14,15 @@ import io.temporal.workflow.WorkflowMethod;
 public interface KycOnboardingWorkflow {
     String TASK_QUEUE = "kyc-onboarding";
 
-    /** The V-CIP officer's decision (officer id, approved or not, a short note). */
-    record Vcip(String officerId, boolean approved, String note) {}
+    /**
+     * The V-CIP officer's decision (officer id, approved or not, a short note) and the day the identity data used in the
+     * call was obtained (yyyy-mm-dd), which an approval must give: it may not be older than the rule allows.
+     */
+    record Vcip(String officerId, boolean approved, String note, String identityObtainedOn) {
+        public Vcip(String officerId, boolean approved, String note) {
+            this(officerId, approved, note, null);
+        }
+    }
 
     /** A credit into the account: amount, whether it came from an account of the same customer that is KYC-complete, its reference. */
     record Credit(long amountMinor, boolean fromOwnKycAccount, String sourceRef) {}

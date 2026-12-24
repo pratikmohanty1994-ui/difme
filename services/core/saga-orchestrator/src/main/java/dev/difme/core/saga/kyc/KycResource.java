@@ -17,6 +17,7 @@ import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+import java.time.LocalDate;
 import java.util.function.Consumer;
 
 /**
@@ -29,7 +30,7 @@ public class KycResource {
     @Inject dev.difme.core.saga.WorkerSetup temporal;
 
     public record Start(String applicationId, String customerRef, String path, Boolean vcipOffered, String accountName, String offerId, String holderName,
-                        String verifiedName, String loginSubject, String openMandateId, String closedMandate) {}
+                        String verifiedName, String loginSubject, String openMandateId, String closedMandate, Boolean otpDeclaration) {}
 
     public record Esign(String documentDigest) {}
 
@@ -56,6 +57,8 @@ public class KycResource {
         } catch (IllegalArgumentException e) {
             throw new WebApplicationException(e.getMessage(), 400);
         }
+        if ("CAPPED_OTP_EKYC".equals(s.path()) && !Boolean.TRUE.equals(s.otpDeclaration()))
+            throw new WebApplicationException("otpDeclaration: OTP e-KYC needs the customer's consent to it and the declaration that no other account is opened that way", 400);
         if (s.offerId() != null && !s.offerId().matches(ID)) throw new WebApplicationException("offerId: " + ID, 400);
         for (String[] n : new String[][] {{"holderName", s.holderName()}, {"verifiedName", s.verifiedName()}})
             if (n[1] == null || n[1].isBlank() || n[1].length() > 80 || n[1].matches(".*\\d.*"))
@@ -68,7 +71,7 @@ public class KycResource {
                 || s.closedMandate().length() > 16384 || !s.closedMandate().matches("[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+")))
             throw new WebApplicationException("openMandateId: a UUIDv7; closedMandate: a compact JWS", 400);
         KycApplication app = new KycApplication(s.applicationId(), s.customerRef(), s.path(), Boolean.TRUE.equals(s.vcipOffered()),
-                s.accountName(), s.offerId(), s.holderName(), s.verifiedName(), s.loginSubject(), s.openMandateId(), s.closedMandate());
+                s.accountName(), s.offerId(), s.holderName(), s.verifiedName(), s.loginSubject(), s.openMandateId(), s.closedMandate(), null, s.otpDeclaration());
         KycOnboardingWorkflow wf = client().newWorkflowStub(KycOnboardingWorkflow.class, WorkflowOptions.newBuilder()
                 .setTaskQueue(KycOnboardingWorkflow.TASK_QUEUE).setWorkflowId("kyc-" + s.applicationId()).build());
         try {
@@ -94,6 +97,17 @@ public class KycResource {
     @Consumes(MediaType.APPLICATION_JSON)
     public Response vcip(@PathParam("id") String id, KycOnboardingWorkflow.Vcip v) {
         if (v == null || v.officerId() == null || !v.officerId().matches(ID)) throw new WebApplicationException("officerId: " + ID, 400);
+        if (v.approved()) {
+            LocalDate obtained;
+            try {
+                obtained = LocalDate.parse(v.identityObtainedOn() == null ? "" : v.identityObtainedOn());
+            } catch (java.time.format.DateTimeParseException e) {
+                throw new WebApplicationException("identityObtainedOn: the day (yyyy-mm-dd) the identity data used in the call was obtained", 400);
+            }
+            if (!KycPolicy.identityFresh(obtained, LocalDate.now(KycPolicy.ZONE)))
+                throw new WebApplicationException("identityObtainedOn: the identity data must be at most " + KycPolicy.IDENTITY_WORKING_DAYS
+                        + " working days old at the video call; obtain it again", 422);
+        }
         return signal(id, w -> w.vcip(v));
     }
 

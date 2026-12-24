@@ -3,8 +3,8 @@
 //!
 //! Desktop: a loopback redirect (RFC 8252 §7.3), `http://127.0.0.1:{port}/callback` on a port the OS picks; Keycloak
 //! accepts any port for the registered `http://127.0.0.1/*`. One request is read from the listener, then it closes.
-//! Mobile (Android): a private-use URI scheme redirect (RFC 8252 §7.1), the app id reversed: the OS hands the link to
-//! this app only (its intent filter, tauri.offermate.conf.json), and the deep-link plugin passes it here.
+//! Mobile: a private-use URI scheme redirect (RFC 8252 §7.1), the app id reversed: the OS hands the link to
+//! this app only (its scheme, tauri.conf.json and tauri.offermate.conf.json), and the deep-link plugin passes it here.
 //! The `state` must come back unchanged (CSRF), and the code is exchanged with the verifier only this process holds.
 //!
 //! Everything here is pure except `random`, so the URL, callback parsing and token form are tested without a browser.
@@ -14,10 +14,17 @@ use sha2::{Digest, Sha256};
 
 /// The bank app's public client in the realm.
 pub const BANK_CLIENT: &str = "difme-bank-app";
+/// The bank app's redirect on mobile, registered for the client in the realm (difme-realm.json).
+pub const BANK_REDIRECT: &str = "dev.difme.edge:/oauth/callback";
 /// OfferMate's public client in its own realm (same rules: S256 required, password grant off).
 pub const OFFERMATE_CLIENT: &str = "offermate";
 /// OfferMate's redirect on mobile, registered for the client in the realm (offermate-realm.json).
 pub const OFFERMATE_REDIRECT: &str = "com.kaveq.offermate:/oauth/callback";
+
+/// Whether a link the OS handed over is a sign-in redirect (of the bank app or OfferMate): exactly it, then its query.
+pub fn is_redirect(link: &str) -> bool {
+    link.split_once('?').is_some_and(|(base, _)| base == BANK_REDIRECT || base == OFFERMATE_REDIRECT)
+}
 
 /// What one sign-in attempt must remember until the callback: never leaves the shell.
 pub struct Pending {
@@ -205,6 +212,25 @@ mod tests {
         assert!(p.code_from_link("com.evil.app:/oauth/callback?state=st4te&code=abc").is_err());
         assert!(p.code_from_link("com.kaveq.offermate:/oauth/callback?state=st4te&code=abc#x").is_err());
         assert!(p.code_from_link("com.kaveq.offermate:/oauth/callback").is_err());
+    }
+
+    #[test]
+    fn only_a_redirect_of_ours_is_taken_as_a_sign_in() {
+        assert!(is_redirect("dev.difme.edge:/oauth/callback?state=s&code=c"));
+        assert!(is_redirect("com.kaveq.offermate:/oauth/callback?state=s&code=c"));
+        for other in ["dev.difme.edge:/oauth/callback", "dev.difme.edge:/oauth/callback2?code=c", "dev.difme.bank:/permissions/approve?client_id=a"] {
+            assert!(!is_redirect(other), "{other}");
+        }
+        // the schemes the OS routes to the app, and the realm's client, name the same redirects
+        for (redirect, conf, realm) in [
+            (BANK_REDIRECT, include_str!("../tauri.conf.json"), include_str!("../../../../deploy/platform/security/keycloak/difme-realm.json")),
+            (OFFERMATE_REDIRECT, include_str!("../tauri.offermate.conf.json"), include_str!("../../../../deploy/platform/security/keycloak/offermate-realm.json")),
+        ] {
+            let conf: serde_json::Value = serde_json::from_str(conf).unwrap();
+            let schemes = conf["plugins"]["deep-link"]["mobile"][0]["scheme"].as_array().unwrap();
+            assert!(schemes.iter().any(|s| s == redirect.split(':').next().unwrap()));
+            assert!(realm.contains(&format!("\"{redirect}\"")));
+        }
     }
 
     #[test]

@@ -151,6 +151,11 @@ public class KycOnboardingWorkflowImpl implements KycOnboardingWorkflow {
                 emit("upgrade_deadline", "completed");
                 return;
             }
+            // histories started before the closing rule was read in the text only froze at the end of the year
+            if (!woke && Workflow.getVersion("kyc-close-after-a-year", Workflow.DEFAULT_VERSION, 1) >= 1) {
+                close();
+                return;
+            }
             if (!woke) {
                 if ("FROZEN".equals(status)) {
                     reason = reason + "; full KYC not completed within the upgrade window";
@@ -164,6 +169,26 @@ public class KycOnboardingWorkflowImpl implements KycOnboardingWorkflow {
                 freeze(breach, "cap_breach", "failed");
             }
         }
+    }
+
+    /**
+     * A capped account whose year ran out without full KYC is closed at once (para 25(7)). One that still holds money is
+     * blocked until staff have paid it out to the customer, and closed then; full KYC no longer revives it.
+     */
+    private void close() {
+        reason = "full KYC not completed within a year";
+        emit("upgrade_deadline", "expired");
+        boolean closed = acts.close(accountId, reason);
+        if (!closed) {
+            status = "CLOSING";
+            emit("account_closure", "requested");
+            while (!closed) {
+                Workflow.sleep(Duration.ofDays(1));
+                closed = acts.close(accountId, reason);
+            }
+        }
+        status = "CLOSED";
+        emit("account_closure", "completed");
     }
 
     private void edd() {

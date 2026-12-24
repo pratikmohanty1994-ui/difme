@@ -158,12 +158,12 @@ async fn await_callback(listener: tokio::net::TcpListener, pending: &signin::Pen
 }
 
 /// Signs the customer in: authorization code + PKCE (S256) in the system browser, redirect to a loopback port this
-/// process listens on for one answer (RFC 8252 §7.3). Keycloak's public client difme-bank-app requires S256 and has
+/// process listens on for one answer (RFC 8252 §7.3), or on a phone to the app's own scheme. Keycloak's public client difme-bank-app requires S256 and has
 /// the password grant off. The token stays here; the page only learns that it is signed in.
 #[tauri::command]
 async fn bank_sign_in(app: tauri::AppHandle, gw: State<'_, Gateway>, session: State<'_, BankSession>) -> Result<SignedIn, String> {
     let (_, client) = gw.0.as_ref().ok_or("no gateway configured (DIFME_GATEWAY)")?;
-    sign_in(&app, client, &idp_url()?, &session.0, signin::BANK_CLIENT, None).await
+    sign_in(&app, client, &idp_url()?, &session.0, signin::BANK_CLIENT, Some(signin::BANK_REDIRECT)).await
 }
 
 /// The sign-in waiting for its redirect link on mobile (the deep-link handler completes it).
@@ -722,7 +722,7 @@ pub fn run() {
             app.deep_link().on_open_url(move |event| {
                 let urls = event.urls();
                 // a sign-in redirect (mobile): to the attempt waiting for it, which checks it is its own
-                for url in urls.iter().filter(|u| u.as_str().starts_with(signin::OFFERMATE_REDIRECT)) {
+                for url in urls.iter().filter(|u| signin::is_redirect(u.as_str())) {
                     if let Some(w) = handle.try_state::<SignInLink>()
                         && let Ok(mut w) = w.0.lock()
                         && let Some(tx) = w.take()

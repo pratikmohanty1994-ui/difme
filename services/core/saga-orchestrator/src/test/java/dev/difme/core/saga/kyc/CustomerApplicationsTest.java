@@ -53,7 +53,7 @@ class CustomerApplicationsTest {
     static ObjectNode form() {
         return CustomerApplications.JSON.createObjectNode().put("holderName", "Priya Sharma").put("productCode", "difme-sb-plus")
                 .put("path", "CAPPED_OTP_EKYC").put("taxResidentIndiaOnly", true).put("acceptTerms", true).put("acceptCharges", true)
-                .put("consentKyc", true).put("submit", true);
+                .put("consentKyc", true).put("otpDeclaration", true).put("submit", true);
     }
 
     String submit(ObjectNode f) {
@@ -90,6 +90,7 @@ class CustomerApplicationsTest {
         assertEquals(400, assertThrows(CustomerApplications.Refused.class, () -> submit(form().put("productCode", "other-bank"))).status);
         assertEquals(400, assertThrows(CustomerApplications.Refused.class, () -> submit(form().put("path", "NON_F2F_EDD"))).status);
         assertEquals(400, assertThrows(CustomerApplications.Refused.class, () -> submit(form().put("consentKyc", false))).status);
+        assertEquals(400, assertThrows(CustomerApplications.Refused.class, () -> submit(form().put("otpDeclaration", false))).status);
         assertEquals(422, assertThrows(CustomerApplications.Refused.class, () -> submit(form().put("taxResidentIndiaOnly", false))).status);
         assertTrue(started.isEmpty());
         assertTrue(seen.isEmpty(), "nothing is collected before the form passes");

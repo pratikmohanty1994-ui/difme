@@ -39,8 +39,8 @@
    **ADR-036 intake** built (2026-12-24): MCP and A2A at `market.difme.local`; its cluster check is in `openfinance`.
 4. **D:** `ConfidentialEvalProvider` SPI done (e5cbadff, verifier CI green); the 400 ms task settle is measured in `ci/ome-check.py`.
 5. **A2–A7** cluster run of the vc profile with the bank app flows.
-6. ADR-011 (bulk benchmark), 017 (fraud-cep DLQ, streaming), 018 (engine-check), 020
-   (service-exchange check): their cluster runs.
+6. ADR-011, 017, 020 and 022 are closed (2026-12-24, `docs/architecture/adr-status.md`). ADR-018: the escrow
+   pre-authorisation on the cluster (the rails run).
 7. Fix tasks, fixed; cluster run 49067430676 (`core,security,fraud,process,rails`) failed at deploy, not in the
    checks: Keycloak "Database operation failed", Temporal crash loops and probe timeouts across core-platform (the
    runner overloaded by five profiles). Rerun split: `core,security,fraud,rails` then `core,security,process,rails`.

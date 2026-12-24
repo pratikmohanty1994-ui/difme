@@ -589,6 +589,7 @@ paths:
                 customerRef: { type: string, pattern: "^[A-Za-z0-9_-]{8,64}$", description: salted digest of the person; an Aadhaar-like value is refused }
                 path: { type: string, enum: [FULL_KYC_VCIP, CAPPED_OTP_EKYC, NON_F2F_EDD] }
                 vcipOffered: { type: boolean }
+                otpDeclaration: { type: boolean, description: "required true for CAPPED_OTP_EKYC: the customer agreed to OTP e-KYC and declared no other account opened that way" }
                 accountName: { type: string }
                 offerId: { type: string, description: the holder's deferred BankAccountVC offer, marked ready once the account is usable }
                 holderName: { type: string, maxLength: 80, description: the name the customer applied under }
@@ -615,8 +616,8 @@ paths:
       summary: The V-CIP officer's decision
       security: [{ oauth2: [kyc:write] }]
       parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/KycApplicationId" }]
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [officerId, approved], properties: { officerId: { type: string }, approved: { type: boolean }, note: { type: string } } } } } }
-      responses: { "202": { description: Recorded }, "400": { description: Invalid }, "409": { description: The application is closed } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [officerId, approved], properties: { officerId: { type: string }, approved: { type: boolean }, note: { type: string }, identityObtainedOn: { type: string, format: date, description: "required to approve: the day the identity data used in the call was obtained" } } } } } }
+      responses: { "202": { description: Recorded }, "400": { description: Invalid }, "422": { description: The identity data is more than three working days old }, "409": { description: The application is closed } }
   /v1/kyc/applications/{applicationId}/esign:
     post:
       operationId: recordKycEsign
@@ -639,7 +640,7 @@ paths:
       summary: An officer confirms a non-face-to-face (EDD) customer's address; the account opens for use only after this and the first own-account credit
       security: [{ oauth2: [kyc:write] }]
       parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/KycApplicationId" }]
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [officerId, method], properties: { officerId: { type: string }, method: { enum: [officer_visit, officially_valid_document, digilocker_address] } } } } } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [officerId, method], properties: { officerId: { type: string }, method: { enum: [officer_visit, address_verification_letter, delivery] } } } } } }
       responses: { "202": { description: Recorded }, "400": { description: Invalid }, "409": { description: The application is closed } }
   /v1/kyc/applications/{applicationId}/credits:
     post:
@@ -689,6 +690,7 @@ paths:
                     acceptTerms: { type: boolean }
                     acceptCharges: { type: boolean }
                     consentKyc: { type: boolean }
+                    otpDeclaration: { type: boolean, description: required true for CAPPED_OTP_EKYC }
                     submit: { type: boolean }
       responses:
         "202": { description: Started, content: { application/json: { schema: { type: object, properties: { applicationId: { type: string } } } } } }
@@ -739,7 +741,7 @@ components:
       type: object
       properties:
         path: { type: string }
-        status: { type: string, enum: [STARTED, AWAITING_REVIEW, AWAITING_VCIP, CAPPED, AWAITING_FIRST_CREDIT, FROZEN, ACTIVE, REJECTED] }
+        status: { type: string, enum: [STARTED, AWAITING_REVIEW, AWAITING_VCIP, CAPPED, AWAITING_FIRST_CREDIT, FROZEN, ACTIVE, REJECTED, CLOSING, CLOSED] }
         accountId: { type: string }
         ckycr: { type: string }
         esigned: { type: boolean }

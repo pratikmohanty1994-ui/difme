@@ -37,8 +37,7 @@ Per-ADR detail: [architecture/adr-status.md](architecture/adr-status.md). Delega
    the `ome` run (`ci/ome-check.py`, with the 400 ms task settle, built 2026-12-24).
 3. ADR-040/043: first cluster run of the profile `openfinance`; C2's conformance suite through the verifier.
 4. vc profile run with the bank app flows (A2–A7).
-5. Cluster runs for ADR-002 (regions), 011 (bulk benchmark), 017 (fraud-cep DLQ), 018 (engine check), 020
-   (service exchange); the rails run 49067430676 was lost at deploy on an overloaded runner, so the fixes for tasks
+5. Cluster run for ADR-018 (escrow pre-authorisation); 002, 011, 017 and 020 are done; the rails run 49067430676 was lost at deploy on an overloaded runner, so the fixes for tasks
    23–25 are not yet confirmed on a cluster (split reruns recommended).
 6. Not reachable here: RBI KYC figures against the regulation text; Android hardware keys (StrongBox/KeyMint) and
    release signing.

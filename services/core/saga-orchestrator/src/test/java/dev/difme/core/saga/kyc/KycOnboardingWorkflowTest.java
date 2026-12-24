@@ -26,6 +26,9 @@ class KycOnboardingWorkflowTest {
     /** The fraud screen's verdict by application id (NO_ALERT otherwise). */
     private final Map<String, String> verdicts = new java.util.concurrent.ConcurrentHashMap<>();
 
+    /** What the core says the account holds when it is to be closed. */
+    private volatile long balance;
+
     @BeforeEach
     void setUp() {
         env = TestWorkflowEnvironment.newInstance();
@@ -36,6 +39,7 @@ class KycOnboardingWorkflowTest {
             public String openAccount(KycApplication a, boolean capped) { log.add("open:" + capped); return "1234567"; }
             public void freeze(String id, String why) { log.add("freeze:" + why); }
             public void release(String id) { log.add("release"); }
+            public boolean close(String id, String why) { log.add("close"); return balance == 0; }
             public void credentialReady(String offer, Map<String, Object> claims) { ready.add(claims); }
             public void stepUp(Map<String, Object> e) { events.add(e); }
             public KycActivities.MandateDecision checkMandate(KycApplication a) {
@@ -132,16 +136,39 @@ class KycOnboardingWorkflowTest {
     }
 
     @Test
-    void cappedAccountFreezesWhenTheYearRunsOut() {
+    void cappedAccountIsClosedWhenTheYearRunsOut() {
         KycOnboardingWorkflow wf = start("cap2", "CAPPED_OTP_EKYC", false);
         env.sleep(Duration.ofDays(364));
         assertEquals("CAPPED", wf.state().status());
         env.sleep(Duration.ofDays(2));
-        assertEquals("FROZEN", wf.state().status());
-        assertTrue(log.contains("freeze:full KYC not completed within the upgrade window"));
-        wf.esign(DIGEST);
+        assertEquals("CLOSED", io.temporal.client.WorkflowStub.fromTyped(wf).getResult(KycOnboardingWorkflow.State.class).status());
+        assertEquals(List.of("open:true", "close"), log);
+        assertEquals(List.of("upgrade_deadline:expired", "account_closure:completed"), types().subList(types().size() - 2, types().size()));
+    }
+
+    @Test
+    void anAccountWithMoneyInItIsClosedOnceTheMoneyIsPaidOut() {
+        balance = 500_00;
+        KycOnboardingWorkflow wf = start("cap3", "CAPPED_OTP_EKYC", false);
+        env.sleep(Duration.ofDays(367));
+        assertEquals("CLOSING", wf.state().status());
+        wf.esign(DIGEST);                                                // too late: the year is over
         wf.vcip(new KycOnboardingWorkflow.Vcip("officer-2", true, ""));
-        assertEquals("ACTIVE", io.temporal.client.WorkflowStub.fromTyped(wf).getResult(KycOnboardingWorkflow.State.class).status());
+        env.sleep(Duration.ofDays(2));
+        assertEquals("CLOSING", wf.state().status());
+        balance = 0;
+        assertEquals("CLOSED", io.temporal.client.WorkflowStub.fromTyped(wf).getResult(KycOnboardingWorkflow.State.class).status());
+        assertFalse(log.contains("release"));
+    }
+
+    @Test
+    void identityDataIsAtMostThreeWorkingDaysOldAtTheCall() {
+        java.time.LocalDate thursday = java.time.LocalDate.of(2026, 12, 24);
+        assertTrue(KycPolicy.identityFresh(thursday, thursday));
+        assertTrue(KycPolicy.identityFresh(thursday, thursday.plusDays(4)), "Friday, Saturday, Monday: Sunday does not count");
+        assertFalse(KycPolicy.identityFresh(thursday, thursday.plusDays(5)));
+        assertFalse(KycPolicy.identityFresh(thursday.plusDays(1), thursday), "from the future");
+        assertFalse(KycPolicy.identityFresh(java.time.LocalDate.MIN, thursday));
     }
 
     @Test

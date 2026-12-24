@@ -11,11 +11,19 @@ package dev.difme.core.common.process;
  * AccountOpenMandate (ADR-035 §1): the agent's signed closed mandate (a JWS naming the product), checked by
  * vc-mandate-svc before anything opens; the account is then opened with that product. Null for a customer's own opening.
  * {@code productCode} is the catalogue product the customer chose in their own application (verticals/account-open);
- * null for the default product.
+ * null for the default product. {@code otpDeclaration}: for OTP e-KYC, the customer agreed to it and declared that no
+ * other account was or will be opened that way at any bank (RBI KYC Directions 2025, para 25(1) and (8)).
  */
 public record KycApplication(String applicationId, String customerRef, String path, boolean vcipOffered, String accountName,
                              String offerId, String holderName, String verifiedName, String loginSubject, String openMandateId,
-                             String closedMandate, String productCode) {
+                             String closedMandate, String productCode, Boolean otpDeclaration) {
+    /** Before the declaration (2026-12-24). */
+    public KycApplication(String applicationId, String customerRef, String path, boolean vcipOffered, String accountName,
+                          String offerId, String holderName, String verifiedName, String loginSubject, String openMandateId,
+                          String closedMandate, String productCode) {
+        this(applicationId, customerRef, path, vcipOffered, accountName, offerId, holderName, verifiedName, loginSubject, openMandateId, closedMandate, productCode, null);
+    }
+
     /** Before the customer's own application (2026-12-11). */
     public KycApplication(String applicationId, String customerRef, String path, boolean vcipOffered, String accountName,
                           String offerId, String holderName, String verifiedName, String loginSubject, String openMandateId,

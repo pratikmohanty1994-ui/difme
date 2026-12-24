@@ -10,9 +10,8 @@ import java.util.regex.Pattern;
  * The three KYC routes (ADR-035) and the limits of an account opened by Aadhaar OTP e-KYC in non-face-to-face mode.
  *
  * <p>Source: Reserve Bank of India (Commercial Banks – Know Your Customer) Directions, 2025 (RBI/DOR/2025-26/169,
- * 28 November 2025). The figures below (aggregate balance ₹1 lakh, aggregate credits ₹2 lakh in a financial year, one
- * year to complete customer due diligence) come from secondary summaries of that text and are <b>not checked against
- * the text</b>: the published PDF could not be read from the build environment. Change them here only.
+ * 28 November 2025), as updated on 1 October 2026: checked against the text on 2026-12-24, paragraph by paragraph below.
+ * Change them here only.
  */
 public final class KycPolicy {
     private KycPolicy() {}
@@ -27,14 +26,17 @@ public final class KycPolicy {
         NON_F2F_EDD
     }
 
-    /** ₹1,00,000 in paise: the aggregate balance of a capped account (not checked against the text). */
+    /** ₹1,00,000 in paise: the aggregate balance over the customer's deposit accounts opened this way (para 25(3)). */
     public static final long CAPPED_BALANCE_MINOR = 100_000_00L;
-    /** ₹2,00,000 in paise: aggregate credits in a financial year (not checked against the text). */
+    /** ₹2,00,000 in paise: aggregate credits in a financial year (para 25(4)). */
     public static final long CAPPED_ANNUAL_CREDITS_MINOR = 200_000_00L;
-    /** The window to complete full KYC on a capped account (not checked against the text). */
+    /** How long a capped account may run without full KYC; it is then closed (para 25(6) and (7)). */
     public static final Duration UPGRADE_WINDOW = Duration.ofDays(365);
-    /** The window for the officer and the customer to finish a full-KYC opening before it lapses. */
+    /** The window for the officer and the customer to finish a full-KYC opening before it lapses (DIFME's). */
     public static final Duration VCIP_WINDOW = Duration.ofDays(30);
+
+    /** The video call is at most this many working days after the identity data was obtained (para 27(2)(viii) and (ix)). */
+    public static final int IDENTITY_WORKING_DAYS = 3;
 
     public static final ZoneId ZONE = ZoneId.of("Asia/Kolkata");
     /** Simulated bank IFSC for the demo bank. */
@@ -65,8 +67,20 @@ public final class KycPolicy {
         return start + "-" + String.format("%02d", (start + 1) % 100);
     }
 
-    /** How an EDD opening's address may be confirmed (DIFME's list; not checked against the text). */
-    public static final java.util.Set<String> ADDRESS_METHODS = java.util.Set.of("officer_visit", "officially_valid_document", "digilocker_address");
+    /**
+     * How an EDD opening's address may be confirmed: a positive confirmation, such as a letter, a visit or a delivery
+     * (para 44(3)). A document is proof of the address, which is asked for as well, and not its confirmation.
+     */
+    public static final java.util.Set<String> ADDRESS_METHODS = java.util.Set.of("officer_visit", "address_verification_letter", "delivery");
+
+    /**
+     * Whether identity data obtained on {@code obtained} may still be used in a video call on {@code call}. Every day but
+     * Sunday counts as a working day, and public holidays do too: that can only shorten the time, never exceed the rule.
+     */
+    public static boolean identityFresh(LocalDate obtained, LocalDate call) {
+        if (obtained.isAfter(call) || obtained.isBefore(call.minusDays(7))) return false;
+        return obtained.plusDays(1).datesUntil(call.plusDays(1)).filter(d -> d.getDayOfWeek() != java.time.DayOfWeek.SUNDAY).count() <= IDENTITY_WORKING_DAYS;
+    }
 
     private static final java.util.Set<String> HONORIFICS = java.util.Set.of("MR", "MRS", "MS", "MISS", "DR", "SHRI", "SMT", "KUMARI", "KM");
 

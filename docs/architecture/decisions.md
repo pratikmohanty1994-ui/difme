@@ -2053,10 +2053,9 @@ Issuance 1.0* (Final, 16 September 2025).
    numbers in this ADR that are not yet checked against the text are marked so in code.
 
 **As built (Phase 2, 2026-12-11).**
-- *Sources.* RBI KYC Directions, 2025 (RBI/DOR/2025-26/169, 28 November 2025) for the three routes. The primary text
-  could not be fetched from this environment (the RBI site refuses automated clients; the copy found has only its
-  first paragraphs). So the caps and windows in `KycPolicy` are marked **not checked against the text**: balance
-  ₹1,00,000 and credits ₹2,00,000 a financial year on the capped route, 365 days to upgrade, 30 days for V-CIP.
+- *Sources.* RBI KYC Directions, 2025 (RBI/DOR/2025-26/169, 28 November 2025) for the three routes: balance ₹1,00,000
+  and credits ₹2,00,000 a financial year on the capped route, 365 days to upgrade. Checked against the text on
+  2026-12-24 (below). The 30 days to finish a V-CIP opening are DIFME's own.
   SEBI's execution-only framework (circular SEBI/HO/IMD/IMD-PoD-1/P/CIR/2023/86, 13 June 2023) is cited in
   `verticals/mf-invest/vertical.yaml`.
 - *KYC routes as a Temporal workflow* (`saga-orchestrator/.../saga/kyc/`, task queue `kyc-onboarding`, workflow id
@@ -2191,7 +2190,22 @@ Issuance 1.0* (Final, 16 September 2025).
 - The customer's own KYC view is the `BankAccountVC`; `/v1/kyc` is routed for staff only.
 - ~~The bank sign-in is a demo password grant.~~ Done 2026-12-11: authorization code + PKCE (ADR-039).
 - ~~Not built from §1: `AccountOpenMandate` product matching and the Form.io application~~ (both built 2026-12-11, below).
-- The RBI figures in `KycPolicy` are still not checked against the text: the RBI site refuses automated clients.
+- ~~The RBI figures in `KycPolicy` are not checked against the text.~~ Done 2026-12-24, next paragraph.
+
+**Read against the RBI text (2026-12-24).** The Directions as updated on 1 October 2026, paragraphs 25, 27 and 44. The
+figures were right; five rules around them were not kept, and are now:
+- *The end of the year (25(7)).* A capped account without full KYC after a year is closed; it was only frozen. One that
+  still holds money is blocked (`CLOSING`) until staff have paid it out, and closed then. Full KYC no longer revives it.
+- *Consent and declaration (25(1) and (8)).* OTP e-KYC needs the customer's agreement and their declaration that no other
+  account is opened that way (`otpDeclaration`, in the form and in the staff API).
+- *Fresh identity data (27(2)(viii) and (ix)).* The officer's approval says on which day the identity data was obtained;
+  more than three working days before the call is refused. Only Sundays are left out of the count, which can only make
+  the time shorter than the rule allows.
+- *Confirming the address (44(3)).* A letter, a visit or a delivery. A document is proof of the address, not its
+  confirmation, so the two document methods are gone.
+- *Not modelled:* term loans on such accounts (25(5)); the limits across several accounts of one person, since each
+  application opens one account; the flag for OTP accounts in a real CKYCR upload (25(8)); PAN verification at the issuing
+  authority and the lock to the mobile number used at opening (44(2) and (4)). A bank going live needs all of them.
 
 **AccountOpenMandate product match (built 2026-12-11).** An agent can only open a product that the customer's signed
 bounds allow and that the bank actually offers.

@@ -42,6 +42,10 @@ public interface KycActivities {
     @ActivityMethod
     void release(String accountId);
 
+    /** Closes the account and returns true; while it still holds money, blocks it instead and returns false. */
+    @ActivityMethod
+    boolean close(String accountId, String reason);
+
     /** Marks the holder's deferred BankAccountVC offer ready with these claims. */
     @ActivityMethod
     void credentialReady(String offerId, Map<String, Object> claims);

@@ -110,6 +110,13 @@
       }
     },
     {
+      "type": "checkbox",
+      "key": "otpDeclaration",
+      "label": "Only for OTP e-KYC: I agree to it, and I have not opened and will not open another account by OTP e-KYC at any bank",
+      "input": true,
+      "description": "Needed if you chose OTP e-KYC above. Without a video KYC within a year, the bank must close the account."
+    },
+    {
       "type": "button",
       "key": "submit",
       "label": "Apply",

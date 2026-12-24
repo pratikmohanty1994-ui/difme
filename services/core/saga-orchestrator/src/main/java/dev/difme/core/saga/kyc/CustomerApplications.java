@@ -37,7 +37,7 @@ public final class CustomerApplications {
     static final String UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
     /** The routes a customer may choose themselves; the extra-checks route (NON_F2F_EDD) is started by bank staff. */
     static final Set<String> PATHS = Set.of("CAPPED_OTP_EKYC", "FULL_KYC_VCIP");
-    static final Set<String> FIELDS = Set.of("holderName", "productCode", "path", "taxResidentIndiaOnly", "acceptTerms", "acceptCharges", "consentKyc", "submit");
+    static final Set<String> FIELDS = Set.of("holderName", "productCode", "path", "taxResidentIndiaOnly", "acceptTerms", "acceptCharges", "consentKyc", "otpDeclaration", "submit");
 
     /** A refusal with its HTTP status. */
     public static final class Refused extends RuntimeException {
@@ -106,7 +106,7 @@ public final class CustomerApplications {
     }
 
     /** The form, checked: returns the customer's choices. */
-    record Form(String holderName, String productCode, String path) {}
+    record Form(String holderName, String productCode, String path, boolean otpDeclaration) {}
 
     static Form form(JsonNode f) {
         if (f == null || !f.isObject()) throw new Refused(400, "form: an object");
@@ -125,9 +125,11 @@ public final class CustomerApplications {
         if (!PATHS.contains(path)) throw new Refused(400, "path: one of " + PATHS);
         for (String c : new String[] {"acceptTerms", "acceptCharges", "consentKyc"})
             if (!f.path(c).asBoolean(false)) throw new Refused(400, c + ": required");
+        boolean otp = f.path("otpDeclaration").asBoolean(false);
+        if ("CAPPED_OTP_EKYC".equals(path) && !otp) throw new Refused(400, "otpDeclaration: required for OTP e-KYC");
         // FATCA/CRS self-declaration: tax residency outside India is handled at a branch (simulated: not modelled here)
         if (!f.path("taxResidentIndiaOnly").asBoolean(false)) throw new Refused(422, "tax residency outside India: please apply at a branch");
-        return new Form(name, code, path);
+        return new Form(name, code, path, otp);
     }
 
     /** Step 2: collect the verified claims once and start the KYC workflow. Returns the application id. */
@@ -162,7 +164,7 @@ public final class CustomerApplications {
         if (verifiedName.isBlank()) throw new Refused(422, "the presentation did not disclose the resident's name");
         String applicationId = "c-" + requestId;
         KycApplication app = new KycApplication(applicationId, ref, form.path(), false, "kyc-" + applicationId, null, form.holderName(),
-                verifiedName, subject, null, null, form.productCode());
+                verifiedName, subject, null, null, form.productCode(), form.otpDeclaration());
         try {
             KycPolicy.checkRef(ref);
         } catch (IllegalArgumentException e) {

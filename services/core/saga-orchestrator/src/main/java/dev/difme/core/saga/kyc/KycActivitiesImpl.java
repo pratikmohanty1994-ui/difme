@@ -167,6 +167,32 @@ public final class KycActivitiesImpl implements KycActivities {
         command(accountId, "unblock", null);
     }
 
+    @Override
+    public boolean close(String accountId, String reason) {
+        try {
+            JsonNode a = fineract.call("GET", "savingsaccounts/" + accountId, null);
+            if (a.path("status").path("closed").asBoolean()) return true;
+            if (!a.path("summary").path("accountBalance").isNumber()) throw new IllegalStateException("close: no balance in the core's answer");
+            if (a.path("summary").path("accountBalance").decimalValue().signum() != 0) {
+                command(accountId, "block", reason);
+                return false;
+            }
+            command(accountId, "unblock", null);                        // a blocked account takes no command but this one
+            try {
+                fineract.call("POST", "savingsaccounts/" + accountId + "?command=close", dated().put("closedOnDate", today()).put("note", reason));
+                return true;
+            } catch (IOException e) {
+                command(accountId, "block", reason);                    // not usable while the closing is retried
+                throw e;
+            }
+        } catch (IOException e) {
+            throw new IllegalStateException("close: " + e.getMessage(), e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
     private void command(String accountId, String cmd, String reason) {
         try {
             ObjectNode b = JSON.createObjectNode();

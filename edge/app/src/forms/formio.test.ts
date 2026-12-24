@@ -21,7 +21,7 @@ describe("Form.io definitions (account-open pack)", () => {
     expect(validate(form, ok)).toEqual({});
     expect(validate(form, { ...ok, holderName: "Priya 2" }).holderName).toContain("no digits");
     expect(validate(form, { ...ok, productCode: "other-bank" }).productCode).toContain("choose one");
-    expect(Object.keys(submission(form, ok)).sort()).toEqual(["acceptCharges", "acceptTerms", "consentKyc", "holderName", "path", "productCode", "submit", "taxResidentIndiaOnly"]);
+    expect(Object.keys(submission(form, ok)).sort()).toEqual(["acceptCharges", "acceptTerms", "consentKyc", "holderName", "otpDeclaration", "path", "productCode", "submit", "taxResidentIndiaOnly"]);
   });
 
   it("refuses to render a definition with an unsupported component", () => {
