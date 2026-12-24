@@ -3,17 +3,17 @@
 // The agent works through the platform (front door, catalogue, agent PSP, exchange, mandates) and shows each step;
 // inside the budget the shopper approved it picks the route and buys by itself; anything else waits for the shopper.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { ArrowUp, Bell, ChevronRight, Clock, Gavel, LayoutGrid, Link2, ShieldCheck, Sparkles } from "@lucide/vue";
+import { ArrowUp, Bell, ChevronRight, Clock, Gavel, Link2, ShieldCheck, Sparkles } from "@lucide/vue";
 import { greeting, useAction, useApp } from "../context";
 import { looksLikeLink, parseLink } from "../links";
 import type { Ask, Order, Run } from "../model";
-import { bestOffer, discount, parseRupees, rupees } from "../money";
+import { parseRupees, rupees } from "../money";
 import { storeName } from "../stores";
 import RunThread from "./RunThread.vue";
 import ApproveSheet from "./ApproveSheet.vue";
-import Sheet from "../ui/Sheet.vue";
-import ProductArt from "../ui/ProductArt.vue";
 import StoreMark from "../ui/StoreMark.vue";
+import CompareSheet from "./CompareSheet.vue";
+import { canReadPages, readPage } from "../page";
 
 const props = defineProps<{ incoming: Ask | null }>();
 const emit = defineEmits<{ taken: [] }>();
@@ -44,10 +44,6 @@ const allowance = computed(() => (app.allowance.value?.status === "ACTIVE" ? app
 const first = computed(() => app.profile.value?.name.split(" ")[0] ?? "");
 
 const SUGGEST = ["Smartphone, 256 GB", "Noise-cancelling headphones", "Running shoes"];
-const products = computed(() => (app.catalog.value?.products ?? []).map((p) => {
-  const o = bestOffer((app.catalog.value?.offers ?? []).filter((x) => x.store === p.store), p.listMinor);
-  return { p, save: o ? discount(o, p.listMinor) : 0 };
-}));
 
 watch(link, (l) => { if (l && !title.value) title.value = l.title; });
 
@@ -86,6 +82,25 @@ async function send(a: Ask) {
   text.value = title.value = price.value = atMost.value = "";
   waits.value = false;
   put(r);
+}
+
+const pageNote = ref("");
+watch(text, () => { pageNote.value = ""; });
+
+/** The shopper asks: their phone opens the page of the link once and fills in what it says. */
+async function readFromPage() {
+  const l = link.value;
+  if (!l) return;
+  pageNote.value = "";
+  const found = await act(() => readPage(l.url).then((p) => p ?? "none", (e: unknown) => (typeof e === "string" ? e : "none")));
+  if (!found || link.value?.url !== l.url) return;
+  if (typeof found === "string") {
+    pageNote.value = `${found === "none" ? "The page doesn't say its price in a way your phone can read." : found} Type the price you see.`;
+    return;
+  }
+  title.value = found.name;
+  price.value = String(found.listMinor / 100);
+  pageNote.value = found.rating ? `Rated ${found.rating} by ${found.ratings!.toLocaleString("en-IN")} people at the store.` : "Read from the store's page. Please check the price.";
 }
 
 function submit() {
@@ -173,11 +188,13 @@ const ordersActive = computed(() => (runs.value ?? []).filter((r) => r.state ===
             <input id="om-ask-price" v-model="price" class="om-input" inputmode="decimal" placeholder="69,999" />
           </div>
         </div>
+        <button v-if="canReadPages()" type="button" class="om-btn ghost small" :disabled="busy" @click="readFromPage">Read it from the page</button>
+        <p v-if="pageNote" class="om-hint m-0" role="status">{{ pageNote }}</p>
       </template>
       <p v-else-if="badLink" class="om-hint m-0">Paste a link from Amazon, Flipkart, Myntra or Meesho.</p>
       <div v-else class="om-scroll-x pb-0">
         <button v-for="s in SUGGEST" :key="s" type="button" class="om-chip" @click="send({ text: s, ...wanted() })" :disabled="waits && !atMostMinor">{{ s }}</button>
-        <button type="button" class="om-chip" @click="showCatalog = true"><LayoutGrid :size="14" class="u-none" /> Catalogue</button>
+        <button type="button" class="om-chip" @click="showCatalog = true">Compare prices</button>
       </div>
       <template v-if="!looksLikeLink(text)">
         <button v-if="!waits" type="button" class="om-btn ghost small" @click="waits = true"><Clock :size="15" class="u-none" /> Wait for a lower price</button>
@@ -229,16 +246,6 @@ const ordersActive = computed(() => (runs.value ?? []).filter((r) => r.state ===
     <p v-if="app.catalog.value?.sample" class="om-sample">Sample: the stores, offers, partners and auction here are simulated. No money moves.</p>
 
     <ApproveSheet v-if="approving" :run="approving" @close="approving = null" @approved="approved" />
-    <Sheet v-if="showCatalog" label="Catalogue" @close="showCatalog = false">
-      <h2 class="om-h2 mb-12">Catalogue</h2>
-      <div class="om-grid2">
-        <button v-for="{ p, save } in products" :key="p.id" type="button" class="om-card tap om-product" @click="pick(p.id)">
-          <ProductArt :kind="p.kind" />
-          <div class="om-row gap-6 om-small om-muted"><StoreMark :store="p.store" class="xs" />{{ storeName(p.store) }}</div>
-          <div class="name">{{ p.name }}</div>
-          <div><div class="price">{{ rupees(p.listMinor) }}</div><div v-if="save" class="from">Save up to {{ rupees(save) }}</div></div>
-        </button>
-      </div>
-    </Sheet>
+    <CompareSheet v-if="showCatalog" :text="text" @close="showCatalog = false" @pick="pick" />
   </main>
 </template>

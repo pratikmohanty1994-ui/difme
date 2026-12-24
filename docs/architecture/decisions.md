@@ -2,6 +2,11 @@
 
 Status of every ADR (built vs open): [adr-status.md](adr-status.md).
 
+**When two ADRs conflict, the newer one applies** (owner 2026-12-24): the higher number, or the later dated amendment. An
+ADR that replaces part of an older one says so. Newer ADRs that change older ones: 042 (buying inside a budget: the human
+approval of ADR-034 is given once, for the budget, and not per purchase inside it), 045 (OfferMate compares prices on
+the phone).
+
 DIFME follows Financial Platform Architecture v1.2. These records log every deviation from the PDF and the reason for it.
 
 ## ADR-001 — Strict OSI licensing
@@ -3042,3 +3047,42 @@ logo, colours, links and legal details; the questions and services are in `websi
 
 **As built (2026-12-24).** Six pages, `website/test.mjs`, and the `website` workflow, which keeps the built site as an
 artifact. **Open.** It is not hosted anywhere; the operator publishes `website/dist`. English only.
+
+## ADR-045 — The best price for a good product, worked out on the phone (owner 2026-12-24)
+
+**Context.** The owner: the goal is the best price for a product at any store after discounts, coupons and promo codes,
+with the shopper's own conditions (rating, how many people rated it), without a complex integration for each store. The
+question was also whether a PWA inside the app's web view is the right architecture.
+
+**Decision.**
+1. **One web UI, a native shell.** The screens stay web code (Vue), used by the Tauri app and by the web build. A PWA
+   alone is not enough: a browser does not let a page read another site, and it has no key in the device's TEE. The
+   shell's Rust core does both. This keeps one code base and needs no store integration to compare prices.
+2. **The comparison runs on the device** (`best.ts`). For each listing it tries every coupon and bank offer the store
+   allows together and keeps the cheapest; the same product at different stores is matched by `model`. What the shopper
+   searches and compares is not sent anywhere.
+3. **A good product, not only a cheap one.** The shopper can set a least rating, a least number of ratings and a price
+   limit. A rating from few people is pulled towards an ordinary 3.8, so 5.0 from three people does not beat 4.4 from
+   thousands. There is no hidden score: the list is ordered by price or by rating.
+4. **Prices come from, in this order:** the operator's catalogue (store and affiliate feeds under their terms); a store's
+   own agent interface (UCP) where it has one; a page the shopper opens by its link.
+5. **Reading a page is the shopper's act, on the shopper's phone** (`page.rs`). One page for each tap, only at stores the
+   build names, only what `robots.txt` allows, a truthful User-Agent, no cookies or sign-in. Only the data the store
+   publishes for search engines (schema.org JSON-LD) is used. There is no scraping from our servers, no crawling, no
+   getting around a block, and no trying of coupon codes at a store's checkout.
+
+**Why not scrape stores from a server.** Large stores forbid it in their terms and block it. Courts have looked at who is
+accessing the store: public reports on a 2026 US case say an appeals court lifted an order against a shopping agent
+because the user directed it. That is one case, in another country, and not finished; decision 5 stays on the careful side
+of it.
+
+**As built (2026-12-24).** The engine (checked against a try-everything search on 400 random cases), the compare screen,
+the page reader (its rules tested; one store page read live from a development machine), ratings and `model` in the
+catalogue and API. When a shopper asks in words, `offermate-svc` takes the store where the product costs least. The demo
+APK has sample coupons and runs all of it without a server.
+
+**Open.** Coupons are applied in the demo only: a real purchase needs the code at the store's checkout (UCP's discount
+extension) or with the partner's agent, and the exchange has to carry it. Feeds from real stores need the operator's
+affiliate accounts. Comparing by a pasted link finds no other stores yet (it needs a product code such as GTIN). Delivery
+charges are not compared. The reader has not run on a phone. Store terms differ, so the operator should review
+`DIFME_OFFERMATE_STORES` with a lawyer; an empty value turns reading off.

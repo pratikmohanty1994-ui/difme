@@ -37,6 +37,24 @@ export interface Product {
   store: StoreId;
   listMinor: number;
   kind: ProductKind;
+  /** The same thing at different stores has the same model. */
+  model?: string;
+  /** Out of 5, and how many people gave one. */
+  rating?: number;
+  ratings?: number;
+}
+
+/** A code the store takes off the price: pct up to capMinor, or capMinor flat. */
+export interface Coupon {
+  id: string;
+  store: StoreId;
+  code: string;
+  pct?: number;
+  capMinor: number;
+  minOrderMinor: number;
+  category?: string;
+  /** Whether the store takes it together with a bank offer. */
+  withBankOffer: boolean;
 }
 
 /** The operator's catalogue. `sample` while it is seeded with samples rather than kept by an operator. */
@@ -44,6 +62,7 @@ export interface Catalog {
   stores: Store[];
   offers: Offer[];
   products: Product[];
+  coupons?: Coupon[];
   sample: boolean;
 }
 

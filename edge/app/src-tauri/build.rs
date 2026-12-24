@@ -2,14 +2,14 @@
 // the wallet window the wallet, credential and bank commands, task_sign (a TaskSpec the customer funds) and open_app, the embedded role apps only exchange_call,
 // the standalone wallet (window "wallet", tauri.wallet.conf.json) only the credential and presentation commands and its
 // launch link; OfferMate (window "offermate", tauri.offermate.conf.json) its own sign-in, offermate_call, offermate_open
-// (agent PSP consent pages only) and the device commands an approval needs (mandate_sign, surface_confirm, presentation_*).
+// (agent PSP consent pages only), read_page (one page of a named store, when the shopper asks) and the device commands an approval needs (mandate_sign, surface_confirm, presentation_*).
 fn main() {
     let commands = &[
         "wallet_status", "pay_offline", "sync", "attestation", "open_app", "exchange_call", "bank_call", "holder_identity",
         "credentials_list", "credential_offer", "credential_accept", "credentials_poll", "credential_present", "credential_delete",
         "surface_confirm", "mandate_sign", "task_sign", "wallet_launch_link", "bank_sign_in", "bank_logout", "presentation_open",
         "presentation_answer", "presentation_decline", "offermate_sign_in", "offermate_logout", "offermate_session",
-        "offermate_call", "offermate_open",
+        "offermate_call", "offermate_open", "read_page",
     ];
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(commands)))
         .expect("tauri build");

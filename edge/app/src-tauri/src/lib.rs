@@ -19,6 +19,7 @@ use std::time::Duration;
 use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tokio::sync::Mutex;
 
+mod page;
 mod signin;
 
 struct Core(Mutex<EdgeCore>);
@@ -702,7 +703,7 @@ pub fn run() {
             wallet_status, pay_offline, sync, attestation, open_app, exchange_call, bank_call, holder_identity, credentials_list,
             credential_offer, credential_accept, credentials_poll, credential_present, credential_delete, surface_confirm, mandate_sign, task_sign, wallet_launch_link, bank_sign_in, bank_logout,
             presentation_open, presentation_answer, presentation_decline, offermate_sign_in, offermate_logout, offermate_session,
-            offermate_call, offermate_open
+            offermate_call, offermate_open, page::read_page
         ])
         .run(tauri::generate_context!())
         .expect("DIFME wallet failed to start");

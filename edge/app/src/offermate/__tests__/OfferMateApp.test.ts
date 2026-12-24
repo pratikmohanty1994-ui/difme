@@ -46,6 +46,15 @@ async function closeSheet() {
   await flushPromises();
 }
 
+async function ask(text: string) {
+  const input = body().querySelector<HTMLInputElement>("#om-ask")!;
+  input.value = text;
+  input.dispatchEvent(new Event("input"));
+  await flushPromises();
+  body().querySelector<HTMLButtonElement>('button[aria-label="Ask your agent"]')!.click();
+  await flushPromises();
+}
+
 async function setBudget(perOrder: string, perMonth: string, minSave = "100") {
   await click("Give your agent a budget");
   await type("#om-al-order", perOrder);
@@ -93,7 +102,7 @@ describe("OfferMate", () => {
     await flushPromises();
     expect(body().textContent).toContain("Budget ₹70,000");
 
-    await click("Noise-cancelling headphones");
+    await ask("Smartwatch with GPS");
     const thread = body().querySelector("article")!;
     expect(thread.textContent).toContain("Inside your budget");
     expect(body().textContent).toContain("Partners are bidding");
@@ -117,7 +126,7 @@ describe("OfferMate", () => {
     await click("Approve with my card", sheet());
     await closeSheet();
     await flushPromises();
-    await click("Noise-cancelling headphones");
+    await ask("Smartwatch with GPS");
     expect(body().textContent).toContain("saves less than ₹10,000");
     await click("Go with this");
     t += AUCTION_MS;

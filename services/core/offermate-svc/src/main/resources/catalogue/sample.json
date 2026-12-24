@@ -144,7 +144,10 @@
    "category": "Mobiles",
    "store": "flipkart",
    "listMinor": 6999900,
-   "kind": "phone"
+   "kind": "phone",
+   "model": "phone-256",
+   "rating": 4.4,
+   "ratings": 18230
   },
   {
    "id": "p2",
@@ -152,7 +155,10 @@
    "category": "Laptops",
    "store": "amazon",
    "listMinor": 8299000,
-   "kind": "laptop"
+   "kind": "laptop",
+   "model": "laptop-14",
+   "rating": 4.3,
+   "ratings": 2140
   },
   {
    "id": "p3",
@@ -160,7 +166,10 @@
    "category": "Appliances",
    "store": "flipkart",
    "listMinor": 3249000,
-   "kind": "washer"
+   "kind": "washer",
+   "model": "washer-8",
+   "rating": 4.2,
+   "ratings": 9310
   },
   {
    "id": "p4",
@@ -168,7 +177,10 @@
    "category": "Audio",
    "store": "amazon",
    "listMinor": 2499000,
-   "kind": "headphones"
+   "kind": "headphones",
+   "model": "anc-headphones",
+   "rating": 4.5,
+   "ratings": 12840
   },
   {
    "id": "p5",
@@ -176,7 +188,10 @@
    "category": "Appliances",
    "store": "flipkart",
    "listMinor": 4699000,
-   "kind": "tv"
+   "kind": "tv",
+   "model": "tv-55",
+   "rating": 4.1,
+   "ratings": 7605
   },
   {
    "id": "p6",
@@ -184,7 +199,10 @@
    "category": "Fashion",
    "store": "myntra",
    "listMinor": 899900,
-   "kind": "shoe"
+   "kind": "shoe",
+   "model": "running-shoes",
+   "rating": 4.3,
+   "ratings": 5120
   },
   {
    "id": "p7",
@@ -192,7 +210,10 @@
    "category": "Wearables",
    "store": "amazon",
    "listMinor": 1899900,
-   "kind": "watch"
+   "kind": "watch",
+   "model": "gps-watch",
+   "rating": 4.4,
+   "ratings": 3980
   },
   {
    "id": "p8",
@@ -200,7 +221,10 @@
    "category": "Mobiles",
    "store": "flipkart",
    "listMinor": 3499900,
-   "kind": "tablet"
+   "kind": "tablet",
+   "model": "tablet-11",
+   "rating": 4.3,
+   "ratings": 6420
   },
   {
    "id": "p9",
@@ -208,7 +232,9 @@
    "category": "Fashion",
    "store": "meesho",
    "listMinor": 249900,
-   "kind": "kurta"
+   "kind": "kurta",
+   "rating": 3.7,
+   "ratings": 860
   },
   {
    "id": "p10",
@@ -216,7 +242,9 @@
    "category": "Home",
    "store": "meesho",
    "listMinor": 189900,
-   "kind": "home"
+   "kind": "home",
+   "rating": 4.0,
+   "ratings": 1530
   },
   {
    "id": "p11",
@@ -224,7 +252,10 @@
    "category": "Audio",
    "store": "difme-shop",
    "listMinor": 499900,
-   "kind": "headphones"
+   "kind": "headphones",
+   "model": "earbuds",
+   "rating": 4.1,
+   "ratings": 2210
   },
   {
    "id": "p12",
@@ -232,7 +263,42 @@
    "category": "Wearables",
    "store": "difme-shop",
    "listMinor": 1299900,
-   "kind": "watch"
+   "kind": "watch",
+   "rating": 3.9,
+   "ratings": 410
+  },
+  {
+   "id": "p13",
+   "name": "Smartphone, 256 GB",
+   "category": "Mobiles",
+   "store": "amazon",
+   "listMinor": 6899900,
+   "kind": "phone",
+   "model": "phone-256",
+   "rating": 4.4,
+   "ratings": 9870
+  },
+  {
+   "id": "p14",
+   "name": "Noise-cancelling headphones",
+   "category": "Audio",
+   "store": "flipkart",
+   "listMinor": 2549000,
+   "kind": "headphones",
+   "model": "anc-headphones",
+   "rating": 4.4,
+   "ratings": 4410
+  },
+  {
+   "id": "p15",
+   "name": "Running shoes",
+   "category": "Fashion",
+   "store": "amazon",
+   "listMinor": 879900,
+   "kind": "shoe",
+   "model": "running-shoes",
+   "rating": 4.2,
+   "ratings": 1905
   }
  ],
  "sample": true,

@@ -117,6 +117,9 @@ public final class Catalogue {
             if (x.category() == null || !WORDS.matcher(x.category()).matches()) p.add("product " + x.id() + ": a category");
             if (!stores.contains(x.store())) p.add("product " + x.id() + ": unknown store");
             if (x.listMinor() < 100 || x.listMinor() > MAX_LIST_MINOR) p.add("product " + x.id() + ": listMinor ₹1 to ₹10,00,000");
+            if (x.model() != null && !ID.matcher(x.model()).matches()) p.add("product " + x.id() + ": model of letters, digits and -");
+            if ((x.rating() == null) != (x.ratings() == null) || x.rating() != null && !(x.rating() >= 1 && x.rating() <= 5) || x.ratings() != null && x.ratings() < 1)
+                p.add("product " + x.id() + ": a rating from 1 to 5 with how many people gave it");
             if (!KINDS.contains(x.kind())) p.add("product " + x.id() + ": kind one of " + new java.util.TreeSet<>(KINDS));
         }
         Set<String> bins = new HashSet<>();
@@ -191,7 +194,18 @@ public final class Catalogue {
             if (score > bestScore) { best = p; bestScore = score; }
         }
         if (best == null) return new Unknown("I couldn't find that in the catalogue. Paste the product's link from the store, with the price you see.");
+        if (best.model() != null) best = cheapest(best.model());
         return new Found(new Item(best.name(), best.store(), best.kind(), best.listMinor(), null), best.category(), best.id());
+    }
+
+    /** The listing of a model that costs least after its store's best bank offer. */
+    private Product cheapest(String model) {
+        Catalog c = get();
+        java.util.function.ToLongFunction<Product> after = p -> {
+            Offer o = Pricing.best(c.offers().stream().filter(x -> x.store().equals(p.store())).toList(), p.listMinor());
+            return p.listMinor() - (o == null ? 0 : Pricing.discount(o, p.listMinor()));
+        };
+        return c.products().stream().filter(p -> model.equals(p.model())).min(java.util.Comparator.comparingLong(after)).orElseThrow();
     }
 
     /** {store, url without its fragment, a title from the path} for an https link to a catalogue store's host. */

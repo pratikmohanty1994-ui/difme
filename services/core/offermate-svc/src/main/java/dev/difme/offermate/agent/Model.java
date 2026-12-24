@@ -24,7 +24,12 @@ public final class Model {
     /** A card offer a store runs with a bank: pct off, at most capMinor, on orders of at least minOrderMinor. */
     public record Offer(String id, String store, String bank, int pct, long capMinor, long minOrderMinor) {}
 
-    public record Product(String id, String name, String category, String store, long listMinor, String kind) {}
+    /**
+     * What a store sells. {@code model}: the same for the same thing at different stores, so prices can be compared;
+     * {@code rating}: out of 5, from {@code ratings} people.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Product(String id, String name, String category, String store, long listMinor, String kind, String model, Double rating, Integer ratings) {}
 
     /** Which bank issues the cards of a BIN (the first six digits): the operator's table, so offers match enrolled cards. */
     public record Issuer(String bin, String bank) {}

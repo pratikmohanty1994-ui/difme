@@ -4,12 +4,13 @@
 // no proof it makes is signed, and every screen it feeds says "sample".
 import {
   ApiError,
-  type Address, type Allowance, type AgentStep, type Ask, type Bid, type CardRef, type Catalog, type CustomTable, type Deal, type Evidence,
+  type Address, type Allowance, type AgentStep, type Ask, type Bid, type CardRef, type Catalog, type Coupon, type CustomTable, type Deal, type Evidence,
   type Mandate, type Notice, type Offer, type Order, type OrderState, type Partner, type Product, type Profile, type Route, type Run,
   type Store, type SurfaceProof,
   type PartnerNotice,
 } from "./model";
 import { bestOffer, discount, exchangeBounds, rupees, splitOf } from "./money";
+import { bestWay } from "./best";
 import { decide } from "./rules";
 import { DAY_MS, istDay, nextIstDay } from "./dates";
 import { parseLink } from "./links";
@@ -39,17 +40,29 @@ export const OFFERS: Offer[] = [
 ];
 
 export const PRODUCTS: Product[] = [
-  { id: "p1", name: "Smartphone, 256 GB", category: "Mobiles", store: "flipkart", listMinor: r(69999), kind: "phone" },
-  { id: "p2", name: "14-inch thin laptop", category: "Laptops", store: "amazon", listMinor: r(82990), kind: "laptop" },
-  { id: "p3", name: "Front-load washing machine, 8 kg", category: "Appliances", store: "flipkart", listMinor: r(32490), kind: "washer" },
-  { id: "p4", name: "Noise-cancelling headphones", category: "Audio", store: "amazon", listMinor: r(24990), kind: "headphones" },
-  { id: "p5", name: "55-inch 4K smart TV", category: "Appliances", store: "flipkart", listMinor: r(46990), kind: "tv" },
-  { id: "p6", name: "Running shoes", category: "Fashion", store: "myntra", listMinor: r(8999), kind: "shoe" },
-  { id: "p7", name: "Smartwatch with GPS", category: "Wearables", store: "amazon", listMinor: r(18999), kind: "watch" },
-  { id: "p8", name: "11-inch tablet", category: "Mobiles", store: "flipkart", listMinor: r(34999), kind: "tablet" },
-  { id: "p9", name: "Cotton kurta set, pack of 3", category: "Fashion", store: "meesho", listMinor: r(2499), kind: "kurta" },
-  { id: "p10", name: "King-size bedsheet set", category: "Home", store: "meesho", listMinor: r(1899), kind: "home" },
+  { id: "p1", name: "Smartphone, 256 GB", category: "Mobiles", store: "flipkart", listMinor: r(69999), kind: "phone", model: "phone-256", rating: 4.4, ratings: 18230 },
+  { id: "p2", name: "14-inch thin laptop", category: "Laptops", store: "amazon", listMinor: r(82990), kind: "laptop", model: "laptop-14", rating: 4.3, ratings: 2140 },
+  { id: "p3", name: "Front-load washing machine, 8 kg", category: "Appliances", store: "flipkart", listMinor: r(32490), kind: "washer", model: "washer-8", rating: 4.2, ratings: 9310 },
+  { id: "p4", name: "Noise-cancelling headphones", category: "Audio", store: "amazon", listMinor: r(24990), kind: "headphones", model: "anc-headphones", rating: 4.5, ratings: 12840 },
+  { id: "p5", name: "55-inch 4K smart TV", category: "Appliances", store: "flipkart", listMinor: r(46990), kind: "tv", model: "tv-55", rating: 4.1, ratings: 7605 },
+  { id: "p6", name: "Running shoes", category: "Fashion", store: "myntra", listMinor: r(8999), kind: "shoe", model: "running-shoes", rating: 4.3, ratings: 5120 },
+  { id: "p7", name: "Smartwatch with GPS", category: "Wearables", store: "amazon", listMinor: r(18999), kind: "watch", model: "gps-watch", rating: 4.4, ratings: 3980 },
+  { id: "p8", name: "11-inch tablet", category: "Mobiles", store: "flipkart", listMinor: r(34999), kind: "tablet", model: "tablet-11", rating: 4.3, ratings: 6420 },
+  { id: "p9", name: "Cotton kurta set, pack of 3", category: "Fashion", store: "meesho", listMinor: r(2499), kind: "kurta", rating: 3.7, ratings: 860 },
+  { id: "p10", name: "King-size bedsheet set", category: "Home", store: "meesho", listMinor: r(1899), kind: "home", rating: 4.0, ratings: 1530 },
+  { id: "p13", name: "Smartphone, 256 GB", category: "Mobiles", store: "amazon", listMinor: r(68999), kind: "phone", model: "phone-256", rating: 4.4, ratings: 9870 },
+  { id: "p14", name: "Noise-cancelling headphones", category: "Audio", store: "flipkart", listMinor: r(25490), kind: "headphones", model: "anc-headphones", rating: 4.4, ratings: 4410 },
+  { id: "p15", name: "Running shoes", category: "Fashion", store: "amazon", listMinor: r(8799), kind: "shoe", model: "running-shoes", rating: 4.2, ratings: 1905 },
+  { id: "p16", name: "Bass headphones with mic", category: "Audio", store: "meesho", listMinor: r(1499), kind: "headphones", rating: 4.9, ratings: 7 },
+  { id: "p17", name: "Studio headphones, wired", category: "Audio", store: "amazon", listMinor: r(6990), kind: "headphones", rating: 4.6, ratings: 3275 },
 ];
+
+export const COUPONS: Coupon[] = [
+  { id: "c1", store: "flipkart", code: "AUDIO1500", capMinor: r(1500), minOrderMinor: r(15000), category: "Audio", withBankOffer: true },
+  { id: "c2", store: "amazon", code: "FIRST5", pct: 5, capMinor: r(400), minOrderMinor: r(2000), withBankOffer: false },
+  { id: "c3", store: "myntra", code: "RUN300", capMinor: r(300), minOrderMinor: r(4000), category: "Fashion", withBankOffer: true },
+];
+const CATALOG: Catalog = { stores: STORES, offers: OFFERS, products: PRODUCTS, coupons: COUPONS, sample: true };
 
 /** Cards the sample agent PSP "enrols", in turn (the real one takes the card on its own consent page). */
 const CARD_POOL: Omit<CardRef, "ref">[] = [
@@ -209,6 +222,10 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       if (score > bestScore) { best = p; bestScore = score; }
     }
     if (!best) return { none: "I couldn't find that in the catalogue. Paste the product's link from the store, with the price you see." };
+    if (best.model) {
+      const same = PRODUCTS.filter((p) => p.model === best!.model).map((p) => bestWay(p, CATALOG, cards.map((c) => c.bank)));
+      best = same.reduce((x, y) => (y.payMinor < x.payMinor ? y : x)).product;
+    }
     return { product: { name: best.name, store: best.store, kind: best.kind, listMinor: best.listMinor }, category: best.category };
   }
 
@@ -219,8 +236,19 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
   const waiting = new Map<string, { category: string; since: number }>();
   const PRICE_FALLS_AFTER_MS = 6_000;
 
+  /** A coupon the store takes together with a bank offer comes off first, when that is the cheapest way. */
+  function useCoupon(run: Run, category: string) {
+    const p = run.product!;
+    const w = bestWay({ ...p, id: "", category }, CATALOG, cards.map((c) => c.bank));
+    if (!w.coupon || !w.offer) return;
+    run.product = { ...p, listMinor: p.listMinor - w.couponMinor };
+    run.steps.push(step("Catalogue", `Coupon ${w.coupon.code} applied`, `${storeName(p.store)} takes it together with a bank offer: ${rupees(p.listMinor)} becomes ${rupees(run.product.listMinor)}.`,
+      [["Coupon", `−${rupees(w.couponMinor)}`]]));
+  }
+
   /** Plans a request; one that waits for a lower price than it costs now is WAITING. */
   function plan(run: Run, category: string, allow: Allowance) {
+    useCoupon(run, category);
     propose(run, category, allow);
     if (run.watch && (run.state === "NO_DEAL" || run.state === "CHOOSE")) {
       const max = run.watch.maxPayMinor, least = run.routes[0]?.payAtMostMinor;
@@ -561,7 +589,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       profile.name = n;
       return { ...profile };
     },
-    async catalog(): Promise<Catalog> { return copy({ stores: STORES, offers: OFFERS, products: PRODUCTS, sample: true }); },
+    async catalog(): Promise<Catalog> { return copy(CATALOG); },
 
     async ask(a) {
       need();

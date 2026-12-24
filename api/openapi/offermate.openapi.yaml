@@ -616,6 +616,9 @@ components:
         store: { type: string }
         listMinor: { $ref: "#/components/schemas/Minor" }
         kind: { enum: [phone, laptop, washer, headphones, tv, shoe, watch, tablet, kurta, home, other] }
+        model: { type: string, description: "The same for the same thing at different stores, so prices can be compared" }
+        rating: { type: number, minimum: 1, maximum: 5, description: Given together with ratings }
+        ratings: { type: integer, format: int32, minimum: 1, description: How many people rated it }
     Catalog:
       type: object
       required: [stores, offers, products]
