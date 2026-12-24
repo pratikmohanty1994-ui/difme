@@ -79,10 +79,11 @@ public final class Db implements AutoCloseable {
         """
         CREATE TABLE IF NOT EXISTS om_budget (
           mandate_id VARCHAR(36) PRIMARY KEY, doc TEXT NOT NULL)""",
-        // a run the agent carries on by itself under a budget, until it is bought, stops or needs the shopper
+        // a run the agent carries on by itself under a budget, until it is bought, stops or needs the shopper.
+        // lease_until: held, or not to be looked at again, until then (a price that is waited for); drop_at: given up then
         """
         CREATE TABLE IF NOT EXISTS om_run_auto (
-          run_id VARCHAR(36) PRIMARY KEY, customer VARCHAR(128) NOT NULL, lease_until BIGINT NOT NULL, created_at BIGINT NOT NULL)""",
+          run_id VARCHAR(36) PRIMARY KEY, customer VARCHAR(128) NOT NULL, lease_until BIGINT NOT NULL, drop_at BIGINT NOT NULL)""",
         "CREATE INDEX IF NOT EXISTS om_run_auto_due ON om_run_auto (lease_until)",
         // a request to the agent, from ask to approval; version guards concurrent moves of the same run
         """

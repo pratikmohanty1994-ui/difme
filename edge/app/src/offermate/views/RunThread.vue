@@ -2,15 +2,17 @@
 // One request to the shopper's agent, as a thread: what they asked, each step the agent took (a card per service it
 // called and what came back), then what happens next: pick a route, watch the auction, approve, or why it stopped.
 import { computed, ref, watch, type Component } from "vue";
-import { AlertTriangle, CheckCircle2, Compass, CreditCard, Gavel, Lock, ShieldCheck, Tag } from "@lucide/vue";
+import { AlertTriangle, CheckCircle2, Clock, Compass, CreditCard, Gavel, Lock, ShieldCheck, Tag } from "@lucide/vue";
 import type { Route, Run } from "../model";
 import { offerLine, rupees } from "../money";
 import { storeName } from "../stores";
+import { ago } from "../context";
+import { day } from "../dates";
 import ProductArt from "../ui/ProductArt.vue";
 import StoreMark from "../ui/StoreMark.vue";
 
 const props = defineProps<{ run: Run; busy: boolean }>();
-const emit = defineEmits<{ choose: [routeId: string]; approve: []; retry: []; allowance: []; track: [orderId: string] }>();
+const emit = defineEmits<{ choose: [routeId: string]; stop: []; approve: []; retry: []; allowance: []; track: [orderId: string] }>();
 
 const ICONS: Record<string, Component> = {
   "Front door": Compass, Catalogue: Tag, "Agent PSP": CreditCard, Mandates: ShieldCheck, Exchange: Gavel, Escrow: Lock,
@@ -82,6 +84,13 @@ const pct = (score: number) => ({ width: `${Math.round((score / topScore.value) 
       <div class="om-stack mt-14 gap-8" aria-hidden="true">
         <div class="om-skel h-72" />
       </div>
+    </section>
+
+    <!-- waiting for the shopper's price -->
+    <section v-else-if="run.state === 'WAITING' && run.watch" class="om-card tint" aria-label="Waiting for your price">
+      <div class="om-row u-top"><Clock :size="20" class="u-brand" /><span><b>Waiting until you pay {{ rupees(run.watch.maxPayMinor) }} or less</b><br />
+        <span class="om-small om-muted">Your agent keeps looking until {{ day(run.watch.untilMs) }}. Last looked {{ ago(run.watch.checkedAtMs) }}. You can close the app.</span></span></div>
+      <button class="om-btn small alt mt-14" type="button" :disabled="busy" @click="emit('stop')">Stop waiting</button>
     </section>
 
     <!-- the deal, waiting for the shopper -->

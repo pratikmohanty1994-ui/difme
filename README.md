@@ -32,6 +32,7 @@ flow) · **Context:** [docs/architecture/context-diagram.md](docs/architecture/c
 | **Task market and verifier** | Buyers fund TaskSpecs; providers bid sealed; an isolated verifier checks the work (SMT/SAT proofs, TLA+ models, WASI sandbox, Rego policies, physical-inspection saga) and signs EAT-bound receipts that are appraised before escrow settles. The front door drafts and audits each spec with Z3 and cvc5. | `services/core/exchange-svc` (task), `services/core/spec-compiler`, `services/verifier` |
 | **Bank app and wallet** | Vue 3 + Tauri 2 app with a Rust wallet core: TEE keys, CRDT sync, WASI rules, credentials, task delegation signed on the device | `edge/` |
 | **OfferMate** | The consumer app for FR-01 "buy it for me": the shopper's agent and the buying partner's agent on the whole backend (desktop, Android, web) | `services/core/offermate-svc`, `edge/app/src/offermate` |
+| **Website** | Public site any company can run under its own name and logo by changing one file (ADR-044) | `website` |
 | **Payments core** | CQRS with event sourcing, an outbox to Kafka, a TigerBeetle ledger and Temporal sagas | `services/core/` |
 | **Rails** | Card scheme (ISO 8583), card issuer, 3-D Secure ACS, POS terminal, agent PSP, Hyperswitch, Fineract, Mifos PH-EE, Mojaloop | `services/scheme-sim`, `services/card-issuer`, `services/pos-sim`, `deploy/platform/rails` |
 | **Lending** | Loan origination, IRAC and provisioning, collections, co-lending, write-off, restructuring | `services/core/saga-orchestrator` |
@@ -93,6 +94,7 @@ ci/              cluster checks and helper scripts
 config/          feature flags, consistency profiles
 deploy/          Argo CD catalog and apps, manifests per entity, profiles, overlays (scenarios A–D)
 docs/            architecture, decisions, plan, knowledge base
+website/         The public website; any company puts its own name on it (one brand file)
 edge/            Tauri 2 + Vue shell (bank app, standalone wallet, OfferMate) and the Rust wallet core
 forms/, processes/  Form.io forms, BPMN/DMN processes (Fluxnova, PH-EE)
 infra/           OpenTofu modules

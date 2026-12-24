@@ -51,8 +51,8 @@ export interface Catalog {
 
 /** What the shopper asked for: words, a catalogue product, or a pasted store link with the price they see. */
 export type Ask =
-  | { text: string }
-  | { productId: string }
+  | { text: string; maxPayMinor?: number }                     // buy only when they pay at most this; the agent waits for it
+  | { productId: string; maxPayMinor?: number }
   | { link: string; title: string; listMinor: number };
 
 /** One thing the agent did, shown as a card: which service it asked and what came back. */
@@ -112,6 +112,7 @@ export interface Deal {
 
 export type RunState =
   | "THINKING" // the agent is working
+  | "WAITING" // the shopper wants to pay less than it costs now; the agent looks again by itself
   | "CHOOSE" // routes found; the shopper picks one (inside a budget the agent does)
   | "AUCTION" // the exchange intent is open
   | "APPROVE" // a deal is ready; the budget doesn't cover it, so it waits for the shopper's own approval
@@ -134,6 +135,8 @@ export interface Run {
   orderId?: string;
   /** Why it stopped, in a sentence, for NEEDS_ALLOWANCE, NO_DEAL and UNSUPPORTED. */
   note?: string;
+  /** The price the shopper waits for, until when, and when the agent last looked. */
+  watch?: { maxPayMinor: number; untilMs: number; checkedAtMs: number };
 }
 
 // ── Approvals on the trusted surface ─────────────────────────────────────────────────────────────────────────────

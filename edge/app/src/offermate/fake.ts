@@ -215,6 +215,50 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
   // ── the budget: inside it the agent goes on by itself ──────────────────────────────────────────────────────────────
 
   const autoRuns = new Set<string>();
+  /** Requests that wait for a price: what they are for and since when. The sample's price falls after a few seconds. */
+  const waiting = new Map<string, { category: string; since: number }>();
+  const PRICE_FALLS_AFTER_MS = 6_000;
+
+  /** Plans a request; one that waits for a lower price than it costs now is WAITING. */
+  function plan(run: Run, category: string, allow: Allowance) {
+    propose(run, category, allow);
+    if (run.watch && (run.state === "NO_DEAL" || run.state === "CHOOSE")) {
+      const max = run.watch.maxPayMinor, least = run.routes[0]?.payAtMostMinor;
+      const fits = least !== undefined && least <= max;
+      if (least !== undefined) run.steps.push(step("Agent", "Compared it with your price", fits ? `You'd pay at most ${rupees(least)}, within the ${rupees(max)} you set.`
+        : `You'd pay up to ${rupees(least)} now; you want to pay at most ${rupees(max)}.`, undefined, fits));
+      if (!fits) {
+        waiting.set(run.id, { category, since: now() });
+        Object.assign(run, { state: "WAITING", routes: [], recommended: undefined, note: undefined });
+        return;
+      }
+      run.routes = run.routes.filter((rt) => rt.payAtMostMinor <= max);
+    }
+    goAhead(run, allow);
+  }
+
+  /** The sample's stand-in for a price that falls: once, to where the shopper's price is reached (half off at most). */
+  function settleWait(run: Run) {
+    const w = waiting.get(run.id);
+    if (!w || run.state !== "WAITING" || now() - w.since < PRICE_FALLS_AFTER_MS) return;
+    const p = run.product!, offers = OFFERS.filter((o) => o.store === p.store);
+    run.watch!.checkedAtMs = now();
+    for (let pct = 95; pct >= 50; pct -= 5) {
+      const list = Math.round((p.listMinor * pct) / 100);
+      if (!offers.some((o) => (exchangeBounds(o, list)?.payAtMostMinor ?? Infinity) <= run.watch!.maxPayMinor)) continue;
+      waiting.delete(run.id);
+      const allow = activeAllowance();
+      run.product = { ...p, listMinor: list };
+      run.steps = [step("Catalogue", "The price came down", `${p.name} is ${rupees(list)} now, from ${rupees(p.listMinor)}.`)];
+      if (!allow) {
+        run.state = "NEEDS_ALLOWANCE";
+        run.note = "Your budget ended while your agent waited. Set a new one to go on.";
+      } else plan(run, w.category, allow);
+      if ((run.state as Run["state"]) === "CHOOSE") notify(`${p.name} is at the price you wanted. Open your agent to buy it.`);
+      return;
+    }
+    w.since = now();
+  }
 
   /** The cheapest route the budget covers, or null when the shopper decides. */
   function covered(run: Run, allow: Allowance): Route | null {
@@ -521,6 +565,8 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
 
     async ask(a) {
       need();
+      const maxPay = "link" in a ? undefined : a.maxPayMinor;
+      if (maxPay !== undefined && (!Number.isSafeInteger(maxPay) || maxPay < 100 || maxPay > r(10_00_000))) throw new ApiError(422, "Wait for a price between ₹1 and ₹10,00,000.");
       const u = understand(a);
       const askText = "text" in a ? a.text.trim() : "product" in u ? `Buy the ${u.product.name}` : "Buy this";
       const run: Run = { id: id("run"), ask: askText, state: "THINKING", steps: [], routes: [] };
@@ -546,19 +592,32 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
         run.note = "Your agent needs an allowance before it can buy for you: how much it may spend, signed on your phone.";
         return copy(run);
       }
-      propose(run, u.category, allow);
-      goAhead(run, allow);
+      if (maxPay !== undefined) run.watch = { maxPayMinor: maxPay, untilMs: Math.min(now() + 30 * DAY, allow.expiresAtMs), checkedAtMs: now() };
+      plan(run, u.category, allow);
+      return copy(run);
+    },
+    async stop(rid) {
+      need();
+      const run = findRun(rid);
+      settleWait(run);
+      settleAuction(run);
+      if (!["WAITING", "CHOOSE", "AUCTION", "APPROVE"].includes(run.state)) throw new ApiError(409, "That request has moved on. Please refresh.");
+      waiting.delete(rid);
+      autoRuns.delete(rid);
+      Object.assign(run, { state: "NO_DEAL", watch: undefined, note: "You stopped this. Nothing was bought." });
+      run.steps.push(step("Agent", "Stopped", "You stopped this request."));
       return copy(run);
     },
     async run(rid) {
       need();
       const run = findRun(rid);
+      settleWait(run);
       settleAuction(run);
       return copy(run);
     },
     async runs() {
       need();
-      runs.forEach(settleAuction);
+      runs.forEach((x) => { settleWait(x); settleAuction(x); });
       return copy(runs.slice(0, 20));
     },
     async choose(rid, routeId) {

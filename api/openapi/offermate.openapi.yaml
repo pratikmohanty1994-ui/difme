@@ -77,7 +77,9 @@ paths:
       operationId: ask
       description: >-
         A new request to the agent. It ends in CHOOSE (routes found), NEEDS_ALLOWANCE, NO_DEAL or UNSUPPORTED, each with
-        the steps the agent took.
+        the steps the agent took. With maxPayMinor it is WAITING until the shopper would pay at most that: the agent looks
+        again every 30 minutes for up to 30 days (never past the allowance), also while the app is closed. When the price
+        fits it buys inside the budget, or tells the shopper when the budget doesn't cover it.
       parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/AskIn" } } } }
       responses:
@@ -91,10 +93,10 @@ paths:
     get:
       tags: [agent]
       operationId: listRuns
-      description: "The shopper's latest runs, newest first."
+      description: "The shopper's latest runs, newest first, then older ones the agent still carries on."
       parameters: [{ $ref: "#/components/parameters/Customer" }]
       responses:
-        "200": { description: "The latest runs, newest first", content: { application/json: { schema: { type: array, maxItems: 20, items: { $ref: "#/components/schemas/Run" } } } } }
+        "200": { description: "The latest runs, newest first", content: { application/json: { schema: { type: array, maxItems: 40, items: { $ref: "#/components/schemas/Run" } } } } }
         "401": { $ref: "#/components/responses/Problem" }
   /v1/offermate/runs/{runId}:
     get:
@@ -106,6 +108,21 @@ paths:
         "200": { description: "The run", content: { application/json: { schema: { $ref: "#/components/schemas/Run" } } } }
         "401": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/runs/{runId}/stop:
+    post:
+      tags: [agent]
+      operationId: stopRun
+      description: >-
+        The shopper stops a request the agent has not bought yet (WAITING, CHOOSE, AUCTION or APPROVE). It becomes NO_DEAL
+        and nothing is bought for it. 409 when the purchase got in first; the order then says how it goes on.
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/RunId" }]
+      responses:
+        "200": { description: "The run", content: { application/json: { schema: { $ref: "#/components/schemas/Run" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /v1/offermate/runs/{runId}/choice:
     post:
       tags: [agent]
@@ -625,6 +642,7 @@ components:
         link: { type: string, maxLength: 2000 }
         title: { type: string, maxLength: 200 }
         listMinor: { type: integer, format: int64, minimum: 100, maximum: 100000000 }
+        maxPayMinor: { type: integer, format: int64, minimum: 100, maximum: 100000000, description: "Buy only when the shopper pays at most this, all in. Catalogue products only: a link's price can't be watched" }
     Step:
       type: object
       required: [id, service, title, detail, ok, atMs]
@@ -700,7 +718,7 @@ components:
             kind: { type: string }
             listMinor: { $ref: "#/components/schemas/Minor" }
             url: { type: string }
-        state: { enum: [THINKING, CHOOSE, AUCTION, APPROVE, DONE, NEEDS_ALLOWANCE, NO_DEAL, UNSUPPORTED] }
+        state: { enum: [THINKING, WAITING, CHOOSE, AUCTION, APPROVE, DONE, NEEDS_ALLOWANCE, NO_DEAL, UNSUPPORTED] }
         steps: { type: array, items: { $ref: "#/components/schemas/Step" } }
         routes: { type: array, items: { $ref: "#/components/schemas/Route" } }
         recommended: { type: string }
@@ -708,6 +726,14 @@ components:
         deal: { $ref: "#/components/schemas/Deal" }
         orderId: { $ref: "#/components/schemas/Uuid7" }
         note: { type: string }
+        watch:
+          type: object
+          description: The price the shopper waits for
+          required: [maxPayMinor, untilMs, checkedAtMs]
+          properties:
+            maxPayMinor: { $ref: "#/components/schemas/Minor" }
+            untilMs: { type: integer, format: int64 }
+            checkedAtMs: { type: integer, format: int64, description: When the agent last looked }
     ChoiceIn:
       type: object
       additionalProperties: false

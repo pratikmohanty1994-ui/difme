@@ -73,7 +73,11 @@ public final class Model {
         public Deal deal;
         public String orderId;
         public String note;
+        public Watch watch;                                    // the price the shopper waits for; null when they don't
     }
+
+    /** Buy only when the shopper pays at most {@code maxPayMinor}: the agent looks again until {@code untilMs}. */
+    public record Watch(long maxPayMinor, long untilMs, long checkedAtMs) {}
 
     /** What the shopper confirms on the phone before the agent may buy: one closed mandate, by its digest. */
     public record ApprovalDraft(String mandateId, String closedMandateId, String digest, long amountMinor) {}

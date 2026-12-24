@@ -108,7 +108,7 @@ jobs:
               -jar services/core/offermate-svc/target/quarkus-app/quarkus-run.jar > /tmp/offermate.log 2>&1 &
           for i in $(seq 1 90); do curl -sf localhost:8097/q/health/ready >/dev/null && break; sleep 1; done
           st run api/openapi/offermate.openapi.yaml --url http://localhost:8097 --checks not_a_server_error --max-examples 30 \
-            --exclude-path /v1/offermate/notices/stream
+            --exclude-path /v1/offermate/notices/stream -H "X-Difme-Customer: fuzz"
       # ADR-039: the edge wallet core against the same service — OpenID4VCI (immediate and deferred), UIDAI sandbox →
       # OVSE presentation with only the chosen claim, and a mandate registration that must fail only at the EAT step
       # (the holder signature, JCS digest and surface-event format are the platform's).

@@ -269,13 +269,14 @@ public final class Store {
 
     public record AutoRun(String id, String customer) {}
 
-    /** The agent carries this run on by itself from now, whether or not the shopper is looking. */
-    public void addAutoRun(String sub, String id, long now) {
+    /** The agent carries this run on by itself, looked at first at {@code next} and given up at {@code dropAt}. */
+    public void addAutoRun(String sub, String id, long next, long dropAt) {
         db.tx(c -> {
-            try (PreparedStatement p = c.prepareStatement("INSERT INTO om_run_auto (run_id, customer, lease_until, created_at) VALUES (?,?,0,?)")) {
+            try (PreparedStatement p = c.prepareStatement("INSERT INTO om_run_auto (run_id, customer, lease_until, drop_at) VALUES (?,?,?,?)")) {
                 p.setString(1, id);
                 p.setString(2, sub);
-                p.setLong(3, now);
+                p.setLong(3, next);
+                p.setLong(4, dropAt);
                 return p.executeUpdate();
             }
         });
@@ -285,15 +286,28 @@ public final class Store {
         db.tx(c -> update(c, "DELETE FROM om_run_auto WHERE run_id = ?", id));
     }
 
-    /** Runs the agent has to carry on and nobody holds; one still unfinished after a day is dropped. */
+    /** How many requests the agent is carrying on for this shopper. */
+    public int autoRuns(String sub) {
+        return db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("SELECT COUNT(*) FROM om_run_auto WHERE customer = ?")) {
+                p.setString(1, sub);
+                try (ResultSet r = p.executeQuery()) {
+                    r.next();
+                    return r.getInt(1);
+                }
+            }
+        });
+    }
+
+    /** Runs the agent has to look at now and nobody holds, the longest waiting first; those past their time are dropped. */
     public List<AutoRun> dueAutoRuns(long now, int limit) {
         return db.tx(c -> {
-            try (PreparedStatement p = c.prepareStatement("DELETE FROM om_run_auto WHERE created_at < ?")) {
-                p.setLong(1, now - 86_400_000L);
+            try (PreparedStatement p = c.prepareStatement("DELETE FROM om_run_auto WHERE drop_at < ?")) {
+                p.setLong(1, now);
                 p.executeUpdate();
             }
             List<AutoRun> out = new ArrayList<>();
-            try (PreparedStatement p = c.prepareStatement("SELECT run_id, customer FROM om_run_auto WHERE lease_until < ? ORDER BY created_at LIMIT ?")) {
+            try (PreparedStatement p = c.prepareStatement("SELECT run_id, customer FROM om_run_auto WHERE lease_until < ? ORDER BY lease_until LIMIT ?")) {
                 p.setLong(1, now);
                 p.setInt(2, limit);
                 try (ResultSet r = p.executeQuery()) {
@@ -304,7 +318,7 @@ public final class Store {
         });
     }
 
-    /** Takes a run for {@code LEASE_MS}; false when it is held, or no longer the agent's to carry on. */
+    /** Takes a run for {@code LEASE_MS}; false when it is held, not due yet, or no longer the agent's to carry on. */
     public boolean leaseAutoRun(String id, long now) {
         return db.tx(c -> {
             try (PreparedStatement p = c.prepareStatement("UPDATE om_run_auto SET lease_until = ? WHERE run_id = ? AND lease_until < ?")) {
@@ -316,8 +330,15 @@ public final class Store {
         });
     }
 
-    public void unleaseAutoRun(String id) {
-        db.tx(c -> update(c, "UPDATE om_run_auto SET lease_until = 0 WHERE run_id = ?", id));
+    /** Gives a run back, to be looked at again at {@code next} (0: at the next pass). */
+    public void unleaseAutoRun(String id, long next) {
+        db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("UPDATE om_run_auto SET lease_until = ? WHERE run_id = ?")) {
+                p.setLong(1, next);
+                p.setString(2, id);
+                return p.executeUpdate();
+            }
+        });
     }
 
     public record Versioned(String doc, int version) {}
@@ -359,8 +380,11 @@ public final class Store {
         });
     }
 
+    /** The latest runs, then older ones the agent still carries on (one that waits for a price is never lost from view). */
     public List<String> runIds(String sub, int limit) {
-        return ids("SELECT id FROM om_run WHERE customer = ? ORDER BY created_at DESC, id DESC", sub, limit);
+        List<String> out = ids("SELECT id FROM om_run WHERE customer = ? ORDER BY created_at DESC, id DESC", sub, limit);
+        for (String id : ids("SELECT run_id FROM om_run_auto WHERE customer = ? ORDER BY run_id DESC", sub, limit)) if (!out.contains(id)) out.add(id);
+        return out;
     }
 
     // ---- orders --------------------------------------------------------------------------------------------------

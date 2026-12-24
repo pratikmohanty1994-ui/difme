@@ -18,6 +18,7 @@ import dev.difme.offermate.agent.Model.Route;
 import dev.difme.offermate.agent.Model.Run;
 import dev.difme.offermate.agent.Model.Split;
 import dev.difme.offermate.agent.Model.Step;
+import dev.difme.offermate.agent.Model.Watch;
 import dev.difme.offermate.jose.Jose;
 import dev.difme.offermate.ports.Ports;
 import dev.difme.offermate.store.Store;
@@ -46,6 +47,10 @@ public final class Runs {
     static final long APPROVAL_TTL_MS = 600_000;
     static final int MAX_ASK = 300;
     static final int LIST = 20;
+    static final long DAY_MS = 86_400_000L;
+    static final long LOOK_AGAIN_MS = 1_800_000L;              // how often a price that is waited for is looked at
+    static final long WAIT_MS = 30 * DAY_MS;                   // and for how long, at most (never past the allowance)
+    static final int MAX_CARRIED = 10;                         // requests one shopper may leave with the agent at a time
 
     private final Context x;
     private final Allowances allowances;
@@ -61,8 +66,9 @@ public final class Runs {
         this.risk = new Risk(x);
     }
 
-    /** What the shopper asked: words, a catalogue product, or a store link with the price they see. Exactly one. */
-    public record AskIn(String text, String productId, String link, String title, Long listMinor) {}
+    /** What the shopper asked: words, a catalogue product, or a store link with the price they see. Exactly one.
+     * {@code maxPayMinor}: buy only when they pay at most this; the agent waits for it. */
+    public record AskIn(String text, String productId, String link, String title, Long listMinor, Long maxPayMinor) {}
 
     /** What the service keeps of a run: the run as shown, and what the agent needs to carry it on. */
     public static final class RunDoc {
@@ -83,6 +89,12 @@ public final class Runs {
 
     public Run ask(String sub, AskIn in) {
         Understood u = understand(in);
+        Long maxPay = in.maxPayMinor();
+        if (maxPay != null) {
+            if (maxPay < 100 || maxPay > 100_000_000) throw new Problem(422, "Wait for a price between ₹1 and ₹10,00,000.");
+            if (u instanceof Found f && f.productId() == null) throw new Problem(422, "Your agent can wait for a price on catalogue products only; it can't see a link's price change.");
+            if (x.store().autoRuns(sub) >= MAX_CARRIED) throw new Problem(409, "Your agent is already on " + MAX_CARRIED + " requests. Stop one first.");
+        }
         RunDoc d = new RunDoc();
         Run r = d.run = new Run();
         r.id = Ids.uuid7(x.now());
@@ -101,18 +113,43 @@ public final class Runs {
             case Found f -> {
                 r.ask = in.text() != null ? in.text().strip() : f.item().name();
                 r.product = f.item();
-                d.category = f.category();
-                d.productId = f.productId();
-                step(r, "catalogue", "Found the product", f.item().name() + " at " + storeName(f.item().store()) + ".",
-                        true, List.of(List.of("Store", storeName(f.item().store())), List.of("Price", Pricing.rupees(f.item().listMinor()))));
+                if (maxPay != null) r.watch = new Watch(maxPay, x.now() + WAIT_MS, x.now());
+                found(d, f);
                 plan(sub, d);
+                if (r.watch != null && "NO_DEAL".equals(r.state)) {
+                    r.watch = new Watch(maxPay, Math.min(r.watch.untilMs(), allowances.active(sub).map(AllowanceRow::expiresAt).orElse(0L)), x.now());
+                    keepWaiting(r);
+                }
             }
         }
         x.store().insertRun(sub, r.id, x.json(d), x.now());
-        if (!d.auto) return r;
-        x.store().addAutoRun(sub, r.id, x.now());
+        boolean waits = "WAITING".equals(r.state);
+        if (!d.auto && !waits) return r;
+        x.store().addAutoRun(sub, r.id, waits ? x.now() + LOOK_AGAIN_MS : 0, r.watch != null ? r.watch.untilMs() + DAY_MS : x.now() + DAY_MS);
+        if (waits) return r;
         carry(sub, r.id);
         return x.read(load(sub, r.id).doc(), RunDoc.class).run;
+    }
+
+    private void found(RunDoc d, Found f) {
+        d.category = f.category();
+        d.productId = f.productId();
+        step(d.run, "catalogue", "Found the product", f.item().name() + " at " + storeName(f.item().store()) + ".",
+                true, List.of(List.of("Store", storeName(f.item().store())), List.of("Price", Pricing.rupees(f.item().listMinor()))));
+    }
+
+    /** The shopper stops a request the agent has not bought yet; nothing is bought for it after this returns. */
+    public Run stop(String sub, String id) {
+        Store.Versioned v = load(sub, id);
+        RunDoc d = x.read(v.doc(), RunDoc.class);
+        if (!List.of("WAITING", "CHOOSE", "AUCTION", "APPROVE").contains(d.run.state)) throw Problem.movedOn();
+        d.run.watch = null;
+        d.pending = null;
+        step(d.run, "agent", "Stopped", "You stopped this request.", true, null);
+        stop(d.run, "NO_DEAL", "You stopped this. Nothing was bought.");
+        save(sub, id, d, v.version());                          // a purchase that got in first wins: the shopper is told it moved on
+        x.store().endAutoRun(id);
+        return d.run;
     }
 
     // ---- under a budget: the agent goes on by itself -------------------------------------------------------------------
@@ -124,41 +161,107 @@ public final class Runs {
      */
     public void carry(String sub, String id) {
         if (!x.store().leaseAutoRun(id, x.now())) return;
+        long next = 0;
         try {
-            advance(sub, id);
+            next = advance(sub, id);
         } finally {
-            x.store().unleaseAutoRun(id);
+            x.store().unleaseAutoRun(id, next);
         }
     }
 
-    private void advance(String sub, String id) {
-        for (int i = 0; i < 4; i++) {
+    /** Takes the run as far as it goes now; returns when to look at it again (0: at the next pass). */
+    private long advance(String sub, String id) {
+        for (int i = 0; i < 6; i++) {
             Store.Versioned v = load(sub, id);
             RunDoc d = x.read(v.doc(), RunDoc.class);
             String was = d.run.state;
             try {
                 switch (was) {
+                    case "WAITING" -> {
+                        RunDoc now = lookAgain(sub, d);
+                        if (!x.store().updateRun(sub, id, x.json(now), v.version())) return 0;
+                        if ("WAITING".equals(now.run.state)) return x.now() + LOOK_AGAIN_MS;
+                        if (!now.auto) {
+                            x.store().endAutoRun(id);
+                            x.notify(sub, "CHOOSE".equals(now.run.state) ? now.run.product.name() + " is at the price you wanted. Open your agent to buy it."
+                                    : d.run.product.name() + ": " + now.run.note);
+                            return 0;
+                        }
+                    }
                     case "CHOOSE" -> choose(sub, id, d.run.recommended);
                     case "AUCTION" -> {
-                        if (!settle(d)) return;                 // still open: the next pass looks again
-                        if (!x.store().updateRun(sub, id, x.json(d), v.version())) return;
-                        if (!"APPROVE".equals(d.run.state)) x.notify(sub, "Your agent couldn't buy " + d.run.product.name() + ": " + d.run.note);
+                        if (!settle(d)) return 0;               // still open: the next pass looks again
+                        if (!x.store().updateRun(sub, id, x.json(d), v.version())) return 0;
+                        if (!"APPROVE".equals(d.run.state) && d.run.watch == null) x.notify(sub, "Your agent couldn't buy " + d.run.product.name() + ": " + d.run.note);
                     }
                     case "APPROVE" -> buyInBudget(sub, id, d);
                     default -> {
+                        if ("NO_DEAL".equals(was) && d.run.watch != null) {   // nobody could buy it this time: the wait goes on
+                            keepWaiting(d.run);
+                            return x.store().updateRun(sub, id, x.json(d), v.version()) ? x.now() + LOOK_AGAIN_MS : 0;
+                        }
                         x.store().endAutoRun(id);
-                        return;
+                        return 0;
                     }
                 }
             } catch (Ports.Unavailable e) {
-                return;                                         // asked again at the next pass
+                return 0;                                       // asked again at the next pass
             } catch (Problem e) {
                 Store.Versioned now = load(sub, id);
                 if (now.version() != v.version() && !"APPROVE".equals(x.read(now.doc(), RunDoc.class).run.state)) continue;   // moved meanwhile
                 x.store().endAutoRun(id);
                 handOver(sub, id, now, e.getMessage());
+                return 0;
             }
         }
+        return 0;
+    }
+
+    private static void keepWaiting(Run r) {
+        r.state = "WAITING";
+        r.note = r.chosen = r.recommended = null;
+        r.deal = null;
+        r.routes = new ArrayList<>();
+    }
+
+    /**
+     * Today's price and offers for a run that waits: still waiting, or planned again from the start when the shopper
+     * could pay at most their price. The front door is asked only when some offer can reach it.
+     */
+    private RunDoc lookAgain(String sub, RunDoc d) {
+        Watch w = d.run.watch;
+        if (x.now() >= w.untilMs()) {
+            d.run.watch = null;
+            stop(d.run, "NO_DEAL", "It didn't come down to " + Pricing.rupees(w.maxPayMinor()) + " in the time your agent waited.");
+            return d;
+        }
+        Watch looked = new Watch(w.maxPayMinor(), w.untilMs(), x.now());
+        Understood u;
+        try {
+            u = x.catalogue().product(d.productId);
+        } catch (Problem e) {
+            d.run.watch = null;
+            stop(d.run, "NO_DEAL", e.getMessage());
+            return d;
+        }
+        if (u instanceof Found f) {
+            d.run.product = f.item();
+            long list = f.item().listMinor();
+            Offer best = Pricing.best(x.catalogue().get().offers().stream().filter(o -> o.store().equals(f.item().store())).toList(), list);
+            if (best != null && list - Pricing.discount(best, list) <= w.maxPayMinor()) {
+                RunDoc now = new RunDoc();
+                now.run = new Run();
+                now.run.id = d.run.id;
+                now.run.ask = d.run.ask;
+                now.run.product = f.item();
+                now.run.watch = looked;
+                found(now, f);
+                plan(sub, now);
+                if (!"NO_DEAL".equals(now.run.state)) return now;
+            }
+        }
+        d.run.watch = looked;
+        return d;
     }
 
     /** The budget did not cover it after all: the shopper is told why and can still approve it themselves. */
@@ -252,6 +355,17 @@ public final class Runs {
             stop(r, "NO_DEAL", best == null ? "No bank offer applies to this at " + store + " right now."
                     : "The bank offer saves too little to share after OfferMate's fee.");
             return;
+        }
+        if (r.watch != null) {
+            long max = r.watch.maxPayMinor(), least = Math.min(own == null ? Long.MAX_VALUE : own.payAtMostMinor(), exchange == null ? Long.MAX_VALUE : exchange.payAtMostMinor());
+            step(r, "agent", "Compared it with your price", least <= max ? "You'd pay at most " + Pricing.rupees(least) + ", within the " + Pricing.rupees(max) + " you set."
+                    : "You'd pay up to " + Pricing.rupees(least) + " now; you want to pay at most " + Pricing.rupees(max) + ".", least <= max, null);
+            if (least > max) {
+                stop(r, "NO_DEAL", "It costs more than the price you set.");
+                return;
+            }
+            if (own != null && own.payAtMostMinor() > max) own = null;
+            if (exchange != null && exchange.payAtMostMinor() > max) exchange = null;
         }
         List<Route> fit = new ArrayList<>();
         for (Route t : new Route[] {own, exchange}) if (t != null && t.payAtMostMinor() <= d.limitMinor) fit.add(t);

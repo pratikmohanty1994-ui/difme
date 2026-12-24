@@ -3,7 +3,7 @@
 // The agent works through the platform (front door, catalogue, agent PSP, exchange, mandates) and shows each step;
 // inside the budget the shopper approved it picks the route and buys by itself; anything else waits for the shopper.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { ArrowUp, Bell, ChevronRight, Gavel, LayoutGrid, Link2, ShieldCheck, Sparkles } from "@lucide/vue";
+import { ArrowUp, Bell, ChevronRight, Clock, Gavel, LayoutGrid, Link2, ShieldCheck, Sparkles } from "@lucide/vue";
 import { greeting, useAction, useApp } from "../context";
 import { looksLikeLink, parseLink } from "../links";
 import type { Ask, Order, Run } from "../model";
@@ -23,6 +23,8 @@ const { busy, error, run: act } = useAction();
 const text = ref("");
 const title = ref("");
 const price = ref("");
+const waits = ref(false);
+const atMost = ref("");
 const runs = ref<Run[] | null>(null);
 const selected = ref<string | null>(null);
 const approving = ref<Run | null>(null);
@@ -34,7 +36,8 @@ const stores = computed(() => app.catalog.value?.stores ?? []);
 const link = computed(() => (looksLikeLink(text.value) ? parseLink(text.value, stores.value) : null));
 const badLink = computed(() => looksLikeLink(text.value) && !link.value);
 const priceMinor = computed(() => parseRupees(price.value));
-const canSend = computed(() => !busy.value && (link.value ? !!priceMinor.value : !badLink.value && text.value.trim().length >= 2));
+const atMostMinor = computed(() => (waits.value && !link.value ? parseRupees(atMost.value) : null));
+const canSend = computed(() => !busy.value && !(waits.value && !link.value && !atMostMinor.value) && (link.value ? !!priceMinor.value : !badLink.value && text.value.trim().length >= 2));
 const current = computed(() => runs.value?.find((r) => r.id === selected.value) ?? runs.value?.[0] ?? null);
 const earlier = computed(() => (runs.value ?? []).filter((r) => r.id !== current.value?.id).slice(0, 5));
 const allowance = computed(() => (app.allowance.value?.status === "ACTIVE" ? app.allowance.value : null));
@@ -55,17 +58,18 @@ function put(r: Run) {
   watchAuction();
 }
 
-/** While the exchange's auction runs, look again until it has closed (the sample closes it in about a second). */
+/** While an auction runs or a price is waited for, look again (the service carries it on either way). */
 function watchAuction() {
   clearInterval(poll);
-  if (current.value?.state !== "AUCTION") return;
-  const id = current.value.id;
+  const state = current.value?.state;
+  if (state !== "AUCTION" && state !== "WAITING") return;
+  const id = current.value!.id;
   poll = setInterval(async () => {
     const r = await app.api.run(id).catch(() => null);
-    if (!r || r.state === "AUCTION") return;
+    if (!r || r.state === state) return;
     if (r.state === "DONE") bought();
     put(r);
-  }, 400);
+  }, state === "AUCTION" ? 400 : 5_000);
 }
 
 /** The agent bought it inside the budget: say so, and show what the budget has left. */
@@ -79,14 +83,22 @@ async function send(a: Ask) {
   if (!r) return;
   if (r.state === "DONE") bought();
   asks.set(r.id, a);
-  text.value = title.value = price.value = "";
+  text.value = title.value = price.value = atMost.value = "";
+  waits.value = false;
   put(r);
 }
 
 function submit() {
   if (!canSend.value) return;
   if (link.value) void send({ link: link.value.url, title: title.value.trim(), listMinor: priceMinor.value! });
-  else void send({ text: text.value.trim() });
+  else void send({ text: text.value.trim(), ...wanted() });
+}
+
+const wanted = () => (atMostMinor.value ? { maxPayMinor: atMostMinor.value } : {});
+
+async function stop() {
+  const r = await act(() => app.api.stop(current.value!.id));
+  if (r) put(r);
 }
 
 async function choose(routeId: string) {
@@ -109,7 +121,7 @@ async function approved(o: Order) {
 
 function pick(productId: string) {
   showCatalog.value = false;
-  void send({ productId });
+  void send({ productId, ...wanted() });
 }
 
 onMounted(async () => {
@@ -125,7 +137,7 @@ watch(() => props.incoming, (a) => {
 onBeforeUnmount(() => clearInterval(poll));
 
 const STATE_PILL: Record<Run["state"], [string, string]> = {
-  THINKING: ["Working", "brand"], CHOOSE: ["Choose", "brand"], AUCTION: ["Bidding", "brand"], APPROVE: ["Approve", "warn"],
+  THINKING: ["Working", "brand"], WAITING: ["Waiting", "brand"], CHOOSE: ["Choose", "brand"], AUCTION: ["Bidding", "brand"], APPROVE: ["Approve", "warn"],
   DONE: ["Buying", "good"], NEEDS_ALLOWANCE: ["Budget", "warn"], NO_DEAL: ["No deal", ""], UNSUPPORTED: ["Coming soon", ""],
 };
 const ordersActive = computed(() => (runs.value ?? []).filter((r) => r.state === "DONE").length);
@@ -164,9 +176,17 @@ const ordersActive = computed(() => (runs.value ?? []).filter((r) => r.state ===
       </template>
       <p v-else-if="badLink" class="om-hint m-0">Paste a link from Amazon, Flipkart, Myntra or Meesho.</p>
       <div v-else class="om-scroll-x pb-0">
-        <button v-for="s in SUGGEST" :key="s" type="button" class="om-chip" @click="send({ text: s })">{{ s }}</button>
+        <button v-for="s in SUGGEST" :key="s" type="button" class="om-chip" @click="send({ text: s, ...wanted() })" :disabled="waits && !atMostMinor">{{ s }}</button>
         <button type="button" class="om-chip" @click="showCatalog = true"><LayoutGrid :size="14" class="u-none" /> Catalogue</button>
       </div>
+      <template v-if="!looksLikeLink(text)">
+        <button v-if="!waits" type="button" class="om-btn ghost small" @click="waits = true"><Clock :size="15" class="u-none" /> Wait for a lower price</button>
+        <div v-else class="om-field mb-0">
+          <label for="om-ask-max">Buy when I pay at most (₹)</label>
+          <input id="om-ask-max" v-model="atMost" class="om-input" inputmode="decimal" placeholder="20,000" autocomplete="off" />
+          <p class="om-hint mt-8 mb-0">Then ask, or pick a product. Your agent looks again every 30 minutes, also while the app is closed.</p>
+        </div>
+      </template>
     </form>
 
     <button class="om-strip mt-12" :class="{ warn: !allowance }" type="button" @click="app.openAllowance()">
@@ -182,7 +202,7 @@ const ordersActive = computed(() => (runs.value ?? []).filter((r) => r.state ===
 
     <section class="om-section">
       <div v-if="runs === null" class="om-stack"><div class="om-skel h-90" /><div class="om-skel h-140" /></div>
-      <RunThread v-else-if="current" :key="current.id" :run="current" :busy="busy" @choose="choose" @approve="approving = current" @retry="retry(current)"
+      <RunThread v-else-if="current" :key="current.id" :run="current" :busy="busy" @choose="choose" @stop="stop" @approve="approving = current" @retry="retry(current)"
                  @allowance="app.openAllowance()" @track="app.openOrder" />
       <div v-else class="om-card">
         <h3 class="om-h3 mb-12">How your agent buys</h3>

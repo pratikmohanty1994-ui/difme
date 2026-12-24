@@ -2906,10 +2906,10 @@ Buy It For Me (FR-01); other packs are routed by the front door and shown as com
    the customer ↔ run, order, mandate and address mapping, since exchange records carry no customer; every object of
    another customer is 404. It calls the front door (`spec-compiler`), exchange-svc, agent-psp, the partner agents and
    vc-mandate-svc; the exchange stays internal.
-3. **Agents act; humans approve.** The shopper's agent finds offers, ranks routes and asks the exchange; the partner's
-   agent bids under its mandate. Paying, releasing an address and signing stay human acts on the trusted surface: the
-   card hold and the own-card purchase are approved with the passkey, the shopper's allowance is a TEE-signed open
-   mandate (ADR-034), and the address goes only to the winning partner at execute.
+3. **Humans approve a budget once; agents act inside it** (amended 2026-12-24, below). The shopper's agent finds offers,
+   ranks routes and asks the exchange; the partner's agent bids under its mandate. Outside a budget, paying and releasing
+   an address stay human acts on the trusted surface. eSign and identity checks are human acts always. The address goes
+   only to the winning partner at execute.
 4. **Keys in the emulated TEE.** `hsm-offermate` (svn 14) makes the agent's request-signing key (ES256), its web key
    (Ed25519), the address key and the subject key inside itself; they are released only to its measurement (Trustee,
    OpenBao create-only). Addresses are sealed and bound to the shopper; partner KYC keeps only the verifier's subject
@@ -2928,7 +2928,45 @@ Buy It For Me (FR-01); other packs are routed by the front door and shown as com
 `ci/verify-profile.sh`), the web image, and `offermate-apk.yml` (arm64 APK signed with a key made and discarded in the
 run).
 
+**Amended 2026-12-24: buying inside a budget (human not present).** The owner: the shopper is not there to approve each
+request, so an agent that asks each time is not agentic. This is ADR-027's open and closed mandate, applied to OfferMate.
+1. **One approval.** The shopper signs one open mandate with the phone's key and approves one standing card mandate with
+   the card's passkey. It fixes the most per order and per month, the least a purchase must save, the card, one delivery
+   address and the end date (30, 90 or 180 days).
+2. **Inside it the agent finishes the job.** It takes the cheapest route the budget covers, waits for the auction and
+   buys, also while the app is closed (a leased worker). It signs a closed mandate for each purchase; `vc-mandate-svc`
+   checks amount, total, end date, revocation and the address (`ship_to`, a keyed digest) before anything is bought.
+   The shopper gets a notice of each purchase.
+3. **Outside it the agent stops** and the shopper decides. Revoking the budget ends the card mandate too.
+4. **Waiting for a price.** The shopper may say the most they want to pay. The agent looks again every 30 minutes, up to
+   30 days and never past the budget, and buys when the full price fits. If the budget does not cover it, it tells them.
+   A shopper can leave at most ten requests with the agent, and can stop each one until it is bought.
+5. **The discount is shared fairly.** The shopper keeps at least half of it; the partner's yield is capped at the rest
+   after the fee.
+6. **Partners are told first.** Before a mandate they accept a versioned notice: many banks issue cards for personal use
+   only, the bill is in their name, earnings may be taxable, and when they are repaid.
+7. **Terms and complaints** have a page in the app. Its links and the grievance officer are build inputs; until they are
+   given, the page says they are not published.
+8. **Demo APK.** A push builds an APK on sample data with its own app id (`com.kaveq.offermate.demo`), so it runs on any
+   phone and installs beside the real app.
+
+What public reports on shopping agents say, and what follows here:
+
+| Observed | Here |
+|---|---|
+| Shoppers name spending limits and approval points as what makes them comfortable | Limits per order and month, least saving, one address |
+| Agents that buy at a target price are in use | Decision 4 |
+| A purchase is only made at or below the total confirmed | The closed mandate carries the exact amount; a higher price stops |
+| People want to see what an agent did and why | Each step is shown with the service that did it, and kept |
+| Checkout inside a chat was withdrawn for lack of use and of merchants | The product is the saving, not the chat; stores need no integration on the exchange route |
+| Undo and easy returns matter to buyers | Stop before purchase; escrow and a 7-day dispute window after. Self-service return is open |
+
 **Open, stated rather than hidden.**
+- Budgets: on the exchange route the shopper's card hold is on the simulated rail and is not yet tied to the budget's card
+  mandate. RBI's e-mandate rules limit debits without the cardholder (24-hour notice, ₹15,000); with
+  `PSP_RBI_EMANDATE=true` the PSP asks the cardholder instead. Networks may ask for a new authentication after seven days;
+  not built. The budget and waiting flows have not run on a cluster. A lawyer or licensed partner must confirm the model.
+- A shopper cannot yet start a return in the app. A price is watched in the operator's catalogue, not at the store itself.
 - The partner's 5 % deposit is recorded and checked by the exchange, not held in escrow.
 - The partner agents' registry is in memory (scheme-sim `partneragent`); a restart forgets registrations.
 - A buyer whose request finds no partner mandate (`no_mandate`) falls back to the exchange's simulated partner.
@@ -2988,3 +3026,19 @@ that sums to zero. Not yet run against a live Hyperswitch or on a cluster.
 **Open.** Payments under the platform's own key (the demo shop, card checkout) still carry no merchant name, so there the
 network checks a credential's amount and use but not its merchant. Assistants that cannot sign requests (they use OAuth): their sign-in would be ADR-040's authorization server.
 WebMCP on sellers' pages. Bill payments. Payout of ledger balances to sellers.
+
+## ADR-044 — A website any company can put its name on (owner 2026-12-24)
+
+**Context.** The platform is open source, so another company should be able to run it under its own name. The apps had a
+place for that; there was no public website.
+
+**Decision.** `website/` is a static site built by one script with no packages. One file, `brand.json`, holds the names,
+logo, colours, links and legal details; the questions and services are in `website/content/`. The default brand is DIFME.
+- The build refuses colours that are hard to read (WCAG 2.2, 4.5:1), links that are not `https:` or `mailto:`, and
+  missing names. All text is escaped.
+- The pages set no cookies, have no forms and load nothing from other sites; a Content Security Policy enforces it.
+- A preview banner stays on until the operator removes it, and the legal page says what is not published yet.
+- The savings example must follow the app's money rule; the test fails when they differ.
+
+**As built (2026-12-24).** Six pages, `website/test.mjs`, and the `website` workflow, which keeps the built site as an
+artifact. **Open.** It is not hosted anywhere; the operator publishes `website/dist`. English only.

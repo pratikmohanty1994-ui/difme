@@ -109,6 +109,12 @@ public class OfferMateResource {
     }
 
     @POST
+    @Path("/runs/{id}/stop")
+    public Response stop(@BeanParam Api.Who who, @PathParam("id") String id, String raw) {
+        return write(who, "stop:" + id, raw, 200, () -> runs.stop(who.sub(), id));
+    }
+
+    @POST
     @Path("/runs/{id}/choice")
     public Response choose(@BeanParam Api.Who who, @PathParam("id") String id, String raw) {
         return write(who, "choose:" + id, raw, 200, () -> runs.choose(who.sub(), id, Api.body(raw, ChoiceIn.class).routeId()));

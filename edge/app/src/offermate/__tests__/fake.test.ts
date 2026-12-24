@@ -80,6 +80,34 @@ describe("the sample service", () => {
     expect(r.note).toContain("₹5,000");
   });
 
+  it("waits for the shopper's price, then buys by itself; a stopped wait buys nothing", async () => {
+    const c = clock();
+    const api = sampleApi({ now: c.now, signedIn: { name: "Priya" } });
+    const home = await api.addAddress(HOME);
+    await api.enrolCard();
+    const card = (await api.cards())[0];
+    const d = await api.draftAllowance({ ...terms(70_000_00, 2_00_000_00), budget: { addressId: home.id, cardRef: card.ref, minSaveMinor: 100_00 } });
+    await api.registerAllowance(d.mandateId, "jws", await device.confirm("register", d.mandateId));
+    c.tick(3_000);
+    await api.allowance();
+
+    const list = (await api.catalog()).products.find((p) => p.id === "p1")!.listMinor;
+    const wanted = { productId: "p1", maxPayMinor: Math.round(list * 0.8) };
+    const r = await api.ask(wanted), other = await api.ask(wanted);
+    expect(r).toMatchObject({ state: "WAITING", routes: [], watch: { maxPayMinor: wanted.maxPayMinor } });
+    expect((await api.stop(other.id)).state).toBe("NO_DEAL");
+    await expect(api.stop(other.id)).rejects.toMatchObject({ status: 409 });
+    expect((await api.run(r.id)).state).toBe("WAITING");
+    c.tick(6_000);
+    expect((await api.run(r.id)).product!.listMinor).toBeLessThan(list);
+    c.tick(AUCTION_MS);
+    const done = await api.run(r.id);
+    expect(done.state).toBe("DONE");
+    expect((await api.order(done.orderId!)).split.bMinor).toBeLessThanOrEqual(wanted.maxPayMinor);
+    expect(await api.orders()).toHaveLength(1);
+    await expect(api.ask({ productId: "p1", maxPayMinor: 1 })).rejects.toMatchObject({ status: 422 });
+  });
+
   it("buys by itself inside a budget, and stops at its edge", async () => {
     const c = clock();
     const api = sampleApi({ now: c.now, signedIn: { name: "Priya S" } });

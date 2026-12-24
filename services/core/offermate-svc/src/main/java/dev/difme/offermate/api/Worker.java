@@ -15,8 +15,8 @@ import java.util.concurrent.Executors;
 import org.jboss.logging.Logger;
 
 /**
- * Carries on the runs an agent works under a budget (the shopper need not be looking), and approved orders: reserves them against the allowance, has the exchange buy them, gives reservations
- * back. An approval hands its order over at once; every pass also picks up any order left due (a restart, a
+ * Carries on the runs an agent works by itself (inside a budget, or waiting for a price; the shopper need not be
+ * looking), and approved orders: reserves them against the allowance, has the exchange buy them, gives reservations back. An approval hands its order over at once; every pass also picks up any order left due (a restart, a
  * downstream that was down). Each order is leased, so replicas never work the same one at once.
  */
 @ApplicationScoped

@@ -1,12 +1,15 @@
 package dev.difme.offermate;
 
+import static io.restassured.RestAssured.given;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.difme.offermate.agent.Orders;
 import dev.difme.offermate.agent.Runs;
+import dev.difme.offermate.jose.Jose;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.inject.Inject;
 import java.util.Map;
@@ -165,6 +168,97 @@ class BudgetTest {
                 Map.of("addressId", b.home, "cardRef", b.card, "minSaveMinor", 1), Map.of("addressId", home, "minSaveMinor", 1)))
             assertTrue(s.post("/allowance/drafts", Map.of("perOrderMaxMinor", PER_ORDER, "monthlyMaxMinor", MONTHLY, "validDays", 90, "holder", s.holder(),
                     "budget", bad)).statusCode() >= 400, bad.toString());
+    }
+
+    /** p11 costs ₹4,999 and ₹4,499.10 with the budget's own card; the shopper waits for less, and the shop's price falls. */
+    @Test
+    void theAgentWaitsForThePriceThenBuysWithNobodyLooking() throws Exception {
+        Set b = budget(PER_ORDER, 10_000, true);
+        JsonNode run = wait(b, "p11", 400_000);
+        String id = run.path("id").asText();
+        assertEquals("WAITING", run.path("state").asText(), run.toString());
+        assertTrue(run.path("routes").isEmpty() && !run.has("note"));
+        world.now.addAndGet(1_900_000);
+        runs.carry(b.s.sub, id);
+        assertEquals("WAITING", s(b, "/runs/" + id).path("state").asText());
+        assertEquals(world.now.get(), s(b, "/runs/" + id).path("watch").path("checkedAtMs").asLong(), "it looked");
+        price("p11", 440_000);
+        try {
+            runs.carry(b.s.sub, id);
+            assertEquals("WAITING", s(b, "/runs/" + id).path("state").asText(), "not before it is time to look again");
+            world.now.addAndGet(1_900_000);
+            runs.carry(b.s.sub, id);                            // the worker's pass
+            JsonNode done = s(b, "/runs/" + id);
+            assertEquals("DONE", done.path("state").asText(), done.toString());
+            assertEquals(396_000L, world.spent.get(b.allowance));
+            assertTrue(told(b.s, "inside your budget"));
+            b.s.post("/runs/" + id + "/stop", "{}").then().statusCode(409);
+        } finally {
+            price("p11", 499_900);
+        }
+    }
+
+    @Test
+    void aStoppedOrExpiredWaitBuysNothing() throws Exception {
+        Set b = budget(PER_ORDER, 10_000, true);
+        String stopped = wait(b, "p11", 400_000).path("id").asText(), late = wait(b, "p11", 400_000).path("id").asText();
+        JsonNode r = b.s.json(b.s.post("/runs/" + stopped + "/stop", "{}"), 200);
+        assertEquals("NO_DEAL", r.path("state").asText());
+        world.now.addAndGet(31L * 86_400_000);
+        price("p11", 440_000);
+        try {
+            runs.carry(b.s.sub, stopped);
+            runs.carry(b.s.sub, late);
+            for (String id : java.util.List.of(stopped, late)) assertEquals("NO_DEAL", s(b, "/runs/" + id).path("state").asText());
+            assertTrue(!world.spent.containsKey(b.allowance) && told(b.s, "didn't come down"));
+        } finally {
+            price("p11", 499_900);
+        }
+    }
+
+    @Test
+    void aWaitOutsideTheBudgetTellsTheShopperInsteadOfBuying() throws Exception {
+        Set b = budget(PER_ORDER, 60_000, true);                // p11 saves less than ₹600
+        String id = wait(b, "p11", 400_000).path("id").asText();
+        price("p11", 440_000);
+        try {
+            world.now.addAndGet(1_900_000);
+            runs.carry(b.s.sub, id);
+            assertEquals("CHOOSE", s(b, "/runs/" + id).path("state").asText());
+            assertTrue(told(b.s, "at the price you wanted") && !world.spent.containsKey(b.allowance));
+        } finally {
+            price("p11", 499_900);
+        }
+    }
+
+    @Test
+    void anAuctionNobodyWinsLeavesItWaiting() throws Exception {
+        Set b = budget(PER_ORDER, 100_000, true);
+        world.noAward = true;
+        String id = wait(b, "p1", 9_000_000).path("id").asText();
+        assertEquals("WAITING", s(b, "/runs/" + id).path("state").asText());
+        world.noAward = false;
+        world.now.addAndGet(1_900_000);
+        runs.carry(b.s.sub, id);
+        assertEquals("DONE", s(b, "/runs/" + id).path("state").asText());
+    }
+
+    @Test
+    void aLinksPriceCannotBeWaitedFor() throws Exception {
+        Set b = budget(PER_ORDER, 10_000, true);
+        b.s.post("/runs", Map.of("link", "https://www.flipkart.com/x/p/itm1", "title", "Thing", "listMinor", 500_000, "maxPayMinor", 400_000)).then().statusCode(422);
+        b.s.post("/runs", Map.of("productId", "p11", "maxPayMinor", 1)).then().statusCode(422);
+    }
+
+    private static JsonNode wait(Set b, String product, long maxPay) throws Exception {
+        return b.s.json(b.s.post("/runs", Map.of("productId", product, "maxPayMinor", maxPay)), 201);
+    }
+
+    /** The operator puts a new price in the catalogue, keeping the rest. */
+    private static void price(String product, long listMinor) throws Exception {
+        ObjectNode c = (ObjectNode) Jose.JSON.readTree(given().header("X-Difme-Operator", "ops-1").get("/v1/operator/offermate/catalog").then().statusCode(200).extract().asString());
+        for (JsonNode p : c.path("products")) if (product.equals(p.path("id").asText())) ((ObjectNode) p).put("listMinor", listMinor);
+        given().header("X-Difme-Operator", "ops-1").contentType("application/json").body(c.toString()).put("/v1/operator/offermate/catalog").then().statusCode(200);
     }
 
     private static JsonNode s(Set b, String path) throws Exception {

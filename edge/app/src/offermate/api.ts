@@ -32,6 +32,8 @@ export interface OfferMateApi {
 
   /** The shopper's agent: understands the ask (front door), finds offers, checks own cards, proposes routes. */
   ask(a: Ask): Promise<Run>;
+  /** Stops a request that is not bought yet; nothing is bought for it. */
+  stop(id: string): Promise<Run>;
   run(id: string): Promise<Run>;
   runs(): Promise<Run[]>;
   /** The shopper picked a route: own card (agent PSP) or an exchange intent and its auction. */
@@ -113,6 +115,7 @@ function client(send: Send, auth: Auth): OfferMateApi {
     updateMe: (p) => call("PUT", "/me", p),
     catalog: () => call("GET", "/catalog"),
     ask: (a) => call("POST", "/runs", a),
+    stop: (id) => call("POST", `/runs/${enc(id)}/stop`, {}),
     run: (id) => call("GET", `/runs/${enc(id)}`),
     runs: () => call("GET", "/runs"),
     choose: (id, routeId) => call("POST", `/runs/${enc(id)}/choice`, { routeId }),
