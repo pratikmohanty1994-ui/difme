@@ -82,6 +82,10 @@ spec:
             - { name: DIFME_PROJECTOR_JDBC_URL, value: "jdbc:postgresql://yb-tservers.database-tier.svc:5433/difme" }
             - { name: DIFME_PROJECTOR_USER, value: difme }   # dev YugabyteDB, as exchange-svc's state store
             - { name: DIFME_PROJECTOR_INGRESS, value: "0=exchange-engine-0.exchange-engine.core-platform.svc:9010,1=exchange-engine-1.exchange-engine.core-platform.svc:9010,2=exchange-engine-2.exchange-engine.core-platform.svc:9010" }
+            # the members, in other pods, answer the projector here: the pod's address, not localhost
+            - { name: DIFME_POD_IP, valueFrom: { fieldRef: { fieldPath: status.podIP } } }
+            - { name: DIFME_PROJECTOR_EGRESS, value: "$(DIFME_POD_IP):9021" }
+          ports: [{ name: udp-answers, containerPort: 9021, protocol: UDP }]
           resources: { requests: { cpu: 10m, memory: 128Mi }, limits: { memory: 160Mi } }
           volumeMounts: [{ name: data, mountPath: /var/lib/difme-engine }, { name: tmp, mountPath: /tmp }]
       volumes: [{ name: tmp, emptyDir: { sizeLimit: 16Mi } }]   # read-only root filesystem (kyverno mutate-defaults)

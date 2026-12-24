@@ -17,7 +17,8 @@ import org.agrona.concurrent.SystemEpochClock;
  *
  * <p>Environment: DIFME_ENGINE_DIR (the member's directory, /var/lib/difme-engine), DIFME_PROJECTOR_JDBC_URL,
  * DIFME_PROJECTOR_USER, DIFME_PROJECTOR_PASSWORD, DIFME_PROJECTOR_INGRESS (the cluster's ingress endpoints,
- * "0=localhost:9010"), DIFME_PROJECTOR_BATCH (rows per transaction, 256).
+ * "0=localhost:9010"), DIFME_PROJECTOR_EGRESS (where the members answer this process, host:port, port 0 picks one:
+ * the pod's own address, never localhost, once there are several members), DIFME_PROJECTOR_BATCH (rows per transaction, 256).
  */
 public final class ProjectorMain {
     private ProjectorMain() {}
@@ -28,6 +29,7 @@ public final class ProjectorMain {
         String url = env.getOrDefault("DIFME_PROJECTOR_JDBC_URL", "jdbc:postgresql://yb-tservers.database-tier.svc:5433/difme");
         String user = env.getOrDefault("DIFME_PROJECTOR_USER", "difme"), password = env.getOrDefault("DIFME_PROJECTOR_PASSWORD", "");
         String ingress = env.getOrDefault("DIFME_PROJECTOR_INGRESS", "0=localhost:9010");
+        String answerAt = egressEndpoint(env.getOrDefault("DIFME_PROJECTOR_EGRESS", "localhost:0"), ingress);
         int batch = Integer.parseInt(env.getOrDefault("DIFME_PROJECTOR_BATCH", "256"));
 
         awaitDriver(aeronDir);
@@ -43,7 +45,7 @@ public final class ProjectorMain {
             // a new session whenever the old one is gone (ADR-018); it asks for the closes after the last one written
             ClusterConnection cluster = ClusterConnection.reconnecting(() -> new AeronCluster.Context().aeronDirectoryName(aeronDir)
                     .egressListener(egress).ingressChannel("aeron:udp?term-length=1m").ingressEndpoints(ingress)
-                    .egressChannel("aeron:udp?term-length=1m|endpoint=localhost:0"), new SystemEpochClock(),
+                    .egressChannel("aeron:udp?term-length=1m|endpoint=" + answerAt), new SystemEpochClock(),
                     m -> System.out.println("close projector: " + m));
             egress.attach(cluster);
             closes.start();
@@ -59,6 +61,20 @@ public final class ProjectorMain {
             logRunner.close();
             cluster.close();
         }
+    }
+
+    /**
+     * The address the members answer at. The client asks one member, whichever connects first; a follower answers with
+     * where the leader is, and the leader opens the session. On localhost those answers stay in the pod that sends them,
+     * so with several members the projector would connect only when its own member leads and happens to be asked first.
+     */
+    static String egressEndpoint(String endpoint, String ingress) {
+        String host = endpoint.substring(0, Math.max(0, endpoint.lastIndexOf(':')));
+        boolean loopback = host.isEmpty() || host.equals("localhost") || host.startsWith("127.") || host.equals("[::1]");
+        if (loopback && ingress.contains(",")) {
+            throw new IllegalArgumentException("DIFME_PROJECTOR_EGRESS is '" + endpoint + "': with several members they must reach it from other hosts");
+        }
+        return endpoint;
     }
 
     /** The member's media driver is up once its CnC file exists (the sidecar may start first). */

@@ -1677,6 +1677,9 @@ tables hold. The matching path never touches it: a slow database only lags the p
 two snapshots' worth (about 20 minutes at the default interval), and a projector further behind than that counts a gap.
 Test: `ClusteredMatchingTest.projectsTheLogAndTheClosesIntoTheDatabase` (a real cluster and archive, H2 in PostgreSQL
 mode; a second projector on the same tables writes only the new rows).
+Fixed 2026-12-24: the members answered the projector on `localhost`, which reaches it only when its own member leads and is
+asked first, so in some runs no projector was connected and no close was stored. It now gives its pod's address, refuses
+`localhost` with several members, and the cluster check asks for a connected projector on every member.
 
 **Awards and fills journaled (2026-12-05).** What exchange-svc decides after a close depends on the rails (escrow,
 card checkout), so it is not an engine input: exchange-svc writes each award (or no-match), execution (the fill),

@@ -275,6 +275,14 @@ def step_auctions(lost_after_s, resume_bound_s):
             text = kubectl("-n", NS, "logs", pod, "-c", "projector", "--tail=12", check=False) or "(no log)"
             print(f"  {pod} projector:\n    " + "\n    ".join(line[:300] for line in text.strip().splitlines()))
         raise Failed(f"{e}: {len(missing)} of {len(closed)} missing: {missing[:20]}") from None
+    # one connected projector writes every row, so ask each: a member whose projector can't connect is a spare that isn't
+
+    def connected(pod):
+        text = kubectl("-n", NS, "logs", pod, "-c", "projector", "--tail=200", check=False) or ""
+        said = [x for x in text.splitlines() if "close projector: cluster " in x]
+        return bool(said) and " open, leader member " in said[-1]
+    for pod in PODS:
+        until(f"the projector of {pod} connected to the cluster", lambda pod=pod: connected(pod), 90, every=3)
     twice = {a: n for a, n in counts.items() if n != 1}
     ghosts = [a for a in lost if a in counts]
     if twice or ghosts:
