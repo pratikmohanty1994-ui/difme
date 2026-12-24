@@ -23,8 +23,9 @@ public final class HubBuyerCard implements CardHolds.Card {
         return new Answer(d.length() >= 2 && Character.isDigit(d.charAt(0)) && Character.isDigit(d.charAt(1)) ? d.substring(0, 2) : "05", d);
     }
 
-    @Override public Answer preAuth(String holdId, String buyer, long amountMinor) {
-        return answer(hub.holdCard(holdId + ":preauth", holdId, "preauth", amountMinor, card, null), "AUTHORISED");
+    @Override public Answer preAuth(String holdId, String buyer, long amountMinor, String cardRef) {
+        PaymentHub.CardOnFile on = cardRef == null ? card : new PaymentHub.CardOnFile(null, null, null, null, cardRef);
+        return answer(hub.holdCard(holdId + ":preauth", holdId, "preauth", amountMinor, on, null), "AUTHORISED");
     }
 
     @Override public Answer reauthorise(String networkRef, String originalRef, String buyer, long amountMinor) {

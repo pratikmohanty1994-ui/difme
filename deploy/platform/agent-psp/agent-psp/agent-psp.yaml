@@ -63,10 +63,12 @@ spec:
     - from: [{ source: { principals: ["difme.local/ns/card-network/sa/scheme-sim"] } }]
       to: [{ operation: { methods: ["POST"], paths: ["/network/events"] } }]
     # OfferMate (ADR-042): its shoppers' cards (the hosted enrolment page), the shoppers' own agent (registration,
-    # mandates the shopper approves on the consent page, approvals, UCP credentials); never the admin or network APIs
+    # mandates the shopper approves on the consent page, approvals, credentials for a store's checkout or the exchange's
+    # hold, and how those ended); never the admin or network APIs
     - from: [{ source: { principals: ["difme.local/ns/core-platform/sa/offermate-svc"] } }]
       to:
-        - operation: { methods: ["POST"], paths: ["/v1/cardholders/*/enrolments", "/v1/agents", "/v1/mandates", "/v1/mandates/*/ucp-credential"] }
+        - operation: { methods: ["POST"], paths: ["/v1/cardholders/*/enrolments", "/v1/agents", "/v1/mandates", "/v1/mandates/*/ucp-credential", "/v1/mandates/*/credentials",
+                                                      "/v1/credentials/*/confirmation"] }
         - operation: { methods: ["GET"], paths: ["/v1/enrolments/*", "/v1/mandates/*", "/v1/approvals/*"] }
         - operation: { methods: ["DELETE"], paths: ["/v1/mandates/*"] }
     # cardholders' browsers, through the edge: the consent pages and their page API only (HTTPRoute agent-psp-consent;

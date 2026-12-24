@@ -3066,6 +3066,13 @@ request, so an agent that asks each time is not agentic. This is ADR-027's open 
     store's credit note arrives or the operator decides in the console (name and reason recorded; the shopper sees the
     reason). No agent decides it. A refund comes out of escrow, and the store still owes the partner's card: the evidence
     says how much, and the partner claims it from the store or its bank (credit not processed). The partner notice says so.
+14. **Inside a budget, the exchange's hold is on the card that approved it (2026-12-24).** The agent asks its PSP for one
+    single-use credential under the budget's card mandate, bound to OfferMate, to this purchase and to its exact amount, and
+    gives it to the exchange with the order; the exchange places the hold with it and keeps none of it. The card's limit,
+    pause and revoke therefore apply on the exchange as they do in a store. The order's id is the credential's reference, so
+    a retry gets the same credential and the budget is counted once; a purchase that fails gives the amount back, and the
+    order is not closed until the PSP has taken that. If the PSP wants the cardholder (RBI rules, their own controls), the
+    order waits for the passkey and nothing is bought meanwhile.
 
 What public reports on shopping agents say, and what follows here:
 
@@ -3079,8 +3086,10 @@ What public reports on shopping agents say, and what follows here:
 | Undo and easy returns matter to buyers | Stop before purchase; escrow and a 7-day dispute window after; a return is asked for in the app (decision 11) |
 
 **Open, stated rather than hidden.**
-- Budgets: on the exchange route the shopper's card hold is on the simulated rail and is not yet tied to the budget's card
-  mandate. RBI's e-mandate rules limit debits without the cardholder (24-hour notice, ₹15,000); with
+- An exchange purchase the shopper approves themselves, outside a budget, is still held on the buyer's card the rails are set
+  up with, not on a card of theirs (decision 14 covers budgets). A hold on a credential cannot be re-authorised by the
+  exchange, which keeps no credential: that matters only for a partner whose store presents later than it authorises.
+- RBI's e-mandate rules limit debits without the cardholder (24-hour notice, ₹15,000); with
   `PSP_RBI_EMANDATE=true` the PSP asks the cardholder instead. Networks may ask for a new authentication after seven days;
   not built. The budget and waiting flows have not run on a cluster. A lawyer or licensed partner must confirm the model.
 - A real store must confirm a return with a signed credit note, as it signs its invoice; no store is connected yet, so only

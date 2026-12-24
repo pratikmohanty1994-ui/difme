@@ -17,7 +17,8 @@ public final class CardHolds implements CardHoldPort {
             public boolean approved() { return "00".equals(code); }
         }
 
-        Answer preAuth(String holdId, String buyer, long amountMinor);
+        /** cardRef: the card to hold it on, or null for the buyer's card this port is set up with. */
+        Answer preAuth(String holdId, String buyer, long amountMinor, String cardRef);
 
         /** n: the extension's number (1, 2, …), so that a retry of the same extension is not a second one. */
         Answer extend(String holdId, int n);
@@ -65,10 +66,10 @@ public final class CardHolds implements CardHoldPort {
     public boolean reauthorises() { return !card.zeroAmountExtension(); }
 
     @Override
-    public synchronized CardHold preAuth(String holdId, String buyer, long amountMinor, long nowMs) {
+    public synchronized CardHold preAuth(String holdId, String buyer, long amountMinor, long nowMs, String cardRef) {
         CardHold h = holds.get(holdId);
         if (h != null) return h;                                           // idempotent: the first answer stands
-        Card.Answer a = card.preAuth(holdId, buyer, amountMinor);
+        Card.Answer a = card.preAuth(holdId, buyer, amountMinor, cardRef);
         h = new CardHold(holdId, buyer, amountMinor, 0, a.approved() ? State.AUTHORISED : State.DECLINED, nowMs,
                 a.approved() ? nowMs + validityMs() : nowMs, 0, a.code(), a.detail());
         holds.put(holdId, h);

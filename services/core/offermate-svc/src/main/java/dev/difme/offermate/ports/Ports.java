@@ -188,6 +188,16 @@ public final class Ports {
          * this purchase first, {status: APPROVAL_REQUIRED, approvalId, approvalUrl}. Both are answers.
          */
         JsonNode ucpCredential(String mandateId, JsonNode checkout, String approvalId);
+
+        /**
+         * A credential for one payment to a merchant the mandate names: {credentialRef, token, tokenExpirationMonth,
+         * tokenExpirationYear, cryptogram, eci}, or the same APPROVAL_REQUIRED answer. {@code reference} is this
+         * purchase's own id: asked again with it, the PSP answers the same credential.
+         */
+        JsonNode credential(String mandateId, String merchant, String merchantId, long amountMinor, String reference, String approvalId);
+
+        /** Tells the PSP how the payment ended: APPROVED, or CANCELLED, which gives the amount back to the mandate. */
+        void confirm(String credentialRef, String status);
     }
 
     /** Stores the agent buys at over UCP (dev.ucp.shopping), every request signed with its web key (WebBotAuth). */

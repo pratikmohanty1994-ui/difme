@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -187,5 +188,66 @@ func TestOwnerControls(t *testing.T) {
 	}
 	if _, err := p.SetAgentControls("ch-1", other, agentpsp.AgentControls{}); !errors.Is(err, agentpsp.ErrState) {
 		t.Fatalf("revoked agent resumed: %v", err)
+	}
+}
+
+// A purchase the agent names itself: asked again it is the same credential, and counts once against the mandate.
+func TestCredentialReference(t *testing.T) {
+	svc := vic.New(vic.Config{RPID: rp, Origins: []string{origin}, EchoOTP: true, Risk: &risk{verdict: "NO_ALERT"}}, tokens.New())
+	net := httptest.NewServer(svc.Handler(""))
+	defer net.Close()
+	p := agentpsp.New(agentpsp.Config{SchemeURL: net.URL, TRID: "40010000002", PublicURL: origin, AdminToken: "adm", Keys: agentpsp.NewLocalKeys(),
+		Notify: (&pushes{}).notify, AllowUnsignedCredentials: true})
+	agentID, _, _ := p.RegisterAgent("OfferMate")
+	card, err := p.EnrollCard("ch-1", "4375510000000015", "12", "2030")
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	dev := &device{key: k, id: []byte("passkey-ch-1-000000000000000000")}
+	o, _ := p.PasskeyOptions(card.Ref)
+	if err := p.PasskeyResult(card.Ref, dev.create(o)); err != nil {
+		t.Fatal(err)
+	}
+	m, err := p.RequestMandate(agentID, agentpsp.MandateRequest{CardholderID: "ch-1", CardRef: card.Ref, Merchants: []string{"OfferMate", "Shop"}, Limit: "500.00", Currency: "INR", Autonomous: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ao, _ := p.ApprovalOptions(m.ID)
+	if m, err = p.Approve(m.ID, dev.get(ao)); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(merchant, amount, ref string) (*agentpsp.Credential, error) {
+		return p.RequestCredential(agentID, m.ID, agentpsp.CredentialRequest{Merchant: merchant, MerchantID: "HYPERSWITCH", Amount: amount, Channel: "api", Reference: ref})
+	}
+	first, err := ask("OfferMate", "300.00", "order-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if again, err := ask("OfferMate", "300.00", "order-1"); err != nil || again.Ref != first.Ref || again.Value != first.Value {
+				t.Errorf("asked again: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	for _, other := range [][2]string{{"OfferMate", "299.00"}, {"Shop", "300.00"}} {
+		if _, err := ask(other[0], other[1], "order-1"); !errors.Is(err, agentpsp.ErrInvalidInput) {
+			t.Errorf("order-1 reused for %v: %v", other, err)
+		}
+	}
+	var le *agentpsp.LimitError
+	if _, err := ask("OfferMate", "300.00", "order-2"); !errors.As(err, &le) {
+		t.Fatalf("300 of 500 is spent: %v", err)
+	}
+	if err := p.Confirm(agentID, first.Ref, "CANCELLED"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ask("OfferMate", "300.00", "order-2"); err != nil {
+		t.Fatalf("a cancelled purchase gives its amount back: %v", err)
 	}
 }

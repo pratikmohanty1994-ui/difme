@@ -30,7 +30,16 @@ public interface CardHoldPort {
         public boolean approved() { return "00".equals(code); }
     }
 
-    CardHold preAuth(String holdId, String buyer, long amountMinor, long nowMs);
+    default CardHold preAuth(String holdId, String buyer, long amountMinor, long nowMs) {
+        return preAuth(holdId, buyer, amountMinor, nowMs, null);
+    }
+
+    /**
+     * cardRef: the card to hold it on, as a card reference (an agent's single-use network credential, "nt:…", which the
+     * card's own agent PSP issued under the mandate its holder approved); null: the buyer's card the rails are set up
+     * with. It is passed on and never kept: the hold's later steps name the hold.
+     */
+    CardHold preAuth(String holdId, String buyer, long amountMinor, long nowMs, String cardRef);
 
     /**
      * Keeps a hold alive: a zero-amount pre-authorisation naming the original (Mastercard), after which the issuer

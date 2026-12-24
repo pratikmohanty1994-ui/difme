@@ -50,6 +50,10 @@ public final class Orders {
     static final long REFRESH_MS = 5_000;
     /** How long the shopper has to approve an own-card payment with the card's passkey. */
     static final long CARD_APPROVAL_TTL_MS = 15 * 60_000;
+    /** Who holds an exchange purchase's money on the shopper's card: the name a budget's card mandate lists for it. */
+    static final String HOLDS_AS = "OfferMate";
+    /** DIFME's card acceptor id at its acquirer (the exchange's rails), which the hold's credential is bound to. */
+    static final String ACCEPTOR = "HYPERSWITCH";
     static final int LIST = 50;
     static final String OWN_CARD = "own-card";
     private static final Set<String> SHOWN = Set.of("HELD", "CARD_APPROVAL", "BUYING", "PLACED", "DELIVERED", "SETTLED", "RETURNED",
@@ -80,7 +84,8 @@ public final class Orders {
     /**
      * The order, kept (unreserved, leased to the caller) before vc-mandate-svc is asked. {@code proof}: the shopper's
      * approval of this purchase, or null when the agent buys inside the budget they approved; then
-     * {@code standingCardMandate} is the budget's card mandate, which an own-card order pays with.
+     * {@code standingCardMandate} is the budget's card mandate: it pays an own-card order, and holds the money of one
+     * bought on the exchange.
      */
     Order open(String sub, Runs.RunDoc d, Runs.Pending p, String jws, Proof proof, Address to, String standingCardMandate) {
         Run r = d.run;
@@ -100,8 +105,7 @@ public final class Orders {
         event(o, "HELD", proof != null ? "You approved it on your phone." : "Inside the budget you approved, so your agent went ahead.");
         Work w = new Work(r.id, d.allowanceId, o.id, jws, proof == null ? null : proof.eventJws(), proof == null ? null : proof.deviceEat(), p.addressId(), p.cardRef(), r.product.store(),
                 o.split.bMinor(), false, own ? d.productId : null,
-                own ? standingCardMandate : null, null, own && standingCardMandate != null,
-                own ? referrals.attribution(sub, o.id, r.product) : null);
+                standingCardMandate, null, standingCardMandate != null, own ? referrals.attribution(sub, o.id, r.product) : null, null);
         try {
             x.store().insertOrder(sub, o.id, x.json(o), w.write(), o.state, x.now());
         } catch (RuntimeException e) {
@@ -436,36 +440,40 @@ public final class Orders {
             x.notify(sub, "Approve the payment for " + o.product.name() + " with your " + card.bank() + " card's passkey.");
             return;
         }
-        if ("CARD_APPROVAL".equals(o.state)) {
-            // the shopper approves on the PSP's page: the mandate itself, or (when the PSP asked again) this purchase
-            boolean purchase = w.cardApprovalId() != null;
-            String status;
-            try {
-                status = (purchase ? x.cardAgent().approval(w.cardApprovalId()) : x.cardAgent().mandate(w.cardMandateId())).path("status").asText("");
-            } catch (Ports.Unavailable e) {
-                return;
-            } catch (Ports.Refused e) {
-                fail(row, o, w, "Your card's payment service no longer has this purchase, so nothing was bought.");
-                return;
-            }
-            if ("CANCELLED".equals(status)) {
-                fail(row, o, w, "The payment with your card was cancelled, so nothing was bought.");
-                return;
-            }
-            if (!(purchase ? "APPROVED" : "ACTIVE").equals(status)) {
-                if (o.cardApproval != null && x.now() > o.cardApproval.expiresAtMs()) {
-                    cancelCardMandate(w);
-                    fail(row, o, w, "Your card's approval didn't come in time, so nothing was bought.");
-                }
-                return;
-            }
-            o.cardApproval = null;
-            event(o, "BUYING", "Your card approved the payment. Your agent is buying it now.");
-            save(row, o, w, true);
-        }
+        if ("CARD_APPROVAL".equals(o.state) && !cardApproved(row, o, w)) return;
         if (st == null) { cancelCardMandate(w); fail(row, o, w, "The store no longer takes orders from your agent."); return; }
         if (card == null) { cancelCardMandate(w); fail(row, o, w, "The card was removed before it could pay."); return; }
         checkout(row, o, w, st, card);
+    }
+
+    /** CARD_APPROVAL: true once the card's holder approved on the PSP's page; false while waiting, or when it ended there. */
+    private boolean cardApproved(OrderRow row, Order o, Work w) {
+        // the shopper approves on the PSP's page: the mandate itself, or (when the PSP asked again) this purchase
+        boolean purchase = w.cardApprovalId() != null;
+        String status;
+        try {
+            status = (purchase ? x.cardAgent().approval(w.cardApprovalId()) : x.cardAgent().mandate(w.cardMandateId())).path("status").asText("");
+        } catch (Ports.Unavailable e) {
+            return false;
+        } catch (Ports.Refused e) {
+            fail(row, o, w, "Your card's payment service no longer has this purchase, so nothing was bought.");
+            return false;
+        }
+        if ("CANCELLED".equals(status)) {
+            fail(row, o, w, "The payment with your card was cancelled, so nothing was bought.");
+            return false;
+        }
+        if (!(purchase ? "APPROVED" : "ACTIVE").equals(status)) {
+            if (o.cardApproval != null && x.now() > o.cardApproval.expiresAtMs()) {
+                cancelCardMandate(w);
+                fail(row, o, w, "Your card's approval didn't come in time, so nothing was bought.");
+            }
+            return false;
+        }
+        o.cardApproval = null;
+        event(o, "BUYING", "Your card approved the payment. Your agent is buying it now.");
+        save(row, o, w, true);
+        return true;
     }
 
     /** BUYING: the signed UCP checkout, the PSP's credential for it, the signed complete. Each step is safe to repeat. */
@@ -496,15 +504,7 @@ public final class Orders {
                 return;
             }
             cred = x.cardAgent().ucpCredential(w.cardMandateId(), session, w.cardApprovalId());
-            if ("APPROVAL_REQUIRED".equals(cred.path("status").asText())) {
-                String url = cred.path("approvalUrl").asText("");
-                if (!cred.path("approvalId").isTextual() || !approvalPage(url)) throw new Ports.Unavailable("agent PSP: no approval page in its answer");
-                o.cardApproval = new CardApproval(url, x.now() + CARD_APPROVAL_TTL_MS);
-                event(o, "CARD_APPROVAL", "Your card's payment service asks you to approve this payment with the card's passkey once more.");
-                save(row, o, w.withCardApproval(cred.path("approvalId").asText()), true);
-                x.notify(row.customer(), "Approve the payment for " + o.product.name() + " with your " + card.bank() + " card's passkey.");
-                return;
-            }
+            if (askedAgain(row, o, w, cred)) return;
             ObjectNode pay = Jose.JSON.createObjectNode();
             pay.putObject("payment_data").put("handler_id", cred.path("handler_id").asText()).set("credential", cred.path("credential"));
             done = x.stores().complete(st.ucp(), session.path("id").asText(), pay, "om-pay-" + o.id);
@@ -526,6 +526,18 @@ public final class Orders {
         event(o, "PLACED", "Bought at " + st.name() + " with your " + card.bank() + " card ending " + card.last4() + " (order " + o.storeOrderId + "). It ships to you.");
         save(row, o, w, true);
         x.notify(row.customer(), "Your agent bought " + o.product.name() + " at " + st.name() + ". It ships to " + o.deliverTo.city() + ".");
+    }
+
+    /** Whether the PSP answered that the card's holder must approve this purchase too (then the order waits for that). */
+    private boolean askedAgain(OrderRow row, Order o, Work w, JsonNode cred) {
+        if (!"APPROVAL_REQUIRED".equals(cred.path("status").asText())) return false;
+        String url = cred.path("approvalUrl").asText("");
+        if (!cred.path("approvalId").isTextual() || !approvalPage(url)) throw new Ports.Unavailable("agent PSP: no approval page in its answer");
+        o.cardApproval = new CardApproval(url, x.now() + CARD_APPROVAL_TTL_MS);
+        event(o, "CARD_APPROVAL", "Your card's payment service asks you to approve this payment with the card's passkey once more.");
+        save(row, o, w.withCardApproval(cred.path("approvalId").asText()), true);
+        x.notify(row.customer(), "Approve the payment for " + o.product.name() + " with your card's passkey.");
+        return true;
     }
 
     /** Why the store's checkout isn't the purchase the shopper approved, or null when it is. */
@@ -579,6 +591,7 @@ public final class Orders {
             event(o, "BUYING", "Your card hold is being placed and the partner's agent is buying it.");
             save(row, o, w, true);
         }
+        if ("CARD_APPROVAL".equals(o.state) && !cardApproved(row, o, w)) return;
         Address to;
         try {
             to = people.address(row.customer(), w.addressId());
@@ -590,6 +603,27 @@ public final class Orders {
         ObjectNode ship = body.putObject("shipTo").put("recipient", to.name());
         ship.putArray("addressLine").add(to.line());
         ship.put("city", to.city()).put("postalCode", to.pincode()).put("country", "IN").put("phone", "+91" + to.phone());
+        if (w.standing()) {                                     // inside a budget: held on the card its holder approved it with
+            JsonNode c;
+            try {
+                c = x.cardAgent().credential(w.cardMandateId(), HOLDS_AS, ACCEPTOR, w.amountMinor(), o.id, w.cardApprovalId());
+                if (askedAgain(row, o, w, c)) return;
+                if (!c.path("credentialRef").isTextual() || !c.path("token").isTextual() || !c.path("cryptogram").isTextual())
+                    throw new Ports.Unavailable("agent PSP: no credential in its answer");
+            } catch (Ports.Unavailable u) {
+                return;                                         // asked again with the same reference: the same credential
+            } catch (Ports.Refused r) {
+                fail(row, o, w, "Your card's payment service didn't allow this purchase, so nothing was bought.");
+                return;
+            }
+            if (!c.path("credentialRef").asText().equals(w.cardCredentialRef())) {
+                w = w.withCardCredential(c.path("credentialRef").asText());
+                save(row, o, w, true);                          // before it is used: a failed purchase gives it back
+            }
+            body.putObject("buyerCard").put("token", c.path("token").asText()).put("expMonth", c.path("tokenExpirationMonth").asText())
+                    .put("expYear", c.path("tokenExpirationYear").asText()).put("cryptogram", c.path("cryptogram").asText())
+                    .put("eci", c.path("eci").asText("07"));
+        }
         JsonNode e;
         try {
             e = x.exchange().execute(o.auctionId, body);
@@ -604,13 +638,24 @@ public final class Orders {
         o.slashedMinor = e.path("slashedMinor").asLong();
         o.hold = hold(e.path("escrow"), o.hold);
         if (!e.path("fulfilled").asBoolean(false)) {
-            fail(row, o, w, "No partner could buy it, so your card hold was released.");
+            fail(row, o, w, o.attempts.isEmpty() ? "Your card declined the hold, so nothing was bought." : "No partner could buy it, so your card hold was released.");
             return;
         }
         o.boughtBy = e.path("boughtBy").asLong();
+        o.cardApproval = null;
+        if (w.cardCredentialRef() != null) confirmed(w.cardCredentialRef());
         event(o, "PLACED", "Partner #" + o.boughtBy + " bought it with their card. It ships to you.");
         save(row, o, w, true);
         x.notify(row.customer(), "Your agent bought " + o.product.name() + ". It ships to " + o.deliverTo.city() + ".");
+    }
+
+    /** Best effort: the PSP already counts the amount against the budget; this only tells the network it went through. */
+    private void confirmed(String credentialRef) {
+        try {
+            x.cardAgent().confirm(credentialRef, "APPROVED");
+        } catch (Ports.Unavailable | Ports.Refused e) {
+            // it stays counted, which is right
+        }
     }
 
     private void fail(OrderRow row, Order o, Work w, String note) {
@@ -625,6 +670,7 @@ public final class Orders {
     private void giveBack(String sub, String id, Order o, Work w, boolean reserved) {
         String reason = "FAILED".equals(o.state) ? "payment_failed" : "payment_reversed";
         try {
+            if ("FAILED".equals(o.state) && w.cardCredentialRef() != null) cancelCredential(w.cardCredentialRef());
             x.mandates().release(w.allowanceId(), w.closedMandateId(), reason, "om-release-" + w.closedMandateId());
         } catch (Ports.Unavailable e) {
             return;
@@ -633,6 +679,15 @@ public final class Orders {
         }
         OrderRow row = x.store().orderForWork(id).orElseThrow();
         save(row, o, w.releasedNow(), reserved);
+    }
+
+    /** The card's budget gets the amount back too; throws {@link Ports.Unavailable} so that the worker tries again. */
+    private void cancelCredential(String ref) {
+        try {
+            x.cardAgent().confirm(ref, "CANCELLED");
+        } catch (Ports.Refused e) {
+            // already cancelled, or the PSP no longer has it: nothing is counted for it
+        }
     }
 
     /** An approval whose request ended before it recorded the order on its run (a crash): the run shows it now. */

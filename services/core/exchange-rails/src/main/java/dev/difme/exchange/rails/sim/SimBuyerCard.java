@@ -31,8 +31,8 @@ public final class SimBuyerCard implements CardHolds.Card {
         return declineExtensions || decliningBuyers.contains(buyer) ? new Answer("05", "Do not honour") : new Answer("00", "held");
     }
 
-    @Override public Answer preAuth(String holdId, String buyer, long amountMinor) {
-        steps.add("preauth " + holdId);
+    @Override public Answer preAuth(String holdId, String buyer, long amountMinor, String cardRef) {
+        steps.add("preauth " + holdId + (cardRef == null ? "" : " with a credential"));
         return decliningBuyers.contains(buyer) ? new Answer("51", "Insufficient funds") : new Answer("00", "held");
     }
 

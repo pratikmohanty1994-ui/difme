@@ -584,8 +584,31 @@ public class ExchangeResource {
         return Response.ok(out).build();
     }
 
-    /** shipTo: the shopper's delivery address, passed only to the partner's agent that buys (optional for now). */
-    public record Execute(String merchantId, dev.difme.exchange.rails.partner.PartnerAgentPort.ShipTo shipTo) {}
+    /**
+     * shipTo: the shopper's delivery address, passed only to the partner's agent that buys (optional for now).
+     * buyerCard: the credential the shopper's agent brings for the card hold; without it the hold is on the buyer's card
+     * the rails are set up with.
+     */
+    public record Execute(String merchantId, dev.difme.exchange.rails.partner.PartnerAgentPort.ShipTo shipTo, BuyerCard buyerCard) {}
+
+    /**
+     * A single-use network credential (a network token, never a card number, and its one-time cryptogram) that the
+     * shopper's agent PSP issued for this purchase under the mandate the shopper approved on the card. Never logged.
+     */
+    public record BuyerCard(String token, String expMonth, String expYear, String cryptogram, String eci) {
+        boolean valid() {
+            return token != null && token.matches("\\d{12,19}") && expMonth != null && expMonth.matches("0[1-9]|1[0-2]")
+                    && expYear != null && expYear.matches("20\\d{2}") && cryptogram != null && cryptogram.matches("[\\x21-\\x7e]{4,128}")
+                    && (eci == null || eci.matches("\\d{2}"));
+        }
+
+        /** As the rails take it: a card reference the rails worker charges as a network token. */
+        String ref() {
+            return "nt:" + token + ":" + expMonth + expYear.substring(2) + ":" + (eci == null ? "07" : eci) + ":" + cryptogram;
+        }
+
+        @Override public String toString() { return "BuyerCard[****]"; }
+    }
 
     /** A buying partner's own agent (open loop): OME sends it the purchase orders it wins. */
     public record PartnerAgent(String url) {}
@@ -809,7 +832,10 @@ public class ExchangeResource {
         if (req.shipTo() != null && !req.shipTo().valid()) {
             return Response.status(400).entity(Map.of("error", "shipTo needs recipient, addressLine, city, postalCode and a 2-letter country")).build();
         }
-        Exchange.Execution e = exchange.execute(auctionId, req.merchantId(), req.shipTo());
+        if (req.buyerCard() != null && !req.buyerCard().valid()) {
+            return Response.status(400).entity(Map.of("error", "buyerCard needs a network token, expMonth, expYear and its cryptogram")).build();
+        }
+        Exchange.Execution e = exchange.execute(auctionId, req.merchantId(), req.shipTo(), req.buyerCard() == null ? null : req.buyerCard().ref());
         if (e != null) return Response.ok(e).build();
         return exchange.isOpen(auctionId) || exchange.result(auctionId) != null
                 ? Response.status(409).entity(Map.of("error", "auction has no award yet")).build()

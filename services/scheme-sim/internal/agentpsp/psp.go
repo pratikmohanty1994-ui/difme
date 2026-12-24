@@ -110,6 +110,7 @@ type PSP struct {
 	cards      map[string]*Card    // ref
 	mand       map[string]*Mandate // id
 	creds      map[string]*Credential
+	refs       map[string]*reference     // agent | mandate | the agent's reference
 	agents     map[string]*agent         // id
 	keys       map[string]string         // sha256(api key) -> agent id
 	ctl        map[string]*Controls      // cardholder -> owner controls
@@ -140,7 +141,7 @@ func New(cfg Config) *PSP {
 		cfg.Notify = func(c, t, u string) { log.Printf("agent-psp: cardholder %s: %s %s", c, t, u) }
 	}
 	return &PSP{cfg: cfg, http: &http.Client{Timeout: 20 * time.Second}, cards: map[string]*Card{}, mand: map[string]*Mandate{},
-		creds: map[string]*Credential{}, agents: map[string]*agent{}, keys: map[string]string{}, ctl: map[string]*Controls{},
+		creds: map[string]*Credential{}, refs: map[string]*reference{}, agents: map[string]*agent{}, keys: map[string]string{}, ctl: map[string]*Controls{},
 		approvals: map[string]*approval{}, changes: map[string]*change{}, events: map[string][]NetworkEvent{}, seen: map[string]bool{}, debits: map[string]*Debit{}, enrolments: map[string]*Enrolment{}}
 }
 
@@ -667,11 +668,52 @@ type CredentialRequest struct {
 	ApprovalID  string `json:"approvalId,omitempty"` // the cardholder's approval of this purchase, when one was asked for
 	Machine     bool   `json:"-"`                    // a machine-to-machine charge (MPP): agentTransactionType MACHINE
 	DebitID     string `json:"debitId,omitempty"`    // a pre-notified debit (RBI rules, rbi.go)
+	Reference   string `json:"reference,omitempty"`  // the agent's own id for this purchase: asked again with it, the same credential
 }
 
 // RequestCredential asks the network for one credential for this purchase. It comes back encrypted to the PSP and
 // signed by the network; the PSP opens it (security module) and checks the signature before the agent gets it.
+//
+// With a Reference, an agent that never saw the answer asks again and gets the credential already issued for that
+// purchase, so a retry neither takes the mandate's limit twice nor leaves a second credential about.
 func (p *PSP) RequestCredential(agentID, mandateID string, q CredentialRequest) (*Credential, error) {
+	if q.Reference == "" {
+		return p.issueCredential(agentID, mandateID, q)
+	}
+	if len(q.Reference) > 64 {
+		return nil, fmt.Errorf("%w: reference is at most 64 characters", ErrInvalidInput)
+	}
+	key := agentID + "|" + mandateID + "|" + q.Reference
+	p.mu.Lock()
+	r := p.refs[key]
+	if r == nil {
+		r = &reference{}
+		p.refs[key] = r
+	}
+	p.mu.Unlock()
+	r.mu.Lock() // one request per purchase at a time
+	defer r.mu.Unlock()
+	if r.issued == nil {
+		c, err := p.issueCredential(agentID, mandateID, q)
+		if err != nil {
+			return nil, err
+		}
+		r.issued = c
+		return c, nil
+	}
+	if amount, ok := minor(q.Amount); !ok || amount != r.issued.AmountMinor || !strings.EqualFold(q.Merchant, r.issued.Merchant) || q.MerchantID != r.issued.MerchantID {
+		return nil, fmt.Errorf("%w: reference was used for another purchase", ErrInvalidInput)
+	}
+	return r.issued, nil
+}
+
+// reference is one purchase an agent named itself: its credential, once issued.
+type reference struct {
+	mu     sync.Mutex
+	issued *Credential
+}
+
+func (p *PSP) issueCredential(agentID, mandateID string, q CredentialRequest) (*Credential, error) {
 	m, err := p.Mandate(agentID, mandateID)
 	if err != nil {
 		return nil, err

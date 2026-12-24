@@ -282,7 +282,7 @@ paths:
       summary: Carry out the award over the rails (ADR-018) — escrow hold of B, silent failover with FR-15 slashing, principal release; once per auction
       security: [{ oauth2: [exchange:write] }]
       parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/AuctionId" }]
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [merchantId], properties: { merchantId: { type: string, minLength: 1 } } } } } }
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ExecuteAward" } } } }
       responses:
         "200": { description: Execution outcome (repeat calls return the first outcome), content: { application/json: { schema: { $ref: "#/components/schemas/Execution" } } } }
         "400": { $ref: "#/components/responses/ExchangeError" }
@@ -963,6 +963,35 @@ components:
             collateralMinor: { type: integer, format: int64 }
             tier: { type: string, enum: [COLD_START, ESTABLISHED, ENTERPRISE], description: "the winner's tier from its delivery history (FR-14 φ)" }
             split: { type: object, description: "Conservation identity: A = P − d·P; B = A + Y + F; buyer saves P − B", additionalProperties: { type: integer, format: int64 } }
+    ExecuteAward:
+      type: object
+      required: [merchantId]
+      properties:
+        merchantId: { type: string, minLength: 1 }
+        shipTo:
+          type: object
+          description: The shopper's delivery address, passed only to the partner's agent that buys
+          required: [recipient, addressLine, city, postalCode, country]
+          properties:
+            recipient: { type: string }
+            addressLine: { type: array, items: { type: string }, minItems: 1 }
+            city: { type: string }
+            postalCode: { type: string }
+            country: { type: string, pattern: "^[A-Z]{2}$" }
+            phone: { type: string }
+        buyerCard:
+          type: object
+          description: >-
+            A single-use network credential (a network token, never a card number, and its one-time cryptogram) that the
+            shopper's agent PSP issued for this purchase under the mandate the shopper approved on the card. The amount
+            is held with it. Not kept. Without it the hold is on the buyer's card the rails are set up with.
+          required: [token, expMonth, expYear, cryptogram]
+          properties:
+            token: { type: string, pattern: "^[0-9]{12,19}$" }
+            expMonth: { type: string, pattern: "^(0[1-9]|1[0-2])$" }
+            expYear: { type: string, pattern: "^20[0-9]{2}$" }
+            cryptogram: { type: string, minLength: 4, maxLength: 128 }
+            eci: { type: string, pattern: "^[0-9]{2}$" }
     Execution:
       type: object
       properties:

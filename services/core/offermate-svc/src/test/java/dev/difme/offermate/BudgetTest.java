@@ -102,9 +102,57 @@ class BudgetTest {
         assertEquals("Bengaluru", order.path("deliverTo").path("city").asText());
         assertTrue(told(b.s, "inside your budget"));
 
+        // the money is held on the card its holder approved the budget with, for this purchase's amount
+        ObjectNode held = world.holdCredentials.get(oid);
+        assertEquals(b.cardMandate, held.path("mandateId").asText());
+        assertEquals(6_749_903L, held.path("amountMinor").asLong());
+        JsonNode sent = world.executions.values().iterator().next().path("buyerCard");
+        assertEquals(held.path("cryptogram").asText(), sent.path("cryptogram").asText());
+        assertEquals("APPROVED", world.confirmed.get(held.path("credentialRef").asText()));
+
         runs.carry(b.s.sub, id);
         assertEquals(1, s(b, "/orders").size(), "carried again: nothing more is bought");
         assertEquals(6_749_903L, world.spent.get(b.allowance));
+    }
+
+    /** An order on the exchange, inside the budget, reserved and waiting for the worker to buy it. */
+    private String exchangeOrder(Set b) throws Exception {
+        JsonNode run = asked(b, "p1");
+        runs.carry(b.s.sub, run.path("id").asText());
+        return s(b, "/runs/" + run.path("id").asText()).path("orderId").asText();
+    }
+
+    @Test
+    void aPurchaseNobodyCouldMakeGivesTheCardsBudgetBack() throws Exception {
+        Set b = budget(PER_ORDER, 100_000, true);
+        String oid = exchangeOrder(b);
+        world.fulfilled = false;
+        orders.carry(oid);
+        assertEquals("FAILED", s(b, "/orders/" + oid).path("state").asText());
+        assertEquals("CANCELLED", world.confirmed.get(world.holdCredentials.get(oid).path("credentialRef").asText()));
+        assertEquals("ACTIVE", world.cardMandates.get(b.cardMandate).path("status").asText());
+    }
+
+    @Test
+    void theHoldWaitsForTheCardWhenItsPaymentServiceAsksAgain() throws Exception {
+        Set b = budget(PER_ORDER, 100_000, true);
+        String oid = exchangeOrder(b);
+        world.pspDown = true;
+        orders.carry(oid);
+        assertEquals("BUYING", s(b, "/orders/" + oid).path("state").asText(), "asked again later");
+        assertTrue(world.executions.isEmpty(), "nothing is bought before the hold can be placed");
+        world.pspDown = false;
+        world.pspAsksPurchaseApproval = true;
+        orders.carry(oid);
+        JsonNode order = s(b, "/orders/" + oid);
+        assertEquals("CARD_APPROVAL", order.path("state").asText(), order.toString());
+        orders.carry(oid);
+        assertTrue(world.executions.isEmpty(), "it waits for the card's passkey");
+        String url = order.path("cardApproval").path("url").asText();
+        world.purchaseApprovals.put(url.substring(url.lastIndexOf('/') + 1), "APPROVED");
+        orders.carry(oid);
+        assertEquals("PLACED", s(b, "/orders/" + oid).path("state").asText());
+        assertEquals(1, world.executions.size());
     }
 
     @Test

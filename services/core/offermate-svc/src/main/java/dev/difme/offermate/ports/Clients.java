@@ -245,6 +245,15 @@ public final class Clients {
                 if (approvalId != null) b.put("approvalId", approvalId);
                 return call("POST", "/v1/mandates/" + m + "/ucp-credential", b, 200, 202);
             }
+            @Override public JsonNode credential(String m, String merchant, String merchantId, long amountMinor, String reference, String approvalId) {
+                ObjectNode b = Jose.JSON.createObjectNode().put("merchant", merchant).put("merchantId", merchantId)
+                        .put("amount", java.math.BigDecimal.valueOf(amountMinor, 2).toPlainString()).put("channel", "api").put("reference", reference);
+                if (approvalId != null) b.put("approvalId", approvalId);
+                return call("POST", "/v1/mandates/" + m + "/credentials", b, 200, 202);
+            }
+            @Override public void confirm(String ref, String status) {
+                call("POST", "/v1/credentials/" + ref + "/confirmation", Jose.JSON.createObjectNode().put("status", status), 200);
+            }
         };
     }
 

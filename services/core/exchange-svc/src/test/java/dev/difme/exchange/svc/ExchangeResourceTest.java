@@ -148,7 +148,14 @@ class ExchangeResourceTest {
             expect(place(id, bid(62, 400_000, 95, 5_000, 6_000_000)), 202, null);
             long deadline = System.currentTimeMillis() + 10_000;
             while (System.currentTimeMillis() < deadline && given().get(path).jsonPath().get("award") == null) Thread.sleep(20);
-            given().contentType(ContentType.JSON).body("{\"merchantId\": \"m-8\"}").post(path + "/execute").then().statusCode(200);
+            // the credential the shopper's agent brings for the hold is checked first, and is what the hold is placed with
+            for (String bad : new String[] {"\"token\": \"x\"", "\"token\": \"4895370000000001\", \"expMonth\": \"13\"", "\"token\": \"4895370000000001\", \"expMonth\": \"12\", \"expYear\": \"2030\""}) {
+                given().contentType(ContentType.JSON).body("{\"merchantId\": \"m-8\", \"buyerCard\": {" + bad + "}}").post(path + "/execute").then().statusCode(400);
+            }
+            given().contentType(ContentType.JSON).body("{\"merchantId\": \"m-8\", \"buyerCard\": {\"token\": \"4895370000000001\", \"expMonth\": \"12\","
+                    + " \"expYear\": \"2030\", \"cryptogram\": \"TAVV:AAEC\", \"eci\": \"07\"}}").post(path + "/execute").then().statusCode(200)
+                    .body("fulfilled", equalTo(true)).body(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("489537")));
+            org.junit.jupiter.api.Assertions.assertTrue(exchange.rails().buyerCard.steps().contains("preauth " + Exchange.cardHoldId(id) + " with a credential"));
             long now = System.currentTimeMillis();
             given().post(path + "/sim/delivery").then().statusCode(200);
             given().contentType(ContentType.JSON).body(good).post(path + "/returns/dispute").then().statusCode(409);          // nothing to dispute

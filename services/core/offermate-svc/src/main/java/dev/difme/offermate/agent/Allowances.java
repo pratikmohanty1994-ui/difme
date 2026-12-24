@@ -123,7 +123,7 @@ public final class Allowances {
         ObjectNode q = Jose.JSON.createObjectNode().put("cardholderId", people.cardholder(sub)).put("cardRef", b.cardRef())
                 .put("description", "Your OfferMate budget: up to " + Pricing.rupees(a.perOrder()) + " an order")
                 .put("limit", Orders.major(cap(a))).put("currency", "INR").put("validDays", days).put("autonomous", true);
-        ArrayNode merchants = q.putArray("merchants").add("OfferMate");
+        ArrayNode merchants = q.putArray("merchants").add(Orders.HOLDS_AS);
         x.catalogue().get().stores().stream().filter(s -> s.ucp() != null).limit(MAX_STORES).forEach(s -> merchants.add(s.name()));
         JsonNode m = x.cardAgent().requestMandate(q);
         String id = m.path("mandateId").asText(""), url = m.path("consentUrl").asText("");

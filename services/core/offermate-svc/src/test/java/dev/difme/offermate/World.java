@@ -63,6 +63,9 @@ public class World {
     public final Map<String, ObjectNode> cardMandates = new HashMap<>();
     /** Purchase approvals the PSP asked of cardholders: id -> status. */
     public final Map<String, String> purchaseApprovals = new HashMap<>();
+    /** The agent PSP's credentials for exchange holds, by the order they were asked for; and how each payment ended. */
+    public final Map<String, ObjectNode> holdCredentials = new HashMap<>();
+    public final Map<String, String> confirmed = new HashMap<>();
     /** The UCP store: checkout bodies by idempotency key, completes by key, and the orders it took. */
     public final Map<String, ObjectNode> checkouts = new HashMap<>();
     public final Map<String, ObjectNode> completes = new HashMap<>();
@@ -113,6 +116,8 @@ public class World {
             enrolments.clear();                                 // page ids stay unique: the sequence is kept
             cardMandates.clear();
             purchaseApprovals.clear();
+            holdCredentials.clear();
+            confirmed.clear();
             checkouts.clear();
             completes.clear();
             storeOrders.clear();
@@ -225,6 +230,31 @@ public class World {
                 r.putObject("credential").put("type", "network_token").put("token", "4895370000000001").put("exp_month", "12").put("exp_year", "2030")
                         .put("cryptogram", "TAVV:x").put("eci", "07").put("reference", r.path("credentialRef").asText()).put("issuer_bin", bin);
                 return r;
+            }
+
+            @Override public synchronized JsonNode credential(String id, String merchant, String merchantId, long amountMinor, String reference, String approvalId) {
+                if (pspDown) throw new Ports.Unavailable("agent PSP: HTTP 503");
+                ObjectNode had = holdCredentials.get(reference);
+                if (had != null) return had.deepCopy();
+                ObjectNode m = cardMandates.get(id);
+                if (m == null || !"ACTIVE".equals(m.path("status").asText())) throw new Ports.Refused(409, Jose.JSON.createObjectNode().put("error", "wrong state"));
+                if (!sells(m, merchant)) throw new Ports.Refused(403, Jose.JSON.createObjectNode().put("code", "merchant_not_in_mandate"));
+                if (pspAsksPurchaseApproval && !"APPROVED".equals(purchaseApprovals.get(approvalId == null ? "" : approvalId))) {
+                    String a = approvalId != null ? approvalId : "apr_" + (++seq);
+                    purchaseApprovals.putIfAbsent(a, "PENDING");
+                    return Jose.JSON.createObjectNode().put("status", "APPROVAL_REQUIRED").put("approvalId", a)
+                            .put("approvalUrl", "https://agent-psp.difme.local/consent/purchase/" + a);
+                }
+                ObjectNode c = Jose.JSON.createObjectNode().put("credentialRef", "crd_" + (++seq)).put("token", "4895370000000001").put("tokenExpirationMonth", "12")
+                        .put("tokenExpirationYear", "2030").put("cryptogram", "TAVV:" + seq).put("eci", "07").put("mandateId", id).put("merchantId", merchantId)
+                        .put("amountMinor", amountMinor);
+                holdCredentials.put(reference, c);
+                return c.deepCopy();
+            }
+
+            @Override public synchronized void confirm(String ref, String status) {
+                if (pspDown) throw new Ports.Unavailable("agent PSP: HTTP 503");
+                confirmed.put(ref, status);
             }
         };
     }
