@@ -38,6 +38,12 @@ final class Walk: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 30), "no field to write in")
         field.tap()
         field.typeText(text)
+        // the keyboard can cover the button that comes next: put it away, as a person would
+        let done = app.toolbars.buttons["Done"].firstMatch
+        if done.exists {
+            done.tap()
+            sleep(1)
+        }
     }
 
     func testTheDemo() {

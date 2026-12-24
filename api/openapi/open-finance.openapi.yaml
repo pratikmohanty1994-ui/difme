@@ -65,6 +65,87 @@ paths:
                 type: object
         '503':
           $ref: '#/components/responses/Problem'
+  /.well-known/oauth-authorization-server/assistant:
+    get:
+      tags:
+      - oauth
+      operationId: assistantMetadata
+      summary: Metadata of the authorization server for assistants without a key (ADR-043)
+      security: []
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema:
+                type: object
+  /of/oauth/assistant/authorize:
+    get:
+      tags:
+      - oauth
+      operationId: assistantAuthorize
+      summary: Send the customer to their bank app to let an assistant shop
+      description: >-
+        OAuth 2.1 for a registered public client, as MCP clients speak it. What the customer is asked for is the budget the
+        assistant was registered with; they confirm every payment. Errors go back only to a registered redirect_uri.
+      security: []
+      parameters:
+      - { name: response_type, in: query, required: true, schema: { const: code } }
+      - { name: client_id, in: query, required: true, schema: { type: string } }
+      - { name: redirect_uri, in: query, required: true, schema: { type: string } }
+      - { name: resource, in: query, required: true, description: The commerce engine's MCP address (RFC 8707), schema: { type: string } }
+      - { name: code_challenge, in: query, required: true, schema: { type: string, pattern: '^[A-Za-z0-9_-]{43}$' } }
+      - { name: code_challenge_method, in: query, required: true, schema: { const: S256 } }
+      - { name: state, in: query, schema: { type: string, maxLength: 500 } }
+      responses:
+        '303':
+          description: To the bank app, or back to the assistant with an error
+        '400':
+          $ref: '#/components/responses/OAuthError'
+        '401':
+          $ref: '#/components/responses/OAuthError'
+  /of/oauth/assistant/token:
+    post:
+      tags:
+      - oauth
+      operationId: assistantToken
+      summary: Exchange a code or refresh token for a bearer token that only the commerce engine takes
+      description: A refresh token works once; used again, everything that came of it ends.
+      security: []
+      parameters:
+      - { name: Idempotency-Key, in: header, required: false, description: "Accepted and not used: a code and a refresh token work once", schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required: [client_id, grant_type, resource]
+              properties:
+                client_id: { type: string }
+                grant_type: { enum: [authorization_code, refresh_token] }
+                resource: { type: string }
+                code: { type: string }
+                redirect_uri: { type: string }
+                code_verifier: { type: string, pattern: '^[A-Za-z0-9._~-]{43,128}$' }
+                refresh_token: { type: string }
+      responses:
+        '200':
+          description: Tokens
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [access_token, token_type, expires_in, refresh_token]
+                properties:
+                  access_token: { type: string }
+                  token_type: { const: Bearer }
+                  expires_in: { type: integer }
+                  refresh_token: { type: string }
+        '400':
+          $ref: '#/components/responses/OAuthError'
+        '401':
+          $ref: '#/components/responses/OAuthError'
   /of/oauth/par:
     post:
       tags:

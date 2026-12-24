@@ -1,6 +1,7 @@
 package commerce
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -44,9 +45,21 @@ func read(w http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 
+// SignIn is where assistants that cannot sign send their customer. Resource is this server's /mcp as they know it.
+type SignIn struct{ Resource, Issuer string }
+
+const metadata = "/.well-known/oauth-protected-resource"
+
 // Handler serves agents (/mcp) and sellers (/v1/seller). Origins are the web pages allowed to call /mcp from a browser.
-func (e *Engine) Handler(v *webbotauth.Verifier, origins []string) http.Handler {
+func (e *Engine) Handler(v *webbotauth.Verifier, origins []string, in SignIn) http.Handler {
 	mux := http.NewServeMux()
+	challenge := ""
+	if e.as != nil {
+		challenge = `Bearer resource_metadata="` + strings.TrimSuffix(in.Resource, "/mcp") + metadata + `/mcp"`
+		mux.HandleFunc("GET "+metadata+"/mcp", func(w http.ResponseWriter, _ *http.Request) { // RFC 9728
+			reply(w, 200, map[string]any{"resource": in.Resource, "authorization_servers": []string{in.Issuer}, "bearer_methods_supported": []string{"header"}})
+		})
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		if err := e.st.db.Ping(r.Context()); err != nil {
 			fail(w, err)
@@ -66,8 +79,18 @@ func (e *Engine) Handler(v *webbotauth.Verifier, origins []string) http.Handler 
 		}
 		if !signed {
 			agent = ""
+			if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok && e.as != nil {
+				if agent, err = e.as.Session(r.Context(), token); errors.Is(err, errNotSignedIn) {
+					w.Header().Set("WWW-Authenticate", challenge+`, error="invalid_token"`)
+				}
+				if err != nil {
+					fail(w, err)
+					return
+				}
+				r = r.WithContext(context.WithValue(r.Context(), bearerKey{}, token))
+			}
 		}
-		e.mcp(w, r, agent)
+		e.mcp(w, r, agent, challenge)
 	})
 	mux.HandleFunc("/mcp", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Allow", "POST")

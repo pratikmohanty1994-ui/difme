@@ -724,7 +724,7 @@ func (w *world) serve() (call func(signed bool, method string, params any) map[s
 	v := &webbotauth.Verifier{Keys: func(k string) (webbotauth.Key, bool) {
 		return webbotauth.Key{AgentID: "bot", Status: "ACTIVE", Pub: pub}, k == webbotauth.Thumbprint(pub)
 	}}
-	s := httptest.NewServer(w.e.Handler(v, []string{"https://assistant.example"}))
+	s := httptest.NewServer(w.e.Handler(v, []string{"https://assistant.example"}, SignIn{}))
 	w.t.Cleanup(s.Close)
 	do := func(r *http.Request) (int, map[string]any) {
 		x, err := http.DefaultClient.Do(r)
@@ -868,4 +868,166 @@ func TestFeeds(t *testing.T) {
 	}
 	_, err = w.e.Quote(ctx, "bot", []Item{{"books", "a-1", 1}})
 	want(t, err, "too_many_quotes")
+}
+
+// ---- assistants, which cannot sign ----
+
+// gateway is the open-finance gateway's internal side over the real rail: one customer, token "tok".
+type gateway struct {
+	w     *world
+	lose  bool // the payment is made and the answer is lost
+	asked map[string]string
+}
+
+func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	var b struct {
+		Token, Payee, Currency string
+		Amount                 int64 `json:"amount_minor"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&b)
+	who := "assistant:" + strings.Repeat("a", 32)
+	switch {
+	case r.Method == "GET":
+		p := strings.Split(r.URL.Path, "/")
+		if id := g.asked[p[len(p)-1]]; id != "" && p[len(p)-2] == who {
+			reply(w, 200, map[string]any{"mandate_id": "mandate-01", "payment_id": id})
+			return
+		}
+		reply(w, 404, map[string]any{})
+	case b.Token != "tok":
+		reply(w, 401, map[string]any{"error": "invalid_token"})
+	case strings.HasSuffix(r.URL.Path, "/session"):
+		reply(w, 200, map[string]any{"session": who})
+	case b.Amount > 6000:
+		reply(w, 422, map[string]any{"limit": "per_payment"})
+	default:
+		if g.asked[b.Payee] == "" {
+			id := fmt.Sprintf("payment-as-%d", len(g.asked))
+			g.w.payOnRail("mandate-01", id, b.Payee, b.Amount)
+			g.asked[b.Payee] = id
+		}
+		if g.lose {
+			reply(w, 503, map[string]any{})
+			return
+		}
+		reply(w, 202, map[string]any{"mandate_id": "mandate-01", "payment_id": g.asked[b.Payee], "state": "HELD"})
+	}
+}
+
+func TestAnAssistantShopsForACustomerWhoSignedIn(t *testing.T) {
+	w := setup(t)
+	g := &gateway{w: w, asked: map[string]string{}}
+	gs := httptest.NewServer(g)
+	defer gs.Close()
+	w.e.as = &AssistantGateway{URL: gs.URL}
+	srv := httptest.NewServer(w.e.Handler(&webbotauth.Verifier{}, nil, SignIn{Resource: "https://shop.example/mcp", Issuer: "https://bank.example/assistant"}))
+	defer srv.Close()
+	call := func(token, name string, a any) (int, string, map[string]any) {
+		b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": name, "arguments": a}})
+		q, _ := http.NewRequest("POST", srv.URL+"/mcp", bytes.NewReader(b))
+		if token != "" {
+			q.Header.Set("Authorization", "Bearer "+token)
+		}
+		r, err := http.DefaultClient.Do(q)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Body.Close()
+		var m struct {
+			Result struct {
+				Content map[string]any `json:"structuredContent"`
+			}
+		}
+		_ = json.NewDecoder(r.Body).Decode(&m)
+		return r.StatusCode, r.Header.Get("WWW-Authenticate"), m.Result.Content
+	}
+	items := func(l ...Item) map[string]any { return map[string]any{"items": l} }
+	if s, _, _ := call("", "catalog_search", map[string]any{}); s != 200 {
+		t.Errorf("searching needs no sign-in: %d", s)
+	}
+	for _, token := range []string{"", "stolen"} {
+		if s, h, _ := call(token, "basket_quote", items(both...)); s != 401 || !strings.Contains(h, `resource_metadata="https://shop.example/.well-known/oauth-protected-resource/mcp"`) {
+			t.Errorf("%q: %d %s", token, s, h)
+		}
+	}
+	quote := func(l ...Item) string {
+		t.Helper()
+		s, _, b := call("tok", "basket_quote", items(l...))
+		if s != 200 || b["basket_id"] == nil {
+			t.Fatalf("%d %v", s, b)
+		}
+		return b["basket_id"].(string)
+	}
+	place := func(id string) map[string]any {
+		_, _, b := call("tok", "basket_place", map[string]any{"basket_id": id, "payment": map[string]any{"method": "account"}, "ship_to": home})
+		return b
+	}
+	state := func(id string) string {
+		_, _, b := call("tok", "order_status", map[string]any{"basket_id": id})
+		return fmt.Sprint(b["state"])
+	}
+	decide := func(id string, yes bool) {
+		t.Helper()
+		if _, err := w.rail.Decide("mandate-01", g.asked["basket:"+id], yes); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	id := quote(both...)
+	for range 2 {
+		if b := place(id); b["error"] != "payment_waiting" {
+			t.Fatalf("%v", b)
+		}
+	}
+	w.e.Sweep(ctx)
+	if s := state(id); s != Quoted {
+		t.Errorf("before the customer answered: %s", s)
+	}
+	decide(id, true)
+	w.e.Sweep(ctx) // the assistant never came back
+	if s := state(id); s != Placed || place(id)["state"] != Placed || len(g.asked) != 1 {
+		t.Errorf("%s, %d payments", s, len(g.asked))
+	}
+	if l, err := w.e.SellerOrders(ctx, "shoes", Paid); err != nil || len(l) != 1 || l[0].ShipTo.City != "Pune" {
+		t.Errorf("%+v %v", l, err)
+	}
+
+	no := quote(Item{"shoes", "a-1", 1})
+	place(no)
+	decide(no, false)
+	if b := place(no); b["error"] != "payment_refused" {
+		t.Errorf("%v", b)
+	}
+
+	lost := quote(Item{"shoes", "a-1", 1})
+	g.lose = true
+	if b := place(lost); b["error"] != "unavailable" {
+		t.Errorf("%v", b)
+	}
+	decide(lost, true)
+	w.e.Sweep(ctx)
+	if s := state(lost); s != Placed {
+		t.Errorf("a lost answer: %s", s)
+	}
+
+	late := quote(Item{"shoes", "a-1", 1})
+	place(late)
+	w.pass(quoteFor)
+	w.e.Sweep(ctx)
+	if s := state(late); s != Expired {
+		t.Errorf("%s", s)
+	}
+	decide(late, true)
+	w.e.Sweep(ctx)
+	if s := state(late); s != Returned || w.refundedOnRail("mandate-01", g.asked["basket:"+late]) != 1001 {
+		t.Errorf("confirmed after the quote ended: %s", s)
+	}
+	g.lose = false
+	if b := place(quote(Item{"books", "a-1", 3})); b["error"] != "over_budget" {
+		t.Errorf("%v", b)
+	}
+	if b := w.quote(Item{"shoes", "a-1", 1}); place(b.ID)["error"] != "not_found" {
+		t.Error("an assistant placed another agent's basket")
+	}
+	w.ledger()
 }

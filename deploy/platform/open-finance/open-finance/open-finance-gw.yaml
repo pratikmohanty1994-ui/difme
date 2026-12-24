@@ -15,6 +15,7 @@ data:
   BANK_URL: http://rails-worker.rails.svc:8091
   RAIL_URL: http://upi-sim.open-finance.svc:8080
   ISSUER: https://openfinance.difme.local
+  ASSISTANT_RESOURCE: https://commerce.difme.local/mcp
   APPROVAL_URL: dev.difme.bank:/permissions/approve
 ---
 apiVersion: apps/v1
@@ -45,13 +46,27 @@ spec:
 ---
 apiVersion: v1
 kind: Service
-metadata: { name: open-finance-gw }
+metadata: { name: open-finance-gw, labels: { istio.io/use-waypoint: open-finance-waypoint } }
 spec:
   selector: { app: open-finance-gw }
   ports: [{ name: http, port: 8096 }]
 ---
-# ztunnel (L4): only the edge proxies (Envoy Gateway routes to pod addresses, so no waypoint is on this path). Agents are
-# registered (PUT /internal/clients/{id}) by an operator inside the cluster: no route leads there.
+# The commerce engine asks whose an assistant's token is and for a basket's payment (ADR-043), and reaches nothing else.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: open-finance-gw-callers }
+spec:
+  targetRefs: [{ kind: Service, group: "", name: open-finance-gw }]
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/commerce/sa/commerce-engine"] } }]
+      to:
+        - operation: { methods: ["POST"], paths: ["/internal/assistant/session", "/internal/assistant/payments"] }
+        - operation: { methods: ["GET"], paths: ["/internal/assistant/payments/*"] }
+---
+# ztunnel (L4): the edge proxies (Envoy Gateway routes to pod addresses, so no waypoint is on that path) and the waypoint.
+# Agents and assistants are registered (PUT /internal/clients/{id}, /internal/assistants/{id}) by an operator inside the
+# cluster: no route leads there.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata: { name: open-finance-gw-pods }
@@ -59,7 +74,7 @@ spec:
   selector: { matchLabels: { app: open-finance-gw } }
   action: ALLOW
   rules:
-    - from: [{ source: { namespaces: ["ingress-system"] } }]
+    - from: [{ source: { namespaces: ["ingress-system"] } }, { source: { principals: ["difme.local/ns/open-finance/sa/open-finance-waypoint"] } }]
       to: [{ operation: { ports: ["8096"] } }]
 ---
 # hsm-openfinance: the entity's own security module (ADR-026/031). Its key is generated inside it on the first start,

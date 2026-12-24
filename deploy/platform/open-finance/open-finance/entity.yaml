@@ -1,6 +1,6 @@
 # ADR-040: the open-finance entity (the gateway agents reach a customer's bank through, its own security module and the
 # simulated account-to-account rail). Its own waypoint (path rules on the security module) and a network fence: only the
-# edge (agents, institutions, and the customer's bank app), the commerce engine (the rail, ADR-043), the mesh and metrics connect.
+# edge (agents, institutions, and the customer's bank app), the commerce engine (the rail and assistants' payments, ADR-043), the mesh and metrics connect.
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata: { name: open-finance-waypoint, labels: { istio.io/waypoint-for: service } }
@@ -42,6 +42,16 @@ spec:
         - { path: { type: PathPrefix, value: /of/v1/grants }, method: GET }
         - { path: { type: PathPrefix, value: /of/v1/grants }, method: DELETE }
       backendRefs: [{ name: open-finance-gw, port: 8096 }]
+---
+# An assistant's authorization request is anyone's to send and is written down for the customer to open: bounded here.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata: { name: open-finance-agents-limits }
+spec:
+  targetRefs: [{ group: gateway.networking.k8s.io, kind: HTTPRoute, name: open-finance-agents }]
+  rateLimit:
+    type: Local
+    local: { rules: [{ limit: { requests: 100, unit: Second } }] }
 ---
 # Institutions, certifiers and the operators of agents, at the confidential runtime: aa-enclave.difme.local, the audience
 # their requests are signed for. Every POST is a signed request of a registered party (a wrong key, path, time or a repeat

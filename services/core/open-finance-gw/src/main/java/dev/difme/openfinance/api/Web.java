@@ -24,7 +24,7 @@ final class Web {
     /** What the two endpoints that take a form read from it. */
     private static final Set<String> PARAMETERS = Set.of("client_assertion_type", "client_assertion", "client_id", "request_uri", "redirect_uri",
             "code_challenge", "code_challenge_method", "response_type", "state", "authorization_details", "grant_management_action", "grant_id",
-            "grant_type", "code", "code_verifier", "refresh_token");
+            "grant_type", "code", "code_verifier", "refresh_token", "resource");
 
     record Answer(int status, String type, byte[] body, String challenge) {}
 

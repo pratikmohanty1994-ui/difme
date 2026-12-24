@@ -21,7 +21,8 @@ paths:
       summary: One JSON-RPC message of the Model Context Protocol
       description: >-
         Streamable HTTP without session or stream. `catalog_search` and `product_get` are open; every other tool needs
-        the request signed by a registered agent (RFC 9421, Web Bot Auth), body included.
+        the request signed by a registered agent (RFC 9421, Web Bot Auth), body included, or the bearer token a customer
+        gave an assistant: a 401 names the resource metadata, from which an MCP client signs its customer in.
       security: [{}]
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/JsonRpc" } } } }
       responses:

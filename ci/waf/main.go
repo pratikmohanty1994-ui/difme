@@ -83,6 +83,9 @@ func allowed() []request {
 		{name: "token", host: "openfinance", method: "POST", uri: "/of/oauth/token", headers: signed, form: client(url.Values{"grant_type": {"authorization_code"}, "code": {random(32)}, "code_verifier": {random(32)}})},
 		{name: "server metadata", host: "openfinance", method: "GET", uri: "/.well-known/oauth-authorization-server"},
 		{name: "authorize", host: "openfinance", method: "GET", uri: "/of/oauth/authorize?client_id=agent-x&request_uri=urn%3Aietf%3Aparams%3Aoauth%3Arequest_uri%3A" + random(32)},
+		{name: "assistant's sign-in", host: "openfinance", method: "GET", uri: "/of/oauth/assistant/authorize?response_type=code&client_id=chat-assistant&redirect_uri=https%3A%2F%2Fassistant.example%2Fapi%2Fcallback&code_challenge=" + random(32) + "&code_challenge_method=S256&resource=https%3A%2F%2Fcommerce.difme.local%2Fmcp&state=" + random(16)},
+		{name: "assistant's token", host: "openfinance", method: "POST", uri: "/of/oauth/assistant/token", form: url.Values{"grant_type": {"authorization_code"}, "client_id": {"chat-assistant"},
+			"redirect_uri": {"https://assistant.example/api/callback"}, "resource": {"https://commerce.difme.local/mcp"}, "code": {random(32)}, "code_verifier": {random(32)}}},
 		{name: "agent payment", host: "openfinance", method: "POST", uri: "/of/v1/payments", headers: signed, json: `{"mandate_id":"` + id + `","amount_minor":49900,"payee":"basket:` + id + `","category":"groceries"}`},
 		{name: "agent ends its grant", host: "openfinance", method: "DELETE", uri: "/of/v1/grants/" + id, headers: signed},
 		{name: "customer's decision", host: "bank", method: "POST", uri: "/of/v1/customer/approvals/" + id + "/decision", headers: bearer,
@@ -92,6 +95,8 @@ func allowed() []request {
 		{name: "MCP initialize", host: "commerce", method: "POST", uri: "/mcp", json: `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"x","version":"1"}}}`},
 		{name: "MCP search", host: "commerce", method: "POST", uri: "/mcp", headers: signed, json: tool("catalog_search", `{"query":"men's running shoes under 5000 or 6000","limit":5}`)},
 		{name: "MCP basket", host: "commerce", method: "POST", uri: "/mcp", headers: signed, json: tool("basket_place", `{"basket_id":"`+id+`","payment":{"method":"account","mandate_id":"`+id+`","payment_id":"`+id+`"},"ship_to":{`+home+`,"country":"IN","phone":"+919800000000"}}`)},
+		{name: "MCP basket of an assistant", host: "commerce", method: "POST", uri: "/mcp", headers: map[string]string{"Authorization": "Bearer " + random(32)}, json: tool("basket_place", `{"basket_id":"`+id+`","payment":{"method":"account"},"ship_to":{`+home+`,"country":"IN"}}`)},
+		{name: "where assistants sign in", host: "commerce", method: "GET", uri: "/.well-known/oauth-protected-resource/mcp"},
 		{name: "market tool list", host: "market", method: "POST", uri: "/mcp", json: `{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`},
 		{name: "market task offered", host: "market", method: "POST", uri: "/mcp", headers: signed, json: tool("task_open", `{"jws":"`+jws+`"}`)},
 		{name: "market bid over A2A", host: "market", method: "POST", uri: "/a2a/v1", headers: signed, json: `{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"messageId":"` + id + `","role":"ROLE_USER","taskId":"` + id +

@@ -81,7 +81,7 @@ public class OAuthResource {
     private String client(Map<String, String> f) {
         String id = ClientAssertion.verify(Web.param(f, "client_assertion_type"), Web.param(f, "client_assertion"), grants.config().issuer(), Wiring.now(), c -> {
             Store.Client k = store.client(c);
-            return k == null ? null : k.jwk();
+            return k == null || k.assistant() ? null : k.jwk();
         }, store::first);
         String named = Web.param(f, "client_id");
         if (named != null && !named.equals(id)) throw OAuthError.client("client_id is not the authenticated client");
@@ -113,8 +113,15 @@ public class OAuthResource {
     public Response authorize(@QueryParam("client_id") String client, @QueryParam("request_uri") String uri) {
         if (client == null || uri == null || client.length() > 64 || uri.length() > 200)
             return Web.response(Web.run(() -> { throw OAuthError.request("client_id and a pushed request_uri are required"); })).build();
-        return Response.status(303).header("Cache-Control", "no-store").header("Referrer-Policy", "no-referrer").header("Location", approvalUrl
-                + "?client_id=" + URLEncoder.encode(client, StandardCharsets.UTF_8) + "&request_uri=" + URLEncoder.encode(uri, StandardCharsets.UTF_8)).build();
+        return toBank(approvalUrl, client, uri);
+    }
+
+    static Response toBank(String approvalUrl, String client, String uri) {
+        return away(approvalUrl + "?client_id=" + URLEncoder.encode(client, StandardCharsets.UTF_8) + "&request_uri=" + URLEncoder.encode(uri, StandardCharsets.UTF_8));
+    }
+
+    static Response away(String url) {
+        return Response.status(303).header("Cache-Control", "no-store").header("Referrer-Policy", "no-referrer").header("Location", url).build();
     }
 
     @POST
@@ -144,19 +151,23 @@ public class OAuthResource {
         return Web.response(Web.run(() -> {
             JsonNode b = Web.body(body), jwk = b.path("jwk"), redirects = b.path("redirect_uris");
             String name = b.path("name").asText("");
-            if (!id.matches("[a-z0-9][a-z0-9-]{2,63}")) throw OAuthError.request("client id: 3 to 64 of a-z 0-9 -");
-            if (name.isBlank() || name.length() > 80 || name.chars().anyMatch(Character::isISOControl)) throw OAuthError.request("name: 1 to 80 characters");
+            checkNames(id, name, redirects);
             try {
                 Jwk.toKey(jwk);
             } catch (IllegalArgumentException e) {
                 throw OAuthError.request("jwk: " + e.getMessage());
             }
             if (jwk.has("d")) throw OAuthError.request("jwk: a public key only");
-            if (!redirects.isArray() || redirects.isEmpty() || redirects.size() > 5) throw OAuthError.request("redirect_uris: 1 to 5");
-            for (JsonNode r : redirects)
-                if (!r.asText().matches("https://[a-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9._~/-]{0,200}")) throw OAuthError.request("redirect_uris: https, without query or fragment");
-            if (!store.register(new Store.Client(id, name, jwk, redirects), Wiring.now())) throw new OAuthError(409, "invalid_client_metadata", "the id belongs to another key");
+            if (!store.register(new Store.Client(id, name, jwk, redirects, null), Wiring.now())) throw new OAuthError(409, "invalid_client_metadata", "the id belongs to another key");
             return Web.json(200, Jwk.JSON.createObjectNode().put("client_id", id).put("keyid", Jwk.thumbprint(jwk)));
         })).build();
+    }
+
+    static void checkNames(String id, String name, JsonNode redirects) {
+        if (!id.matches("[a-z0-9][a-z0-9-]{2,63}")) throw OAuthError.request("client id: 3 to 64 of a-z 0-9 -");
+        if (name.isBlank() || name.length() > 80 || name.chars().anyMatch(Character::isISOControl)) throw OAuthError.request("name: 1 to 80 characters");
+        if (!redirects.isArray() || redirects.isEmpty() || redirects.size() > 5) throw OAuthError.request("redirect_uris: 1 to 5");
+        for (JsonNode r : redirects)
+            if (!r.asText().matches("https://[a-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9._~/-]{0,200}")) throw OAuthError.request("redirect_uris: https, without query or fragment");
     }
 }

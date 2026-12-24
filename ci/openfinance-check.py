@@ -335,6 +335,63 @@ def buying(agent, customer, http, engine, line):
     check("end: the agent's next call is refused", s == 401, f"{s} {r}")
 
 
+def assisting(customer, http, engine, line):
+    """A chat assistant with no key: the customer signs in for it, it asks, and the customer's word in the bank app buys."""
+    made = sellers(engine, http)
+    if not made:
+        return
+    shoes = list(made[1])[0]
+    aid, back, resource, verifier = "chat-" + secrets.token_hex(5), "https://assistant.example/callback", f"https://{SHOP}/mcp", secrets.token_urlsafe(48)
+    s, r = bank.call("PUT", f"http://127.0.0.1:{GATEWAY}/internal/assistants/{aid}", {"name": "Check assistant", "redirect_uris": [back],
+                     "budget": {"per_payment_minor": 60000, "per_month_minor": 200000, "days": 30, "currency": "INR"}})
+    check("assistant: registered with a budget (operators' side)", s == 200, f"{s} {r}")
+
+    def tool(name, args, token=None):
+        s, h, t = http.b.send("POST", f"https://{SHOP}/mcp", {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}},
+                              {"Authorization": "Bearer " + token} if token else {}, None)
+        return s, json.loads(t).get("result", {}).get("structuredContent", {}) if t.startswith("{") else {}
+
+    items = {"items": [{"seller_id": shoes, "sku": "sku-0", "quantity": 1}]}
+    s, r = tool("basket_quote", items)
+    check("assistant: without a token it is told to sign in", s == 401, f"{s} {r}")
+    s, r = http.send("GET", SHOP, "/.well-known/oauth-protected-resource/mcp")
+    check("assistant: and where", s == 200 and r.get("resource") == resource and r.get("authorization_servers") == [ISSUER + "/assistant"], f"{s} {r}")
+    s, r = http.send("GET", OF, "/.well-known/oauth-authorization-server/assistant")
+    check("assistant: that server's metadata", s == 200 and r.get("issuer") == ISSUER + "/assistant", f"{s} {r}")
+    q = urllib.parse.urlencode({"response_type": "code", "client_id": aid, "redirect_uri": back, "resource": resource, "state": "s1", "code_challenge": b64u(sha(verifier)), "code_challenge_method": "S256"})
+    s, h, _ = http.b.send("GET", f"https://{OF}/of/oauth/assistant/authorize?{q}", None, None, None)
+    asked = urllib.parse.parse_qs(urllib.parse.urlsplit({k.lower(): v for k, v in dict(h).items()}.get("location", "")).query)
+    if not check("assistant: the browser goes to the bank app", s == 303 and "request_uri" in asked, f"{s} {asked}"):
+        return
+    s, a = customer.post("/of/v1/customer/approvals", {"client_id": aid, "request_uri": asked["request_uri"][0]})
+    st = a.get("statement") or {}
+    s, r = customer.confirm(f"/of/v1/customer/approvals/{st.get('approval_id')}/decision", "grant", st.get("approval_id"), a.get("digest"))
+    q = urllib.parse.parse_qs(urllib.parse.urlsplit(r.get("redirect", "")).query)
+    if not check("assistant: the customer lets it shop", s == 200 and "code" in q, f"{s} {r}"):
+        return
+    s, t = http.send("POST", OF, "/of/oauth/assistant/token", form={"grant_type": "authorization_code", "client_id": aid, "resource": resource, "code": q["code"][0], "redirect_uri": back, "code_verifier": verifier})
+    token = t.get("access_token", "")
+    check("assistant: a bearer token for the shop", s == 200 and t.get("token_type") == "Bearer", s)
+    s, r = http.send("GET", OF, "/of/v1/mandates", headers={"Authorization": "Bearer " + token})
+    check("assistant: which opens nothing at the bank", s == 401, f"{s} {r}")
+    s, b = tool("basket_quote", items, token)
+    place = {"basket_id": b.get("basket_id"), "payment": {"method": "account"}, "ship_to": {"recipient": "A. D'Souza", "address_line": line, "city": "Bengaluru", "postal_code": "560001", "country": "IN"}}
+    s, r = tool("basket_place", place, token)
+    if not check("assistant: the payment waits for the customer", r.get("error") == "payment_waiting", f"{s} {r}"):
+        return
+    s, r = customer.get("/of/v1/customer/holds")
+    hold = next((x for x in r.get("holds", []) if b["basket_id"] in json.dumps(x)), {})
+    st = hold.get("statement") or {}
+    s, r = customer.confirm(f"/of/v1/customer/holds/{st.get('hold_id')}/decision", hold.get("action"), st.get("hold_id"), hold.get("digest"))
+    check("assistant: the customer confirms it in the bank app", s == 200 and r.get("state") == "SETTLED", f"{s} {r}")
+    for _ in range(12):   # the engine looks every 15 s
+        s, r = tool("order_status", {"basket_id": b["basket_id"]}, token)
+        if r.get("state") == "PLACED":
+            break
+        time.sleep(5)
+    check("assistant: the order is placed without it asking again", r.get("state") == "PLACED", f"{s} {r}")
+
+
 def main():
     esvc = edge.kubectl("-n", "ingress-system", "get", "svc", "-l", "gateway.envoyproxy.io/owning-gateway-name=difme-edge", "-o", "name").split("\n")[0]
     if not check("the edge proxy is there", bool(esvc)):
@@ -367,6 +424,7 @@ def main():
         agent.register(f"http://127.0.0.1:{GATEWAY}", f"http://127.0.0.1:{NETWORK}")
         reading(agent, customer, http)
         buying(agent, customer, http, f"http://127.0.0.1:{ENGINE}", line)
+        assisting(customer, http, f"http://127.0.0.1:{ENGINE}", line)
         s, _ = http.send("POST", OF, "/aa/v1/consents", {})
         out = [http.send(m, LENDERS, p, "eyJ.a.b", {"Content-Type": "application/jose"})[0] for m, p in
                (("PUT", "/internal/parties/intruder"), ("POST", "/aa/v1/consents"), ("POST", "/aa/v1/consents/x/data"), ("POST", "/aa/v1/runs/x/end"))]

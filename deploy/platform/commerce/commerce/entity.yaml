@@ -18,7 +18,8 @@ spec:
             - { key: "k8s:io.cilium.k8s.namespace.labels.difme/workload-type", operator: Exists }
             - { key: "k8s:io.kubernetes.pod.namespace", operator: NotIn, values: [commerce, ingress-system, observability, istio-system] }
 ---
-# commerce.difme.local: agents (/mcp, signed by a registered agent for anything that touches a basket) and sellers
+# commerce.difme.local: agents (/mcp; anything that touches a basket is signed by a registered agent, or carries the token a
+# customer gave an assistant) and sellers
 # (/v1/seller, their own token). Sellers are registered on the operators' port, which no route leads to.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
@@ -29,5 +30,6 @@ spec:
   rules:
     - matches:
         - { path: { type: Exact, value: /mcp } }
+        - { path: { type: Exact, value: /.well-known/oauth-protected-resource/mcp }, method: GET }   # where assistants sign in
         - { path: { type: PathPrefix, value: /v1/seller } }
       backendRefs: [{ name: commerce-engine, port: 8080 }]

@@ -136,6 +136,25 @@ public final class Actions {
         return payment(i);
     }
 
+    /** An assistant's payment for one basket at the commerce engine; the basket's payee is its key, so a basket is paid once. */
+    public Done payBasket(Store.Grant g, String payee, long amount, String currency) {
+        if (!payee.matches("basket:[A-Za-z0-9_-]{8,64}")) throw OAuthError.request("payee: basket:<id>");
+        List<String> m = store.mandates(g.id());
+        if (m.isEmpty()) throw new Ports.Refused(409, "the permission has no live mandate");
+        if (!g.details().path(0).path("currency").asText().equals(currency)) throw new Ports.Refused(422, "the permission is in another currency");
+        return pay(g, payee, Grants.ASSISTANT, Jwk.JSON.createObjectNode().put("mandate_id", m.get(0)).put("amount_minor", amount).put("payee", payee).put("category", "shopping"));
+    }
+
+    /** The payment an assistant's session asked for under a basket's payee; the engine looks here when an answer was lost. */
+    public ObjectNode basketPayment(String session, String payee) {
+        record Asked(String grant, String ref, String mandate) {}
+        List<Asked> l = store.db.tx(c -> Store.all(c, r -> new Asked(r.getString(1), r.getString(2), r.getString(3)), "SELECT grant_id, ref, mandate FROM of_idem WHERE idem_key = ?", payee));
+        for (Asked a : l)
+            if (a.mandate() != null && Grants.session(store.grant(a.grant())).equals(session))
+                return Jwk.JSON.createObjectNode().put("mandate_id", a.mandate()).put("payment_id", a.ref());
+        throw new Ports.Refused(404, "no payment for this basket");
+    }
+
     private static String outcome(A2AMandateRail.Instruction i) { return i.outcome() + (i.limit() == null ? "" : ":" + i.limit()); }
 
     private static Done payment(A2AMandateRail.Instruction i) {

@@ -39,6 +39,9 @@ var schema = []string{
 	`ALTER TABLE ace_seller ADD COLUMN IF NOT EXISTS payout_ref text NOT NULL DEFAULT ''`,
 	`ALTER TABLE ace_order ADD COLUMN IF NOT EXISTS reported text NOT NULL DEFAULT ''`,
 	`ALTER TABLE ace_order ADD COLUMN IF NOT EXISTS resolved boolean NOT NULL DEFAULT false`,
+	// an assistant's basket whose payment was asked for and is not decided yet
+	`ALTER TABLE ace_basket ADD COLUMN IF NOT EXISTS paying boolean NOT NULL DEFAULT false`,
+	`CREATE INDEX IF NOT EXISTS ace_basket_paying ON ace_basket (since) WHERE paying`,
 	`CREATE TABLE IF NOT EXISTS ace_payout (id text PRIMARY KEY, seller text NOT NULL, payee text NOT NULL, currency text NOT NULL,
 		amount_minor bigint NOT NULL CHECK (amount_minor > 0), state text NOT NULL, since timestamptz NOT NULL)`,
 	`CREATE INDEX IF NOT EXISTS ace_payout_seller ON ace_payout (seller, since)`,

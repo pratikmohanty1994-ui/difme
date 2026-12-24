@@ -30,6 +30,12 @@ public final class Grants {
     static final String URI = "urn:ietf:params:oauth:request_uri:";
     static final String DETAILS = Schemas.BASE + "difme.openfinance.authorization-details.v1.json";
     static final long DAY = 86400;
+    /**
+     * Stands where an agent's DPoP thumbprint would (and can never be one) for an assistant: a public client that can keep
+     * no key. Its tokens are bearer tokens for the commerce engine alone, its refresh tokens work once, and its grants hold
+     * one payment mandate in which the customer confirms every payment.
+     */
+    public static final String ASSISTANT = "assistant";
 
     /** requestSeconds: how long the customer has to answer (FAPI 2.0: under 600). */
     public record Config(String issuer, long requestSeconds, long codeSeconds, long accessSeconds, long readDays, long serviceDays) {}
@@ -103,12 +109,26 @@ public final class Grants {
                 throw OAuthError.details("a write is never folded into a read grant: ask with grant_management_action=replace, for the customer to approve on its own");
             if (a.equals("merge") && g.details().size() + details.size() > 8) throw OAuthError.details("a grant holds at most 8 details");
         }
+        if (client.assistant() != jkt.equals(ASSISTANT)) throw OAuthError.client("not a client of this server");
         String id = Ids.uuid7(), uri = URI + id + "." + Ids.secret(32);
         store.db.tx(c -> Store.run(c, """
                 INSERT INTO of_request (id, uri_hash, client_id, redirect_uri, challenge, jkt, client_state, details, action, grant_id, state, exp)
                 VALUES (?,?,?,?,?,?,?,?,?,?,'OPEN',?)""", id, hash(uri), clientId, redirectUri, challenge, jkt, state, details.toString(), a, grantId, t + cfg.requestSeconds()));
         return new Pushed(uri, cfg.requestSeconds());
     }
+
+    /** What an assistant may ask for is not its choice: the budget the operator registered it with, confirmed payment by payment. */
+    public Pushed pushAssistant(String clientId, String redirectUri, String challenge, String method, String responseType, String state) {
+        JsonNode b = store.client(clientId).budget();
+        ArrayNode d = Jwk.JSON.createArrayNode();
+        d.addObject().put("type", "payment_initiation").put("mode", "authorised").put("rail", "recurring").put("payee", "commerce-engine").put("category", "shopping")
+                .put("currency", b.path("currency").asText()).put("per_payment_minor", b.path("per_payment_minor").asLong()).put("per_period_minor", b.path("per_month_minor").asLong())
+                .put("period", "month").put("period_count", 100).put("total_minor", Math.multiplyExact(b.path("per_month_minor").asLong(), 12)).put("not_after", now.getAsLong() + b.path("days").asLong() * DAY);
+        return push(clientId, redirectUri, challenge, method, responseType, state, d.toString(), null, null, ASSISTANT);
+    }
+
+    /** One customer's use of one assistant: the same after a new sign-in, and telling nothing of either. */
+    public static String session(Store.Grant g) { return "assistant:" + hash(g.clientId() + "\n" + g.customer()).substring(0, 32); }
 
     // ------------------------------------------------------------------------------------------- the customer answers
 
@@ -286,8 +306,11 @@ public final class Grants {
 
     private String back(Store.Request q, String answer) {
         String s = q.clientState() == null ? "" : "&state=" + java.net.URLEncoder.encode(q.clientState(), StandardCharsets.UTF_8);
-        return q.redirectUri() + (q.redirectUri().contains("?") ? "&" : "?") + answer + s + "&iss=" + java.net.URLEncoder.encode(cfg.issuer(), StandardCharsets.UTF_8);
+        return q.redirectUri() + (q.redirectUri().contains("?") ? "&" : "?") + answer + s + "&iss=" + java.net.URLEncoder.encode(issuer(q.jkt()), StandardCharsets.UTF_8);
     }
+
+    /** Assistants have an authorization server of their own, with its own metadata: the agents' one allows less. */
+    public String issuer(String jkt) { return cfg.issuer() + (jkt.equals(ASSISTANT) ? "/assistant" : ""); }
 
     // ----------------------------------------------------------------------------------------------------- tokens
 
@@ -322,13 +345,25 @@ public final class Grants {
     public Tokens refresh(String clientId, String refresh, String jkt) {
         long t = now.getAsLong();
         if (refresh == null) throw OAuthError.request("refresh_token is required");
+        // an assistant's refresh token used twice may have been stolen: what came of it is taken back, in a transaction that commits
+        boolean reused = store.db.tx(c -> {
+            Store.Token k = Store.token(c, hash(refresh));
+            if (k == null || !k.kind().equals("spent")) return false;
+            Store.run(c, "DELETE FROM of_token WHERE grant_id = ? AND version = ?", k.grantId(), k.version());
+            return true;
+        });
+        if (reused) throw OAuthError.grant("the refresh token was already used");
         return store.db.tx(c -> {
             Store.Token k = Store.token(c, hash(refresh));
             if (k == null || !k.kind().equals("refresh") || t >= k.exp()) throw OAuthError.grant("no such refresh token");
             Store.Grant g = Store.lockGrant(c, k.grantId());
             if (g == null || !g.clientId().equals(clientId) || !g.live(t) || g.version() != k.version()) throw OAuthError.grant("the grant has ended or changed");
             if (!k.jkt().equals(jkt)) throw OAuthError.grant("the refresh token is bound to another DPoP key");
-            return issue(c, g, jkt, refresh, t);
+            if (!jkt.equals(ASSISTANT)) return issue(c, g, jkt, refresh, t);
+            if (Store.run(c, "UPDATE of_token SET kind = 'spent' WHERE hash = ? AND kind = 'refresh'", hash(refresh)) != 1) throw OAuthError.grant("the refresh token was already used");
+            String next = Ids.secret(32);
+            Store.run(c, "INSERT INTO of_token (hash, kind, grant_id, version, jkt, exp) VALUES (?,'refresh',?,?,?,?)", hash(next), g.id(), g.version(), jkt, g.exp());
+            return issue(c, g, jkt, next, t);
         });
     }
 

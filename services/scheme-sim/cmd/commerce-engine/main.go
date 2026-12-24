@@ -6,6 +6,8 @@
 //	HYPERSWITCH_ADMIN_KEY    makes sellers' merchant accounts and this process's API keys
 //	ACQUIRER_API_KEY         the connector credential at the acquirer; HYPERSWITCH_CONNECTOR its connector_name
 //	A2A_RAIL_URL             the account-to-account rail (upi-sim, simulated); "" offers cards only
+//	ASSISTANT_GATEWAY_URL    the open-finance gateway, where customers sign in for assistants that cannot sign requests; ""
+//	                         takes signed requests only. ASSISTANT_ISSUER its address for them, MCP_RESOURCE this /mcp's
 //	HSM_URL                  security module whose key ace-address seals delivery addresses
 //	AGENT_KEY_DIRECTORY      the registered agents' public keys
 //	MCP_ORIGINS              web origins allowed to call /mcp from a browser, comma separated
@@ -52,6 +54,14 @@ func main() {
 	if u := os.Getenv("A2A_RAIL_URL"); u != "" {
 		cfg.Rail = &commerce.A2A{URL: u, HTTP: c}
 	}
+	var in commerce.SignIn
+	if u := os.Getenv("ASSISTANT_GATEWAY_URL"); u != "" {
+		if cfg.Rail == nil {
+			log.Fatal("commerce-engine: ASSISTANT_GATEWAY_URL needs A2A_RAIL_URL")
+		}
+		cfg.Assistants = &commerce.AssistantGateway{URL: u, HTTP: c}
+		in = commerce.SignIn{Resource: must("MCP_RESOURCE"), Issuer: must("ASSISTANT_ISSUER")}
+	}
 	e, err := commerce.New(ctx, cfg)
 	if err != nil {
 		log.Fatalf("commerce-engine: %v", err)
@@ -68,7 +78,7 @@ func main() {
 		}
 	}()
 	dir := &webbotauth.Directory{URL: env("AGENT_KEY_DIRECTORY", "http://scheme-sim.card-network.svc:8080/.well-known/http-message-signatures-directory"), HTTP: c}
-	pub := &http.Server{Addr: env("HTTP_LISTEN", ":8080"), Handler: e.Handler(&webbotauth.Verifier{Keys: dir.Key}, strings.FieldsFunc(os.Getenv("MCP_ORIGINS"), func(r rune) bool { return r == ',' })), ReadHeaderTimeout: 5 * time.Second}
+	pub := &http.Server{Addr: env("HTTP_LISTEN", ":8080"), Handler: e.Handler(&webbotauth.Verifier{Keys: dir.Key}, strings.FieldsFunc(os.Getenv("MCP_ORIGINS"), func(r rune) bool { return r == ',' }), in), ReadHeaderTimeout: 5 * time.Second}
 	adm := &http.Server{Addr: env("ADMIN_LISTEN", ":8081"), Handler: e.Admin(), ReadHeaderTimeout: 5 * time.Second}
 	for _, s := range []*http.Server{pub, adm} {
 		go func() {

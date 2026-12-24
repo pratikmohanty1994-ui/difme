@@ -6,6 +6,8 @@ public final class Tables {
 
     public static final String[] DDL = {
         "CREATE TABLE IF NOT EXISTS of_client (id VARCHAR(64) PRIMARY KEY, name VARCHAR(80) NOT NULL, jwk TEXT NOT NULL, redirects TEXT NOT NULL, created_at BIGINT NOT NULL)",
+        // an assistant's budget (Grants.ASSISTANT); null for an agent with a key
+        "ALTER TABLE of_client ADD COLUMN IF NOT EXISTS budget TEXT",
         "CREATE TABLE IF NOT EXISTS of_spent (kind VARCHAR(16) NOT NULL, id VARCHAR(160) NOT NULL, exp BIGINT NOT NULL, PRIMARY KEY (kind, id))",
         "CREATE INDEX IF NOT EXISTS of_spent_exp ON of_spent (exp)",
         // the customer's holder key: the first one that confirms something is the customer's from then on
@@ -43,6 +45,7 @@ public final class Tables {
           grant_id VARCHAR(36) NOT NULL, idem_key VARCHAR(128) NOT NULL, body_hash VARCHAR(43) NOT NULL, ref VARCHAR(36) NOT NULL, mandate VARCHAR(40),
           at BIGINT NOT NULL, PRIMARY KEY (grant_id, idem_key))""",
         "CREATE INDEX IF NOT EXISTS of_idem_ref ON of_idem (ref)",
+        "CREATE INDEX IF NOT EXISTS of_idem_key ON of_idem (idem_key)",
         """
         CREATE TABLE IF NOT EXISTS of_audit (
           id VARCHAR(36) PRIMARY KEY, grant_id VARCHAR(36) NOT NULL, customer VARCHAR(64) NOT NULL, actor VARCHAR(8) NOT NULL, action VARCHAR(40) NOT NULL,

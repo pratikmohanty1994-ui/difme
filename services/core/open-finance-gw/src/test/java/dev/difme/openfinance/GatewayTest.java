@@ -438,4 +438,117 @@ class GatewayTest {
         assertFalse(json(given().get("/.well-known/jwks.json")).path("keys").path(0).has("d"));
         assertNotEquals(200, given().get("/of/v1/customer/permissions").statusCode());
     }
+
+    // ---- assistants: no key, a bearer token for the commerce engine ----
+
+    static final String ENGINE = "https://commerce.difme.local/mcp";
+
+    static String assistant() {
+        String id = "assistant-" + java.util.UUID.randomUUID().toString().substring(0, 8);
+        ObjectNode b = obj().put("name", "Chat assistant");
+        b.putArray("redirect_uris").add(BACK);
+        b.putObject("budget").put("per_payment_minor", 500000).put("per_month_minor", 1000000).put("days", 90).put("currency", "INR");
+        given().contentType("application/json").body(b.toString()).put("/internal/assistants/" + id).then().statusCode(200);
+        return id;
+    }
+
+    static Response authorize(String id, String back, String resource, String method, String verifier) {
+        return given().redirects().follow(false).queryParam("client_id", id).queryParam("redirect_uri", back).queryParam("resource", resource).queryParam("response_type", "code")
+                .queryParam("state", "s 1").queryParam("scope", "shop").queryParam("code_challenge", B64.sha256b64(verifier)).queryParam("code_challenge_method", method).get("/of/oauth/assistant/authorize");
+    }
+
+    static Response token(String id, String... more) {
+        RequestSpecification f = given().contentType("application/x-www-form-urlencoded").formParam("client_id", id).formParam("resource", ENGINE);
+        for (int i = 0; i < more.length; i += 2) f.formParam(more[i], more[i + 1]);
+        return f.post("/of/oauth/assistant/token");
+    }
+
+    static Response inside(String path, ObjectNode b) { return given().contentType("application/json").body(b.toString()).post("/internal/assistant/" + path); }
+
+    static JsonNode signIn(Customer c, String id) {
+        String verifier = Ids.secret(32);
+        Response r = authorize(id, BACK, ENGINE, "S256", verifier);
+        assertEquals(303, r.statusCode(), r.asString());
+        assertTrue(r.header("Location").startsWith("https://bank.difme.local/permissions/approve?"), r.header("Location"));
+        JsonNode asked = c.open(id, query(r.header("Location")).get("request_uri"));
+        assertEquals("Chat assistant", asked.path("statement").path("client_name").asText());
+        assertEquals("authorised", asked.path("statement").path("authorization_details").path(0).path("mode").asText());
+        Map<String, String> q = query(json(c.decide(asked, c.yes(asked))).path("redirect").asText());
+        assertEquals(ISS + "/assistant", q.get("iss"));
+        assertEquals("s 1", q.get("state"));
+        error(400, "invalid_grant", token(id, "grant_type", "authorization_code", "code", q.get("code"), "redirect_uri", BACK, "code_verifier", Ids.secret(32)));
+        Response t = token(id, "grant_type", "authorization_code", "code", q.get("code"), "redirect_uri", BACK, "code_verifier", verifier);
+        assertEquals(200, t.statusCode(), t.asString());
+        assertEquals("Bearer", json(t).path("token_type").asText());
+        return json(t);
+    }
+
+    @Test void anAssistantAsksAndTheCustomerConfirmsEveryPayment() {
+        Customer c = new Customer();
+        String id = assistant();
+        JsonNode t = signIn(c, id);
+        ObjectNode tok = obj().put("token", t.path("access_token").asText());
+        String session = json(inside("session", tok)).path("session").asText();
+        assertTrue(session.matches("assistant:[A-Za-z0-9_-]{32}"), session);
+        ObjectNode pay = tok.deepCopy().put("payee", "basket:abcdefgh").put("amount_minor", 4500).put("currency", "INR");
+        Response held = inside("payments", pay);
+        assertEquals(202, held.statusCode(), held.asString());
+        assertEquals(json(held), json(inside("payments", pay)), "a basket is asked for once");
+        assertEquals(409, inside("payments", pay.deepCopy().put("amount_minor", 4501)).statusCode());
+        assertEquals(422, inside("payments", pay.deepCopy().put("payee", "basket:toolarge").put("amount_minor", 500001)).statusCode());
+        assertEquals(422, inside("payments", pay.deepCopy().put("payee", "basket:dollars0").put("currency", "USD")).statusCode());
+        error(400, "invalid_request", inside("payments", pay.deepCopy().put("payee", "grocer-01")));
+        JsonNode found = json(given().get("/internal/assistant/payments/" + session + "/basket:abcdefgh"));
+        assertEquals(json(held).path("payment_id"), found.path("payment_id"));
+        assertEquals(404, given().get("/internal/assistant/payments/assistant:x/basket:abcdefgh").statusCode());
+        JsonNode h = c.holds().path(0);
+        assertEquals("SETTLED", json(c.answer(h, c.yes(h))).path("state").asText());
+
+        // the same customer comes back to the same baskets; another one does not
+        assertEquals(session, json(inside("session", obj().put("token", signIn(c, id).path("access_token").asText()))).path("session").asText());
+        assertNotEquals(session, json(inside("session", obj().put("token", signIn(new Customer(), id).path("access_token").asText()))).path("session").asText());
+        for (String g : json(c.in().get("/of/v1/customer/permissions")).findValuesAsText("grant_id")) grants.revoke(g, "customer");
+        error(401, "invalid_token", inside("session", tok));
+    }
+
+    @Test void anAssistantsTokensOpenNothingElse() {
+        Customer c = new Customer();
+        String id = assistant();
+        JsonNode t = signIn(c, id);
+        Agent a = new Agent();
+        a.access = t.path("access_token").asText();
+        error(401, "invalid_token", a.get("/of/v1/mandates"));
+        a.obtain(c, READ, null, null);
+        error(401, "invalid_token", inside("session", obj().put("token", a.access)));
+        error(401, "invalid_client", token(a.id, "grant_type", "refresh_token", "refresh_token", a.refresh));
+        assertEquals(409, given().contentType("application/json").body("{\"name\":\"x\",\"redirect_uris\":[\"" + BACK + "\"],\"budget\":{\"per_payment_minor\":1,\"per_month_minor\":1,\"days\":1,\"currency\":\"INR\"}}")
+                .put("/internal/assistants/" + a.id).statusCode(), "an agent does not become an assistant");
+    }
+
+    @Test void anAssistantsRefreshTokenWorksOnce() {
+        String id = assistant();
+        JsonNode t = signIn(new Customer(), id);
+        String first = t.path("refresh_token").asText();
+        Response r = token(id, "grant_type", "refresh_token", "refresh_token", first);
+        assertEquals(200, r.statusCode(), r.asString());
+        assertNotEquals(first, json(r).path("refresh_token").asText());
+        assertEquals(200, inside("session", obj().put("token", json(r).path("access_token").asText())).statusCode());
+        error(400, "invalid_grant", token(id, "grant_type", "refresh_token", "refresh_token", first));
+        error(401, "invalid_token", inside("session", obj().put("token", json(r).path("access_token").asText())));
+        error(400, "invalid_grant", token(id, "grant_type", "refresh_token", "refresh_token", json(r).path("refresh_token").asText()));
+    }
+
+    @Test void anAssistantsErrorsGoOnlyToAnAddressItRegistered() {
+        String id = assistant(), v = Ids.secret(32);
+        error(400, "invalid_request", authorize(id, "https://evil.example/cb", ENGINE, "S256", v));
+        error(401, "invalid_client", authorize("assistant-unknown", BACK, ENGINE, "S256", v));
+        error(401, "invalid_client", authorize(new Agent().id, BACK, ENGINE, "S256", v));
+        assertEquals("invalid_target", query(authorize(id, BACK, "https://elsewhere.example/mcp", "S256", v).header("Location")).get("error"));
+        Map<String, String> q = query(authorize(id, BACK, ENGINE, "plain", v).header("Location"));
+        assertEquals("invalid_request", q.get("error"));
+        assertEquals("s 1", q.get("state"));
+        JsonNode m = json(given().get("/.well-known/oauth-authorization-server/assistant"));
+        assertEquals(ISS + "/assistant", m.path("issuer").asText());
+        assertEquals("none", m.path("token_endpoint_auth_methods_supported").path(0).asText());
+    }
 }

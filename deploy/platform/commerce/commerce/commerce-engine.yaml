@@ -28,6 +28,9 @@ spec:
             - { name: HYPERSWITCH_ADMIN_KEY, valueFrom: { secretKeyRef: { name: commerce-engine, key: hyperswitch-admin-key } } }
             - { name: ACQUIRER_API_KEY, valueFrom: { secretKeyRef: { name: commerce-engine, key: acquirer-api-key } } }
             - { name: A2A_RAIL_URL, value: "http://upi-sim.open-finance.svc:8080" }
+            - { name: ASSISTANT_GATEWAY_URL, value: "http://open-finance-gw.open-finance.svc:8096" }
+            - { name: ASSISTANT_ISSUER, value: "https://openfinance.difme.local/assistant" }
+            - { name: MCP_RESOURCE, value: "https://commerce.difme.local/mcp" }
             - { name: HSM_URL, value: "http://hsm-commerce.commerce.svc:8700" }
             - { name: AGENT_KEY_DIRECTORY, value: "http://scheme-sim.card-network.svc:8080/.well-known/http-message-signatures-directory" }
           ports: [{ name: http, containerPort: 8080 }, { name: admin, containerPort: 8081 }]

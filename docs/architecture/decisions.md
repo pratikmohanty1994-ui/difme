@@ -3325,17 +3325,26 @@ PostgreSQL protocol).
    answer is asked again and never paid twice; a refused payout returns to the balance. A refund after the payout makes the
    balance negative, and later sales make up for it first. The seller sees its balance, what of it is payable, and its payouts.
 
+7. **Assistants that cannot sign.** A chat assistant that speaks MCP's sign-in (OAuth 2.1, PKCE, a resource indicator) has
+   no key to register. An operator registers it with a name, redirect addresses and a budget. On a 401 it sends the
+   customer to ADR-040's gateway, whose second authorization server is for such public clients; the customer approves the
+   budget in the bank app. The bearer token lasts 5 minutes and opens this engine only, and a refresh token works once. The
+   customer confirms **every** payment in the bank app, because a bearer token proves less than a signature. The
+   engine asks for the payment itself and places the order as soon as it is confirmed, even if the assistant never comes
+   back; a payment confirmed after the quote ended goes back. A customer's baskets are theirs and that assistant's alone.
+
 **Rejected.** One card payment split by the processor: against the scheme rule above, and Hyperswitch supports split
 payments only through some third-party processors. The engine as merchant of record: it would make DIFME the seller.
 
-**Checked 2026-12-24** (local, PostgreSQL 16, race detector): 13 tests against the real Hyperswitch client with a fake PSP
+**Checked 2026-12-24** (local, PostgreSQL 16, race detector): 14 tests against the real Hyperswitch client with a fake PSP
 and the real rail simulator: all or none, lost answers, a crash at each side of the commit point, late authorisations,
 parallel quotes and placements, exact fee return, payouts by six sweeps at once, a payout refused or without an answer, and 40 random histories that must end with nothing held and a ledger
 that sums to zero. Deployed by the profile `openfinance` (ADR-040, deployment); not yet run against a live Hyperswitch or
 on a cluster, and `ci/openfinance-check.py` pays from the account only: a card credential needs a cardholder's passkey.
 
 **Open.** Payments under the platform's own key (the demo shop, card checkout) still carry no merchant name, so there the
-network checks a credential's amount and use but not its merchant. Assistants that cannot sign requests (they use OAuth): their sign-in would be ADR-040's authorization server.
+network checks a credential's amount and use but not its merchant. Assistants register through an operator, with https redirect addresses: client
+metadata documents and assistants on a desktop (loopback addresses) are not taken yet.
 WebMCP on sellers' pages. Bill payments. Real payouts need a licensed payment aggregator, whose escrow rules
 (settlement times, who may hold the money) then decide instead of our 7 days.
 

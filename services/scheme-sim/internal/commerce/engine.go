@@ -18,7 +18,8 @@ import (
 type Config struct {
 	DatabaseURL string
 	PSP         PSP
-	Rail        Rail // nil: no account-to-account payments
+	Rail        Rail       // nil: no account-to-account payments
+	Assistants  Assistants // nil: every agent signs its requests
 	Sealer      Sealer
 	Now         func() time.Time
 }
@@ -27,6 +28,7 @@ type Engine struct {
 	st  *store
 	psp PSP
 	rl  Rail
+	as  Assistants
 	sl  Sealer
 	now func() time.Time
 }
@@ -42,7 +44,7 @@ func New(ctx context.Context, c Config) (*Engine, error) {
 	if c.Now == nil {
 		c.Now = time.Now
 	}
-	return &Engine{st, c.PSP, c.Rail, c.Sealer, c.Now}, nil
+	return &Engine{st: st, psp: c.PSP, rl: c.Rail, as: c.Assistants, sl: c.Sealer, now: c.Now}, nil
 }
 
 func (e *Engine) Close() { e.st.db.Close() }
@@ -186,6 +188,11 @@ func (e *Engine) Place(ctx context.Context, agent, id string, p Payment, ship *A
 	if err != nil {
 		return nil, err
 	}
+	token, _ := ctx.Value(bearerKey{}).(string)
+	assistant := token != "" && p.Method == "account" && p.MandateID == "" && p.PaymentID == ""
+	if assistant && b.State != Quoted && b.State != Expired {
+		return b, nil
+	}
 	if b.State != Quoted && (p.Method != "account" || b.railRef != "" && b.mandate == p.MandateID && b.railRef == p.PaymentID) {
 		return b, nil
 	}
@@ -196,6 +203,9 @@ func (e *Engine) Place(ctx context.Context, agent, id string, p Payment, ship *A
 	sealed, err := e.sl.Seal(ctx, id, plain)
 	if err != nil {
 		return nil, fmt.Errorf("sealing the address: %w", err)
+	}
+	if assistant {
+		return e.placeAssistant(ctx, token, b, ship, sealed)
 	}
 	switch p.Method {
 	case "card":
@@ -642,6 +652,7 @@ func (e *Engine) Sweep(ctx context.Context) {
 			slog.Warn("commerce: sweep", "state", state, "err", err)
 		}
 	}
+	e.confirmed(ctx)
 	each(Quoted, now, "expires", func(b *Basket) error { return e.drop(ctx, b, Quoted, Expired) })
 	each(Placing, now.Add(-placeWithin), "since", func(b *Basket) error {
 		return e.st.tx(ctx, func(t pgx.Tx) error {

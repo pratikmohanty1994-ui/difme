@@ -17,7 +17,10 @@ public final class Store {
 
     public Store(Db db) { this.db = db; }
 
-    public record Client(String id, String name, JsonNode jwk, JsonNode redirects) {}
+    /** An agent has a key; an assistant has none ({@code jwk} is empty) and a {@code budget} its customers are asked for. */
+    public record Client(String id, String name, JsonNode jwk, JsonNode redirects, JsonNode budget) {
+        public boolean assistant() { return budget != null; }
+    }
 
     public record Request(String id, String clientId, String redirectUri, String challenge, String jkt, String clientState, JsonNode details,
                           String action, String grantId, String customer, String account, String state, long exp) {}
@@ -73,20 +76,21 @@ public final class Store {
     // ---- clients, replay ----
 
     public Client client(String id) {
-        return db.tx(c -> one(c, r -> new Client(r.getString(1), r.getString(2), json(r.getString(3)), json(r.getString(4))),
-                "SELECT id, name, jwk, redirects FROM of_client WHERE id = ?", id));
+        return db.tx(c -> one(c, r -> new Client(r.getString(1), r.getString(2), json(r.getString(3)), json(r.getString(4)), json(r.getString(5))),
+                "SELECT id, name, jwk, redirects, budget FROM of_client WHERE id = ?", id));
     }
 
-    /** Registers a client once; false when the id is taken by another key. */
+    /** Registers a client once; false when the id is taken by another key, or by the other kind. */
     public boolean register(Client k, long now) {
         return db.tx(c -> {
-            String had = one(c, r -> r.getString(1), "SELECT jwk FROM of_client WHERE id = ?", k.id());
+            String budget = k.assistant() ? k.budget().toString() : null;
+            String[] had = one(c, r -> new String[] {r.getString(1), r.getString(2)}, "SELECT jwk, budget FROM of_client WHERE id = ?", k.id());
             if (had != null) {
-                if (!Jwk.thumbprint(json(had)).equals(Jwk.thumbprint(k.jwk()))) return false;
-                run(c, "UPDATE of_client SET name = ?, redirects = ? WHERE id = ?", k.name(), k.redirects().toString(), k.id());
+                if ((had[1] != null) != k.assistant() || !k.assistant() && !Jwk.thumbprint(json(had[0])).equals(Jwk.thumbprint(k.jwk()))) return false;
+                run(c, "UPDATE of_client SET name = ?, redirects = ?, budget = ? WHERE id = ?", k.name(), k.redirects().toString(), budget, k.id());
                 return true;
             }
-            run(c, "INSERT INTO of_client (id, name, jwk, redirects, created_at) VALUES (?,?,?,?,?)", k.id(), k.name(), k.jwk().toString(), k.redirects().toString(), now);
+            run(c, "INSERT INTO of_client (id, name, jwk, redirects, budget, created_at) VALUES (?,?,?,?,?,?)", k.id(), k.name(), k.jwk().toString(), k.redirects().toString(), budget, now);
             return true;
         });
     }
@@ -101,7 +105,7 @@ public final class Store {
             run(c, "DELETE FROM of_spent WHERE exp < ?", now);
             run(c, "DELETE FROM of_token WHERE exp < ?", now);
             run(c, "DELETE FROM of_code WHERE exp < ?", now - 86400);
-            run(c, "DELETE FROM of_request WHERE exp < ?", now - 86400);
+            run(c, "DELETE FROM of_request WHERE exp < ? OR exp < ? AND customer IS NULL", now - 86400, now); // nobody opened it: anyone can make an assistant's
             run(c, "UPDATE of_mandate SET state = 'ENDING' WHERE state = 'NEW' AND at < ?", now - 300); // its approval never completed
             run(c, "UPDATE of_service SET state = 'REFUSED', hold_until = NULL WHERE state = 'HELD' AND hold_until <= ?", now);
             return null;

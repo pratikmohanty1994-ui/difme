@@ -26,7 +26,8 @@ Per-ADR detail: [architecture/adr-status.md](architecture/adr-status.md). Delega
   has five tabs, stores opened inside the app and live bank offers (ADR-045).
 - **Open finance (ADR-040):** the FAPI 2.0 gateway (C1), the simulated A2A rail (C3), rule D05 (C4), the confidential
   runtime for shared account data (C2), the bank app's permissions and shared-data screens (C5) and the profile
-  `openfinance` (C6), which also deploys the commerce engine (ADR-043).
+  `openfinance` (C6), which also deploys the commerce engine (ADR-043). That engine pays its
+  sellers 7 days after delivery, and serves chat assistants that cannot sign requests; neither has run on a cluster yet.
 - **Licences:** OSI only. CKEditor removed (Quill instead); Form.io's runtime libraries are served by the back office,
   not a CDN; the licence scan now covers the back office's pnpm packages ([knowledge-base/licence-scan.md](knowledge-base/licence-scan.md)).
 - **Docs:** diagrams as images, [branching and CI](branching.md), [technologies and tools](technology.md).
