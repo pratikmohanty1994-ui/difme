@@ -12,6 +12,7 @@ import dev.difme.offermate.agent.Orders;
 import dev.difme.offermate.agent.Partners;
 import dev.difme.offermate.agent.People;
 import dev.difme.offermate.agent.Problem;
+import dev.difme.offermate.agent.Referrals;
 import dev.difme.offermate.agent.Runs;
 import io.smallrye.mutiny.Multi;
 import io.smallrye.mutiny.infrastructure.Infrastructure;
@@ -48,6 +49,7 @@ public class OfferMateResource {
     @Inject Runs runs;
     @Inject Orders orders;
     @Inject Partners partners;
+    @Inject Referrals referrals;
 
     record NameIn(String name) {}
 
@@ -84,8 +86,21 @@ public class OfferMateResource {
     public Response catalog(@BeanParam Api.Who who) {
         return Api.read(() -> {
             who.sub();
-            return catalogue.get();
+            return catalogue.shoppers();
         });
+    }
+
+    /** The shopper buys at the store by themselves: the page to open, tracked where the store pays OfferMate. */
+    @POST
+    @Path("/referrals")
+    public Response refer(@BeanParam Api.Who who, String raw) {
+        return write(who, "refer", raw, 201, () -> referrals.open(who.sub(), Api.body(raw, Referrals.OpenIn.class)));
+    }
+
+    @GET
+    @Path("/referrals")
+    public Response referrals(@BeanParam Api.Who who) {
+        return Api.read(() -> referrals.list(who.sub()));
     }
 
     // ---- the agent -----------------------------------------------------------------------------------------------

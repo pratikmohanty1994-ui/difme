@@ -53,6 +53,8 @@ public class World {
     public volatile boolean pspDown;
     public volatile boolean storeDown;
     public volatile boolean storeDeclines;
+    /** What the agent last sent the store for a checkout. */
+    public volatile JsonNode lastCheckout;
     /** Added to the store's total: a price that changed after the shopper approved. */
     public volatile long storePriceChange;
     /** The agent PSP asks the cardholder to approve the purchase itself (its approval of the mandate has lapsed). */
@@ -238,6 +240,7 @@ public class World {
             @Override public synchronized JsonNode checkout(String endpoint, ObjectNode q, String key) {
                 if (storeDown) throw new Ports.Unavailable("store: connection refused");
                 if (!"http://shop.merchant.svc:8080/ucp".equals(endpoint)) throw new Ports.Refused(404, Jose.JSON.createObjectNode());
+                lastCheckout = q.deepCopy();
                 ObjectNode was = checkouts.get(key);
                 if (was != null) return was.path("session").deepCopy();          // replayed per key
                 JsonNode li = q.path("line_items").path(0);

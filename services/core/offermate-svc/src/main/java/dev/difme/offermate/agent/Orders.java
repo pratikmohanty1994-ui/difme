@@ -56,11 +56,13 @@ public final class Orders {
 
     private final Context x;
     private final People people;
+    private final Referrals referrals;
     private volatile Consumer<String> kicker = id -> {};
 
-    public Orders(Context x, People people) {
+    public Orders(Context x, People people, Referrals referrals) {
         this.x = x;
         this.people = people;
+        this.referrals = referrals;
     }
 
     /** What runs the worker for an order now (the scheduler's executor); by default the next scheduled pass does. */
@@ -97,7 +99,8 @@ public final class Orders {
         event(o, "HELD", proof != null ? "You approved it on your phone." : "Inside the budget you approved, so your agent went ahead.");
         Work w = new Work(r.id, d.allowanceId, o.id, jws, proof == null ? null : proof.eventJws(), proof == null ? null : proof.deviceEat(), p.addressId(), p.cardRef(), r.product.store(),
                 o.split.bMinor(), false, own ? d.productId : null,
-                own ? standingCardMandate : null, null, own && standingCardMandate != null);
+                own ? standingCardMandate : null, null, own && standingCardMandate != null,
+                own ? referrals.attribution(sub, o.id, r.product) : null);
         try {
             x.store().insertOrder(sub, o.id, x.json(o), w.write(), o.state, x.now());
         } catch (RuntimeException e) {
@@ -400,6 +403,7 @@ public final class Orders {
         ship.putArray("address_line").add(to.line());
         ship.put("city", to.city()).put("postal_code", to.pincode()).put("country", "IN").put("phone", "+91" + to.phone());
         q.putObject("card_offer").put("issuer_bin", card.bin());
+        if (w.attribution() != null) q.set("attribution", Jose.JSON.valueToTree(w.attribution()));
         JsonNode session, cred, done;
         try {
             session = x.stores().checkout(st.ucp(), q, "om-co-" + o.id);

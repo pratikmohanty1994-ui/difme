@@ -26,6 +26,13 @@ public final class Ids {
         return java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(b);
     }
 
+    /** {@code bytes} random bytes in lowercase hex. */
+    public static String hex(int bytes) {
+        byte[] b = new byte[bytes];
+        RANDOM.nextBytes(b);
+        return HexFormat.of().formatHex(b);
+    }
+
     public static int below(int bound) {
         return RANDOM.nextInt(bound);
     }

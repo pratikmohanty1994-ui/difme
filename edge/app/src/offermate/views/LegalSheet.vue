@@ -28,6 +28,7 @@ const KEPT = [
       <li class="mt-6">Your card is held first, then charged when the shop takes payment. The money stays in escrow until delivery and the 7-day dispute window.</li>
       <li class="mt-6">If no partner can buy it, the hold is released. Returns within the window go through OfferMate.</li>
       <li class="mt-6">With your own card, you buy from the store directly and its return rules apply.</li>
+      <li class="mt-6">Some stores pay OfferMate a commission when you buy there yourself. You pay the same, and it never changes what we show first.</li>
       <li class="mt-6">Banks and shops set their own offer terms and can refuse an order.</li>
     </ul>
 

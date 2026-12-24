@@ -36,6 +36,8 @@ spec:
             # API tokens (not keys): the cardholder session at the agent PSP and the partner app's at the partner agents
             - { name: AGENT_PSP_TOKEN, valueFrom: { secretKeyRef: { name: offermate-svc, key: agent-psp-token } } }
             - { name: PARTNER_AGENT_TOKEN, valueFrom: { secretKeyRef: { name: offermate-svc, key: partner-agent-token } } }
+            # affiliate networks' postback keys (network=key,…), when the operator has agreements (ADR-046)
+            - { name: AFFILIATE_POSTBACK_KEYS, valueFrom: { secretKeyRef: { name: offermate-svc, key: affiliate-postback-keys, optional: true } } }
           ports: [{ name: http, containerPort: 8097 }]
           readinessProbe: { httpGet: { path: /q/health/ready, port: 8097 }, periodSeconds: 10 }
           livenessProbe: { httpGet: { path: /q/health/live, port: 8097 }, periodSeconds: 20, failureThreshold: 6 }
@@ -54,7 +56,8 @@ spec:
   ports: [{ name: http, port: 8097 }]
 ---
 # ztunnel (L4): only the edge proxies (Envoy Gateway routes to pod addresses, so no waypoint is on this path). The edge
-# validates the token, strips X-Difme-Customer and sets it from the token subject, and forwards only /v1/offermate/.
+# validates the token, strips X-Difme-Customer and sets it from the token subject, and forwards only /v1/offermate/
+# (and, without a customer, the affiliate networks' /v1/referrals/ postbacks, which carry their own key).
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata: { name: offermate-svc-pods }

@@ -19,6 +19,8 @@ export interface Device {
   present(link: string): Promise<string[]>;
   /** Opens the agent PSP's consent page (card entry and passkey) in the system browser; "sample:" links are no-ops. */
   open(url: string): Promise<void>;
+  /** Opens a store's page in the shopper's own browser, where they are signed in and the store counts the visit. */
+  openStore(url: string): Promise<void>;
 }
 
 /** What a person reads when the phone didn't confirm (cancelled, locked, or the platform refused the key). */
@@ -50,6 +52,7 @@ export function teeDevice(call: typeof invoke = invoke): Device {
       return v.queries.flatMap((q) => q.claims);
     },
     open: (url) => ask("offermate_open", { url }),
+    openStore: (url) => call<void>("open_store", { url }).catch(() => { throw new ApiError(0, "The store's page couldn't be opened."); }),
   };
 }
 
@@ -63,6 +66,7 @@ export function simulatedDevice(): Device {
     confirm: async (action, subject) => ({ action, subject, eventJws: "sample", deviceEat: "sample", simulated: true }),
     present: async () => ["AgeAbove18", "MaskedUID"],
     open: async () => undefined,
+    openStore: async () => undefined,
   };
 }
 
@@ -78,6 +82,10 @@ export function noDevice(): Device {
       const u = new URL(url, window.location.href);
       if (u.origin !== window.location.origin || !u.pathname.startsWith("/consent/")) throw new ApiError(0, "That link can't be opened here.");
       window.open(u.href, "_blank", "noopener,noreferrer");
+    },
+    async openStore(url) {
+      if (new URL(url).protocol !== "https:") throw new ApiError(0, "That link can't be opened here.");
+      window.open(url, "_blank", "noopener,noreferrer");
     },
   };
 }

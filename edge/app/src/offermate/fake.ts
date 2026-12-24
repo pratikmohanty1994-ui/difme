@@ -5,7 +5,7 @@
 import {
   ApiError,
   type Address, type Allowance, type AgentStep, type Ask, type Bid, type CardRef, type Catalog, type Coupon, type CustomTable, type Deal, type Evidence,
-  type Mandate, type Notice, type Offer, type Order, type OrderState, type Partner, type Product, type Profile, type Route, type Run,
+  type Mandate, type Notice, type Offer, type Order, type OrderState, type Partner, type Product, type Profile, type Referral, type Route, type Run,
   type Store, type SurfaceProof,
   type PartnerNotice,
 } from "./model";
@@ -19,8 +19,8 @@ import type { Auth, OfferMateApi } from "./api";
 
 export const STORES: Store[] = [
   { id: "amazon", name: "Amazon", hosts: ["amazon.in", "amzn.in"] },
-  { id: "flipkart", name: "Flipkart", hosts: ["flipkart.com", "fkrt.it"] },
-  { id: "myntra", name: "Myntra", hosts: ["myntra.com"] },
+  { id: "flipkart", name: "Flipkart", hosts: ["flipkart.com", "fkrt.it"], earns: true },
+  { id: "myntra", name: "Myntra", hosts: ["myntra.com"], earns: true },
   { id: "meesho", name: "Meesho", hosts: ["meesho.com"] },
 ];
 
@@ -235,6 +235,8 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
   /** Requests that wait for a price: what they are for and since when. The sample's price falls after a few seconds. */
   const waiting = new Map<string, { category: string; since: number }>();
   const PRICE_FALLS_AFTER_MS = 6_000;
+
+  const visits: Omit<Referral, "state">[] = [];
 
   /** A coupon the store takes together with a bank offer comes off first, when that is the cheapest way. */
   function useCoupon(run: Run, category: string) {
@@ -590,6 +592,20 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       return { ...profile };
     },
     async catalog(): Promise<Catalog> { return copy(CATALOG); },
+    async refer(what) {
+      need();
+      const p = "productId" in what ? PRODUCTS.find((x) => x.id === what.productId) : undefined;
+      const l = "url" in what ? parseLink(what.url, STORES) : undefined;
+      const store = STORES.find((x) => x.id === (p?.store ?? l?.store));
+      if (!store) throw new ApiError(404, "That product isn't in the catalogue any more.");
+      if (store.earns) visits.unshift({ store: store.id, item: p?.name ?? (l?.title || "Product from your link"), atMs: now() });
+      return { url: l?.url ?? `https://${store.hosts[0]}/`, tracked: !!store.earns };
+    },
+    /** The sample store reports an order after a few seconds. */
+    async referrals() {
+      need();
+      return visits.map((v): Referral => ({ ...v, state: now() - v.atMs > 6_000 ? "PENDING" : "OPENED" }));
+    },
 
     async ask(a) {
       need();

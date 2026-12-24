@@ -113,6 +113,16 @@ fn client() -> Result<Client, String> {
     b.build().map_err(|_| FAILED.to_string())
 }
 
+/// Opens a store's page, or the tracked link that leads to it, in the shopper's own browser (ADR-046): never in a web view
+/// of this app, whose cookies the store doesn't share and where the shopper would type a password into our app.
+/// DIFME_OFFERMATE_LINK_HOSTS names the affiliate networks' link hosts, besides the stores.
+#[tauri::command]
+pub async fn open_store(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    let stores = crate::setting("DIFME_OFFERMATE_STORES", option_env!("DIFME_OFFERMATE_STORES"), DEFAULT_STORES);
+    let links = crate::setting("DIFME_OFFERMATE_LINK_HOSTS", option_env!("DIFME_OFFERMATE_LINK_HOSTS"), "");
+    crate::open_browser(&app, store_url(&url, &format!("{stores},{links}"))?.as_str())
+}
+
 #[tauri::command]
 pub async fn read_page(url: String) -> Result<String, String> {
     let stores = crate::setting("DIFME_OFFERMATE_STORES", option_env!("DIFME_OFFERMATE_STORES"), DEFAULT_STORES);
@@ -147,6 +157,8 @@ mod tests {
             assert!(store_url(bad, DEFAULT_STORES).is_err(), "{bad}");
         }
         assert!(store_url("https://amazon.in/", "").is_err());
+        assert!(store_url("https://go.network.example/d?u=x", &format!("{DEFAULT_STORES},network.example")).is_ok());
+        assert!(store_url("https://go.network.example/d?u=x", &format!("{DEFAULT_STORES},")).is_err());
     }
 
     #[test]

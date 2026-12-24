@@ -46,6 +46,27 @@ spec:
         claimToHeaders:
           - { claim: sub, header: X-Difme-Customer }
 ---
+# Affiliate networks report orders here, server to server (ADR-046). No customer token: offermate-svc checks the
+# network's own key, and this route removes any customer or operator header.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: offermate-referrals, namespace: ingress-system }
+spec:
+  parentRefs: [{ name: difme-edge, sectionName: https }]
+  hostnames: [offermate-api.difme.local]
+  rules:
+    - matches: [{ method: GET, path: { type: PathPrefix, value: /v1/referrals/ } }]
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier: { remove: [X-Difme-Customer, X-Difme-Customer-Phone, X-Difme-Operator] }
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - { name: Strict-Transport-Security, value: "max-age=31536000; includeSubDomains" }
+              - { name: Cache-Control, value: no-store }
+              - { name: X-Content-Type-Options, value: nosniff }
+      backendRefs: [{ name: offermate-svc, namespace: core-platform, port: 8097 }]
+---
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata: { name: offermate-web, namespace: ingress-system }

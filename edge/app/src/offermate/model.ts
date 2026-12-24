@@ -16,6 +16,16 @@ export interface Store {
   hosts: string[];
   /** The store's UCP endpoint: the agent can buy there with the shopper's own card. */
   ucp?: string;
+  /** The store may pay OfferMate for sales it sends (ADR-046); shown to the shopper, never used to rank. */
+  earns?: boolean;
+}
+
+/** A visit to a store where the shopper buys by themselves; OPENED until the store reports an order. */
+export interface Referral {
+  store: StoreId;
+  item: string;
+  state: "OPENED" | "PENDING" | "CONFIRMED" | "REJECTED";
+  atMs: number;
 }
 
 /** A card offer a store runs with a bank: pct off, at most capMinor, on orders of at least minOrderMinor. */

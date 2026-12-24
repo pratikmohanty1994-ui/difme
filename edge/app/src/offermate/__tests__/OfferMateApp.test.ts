@@ -138,6 +138,26 @@ describe("OfferMate", () => {
     expect((await api.orders())[0]).toMatchObject({ state: "HELD" });
   });
 
+  it("sends the shopper to a store to buy there, says who pays for it, and shows what the store reports", async () => {
+    let t = Date.now();
+    const api = sampleApi({ now: () => t, signedIn: { name: "Priya Sharma" } });
+    await start(api);
+    await click("Compare prices");
+    expect(sheet().textContent).toContain("it never changes this order");
+    const before = [...sheet().querySelectorAll("article b")].map((b) => b.textContent);
+    await click("Buy it at Flipkart", sheet());
+    expect([...sheet().querySelectorAll("article b")].map((b) => b.textContent)).toEqual(before);
+    expect(sheet().textContent).toContain("Buy it at Flipkart, ₹23,990"); // the coupon only: no partner's card there
+    expect(await api.referrals()).toMatchObject([{ store: "flipkart", state: "OPENED" }]);
+    expect(await api.refer({ productId: "p2" })).toMatchObject({ tracked: false }); // a store without an agreement: nothing kept
+    t += 10_000;
+    expect(await api.referrals()).toMatchObject([{ store: "flipkart", state: "PENDING" }]);
+    await closeSheet();
+    await click("Orders");
+    await flushPromises();
+    expect(body().textContent).toContain("Order reported");
+  });
+
   it("says when a request is for something not served yet", async () => {
     await start(sampleApi({ signedIn: { name: "Priya" } }));
     await setBudget("25,000", "75,000");

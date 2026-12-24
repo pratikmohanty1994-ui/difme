@@ -3,8 +3,8 @@
 // allows it, among the products that meet the shopper's own conditions (rating, how many rated it, a price limit).
 import { computed, onMounted, ref } from "vue";
 import { Star, Tag } from "@lucide/vue";
-import { compare, type Best } from "../best";
-import { useApp } from "../context";
+import { bestWay, compare, type Best } from "../best";
+import { useAction, useApp } from "../context";
 import type { CardRef } from "../model";
 import { parseRupees, rupees } from "../money";
 import { storeName } from "../stores";
@@ -15,6 +15,7 @@ import StoreMark from "../ui/StoreMark.vue";
 const props = defineProps<{ text: string }>();
 const emit = defineEmits<{ close: []; pick: [productId: string] }>();
 const app = useApp();
+const { busy, error, run: act } = useAction();
 
 const text = ref(props.text);
 const minRating = ref(0);
@@ -32,6 +33,25 @@ const results = computed(() => (app.catalog.value ? compare(app.catalog.value, c
 const RATINGS = [[0, "Any rating"], [4, "4.0 and up"], [4.3, "4.3 and up"]] as const;
 const COUNTS = [[0, "Any number"], [100, "100+ people"], [5000, "5,000+ people"]] as const;
 const people = (n: number) => n.toLocaleString("en-IN");
+
+const earns = (id: string) => !!app.catalog.value?.stores.find((s) => s.id === id)?.earns;
+const anyEarns = computed(() => results.value.some((g) => earns(g.best.product.store)));
+
+/** What it costs there without a partner: the coupon, and an offer only for a bank whose card they have. */
+function alone(b: Best): number {
+  const c = app.catalog.value!, own = cards.value.map((x) => x.bank);
+  return bestWay(b.product, { ...c, offers: c.offers.filter((o) => own.includes(o.bank)) }, own).payMinor;
+}
+
+/** The shopper buys at the store: its page opens in their own browser. */
+async function visit(b: Best) {
+  const done = await act(async () => {
+    const r = await app.api.refer({ productId: b.product.id });
+    await app.device.openStore(r.url);
+    return r;
+  });
+  if (done) app.toast(app.device.kind === "simulated" ? `Sample: ${storeName(b.product.store)}'s page would open in your browser.` : `${storeName(b.product.store)} opened in your browser.`);
+}
 
 function parts(b: Best): string[] {
   const out: string[] = [];
@@ -83,12 +103,15 @@ function parts(b: Best): string[] {
         <div v-if="open === g.key" class="om-list mt-8">
           <div v-for="o in g.others" :key="o.product.id" class="om-kv om-small"><span>{{ storeName(o.product.store) }}<template v-if="parts(o).length"> · {{ parts(o).join(", ") }}</template></span><span>{{ rupees(o.payMinor) }}</span></div>
         </div>
-        <div class="om-row gap-8 mt-14">
+        <div class="om-row gap-8 mt-14 u-wrap">
           <button type="button" class="om-btn small" @click="emit('pick', g.best.product.id)">Buy it for me</button>
+          <button type="button" class="om-btn small ghost" :disabled="busy" @click="visit(g.best)">Buy it at {{ storeName(g.best.product.store) }}, {{ rupees(alone(g.best)) }}</button>
           <button v-if="g.others.length" type="button" class="om-btn small ghost" :aria-expanded="open === g.key" @click="open = open === g.key ? null : g.key">{{ g.others.length }} more {{ g.others.length === 1 ? "store" : "stores" }}</button>
         </div>
       </article>
     </div>
+    <p v-if="error" class="om-error" role="alert">{{ error }}</p>
+    <p v-if="anyEarns" class="om-hint mt-14">Some stores pay OfferMate a commission when you buy there yourself. You pay the same, and it never changes this order.</p>
     <p class="om-hint mt-14">Prices with a partner's card are the most you'd pay; bids can make it less. Ratings from few people count for less.</p>
   </Sheet>
 </template>

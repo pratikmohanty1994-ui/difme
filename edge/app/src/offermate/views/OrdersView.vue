@@ -4,7 +4,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { ChevronRight, Package } from "@lucide/vue";
 import { ago, useAction, useApp } from "../context";
 import { rupees } from "../money";
-import { ACTIVE, type Order } from "../model";
+import { ACTIVE, type Order, type Referral } from "../model";
 import { label, TONE, progress } from "../status";
 import StoreMark from "../ui/StoreMark.vue";
 import ProductArt from "../ui/ProductArt.vue";
@@ -12,12 +12,14 @@ import ProductArt from "../ui/ProductArt.vue";
 const app = useApp();
 const { error, run } = useAction();
 const orders = ref<Order[] | null>(null);
+const visits = ref<Referral[]>([]);
 const view = ref<"active" | "past">("active");
 let timer: ReturnType<typeof setInterval> | undefined;
 
 async function load() {
   const o = await run(() => app.api.orders());
   if (o) orders.value = o;
+  visits.value = await app.api.referrals().catch(() => visits.value);
 }
 onMounted(() => {
   void load();
@@ -25,6 +27,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => clearInterval(timer));
 
+const VISIT = { OPENED: "Opened", PENDING: "Order reported", CONFIRMED: "Order confirmed", REJECTED: "Cancelled or returned" } as const;
 const shown = computed(() => (orders.value ?? []).filter((o) => ACTIVE.has(o.state) === (view.value === "active")));
 const saved = computed(() => (orders.value ?? []).filter((o) => o.state === "SETTLED").reduce((s, o) => s + o.split.buyerSavesMinor, 0));
 </script>
@@ -64,5 +67,15 @@ const saved = computed(() => (orders.value ?? []).filter((o) => o.state === "SET
       <span>{{ view === "active" ? "Ask your agent for something and approve it: the order shows up here." : "Completed and returned orders show up here." }}</span>
       <button v-if="view === 'active'" class="om-btn small mt-8" type="button" @click="app.go('agent')">Ask your agent</button>
     </div>
+    <section v-if="visits.length" class="mt-14" aria-label="Bought at the store yourself">
+      <h2 class="om-h3 mb-12">Bought at the store yourself</h2>
+      <div class="om-card flat om-list">
+        <div v-for="(v, i) in visits" :key="i" class="om-row between gap-8 om-small">
+          <span class="om-row gap-6 u-min0"><StoreMark :store="v.store" class="xs" /><span class="u-ellipsis">{{ v.item }}</span></span>
+          <span class="om-muted u-none">{{ VISIT[v.state] }} · {{ ago(v.atMs) }}</span>
+        </div>
+      </div>
+      <p class="om-hint">The store tells us about orders from these visits. Delivery, returns and refunds are with the store.</p>
+    </section>
   </main>
 </template>

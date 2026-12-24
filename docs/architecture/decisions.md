@@ -3086,3 +3086,47 @@ extension) or with the partner's agent, and the exchange has to carry it. Feeds 
 affiliate accounts. Comparing by a pasted link finds no other stores yet (it needs a product code such as GTIN). Delivery
 charges are not compared. The reader has not run on a phone. Store terms differ, so the operator should review
 `DIFME_OFFERMATE_STORES` with a lawyer; an empty value turns reading off.
+
+## ADR-046 — Being paid by stores: a click id, not a web view (owner 2026-12-24)
+
+**Context.** The owner: OfferMate should also be able to act as an affiliate of stores and marketplaces, and a store must
+be able to know that a purchase came from OfferMate. Is a PWA in a web view needed for that?
+
+**What the survey found.** Cashback and affiliate apps all rest on the same thing: the app sends the shopper to the store
+with a *click id*, and the store (or its affiliate network) later reports the order for that id, server to server. It is
+pending first, and confirmed after the return period or rejected if the order is returned. The browser's cookie only
+carries the id between the landing page and the order. Two things are new with agents: an agent that checks out by API
+leaves no click, and some programmes forbid what an agent does. Both open checkout protocols now have a field for the first:
+UCP `attribution` ("the same parameters platforms communicate via URL query parameters") and ACP `affiliate_attribution`.
+
+**Decision.**
+1. **No web view.** A web view has its own cookies, so the shopper is not signed in there and the store's visit can be
+   lost; it also has the shopper type a store password inside our app, and some programmes forbid it. The app opens the
+   tracked link in the shopper's own browser (`open_store`), only to the stores and link hosts the build names.
+2. **Two ways a purchase is attributed**, with the same random 128-bit click id, which says nothing about the shopper:
+   the shopper buys at the store (`POST /v1/offermate/referrals` makes the tracked link); or the agent buys at a store with
+   UCP, and the id is in the checkout's `attribution`. The second only where the operator's agreement covers orders an agent
+   places (`agentOrders`). What a checkout says is fixed when the order is made, so a retry is the same request.
+3. **The store's side** reports to `GET /v1/referrals/{network}/postback` with its own key. A report is tied to a click sent
+   to that network, is idempotent, and only moves pending → confirmed → rejected. It moves no money: the operator checks
+   `GET /v1/operator/offermate/referrals` against the network's statement.
+4. **The shopper is told** which stores pay, that they pay the same, and that it never changes the order of the list. The
+   comparison does not read `earns`. What an agreement pays is not in the shopper's catalogue.
+5. **Off by default.** The sample catalogue has no agreements. An operator adds one for each store only after reading its terms.
+
+**Terms that matter.** One large marketplace's Indian programme, read on 2026-12-24, does not allow its links in mobile apps,
+any rebate or cashback to buyers, orders placed on behalf of someone else, or price tracking. So for such a store there is no
+affiliate income in this app, neither for the shopper's visits nor for the agent's purchases, without a separate written
+agreement. Purchases on the exchange route (a partner's card) are not attributed at all: the partner's agent places them for
+another person.
+
+**As built (2026-12-24).** `Referrals`, two tables, the postback route at the edge, the demo shop keeping the attribution it
+is given, the app's "Buy it at …" and its list of visits. `ReferralsTest` covers tracking, forged and repeated reports, and an
+agreement that ends between an approval and the payment.
+
+**Open.** No real network or store has been connected: each needs the operator's account, its link format and its key. Networks
+name their parameters differently, so their postback URL is set up with ours (`click`, `order`, `status`, `sale`,
+`commission`); one that signs its reports needs a small adapter. A key sent in the URL ends up in the access logs, so a
+bearer header is better where the network allows it. If the store's own app opens instead of the browser, tracking depends on
+the store. Sharing commission with shoppers (cashback) is not built: it needs the programme's consent, payouts and tax rules.
+Consumer-protection wording for the disclosure needs a lawyer's look.

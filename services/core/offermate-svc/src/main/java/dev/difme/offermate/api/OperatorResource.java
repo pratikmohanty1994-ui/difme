@@ -2,6 +2,7 @@ package dev.difme.offermate.api;
 
 import dev.difme.offermate.agent.Catalogue;
 import dev.difme.offermate.agent.Problem;
+import dev.difme.offermate.agent.Referrals;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.HeaderParam;
@@ -25,6 +26,7 @@ public class OperatorResource {
     private static final Logger LOG = Logger.getLogger(OperatorResource.class);
 
     @Inject Catalogue catalogue;
+    @Inject Referrals referrals;
 
     @GET
     @Path("/catalog")
@@ -45,6 +47,16 @@ public class OperatorResource {
             var c = catalogue.replace(raw);
             LOG.infof("catalogue replaced by %s: %d stores, %d offers, %d products", who, c.stores().size(), c.offers().size(), c.products().size());
             return c;
+        });
+    }
+
+    /** Purchases sent to stores that pay for them, and what the networks reported: checked against their statements. */
+    @GET
+    @Path("/referrals")
+    public Response referrals(@HeaderParam(OPERATOR) String operator) {
+        return Api.read(() -> {
+            operator(operator);
+            return referrals.totals();
         });
     }
 

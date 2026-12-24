@@ -19,17 +19,25 @@ public final class Model {
      * can buy there itself with the shopper's own card; its name is then the merchant name its checkouts carry.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record Store(String id, String name, List<String> hosts, String ucp) {}
+    public record Store(String id, String name, List<String> hosts, String ucp, Affiliate affiliate) {}
+
+    /**
+     * The operator's agreement to be paid for purchases it sends to a store: the network that reports them, the
+     * operator's id there, its tracked link ({@link Referrals#trackedLink}), and whether the agreement also covers orders
+     * the agent places itself. Operator only: the shopper's catalogue says {@code earns} instead.
+     */
+    public record Affiliate(String network, String publisherId, String link, boolean agentOrders) {}
 
     /** A card offer a store runs with a bank: pct off, at most capMinor, on orders of at least minOrderMinor. */
     public record Offer(String id, String store, String bank, int pct, long capMinor, long minOrderMinor) {}
 
     /**
      * What a store sells. {@code model}: the same for the same thing at different stores, so prices can be compared;
-     * {@code rating}: out of 5, from {@code ratings} people.
+     * {@code rating}: out of 5, from {@code ratings} people; {@code url}: its page at the store.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record Product(String id, String name, String category, String store, long listMinor, String kind, String model, Double rating, Integer ratings) {}
+    public record Product(String id, String name, String category, String store, long listMinor, String kind, String model, Double rating, Integer ratings,
+                          String url) {}
 
     /** Which bank issues the cards of a BIN (the first six digits): the operator's table, so offers match enrolled cards. */
     public record Issuer(String bin, String bank) {}

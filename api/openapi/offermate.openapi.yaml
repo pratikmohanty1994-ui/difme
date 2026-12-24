@@ -71,6 +71,42 @@ paths:
         "200": { description: "Stores, their bank offers and products", content: { application/json: { schema: { $ref: "#/components/schemas/Catalog" } } } }
         "401": { $ref: "#/components/responses/Problem" }
 
+  /v1/offermate/referrals:
+    post:
+      tags: [profile]
+      operationId: refer
+      description: >-
+        The shopper buys at the store by themselves: the product's page to open in the browser. Where the store pays
+        OfferMate for sales (its earns), the link carries a random click id and tracked is true (ADR-046).
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              minProperties: 1
+              maxProperties: 1
+              properties: { productId: { type: string, maxLength: 24 }, url: { type: string, maxLength: 2000 } }
+      responses:
+        "201":
+          description: The page to open
+          content: { application/json: { schema: { type: object, required: [url, tracked], properties: { url: { type: string, format: uri }, tracked: { type: boolean } } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+    get:
+      tags: [profile]
+      operationId: listReferrals
+      description: "The shopper's tracked visits to stores, newest first, with what each store reported."
+      parameters: [{ $ref: "#/components/parameters/Customer" }]
+      responses:
+        "200": { description: "The visits", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Referral" } } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+
   /v1/offermate/runs:
     post:
       tags: [agent]
@@ -548,6 +584,55 @@ paths:
         "401": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
 
+  /v1/operator/offermate/referrals:
+    get:
+      tags: [operator]
+      operationId: getReferralTotals
+      description: "Purchases sent to stores that pay for them, per store and state, to check against the networks' statements."
+      parameters: [{ $ref: "#/components/parameters/Operator" }]
+      responses:
+        "200":
+          description: "Per store: OPENED counts visits, the other states count reported orders"
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  required: [store, network, state, count, saleMinor, commissionMinor]
+                  properties:
+                    store: { type: string }
+                    network: { type: string }
+                    state: { enum: [OPENED, PENDING, CONFIRMED, REJECTED] }
+                    count: { type: integer, format: int64 }
+                    saleMinor: { $ref: "#/components/schemas/Minor" }
+                    commissionMinor: { $ref: "#/components/schemas/Minor" }
+        "401": { $ref: "#/components/responses/Problem" }
+
+  /v1/referrals/{network}/postback:
+    get:
+      tags: [operator]
+      operationId: referralPostback
+      description: >-
+        An affiliate network reports an order for a click id it was given, server to server. Networks call a URL with the
+        values filled in, so it is a GET. Repeating a report changes nothing; a confirmed order may still be rejected, a
+        rejected one stays so. No money moves on a report.
+      security: []
+      parameters:
+        - { name: network, in: path, required: true, schema: { type: string, pattern: "^[a-z0-9-]{2,24}$" } }
+        - { name: Authorization, in: header, required: false, description: "Bearer and the network's key", schema: { type: string } }
+        - { name: key, in: query, required: false, description: "The network's key, for networks that cannot send a header", schema: { type: string } }
+        - { name: click, in: query, required: true, schema: { type: string, pattern: "^[0-9a-f]{32}$" } }
+        - { name: order, in: query, required: true, schema: { type: string, pattern: "^[A-Za-z0-9._:/-]{1,64}$" } }
+        - { name: status, in: query, required: true, schema: { enum: [pending, tracked, approved, confirmed, rejected, cancelled, canceled] } }
+        - { name: sale, in: query, required: true, description: Rupees, schema: { type: string, pattern: "^[0-9]{1,8}(\\.[0-9]{1,4})?$" } }
+        - { name: commission, in: query, required: true, description: "Rupees, at most the sale", schema: { type: string, pattern: "^[0-9]{1,8}(\\.[0-9]{1,4})?$" } }
+      responses:
+        "200": { description: "The order's state now", content: { application/json: { schema: { type: object, required: [state], properties: { state: { enum: [PENDING, CONFIRMED, REJECTED] } } } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+
 components:
   securitySchemes:
     offermate:
@@ -596,6 +681,16 @@ components:
         name: { type: string, description: "With ucp: the merchant name the store's checkouts carry" }
         hosts: { type: array, items: { type: string } }
         ucp: { type: string, format: uri, maxLength: 200, description: "The store's UCP REST endpoint: the agent can buy there with the shopper's own card" }
+        earns: { type: boolean, description: "Shopper's catalogue: the store may pay OfferMate for sales it sends (ADR-046)" }
+        affiliate:
+          type: object
+          description: "Operator's catalogue only: the agreement to be paid for sales sent to the store"
+          required: [network, publisherId, link, agentOrders]
+          properties:
+            network: { type: string, pattern: "^[a-z0-9-]{2,24}$", description: Who reports the orders }
+            publisherId: { type: string, pattern: "^[A-Za-z0-9-]{1,24}$" }
+            link: { type: string, maxLength: 300, description: "The network's https deep link with {url} and {click}, or ?name=value&… with {click} to add to the product's page" }
+            agentOrders: { type: boolean, description: The agreement also covers orders the agent places itself }
     Offer:
       type: object
       required: [id, store, bank, pct, capMinor, minOrderMinor]
@@ -619,6 +714,15 @@ components:
         model: { type: string, description: "The same for the same thing at different stores, so prices can be compared" }
         rating: { type: number, minimum: 1, maximum: 5, description: Given together with ratings }
         ratings: { type: integer, format: int32, minimum: 1, description: How many people rated it }
+        url: { type: string, format: uri, maxLength: 2000, description: "Its https page at the store" }
+    Referral:
+      type: object
+      required: [store, item, state, atMs]
+      properties:
+        store: { type: string }
+        item: { type: string }
+        state: { enum: [OPENED, PENDING, CONFIRMED, REJECTED], description: "OPENED until the store reports an order" }
+        atMs: { type: integer, format: int64 }
     Catalog:
       type: object
       required: [stores, offers, products]

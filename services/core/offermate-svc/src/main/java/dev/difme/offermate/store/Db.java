@@ -134,6 +134,19 @@ public final class Db implements AutoCloseable {
         CREATE TABLE IF NOT EXISTS om_partner_event (
           id VARCHAR(36) PRIMARY KEY, customer VARCHAR(128) NOT NULL, text VARCHAR(200) NOT NULL, yield_minor BIGINT, at BIGINT NOT NULL)""",
         "CREATE INDEX IF NOT EXISTS om_partner_event_customer ON om_partner_event (customer, at)",
+        // a purchase sent to a store that pays for it: the random click id the store reports back; order_id: the agent's
+        // own order it stands for, null when the shopper went to the store
+        """
+        CREATE TABLE IF NOT EXISTS om_referral (
+          click VARCHAR(32) PRIMARY KEY, customer VARCHAR(128) NOT NULL, store VARCHAR(24) NOT NULL, network VARCHAR(24) NOT NULL,
+          item VARCHAR(80) NOT NULL, order_id VARCHAR(36) UNIQUE, created_at BIGINT NOT NULL)""",
+        "CREATE INDEX IF NOT EXISTS om_referral_customer ON om_referral (customer, created_at)",
+        // what the network said about an order of that visit (a visit can bring several orders)
+        """
+        CREATE TABLE IF NOT EXISTS om_conversion (
+          network VARCHAR(24) NOT NULL, order_ref VARCHAR(64) NOT NULL, click VARCHAR(32) NOT NULL, state VARCHAR(10) NOT NULL,
+          sale_minor BIGINT NOT NULL, commission_minor BIGINT NOT NULL, updated_at BIGINT NOT NULL, PRIMARY KEY (network, order_ref))""",
+        "CREATE INDEX IF NOT EXISTS om_conversion_click ON om_conversion (click)",
     };
 
     /** Runs {@code tx} in one transaction: commits on return, rolls back on any exception. */

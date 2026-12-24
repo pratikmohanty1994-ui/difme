@@ -588,6 +588,108 @@ public final class Store {
         db.tx(c -> update(c, "DELETE FROM om_idem WHERE customer = ? AND idem_key = ? AND status = 0", sub, key));
     }
 
+    // ---- referrals (ADR-046) ---------------------------------------------------------------------------------------
+
+    /** Keeps a visit and returns its click id; an agent's order that has one already keeps it. */
+    public String addReferral(String click, String sub, String store, String network, String item, String orderId, long now) {
+        return db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("INSERT INTO om_referral (click, customer, store, network, item, order_id, created_at) VALUES (?,?,?,?,?,?,?)")) {
+                p.setString(1, click);
+                p.setString(2, sub);
+                p.setString(3, store);
+                p.setString(4, network);
+                p.setString(5, item.length() > 80 ? item.substring(0, 80) : item);
+                p.setString(6, orderId);
+                p.setLong(7, now);
+                p.executeUpdate();
+                return click;
+            } catch (SQLException e) {
+                if (orderId == null || !Db.duplicate(e)) throw e;
+                c.rollback();
+            }
+            try (PreparedStatement p = c.prepareStatement("SELECT click FROM om_referral WHERE order_id = ?")) {
+                p.setString(1, orderId);
+                try (ResultSet r = p.executeQuery()) {
+                    if (!r.next()) throw new SQLException("referral vanished", "40001");
+                    return r.getString(1);
+                }
+            }
+        });
+    }
+
+    public record Conversion(String network, String orderRef, String click, String state, long saleMinor, long commissionMinor) {}
+
+    /**
+     * Records a network's report and returns the order's state now; empty when the click isn't one sent to this network, or
+     * the order was reported for another click. Pending becomes confirmed or rejected, confirmed may still be rejected
+     * (a late return), rejected is final.
+     */
+    public Optional<String> reportConversion(Conversion v, long now) {
+        return db.tx(c -> {
+            if (count(c, "SELECT COUNT(*) FROM om_referral WHERE click = ? AND network = ?", v.click(), v.network()) == 0) return Optional.empty();
+            try (PreparedStatement p = c.prepareStatement(
+                    "INSERT INTO om_conversion (network, order_ref, click, state, sale_minor, commission_minor, updated_at) VALUES (?,?,?,?,?,?,?)")) {
+                p.setString(1, v.network());
+                p.setString(2, v.orderRef());
+                p.setString(3, v.click());
+                p.setString(4, v.state());
+                p.setLong(5, v.saleMinor());
+                p.setLong(6, v.commissionMinor());
+                p.setLong(7, now);
+                p.executeUpdate();
+                return Optional.of(v.state());
+            } catch (SQLException e) {
+                if (!Db.duplicate(e)) throw e;
+                c.rollback();
+            }
+            update(c, "UPDATE om_conversion SET state = ?, sale_minor = ?, commission_minor = ?, updated_at = ? WHERE network = ? AND order_ref = ? AND click = ?"
+                    + " AND (state = 'PENDING' OR state = 'CONFIRMED' AND ? <> 'PENDING')",
+                    v.state(), v.saleMinor(), v.commissionMinor(), now, v.network(), v.orderRef(), v.click(), v.state());
+            try (PreparedStatement p = c.prepareStatement("SELECT state FROM om_conversion WHERE network = ? AND order_ref = ? AND click = ?")) {
+                p.setString(1, v.network());
+                p.setString(2, v.orderRef());
+                p.setString(3, v.click());
+                try (ResultSet r = p.executeQuery()) {
+                    return r.next() ? Optional.of(r.getString(1)) : Optional.empty();
+                }
+            }
+        });
+    }
+
+    /** A shopper's visit to a store; {@code state}: OPENED until the store reports an order, then the newest report's. */
+    public record Referral(String store, String item, String state, long atMs) {}
+
+    public List<Referral> referrals(String sub, int limit) {
+        return db.tx(c -> {
+            List<Referral> out = new ArrayList<>();
+            try (PreparedStatement p = c.prepareStatement("SELECT r.store, r.item, r.created_at,"
+                    + " (SELECT v.state FROM om_conversion v WHERE v.click = r.click ORDER BY v.updated_at DESC, v.order_ref LIMIT 1)"
+                    + " FROM om_referral r WHERE r.customer = ? AND r.order_id IS NULL ORDER BY r.created_at DESC, r.click LIMIT ?")) {
+                p.setString(1, sub);
+                p.setInt(2, limit);
+                try (ResultSet r = p.executeQuery()) {
+                    while (r.next()) out.add(new Referral(r.getString(1), r.getString(2), r.getString(4) == null ? "OPENED" : r.getString(4), r.getLong(3)));
+                }
+            }
+            return out;
+        });
+    }
+
+    /** Per store and state, for the operator: orders, their value and the commission. OPENED counts visits. */
+    public record ReferralTotal(String store, String network, String state, long count, long saleMinor, long commissionMinor) {}
+
+    public List<ReferralTotal> referralTotals() {
+        return db.tx(c -> {
+            List<ReferralTotal> out = new ArrayList<>();
+            try (PreparedStatement p = c.prepareStatement("SELECT store, network, 'OPENED', COUNT(*), 0, 0 FROM om_referral GROUP BY store, network"
+                    + " UNION ALL SELECT r.store, r.network, v.state, COUNT(*), SUM(v.sale_minor), SUM(v.commission_minor) FROM om_conversion v"
+                    + " JOIN om_referral r ON r.click = v.click GROUP BY r.store, r.network, v.state ORDER BY 1, 2, 3"); ResultSet r = p.executeQuery()) {
+                while (r.next()) out.add(new ReferralTotal(r.getString(1), r.getString(2), r.getString(3), r.getLong(4), r.getLong(5), r.getLong(6)));
+            }
+            return out;
+        });
+    }
+
     // ---- catalogue -----------------------------------------------------------------------------------------------
 
     public Optional<String> catalogue() {

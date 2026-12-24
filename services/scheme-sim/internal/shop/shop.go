@@ -107,8 +107,21 @@ type session struct {
 	Lines                               []line
 	Ship                                *Address
 	Created                             time.Time
-	CardBIN                             string // the card the agent said it pays with ("card_offer"), if it said
-	Offer                               *Offer // the card offer that applies to it
+	CardBIN                             string            // the card the agent said it pays with ("card_offer"), if it said
+	Offer                               *Offer            // the card offer that applies to it
+	Attribution                         map[string]string // who sent the buyer (UCP "attribution"); the shop's record only, never priced on
+}
+
+func validAttribution(a map[string]string) bool {
+	if len(a) > 20 {
+		return false
+	}
+	for k, v := range a {
+		if k == "" || len(k) > 64 || len(v) > 256 {
+			return false
+		}
+	}
+	return true
 }
 
 // status is ready_for_complete once the session has a shipping address, incomplete before.
@@ -297,6 +310,7 @@ func (s *Shop) Handler() http.Handler {
 			CardOffer *struct {
 				IssuerBIN string `json:"issuer_bin"`
 			} `json:"card_offer"`
+			Attribution map[string]string `json:"attribution"`
 		}
 		if json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&q) != nil || len(q.LineItems) == 0 {
 			writeJSON(w, 400, map[string]string{"error": "line_items required"})
@@ -306,7 +320,11 @@ func (s *Shop) Handler() http.Handler {
 			writeJSON(w, 400, map[string]string{"error": "card_offer.issuer_bin is the card's first six digits"})
 			return
 		}
-		se := &session{ID: rid("cs_"), Agent: a, Ship: q.Ship, Created: time.Now()}
+		if !validAttribution(q.Attribution) {
+			writeJSON(w, 400, map[string]string{"error": "attribution: at most 20 short parameters"})
+			return
+		}
+		se := &session{ID: rid("cs_"), Agent: a, Ship: q.Ship, Created: time.Now(), Attribution: q.Attribution}
 		se.ready()
 		for _, li := range q.LineItems {
 			it, ok := s.item(li.Item.ID)
@@ -388,7 +406,7 @@ func (s *Shop) Handler() http.Handler {
 			return
 		}
 		se.Status, se.OrderID, se.Payment = "completed", rid("ord_"), pay
-		slog.Info("shop: UCP order", "order", se.OrderID, "agent", a, "amount", total, "payment", pay, "ship_to", se.Ship.City+" "+se.Ship.PostalCode)
+		slog.Info("shop: UCP order", "order", se.OrderID, "agent", a, "amount", total, "payment", pay, "sent_by", se.Attribution["source"], "click", se.Attribution["click_id"], "ship_to", se.Ship.City+" "+se.Ship.PostalCode)
 		go s.orderEvent(q.Payment.Credential.Reference, se.ID, se.OrderID, "completed")
 		writeJSON(w, 200, s.view(se))
 	}))

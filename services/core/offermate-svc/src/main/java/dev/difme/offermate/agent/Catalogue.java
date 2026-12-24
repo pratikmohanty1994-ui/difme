@@ -102,6 +102,10 @@ public final class Catalogue {
             if (s.hosts() == null || s.hosts().isEmpty() || s.hosts().size() > 10) p.add("store " + s.id() + ": 1 to 10 hosts");
             else for (String h : s.hosts()) if (h == null || !HOST.matcher(h).matches() || !hosts.add(h)) p.add("store " + s.id() + ": host " + h + " is not a unique domain name");
             if (s.ucp() != null && !ucpEndpoint(s.ucp())) p.add("store " + s.id() + ": ucp is the store's UCP REST endpoint, an http(s) URL without query or fragment");
+            Model.Affiliate a = s.affiliate();
+            if (a != null && (a.network() == null || !STORE_ID.matcher(a.network()).matches() || a.publisherId() == null || !ID.matcher(a.publisherId()).matches()
+                    || !Referrals.linkTemplate(a.link())))
+                p.add("store " + s.id() + ": affiliate has a network, a publisherId and a link with {click}: an https deep link with {url}, or ?name=value to add to the page");
         }
         for (Offer o : c.offers()) {
             if (o == null || o.id() == null || !ID.matcher(o.id()).matches() || !offers.add(o.id())) { p.add("offer id: letters, digits and -, unique"); continue; }
@@ -120,6 +124,7 @@ public final class Catalogue {
             if (x.model() != null && !ID.matcher(x.model()).matches()) p.add("product " + x.id() + ": model of letters, digits and -");
             if ((x.rating() == null) != (x.ratings() == null) || x.rating() != null && !(x.rating() >= 1 && x.rating() <= 5) || x.ratings() != null && x.ratings() < 1)
                 p.add("product " + x.id() + ": a rating from 1 to 5 with how many people gave it");
+            if (x.url() != null && !parseLink(x.url(), c.stores()).map(l -> l[0].equals(x.store())).orElse(false)) p.add("product " + x.id() + ": url is its https page at the store");
             if (!KINDS.contains(x.kind())) p.add("product " + x.id() + ": kind one of " + new java.util.TreeSet<>(KINDS));
         }
         Set<String> bins = new HashSet<>();
@@ -166,6 +171,32 @@ public final class Catalogue {
         Product p = get().products().stream().filter(x -> x.id().equals(id)).findFirst()
                 .orElseThrow(() -> new Problem(404, "That product isn't in the catalogue any more."));
         return new Found(new Item(p.name(), p.store(), p.kind(), p.listMinor(), null), p.category(), p.id());
+    }
+
+    /** A page at a store, for a shopper who buys there. */
+    public record Page(Store store, String url, String name) {}
+
+    /** The product's page, or the store's front page when the catalogue has none. */
+    public Page page(String productId) {
+        Product p = get().products().stream().filter(x -> x.id().equals(productId)).findFirst()
+                .orElseThrow(() -> new Problem(404, "That product isn't in the catalogue any more."));
+        Store s = get().stores().stream().filter(x -> x.id().equals(p.store())).findFirst().orElseThrow();
+        return new Page(s, p.url() != null ? p.url() : "https://" + s.hosts().get(0) + "/", p.name());
+    }
+
+    public Page page(String link, String name) {
+        List<Store> stores = get().stores();
+        String[] l = parseLink(link, stores).orElseThrow(() -> new Problem(422, "That isn't a product link from a store OfferMate supports."));
+        String n = name != null ? name : l[2].isEmpty() ? "Product from your link" : l[2];
+        return new Page(stores.stream().filter(s -> s.id().equals(l[0])).findFirst().orElseThrow(), l[1], n);
+    }
+
+    /** What a shopper sees: {@code earns} says the store may pay OfferMate, without the terms. */
+    public com.fasterxml.jackson.databind.JsonNode shoppers() {
+        com.fasterxml.jackson.databind.node.ObjectNode c = Jose.JSON.valueToTree(get());
+        for (var s : c.path("stores")) if (((com.fasterxml.jackson.databind.node.ObjectNode) s).remove("affiliate") != null)
+            ((com.fasterxml.jackson.databind.node.ObjectNode) s).put("earns", true);
+        return c;
     }
 
     public Understood link(String link, String title, long listMinor) {

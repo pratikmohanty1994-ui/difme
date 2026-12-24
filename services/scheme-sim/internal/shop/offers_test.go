@@ -104,6 +104,10 @@ func TestCardOffer(t *testing.T) {
 	if code != 201 || se["status"] != "ready_for_complete" {
 		t.Fatalf("session %d %v", code, se)
 	}
+	tooLong := map[string]any{"click_id": strings.Repeat("x", 257)}
+	if code, _ := call("/ucp/checkout-sessions", map[string]any{"line_items": line, "attribution": tooLong}, "s-a"); code != 400 {
+		t.Fatalf("an oversized attribution: %d", code)
+	}
 	totals := map[string]float64{}
 	for _, x := range se["totals"].([]any) {
 		m := x.(map[string]any)
