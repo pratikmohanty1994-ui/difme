@@ -16,6 +16,7 @@ paths:
   /mcp:
     post:
       operationId: mcp
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
       tags: [agents]
       summary: One JSON-RPC message of the Model Context Protocol
       description: >-
@@ -32,6 +33,7 @@ paths:
   /v1/seller/feed:
     post:
       operationId: feed
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
       tags: [sellers]
       summary: Push products, prices and stock
       description: Feeds are numbered; a number already seen is taken as the repeat it is, a lower one is refused. A full feed withdraws what it leaves out.
@@ -57,6 +59,7 @@ paths:
     parameters: [{ $ref: "#/components/parameters/OrderId" }]
     post:
       operationId: dispatched
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
       tags: [sellers]
       summary: The order left the seller
       description: Repeating it changes nothing.
@@ -70,14 +73,15 @@ paths:
         "422": { $ref: "#/components/responses/Problem" }
   /v1/seller/orders/{id}/delivered:
     parameters: [{ $ref: "#/components/parameters/OrderId" }]
-    post: { operationId: delivered, tags: [sellers], summary: The order arrived, description: Only after it was dispatched., responses: *order }
+    post: { operationId: delivered, parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }], tags: [sellers], summary: The order arrived, description: Only after it was dispatched., responses: *order }
   /v1/seller/orders/{id}/cancel:
     parameters: [{ $ref: "#/components/parameters/OrderId" }]
-    post: { operationId: cancel, tags: [sellers], summary: Cancel before dispatch, description: The money goes back the way it came., responses: *order }
+    post: { operationId: cancel, parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }], tags: [sellers], summary: Cancel before dispatch, description: The money goes back the way it came., responses: *order }
   /v1/seller/orders/{id}/refunds:
     parameters: [{ $ref: "#/components/parameters/OrderId" }]
     post:
       operationId: refund
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
       tags: [sellers]
       summary: Give back a part or all of an order
       description: The refund id makes it safe to repeat. The fee of the part given back is returned to the seller.
@@ -104,6 +108,14 @@ components:
   securitySchemes:
     sellerToken: { type: http, scheme: bearer, description: Given once when the seller is registered; stored as a hash }
   parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: >-
+        Accepted but not needed: the feed's number, the order's state, the refund id and the basket id make a repeat
+        safe. Only `basket_quote` makes something new each time, a quote that ends by itself.
+      schema: { type: string }
     OrderId: { name: id, in: path, required: true, schema: { type: string } }
   responses:
     Problem: { description: Refused, content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } } }

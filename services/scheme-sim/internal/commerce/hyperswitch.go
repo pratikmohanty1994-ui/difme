@@ -10,12 +10,15 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/acquirer"
 )
 
-// Hyperswitch is the PSP: one merchant account for each seller, each with the platform's card acquirer as connector.
+// Hyperswitch is the PSP: one merchant account for each seller, each with the platform's card acquirer as
+// connector under a key of the seller's own, so the network sees each seller by name.
 type Hyperswitch struct {
 	URL, AdminKey string
-	AcquirerKey   string // the connector's credential at the acquirer
+	AcquirerKey   string // the platform's credential at the acquirer; each seller gets one derived from it
 	Connector     string // connector_name
 	HTTP          *http.Client
 	mu            sync.Mutex
@@ -110,7 +113,7 @@ func (h *Hyperswitch) Onboard(ctx context.Context, merchant, name string) error 
 		}
 	}
 	body := map[string]any{"connector_type": "payment_processor", "connector_name": h.Connector, "test_mode": true, "disabled": false,
-		"connector_account_details": map[string]any{"auth_type": "HeaderKey", "api_key": h.AcquirerKey},
+		"connector_account_details": map[string]any{"auth_type": "HeaderKey", "api_key": acquirer.SubMerchantKey(h.AcquirerKey, name)},
 		"payment_methods_enabled": []any{map[string]any{"payment_method": "network_token", "payment_method_types": []any{map[string]any{
 			"payment_method_type": "network_token", "minimum_amount": 1, "maximum_amount": maxPrice, "recurring_enabled": false, "installment_payment_enabled": false}}}}}
 	code, o, _, err := h.admin(ctx, "POST", path, body)

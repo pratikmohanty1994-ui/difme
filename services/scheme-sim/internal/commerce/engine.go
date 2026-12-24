@@ -49,6 +49,7 @@ func (e *Engine) Close() { e.st.db.Close() }
 
 var (
 	sellerRe = regexp.MustCompile(`^[a-z][a-z0-9-]{2,39}$`)
+	nameRe   = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9 .&'-]{0,38}[A-Za-z0-9.])?$`) // fits ISO 8583 field 43
 	skuRe    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 	catRe    = regexp.MustCompile(`^[a-z0-9_]{1,40}$`)
 	ccyRe    = regexp.MustCompile(`^[A-Z]{3}$`)
@@ -71,8 +72,15 @@ func text(s string, max int) string {
 // Onboard registers a seller, makes its Hyperswitch merchant account, and answers its API token (shown once). Asking
 // again for the same id and name gives a new token in place of the old one.
 func (e *Engine) Onboard(ctx context.Context, s Seller) (token string, err error) {
-	if !sellerRe.MatchString(s.ID) || s.Name == "" || s.Name != text(s.Name, 60) || s.FeeBps < 0 || s.FeeBps > 3000 {
-		return "", problem(400, "invalid_seller", "id: 3 to 40 of a-z 0-9 -; name: up to 60 characters; fee_bps: 0 to 3000")
+	if !sellerRe.MatchString(s.ID) || !nameRe.MatchString(s.Name) || s.FeeBps < 0 || s.FeeBps > 3000 {
+		return "", problem(400, "invalid_seller", "id: 3 to 40 of a-z 0-9 -; name: up to 40 letters, digits, spaces and . & ' -; fee_bps: 0 to 3000")
+	}
+	taken := problem(409, "seller_exists", "the id or the name belongs to another seller")
+	var other bool // asked first: no merchant account is made in a name that is another seller's
+	if err := e.st.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM ace_seller WHERE (id = $1) <> (lower(name) = lower($2)))`, s.ID, s.Name).Scan(&other); err != nil {
+		return "", err
+	} else if other {
+		return "", taken
 	}
 	s.Merchant = "ace_" + strings.ReplaceAll(s.ID, "-", "_")
 	if err := e.psp.Onboard(ctx, s.Merchant, s.Name); err != nil {
@@ -82,7 +90,7 @@ func (e *Engine) Onboard(ctx context.Context, s Seller) (token string, err error
 	c, err := e.st.db.Exec(ctx, `INSERT INTO ace_seller (id, name, merchant, token_hash, fee_bps) VALUES ($1,$2,$3,$4,$5)
 		ON CONFLICT (id) DO UPDATE SET token_hash = excluded.token_hash, fee_bps = excluded.fee_bps WHERE ace_seller.name = excluded.name`, s.ID, s.Name, s.Merchant, hash(token), s.FeeBps)
 	if unique(err) || err == nil && c.RowsAffected() == 0 {
-		return "", problem(409, "seller_exists", "the id or the name belongs to another seller")
+		return "", taken
 	}
 	return token, err
 }

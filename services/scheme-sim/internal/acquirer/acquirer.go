@@ -12,7 +12,11 @@
 package acquirer
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -110,16 +114,42 @@ func (a *Acquirer) Handler(prefix string) http.Handler {
 	return mux
 }
 
+// SubMerchantKey is the connector key of one seller of a payment facilitator (ADR-043): the seller's name, bound to
+// the facilitator's own key, which it does not reveal. A payment under it goes to the network in the seller's name, so
+// a credential made for one seller is refused at another.
+func SubMerchantKey(facilitator, name string) string {
+	m := hmac.New(sha256.New, []byte(facilitator))
+	m.Write([]byte("sub-merchant:" + name))
+	return base64.RawURLEncoding.EncodeToString([]byte(name)) + "." + hex.EncodeToString(m.Sum(nil))
+}
+
+// merchant is who a connector key stands for: the facilitator itself ("") or one of its sellers.
+func (a *Acquirer) merchant(r *http.Request) (name string, ok bool) {
+	got := connectorKey(r)
+	if a.apiKey == "" || subtle.ConstantTimeCompare([]byte(got), []byte(a.apiKey)) == 1 {
+		return "", true
+	}
+	enc, _, _ := strings.Cut(got, ".")
+	b, err := base64.RawURLEncoding.DecodeString(enc)
+	if err != nil || len(b) == 0 || subtle.ConstantTimeCompare([]byte(got), []byte(SubMerchantKey(a.apiKey, string(b)))) != 1 {
+		return "", false
+	}
+	return string(b), true
+}
+
+// connectorKey: Hyperswitch's test processor sends the connector account's key as the raw Authorization header value
+// (its dummy connector's get_auth_header; cluster run 39 got 401 here while checking only "api-key"). "Bearer <key>"
+// and an api-key header are accepted too.
+func connectorKey(r *http.Request) string {
+	if k := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "); k != "" {
+		return k
+	}
+	return r.Header.Get("api-key")
+}
+
 func (a *Acquirer) auth(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		// Hyperswitch's test processor sends the connector account's key as the raw Authorization header value (its
-		// dummy connector's get_auth_header; cluster run 39 got 401 here while checking only "api-key"). "Bearer <key>"
-		// and an api-key header are accepted too.
-		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		if got == "" {
-			got = r.Header.Get("api-key")
-		}
-		if a.apiKey != "" && subtle.ConstantTimeCompare([]byte(got), []byte(a.apiKey)) != 1 {
+		if _, ok := a.merchant(r); !ok {
 			fail(w, 401, "IR_01", "Unauthorised", "connector key does not match")
 			return
 		}
@@ -164,8 +194,9 @@ func (a *Acquirer) pay(w http.ResponseWriter, r *http.Request) {
 		month = "0" + month
 	}
 	manual := strings.EqualFold(req.CaptureMethod, "manual")
+	name, _ := a.merchant(r)
 	res, err := a.net.Authorise(adapter.AuthRequest{PAN: strings.ReplaceAll(c.Number, " ", ""), Expiry: year + month,
-		AmountMinor: req.Amount, Currency: cur, MCC: "5999", MerchantID: "HYPERSWITCH", TerminalID: "PSP00001", Capture: !manual, PreAuth: manual,
+		AmountMinor: req.Amount, Currency: cur, MCC: "5999", MerchantID: "HYPERSWITCH", MerchantName: name, TerminalID: "PSP00001", Capture: !manual, PreAuth: manual,
 		Cryptogram: tokenCryptogram(strings.ReplaceAll(c.Number, " ", ""), c.CVC), CVV2: tokenCode(strings.ReplaceAll(c.Number, " ", ""), c.CVC),
 		OriginalTxnID: req.NetworkTransactionID})
 	if err != nil {

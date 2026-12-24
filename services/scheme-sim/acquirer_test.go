@@ -3,6 +3,7 @@ package schemesim_test
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -263,5 +264,53 @@ func TestAcquirerPreAuthorisationCaptureVoidExtend(t *testing.T) {
 	}
 	if code, x := call(t, "POST", base+"/"+q["id"].(string)+"/capture", "k1", nil); code != 400 {
 		t.Fatalf("capture after void: %d %v", code, x)
+	}
+}
+
+// oneSeller is a VIC role whose only credential was made for one merchant, by name.
+type oneSeller struct{ crypto, name string }
+
+func (v oneSeller) AgentAuthorize(_, cryptogram, name, _ string, _ int64) (scheme.AgentInfo, bool, error) {
+	if cryptogram != v.crypto {
+		return scheme.AgentInfo{}, false, nil
+	}
+	if name != v.name {
+		return scheme.AgentInfo{}, true, fmt.Errorf("merchant %q is not the credential's", name)
+	}
+	return scheme.AgentInfo{Requestor: "HYPERSWITCH"}, true, nil
+}
+
+// A payment facilitator's sellers (ADR-043): each pays under a key of its own, over the real ISO 8583 link the network
+// sees the seller's name, and a credential made for one seller is refused at another. No name can be made up.
+func TestEachSellerIsKnownToTheNetworkByName(t *testing.T) {
+	n, srv := acq(t, "platform")
+	tok, err := n.Tokens.Provision("4375510000000001", "HYPERSWITCH")
+	if err != nil {
+		t.Fatal(err)
+	}
+	shoes, books := acquirer.SubMerchantKey("platform", "Shoes & Co."), acquirer.SubMerchantKey("platform", "Books")
+	pay := func(key string) (int, map[string]any) {
+		t.Helper()
+		cg, err := n.Tokens.Cryptogram(tok.Number, "HYPERSWITCH", 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n.VIC = oneSeller{cg, "Shoes & Co."}
+		body := payBody(tok.Number, 1000)
+		body["payment_method_data"].(map[string]any)["card"].(map[string]any)["cvc"] = cg
+		return call(t, "POST", srv.URL+"/dummy-connector/payment", key, body)
+	}
+	if code, p := pay(shoes); code != 200 {
+		t.Errorf("the seller it was made for: %d %v", code, p)
+	}
+	if code, p := pay(books); code != 400 || p["error"].(map[string]any)["code"] != "05" {
+		t.Errorf("another seller used it: %d %v", code, p)
+	}
+	name, _, _ := strings.Cut(shoes, ".")
+	_, mac, _ := strings.Cut(books, ".")
+	for _, forged := range []string{name + "." + mac, name, name + ".", "." + mac, "", acquirer.SubMerchantKey("guess", "Shoes & Co.")} {
+		if code, _ := pay(forged); code != 401 {
+			t.Errorf("forged key %q: %d", forged, code)
+		}
 	}
 }

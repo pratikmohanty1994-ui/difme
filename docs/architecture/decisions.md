@@ -2964,6 +2964,8 @@ PostgreSQL protocol).
      single-use network credential per seller. The card schemes do not allow one transaction for several merchants
      (ADR-030), so there is **one Hyperswitch payment per seller**, authorised together and captured together: all
      sellers are authorised or every authorisation is voided.
+     Each seller pays under an acquirer key of its own, derived from the platform's and bound to the seller's name; the
+     acquirer sends that name to the network (ISO 8583 field 43), which refuses a credential made for another seller.
    - **Account to account (simulated rail):** one payment for the whole basket, to a payee made for that basket alone.
      The payee is new to the customer's intent, so ADR-040 holds it for their confirmation. The engine checks payee,
      amount, currency and state with the rail, takes a payment once, and divides it in a ledger whose entries always sum
@@ -2983,5 +2985,6 @@ and the real rail simulator: all or none, lost answers, a crash at each side of 
 parallel quotes and placements, exact fee return, and 40 random histories that must end with nothing held and a ledger
 that sums to zero. Not yet run against a live Hyperswitch or on a cluster.
 
-**Open.** Assistants that cannot sign requests (they use OAuth): their sign-in would be ADR-040's authorization server.
+**Open.** Payments under the platform's own key (the demo shop, card checkout) still carry no merchant name, so there the
+network checks a credential's amount and use but not its merchant. Assistants that cannot sign requests (they use OAuth): their sign-in would be ADR-040's authorization server.
 WebMCP on sellers' pages. Bill payments. Payout of ledger balances to sellers.

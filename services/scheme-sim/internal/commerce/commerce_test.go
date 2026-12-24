@@ -728,6 +728,9 @@ func TestFeeds(t *testing.T) {
 	if _, err := w.e.Onboard(ctx, Seller{ID: "shoes", Name: "Someone else"}); code(err) != "seller_exists" {
 		t.Errorf("%v", err)
 	}
+	if _, err := w.e.Onboard(ctx, Seller{ID: "shoes-two", Name: "seller SHOES"}); code(err) != "seller_exists" || w.psp.accounts["ace_shoes_two"] {
+		t.Errorf("a merchant account was made in another seller's name: %v", err)
+	}
 	for range maxQuotes {
 		if _, err := w.e.TakeFeed(ctx, "books", Feed{Seq: time.Now().UnixNano(), Products: []Product{{SKU: "a-1", Title: "B", Category: "b", PriceMinor: 1, Currency: "INR", Stock: 100}}}); err != nil {
 			t.Fatal(err)

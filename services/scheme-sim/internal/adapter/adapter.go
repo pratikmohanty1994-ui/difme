@@ -118,12 +118,15 @@ type AuthRequest struct {
 	MCC         string `json:"mcc"`
 	MerchantID  string `json:"merchantId"`
 	TerminalID  string `json:"terminalId"`
-	Capture     bool   `json:"capture"`              // true: 0200 purchase, false: 0100 authorisation only
-	PreAuth     bool   `json:"preAuth,omitempty"`    // a pre-authorisation (0100, field 25 = 06): completed later (Complete)
-	CAVV        string `json:"cavv,omitempty"`       // 3-D Secure authenticationValue from the ACS (field 48 "CAVV:", ADR-027)
-	CVV2        string `json:"cvv2,omitempty"`       // card security code (field 48 "CVV2:" when there is no CAVV)
-	Cryptogram  string `json:"cryptogram,omitempty"` // network token cryptogram ("TAVV:...", field 48 as is)
-	PINBlock    string `json:"pinBlock,omitempty"`   // ISO 9564 format 0 under the acquirer's ZPK, hex (field 52)
+	// MerchantName is the card acceptor's name (field 43): the network compares it with the merchant an agent's
+	// credential was made for.
+	MerchantName string `json:"merchantName,omitempty"`
+	Capture      bool   `json:"capture"`              // true: 0200 purchase, false: 0100 authorisation only
+	PreAuth      bool   `json:"preAuth,omitempty"`    // a pre-authorisation (0100, field 25 = 06): completed later (Complete)
+	CAVV         string `json:"cavv,omitempty"`       // 3-D Secure authenticationValue from the ACS (field 48 "CAVV:", ADR-027)
+	CVV2         string `json:"cvv2,omitempty"`       // card security code (field 48 "CVV2:" when there is no CAVV)
+	Cryptogram   string `json:"cryptogram,omitempty"` // network token cryptogram ("TAVV:...", field 48 as is)
+	PINBlock     string `json:"pinBlock,omitempty"`   // ISO 9564 format 0 under the acquirer's ZPK, hex (field 52)
 	// Card present (ADR-026): POS entry mode (field 22; default 810, e-commerce), track 2 or the chip's track 2
 	// equivalent (field 35), chip data with the ARQC (field 55, hex BER-TLV)
 	EntryMode string `json:"entryMode,omitempty"`
@@ -173,10 +176,14 @@ func (c *Client) Authorise(a AuthRequest) (AuthResult, error) {
 			pos = "06" // field 25: preauthorization request
 		}
 	}
+	name := ""
+	if a.MerchantName != "" {
+		name = fmt.Sprintf("%-40.40s", a.MerchantName)
+	}
 	for f, v := range map[int]string{
 		2: a.PAN, 3: "000000", 4: fmt.Sprintf("%012d", a.AmountMinor), 7: now.Format("0102150405"), 11: stan,
 		12: now.Format("150405"), 13: now.Format("0102"), 14: a.Expiry, 18: a.MCC, 22: a.EntryMode, 35: a.Track2, 55: strings.ToUpper(a.ICC),
-		41: fmt.Sprintf("%-8.8s", a.TerminalID), 42: fmt.Sprintf("%-15.15s", a.MerchantID), 49: a.Currency, 48: f48(a.Cryptogram, a.CAVV, a.CVV2), 52: pinField(a.PINBlock), 62: a.OriginalTxnID,
+		41: fmt.Sprintf("%-8.8s", a.TerminalID), 42: fmt.Sprintf("%-15.15s", a.MerchantID), 43: name, 49: a.Currency, 48: f48(a.Cryptogram, a.CAVV, a.CVV2), 52: pinField(a.PINBlock), 62: a.OriginalTxnID,
 		53: c.securityControl(a.PINBlock), 25: pos,
 	} {
 		if v != "" {
