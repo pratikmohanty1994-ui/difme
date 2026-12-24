@@ -34,7 +34,8 @@ jobs:
         env: { MONGO: "mongodb://difme:test@127.0.0.1:27017/formio?authMechanism=SCRAM-SHA-256" }
         run: |
           set -o pipefail
-          npm test 2>&1 | tee /tmp/suite.txt
+          # logSafety.test.js lints the source with a private Form.io package that is not published
+          TEST_SUITE=1 npx mocha 'test/**/*.test.js' --ignore test/logSafety.test.js -t 60000 --no-node-snapshot --parallel --jobs 4 --exit 2>&1 | tee /tmp/suite.txt
       - name: Summary
         if: always()
         run: |

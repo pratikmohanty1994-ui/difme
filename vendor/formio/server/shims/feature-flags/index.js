@@ -2,8 +2,8 @@
 // Open-source stand-in for @formio/feature-flags, which Form.io publishes under a proprietary subscription licence
 // (DIFME's rule: open source only). Written from the package's public interface only. The formio server calls
 // isFeatureEnabled(FEATURE_FLAGS.STRUCTURED_LOGGING, getConfig); other flags go through hook.alter().
-// Every flag defaults to off; set its environment variable (named after the flag) to true or 1 to turn it on.
-const flag = (key, description) => Object.freeze({ key, defaultValue: false, envVar: key, description });
+// Every flag defaults to off; set its environment variable (FORMIO_ and the flag's name) to true or 1 to turn it on.
+const flag = (key, description) => Object.freeze({ key, defaultValue: false, envVar: `FORMIO_${key}`, description });
 
 const FEATURE_FLAGS = Object.freeze({
   BULK_S: flag('BULK_S', 'Bulk submission operations'),

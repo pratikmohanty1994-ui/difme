@@ -252,6 +252,13 @@ module.exports = (router) => {
       };
     };
 
+    // FerretDB evaluates both branches of a $cond, so each gets an input of its own type (DIFME patch 0001).
+    const isObject = {
+      $and: [{ $ne: [dataPath, null] }, { $eq: [{ $type: dataPath }, 'object'] }],
+    };
+    const arrayInput = { $cond: [{ $isArray: dataPath }, dataPath, []] };
+    const objectInput = { $cond: [isObject, dataPath, {}] };
+
     return {
       $addFields: {
         [`data.${path}`]: {
@@ -259,7 +266,7 @@ module.exports = (router) => {
             { $isArray: dataPath },
             {
               $map: {
-                input: dataPath,
+                input: arrayInput,
                 as: 'item',
                 in: {
                   $mergeObjects: ['$$item', { _id: toObjectId('$$item._id') }],
@@ -268,14 +275,9 @@ module.exports = (router) => {
             },
             {
               $cond: [
+                isObject,
                 {
-                  $and: [
-                    { $ne: [dataPath, null] },
-                    { $eq: [{ $type: dataPath }, 'object'] },
-                  ],
-                },
-                {
-                  $mergeObjects: [dataPath, { _id: toObjectId(`${dataPath}._id`) }],
+                  $mergeObjects: [objectInput, { _id: toObjectId(`${dataPath}._id`) }],
                 },
                 dataPath,
               ],
