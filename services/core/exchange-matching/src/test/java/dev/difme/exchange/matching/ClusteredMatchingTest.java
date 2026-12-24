@@ -554,7 +554,6 @@ class ClusteredMatchingTest {
              io.aeron.Aeron aeron = io.aeron.Aeron.connect(new io.aeron.Aeron.Context().aeronDirectoryName(clientDriver.aeronDirectoryName()))) {
             JdbcProjection rows = new JdbcProjection(url, "sa", "", 64);
             LogProjector p = new LogProjector(archive, aeron, rows, "aeron:udp?endpoint=localhost:" + (port + 5), 1001);
-            p.onStart();
             awaitRows(p, url, "SELECT COUNT(*) FROM exchange_log", 6); // retune, open, 3 bids, the close timer
             assertEquals(List.of("retune", "open", "bid", "bid", "bid", "close"), strings(url, "SELECT kind FROM exchange_log ORDER BY position"));
             assertEquals(List.of("101", "102", "103"), strings(url, "SELECT node_ref FROM exchange_log WHERE kind = 'bid' ORDER BY position"));
@@ -590,12 +589,90 @@ class ClusteredMatchingTest {
             bid(42, 301, 9_000, 90.0, 1_000);
             JdbcProjection again = new JdbcProjection(url, "sa", "", 64);
             LogProjector p2 = new LogProjector(archive, aeron, again, "aeron:udp?endpoint=localhost:" + (port + 6), 1002);
-            p2.onStart();
             awaitRows(p2, url, "SELECT COUNT(*) FROM exchange_log", 8);
             assertEquals(List.of("2"), strings(url, "SELECT COUNT(*) FROM exchange_log WHERE auction_id = 42"));
             assertEquals(List.of("6"), strings(url, "SELECT COUNT(*) FROM exchange_log WHERE position <= " + rowsBefore(url, 42)));
             p2.onClose();
             again.close();
+        }
+    }
+
+    /**
+     * ADR-018: while a member elects or restarts its log recording is stopped. A projector that has everything waits for
+     * the member to go on, without asking the archive for a replay it refuses, and takes what follows.
+     */
+    @Test
+    void aProjectorAtTheEndOfAStoppedLogWaitsForTheMemberToGoOn() throws Exception {
+        start();
+        String channel = "aeron:udp?term-length=64k|endpoint=localhost:" + (port + 7);
+        try (AeronArchive archive = AeronArchive.connect(new AeronArchive.Context().aeronDirectoryName(clientDriver.aeronDirectoryName())
+                     .controlRequestChannel("aeron:udp?endpoint=localhost:" + (port + 4))
+                     .controlResponseChannel("aeron:udp?endpoint=localhost:0"));
+             io.aeron.Aeron aeron = io.aeron.Aeron.connect(new io.aeron.Aeron.Context().aeronDirectoryName(clientDriver.aeronDirectoryName()))) {
+            long clusterLog = LogProjector.logRecording(archive);
+            // a newer log recording, stopped after one close timer
+            archive.startRecording(channel, LogProjector.LOG_STREAM_ID, io.aeron.archive.codecs.SourceLocation.REMOTE, true);
+            long end;
+            int session, firstTerm;
+            try (io.aeron.ExclusivePublication log = aeron.addExclusivePublication(channel, LogProjector.LOG_STREAM_ID)) {
+                session = log.sessionId();
+                firstTerm = log.initialTermId();
+                end = timer(log, 71);
+                awaitRecorded(archive, clusterLog, end, false);
+            }
+            long recording = awaitRecorded(archive, clusterLog, end, true);
+
+            List<Long> closed = new ArrayList<>();
+            long[] stored = {end};
+            LogProjector p = new LogProjector(archive, aeron, new LogProjector.Sink() {
+                public void open(long at, long time, long id, int pack, long max, long window) { }
+                public void bid(long at, long time, long id, int node, long ask, double reputation, long latency) { }
+                public void retune(long at, long time, int pack, double price, double reputation, double latency, long max) { }
+                public void closeTimer(long at, long time, long id) { closed.add(id); stored[0] = at; }
+                public void flush() { }
+                public long lastPosition() { return stored[0]; }
+            }, "aeron:udp?endpoint=localhost:" + (port + 8), 1003);
+            for (long until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(2_500); System.nanoTime() < until; Thread.sleep(5)) p.doWork();
+            assertEquals(List.of(), closed);
+
+            String more = new io.aeron.ChannelUriStringBuilder(channel).sessionId(session).initialPosition(end, firstTerm, 64 * 1024).build();
+            archive.extendRecording(recording, more, LogProjector.LOG_STREAM_ID, io.aeron.archive.codecs.SourceLocation.REMOTE, true);
+            try (io.aeron.ExclusivePublication log = aeron.addExclusivePublication(more, LogProjector.LOG_STREAM_ID)) {
+                timer(log, 72);
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+                while (closed.isEmpty()) {
+                    p.doWork();
+                    if (System.nanoTime() > deadline) throw new AssertionError("nothing after the log went on; " + diag());
+                    Thread.sleep(2);
+                }
+            }
+            assertEquals(List.of(72L), closed);
+            p.onClose();
+        }
+    }
+
+    /** Writes a close timer as the consensus module does; returns its end position. */
+    private static long timer(io.aeron.ExclusivePublication log, long auction) throws InterruptedException {
+        var buffer = new org.agrona.concurrent.UnsafeBuffer(new byte[128]);
+        var timer = new io.aeron.cluster.codecs.TimerEventEncoder();
+        timer.wrapAndApplyHeader(buffer, 0, new io.aeron.cluster.codecs.MessageHeaderEncoder()).leadershipTermId(0).correlationId(auction).timestamp(1);
+        int length = io.aeron.cluster.codecs.MessageHeaderEncoder.ENCODED_LENGTH + timer.encodedLength();
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20), end;
+        while ((end = log.offer(buffer, 0, length)) < 0) {
+            if (System.nanoTime() > deadline) throw new AssertionError("log publication: " + end);
+            Thread.sleep(2);
+        }
+        return end;
+    }
+
+    /** Waits until a recording newer than {@code after} holds the log up to {@code position} (and has stopped). */
+    private static long awaitRecorded(AeronArchive archive, long after, long position, boolean stopped) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (true) {
+            long id = LogProjector.logRecording(archive);
+            if (id > after && (stopped ? archive.getStopPosition(id) == position : archive.getRecordingPosition(id) >= position)) return id;
+            if (System.nanoTime() > deadline) throw new AssertionError("recording " + id + " not at " + position);
+            Thread.sleep(5);
         }
     }
 

@@ -51,7 +51,8 @@ public final class LogProjector implements Agent {
         long lastPosition();
     }
 
-    private static final long RETRY_NANOS = 1_000_000_000L; // after the database refused a batch: not at once, it may be down
+    /** Between tries, whatever was refused: the database may be down, or the member's log stopped during an election. */
+    private static final long RETRY_NANOS = 1_000_000_000L;
     public static final int LOG_STREAM_ID = 100; // the consensus module's default log stream
 
     private final AeronArchive archive;
@@ -73,7 +74,7 @@ public final class LogProjector implements Agent {
     private long recordingId = -1, replaySession, applied, skipped, gaps, failures;
     private boolean imageSeen;
     private RuntimeException refused;
-    private long refusedAt = System.nanoTime() - RETRY_NANOS;
+    private long triedAt = System.nanoTime() - RETRY_NANOS;
 
     public LogProjector(AeronArchive archive, Aeron aeron, Sink sink, String replayChannel, int replayStreamId) {
         this.archive = archive;
@@ -92,16 +93,18 @@ public final class LogProjector implements Agent {
         return found[0];
     }
 
-    @Override
-    public void onStart() {
-        connect();
-    }
-
+    /** Opens the replay; doWork calls it (an agent that fails in onStart never runs), at most once per RETRY_NANOS. */
     private void connect() {
         recordingId = logRecording(archive);
         if (recordingId < 0) return;
-        long start = startPosition();
+        long[] range = {0, AeronArchive.NULL_POSITION};
+        archive.listRecording(recordingId, (cs, corr, id, startTs, stopTs, startPos, stopPos, initialTermId, segLen, termLen,
+                mtu, sessionId, streamId, stripped, original, source) -> { range[0] = startPos; range[1] = stopPos; });
+        long start = range[0], stop = range[1];
         long from = Math.max(sink.lastPosition(), start);
+        // the log is not being written (the member is electing or restarting) and all of it is projected: the archive
+        // refuses a replay from the end of a stopped recording, so wait for the member to go on with it
+        if (stop != AeronArchive.NULL_POSITION && from >= stop) return;
         if (sink.lastPosition() > 0 && sink.lastPosition() < start) gaps++; // the log before `start` was purged unprojected
         // positions are message ends; a stored position is where the next message starts
         replaySession = archive.startReplay(recordingId, from, AeronArchive.REPLAY_ALL_AND_FOLLOW, replayChannel, replayStreamId);
@@ -109,17 +112,11 @@ public final class LogProjector implements Agent {
         imageSeen = false;
     }
 
-    private long startPosition() {
-        long[] start = {0};
-        archive.listRecording(recordingId, (cs, corr, id, startTs, stopTs, startPos, stopPos, initialTermId, segLen, termLen,
-                mtu, sessionId, streamId, stripped, original, source) -> start[0] = startPos);
-        return start[0];
-    }
-
     @Override
     public int doWork() {
         if (replay == null) {
-            if (System.nanoTime() - refusedAt < RETRY_NANOS) return 0;
+            if (System.nanoTime() - triedAt < RETRY_NANOS) return 0;
+            triedAt = System.nanoTime();
             connect();
             return 0;
         }
@@ -133,7 +130,7 @@ public final class LogProjector implements Agent {
             // the database refused a batch: the sink has gone back to what it stored; replay again from there
             failures++;
             refused = null;
-            refusedAt = System.nanoTime();
+            triedAt = System.nanoTime();
             restart();
             return 0;
         }
