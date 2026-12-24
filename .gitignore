@@ -25,3 +25,6 @@ pwa/**/dist/
 pwa/**/dist-*/
 services/zeebe-on-fluxnova/target/
 .claude/worktrees/
+
+# Schemathesis local cache (crash records from local runs); never committed
+.schemathesis/

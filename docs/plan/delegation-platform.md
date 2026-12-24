@@ -63,7 +63,7 @@ A truly agentic delegation platform. A customer asks DIFME to do something for t
    - **Never push to main while a cluster-verify runs** (Argo CD syncs from main). Pushing only the `claude/…` branch is
      safe at any time (no workflow triggers on it).
    - **One cluster-verify at a time** (repo-wide concurrency group; parallel runs once got Actions disabled).
-   - Don't commit `.schemathesis` changes. Use `[skip ci]` when no run is wanted.
+   - `.schemathesis/` (local crash cache) is git-ignored since 2026-12-24; never force-add it. Use `[skip ci]` when no run is wanted.
    - GitHub access is `gh api` REST only (no GraphQL / `gh pr` porcelain).
    - Never use or repeat any token pasted in chat.
 8. **Work style:** sequential, one step at a time, no parallel agents unless the owner asks. **Mark a step done only

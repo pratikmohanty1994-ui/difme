@@ -29,7 +29,9 @@ flow) · **Context:** [docs/architecture/context-diagram.md](docs/architecture/c
 |---|---|---|
 | **OME exchange** | Sealed-bid auctions, request-for-quotes and a limit order book. Buying partners quote over FIX. Escrow, collateral, slashing and reputation. Matching runs on Aeron Cluster with Raft replication. | `services/core/exchange-*` |
 | **Mandates and credentials** | Human-signed open mandates and agent-signed closed mandates, SD-JWT credentials, a status list and a kill switch | `services/core/vc-mandate-svc` |
-| **Bank app and wallet** | Vue 3 + Tauri 2 app with a Rust wallet core: TEE keys, CRDT sync, WASI rules | `edge/` |
+| **Task market and verifier** | Buyers fund TaskSpecs; providers bid sealed; an isolated verifier checks the work (SMT/SAT proofs, TLA+ models, WASI sandbox, Rego policies, physical-inspection saga) and signs EAT-bound receipts that are appraised before escrow settles. The front door drafts and audits each spec with Z3 and cvc5. | `services/core/exchange-svc` (task), `services/core/spec-compiler`, `services/verifier` |
+| **Bank app and wallet** | Vue 3 + Tauri 2 app with a Rust wallet core: TEE keys, CRDT sync, WASI rules, credentials, task delegation signed on the device | `edge/` |
+| **OfferMate** | The consumer app for FR-01 "buy it for me": the shopper's agent and the buying partner's agent on the whole backend (desktop, Android, web) | `services/core/offermate-svc`, `edge/app/src/offermate` |
 | **Payments core** | CQRS with event sourcing, an outbox to Kafka, a TigerBeetle ledger and Temporal sagas | `services/core/` |
 | **Rails** | Card scheme (ISO 8583), card issuer, 3-D Secure ACS, POS terminal, agent PSP, Hyperswitch, Fineract, Mifos PH-EE, Mojaloop | `services/scheme-sim`, `services/card-issuer`, `services/pos-sim`, `deploy/platform/rails` |
 | **Lending** | Loan origination, IRAC and provisioning, collections, co-lending, write-off, restructuring | `services/core/saga-orchestrator` |
@@ -37,7 +39,7 @@ flow) · **Context:** [docs/architecture/context-diagram.md](docs/architecture/c
 | **Security** | A security module per entity (emulated TEE, attested key release), Istio Ambient mTLS, Cilium fences, Keycloak, OpenBao | `services/hsm`, `services/attestation`, `deploy/platform/security` |
 | **Data** | Kafka (KRaft), Debezium, RisingWave, Flink, an Iceberg lakehouse, Trino, dbt, Superset | `deploy/platform/streaming`, `deploy/platform/lakehouse`, `analytics/` |
 | **Back office** | Micro-frontends for settlements, compliance, analytics, cards and the exchange blotter, plus the form and process studio | `backoffice/` |
-| **Verification** | TLA+ specs with mutation tests, contract tests (Schemathesis), k6 SLO gate, Playwright | `specs/tla`, `tests/` |
+| **Verification** | TLA+ specs with mutation tests; proof checkers in the task verifier (Z3, cvc5 with Carcara, drat-trim, TLC, Apalache); remote attestation (EAT receipts, appraisal); contract tests (Schemathesis); k6 SLO gate; Playwright | `specs/tla`, `services/verifier`, `services/attestation`, `tests/` |
 
 ## Running it
 
@@ -56,8 +58,9 @@ make check AREA=core         # the gates CI runs (core, flink, backoffice, deplo
 The profiles (`deploy/profiles/*.txt`) are:
 - base
 - core, rails, payments, process, fraud
-- streaming, lakehouse
+- streaming, streaming-extra, lakehouse, lakehouse-extra
 - ml, hub, security, backoffice
+- vc (credentials and mandates), ome (task market and verifier), offermate
 - observability, platform-ops
 - all
 
@@ -72,7 +75,7 @@ profiles up on a throwaway cluster and runs the end-to-end checks in `ci/`. Day-
 | Platform substrate (the original 11 layers) | verified on cluster runs ([baseline map](docs/architecture/platform-baseline.md)) |
 | Payments core, rails, cards, 3-D Secure, lending, fraud | built; most verified, the rest waiting on cluster runs |
 | OME exchange | built; auctions, CLOB and live buy verified; clustered engine run pending |
-| Mandates and credentials | Phase 1.1–1.8 done (contracts, TLA+, mandate service, UIDAI sandbox, OVSE verifier, human-only eSign bridge, OpenID4VCI issuer, `vc` profile and checks; cluster run pending), 1.9 done (embedded holder wallet); Phase 2 next |
+| Mandates and credentials | built and verified: contracts, TLA+, mandate service, UIDAI sandbox, OVSE verifier, human-only eSign bridge, OpenID4VCI issuer, embedded holder wallet, OpenID4VP; `vc` cluster run passed (closed-mandate check p99 22 ms, k6 p99 48 ms). Open: the bank app's OpenID4VP screens, Android hardware keys, the vc run with the bank app flows |
 | KYC paths (Temporal: full V-CIP, capped OTP e-KYC, remote EDD) and mutual funds (simulated order routing, RTA, KRA, NACH-style SIP over PH-EE A2A) | built (ADR-035); RBI figures not yet checked against the text |
 | Task market, verifier and front door | built (ADR-036…038): TaskSpec job machine, registries, verifier tiers 1–4 with EAT receipts and appraisal, `spec-compiler` (Z3/cvc5, proofs checked), confidential evaluation behind one interface (local simulated TEE); the bank app delegates to it with each customer's own device signing and the fee held on their own account ([§3.3](docs/architecture/ARCHITECTURE.md#33-the-bank-app-delegates-to-the-market-adr-038-b7)); the `ome` cluster run is open |
 | OfferMate (shopper's and buying partner's agents) | built (ADR-042): app (desktop, Android, web), `offermate-svc`, partner KYC and card mandates, edge sign-in, `offermate` profile, test-signed APK ([journey](docs/architecture/ARCHITECTURE.md#34-offermate-buy-it-for-me-fr-01)); cluster run open |
@@ -90,13 +93,15 @@ ci/              cluster checks and helper scripts
 config/          feature flags, consistency profiles
 deploy/          Argo CD catalog and apps, manifests per entity, profiles, overlays (scenarios A–D)
 docs/            architecture, decisions, plan, knowledge base
-edge/            bank app (Tauri 2 + Vue) and the Rust wallet core
+edge/            Tauri 2 + Vue shell (bank app, standalone wallet, OfferMate) and the Rust wallet core
 forms/, processes/  Form.io forms, BPMN/DMN processes (Fluxnova, PH-EE)
 infra/           OpenTofu modules
 ml/              fraud model training → ONNX
 policies/        Kyverno, Rego, Semgrep rules
-pwa/             ShopBot and buying-partner PWAs
-services/        core (Java/Quarkus), card-issuer and scheme-sim (Go), hub, attestation, notary (Rust), hsm, pos-sim
+pwa/             the original ShopBot and buying-partner PWAs (ADR-020), still deployed in the core and payments
+                 profiles; OfferMate (ADR-042) is the full consumer app that joins both roles
+services/        core (Java/Quarkus), card-issuer and scheme-sim (Go), hub, attestation, notary, verifier (Rust),
+                 hsm, pos-sim, fraud scorer and Tazama rules, adapters (FSPIOP ILP models, Zeebe on Fluxnova)
 specs/tla/       TLA+ specifications and mutation tests, checked in CI
 tests/           Playwright, k6, Schemathesis
 vendor/          pinned upstream sources built here (Fineract, Hyperswitch, Mifos PH-EE, Mojaloop, Tazama, …)
@@ -116,3 +121,8 @@ verticals/       the nine vertical packs (FR-01 buy … FR-09 check)
   for each.
 
 See [docs/CONVENTIONS.md](docs/CONVENTIONS.md) for the full list.
+
+## Licence
+
+DIFME's own code is licensed under the [Apache License 2.0](LICENSE). Vendored upstream projects keep their own
+licences (see `vendor/` and [docs/technology.md](docs/technology.md)).
