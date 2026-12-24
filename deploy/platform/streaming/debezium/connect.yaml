@@ -1,26 +1,31 @@
 # PDF §5.5 — Debezium CDC (LSN-based, at-least-once) with the CloudEvents converter carrying trace context.
-apiVersion: kafka.strimzi.io/v1beta2
+apiVersion: kafka.strimzi.io/v1
 kind: KafkaConnect
 metadata: { name: debezium, annotations: { strimzi.io/use-connector-resources: "true" } }
 spec:
-  version: 4.2.0
+  version: 4.3.2
   replicas: 1
   bootstrapServers: difme-kafka-bootstrap:9092
+  groupId: debezium
+  offsetStorageTopic: _connect-offsets
+  configStorageTopic: _connect-configs
+  statusStorageTopic: _connect-status
   config:
-    group.id: debezium
-    offset.storage.topic: _connect-offsets
-    config.storage.topic: _connect-configs
-    status.storage.topic: _connect-status
     config.storage.replication.factor: 1
     offset.storage.replication.factor: 1
     status.storage.replication.factor: 1
     # Lets connectors set producer.override.* (idempotent, acks=all for the outbox relay — ADR-017).
     connector.client.config.override.policy: All
   # Prebuilt in CI (deploy/images/debezium-connect): Debezium Postgres connector + Apicurio converters.
-  image: ghcr.io/pratikmohanty1994-ui/difme-debezium-connect:3.7.1
+  image: ghcr.io/pratikmohanty1994-ui/difme-debezium-connect:3.7.1-kafka4.3.2
   resources: { requests: { cpu: 100m, memory: 512Mi }, limits: { memory: 1Gi } }
   jvmOptions: { "-Xms": 128m, "-Xmx": 384m, "-XX": { MaxMetaspaceSize: 128m } }   # measured 885 Mi RSS with the default heap
-  template: { connectContainer: { env: [{ name: MALLOC_ARENA_MAX, value: "2" }] } }
+  template:
+    connectContainer:
+      env:
+        - { name: MALLOC_ARENA_MAX, value: "2" }
+        # The connectors read it as ${strimzienv:DEBEZIUM_DB_PASSWORD}, so it is never in a KafkaConnector resource.
+        - { name: DEBEZIUM_DB_PASSWORD, valueFrom: { secretKeyRef: { name: debezium-db, key: password } } }
   # Plugin scanning takes ~10 s on a busy node; the default probes killed Connect mid-startup (found live).
   livenessProbe: { initialDelaySeconds: 90, timeoutSeconds: 5 }
   readinessProbe: { initialDelaySeconds: 60, timeoutSeconds: 5 }

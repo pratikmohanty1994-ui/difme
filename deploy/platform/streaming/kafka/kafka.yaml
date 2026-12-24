@@ -1,6 +1,6 @@
 # PDF §5.5 event broker → Apache Kafka 4 KRaft (ADR-001). No ZooKeeper.
 # Day-0 history: infinite retention + the Flink→Iceberg archive (ADR-006 covers the tiered-storage plugin choice).
-apiVersion: kafka.strimzi.io/v1beta2
+apiVersion: kafka.strimzi.io/v1
 kind: KafkaNodePool
 metadata: { name: dual, labels: { strimzi.io/cluster: difme } }
 spec:
@@ -11,13 +11,13 @@ spec:
   jvmOptions: { "-Xms": 256m, "-Xmx": 512m }   # measured 663 Mi RSS at 768m; the host earlyoom budget is ~14 GB
   template: { kafkaContainer: { env: [{ name: MALLOC_ARENA_MAX, value: "2" }] } }   # glibc arenas: 2 instead of 8 per core
 ---
-apiVersion: kafka.strimzi.io/v1beta2
+apiVersion: kafka.strimzi.io/v1
 kind: Kafka
 # Strimzi names services <cluster>-kafka-bootstrap, so cluster "difme" gives the difme-kafka-bootstrap every client uses.
-metadata: { name: difme, annotations: { strimzi.io/node-pools: enabled, strimzi.io/kraft: enabled } }
+metadata: { name: difme }
 spec:
   kafka:
-    version: 4.2.0
+    version: 4.3.2
     listeners:
       - { name: plain, port: 9092, type: internal, tls: false }
       - { name: tls, port: 9093, type: internal, tls: true, authentication: { type: tls } }

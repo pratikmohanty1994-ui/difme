@@ -56,7 +56,7 @@ components:
   - { name: quinn-hub,         ns: quinn-hub,       kind: path, profile: hub, wave: 1, pdf: "5.2" }
 
   # ── Layers 6–7 · Streaming, CDC, replay (profile: streaming) ───────────────
-  - { name: strimzi,           ns: streaming,       kind: helm, profile: streaming, wave: -3, pdf: "5.5", repo: https://strimzi.io/charts/, chart: strimzi-kafka-operator, version: 0.51.0 }   # newest; Kafka 4.1-4.2, still serves v1beta2
+  - { name: strimzi,           ns: streaming,       kind: helm, profile: streaming, wave: -3, pdf: "5.5", repo: https://strimzi.io/charts/, chart: strimzi-kafka-operator, version: 1.4.0 }   # newest; Kafka 4.3-4.4, API v1 only, Kubernetes 1.32+
   - { name: kafka,             ns: streaming,       kind: path, profile: streaming, wave: -1, pdf: "5.5" }
   - { name: apicurio,          ns: streaming,       kind: path, profile: streaming, wave: -1, pdf: "5.10" }
   - { name: debezium,          ns: streaming,       kind: path, profile: streaming, wave: 0,  pdf: "5.5" }

@@ -438,7 +438,7 @@ jobs:
       name: difme-debezium-connect
       context: deploy/images/debezium-connect
       dockerfile: deploy/images/debezium-connect/Dockerfile
-      version: "3.7.1"
+      version: "3.7.1-kafka4.3.2"
 
   veraison:
     needs: changes

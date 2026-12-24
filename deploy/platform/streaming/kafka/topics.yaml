@@ -1,83 +1,83 @@
 # Every topic has an AsyncAPI channel in api/asyncapi/difme.asyncapi.yaml (contract-first, §5.10).
 # Infinite retention on event topics = Day-0 replay (§15 auditability).
-apiVersion: kafka.strimzi.io/v1beta2
+apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
 metadata: { name: payments.events.v1, labels: { strimzi.io/cluster: difme } }
 spec: { partitions: 12, replicas: 1, config: { retention.ms: "-1", cleanup.policy: delete } }
 ---
-apiVersion: kafka.strimzi.io/v1beta2
+apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
 metadata: { name: ledger.cdc.v1, labels: { strimzi.io/cluster: difme } }
 spec: { partitions: 12, replicas: 1, config: { retention.ms: "-1" } }
 ---
-apiVersion: kafka.strimzi.io/v1beta2
+apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
 metadata: { name: settlements.cdc.v1, labels: { strimzi.io/cluster: difme } }
 spec: { partitions: 6, replicas: 1, config: { retention.ms: "-1" } }
 ---
-apiVersion: kafka.strimzi.io/v1beta2
+apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
 metadata: { name: edge.telemetry.v1, labels: { strimzi.io/cluster: difme } }
 spec: { partitions: 6, replicas: 1, config: { retention.ms: "604800000" } }
 ---
-apiVersion: kafka.strimzi.io/v1beta2
+apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
 metadata: { name: fraud.alerts.v1, labels: { strimzi.io/cluster: difme } }
 spec: { partitions: 3, replicas: 1, config: { retention.ms: "-1" } }
 ---
-apiVersion: kafka.strimzi.io/v1beta2
+apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
 metadata: { name: crdt.deltas.v1, labels: { strimzi.io/cluster: difme } }
 spec: { partitions: 12, replicas: 1, config: { cleanup.policy: compact, min.compaction.lag.ms: "86400000" } }
 ---
 # ADR-036: TaskSpec job transitions (exchange-svc outbox), for rule-d04 and the Iceberg archive.
-apiVersion: kafka.strimzi.io/v1beta2
+apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
 metadata: { name: tasks.events.v1, labels: { strimzi.io/cluster: difme } }
 spec: { partitions: 6, replicas: 1, config: { retention.ms: "-1", cleanup.policy: delete } }
 ---
 # ── Retry ladder + dead-letter queue (ADR-017). Consumers create none of these themselves. ─────────────────────
 # Retry topics are short-lived (records come back within seconds); the DLQ keeps 30 days for inspection and replay.
-apiVersion: kafka.strimzi.io/v1beta2
+apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
 metadata: { name: projection-svc.payments.retry-1000, labels: { strimzi.io/cluster: difme } }
 spec: { topicName: projection-svc.payments.retry_1000, partitions: 3, replicas: 1, config: { retention.ms: "86400000" } }
 ---
-apiVersion: kafka.strimzi.io/v1beta2
+apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
 metadata: { name: projection-svc.payments.retry-10000, labels: { strimzi.io/cluster: difme } }
 spec: { topicName: projection-svc.payments.retry_10000, partitions: 3, replicas: 1, config: { retention.ms: "86400000" } }
 ---
-apiVersion: kafka.strimzi.io/v1beta2
+apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
 metadata: { name: projection-svc.payments.retry-60000, labels: { strimzi.io/cluster: difme } }
 spec: { topicName: projection-svc.payments.retry_60000, partitions: 3, replicas: 1, config: { retention.ms: "86400000" } }
 ---
-apiVersion: kafka.strimzi.io/v1beta2
+apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
 metadata: { name: projection-svc.payments.dlq, labels: { strimzi.io/cluster: difme } }
 spec: { partitions: 3, replicas: 1, config: { retention.ms: "2592000000" } }
 ---
 # ADR-017: the Flink fraud job's poison records, and its own replay topic (a replay reaches only that job)
-apiVersion: kafka.strimzi.io/v1beta2
+apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
 metadata: { name: fraud-cep.payments.dlq, labels: { strimzi.io/cluster: difme } }
 spec: { partitions: 3, replicas: 1, config: { retention.ms: "2592000000" } }
 ---
-apiVersion: kafka.strimzi.io/v1beta2
+apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
 metadata: { name: fraud-cep.payments.replay, labels: { strimzi.io/cluster: difme } }
 spec: { partitions: 3, replicas: 1, config: { retention.ms: "86400000" } }
 ---
 # Fineract's external business events (ADR-025): Avro MessageV1, keyed by the loan id; read by saga-orchestrator to
 # refresh the collections queue. A week is enough: the daily portfolio run reads the whole book anyway.
-apiVersion: kafka.strimzi.io/v1beta2
+apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
 metadata: { name: fineract.loan-events.v1, labels: { strimzi.io/cluster: difme } }
 spec: { partitions: 6, replicas: 1, config: { retention.ms: "604800000" } }
 ---
 # ADR-035: KYC route steps (V-CIP, OTP e-KYC caps, upgrade deadline, EDD first credit); key = application id.
-apiVersion: kafka.strimzi.io/v1beta2
+apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
 metadata: { name: kyc.stepup.v1, labels: { strimzi.io/cluster: difme } }
 spec: { partitions: 6, replicas: 1, config: { retention.ms: "-1" } }

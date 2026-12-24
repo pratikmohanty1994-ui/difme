@@ -1,6 +1,6 @@
 # Outbox pattern (§5.4): command handlers write to the outbox table in the same ACID transaction; Debezium
 # reads it via CDC → no dual-write. The outbox event router turns rows into CloudEvents on per-aggregate topics.
-apiVersion: kafka.strimzi.io/v1beta2
+apiVersion: kafka.strimzi.io/v1
 kind: KafkaConnector
 metadata: { name: core-outbox, labels: { strimzi.io/cluster: debezium } }
 spec:
@@ -10,7 +10,7 @@ spec:
     database.hostname: yb-tservers.database-tier.svc
     database.port: 5433
     database.user: debezium
-    database.password: ${secrets:streaming/debezium-db:password}
+    database.password: ${strimzienv:DEBEZIUM_DB_PASSWORD}
     database.dbname: difme
     plugin.name: pgoutput   # Debezium 3.7 accepts pgoutput/decoderbufs only; YugabyteDB logical replication serves pgoutput
     publication.autocreate.mode: disabled   # publications come from Flyway V4 (table owner)
@@ -42,7 +42,7 @@ spec:
     producer.override.acks: all
     producer.override.max.in.flight.requests.per.connection: 5
 ---
-apiVersion: kafka.strimzi.io/v1beta2
+apiVersion: kafka.strimzi.io/v1
 kind: KafkaConnector
 metadata: { name: settlements-cdc, labels: { strimzi.io/cluster: debezium } }
 spec:
@@ -52,7 +52,7 @@ spec:
     database.hostname: yb-tservers.database-tier.svc
     database.port: 5433
     database.user: debezium
-    database.password: ${secrets:streaming/debezium-db:password}
+    database.password: ${strimzienv:DEBEZIUM_DB_PASSWORD}
     database.dbname: difme
     plugin.name: pgoutput   # Debezium 3.7 accepts pgoutput/decoderbufs only; YugabyteDB logical replication serves pgoutput
     publication.autocreate.mode: disabled
