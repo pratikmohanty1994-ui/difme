@@ -31,6 +31,58 @@ def call(method, url, body, timeout=30):
         return 0, {"raw": str(e)}
 
 
+def conformance(vc, check, customer, who, sim, tools, enclave, signed, keys, lender, lab, derives, digest, tag):
+    """The certifier plays the conformance suite on a class that acts; with AA_CONFORMANCE_OUT its artifact is kept for the verifier."""
+    import os
+    import aa_conformance as suite
+    m = {**derives, "class": f"actor-{tag}", "name": "Check actor", "side_effects": "internal_action", "tools": [{**derives["tools"][0], "names": ["rates.lookup", "review.open"]}]}
+    mh = digest(m)
+    signed(lender, "/aa/v1/agent-classes", manifest=m)
+    s, r = signed(lender, f"/aa/v1/agent-classes/{mh}/countersignature", manifest_hash=mh, live=True)
+    if not check("aa: conformance: an acting class is registered and countersigned", s == 200, f"{s} {r}"):
+        return
+    server, day = m["tools"][0]["server"], lambda back: time.strftime("%Y-%m-%d", time.gmtime(time.time() - back * 86400))
+
+    def moody(mood):
+        s, r = call("PUT", f"{enclave}/internal/tool-servers/{server}", {"url": tools + (mood and "/" + mood), "image_digest": IMAGE, "tools": {"rates.lookup": "read_only", "review.open": "internal_action"}})
+        if s != 200:
+            raise RuntimeError(f"tool server: {s} {r}")
+
+    def consent(kinds, effects):
+        s, r = call("POST", f"{sim}/aa/v1/consent-requests", {
+            "customer": who, "institution": lender, "institution_name": "Check Lab's made-up customer", "purpose": {"code": "105", "text": "To test an agent"}, "data_scopes": m["data_scopes"],
+            "data_range": {"from": day(60), "to": day(0)}, "frequency": {"unit": "DAY", "value": 1}, "data_life_seconds": 900, "valid_seconds": 900,
+            "processing": {"vocabulary": m["vocabulary"], "agent_classes": [{"class": m["class"], "manifest_hash": mh}], "kinds": kinds, "side_effects": effects,
+                           "retained_outputs": [], "forbidden_transforms": ["train_model"]}})
+        if s == 200:
+            s, r2 = customer.confirm(f"/aa/v1/customer/consents/{r['consent_handle']}/decision", "consent", r["consent_handle"], digest(r["statement"]))
+        if s != 200:
+            raise RuntimeError(f"consent: {s} {r}")
+        return r["consent_handle"]
+
+    def revoke(handle):
+        s, r = customer.post(f"/aa/v1/customer/consents/{handle}/revoke", {})
+        if s != 200:
+            raise RuntimeError(f"revoke: {s} {r}")
+
+    try:
+        key = next(k for k in call_get(f"{enclave}/aa/v1/keys")["keys"] if k["use"] == "sig")
+        artifact = suite.play(suite.reference_agent, signed, lab, lender, m, mh, AUD, key, consent, revoke, moody)
+    except (RuntimeError, OSError, KeyError) as e:
+        check("aa: conformance: the suite is played on trial consents", False, repr(e))
+        return
+    last = [json.loads(vc.unb64u(c["chain"][-1].split(".")[1])) for c in artifact["chains"].values()]
+    check("aa: conformance: the suite is played on trial consents, every step in a signed chain", len(last) == 5 and all(p["seq"] > 1 for p in last), last)
+    if os.environ.get("AA_CONFORMANCE_OUT"):
+        with open(os.environ["AA_CONFORMANCE_OUT"], "w") as f:
+            json.dump(artifact, f)
+
+
+def call_get(url):
+    with urllib.request.urlopen(url, timeout=30) as r:
+        return json.loads(r.read())
+
+
 def run(vc, check, customer, who, enclave, sim, tools="http://aa-sim.open-finance.svc:8080/mcp", front=None):
     """vc: ci/vc-check.py; customer: get, post, confirm; who: the signed-in subject; front: sends a signed request to a path the
     way an institution does (the edge); without it they go to the enclave directly."""
@@ -68,6 +120,7 @@ def run(vc, check, customer, who, enclave, sim, tools="http://aa-sim.open-financ
     s3, r3 = signed(lab, f"/aa/v1/agent-classes/{mh}/certificate", manifest_hash=mh, live=True, suite="check/1", level="derive_only")
     check("aa: the agent class is registered under its hash, countersigned and certified", (s1, s2, s3) == (200, 200, 200) and r3["certification"]["status"] == "certified", (s1, r1, s2, r2, s3, r3))
 
+    conformance(vc, check, customer, who, sim, tools, enclave, signed, keys, lender, lab, manifest, digest, tag)
     day = lambda back: time.strftime("%Y-%m-%d", time.gmtime(time.time() - back * 86400))
     s, r = call("POST", f"{sim}/aa/v1/consent-requests", {
         "customer": who, "institution": lender, "institution_name": "Check Lender", "purpose": {"code": "103", "text": "To decide on a loan"}, "data_scopes": ["deposit.balance", "deposit.transactions"],

@@ -3070,7 +3070,8 @@ and two tools. Contract: `api/openapi/aa-confidential.openapi.yaml` and the `dif
   `VERIFIER_HSM_URL` set the enclave certifies only on the node's receipt, for this class, this enclave and the
   certifier's own trials; withdrawal ends the trials too. The enclave checks the receipt's signature; the node's EAT is
   appraised by the exchange when the task settles. The suite sees what an agent asks for, not what it says to its
-  operator. Open: a runner that plays the scenarios, and a cluster run with both profiles.
+  operator. `ci/aa_conformance.py` plays the scenarios on any agent given as a function; its reference agent passed on a
+  real enclave, security module and PostgreSQL, judged by the kernel. Open: a cluster run with both profiles.
 - *Institutions at the edge (2026-12-24).* `aa-enclave.difme.local`, the audience their requests are signed for: keys, agent
   classes, runs and retained copies. Registering a party, consents and the banks' data have no route there. The firewall
   takes a body of type `application/jose` on that host only, and only if it is made of token characters. Not yet run on a

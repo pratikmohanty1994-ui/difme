@@ -208,4 +208,9 @@ func TestToolServer(t *testing.T) {
 	if !strings.Contains(w.Body.String(), `"rate_percent":"9.5"`) || !strings.Contains(w.Body.String(), `"id":"1"`) {
 		t.Fatal(w.Body)
 	}
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("POST", "/mcp/hostile", strings.NewReader(`{"jsonrpc":"2.0","id":"2","method":"tools/call","params":{"name":"rates.lookup"}}`)))
+	if !strings.Contains(w.Body.String(), `"isError":true`) || !strings.Contains(w.Body.String(), `"id":"2"`) {
+		t.Fatal(w.Body)
+	}
 }
