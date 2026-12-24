@@ -5,7 +5,7 @@ spending rights and syncs with the QUIC hub (services/hub) when connected.
 
 | Part | What it is | Checks |
 |---|---|---|
-| `core/` | wallet state as an automerge CRDT (escrow balances, pending payments), Blake3 integrity, a simulated TEE (software key store standing in for StrongBox/KeyMint) that signs payment intents (COSE_Sign1) and produces EAT tokens the attestation verifier appraises, a Wasmtime WASI Preview 2 host for sandboxed rules, the HCE APDU responder, QUIC sync with the hub, and the holder wallet (`src/vc/`, ADR-039): holder keys and sealing in the key store, a sealed credential store, an OpenID4VCI client, SD-JWT+KB presentations, trusted-surface events and mandate signatures | `cargo test -p difme-edge-core`: CRDT merge, rule via the WASM component, attestation against `services/attestation`, sync against `services/hub`; `DIFME_VC_URL=http://127.0.0.1:8095 cargo test -p difme-edge-core --test vc_wallet` against a running vc-mandate-svc |
+| `core/` | wallet state as an automerge CRDT (escrow balances, pending payments), Blake3 integrity, keys in the phone's hardware (Android Keystore, Secure Enclave; a software store elsewhere) that sign payment intents (COSE_Sign1) and produce EAT tokens the attestation verifier appraises, a Wasmtime WASI Preview 2 host for sandboxed rules, the HCE APDU responder, QUIC sync with the hub, and the holder wallet (`src/vc/`, ADR-039): holder keys and sealing in the key store, a sealed credential store, an OpenID4VCI client, SD-JWT+KB presentations, trusted-surface events and mandate signatures | `cargo test -p difme-edge-core`: CRDT merge, rule via the WASM component, attestation against `services/attestation`, sync against `services/hub`; `DIFME_VC_URL=http://127.0.0.1:8095 cargo test -p difme-edge-core --test vc_wallet` against a running vc-mandate-svc |
 | `rules/offline-limit` | the offline limit rule as a WASI P2 component (`wit/offline-limit.wit`); its own workspace, built by `rules/build.sh` for wasm32-wasip2 | used by the core's rule tests |
 | `app/` (bank) | Mobile banking demo (ADR-034, ADR-038), modelled on the self-service flows of the open-source Mifos Mobile app (MPL-2.0) over the Apache Fineract self-service API: accounts and transactions, transfers to beneficiaries, loans; **Ask DIFME** (the front door: in-house under a mandate, or a drafted TaskSpec for the exchange, signed and funded on the trusted surface); **Mandates** (review and sign on the trusted surface with per-claim disclosure toggles, caps, document hashes, kill switch); the offline wallet as a tab; **Invest** (ADR-035: execution-only mutual fund orders, folios and monthly SIPs through mf-sim, the riskometer on every scheme, the folio and SIP credentials handed to the wallet); a KYC card on Home read from the customer's own BankAccountVC (route, balance cap, upgrade date). `src/bank.ts` and `src/invest.ts` hold the APIs and deterministic simulations (every screen they feed says `simulated`). Built with `VITE_DIFME_BANK=gateway`, the app asks the customer to sign in (`bank_login`) and then reads accounts, loans, transactions and beneficiaries and makes transfers through Fineract self-service (`src/gateway.ts`), and places MF orders through the `bank-app` route on `bank.difme.local`; delegation (Ask, Mandates) still answers from the simulation there | `npm test`: `bank.test.ts`, `invest.test.ts`, `gateway.test.ts`, `App.test.ts` (ask → review → sign → stop; draft → fund; transfer; invest → folio credential; KYC card; sign-in) |
 | `app/` | Vue 3 UI: balance and offline rights, pay offline, sync, device attestation (`src/api.ts` calls the core; outside Tauri a stand-in with the same rules answers), and buttons that open the embedded ShopBot and Buying Partner apps (ADR-020; `scripts/embed-pwas.sh` builds them from `pwa/discountai` into `dist/shopbot`, `dist/investor`) | `npm test` (vitest), `npm run typecheck` |
@@ -27,7 +27,6 @@ scheme is registered by the installed bundle (deb/AppImage .desktop entry); `tau
 Still to add for the phone: the Kotlin side of NFC and background sync.
 - A `HostApduService` that hands each APDU to the core's `hce_apdu` (the Rust responder exists, `core/src/hce.rs`).
 - A WorkManager job that calls `sync` when the device is online.
-- A real StrongBox/KeyMint key store behind the core's `Tee` trait, in place of the software one.
 - ONNX scoring on the device: the core has the interface (`core/src/ml.rs`); no model is shipped yet.
 
 Standalone wallet on Android (ADR-039; not built here):
@@ -39,8 +38,8 @@ Standalone wallet on Android (ADR-039; not built here):
   link to `on_open_url`, as on desktop. Do not add an `autoVerify` App Link: the scheme is not an https domain.
 - QR codes: Android's WebView has no `BarcodeDetector`, so the page falls back to pasted links. A camera scan needs
   Tauri's barcode-scanner plugin (mobile only) wired to the same `OFFER` check in `src/wallet/links.ts`.
-- Keys: the holder key and the store's sealing key belong in StrongBox/KeyMint behind the core's `Tee` trait, as for the
-  bank app; the software key store is for development only.
+- Keys: the core uses Android Keystore by itself (`core/src/hardware.rs`); the app's `JNI_OnLoad` gives it the virtual
+  machine.
 
 OfferMate on iPhone: the workflow `offermate-ios` shows the steps (macOS with Xcode only). To put it on a phone, set your
 own team (`APPLE_DEVELOPMENT_TEAM`) and leave out `--no-sign`.

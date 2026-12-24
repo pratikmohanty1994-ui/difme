@@ -31,6 +31,13 @@ rsa = { version = "0.9", features = ["sha2"] }
 # iOS lets no app make code at run time: there the rules run in Wasmtime's interpreter (rules.rs)
 [target.'cfg(target_os = "ios")'.dependencies]
 wasmtime = { version = "51", default-features = false, features = ["pulley"] }
+security-framework = "3" # the Secure Enclave (hardware.rs)
+security-framework-sys = "2"
+core-foundation = "0.10"
+
+# Android Keystore (hardware.rs)
+[target.'cfg(target_os = "android")'.dependencies]
+jni = { version = "0.21", default-features = false }
 
 [build-dependencies]
 prost-build = "0.14"

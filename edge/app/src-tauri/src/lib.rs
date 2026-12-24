@@ -699,6 +699,15 @@ async fn attestation(core: State<'_, Core>) -> Result<AttestationStatus, String>
     core.0.lock().await.attestation().map_err(err)
 }
 
+/// Android calls this when it loads the app's library: the core's key store (Android Keystore) needs the virtual machine.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn JNI_OnLoad(vm: *mut std::ffi::c_void, _: *mut std::ffi::c_void) -> i32 {
+    // SAFETY: the pointer is the one Android hands to this function
+    unsafe { difme_edge_core::hardware::android::on_load(vm) };
+    0x0001_0006 // JNI 1.6
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();

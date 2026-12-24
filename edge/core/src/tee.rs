@@ -1,10 +1,8 @@
 //! Trusted execution: a `Tee` trait the wallet uses to sign payment intents and attestation evidence, and a
-//! software implementation standing in for Android StrongBox/KeyMint in the emulator (owner decision 2026-11-17:
-//! "simulated TEE").
+//! software implementation (owner decision 2026-11-17: "simulated TEE").
 //!
-//! On a device, the Kotlin keystore plugin backs `Tee` with an `AndroidKeyStore` EC P-256 key generated with
-//! `setIsStrongBoxBacked(true)` (falling back to the TEE KeyMint), and the private key never leaves hardware. The
-//! software key store keeps the same contract — the private key is created inside it, only the public key and
+//! On a phone the keys are in its hardware (hardware.rs) and never leave it. Where that can't be used, the software key
+//! store keeps the same contract — the private key is created inside it, only the public key and
 //! signatures come out — but the key sits in app storage, so its `security_level` is `Software` and the attestation
 //! token says so.
 //!
@@ -45,6 +43,8 @@ pub enum SecurityLevel {
     TrustedEnvironment,
     /// StrongBox secure element.
     StrongBox,
+    /// Apple's Secure Enclave.
+    SecureEnclave,
 }
 
 impl SecurityLevel {
@@ -53,6 +53,7 @@ impl SecurityLevel {
             Self::Software => "SOFTWARE",
             Self::TrustedEnvironment => "TRUSTED_ENVIRONMENT",
             Self::StrongBox => "STRONGBOX",
+            Self::SecureEnclave => "SECURE_ENCLAVE",
         }
     }
 }
@@ -281,14 +282,16 @@ pub fn attest(tee: &dyn Tee, evidence: &Evidence<'_>) -> Result<Vec<u8>, Error> 
         (Cbor::Integer(claims::IAT.into()), Cbor::Integer((crate::wallet::now_ms() / 1000).into())),
         (Cbor::Integer(claims::NONCE.into()), Cbor::Bytes(evidence.nonce.to_vec())),
         (Cbor::Integer(claims::UEID.into()), Cbor::Bytes(ueid)),
-        // dbgstat 3 = disabled-fully-since-boot on hardware; the software store cannot vouch for that, so 0 (enabled).
-        (Cbor::Integer(claims::DBGSTAT.into()), Cbor::Integer(if tee.security_level() == SecurityLevel::Software { 0 } else { 3 }.into())),
         (Cbor::Integer(claims::EAT_PROFILE.into()), Cbor::Text(EAT_PROFILE.into())),
         (Cbor::Integer(claims::SWNAME.into()), Cbor::Text("difme-edge".into())),
         (Cbor::Integer(claims::SWVERSION.into()), Cbor::Array(vec![Cbor::Text(env!("CARGO_PKG_VERSION").into())])),
         (Cbor::Integer(claims::SECURITY_LEVEL.into()), Cbor::Text(tee.security_level().as_str().into())),
         (Cbor::Integer(claims::RULE_SHA256.into()), Cbor::Text(evidence.rule_sha256.into())),
     ];
+    if tee.security_level() == SecurityLevel::Software {
+        // dbgstat 0 = enabled. With hardware keys the app still can't vouch for the phone's debug state, so it says nothing.
+        c.insert(3, (Cbor::Integer(claims::DBGSTAT.into()), Cbor::Integer(0.into())));
+    }
     if let Some(d) = evidence.intent_b3 {
         c.push((Cbor::Integer(claims::INTENT_B3.into()), Cbor::Text(d.into())));
     }

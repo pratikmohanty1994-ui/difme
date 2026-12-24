@@ -2793,7 +2793,7 @@ native apps, and the app never sees the customer's password.
 **As built (Phase 1.9, embedded wallet).**
 - *Keys (`edge/core/src/tee.rs`):* the `Tee` trait gains holder keys (`holder_key`/`holder_sign` by alias) and
   sealing (`seal`/`unseal`, AES-256-GCM).
-  - On a device each alias is its own KeyMint key. The software store derives them inside itself from its root key
+  - On a phone each alias is its own key in the hardware (since 2026-12-24). The software store derives them inside itself from its root key
     (Blake3 key derivation), so the sealed export format is unchanged.
   - Holder keys are distinct from the device key, which signs only EATs and payment intents. Each credential gets its
     own key (`cred-<uuid>`), and the human's mandate signatures and confirmations use `human`.
@@ -2881,7 +2881,7 @@ native apps, and the app never sees the customer's password.
   Schemathesis found the framework's form parser answering 500), `oid4vp` unit tests in edge/core, and `vc_wallet`
   (wallet against the running service on PostgreSQL: request → DCQL match → direct_post → result; a second answer
   refused). Schemathesis on the whole contract: no server errors.
-- Hardware KeyMint keys on Android.
+- Hardware keys: built 2026-12-24 (ADR-042, "Open"); a verifier does not see their attestation certificates yet.
 
 **OpenID4VP screens in the bank app (built 2026-12-11).**
 - *Core (`EdgeCore`).* `open_presentation` parses the request and runs `select`, and keeps the request. A request the
@@ -3276,9 +3276,16 @@ What public reports on shopping agents say, and what follows here:
 - The edge routes to pod addresses, bypassing waypoints, so `offermate-svc` and `offermate-web` admit the edge
   namespace at L4; their own checks (token at the edge, customer scoping in the service) carry the rest.
 - Android: the app trusts only a CA given to the build (`DIFME_OFFERMATE_CA_PEM`); the platform verifier needs its Java
-  side wired, which is not done; hardware-backed keys (StrongBox/KeyMint) behind the core's TEE trait are open; release
-  signing is the owner's.
-- iPhone: keys in the Secure Enclave are open in the same way. CI's builds are unsigned: one runs on Apple's simulator only,
+  side wired, which is not done; release signing is the owner's.
+- Keys in the phone's hardware (built 2026-12-24, `edge/core/src/hardware.rs`; the other apps on the same core get them
+  too): Android Keystore, StrongBox first and else the TEE; Apple's Secure Enclave. The app stores only their names, and
+  the key that seals its files wrapped by one of them. An installation that began with the software store keeps it, since
+  its credentials are bound to those keys. A phone that refuses (an unsigned iPhone build has no keychain) gets the
+  software store, and the attestation says so. If the keys are gone, as when the files were copied to another phone, the
+  old wallet's files are set aside and a new one starts. Tested against a stand-in chip and type-checked for both phones;
+  CI's Android emulator checks that they are used, but its own key store is software: **no real chip has run it**. The
+  keys' attestation certificates are not sent to a verifier.
+- iPhone: CI's builds are unsigned: one runs on Apple's simulator only,
   and the `.ipa` needs the owner's Apple Developer certificate and profile before any iPhone installs it.
 
 ## ADR-043 — Agentic commerce engine on Hyperswitch: one integration, many sellers, one approval (owner 2026-12-24)

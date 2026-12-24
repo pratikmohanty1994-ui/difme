@@ -12,6 +12,7 @@
 //! * [`vc`]        the holder wallet: sealed credential store, OpenID4VCI client, SD-JWT+KB presentations and
 //!                 trusted-surface events (ADR-034, ADR-039).
 
+pub mod hardware;
 pub mod hce;
 pub mod integrity;
 pub mod ml;
@@ -23,7 +24,7 @@ pub mod wallet;
 
 use rules::{RuleDecision, RuleEngine, RuleInput};
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use sync::{HubEndpoint, SyncReport};
 use tee::{PaymentIntent, SoftwareTee, Tee};
 use wallet::{PaymentRecord, Wallet};
@@ -42,6 +43,8 @@ pub enum Error {
     Rule(String),
     #[error("key store: {0}")]
     Tee(String),
+    #[error("key store: the keys of this wallet are not on this phone")]
+    KeysGone,
     #[error("credentials: {0}")]
     Vc(String),
     #[error("sync: {0}")]
@@ -182,32 +185,64 @@ impl From<vc::oid4vci::Outcome> for Received {
 
 const WALLET_FILE: &str = "wallet.am.sealed";
 const KEY_FILE: &str = "keystore.sealed";
+/// The names of the hardware keys and the wrapped sealing key (hardware.rs).
+const HARDWARE_FILE: &str = "keystore.hardware";
+
+/// The keys of this installation. A new one gets them in the phone's hardware where it can; one that began with the
+/// software store keeps it, because its credentials are bound to those keys.
+fn key_store(dir: Option<&Path>, device_id: &str, chip: impl Fn() -> Option<Box<dyn hardware::KeyChip>>) -> Result<Box<dyn Tee>, Error> {
+    let Some(dir) = dir else { return Ok(Box::new(SoftwareTee::generate(device_id)?)) };
+    std::fs::create_dir_all(dir)?;
+    let write = |name: &str, body: &[u8]| -> Result<(), Error> {
+        let tmp = dir.join(format!("{name}.tmp"));
+        std::fs::write(&tmp, body)?;
+        Ok(std::fs::rename(tmp, dir.join(name))?)
+    };
+    if dir.join(KEY_FILE).exists() {
+        return Ok(Box::new(SoftwareTee::import_sealed(&std::fs::read(dir.join(KEY_FILE))?)?));
+    }
+    if dir.join(HARDWARE_FILE).exists() {
+        let chip = chip().ok_or_else(|| Error::Tee("this phone's key hardware is not available".into()))?;
+        match hardware::HardwareTee::open(chip, device_id, &std::fs::read(dir.join(HARDWARE_FILE))?) {
+            Err(Error::KeysGone) => {
+                // The files came from another phone, or the phone dropped its keys: they can't be opened again, and the
+                // other phone may still spend what its wallet holds. Set aside, and this wallet starts new.
+                for name in [WALLET_FILE, vc::store::FILE, HARDWARE_FILE] {
+                    if dir.join(name).exists() {
+                        std::fs::rename(dir.join(name), dir.join(format!("{name}.keys-gone")))?;
+                    }
+                }
+            }
+            tee => return Ok(Box::new(tee?)),
+        }
+    }
+    if let Some(chip) = chip() {
+        // refused where the app is unsigned or the phone has no such store: then the software store, which says so
+        if let Ok((tee, file)) = hardware::HardwareTee::create(chip, device_id) {
+            write(HARDWARE_FILE, &file)?;
+            return Ok(Box::new(tee));
+        }
+    }
+    let tee = SoftwareTee::generate(device_id)?;
+    write(KEY_FILE, &tee.export_sealed())?; // only the software store can be written out
+    Ok(Box::new(tee))
+}
 
 impl EdgeCore {
     pub fn open(cfg: EdgeConfig) -> Result<Self, Error> {
         let read = |name: &str| cfg.data_dir.as_ref().map(|d| d.join(name)).filter(|p| p.exists()).map(std::fs::read).transpose();
-        let tee = match read(KEY_FILE)? {
-            Some(blob) => SoftwareTee::import_sealed(&blob)?,
-            None => SoftwareTee::generate(&cfg.device_id)?,
-        };
+        let tee = key_store(cfg.data_dir.as_deref(), &cfg.device_id, hardware::chip)?;
         let wallet = match read(WALLET_FILE)? {
             Some(blob) => Wallet::open_sealed(&blob, tee.device_id())?,
             None => Self::provision(&cfg, tee.device_id())?,
         };
-        if let Some(dir) = &cfg.data_dir {
-            std::fs::create_dir_all(dir)?;
-            if !dir.join(KEY_FILE).exists() {
-                // Only the software store is exportable; a hardware-backed Tee would never be written out.
-                std::fs::write(dir.join(KEY_FILE), tee.export_sealed())?;
-            }
-        }
-        let credentials = vc::store::Store::load(&tee, cfg.data_dir.as_deref())?;
+        let credentials = vc::store::Store::load(tee.as_ref(), cfg.data_dir.as_deref())?;
         let mut core = EdgeCore {
             credentials,
             offer: None,
             presentation: None,
             wallet,
-            tee: Box::new(tee),
+            tee,
             rules: RuleEngine::offline_limit()?,
             fraud: Box::new(ml::NoModel),
             last_sync: None,
@@ -328,7 +363,9 @@ impl EdgeCore {
             .unwrap_or(false);
         let mut caveats = Vec::new();
         if self.tee.security_level() == tee::SecurityLevel::Software {
-            caveats.push("software key store (emulator): no StrongBox/KeyMint key attestation chain".into());
+            caveats.push("software key store: the keys are in the app's storage, not in the phone's hardware".into());
+        } else {
+            caveats.push("the key level is the phone's own word: its attestation certificates are not sent to a verifier".into());
         }
         caveats.push("hub does not relay verifier challenges yet: evidence uses an intent-bound nonce and takes the server-side check".into());
         Ok(AttestationStatus {
@@ -516,5 +553,48 @@ mod presentation_tests {
         assert!(edge.open_presentation("https://evil.example/").is_err());
         assert!(edge.decline_presentation(&v).await.is_err());
         assert_eq!(v.0.lock().unwrap().len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod key_store_tests {
+    use super::*;
+    use hardware::{KeyChip, tests::FakeChip};
+    use tee::SecurityLevel;
+
+    fn with(c: &FakeChip) -> impl Fn() -> Option<Box<dyn KeyChip>> + use<> {
+        let c = c.clone();
+        move || Some(Box::new(c.clone()) as Box<dyn KeyChip>)
+    }
+
+    #[test]
+    fn hardware_first_and_nothing_lost_on_the_way() {
+        let base = std::env::temp_dir().join(format!("difme-keys-{}", uuid::Uuid::now_v7()));
+        let (new, old) = (base.join("new"), base.join("old"));
+        let chip = FakeChip::default();
+
+        let first = key_store(Some(&new), "d", with(&chip)).unwrap();
+        assert_eq!(first.security_level(), SecurityLevel::StrongBox);
+        assert!(!new.join(KEY_FILE).exists());
+        assert_eq!(key_store(Some(&new), "d", with(&chip)).unwrap().public_key_sec1(), first.public_key_sec1());
+
+        // a store that doesn't answer now is an error, never a new wallet
+        std::fs::write(new.join(WALLET_FILE), b"w").unwrap();
+        *chip.down.lock().unwrap() = true;
+        assert!(key_store(Some(&new), "d", with(&chip)).is_err());
+        assert!(key_store(Some(&new), "d", || None).is_err());
+        assert!(new.join(WALLET_FILE).exists() && new.join(HARDWARE_FILE).exists());
+
+        // no usable hardware: software, kept from then on
+        let soft = key_store(Some(&old), "d", with(&chip)).unwrap();
+        assert_eq!(soft.security_level(), SecurityLevel::Software);
+        *chip.down.lock().unwrap() = false;
+        assert_eq!(key_store(Some(&old), "d", with(&chip)).unwrap().public_key_sec1(), soft.public_key_sec1());
+
+        // the files on another phone: set aside, and a new wallet
+        let other = key_store(Some(&new), "d", with(&FakeChip::default())).unwrap();
+        assert_ne!(other.public_key_sec1(), first.public_key_sec1());
+        assert!(!new.join(WALLET_FILE).exists() && new.join(format!("{WALLET_FILE}.keys-gone")).exists());
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }

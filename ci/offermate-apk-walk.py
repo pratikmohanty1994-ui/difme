@@ -167,5 +167,22 @@ if front():
 sh("am", "start", "-W", "-n", f"{PKG}/.MainActivity")
 find("Agents")
 snap("back-again")
+
+# started anew, the app finds its keys again; they are in Android's key store, not in a file of the app
+sh("am", "force-stop", PKG)
+sh("am", "start", "-W", "-n", f"{PKG}/.MainActivity")
+for _ in range(60):
+    if says("Your AI agents") or says("Continue with mobile"):
+        break
+    crashed()
+    time.sleep(1)
+else:
+    snap("no-second-start")
+    raise SystemExit("the app does not start a second time")
+adb("root")
+adb("wait-for-device")
+files = sh("find", f"/data/data/{PKG}", "-name", "'keystore.*'").split()
+if [f.rsplit("/", 1)[1] for f in files] != ["keystore.hardware"]:
+    raise SystemExit(f"the app's keys are not in the phone's key store: {files}")
 crashed()
 print(f"walked {step} screens")

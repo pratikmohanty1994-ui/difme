@@ -40,8 +40,8 @@ Per-ADR detail: [architecture/adr-status.md](architecture/adr-status.md). Delega
 4. vc profile run with the bank app flows (A2–A7).
 5. Cluster run for ADR-018 (escrow pre-authorisation); 002, 011, 017 and 020 are done; the rails run 49067430676 was lost at deploy on an overloaded runner, so the fixes for tasks
    23–25 are not yet confirmed on a cluster (split reruns recommended).
-6. Not reachable here: RBI KYC figures against the regulation text; Android hardware keys (StrongBox/KeyMint) and
-   release signing.
+6. Not reachable here: RBI KYC figures against the regulation text; hardware keys on a real phone (built, tested against a
+   stand-in only) and release signing.
 
 ## Where things stood on 2026-11-29 (history)
 **2026-11-29 (cluster runs 22-48):**

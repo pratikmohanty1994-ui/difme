@@ -239,7 +239,7 @@ alert, or voided on an alert or when no verdict arrives.
   drafts market tasks at the front door, and the core signs the audited TaskSpec with the customer's key (§3.3).
 - **OfferMate** (`edge/app/offermate.html`, ADR-042): the third window of the same shell (desktop, Android, web), with its
   own sign-in, `offermate_call` and the device commands an approval needs.
-- **Wallet core** (`edge/core`, Rust): automerge CRDT, a simulated TEE that signs EATs, a Wasmtime rule host, an HCE
+- **Wallet core** (`edge/core`, Rust): automerge CRDT, keys in the phone's hardware or a software store that sign EATs, a Wasmtime rule host, an HCE
   responder and hub sync.
 - **One wallet, two shells** (ADR-039): the same core runs inside the bank app and as a standalone wallet app.
   Credentials are bound to the receiving wallet's TEE key.
