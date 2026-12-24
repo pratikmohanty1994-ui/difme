@@ -551,6 +551,29 @@ if [ "$rc" -eq 0 ] && [ "$P" = lakehouse ] && kubectl -n lakehouse get scaledobj
     echo "  could not create the dbt job"
   fi
 fi
+# Feature store (ADR-021): the tables dbt builds reach the online store the fraud scorer reads. Needs lakehouse before ml.
+if [ "$rc" -eq 0 ] && [ "$P" = ml ] && kubectl -n lakehouse get cronjob dbt-run >/dev/null 2>&1; then
+  echo "== fraud features"
+  ok=1
+  for j in lakehouse/dbt-run ml-platform/feast-load; do
+    ns=${j%/*}; cj=${j#*/}
+    kubectl -n "$ns" delete job "$cj-check" --ignore-not-found >/dev/null 2>&1
+    kubectl -n "$ns" create job --from="cronjob/$cj" "$cj-check" >/dev/null || { ok=0; break; }
+    st=""
+    for _ in $(seq 60); do
+      st=$(kubectl -n "$ns" get job "$cj-check" -o jsonpath='{range .status.conditions[?(@.status=="True")]}{.type} {end}' 2>/dev/null)
+      case "$st" in *Complete*|*Failed*) break ;; esac
+      sleep 10
+    done
+    case "$st" in *Complete*) ;; *) ok=0; kubectl -n "$ns" logs "job/$cj-check" --all-containers --tail=30 2>&1 | sed 's/^/  /' | cut -c1-260; break ;; esac
+  done
+  if [ "$ok" = 1 ]; then
+    kubectl -n ml-platform logs job/feast-load-check 2>/dev/null | grep -E "loaded|no rows|nothing" | sed 's/^/  /'
+    echo "  fraud features: ok"
+  else
+    echo "  fraud features: FAILED"; rc=1
+  fi
+fi
 # Tazama end to end: a payment and a 3-D Secure pain.001 through the deployed fraud engine, verdicts read
 # from its evaluation database (ci/tazama-cluster-check.py; the cluster counterpart of ci/tazama-e2e.sh). Once per run,
 # with the fraud profile.

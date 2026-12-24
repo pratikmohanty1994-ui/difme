@@ -474,6 +474,12 @@ alternative and ask. Decisions from that review:
 Also: third-party tools with their own schema migrations run on the shared Postgres, not YugabyteDB (Temporal,
 RisingWave, Harbor, MLflow and Polaris all broke on YugabyteDB DDL); YugabyteDB keeps DIFME's own data.
 
+- **Loading the online store (2026-12-24).** dbt rebuilt the feature tables every 15 minutes but nothing copied them to
+  Valkey, so the fraud scorer had no account or device history for anyone. `feast-load` (`ml/feast/load.py`) now does it
+  after each dbt run and reads a row back; checked here on Trino 480, Feast 0.67 and Redis. Only the scorer may call the
+  feature server, which takes writes without a login.
+- pgvector is installed in database `ml`; nothing uses vector search yet.
+
 
 ## ADR-022 — Payment-rail simulators from open-source systems (owner-approved 2026-11-21)
 Owner request: connect DIFME to real payment systems by copying open-source projects onto our infrastructure. Each one

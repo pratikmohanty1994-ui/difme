@@ -1,4 +1,4 @@
-resources: [feast.yaml]
+resources: [feast.yaml, load.yaml]
 configMapGenerator:
   - name: feast-repo
     files: [feature_store.yaml=../../../../ml/feast/feature_store.yaml]

@@ -1,0 +1,45 @@
+# Loads the online store the fraud scorer reads (Valkey) from the feature tables dbt rebuilds every 15 minutes
+# (analytics/dbt/models/features). Runs 7 minutes after each dbt run: Trino, scaled to zero when idle (ADR-029), is
+# still up then (it stays 10 minutes after the last job that needs it). A late or failed run leaves the previous
+# values, which expire by each view's ttl; the scorer then reports them missing.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: feast-load }
+automountServiceAccountToken: false
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata: { name: feast-load }
+spec:
+  schedule: "7-59/15 * * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 780
+      template:
+        metadata: { labels: { app: feast-load, difme/team: ml, business.metric: fraud-check } }
+        spec:
+          restartPolicy: Never
+          serviceAccountName: feast-load
+          securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+          containers:
+            - name: load
+              image: ghcr.io/pratikmohanty1994-ui/difme-feast:0.1.0
+              command: [python, load.py]
+              env: [{ name: DB_PASSWORD, valueFrom: { secretKeyRef: { name: yb-feast, key: password } } }]
+              volumeMounts: [{ name: repo, mountPath: /feature_repo/feature_store.yaml, subPath: feature_store.yaml }]
+              securityContext: { allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+              resources: { requests: { cpu: 50m, memory: 256Mi }, limits: { memory: 512Mi } }
+          volumes: [{ name: repo, configMap: { name: feast-repo } }]
+---
+# The feature server also answers writes (/push, /materialize) without a login: only the fraud scorer may call it.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: feast-server-callers }
+spec:
+  selector: { matchLabels: { app: feast-server } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/ml-platform/sa/onnx-serving"] } }]
+      to: [{ operation: { ports: ["6566"] } }]
