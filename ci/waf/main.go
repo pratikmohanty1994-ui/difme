@@ -55,6 +55,7 @@ type request struct {
 	name, host, method, uri string
 	form                    url.Values
 	json                    string
+	jose                    string // a signed request (application/jose)
 	headers                 map[string]string
 }
 
@@ -86,6 +87,8 @@ func allowed() []request {
 		{name: "agent ends its grant", host: "openfinance", method: "DELETE", uri: "/of/v1/grants/" + id, headers: signed},
 		{name: "customer's decision", host: "bank", method: "POST", uri: "/of/v1/customer/approvals/" + id + "/decision", headers: bearer,
 			json: `{"approve":true,"holder_jwk":{"kty":"EC","crv":"P-256","x":"` + random(32) + `","y":"` + random(32) + `"},"surface_event":{"event_jws":"` + jws + `","device_eat":"` + random(200) + `"}}`},
+		{name: "institution's signed request", host: "aa-enclave", method: "POST", uri: "/aa/v1/runs/" + id + "/actions", jose: jws},
+		{name: "the enclave's keys", host: "aa-enclave", method: "GET", uri: "/aa/v1/keys"},
 		{name: "MCP initialize", host: "commerce", method: "POST", uri: "/mcp", json: `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"x","version":"1"}}}`},
 		{name: "MCP search", host: "commerce", method: "POST", uri: "/mcp", headers: signed, json: tool("catalog_search", `{"query":"men's running shoes under 5000 or 6000","limit":5}`)},
 		{name: "MCP basket", host: "commerce", method: "POST", uri: "/mcp", headers: signed, json: tool("basket_place", `{"basket_id":"`+id+`","payment":{"method":"account","mandate_id":"`+id+`","payment_id":"`+id+`"},"ship_to":{`+home+`,"country":"IN","phone":"+919800000000"}}`)},
@@ -115,6 +118,9 @@ func refused() []request {
 	script := "%3Cscript%3Ealert(document.cookie)%3C%2Fscript%3E"
 	return []request{
 		{name: "script in a query", host: "bank", method: "GET", uri: "/bank/v1/me?q=" + script},
+		{name: "script as a signed request", host: "aa-enclave", method: "POST", uri: "/aa/v1/agent-classes", jose: "<script>alert(1)</script>"},
+		{name: "signed request type at another host", host: "openfinance", method: "POST", uri: "/of/v1/payments", jose: "eyJ.a.b"},
+		{name: "JSON at the enclave", host: "aa-enclave", method: "POST", uri: "/aa/v1/agent-classes", json: `{"a":1}`},
 		{name: "script in a query, operators", host: "ops", method: "GET", uri: "/x?q=" + script},
 		{name: "script in JSON", host: "offermate-api", method: "POST", uri: "/v1/offermate/addresses", json: `{"label":"<script>alert(document.cookie)</script>"}`},
 		{name: "SQL injection in a query", host: "openfinance", method: "GET", uri: "/of/v1/accounts/balances?a=1%27%20OR%20%271%27%3D%271%27--%20"},
@@ -145,6 +151,8 @@ func send(w coraza.WAF, r request) (bool, string) {
 	body := r.json
 	if r.json != "" {
 		h["Content-Type"] = "application/json"
+	} else if r.jose != "" {
+		body, h["Content-Type"] = r.jose, "application/jose"
 	} else if r.form != nil {
 		body, h["Content-Type"] = r.form.Encode(), "application/x-www-form-urlencoded"
 	}

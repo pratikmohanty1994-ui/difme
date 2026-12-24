@@ -3060,8 +3060,11 @@ and two tools. Contract: `api/openapi/aa-confidential.openapi.yaml` and the `dif
   (the device check was a stand-in); the contract fuzzed. Not yet run on a cluster.
 - *Limits.* The enclave is simulated, and receipts say so (`simulated_tee`). The agent's own reasoning runs outside it and gets
   derived outputs only, never the data; a model inside the enclave, bound by its weights, is not built. The certificate is
-  taken from the certifier: running the conformance suite through the ADR-037 verifier is open. Institutions reach the
-  runtime only inside the cluster; the edge has no route for them yet.
+  taken from the certifier: running the conformance suite through the ADR-037 verifier is open.
+- *Institutions at the edge (2026-12-24).* `aa-enclave.difme.local`, the audience their requests are signed for: keys, agent
+  classes, runs and retained copies. Registering a party, consents and the banks' data have no route there. The firewall
+  takes a body of type `application/jose` on that host only, and only if it is made of token characters. Not yet run on a
+  cluster.
 
 ## ADR-042 — OfferMate: the consumer face of the FR-01 exchange (owner 2026-12-12)
 ADR-041 is reserved for Workstream D (Hyperswitch patch 0005).

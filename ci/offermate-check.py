@@ -96,6 +96,8 @@ class Browser:
         data, h = None, dict(headers or {})
         if form is not None:
             data, h["Content-Type"] = urllib.parse.urlencode(form).encode(), "application/x-www-form-urlencoded"
+        elif isinstance(body, str):   # as it is, with the caller's content type
+            data = body.encode()
         elif body is not None:
             data, h["Content-Type"] = json.dumps(body).encode(), "application/json"
         h.setdefault("Accept", "application/json")

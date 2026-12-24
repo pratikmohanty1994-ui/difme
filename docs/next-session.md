@@ -35,7 +35,7 @@
    caller in `spec-compiler-callers`), task status, bids, receipts; `ome` profile run with `ci/ome-check.py`.
    The front door asks the exchange for its verifier's kernels since 2026-12-24 (`GET /v1/tasks/kernels`).
 3. **ADR-040:** C1–C6 built (2026-12-24). Left: the cluster run of `openfinance`, the conformance suite against the
-   gateway, an edge route for institutions to the confidential runtime.
+   gateway. Institutions have their edge route since 2026-12-24 (`aa-enclave.difme.local`).
    **ADR-036 intake** built (2026-12-24): MCP and A2A at `market.difme.local`; its cluster check is in `openfinance`.
 4. **D:** `ConfidentialEvalProvider` SPI done (e5cbadff, verifier CI green); the 400 ms task settle is measured in `ci/ome-check.py`.
 5. **A2–A7** cluster run of the vc profile with the bank app flows.

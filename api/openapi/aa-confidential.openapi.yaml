@@ -13,6 +13,8 @@ info:
     A refused action answers 403 with the signed RefusalReceipt (or TerminationReceipt) that went into the consent's chain.
 servers:
 - url: http://aa-confidential-svc.open-finance.svc:8098
+- url: https://aa-enclave.difme.local
+  description: The edge, for institutions, certifiers and operators (keys, agent classes, runs, retained copies)
 security: []
 tags:
 - name: keys

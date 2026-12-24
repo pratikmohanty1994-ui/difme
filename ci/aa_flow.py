@@ -31,8 +31,9 @@ def call(method, url, body, timeout=30):
         return 0, {"raw": str(e)}
 
 
-def run(vc, check, customer, who, enclave, sim, tools="http://aa-sim.open-finance.svc:8080/mcp"):
-    """vc: ci/vc-check.py; customer: get, post, confirm; who: the signed-in subject."""
+def run(vc, check, customer, who, enclave, sim, tools="http://aa-sim.open-finance.svc:8080/mcp", front=None):
+    """vc: ci/vc-check.py; customer: get, post, confirm; who: the signed-in subject; front: sends a signed request to a path the
+    way an institution does (the edge); without it they go to the enclave directly."""
     from cryptography.hazmat.primitives import hashes
     from cryptography.hazmat.primitives.asymmetric import padding, rsa
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -45,7 +46,7 @@ def run(vc, check, customer, who, enclave, sim, tools="http://aa-sim.open-financ
 
     def signed(party, path, **claims):
         jws = keys[party].sign({"alg": "ES256", "typ": "aa-request+jwt", "kid": party}, {"aud": AUD, "path": path, "iat": int(time.time()), "jti": secrets.token_urlsafe(18), **claims})
-        return call("POST", enclave + path, jws)
+        return front(path, jws) if front else call("POST", enclave + path, jws)
 
     def receipt(r):
         try:

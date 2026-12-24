@@ -26,7 +26,11 @@ spec:
             # characters and matches shell and SQL fragments in prose, so it refused an apostrophe in a name ("men's
             # shoes", "D'Souza"), every signed token and every redirect_uri. ci/waf shows both sides: what must pass and
             # what must still be refused.
-            - SecRule REQUEST_HEADERS:Host "@rx ^(?:api|agent-psp|openfinance|commerce|market|offermate|offermate-api|bank|vc|id)\.difme\.local(?::[0-9]+)?$" "id:900001,phase:1,t:none,t:lowercase,pass,nolog,setvar:tx.blocking_paranoia_level=1"
+            - SecRule REQUEST_HEADERS:Host "@rx ^(?:api|agent-psp|openfinance|aa-enclave|commerce|market|offermate|offermate-api|bank|vc|id)\.difme\.local(?::[0-9]+)?$" "id:900001,phase:1,t:none,t:lowercase,pass,nolog,setvar:tx.blocking_paranoia_level=1"
+            # The confidential runtime takes compact JWS bodies (application/jose), which must be nothing but token characters.
+            - 'SecRule REQUEST_HEADERS:Host "@rx ^aa-enclave\.difme\.local(?::[0-9]+)?$" "id:900003,phase:1,t:none,t:lowercase,pass,nolog,ctl:forceRequestBodyVariable=On,setvar:''tx.allowed_request_content_type=|application/jose|''"'
+            - 'SecRule REQUEST_HEADERS:Content-Type "@beginsWith application/jose" "id:900004,phase:2,deny,status:403,t:none,t:lowercase,log,msg:''Not a signed request'',chain"'
+            - '  SecRule REQUEST_BODY "!@rx ^[A-Za-z0-9._-]*$" "t:none"'
             # Signing in from an app returns to a loopback address (RFC 8252); Keycloak accepts only the registered ones.
             - SecRule REQUEST_HEADERS:Host "@rx ^id\.difme\.local(?::[0-9]+)?$" "id:900002,phase:1,t:none,t:lowercase,pass,nolog,ctl:ruleRemoveTargetById=931100;ARGS:redirect_uri,ctl:ruleRemoveTargetById=934110;ARGS:redirect_uri"
             - Include @owasp_crs/*.conf

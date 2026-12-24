@@ -47,7 +47,7 @@ def load(name):
 edge, bank, vc, aa, market = (load(n) for n in ("offermate-check", "bank-check", "vc-check", "aa_flow", "market_flow"))
 b64u = vc.b64u
 GATEWAY, ENGINE, NETWORK, SURFACE, ENCLAVE, AGGREGATOR = 18701, 18702, 18703, 18704, 18705, 18706
-OF, SHOP, BANK = "openfinance.difme.local", "commerce.difme.local", "bank.difme.local"
+OF, SHOP, BANK, LENDERS = "openfinance.difme.local", "commerce.difme.local", "bank.difme.local", "aa-enclave.difme.local"
 ISSUER, BACK = "https://" + OF, "https://agent.example/cb"
 fails = []
 
@@ -360,9 +360,14 @@ def main():
         reading(agent, customer, http)
         buying(agent, customer, http, f"http://127.0.0.1:{ENGINE}", line)
         s, _ = http.send("POST", OF, "/aa/v1/consents", {})
+        out = [http.send(m, LENDERS, p, "eyJ.a.b", {"Content-Type": "application/jose"})[0] for m, p in
+               (("PUT", "/internal/parties/intruder"), ("POST", "/aa/v1/consents"), ("POST", "/aa/v1/consents/x/data"), ("POST", "/aa/v1/runs/x/end"))]
+        check("aa: edge: institutions reach the enclave, which refuses an unsigned request; registration, consents and data have no route",
+              out[:3] == [404] * 3 and out[3] in (400, 401), out)
         s2, _ = http.send("GET", BANK, "/aa/v1/customer/consents", headers={"X-Difme-Investor": edge.claims(token)["sub"]})
         check("aa: edge: no route to the enclave, and a named customer without a token is 401", (s, s2) == (404, 401), (s, s2))
-        aa.run(vc, check, customer, edge.claims(token)["sub"], f"http://127.0.0.1:{ENCLAVE}", f"http://127.0.0.1:{AGGREGATOR}")
+        aa.run(vc, check, customer, edge.claims(token)["sub"], f"http://127.0.0.1:{ENCLAVE}", f"http://127.0.0.1:{AGGREGATOR}",
+               front=lambda path, jws: http.send("POST", LENDERS, path, jws, {"Content-Type": "application/jose"}))
         market.run(check, bank.call, http, f"http://127.0.0.1:{NETWORK}")
         for d in ("aa-confidential-svc", "aa-sim"):
             log = edge.kubectl("-n", "open-finance", "logs", "deploy/" + d, "--tail=5000")

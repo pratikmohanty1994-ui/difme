@@ -70,7 +70,8 @@ spec:
   selector: { matchLabels: { app: aa-confidential-svc } }
   action: ALLOW
   rules:
-    - from: [{ source: { principals: ["difme.local/ns/open-finance/sa/open-finance-waypoint"] } }]
+    # the waypoint, and the edge for institutions (route aa-enclave: their signed requests only)
+    - from: [{ source: { principals: ["difme.local/ns/open-finance/sa/open-finance-waypoint"] } }, { source: { namespaces: ["ingress-system"] } }]
       to: [{ operation: { ports: ["8098"] } }]
 ---
 # The account aggregator and the bank around the enclave, simulated (services/scheme-sim/internal/aasim): every answer says
