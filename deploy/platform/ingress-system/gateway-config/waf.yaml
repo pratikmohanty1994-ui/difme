@@ -30,4 +30,16 @@ spec:
             # Signing in from an app returns to a loopback address (RFC 8252); Keycloak accepts only the registered ones.
             - SecRule REQUEST_HEADERS:Host "@rx ^id\.difme\.local(?::[0-9]+)?$" "id:900002,phase:1,t:none,t:lowercase,pass,nolog,ctl:ruleRemoveTargetById=931100;ARGS:redirect_uri,ctl:ruleRemoveTargetById=934110;ARGS:redirect_uri"
             - Include @owasp_crs/*.conf
+            # Random tokens sometimes spell what a rule looks for: a few letters are a command or a file name in any case,
+            # and digits with two dashes read as SQL, so one request in some hundreds was refused. The fields below carry
+            # signatures, one-time values and handles only. They must consist of token characters, which none of those
+            # attacks can be written in; in return the three rules that misread them (measured on 540,000 random values)
+            # skip them. A wallet's presentation is the same inside a little JSON. This engine takes `|` between targets,
+            # compares cookie names in lower case here, and ignores SecRuleUpdateTargetByTag.
+            - 'SecRule ARGS:/^(?:state|code|nonce|code_challenge|code_verifier|client_assertion|request_uri|refresh_token|session_code|tab_id|json[.](?:.*[.])?(?:nonce|commitment|salt|jws|event_jws|device_eat)|json[.]holder_jwk[.][xy])$/|REQUEST_COOKIES:/^(?:KC_RESTART|AUTH_SESSION_ID|KEYCLOAK_IDENTITY)$/ "!@rx ^[A-Za-z0-9._~:+/=-]*$" "id:900010,phase:2,deny,status:403,t:none,log,msg:''Not a token''"'
+            - 'SecRule ARGS:vp_token "!@rx ^[A-Za-z0-9._~:+/=\x22,{}\[\]-]*$" "id:900011,phase:2,deny,status:403,t:none,log,msg:''Not a presentation''"'
+            - 'SecRuleUpdateTargetById 930120 "!ARGS:/^(?:state|code|nonce|code_challenge|code_verifier|client_assertion|request_uri|refresh_token|session_code|tab_id|json[.](?:.*[.])?(?:nonce|commitment|salt|jws|event_jws|device_eat)|json[.]holder_jwk[.][xy])$/|!ARGS:vp_token|!REQUEST_COOKIES:/^(?:kc_restart|auth_session_id|keycloak_identity)$/"'
+            - 'SecRuleUpdateTargetById 932260 "!ARGS:/^(?:state|code|nonce|code_challenge|code_verifier|client_assertion|request_uri|refresh_token|session_code|tab_id|json[.](?:.*[.])?(?:nonce|commitment|salt|jws|event_jws|device_eat)|json[.]holder_jwk[.][xy])$/|!ARGS:vp_token|!REQUEST_COOKIES:/^(?:kc_restart|auth_session_id|keycloak_identity)$/"'
+            - 'SecRuleUpdateTargetById 942100 "!ARGS:/^(?:state|code|nonce|code_challenge|code_verifier|client_assertion|request_uri|refresh_token|session_code|tab_id|json[.](?:.*[.])?(?:nonce|commitment|salt|jws|event_jws|device_eat)|json[.]holder_jwk[.][xy])$/|!ARGS:vp_token|!REQUEST_COOKIES:/^(?:kc_restart|auth_session_id|keycloak_identity)$/"'
+            - SecRuleRemoveByTag "attack-injection-php"   # nothing here runs PHP, and its function names are short words
         default_directives: default

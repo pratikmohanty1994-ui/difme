@@ -9,7 +9,7 @@ COPY edge/app/scripts/offer-feed.mjs scripts/
 COPY edge/app/src/offermate/ src/offermate/
 RUN npx esbuild scripts/offer-feed.mjs --bundle --platform=node --target=node22 --format=esm --outfile=/out/offer-feed.mjs
 
-FROM gcr.io/distroless/nodejs22-debian12:nonroot
+FROM gcr.io/distroless/nodejs22-debian13:nonroot
 COPY --from=build /out/offer-feed.mjs /app/offer-feed.mjs
 EXPOSE 8096
 CMD ["/app/offer-feed.mjs"]

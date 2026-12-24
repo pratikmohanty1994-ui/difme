@@ -1,6 +1,6 @@
 // waf sends requests the platform's clients really make, and attacks, through the edge's web application firewall
 // (deploy/platform/ingress-system/gateway-config/waf.yaml) with the engine and rule files of the plugin release
-// deployed there: the first must pass and the second be refused. Tokens are random, so each case runs 25 times.
+// deployed there: the first must pass and the second be refused. Tokens are random, so each case runs 100 times.
 //
 //	go run . <coraza-proxy-wasm>/wasmplugin/rules ../../deploy/platform/ingress-system/gateway-config/waf.yaml
 package main
@@ -65,7 +65,7 @@ func tool(name, args string) string {
 }
 
 func allowed() []request {
-	jws := random(60) + "." + random(500) + "." + random(64)
+	jws := "eyJ" + random(57) + "." + random(500) + "." + random(64)
 	bearer := map[string]string{"Authorization": "Bearer " + jws}
 	signed := map[string]string{"DPoP": jws, "Authorization": "DPoP " + random(32), "Content-Digest": "sha-256=:" + random(32) + "=:", "Idempotency-Key": id,
 		"Signature-Input": `a=("@method" "@target-uri" "authorization" "content-digest");created=1766500000;keyid="` + random(32) + `"`, "Signature": "a=:" + random(64) + "==:"}
@@ -121,6 +121,11 @@ func refused() []request {
 		{name: "shell command in JSON", host: "bank", method: "POST", uri: "/bank/v1/payees", json: `{"label":"x; cat /etc/passwd"}`},
 		{name: "JNDI lookup at the market", host: "market", method: "POST", uri: "/mcp", json: tool("task_get", `{"task_id":"${jndi:ldap://x.example/a}"}`)},
 		{name: "SQL injection at the market", host: "market", method: "POST", uri: "/a2a/v1", json: `{"jsonrpc":"2.0","id":"x' UNION SELECT password FROM users-- ","method":"ListTasks"}`},
+		{name: "script in a token field", host: "id", method: "GET", uri: "/realms/offermate/protocol/openid-connect/auth?state=" + script},
+		{name: "SQL injection in a token field", host: "market", method: "POST", uri: "/mcp", json: tool("bid_commit", `{"commitment":"1' OR '1'='1"}`)},
+		{name: "path traversal beside a token", host: "vc", method: "POST", uri: "/oid4vp/response/x", form: url.Values{"state": {random(16)}, "error": {"../../../../etc/passwd"}}},
+		{name: "script in a presentation", host: "vc", method: "POST", uri: "/oid4vp/response/x", form: url.Values{"vp_token": {`{"id":["<script>alert(1)</script>"]}`}}},
+		{name: "command in a sign-in cookie", host: "id", method: "GET", uri: "/realms/offermate/account", headers: map[string]string{"Cookie": "KC_RESTART=$(cat /etc/passwd)"}},
 		{name: "method outside the list", host: "bank", method: "TRACE", uri: "/bank/v1/me"},
 		{name: "loopback address outside sign-in", host: "openfinance", method: "GET", uri: "/of/oauth/authorize?next=http%3A%2F%2F127.0.0.1%2Fadmin"},
 	}
@@ -194,7 +199,7 @@ func main() {
 		log.Fatal(err)
 	}
 	wrong, n := map[string]bool{}, 0
-	for range 25 {
+	for range 100 {
 		for want, l := range map[bool][]request{false: allowed(), true: refused()} {
 			for _, r := range l {
 				n++
