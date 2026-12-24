@@ -7,7 +7,8 @@ import io.temporal.workflow.WorkflowMethod;
 
 /**
  * An account opening under one of the three KYC routes (ADR-035), as a Temporal workflow: the human steps (the V-CIP
- * officer's decision, the customer's eSign, credits into the account) arrive as signals; the 365-day upgrade window of an
+ * officer's decision, the customer's eSign, credits into the account) arrive as signals (who may send one is checked by
+ * the API in front: an officer by their sign-in, an eSign only once the eSign service says it is signed); the 365-day upgrade window of an
  * OTP e-KYC account is a durable timer. Workflow id = "kyc-" + application id.
  */
 @WorkflowInterface
@@ -59,8 +60,16 @@ public interface KycOnboardingWorkflow {
     @SignalMethod
     void address(Address confirmation);
 
+    /** A deposit reached the account in the core: the limits of a capped account are checked now, not at the next daily check. */
+    @SignalMethod
+    void ledgerChanged();
+
     @QueryMethod
     State state();
+
+    /** What was applied for: the officer's list and the document the customer signs are made from it. */
+    @QueryMethod
+    KycApplication application();
 
     /** The applicant's bank sign-in (Keycloak user id), or "" when the application has none: who may read it. */
     @QueryMethod

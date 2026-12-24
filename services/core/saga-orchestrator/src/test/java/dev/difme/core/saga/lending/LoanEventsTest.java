@@ -55,6 +55,9 @@ class LoanEventsTest {
         assertNull(LoanEvents.refreshes(key(42), message(1, "LoanApprovedBusinessEvent", "LOAN")), "does not change the queue");
         assertNull(LoanEvents.refreshes(key(42), message(1, "ClientCreatedBusinessEvent", "CLIENT")));
         assertNull(LoanEvents.refreshes(key(-1), message(1, "LoanChargeOffPostBusinessEvent", "LOAN")), "no aggregate root");
+        assertEquals("7", LoanEvents.deposited(key(7), message(1, "SavingsDepositBusinessEvent", "Savings")));
+        assertNull(LoanEvents.deposited(key(7), message(1, "SavingsWithdrawalBusinessEvent", "Savings")));
+        assertNull(LoanEvents.refreshes(key(7), message(1, "SavingsDepositBusinessEvent", "Savings")));
         assertNull(LoanEvents.envelope(new byte[] {(byte) 0xff, (byte) 0xff}), "not a message");
         assertNull(LoanEvents.envelope(new byte[] {2, 100, 65}), "a string longer than the bytes");
     }

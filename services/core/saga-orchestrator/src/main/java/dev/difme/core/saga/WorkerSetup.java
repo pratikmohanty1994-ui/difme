@@ -101,7 +101,8 @@ public class WorkerSetup {
         // Fineract's loan events (ADR-025): changed loans refresh the collections queue between daily runs
         String kafka = env.get("KAFKA_BOOTSTRAP");
         if (kafka != null && !kafka.isBlank()) {
-            loanEvents = new dev.difme.core.saga.lending.LoanEventsConsumer(kafka, env.getOrDefault("LOAN_EVENTS_TOPIC", "fineract.loan-events.v1"), this::client);
+            loanEvents = new dev.difme.core.saga.lending.LoanEventsConsumer(kafka, env.getOrDefault("LOAN_EVENTS_TOPIC", "fineract.loan-events.v1"), this::client,
+                    account -> deposited(loans, client, account));
             Thread.ofPlatform().daemon().name("loan-events").start(loanEvents);
         }
         if (Boolean.parseBoolean(env.getOrDefault("LENDING_PORTFOLIO_RUN", "true"))) {
@@ -112,6 +113,20 @@ public class WorkerSetup {
             } catch (io.temporal.client.WorkflowExecutionAlreadyStarted e) {
                 // already running
             }
+        }
+    }
+
+    /** A deposit into an account that a KYC route opened: its workflow checks the account's limits now. */
+    private static void deposited(LoanActivitiesImpl core, WorkflowClient client, String account) {
+        try {
+            String ext = core.call("GET", "savingsaccounts/" + account, null).path("externalId").asText("");
+            if (ext.startsWith("kyc-")) client.newWorkflowStub(dev.difme.core.common.process.KycOnboardingWorkflow.class, ext).ledgerChanged();
+        } catch (io.temporal.client.WorkflowNotFoundException e) {
+            // the route has ended: fully verified, or closed
+        } catch (java.io.IOException e) {
+            throw new java.io.UncheckedIOException(e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 

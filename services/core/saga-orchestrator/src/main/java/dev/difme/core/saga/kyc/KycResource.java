@@ -1,5 +1,6 @@
 package dev.difme.core.saga.kyc;
 
+import dev.difme.core.common.Caller;
 import dev.difme.core.common.process.KycApplication;
 import dev.difme.core.common.process.KycOnboardingWorkflow;
 import io.temporal.client.WorkflowClient;
@@ -10,6 +11,7 @@ import io.temporal.client.WorkflowServiceException;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
+import jakarta.ws.rs.HeaderParam;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
@@ -21,8 +23,10 @@ import java.time.LocalDate;
 import java.util.function.Consumer;
 
 /**
- * Account opening by KYC route (ADR-035), behind the bank's back-office route: start an application, record the V-CIP
- * officer's decision and the customer's eSign, report credits, read the state. Each is a Temporal start, signal or query.
+ * Account opening by KYC route (ADR-035), behind the bank's back-office route: the applications that wait for an officer,
+ * their decisions (video call, fraud alert, address), an application staff start, and an EDD customer's first credit. Each
+ * is a Temporal query, signal or start. Who decided is the signed-in officer, never a name in the request. The customer's
+ * eSign is not here: only the customer makes it ({@link CustomerKycResource}).
  */
 @Path("/v1/kyc/applications")
 @Produces(MediaType.APPLICATION_JSON)
@@ -32,7 +36,24 @@ public class KycResource {
     public record Start(String applicationId, String customerRef, String path, Boolean vcipOffered, String accountName, String offerId, String holderName,
                         String verifiedName, String loginSubject, String openMandateId, String closedMandate, Boolean otpDeclaration) {}
 
-    public record Esign(String documentDigest) {}
+    public record Vcip(boolean approved, String note, String identityObtainedOn) {}
+
+    public record Review(boolean cleared, String note) {}
+
+    public record Address(String method) {}
+
+    /** One application as the officer's list shows it; {@code waitingFor}: vcip, review, address, or empty. */
+    public record Item(String applicationId, String path, String status, String holderName, String startedAt, boolean esigned, String waitingFor) {}
+
+    /** {@code more}: there are open applications beyond the newest {@link #LIST}; they open by their id. */
+    public record Items(java.util.List<Item> items, boolean more) {}
+
+    static final int LIST = 200;
+    private static final String[] OFFICERS = {"kyc-officers", "ops"};
+
+    @HeaderParam("Authorization") String authorization;
+
+    private String officer() { return Caller.from(authorization).person(OFFICERS); }
 
     private static final String ID = "[A-Za-z0-9_-]{4,64}";
 
@@ -50,6 +71,7 @@ public class KycResource {
     @POST
     @Consumes(MediaType.APPLICATION_JSON)
     public Response start(Start s) {
+        officer();
         if (s == null || s.applicationId() == null || !s.applicationId().matches(ID)) throw new WebApplicationException("applicationId: " + ID, 400);
         try {
             KycPolicy.checkRef(s.customerRef());
@@ -82,9 +104,48 @@ public class KycResource {
         }
     }
 
+    /** What an officer has to do now, by the state of the route; empty when it waits for nobody or for the customer. */
+    static String waitingFor(KycOnboardingWorkflow.State s) {
+        return switch (s.status()) {
+            case "AWAITING_REVIEW" -> "review";
+            case "AWAITING_VCIP" -> s.vcipDone() ? "" : "vcip";
+            case "CAPPED", "FROZEN" -> s.esigned() && !s.vcipDone() ? "vcip" : "";   // an OTP e-KYC customer who signed for full KYC
+            case "AWAITING_FIRST_CREDIT" -> s.addressConfirmed() ? "" : "address";
+            default -> "";
+        };
+    }
+
+    /** The open applications that wait for an officer, newest first. */
+    @GET
+    public Items list() {
+        officer();
+        WorkflowClient c = client();
+        java.util.List<Item> out = new java.util.ArrayList<>();
+        java.util.Iterator<io.temporal.client.WorkflowExecutionMetadata> open;
+        int seen = 0;
+        try (var found = c.listExecutions("WorkflowType = 'KycOnboardingWorkflow' AND ExecutionStatus = 'Running'")) {
+            open = found.iterator();
+            for (; open.hasNext() && seen < LIST; seen++) {
+                var x = open.next();
+                String wid = x.getExecution().getWorkflowId();
+                try {
+                    KycOnboardingWorkflow wf = c.newWorkflowStub(KycOnboardingWorkflow.class, wid);
+                    KycOnboardingWorkflow.State s = wf.state();
+                    String waits = waitingFor(s);
+                    if (!waits.isEmpty()) out.add(new Item(wid.substring("kyc-".length()), s.path(), s.status(), wf.application().holderName(),
+                            x.getStartTime().toString(), s.esigned(), waits));
+                } catch (WorkflowServiceException e) {
+                    // ended, or not answering now: it is left out, and opens by its id
+                }
+            }
+            return new Items(out, open.hasNext());
+        }
+    }
+
     @GET
     @Path("/{id}")
     public KycOnboardingWorkflow.State get(@PathParam("id") String id) {
+        officer();
         try {
             return stub(id).state();
         } catch (WorkflowNotFoundException e) {
@@ -95,8 +156,9 @@ public class KycResource {
     @POST
     @Path("/{id}/vcip")
     @Consumes(MediaType.APPLICATION_JSON)
-    public Response vcip(@PathParam("id") String id, KycOnboardingWorkflow.Vcip v) {
-        if (v == null || v.officerId() == null || !v.officerId().matches(ID)) throw new WebApplicationException("officerId: " + ID, 400);
+    public Response vcip(@PathParam("id") String id, Vcip v) {
+        String officer = officer();
+        if (v == null) throw new WebApplicationException("body required", 400);
         if (v.approved()) {
             LocalDate obtained;
             try {
@@ -108,42 +170,45 @@ public class KycResource {
                 throw new WebApplicationException("identityObtainedOn: the identity data must be at most " + KycPolicy.IDENTITY_WORKING_DAYS
                         + " working days old at the video call; obtain it again", 422);
         }
-        return signal(id, w -> w.vcip(v));
+        String note = note(v.note());
+        return signal(id, w -> w.vcip(new KycOnboardingWorkflow.Vcip(officer, v.approved(), note, v.identityObtainedOn())));
     }
 
     /** A fraud analyst's decision on an opening the screen alerted on. */
     @POST
     @Path("/{id}/review")
     @Consumes(MediaType.APPLICATION_JSON)
-    public Response review(@PathParam("id") String id, KycOnboardingWorkflow.Review r) {
-        if (r == null || r.officerId() == null || !r.officerId().matches(ID)) throw new WebApplicationException("officerId: " + ID, 400);
-        return signal(id, w -> w.review(r));
+    public Response review(@PathParam("id") String id, Review r) {
+        String officer = officer();
+        if (r == null) throw new WebApplicationException("body required", 400);
+        String note = note(r.note());
+        return signal(id, w -> w.review(new KycOnboardingWorkflow.Review(officer, r.cleared(), note)));
+    }
+
+    /** An officer's note goes into the workflow's history, so it is short and may not carry an identity number. */
+    static String note(String n) {
+        if (n == null) return "";
+        if (n.length() > 500) throw new WebApplicationException("note: up to 500 characters", 400);
+        if (n.replaceAll("[\\s-]", "").matches("(?s).*\\d{12}.*")) throw new WebApplicationException("note: looks like it holds an Aadhaar number; refused", 400);
+        return n;
     }
 
     /** An officer's confirmation of an EDD customer's address. */
     @POST
     @Path("/{id}/address")
     @Consumes(MediaType.APPLICATION_JSON)
-    public Response address(@PathParam("id") String id, KycOnboardingWorkflow.Address a) {
-        if (a == null || a.officerId() == null || !a.officerId().matches(ID)) throw new WebApplicationException("officerId: " + ID, 400);
-        if (!KycPolicy.ADDRESS_METHODS.contains(a.method()))
+    public Response address(@PathParam("id") String id, Address a) {
+        String officer = officer();
+        if (a == null || a.method() == null || !KycPolicy.ADDRESS_METHODS.contains(a.method()))
             throw new WebApplicationException("method: one of " + new java.util.TreeSet<>(KycPolicy.ADDRESS_METHODS), 400);
-        return signal(id, w -> w.address(a));
-    }
-
-    @POST
-    @Path("/{id}/esign")
-    @Consumes(MediaType.APPLICATION_JSON)
-    public Response esign(@PathParam("id") String id, Esign e) {
-        if (e == null || e.documentDigest() == null || !e.documentDigest().matches("[A-Za-z0-9_-]{43}"))
-            throw new WebApplicationException("documentDigest: base64url SHA-256 (43 characters)", 400);
-        return signal(id, w -> w.esign(e.documentDigest()));
+        return signal(id, w -> w.address(new KycOnboardingWorkflow.Address(officer, a.method())));
     }
 
     @POST
     @Path("/{id}/credits")
     @Consumes(MediaType.APPLICATION_JSON)
-    public Response credit(@PathParam("id") String id, @jakarta.ws.rs.HeaderParam("Idempotency-Key") String key, KycOnboardingWorkflow.Credit c) {
+    public Response credit(@PathParam("id") String id, @HeaderParam("Idempotency-Key") String key, KycOnboardingWorkflow.Credit c) {
+        officer();
         if (c == null || c.amountMinor() <= 0 || c.amountMinor() > 10_000_000_000L) throw new WebApplicationException("amountMinor: positive", 400);
         // the credit's own reference dedupes it; without one, the Idempotency-Key does
         String ref = c.sourceRef() != null && !c.sourceRef().isBlank() ? c.sourceRef() : key;

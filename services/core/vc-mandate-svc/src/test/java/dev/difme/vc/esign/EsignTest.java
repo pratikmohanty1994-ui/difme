@@ -134,6 +134,25 @@ class EsignTest {
     }
 
     @Test
+    void aBanksDocumentIsSignedAsTheCustomerReadIt() throws Exception {
+        String ref = Mandates.uuid7(), text = "Account opening \u20b9 terms\n";
+        String digest = B64.enc(B64.sha256(text.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        Esign e = esign(30);
+        String[] other = surface(human, "esign", ref, B64.sha256b64("another text"));
+        assertEquals(403, status(() -> e.startDocument(ref, text, human.jwk(), other[0], other[1], List.of())));
+        String[] ev = surface(human, "esign", ref, digest);
+        assertEquals(403, status(() -> e.startDocument(ref, text, agent.jwk(), ev[0], ev[1], List.of())), "not that key's event");
+        assertEquals(403, status(() -> e.startDocument(ref, text, human.jwk(), ev[0], ev[1], List.of("spiffe://difme.local/ns/agents/sa/x"))));
+        Esign.View v = e.startDocument(ref, text, human.jwk(), ev[0], ev[1], List.of());
+        assertEquals("signed", v.state(), String.valueOf(v.error_code()));
+        assertEquals(HexFormat.of().formatHex(B64.dec(digest)), v.input_hash());
+        assertEquals(v, e.get(ref, v.txn_id()));
+        assertEquals(text, new String(e.documentOf(v.txn_id()), java.nio.charset.StandardCharsets.UTF_8));
+        assertTrue(status(() -> e.startDocument(ref, text, human.jwk(), ev[0], ev[1], List.of())) >= 400, "one event, one signature");
+        assertEquals(404, status(() -> e.get(Mandates.uuid7(), v.txn_id())));
+    }
+
+    @Test
     void noAutonomousESign() {
         ObjectNode o = open(true);
         String id = o.path("mandate_id").asText();
@@ -202,7 +221,7 @@ class EsignTest {
     void mockEspAppliesTheCcaChecks() {
         Esign e = esign(30);
         String hex = "ab".repeat(32);
-        String ok = Xml.sign(e.request("t-1", hex, Mandates.uuid7(), now.get()), aspKey.signer(), aspCert);
+        String ok = Xml.sign(e.request("t-1", hex, Mandates.uuid7(), false, now.get()), aspKey.signer(), aspCert);
         String ack = esp.submit(ok);
         assertEquals("2", Xml.verify(ack, espKey.pair().getPublic()).getAttribute("status"));
         assertEquals("112", Xml.parse(esp.submit(ok)).getDocumentElement().getAttribute("error"));
@@ -210,14 +229,14 @@ class EsignTest {
         assertEquals("104", Xml.parse(esp.submit(ok.replace(hex, "cd".repeat(32)))).getDocumentElement().getAttribute("error"));
         // signed by a key the ESP doesn't know for this ASP
         TestKeys.Key other = TestKeys.es256();
-        assertEquals("104", Xml.parse(esp.submit(Xml.sign(e.request("t-2", hex, "m", now.get()), other.signer(), TestCerts.selfSigned(other, "o"))))
+        assertEquals("104", Xml.parse(esp.submit(Xml.sign(e.request("t-2", hex, "m", false, now.get()), other.signer(), TestCerts.selfSigned(other, "o"))))
                 .getDocumentElement().getAttribute("error"));
         // field checks
-        Xml.El badHash = e.request("t-3", "zz", "m", now.get());
+        Xml.El badHash = e.request("t-3", "zz", "m", false, now.get());
         assertEquals("201", err(badHash));
-        assertEquals("110", err(e.request("t-4", hex, "m", now.get() - 31 * 60)));
-        assertEquals("106", err(e.request("t-5", hex, "m", now.get()).attr("aspId", "someone-else")));
-        assertEquals("103", err(e.request("t-6", hex, "m", now.get()).attr("ver", "2.1")));
+        assertEquals("110", err(e.request("t-4", hex, "m", false, now.get() - 31 * 60)));
+        assertEquals("106", err(e.request("t-5", hex, "m", false, now.get()).attr("aspId", "someone-else")));
+        assertEquals("103", err(e.request("t-6", hex, "m", false, now.get()).attr("ver", "2.1")));
         // status: unknown txn, then completion, then timeout
         assertEquals("302", Xml.parse(esp.status(Xml.sign(e.statusRequest("nope"), aspKey.signer(), aspCert))).getDocumentElement().getAttribute("error"));
         String done = esp.status(Xml.sign(e.statusRequest("t-1"), aspKey.signer(), aspCert));

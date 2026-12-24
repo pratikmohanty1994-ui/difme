@@ -14,16 +14,19 @@ import org.jboss.logging.Logger;
 /**
  * Follows Fineract's loan events on Kafka (ADR-025) and tells the portfolio workflow which loans changed, so the
  * collections queue reflects a repayment or a delinquency change within a minute instead of at the next daily run.
+ * A deposit into a savings account goes to {@code deposits}, for the limits of an OTP e-KYC account (ADR-035).
  * Signals are idempotent (a loan refreshed twice is the same), so offsets are committed automatically.
  */
 public final class LoanEventsConsumer implements Runnable {
     private static final Logger LOG = Logger.getLogger(LoanEventsConsumer.class);
     private final String bootstrap, topic;
     private final Supplier<WorkflowClient> client;
+    private final Consumer<String> deposits;
     private volatile boolean running = true;
     long refreshed;
 
-    public LoanEventsConsumer(String bootstrap, String topic, Supplier<WorkflowClient> client) {
+    public LoanEventsConsumer(String bootstrap, String topic, Supplier<WorkflowClient> client, Consumer<String> deposits) {
+        this.deposits = deposits;
         this.bootstrap = bootstrap;
         this.topic = topic;
         this.client = client;
@@ -43,10 +46,19 @@ public final class LoanEventsConsumer implements Runnable {
                 c.subscribe(List.of(topic));
                 while (running) {
                     var batch = c.poll(Duration.ofSeconds(1));
-                    java.util.Set<String> loans = new java.util.TreeSet<>();
+                    java.util.Set<String> loans = new java.util.TreeSet<>(), accounts = new java.util.TreeSet<>();
                     for (ConsumerRecord<byte[], byte[]> r : batch) {
                         String loan = LoanEvents.refreshes(r.key(), r.value());
                         if (loan != null) loans.add(loan);
+                        String account = LoanEvents.deposited(r.key(), r.value());
+                        if (account != null) accounts.add(account);
+                    }
+                    for (String a : accounts) {
+                        try {
+                            deposits.accept(a);
+                        } catch (RuntimeException e) {
+                            LOG.debugf("deposit into %s not passed on: %s", a, e.toString());   // the daily check sees it
+                        }
                     }
                     if (!loans.isEmpty()) signal(loans, ids -> client.get().newWorkflowStub(PortfolioWorkflow.class, PortfolioWorkflow.ID).loansChanged(ids));
                 }

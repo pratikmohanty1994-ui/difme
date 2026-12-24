@@ -168,6 +168,32 @@ public final class KycActivitiesImpl implements KycActivities {
     }
 
     @Override
+    public Ledger ledger(String accountId) {
+        String fy = KycPolicy.financialYear(System.currentTimeMillis());
+        LocalDate from = LocalDate.of(Integer.parseInt(fy.substring(0, 4)), 4, 1);
+        try {
+            JsonNode a = fineract.call("GET", "savingsaccounts/" + accountId + "?associations=transactions", null);
+            if (!a.path("summary").path("accountBalance").isNumber()) throw new IllegalStateException("ledger: no balance in the core's answer");
+            java.math.BigDecimal in = java.math.BigDecimal.ZERO;
+            for (JsonNode t : a.path("transactions")) {   // every credit counts, interest as well
+                JsonNode type = t.path("transactionType"), d = t.path("date");
+                if (t.path("reversed").asBoolean() || !type.path("deposit").asBoolean() && !type.path("interestPosting").asBoolean()) continue;
+                if (!LocalDate.of(d.path(0).asInt(), d.path(1).asInt(), d.path(2).asInt()).isBefore(from)) in = in.add(t.path("amount").decimalValue());
+            }
+            return new Ledger(minor(a.path("summary").path("accountBalance").decimalValue()), minor(in), fy);
+        } catch (IOException e) {
+            throw new IllegalStateException("ledger: " + e.getMessage(), e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static long minor(java.math.BigDecimal rupees) {
+        return rupees.movePointRight(2).setScale(0, java.math.RoundingMode.CEILING).longValueExact();
+    }
+
+    @Override
     public boolean close(String accountId, String reason) {
         try {
             JsonNode a = fineract.call("GET", "savingsaccounts/" + accountId, null);

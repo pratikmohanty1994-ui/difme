@@ -41,6 +41,14 @@ public final class LoanEvents {
         return loan > 0 ? Long.toString(loan) : null;
     }
 
+    /** The savings account a deposit went to (its Kafka key), or null for any other event. */
+    public static String deposited(byte[] key, byte[] value) {
+        Envelope e = envelope(value);
+        if (e == null || !"SavingsDepositBusinessEvent".equals(e.type()) || key == null || key.length != 8) return null;
+        long account = ByteBuffer.wrap(key).getLong();
+        return account > 0 ? Long.toString(account) : null;
+    }
+
     static long varlong(ByteBuffer b) {
         long raw = 0;
         int shift = 0;

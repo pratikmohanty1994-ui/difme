@@ -30,6 +30,9 @@ import java.util.Map;
  * Every change publishes kyc.stepup.v1. No Aadhaar number enters the workflow: the customer is a salted digest.
  */
 public class KycOnboardingWorkflowImpl implements KycOnboardingWorkflow {
+    static final Duration LEDGER_CHECK = Duration.ofDays(1);
+    private static final java.util.Set<String> DECIDED = java.util.Set.of("vcip", "fraud_screen", "address_confirmation", "upgrade_deadline");
+
     private final KycActivities acts = Workflow.newActivityStub(KycActivities.class, ActivityOptions.newBuilder()
             .setTaskQueue(KycActivities.TASK_QUEUE).setStartToCloseTimeout(Duration.ofSeconds(30))
             .setRetryOptions(RetryOptions.newBuilder().setInitialInterval(Duration.ofSeconds(1)).setBackoffCoefficient(2.0)
@@ -42,6 +45,9 @@ public class KycOnboardingWorkflowImpl implements KycOnboardingWorkflow {
     private Boolean reviewCleared;
     private long balance, credits, upgradeDue;
     private String breach;
+    private boolean ledgerDue;
+    /** Who decided last, and the digest of the document the customer signed: both go into the events. */
+    private String officer = "", signedDigest = "";
     /** Credits already seen, by source reference: a repeated signal is applied once. */
     private final java.util.Set<String> seen = new java.util.HashSet<>();
 
@@ -140,9 +146,23 @@ public class KycOnboardingWorkflowImpl implements KycOnboardingWorkflow {
         ready(Instant.ofEpochMilli(upgradeDue).atZone(KycPolicy.ZONE).toLocalDate().toString());
         emit("otp", "completed");
         emit("upgrade_deadline", "requested");
+        // the limits are checked against the core's own books, daily and after each deposit; older histories only had
+        // the credits reported to them
+        boolean books = Workflow.getVersion("kyc-ledger-check", Workflow.DEFAULT_VERSION, 1) >= 1;
         while (true) {
             long left = upgradeDue - Workflow.currentTimeMillis();
-            boolean woke = left > 0 && Workflow.await(Duration.ofMillis(left), () -> upgraded() || breach != null && !"FROZEN".equals(status));
+            boolean checking = books && !"FROZEN".equals(status);
+            Duration wait = Duration.ofMillis(checking ? Math.min(left, LEDGER_CHECK.toMillis()) : left);
+            boolean woke = left > 0 && Workflow.await(wait, () -> upgraded() || !"FROZEN".equals(status) && (breach != null || books && ledgerDue));
+            if (checking && !upgraded() && breach == null && Workflow.currentTimeMillis() < upgradeDue) {
+                ledgerDue = false;
+                KycActivities.Ledger l = acts.ledger(accountId);
+                balance = l.balanceMinor();
+                credits = l.creditsMinor();
+                fy = l.financialYear();
+                if (breach == null) breach = KycPolicy.capBreach(balance, credits, 0);
+                continue;
+            }
             if (upgraded()) {
                 acts.release(accountId);
                 path = KycPolicy.Path.FULL_KYC_VCIP.name();
@@ -262,6 +282,8 @@ public class KycOnboardingWorkflowImpl implements KycOnboardingWorkflow {
         e.put("risk", KycPolicy.Path.NON_F2F_EDD.name().equals(path) ? "HIGH" : "STANDARD");
         e.put("ckycr", ckycr.isEmpty() ? "absent" : "found");
         if (!screening.isEmpty()) e.put("fraud_screen", screening);
+        if (!officer.isEmpty() && DECIDED.contains(step) && ("completed".equals(outcome) || "failed".equals(outcome))) e.put("officer", officer);
+        if (!signedDigest.isEmpty()) e.put("document_digest", signedDigest);
         e.put("at", Instant.ofEpochMilli(Workflow.currentTimeMillis()).toString());
         acts.stepUp(e);
     }
@@ -269,6 +291,7 @@ public class KycOnboardingWorkflowImpl implements KycOnboardingWorkflow {
     @Override
     public void vcip(Vcip o) {
         if (o == null || o.officerId() == null || o.officerId().isBlank()) return;
+        officer = o.officerId();
         if (o.approved()) vcipDone = true;
         else vcipRefused = KycPolicy.Path.FULL_KYC_VCIP.name().equals(path) && !"ACTIVE".equals(status);
     }
@@ -276,19 +299,28 @@ public class KycOnboardingWorkflowImpl implements KycOnboardingWorkflow {
     @Override
     public void review(Review r) {
         if (r == null || r.officerId() == null || r.officerId().isBlank() || !"AWAITING_REVIEW".equals(status) || reviewCleared != null) return;
+        officer = r.officerId();
         reviewCleared = r.cleared();
     }
 
     @Override
     public void address(Address a) {
         if (a == null || a.officerId() == null || a.officerId().isBlank() || !KycPolicy.ADDRESS_METHODS.contains(a.method())) return;
-        if (KycPolicy.Path.NON_F2F_EDD.name().equals(path)) addressConfirmed = true;
+        if (!KycPolicy.Path.NON_F2F_EDD.name().equals(path)) return;
+        officer = a.officerId();
+        addressConfirmed = true;
     }
 
     @Override
     public void esign(String documentDigest) {
-        if (documentDigest != null && documentDigest.matches("[A-Za-z0-9_-]{43}")) esigned = true;
+        if (documentDigest != null && documentDigest.matches("[A-Za-z0-9_-]{43}")) {
+            esigned = true;
+            signedDigest = documentDigest;
+        }
     }
+
+    @Override
+    public void ledgerChanged() { ledgerDue = true; }
 
     @Override
     public void credit(Credit c) {
@@ -332,6 +364,9 @@ public class KycOnboardingWorkflowImpl implements KycOnboardingWorkflow {
     public String applicant() {
         return app == null || app.loginSubject() == null ? "" : app.loginSubject();
     }
+
+    @Override
+    public KycApplication application() { return app; }
 
     @Override
     public State state() {

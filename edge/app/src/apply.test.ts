@@ -25,6 +25,13 @@ describe("open an account (ADR-035 §1)", () => {
     await w.get("[data-test=formio]").trigger("submit");
     await flushPromises();
     expect(w.get("[data-test=application]").text()).toContain("CAPPED");
+    await w.get("[data-test=read-documents]").trigger("click");
+    await flushPromises();
+    expect(w.get("[data-test=documents]").text()).toContain("DOCUMENTS TO SIGN");
+    await w.get("[data-test=sign]").trigger("click");
+    await flushPromises();
+    expect(w.find("[data-test=documents]").exists()).toBe(false);
+    expect(w.find("[data-test=read-documents]").exists()).toBe(false);
   });
 
   it("shares nothing when the customer declines", async () => {
@@ -40,6 +47,21 @@ describe("open an account (ADR-035 §1)", () => {
     await expect(creds.answerRequest()).rejects.toThrow("no presentation request open");
   });
 
+  it("signs exactly the text it showed, on the phone", async () => {
+    const calls: [string, string, unknown][] = [], confirmed: unknown[] = [];
+    const text = "Interest: 3.00% a year\nBalance to keep: \u20b910,000";
+    const api = gatewayApply(async (m, p, b) => {
+      calls.push([m, p, b]);
+      if (m === "GET") return { status: 200, body: JSON.stringify({ reference: "ref-1", text, digest: "what the bank says" }) };
+      return (b as { txnId?: string }).txnId ? { status: 200, body: '{"state":"signed"}' } : { status: 202, body: '{"state":"sent","txnId":"t1"}' };
+    }, { holder: async () => ({ jwk: { kty: "EC" } }), confirm: async (...a) => { confirmed.push(a); return { eventJws: "e", deviceEat: "d" }; } });
+    expect(await api.sign("c-1", await api.documents("c-1"))).toEqual({ state: "sent", txnId: "t1" });
+    const { createHash } = await import("node:crypto");
+    expect(confirmed).toEqual([["esign", "ref-1", createHash("sha256").update(text, "utf8").digest("base64url")]]);
+    expect(calls[1]).toEqual(["POST", "/bank/v1/kyc/applications/c-1/esign", { holderJwk: { kty: "EC" }, surfaceEvent: { event_jws: "e", device_eat: "d" } }]);
+    expect((await api.signature("c-1", "t1")).state).toBe("signed");
+  });
+
   it("calls the bank's customer routes through the shell", async () => {
     const calls: [string, string, unknown, string | undefined][] = [];
     const call = async (m: string, p: string, b?: unknown, k?: string) => {
@@ -48,7 +70,7 @@ describe("open an account (ADR-035 §1)", () => {
       if (m === "POST") return { status: 202, body: JSON.stringify({ applicationId: "c-r1" }) };
       return { status: 404, body: JSON.stringify({ title: "no such application" }) };
     };
-    const api = gatewayApply(call);
+    const api = gatewayApply(call, { holder: async () => ({ jwk: {} }), confirm: async () => ({ eventJws: "", deviceEat: "" }) });
     expect((await api.presentation()).requestId).toBe("r1");
     expect((await api.submit("r1", "code-code-code-code", { holderName: "P" })).applicationId).toBe("c-r1");
     await expect(api.status("c-r1")).rejects.toThrow("no such application");

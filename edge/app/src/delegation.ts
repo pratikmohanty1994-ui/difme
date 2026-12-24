@@ -15,7 +15,7 @@ export interface DeviceSigner {
   holder(): Promise<{ jwk: Record<string, string> }>;
   signTask(specJcs: string, digest: string): Promise<{ jws: string; kid: string }>;
   signMandate(mandate: unknown): Promise<{ jws: string; digest: string }>;
-  confirm(action: "register" | "revoke", mandateId: string, digest?: string): Promise<{ eventJws: string; deviceEat: string }>;
+  confirm(action: "register" | "revoke" | "esign", mandateId: string, digest?: string): Promise<{ eventJws: string; deviceEat: string }>;
 }
 
 /** What the customer lets DIFME fund on the exchange: an open mandate signed on this device, checked at every funding. */

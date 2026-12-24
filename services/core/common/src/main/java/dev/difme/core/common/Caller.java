@@ -1,4 +1,4 @@
-package dev.difme.process.api;
+package dev.difme.core.common;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.ws.rs.ForbiddenException;
@@ -28,6 +28,17 @@ public record Caller(String user, List<String> groups, boolean delegated) {
         } catch (Exception e) {
             return new Caller("anonymous", List.of());
         }
+    }
+
+    /**
+     * The person who decides, for a step only a person may take: signed in under their own name, in one of these groups,
+     * and not through someone or something acting for them.
+     */
+    public String person(String... anyOf) {
+        require(anyOf);
+        if (delegated) throw new ForbiddenException("this decision is a person's own; a delegated sign-in cannot take it");
+        if (user.isBlank() || user.equals("unknown") || user.equals("anonymous")) throw new ForbiddenException("the sign-in carries no user name");
+        return user;
     }
 
     public void require(String... anyOf) {

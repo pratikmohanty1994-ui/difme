@@ -419,6 +419,21 @@ def mandate_positive(vc, status_uri="https://vc.difme.local/status/1", platform=
             time.sleep(1)
         if ok:
             step("the mock ESP signs it", state == "signed", state)
+        # a bank's document (ADR-035): signed only when the phone confirmed exactly this text
+        ref, text = uuid7(), "Terms of the check: INR \u20b91"
+        ev, why = surface_event(vc, dev, human, "esign", ref, b64u(hashlib.sha256(text.encode()).digest()))
+        doc = {"reference": ref, "holder_jwk": human.jwk, "surface_event": ev or {}}
+        st, t, _ = call("POST", f"{vc}/v1/esign/documents", {**doc, "document": text + "0"}, {"Idempotency-Key": uuid7()})
+        step("a document other than the one confirmed is refused", st == 403, f"{st} {t[:160]} {why}")
+        ev, why = surface_event(vc, dev, human, "esign", ref, b64u(hashlib.sha256(text.encode()).digest()))
+        st, t, _ = call("POST", f"{vc}/v1/esign/documents", {**doc, "surface_event": ev or {}, "document": text}, {"Idempotency-Key": uuid7()})
+        txn, state = js(t).get("txn_id"), js(t).get("state")
+        for _ in range(30 if st == 202 else 0):
+            if state in ("signed", "failed"):
+                break
+            time.sleep(1)
+            state = js(call("GET", f"{vc}/v1/esign/documents/{ref}/{txn}")[1]).get("state")
+        step("a bank's document is signed by the human", state == "signed", f"{st} {t[:160]} {state} {why}")
         # closed-mandate checks within bounds, timed, once the human has signed (the mandate has an esign step-up,
         # so until then every closed mandate is refused "not_signed") (ADR-034 budget: p99 <= 400 ms)
         times, refused, why_refused = [], 0, ""

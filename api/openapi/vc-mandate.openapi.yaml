@@ -327,6 +327,51 @@ paths:
       responses:
         "200": { description: The JCS bytes, content: { application/json: { schema: { type: object } } } }
         "404": { $ref: "#/components/responses/Problem" }
+  /v1/esign/documents:
+    post:
+      tags: [mandates]
+      operationId: startDocumentESign
+      summary: eSign of another platform service's document (ADR-035; human-only)
+      description: |
+        For the bank's account-opening documents. `surface_event` is the customer's confirmation of action `esign` on
+        `reference`, over the SHA-256 of exactly `document`. The mesh admits the saga-orchestrator alone.
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/TraceParent" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reference, document, holder_jwk, surface_event]
+              properties:
+                reference: { $ref: "#/components/schemas/Uuid7" }
+                document: { type: string, minLength: 1, maxLength: 20000 }
+                holder_jwk: { type: object }
+                surface_event: { $ref: "#/components/schemas/TrustedSurfaceEvent" }
+      responses:
+        "202": { description: "Sent to the ESP, as for a mandate", content: { application/json: { schema: { $ref: "#/components/schemas/ESignView" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/IdempotencyConflict" }
+  /v1/esign/documents/{reference}/{txnId}:
+    get:
+      tags: [mandates]
+      operationId: getDocumentESign
+      security: [{ oauth2: [mandates:read] }]
+      parameters: [{ name: reference, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }, { name: txnId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }]
+      responses:
+        "200": { description: eSign state, content: { application/json: { schema: { $ref: "#/components/schemas/ESignView" } } } }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/esign/documents/{txnId}:
+    get:
+      tags: [mandates]
+      operationId: getSignedDocument
+      summary: The text the ESP shows the signer (the InputHash's docUrl)
+      security: [{ oauth2: [mandates:read] }]
+      parameters: [{ name: txnId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }]
+      responses:
+        "200": { description: The text, content: { text/plain: { schema: { type: string } } } }
+        "404": { $ref: "#/components/responses/Problem" }
   /v1/esign/response:
     post:
       tags: [mandates]

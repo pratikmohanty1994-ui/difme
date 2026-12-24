@@ -17,6 +17,9 @@ The customer's own application (saga-orchestrator /v1/kyc/customer, route bank-a
 up: a presentation request is an openid4vp:// link for the verifier's Response URI (redirect_uri client prefix), the
 same Idempotency-Key gives the same request, a wrong response code starts nothing, an unknown application is 404, and
 through the edge the route without a token is 401.
+The officer's side and the limits (/v1/kyc/applications): only an officer sees the list or decides; an application by
+video is in the list until the officer refuses it; an OTP e-KYC account is frozen by a deposit above its limit, which
+Fineract reports on Kafka. No signature can be recorded there.
 Exit 1 on a failed check."""
 import base64
 import datetime
@@ -116,6 +119,60 @@ def apply_checks(esvc):
         check("apply: edge without a token is 401", out == "401", out)
 
 
+def staff(name, *groups):
+    """A token as the edge has verified it; straight at the service, which reads the officer from it."""
+    enc = lambda o: base64.urlsafe_b64encode(json.dumps(o).encode()).decode().rstrip("=")
+    return {"Authorization": f"Bearer {enc({'alg': 'none'})}.{enc({'preferred_username': name, 'groups': list(groups)})}.x"}
+
+
+def uuid7():
+    v = uuid.uuid4().int & ~(0xffffffffffff << 80) & ~(0xf << 76)
+    return str(uuid.UUID(int=v | int(time.time() * 1000) << 80 | 7 << 76))
+
+
+def until(what, seconds):
+    end = time.time() + seconds
+    while True:
+        v = what()
+        if v or time.time() > end:
+            return v
+        time.sleep(3)
+
+
+def officer_checks(f, auth, dated, today, payment_type):
+    k = f"http://127.0.0.1:{SAGA}/v1/kyc/applications"
+    asha = staff("asha", "kyc-officers")
+    post = lambda path, body, who=asha: call("POST", k + path, body, {**who, "Idempotency-Key": uuid7()})
+    s, _ = call("GET", k, headers=staff("mallory", "customers"))
+    check("officer: the list is closed to others", s == 403, s)
+    run, common = str(int(time.time())), {"holderName": "Check Applicant", "verifiedName": "Check Applicant"}
+    video, capped = f"chk-v-{run}", f"chk-c-{run}"
+    s, r = post("", {"applicationId": video, "customerRef": f"sd_check_video_{run}", "path": "FULL_KYC_VCIP", **common})
+    check("officer: a video application starts", s in (200, 202), f"{s} {r}")
+    state = lambda i: (call("GET", f"{k}/{i}", headers=asha)[1] or {})
+    status = lambda i: state(i).get("status") if isinstance(state(i), dict) else None
+    listed = lambda: [x for x in (call("GET", k, headers=asha)[1] or {}).get("items", []) if x["applicationId"] == video]
+    row = until(listed, 60)
+    check("officer: it waits in the list", row and row[0]["waitingFor"] in ("vcip", "review"), row or state(video))
+    s, r = post(f"/{video}/esign", {"documentDigest": "A" * 43})
+    check("officer: staff cannot record a signature", s in (404, 405), f"{s} {r}")
+    if row:
+        s, r = post(f"/{video}/{row[0]['waitingFor']}", {"approved" if row[0]["waitingFor"] == "vcip" else "cleared": False, "note": "bank-check"})
+        check("officer: refused under their own name", s == 202 and until(lambda: not listed(), 30), f"{s} {r}")
+    s, r = post("", {"applicationId": capped, "customerRef": f"sd_check_capped_{run}", "path": "CAPPED_OTP_EKYC", "otpDeclaration": True, **common})
+    ok = s in (200, 202) and until(lambda: status(capped) in ("CAPPED", "AWAITING_REVIEW"), 90)
+    if ok and status(capped) == "AWAITING_REVIEW":
+        post(f"/{capped}/review", {"cleared": True, "note": "bank-check"})
+        ok = until(lambda: status(capped) == "CAPPED", 90)
+    check("limits: an OTP e-KYC account opens", ok, f"{s} {r} {state(capped)}")
+    if not ok:
+        return
+    s, d = call("POST", f"{f}/savingsaccounts/{state(capped).get('accountId')}/transactions?command=deposit",
+                {**dated, "transactionDate": today, "transactionAmount": "100001", "paymentTypeId": payment_type, "note": "bank-check"}, auth)
+    frozen = s == 200 and until(lambda: status(capped) == "FROZEN", 180)   # Fineract sends its events once a minute
+    check("limits: a deposit above the limit freezes it", frozen, f"{s} {d} {state(capped)}")
+
+
 def main():
     procs = [forward("rails", "svc/fineract", FINERACT, 8080), forward("security", "svc/keycloak", KEYCLOAK, 8080),
              forward("rails", "svc/rails-worker", BANK, 8091)]
@@ -163,6 +220,8 @@ def main():
         s, d = call("POST", f"{f}/savingsaccounts/{ids[0]}/transactions?command=deposit",
                     {**dated, "transactionDate": today, "transactionAmount": "1000", "paymentTypeId": pt, "note": "bank-check"}, auth)
         check("setup: deposit 1,000.00 to A", s == 200, f"{s} {d}")
+        if saga:
+            officer_checks(f, auth, dated, today, pt)
 
         b = f"http://127.0.0.1:{BANK}/bank/v1"
         A, B = {"X-Difme-Account": names[0]}, {"X-Difme-Account": names[1]}

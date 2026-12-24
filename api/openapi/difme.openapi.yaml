@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: DIFME Public API
-  version: 2.0.0
+  version: 3.0.0
   description: |
     External REST surface behind Kong (PDF §5.10). Every mutating call requires an `Idempotency-Key`
     header that must be a UUIDv7 (PDF §9); replays within 24h return the original response.
@@ -572,6 +572,34 @@ paths:
       responses:
         "200": { description: Key name to key, content: { application/json: { schema: { type: object, additionalProperties: { type: string } } } } }
   /v1/kyc/applications:
+    get:
+      operationId: listKycApplications
+      summary: "ADR-035: the open applications that wait for an officer, newest first"
+      security: [{ oauth2: [kyc:read] }]
+      responses:
+        "200":
+          description: "The applications; `more` says there are open ones beyond the newest 200, which open by their id"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, more]
+                properties:
+                  more: { type: boolean }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [applicationId, path, status, holderName, startedAt, esigned, waitingFor]
+                      properties:
+                        applicationId: { type: string }
+                        path: { type: string, enum: [FULL_KYC_VCIP, CAPPED_OTP_EKYC, NON_F2F_EDD] }
+                        status: { type: string }
+                        holderName: { type: string }
+                        startedAt: { type: string, format: date-time }
+                        esigned: { type: boolean }
+                        waitingFor: { type: string, enum: [vcip, review, address] }
+        "403": { description: Not an officer }
     post:
       operationId: startKycApplication
       summary: "ADR-035: open a customer account under a KYC route (V-CIP, capped OTP e-KYC, or non-face-to-face EDD after V-CIP was offered)"
@@ -613,26 +641,18 @@ paths:
   /v1/kyc/applications/{applicationId}/vcip:
     post:
       operationId: recordVcip
-      summary: The V-CIP officer's decision
+      summary: The V-CIP officer's decision, recorded under the signed-in officer's name
       security: [{ oauth2: [kyc:write] }]
       parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/KycApplicationId" }]
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [officerId, approved], properties: { officerId: { type: string }, approved: { type: boolean }, note: { type: string }, identityObtainedOn: { type: string, format: date, description: "required to approve: the day the identity data used in the call was obtained" } } } } } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [approved], properties: { approved: { type: boolean }, note: { type: string, maxLength: 500 }, identityObtainedOn: { type: string, format: date, description: "required to approve: the day the identity data used in the call was obtained" } } } } } }
       responses: { "202": { description: Recorded }, "400": { description: Invalid }, "422": { description: The identity data is more than three working days old }, "409": { description: The application is closed } }
-  /v1/kyc/applications/{applicationId}/esign:
-    post:
-      operationId: recordKycEsign
-      summary: The customer's eSign of the account terms (the signed document's digest)
-      security: [{ oauth2: [kyc:write] }]
-      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/KycApplicationId" }]
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [documentDigest], properties: { documentDigest: { type: string, pattern: "^[A-Za-z0-9_-]{43}$" } } } } } }
-      responses: { "202": { description: Recorded }, "400": { description: Invalid }, "409": { description: The application is closed } }
   /v1/kyc/applications/{applicationId}/review:
     post:
       operationId: recordKycFraudReview
       summary: A fraud analyst clears or refuses an opening the fraud screen alerted on
       security: [{ oauth2: [kyc:write] }]
       parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/KycApplicationId" }]
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [officerId, cleared], properties: { officerId: { type: string }, cleared: { type: boolean }, note: { type: string } } } } } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [cleared], properties: { cleared: { type: boolean }, note: { type: string, maxLength: 500 } } } } } }
       responses: { "202": { description: Recorded }, "400": { description: Invalid }, "409": { description: The application is closed } }
   /v1/kyc/applications/{applicationId}/address:
     post:
@@ -640,7 +660,7 @@ paths:
       summary: An officer confirms a non-face-to-face (EDD) customer's address; the account opens for use only after this and the first own-account credit
       security: [{ oauth2: [kyc:write] }]
       parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/KycApplicationId" }]
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [officerId, method], properties: { officerId: { type: string }, method: { enum: [officer_visit, address_verification_letter, delivery] } } } } } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [method], properties: { method: { enum: [officer_visit, address_verification_letter, delivery] } } } } } }
       responses: { "202": { description: Recorded }, "400": { description: Invalid }, "409": { description: The application is closed } }
   /v1/kyc/applications/{applicationId}/credits:
     post:
@@ -706,8 +726,43 @@ paths:
       security: [{ oauth2: [] }]
       parameters: [{ $ref: "#/components/parameters/KycApplicationId" }]
       responses:
-        "200": { description: The application, content: { application/json: { schema: { type: object, properties: { applicationId: { type: string }, status: { type: string }, path: { type: string }, reason: { type: string } } } } } }
+        "200": { description: The application, content: { application/json: { schema: { type: object, properties: { applicationId: { type: string }, status: { type: string }, path: { type: string }, reason: { type: string }, esigned: { type: boolean }, toSign: { type: boolean, description: "the documents wait for the applicant's signature" } } } } } }
         "404": { description: No such application of this applicant }
+  /v1/kyc/customer/applications/{applicationId}/documents:
+    get:
+      operationId: getCustomerKycDocuments
+      summary: "ADR-035: the account documents to sign, as one plain text the phone shows"
+      security: [{ oauth2: [] }]
+      parameters: [{ $ref: "#/components/parameters/KycApplicationId" }]
+      responses:
+        "200": { description: The documents, content: { application/json: { schema: { type: object, required: [reference, text, digest], properties: { reference: { type: string, description: "what the phone's confirmation names" }, text: { type: string }, digest: { type: string, pattern: "^[A-Za-z0-9_-]{43}$", description: base64url SHA-256 of the text } } } } } }
+        "404": { description: No such application of this applicant }
+  /v1/kyc/customer/applications/{applicationId}/esign:
+    post:
+      operationId: signCustomerKycDocuments
+      summary: "ADR-035: the applicant's eSign of the documents, confirmed on their phone; the only way an application becomes signed"
+      security: [{ oauth2: [] }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/KycApplicationId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: "holderJwk and surfaceEvent to sign; txnId alone to ask again after a 202"
+              properties:
+                holderJwk: { type: object, description: "the phone's human key (public)" }
+                surfaceEvent: { type: object, required: [event_jws, device_eat], properties: { event_jws: { type: string }, device_eat: { type: string } } }
+                txnId: { type: string, format: uuid }
+      responses:
+        "200": { description: Signed, content: { application/json: { schema: { type: object, properties: { state: { type: string } } } } } }
+        "202": { description: The eSign provider has not finished, content: { application/json: { schema: { type: object, properties: { state: { type: string }, txnId: { type: string } } } } } }
+        "400": { description: Invalid }
+        "403": { description: "The confirmation is not from the applicant's phone or not for these documents" }
+        "404": { description: No such application of this applicant }
+        "409": { description: Nothing to sign now }
+        "422": { description: The eSign provider refused }
+        "503": { description: The eSign service is not reachable }
 components:
   securitySchemes:
     oauth2:

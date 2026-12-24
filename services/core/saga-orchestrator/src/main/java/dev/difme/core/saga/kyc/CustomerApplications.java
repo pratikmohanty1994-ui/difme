@@ -2,6 +2,7 @@ package dev.difme.core.saga.kyc;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.difme.core.common.process.KycApplication;
 import java.io.IOException;
 import java.net.URI;
@@ -130,6 +131,52 @@ public final class CustomerApplications {
         // FATCA/CRS self-declaration: tax residency outside India is handled at a branch (simulated: not modelled here)
         if (!f.path("taxResidentIndiaOnly").asBoolean(false)) throw new Refused(422, "tax residency outside India: please apply at a branch");
         return new Form(name, code, path, otp);
+    }
+
+    /** What the eSign service answered: signed, sent (its provider has not finished) or failed, with the provider's code. */
+    public record Signature(String state, String txnId, String error) {}
+
+    /** The eSign service's reference for an application's documents: always the same for one application. */
+    static String signReference(String applicationId) { return key("kyc-esign:" + applicationId); }
+
+    /**
+     * Has the documents signed (ADR-034 §4): {@code surfaceEvent} is the customer's own confirmation on their phone over
+     * exactly {@code document}; vc-mandate-svc checks it and asks the eSign provider.
+     */
+    public Signature sign(String applicationId, String document, JsonNode holderJwk, JsonNode surfaceEvent) {
+        if (holderJwk == null || !holderJwk.isObject() || surfaceEvent == null || !surfaceEvent.path("event_jws").isTextual() || !surfaceEvent.path("device_eat").isTextual())
+            throw new Refused(400, "holderJwk and surfaceEvent (event_jws, device_eat): the confirmation from the customer's phone");
+        ObjectNode b = JSON.createObjectNode().put("reference", signReference(applicationId)).put("document", document);
+        b.set("holder_jwk", holderJwk);
+        b.set("surface_event", surfaceEvent);
+        String seed = "kyc-esign:" + applicationId + ":" + surfaceEvent.path("event_jws").asText();
+        return signature(HttpRequest.newBuilder(URI.create(vcUrl + "/v1/esign/documents")).header("content-type", "application/json")
+                .header("Idempotency-Key", key(seed)).POST(HttpRequest.BodyPublishers.ofString(b.toString())));
+    }
+
+    /** The state of a signature its provider had not finished. */
+    public Signature signature(String applicationId, String txnId) {
+        if (txnId == null || !txnId.matches(UUID)) throw new Refused(400, "txnId: from the first answer");
+        return signature(HttpRequest.newBuilder(URI.create(vcUrl + "/v1/esign/documents/" + signReference(applicationId) + "/" + txnId)).GET());
+    }
+
+    private Signature signature(HttpRequest.Builder request) {
+        try {
+            HttpResponse<String> r = http.send(request.timeout(Duration.ofSeconds(20)).build(), HttpResponse.BodyHandlers.ofString());
+            switch (r.statusCode()) {
+                case 200, 202 -> { }
+                case 400, 403 -> throw new Refused(403, "the signature was not accepted: the confirmation must come from your own phone, for these documents, now");
+                case 404 -> throw new Refused(404, "no such signature");
+                default -> throw new Refused(503, "the eSign service answered HTTP " + r.statusCode());
+            }
+            JsonNode v = JSON.readTree(r.body());
+            return new Signature(v.path("state").asText(), v.path("txn_id").asText(), v.path("error_code").asText(""));
+        } catch (IOException e) {
+            throw new Refused(503, "the eSign service is not reachable");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new Refused(503, "interrupted");
+        }
     }
 
     /** Step 2: collect the verified claims once and start the KYC workflow. Returns the application id. */

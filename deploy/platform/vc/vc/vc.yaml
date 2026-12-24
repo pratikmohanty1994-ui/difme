@@ -55,8 +55,8 @@ spec:
 ---
 # L7 callers (ADR-034). Wallets and the bank app come through the edge ingress: OpenID4VCI, status lists, the human's
 # own mandate actions (register, revoke, eSign; each needs the trusted-surface event in its body), the sandbox.
-# DIFME flows (core platform, rails): closed-mandate checks, offers, OVSE verification. eSign is never admitted from
-# anywhere else, and /v1/esign/response is closed: the only ESP is the in-process mock (a licensed ESP would be
+# DIFME flows (core platform, rails): closed-mandate checks, offers, OVSE verification. eSign of a mandate is never
+# admitted from anywhere else, and /v1/esign/response is closed: the only ESP is the in-process mock (a licensed ESP would be
 # admitted by its own egress gateway identity).
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
@@ -79,6 +79,11 @@ spec:
     # (aa-confidential-svc: the same for a consent to share account data)
     - from: [{ source: { principals: ["difme.local/ns/open-finance/sa/open-finance-gw", "difme.local/ns/open-finance/sa/aa-confidential-svc"] } }]
       to: [{ operation: { methods: ["POST"], paths: ["/v1/surface/confirmations"] } }]
+    # The bank's account-opening documents (ADR-035): signed by the customer's own surface event, which this service checks
+    - from: [{ source: { principals: ["difme.local/ns/core-platform/sa/saga-orchestrator"] } }]
+      to:
+        - operation: { methods: ["POST"], paths: ["/v1/esign/documents"] }
+        - operation: { methods: ["GET"], paths: ["/v1/esign/documents/*"] }
     - from: [{ source: { namespaces: ["core-platform", "rails", "mf"] } }]   # mf: the MF simulator's closed-mandate checks and folio / SIP offers (ADR-035)
       to:
         - operation: { methods: ["POST"], paths: ["/v1/mandates/{*}/closed", "/v1/mandates/{*}/release", "/v1/issuer/*", "/v1/ovse/presentations", "/v1/oid4vp/requests"] }

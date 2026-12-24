@@ -4,16 +4,17 @@ import { session } from "@difme/auth";
 
 export type RemoteSpec =
   | { id: string; label: string; kind: "mf"; entry: string; module: string; flag?: string; groups: string[] }
-  | { id: string; label: string; kind: "mf-mount"; entry: string; module: string; flag?: string; groups: string[] }
+  | { id: string; label: string; kind: "mf-mount"; entry: string; module: string; /** the remote's own name, when it carries more than one part */ remote?: string; flag?: string; groups: string[] }
   | { id: string; label: string; kind: "element"; entry: string; tag: string; flag?: string; groups: string[] };
 
 export type ShellConfig = { oidc: { authority: string; clientId: string }; ofrepUrl: string; remotes: RemoteSpec[] };
 
 const registered = new Set<string>();
+const nameOf = (r: RemoteSpec) => (("remote" in r && r.remote) || r.id).replace(/-/g, "_");
 function register(r: Extract<RemoteSpec, { kind: "mf" | "mf-mount" }>) {
-  if (registered.has(r.id)) return;
-  registerRemotes([{ name: r.id.replace(/-/g, "_"), entry: r.entry }]);
-  registered.add(r.id);
+  if (registered.has(nameOf(r))) return;
+  registerRemotes([{ name: nameOf(r), entry: r.entry }]);
+  registered.add(nameOf(r));
 }
 
 const cache = new Map<string, ComponentType>();
@@ -23,7 +24,7 @@ export function reactRemote(r: Extract<RemoteSpec, { kind: "mf" }>): ComponentTy
   if (!cache.has(r.id)) {
     register(r);
     cache.set(r.id, lazy(async () => {
-      const mod = await loadRemote<{ default: ComponentType }>(`${r.id.replace(/-/g, "_")}/${r.module.replace("./", "")}`);
+      const mod = await loadRemote<{ default: ComponentType }>(`${nameOf(r)}/${r.module.replace("./", "")}`);
       if (!mod) throw new Error(`remote ${r.id} unavailable`);
       return mod;
     }));
@@ -39,7 +40,7 @@ export function MountRemote({ spec }: { spec: Extract<RemoteSpec, { kind: "mf-mo
     register(spec);
     let unmount: (() => void) | undefined;
     let gone = false;
-    loadRemote<{ mount: (el: HTMLElement, props: unknown) => () => void }>(`${spec.id.replace(/-/g, "_")}/${spec.module.replace("./", "")}`)
+    loadRemote<{ mount: (el: HTMLElement, props: unknown) => () => void }>(`${nameOf(spec)}/${spec.module.replace("./", "")}`)
       .then((m) => {
         if (!m) throw new Error(`remote ${spec.id} unavailable`);
         if (!gone && el.current) unmount = m.mount(el.current, { session });

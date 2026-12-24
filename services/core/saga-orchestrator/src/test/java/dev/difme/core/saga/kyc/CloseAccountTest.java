@@ -25,6 +25,19 @@ class CloseAccountTest {
     }
 
     @Test
+    void theBooksCountEveryCreditOfTheFinancialYear() {
+        String fy = KycPolicy.financialYear(System.currentTimeMillis());
+        int y = Integer.parseInt(fy.substring(0, 4));
+        String t = "{\"transactionType\":{\"%s\":true},\"amount\":%s,\"date\":[%d,%d,%d],\"reversed\":%b}";
+        String txns = String.join(",", String.format(t, "deposit", "1000.50", y, 4, 1, false), String.format(t, "interestPosting", "2.255", y, 4, 2, false),
+                String.format(t, "deposit", "70", y, 3, 31, false), String.format(t, "deposit", "80", y, 4, 3, true), String.format(t, "withdrawal", "90", y, 4, 3, false));
+        assertEquals(new dev.difme.core.common.process.KycActivities.Ledger(912_75L, 1002_76L, fy),
+                core("{\"summary\":{\"accountBalance\":912.75},\"transactions\":[" + txns + "]}").ledger("7"));
+        assertEquals(List.of("GET savingsaccounts/7?associations=transactions"), calls);
+        assertThrows(IllegalStateException.class, () -> core("{}").ledger("7"));
+    }
+
+    @Test
     void anEmptyAccountIsClosed() {
         assertTrue(core("{\"status\":{\"closed\":false},\"summary\":{\"accountBalance\":0.000000}}").close("7", "why"));
         assertEquals(List.of("GET savingsaccounts/7", "POST savingsaccounts/7?command=unblock", "POST savingsaccounts/7?command=close"), calls);

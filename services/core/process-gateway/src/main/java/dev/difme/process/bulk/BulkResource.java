@@ -1,6 +1,6 @@
 package dev.difme.process.bulk;
 
-import dev.difme.process.api.Caller;
+import dev.difme.core.common.Caller;
 import io.smallrye.common.annotation.RunOnVirtualThread;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;

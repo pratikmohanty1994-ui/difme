@@ -129,6 +129,8 @@ components:
           risk: { type: string, enum: [STANDARD, HIGH] }
           ckycr: { type: string, enum: [found, absent], description: simulated CKYCR lookup }
           fraud_screen: { type: string, enum: [NO_ALERT, ALERT, INTERDICT, UNKNOWN], description: "Tazama's verdict on the opening (UNKNOWN: no FRM reachable)" }
+          officer: { type: string, description: "the signed-in officer whose decision this is (video call, fraud alert, address)" }
+          document_digest: { type: string, description: "SHA-256 (base64url) of the documents the customer signed" }
           at: { type: string, format: date-time }
     TaskTransitioned:
       traits: [{ $ref: "#/components/messageTraits/cloudEvent" }]

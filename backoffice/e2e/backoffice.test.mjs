@@ -17,6 +17,7 @@ const config = JSON.parse(await readFile(join(dist('shell'), 'config.json'), 'ut
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString('base64url');
 const FILE = { fileId: 'f1', name: 'march.csv', format: 'csv', sizeBytes: 9, status: 'VALIDATED', uploadedBy: 'asha', uploadedAt: '2026-12-24T10:00:00Z', decidedBy: null, decidedAt: null,
   valid: 2, rejected: 1, totals: '{"INR":235100}', accepted: null, refused: null, error: null };
+const OPENING = { applicationId: 'c-1', path: 'FULL_KYC_VCIP', status: 'AWAITING_VCIP', holderName: 'Priya Sharma', startedAt: '2026-12-24T10:00:00Z', esigned: true, waitingFor: 'vcip' };
 let browser, server, origin;
 
 before(async () => {
@@ -63,6 +64,14 @@ async function open(user, groups, { flags = true, broken, width = 1280 } = {}) {
     if (r.method() === 'POST') return json(route, {});
     return json(route, [], 404);
   });
+  let waiting = true;
+  await context.route(`${origin}/v1/kyc/**`, async (route) => {
+    const r = route.request(), { pathname } = new URL(r.url());
+    seen.calls.push({ method: r.method(), path: pathname, key: await r.headerValue('idempotency-key'), body: r.postData() });
+    if (r.method() === 'POST') { waiting = false; return route.fulfill({ status: 202, body: '' }); }
+    if (pathname.endsWith('/applications')) return json(route, { items: waiting ? [OPENING] : [], more: false });
+    return json(route, { path: OPENING.path, status: OPENING.status, esigned: true, vcipDone: false, addressConfirmed: false, reason: '' });
+  });
   if (broken) await context.route(`${origin}/remotes/${broken}/**`, (route) => route.fulfill({ status: 503, body: '' }));
   await page.goto(origin);
   await page.getByRole('heading', { name: 'DIFME' }).waitFor({ timeout: 15_000 }).catch(async () => assert.fail(`did not open: ${await page.locator('body').innerText()} ${seen.errors}`));
@@ -71,12 +80,12 @@ async function open(user, groups, { flags = true, broken, width = 1280 } = {}) {
 }
 
 test('each team sees its own parts, and every part opens', async () => {
-  for (const groups of [['ops'], ['compliance'], ['process-designers'], ['collections'], []]) {
+  for (const groups of [['ops'], ['compliance'], ['kyc-officers'], ['process-designers'], ['collections'], []]) {
     const { page, seen, close } = await open('ravi', groups);
     const mine = config.remotes.filter((r) => r.groups.some((g) => groups.includes(g)));
     assert.deepEqual(await page.locator('nav li').allInnerTexts(), mine.map((r) => r.label));
     for (const r of mine) {
-      if (process.env.ONLY_BUILT && !existsSync(dist(r.id))) continue;
+      if (process.env.ONLY_BUILT && !existsSync(dist(r.remote ?? r.id))) continue;
       await page.getByRole('button', { name: r.label, exact: true }).click();
       await page.waitForFunction(() => { const m = document.querySelector('main'); return m.innerHTML.length > 60 && !/^Loading .*…$/.test(m.innerText.trim()); }, null, { timeout: 20_000 })
         .catch(async () => assert.fail(`${r.label} stays empty: ${await page.locator('main').innerHTML()} ${seen.errors}`));
@@ -102,6 +111,25 @@ test('a payment file is released after a second look', async () => {
   await page.getByLabel('Payment file').setInputFiles({ name: 'april.csv', mimeType: 'text/csv', buffer: Buffer.from('a,b\n1,2\n') });
   await page.waitForFunction(() => !document.body.innerText.includes('Uploading'));
   assert.equal(seen.calls.findLast((c) => c.method === 'POST').body, 'a,b\n1,2\n');
+  await close();
+});
+
+test('an officer decides an account opening', async () => {
+  const { page, seen, close } = await open('asha', ['kyc-officers']);
+  await page.getByRole('button', { name: "Open Priya Sharma's application" }).click();
+  await page.getByText('Signed by the customer').waitFor();
+  const approve = page.getByRole('button', { name: 'Approve the video call' });
+  assert.ok(await approve.isDisabled(), 'the day the identity data was obtained comes first');
+  assert.ok(await page.getByRole('button', { name: 'Not approved' }).isDisabled(), 'a refusal needs a note');
+  await page.getByLabel(/was obtained on/).fill('2026-12-24');
+  await approve.click();
+  await page.getByText('Video call approved (c-1)').waitFor();
+  await page.getByText('No application waits for an officer.').waitFor();
+  const post = seen.calls.find((c) => c.method === 'POST');
+  assert.equal(post.path, '/v1/kyc/applications/c-1/vcip');
+  assert.match(post.key, /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.deepEqual(JSON.parse(post.body), { approved: true, note: '', identityObtainedOn: '2026-12-24' });
+  assert.deepEqual(seen.errors, []);
   await close();
 });
 

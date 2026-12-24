@@ -22,7 +22,8 @@ class CustomerApplicationsTest {
     HttpServer server;
     final List<String> seen = new CopyOnWriteArrayList<>();
     final List<KycApplication> started = new CopyOnWriteArrayList<>();
-    volatile int status = 200;
+    volatile int status = 200, answerStatus;
+    volatile String answer;
     volatile String result = """
             {"request_id":"%s","purpose":"account_opening","status":"verified","result":{"verified":true,
              "claims":{"ResidentName":"Priya Sharma","MaskedUID":"XXXXXXXX1234"},"subject_digest":"sd_ABCDEFGHIJKLMNOPQRSTUVWXYZ012345678","simulated":true}}"""
@@ -38,8 +39,9 @@ class CustomerApplicationsTest {
             String b = x.getRequestMethod().equals("POST")
                     ? "{\"request_id\":\"" + REQ + "\",\"client_id\":\"redirect_uri:x\",\"authorization_request\":\"openid4vp://?x=1\",\"expires_at\":99}"
                     : result;
+            if (answer != null) b = answer;
             byte[] bytes = b.getBytes(StandardCharsets.UTF_8);
-            x.sendResponseHeaders(x.getRequestMethod().equals("POST") ? 201 : status, bytes.length);
+            x.sendResponseHeaders(answer != null ? answerStatus : x.getRequestMethod().equals("POST") ? 201 : status, bytes.length);
             x.getResponseBody().write(bytes);
             x.close();
         });
@@ -81,6 +83,33 @@ class CustomerApplicationsTest {
         assertEquals("difme-sb-plus", a.productCode());
         assertEquals("CAPPED_OTP_EKYC", a.path());
         assertTrue(seen.get(0).startsWith("GET /v1/oid4vp/requests/" + REQ + "?response_code=" + CODE), seen.get(0));
+    }
+
+    @Test
+    void theDocumentsAreSignedByTheCustomersOwnConfirmation() throws Exception {
+        var app = new KycApplication("c-" + REQ, "sd_ABCDEFGHIJKLMNOPQRSTUVWXYZ012345678", "FULL_KYC_VCIP", false, "a", null, "Priya Sharma", "Priya Sharma", SUB,
+                null, null, "difme-sb-plus", null);
+        String text = AccountDocuments.text(app);
+        assertTrue(text.contains("Applicant: Priya Sharma") && text.contains("(difme-sb-plus)") && text.contains("tax resident of India only"), text);
+        assertEquals(text, AccountDocuments.text(app), "the same text each time: its digest is what is signed");
+        assertTrue(AccountDocuments.digest(text).matches("[A-Za-z0-9_-]{43}"));
+        ObjectNode jwk = CustomerApplications.JSON.createObjectNode().put("kty", "EC");
+        ObjectNode ev = CustomerApplications.JSON.createObjectNode().put("event_jws", "a.b.c").put("device_eat", "ZWF0");
+        assertEquals(400, assertThrows(CustomerApplications.Refused.class, () -> apps.sign("c-" + REQ, text, jwk, null)).status);
+        assertEquals(400, assertThrows(CustomerApplications.Refused.class, () -> apps.sign("c-" + REQ, text, null, ev)).status);
+        assertTrue(seen.isEmpty(), "nothing is sent without a confirmation");
+        answer = "{\"txn_id\":\"t-1\",\"state\":\"signed\"}";
+        answerStatus = 202;
+        assertEquals(new CustomerApplications.Signature("signed", "t-1", ""), apps.sign("c-" + REQ, text, jwk, ev));
+        assertTrue(seen.get(0).startsWith("POST /v1/esign/documents "), seen.get(0));
+        JsonNode sent = CustomerApplications.JSON.readTree(seen.get(0).split(" body=", 2)[1]);
+        assertEquals(CustomerApplications.signReference("c-" + REQ), sent.path("reference").asText());
+        assertEquals(text, sent.path("document").asText());
+        answerStatus = 403;
+        assertEquals(403, assertThrows(CustomerApplications.Refused.class, () -> apps.sign("c-" + REQ, text, jwk, ev)).status);
+        answerStatus = 500;
+        assertEquals(503, assertThrows(CustomerApplications.Refused.class, () -> apps.sign("c-" + REQ, text, jwk, ev)).status);
+        assertEquals(400, assertThrows(CustomerApplications.Refused.class, () -> apps.signature("c-" + REQ, "../x")).status);
     }
 
     @Test

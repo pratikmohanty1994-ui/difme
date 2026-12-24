@@ -42,6 +42,12 @@ public interface KycActivities {
     @ActivityMethod
     void release(String accountId);
 
+    /** What the core's books say of an account: its balance, and what was credited in the running financial year (paise). */
+    record Ledger(long balanceMinor, long creditsMinor, String financialYear) {}
+
+    @ActivityMethod
+    Ledger ledger(String accountId);
+
     /** Closes the account and returns true; while it still holds money, blocks it instead and returns false. */
     @ActivityMethod
     boolean close(String accountId, String reason);

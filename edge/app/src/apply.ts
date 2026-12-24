@@ -5,15 +5,29 @@
 // In a browser (dev server, tests) a simulation answers, and says `simulated`.
 import type { BankCall } from "./invest";
 import { newRef } from "./invest";
+import type { DeviceSigner } from "./delegation";
 import type { Submission } from "./forms/formio";
 
 export interface Presentation { requestId: string; authorizationRequest: string; expiresAt: number; simulated?: boolean }
-export interface ApplicationStatus { applicationId: string; status: string; path: string; reason: string; simulated?: boolean }
+export interface ApplicationStatus { applicationId: string; status: string; path: string; reason: string; /** the documents wait for the customer's signature */ toSign?: boolean; simulated?: boolean }
+export interface Documents { reference: string; text: string }
+export interface Signed { state: "signed" | "sent"; txnId?: string }
+
+/** base64url SHA-256 of exactly the text on the screen: the phone signs this, whatever digest the bank names. */
+export async function textDigest(text: string): Promise<string> {
+  const h = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
+  return btoa(String.fromCharCode(...h)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
 
 export interface ApplyApi {
   presentation(): Promise<Presentation>;
   submit(requestId: string, responseCode: string, form: Submission): Promise<{ applicationId: string }>;
   status(applicationId: string): Promise<ApplicationStatus>;
+  /** The account documents, to be shown in full before they are signed. */
+  documents(applicationId: string): Promise<Documents>;
+  /** The customer's eSign of the documents shown; `sent` when the eSign provider needs longer (then `signature`). */
+  sign(applicationId: string, shown: Documents): Promise<Signed>;
+  signature(applicationId: string, txnId: string): Promise<Signed>;
 }
 
 async function json<T>(r: Promise<{ status: number; body: string }>, ok: number[]): Promise<T> {
@@ -25,18 +39,31 @@ async function json<T>(r: Promise<{ status: number; body: string }>, ok: number[
 
 const BASE = "/bank/v1/kyc";
 
-export function gatewayApply(call: BankCall): ApplyApi {
+export function gatewayApply(call: BankCall, device: Pick<DeviceSigner, "holder" | "confirm">): ApplyApi {
+  const at = (id: string, step = "") => `${BASE}/applications/${encodeURIComponent(id)}${step}`;
   return {
     presentation: () => json<Presentation>(call("POST", `${BASE}/presentations`, undefined, newRef("kycp")), [201]),
     submit: (requestId, responseCode, form) =>
       json<{ applicationId: string }>(call("POST", `${BASE}/applications`, { requestId, responseCode, form }, newRef("kyca")), [202]),
-    status: (id) => json<ApplicationStatus>(call("GET", `${BASE}/applications/${encodeURIComponent(id)}`), [200]),
+    status: (id) => json<ApplicationStatus>(call("GET", at(id)), [200]),
+    documents: (id) => json<Documents>(call("GET", at(id, "/documents")), [200]),
+    sign: async (id, shown) => {
+      const { jwk } = await device.holder();
+      const e = await device.confirm("esign", shown.reference, await textDigest(shown.text));
+      return json<Signed>(call("POST", at(id, "/esign"), { holderJwk: jwk, surfaceEvent: { event_jws: e.eventJws, device_eat: e.deviceEat } }, newRef("kycs")), [200, 202]);
+    },
+    signature: (id, txnId) => json<Signed>(call("POST", at(id, "/esign"), { txnId }, newRef("kycs")), [200, 202]),
   };
 }
 
 /** The simulation: the same steps, no bank behind them. */
 export function simulatedApply(): ApplyApi {
   const apps = new Map<string, ApplicationStatus>();
+  const own = (id: string) => {
+    const a = apps.get(id);
+    if (!a) throw new Error("no such application");
+    return a;
+  };
   let req = 0;
   return {
     presentation: async () => {
@@ -47,13 +74,15 @@ export function simulatedApply(): ApplyApi {
       if (!responseCode) throw new Error("share your identity from the wallet first");
       const id = `c-${requestId}`;
       if (apps.has(id)) throw new Error("this presentation was already used for an application");
-      apps.set(id, { applicationId: id, status: form.path === "FULL_KYC_VCIP" ? "AWAITING_VCIP" : "CAPPED", path: String(form.path), reason: "", simulated: true });
+      apps.set(id, { applicationId: id, status: form.path === "FULL_KYC_VCIP" ? "AWAITING_VCIP" : "CAPPED", path: String(form.path), reason: "", toSign: true, simulated: true });
       return { applicationId: id };
     },
-    status: async (id) => {
-      const a = apps.get(id);
-      if (!a) throw new Error("no such application");
-      return a;
+    status: async (id) => ({ ...own(id) }),
+    documents: async (id) => ({ reference: own(id).applicationId, text: "SAVINGS ACCOUNT: DOCUMENTS TO SIGN (simulated)\n\nKey facts, terms and tax declaration of the account." }),
+    sign: async (id) => {
+      own(id).toSign = false;
+      return { state: "signed" };
     },
+    signature: async () => ({ state: "signed" }),
   };
 }

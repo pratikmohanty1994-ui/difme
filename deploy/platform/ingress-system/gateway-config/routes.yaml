@@ -288,9 +288,9 @@ spec:
       - action: Allow
         principal: { jwt: { provider: keycloak, claims: [{ name: groups, valueType: StringArray, values: ["collections", "ops"] }] } }
 ---
-# KYC routes (ADR-035): bank staff start an account opening under a route, record the V-CIP officer's decision and the
-# customer's eSign (by document digest), report credits and read the state. kyc-officers and ops only; the customer's own
-# step (eSign) still comes from the Trusted Surface through vc-mandate-svc, never from this route alone.
+# KYC routes (ADR-035): bank staff see the openings that wait for an officer, decide (video call, fraud alert, address),
+# start an opening under a route, and record an EDD customer's first credit. kyc-officers and ops only; the service takes
+# the officer's name from the token. The customer's eSign is not here: it comes from their phone (route bank-app-apply).
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata: { name: back-office-kyc, namespace: ingress-system }
@@ -300,8 +300,9 @@ spec:
   rules:
     - matches:
         - { path: { type: Exact, value: /v1/kyc/applications }, method: POST }
+        - { path: { type: Exact, value: /v1/kyc/applications }, method: GET }
         - { path: { type: RegularExpression, value: "^/v1/kyc/applications/[A-Za-z0-9_-]{4,64}$" }, method: GET }
-        - { path: { type: RegularExpression, value: "^/v1/kyc/applications/[A-Za-z0-9_-]{4,64}/(vcip|esign|credits|review|address)$" }, method: POST }
+        - { path: { type: RegularExpression, value: "^/v1/kyc/applications/[A-Za-z0-9_-]{4,64}/(vcip|credits|review|address)$" }, method: POST }
       backendRefs: [{ name: saga-orchestrator, namespace: core-platform, port: 8082 }]
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1

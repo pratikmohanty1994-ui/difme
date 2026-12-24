@@ -2284,6 +2284,25 @@ figures were right; five rules around them were not kept, and are now:
   application opens one account; the flag for OTP accounts in a real CKYCR upload (25(8)); PAN verification at the issuing
   authority and the lock to the mobile number used at opening (44(2) and (4)). A bank going live needs all of them.
 
+**Officers, the customer's signature, and the limits (built 2026-12-24).** Reading the code against this ADR found four
+claims that were not true: the officer had no screen and nothing listed who was waiting; the officer's name was whatever
+the request said; staff could record a customer's eSign by typing a digest, and the customer had no way to sign; and
+nothing told the workflow about credits, so the OTP e-KYC limits were never applied.
+- *Officers.* "Account openings" in the back office (`AccountOpenings.svelte`, groups `kyc-officers` and `ops`) lists what
+  waits for a video call, a fraud decision or an address, and records the decision. The service takes the officer from the
+  sign-in, refuses a delegated one, and names them in `kyc.stepup.v1` (`officer`). The list looks at the newest 200 open
+  applications and says when there are more; those open by their id.
+- *The signature.* The bank app shows the documents (key facts, terms, tax declaration: demo wording, `AccountDocuments`),
+  computes the digest of the text on the screen itself, and has the phone's trusted surface confirm it. vc-mandate-svc
+  checks that confirmation against the text the bank sent and asks the eSign provider (`POST /v1/esign/documents`, no agent
+  may call it). Only a finished signature is passed to the workflow; the staff route for it is gone (API 3.0.0).
+- *What ties the signature to the person.* The bank sign-in, the attested phone and its human key, and the eSign
+  provider's certificate. The wallet's credentials each have their own key, so the identity shown at application is not
+  tied to the signing key by cryptography. With the simulated provider, the certificate proves nothing about the person.
+- *The limits.* Fineract's deposit events reach the workflow (within about a minute), which then reads the account's own
+  books: balance, and credits since 1 April, interest included. The books are also read once a day. A deposit is therefore
+  not refused at the counter: the account is blocked after one that takes it over a limit.
+
 **AccountOpenMandate product match (built 2026-12-11).** An agent can only open a product that the customer's signed
 bounds allow and that the bank actually offers.
 - *Pack `verticals/account-open`* (kind `mandate`):

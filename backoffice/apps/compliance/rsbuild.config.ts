@@ -10,7 +10,7 @@ export default defineConfig({
     pluginModuleFederation({
       dts: false,
       name: "compliance",
-      exposes: { "./mount": "./src/mount.ts" },
+      exposes: { "./mount": "./src/mount.ts", "./kyc": "./src/kyc.ts" },
       shared: { "@difme/auth": { singleton: true }, zustand: { singleton: true } },
     }),
   ],

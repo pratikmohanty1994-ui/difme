@@ -276,7 +276,7 @@ spec:
               api -X PUT "$FINERACT/api/v1/externalevents/configuration" -d '{"externalEventConfigurations":{
               "LoanTransactionMakeRepaymentPostBusinessEvent":true,"LoanDelinquencyRangeChangeBusinessEvent":true,"LoanChargeOffPostBusinessEvent":true,
               "LoanUndoChargeOffBusinessEvent":true,"LoanRescheduledDueAdjustScheduleBusinessEvent":true,"LoanAdjustTransactionBusinessEvent":true,
-              "LoanApplyOverdueChargeBusinessEvent":true}}' >/dev/null && echo "loan events enabled"
+              "LoanApplyOverdueChargeBusinessEvent":true,"SavingsDepositBusinessEvent":true}}' >/dev/null && echo "loan and deposit events enabled"
               # ADR-025 accounts the portfolio run posts to, found by GL code (lending-policy.json glCodes); type 1 asset,
               # 2 liability, 5 expense; detail accounts that take manual entries
               gl() {  # code type name

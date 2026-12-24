@@ -1,10 +1,12 @@
 package dev.difme.vc.esign;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import dev.difme.vc.jose.B64;
 import dev.difme.vc.jose.Signer;
 import dev.difme.vc.mandate.Mandates;
 import dev.difme.vc.store.Db;
 import dev.difme.vc.surface.SurfaceEvents;
+import java.nio.charset.StandardCharsets;
 import java.security.cert.X509Certificate;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -26,6 +28,9 @@ import org.w3c.dom.Element;
  *       digest, signed by the human's holder key (which lives only in the device TEE) with an affirming device EAT;</li>
  *   <li>the event's jti is spent in the same transaction that records the eSign transaction, so it starts one at most.</li>
  * </ol>
+ * A document of another service (the bank's account-opening terms, ADR-035) is signed the same way: the event is over the
+ * SHA-256 of exactly the text the customer read ({@link #startDocument}).
+ *
  * The mandate becomes {@code signed} only when the ESP's response verifies: the XML signature under the ESP's pinned
  * key, and the PKCS#7 over exactly this InputHash under a certificate that ESP issues.
  */
@@ -59,6 +64,8 @@ public final class Esign {
                           txn VARCHAR(36) PRIMARY KEY, mandate_id VARCHAR(36) NOT NULL, input_hash VARCHAR(64) NOT NULL,
                           state VARCHAR(8) NOT NULL, res_code VARCHAR(64), error_code VARCHAR(8), pkcs7 TEXT, pkcs7_digest VARCHAR(64),
                           created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL)""");
+                // a document that is not a mandate: its text, under the reference its service gave (in mandate_id)
+                s.execute("ALTER TABLE vc_esign ADD COLUMN IF NOT EXISTS document TEXT");
             }
             return null;
         });
@@ -69,8 +76,7 @@ public final class Esign {
      * request (empty when it reports none).
      */
     public View start(String mandateId, String eventJws, String deviceEat, List<String> callers) {
-        for (String w : callers)
-            if (cfg.agentWorkloads().matcher(w).matches()) throw new Mandates.Problem(403, "NoAutonomousESign: an agent workload cannot start eSign (" + w + ")");
+        noAgent(callers);
         Mandates.Registered reg = mandates.registered(mandateId);
         String agent = reg.mandate().path("principals").path("agent").path("workload").asText("");
         if (!agent.isEmpty() && callers.contains(agent)) throw new Mandates.Problem(403, "NoAutonomousESign: the mandate's agent cannot start eSign");
@@ -79,31 +85,50 @@ public final class Esign {
             case "revoked", "expired" -> throw new Mandates.Problem(409, "the mandate is " + reg.state());
             default -> { }
         }
+        return submit(mandateId, reg.digest(), null, reg.holderJwk(), eventJws, deviceEat);
+    }
+
+    /**
+     * Starts eSign of {@code document}, a text of another platform service under its own {@code reference} (a UUID that
+     * is not a mandate's). The key that signed the event is the caller's to know; the ESP authenticates the signer itself.
+     */
+    public View startDocument(String reference, String document, JsonNode holderJwk, String eventJws, String deviceEat, List<String> callers) {
+        noAgent(callers);
+        return submit(reference, B64.enc(B64.sha256(document.getBytes(StandardCharsets.UTF_8))), document, holderJwk, eventJws, deviceEat);
+    }
+
+    private void noAgent(List<String> callers) {
+        for (String w : callers)
+            if (cfg.agentWorkloads().matcher(w).matches()) throw new Mandates.Problem(403, "NoAutonomousESign: an agent workload cannot start eSign (" + w + ")");
+    }
+
+    private View submit(String mandateId, String digest, String document, JsonNode holderJwk, String eventJws, String deviceEat) {
         long t = now.getAsLong();
         SurfaceEvents.Event ev;
         try {
-            ev = surface.verify(eventJws, deviceEat, reg.holderJwk(), "esign", mandateId, reg.digest(), t);
+            ev = surface.verify(eventJws, deviceEat, holderJwk, "esign", mandateId, digest, t);
         } catch (SurfaceEvents.Refused e) {
             throw new Mandates.Problem(403, "NoAutonomousESign: " + e.getMessage());
         }
         String txn = Mandates.uuid7();
-        String hex = HexFormat.of().formatHex(B64.dec(reg.digest()));
+        String hex = HexFormat.of().formatHex(B64.dec(digest));
         db.tx(c -> {
             Mandates.consume(c, ev, t);
             try (PreparedStatement p = c.prepareStatement(
-                    "INSERT INTO vc_esign (txn, mandate_id, input_hash, state, created_at, updated_at) VALUES (?,?,?,'sent',?,?)")) {
+                    "INSERT INTO vc_esign (txn, mandate_id, input_hash, state, created_at, updated_at, document) VALUES (?,?,?,'sent',?,?,?)")) {
                 p.setString(1, txn);
                 p.setString(2, mandateId);
                 p.setString(3, hex);
                 p.setLong(4, t);
                 p.setLong(5, t);
+                p.setString(6, document);
                 p.executeUpdate();
             }
             return null;
         });
         View v;
         try {
-            v = apply(txn, esp.submit(Xml.sign(request(txn, hex, mandateId, t), asp, aspCert.get())));
+            v = apply(txn, esp.submit(Xml.sign(request(txn, hex, mandateId, document != null, t), asp, aspCert.get())));
             if (v.state().equals("sent")) v = apply(txn, esp.status(Xml.sign(statusRequest(txn), asp, aspCert.get())));
         } catch (RuntimeException e) {
             // the ESP was unreachable or answered something unverifiable: the transaction stays "sent" and the ESP's
@@ -141,7 +166,21 @@ public final class Esign {
     /** The bytes whose SHA-256 is the InputHash, for the ESP to show the signer (docUrl). */
     public byte[] document(String mandateId) {
         Mandates.Registered reg = mandates.registered(mandateId);
-        return dev.difme.vc.jose.Jcs.canonicalize(reg.mandate()).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        return dev.difme.vc.jose.Jcs.canonicalize(reg.mandate()).getBytes(StandardCharsets.UTF_8);
+    }
+
+    /** The same for a document of another service. */
+    public byte[] documentOf(String txn) {
+        String text = db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("SELECT document FROM vc_esign WHERE txn = ?")) {
+                p.setString(1, txn);
+                try (ResultSet r = p.executeQuery()) {
+                    return r.next() ? r.getString(1) : null;
+                }
+            }
+        });
+        if (text == null) throw new Mandates.Problem(404, "no signed document " + txn);
+        return text.getBytes(StandardCharsets.UTF_8);
     }
 
     // ------------------------------------------------------------------------------------------------------ internal
@@ -150,11 +189,11 @@ public final class Esign {
         Element r = Xml.verify(xml, esp.responseKey());
         if (!txn.equals(r.getAttribute("txn")) || !"EsignResp".equals(r.getLocalName())) throw new IllegalArgumentException("eSign response: other transaction");
         String[] row = db.tx(c -> {
-            try (PreparedStatement p = c.prepareStatement("SELECT mandate_id, input_hash, state FROM vc_esign WHERE txn = ?")) {
+            try (PreparedStatement p = c.prepareStatement("SELECT mandate_id, input_hash, state, document FROM vc_esign WHERE txn = ?")) {
                 p.setString(1, txn);
                 try (ResultSet rs = p.executeQuery()) {
                     if (!rs.next()) throw new Mandates.Problem(404, "no eSign transaction " + txn);
-                    return new String[] {rs.getString(1), rs.getString(2), rs.getString(3)};
+                    return new String[] {rs.getString(1), rs.getString(2), rs.getString(3), rs.getString(4)};
                 }
             }
         });
@@ -187,7 +226,7 @@ public final class Esign {
                 if (failure != null) update(txn, "failed", resCode, failure, null, null);
                 else {
                     update(txn, "signed", resCode, null, Base64.getEncoder().encodeToString(cms), B64.enc(B64.sha256(cms)));
-                    mandates.markSigned(mandateId, txn);
+                    if (row[3] == null) mandates.markSigned(mandateId, txn);
                 }
             }
             default -> update(txn, "failed", resCode, "199", null, null);
@@ -223,13 +262,13 @@ public final class Esign {
         return e.getTextContent().trim();
     }
 
-    Xml.El request(String txn, String hex, String mandateId, long t) {
+    Xml.El request(String txn, String hex, String mandateId, boolean document, long t) {
         return new Xml.El("Esign").attr("ver", MockEsp.VER).attr("ts", MockEsp.ts(t)).attr("txn", txn)
                 .attr("maxWaitPeriod", Integer.toString(cfg.maxWaitMinutes())).attr("aspId", cfg.aspId())
                 .attr("responseUrl", cfg.responseUrl()).attr("signingAlgorithm", "ECDSA")
                 .add(new Xml.El("Docs").add(new Xml.El("InputHash").attr("id", "1").attr("hashAlgorithm", "SHA256")
-                        .attr("docInfo", "DIFME open mandate (JCS, RFC 8785)")
-                        .attr("docUrl", cfg.documentBase() + "/v1/mandates/" + mandateId + "/document")
+                        .attr("docInfo", document ? "Account opening documents" : "DIFME open mandate (JCS, RFC 8785)")
+                        .attr("docUrl", cfg.documentBase() + (document ? "/v1/esign/documents/" + txn : "/v1/mandates/" + mandateId + "/document"))
                         .attr("responseSigType", "pkcs7").text(hex)));
     }
 

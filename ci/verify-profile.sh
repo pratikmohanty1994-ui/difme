@@ -425,7 +425,7 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
   # and the edge refusing a forged identity header without a token.
   if kubectl -n rails get deploy fineract >/dev/null 2>&1 && kubectl -n rails get svc rails-worker >/dev/null 2>&1; then
     echo "== bank accounts facade"
-    timeout 240 python3 ci/bank-check.py 2>&1 | cut -c1-400
+    timeout 600 python3 ci/bank-check.py 2>&1 | cut -c1-400
     [ "${PIPESTATUS[0]}" -eq 0 ] || echo "  bank: FAILED (informational)"
   fi
   # Per-resource separation in Trustee: the hsm's keys must be refused to the notary's measurement (gating since run 51).

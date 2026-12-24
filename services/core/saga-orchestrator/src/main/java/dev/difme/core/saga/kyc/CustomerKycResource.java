@@ -84,23 +84,68 @@ public class CustomerKycResource {
         }
     }
 
-    /** The customer's own application only: another customer's (or a staff-started one) reads as not found. */
+    /** The customer's own application only: another customer's reads as not found. */
+    private Response own(String subject, String id, java.util.function.Function<KycOnboardingWorkflow, Response> use) {
+        try {
+            CustomerApplications.subject(subject);
+            if (!id.matches("[A-Za-z0-9_-]{4,64}")) throw new CustomerApplications.Refused(404, "no such application");
+            KycOnboardingWorkflow wf = client().newWorkflowStub(KycOnboardingWorkflow.class, "kyc-" + id);
+            if (!subject.equals(wf.applicant())) throw new CustomerApplications.Refused(404, "no such application");
+            return use.apply(wf);
+        } catch (CustomerApplications.Refused e) {
+            return refused(e);
+        } catch (WorkflowNotFoundException | WorkflowServiceException e) {
+            return refused(new CustomerApplications.Refused(404, "no such application"));
+        }
+    }
+
+    /** Whether the documents wait for the customer: full KYC in progress, or an OTP e-KYC account that wants it. */
+    static boolean toSign(KycOnboardingWorkflow.State s) {
+        return !s.esigned() && java.util.Set.of("AWAITING_VCIP", "CAPPED", "FROZEN").contains(s.status());
+    }
+
     @GET
     @Path("/applications/{id}")
     public Response get(@HeaderParam("X-Difme-Investor") String subject, @PathParam("id") String id) {
-        try {
-            CustomerApplications.subject(subject);
-            if (!id.matches("c-" + CustomerApplications.UUID)) throw new CustomerApplications.Refused(404, "no such application");
-            KycOnboardingWorkflow wf = client().newWorkflowStub(KycOnboardingWorkflow.class, "kyc-" + id);
-            if (!subject.equals(wf.applicant())) throw new CustomerApplications.Refused(404, "no such application");
+        return own(subject, id, wf -> {
             KycOnboardingWorkflow.State st = wf.state();
-            return Response.ok(Map.of("applicationId", id, "status", st.status(), "path", st.path(), "reason", st.reason())).build();
-        } catch (CustomerApplications.Refused e) {
-            return refused(e);
-        } catch (WorkflowNotFoundException e) {
-            return refused(new CustomerApplications.Refused(404, "no such application"));
-        } catch (WorkflowServiceException e) {
-            return refused(new CustomerApplications.Refused(404, "no such application"));
-        }
+            return Response.ok(Map.of("applicationId", id, "status", st.status(), "path", st.path(), "reason", st.reason(),
+                    "esigned", st.esigned(), "toSign", toSign(st))).build();
+        });
+    }
+
+    /** The documents to sign, as the phone shows them. */
+    @GET
+    @Path("/applications/{id}/documents")
+    public Response documents(@HeaderParam("X-Difme-Investor") String subject, @PathParam("id") String id) {
+        return own(subject, id, wf -> {
+            String text = AccountDocuments.text(wf.application());
+            return Response.ok(Map.of("reference", CustomerApplications.signReference(id), "text", text, "digest", AccountDocuments.digest(text))).build();
+        });
+    }
+
+    /** {@code txnId} alone asks again after a signature its provider had not finished. */
+    public record Sign(JsonNode holderJwk, JsonNode surfaceEvent, String txnId) {}
+
+    /**
+     * The customer's eSign of the documents, confirmed on their phone. The route is told only once the eSign service says
+     * it is signed, so neither staff nor an agent can record one.
+     */
+    @POST
+    @Path("/applications/{id}/esign")
+    @Consumes(MediaType.APPLICATION_JSON)
+    public Response esign(@HeaderParam("X-Difme-Investor") String subject, @PathParam("id") String id, Sign s) {
+        return own(subject, id, wf -> {
+            if (s == null) throw new CustomerApplications.Refused(400, "body required");
+            KycOnboardingWorkflow.State st = wf.state();
+            if (st.esigned()) return Response.ok(Map.of("state", "signed")).build();
+            if (!toSign(st)) throw new CustomerApplications.Refused(409, "this application has nothing to sign now");
+            String text = AccountDocuments.text(wf.application());
+            CustomerApplications.Signature r = s.txnId() != null ? apps().signature(id, s.txnId()) : apps().sign(id, text, s.holderJwk(), s.surfaceEvent());
+            if ("failed".equals(r.state())) throw new CustomerApplications.Refused(422, "the eSign provider refused the signature (code " + r.error() + "); try again");
+            if (!"signed".equals(r.state())) return Response.status(202).entity(Map.of("state", r.state(), "txnId", r.txnId())).build();
+            wf.esign(AccountDocuments.digest(text));
+            return Response.ok(Map.of("state", "signed")).build();
+        });
     }
 }

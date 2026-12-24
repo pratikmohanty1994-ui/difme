@@ -28,6 +28,9 @@ class KycOnboardingWorkflowTest {
 
     /** What the core says the account holds when it is to be closed. */
     private volatile long balance;
+    /** The core's books of a capped account, and how often they were read. */
+    private volatile KycActivities.Ledger books = new KycActivities.Ledger(0, 0, "2026-27");
+    private final java.util.concurrent.atomic.AtomicInteger ledgerReads = new java.util.concurrent.atomic.AtomicInteger();
 
     @BeforeEach
     void setUp() {
@@ -39,6 +42,7 @@ class KycOnboardingWorkflowTest {
             public String openAccount(KycApplication a, boolean capped) { log.add("open:" + capped); return "1234567"; }
             public void freeze(String id, String why) { log.add("freeze:" + why); }
             public void release(String id) { log.add("release"); }
+            public KycActivities.Ledger ledger(String id) { ledgerReads.incrementAndGet(); return books; }
             public boolean close(String id, String why) { log.add("close"); return balance == 0; }
             public void credentialReady(String offer, Map<String, Object> claims) { ready.add(claims); }
             public void stepUp(Map<String, Object> e) { events.add(e); }
@@ -133,6 +137,32 @@ class KycOnboardingWorkflowTest {
         assertEquals("FULL_KYC_VCIP", s.path());
         assertEquals(List.of("open:true", "freeze:credits this financial year would exceed the OTP e-KYC limit", "release"), log);
         assertEquals(List.of("name_match:completed", "fraud_screen:completed", "otp:completed", "upgrade_deadline:requested", "cap_breach:failed", "upgrade_deadline:completed"), types());
+    }
+
+    @Test
+    void theLimitsAreCheckedAgainstTheCoresBooksDailyAndAfterADeposit() {
+        KycOnboardingWorkflow wf = start("cap-books", "CAPPED_OTP_EKYC", false);
+        env.sleep(Duration.ofDays(3).plusHours(1));
+        assertEquals("CAPPED", wf.state().status());
+        assertEquals(3, ledgerReads.get(), "once a day");
+        books = new KycActivities.Ledger(60_000_00L, 150_000_00L, "2026-27");
+        wf.ledgerChanged();
+        env.sleep(Duration.ofMinutes(1));
+        assertEquals(4, ledgerReads.get(), "a deposit is checked at once");
+        assertEquals(150_000_00L, wf.state().creditsThisYearMinor());
+        books = new KycActivities.Ledger(100_000_01L, 199_000_00L, "2026-27");
+        env.sleep(Duration.ofDays(1));
+        assertEquals("FROZEN", wf.state().status());
+        assertTrue(log.contains("freeze:balance would exceed the OTP e-KYC limit"), log.toString());
+        int reads = ledgerReads.get();
+        env.sleep(Duration.ofDays(5));
+        assertEquals(reads, ledgerReads.get(), "a frozen account is not checked again");
+        wf.esign(DIGEST);
+        wf.vcip(new KycOnboardingWorkflow.Vcip("asha", true, ""));
+        assertEquals("ACTIVE", io.temporal.client.WorkflowStub.fromTyped(wf).getResult(KycOnboardingWorkflow.State.class).status());
+        Map<String, Object> last = events.getLast();
+        assertEquals(List.of("upgrade_deadline", "asha", DIGEST), List.of(last.get("step"), last.get("officer"), last.get("document_digest")),
+                "the event says who decided and what was signed");
     }
 
     @Test

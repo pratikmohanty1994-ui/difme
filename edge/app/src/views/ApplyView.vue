@@ -7,7 +7,7 @@ import definition from "../../../../verticals/account-open/forms/application.for
 import FormioForm from "../forms/FormioForm.vue";
 import PresentationConsent from "../components/PresentationConsent.vue";
 import type { FormioDefinition, Submission } from "../forms/formio";
-import type { ApplyApi, ApplicationStatus, Presentation } from "../apply";
+import type { ApplyApi, ApplicationStatus, Documents, Presentation } from "../apply";
 import type { CredentialApi, PresentationRequest } from "../credentials";
 
 const props = defineProps<{ apply: ApplyApi; credentials: CredentialApi }>();
@@ -68,7 +68,25 @@ const submit = (data: Submission) => run(async () => {
 });
 
 const refresh = () => run(async () => {
-  status.value = await props.apply.status(status.value!.applicationId);
+  const id = status.value!.applicationId;
+  if (pending.value && (await props.apply.signature(id, pending.value)).state === "signed") pending.value = "";
+  status.value = await props.apply.status(id);
+});
+
+const documents = ref<Documents | null>(null);
+/** The transaction of a signature the eSign provider has not finished. */
+const pending = ref("");
+
+const read = () => run(async () => {
+  documents.value = await props.apply.documents(status.value!.applicationId);
+});
+
+const sign = () => run(async () => {
+  const id = status.value!.applicationId;
+  const r = await props.apply.sign(id, documents.value!);
+  pending.value = r.state === "signed" ? "" : (r.txnId ?? "");
+  documents.value = null;
+  status.value = await props.apply.status(id);
 });
 </script>
 
@@ -90,12 +108,24 @@ const refresh = () => run(async () => {
       <div class="card" data-test="application">
         <div class="muted">Application {{ status.applicationId }}{{ status.simulated ? " (simulated)" : "" }}</div>
         <div class="big">{{ status.status }}</div>
-        <p v-if="status.status === 'AWAITING_VCIP'">A bank officer will call you for video KYC; sign the account documents when the app asks.</p>
-        <p v-else-if="status.status === 'CAPPED'">Your account is open with limits until you complete video KYC within a year.</p>
+        <p v-if="status.status === 'AWAITING_VCIP'">A bank officer will call you for video KYC.</p>
+        <p v-else-if="status.status === 'CAPPED'">Your account is open with limits until you complete video KYC within a year. Sign the account documents to ask for the call.</p>
         <p v-if="status.reason" class="error">{{ status.reason }}</p>
+        <p v-if="pending" data-test="signing">Your signature is on its way. Refresh in a moment.</p>
+        <p v-else-if="status.toSign === false && status.status === 'AWAITING_VCIP'" data-test="signed">You have signed the account documents.</p>
       </div>
+      <div v-if="documents" class="card" data-test="documents">
+        <pre class="wrap">{{ documents.text }}</pre>
+        <button type="button" class="primary" data-test="sign" :disabled="busy" @click="sign">Sign these documents</button>
+        <button type="button" :disabled="busy" @click="documents = null">Not now</button>
+      </div>
+      <button v-else-if="status.toSign && !pending" type="button" class="primary" data-test="read-documents" :disabled="busy" @click="read">Read and sign the account documents</button>
       <button type="button" :disabled="busy" @click="refresh">Refresh</button>
     </template>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
   </section>
 </template>
+
+<style scoped>
+.wrap { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+</style>
