@@ -40,7 +40,7 @@
    `openfinance` profile and check.
 4. **D:** `ConfidentialEvalProvider` SPI done (e5cbadff, verifier CI green); k6 p99 ≤ 400 ms on task settle is in B7d.
 5. **A2–A7** cluster run of the vc profile with the bank app flows.
-6. ADR-002 (regions-verify), 011 (bulk benchmark), 017 (fraud-cep DLQ, streaming), 018 (engine-check), 020
+6. ADR-011 (bulk benchmark), 017 (fraud-cep DLQ, streaming), 018 (engine-check), 020
    (service-exchange check): their cluster runs.
 7. Fix tasks, fixed; cluster run 49067430676 (`core,security,fraud,process,rails`) failed at deploy, not in the
    checks: Keycloak "Database operation failed", Temporal crash loops and probe timeouts across core-platform (the
