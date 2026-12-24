@@ -39,6 +39,11 @@ jobs:
             sudo renice -n -10 -p "$p" >/dev/null; sudo ionice -c2 -n0 -p "$p"
           done
           pgrep -af 'Runner\.(Listener|Worker)' | cut -c1-120
+      - name: Profiles in a workable order
+        run: |
+          before() { case ",$P," in *",$2,"*) case "${P%%"$2"*}," in *"$1,"*) ;; *) echo "::error::the $2 profile needs $1 before it"; exit 1;; esac;; esac; }
+          before streaming fraud    # Tazama talks to Kafka (run 51609218111)
+        env: { P: "${{ inputs.profiles }}" }
       - name: Free disk (preinstalled SDKs the cluster never uses)
         run: |
           df -h / /mnt | sed 1d

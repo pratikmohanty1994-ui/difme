@@ -133,6 +133,92 @@ class BudgetTest {
         assertEquals("ACTIVE", world.cardMandates.get(b.cardMandate).path("status").asText());
     }
 
+    @Inject dev.difme.offermate.store.Store store;
+
+    /** A partner, verified, at this node of the exchange. */
+    private Shopper partner(int node) throws Exception {
+        Shopper p = new Shopper();
+        String kyc = p.json(p.post("/partner/kyc", null), 201).path("requestId").asText();
+        world.walletAnswers(kyc, "digest-" + java.util.UUID.randomUUID().toString().substring(0, 20), true);
+        p.json(p.get("/partner/kyc/" + kyc), 200);
+        store.setNodeRef(p.sub, node);
+        return p;
+    }
+
+    private static JsonNode only(Shopper p) throws Exception {
+        JsonNode open = p.json(p.get("/partner/purchases"), 200);
+        assertEquals(1, open.size(), open.toString());
+        return open.get(0);
+    }
+
+    /** The store has no agent protocol and its checkout asks for the cardholder (ADR-042 decision 16, routes 3 and 4). */
+    @Test
+    void aPartnerBuysOnTheirOwnPhoneAndTheNextOneIfTheyDoNot() throws Exception {
+        JsonNode sample = Jose.JSON.readTree(given().header("X-Difme-Operator", "ops-1").get("/v1/operator/offermate/catalog").then().statusCode(200).extract().asString());
+        ObjectNode phone = sample.deepCopy();
+        phone.path("stores").forEach(st -> { if (!st.has("ucp")) ((ObjectNode) st).put("phoneCheckout", true); });
+        put(phone);
+        Shopper first = partner(7), second = partner(3), stranger = new Shopper();
+        try {
+            // nobody answers 7's call; 3 starts it, sees where it goes, and buys it
+            Set b = budget(PER_ORDER, 100_000, true);
+            String oid = exchangeOrder(b);
+            orders.carry(oid);
+            assertEquals("BUYING", s(b, "/orders/" + oid).path("state").asText());
+            JsonNode t = only(first);
+            assertEquals("WAITING", t.path("state").asText());
+            assertEquals(6_500_000, t.path("amountMinor").asLong());
+            assertFalse(t.has("address"), "nobody sees the address before they start: " + t);
+            assertTrue(told(first, "You won an order"));
+            assertEquals(0, second.json(second.get("/partner/purchases"), 200).size(), "one partner at a time");
+            assertFalse(store.dueOrders(world.now.get(), 1_000).contains(oid), "left alone while the partner has time");
+            String id7 = t.path("id").asText();
+            stranger.post("/partner/purchases/" + id7 + "/start", null).then().statusCode(404);
+            first.post("/partner/purchases/" + id7 + "/placed", Map.of("storeOrderId", "OD-1")).then().statusCode(409);     // not started
+
+            world.now.addAndGet(30 * 60_000 + 1);
+            assertTrue(store.dueOrders(world.now.get(), 1_000).contains(oid));
+            first.post("/partner/purchases/" + id7 + "/start", null).then().statusCode(409);
+            world.exchangeDown = true;
+            orders.carry(oid);                                       // the exchange can't be told yet: nobody else is asked
+            assertEquals(0, second.json(second.get("/partner/purchases"), 200).size());
+            world.exchangeDown = false;
+            orders.carry(oid);
+            assertEquals("68", world.inPerson.values().iterator().next().get(7));
+            assertTrue(told(first, "Don't order it now"));
+            String id3 = only(second).path("id").asText();
+            JsonNode mine = second.json(second.post("/partner/purchases/" + id3 + "/start", null), 200);
+            assertEquals("STARTED", mine.path("state").asText());
+            assertEquals("12 MG Road, Indiranagar", mine.path("address").path("line").asText());
+            assertEquals(mine, second.json(second.post("/partner/purchases/" + id3 + "/start", null), 200), "started once");
+            second.post("/partner/purchases/" + id3 + "/placed", Map.of("storeOrderId", "a b")).then().statusCode(422);
+            assertEquals(0, second.json(second.post("/partner/purchases/" + id3 + "/placed", Map.of("storeOrderId", "OD-77")), 200).size());
+            second.post("/partner/purchases/" + id3 + "/decline", Map.of("reason", "CARD")).then().statusCode(409);
+            orders.carry(oid);
+            JsonNode order = s(b, "/orders/" + oid);
+            assertEquals("PLACED", order.path("state").asText(), order.toString());
+            assertEquals(3, order.path("boughtBy").asInt());
+
+            // both pass: the hold is released and the budget has its amount back
+            world.reset();
+            Set c = budget(PER_ORDER, 100_000, true);
+            String none = exchangeOrder(c);
+            orders.carry(none);
+            first.post("/partner/purchases/" + only(first).path("id").asText() + "/decline", Map.of("reason", "MAYBE")).then().statusCode(422);
+            first.json(first.post("/partner/purchases/" + only(first).path("id").asText() + "/decline", Map.of("reason", "CARD")), 200);
+            orders.carry(none);
+            second.json(second.post("/partner/purchases/" + only(second).path("id").asText() + "/decline", Map.of("reason", "STORE")), 200);
+            orders.carry(none);
+            assertEquals(Map.of(7, "05", 3, "91"), world.inPerson.values().iterator().next());
+            assertEquals("FAILED", s(c, "/orders/" + none).path("state").asText());
+            assertEquals("CANCELLED", world.confirmed.get(world.holdCredentials.get(none).path("credentialRef").asText()));
+        } finally {
+            put(sample);
+            store.setNodeRef(first.sub, 9_007);                      // other tests' partners 7 and 3 are nobody's phone
+            store.setNodeRef(second.sub, 9_003);
+        }
+    }
+
     /** Outside the budget: the shopper approves the deal on their phone, and the hold of it with their card's passkey. */
     private String approvedByTheShopper(Set b) throws Exception {
         JsonNode run = ask(b.s, "p1");
@@ -422,6 +508,10 @@ class BudgetTest {
 
     private static JsonNode wait(Set b, String product, long maxPay) throws Exception {
         return b.s.json(b.s.post("/runs", Map.of("productId", product, "maxPayMinor", maxPay)), 201);
+    }
+
+    private static void put(JsonNode catalogue) {
+        given().header("X-Difme-Operator", "ops-1").contentType("application/json").body(catalogue.toString()).put("/v1/operator/offermate/catalog").then().statusCode(200);
     }
 
     /** The operator puts a new price in the catalogue, keeping the rest. */

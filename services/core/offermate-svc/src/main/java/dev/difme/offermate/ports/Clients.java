@@ -106,7 +106,12 @@ public final class Clients {
             @Override public JsonNode openIntent(String pack, ObjectNode intent) { return s.call("POST", "/v1/exchange/" + pack + "/intents", intent, null, FAST, 202); }
             @Override public JsonNode result(long id) { return s.call("GET", "/v1/exchange/auctions/" + id, null, null, FAST, 200); }
             @Override public JsonNode partner(String pack, int nodeRef) { return s.call("GET", "/v1/exchange/" + pack + "/partners/" + nodeRef, null, null, FAST, 200); }
-            @Override public JsonNode execute(long id, ObjectNode body) { return s.call("POST", "/v1/exchange/auctions/" + id + "/execute", body, null, EXECUTE, 200); }
+            @Override public JsonNode execute(long id, ObjectNode body) { return s.call("POST", "/v1/exchange/auctions/" + id + "/execute", body, null, EXECUTE, 200, 202); }
+            @Override public JsonNode purchased(long id, int partner, String code, String reference) {
+                ObjectNode b = Jose.JSON.createObjectNode().put("partnerId", partner).put("responseCode", code);
+                if (reference != null) b.put("reference", reference);
+                return s.call("POST", "/v1/exchange/auctions/" + id + "/purchases", b, null, EXECUTE, 200, 202);
+            }
             @Override public JsonNode fulfilment(long id) { return s.call("GET", "/v1/exchange/auctions/" + id + "/fulfilment", null, null, FAST, 200); }
             // a proof the exchange rejects (422) is still its answer: the order stays undelivered and says why
             @Override public JsonNode simDelivery(long id) { return s.call("POST", "/v1/exchange/auctions/" + id + "/sim/delivery", null, null, FAST, 200, 422); }

@@ -17,9 +17,11 @@ public final class Model {
     /**
      * A store. {@code ucp}: its UCP shopping endpoint (the REST endpoint its /.well-known/ucp names), when the agent
      * can buy there itself with the shopper's own card; its name is then the merchant name its checkouts carry.
+     * {@code phoneCheckout}: it has no agent protocol and its checkout asks for the cardholder, so a buying partner buys
+     * there on their own phone (ADR-042, decision 16).
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record Store(String id, String name, List<String> hosts, String ucp, Affiliate affiliate) {}
+    public record Store(String id, String name, List<String> hosts, String ucp, Affiliate affiliate, Boolean phoneCheckout) {}
 
     /**
      * The operator's agreement to be paid for purchases it sends to a store: the network that reports them, the
@@ -252,6 +254,21 @@ public final class Model {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Partner(Kyc kyc, Integer nodeRef, String tier, Double reputation, int verifiedDeliveries, List<PartnerMandate> mandates,
                           List<Activity> activity, PartnerNotice notice) {}
+
+    /**
+     * An order a partner won at a store where only the cardholder can pay: they buy it on their own phone, for exactly
+     * {@code amountMinor}, before {@code expiresAtMs}. {@code address}: the shopper's, only once the partner has started.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record PartnerPurchase(String id, String state, String name, String store, String url, long amountMinor, String couponCode, CardRef card,
+                                  long expiresAtMs, ShipTo address) {}
+
+    public record ShipTo(String name, String line, String city, String pincode, String phone) {}
+
+    public record PlacedIn(String storeOrderId) {}
+
+    /** reason: CARD (the bank declined), STORE (the price or stock changed there) or OTHER (they won't). */
+    public record DeclineIn(String reason) {}
 
     public record KycRequest(String requestId, String link) {}
 

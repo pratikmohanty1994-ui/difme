@@ -40,7 +40,7 @@ class PartnersTest {
         return s.json(s.get("/cards"), 200).get(0).path("ref").asText();
     }
 
-    private static final String NOTICE = "2026-12-24.4";
+    private static final String NOTICE = "2026-12-24.5";
 
     private static Map<String, Object> terms(String card) {
         return Map.of("cardRef", card, "limitMinor", 5_000_000, "maxPerOrderMinor", 2_000_000, "minYieldPct", 4, "validityDays", 7, "noticeVersion", NOTICE);

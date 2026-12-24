@@ -10,6 +10,7 @@ import dev.difme.offermate.agent.Model.Notice;
 import dev.difme.offermate.agent.Model.Proof;
 import dev.difme.offermate.agent.Orders;
 import dev.difme.offermate.agent.Partners;
+import dev.difme.offermate.agent.Purchases;
 import dev.difme.offermate.agent.People;
 import dev.difme.offermate.agent.Problem;
 import dev.difme.offermate.agent.Referrals;
@@ -49,6 +50,7 @@ public class OfferMateResource {
     @Inject Runs runs;
     @Inject Orders orders;
     @Inject Partners partners;
+    @Inject Purchases purchases;
     @Inject Referrals referrals;
 
     record NameIn(String name) {}
@@ -347,6 +349,34 @@ public class OfferMateResource {
     @Path("/partner/mandates/{id}/status")
     public Response setMandateStatus(@BeanParam Api.Who who, @PathParam("id") long id, String raw) {
         return write(who, "partner-mandate-status:" + id, raw, 200, () -> partners.setStatus(who.sub(), id, Api.body(raw, Model.StatusIn.class).status()));
+    }
+
+    /** Orders the partner won that only they can pay for, on their own phone. */
+    @GET
+    @Path("/partner/purchases")
+    public Response partnerPurchases(@BeanParam Api.Who who) {
+        return Api.read(() -> purchases.open(who.sub()));
+    }
+
+    @POST
+    @Path("/partner/purchases/{id}/start")
+    public Response startPurchase(@BeanParam Api.Who who, @PathParam("id") String id, String raw) {
+        return write(who, "purchase-start:" + id, raw, 200, () -> {
+            noBody(raw);
+            return purchases.start(who.sub(), id);
+        });
+    }
+
+    @POST
+    @Path("/partner/purchases/{id}/placed")
+    public Response purchasePlaced(@BeanParam Api.Who who, @PathParam("id") String id, String raw) {
+        return write(who, "purchase-placed:" + id, raw, 200, () -> purchases.placed(who.sub(), id, Api.body(raw, Model.PlacedIn.class)));
+    }
+
+    @POST
+    @Path("/partner/purchases/{id}/decline")
+    public Response declinePurchase(@BeanParam Api.Who who, @PathParam("id") String id, String raw) {
+        return write(who, "purchase-decline:" + id, raw, 200, () -> purchases.decline(who.sub(), id, Api.body(raw, Model.DeclineIn.class)));
     }
 
     // ---- notices -------------------------------------------------------------------------------------------------

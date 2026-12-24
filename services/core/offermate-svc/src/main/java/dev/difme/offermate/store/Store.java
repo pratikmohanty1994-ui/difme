@@ -457,15 +457,20 @@ public final class Store {
         return ids("SELECT id FROM om_order WHERE customer = ? ORDER BY created_at DESC, id DESC", sub, limit);
     }
 
-    /** Orders the worker has something to do for (reserve, buy, give a reservation back) and nobody holds. */
+    /**
+     * Orders the worker has something to do for (reserve, buy, give a reservation back) and nobody holds. One a partner is
+     * buying on their phone is left alone until they answer or their time is over.
+     */
     public List<String> dueOrders(long now, int limit) {
         return db.tx(c -> {
             List<String> out = new ArrayList<>();
             try (PreparedStatement p = c.prepareStatement("""
-                    SELECT id FROM om_order WHERE due = TRUE AND lease_until < ?
+                    SELECT id FROM om_order WHERE due = TRUE AND lease_until < ? AND NOT EXISTS (
+                      SELECT 1 FROM om_purchase t WHERE t.order_id = om_order.id AND t.state IN ('WAITING', 'STARTED') AND t.expires_at >= ?)
                     ORDER BY created_at LIMIT ?""")) {
                 p.setLong(1, now);
-                p.setInt(2, limit);
+                p.setLong(2, now);
+                p.setInt(3, limit);
                 try (ResultSet r = p.executeQuery()) {
                     while (r.next()) out.add(r.getString(1));
                 }
@@ -826,6 +831,89 @@ public final class Store {
 
     public void removeKycRequest(String sub, String id) {
         db.tx(c -> update(c, "DELETE FROM om_kyc_request WHERE customer = ? AND id = ?", sub, id));
+    }
+
+    /** Whose exchange node this is; empty for a partner that isn't a person here (it can't be asked to buy). */
+    public Optional<String> partnerByNode(int nodeRef) {
+        return db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("SELECT customer FROM om_partner WHERE node_ref = ?")) {
+                p.setInt(1, nodeRef);
+                try (ResultSet r = p.executeQuery()) {
+                    return r.next() ? Optional.of(r.getString(1)) : Optional.empty();
+                }
+            }
+        });
+    }
+
+    public record PurchaseRow(String id, String orderId, int nodeRef, String customer, long amountMinor, String state, String code, String reference,
+                              long expiresAt) {}
+
+    private static final String PURCHASE = "SELECT id, order_id, node_ref, customer, amount, state, code, reference, expires_at FROM om_purchase ";
+
+    private List<PurchaseRow> purchases(String where, Object... args) {
+        return db.tx(c -> {
+            List<PurchaseRow> out = new ArrayList<>();
+            try (PreparedStatement p = c.prepareStatement(PURCHASE + where)) {
+                for (int i = 0; i < args.length; i++) p.setObject(i + 1, args[i]);
+                try (ResultSet r = p.executeQuery()) {
+                    while (r.next()) out.add(new PurchaseRow(r.getString(1), r.getString(2), r.getInt(3), r.getString(4), r.getLong(5), r.getString(6),
+                            r.getString(7), r.getString(8), r.getLong(9)));
+                }
+            }
+            return out;
+        });
+    }
+
+    public void askPurchase(PurchaseRow t, long now) {
+        db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("""
+                    INSERT INTO om_purchase (id, order_id, node_ref, customer, amount, state, expires_at, created_at) VALUES (?,?,?,?,?,'WAITING',?,?)""")) {
+                p.setString(1, t.id());
+                p.setString(2, t.orderId());
+                p.setInt(3, t.nodeRef());
+                p.setString(4, t.customer());
+                p.setLong(5, t.amountMinor());
+                p.setLong(6, t.expiresAt());
+                p.setLong(7, now);
+                return p.executeUpdate();
+            }
+        });
+    }
+
+    /** The order's purchase the exchange has not heard the outcome of yet. */
+    public Optional<PurchaseRow> purchaseOf(String orderId) {
+        return purchases("WHERE order_id = ? AND state <> 'SETTLED'", orderId).stream().findFirst();
+    }
+
+    /** What a partner can still buy, oldest first. */
+    public List<PurchaseRow> openPurchases(String sub, long now) {
+        return purchases("WHERE customer = ? AND state IN ('WAITING', 'STARTED') AND expires_at >= ? ORDER BY created_at", sub, now);
+    }
+
+    public Optional<PurchaseRow> purchase(String sub, String id) {
+        return purchases("WHERE customer = ? AND id = ?", sub, id).stream().findFirst();
+    }
+
+    /** The partner starts, in time and once: until {@code expiresAt}. */
+    public boolean startPurchase(String id, long now, long expiresAt) {
+        return db.tx(c -> update(c, "UPDATE om_purchase SET state = 'STARTED', expires_at = ? WHERE id = ? AND state = 'WAITING' AND expires_at >= ?",
+                expiresAt, id, now)) == 1;
+    }
+
+    /** The partner's answer, in time and once. */
+    public boolean answerPurchase(String id, String code, String reference, long now) {
+        return db.tx(c -> update(c, "UPDATE om_purchase SET state = 'ANSWERED', code = ?, reference = ? WHERE id = ? AND state IN ('WAITING', 'STARTED') AND expires_at >= ?",
+                code, reference, id, now)) == 1;
+    }
+
+    /** No answer in time is an answer; false when one came at the last moment. */
+    public boolean lapsePurchase(String id, String code, long now) {
+        return db.tx(c -> update(c, "UPDATE om_purchase SET state = 'ANSWERED', code = ? WHERE id = ? AND state IN ('WAITING', 'STARTED') AND expires_at < ?",
+                code, id, now)) == 1;
+    }
+
+    public void settlePurchase(String id) {
+        db.tx(c -> update(c, "UPDATE om_purchase SET state = 'SETTLED' WHERE id = ?", id));
     }
 
     public record PartnerMandateRow(long id, String doc, String state, int awards, long yieldMinor, long createdAt) {}

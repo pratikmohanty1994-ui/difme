@@ -6,22 +6,25 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { BadgeCheck, CreditCard, Gavel, Pause, Play, Plus, ShieldCheck, Wallet, XCircle } from "@lucide/vue";
 import { ago, startCardEnrolment, useAction, useApp } from "../context";
 import { DAY_MS, istDay } from "../dates";
-import type { CardRef, Mandate, Partner } from "../model";
+import type { CardRef, Mandate, Partner, PartnerPurchase } from "../model";
 import { rupees } from "../money";
 import MandateSheet from "./MandateSheet.vue";
+import PurchaseCard from "./PurchaseCard.vue";
 
 const app = useApp();
 const { busy, error, run } = useAction();
 const partner = ref<Partner | null>(null);
 const cards = ref<CardRef[]>([]);
+const purchases = ref<PartnerPurchase[]>([]);
 const making = ref(false);
 const DAYS = 14;
 const BAR_PX = 92;
 let timer: ReturnType<typeof setInterval> | undefined;
 
 async function load() {
-  const [p, c] = await Promise.all([app.api.partner(), app.api.cards()]);
+  const [p, c, b] = await Promise.all([app.api.partner(), app.api.cards(), app.api.purchases()]);
   partner.value = p;
+  purchases.value = b;
   cards.value = c;
 }
 onMounted(() => {
@@ -148,6 +151,11 @@ const STATUS: Record<Mandate["status"], [string, string]> = {
           <div class="om-stat"><span class="v">{{ partner.reputation == null ? "—" : partner.reputation.toFixed(2) }}</span><span class="k">reputation</span></div>
         </div>
       </div>
+
+      <section v-if="purchases.length" class="om-section">
+        <h2 class="om-h3 mb-12">Yours to buy now</h2>
+        <div class="om-stack"><PurchaseCard v-for="b in purchases" :key="b.id" :purchase="b" @changed="run(load)" /></div>
+      </section>
 
       <section class="om-section">
         <div class="om-section-head"><h2 class="om-h3">Last {{ DAYS }} days</h2><span class="om-small om-muted">earned per day</span></div>

@@ -5,6 +5,7 @@ import dev.difme.offermate.agent.Catalogue;
 import dev.difme.offermate.agent.Context;
 import dev.difme.offermate.agent.Orders;
 import dev.difme.offermate.agent.Partners;
+import dev.difme.offermate.agent.Purchases;
 import dev.difme.offermate.agent.LiveOffers;
 import dev.difme.offermate.agent.Networks;
 import dev.difme.offermate.agent.People;
@@ -188,6 +189,12 @@ public class Wiring {
     @Singleton
     Partners partners(Context x, People people) {
         return new Partners(x, people);
+    }
+
+    @Produces
+    @Singleton
+    Purchases purchases(Context x, People people, Orders orders) {
+        return new Purchases(x, people, orders);
     }
 
     @Produces

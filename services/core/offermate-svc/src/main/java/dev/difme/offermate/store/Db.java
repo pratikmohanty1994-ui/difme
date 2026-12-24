@@ -130,6 +130,14 @@ public final class Db implements AutoCloseable {
           id BIGINT PRIMARY KEY, customer VARCHAR(128) NOT NULL, doc TEXT NOT NULL, state VARCHAR(16) NOT NULL, awards INT NOT NULL,
           yield_minor BIGINT NOT NULL, created_at BIGINT NOT NULL)""",
         "CREATE INDEX IF NOT EXISTS om_partner_mandate_customer ON om_partner_mandate (customer, created_at)",
+        // an order a partner buys on their own phone (one partner at a time per order): WAITING, STARTED, ANSWERED (code and
+        // reference say how; the exchange is told next) and SETTLED (it was). expires_at: no answer by then is an answer
+        """
+        CREATE TABLE IF NOT EXISTS om_purchase (
+          id VARCHAR(36) PRIMARY KEY, order_id VARCHAR(36) NOT NULL, node_ref INT NOT NULL, customer VARCHAR(128) NOT NULL,
+          amount BIGINT NOT NULL, state VARCHAR(10) NOT NULL, code CHAR(2), reference VARCHAR(64), expires_at BIGINT NOT NULL,
+          created_at BIGINT NOT NULL, UNIQUE (order_id, node_ref))""",
+        "CREATE INDEX IF NOT EXISTS om_purchase_customer ON om_purchase (customer, state)",
         """
         CREATE TABLE IF NOT EXISTS om_partner_event (
           id VARCHAR(36) PRIMARY KEY, customer VARCHAR(128) NOT NULL, text VARCHAR(200) NOT NULL, yield_minor BIGINT, at BIGINT NOT NULL)""",

@@ -76,6 +76,9 @@ public class World {
     public final List<ObjectNode> intents = new ArrayList<>();
     public final List<ObjectNode> frontDoorIntents = new ArrayList<>();
     public final Map<Long, ObjectNode> executions = new HashMap<>();
+    /** Partners who buy in person: auction -> node -> what they answered. */
+    public final Map<Long, Map<Integer, String>> inPerson = new java.util.concurrent.ConcurrentHashMap<>();
+    public volatile boolean exchangeDown;
     public final List<String> releases = new ArrayList<>();
     public final Set<Long> delivered = new HashSet<>();
     public final java.util.Map<Long, ObjectNode> returning = new java.util.concurrent.ConcurrentHashMap<>();
@@ -110,6 +113,8 @@ public class World {
         synchronized (this) {                                   // auction ids stay unique: intents are kept
             frontDoorIntents.clear();
             executions.clear();
+            inPerson.clear();
+            exchangeDown = false;
             releases.clear();
             delivered.clear();
             returning.clear();
@@ -420,9 +425,32 @@ public class World {
                 synchronized (World.this) {
                     executions.putIfAbsent(id, body.deepCopy());
                 }
+                if (body.path("inPerson").asBoolean() || inPerson.containsKey(id)) return turn(id);
+                return executed(id, body, fulfilled ? 7 : 0);
+            }
+
+            /** The exchange's turns: partner 7, then 3; the first "00" buys it. */
+            private JsonNode turn(long id) {
+                Map<Integer, String> said = inPerson.computeIfAbsent(id, k -> new java.util.LinkedHashMap<>());
+                for (int node : new int[] {7, 3}) {
+                    if ("00".equals(said.get(node))) return executed(id, executions.get(id), node);
+                    if (!said.containsKey(node))
+                        return Jose.JSON.createObjectNode().put("status", "PARTNER_BUYS").put("auctionId", id).put("partnerId", node).put("amountMinor", 6_500_000);
+                }
+                return executed(id, executions.get(id), 0);
+            }
+
+            @Override public JsonNode purchased(long id, int partner, String code, String reference) {
+                if (exchangeDown) throw new Ports.Unavailable("exchange: down");
+                inPerson.get(id).putIfAbsent(partner, code);
+                return turn(id);
+            }
+
+            private JsonNode executed(long id, ObjectNode body, int by) {
+                boolean fulfilled = by != 0;
                 long b = result(id).path("award").path("split").path("b").asLong();
                 ObjectNode e = Jose.JSON.createObjectNode().put("auctionId", id).put("merchantId", body.path("merchantId").asText())
-                        .put("boughtBy", fulfilled ? 7 : 0).put("fulfilled", fulfilled).put("slashedMinor", fulfilled ? 0 : 500);
+                        .put("boughtBy", by).put("fulfilled", fulfilled).put("slashedMinor", fulfilled ? 0 : 500);
                 e.putArray("attempts").addObject().put("partnerId", 7).put("responseCode", fulfilled ? "00" : "51").put("outcome", "X").put("slashMinor", 0);
                 e.set("escrow", hold(b, fulfilled ? "HELD" : "REFUNDED"));
                 return e;

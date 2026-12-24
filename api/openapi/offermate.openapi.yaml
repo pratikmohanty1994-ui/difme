@@ -577,6 +577,74 @@ paths:
         "409": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/partner/purchases:
+    get:
+      tags: [partner]
+      operationId: listPartnerPurchases
+      description: >-
+        Orders the partner won at a store with no agent protocol whose checkout wants the cardholder (a store with
+        phoneCheckout): the partner buys them on their own phone. One partner at a time is asked, the winner first; each
+        has 30 minutes to start and 20 more to buy, then the next is asked, or the shopper's card hold is released.
+      parameters: [{ $ref: "#/components/parameters/Customer" }]
+      responses:
+        "200": { description: "The open ones, oldest first", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/PartnerPurchase" } } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/partner/purchases/{purchaseId}/start:
+    post:
+      tags: [partner]
+      operationId: startPartnerPurchase
+      description: "The partner starts buying: the answer has the shopper's address, for this order only. 409 once the time is over."
+      parameters:
+        - { $ref: "#/components/parameters/Customer" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { name: purchaseId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200": { description: The order, content: { application/json: { schema: { $ref: "#/components/schemas/PartnerPurchase" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/partner/purchases/{purchaseId}/placed:
+    post:
+      tags: [partner]
+      operationId: placePartnerPurchase
+      description: >-
+        Bought, with the store's order number. The partner is repaid after the proof of delivery and the dispute window,
+        never on their word. The bank's one-time code is not part of any request here: it is entered on the bank's page.
+      parameters:
+        - { $ref: "#/components/parameters/Customer" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { name: purchaseId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/PlacedIn" } } } }
+      responses:
+        "200": { description: What is still open, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/PartnerPurchase" } } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/partner/purchases/{purchaseId}/decline:
+    post:
+      tags: [partner]
+      operationId: declinePartnerPurchase
+      description: "The partner won't or can't buy it: the next one is asked at once. CARD and OTHER cost part of the deposit; STORE doesn't."
+      parameters:
+        - { $ref: "#/components/parameters/Customer" }
+        - { $ref: "#/components/parameters/IdempotencyKey" }
+        - { name: purchaseId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/DeclineIn" } } } }
+      responses:
+        "200": { description: What is still open, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/PartnerPurchase" } } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
   /v1/offermate/notices:
     get:
       tags: [account]
@@ -761,6 +829,7 @@ components:
         name: { type: string, description: "With ucp: the merchant name the store's checkouts carry" }
         hosts: { type: array, items: { type: string } }
         ucp: { type: string, format: uri, maxLength: 200, description: "The store's UCP REST endpoint: the agent can buy there with the shopper's own card" }
+        phoneCheckout: { type: boolean, description: "No agent protocol (never with ucp) and the checkout wants the cardholder: a buying partner buys there on their own phone" }
         earns: { type: boolean, description: "Shopper's catalogue: the store may pay OfferMate for sales it sends (ADR-046)" }
         affiliate:
           type: object
@@ -1282,6 +1351,34 @@ components:
       description: "What buying for others means for the partner and their card (bank terms, bill, tax, repayment, deposit)"
       required: [version, points]
       properties: { version: { type: string }, points: { type: array, items: { type: string } } }
+    PartnerPurchase:
+      type: object
+      required: [id, state, name, store, amountMinor, expiresAtMs]
+      properties:
+        id: { type: string, format: uuid }
+        state: { enum: [WAITING, STARTED] }
+        name: { type: string }
+        store: { type: string }
+        url: { type: string, format: uri, description: "The product's page, or the store's" }
+        amountMinor: { type: integer, format: int64, description: "Exactly what to pay at the store" }
+        couponCode: { type: string, description: "The store's code the amount counts on" }
+        card: { $ref: "#/components/schemas/CardRef" }
+        expiresAtMs: { type: integer, format: int64 }
+        address:
+          type: object
+          description: "Where the store ships it: only once started"
+          required: [name, line, city, pincode, phone]
+          properties: { name: { type: string }, line: { type: string }, city: { type: string }, pincode: { type: string }, phone: { type: string } }
+    PlacedIn:
+      type: object
+      additionalProperties: false
+      required: [storeOrderId]
+      properties: { storeOrderId: { type: string, pattern: "^[A-Za-z0-9#/_-]{3,64}$" } }
+    DeclineIn:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties: { reason: { enum: [CARD, STORE, OTHER], description: "CARD: the bank declined; STORE: the price or stock changed there; OTHER: the partner won't" } }
     Partner:
       type: object
       required: [kyc, tier, verifiedDeliveries, mandates, activity, notice]

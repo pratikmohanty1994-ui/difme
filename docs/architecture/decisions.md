@@ -3137,7 +3137,25 @@ request, so an agent that asks each time is not agentic. This is ADR-027's open 
     supported in the US and has "region-specific treatment" elsewhere, without saying which for India; Mastercard's advise
     stores not to start a challenge for an agent. So with real cards route 2 needs the network's and the bank's agreement,
     and whether RBI accepts the passkey approval as the factor for a later purchase must be confirmed with them. A cardholder's
-    approval is good for seven days here (as Visa's documents ask), then the passkey is asked again. Routes 3 and 4 are not built yet.
+    approval is good for seven days here (as Visa's documents ask), then the passkey is asked again.
+
+    *Routes 3 and 4 as built* (`exchange-svc`, `offermate-svc`, the app). The operator marks a store whose checkout wants the
+    cardholder and that has no agent protocol (`phoneCheckout` in the catalogue; the sample marks none). An award there is
+    executed `inPerson`: the exchange holds the shopper's money once, then names one partner at a time, the winner first, and
+    waits for `POST /v1/exchange/auctions/{id}/purchases`. That partner has 30 minutes to start and 20 more to buy; then the
+    next one is asked, and when nobody is left the hold is released. "My bank declined it" (05), "I can't buy it" (05) and no answer in time (68)
+    cost part of the deposit under the same rule as before (0.5 % of the order times 1.2); "the store changed the price or
+    stock" (91) costs nothing. The address goes to nobody but the partner who started, and only while they buy. When they
+    enter the store's order number the shopper's hold is captured into escrow; the partner is paid out of it after the proof
+    of delivery and the dispute window, never on their word.
+    On Android the store opens inside the app under a line that says exactly what to pay. On a bank's page (`.bank.in`, and
+    the hosts the build adds with `DIFME_OFFERMATE_OTP_HOSTS`) `otp.js` compares the amount shown with the order's and warns
+    when it differs, marks the code field so that the keyboard offers the code that arrived, and once the partner has filled
+    in a complete code for the right amount it presses the page's confirm button, one time per order. The code is not
+    returned to the app, sent or kept, the app has no permission to read messages, and a page it does not understand (a
+    challenge in another site's frame, split boxes, no amount) is left to the partner.
+    *Limits.* A partner's word on "the store changed it" is not checked. Stores whose rules refuse in-app pages open in the
+    browser, without this help. Nothing here has run against a real bank's page, and the Android part has not been tried on a device.
 
 What public reports on shopping agents say, and what follows here:
 
@@ -3268,7 +3286,8 @@ in the demo. Where these differ from the decisions above, these apply.
 6. **A store can be opened inside the app** as a convenience. The page gets no bridge to the app. The shell looks at pages of
    that store's own hosts only: on a product's page it reads the name, price, rating, maker's code (GTIN, or brand and model
    number) and the bank offers printed there; on sign-in, address, checkout and payment pages it reads nothing. It never
-   reads a form field, clicks or types. A store whose rules do not allow this opens in the shopper's browser.
+   reads a form field, clicks or types. The one exception is a partner's own order on a bank's page (`otp.js`, ADR-042
+   decision 16). A store whose rules do not allow this opens in the shopper's browser.
 7. **Bank offers are read from the banks' own public offer pages** (`offers.ts`; SBI Card, Axis, Kotak, RBL and HSBC today),
    once when the app is built and then on the phone, at most once a day or when the shopper asks. `robots.txt` is obeyed;
    `DIFME_OFFERMATE_BANKS` names the hosts, and an empty value turns it off.

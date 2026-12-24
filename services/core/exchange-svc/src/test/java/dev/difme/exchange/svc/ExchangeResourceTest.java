@@ -395,6 +395,51 @@ class ExchangeResourceTest {
                 .body("verdict.hashes", equalTo(true));
     }
 
+    /** ADR-042 decision 16, routes 3 and 4: the partners buy themselves, one at a time; nobody buys: the hold is released. */
+    @Test
+    void partnersBuyInPersonOneAfterTheOther() throws Exception {
+        for (boolean bought : new boolean[] {true, false}) {
+            long id = given().contentType(ContentType.JSON).body(intent(900, 9_500_000))
+                    .post("/v1/exchange/fr01-buy/intents").then().statusCode(202).extract().jsonPath().getLong("auctionId");
+            String to = "/v1/exchange/auctions/" + id;
+            expect(place(id, bid(1041, 600_000, 80, 20_000, 6_000_000)), 202, null);
+            expect(place(id, bid(1042, 400_000, 95, 5_000, 6_000_000)), 202, null);
+            long deadline = System.currentTimeMillis() + 10_000;
+            while (System.currentTimeMillis() < deadline && given().get(to).jsonPath().get("award") == null) Thread.sleep(20);
+            java.util.function.BiFunction<Integer, String, io.restassured.response.ValidatableResponse> answer = (partner, code) ->
+                    given().contentType(ContentType.JSON).body("{\"partnerId\": " + partner + ", \"responseCode\": \"" + code + "\", \"reference\": \"OD-1\"}")
+                            .post(to + "/purchases").then();
+            answer.apply(1042, "00").statusCode(409);                                        // nobody was asked yet
+            String go = "{\"merchantId\": \"m-1\", \"inPerson\": true}";
+            for (int i = 0; i < 2; i++)                                                    // asked again: still the winner's turn, one hold
+                given().contentType(ContentType.JSON).body(go).post(to + "/execute").then().statusCode(202)
+                        .body("status", equalTo("PARTNER_BUYS")).body("partnerId", equalTo(1042)).body("amountMinor", equalTo(8_000_000));
+            var held = exchange.rails().cardHolds.get("escrow-auction-" + id);
+            org.junit.jupiter.api.Assertions.assertEquals(8_500_000, held.amountMinor());
+            org.junit.jupiter.api.Assertions.assertEquals(0, held.capturedMinor());
+            answer.apply(1041, "00").statusCode(409);                                        // not their turn
+            answer.apply(1042, "0").statusCode(400);
+            answer.apply(1042, "68").statusCode(202).body("partnerId", equalTo(1041));         // no answer in time: the backup's turn
+            answer.apply(1042, "68").statusCode(202).body("partnerId", equalTo(1041));         // said again
+            answer.apply(1042, "00").statusCode(409);                                        // too late to have bought it
+            given().contentType(ContentType.JSON).body("{\"merchantId\": \"m-1\"}").post(to + "/execute").then().statusCode(202);   // never to an agent
+            if (bought) {
+                answer.apply(1041, "00").statusCode(200).body("fulfilled", equalTo(true)).body("boughtBy", equalTo(1041))
+                        .body("attempts[0].responseCode", equalTo("68")).body("slashedMinor", equalTo(48_000))    // 0.5 % of A, × 1.2
+                        .body("escrow.heldMinor", equalTo(8_500_000)).body("escrow.releasedMinor", equalTo(0));
+                org.junit.jupiter.api.Assertions.assertEquals(8_500_000, exchange.rails().cardHolds.get("escrow-auction-" + id).capturedMinor());
+                answer.apply(1041, "00").statusCode(200).body("boughtBy", equalTo(1041));
+            } else {
+                answer.apply(1041, "91").statusCode(200).body("fulfilled", equalTo(false)).body("escrow.refundedMinor", equalTo(8_500_000));
+                org.junit.jupiter.api.Assertions.assertEquals(dev.difme.exchange.rails.CardHoldPort.State.VOIDED,
+                        exchange.rails().cardHolds.get("escrow-auction-" + id).state());
+            }
+            given().contentType(ContentType.JSON).body(go).post(to + "/execute").then().statusCode(200).body("fulfilled", equalTo(bought));
+        }
+        given().contentType(ContentType.JSON).body("{\"partnerId\": 1041, \"responseCode\": \"00\"}")
+                .post("/v1/exchange/auctions/987654321/purchases").then().statusCode(404);
+    }
+
     /** Dev clusters: the simulated merchant and carrier sign a proof the exchange checks like a real one. */
     @Test
     void simulatedPartiesDeliverAnExecutedOrder() throws Exception {

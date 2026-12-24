@@ -7,7 +7,7 @@ import {
   type Address, type Allowance, type AgentStep, type Ask, type Bid, type CardRef, type Catalog, type Coupon, type CustomTable, type Deal, type Evidence,
   type Mandate, type Notice, type Offer, type Order, type OrderState, type Partner, type Product, type Profile, type Referral, type Route, type Run,
   type Store, type SurfaceProof,
-  type PartnerNotice,
+  type PartnerNotice, type PartnerPurchase,
 } from "./model";
 import { bestOffer, discount, due, exchangeBounds, rupees, splitOf } from "./money";
 import { bestWay, landed, offersFor } from "./best";
@@ -94,16 +94,21 @@ const WEIGHTS = { price: 0.6, reputation: 0.25, latency: 0.15 };
 const DEPOSIT_BPS = 500;
 /** The sample's copy of offermate-svc's notice (Partners.NOTICE). */
 export const PARTNER_NOTICE: PartnerNotice = {
-  version: "2026-12-24.4",
+  version: "2026-12-24.5",
   points: [
     "Your bank decides how your card may be used. Many card terms allow personal use only, and some offers exclude buying for others. Your bank may block the card, or take back rewards and discounts.",
     "The shop's bill is in your name, because your card pays. You may be asked for it if the shopper needs a repair or a return.",
     "What you earn may be taxable, and tax may be deducted before it is paid to you. Large card spending is reported to the tax department, so keep records of these orders.",
     "You are repaid only after delivery and the 7-day dispute window. If the shopper asks to return it, you wait up to 14 more days for the shop to confirm. If they prove they sent it back and the shop still says nothing, we may refund them; you then claim your money back from the shop or your bank. Your card bill may fall due before that, and it stays yours to pay.",
-    "If your card is declined on an order you won, you lose part of your deposit. The rest comes back when your card budget has ended and none of your orders is waiting.",
+    "Some stores only take a payment from the cardholder in person. You then get 30 minutes to start the order on your own phone, see the shopper's name, address and phone number for that order only, and confirm the payment to your bank yourself. Use them for nothing else.",
+    "If your card is declined on an order you won, or you don't buy one you were asked to, you lose part of your deposit. The rest comes back when your card budget has ended and none of your orders is waiting.",
   ],
 };
 const SLASH_ISO51_BPS = 200;
+/** What dropping an order costs of its price, and how long a partner has to start and then to buy, as on the exchange. */
+const SLASH_BPS = 50;
+const ANSWER_MS = 30 * 60_000;
+const BUY_MS = 20 * 60_000;
 const RETURN_WINDOW_MS = 10 * 86_400_000;
 /** How long the store has to confirm a return, as on the exchange. */
 const RETURN_CONFIRM_MS = 14 * 86_400_000;
@@ -145,6 +150,8 @@ interface PartnerMandate extends Mandate {
   perDay: Record<string, number>;
   seq: number;
   rules?: CustomTable;
+  /** The one order of this mandate the demo has the partner buy themselves, and what it earns. */
+  asked?: { purchase: PartnerPurchase; yieldMinor: number; to: NonNullable<PartnerPurchase["address"]>; done?: boolean };
 }
 
 /** A sample digest (not cryptographic: the sample's chain says so). */
@@ -572,6 +579,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
   /** Awards since the last look (at most AWARDS_PER_DAY a day), budgets back as return windows close, the tier. */
   function advancePartner() {
     for (const m of partner.mandates) {
+      if (m.asked && !m.asked.done && m.asked.purchase.expiresAtMs <= now()) giveUp(m, "Your time to buy an order ran out, so another partner was asked", true);
       // Sample: the partner approves the card mandate one step after asking (the real one waits for their passkey).
       if (m.status === "AWAITING_CARD" && now() >= m.createdAtMs + STEP_MS && (!opts.interactive || approved.has(`mandate-${m.mandateId}`))) {
         m.status = "ACTIVE";
@@ -600,6 +608,16 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
         if (e) {
           misses = 0;
           m.budgetLeftMinor -= e.aMinor;
+          if (opts.interactive && !m.asked && now() - t < ANSWER_MS) {
+            m.asked = {
+              purchase: { id: id("buy"), state: "WAITING", name: p.name, store: storeName(p.store), url: p.url, amountMinor: e.aMinor, card: m.card, expiresAtMs: t + ANSWER_MS },
+              yieldMinor: e.yieldMinor, to: { name: "Sample Shopper", line: "12, Example Street", city, pincode: "100001", phone: "9000000001" },
+            };
+            m.perDay[day] = (m.perDay[day] ?? 0) + 1;
+            partner.activity.unshift({ atMs: t, text: `Won a ${storeName(p.store)} order that needs you: ${p.name}` });
+            t += AWARD_MS;
+            continue;
+          }
           m.inflight.push({ aMinor: e.aMinor, releaseAtMs: t + RETURN_WINDOW_MS + 2 * STEP_MS });
           m.awards++;
           m.yieldEarnedMinor += e.yieldMinor;
@@ -618,6 +636,27 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       partner.reputation = Math.round((0.8 + Math.min(0.15, partner.verifiedDeliveries * 0.005)) * 100) / 100;
     }
   }
+
+  /** The demo's purchase goes to the next partner; a card that was declined or an order dropped costs part of the deposit. */
+  function giveUp(m: PartnerMandate, text: string, slashed: boolean) {
+    if (!m.asked) return;
+    m.asked.done = true;
+    const a = m.asked.purchase.amountMinor;
+    m.budgetLeftMinor += a;
+    if (slashed) m.depositMinor = Math.max(0, m.depositMinor - Math.round((a * SLASH_BPS) / 10_000));
+    partner.activity.unshift({ atMs: now(), text });
+  }
+  const openPurchases = (): PartnerPurchase[] => {
+    advancePartner();
+    return copy(partner.mandates.flatMap((m) => (m.asked && !m.asked.done ? [m.asked.purchase] : [])));
+  };
+  const findPurchase = (pid: string) => {
+    advancePartner();
+    const m = partner.mandates.find((x) => x.asked?.purchase.id === pid);
+    if (!m?.asked) throw new ApiError(404, "We couldn't find that order.");
+    if (m.asked.done) throw new ApiError(409, "This order is closed or its time is over, so it isn't yours to buy any more.");
+    return { m, asked: m.asked };
+  };
 
   const mandateView = (m: PartnerMandate, from: string): Mandate => ({
     mandateId: m.mandateId, card: m.card, status: m.status, budgetTotalMinor: m.budgetTotalMinor, budgetLeftMinor: m.budgetLeftMinor,
@@ -1033,6 +1072,34 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       m.status = status;
       partner.activity.unshift({ atMs: now(), text: `You ${status === "ACTIVE" ? "resumed" : status === "PAUSED" ? "paused" : "ended"} your agent` });
       return copy(mandateView(m, istDay(now() - 29 * DAY)));
+    },
+
+    async purchases() { need(); return openPurchases(); },
+    async startPurchase(pid) {
+      need();
+      const { asked } = findPurchase(pid);
+      if (asked.purchase.state === "WAITING") Object.assign(asked.purchase, { state: "STARTED", expiresAtMs: Math.max(asked.purchase.expiresAtMs, now() + BUY_MS), address: asked.to });
+      return copy(asked.purchase);
+    },
+    async purchasePlaced(pid, storeOrderId) {
+      need();
+      const { m, asked } = findPurchase(pid);
+      if (asked.purchase.state !== "STARTED") throw new ApiError(409, "Start the order first.");
+      if (!/^[A-Za-z0-9#/_-]{3,64}$/.test(storeOrderId)) throw new ApiError(422, "Enter the order number the store gave you.");
+      asked.done = true;
+      const day = istDay(now());
+      m.inflight.push({ aMinor: asked.purchase.amountMinor, releaseAtMs: now() + RETURN_WINDOW_MS + 2 * STEP_MS });
+      m.awards++;
+      m.yieldEarnedMinor += asked.yieldMinor;
+      m.yieldByDay[day] = (m.yieldByDay[day] ?? 0) + asked.yieldMinor;
+      partner.activity.unshift({ atMs: now(), text: `You bought ${asked.purchase.name} at ${asked.purchase.store}`, yieldMinor: asked.yieldMinor });
+      return openPurchases();
+    },
+    async declinePurchase(pid, reason) {
+      need();
+      const { m } = findPurchase(pid);
+      giveUp(m, reason === "STORE" ? "You passed on an order because the store changed it." : "You passed on an order you won.", reason !== "STORE");
+      return openPurchases();
     },
 
     async notices() { need(); advanceOrders(); return copy(notices.slice(0, 30)); },

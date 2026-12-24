@@ -588,9 +588,12 @@ public class ExchangeResource {
      * shipTo: the shopper's delivery address, passed only to the partner's agent that buys (optional for now).
      * buyerCard: the credential the shopper's agent brings for the card hold; without it the hold is on the buyer's card
      * the rails are set up with. items, discountCodes: what the partner's agent buys, and the store's codes its price counts on.
+     * inPerson: the partner buys on their own phone, not their agent (the store has no agent protocol): the answer is then
+     * 202 with the partner whose turn it is, until POST .../purchases says what they did.
      */
     public record Execute(String merchantId, dev.difme.exchange.rails.partner.PartnerAgentPort.ShipTo shipTo, BuyerCard buyerCard,
-                          java.util.List<dev.difme.exchange.rails.partner.PartnerAgentPort.Basket.Item> items, java.util.List<String> discountCodes) {
+                          java.util.List<dev.difme.exchange.rails.partner.PartnerAgentPort.Basket.Item> items, java.util.List<String> discountCodes,
+                          Boolean inPerson) {
         /** Null when the buyer's agent named no items. */
         dev.difme.exchange.rails.partner.PartnerAgentPort.Basket basket() {
             return items == null && discountCodes == null ? null : new dev.difme.exchange.rails.partner.PartnerAgentPort.Basket(items, discountCodes);
@@ -844,11 +847,37 @@ public class ExchangeResource {
         if (req.basket() != null && !req.basket().valid()) {
             return Response.status(400).entity(Map.of("error", "items need the store's id or an https url and a quantity; at most 5 discount codes")).build();
         }
-        Exchange.Execution e = exchange.execute(auctionId, req.merchantId(), req.shipTo(), req.buyerCard() == null ? null : req.buyerCard().ref(), req.basket());
+        Exchange.Execution e = exchange.execute(auctionId, req.merchantId(), req.shipTo(), req.buyerCard() == null ? null : req.buyerCard().ref(), req.basket(),
+                Boolean.TRUE.equals(req.inPerson()));
         if (e != null) return Response.ok(e).build();
+        Exchange.PartnerBuys turn = exchange.awaited(auctionId);
+        if (turn != null) return Response.status(202).entity(turn).build();
         return exchange.isOpen(auctionId) || exchange.result(auctionId) != null
                 ? Response.status(409).entity(Map.of("error", "auction has no award yet")).build()
                 : Response.status(404).build();
+    }
+
+    /** partnerId: whose turn it was; responseCode: "00" bought, else why not; reference: the store's order number. */
+    public record PurchaseAnswer(Long partnerId, String responseCode, String reference) {
+        boolean valid() {
+            return partnerId != null && responseCode != null && responseCode.matches("[0-9]{2}") && (reference == null || reference.matches("[\\x20-\\x7e]{1,64}"));
+        }
+    }
+
+    /** What a partner who buys in person did: 200 with the award's outcome, or 202 with the next partner. */
+    @POST
+    @Path("/auctions/{id}/purchases")
+    public Response purchase(@PathParam("id") long auctionId, PurchaseAnswer a) {
+        if (a == null || !a.valid()) {
+            return Response.status(400).entity(Map.of("error", "partnerId, a two-digit responseCode and an optional reference of at most 64 characters")).build();
+        }
+        if (exchange.result(auctionId) == null) return Response.status(404).build();
+        try {
+            Exchange.Execution e = exchange.answer(auctionId, a.partnerId(), new Exchange.Answer(a.responseCode(), a.reference()));
+            return e != null ? Response.ok(e).build() : Response.status(202).entity(exchange.awaited(auctionId)).build();
+        } catch (IllegalStateException e) {
+            return Response.status(409).entity(Map.of("error", e.getMessage())).build();
+        }
     }
 
     @GET

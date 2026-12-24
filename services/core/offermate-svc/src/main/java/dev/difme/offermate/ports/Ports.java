@@ -77,7 +77,11 @@ public final class Ports {
 
         JsonNode partner(String pack, int nodeRef);
 
+        /** The award's outcome, or {@code status: PARTNER_BUYS} with the partner who buys in person next. */
         JsonNode execute(long auctionId, ObjectNode body);
+
+        /** What that partner did ("00": bought); answers as {@link #execute}. */
+        JsonNode purchased(long auctionId, int partner, String responseCode, String reference);
 
         /** The checked proof of delivery; {@link Refused} 404 before one exists. */
         JsonNode fulfilment(long auctionId);

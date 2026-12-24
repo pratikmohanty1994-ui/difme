@@ -10,7 +10,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
   ApiError,
   type Address, type AddressIn, type Allowance, type AllowanceDraft, type AllowanceIn, type ApprovalDraft, type Ask, type CardEnrolment, type CardRef,
-  type Catalog, type CustomTable, type Evidence, type KycRequest, type Mandate, type MandateIn, type Notice, type Order, type Partner,
+  type Catalog, type CustomTable, type Evidence, type KycRequest, type Mandate, type MandateIn, type Notice, type Order, type Partner, type PartnerPurchase, type DeclineReason,
   type Profile, type Referral, type RuleCheck, type RuleOrder, type Run, type SurfaceProof,
 } from "./model";
 
@@ -100,6 +100,12 @@ export interface OfferMateApi {
   checkRules(table: CustomTable, order: RuleOrder): Promise<RuleCheck>;
   createMandate(m: MandateIn): Promise<Mandate>;
   setMandateStatus(id: number, status: Mandate["status"]): Promise<Mandate>;
+  /** Orders the partner has to buy themselves, on their own phone. */
+  purchases(): Promise<PartnerPurchase[]>;
+  /** The answer has the shopper's address. */
+  startPurchase(id: string): Promise<PartnerPurchase>;
+  purchasePlaced(id: string, storeOrderId: string): Promise<PartnerPurchase[]>;
+  declinePurchase(id: string, reason: DeclineReason): Promise<PartnerPurchase[]>;
 
   notices(): Promise<Notice[]>;
   readNotices(): Promise<void>;
@@ -170,6 +176,10 @@ function client(send: Send, auth: Auth): OfferMateApi {
     checkRules: (table, order) => call("POST", "/partner/rules/check", { table, order }),
     createMandate: (m) => call("POST", "/partner/mandates", m),
     setMandateStatus: (id, status) => call("POST", `/partner/mandates/${id}/status`, { status }),
+    purchases: () => call("GET", "/partner/purchases"),
+    startPurchase: (id) => call("POST", `/partner/purchases/${enc(id)}/start`),
+    purchasePlaced: (id, storeOrderId) => call("POST", `/partner/purchases/${enc(id)}/placed`, { storeOrderId }),
+    declinePurchase: (id, reason) => call("POST", `/partner/purchases/${enc(id)}/decline`, { reason }),
     notices: () => call("GET", "/notices"),
     readNotices: () => call("POST", "/notices/read"),
   };

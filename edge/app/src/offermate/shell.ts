@@ -19,6 +19,8 @@ export interface SeenProduct {
 interface NativeShell {
   /** Opens a store's site inside the app; the shell reads product pages of these hosts only. */
   openStore(url: string, name: string, hosts: string): void;
+  /** Opens a store for a partner to buy one order there; the shell compares each bank page with its amount. */
+  buyAt(url: string, name: string, hosts: string, order: string): void;
   /** Text another app shared with this one, once. */
   takeShared(): string;
   /** "top,bottom" in CSS pixels. */
@@ -55,6 +57,11 @@ export const canOpenInside = (): boolean => !!w.OfferMateShell;
 
 export function openInside(url: string, name: string, hosts: string[]): void {
   w.OfferMateShell?.openStore(url, name, hosts.join(","));
+}
+
+/** What the partner has to pay, and where the store ships it: shown under the store's page, never typed into it. */
+export function buyInside(url: string, name: string, hosts: string[], order: { amountMinor: number; hint: string }): void {
+  w.OfferMateShell?.buyAt(url, name, hosts.join(","), JSON.stringify(order));
 }
 
 export interface ShellEvents {

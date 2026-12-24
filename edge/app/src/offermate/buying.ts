@@ -2,10 +2,10 @@
 // store and compare screens.
 import type { AppContext } from "./context";
 import { bestWay, type Best } from "./best";
-import type { Catalog, Product, StoreId } from "./model";
+import type { Catalog, PartnerPurchase, Product, StoreId } from "./model";
 import { rupees } from "./money";
 import { searchUrl } from "./live";
-import { canOpenInside, openInside } from "./shell";
+import { buyInside, canOpenInside, openInside } from "./shell";
 import { storeName } from "./stores";
 
 export function parts(b: Best): string[] {
@@ -26,6 +26,16 @@ export function alone(b: Best, catalog: Catalog, banks: string[]): number {
 
 /** Amazon's rules don't allow its pages inside another app, so it always opens in the shopper's browser. */
 const BROWSER_ONLY = new Set<StoreId>(["amazon"]);
+
+/** Opens the store for a partner to buy an order they won. The sample opens nothing: nobody should pay for it. */
+export async function buyFor(app: AppContext, p: PartnerPurchase): Promise<void> {
+  if (app.api.demo) return app.toast(`Demo: ${p.store} would open here, and you'd pay ${rupees(p.amountMinor)}.`);
+  if (!p.url) return app.toast(`Open ${p.store} yourself, then come back with the order number.`);
+  const store = app.catalog.value?.stores.find((s) => s.name === p.store);
+  const hint = [p.card && `${p.card.bank} •• ${p.card.last4}`, p.couponCode && `code ${p.couponCode}`].filter(Boolean).join(" · ");
+  if (store && canOpenInside() && !BROWSER_ONLY.has(store.id)) return buyInside(p.url, p.store, store.hosts, { amountMinor: p.amountMinor, hint });
+  await app.device.openStore(p.url);
+}
 
 /** Opens the store for the shopper to buy there by themselves, through OfferMate's tracked link where there is one. */
 export async function visit(app: AppContext, what: { product: Product } | { store: StoreId; search?: string }): Promise<void> {

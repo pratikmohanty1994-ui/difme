@@ -285,6 +285,30 @@ paths:
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ExecuteAward" } } } }
       responses:
         "200": { description: Execution outcome (repeat calls return the first outcome), content: { application/json: { schema: { $ref: "#/components/schemas/Execution" } } } }
+        "202": { description: "inPerson: the money is held and a partner has to buy it", content: { application/json: { schema: { $ref: "#/components/schemas/PartnerBuys" } } } }
+        "400": { $ref: "#/components/responses/ExchangeError" }
+        "404": { description: Unknown auction }
+        "409": { $ref: "#/components/responses/ExchangeError" }
+  /v1/exchange/auctions/{auctionId}/purchases:
+    post:
+      operationId: answerPurchase
+      summary: What a partner who buys in person did (ADR-042 decision 16); the next partner's turn follows, or the outcome. The same answer again changes nothing
+      security: [{ oauth2: [exchange:write] }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/AuctionId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [partnerId, responseCode]
+              properties:
+                partnerId: { type: integer, format: int64 }
+                responseCode: { type: string, pattern: "^[0-9]{2}$", description: "ISO 8583 field 39: 00 bought; 05 declined and 68 no answer in time (slashed as FR-15 says); 91 not the partner's fault" }
+                reference: { type: string, minLength: 1, maxLength: 64, description: The store's order number }
+      responses:
+        "200": { description: The award's outcome, content: { application/json: { schema: { $ref: "#/components/schemas/Execution" } } } }
+        "202": { description: The next partner's turn, content: { application/json: { schema: { $ref: "#/components/schemas/PartnerBuys" } } } }
         "400": { $ref: "#/components/responses/ExchangeError" }
         "404": { description: Unknown auction }
         "409": { $ref: "#/components/responses/ExchangeError" }
@@ -963,10 +987,19 @@ components:
             collateralMinor: { type: integer, format: int64 }
             tier: { type: string, enum: [COLD_START, ESTABLISHED, ENTERPRISE], description: "the winner's tier from its delivery history (FR-14 φ)" }
             split: { type: object, description: "Conservation identity: A = P − d·P; B = A + Y + F; buyer saves P − B", additionalProperties: { type: integer, format: int64 } }
+    PartnerBuys:
+      type: object
+      required: [status, auctionId, partnerId, amountMinor]
+      properties:
+        status: { const: PARTNER_BUYS }
+        auctionId: { type: integer, format: int64 }
+        partnerId: { type: integer, format: int64, description: The partner whose turn it is }
+        amountMinor: { type: integer, format: int64, description: Exactly what to pay at the store (the principal A) }
     ExecuteAward:
       type: object
       required: [merchantId]
       properties:
+        inPerson: { type: boolean, default: false, description: "The partners buy themselves, not their agents: the store has no agent protocol and the card's bank wants its cardholder" }
         merchantId: { type: string, minLength: 1 }
         shipTo:
           type: object

@@ -86,6 +86,27 @@ public class Exchange {
     public record Execution(long auctionId, String merchantId, long boughtBy, boolean fulfilled, List<Failover.Attempt> attempts,
                             long slashedMinor, EscrowPort.Hold escrow) {}
 
+    /** What a partner who buys in person answered: an ISO 8583 field 39 code ("00" bought) and the store's order number. */
+    public record Answer(String responseCode, String reference) {}
+
+    /**
+     * An award whose partners buy in person, on their own phone, because the store has no agent protocol and the card's
+     * bank wants its cardholder (ADR-042, decision 16, routes 3 and 4). The buyer's money is held; the exchange waits for
+     * the answer of one partner at a time, the winner first. Kept after the execution as the record of the answers.
+     */
+    public record Purchase(long auctionId, String merchantId, long amountMinor, Map<Long, Answer> answers) {
+        Purchase with(long partnerId, Answer a) {
+            Map<Long, Answer> all = new LinkedHashMap<>(answers);
+            all.put(partnerId, a);
+            return new Purchase(auctionId, merchantId, amountMinor, Map.copyOf(all));
+        }
+    }
+
+    /** The partner whose turn it is to buy, and the exact amount to pay at the store. */
+    public record PartnerBuys(String status, long auctionId, long partnerId, long amountMinor) {}
+
+    private final Map<Long, Purchase> purchases = new ConcurrentHashMap<>();
+
     /** Dev and verification clusters run a simulator on every rail (ADR-018); real providers register the same ports. */
     private final SimRails rails = new SimRails();
     /** The buying partners' agents (consumer domain): inside DIFME by default, a partner's own URL once registered. */
@@ -736,6 +757,7 @@ public class Exchange {
                 chains.put(c.auctionId(), EvidenceChain.restore(c.id(), c.kind(), c.artifacts(), c.seal()));
             }
             for (var n : store.load("execution")) { Execution e = json.treeToValue(n, Execution.class); executions.put(e.auctionId(), e); }
+            for (var n : store.load("purchase")) { Purchase p = json.treeToValue(n, Purchase.class); purchases.put(p.auctionId(), p); }
             for (var n : store.load("fulfilment")) { Fulfilment f = json.treeToValue(n, Fulfilment.class); fulfilments.put(f.auctionId(), f); }
             for (var n : store.load("return")) { Return r = json.treeToValue(n, Return.class); returns.put(r.auctionId(), r); }
             for (var n : store.load("returnrequest")) { ReturnRequest q = json.treeToValue(n, ReturnRequest.class); returnRequests.put(q.auctionId(), q); }
@@ -926,6 +948,8 @@ public class Exchange {
         if (c != null) store.put("chain", auctionId, new ChainRecord(auctionId, c.id(), c.kind(), c.artifacts(), c.seal()));
         Execution e = executions.get(auctionId);
         if (e != null) store.put("execution", auctionId, e);
+        Purchase bought = purchases.get(auctionId);
+        if (bought != null) store.put("purchase", auctionId, bought);
         Fulfilment f = fulfilments.get(auctionId);
         if (f != null) store.put("fulfilment", auctionId, f);
         Return ret = returns.get(auctionId);
@@ -1553,9 +1577,20 @@ public class Exchange {
      */
     public Execution execute(long auctionId, String merchantId, dev.difme.exchange.rails.partner.PartnerAgentPort.ShipTo shipTo, String buyerCardRef,
                              dev.difme.exchange.rails.partner.PartnerAgentPort.Basket basket) {
-        Execution e = executeOnce(auctionId, merchantId, shipTo, buyerCardRef, basket);
-        // A sale: the merchant presented the partner's card with the approval, so the buyer's card is presented now too
-        if (e != null && e.fulfilled() && rails.cardCheckout().presentsWithAuthorisation()
+        return execute(auctionId, merchantId, shipTo, buyerCardRef, basket, false);
+    }
+
+    /**
+     * inPerson: the partners buy themselves, not their agents. Null then also while a partner's answer is awaited
+     * ({@link #awaited}); {@link #answer} carries the award on.
+     */
+    public Execution execute(long auctionId, String merchantId, dev.difme.exchange.rails.partner.PartnerAgentPort.ShipTo shipTo, String buyerCardRef,
+                             dev.difme.exchange.rails.partner.PartnerAgentPort.Basket basket, boolean inPerson) {
+        Execution e = executeOnce(auctionId, merchantId, shipTo, buyerCardRef, basket, inPerson);
+        // A sale: the merchant presented the partner's card with the approval, so the buyer's card is presented now too.
+        // A purchase in person is outside these rails: no presentment is ever reported for it, so the partner's word that it
+        // is bought counts as one. The money still waits in escrow for the proof of delivery and the dispute window.
+        if (e != null && e.fulfilled() && (rails.cardCheckout().presentsWithAuthorisation() || purchases.containsKey(auctionId))
                 && rails.cardHolds.get(cardHoldId(auctionId)).authorised()) {
             presented(auctionId, System.currentTimeMillis());
             synchronized (executions) {
@@ -1569,7 +1604,7 @@ public class Exchange {
     }
 
     private Execution executeOnce(long auctionId, String merchantId, dev.difme.exchange.rails.partner.PartnerAgentPort.ShipTo shipTo, String buyerCardRef,
-                             dev.difme.exchange.rails.partner.PartnerAgentPort.Basket basket) {
+                             dev.difme.exchange.rails.partner.PartnerAgentPort.Basket basket, boolean inPerson) {
         Result r = results.get(auctionId);
         if (r == null || r.award() == null) return null;
         synchronized (executions) {
@@ -1579,32 +1614,42 @@ public class Exchange {
             CommerceSplit s = r.award().split();
             String holdId = "auction-" + auctionId;
             long now = System.currentTimeMillis();
-            // The buyer's B is held on the buyer's card (a pre-authorisation), captured when the merchant presents the
-            // partner's card; the money then waits in escrow until the dispute window closes (ADR-018)
-            var card = rails.cardHolds.preAuth(cardHoldId(auctionId), "buyer-" + auctionId, s.b(), now, buyerCardRef);
-            rails.escrow.holdPending(holdId, "buyer-" + auctionId, s.b());
-            if (!card.authorised()) {
-                EscrowPort.Hold refunded = rails.escrow.refund(holdId);
-                EvidenceChain chain = chains.get(auctionId);
-                if (chain != null) {
-                    Map<String, Object> refund = new LinkedHashMap<>();
-                    refund.put("reason", "the buyer's card declined the hold (" + card.code() + ": " + card.detail() + ")");
-                    refund.put("amount", refunded.refundedMinor());
-                    refund.put("currency", "INR");
-                    chain.append(EvidenceChain.Type.refund, EvidenceChain.Signal.Deterministic, refund);
+            Purchase waiting = purchases.get(auctionId);         // its hold is placed already
+            if (waiting == null) {
+                // The buyer's B is held on the buyer's card (a pre-authorisation), captured when the merchant presents the
+                // partner's card; the money then waits in escrow until the dispute window closes (ADR-018)
+                var card = rails.cardHolds.preAuth(cardHoldId(auctionId), "buyer-" + auctionId, s.b(), now, buyerCardRef);
+                rails.escrow.holdPending(holdId, "buyer-" + auctionId, s.b());
+                if (!card.authorised()) {
+                    EscrowPort.Hold refunded = rails.escrow.refund(holdId);
+                    EvidenceChain chain = chains.get(auctionId);
+                    if (chain != null) {
+                        Map<String, Object> refund = new LinkedHashMap<>();
+                        refund.put("reason", "the buyer's card declined the hold (" + card.code() + ": " + card.detail() + ")");
+                        refund.put("amount", refunded.refundedMinor());
+                        refund.put("currency", "INR");
+                        chain.append(EvidenceChain.Type.refund, EvidenceChain.Signal.Deterministic, refund);
+                    }
+                    metrics.counter("difme_exchange_executions_total", "pack", r.pack(), "fulfilled", "card-declined").increment();
+                    purchased(auctionId);
+                    Execution e = new Execution(auctionId, merchantId, 0, false, List.of(), 0, refunded);
+                    executions.put(auctionId, e);
+                    saveAuction(auctionId);
+                    return e;
                 }
-                metrics.counter("difme_exchange_executions_total", "pack", r.pack(), "fulfilled", "card-declined").increment();
-                purchased(auctionId);
-                Execution e = new Execution(auctionId, merchantId, 0, false, List.of(), 0, refunded);
-                executions.put(auctionId, e);
-                saveAuction(auctionId);
-                return e;
             }
+            if (inPerson && waiting == null) {
+                waiting = new Purchase(auctionId, merchantId, s.a(), Map.of());
+                purchases.put(auctionId, waiting);
+                saveAuction(auctionId);
+            }
+            if (turn(waiting, r) != null) return null;
+            Map<Long, Answer> answers = waiting == null ? null : waiting.answers();
             UUID instruction = new UUID(auctionId, 0L);          // the buyer's delegated purchase instruction
             List<Failover.Candidate> ranked = r.top().stream()
                     .map(t -> new Failover.Candidate(t.nodeRef(), r.award().collateralMinor())).toList();
             Failover.Result f = Failover.run(ranked, s.a(),
-                    new Failover.SlashingBps(settings(r.pack()).slashIso51Bps(), settings(r.pack()).slashOtherBps()), partner -> partnerAgents.buy(
+                    new Failover.SlashingBps(settings(r.pack()).slashIso51Bps(), settings(r.pack()).slashOtherBps()), partner -> answers != null ? answers.get(partner).responseCode() : partnerAgents.buy(
                             new dev.difme.exchange.rails.partner.PartnerAgentPort.PurchaseOrder(instruction, auctionId, partner, merchantId, s.a(), "INR", shipTo, basket), now)
                             .responseCode());
             for (Failover.Attempt at : f.attempts()) {
@@ -1633,6 +1678,49 @@ public class Exchange {
             saveAuction(auctionId);
             return e;
         }
+    }
+
+    /** The next partner to buy in person: the best ranked one without an answer, unless one has bought already. */
+    private static PartnerBuys turn(Purchase p, Result r) {
+        if (p == null) return null;
+        for (Ranked t : r.top()) {
+            Answer a = p.answers().get((long) t.nodeRef());
+            if (a == null) return new PartnerBuys("PARTNER_BUYS", p.auctionId(), t.nodeRef(), p.amountMinor());
+            if (dev.difme.exchange.rails.Iso8583.APPROVED.equals(a.responseCode())) return null;
+        }
+        return null;
+    }
+
+    /** Whose answer the exchange waits for, or null when it waits for none. */
+    public PartnerBuys awaited(long auctionId) {
+        Purchase p = purchases.get(auctionId);
+        return p == null || executions.containsKey(auctionId) ? null : turn(p, results.get(auctionId));
+    }
+
+    /**
+     * What the partner whose turn it is did: bought it ("00"), or why not, and the award goes on (the next partner's turn,
+     * or its outcome). The same answer again changes nothing.
+     *
+     * @throws IllegalStateException when it isn't this partner's turn, or it answered otherwise before
+     */
+    public Execution answer(long auctionId, long partnerId, Answer answer) {
+        Purchase p;
+        synchronized (executions) {
+            p = purchases.get(auctionId);
+            if (p == null) throw new IllegalStateException("no partner of this auction buys in person");
+            Answer before = p.answers().get(partnerId);
+            if (before != null && !before.responseCode().equals(answer.responseCode())) throw new IllegalStateException("this partner has answered already");
+            if (before == null) {
+                PartnerBuys t = executions.containsKey(auctionId) ? null : turn(p, results.get(auctionId));
+                if (t == null || t.partnerId() != partnerId) throw new IllegalStateException("it isn't this partner's turn");
+                p = p.with(partnerId, answer);
+                purchases.put(auctionId, p);
+                evidence(auctionId, "partner's own purchase", Map.of("partner", partnerId, "code", answer.responseCode(),
+                        "reference", answer.reference() == null ? "" : answer.reference()));
+                saveAuction(auctionId);
+            }
+        }
+        return execute(auctionId, p.merchantId(), null, null, null, true);
     }
 
     /**

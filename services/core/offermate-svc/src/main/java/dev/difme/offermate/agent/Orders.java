@@ -620,6 +620,12 @@ public final class Orders {
             save(row, o, w, true);
         }
         if ("CARD_APPROVAL".equals(o.state) && !cardApproved(row, o, w)) return;
+        Store.PurchaseRow asked = x.store().purchaseOf(o.id).orElse(null);
+        if (asked != null) {                                    // a partner buys it on their phone: the exchange waits for them
+            JsonNode e = heard(row, o, w, asked);
+            if (e != null) outcome(row, o, w, e);
+            return;
+        }
         Address to;
         try {
             to = people.address(row.customer(), w.addressId());
@@ -637,6 +643,7 @@ public final class Orders {
             else item.put("url", w.productUrl());
             if (o.product.coupon() != null) body.putArray("discountCodes").add(o.product.coupon().code());
         }
+        if (x.catalogue().store(o.product.store()).filter(s -> Boolean.TRUE.equals(s.phoneCheckout())).isPresent()) body.put("inPerson", true);
         if (w.cardMandateId() != null) {                        // held on the card whose holder approved the budget, or this purchase
             JsonNode c;
             try {
@@ -666,6 +673,54 @@ public final class Orders {
         } catch (Ports.Refused r) {
             fail(row, o, w, "The exchange couldn't carry out this deal.");
             return;
+        }
+        outcome(row, o, w, e);
+    }
+
+    /** Tells the exchange what the partner did, once they answered or their time is over; null while neither. */
+    private JsonNode heard(OrderRow row, Order o, Work w, Store.PurchaseRow asked) {
+        Store.PurchaseRow t = asked;
+        if (t.code() == null) {
+            if (x.now() <= t.expiresAt()) return null;
+            if (x.store().lapsePurchase(t.id(), Purchases.NO_ANSWER, x.now())) x.notify(t.customer(), "Your time to buy " + o.product.name() + " is over. Don't order it now; if you just did, cancel it at the store.");
+            t = x.store().purchaseOf(o.id).orElseThrow();       // that, or an answer that came at the last moment
+        }
+        try {
+            JsonNode e = x.exchange().purchased(o.auctionId, t.nodeRef(), t.code(), t.reference());
+            x.store().settlePurchase(t.id());
+            return e;
+        } catch (Ports.Unavailable u) {
+            return null;                                        // told again: the same answer changes nothing
+        } catch (Ports.Refused r) {
+            x.store().settlePurchase(t.id());
+            fail(row, o, w, "The exchange couldn't carry out this deal.");
+            return null;
+        }
+    }
+
+    /** What the exchange answered: bought, nobody could, or a partner has to buy it on their own phone first. */
+    private void outcome(OrderRow row, Order o, Work w, JsonNode answer) {
+        JsonNode e = answer;
+        while ("PARTNER_BUYS".equals(e.path("status").asText())) {
+            int node = e.path("partnerId").asInt();
+            String partner = x.store().partnerByNode(node).orElse(null);
+            boolean deliverable = people.addresses(row.customer()).stream().anyMatch(a -> a.id().equals(w.addressId()));
+            if (partner != null && deliverable) {
+                x.store().askPurchase(new Store.PurchaseRow(Ids.uuid7(x.now()), o.id, node, partner, e.path("amountMinor").asLong(), "WAITING", null, null,
+                        x.now() + Purchases.ANSWER_MS), x.now());
+                event(o, "BUYING", "Partner #" + node + " has " + Purchases.ANSWER_MS / 60_000 + " minutes to start buying it on their phone. If they don't, the next partner is asked, or your card hold is released.");
+                save(row, o, w, true);
+                x.notify(partner, "You won an order: " + o.product.name() + " for " + Pricing.rupees(e.path("amountMinor").asLong()) + ". Buy it on your phone in the next 30 minutes.");
+                return;
+            }
+            try {                                               // no person here to ask, or nowhere to send it: nobody's fault
+                e = x.exchange().purchased(o.auctionId, node, Purchases.NOT_ASKED, null);
+            } catch (Ports.Unavailable u) {
+                return;
+            } catch (Ports.Refused r) {
+                fail(row, o, w, "The exchange couldn't carry out this deal.");
+                return;
+            }
         }
         o.attempts = new ArrayList<>();
         for (JsonNode a : e.path("attempts")) o.attempts.add(new Attempt(a.path("partnerId").asLong(), a.path("responseCode").asText()));

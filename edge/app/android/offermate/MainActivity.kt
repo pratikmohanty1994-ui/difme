@@ -1,7 +1,8 @@
 // OfferMate's Android shell (ADR-042, ADR-045), put into the generated Tauri project by scripts/offermate-android.mjs.
 // It gives the web UI what it cannot do by itself: Back, the size of the system bars and keyboard, product links shared
 // from other apps, and stores opened inside the app. A store's page gets no bridge to the app: only this class reads it
-// (reader.js), only on that store's own hosts, and what it read goes to the app as data.
+// (reader.js), only on that store's own hosts, and what it read goes to the app as data. While a partner buys an order
+// they won, it reads the bank's page instead (otp.js), only to compare the amount and confirm the code they filled in.
 package __PACKAGE__
 
 import android.annotation.SuppressLint
@@ -32,6 +33,10 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import java.math.BigDecimal
+import java.text.NumberFormat
+import java.util.Locale
+import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 
@@ -126,20 +131,33 @@ class MainActivity : TauriActivity() {
 
     @JavascriptInterface fun openStore(url: String, name: String, hosts: String) {
       val names = hosts.split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
-      runOnUiThread { if (onHosts(Uri.parse(url), names)) openStorePage(url, name, names) }
+      runOnUiThread { if (onHosts(Uri.parse(url), names)) openStorePage(url, name, names, null) }
+    }
+
+    /** A partner's order: what the bank's page has to show, and the line that says which card and code to use. */
+    @JavascriptInterface fun buyAt(url: String, name: String, hosts: String, order: String) {
+      val names = hosts.split(',').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+      val o = runCatching { JSONObject(order) }.getOrNull() ?: return
+      val minor = o.optLong("amountMinor", 0)
+      if (minor <= 0) return
+      runOnUiThread { if (onHosts(Uri.parse(url), names)) openStorePage(url, name, names, Order(minor, o.optString("hint"))) }
     }
   }
+
+  private class Order(val minor: Long, val hint: String)
+
+  private fun rupees(minor: Long): String = NumberFormat.getCurrencyInstance(Locale("en", "IN")).format(BigDecimal.valueOf(minor, 2))
 
   private fun onHosts(uri: Uri, hosts: List<String>): Boolean {
     val host = uri.host?.lowercase() ?: return false
     return uri.scheme == "https" && uri.userInfo == null && hosts.any { host == it || host.endsWith(".$it") }
   }
 
-  private fun openStorePage(url: String, name: String, hosts: List<String>) {
+  private fun openStorePage(url: String, name: String, hosts: List<String>, order: Order?) {
     closeStore()
     // a screen reader stays on the store, not on the app underneath it
     app?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-    store = StorePage(name, hosts).also {
+    store = StorePage(name, hosts, order).also {
       addContentView(it.view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
       ViewCompat.requestApplyInsets(findViewById(android.R.id.content))
       it.web.loadUrl(url)
@@ -153,11 +171,16 @@ class MainActivity : TauriActivity() {
     app?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
   }
 
-  /** A store's site under a bar that names where the shopper is, and over one that says what the agents can save there. */
+  /**
+   * A store's site under a bar that names where the shopper is, and over one that says what the agents can save there; or,
+   * for a partner's order, exactly what to pay.
+   */
   @SuppressLint("SetJavaScriptEnabled")
-  private inner class StorePage(name: String, private val hosts: List<String>) {
+  private inner class StorePage(name: String, private val hosts: List<String>, private val order: Order?) {
     private val reader = assets.open("reader.js").bufferedReader().use { it.readText() }
+    private val bank = assets.open("otp.js").bufferedReader().use { it.readText() }
     private var seen: String? = null
+    private var confirmed = false
     private var open = true
     private val where = label(13f, SOFT)
     private val title = label(15f, INK, bold = true)
@@ -223,13 +246,13 @@ class MainActivity : TauriActivity() {
     private val again = object : Runnable {
       override fun run() {
         if (!open) return
-        read()
+        if (order == null) read() else checkBank(order)
         view.postDelayed(this, READ_EVERY_MS)
       }
     }
 
     init {
-      say("Your agents are with you", "Open a product to see what they can save.")
+      idle()
       view.postDelayed(again, READ_EVERY_MS)
     }
 
@@ -257,7 +280,31 @@ class MainActivity : TauriActivity() {
       if (seen == null || JSONObject(seen!!).optString("url") == url) return
       seen = null
       buy.visibility = View.GONE
-      say("Your agents are with you", "Open a product to see what they can save.")
+      idle()
+    }
+
+    private fun idle() {
+      if (order == null) say("Your agents are with you", "Open a product to see what they can save.")
+      else say("Pay exactly ${rupees(order.minor)}", order.hint)
+    }
+
+    /**
+     * On the bank's page (otp.js checks the host itself): warns when it asks for another amount, and confirms one complete
+     * code for this order. After that the partner confirms by themselves, so a code the bank refused is never sent again.
+     */
+    private fun checkBank(order: Order) {
+      val url = web.url ?: return
+      if (web.progress < 60 || !onHosts(Uri.parse(url), BANK_HOSTS)) return idle()
+      web.evaluateJavascript("$bank(${JSONArray(BANK_HOSTS)}, ${order.minor}, ${!confirmed})") { raw ->
+        val page = runCatching { JSONObject(JSONTokener(raw).nextValue() as String) }.getOrNull()
+        if (!open || page == null || !page.optBoolean("bank")) return@evaluateJavascript
+        if (page.optBoolean("confirmed")) confirmed = true
+        when (page.optString("amount")) {
+          "same" -> say("Your bank shows ${rupees(order.minor)}, as it should", "Enter the code your bank sent you.")
+          "other" -> say("Stop: check the amount", "It should be ${rupees(order.minor)}. This page shows something else.")
+          else -> say("Check that it says ${rupees(order.minor)}", "Then enter the code your bank sent you.")
+        }
+      }
     }
 
     private fun say(line: String, more: String) {
@@ -298,6 +345,8 @@ class MainActivity : TauriActivity() {
   private companion object {
     const val MAX_SHARED = 2_000
     const val READ_EVERY_MS = 1_200L
+    /** Indian banks' own domain (only RBI-regulated banks get one), and what the build adds (DIFME_OFFERMATE_OTP_HOSTS). */
+    val BANK_HOSTS = listOf("bank.in") + "__OTP_HOSTS__".split(',').filter { it.isNotEmpty() }
     val PAGE = Color.rgb(0xF8, 0xFA, 0xFC)
     val INK = Color.rgb(0x0F, 0x17, 0x2A)
     val SOFT = Color.rgb(0x58, 0x65, 0x79)

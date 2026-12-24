@@ -106,6 +106,7 @@ public final class Catalogue {
             if (s.name() == null || !WORDS.matcher(s.name()).matches()) p.add("store " + s.id() + ": a name");
             if (s.hosts() == null || s.hosts().isEmpty() || s.hosts().size() > 10) p.add("store " + s.id() + ": 1 to 10 hosts");
             else for (String h : s.hosts()) if (h == null || !HOST.matcher(h).matches() || !hosts.add(h)) p.add("store " + s.id() + ": host " + h + " is not a unique domain name");
+            if (s.ucp() != null && Boolean.TRUE.equals(s.phoneCheckout())) p.add("store " + s.id() + ": phoneCheckout is for stores without ucp");
             if (s.ucp() != null && !ucpEndpoint(s.ucp())) p.add("store " + s.id() + ": ucp is the store's UCP REST endpoint, an http(s) URL without query or fragment");
             Model.Affiliate a = s.affiliate();
             if (a != null && (a.network() == null || !STORE_ID.matcher(a.network()).matches() || a.publisherId() == null || !ID.matcher(a.publisherId()).matches()

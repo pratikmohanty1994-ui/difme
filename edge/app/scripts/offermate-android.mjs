@@ -22,10 +22,13 @@ function edit(file, pairs) {
 const activity = readdirSync(`${main}java`, { recursive: true }).map(String).filter((f) => f.endsWith("MainActivity.kt"));
 if (activity.length !== 1) throw new Error(`expected one MainActivity.kt, found ${activity.length}`);
 const pkg = /^package ([\w.]+)$/m.exec(readFileSync(`${main}java/${activity[0]}`, "utf8"))[1];
-writeFileSync(`${main}java/${activity[0]}`, readFileSync(`${own}MainActivity.kt`, "utf8").replace("__PACKAGE__", pkg));
+// the bank pages of a card payment that are not on a bank's own .bank.in address, comma-separated
+const otpHosts = (process.env.DIFME_OFFERMATE_OTP_HOSTS ?? "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean);
+for (const h of otpHosts) if (!/^([a-z0-9-]+\.)+[a-z]{2,}$/.test(h)) throw new Error(`DIFME_OFFERMATE_OTP_HOSTS: not a host name: ${h}`);
+writeFileSync(`${main}java/${activity[0]}`, readFileSync(`${own}MainActivity.kt`, "utf8").replace("__PACKAGE__", pkg).replace("__OTP_HOSTS__", otpHosts.join(",")));
 
 mkdirSync(`${main}assets`, { recursive: true });
-copyFileSync(`${own}reader.js`, `${main}assets/reader.js`);
+for (const js of ["reader.js", "otp.js"]) copyFileSync(`${own}${js}`, `${main}assets/${js}`);
 copyFileSync(`${own}offermate.pro`, `${project}offermate.pro`);
 
 edit(`${main}AndroidManifest.xml`, [

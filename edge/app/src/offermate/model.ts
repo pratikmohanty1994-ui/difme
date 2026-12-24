@@ -449,6 +449,29 @@ export interface Mandate {
   cardApproval?: { url: string; expiresAtMs: number };
 }
 
+/**
+ * An order the partner won at a store with no agent protocol whose checkout wants the cardholder: they buy it on their own
+ * phone, inside the time given, or the next partner is asked.
+ */
+export interface PartnerPurchase {
+  id: string;
+  state: "WAITING" | "STARTED";
+  name: string;
+  /** The store's name. */
+  store: string;
+  url?: string;
+  /** Exactly what to pay at the store. */
+  amountMinor: number;
+  couponCode?: string;
+  card?: CardRef;
+  expiresAtMs: number;
+  /** Where the store ships it: only once started. */
+  address?: { name: string; line: string; city: string; pincode: string; phone: string };
+}
+
+/** CARD: the bank declined; STORE: the price or stock changed there (costs nothing); OTHER: the partner won't. */
+export type DeclineReason = "CARD" | "STORE" | "OTHER";
+
 /** What buying for others means for the partner and their card; accepted before each mandate. */
 export interface PartnerNotice {
   version: string;

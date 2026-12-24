@@ -335,6 +335,39 @@ describe("the sample service", () => {
     expect(now.status).toBe("REVOKED");
   });
 
+  it("has the partner buy one order on their own phone: address only once started, a lapse costs part of the deposit", async () => {
+    const start = async () => {
+      const c = clock();
+      const api = sampleApi({ now: c.now, signedIn: { name: "Ravi" }, interactive: true });
+      await api.enrolCard();
+      await api.enrolCard();
+      const hdfc = (await api.cards()).find((x) => x.bank === "HDFC Bank")!;
+      await api.kycResult((await api.startKyc()).requestId);
+      await api.createMandate({ cardRef: hdfc.ref, limitMinor: 3_00_000_00, maxPerOrderMinor: 25_000_00, minYieldPct: 2, validityDays: 7, noticeVersion: PARTNER_NOTICE.version });
+      await api.demo!.approve("sample:card-mandate");
+      for (let i = 0; i < 40 && !(await api.purchases()).length; i++) c.tick(AWARD_MS);
+      return { c, api, asked: (await api.purchases())[0], before: (await api.partner()).mandates[0] };
+    };
+    const { c, api, asked, before } = await start();
+    expect(asked).toMatchObject({ state: "WAITING", card: { bank: "HDFC Bank" } });
+    expect(asked.address).toBeUndefined();
+    await expect(api.purchasePlaced(asked.id, "OD-1")).rejects.toMatchObject({ status: 409 });
+    expect((await api.startPurchase(asked.id)).address?.pincode).toBe("100001");
+    await expect(api.purchasePlaced(asked.id, "<b>")).rejects.toMatchObject({ status: 422 });
+    expect(await api.purchasePlaced(asked.id, "OD-1")).toEqual([]);
+    expect((await api.partner()).mandates[0].awards).toBe(before.awards + 1);
+    await expect(api.startPurchase(asked.id)).rejects.toMatchObject({ status: 409 });
+    c.tick(AWARD_MS);
+
+    const store = await start();
+    await store.api.declinePurchase(store.asked.id, "STORE");
+    expect((await store.api.partner()).mandates[0].depositMinor).toBe(store.before.depositMinor);
+    const late = await start();
+    late.c.tick(31 * 60_000);
+    expect(await late.api.purchases()).toEqual([]);
+    expect((await late.api.partner()).mandates[0].depositMinor).toBe(late.before.depositMinor - Math.round(late.asked.amountMinor * 0.005));
+  });
+
   it("checks a rules table against a sample order, first match wins", async () => {
     const api = sampleApi({ signedIn: { name: "Ravi" } });
     const table: CustomTable = {
