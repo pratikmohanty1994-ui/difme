@@ -30,6 +30,9 @@ while :; do
     if [ $(( $(date +%s)-firstfail )) -gt 180 ]; then
       echo "SYNC FAILURE $P"; echo "$bad"
       kubectl -n argocd get applications -o jsonpath='{range .items[?(@.status.operationState.phase=="Failed")]}{.metadata.name}: {.status.operationState.message}{"\n"}{end}' | cut -c1-400
+      # which resources were refused, and why (the message above names none)
+      kubectl -n argocd get applications -o json | jq -r '.items[] | select(.status.operationState.phase=="Failed") | .metadata.name as $a
+        | .status.operationState.syncResult.resources[]? | select(.status=="SyncFailed" or .hookPhase=="Failed") | "  \($a): \(.kind) \(.namespace)/\(.name): \(.message)"' | cut -c1-400
       break
     fi
   else firstfail=0; fi
@@ -160,7 +163,7 @@ fi
 if [ "$rc" -eq 0 ] && kubectl -n core-platform get configmap exchange-evidence >/dev/null 2>&1; then
   echo "== evidence signers"
   # port-forward, not the API server's service proxy: exchange-svc's pods admit its API port only from the waypoint
-  # (exchange-identity.yaml), and the API server is outside the mesh
+  # (istio-config/exchange-identity.yaml), and the API server is outside the mesh
   kubectl -n core-platform port-forward svc/exchange-svc 18388:8089 >/dev/null 2>&1 & evpf=$!
   sleep 3
   curl -s --max-time 10 http://127.0.0.1:18388/v1/exchange/keys 2>/dev/null \

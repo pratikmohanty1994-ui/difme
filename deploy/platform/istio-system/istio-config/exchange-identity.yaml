@@ -3,9 +3,11 @@
 # waypoint, which sets that header from the mTLS peer; ztunnel on the pods admits the API port only from the waypoint
 # (and metrics from observability), so no direct caller can send a forged header. The other ports (gRPC, FIX, the
 # matching cluster) carry no such header and stay as they were.
+# It lives with the mesh, not with core-services: `core` comes up before `security` installs Istio, and one resource of
+# an unknown kind makes Argo CD refuse the whole application (cluster run 51499211477).
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
-metadata: { name: exchange-svc-pods }
+metadata: { name: exchange-svc-pods, namespace: core-platform }
 spec:
   selector: { matchLabels: { app: exchange-svc } }
   action: ALLOW

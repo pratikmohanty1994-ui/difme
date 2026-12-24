@@ -112,8 +112,26 @@ def render() -> dict[pathlib.Path, str]:
     return out
 
 
+# Profiles that come up before (or without) `security`, which installs Istio.
+NO_MESH = {"base", "core", "streaming", "observability"}
+
+
+def unknown_kinds() -> list[str]:
+    """Mesh resources in an application whose profile does not have the mesh yet: Argo CD then refuses all of it."""
+    catalog = yaml.safe_load((ROOT / "deploy/argocd/catalog.yaml").read_text(encoding="utf-8"))["components"]
+    return [
+        f"{f.relative_to(ROOT)}: Istio resource in profile {c['profile']}, which comes up without Istio (move it to istio-config)"
+        for c in catalog if c["kind"] == "path" and c["profile"] in NO_MESH
+        for f in sorted((ROOT / f"deploy/platform/{c['ns']}/{c['name']}").rglob("*.yaml"))
+        if re.search(r"^apiVersion: \S*istio\.io/", f.read_text(encoding="utf-8"), re.M)
+    ]
+
+
 def main() -> int:
     files = render()
+    if wrong := unknown_kinds():
+        print("\n".join(wrong))
+        return 1
     if "--check" in sys.argv:
         stale = [p for p, body in files.items() if not p.exists() or p.read_text(encoding="utf-8") != body]
         for p in stale:

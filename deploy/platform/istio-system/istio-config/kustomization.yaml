@@ -1,1 +1,1 @@
-resources: [mtls.yaml, waypoints.yaml, traffic.yaml, egress.yaml, telemetry.yaml, allow-ambient-probes.yaml]
+resources: [mtls.yaml, waypoints.yaml, traffic.yaml, egress.yaml, telemetry.yaml, allow-ambient-probes.yaml, exchange-identity.yaml]
