@@ -102,7 +102,7 @@ These are additions to the PDF requested by the owner.
 | formio database | **FerretDB 2.7** on **PostgreSQL + DocumentDB extension** | Apache-2.0 / PostgreSQL / MIT | MongoDB Community is SSPL (not OSI). FerretDB speaks the MongoDB wire protocol. formio's own test suite runs against it in CI to catch gaps. |
 | Business processes, human tasks, business rules | **Fluxnova 3.1.1** (FINOS fork of the Camunda 7 CE engine): BPMN 2.0, DMN, CMMN 1.1 | Apache-2.0 | CMMN is deprecated upstream and kept for backward compatibility only. Persistence is on PostgreSQL (officially supported). |
 | Responsibility split (owner design) | **Fluxnova** owns business configuration and rules as DMN (limits, thresholds, eligibility, routing), **form-field constraints and dependencies** (required/visible/allowed values/ranges, cross-field rules) and human-centric BPMN. **Temporal** owns all orchestration between processes and services. Technical config and kill switches stay in flagd and GitOps. | — | Each formio form's metadata pins `decisionKey` + `decisionVersion`. A `form-rules` endpoint evaluates the DMN (debounced, cached by input hash) while the user types, and the same DMN is re-evaluated authoritatively on submit. |
-| Temporal vs Fluxnova | **Both, split by purpose.** Temporal runs system sagas (payments, transfers; TLA+-verified). Fluxnova runs business processes: approvals, KYC/onboarding, disputes, and DMN rules editable by operations. | — | A Fluxnova external-task worker (`services/process/temporal-bridge`) can start Temporal workflows. |
+| Temporal vs Fluxnova | **Both, split by purpose.** Temporal runs system sagas (payments, transfers; TLA+-verified). Fluxnova runs business processes: approvals, KYC/onboarding, disputes, and DMN rules editable by operations. | — | A Fluxnova external-task worker (`TemporalBridgeWorker` in `process-gateway`) can start Temporal workflows. |
 | Process UI | **Process Studio** back-office micro-frontend: in-browser BPMN/DMN modelling with the **Apache KIE standalone editors**, a Fluxnova properties panel (assignee, formKey, decisionRef, external-task topic), deploy to engine, task inbox rendering formio forms, process monitoring. Fluxnova Cockpit/Tasklist/Admin are deployed for operations. | Apache-2.0 | bpmn-js/dmn-js were rejected because their licence requires a visible watermark (rule: open source with no limitations). |
 
 ## ADR-009 — Rule: open source and free with no limitations (owner, 2026-11-17)
@@ -274,8 +274,7 @@ now has a connect and a request timeout (process-gateway `Deployer`, saga-orches
 calls, the hsm's OpenBao calls, pos-sim); the Go clients already had them. Calls made from Temporal activities rely on
 Temporal's bounded retries with backoff rather than a circuit breaker.
 
-**Still to do:**
-- The cluster run of the fraud-cep part of `ci/dlq-check.py`.
+The cluster run of both parts of `ci/dlq-check.py` passed on 2026-12-24 (run 51623725928).
 
 ## ADR-018 — DIFME product scope and DiscountAI integration choices (owner-approved 2026-11-18)
 Source documents: DIFME PRD/FRD v1.0 and DiscountAI E2E Architecture v4.1. The financial platform built so far is the substrate.
@@ -376,7 +375,7 @@ Source documents: DIFME PRD/FRD v1.0 and DiscountAI E2E Architecture v4.1. The f
 - **Unchanged:** YugabyteDB remains the system of record for payments, the outbox and idempotency. One extra small instance (limit 768 Mi) serves every component that needs plain PostgreSQL semantics.
 - **Amendment (owner-approved 2026-11-18):** RisingWave's meta store moves here as well. Its sea-orm migrations
   fail on YugabyteDB: DDL is slow, the init migration is re-applied after being recorded, and the process crashes.
-  Apicurio initialises cleanly on YugabyteDB and stays there. In the same decision, SeaweedFS (S3) moves from the
+  Apicurio stayed on YugabyteDB at first; it now has its own database here too. In the same decision, SeaweedFS (S3) moves from the
   lakehouse profile into streaming, because Flink checkpoints and the RisingWave state store need it.
 - **Amendment (owner-approved 2026-11-20):** Harbor's database moves here from YugabyteDB. Harbor supports PostgreSQL
   only, and its first schema migration failed on YugabyteDB, leaving the migration "dirty" (cluster-verify). Role and
@@ -533,7 +532,7 @@ keys) serves as the issuer's card-number vault for part 3.
   refunds work on the token as well.
 - Lifecycle from the issuer (card replaced, blocked) updates or suspends its tokens.
 
-**3. Issuer card management — new service on DIFME's stack (`services/core/card-issuer`, Quarkus like the core).**
+**3. Issuer card management — new service on DIFME's stack (built in Go: `services/card-issuer`).**
 - Card products (BIN range, credit/debit, limits, validity, fees placeholder), cards linked to a Fineract account.
 - Issuance: card number generated in the product's BIN range with a Luhn check digit, stored in the issuer vault
   (the service keeps only the vault token and the masked number), expiry, CVV held as a keyed hash.
@@ -3025,8 +3024,7 @@ in the brief (028) is taken, so this is ADR-040.
 
    TLC: 2.6M distinct states, no error; all five mutants are caught.
 
-**Open.** Everything except the TLA+ invariants. This is built after Phase 1.4–1.7, as Workstream C in
-`docs/plan/delegation-platform.md`.
+**Open.** The cluster runs. C1 to C5 are built, as the next paragraphs and `adr-status.md` say.
 
 **C5, the permissions screen (2026-12-24).** The bank app's Mandates tab has "Connected apps": what an agent asks for in
 plain words, payments and service requests that wait for the customer, what is left under each permission, what happened,
@@ -3122,7 +3120,7 @@ Buy It For Me (FR-01); other packs are routed by the front door and shown as com
 run).
 
 **Amended 2026-12-24: buying inside a budget (human not present).** The owner: the shopper is not there to approve each
-request, so an agent that asks each time is not agentic. This is ADR-027's open and closed mandate, applied to OfferMate.
+request, so an agent that asks each time is not agentic. This is ADR-034's open and closed mandate, applied to OfferMate.
 1. **One approval.** The shopper signs one open mandate with the phone's key and approves one standing card mandate with
    the card's passkey. It fixes the most per order and per month, the least a purchase must save, the card, one delivery
    address and the end date (30, 90 or 180 days).
@@ -3263,8 +3261,8 @@ What public reports on shopping agents say, and what follows here:
 - A hold on a credential cannot be re-authorised by the exchange, which keeps no credential: that matters only for a partner
   whose store presents later than it authorises.
 - RBI's e-mandate rules limit debits without the cardholder (24-hour notice, ₹15,000); with
-  `PSP_RBI_EMANDATE=true` the PSP asks the cardholder instead. Networks may ask for a new authentication after seven days;
-  not built. The budget and waiting flows have not run on a cluster. A lawyer or licensed partner must confirm the model.
+  `PSP_RBI_EMANDATE=true` the PSP asks the cardholder instead. After seven days the
+  simulated network asks for a new authentication (decision 16). The budget and waiting flows have not run on a cluster. A lawyer or licensed partner must confirm the model.
 - A real store must confirm a return with a signed credit note, as it signs its invoice; no store is connected yet, so only
   the simulated one does. Nor is a courier's own tracking service connected: the operator checks the number by hand, and the partner's claim
   against the store or its bank is made outside the platform.
