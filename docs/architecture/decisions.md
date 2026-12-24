@@ -3,9 +3,20 @@
 Status of every ADR (built vs open): [adr-status.md](adr-status.md).
 
 **When two ADRs conflict, the newer one applies** (owner 2026-12-24): the higher number, or the later dated amendment. An
-ADR that replaces part of an older one says so. Newer ADRs that change older ones: 042 (buying inside a budget: the human
-approval of ADR-034 is given once, for the budget, and not per purchase inside it), 045 (OfferMate compares prices on
-the phone).
+ADR that replaces part of an older one says so. Newer ADRs that change older ones:
+
+| Newer | What it changes |
+|---|---|
+| 015 | 001 and 005: Kong, APISIX, FoundationDB, Cassandra, Spark and Gatekeeper are gone; Envoy Gateway, YugabyteDB, Iceberg, Flink and Kyverno do their work |
+| 019 | 001: Temporal, RisingWave, Harbor and Apicurio keep their data in the shared PostgreSQL, not YugabyteDB |
+| 021 | 015: Trino only, no StarRocks |
+| 022 | 001: the card-scheme simulator is built on moov-io/iso8583, not jPOS |
+| 026 | 024: card codes and token cryptograms come from the security module, not from keyed hashes |
+| 030 (6b), 031 | 030: a buying partner's agent holds its own PSP key and mandate; the exchange holds neither |
+| 032 | 018, 020: bids arrive over FIX or as resting bids, not over REST |
+| 035 | 008: the bank app draws its forms itself; the form server is for the back office |
+| 042 | 034: inside a budget the human approves once, not per purchase. 030: a store may ask for 3-D Secure on an agent's purchase, and the bank checks the mandate |
+| 045 | 042: OfferMate compares prices on the phone |
 
 DIFME follows Financial Platform Architecture v1.2. These records log every deviation from the PDF and the reason for it.
 
@@ -20,7 +31,7 @@ DIFME follows Financial Platform Architecture v1.2. These records log every devi
 | Streaming SQL views | Non-OSI licence | RisingWave | Apache-2.0 | Postgres-wire streaming SQL with incremental materialized views, Kafka source and sink. |
 | Event broker (Kafka API) | Non-OSI licence | Apache Kafka 4 (KRaft) via Strimzi | Apache-2.0 | No ZooKeeper. Tiered storage: see ADR-006. Wasm transforms → Kafka Streams / Flink. |
 | Settlements DB (serializable, multi-region) | Non-OSI licence | YugabyteDB 2.25 YSQL | Apache-2.0 | Serializable isolation, geo-partitioned tablespaces, Raft. Also the Temporal persistence backend. |
-| Audit log store | Non-OSI licence | Apache Cassandra 5 | Apache-2.0 | Append-only audit log, quorum writes, SAI indexes. |
+| Audit log store | Non-OSI licence | ~~Apache Cassandra 5~~ Iceberg archive (ADR-015) | Apache-2.0 | Append-only audit history with time travel. |
 
 ## ADR-002 — Non-existent or proprietary items
 | PDF item | Issue | Replacement |
@@ -77,8 +88,8 @@ The owner chose each of these when offered a newer free alternative to the PDF c
 | Java 21 | **Java 25 LTS** | Current LTS. Fixes virtual-thread pinning on `synchronized`, adds scoped values and compact object headers. |
 | React 18 / Svelte 4 / Angular 17 + Webpack 5 Module Federation | **React 19 / Svelte 5 / Angular 20 + Module Federation 2.0 on Rspack** | The old majors are out of support. MF 2.0 adds manifest-based remotes and type hints, and Rspack builds faster. |
 | Native Android shell + uniffi | **Tauri 2 mobile** (Vue 3 UI + Rust core; Kotlin plugins for HCE/NFC/KeyStore) | One Rust codebase shared with the hub, first-class Android and iOS. |
-| Iceberg catalog (unspecified) | **Apache Polaris** (Iceberg REST) | One catalog with RBAC and credential vending for Trino, Spark and Flink (StarRocks dropped, ADR-021). |
-| Kong + APISIX | **Kept as in the PDF** | Owner's choice: Kong external, APISIX back-office, both behind Envoy Gateway. |
+| Iceberg catalog (unspecified) | **Apache Polaris** (Iceberg REST) | One catalog with RBAC and credential vending for Trino and Flink (Spark dropped, ADR-015; StarRocks, ADR-021). |
+| Kong + APISIX | ~~Kept as in the PDF~~ **Envoy Gateway** (ADR-015) | One gateway instead of three. |
 
 **Amended 2026-12-24 (web application firewall).** The edge ran the OWASP rules at paranoia level 2 for every host. Tested
 with the deployed plugin release's own engine and rules, that refused ordinary requests: an apostrophe in a name or a
