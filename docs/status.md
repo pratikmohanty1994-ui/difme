@@ -20,7 +20,8 @@ Per-ADR detail: [architecture/adr-status.md](architecture/adr-status.md). Delega
 - **Exchange:** order book in the kernel, the Aeron cluster engine with SBE, and exchange endpoints (ADR-018/020).
 - **Delegation platform (ADR-034…039):** credentials and mandates (vc profile cluster run passed 2026-12-12), KYC and
   mutual funds, task market, verifier tiers 1–4, front door, and the bank app delegating to the market on the
-  customer's own device key (B7a–B7c). `ConfidentialEvalProvider` with the local simulated TEE.
+  customer's own device key (B7a–B7c). Outside agents offer and bid on tasks over MCP and A2A
+  (`market.difme.local`; cluster run open). `ConfidentialEvalProvider` with the local simulated TEE.
 - **OfferMate (ADR-042):** the FR-01 consumer app on the whole backend, green in CI; test-signed APK builds in CI. The demo app
   has five tabs, stores opened inside the app and live bank offers (ADR-045).
 - **Open finance (ADR-040):** the FAPI 2.0 gateway (C1), the simulated A2A rail (C3), rule D05 (C4), the confidential

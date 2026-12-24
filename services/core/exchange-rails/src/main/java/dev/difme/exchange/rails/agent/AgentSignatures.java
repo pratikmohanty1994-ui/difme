@@ -55,10 +55,10 @@ public final class AgentSignatures {
         public AgentKey(String agentId, byte[] ed25519) { this(agentId, ed25519, "ACTIVE"); }
     }
 
-    /** none: not an agent request; ok: verified (agentId, tag); otherwise refused with a code and reason. */
-    public record Result(boolean signed, boolean ok, String agentId, String tag, String code, String reason) {
-        static Result none() { return new Result(false, true, null, null, null, null); }
-        static Result refused(String code, String why) { return new Result(true, false, null, null, code, why); }
+    /** none: not an agent request; ok: verified (agentId, tag, the Ed25519 key that signed); otherwise refused with a code and reason. */
+    public record Result(boolean signed, boolean ok, String agentId, String tag, String code, String reason, byte[] key) {
+        static Result none() { return new Result(false, true, null, null, null, null, null); }
+        static Result refused(String code, String why) { return new Result(true, false, null, null, code, why, null); }
         /** 403 for an agent the registry paused or revoked, 401 for any other refusal. */
         public int httpStatus() { return PAUSED.equals(code) || REVOKED.equals(code) ? 403 : 401; }
     }
@@ -155,7 +155,7 @@ public final class AgentSignatures {
         if (status.equals("REVOKED")) return Result.refused(REVOKED, "agent " + key.get().agentId() + " is revoked in the registry");
         nonces.values().removeIf(exp -> exp <= nowS);
         if (nonces.putIfAbsent(keyId + "|" + nonce, expires) != null) return Result.refused(REPLAY, "nonce replayed");
-        return new Result(true, true, key.get().agentId(), tag, null, null);
+        return new Result(true, true, key.get().agentId(), tag, null, null, key.get().ed25519());
     }
 
     /** An Ed25519 public key from its 32 raw bytes (the JWK x). */

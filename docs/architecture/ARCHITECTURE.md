@@ -117,7 +117,9 @@ Agents bid, buy and check; only a person approves a payment, releases an address
 
 ### 3.5 Who is calling: identity in the mesh
 
-The task market and the front door take the caller's identity from the mesh, never from the request body.
+The task market and the front door take the caller's identity from the mesh, never from the request body. Agents from
+outside have no mesh identity: they reach the market only at `market.difme.local` (MCP and A2A), where each request must
+carry a signature by a registered agent, and act under a name no workload can have (ADR-036).
 
 ![Who is calling: identity in the mesh](diagrams/mesh-identity.png)
 
@@ -306,4 +308,4 @@ used. Where the original blueprint named a non-free component, the open replacem
 | Regulated flows: KYC paths, mutual funds (Phase 2) | built (ADR-035); RBI figures not yet checked against the text |
 | Task market, verifier, spec compiler (Phase 3) | built (ADR-036…038), including the bank app's delegation (§3.3) and `ConfidentialEvalProvider`; `ome` cluster run open |
 | OfferMate (ADR-042) | built: app, `offermate-svc`, partner side, test-signed APK; cluster run open |
-| Open finance agentic layer (Workstream C) | designed; TLA+ invariants pass; fraud rule D05 built |
+| Open finance agentic layer (Workstream C) | built (ADR-040): gateway, confidential runtime, simulated A2A rail, rule D05, customer screens; cluster run open |

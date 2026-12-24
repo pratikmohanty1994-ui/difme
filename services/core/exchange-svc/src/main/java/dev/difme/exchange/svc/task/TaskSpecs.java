@@ -72,6 +72,13 @@ final class TaskSpecs {
         return json(p[0]);
     }
 
+    /** The payload of a compact JWS, not verified: only to say early what is wrong with it. */
+    static Map<String, Object> payload(String jws) {
+        String[] p = jws == null ? new String[0] : jws.split("\\.", -1);
+        if (p.length != 3) throw new TaskMarket.Refused(422, "jws: a compact JWS");
+        return json(p[1]);
+    }
+
     static boolean verify(String alg, PublicKey key, byte[] input, byte[] sig) {
         try {
             Signature s;

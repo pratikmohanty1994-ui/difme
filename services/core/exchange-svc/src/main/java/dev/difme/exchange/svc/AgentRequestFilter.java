@@ -33,6 +33,8 @@ import org.jboss.logging.Logger;
 @Provider
 public class AgentRequestFilter implements ContainerRequestFilter {
     private static final Logger LOG = Logger.getLogger(AgentRequestFilter.class);
+    /** Request properties of a verified request: the agent's id, and the Ed25519 key (32 bytes) that signed it. */
+    public static final String AGENT = "difme.agent", KEY = "difme.agent.key";
     private static final ObjectMapper JSON = new ObjectMapper();
 
     @ConfigProperty(name = "difme.agents.key-directory", defaultValue = "http://scheme-sim.card-network.svc:8080/.well-known/http-message-signatures-directory")
@@ -92,7 +94,8 @@ public class AgentRequestFilter implements ContainerRequestFilter {
             ctx.abortWith(Response.status(res.httpStatus()).entity(Map.of("error", Map.of("code", res.code(), "message", res.reason()))).build());
             return;
         }
-        ctx.setProperty("difme.agent", res.agentId());
+        ctx.setProperty(AGENT, res.agentId());
+        ctx.setProperty(KEY, res.key());
         LOG.infof("agent request verified: %s %s by %s (%s)", ctx.getMethod(), u.getRawPath(), res.agentId(), res.tag());
     }
 }

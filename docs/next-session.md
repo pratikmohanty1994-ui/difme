@@ -1,4 +1,4 @@
-# Next session: start here (updated 2026-12-13)
+# Next session: start here (updated 2026-12-24)
 
 ## Where things stand (2026-12-13)
 - **OfferMate (ADR-042) is built and green in CI** (272f7bdf onward): front end, `offermate-svc`, partner side, edge
@@ -34,10 +34,9 @@
    Earlier text: bank app Ask wired to the front door (`spec-compiler`, now deployed in core-platform: admit the bank app's
    caller in `spec-compiler-callers`), task status, bids, receipts; `ome` profile run with `ci/ome-check.py`;
    `SMT_MODEL_KERNEL_DIGEST` from the verifier's Describe RPC.
-3. **ADR-040:** C1 `open-finance-gw` (FAPI 2.0: PAR, PKCE, DPoP, RAR, grant management, RFC 9421), C2
-   `aa-confidential-svc` (ReBIT text first), C3 `A2AMandateRail` + `scheme-sim/internal/upisim` (every message
-   `simulated: true`) and then D05's image, deployment and network-map entry, C5 `PermissionsView.vue`, C6
-   `openfinance` profile and check.
+3. **ADR-040:** C1–C6 built (2026-12-24). Left: the cluster run of `openfinance`, the conformance suite against the
+   gateway, an edge route for institutions to the confidential runtime.
+   **ADR-036 intake** built (2026-12-24): MCP and A2A at `market.difme.local`; its cluster check is in `openfinance`.
 4. **D:** `ConfidentialEvalProvider` SPI done (e5cbadff, verifier CI green); k6 p99 ≤ 400 ms on task settle is in B7d.
 5. **A2–A7** cluster run of the vc profile with the bank app flows.
 6. ADR-011 (bulk benchmark), 017 (fraud-cep DLQ, streaming), 018 (engine-check), 020

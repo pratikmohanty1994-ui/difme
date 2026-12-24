@@ -1,1 +1,1 @@
-resources: [gateway.yaml, routes.yaml, waf.yaml, security.yaml, certs.yaml, offermate.yaml]
+resources: [gateway.yaml, routes.yaml, waf.yaml, security.yaml, certs.yaml, offermate.yaml, market.yaml]

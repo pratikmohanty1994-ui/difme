@@ -1,0 +1,41 @@
+# market.difme.local: the task market's door for outside agents (ADR-036 §4). MCP and A2A on their exact paths, and the
+# agent card; nothing else of exchange-svc is published here. Anything that is about a task needs a request signed by a
+# registered agent (RFC 9421, checked in exchange-svc), so the Host reaches it unchanged: the signature covers it.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: task-market, namespace: ingress-system }
+spec:
+  parentRefs: [{ name: difme-edge, sectionName: https }]
+  hostnames: [market.difme.local]
+  rules:
+    - matches:
+        - { path: { type: Exact, value: /mcp }, method: POST }
+        - { path: { type: Exact, value: /a2a/v1 }, method: POST }
+      filters:
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - { name: Strict-Transport-Security, value: "max-age=31536000; includeSubDomains" }
+              - { name: X-Content-Type-Options, value: nosniff }
+              - { name: Cache-Control, value: no-store }
+      backendRefs: [{ name: exchange-svc, namespace: core-platform, port: 8089 }]
+    - matches: [{ path: { type: Exact, value: /.well-known/agent-card.json }, method: GET }]   # cacheable, as the service says
+      filters:
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - { name: Strict-Transport-Security, value: "max-age=31536000; includeSubDomains" }
+              - { name: X-Content-Type-Options, value: nosniff }
+      backendRefs: [{ name: exchange-svc, namespace: core-platform, port: 8089 }]
+---
+# Its own allowance, well below the edge's: the exchange behind it also runs the bank's and the packs' auctions.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata: { name: task-market-limits, namespace: ingress-system }
+spec:
+  targetRefs: [{ group: gateway.networking.k8s.io, kind: HTTPRoute, name: task-market }]
+  rateLimit:
+    type: Local
+    local: { rules: [{ limit: { requests: 50, unit: Second } }] }
+  timeout: { http: { requestTimeout: 15s } }
+  circuitBreaker: { maxConnections: 128, maxPendingRequests: 64, maxParallelRequests: 128 }

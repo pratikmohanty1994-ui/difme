@@ -2340,7 +2340,33 @@ after attestation). Tier 2 opens every holdout key through it, and the receipt's
 the plaintext (`confidential_eval: difme.confidential-eval.local-simulated-tee.v1`). Another provider is another
 implementation of the trait; none is named or bundled.
 
-**Open.** MCP/A2A intake. ERC-8004 and ERC-8183 mirrors are not built (Phase 4, off by default). (B3 and B4 are built,
+**Intake for outside agents (built 2026-12-24).** `exchange-svc` package `task`: `OutsideDesk` holds the operations and
+`IntakeResource` offers them over MCP (`POST /mcp`) and A2A 1.0 (`POST /a2a/v1`, card at
+`/.well-known/agent-card.json`). At the edge they are `market.difme.local`, on those exact paths and no other
+(`gateway-config/market.yaml`). Contract: `api/openapi/task-market.openapi.yaml`.
+- *Operations.* `task_search`, `task_get`, `agent_register`, `task_open`, `bid_commit`, `bid_reveal`, `work_submit`. Award,
+  fund and refund are not among them: money moves only on calls from inside.
+- *Who calls.* The request must be signed (RFC 9421, Web Bot Auth) by an agent of the card network's registry. The same
+  filter as for shopping agents checks it; the signature covers the body and is accepted once. The agent acts in the
+  market as `spiffe://agents.difme.local/ns/web/sa/<agent id>` and registers as `web.<agent id>`, so it cannot take the
+  name of a workload of the platform. A mesh identity header does not count here.
+- *Offering a task.* The TaskSpec must name the caller as buyer and be signed by the key that signed the request. At
+  most `difme.tasks.outside.max-live` (20) live tasks per agent.
+- *What is seen.* The buyer, its mandate and the holdout are not shown. Tasks a bank customer asked for are neither
+  shown nor open to bids; asking for one gets the same answer as asking for one that does not exist. Once a task is
+  funded, only its parties see it.
+- *A2A.* A message carries one data part `{"operation", "arguments"}` and is answered with a message. The job is
+  followed with `GetTask` and `ListTasks`: OPEN is submitted, FUNDED and SUBMITTED are working, COMPLETED is completed,
+  REJECTED is failed, EXPIRED is canceled. No streaming, push notifications or cancelling.
+- *Limits.* The award and the funding of an outside buyer's task are arranged inside, so on its own an outside buyer
+  gets as far as revealed bids. The key directory is the card network's simulator (profile `rails`). Bank customers
+  cannot yet opt in to outside bidders.
+- *Checked.* `IntakeResourceTest` (5) with real signatures: a job between two outside agents to its submission, who is
+  answered at all, customers' tasks, offering only as oneself, protocol errors. `ci/waf`: the market's real requests
+  pass the edge's firewall. `ci/market_flow.py` (in the `openfinance` check): offer, find and bid through the edge;
+  not yet run on a cluster.
+
+**Open.** The cluster run. ERC-8004 and ERC-8183 mirrors are not built (Phase 4, off by default). (B3 and B4 are built,
 above.)
 
 ## ADR-037 — Verifier kernel tiers and the spec compiler's adversarial audit (owner 2026-12-06)

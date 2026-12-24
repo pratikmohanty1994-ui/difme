@@ -115,13 +115,19 @@ public final class TaskMarket {
     public record View(String taskId, State state, String specDigest, String provider, long maxFeeMinor, long collateralBondMinor,
                        long paidMinor, long refundedMinor, long slashedMinor, long expiresAt, String receiptId, List<String> hookVetoes) {}
 
+    /**
+     * A task as one party sees it listed: {@code bids} is how many were committed, {@code bid} the party's own (or null).
+     * {@code changedAtMs}: when the state last changed.
+     */
+    public record Entry(View view, String buyer, long bidsCloseAtMs, String awarded, int bids, Bid bid, long changedAtMs) {}
+
     public record Bid(String provider, String commitment, Long feeMinor, Long bondMinor) {}
 
     /** A task's whole state (StateStore), read back at start. */
     public record Snapshot(String taskId, Map<String, Object> spec, String specDigest, long openedAtMs, long bidsCloseAtMs, State state,
                            List<Bid> bids, String awarded, String provider, String artifactDigest, String nonce, long paidMinor,
                            long refundedMinor, long slashedMinor, String receiptId, List<String> hookVetoes, String artifactUri,
-                           String challenge, String verificationId) {}
+                           String challenge, String verificationId, Long changedAtMs) {}
 
     private static final class Task {
         final String id;
@@ -134,7 +140,7 @@ public final class TaskMarket {
         String awarded, provider, artifact, artifactUri, nonce, receiptId;
         /** The verifier's challenge nonce (base64url) for the current run, and that run's verification id. */
         String challenge, verification;
-        long paid, refunded, slashed;
+        long paid, refunded, slashed, changedAtMs;
         final List<String> vetoes = new ArrayList<>();
 
         @SuppressWarnings("unchecked")
@@ -151,6 +157,7 @@ public final class TaskMarket {
             this.expiresAt = ((Number) spec.get("expires_at")).longValue();
             this.hooks = spec.get("hooks") instanceof List<?> l ? (List<String>) l : List.of();
             this.openedAtMs = openedAtMs;
+            this.changedAtMs = openedAtMs;
             this.bidsCloseAtMs = bidsCloseAtMs;
         }
 
@@ -526,6 +533,19 @@ public final class TaskMarket {
 
     public View view(String id) { return view(task(id)); }
 
+    /** A task as {@code party} (a SPIFFE ID) sees it. */
+    public Entry entry(String id, String party) { return entry(task(id), party); }
+
+    /** Every task as {@code party} sees it, each read under its own lock. */
+    public List<Entry> entries(String party) { return tasks.values().stream().map(t -> entry(t, party)).toList(); }
+
+    private Entry entry(Task t, String party) {
+        synchronized (t) {
+            int i = indexOf(t, party);
+            return new Entry(view(t), t.buyer, t.bidsCloseAtMs, t.awarded, t.bids.size(), i < 0 ? null : t.bids.get(i), t.changedAtMs);
+        }
+    }
+
     public Map<String, Object> spec(String id) { return task(id).spec; }
 
     public void restore(Snapshot s) {
@@ -543,6 +563,7 @@ public final class TaskMarket {
         t.refunded = s.refundedMinor();
         t.slashed = s.slashedMinor();
         t.receiptId = s.receiptId();
+        if (s.changedAtMs() != null) t.changedAtMs = s.changedAtMs();   // absent in tasks stored before 2026-12-24
         if (s.hookVetoes() != null) t.vetoes.addAll(s.hookVetoes());
         tasks.put(t.id, t);
         if (t.nonce != null) nonces.add(t.mandate + "|" + t.nonce);
@@ -566,6 +587,7 @@ public final class TaskMarket {
     private void move(Task t, State to, String receiptId, String veto) {
         State from = t.state;
         t.state = to;
+        t.changedAtMs = clock.getAsLong();
         save(t);
         listener.transitioned(new Transition(t.id, from, to, t.buyer, t.provider, t.paid, t.slashed, receiptId, veto, clock.getAsLong()));
     }
@@ -573,7 +595,7 @@ public final class TaskMarket {
     private void save(Task t) {
         listener.saved(new Snapshot(t.id, t.spec, t.digest, t.openedAtMs, t.bidsCloseAtMs, t.state, List.copyOf(t.bids), t.awarded, t.provider,
                 t.artifact, t.nonce, t.paid, t.refunded, t.slashed, t.receiptId, List.copyOf(t.vetoes), t.artifactUri, t.challenge,
-                t.verification));
+                t.verification, t.changedAtMs));
     }
 
     private View view(Task t) {
