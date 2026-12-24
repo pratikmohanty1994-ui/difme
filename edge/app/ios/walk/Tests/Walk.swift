@@ -44,8 +44,13 @@ final class Walk: XCTestCase {
         continueAfterFailure = false
         app.launch()
         find("Continue with mobile", seconds: 120)
+        sleep(10)
         snap("welcome")
-        tap("Continue with mobile")
+        // the simulator can take some seconds to paint a page that already answers to VoiceOver; a tap before that is lost
+        for _ in 1...6 where !app.webViews.textFields.firstMatch.exists {
+            tap("Continue with mobile")
+            _ = app.webViews.textFields.firstMatch.waitForExistence(timeout: 8)
+        }
         write("9876543210")
         snap("phone")
         tap("Send code")
