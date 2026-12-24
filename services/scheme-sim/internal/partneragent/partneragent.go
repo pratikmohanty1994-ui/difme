@@ -1,7 +1,7 @@
 // Package partneragent is the buying partner's agent (consumer domain, ADR-030 6b / ADR-031), hosted inside DIFME for
 // closed loop: each buying partner gets its own agent identity at the agent PSP, its own autonomous mandate (a list of
 // merchants, one limit, no address), and its own API key, sealed by the security module (key partner-agent-vault,
-// associated data = the partner) and opened only for the call that needs it: the key is never on disk, in an
+// associated data = the partner) and opened only for the call that needs it: outside the module the key exists only sealed, never in an
 // environment variable, in a Secret, or in OME.
 //
 // OME (exchange-svc) asks it for one credential per awarded purchase (POST /v1/partners/{id}/credentials) and charges
@@ -17,7 +17,6 @@ import (
 	"io"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -57,12 +56,11 @@ type Service struct {
 	PSP   string // agent PSP base URL
 	Vault Vault
 	HTTP  *http.Client
-	mu    sync.Mutex
-	ag    map[string]*Agent
+	reg   Registry
 }
 
-func New(psp string, v Vault) *Service {
-	return &Service{PSP: strings.TrimSuffix(psp, "/"), Vault: v, HTTP: &http.Client{Timeout: 20 * time.Second}, ag: map[string]*Agent{}}
+func New(psp string, v Vault, r Registry) *Service {
+	return &Service{PSP: strings.TrimSuffix(psp, "/"), Vault: v, HTTP: &http.Client{Timeout: 20 * time.Second}, reg: r}
 }
 
 func (s *Service) call(method, path, key string, in any, out any) error {
@@ -99,18 +97,22 @@ func (s *Service) call(method, path, key string, in any, out any) error {
 }
 
 // Enrol registers the partner's own agent at the agent PSP (once); the API key is sealed at once. onboarding is the
-// PSP's onboarding credential, given by whoever onboards the partner for this call only (never kept here).
+// PSP's onboarding credential, given by whoever onboards the partner for this call only (never kept here). An agent the
+// PSP no longer knows is replaced, its mandate gone with it.
 func (s *Service) Enrol(partnerID, name, onboarding string) (*Agent, error) {
 	if partnerID == "" || strings.ContainsAny(partnerID, "/ ") {
 		return nil, fmt.Errorf("%w: partner id", ErrInput)
 	}
-	s.mu.Lock()
-	if a, ok := s.ag[partnerID]; ok {
-		cp := *a
-		s.mu.Unlock()
-		return &cp, nil
+	old := ""
+	switch a, key, err := s.agent(partnerID); {
+	case errors.Is(err, ErrNotFound):
+	case err != nil:
+		return nil, err
+	case !s.forgotten(a, key):
+		return a, nil
+	default:
+		old = a.AgentID
 	}
-	s.mu.Unlock()
 	if name == "" {
 		name = "Buying partner " + partnerID + " agent"
 	}
@@ -126,47 +128,33 @@ func (s *Service) Enrol(partnerID, name, onboarding string) (*Agent, error) {
 	if err != nil {
 		return nil, fmt.Errorf("seal the agent key: %w", err)
 	}
-	a := &Agent{PartnerID: partnerID, AgentID: out.AgentID, Name: name, sealedKey: sealed}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if prev, ok := s.ag[partnerID]; ok { // a concurrent enrolment won
-		cp := *prev
-		return &cp, nil
+	return s.reg.Enrol(&Agent{PartnerID: partnerID, AgentID: out.AgentID, Name: name, sealedKey: sealed}, old)
+}
+
+// forgotten says whether the PSP refuses the agent's key: any other answer, or none, keeps the agent.
+func (s *Service) forgotten(a *Agent, key string) bool {
+	id := a.MandateID
+	if id == "" {
+		id = "none"
 	}
-	s.ag[partnerID] = a
-	cp := *a
-	return &cp, nil
+	var pe *PSPError
+	return errors.As(s.call("GET", "/v1/mandates/"+id, key, nil, nil), &pe) && pe.Status == http.StatusUnauthorized
 }
 
 func (s *Service) agent(partnerID string) (*Agent, string, error) {
-	s.mu.Lock()
-	a, ok := s.ag[partnerID]
-	var cp Agent
-	if ok {
-		cp = *a
+	a, err := s.reg.Get(partnerID)
+	if err != nil {
+		return nil, "", err
 	}
-	s.mu.Unlock()
-	if !ok {
-		return nil, "", ErrNotFound
-	}
-	k, err := s.Vault.Open(partnerID, cp.sealedKey)
+	k, err := s.Vault.Open(partnerID, a.sealedKey)
 	if err != nil {
 		return nil, "", fmt.Errorf("open the agent key: %w", err)
 	}
-	return &cp, string(k), nil
+	return a, string(k), nil
 }
 
 // Agent is the partner's agent (no key).
-func (s *Service) Agent(partnerID string) (*Agent, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	a, ok := s.ag[partnerID]
-	if !ok {
-		return nil, ErrNotFound
-	}
-	cp := *a
-	return &cp, nil
-}
+func (s *Service) Agent(partnerID string) (*Agent, error) { return s.reg.Get(partnerID) }
 
 // MandateRequest is what the partner's agent asks the PSP for: autonomous (the agent buys unattended for shoppers'
 // orders), at these merchants, up to this limit; no delivery address (each order brings the shopper's).
@@ -199,11 +187,10 @@ func (s *Service) RequestMandate(partnerID string, q MandateRequest) (map[string
 		return nil, err
 	}
 	id, _ := m["mandateId"].(string)
-	s.mu.Lock()
-	if x, ok := s.ag[a.PartnerID]; ok {
-		x.MandateID, x.CardholderID, x.CardRef = id, q.CardholderID, q.CardRef
+	a.MandateID, a.CardholderID, a.CardRef = id, q.CardholderID, q.CardRef
+	if err := s.reg.Mandate(a); err != nil {
+		return nil, fmt.Errorf("keep the mandate: %w", err)
 	}
-	s.mu.Unlock()
 	return m, nil
 }
 

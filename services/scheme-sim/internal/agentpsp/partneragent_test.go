@@ -32,7 +32,7 @@ func TestPartnerAgents(t *testing.T) {
 		Notify: (&pushes{}).notify, AllowUnsignedCredentials: true})
 	psp := httptest.NewServer(p.Handler())
 	defer psp.Close()
-	pa := partneragent.New(psp.URL, partneragent.NewLocalVault())
+	pa := partneragent.New(psp.URL, partneragent.NewLocalVault(), partneragent.NewMemoryRegistry())
 	srv := httptest.NewServer(pa.Handler("partner-app"))
 	defer srv.Close()
 	call := func(method, path, tok string, in any) (int, map[string]any, string) {

@@ -3064,7 +3064,9 @@ What public reports on shopping agents say, and what follows here:
   not built. The budget and waiting flows have not run on a cluster. A lawyer or licensed partner must confirm the model.
 - A shopper cannot yet start a return in the app. A price is watched in the operator's catalogue, not at the store itself.
 - The partner's 5 % deposit is recorded and checked by the exchange, not held in escrow.
-- The partner agents' registry is in memory (scheme-sim `partneragent`); a restart forgets registrations.
+- The partner agents are kept in the database `partneragent` (2026-12-24), their keys only as their security module sealed
+  them. The agent PSP is a simulator and forgets at a restart; a partner that enrols again then gets a new agent and
+  approves a new mandate.
 - A buyer whose request finds no partner mandate (`no_mandate`) falls back to the exchange's simulated partner.
 - Sign-in is email and password, with a passkey offered; the SMS one-time code of the reference app is not built, and
   the realm gives no phone claim, so the courier phone is entered with the address.
