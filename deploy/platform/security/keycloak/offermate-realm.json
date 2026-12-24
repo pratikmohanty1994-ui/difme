@@ -28,7 +28,7 @@
     {
       "clientId": "offermate",
       "name": "OfferMate app",
-      "description": "The OfferMate app (edge/app, tauri.offermate.conf.json): authorization code + PKCE S256 in the system browser (loopback redirect, RFC 8252; the app link on Android); no password grant. The token stays in the app's Rust side; the edge copies its subject into X-Difme-Customer.",
+      "description": "The OfferMate app (edge/app, tauri.offermate.conf.json): authorization code + PKCE S256 in the system browser (loopback redirect, RFC 8252; the app link on Android); no password grant. The token stays in the app's Rust side.",
       "enabled": true,
       "publicClient": true,
       "standardFlowEnabled": true,
