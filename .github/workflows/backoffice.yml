@@ -19,10 +19,14 @@ jobs:
       - working-directory: backoffice
         run: pnpm install --frozen-lockfile
       - working-directory: backoffice
-        run: pnpm turbo run build
+        run: pnpm turbo run build typecheck test
       - name: Bundle budget (hard gate)
         working-directory: backoffice
         run: pnpm bundle-budget
+      # ADR-014: the built shell with every part, opened in the runner's Chrome as each team
+      - name: Browser tests (hard gate)
+        working-directory: backoffice
+        run: CHROMIUM=$(command -v google-chrome) pnpm e2e
       - name: Storybook builds
         working-directory: backoffice
         run: pnpm --filter @difme/ui build-storybook

@@ -1,4 +1,4 @@
-import { Suspense, useMemo, useState, useSyncExternalStore } from "react";
+import { Component, Suspense, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { OpenFeature } from "@openfeature/web-sdk";
 import { logout, session } from "@difme/auth";
 import { Button } from "@difme/ui";
@@ -6,6 +6,15 @@ import { ElementRemote, MountRemote, reactRemote, type RemoteSpec, type ShellCon
 
 function useSession() {
   return useSyncExternalStore(session.subscribe, session.getState);
+}
+
+/** A part that fails takes only itself down: the menu and every other part keep working. */
+class Contained extends Component<{ label: string; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() {
+    return this.state.failed ? <p className="text-danger" role="alert">{this.props.label} could not be opened. Reload the page to try again.</p> : this.props.children;
+  }
 }
 
 function RemoteView({ spec }: { spec: RemoteSpec }) {
@@ -48,9 +57,11 @@ export function App({ config }: { config: ShellConfig }) {
       </nav>
       <main className="flex-1 overflow-auto p-6">
         {current ? (
-          <Suspense fallback={<p className="text-muted">Loading {current.label}…</p>}>
-            <RemoteView key={current.id} spec={current} />
-          </Suspense>
+          <Contained key={current.id} label={current.label}>
+            <Suspense fallback={<p className="text-muted">Loading {current.label}…</p>}>
+              <RemoteView spec={current} />
+            </Suspense>
+          </Contained>
         ) : (
           <p className="text-muted">No modules are enabled for your groups.</p>
         )}

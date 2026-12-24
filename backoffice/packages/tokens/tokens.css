@@ -21,5 +21,10 @@
     --difme-color-border: #d9e0ee;
     --difme-color-text: #121a2f;
     --difme-color-muted: #5b6886;
+    /* darker than on the dark theme: 4.5:1 as text on white and on their own tint */
+    --difme-color-accent: #1f5fd6;
+    --difme-color-ok: #12703f;
+    --difme-color-warn: #855600;
+    --difme-color-danger: #b3261e;
   }
 }

@@ -1,4 +1,4 @@
-import { lazy, useEffect, useRef, type ComponentType } from "react";
+import { lazy, useEffect, useRef, useState, type ComponentType } from "react";
 import { loadRemote, registerRemotes } from "@module-federation/enhanced/runtime";
 import { session } from "@difme/auth";
 
@@ -34,27 +34,38 @@ export function reactRemote(r: Extract<RemoteSpec, { kind: "mf" }>): ComponentTy
 /** Non-React remote via Module Federation exposing mount(el, props) → unmount (Svelte 5). */
 export function MountRemote({ spec }: { spec: Extract<RemoteSpec, { kind: "mf-mount" }> }) {
   const el = useRef<HTMLDivElement>(null);
+  const [failure, setFailure] = useState<unknown>();
   useEffect(() => {
     register(spec);
     let unmount: (() => void) | undefined;
+    let gone = false;
     loadRemote<{ mount: (el: HTMLElement, props: unknown) => () => void }>(`${spec.id.replace(/-/g, "_")}/${spec.module.replace("./", "")}`)
-      .then((m) => { if (m && el.current) unmount = m.mount(el.current, { session }); });
-    return () => unmount?.();
+      .then((m) => {
+        if (!m) throw new Error(`remote ${spec.id} unavailable`);
+        if (!gone && el.current) unmount = m.mount(el.current, { session });
+      })
+      .catch(setFailure);
+    return () => { gone = true; unmount?.(); };
   }, [spec]);
+  if (failure) throw failure;   // to the shell's boundary
   return <div ref={el} />;
 }
 
 /** Framework-neutral web component remote (Angular Elements). */
 export function ElementRemote({ spec }: { spec: Extract<RemoteSpec, { kind: "element" }> }) {
   const host = useRef<HTMLDivElement>(null);
+  const [failure, setFailure] = useState<unknown>();
   useEffect(() => {
     let node: HTMLElement | undefined;
+    let gone = false;
     import(/* webpackIgnore: true */ spec.entry).then(() => {
+      if (gone) return;
       node = document.createElement(spec.tag);
       (node as HTMLElement & { token?: string }).token = session.getState().user?.access_token;
       host.current?.appendChild(node);
-    });
-    return () => node?.remove();
+    }).catch(setFailure);
+    return () => { gone = true; node?.remove(); };
   }, [spec]);
+  if (failure) throw failure;
   return <div ref={host} />;
 }

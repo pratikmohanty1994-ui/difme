@@ -12,8 +12,9 @@ async function main() {
   await ensureLogin();
   const { groups, user } = session.getState();
   // Flags gate micro-frontends per user group / region (PDF §6.3).
-  await OpenFeature.setContextAndWait({ targetingKey: user?.profile.sub ?? "anonymous", group: groups[0] ?? "none", region: "region-a" });
-  await OpenFeature.setProviderAndWait(new OFREPWebProvider({ baseUrl: config.ofrepUrl }));
+  await OpenFeature.setContext({ targetingKey: user?.profile.sub ?? "anonymous", group: groups[0] ?? "none", region: "region-a" });
+  // Without the flag service, parts behind a flag stay hidden and the rest works.
+  await OpenFeature.setProviderAndWait(new OFREPWebProvider({ baseUrl: config.ofrepUrl })).catch((e) => console.warn("no feature flags", e));
   createRoot(document.getElementById("root")!).render(<App config={config} />);
 }
 

@@ -9,9 +9,11 @@
     "test": "turbo run test",
     "typecheck": "turbo run typecheck",
     "storybook": "pnpm --filter @difme/ui storybook",
+    "e2e": "node --test --test-reporter=spec e2e/*.test.mjs",
     "bundle-budget": "node scripts/bundle-budget.mjs"
   },
   "devDependencies": {
+    "playwright-core": "1.63.0",
     "turbo": "2.11.11",
     "typescript": "6.0.3"
   }
