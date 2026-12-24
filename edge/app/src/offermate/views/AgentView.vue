@@ -1,21 +1,27 @@
 <script setup lang="ts">
-// The shopper's agent (ShopBot): ask in words, paste a store link with the price you see, or pick from the catalogue.
-// The agent works through the platform (front door, catalogue, agent PSP, exchange, mandates) and shows each step;
-// inside the budget the shopper approved it picks the route and buys by itself; anything else waits for the shopper.
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { ArrowUp, Bell, ChevronRight, Clock, Gavel, Link2, ShieldCheck, Sparkles } from "@lucide/vue";
-import { greeting, useAction, useApp } from "../context";
+// The agents' tab. At rest it is the shopper's start page: ask, today's best prices, the stores, requests under way.
+// A request opens as a chat: what was asked, what the agents found, the ways to buy, and what they do about it.
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { ArrowUp, BadgeCheck, Bell, ChevronLeft, ChevronRight, Link2, ShieldCheck } from "@lucide/vue";
+import { AGENTS } from "../agents";
+import { compare } from "../best";
+import { greeting, startCardEnrolment, useAction, useApp } from "../context";
+import { useLayer } from "../layers";
+import { live as known } from "../live";
 import { looksLikeLink, parseLink } from "../links";
-import type { Ask, Order, Run } from "../model";
+import type { Ask, CardRef, Order, Run } from "../model";
 import { parseRupees, rupees } from "../money";
-import { storeName } from "../stores";
-import RunThread from "./RunThread.vue";
-import ApproveSheet from "./ApproveSheet.vue";
+import { canReadPages, readPage, type PageProduct } from "../page";
+import { QUICK, storeName } from "../stores";
+import DealCard from "../ui/DealCard.vue";
+import ProductArt from "../ui/ProductArt.vue";
 import StoreMark from "../ui/StoreMark.vue";
+import ApproveSheet from "./ApproveSheet.vue";
 import CompareSheet from "./CompareSheet.vue";
-import { canReadPages, readPage } from "../page";
+import RunThread from "./RunThread.vue";
+import WatchSheet from "./WatchSheet.vue";
 
-const props = defineProps<{ incoming: Ask | null }>();
+const props = defineProps<{ incoming: Ask | null; shared: string }>();
 const emit = defineEmits<{ taken: [] }>();
 const app = useApp();
 const { busy, error, run: act } = useAction();
@@ -23,54 +29,71 @@ const { busy, error, run: act } = useAction();
 const text = ref("");
 const title = ref("");
 const price = ref("");
-const waits = ref(false);
-const atMost = ref("");
 const runs = ref<Run[] | null>(null);
-const selected = ref<string | null>(null);
+const cards = ref<CardRef[]>([]);
 const approving = ref<Run | null>(null);
-const showCatalog = ref(false);
+const watching = ref<{ run: Run; bestMinor: number } | null>(null);
+const comparing = ref<{ text: string; sort?: "price" | "rating" } | null>(null);
 const asks = new Map<string, Ask>();
 let poll: ReturnType<typeof setInterval> | undefined;
 
 const stores = computed(() => app.catalog.value?.stores ?? []);
+const shopping = computed(() => stores.value.filter((s) => !QUICK.has(s.id)));
+const quick = computed(() => stores.value.filter((s) => QUICK.has(s.id)));
 const link = computed(() => (looksLikeLink(text.value) ? parseLink(text.value, stores.value) : null));
 const badLink = computed(() => looksLikeLink(text.value) && !link.value);
 const priceMinor = computed(() => parseRupees(price.value));
-const atMostMinor = computed(() => (waits.value && !link.value ? parseRupees(atMost.value) : null));
-const canSend = computed(() => !busy.value && !(waits.value && !link.value && !atMostMinor.value) && (link.value ? !!priceMinor.value : !badLink.value && text.value.trim().length >= 2));
-const current = computed(() => runs.value?.find((r) => r.id === selected.value) ?? runs.value?.[0] ?? null);
-const earlier = computed(() => (runs.value ?? []).filter((r) => r.id !== current.value?.id).slice(0, 5));
+const canSend = computed(() => !busy.value && (link.value ? !!priceMinor.value : !badLink.value && text.value.trim().length >= 2));
+const current = computed(() => runs.value?.find((r) => r.id === app.runId.value) ?? null);
+const LIVE = new Set<Run["state"]>(["THINKING", "CHOOSE", "AUCTION", "APPROVE", "WAITING", "NEEDS_ALLOWANCE"]);
+const live = computed(() => (runs.value ?? []).filter((r) => LIVE.has(r.state)).slice(0, 3));
+const earlier = computed(() => (runs.value ?? []).filter((r) => !LIVE.has(r.state)).slice(0, 4));
 const allowance = computed(() => (app.allowance.value?.status === "ACTIVE" ? app.allowance.value : null));
 const first = computed(() => app.profile.value?.name.split(" ")[0] ?? "");
+const tracked = computed(() => (app.catalog.value ? compare({ ...app.catalog.value, products: app.catalog.value.products.filter((p) => p.url) }, cards.value.map((c) => c.bank)).map((g) => g.best).slice(0, 8) : []));
+const deals = computed(() => (app.catalog.value ? compare({ ...app.catalog.value, products: app.catalog.value.products.filter((p) => !p.url) }, cards.value.map((c) => c.bank)).map((g) => g.best).filter((b) => b.saveMinor > 0)
+  .sort((a, b) => b.saveMinor / b.product.listMinor - a.saveMinor / a.product.listMinor).slice(0, 8) : []));
 
-const SUGGEST = ["Smartphone, 256 GB", "Noise-cancelling headphones", "Running shoes"];
+const SUGGEST = ["Noise-cancelling headphones", "Smartphone, 256 GB", "Running shoes", "Smart TV"];
 
+const close = () => { app.runId.value = null; error.value = ""; };
+useLayer(close, () => !!current.value);
 watch(link, (l) => { if (l && !title.value) title.value = l.title; });
 
-function put(r: Run) {
+function put(r: Run, open = true) {
   const list = runs.value ?? [];
   runs.value = list.some((x) => x.id === r.id) ? list.map((x) => (x.id === r.id ? r : x)) : [r, ...list];
-  selected.value = r.id;
-  watchAuction();
+  if (open) app.runId.value = r.id;
+  follow();
 }
 
-/** While an auction runs or a price is waited for, look again (the service carries it on either way). */
-function watchAuction() {
+/** Looks again while something is moving: often for bids and a countdown, now and then for a price or the start page. */
+function follow() {
   clearInterval(poll);
-  const state = current.value?.state;
-  if (state !== "AUCTION" && state !== "WAITING") return;
-  const id = current.value!.id;
+  const r = current.value;
+  if (!r) {
+    if (live.value.length) poll = setInterval(refresh, 5_000);
+    return;
+  }
+  const soon = r.state === "AUCTION" || (r.state === "CHOOSE" && !!r.goesAtMs);
+  if (!soon && r.state !== "WAITING") return;
   poll = setInterval(async () => {
-    const r = await app.api.run(id).catch(() => null);
-    if (!r || r.state === state) return;
-    if (r.state === "DONE") bought();
-    put(r);
-  }, state === "AUCTION" ? 400 : 5_000);
+    const next = await app.api.run(r.id).catch(() => null);
+    if (!next || app.runId.value !== r.id || (next.state === r.state && next.goesAtMs === r.goesAtMs)) return;
+    if (next.state === "DONE") bought();
+    put(next);
+  }, soon ? 400 : 5_000);
+}
+watch(() => app.runId.value, follow);
+
+async function refresh() {
+  runs.value = (await app.api.runs().catch(() => null)) ?? runs.value;
+  follow();
 }
 
-/** The agent bought it inside the budget: say so, and show what the budget has left. */
+/** Bought inside the budget: say so, and show what the budget has left. */
 function bought() {
-  app.toast("Your agent is buying it, inside your budget.");
+  app.toast("Your agents are buying it, inside your budget.");
   void app.api.allowance().then((a) => { app.allowance.value = a; }).catch(() => undefined);
 }
 
@@ -79,12 +102,14 @@ async function send(a: Ask) {
   if (!r) return;
   if (r.state === "DONE") bought();
   asks.set(r.id, a);
-  text.value = title.value = price.value = atMost.value = "";
-  waits.value = false;
+  text.value = title.value = price.value = "";
   put(r);
+  window.scrollTo?.({ top: 0 });
 }
 
 const pageNote = ref("");
+/** What the phone read on the link's page: its offers, rating and code go with the product. */
+const page = ref<(PageProduct & { url: string }) | null>(null);
 watch(text, () => { pageNote.value = ""; });
 
 /** The shopper asks: their phone opens the page of the link once and fills in what it says. */
@@ -99,17 +124,33 @@ async function readFromPage() {
     return;
   }
   title.value = found.name;
+  page.value = { ...found, url: l.url };
   price.value = String(found.listMinor / 100);
   pageNote.value = found.rating ? `Rated ${found.rating} by ${found.ratings!.toLocaleString("en-IN")} people at the store.` : "Read from the store's page. Please check the price.";
 }
 
-function submit() {
-  if (!canSend.value) return;
-  if (link.value) void send({ link: link.value.url, title: title.value.trim(), listMinor: priceMinor.value! });
-  else void send({ text: text.value.trim(), ...wanted() });
+/** What isn't a purchase goes straight to its screen: "my orders", "budget", "open Blinkit". */
+function shortcut(t: string): boolean {
+  const open = /^(?:open|go to|visit)\s+(.+)$/i.exec(t)?.[1].toLowerCase().replace(/\s+/g, "");
+  const store = open && stores.value.find((s) => s.name.toLowerCase().replace(/\s+/g, "") === open);
+  if (store) app.openStore(store.id);
+  else if (/^(my |show |track )*(orders?|deliver(y|ies))$/i.test(t)) app.go("orders");
+  else if (/^(my |set |change |show )*budget$/i.test(t)) app.openAllowance();
+  else return false;
+  text.value = "";
+  return true;
 }
 
-const wanted = () => (atMostMinor.value ? { maxPayMinor: atMostMinor.value } : {});
+function submit() {
+  if (!canSend.value) return;
+  const t = text.value.trim();
+  if (link.value) {
+    const seen = { url: link.value.url, title: title.value.trim() || link.value.title || "Product from your link", listMinor: priceMinor.value! };
+    text.value = title.value = price.value = "";
+    void app.look(page.value?.url === seen.url ? { ...page.value, ...seen } : seen);
+  }
+  else if (!shortcut(t)) void send({ text: t });
+}
 
 async function stop() {
   const r = await act(() => app.api.stop(current.value!.id));
@@ -121,8 +162,24 @@ async function choose(routeId: string) {
   if (r) put(r);
 }
 
-function retry(r: Run) {
-  void send(asks.get(r.id) ?? { text: r.ask });
+const again = (r: Run): Ask => asks.get(r.id) ?? { text: r.ask };
+
+/** "I have this card": it is added on the card company's page, then the request starts again with it. */
+async function addCard(bank: string) {
+  const r = current.value!;
+  const done = await act(() => startCardEnrolment(app, bank));
+  if (done === undefined) return;
+  if (!done) return app.toast("Finish adding the card on the page that opened, then ask again.");
+  cards.value = await app.api.cards().catch(() => cards.value);
+  await app.api.stop(r.id).catch(() => undefined);
+  await send(again(r));
+}
+
+async function watchPrice(maxPayMinor: number) {
+  const r = watching.value!.run, a = again(r);
+  watching.value = null;
+  if (r.state === "CHOOSE") await app.api.stop(r.id).catch(() => undefined);
+  if (!("link" in a)) await send({ ...a, maxPayMinor });
 }
 
 async function approved(o: Order) {
@@ -130,50 +187,57 @@ async function approved(o: Order) {
   approving.value = null;
   const r = await app.api.run(id).catch(() => null);
   if (r) put(r);
-  app.toast("Approved. Your agent is on it.");
+  app.toast("Approved. Your agents are on it.");
   app.openOrder(o.id);
 }
 
-function pick(productId: string) {
-  showCatalog.value = false;
-  void send({ productId, ...wanted() });
-}
-
 onMounted(async () => {
+  void app.api.cards().then((c) => { cards.value = c; }).catch(() => undefined);
   const list = await act(() => app.api.runs());
-  runs.value = [...(list ?? []), ...(runs.value ?? [])].filter((r, i, all) => all.findIndex((x) => x.id === r.id) === i);
-  watchAuction();
+  runs.value = [...(runs.value ?? []), ...(list ?? [])].filter((r, i, all) => all.findIndex((x) => x.id === r.id) === i);
+  follow();
 });
 watch(() => props.incoming, (a) => {
   if (!a) return;
   emit("taken");
   void send(a);
 }, { immediate: true });
+watch(() => props.shared, (url) => {
+  if (!url) return;
+  text.value = url;
+  emit("taken");
+  if (canReadPages()) void nextTick(readFromPage);
+}, { immediate: true });
 onBeforeUnmount(() => clearInterval(poll));
 
-const STATE_PILL: Record<Run["state"], [string, string]> = {
-  THINKING: ["Working", "brand"], WAITING: ["Waiting", "brand"], CHOOSE: ["Choose", "brand"], AUCTION: ["Bidding", "brand"], APPROVE: ["Approve", "warn"],
-  DONE: ["Buying", "good"], NEEDS_ALLOWANCE: ["Budget", "warn"], NO_DEAL: ["No deal", ""], UNSUPPORTED: ["Coming soon", ""],
+const PILL: Record<Run["state"], [string, string]> = {
+  THINKING: ["Working", "brand"], WAITING: ["Watching the price", "brand"], CHOOSE: ["Pick a way to buy", "warn"], AUCTION: ["Partners are bidding", "brand"], APPROVE: ["Needs your approval", "warn"],
+  DONE: ["Bought", "good"], NEEDS_ALLOWANCE: ["Needs a budget", "warn"], NO_DEAL: ["Not bought", ""], UNSUPPORTED: ["Coming soon", ""],
 };
-const ordersActive = computed(() => (runs.value ?? []).filter((r) => r.state === "DONE").length);
 </script>
 
 <template>
-  <main class="om-page">
-    <header class="om-top">
+  <main class="om-page" :class="{ chat: current }">
+    <header v-if="current" class="om-top"><button class="om-back" type="button" @click="close"><ChevronLeft :size="20" />Your agents</button></header>
+    <header v-else class="om-top">
       <div>
         <div class="hello">{{ greeting() }}{{ first ? `, ${first}` : "" }}</div>
-        <div class="name">Your agent</div>
+        <h1 class="name m-0">Your AI agents</h1>
       </div>
       <button class="om-icon-btn" type="button" :aria-label="app.unread.value ? `Notifications, ${app.unread.value} new` : 'Notifications'" @click="app.openNotices()">
         <Bell :size="20" /><span v-if="app.unread.value" class="dot" />
       </button>
     </header>
 
-    <form class="om-card om-composer" @submit.prevent="submit">
-      <label for="om-ask" class="om-eyebrow">What should I buy for you?</label>
+    <RunThread v-if="current" :key="current.id" :run="current" :busy="busy" :cards="cards" @choose="choose" @stop="stop" @approve="approving = current" @retry="send(again(current))"
+               @allowance="app.openAllowance()" @track="app.openOrder" @add-card="addCard" @compare="(sort) => (comparing = { text: current!.product!.name, sort })"
+               @watch="(bestMinor) => (watching = { run: current!, bestMinor })" />
+    <p v-if="error" class="om-error mt-12" role="alert">{{ error }}</p>
+
+    <form class="om-composer" :class="current ? 'docked' : 'om-card'" @submit.prevent="submit">
+      <label for="om-ask" :class="current ? 'om-sr' : 'om-eyebrow'">What should we buy for you?</label>
       <div class="om-row gap-8">
-        <input id="om-ask" v-model="text" class="om-input u-grow u-min0" placeholder="Headphones, or paste a product link" maxlength="300" autocomplete="off" enterkeyhint="send" />
+        <input id="om-ask" v-model="text" class="om-input u-grow u-min0" :placeholder="current ? 'Ask for something else' : 'Product or store link'" maxlength="300" autocomplete="off" enterkeyhint="send" />
         <button class="om-send" type="submit" aria-label="Ask your agent" :disabled="!canSend"><ArrowUp :size="22" /></button>
       </div>
       <template v-if="link">
@@ -191,61 +255,72 @@ const ordersActive = computed(() => (runs.value ?? []).filter((r) => r.state ===
         <button v-if="canReadPages()" type="button" class="om-btn ghost small" :disabled="busy" @click="readFromPage">Read it from the page</button>
         <p v-if="pageNote" class="om-hint m-0" role="status">{{ pageNote }}</p>
       </template>
-      <p v-else-if="badLink" class="om-hint m-0">Paste a link from Amazon, Flipkart, Myntra or Meesho.</p>
-      <div v-else class="om-scroll-x pb-0">
-        <button v-for="s in SUGGEST" :key="s" type="button" class="om-chip" @click="send({ text: s, ...wanted() })" :disabled="waits && !atMostMinor">{{ s }}</button>
-        <button type="button" class="om-chip" @click="showCatalog = true">Compare prices</button>
+      <p v-else-if="badLink" class="om-hint m-0">We don't know that store yet. Paste a link from one of the stores below.</p>
+      <div v-else-if="!current" class="om-scroll-x inset pb-0">
+        <button type="button" class="om-chip" @click="comparing = { text }">Compare prices</button>
+        <button v-for="s in SUGGEST" :key="s" type="button" class="om-chip" @click="send({ text: s })">{{ s }}</button>
       </div>
-      <template v-if="!looksLikeLink(text)">
-        <button v-if="!waits" type="button" class="om-btn ghost small" @click="waits = true"><Clock :size="15" class="u-none" /> Wait for a lower price</button>
-        <div v-else class="om-field mb-0">
-          <label for="om-ask-max">Buy when I pay at most (₹)</label>
-          <input id="om-ask-max" v-model="atMost" class="om-input" inputmode="decimal" placeholder="20,000" autocomplete="off" />
-          <p class="om-hint mt-8 mb-0">Then ask, or pick a product. Your agent looks again every 30 minutes, also while the app is closed.</p>
-        </div>
-      </template>
     </form>
 
-    <button class="om-strip mt-12" :class="{ warn: !allowance }" type="button" @click="app.openAllowance()">
-      <ShieldCheck :size="20" :class="allowance ? 'u-good' : ''" />
-      <span class="u-grow u-min0">
-        <template v-if="allowance"><b>Budget {{ rupees(allowance.perOrderMaxMinor) }}</b> an order · {{ rupees(allowance.monthlyMaxMinor - allowance.spentMinor) }} left this month<template v-if="allowance.budget?.cardStatus === 'WAITING'"><br /><span class="om-small">Approve it with your card to let your agent buy</span></template></template>
-        <template v-else><b>Give your agent a budget</b><br /><span class="om-small">Approve it once, and it buys for you inside it</span></template>
-      </span>
-      <ChevronRight :size="18" />
-    </button>
+    <template v-if="!current">
+      <button class="om-strip mt-12" :class="{ warn: !allowance }" type="button" @click="app.openAllowance()">
+        <ShieldCheck :size="22" :class="allowance ? 'u-good' : ''" />
+        <span class="u-grow u-min0">
+          <template v-if="allowance"><b>Budget {{ rupees(allowance.perOrderMaxMinor) }}</b> an order<br /><span class="om-small om-muted">{{ allowance.budget?.cardStatus === "WAITING" ? "Approve it with your card to let your agents buy" : `${rupees(allowance.monthlyMaxMinor - allowance.spentMinor)} left this month` }}</span></template>
+          <template v-else><b>Set your budget</b><br /><span class="om-small">Once. Then your agents buy without asking each time</span></template>
+        </span>
+        <ChevronRight :size="18" />
+      </button>
 
-    <p v-if="error" class="om-error mt-12" role="alert">{{ error }}</p>
-
-    <section class="om-section">
-      <div v-if="runs === null" class="om-stack"><div class="om-skel h-90" /><div class="om-skel h-140" /></div>
-      <RunThread v-else-if="current" :key="current.id" :run="current" :busy="busy" @choose="choose" @stop="stop" @approve="approving = current" @retry="retry(current)"
-                 @allowance="app.openAllowance()" @track="app.openOrder" />
-      <div v-else class="om-card">
-        <h3 class="om-h3 mb-12">How your agent buys</h3>
-        <div class="om-stack gap-18">
-          <div class="om-row u-top"><span class="om-mark u-bg-brand"><Sparkles :size="18" /></span><span><b>Tell it what you want</b><br /><span class="om-small om-muted">It finds the bank offer that saves you most on Amazon, Flipkart, Myntra or Meesho.</span></span></div>
-          <div class="om-row u-top"><span class="om-mark u-bg-ink"><Gavel :size="18" /></span><span><b>Partners bid in 50 ms</b><br /><span class="om-small om-muted">No card for that offer? People who hold one bid to buy it for you; the best deal wins.</span></span></div>
-          <div class="om-row u-top"><span class="om-mark u-avatar"><ShieldCheck :size="18" /></span><span><b>You approve a budget, once</b><br /><span class="om-small om-muted">Inside it your agent buys without asking again. Your card is charged when the shop takes payment, and the money stays in escrow until delivery and the 7-day dispute window. Your address goes only to the winner.</span></span></div>
-        </div>
-      </div>
-    </section>
-
-    <section v-if="earlier.length" class="om-section">
-      <div class="om-section-head"><h2 class="om-h3">Earlier</h2><span v-if="ordersActive" class="om-small om-muted">{{ ordersActive }} bought</span></div>
-      <div class="om-card pb-4 pt-4">
-        <div class="om-list">
-          <button v-for="r in earlier" :key="r.id" type="button" class="om-li" @click="r.orderId ? app.openOrder(r.orderId) : (selected = r.id)">
-            <span class="grow"><span class="title u-ellipsis">{{ r.ask }}</span><br /><span class="sub">{{ r.product ? `${storeName(r.product.store)} · ${rupees(r.product.listMinor)}` : r.note }}</span></span>
-            <span class="om-pill" :class="STATE_PILL[r.state][1]">{{ STATE_PILL[r.state][0] }}</span>
+      <section v-if="live.length" class="om-section" aria-label="Under way">
+        <h2 class="om-h3 mb-12">Under way</h2>
+        <div class="om-stack">
+          <button v-for="r in live" :key="r.id" type="button" class="om-card tap om-row" @click="app.runId.value = r.id">
+            <ProductArt :kind="r.product?.kind ?? 'other'" small />
+            <span class="u-grow u-min0"><span class="om-li-title">{{ r.product?.name ?? r.ask }}</span><span class="om-pill mt-4" :class="PILL[r.state][1]">{{ PILL[r.state][0] }}</span></span><ChevronRight :size="18" class="om-muted" />
           </button>
         </div>
-      </div>
-    </section>
+      </section>
 
-    <p v-if="app.catalog.value?.sample" class="om-sample">Sample: the stores, offers, partners and auction here are simulated. No money moves.</p>
+      <section v-if="tracked.length" class="om-section" aria-label="Prices you follow">
+        <div class="om-section-head"><h2 class="om-h3">Prices you follow</h2><button type="button" class="om-link" @click="app.go('stores')">Live offers</button></div>
+        <div class="om-scroll-x"><DealCard v-for="b in tracked" :key="b.product.id" :best="b" @open="app.openProduct(b.product.id)" /></div>
+      </section>
+
+      <section v-if="deals.length" class="om-section" :aria-label="app.catalog.value?.sample ? 'Try it with an example' : 'Best prices today'">
+        <div class="om-section-head"><h2 class="om-h3">{{ app.catalog.value?.sample ? "Try it with an example" : "Best prices today" }}</h2><button type="button" class="om-link" @click="comparing = { text: '' }">See all</button></div>
+        <div class="om-scroll-x"><DealCard v-for="b in deals" :key="b.product.id" :best="b" @open="app.openProduct(b.product.id)" /></div>
+      </section>
+
+      <section class="om-section om-card" aria-label="Shop in the real store">
+        <h2 class="om-h3">Shop in the real store</h2>
+        <p class="om-hint mt-4 mb-14">Your agents follow along and show what they can save.</p>
+        <div class="om-tiles"><button v-for="s in shopping" :key="s.id" type="button" class="om-tile" @click="app.openStore(s.id)"><StoreMark :store="s.id" size="lg" />{{ s.name }}</button></div>
+        <template v-if="quick.length"><h3 class="om-label mt-16 mb-12">Delivered in minutes</h3>
+          <div class="om-tiles"><button v-for="s in quick" :key="s.id" type="button" class="om-tile" @click="app.openStore(s.id)"><StoreMark :store="s.id" size="lg" />{{ s.name }}</button></div></template>
+      </section>
+
+      <section v-if="runs && !runs.length" class="om-section om-card" aria-label="How it works">
+        <h2 class="om-h3 mb-14">Four AI agents work for you</h2>
+        <div class="om-stack gap-18">
+          <div v-for="a in AGENTS" :key="a.id" class="om-row u-top"><span class="om-mark" :class="a.id"><component :is="a.icon" :size="18" /></span><span><b>{{ a.name }}</b><br /><span class="om-small om-muted">{{ a.does }}</span></span></div>
+        </div>
+      </section>
+
+      <section v-if="earlier.length" class="om-section" aria-label="Earlier">
+        <h2 class="om-h3 mb-12">Earlier</h2>
+        <div class="om-card pb-4 pt-4 om-list">
+          <button v-for="r in earlier" :key="r.id" type="button" class="om-li" @click="r.orderId ? app.openOrder(r.orderId) : (app.runId.value = r.id)">
+            <span class="grow"><span class="om-li-title">{{ r.product?.name ?? r.ask }}</span><span class="sub">{{ r.product ? `${storeName(r.product.store)} · ${rupees(r.product.listMinor)}` : "Not a purchase yet" }}</span></span>
+            <span class="om-pill" :class="PILL[r.state][1]">{{ PILL[r.state][0] }}</span>
+          </button>
+        </div>
+      </section>
+      <p class="om-hint om-row gap-8 mt-24"><BadgeCheck :size="16" class="u-none" />{{ app.catalog.value?.sample ? `Demo: no order is placed and no money moves. ${known.feed ? "Bank offers are live; only products marked Example are made up." : "Products marked Example are made up."}` : "Independent of the stores shown here." }}</p>
+    </template>
 
     <ApproveSheet v-if="approving" :run="approving" @close="approving = null" @approved="approved" />
-    <CompareSheet v-if="showCatalog" :text="text" @close="showCatalog = false" @pick="pick" />
+    <WatchSheet v-if="watching" :name="watching.run.product!.name" :best-minor="watching.bestMinor" :busy="busy" @close="watching = null" @watch="watchPrice" />
+    <CompareSheet v-if="comparing" :text="comparing.text" :sort="comparing.sort" @close="comparing = null" />
   </main>
 </template>

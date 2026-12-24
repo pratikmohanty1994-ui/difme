@@ -3,9 +3,11 @@
 import { inject, ref, type InjectionKey, type Ref } from "vue";
 import type { OfferMateApi } from "./api";
 import type { Device } from "./device";
-import { ApiError, type Allowance, type Ask, type Catalog, type Profile } from "./model";
+import { ApiError, type Allowance, type Ask, type Catalog, type Profile, type StoreId } from "./model";
+import type { PageSeen } from "./live";
+import { addDemoCard, type Ask as PromptPerson } from "./demo";
 
-export type Tab = "agent" | "orders" | "partner" | "account";
+export type Tab = "agent" | "stores" | "orders" | "partner" | "account";
 
 export interface AppContext {
   api: OfferMateApi;
@@ -23,6 +25,14 @@ export interface AppContext {
   /** Opens the allowance sheet (the shopper's open mandate for their agent). */
   openAllowance(): void;
   openOrder(id: string): void;
+  /** Opens a product the shopper found at a store, as its page describes it. */
+  look(p: PageSeen): Promise<void>;
+  openProduct(id: string): void;
+  openStore(id: StoreId): void;
+  /** The request open as a chat in the Agents tab. */
+  runId: Ref<string | null>;
+  /** The demo's fingerprint, card and wallet screens. */
+  prompt: PromptPerson;
   openNotices(): void;
   toast(text: string): void;
   refreshProfile(): Promise<void>;
@@ -73,11 +83,11 @@ export function greeting(hour = new Date().getHours()): string {
 /**
  * Starts adding a card at the agent PSP: its consent page takes the card and makes the passkey (the app never sees
  * the number). Returns true when the card is already there (the sample), false when the person is finishing it on
- * the consent page and the caller should look again when they come back.
+ * the consent page and the caller should look again when they come back; undefined when they closed it.
  */
-export async function startCardEnrolment(app: Pick<AppContext, "api" | "device">): Promise<boolean> {
+export async function startCardEnrolment(app: Pick<AppContext, "api" | "device" | "prompt">, bank?: string): Promise<boolean | undefined> {
+  if (app.api.demo) return (await addDemoCard(app.api, app.prompt, bank)) || undefined;
   const e = await app.api.enrolCard();
-  if (e.consentUrl.startsWith("sample:")) return true;
   await app.device.open(e.consentUrl);
   return false;
 }

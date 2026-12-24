@@ -2973,8 +2973,14 @@ request, so an agent that asks each time is not agentic. This is ADR-027's open 
    only, the bill is in their name, earnings may be taxable, and when they are repaid.
 7. **Terms and complaints** have a page in the app. Its links and the grievance officer are build inputs; until they are
    given, the page says they are not published.
-8. **Demo APK.** A push builds an APK on sample data with its own app id (`com.kaveq.offermate.demo`), so it runs on any
-   phone and installs beside the real app.
+8. **Demo APK.** A push builds an APK with its own app id (`com.kaveq.offermate.demo`) that needs no server, so it runs on
+   any phone and installs beside the real app. Bank offers in it are live (ADR-045); cards, partners, orders and money are
+   simulated, products marked "Example" are made up, and its account page says so.
+9. **Five tabs:** Agents (ask, see each agent's step, pick how to pay), Stores, Orders, Earn, Account. The budget is asked
+   for right after sign-in. A purchase inside the budget starts with a visible countdown and a Stop button (the demo now;
+   `offermate-svc` still buys at once). Each price says what it is made of and why it was picked.
+10. **The Android shell** (`edge/app/android/offermate`, put into the generated project by `scripts/offermate-android.mjs`)
+   adds Back, the system bars, links shared from other apps, and stores opened inside the app (ADR-045, decision 6).
 
 What public reports on shopping agents say, and what follows here:
 
@@ -3093,21 +3099,42 @@ question was also whether a PWA inside the app's web view is the right architect
    publishes for search engines (schema.org JSON-LD) is used. There is no scraping from our servers, no crawling, no
    getting around a block, and no trying of coupon codes at a store's checkout.
 
+**Amended 2026-12-24: live offers, stores inside the app.** The owner: finding the best price must be production ready, also
+in the demo. Where these differ from the decisions above, these apply.
+6. **A store can be opened inside the app** as a convenience. The page gets no bridge to the app. The shell looks at pages of
+   that store's own hosts only: on a product's page it reads the name, price, rating, maker's code (GTIN, or brand and model
+   number) and the bank offers printed there; on sign-in, address, checkout and payment pages it reads nothing. It never
+   reads a form field, clicks or types. A store whose rules do not allow this opens in the shopper's browser.
+7. **Bank offers are read from the banks' own public offer pages** (`offers.ts`; SBI Card, Axis, Kotak, RBL and HSBC today),
+   once when the app is built and then on the phone, at most once a day or when the shopper asks. `robots.txt` is obeyed;
+   `DIFME_OFFERMATE_BANKS` names the hosts, and an empty value turns it off.
+8. **An offer is counted only when it surely applies:** the discount, its cap and the least order are all stated, the dates
+   fit, and it is not for selected products, one co-branded card, new customers, certain days or later cashback. Any other
+   offer is shown with the reason, and lowers no price. Offers for instalments count only when the shopper says they would pay
+   that way, and only with their own card. A selected-products offer counts once the store's page of that product shows the
+   same bank.
+9. **Each product the shopper opens is followed** on the phone: its price each time it was seen, and the same product at
+   other stores, matched by GTIN with a right check digit, by brand and model number, or because the shopper says so.
+   Another size or model is never matched by its name alone.
+10. **Made-up and live data never mix.** A product marked "Example" uses example offers only; a real one uses live offers only.
+
 **Why not scrape stores from a server.** Large stores forbid it in their terms and block it. Courts have looked at who is
 accessing the store: public reports on a 2026 US case say an appeals court lifted an order against a shopping agent
 because the user directed it. That is one case, in another country, and not finished; decision 5 stays on the careful side
 of it.
 
-**As built (2026-12-24).** The engine (checked against a try-everything search on 400 random cases), the compare screen,
+**As built (2026-12-24).** Decisions 6–10 in the demo app: 21 live offers were read from the five banks on that day. The engine (checked against a try-everything search on 400 random cases), the compare screen,
 the page reader (its rules tested; one store page read live from a development machine), ratings and `model` in the
 catalogue and API. When a shopper asks in words, `offermate-svc` takes the store where the product costs least. The demo
-APK has sample coupons and runs all of it without a server.
+APK runs all of it without a server.
 
 **Open.** Coupons are applied in the demo only: a real purchase needs the code at the store's checkout (UCP's discount
 extension) or with the partner's agent, and the exchange has to carry it. Feeds from real stores need the operator's
-affiliate accounts. Comparing by a pasted link finds no other stores yet (it needs a product code such as GTIN). Delivery
-charges are not compared. The reader has not run on a phone. Store terms differ, so the operator should review
-`DIFME_OFFERMATE_STORES` with a lawyer; an empty value turns reading off.
+affiliate accounts. A product is compared only with stores
+where the shopper has opened it. Delivery charges are not compared. Live bank offers do not reach `offermate-svc` yet; it
+uses the operator's catalogue. Several large banks' offer pages could not be read and are missing; the store's own page
+often shows their offers. A bank can change its page, and then its offers drop out rather than being guessed. Store terms differ, so the operator should review
+`DIFME_OFFERMATE_STORES` and `DIFME_OFFERMATE_BANKS` with a lawyer; an empty value turns reading off.
 
 ## ADR-046 — Being paid by stores: a click id, not a web view (owner 2026-12-24)
 
@@ -3122,9 +3149,10 @@ leaves no click, and some programmes forbid what an agent does. Both open checko
 UCP `attribution` ("the same parameters platforms communicate via URL query parameters") and ACP `affiliate_attribution`.
 
 **Decision.**
-1. **No web view.** A web view has its own cookies, so the shopper is not signed in there and the store's visit can be
+1. **No web view for tracked visits.** A web view has its own cookies, so the shopper is not signed in there and the store's visit can be
    lost; it also has the shopper type a store password inside our app, and some programmes forbid it. The app opens the
    tracked link in the shopper's own browser (`open_store`), only to the stores and link hosts the build names.
+   Stores opened inside the app (ADR-045, decision 6) are for looking and comparing, and carry no tracked link.
 2. **Two ways a purchase is attributed**, with the same random 128-bit click id, which says nothing about the shopper:
    the shopper buys at the store (`POST /v1/offermate/referrals` makes the tracked link); or the agent buys at a store with
    UCP, and the id is in the checkout's `attribution`. The second only where the operator's agreement covers orders an agent

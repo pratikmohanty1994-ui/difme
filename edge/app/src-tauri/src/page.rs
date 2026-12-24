@@ -9,7 +9,9 @@ const USER_AGENT: &str = concat!("OfferMate/", env!("CARGO_PKG_VERSION"), " (ope
 const MAX_PAGE: usize = 4 << 20;
 const MAX_ROBOTS: usize = 512 << 10; // RFC 9309 §2.5: at least 500 KiB
 const MAX_HOPS: usize = 5;
-const DEFAULT_STORES: &str = "amazon.in,amzn.in,flipkart.com,fkrt.it,myntra.com,meesho.com";
+const DEFAULT_STORES: &str = "amazon.in,amzn.in,flipkart.com,fkrt.it,myntra.com,meesho.com,nykaa.com,croma.com,jiomart.com,blinkit.com,zepto.com,zeptonow.com,swiggy.com,bigbasket.com";
+/// The banks whose public offer pages the app reads (src/offermate/offers.ts), at most once a day or when asked.
+const DEFAULT_BANKS: &str = "sbicard.com,axis.bank.in,kotak.bank.in,rbl.bank.in,hsbc.bank.in";
 const NOT_ALLOWED: &str = "This store doesn't let apps read this page.";
 const FAILED: &str = "The store's page couldn't be read.";
 
@@ -125,9 +127,18 @@ pub async fn open_store(app: tauri::AppHandle, url: String) -> Result<(), String
 
 #[tauri::command]
 pub async fn read_page(url: String) -> Result<String, String> {
-    let stores = crate::setting("DIFME_OFFERMATE_STORES", option_env!("DIFME_OFFERMATE_STORES"), DEFAULT_STORES);
+    read(&url, &crate::setting("DIFME_OFFERMATE_STORES", option_env!("DIFME_OFFERMATE_STORES"), DEFAULT_STORES)).await
+}
+
+/// Reads one public offer page of a bank named in DIFME_OFFERMATE_BANKS (empty: none), under the same rules.
+#[tauri::command]
+pub async fn read_offers(url: String) -> Result<String, String> {
+    read(&url, &crate::setting("DIFME_OFFERMATE_BANKS", option_env!("DIFME_OFFERMATE_BANKS"), DEFAULT_BANKS)).await
+}
+
+async fn read(url: &str, hosts: &str) -> Result<String, String> {
     let client = client()?;
-    let mut u = store_url(&url, &stores)?;
+    let mut u = store_url(url, hosts)?;
     for _ in 0..MAX_HOPS {
         if !allowed(&client, &u).await? {
             return Err(NOT_ALLOWED.into());
@@ -135,7 +146,7 @@ pub async fn read_page(url: String) -> Result<String, String> {
         let r = client.get(u.clone()).header(header::ACCEPT, "text/html").send().await.map_err(|_| FAILED.to_string())?;
         if r.status().is_redirection() {
             let to = r.headers().get(header::LOCATION).and_then(|v| v.to_str().ok()).ok_or(FAILED)?;
-            u = store_url(u.join(to).map_err(|_| FAILED.to_string())?.as_str(), &stores)?;
+            u = store_url(u.join(to).map_err(|_| FAILED.to_string())?.as_str(), hosts)?;
             continue;
         }
         let html = r.headers().get(header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|t| t.starts_with("text/html"));
@@ -157,6 +168,8 @@ mod tests {
             assert!(store_url(bad, DEFAULT_STORES).is_err(), "{bad}");
         }
         assert!(store_url("https://amazon.in/", "").is_err());
+        assert!(store_url("https://www.axis.bank.in/offers", DEFAULT_BANKS).is_ok() && store_url("https://www.axis.bank.in/offers", DEFAULT_STORES).is_err());
+        assert!(store_url("https://evil.bank.in/", DEFAULT_BANKS).is_err());
         assert!(store_url("https://go.network.example/d?u=x", &format!("{DEFAULT_STORES},network.example")).is_ok());
         assert!(store_url("https://go.network.example/d?u=x", &format!("{DEFAULT_STORES},")).is_err());
     }

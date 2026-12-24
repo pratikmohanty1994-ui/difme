@@ -33,9 +33,29 @@ export interface Offer {
   id: string;
   store: StoreId;
   bank: string;
+  /** 0: capMinor comes off flat. */
   pct: number;
   capMinor: number;
   minOrderMinor: number;
+  /** Further amounts that add up, each from its own least order. */
+  bonus?: { offMinor: number; minOrderMinor: number }[];
+  /** Categories it is only for, or not for, in the bank's words. */
+  only?: string[];
+  except?: string[];
+  /** Only when the card pays in instalments. */
+  emi?: boolean;
+  /** Why it may not apply: such an offer is shown, never counted. */
+  needs?: string;
+  code?: string;
+  untilMs?: number;
+  /** The bank's or the store's own words. */
+  text?: string;
+  /** Shown by the store on this product's page, so it is for that product. */
+  page?: string;
+  /** Where it was read and when; absent for examples and an operator's own catalogue. */
+  source?: { url: string; seenAtMs: number };
+  /** Belongs to the demo's example products only. */
+  example?: boolean;
 }
 
 export type ProductKind = "phone" | "laptop" | "washer" | "headphones" | "tv" | "shoe" | "watch" | "tablet" | "kurta" | "home" | "other";
@@ -52,6 +72,10 @@ export interface Product {
   /** Out of 5, and how many people gave one. */
   rating?: number;
   ratings?: number;
+  /** The store's page of it, for a product the shopper opened there. */
+  url?: string;
+  /** The demo's: its price is made up, and only the example offers apply. */
+  example?: boolean;
 }
 
 /** A code the store takes off the price: pct up to capMinor, or capMinor flat. */
@@ -63,6 +87,7 @@ export interface Coupon {
   capMinor: number;
   minOrderMinor: number;
   category?: string;
+  example?: boolean;
   /** Whether the store takes it together with a bank offer. */
   withBankOffer: boolean;
 }
@@ -73,6 +98,8 @@ export interface Catalog {
   offers: Offer[];
   products: Product[];
   coupons?: Coupon[];
+  /** The shopper would pay in card instalments, so offers that need it count. */
+  emi?: boolean;
   sample: boolean;
 }
 
@@ -154,7 +181,7 @@ export type RunState =
 export interface Run {
   id: string;
   ask: string;
-  product?: { name: string; store: StoreId; kind: ProductKind; listMinor: number; url?: string };
+  product?: { name: string; store: StoreId; kind: ProductKind; listMinor: number; url?: string; example?: boolean; /** Already taken off listMinor. */ coupon?: { code: string; offMinor: number } };
   state: RunState;
   steps: AgentStep[];
   routes: Route[];
@@ -164,6 +191,8 @@ export interface Run {
   orderId?: string;
   /** Why it stopped, in a sentence, for NEEDS_ALLOWANCE, NO_DEAL and UNSUPPORTED. */
   note?: string;
+  /** Inside the budget the agent takes `recommended` at this time unless the shopper picks another way or stops it. */
+  goesAtMs?: number;
   /** The price the shopper waits for, until when, and when the agent last looked. */
   watch?: { maxPayMinor: number; untilMs: number; checkedAtMs: number };
 }

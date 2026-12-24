@@ -13,7 +13,9 @@ export function rupees(minor: number): string {
 /** The discount an offer gives on an order of `listMinor`: 0 below the minimum, never above the cap. */
 export function discount(offer: Offer, listMinor: number): number {
   if (!Number.isSafeInteger(listMinor) || listMinor < offer.minOrderMinor) return 0;
-  return Math.min(offer.capMinor, Math.floor((listMinor * offer.pct) / 100));
+  const base = offer.pct ? Math.min(offer.capMinor, Math.floor((listMinor * offer.pct) / 100)) : offer.capMinor;
+  const bonus = (offer.bonus ?? []).reduce((sum, b) => sum + (listMinor >= b.minOrderMinor ? b.offMinor : 0), 0);
+  return Math.min(base + bonus, listMinor);
 }
 
 /** OfferMate's fee F on an exchange order: 10 % of the discount, at least ₹49 (offermate-svc sets it on the intent). */
@@ -59,7 +61,9 @@ export function bestOffer(offers: Offer[], listMinor: number): Offer | null {
 
 /** "10% off up to ₹5,000 on ₹15,000+" */
 export function offerLine(o: Offer): string {
-  return `${o.pct}% off up to ${rupees(o.capMinor)} on ${rupees(o.minOrderMinor)}+`;
+  const most = o.capMinor ? (o.pct ? `${o.pct}% off up to ${rupees(o.capMinor)}` : `${rupees(o.capMinor)} off`) : `${o.pct}% off`;
+  const extra = (o.bonus ?? []).reduce((sum, b) => sum + b.offMinor, 0);
+  return `${most}${o.minOrderMinor ? ` on ${rupees(o.minOrderMinor)}+` : ""}${extra ? `, and up to ${rupees(extra)} more on bigger orders` : ""}`;
 }
 
 /** Rupees typed by a person ("69,999" or "69999.50") to paise; null when it is not a sensible price. */

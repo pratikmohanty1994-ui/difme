@@ -3,6 +3,7 @@
 // limit). It tries each combination the store allows and keeps the cheapest; nothing leaves the phone.
 import type { Catalog, Coupon, Offer, Product } from "./model";
 import { discount, exchangeBounds } from "./money";
+import { SELECTED } from "./offers";
 
 export interface Criteria {
   text?: string;
@@ -12,6 +13,35 @@ export interface Criteria {
   /** The most the shopper would pay, all in. */
   maxPayMinor?: number;
   sort?: "price" | "rating";
+}
+
+/** Words a bank uses for what our catalogue calls a category; an unknown category matches nothing for sure. */
+const inCategory = (category: string, names: string[]) => names.some((x) => {
+  const a = x.toLowerCase(), b = category.toLowerCase();
+  return a.includes(b) || b.includes(a) || (/kitchen|furniture|home/.test(a) && b === "home");
+});
+
+/** The bank offers that surely apply to this product: its store's, understood in full, and for this product's page if
+ *  they were read on one. */
+export function offersFor(p: Pick<Product, "store" | "category" | "url" | "example">, offers: Offer[], emi = false, now = Date.now()): Offer[] {
+  const here = offers.filter((o) => o.store === p.store && !!o.example === !!p.example && (!o.page || o.page === p.url) && (o.untilMs ?? Infinity) >= now);
+  const shown = new Set(here.filter((o) => o.page && !o.needs).map((o) => `${o.bank}|${!!o.emi}`));
+  const known = p.category !== "Other";
+  return here.filter((o) => {
+    if (o.emi && !emi) return false;
+    if (o.needs && !(o.needs === SELECTED && shown.has(`${o.bank}|${!!o.emi}`))) return false;
+    // a category we don't know counts only the least of the bank's rows
+    if (!known && (o.only || o.except)) return !here.some((x) => x !== o && x.bank === o.bank && x.source?.url === o.source?.url && (x.capMinor < o.capMinor || (x.capMinor === o.capMinor && x.id < o.id)));
+    return !(o.only && !inCategory(p.category, o.only)) && !(o.except && inCategory(p.category, o.except));
+  });
+}
+
+/** Offers at the product's store that were not counted, with the reason, the biggest first. */
+export function toCheck(p: Product, offers: Offer[], emi = false, now = Date.now()): { offer: Offer; why: string }[] {
+  const counted = new Set(offersFor(p, offers, emi, now));
+  return offers.filter((o) => o.store === p.store && !!o.example === !!p.example && !counted.has(o) && (!o.page || o.page === p.url) && (o.untilMs ?? Infinity) >= now && o.minOrderMinor <= p.listMinor)
+    .filter((o) => o.needs || o.emi).map((offer) => ({ offer, why: [offer.needs, offer.emi && "Only when you pay by card EMI"].filter(Boolean).join(". ") }))
+    .sort((a, b) => discount(b.offer, p.listMinor) - discount(a.offer, p.listMinor));
 }
 
 /** One listing bought the cheapest way: what comes off, and what the shopper pays (at most, when partners bid). */
@@ -47,12 +77,12 @@ export function couponOff(c: Coupon, listMinor: number, category: string): numbe
 }
 
 export function bestWay(p: Product, catalog: Catalog, banks: string[]): Best {
-  const offers = catalog.offers.filter((o) => o.store === p.store);
+  const offers = offersFor(p, catalog.offers, catalog.emi);
   let best: Best = { product: p, payMinor: p.listMinor, saveMinor: 0, couponMinor: 0, how: "none" };
   const consider = (b: Omit<Best, "product" | "saveMinor">) => {
     if (b.payMinor < best.payMinor) best = { ...b, product: p, saveMinor: p.listMinor - b.payMinor };
   };
-  for (const coupon of [undefined, ...(catalog.coupons ?? []).filter((c) => c.store === p.store)]) {
+  for (const coupon of [undefined, ...(catalog.coupons ?? []).filter((c) => c.store === p.store && !!c.example === !!p.example)]) {
     const couponMinor = coupon ? couponOff(coupon, p.listMinor, p.category) : 0;
     if (coupon && !couponMinor) continue;
     const price = p.listMinor - couponMinor;
@@ -60,6 +90,7 @@ export function bestWay(p: Product, catalog: Catalog, banks: string[]): Best {
     if (coupon && !coupon.withBankOffer) continue;
     for (const offer of offers) {
       const own = banks.includes(offer.bank);
+      if (!own && offer.emi) continue;                       // a partner won't take instalments for someone else
       const pay = own ? price - discount(offer, price) : exchangeBounds(offer, price)?.payAtMostMinor;
       if (pay !== undefined && pay < price) consider({ payMinor: pay, coupon, couponMinor, offer, how: own ? "own" : "partner" });
     }

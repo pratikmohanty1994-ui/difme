@@ -79,15 +79,18 @@ async function sign() {
   if (!a) return;
   app.allowance.value = a;
   editing.value = false;
+  if (a.budget?.approvalUrl) await approveOnCard();
 }
 
 /** The card's own approval of the budget, once, on the agent PSP's page. */
 async function approveOnCard() {
   const url = budget.value?.approvalUrl;
   if (!url) return;
-  if (url.startsWith("sample:")) app.toast("Sample: the card's page would ask for your passkey here.");
-  else await run(() => app.device.open(url));
+  await run(() => app.device.open(url));
   await run(refresh);
+  if (budget.value?.cardStatus !== "ACTIVE") return;
+  app.toast("Your budget is on. Tell your agents what to buy.");
+  emit("close");
 }
 
 async function revoke() {
@@ -95,15 +98,15 @@ async function revoke() {
   const a = await run(async () => app.api.revokeAllowance(id, await app.device.confirm("revoke", id)));
   if (!a) return;
   app.allowance.value = a;
-  app.toast("Budget ended. Your agent can't buy anything now.");
+  app.toast("Budget ended. Your agents can't buy anything now.");
   emit("close");
 }
 </script>
 
 <template>
-  <Sheet label="Your agent's budget" @close="emit('close')">
-    <div class="om-row mb-6"><span class="om-mark u-bg-brand"><ShieldCheck :size="20" /></span><h2 class="om-h2">Your agent's budget</h2></div>
-    <p class="om-hint mb-16">Approve it once. Inside it your agent buys what you ask for without asking you again. Anything outside it waits for you.</p>
+  <Sheet label="Your budget" @close="emit('close')">
+    <div class="om-row mb-6"><span class="om-mark u-bg-brand"><ShieldCheck :size="20" /></span><h2 class="om-h2">Your budget</h2></div>
+    <p class="om-hint mb-16">Set it once. Your agents then buy what you ask for inside these limits, without asking again for each order. You can turn it off at any time.</p>
 
     <div v-if="current && !editing" class="om-card tint">
       <div class="om-kv"><span>Per order</span><b>{{ rupees(current.perOrderMaxMinor) }}</b></div>
@@ -115,9 +118,8 @@ async function revoke() {
       </template>
       <div class="om-progress mt-8" role="img" :aria-label="`${rupees(current.spentMinor)} used this month`"><span :style="spentShare" /></div>
       <div class="om-small om-muted mt-6">{{ rupees(current.spentMinor) }} used · until {{ new Date(current.expiresAtMs).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) }}</div>
-      <div class="om-small om-muted mt-6 om-mono">{{ current.mandateId }}</div>
       <template v-if="budget?.cardStatus === 'WAITING'">
-        <p class="om-hint mt-12 mb-0">Until your card approves this budget, your agent asks you about every purchase.</p>
+        <p class="om-hint mt-12 mb-0">Until your card approves this budget, your agents ask you about every purchase.</p>
         <button v-if="budget.approvalUrl" class="om-btn small mt-12" type="button" :disabled="busy" @click="approveOnCard"><CreditCard :size="18" />Approve with my card</button>
       </template>
       <p v-else-if="budget?.cardStatus === 'ENDED'" class="om-hint mt-12 mb-0">Your card's approval has ended. Change the budget to approve it again.</p>
@@ -131,16 +133,16 @@ async function revoke() {
     <div v-else>
       <div class="om-grid2">
         <div class="om-field">
-          <label for="om-al-order">Per order (₹)</label>
+          <label for="om-al-order">One order, at most (₹)</label>
           <input id="om-al-order" v-model="perOrder" class="om-input" inputmode="decimal" autocomplete="off" />
         </div>
         <div class="om-field">
-          <label for="om-al-month">Per month (₹)</label>
+          <label for="om-al-month">One month, at most (₹)</label>
           <input id="om-al-month" v-model="perMonth" class="om-input" inputmode="decimal" autocomplete="off" />
         </div>
       </div>
       <div class="om-field">
-        <label for="om-al-save">Buy only if I save at least (₹)</label>
+        <label for="om-al-save">Only buy if I save at least (₹)</label>
         <input id="om-al-save" v-model="minSave" class="om-input" inputmode="decimal" autocomplete="off" />
       </div>
 
@@ -167,7 +169,7 @@ async function revoke() {
         <button v-else class="om-btn ghost mt-4" type="button" @click="adding = true"><Plus :size="18" />Add an address</button>
       </template>
 
-      <p class="om-label mt-12 mb-6">Valid for</p>
+      <p class="om-label mt-12 mb-6">Keep it on for</p>
       <div class="om-seg" role="tablist" aria-label="Valid for">
         <button v-for="d in DAYS" :key="d" type="button" role="tab" :aria-selected="days === d" @click="days = d">{{ d }} days</button>
       </div>
@@ -177,9 +179,8 @@ async function revoke() {
         <li>You get a notice of every purchase, and can turn this off at any time.</li>
       </ul>
       <p v-if="error" class="om-error" role="alert">{{ error }}</p>
-      <p v-if="app.device.kind === 'none'" class="om-sample">Set your budget in the OfferMate app on your phone: its key signs it.</p>
-      <p v-else-if="app.device.kind === 'simulated'" class="om-sample">Sample: there is no device key here, so the signature is simulated.</p>
-      <button class="om-btn" type="button" :disabled="!ok || busy" @click="sign"><Fingerprint :size="20" />Sign on this phone</button>
+      <p v-if="app.device.kind === 'none'" class="om-sample">Set your budget in the OfferMate app on your phone: only your phone can confirm it.</p>
+      <button class="om-btn" type="button" :disabled="!ok || busy" @click="sign"><Fingerprint :size="20" />Confirm my budget</button>
       <button v-if="current" class="om-btn ghost mt-4" type="button" @click="editing = false">Keep the current one</button>
     </div>
   </Sheet>

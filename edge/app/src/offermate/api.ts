@@ -5,6 +5,7 @@
 //    set and checked at the gateway); sign-in is a redirect to the edge's login. Writes carry a custom header (CSRF).
 //  - "sample": an in-memory stand-in (fake.ts) for development and tests; every screen it feeds says "sample".
 // Every write carries an Idempotency-Key, so a retried tap never orders or pays twice.
+import { live, liveOffers, startLive, trackedProducts } from "./live";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
   ApiError,
@@ -25,6 +26,16 @@ export interface Auth {
 }
 
 export interface OfferMateApi {
+  /** The built-in demo only: what the card company's and the phone's own screens do elsewhere (demo.ts). */
+  demo?: {
+    /** Sample cards not added yet. */
+    cards(): Omit<CardRef, "ref">[];
+    addCard(last4: string): Promise<void>;
+    /** The person approved on the page at this "sample:" address. */
+    approve(url: string): Promise<void>;
+    /** Forgets everything; the app starts over when it is loaded again. */
+    reset(): void;
+  };
   auth: Auth;
   me(): Promise<Profile>;
   updateMe(p: { name: string }): Promise<Profile>;
@@ -213,5 +224,6 @@ export async function defaultApi(): Promise<OfferMateApi> {
   if (isTauri() && import.meta.env.VITE_OFFERMATE !== "demo") return shellApi();
   if (import.meta.env.VITE_OFFERMATE === "web") return webApi();
   const { sampleApi } = await import("./fake");
-  return sampleApi();
+  await startLive();
+  return sampleApi({ storage: window.localStorage, choiceMs: 15_000, interactive: true, live: { products: trackedProducts, offers: liveOffers, emi: () => live.emi } });
 }

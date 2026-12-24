@@ -11,7 +11,7 @@ name: offermate-apk
 on:
   push:
     branches: [main]
-    paths: ["edge/app/src-tauri/**", "edge/app/src/offermate/**", "edge/app/offermate.html", "edge/core/**", "edge/Cargo.lock", ".github/workflows/offermate-apk.yml"]
+    paths: ["edge/app/src-tauri/**", "edge/app/src/offermate/**", "edge/app/offermate.html", "edge/app/android/offermate/**", "edge/app/scripts/**", "edge/app/package-lock.json", "ci/offermate-apk-walk.py", "edge/core/**", "edge/Cargo.lock", ".github/workflows/offermate-apk.yml"]
   workflow_dispatch:
     inputs:
       demo:    { description: "Demo on built-in sample data (no server, nothing real happens)", default: true, type: boolean }
@@ -30,7 +30,7 @@ jobs:
     timeout-minutes: 90
     defaults: { run: { working-directory: edge/app } }
     env:
-      # a push builds the demo: it runs on any phone, installs beside the real app, and says "sample" on its screens
+      # a push builds the demo: it runs on any phone and installs beside the real app; its account page says what is made up
       DEMO_CONFIG: ${{ (github.event_name == 'push' || inputs.demo) && '--config src-tauri/tauri.offermate-demo.conf.json' || '' }}
       VITE_OFFERMATE: ${{ (github.event_name == 'push' || inputs.demo) && 'demo' || '' }}
       DIFME_OFFERMATE_API: ${{ inputs.api || 'https://offermate-api.difme.local' }}
@@ -58,6 +58,9 @@ jobs:
             { echo "DIFME_OFFERMATE_CA_PEM<<CA_PEM_END"; cat "$RUNNER_TEMP/ca.pem"; echo "CA_PEM_END"; } >> "$GITHUB_ENV"
           fi
       - run: npm ci
+      # The banks' public offer pages, read once, so a new install has live offers at its first start; the phone reads them
+      # again by itself. A bank that can't be read is left out.
+      - run: npm run -s offers:offermate
       # The hosted runner has the Android SDK and NDK (ANDROID_HOME, ANDROID_NDK_LATEST_HOME).
       - name: Android project
         run: |
@@ -65,6 +68,7 @@ jobs:
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           rustup target add aarch64-linux-android
           npx tauri android init --ci --skip-targets-install --config src-tauri/tauri.offermate.conf.json $DEMO_CONFIG
+          npm run -s android:offermate   # our activity, page reader, icon and manifest
       - name: Build (arm64)
         run: npx tauri android build --ci --apk --target aarch64 --config src-tauri/tauri.offermate.conf.json $DEMO_CONFIG
       # A key made here and gone with the runner: the APK installs for testing and proves nothing about its origin.
@@ -87,3 +91,32 @@ jobs:
           sha256sum "$RUNNER_TEMP/offermate-test.apk"
       - uses: actions/upload-artifact@v4
         with: { name: offermate-test-apk, path: "${{ runner.temp }}/offermate-test.apk", retention-days: 14, if-no-files-found: error }
+
+  # The demo on an Android emulator (its x86_64 image runs arm64 apps): starts, signs in, opens a store inside the app,
+  # Back, a link shared from another app. The screenshots are kept with the run.
+  walk:
+    name: Demo APK on an emulator
+    needs: apk
+    if: ${{ github.event_name == 'push' || inputs.demo }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: ci }
+      - uses: actions/download-artifact@v4
+        with: { name: offermate-test-apk, path: apk }
+      - name: Emulator
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules >/dev/null
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"; image="system-images;android-34;google_apis;x86_64"
+          yes | "$sdk/sdkmanager" --install "$image" emulator platform-tools >/dev/null || true
+          echo no | "$sdk/avdmanager" create avd -n phone -k "$image" -d pixel_6 --force
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 >emulator.log 2>&1 &
+          timeout 600 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
+      - name: Walk through the app
+        run: python3 ci/offermate-apk-walk.py apk/offermate-test.apk shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: offermate-apk-screens, path: "shots", retention-days: 14 }

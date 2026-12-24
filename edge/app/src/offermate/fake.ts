@@ -1,7 +1,7 @@
 // The sample stand-in for offermate-svc: the same contract and rules, in memory, so every screen can be seen working
 // without a cluster. It plays the services the real facade calls (the front door, the catalogue, the agent PSP, the
 // exchange's auction and escrow, vc-mandate-svc) with fixed sample partners and the clock; nothing here moves money,
-// no proof it makes is signed, and every screen it feeds says "sample".
+// no proof it makes is signed, and the app it feeds says it is a demo.
 import {
   ApiError,
   type Address, type Allowance, type AgentStep, type Ask, type Bid, type CardRef, type Catalog, type Coupon, type CustomTable, type Deal, type Evidence,
@@ -10,23 +10,17 @@ import {
   type PartnerNotice,
 } from "./model";
 import { bestOffer, discount, exchangeBounds, rupees, splitOf } from "./money";
-import { bestWay } from "./best";
+import { bestWay, offersFor } from "./best";
 import { decide } from "./rules";
 import { DAY_MS, istDay, nextIstDay } from "./dates";
 import { parseLink } from "./links";
-import { storeName } from "./stores";
+import { kindOf, pageKey } from "./live";
+import { STORES, storeName } from "./stores";
 import type { Auth, OfferMateApi } from "./api";
-
-export const STORES: Store[] = [
-  { id: "amazon", name: "Amazon", hosts: ["amazon.in", "amzn.in"] },
-  { id: "flipkart", name: "Flipkart", hosts: ["flipkart.com", "fkrt.it"], earns: true },
-  { id: "myntra", name: "Myntra", hosts: ["myntra.com"], earns: true },
-  { id: "meesho", name: "Meesho", hosts: ["meesho.com"] },
-];
 
 const r = (rupees: number) => rupees * 100;
 
-export const OFFERS: Offer[] = [
+export const OFFERS = (<Offer[]>[
   { id: "o1", store: "flipkart", bank: "HDFC Bank", pct: 10, capMinor: r(5000), minOrderMinor: r(15000) },
   { id: "o2", store: "flipkart", bank: "ICICI Bank", pct: 10, capMinor: r(4500), minOrderMinor: r(10000) },
   { id: "o3", store: "flipkart", bank: "Axis Bank", pct: 10, capMinor: r(4000), minOrderMinor: r(10000) },
@@ -37,9 +31,16 @@ export const OFFERS: Offer[] = [
   { id: "o8", store: "myntra", bank: "Axis Bank", pct: 10, capMinor: r(500), minOrderMinor: r(3000) },
   { id: "o9", store: "meesho", bank: "ICICI Bank", pct: 10, capMinor: r(250), minOrderMinor: r(999) },
   { id: "o10", store: "meesho", bank: "Axis Bank", pct: 10, capMinor: r(200), minOrderMinor: r(999) },
-];
+  { id: "o11", store: "nykaa", bank: "Kotak Bank", pct: 10, capMinor: r(300), minOrderMinor: r(1500) },
+  { id: "o12", store: "croma", bank: "ICICI Bank", pct: 10, capMinor: r(3000), minOrderMinor: r(15000) },
+  { id: "o13", store: "jiomart", bank: "SBI Card", pct: 10, capMinor: r(1500), minOrderMinor: r(5000) },
+  { id: "o14", store: "blinkit", bank: "HDFC Bank", pct: 10, capMinor: r(100), minOrderMinor: r(599) },
+  { id: "o15", store: "zepto", bank: "Axis Bank", pct: 10, capMinor: r(100), minOrderMinor: r(499) },
+  { id: "o16", store: "instamart", bank: "HDFC Bank", pct: 10, capMinor: r(125), minOrderMinor: r(699) },
+  { id: "o17", store: "bigbasket", bank: "ICICI Bank", pct: 10, capMinor: r(150), minOrderMinor: r(999) },
+]).map((x) => ({ ...x, example: true }));
 
-export const PRODUCTS: Product[] = [
+export const PRODUCTS = (<Product[]>[
   { id: "p1", name: "Smartphone, 256 GB", category: "Mobiles", store: "flipkart", listMinor: r(69999), kind: "phone", model: "phone-256", rating: 4.4, ratings: 18230 },
   { id: "p2", name: "14-inch thin laptop", category: "Laptops", store: "amazon", listMinor: r(82990), kind: "laptop", model: "laptop-14", rating: 4.3, ratings: 2140 },
   { id: "p3", name: "Front-load washing machine, 8 kg", category: "Appliances", store: "flipkart", listMinor: r(32490), kind: "washer", model: "washer-8", rating: 4.2, ratings: 9310 },
@@ -55,14 +56,22 @@ export const PRODUCTS: Product[] = [
   { id: "p15", name: "Running shoes", category: "Fashion", store: "amazon", listMinor: r(8799), kind: "shoe", model: "running-shoes", rating: 4.2, ratings: 1905 },
   { id: "p16", name: "Bass headphones with mic", category: "Audio", store: "meesho", listMinor: r(1499), kind: "headphones", rating: 4.9, ratings: 7 },
   { id: "p17", name: "Studio headphones, wired", category: "Audio", store: "amazon", listMinor: r(6990), kind: "headphones", rating: 4.6, ratings: 3275 },
-];
+  { id: "p18", name: "55-inch 4K smart TV", category: "Appliances", store: "croma", listMinor: r(47490), kind: "tv", model: "tv-55", rating: 4.2, ratings: 1180 },
+  { id: "p19", name: "14-inch thin laptop", category: "Laptops", store: "croma", listMinor: r(83490), kind: "laptop", model: "laptop-14", rating: 4.4, ratings: 640 },
+  { id: "p20", name: "Front-load washing machine, 8 kg", category: "Appliances", store: "jiomart", listMinor: r(32990), kind: "washer", model: "washer-8", rating: 4.1, ratings: 870 },
+]).map((x) => ({ ...x, example: true }));
 
-export const COUPONS: Coupon[] = [
+export const COUPONS = (<Coupon[]>[
   { id: "c1", store: "flipkart", code: "AUDIO1500", capMinor: r(1500), minOrderMinor: r(15000), category: "Audio", withBankOffer: true },
   { id: "c2", store: "amazon", code: "FIRST5", pct: 5, capMinor: r(400), minOrderMinor: r(2000), withBankOffer: false },
   { id: "c3", store: "myntra", code: "RUN300", capMinor: r(300), minOrderMinor: r(4000), category: "Fashion", withBankOffer: true },
-];
-const CATALOG: Catalog = { stores: STORES, offers: OFFERS, products: PRODUCTS, coupons: COUPONS, sample: true };
+]).map((x) => ({ ...x, example: true }));
+/** Real prices and offers known to the phone (live.ts); the example products never mix with them. */
+export interface LiveData {
+  products(): Product[];
+  offers(): Offer[];
+  emi(): boolean;
+}
 
 /** Cards the sample agent PSP "enrols", in turn (the real one takes the card on its own consent page). */
 const CARD_POOL: Omit<CardRef, "ref">[] = [
@@ -118,6 +127,13 @@ export interface SampleOptions {
   now?: () => number;
   /** Start signed in as this person (tests). */
   signedIn?: Partial<Profile>;
+  /** Where the demo app remembers itself between starts (the phone's own storage). */
+  storage?: Pick<Storage, "getItem" | "setItem" | "removeItem">;
+  /** How long the shopper can step in before the agent buys inside the budget; none: it goes on at once. */
+  choiceMs?: number;
+  /** The person approves on the card's page (demo.ts); without it, looking again stands in for that. */
+  interactive?: boolean;
+  live?: LiveData;
 }
 
 interface PartnerMandate extends Mandate {
@@ -144,6 +160,10 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
   const now = opts.now ?? Date.now;
   let seq = 100;
   const id = (p: string) => `${p}-${++seq}`;
+  const emi = () => opts.live?.emi() ?? false;
+  const catalog = (): Catalog => ({
+    stores: STORES, offers: [...(opts.live?.offers() ?? []), ...OFFERS], products: [...(opts.live?.products() ?? []), ...PRODUCTS], coupons: COUPONS, emi: emi(), sample: true,
+  });
   let session = !!opts.signedIn;
   let profile: Profile = { name: "", phoneMasked: "", devCluster: true, ...opts.signedIn };
   const addresses: Address[] = [];
@@ -155,6 +175,8 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
   const prepared = new Map<string, { addressId: string; cardRef: string; digest: string; expiresAtMs: number }>();
   const auctionsAt = new Map<string, number>();
   const orders: Order[] = [];
+  /** Card pages the person has approved (interactive). */
+  const approved = new Set<string>();
   const notices: Notice[] = [];
   const kycRequests = new Set<string>();
   const partner: Omit<Partner, "mandates" | "notice"> & { mandates: PartnerMandate[] } = {
@@ -199,16 +221,16 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
   /** What the ask is about: a catalogue product, a linked product, another pack, or nothing we found. */
   function understand(a: Ask): { product: NonNullable<Run["product"]>; category: string } | { other: string } | { none: string } {
     if ("productId" in a) {
-      const p = PRODUCTS.find((x) => x.id === a.productId);
+      const p = catalog().products.find((x) => x.id === a.productId);
       if (!p) throw new ApiError(404, "That product isn't in the catalogue any more.");
-      return { product: { name: p.name, store: p.store, kind: p.kind, listMinor: p.listMinor }, category: p.category };
+      return { product: { name: p.name, store: p.store, kind: p.kind, listMinor: p.listMinor, ...(p.url && { url: p.url }), ...(p.example && { example: true }) }, category: p.category };
     }
     if ("link" in a) {
       const l = parseLink(a.link, STORES);
       if (!l) throw new ApiError(422, "That isn't a product link from a store OfferMate supports.");
       if (!Number.isSafeInteger(a.listMinor) || a.listMinor < 100 || a.listMinor > r(10_00_000)) throw new ApiError(422, "Enter the price the store shows.");
       const title = a.title.trim().slice(0, 80) || l.title || "Product from your link";
-      return { product: { name: title, store: l.store, kind: "other", listMinor: a.listMinor, url: l.url }, category: "Other" };
+      return { product: { name: title, store: l.store, kind: opts.live ? kindOf(title).kind : "other", listMinor: a.listMinor, url: opts.live ? pageKey(l.url) : l.url, ...(!opts.live && { example: true }) }, category: opts.live ? kindOf(title).category : "Other" };
     }
     const text = a.text.trim();
     if (text.length < 2 || text.length > 200) throw new ApiError(422, "Tell your agent what you'd like to buy.");
@@ -216,17 +238,17 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     const words = text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3);
     let best: Product | null = null;
     let bestScore = 0;
-    for (const p of PRODUCTS) {
+    for (const p of catalog().products) {
       const hay = `${p.name} ${p.category} ${p.kind}`.toLowerCase();
       const score = words.filter((w) => hay.includes(w) || hay.includes(w.replace(/s$/, ""))).length;
       if (score > bestScore) { best = p; bestScore = score; }
     }
     if (!best) return { none: "I couldn't find that in the catalogue. Paste the product's link from the store, with the price you see." };
     if (best.model) {
-      const same = PRODUCTS.filter((p) => p.model === best!.model).map((p) => bestWay(p, CATALOG, cards.map((c) => c.bank)));
+      const c = catalog(), same = c.products.filter((p) => p.model === best!.model).map((p) => bestWay(p, c, cards.map((x) => x.bank)));
       best = same.reduce((x, y) => (y.payMinor < x.payMinor ? y : x)).product;
     }
-    return { product: { name: best.name, store: best.store, kind: best.kind, listMinor: best.listMinor }, category: best.category };
+    return { product: { name: best.name, store: best.store, kind: best.kind, listMinor: best.listMinor, ...(best.url && { url: best.url }), ...(best.example && { example: true }) }, category: best.category };
   }
 
   // ── the budget: inside it the agent goes on by itself ──────────────────────────────────────────────────────────────
@@ -241,9 +263,9 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
   /** A coupon the store takes together with a bank offer comes off first, when that is the cheapest way. */
   function useCoupon(run: Run, category: string) {
     const p = run.product!;
-    const w = bestWay({ ...p, id: "", category }, CATALOG, cards.map((c) => c.bank));
+    const w = bestWay({ ...p, id: "", category }, catalog(), cards.map((c) => c.bank));
     if (!w.coupon || !w.offer) return;
-    run.product = { ...p, listMinor: p.listMinor - w.couponMinor };
+    run.product = { ...p, listMinor: p.listMinor - w.couponMinor, coupon: { code: w.coupon.code, offMinor: w.couponMinor } };
     run.steps.push(step("Catalogue", `Coupon ${w.coupon.code} applied`, `${storeName(p.store)} takes it together with a bank offer: ${rupees(p.listMinor)} becomes ${rupees(run.product.listMinor)}.`,
       [["Coupon", `−${rupees(w.couponMinor)}`]]));
   }
@@ -271,7 +293,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
   function settleWait(run: Run) {
     const w = waiting.get(run.id);
     if (!w || run.state !== "WAITING" || now() - w.since < PRICE_FALLS_AFTER_MS) return;
-    const p = run.product!, offers = OFFERS.filter((o) => o.store === p.store);
+    const p = run.product!, offers = offersFor({ ...p, category: w.category }, catalog().offers, emi(), now());
     run.watch!.checkedAtMs = now();
     for (let pct = 95; pct >= 50; pct -= 5) {
       const list = Math.round((p.listMinor * pct) / 100);
@@ -306,6 +328,22 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       return;
     }
     run.recommended = rt.id;
+    if (opts.choiceMs && !run.watch) {
+      run.goesAtMs = now() + opts.choiceMs;
+      return;
+    }
+    goInBudget(run, rt);
+  }
+
+  /** The shopper's time to step in is over: the budget is checked again, then the agent goes on. */
+  function settleChoice(run: Run) {
+    if (run.state !== "CHOOSE" || !run.goesAtMs || now() < run.goesAtMs) return;
+    delete run.goesAtMs;
+    const allow = activeAllowance(), rt = allow && covered(run, allow);
+    if (rt) goInBudget(run, rt);
+  }
+
+  function goInBudget(run: Run, rt: Route) {
     autoRuns.add(run.id);
     run.steps.push(step("Agent", "Inside your budget", "You approved this budget, so your agent goes ahead and buys it. You'll get a notice."));
     take(run, rt);
@@ -317,7 +355,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     if (!autoRuns.delete(run.id)) return;
     const b = activeAllowance()?.budget;
     try {
-      if (!b) throw new ApiError(409, "Your allowance changed. Please ask your agent again.");
+      if (!b) throw new ApiError(409, "Your budget changed. Please ask again.");
       place(run, b.addressId, b.cardRef, true);
     } catch (e) {
       const why = e instanceof ApiError ? e.message : "Please review it.";
@@ -330,13 +368,13 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
   function take(run: Run, rt: Route) {
     run.chosen = rt.id;
     if (rt.kind === "own-card") {
-      run.steps.push(step("Agent PSP", `Ready to pay with your ${rt.card!.bank} card`, autoRuns.has(run.id) ? `${rupees(rt.payAtMostMinor)}, under the card mandate you approved with your budget.`
-        : `A one-purchase card mandate for ${rupees(rt.payAtMostMinor)}, once you approve with your passkey.`, [["Card", `${rt.card!.network} •• ${rt.card!.last4}`]]));
+      run.steps.push(step("Agent PSP", `Ready to pay with your ${rt.card!.bank} card`, autoRuns.has(run.id) ? `${rupees(rt.payAtMostMinor)}, which your card already approved with your budget.`
+        : `${rupees(rt.payAtMostMinor)} for this one order, once you approve with your passkey.`, [["Card", `${rt.card!.network} •• ${rt.card!.last4}`]]));
       run.state = "APPROVE";
     } else {
       auctionsAt.set(run.id, now());
-      run.steps.push(step("Exchange", "Intent opened", `Partners holding ${rt.offer.bank} cards bid ${rupees(rt.maxYieldMinor)} at most, so you pay ${rupees(rt.payAtMostMinor)} at most.`,
-        [["Pack", "fr01-buy"], ["Window", "50 ms"]]));
+      run.steps.push(step("Exchange", "Asked buying partners", `Partners holding ${rt.offer.bank} cards bid ${rupees(rt.maxYieldMinor)} at most, so you pay ${rupees(rt.payAtMostMinor)} at most.`,
+        [["Most you pay", rupees(rt.payAtMostMinor)]]));
       run.state = "AUCTION";
     }
   }
@@ -346,15 +384,15 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
   /** One purchase, checked against the allowance: the hold or the card mandate, and the address to whoever buys. */
   function place(run: Run, addressId: string, cardRef: string, inBudget: boolean): Order {
     const allow = activeAllowance();
-    if (!allow) throw new ApiError(403, "Your agent's allowance has ended. Set a new one in Account.");
+    if (!allow) throw new ApiError(403, "Your budget has ended. Set a new one in Account.");
     const addr = addresses.find((a) => a.id === addressId);
     const card = cards.find((c) => c.ref === cardRef);
     if (!addr || !card) throw new ApiError(409, "Your address or card changed. Please approve again.");
     const rt = run.routes.find((x) => x.id === run.chosen)!;
     const split = rt.kind === "exchange" ? run.deal!.award!.split : splitOf(run.product!.listMinor, rt.discountMinor, 0, 0);
-    if (split.bMinor > allow.perOrderMaxMinor || allow.spentMinor + split.bMinor > allow.monthlyMaxMinor) throw new ApiError(403, "This would go over your agent's allowance.");
+    if (split.bMinor > allow.perOrderMaxMinor || allow.spentMinor + split.bMinor > allow.monthlyMaxMinor) throw new ApiError(403, "This would go over your budget.");
     allow.spentMinor += split.bMinor;
-    run.steps.push(step("Mandates", inBudget ? "Checked against your budget" : "Checked against your allowance", "A closed mandate for this one purchase, inside your open mandate.", [["Amount", rupees(split.bMinor)]]));
+    run.steps.push(step("Mandates", inBudget ? "Checked against your budget" : "Checked your approval", "The amount, the item and the card match what you approved.", [["Amount", rupees(split.bMinor)]]));
     const at = now();
     const p = run.product!;
     const order: Order = {
@@ -374,7 +412,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       order.events.push({ state: "HELD", atMs: at, note: `${rupees(split.bMinor)} held on your ${card.bank} card; your address went to partner #${deal.bids[0].nodeRef} only` });
       run.steps.push(step("Escrow", "Card hold placed", `${rupees(split.bMinor)} held on your ${card.bank} card ending ${card.last4}, charged when the shop takes payment.`));
     } else {
-      order.events.push({ state: "HELD", atMs: at, note: inBudget ? `Inside the budget you approved, so your agent pays with your ${card.bank} card` : `Your agent asked for a one-purchase mandate of ${rupees(split.bMinor)} on your ${card.bank} card` });
+      order.events.push({ state: "HELD", atMs: at, note: inBudget ? `Inside the budget you approved, so your agent pays with your ${card.bank} card` : `Your agent asked your ${card.bank} card to approve ${rupees(split.bMinor)} for this one order` });
     }
     if (inBudget) inBudgetOrders.add(order.id);
     orders.unshift(order);
@@ -387,12 +425,12 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
   /** Offers, own cards and the allowance: the routes the shopper can choose from, cheapest first. */
   function propose(run: Run, category: string, allow: Allowance) {
     const p = run.product!;
-    const offers = OFFERS.filter((o) => o.store === p.store && discount(o, p.listMinor) > 0);
+    const offers = offersFor({ ...p, category }, catalog().offers, emi(), now()).filter((o) => discount(o, p.listMinor) > 0);
     run.steps.push(step("Catalogue", offers.length ? `${offers.length} bank offer${offers.length > 1 ? "s" : ""} on ${storeName(p.store)}` : `No bank offer applies on ${storeName(p.store)}`,
       `${p.name} at ${rupees(p.listMinor)} (${category}).`, offers.map((o): [string, string] => [o.bank, `saves ${rupees(discount(o, p.listMinor))}`]), offers.length > 0));
     if (!offers.length) {
       run.state = "NO_DEAL";
-      run.note = "No bank offer applies at this price, so there's nothing to save.";
+      run.note = p.example ? "No bank offer applies at this price, so there's nothing to save." : "No offer we can be sure of applies at this price today. You can still buy it at the store, or see the offers worth checking on the product's page.";
       return;
     }
     const routes: Route[] = [];
@@ -403,16 +441,16 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       routes.push({ kind: "own-card", id: id("rt"), offer: o, card: c, discountMinor: d, feeMinor: 0, maxYieldMinor: 0, payAtMostMinor: p.listMinor - d, saveAtLeastMinor: d });
     }
     run.steps.push(step("Agent PSP", mine.length ? `Your ${mine.map((c) => c.bank).join(", ")} card can take an offer` : "None of your cards has these offers",
-      mine.length ? "Your agent can pay with your own card through a network credential, after your passkey." : "Buying partners who hold these cards can buy it for you."));
-    const best = bestOffer(offers.filter((o) => !mine.some((c) => c.bank === o.bank)), p.listMinor);
+      mine.length ? "Your agent can pay with your own card after you approve with your passkey." : "Buying partners who hold these cards can buy it for you."));
+    const best = bestOffer(offers.filter((o) => !o.emi && !mine.some((c) => c.bank === o.bank)), p.listMinor);
     const bounds = best && exchangeBounds(best, p.listMinor);
     if (best && bounds) routes.push({ kind: "exchange", id: id("rt"), offer: best, ...bounds });
     const within = routes.filter((rt) => rt.payAtMostMinor <= allow.perOrderMaxMinor);
-    run.steps.push(step("Mandates", within.length ? "Within your agent's allowance" : "Over your agent's allowance",
-      `Your agent may spend up to ${rupees(allow.perOrderMaxMinor)} an order.`, [["Allowance", allow.mandateId]], within.length > 0));
+    run.steps.push(step("Mandates", within.length ? "Inside your limit" : "Over your limit",
+      `Your agent may spend up to ${rupees(allow.perOrderMaxMinor)} an order.`, undefined, within.length > 0));
     if (!within.length) {
       run.state = "NEEDS_ALLOWANCE";
-      run.note = `This costs more than your agent may spend on one order (${rupees(allow.perOrderMaxMinor)}). Raise the allowance to go ahead.`;
+      run.note = `This costs more than your agent may spend on one order (${rupees(allow.perOrderMaxMinor)}). Raise your budget to go ahead.`;
       return;
     }
     within.sort((x, y) => x.payAtMostMinor - y.payAtMostMinor || (x.kind === "own-card" ? -1 : 0) - (y.kind === "own-card" ? -1 : 0));
@@ -442,13 +480,13 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     if (!deal.award) {
       run.state = "NO_DEAL";
       run.note = "No buying partner could take this order right now. Nothing was charged.";
-      run.steps.push(step("Exchange", "No partner qualified", "The auction closed with no bid inside your limit.", undefined, false, deal.closedAtMs));
+      run.steps.push(step("Exchange", "No partner could take it", "Nobody offered a price inside your limit.", undefined, false, deal.closedAtMs));
       return;
     }
     const s = deal.award.split;
-    run.steps.push(step("Exchange", `${deal.bids.length} bids in 50 ms, partner #${deal.award.winner.nodeRef} won`,
-      `Ranked on price, reputation and speed. You pay ${rupees(s.bMinor)} and save ${rupees(s.buyerSavesMinor)}.`,
-      [["Auction", `#${deal.auctionId}`], ["Collateral", rupees(deal.award.collateralMinor)]], true, deal.closedAtMs));
+    run.steps.push(step("Exchange", `${deal.bids.length} partners made an offer, partner #${deal.award.winner.nodeRef} won`,
+      `Chosen on price, track record and speed. You pay ${rupees(s.bMinor)} and save ${rupees(s.buyerSavesMinor)}.`,
+      [["Decided in", "50 ms"], ["Partner's deposit at stake", rupees(deal.award.collateralMinor)]], true, deal.closedAtMs));
     run.state = "APPROVE";
     buyInBudget(run);
   }
@@ -468,12 +506,12 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
         if (o.state === "HELD" && o.route === "own-card" && inBudgetOrders.has(o.id) && now() >= due) {
           move(o, "BUYING", `Your agent is checking out at ${storeName(o.product.store)}, inside your budget`, due);
         } else if (o.state === "HELD" && o.route === "own-card" && now() >= due) {
-          o.cardApproval = { url: "sample:card-approval", expiresAtMs: due + 15 * 60_000 };
+          o.cardApproval = { url: opts.interactive ? `sample:order:${o.id}` : "sample:card-approval", expiresAtMs: due + 15 * 60_000 };
           move(o, "CARD_APPROVAL", `Your ${o.bank} card's agent payment page is waiting for your passkey`, due);
-        } else if (o.state === "CARD_APPROVAL" && now() >= due) {
+        } else if (o.state === "CARD_APPROVAL" && now() >= due && (!opts.interactive || approved.has(o.id))) {
           // the sample stands in for the shopper approving on the card's page
           delete o.cardApproval;
-          move(o, "BUYING", `Approved with your passkey; your agent is checking out at ${storeName(o.product.store)}`, due);
+          move(o, "BUYING", `Approved with your passkey; your agent is checking out at ${storeName(o.product.store)}`, opts.interactive ? now() : due);
         } else if (o.state === "HELD" && now() >= due) {
           move(o, "BUYING", `Partner #${o.attempts[0].nodeRef}'s agent is buying it with its own ${o.bank} card`, due);
         } else if (o.state === "BUYING" && now() >= due) {
@@ -518,10 +556,10 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
   function advancePartner() {
     for (const m of partner.mandates) {
       // Sample: the partner approves the card mandate one step after asking (the real one waits for their passkey).
-      if (m.status === "AWAITING_CARD" && now() >= m.createdAtMs + STEP_MS) {
+      if (m.status === "AWAITING_CARD" && now() >= m.createdAtMs + STEP_MS && (!opts.interactive || approved.has(`mandate-${m.mandateId}`))) {
         m.status = "ACTIVE";
         m.cardApproval = undefined;
-        partner.activity.unshift({ atMs: m.createdAtMs + STEP_MS, text: `Mandate #${m.mandateId} live: card mandate approved` });
+        partner.activity.unshift({ atMs: m.createdAtMs + STEP_MS, text: `Your card approved it: your agent is looking for orders` });
       }
       for (const f of m.inflight) if (f.releaseAtMs <= now()) {
         m.budgetLeftMinor += f.aMinor;
@@ -577,12 +615,30 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
   };
   const findMandate = (mid: number) => {
     const m = partner.mandates.find((x) => x.mandateId === mid);
-    if (!m) throw new ApiError(404, "We couldn't find that mandate.");
+    if (!m) throw new ApiError(404, "We couldn't find that card budget.");
     return m;
   };
 
-  return {
+  const demo: NonNullable<OfferMateApi["demo"]> = {
+    cards: () => CARD_POOL.filter((c) => !cards.some((x) => x.last4 === c.last4)),
+    async addCard(last4) {
+      need();
+      const c = CARD_POOL.find((x) => x.last4 === last4);
+      if (!c || cards.some((x) => x.last4 === last4)) throw new ApiError(409, "That card is already added.");
+      cards.push({ ...c, ref: id("card") });
+    },
+    async approve(url) {
+      need();
+      if (url === "sample:budget-card" && allowance?.budget) allowance.budget = { ...allowance.budget, cardStatus: "ACTIVE", approvalUrl: null };
+      else if (url === "sample:card-mandate") partner.mandates.filter((m) => m.status === "AWAITING_CARD").forEach((m) => { approved.add(`mandate-${m.mandateId}`); m.createdAtMs = now() - STEP_MS; m.nextAwardAtMs = now() + AWARD_MS; });
+      else approved.add(url.replace("sample:order:", ""));
+    },
+    reset() { opts.storage?.removeItem(STORAGE_KEY); },
+  };
+
+  const api: OfferMateApi = {
     auth,
+    demo,
     async me() { need(); return { ...profile }; },
     async updateMe(p) {
       need();
@@ -591,15 +647,15 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       profile.name = n;
       return { ...profile };
     },
-    async catalog(): Promise<Catalog> { return copy(CATALOG); },
+    async catalog(): Promise<Catalog> { return copy(catalog()); },
     async refer(what) {
       need();
-      const p = "productId" in what ? PRODUCTS.find((x) => x.id === what.productId) : undefined;
+      const p = "productId" in what ? catalog().products.find((x) => x.id === what.productId) : undefined;
       const l = "url" in what ? parseLink(what.url, STORES) : undefined;
       const store = STORES.find((x) => x.id === (p?.store ?? l?.store));
       if (!store) throw new ApiError(404, "That product isn't in the catalogue any more.");
       if (store.earns) visits.unshift({ store: store.id, item: p?.name ?? (l?.title || "Product from your link"), atMs: now() });
-      return { url: l?.url ?? `https://${store.hosts[0]}/`, tracked: !!store.earns };
+      return { url: p?.url ?? l?.url ?? `https://${store.hosts[0]}/`, tracked: !!store.earns };
     },
     /** The sample store reports an order after a few seconds. */
     async referrals() {
@@ -616,24 +672,23 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       const run: Run = { id: id("run"), ask: askText, state: "THINKING", steps: [], routes: [] };
       runs.unshift(run);
       if ("other" in u) {
-        run.steps.push(step("Front door", `That's ${u.other.toLowerCase()}`, "Not a product purchase. OfferMate's agent buys products for now.", [["Route", "not served yet"]], false));
+        run.steps.push(step("Front door", `That's ${u.other.toLowerCase()}`, "Not a product purchase. OfferMate's agent buys products for now.", undefined, false));
         run.state = "UNSUPPORTED";
-        run.note = `${u.other} are coming to OfferMate. For now your agent buys products from Amazon, Flipkart, Myntra and Meesho.`;
+        run.note = `${u.other} are coming to OfferMate. For now your agents buy products from the stores here.`;
         return copy(run);
       }
       if ("none" in u) {
-        run.steps.push(step("Front door", "Buy It For Me", "A product purchase, but I need to know which product.", [["Pack", "fr01-buy"]], false));
+        run.steps.push(step("Front door", "Which product?", "I need a little more to find it.", undefined, false));
         run.state = "NO_DEAL";
         run.note = u.none;
         return copy(run);
       }
       const allow = activeAllowance();
       run.product = u.product;
-      run.steps.push(step("Front door", "Buy It For Me", `Understood: ${u.product.name} from ${storeName(u.product.store)}.`,
-        [["Pack", "fr01-buy"], ["Route", allow ? "market" : "needs your allowance"]], !!allow));
+      run.steps.push(step("Front door", `Found it on ${storeName(u.product.store)}`, `${u.product.name}, ${rupees(u.product.listMinor)}.`, undefined, !!allow));
       if (!allow) {
         run.state = "NEEDS_ALLOWANCE";
-        run.note = "Your agent needs an allowance before it can buy for you: how much it may spend, signed on your phone.";
+        run.note = "Set a budget first: how much your agents may spend. You confirm it once, on your phone.";
         return copy(run);
       }
       if (maxPay !== undefined) run.watch = { maxPayMinor: maxPay, untilMs: Math.min(now() + 30 * DAY, allow.expiresAtMs), checkedAtMs: now() };
@@ -648,6 +703,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       if (!["WAITING", "CHOOSE", "AUCTION", "APPROVE"].includes(run.state)) throw new ApiError(409, "That request has moved on. Please refresh.");
       waiting.delete(rid);
       autoRuns.delete(rid);
+      delete run.goesAtMs;
       Object.assign(run, { state: "NO_DEAL", watch: undefined, note: "You stopped this. Nothing was bought." });
       run.steps.push(step("Agent", "Stopped", "You stopped this request."));
       return copy(run);
@@ -656,12 +712,13 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       need();
       const run = findRun(rid);
       settleWait(run);
+      settleChoice(run);
       settleAuction(run);
       return copy(run);
     },
     async runs() {
       need();
-      runs.forEach((x) => { settleWait(x); settleAuction(x); });
+      runs.forEach((x) => { settleWait(x); settleChoice(x); settleAuction(x); });
       return copy(runs.slice(0, 20));
     },
     async choose(rid, routeId) {
@@ -670,6 +727,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       if (run.state !== "CHOOSE") throw new ApiError(409, "That request has moved on. Please refresh.");
       const rt = run.routes.find((x) => x.id === routeId);
       if (!rt) throw new ApiError(404, "That option isn't available any more.");
+      delete run.goesAtMs;
       take(run, rt);
       return copy(run);
     },
@@ -684,8 +742,8 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       if (rt.kind === "own-card" && rt.card!.ref !== cardRef) throw new ApiError(422, `This offer needs your ${rt.card!.bank} card.`);
       const split = rt.kind === "exchange" ? run.deal!.award!.split : splitOf(run.product!.listMinor, rt.discountMinor, 0, 0);
       const allow = activeAllowance();
-      if (!allow) throw new ApiError(403, "Your agent's allowance has ended. Set a new one in Account.");
-      if (split.bMinor > allow.perOrderMaxMinor || allow.spentMinor + split.bMinor > allow.monthlyMaxMinor) throw new ApiError(403, "This would go over your agent's allowance.");
+      if (!allow) throw new ApiError(403, "Your budget has ended. Set a new one in Account.");
+      if (split.bMinor > allow.perOrderMaxMinor || allow.spentMinor + split.bMinor > allow.monthlyMaxMinor) throw new ApiError(403, "This would go over your budget.");
       const d = digest(`${run.id}|${addressId}|${cardRef}|${split.bMinor}|${++seq}`);
       prepared.set(run.id, { addressId, cardRef, digest: d, expiresAtMs: now() + 10 * 60_000 });
       return { mandateId: allow.mandateId, closedMandateId: `cm-${d.slice(0, 12)}`, digest: d, amountMinor: split.bMinor };
@@ -698,7 +756,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       const prep = prepared.get(run.id);
       if (!prep || prep.expiresAtMs <= now()) throw new ApiError(409, "That approval has timed out. Please approve again.");
       const allow = activeAllowance();
-      if (!allow) throw new ApiError(403, "Your agent's allowance has ended. Set a new one in Account.");
+      if (!allow) throw new ApiError(403, "Your budget has ended. Set a new one in Account.");
       requireProof(proof, "approve", allow.mandateId);
       prepared.delete(run.id);
       return copy(place(run, prep.addressId, prep.cardRef, false));
@@ -707,7 +765,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     async allowance() {
       need();
       // the sample stands in for the shopper approving the budget on the card's page
-      if (allowance?.budget?.cardStatus === "WAITING") allowance.budget = { ...allowance.budget, cardStatus: "ACTIVE", approvalUrl: null };
+      if (!opts.interactive && allowance?.budget?.cardStatus === "WAITING") allowance.budget = { ...allowance.budget, cardStatus: "ACTIVE", approvalUrl: null };
       return copy(activeAllowance() ?? (allowance?.status === "REVOKED" ? allowance : null));
     },
     async draftAllowance(a) {
@@ -738,8 +796,8 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     async registerAllowance(mandateId, jws, proof) {
       need();
       const d = drafts.get(mandateId);
-      if (!d) throw new ApiError(404, "That allowance draft has expired. Please start again.");
-      if (!jws) throw new ApiError(422, "The mandate wasn't signed.");
+      if (!d) throw new ApiError(404, "That budget has expired. Please start again.");
+      if (!jws) throw new ApiError(422, "The budget wasn't signed.");
       requireProof(proof, "register", mandateId);
       drafts.delete(mandateId);
       allowance = { mandateId, status: "ACTIVE", spentMinor: 0, ...d };
@@ -748,7 +806,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     },
     async revokeAllowance(mandateId, proof) {
       need();
-      if (!allowance || allowance.mandateId !== mandateId) throw new ApiError(404, "We couldn't find that allowance.");
+      if (!allowance || allowance.mandateId !== mandateId) throw new ApiError(404, "We couldn't find that budget.");
       requireProof(proof, "revoke", mandateId);
       allowance.status = "REVOKED";
       return copy(allowance);
@@ -781,13 +839,13 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       const sealed = o.state === "SETTLED" || o.state === "RETURNED";
       return {
         chain: o.auctionId ? `auction-${o.auctionId}` : `order-${o.id}`, sealed, artifacts,
-        verdict: { hashes: true, links: true, seal: sealed, witnesses: sealed, notes: ["Sample chain: hashed in the app, not signed by the exchange."] },
+        verdict: { hashes: true, links: true, seal: sealed, witnesses: sealed, notes: ["Demo record: made in this app, not signed by anyone."] },
       };
     },
     async simulateDelivery(oid) {
       need();
       advanceOrders();
-      if (!profile.devCluster) throw new ApiError(403, "Delivery can only be simulated on a development cluster.");
+      if (!profile.devCluster) throw new ApiError(403, "This order is delivered by the store.");
       const o = findOrder(oid);
       if (o.route === "own-card") throw new ApiError(409, "The store delivers orders bought with your own card.");
       if (o.state !== "PLACED") throw new ApiError(409, "It can be delivered once it has been ordered.");
@@ -852,7 +910,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     },
     async removeCard(ref) {
       need();
-      if (partner.mandates.some((m) => m.card.ref === ref && m.status !== "REVOKED")) throw new ApiError(409, "A buying mandate uses this card. Revoke it first.");
+      if (partner.mandates.some((m) => m.card.ref === ref && m.status !== "REVOKED")) throw new ApiError(409, "You earn with this card now. End that first.");
       const i = cards.findIndex((c) => c.ref === ref);
       if (i < 0) throw new ApiError(404, "We couldn't find that card.");
       cards.splice(i, 1);
@@ -870,7 +928,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       if (!kycRequests.delete(rid)) throw new ApiError(404, "That verification has expired. Please start again.");
       partner.kyc = { verified: true, claims: ["AgeAbove18", "MaskedUID"] };
       partner.nodeRef = 58;
-      partner.activity.unshift({ atMs: now(), text: "Verified with your wallet credential (adult, masked UID)" });
+      partner.activity.unshift({ atMs: now(), text: "Verified from your wallet: an adult, with a masked ID" });
       return partnerView();
     },
     async checkRules(table, order) {
@@ -885,10 +943,10 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       if (!card) problems.push("A card you've added");
       if (!Number.isSafeInteger(m.limitMinor) || m.limitMinor < r(1000) || m.limitMinor > r(10_00_000)) problems.push("Budget: ₹1,000 to ₹10,00,000");
       if (!Number.isSafeInteger(m.maxPerOrderMinor) || m.maxPerOrderMinor < r(500) || m.maxPerOrderMinor > Math.min(m.limitMinor, r(25_000))) problems.push("Per order: ₹500 up to the budget and ₹25,000");
-      if (!(m.minYieldPct >= 2 && m.minYieldPct <= 20)) problems.push("Minimum yield: 2% to 20%");
+      if (!(m.minYieldPct >= 2 && m.minYieldPct <= 20)) problems.push("Least earning: 2% to 20%");
       if (!Number.isInteger(m.validityDays) || m.validityDays < 1 || m.validityDays > 7) problems.push("Valid for 1 to 7 days");
       if (m.noticeVersion !== PARTNER_NOTICE.version) problems.push("The notice on buying for others, read and accepted");
-      if (partner.mandates.some((x) => x.status !== "REVOKED")) throw new ApiError(409, "You already have a live mandate. Revoke it first.");
+      if (partner.mandates.some((x) => x.status !== "REVOKED")) throw new ApiError(409, "You already have a card budget running. End it first.");
       if (m.customRules) {
         const c = decide(m.customRules, { amount: 1, yieldPct: 1, merchant: "", category: "", city: "" });
         if (!c.ok) problems.push(...(c.problems ?? []));
@@ -903,22 +961,72 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
         createdAtMs: at, nextAwardAtMs: at + STEP_MS + AWARD_MS, inflight: [], perDay: {}, seq: 0, rules: m.customRules && copy(m.customRules),
       };
       partner.mandates.unshift(mandate);
-      partner.activity.unshift({ atMs: at, text: `Mandate #${mandate.mandateId}: ${rupees(m.limitMinor)} on your ${card.bank} card, waiting for your approval on the card` });
+      partner.activity.unshift({ atMs: at, text: `${rupees(m.limitMinor)} set on your ${card.bank} card, waiting for you to confirm the card` });
       return copy(mandateView(mandate, istDay(at - 29 * DAY)));
     },
     async setMandateStatus(mid, status) {
       need();
       advancePartner();
       const m = findMandate(mid);
-      if (m.status === "REVOKED") throw new ApiError(409, "That mandate has been revoked.");
-      if (m.status === "AWAITING_CARD" && status !== "REVOKED") throw new ApiError(409, "Approve the card mandate first, or revoke this one.");
+      if (m.status === "REVOKED") throw new ApiError(409, "That card budget has ended.");
+      if (m.status === "AWAITING_CARD" && status !== "REVOKED") throw new ApiError(409, "Confirm the card first, or end this one.");
       if (status === "ACTIVE" && m.status === "PAUSED") m.nextAwardAtMs = now() + AWARD_MS;
       m.status = status;
-      partner.activity.unshift({ atMs: now(), text: `Mandate #${mid} ${status === "ACTIVE" ? "resumed" : status === "PAUSED" ? "paused" : "revoked"}` });
+      partner.activity.unshift({ atMs: now(), text: `You ${status === "ACTIVE" ? "resumed" : status === "PAUSED" ? "paused" : "ended"} your agent` });
       return copy(mandateView(m, istDay(now() - 29 * DAY)));
     },
 
     async notices() { need(); advanceOrders(); return copy(notices.slice(0, 30)); },
     async readNotices() { need(); for (const n of notices) n.read = true; },
   };
+  if (!opts.storage) return api;
+
+  // ── what the demo app remembers between starts ───────────────────────────────────────────────────────────────────
+
+  const lists = { addresses, cards, runs, orders, notices, visits };
+  const save = () => {
+    const kept = {
+      v: 1, seq, auctionSeq, session, profile, allowance, partner, lists,
+      sets: { approved: [...approved], inBudgetOrders: [...inBudgetOrders] }, auctionsAt: [...auctionsAt], waiting: [...waiting],
+    };
+    try {
+      opts.storage!.setItem(STORAGE_KEY, JSON.stringify(kept));
+    } catch { /* storage is full or off: the demo goes on, it only forgets */ }
+  };
+  try {
+    const k = JSON.parse(opts.storage.getItem(STORAGE_KEY) ?? "null");
+    if (k?.v === 1) {
+      ({ seq, auctionSeq, session, profile, allowance } = k);
+      Object.assign(partner, k.partner);
+      for (const [name, list] of Object.entries(lists)) (list as unknown[]).push(...k.lists[name]);
+      k.sets.approved.forEach((x: string) => approved.add(x));
+      k.sets.inBudgetOrders.forEach((x: string) => inBudgetOrders.add(x));
+      k.auctionsAt.forEach(([a, b]: [string, number]) => auctionsAt.set(a, b));
+      k.waiting.forEach(([a, b]: [string, { category: string; since: number }]) => waiting.set(a, b));
+      // the app was closed while the shopper could still step in: nothing is bought until they say so
+      for (const run of runs) delete run.goesAtMs;
+    }
+  } catch {
+    opts.storage.removeItem(STORAGE_KEY);
+  }
+  return remembering(api, save);
+}
+
+const STORAGE_KEY = "offermate.demo";
+
+/** The same service, saving after every call that went through. */
+function remembering(api: OfferMateApi, save: () => void): OfferMateApi {
+  const wrap = <T extends object>(o: T): T => new Proxy(o, {
+    get(target, key) {
+      const v = Reflect.get(target, key) as unknown;
+      if (key === "auth" || key === "demo") return wrap(v as object);
+      if (typeof v !== "function") return v;
+      return (...args: unknown[]) => {
+        const out = (v as (...a: unknown[]) => unknown).apply(target, args);
+        if (out instanceof Promise) void out.then(save, () => undefined);
+        return out;
+      };
+    },
+  });
+  return wrap(api);
 }

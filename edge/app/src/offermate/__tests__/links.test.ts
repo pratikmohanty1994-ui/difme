@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { looksLikeLink, parseLink } from "../links";
-import { STORES } from "../fake";
+import { STORES } from "../stores";
 
 describe("pasted product links", () => {
   it("recognises the store from the host only", () => {

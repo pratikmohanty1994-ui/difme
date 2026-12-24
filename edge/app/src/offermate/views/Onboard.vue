@@ -35,7 +35,7 @@ async function save() {
         <span class="om-mark u-bg-brand"><ShoppingBag :size="20" /></span>
         <span class="grow u-grow">
           <span class="om-h3">Shop and save</span><br />
-          <span class="om-small om-muted">Your agent gets any bank's card offer, even without that card</span>
+          <span class="om-small om-muted">Your agents get any bank's card offer, even without that card</span>
         </span>
         <span class="om-radio" />
       </button>
@@ -43,7 +43,7 @@ async function save() {
         <span class="om-mark u-bg-ink"><CreditCard :size="20" /></span>
         <span class="grow u-grow">
           <span class="om-h3">Earn with my card</span><br />
-          <span class="om-small om-muted">Your agent buys for others with your card's offers; you earn yield</span>
+          <span class="om-small om-muted">Your agent buys for others with your card, and you earn on each order</span>
         </span>
         <span class="om-radio" />
       </button>

@@ -5,6 +5,7 @@ import { computed, nextTick, ref } from "vue";
 import { ArrowRight, BadgeCheck, ChevronLeft, Lock, ShieldCheck, Sparkles } from "@lucide/vue";
 import type { Auth } from "../api";
 import { useAction } from "../context";
+import { useLayer } from "../layers";
 import LegalSheet from "./LegalSheet.vue";
 
 const props = defineProps<{ auth: Auth }>();
@@ -12,6 +13,8 @@ const emit = defineEmits<{ "signed-in": [] }>();
 
 const step = ref<"intro" | "phone" | "code">("intro");
 const phone = ref("");
+const back = () => { step.value = step.value === "code" ? "phone" : "intro"; };
+useLayer(back, () => step.value !== "intro");
 const code = ref("");
 const legal = ref(false);
 const { busy, error, run } = useAction();
@@ -57,7 +60,7 @@ function digitsOnly(v: string, n: number) {
   <main class="om-welcome">
     <div class="om-row between">
       <span class="om-brandmark"><span class="logo"><Sparkles :size="18" /></span>OfferMate</span>
-      <button v-if="step !== 'intro'" class="om-back" type="button" @click="step = step === 'code' ? 'phone' : 'intro'">
+      <button v-if="step !== 'intro'" class="om-back" type="button" @click="back">
         <ChevronLeft :size="18" /> Back
       </button>
     </div>
@@ -70,8 +73,8 @@ function digitsOnly(v: string, n: number) {
           <div class="om-saving-badge"><BadgeCheck :size="18" /> You saved ₹3,099</div>
         </div>
       </div>
-      <h1 class="om-h1">Bank offers for everyone.</h1>
-      <p class="om-lead">Shop with any bank's card discount, even without that card. Or earn when your card helps someone save.</p>
+      <h1 class="om-h1">AI agents shop. You save.</h1>
+      <p class="om-lead">Set a budget once. Four AI agents find the best price across stores, coupons and card offers, and buy it for you.</p>
       <div class="om-stack mb-24">
         <div class="om-trust"><ShieldCheck :size="18" /> Your money stays in escrow until delivery and the 7-day dispute window</div>
         <div class="om-trust"><Lock :size="18" /> We never ask for card numbers or your Aadhaar</div>
@@ -80,14 +83,14 @@ function digitsOnly(v: string, n: number) {
       <button class="om-btn" type="button" :disabled="busy" @click="start">
         Continue with mobile number <ArrowRight :size="18" />
       </button>
-      <p class="om-small om-muted u-center mt-14 mb-0">A Kaveq DIFME Solutions service · Buy it for Me</p>
+      <p class="om-small om-muted u-center mt-14 mb-0">{{ auth.kind === "sample" ? "Demo: live bank offers, example orders, no money moves" : "A Kaveq DIFME Solutions service · Buy it for Me" }}</p>
       <button class="om-btn ghost small" type="button" @click="legal = true">Terms, privacy and help</button>
       <LegalSheet v-if="legal" @close="legal = false" />
     </template>
 
     <form v-else-if="step === 'phone'" class="om-page bare pt-40 pb-0" @submit.prevent="sendCode">
       <h1 class="om-h1">What's your number?</h1>
-      <p class="om-lead">We'll send a 6-digit code to sign you in.</p>
+      <p class="om-lead">{{ auth.kind === "sample" ? "Demo: any number works, like 98765 43210. It stays on this phone." : "We'll send a 6-digit code to sign you in." }}</p>
       <div class="om-field">
         <label for="om-phone">Mobile number</label>
         <div class="om-prefix">
@@ -102,13 +105,12 @@ function digitsOnly(v: string, n: number) {
 
     <form v-else class="om-page bare pt-40 pb-0" @submit.prevent="verify">
       <h1 class="om-h1">Enter the code</h1>
-      <p class="om-lead">Sent to +91 {{ phone.slice(0, 5) }} {{ phone.slice(5) }}.</p>
+      <p class="om-lead">{{ auth.kind === "sample" ? "Demo: no code is sent. Any 6 digits work." : `Sent to +91 ${phone.slice(0, 5)} ${phone.slice(5)}.` }}</p>
       <div class="om-field">
         <label for="om-code">6-digit code</label>
         <input id="om-code" ref="codeInput" class="om-input code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"
           :value="code" @input="code = digitsOnly(($event.target as HTMLInputElement).value, 6)" />
       </div>
-      <p class="om-sample">Sample: no code is sent. Any 6 digits sign you in.</p>
       <p v-if="error" class="om-error" role="alert">{{ error }}</p>
       <button class="om-btn" type="submit" :disabled="code.length !== 6 || busy">Verify and continue</button>
     </form>

@@ -31,6 +31,8 @@ async function type(selector: string, value: string) {
 }
 const tab = (name: string) => click(name, body().querySelector("nav")!);
 const sheet = () => body().querySelector("[role=dialog]")!;
+/** Says yes on the demo's fingerprint, card company or wallet screen. */
+const say = (yes: string) => click(yes, [...body().querySelectorAll("[role=dialog]")].pop()!);
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function start(api = sampleApi(), device: Device = simulatedDevice()) {
@@ -56,11 +58,11 @@ async function ask(text: string) {
 }
 
 async function setBudget(perOrder: string, perMonth: string, minSave = "100") {
-  await click("Give your agent a budget");
+  await click("Set your budget");
   await type("#om-al-order", perOrder);
   await type("#om-al-month", perMonth);
   await type("#om-al-save", minSave);
-  expect(button("Sign on this phone", sheet()).disabled).toBe(true); // no card or address yet
+  expect(button("Confirm my budget", sheet()).disabled).toBe(true); // no card or address yet
   await click("Add an address", sheet());
   await type("#om-aline", "12 Park Street");
   await type("#om-acity", "Kolkata");
@@ -68,14 +70,16 @@ async function setBudget(perOrder: string, perMonth: string, minSave = "100") {
   await type("#om-aphone", "9876543210");
   await click("Save address", sheet());
   await click("Add a card", sheet());
+  await say("Add this card");
   expect(sheet().textContent).toContain("Axis Bank · Visa •• 4417");
-  await click("Sign on this phone", sheet());
+  await click("Confirm my budget", sheet());
+  await say("Use fingerprint");
 }
 
 describe("OfferMate", () => {
   it("signs in with a mobile number and a code, then asks for a name", async () => {
     await start();
-    expect(body().textContent).toContain("Bank offers for everyone.");
+    expect(body().textContent).toContain("AI agents shop. You save.");
     await click("Continue with mobile number");
     await type("#om-phone", "98765abc43210");
     expect((body().querySelector("#om-phone") as HTMLInputElement).value).toBe("9876543210");
@@ -85,21 +89,22 @@ describe("OfferMate", () => {
     expect(body().textContent).toContain("Welcome to OfferMate");
     await type("#om-name", "Priya Sharma");
     await click("Get started");
-    expect(body().textContent).toContain("Your agent");
-    expect(body().textContent).toContain("How your agent buys");
-    expect(body().querySelector("nav.om-tabs [aria-current=page]")?.textContent).toContain("Agent");
+    expect(sheet().textContent).toContain("Your budget"); // the budget comes first
+    await closeSheet();
+    expect(body().textContent).toContain("Four AI agents work for you");
+    expect(body().querySelector("nav.om-tabs [aria-current=page]")?.textContent).toContain("Agents");
   });
 
   it("approves a budget once; then the agent runs the auction and buys by itself", async () => {
     let t = Date.now();
-    const api = sampleApi({ now: () => t, signedIn: { name: "Priya Sharma" } });
+    const api = sampleApi({ now: () => t, signedIn: { name: "Priya Sharma" }, interactive: true });
     await start(api);
     await setBudget("70,000", "2,00,000");
     expect(sheet().textContent).toContain("Until your card approves this budget");
+    await say("Cancel");                                     // the card isn't asked twice by itself
     await click("Approve with my card", sheet());
-    expect(sheet().textContent).not.toContain("Until your card approves this budget");
-    await closeSheet();
-    await flushPromises();
+    await say("Approve with passkey");
+    expect(sheet()).toBeNull();
     expect(body().textContent).toContain("Budget ₹70,000");
 
     await ask("Smartwatch with GPS");
@@ -109,13 +114,13 @@ describe("OfferMate", () => {
     t += AUCTION_MS;
     await wait(450); // the view looks again every 400 ms while the auction runs
     await flushPromises();
-    expect(body().textContent).toContain("Your agent is on it.");
+    expect(body().textContent).toContain("Your agents are on it.");
     expect(body().textContent).not.toContain("Review and approve");
     const [order] = await api.orders();
     expect(order).toMatchObject({ state: "HELD", route: "exchange" });
     await click("Track the order");
     expect(body().textContent).toContain("Payment held on your card");
-    expect(body().textContent).toContain("Proof chain");
+    expect(body().textContent).toContain("Proof of purchase");
   });
 
   it("asks the shopper when the budget doesn't cover a purchase", async () => {
@@ -123,18 +128,17 @@ describe("OfferMate", () => {
     const api = sampleApi({ now: () => t, signedIn: { name: "Priya Sharma" } });
     await start(api);
     await setBudget("70,000", "2,00,000", "10,000");
-    await click("Approve with my card", sheet());
-    await closeSheet();
-    await flushPromises();
+    await say("Approve with passkey");
     await ask("Smartwatch with GPS");
     expect(body().textContent).toContain("saves less than ₹10,000");
-    await click("Go with this");
+    await click("Get offers");
     t += AUCTION_MS;
     await wait(450);
     await flushPromises();
     await click("Review and approve");
     expect(sheet().textContent).toContain("The shop's bill will be in the partner's name");
     await click("Approve ₹", sheet());
+    await say("Use fingerprint");
     expect((await api.orders())[0]).toMatchObject({ state: "HELD" });
   });
 
@@ -161,7 +165,7 @@ describe("OfferMate", () => {
   it("says when a request is for something not served yet", async () => {
     await start(sampleApi({ signedIn: { name: "Priya" } }));
     await setBudget("25,000", "75,000");
-    await closeSheet();
+    await say("Approve with passkey");
     await type("#om-ask", "Book a flight to Goa");
     (body().querySelector("button[aria-label='Ask your agent']") as HTMLButtonElement).click();
     await flushPromises();
@@ -178,45 +182,75 @@ describe("OfferMate", () => {
     await type("#om-ask-price", "8,999");
     expect((body().querySelector("button[aria-label='Ask your agent']") as HTMLButtonElement).disabled).toBe(false);
     await type("#om-ask", "https://myntra.example.com/x");
-    expect(body().textContent).toContain("Paste a link from Amazon, Flipkart, Myntra or Meesho.");
+    expect(body().textContent).toContain("We don't know that store yet");
   });
 
   it("verifies a partner with the wallet, adds a card and starts a mandate", async () => {
     await start(sampleApi({ signedIn: { name: "Ravi" } }));
-    await tab("Partner");
+    await tab("Earn");
     expect(body().textContent).toContain("Never your Aadhaar number");
     await click("Verify");
+    await say("Share these two");
     expect(body().textContent).toContain("Verified");
     await click("Add a card");
+    await say("Add this card");
     expect(body().textContent).toContain("Axis Bank · Visa •• 4417");
-    await click("Create mandate");
-    expect(sheet().textContent).toContain("Deposit held in escrow (5%)");
+    await click("Set limits");
+    expect(sheet().textContent).toContain("Deposit held (5%)");
     expect(sheet().textContent).toContain("₹5,000");
     await click("Add a rule", sheet());
     expect(sheet().textContent).toContain("Skip when the order amount is above ₹20000");
     await click("Check my rules", sheet());
     expect(sheet().textContent).toContain("Skipped by rule 1");
     // nothing starts until the partner accepts what can go wrong with their card
-    expect(button("Start the mandate", sheet()).disabled).toBe(true);
+    expect(button("Start earning", sheet()).disabled).toBe(true);
     expect(sheet().textContent).toContain("Your bank may block the card");
     await click("I've read this", sheet());
-    await click("Start the mandate", sheet());
-    expect(body().textContent).toContain("Yield won");
-    expect(body().textContent).toContain("Mandate #901");
+    await click("Start earning", sheet());
+    expect(body().textContent).toContain("Earned so far");
     // The agent asked for the card mandate; the partner approves it on the card's page, never the agent.
-    expect(body().textContent).toContain("Approve on your card");
+    expect(body().textContent).toContain("Confirm your card");
     expect(body().textContent).not.toContain("Pause");
-    await click("Approve on card");
-    expect(body().textContent).toContain("the card's page would ask for your passkey");
-    await click("Revoke");
+    await click("Confirm the card");
+    await say("Approve with passkey");
+    expect(body().textContent).toContain("Pause");
+    await click("End");
     expect(body().textContent).toContain("Ended");
   });
 
   it("can't approve or sign in a browser without the app", async () => {
     await start(sampleApi({ signedIn: { name: "Priya" } }), noDevice());
-    await click("Give your agent a budget");
+    await click("Set your budget");
     expect(sheet().textContent).toContain("Set your budget in the OfferMate app on your phone");
-    expect(button("Sign on this phone", sheet()).disabled).toBe(true);
+    expect(button("Confirm my budget", sheet()).disabled).toBe(true);
+  });
+
+  it("counts down before it buys in the budget, and Stop stops it", async () => {
+    let t = Date.now();
+    const api = sampleApi({ now: () => t, signedIn: { name: "Priya" }, choiceMs: 15_000 });
+    await start(api);
+    await setBudget("70,000", "2,00,000");
+    await say("Approve with passkey");
+    await ask("Smartwatch with GPS");
+    expect(body().querySelector(".om-count")?.textContent).toMatch(/Buying with .+ in 1[45]s/);
+    await click("Stop", body().querySelector(".om-count")!);
+    t += 20_000;
+    await wait(450);
+    await flushPromises();
+    expect(await api.orders()).toEqual([]);
+  });
+
+  it("shows what makes up the best price, and what other stores ask", async () => {
+    await start(sampleApi({ signedIn: { name: "Priya" } }));
+    await tab("Stores");
+    await click("Flipkart");
+    await click("Noise-cancelling headphones");
+    const text = body().textContent!;
+    expect(text).toContain("Coupon AUDIO1500");
+    expect(text).toMatch(/(HDFC|ICICI|Axis) Bank offer/);
+    expect(text).toContain("All 2 stores");
+    expect(text).toContain("Buy it myself at Flipkart, ₹23,990");
+    expect(text).toContain("it never changes what we show first");
   });
 
   it("goes back to the welcome screen on log out", async () => {
@@ -226,6 +260,6 @@ describe("OfferMate", () => {
     expect(sheet().textContent).toContain("The shop's bill is in the partner's name");
     expect(sheet().textContent).toContain("the grievance contact are not set yet");
     await click("Log out");
-    expect(body().textContent).toContain("Bank offers for everyone.");
+    expect(body().textContent).toContain("AI agents shop. You save.");
   });
 });

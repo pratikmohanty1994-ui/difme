@@ -64,8 +64,8 @@ const saved = computed(() => (orders.value ?? []).filter((o) => o.state === "SET
     <div v-else class="om-empty">
       <span class="ring"><Package :size="28" /></span>
       <b class="u-ink">{{ view === "active" ? "No active orders" : "Nothing here yet" }}</b>
-      <span>{{ view === "active" ? "Ask your agent for something and approve it: the order shows up here." : "Completed and returned orders show up here." }}</span>
-      <button v-if="view === 'active'" class="om-btn small mt-8" type="button" @click="app.go('agent')">Ask your agent</button>
+      <span>{{ view === "active" ? "Ask your agents for something. The order shows up here." : "Completed and returned orders show up here." }}</span>
+      <button v-if="view === 'active'" class="om-btn small mt-8" type="button" @click="app.go('agent')">Ask your agents</button>
     </div>
     <section v-if="visits.length" class="mt-14" aria-label="Bought at the store yourself">
       <h2 class="om-h3 mb-12">Bought at the store yourself</h2>

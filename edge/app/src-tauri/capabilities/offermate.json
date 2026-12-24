@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "offermate",
-  "description": "OfferMate (ADR-042; window \"offermate\", tauri.offermate.conf.json): its own sign-in (client offermate, PKCE in the system browser, token kept in the shell), offermate_call to /v1/offermate/ on the gateway, offermate_open for the agent PSP's consent pages, read_page for one page of a named store that the shopper asks to read (ADR-045), open_store for a store page in the browser (ADR-046), and the trusted-surface commands a human approval needs: holder_identity (the public holder key that issues the allowance), mandate_sign (the shopper's allowance), surface_confirm (register, revoke, approve) and presentation_* (the partner's KYC credential). No bank calls, offline payments, credential issuance or role apps.",
+  "description": "OfferMate (ADR-042; window \"offermate\", tauri.offermate.conf.json): its own sign-in (client offermate, PKCE in the system browser, token kept in the shell), offermate_call to /v1/offermate/ on the gateway, offermate_open for the agent PSP's consent pages, read_page for one page of a named store that the shopper asks to read and read_offers for a named bank's public offer pages (ADR-045), open_store for a store page in the browser (ADR-046), and the trusted-surface commands a human approval needs: holder_identity (the public holder key that issues the allowance), mandate_sign (the shopper's allowance), surface_confirm (register, revoke, approve) and presentation_* (the partner's KYC credential). No bank calls, offline payments, credential issuance or role apps.",
   "windows": [
     "offermate"
   ],
@@ -13,6 +13,7 @@
     "allow-offermate-call",
     "allow-offermate-open",
     "allow-read-page",
+    "allow-read-offers",
     "allow-open-store",
     "allow-holder-identity",
     "allow-mandate-sign",

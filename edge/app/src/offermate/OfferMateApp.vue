@@ -1,20 +1,32 @@
 <script setup lang="ts">
-// OfferMate's shell: sign-in, first run, the four tabs (the shopper's agent, orders, the buying partner's agent,
-// account) and the pages and sheets on top of them.
+// OfferMate's shell: sign-in, first run, the five tabs (the shopper's agents, stores, orders, earning with a
+// card, account) and the pages and sheets on top of them.
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
-import { Bell, Package, Sparkles, TrendingUp, User } from "@lucide/vue";
+import { Bell, Package, Sparkles, Store, TrendingUp, User } from "@lucide/vue";
 import type { OfferMateApi } from "./api";
 import { APP, ago, type AppContext, type Tab } from "./context";
+import { demoDevice, type Prompt } from "./demo";
 import { defaultDevice, type Device } from "./device";
+import { useLayer } from "./layers";
+import { bestWay } from "./best";
+import { looksLikeLink, parseLink } from "./links";
+import { kindOf, live, pageKey, track, type PageSeen } from "./live";
+import { pageOffers } from "./offers";
+import { rupees } from "./money";
+import { connectShell } from "./shell";
 import { ApiError, type Allowance, type Ask, type Catalog, type Notice, type Profile } from "./model";
 import Welcome from "./views/Welcome.vue";
 import Onboard from "./views/Onboard.vue";
 import AgentView from "./views/AgentView.vue";
+import StoresView from "./views/StoresView.vue";
+import StoreView from "./views/StoreView.vue";
+import ProductView from "./views/ProductView.vue";
 import OrdersView from "./views/OrdersView.vue";
 import PartnerView from "./views/PartnerView.vue";
 import AccountView from "./views/AccountView.vue";
 import OrderDetail from "./views/OrderDetail.vue";
 import AllowanceSheet from "./views/AllowanceSheet.vue";
+import PromptSheet from "./ui/PromptSheet.vue";
 import Sheet from "./ui/Sheet.vue";
 
 const props = defineProps<{ api: OfferMateApi; device?: Device }>();
@@ -26,7 +38,11 @@ const catalog = ref<Catalog | null>(null);
 const allowance = ref<Allowance | null | undefined>(undefined);
 const tab = ref<Tab>("agent");
 const incoming = shallowRef<Ask | null>(null);
-const orderId = ref<string | null>(null);
+/** Pages opened on top of a tab, in order; Back returns through them. */
+const pages = ref<{ kind: "order" | "product" | "store"; id: string }[]>([]);
+const page = computed(() => pages.value[pages.value.length - 1]);
+const runId = ref<string | null>(null);
+const prompting = shallowRef<{ prompt: Prompt; done(picked: string | null): void } | null>(null);
 const notices = ref<Notice[] | null>(null);
 const showNotices = ref(false);
 const showAllowance = ref(false);
@@ -35,17 +51,39 @@ const unread = computed(() => (notices.value ?? []).filter((n) => !n.read).lengt
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
 let poll: ReturnType<typeof setInterval> | undefined;
 
+const prompt: AppContext["prompt"] = (p) => new Promise((done) => {
+  prompting.value = { prompt: p, done(picked) { prompting.value = null; done(picked); } };
+});
+const open = (kind: "order" | "product" | "store", id: string) => { pages.value = [...pages.value, { kind, id }]; };
+const back = () => { pages.value = pages.value.slice(0, -1); };
+// Android's Back: the page on top, then the first tab, then out of the app
+useLayer(() => (pages.value.length ? back() : ctx.go("agent")), () => phase.value === "app" && (pages.value.length > 0 || tab.value !== "agent"));
+
+const device = props.device ?? defaultDevice(api.auth.kind === "sample");
 const ctx: AppContext = {
-  api, profile, catalog, allowance, tab, unread,
-  device: props.device ?? defaultDevice(api.auth.kind === "sample"),
-  go(t) { orderId.value = null; tab.value = t; },
+  api, profile, catalog, allowance, tab, unread, runId, prompt,
+  device: device.kind === "simulated" && api.demo ? demoDevice(device, api, prompt) : device,
+  go(t) {
+    if (t === "agent" && tab.value === "agent" && !pages.value.length) runId.value = null;
+    pages.value = [];
+    tab.value = t;
+  },
   ask(a) {
-    orderId.value = null;
+    pages.value = [];
     tab.value = "agent";
     incoming.value = a;
   },
+  async look(p) {
+    const store = catalog.value && parseLink(p.url, catalog.value.stores)?.store;
+    if (!store || !api.demo) return ctx.ask({ link: p.url, title: p.title, listMinor: p.listMinor });
+    const t = track(p, store);
+    await loadCatalog();
+    if (page.value?.kind !== "product" || page.value.id !== t.id) open("product", t.id);
+  },
+  openProduct(id) { open("product", id); },
+  openStore(id) { open("store", id); },
   openAllowance() { showAllowance.value = true; },
-  openOrder(id) { orderId.value = id; },
+  openOrder(id) { open("order", id); },
   openNotices() { showNotices.value = true; },
   toast(text) {
     toastText.value = text;
@@ -66,7 +104,8 @@ function reset() {
   profile.value = null;
   allowance.value = undefined;
   notices.value = null;
-  orderId.value = null;
+  pages.value = [];
+  runId.value = null;
   incoming.value = null;
   showAllowance.value = false;
   tab.value = "agent";
@@ -103,13 +142,52 @@ onMounted(async () => {
   if (await api.auth.session().catch(() => false)) await enter();
   else phase.value = "welcome";
 });
+
+/** What another app shared: the store link in it goes to the agents, who ask for the price if the page doesn't say. */
+const shared = ref("");
+connectShell({
+  shared(text) {
+    const url = /https:\/\/\S+/.exec(text)?.[0];
+    if (!url || !looksLikeLink(url)) return ctx.toast("Share a product's link from a store.");
+    shared.value = url;
+    ctx.go("agent");
+    runId.value = null;
+  },
+  seen(p) {
+    const w = seenWay(p);
+    if (w && api.demo) track(p, w.product.store);
+    return w && w.saveMinor ? { title: `Pay ${w.how === "partner" ? "at most " : ""}${rupees(w.payMinor)}, save ${rupees(w.saveMinor)}`, detail: p.title }
+      : { title: "No offer takes this lower today", detail: p.title };
+  },
+  buy(p) {
+    if (phase.value === "app") void ctx.look(p);
+  },
+});
+function seenWay(p: PageSeen) {
+  const c = catalog.value, l = c && parseLink(p.url, c.stores);
+  if (!c || !l) return null;
+  const url = pageKey(p.url), offers = [...c.offers.filter((o) => o.page !== url), ...pageOffers(p.offers, l.store, url)];
+  return bestWay({ id: "", name: p.title, store: l.store, listMinor: p.listMinor, url, ...kindOf(p.title) }, { ...c, offers }, banks.value);
+}
+/** The budget comes first: it is what lets the agents buy. */
+function onboarded() {
+  phase.value = "app";
+  if (tab.value === "agent" && device.kind !== "none") showAllowance.value = true;
+}
+const banks = ref<string[]>([]);
+async function loadCatalog() {
+  catalog.value = await api.catalog().catch(() => catalog.value);
+}
+// new offers, a price just seen or the instalment choice change what everything costs
+watch(() => [live.feed, live.tracked, live.emi], () => { if (catalog.value) void loadCatalog(); });
+watch([tab, page], async () => { if (phase.value === "app") banks.value = (await api.cards().catch(() => [])).map((c) => c.bank); }, { immediate: true });
 onBeforeUnmount(() => {
   clearInterval(poll);
   clearTimeout(toastTimer);
 });
 
 // a new page starts at the top
-watch([tab, orderId], () => window.scrollTo?.({ top: 0 }));
+watch([tab, page, runId], () => window.scrollTo?.({ top: 0 }));
 
 // opening the sheet refreshes it; closing it marks what was shown as read
 watch(showNotices, async (open) => {
@@ -121,31 +199,33 @@ watch(showNotices, async (open) => {
 });
 
 const TABS: { id: Tab; label: string; icon: unknown }[] = [
-  { id: "agent", label: "Agent", icon: Sparkles },
+  { id: "agent", label: "Agents", icon: Sparkles },
+  { id: "stores", label: "Stores", icon: Store },
   { id: "orders", label: "Orders", icon: Package },
-  { id: "partner", label: "Partner", icon: TrendingUp },
+  { id: "partner", label: "Earn", icon: TrendingUp },
   { id: "account", label: "Account", icon: User },
 ];
 </script>
 
 <template>
   <div class="om-app">
-    <div v-if="phase === 'loading'" class="om-welcome u-jcenter u-icenter" aria-busy="true">
-      <div class="om-skel om-loader" />
-    </div>
+    <div v-if="phase === 'loading'" class="om-splash" aria-busy="true" aria-label="Opening OfferMate"><span class="om-logo"><Sparkles :size="34" /></span></div>
     <Welcome v-else-if="phase === 'welcome'" :auth="api.auth" @signed-in="enter" />
-    <Onboard v-else-if="phase === 'onboard'" @done="phase = 'app'" />
+    <Onboard v-else-if="phase === 'onboard'" @done="onboarded" />
     <template v-else>
-      <OrderDetail v-if="orderId" :id="orderId" @back="orderId = null" />
+      <OrderDetail v-if="page?.kind === 'order'" :id="page.id" :key="page.id" @back="back" />
+      <ProductView v-else-if="page?.kind === 'product'" :id="page.id" :key="page.id" @back="back" />
+      <StoreView v-else-if="page?.kind === 'store'" :id="page.id" :key="page.id" @back="back" />
       <template v-else>
-        <AgentView v-if="tab === 'agent'" :incoming="incoming" @taken="incoming = null" />
+        <AgentView v-if="tab === 'agent'" :incoming="incoming" :shared="shared" @taken="incoming = null; shared = ''" />
+        <StoresView v-else-if="tab === 'stores'" />
         <OrdersView v-else-if="tab === 'orders'" />
         <PartnerView v-else-if="tab === 'partner'" />
         <AccountView v-else />
       </template>
 
-      <nav class="om-tabs" aria-label="OfferMate">
-        <button v-for="t in TABS" :key="t.id" type="button" :aria-current="tab === t.id && !orderId ? 'page' : undefined" @click="ctx.go(t.id)">
+      <nav v-if="page?.kind !== 'product'" class="om-tabs" aria-label="OfferMate">
+        <button v-for="t in TABS" :key="t.id" type="button" :aria-current="tab === t.id ? 'page' : undefined" @click="ctx.go(t.id)">
           <component :is="t.icon" :size="22" :stroke-width="tab === t.id ? 2.2 : 1.8" />
           {{ t.label }}
         </button>
@@ -163,6 +243,7 @@ const TABS: { id: Tab; label: string; icon: unknown }[] = [
         <div v-else class="om-empty"><span class="ring"><Bell :size="26" /></span>Nothing new. Updates on your orders show up here.</div>
       </Sheet>
     </template>
+    <PromptSheet v-if="prompting" :prompt="prompting.prompt" @done="prompting.done" />
     <div v-if="toastText" class="om-toast" role="status">{{ toastText }}</div>
   </div>
 </template>

@@ -36,7 +36,7 @@ const STEP_TEXT: Record<OrderState, string> = {
 
 /** Own card: no hold and no partner; the agent asks the card's agent payment service, then buys at the store. */
 const OWN_CARD: Partial<Record<OrderState, [label: string, step: string]>> = {
-  HELD: ["Preparing", "Card payment set up"],
+  HELD: ["Preparing", "Order placed with your agents"],
   BUYING: ["Buying", "Your agent is buying it with your card"],
   PLACED: ["Ordered", "Ordered; the store delivers"],
   FAILED: ["Not bought", "Not bought, nothing charged"],

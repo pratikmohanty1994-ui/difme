@@ -5,3 +5,4 @@ app/src-tauri/gen/
 app/src-tauri/target/
 *.am.sealed
 keystore.sealed
+app/src/offermate/generated/

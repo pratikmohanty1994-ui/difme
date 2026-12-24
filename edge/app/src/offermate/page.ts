@@ -3,19 +3,25 @@
 // The page is fetched by the shell (src-tauri/src/page.rs), once per tap, without the shopper's cookies, and only where
 // the store's robots.txt allows it. The page is data: none of it is run or shown as markup.
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { lines } from "./offers";
 
 export interface PageProduct {
   name: string;
   listMinor: number;
   rating?: number;
   ratings?: number;
+  /** The maker's code: GTIN, else brand and model number. */
+  code?: string;
+  /** Lines of the page that name a bank and a discount (offers.ts reads them). */
+  offers?: string[];
 }
 
 export const canReadPages = (): boolean => isTauri();
 
 /** Null when the store does not allow it, or its page does not say. */
 export async function readPage(url: string): Promise<PageProduct | null> {
-  return productIn(await invoke<string>("read_page", { url }));
+  const html = await invoke<string>("read_page", { url }), p = productIn(html);
+  return p && { ...p, offers: lines(html).filter((l) => l.length < 300 && /₹|%|rs\.?\s?\d/i.test(l) && /\b(off|discount|cashback)\b/i.test(l)).slice(0, 30) };
 }
 
 type Json = Record<string, unknown>;
@@ -48,12 +54,24 @@ function product(p: Json): PageProduct | null {
     .map((o) => Math.round(number(o.price ?? o.lowPrice) * 100)).filter((m) => Number.isSafeInteger(m) && m >= 100 && m <= 1_00_00_00_00);
   if (!name || !prices.length) return null;
   const out: PageProduct = { name, listMinor: Math.min(...prices) };
+  const c = codeOf(p);
+  if (c) out.code = c;
   const r = list(p.aggregateRating).find(isObject);
   if (r) {
     const value = (number(r.ratingValue) * 5) / (number(r.bestRating ?? 5) || 5), n = number(r.ratingCount ?? r.reviewCount);
     if (value >= 1 && value <= 5 && Number.isSafeInteger(n) && n > 0) Object.assign(out, { rating: Math.round(value * 10) / 10, ratings: n });
   }
   return out;
+}
+
+/** The code a maker gives a product, the same at every store. A GTIN must have a right check digit. */
+export function codeOf(p: Record<string, unknown>): string | undefined {
+  for (const k of ["gtin13", "gtin", "gtin12", "gtin14", "gtin8"]) {
+    const d = String(p[k] ?? "").replace(/\s/g, "").padStart(14, "0");
+    if (/^\d{14}$/.test(d) && !/^0+$/.test(d) && [...d].reduce((sum, x, i) => sum + Number(x) * (i % 2 ? 1 : 3), 0) % 10 === 0) return d;
+  }
+  const brand = (typeof p.brand === "object" && p.brand ? (p.brand as Json).name : p.brand), mpn = p.mpn;
+  return typeof brand === "string" && typeof mpn === "string" && mpn.trim().length >= 4 && brand.trim() ? `${brand} ${mpn}`.toLowerCase().replace(/\s+/g, " ").trim().slice(0, 80) : undefined;
 }
 
 const unescape = (s: string) => s.replace(/&(amp|quot|#39|lt|gt);/g, (_, e: string) => ({ amp: "&", quot: '"', "#39": "'", lt: "<", gt: ">" })[e]!);

@@ -38,7 +38,7 @@ async function verify() {
   });
   if (p) {
     partner.value = p;
-    app.toast("Verified. Your wallet shared only that you're an adult and a masked ID.");
+    app.toast("Verified. Only your age check and masked ID were shared.");
   }
 }
 
@@ -52,8 +52,7 @@ async function addCard() {
 async function approveOnCard(m: Mandate) {
   const url = m.cardApproval?.url;
   if (!url) return;
-  if (url.startsWith("sample:")) app.toast("Sample: the card's page would ask for your passkey here.");
-  else await run(() => app.device.open(url));
+  if (await run(async () => { await app.device.open(url); return true; })) await run(load);
 }
 
 async function setStatus(m: Mandate, status: Mandate["status"]) {
@@ -62,7 +61,7 @@ async function setStatus(m: Mandate, status: Mandate["status"]) {
 
 function created() {
   making.value = false;
-  app.toast("Approve the card mandate on your card's page. Your agent starts bidding once you have.");
+  app.toast("One last step: confirm the card. Your agent starts once you have.");
   void run(load);
 }
 
@@ -86,14 +85,14 @@ const chart = computed(() => {
 });
 const share = (m: Mandate) => ({ width: `${Math.round((m.budgetLeftMinor / m.budgetTotalMinor) * 100)}%` });
 const STATUS: Record<Mandate["status"], [string, string]> = {
-  AWAITING_CARD: ["Approve on your card", "warn"], ACTIVE: ["Bidding", "good"], PAUSED: ["Paused", "warn"], REVOKED: ["Ended", ""],
+  AWAITING_CARD: ["Confirm your card", "warn"], ACTIVE: ["Looking for orders", "good"], PAUSED: ["Paused", "warn"], REVOKED: ["Ended", ""],
 };
 </script>
 
 <template>
   <main class="om-page">
     <header class="om-top">
-      <div><div class="hello">Partner</div><div class="name">Earn with your card</div></div>
+      <div><div class="hello">Your card's offers, working for others</div><h1 class="name m-0">Earn</h1></div>
       <span v-if="partner?.kyc.verified" class="om-pill good"><BadgeCheck :size="14" />Verified</span>
     </header>
     <p v-if="error" class="om-error" role="alert">{{ error }}</p>
@@ -102,9 +101,9 @@ const STATUS: Record<Mandate["status"], [string, string]> = {
     <!-- getting started -->
     <template v-else-if="!partner.kyc.verified || !partner.mandates.length">
       <div class="om-hero mb-16">
-        <div class="label">Your card's offers, working for others</div>
-        <div class="big u-f28 mt-6">Earn yield on every order your agent wins</div>
-        <p class="u-dim om-small mt-8 mb-0">Shoppers without your bank's card want its discount. Your agent bids to buy for them with your card; you get the money back plus a yield after delivery.</p>
+        <div class="label">Buying Partner AI</div>
+        <div class="big u-f28 mt-6">Earn on every order your agent wins</div>
+        <p class="u-dim om-small mt-8 mb-0">Shoppers without your bank's card want its discount. Your agent buys for them with your card. After delivery you get your money back, plus your earning.</p>
       </div>
       <div class="om-card">
         <ol class="om-steps">
@@ -128,9 +127,9 @@ const STATUS: Record<Mandate["status"], [string, string]> = {
           <li :class="{ now: partner.kyc.verified && cards.length > 0 }">
             <span class="bullet"><Gavel :size="15" /></span>
             <span class="om-stack gap-6 u-min0">
-              <b>Set your mandate</b>
-              <span class="om-small om-muted">Budget, per-order cap, the least yield you'll take, and your own rules. A 5% deposit is held while it runs.</span>
-              <button v-if="partner.kyc.verified && cards.length" class="om-btn small u-self-start mt-4" type="button" @click="making = true">Create mandate</button>
+              <b>Set your limits</b>
+              <span class="om-small om-muted">How much, the most for one order, the least you want to earn, and your own rules. A 5% deposit is held while it runs.</span>
+              <button v-if="partner.kyc.verified && cards.length" class="om-btn small u-self-start mt-4" type="button" @click="making = true">Set limits</button>
             </span>
           </li>
         </ol>
@@ -141,7 +140,7 @@ const STATUS: Record<Mandate["status"], [string, string]> = {
     <!-- command center -->
     <template v-else>
       <div class="om-hero">
-        <div class="om-row between"><span class="label">Yield won</span><span class="om-pill">{{ partner.tier === "ESTABLISHED" ? "Established" : "New partner" }}</span></div>
+        <div class="om-row between"><span class="label">Earned so far</span><span class="om-pill">{{ partner.tier === "ESTABLISHED" ? "Established" : "New partner" }}</span></div>
         <div class="big">{{ rupees(totals.yield) }}</div>
         <div class="om-grid3 mt-14">
           <div class="om-stat"><span class="v">{{ totals.awards }}</span><span class="k">orders won</span></div>
@@ -151,39 +150,39 @@ const STATUS: Record<Mandate["status"], [string, string]> = {
       </div>
 
       <section class="om-section">
-        <div class="om-section-head"><h2 class="om-h3">Last {{ DAYS }} days</h2><span class="om-small om-muted">yield per day</span></div>
+        <div class="om-section-head"><h2 class="om-h3">Last {{ DAYS }} days</h2><span class="om-small om-muted">earned per day</span></div>
         <div class="om-card">
-          <div class="om-bars" role="img" :aria-label="`Yield over the last ${DAYS} days`">
+          <div class="om-bars" role="img" :aria-label="`Earned over the last ${DAYS} days`">
             <div v-for="b in chart" :key="b.d"><div class="bar" :class="{ soft: !b.v }" :style="b.h" /><span>{{ b.label }}</span></div>
           </div>
         </div>
       </section>
 
       <div class="om-grid2 mt-12">
-        <div class="om-card"><div class="om-stat"><span class="v">{{ rupees(totals.left) }}</span><span class="k">budget left</span></div></div>
-        <div class="om-card"><div class="om-stat"><span class="v">{{ rupees(totals.deposit) }}</span><span class="k">deposit in escrow</span></div></div>
+        <div class="om-card"><div class="om-stat"><span class="v">{{ rupees(totals.left) }}</span><span class="k">left to spend</span></div></div>
+        <div class="om-card"><div class="om-stat"><span class="v">{{ rupees(totals.deposit) }}</span><span class="k">deposit held</span></div></div>
       </div>
 
       <section class="om-section">
-        <div class="om-section-head"><h2 class="om-h3">Mandates</h2><button class="om-btn small" type="button" @click="making = true"><Plus :size="16" />New</button></div>
+        <div class="om-section-head"><h2 class="om-h3">Your cards at work</h2><button class="om-btn small" type="button" @click="making = true"><Plus :size="16" />New</button></div>
         <div class="om-stack">
           <div v-for="m in partner.mandates" :key="m.mandateId" class="om-card" :class="{ 'u-off': m.status === 'REVOKED' }">
             <div class="om-row between">
-              <span class="om-row gap-8"><span class="om-mark u-cardart"><CreditCard :size="18" /></span><span><b>{{ m.card.bank }} •• {{ m.card.last4 }}</b><br /><span class="om-small om-muted">Mandate #{{ m.mandateId }} · day {{ m.ageDays + 1 }} of {{ m.validityDays }}</span></span></span>
+              <span class="om-row gap-8"><span class="om-mark u-cardart"><CreditCard :size="18" /></span><span><b>{{ m.card.bank }} •• {{ m.card.last4 }}</b><br /><span class="om-small om-muted">Day {{ m.ageDays + 1 }} of {{ m.validityDays }}</span></span></span>
               <span class="om-pill" :class="STATUS[m.status][1]">{{ STATUS[m.status][0] }}</span>
             </div>
             <div class="om-progress mt-14" role="img" :aria-label="`${rupees(m.budgetLeftMinor)} of ${rupees(m.budgetTotalMinor)} left`"><span :style="share(m)" /></div>
             <div class="om-row between om-small om-muted mt-6"><span>{{ rupees(m.budgetLeftMinor) }} left of {{ rupees(m.budgetTotalMinor) }}</span><span>≤ {{ rupees(m.maxPerOrderMinor) }} an order</span></div>
             <div class="om-grid3 mt-12">
               <div class="om-stat"><span class="v u-f18">{{ m.awards }}</span><span class="k">won</span></div>
-              <div class="om-stat"><span class="v u-f18">{{ rupees(m.yieldEarnedMinor) }}</span><span class="k">yield</span></div>
-              <div class="om-stat"><span class="v u-f18">{{ m.minYieldPct }}%</span><span class="k">least yield</span></div>
+              <div class="om-stat"><span class="v u-f18">{{ rupees(m.yieldEarnedMinor) }}</span><span class="k">earned</span></div>
+              <div class="om-stat"><span class="v u-f18">{{ m.minYieldPct }}%</span><span class="k">least to earn</span></div>
             </div>
             <div v-if="m.status !== 'REVOKED'" class="om-grid2 mt-14">
-              <button v-if="m.status === 'AWAITING_CARD'" class="om-btn small" type="button" :disabled="busy" @click="approveOnCard(m)"><CreditCard :size="16" />Approve on card</button>
+              <button v-if="m.status === 'AWAITING_CARD'" class="om-btn small" type="button" :disabled="busy" @click="approveOnCard(m)"><CreditCard :size="16" />Confirm the card</button>
               <button v-else-if="m.status === 'ACTIVE'" class="om-btn small alt" type="button" :disabled="busy" @click="setStatus(m, 'PAUSED')"><Pause :size="16" />Pause</button>
               <button v-else class="om-btn small alt" type="button" :disabled="busy" @click="setStatus(m, 'ACTIVE')"><Play :size="16" />Resume</button>
-              <button class="om-btn small danger" type="button" :disabled="busy" @click="setStatus(m, 'REVOKED')"><XCircle :size="16" />Revoke</button>
+              <button class="om-btn small danger" type="button" :disabled="busy" @click="setStatus(m, 'REVOKED')"><XCircle :size="16" />End</button>
             </div>
           </div>
         </div>
@@ -198,12 +197,11 @@ const STATUS: Record<Mandate["status"], [string, string]> = {
               <span v-if="a.yieldMinor" class="u-good u-bold om-num">+{{ rupees(a.yieldMinor) }}</span>
             </div>
           </div>
-          <div v-else class="om-li"><ShieldCheck :size="18" class="u-brand" /><span class="om-small">Your agent is watching the auctions. Wins show up here.</span></div>
+          <div v-else class="om-li"><ShieldCheck :size="18" class="u-brand" /><span class="om-small">Your agent is looking for orders. Wins show up here.</span></div>
         </div>
       </section>
     </template>
 
-    <p v-if="app.catalog.value?.sample" class="om-sample">Sample: the orders your agent wins here are simulated. No money moves.</p>
     <MandateSheet v-if="making && partner" :notice="partner.notice" @close="making = false" @created="created" />
   </main>
 </template>

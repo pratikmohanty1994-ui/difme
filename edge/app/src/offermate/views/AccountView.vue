@@ -29,11 +29,15 @@ async function removeCard(ref: string) {
   if (await run(async () => { await app.api.removeCard(ref); return true; })) cards.value = (cards.value ?? []).filter((c) => c.ref !== ref);
 }
 const DEVICE = {
-  tee: "Approvals are signed by the key in this phone's secure hardware.",
-  simulated: "Sample: there is no device key here, so approvals are simulated.",
+  tee: "Only this phone can approve for you, with your fingerprint.",
+  simulated: "Demo: the fingerprint screens are simulated.",
   none: "Approvals happen in the OfferMate app on your phone.",
 };
 
+function startOver() {
+  app.api.demo!.reset();
+  window.location.reload();
+}
 async function remove(id: string) {
   if ((await run(async () => { await app.api.removeAddress(id); return true; }))) addresses.value = await app.api.addresses();
 }
@@ -62,8 +66,8 @@ function added(a: Address) {
     <section class="om-section">
       <button type="button" class="om-strip" @click="app.openAllowance()">
         <ShieldCheck :size="20" :class="app.allowance.value?.status === 'ACTIVE' ? 'u-good' : ''" />
-        <span class="u-grow"><b>Your agent's budget</b><br /><span class="om-small om-muted">{{
-          app.allowance.value?.status === "ACTIVE" ? `${rupees(app.allowance.value.perOrderMaxMinor)} an order, ${rupees(app.allowance.value.monthlyMaxMinor)} a month` : "Not set: your agent can't buy yet" }}</span></span>
+        <span class="u-grow"><b>Your budget</b><br /><span class="om-small om-muted">{{
+          app.allowance.value?.status === "ACTIVE" ? `${rupees(app.allowance.value.perOrderMaxMinor)} an order, ${rupees(app.allowance.value.monthlyMaxMinor)} a month` : "Not set: your agents can't buy yet" }}</span></span>
         <ChevronRight :size="18" class="om-muted" />
       </button>
     </section>
@@ -75,7 +79,7 @@ function added(a: Address) {
       <div class="om-card om-list px-18 pt-2 pb-2">
         <div v-for="c in cards ?? []" :key="c.ref" class="om-li">
           <span class="om-mark u-cardart"><CreditCard :size="18" /></span>
-          <span class="grow"><span class="title">{{ c.bank }}</span><br /><span class="sub">{{ c.network }} •• {{ c.last4 }} · held as a network token</span></span>
+          <span class="grow"><span class="title">{{ c.bank }}</span><br /><span class="sub">{{ c.network }} •• {{ c.last4 }}</span></span>
           <button class="om-icon-btn" type="button" :aria-label="`Remove ${c.bank} card ending ${c.last4}`" @click="removeCard(c.ref)"><Trash2 :size="16" /></button>
         </div>
         <p v-if="cards && !cards.length" class="om-small om-muted pt-14 pb-14 m-0">No cards yet. They're added on the card network's own page, with your passkey.</p>
@@ -119,7 +123,7 @@ function added(a: Address) {
       <div class="om-row u-top"><ShieldCheck :size="20" class="u-good u-none" />
         <div class="om-small">
           <b>How we keep you safe</b>
-          <p class="om-muted mt-4 mb-0">Your agent buys only inside the budget you approved, and sends only to the address in it. Anything else takes your tap on this phone. Your card is held, then charged when the shop takes payment. The money stays in escrow until delivery and the 7-day dispute window. Card numbers stay with the card network; we keep tokens. Your address goes only to the partner who wins your order. We never ask for your Aadhaar number, bank OTPs or PIN.</p>
+          <p class="om-muted mt-4 mb-0">Your agents buy only inside the budget you approved, and sends only to the address in it. Anything else takes your tap on this phone. Your card is held, then charged when the shop takes payment. The money stays in escrow until delivery and the 7-day dispute window. Card numbers stay with the card company; we never see them. Your address goes only to the partner who wins your order. We never ask for your Aadhaar number, bank OTPs or PIN.</p>
         </div>
       </div>
     </section>
@@ -127,6 +131,10 @@ function added(a: Address) {
     <button class="om-btn ghost om-section" type="button" @click="legal = true">Terms, privacy and help</button>
     <button class="om-btn alt mt-8" type="button" @click="app.signOut()"><LogOut :size="18" /> Log out</button>
     <p class="om-small om-muted om-row u-jcenter gap-6 mt-16"><Info :size="14" /> OfferMate by Kaveq DIFME Solutions · Buy it for Me</p>
+    <section v-if="app.api.demo" class="om-card tint mt-16 u-center">
+      <b>This is a demo</b><p class="om-small om-muted mt-4 mb-0">Bank offers are read live from the banks. Orders, cards, buying partners and products marked Example are made up, and no money moves. What you enter stays on this phone.</p>
+      <button class="om-btn ghost small" type="button" @click="startOver">Start the demo over</button>
+    </section>
     <LegalSheet v-if="legal" @close="legal = false" />
   </main>
 </template>

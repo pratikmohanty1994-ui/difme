@@ -80,8 +80,8 @@ async function create() {
 </script>
 
 <template>
-  <Sheet label="New buying mandate" @close="emit('close')">
-    <h2 class="om-h2 mb-6">New buying mandate</h2>
+  <Sheet label="Earn with a card" @close="emit('close')">
+    <h2 class="om-h2 mb-6">Earn with a card</h2>
     <p class="om-hint mb-16">Your agent bids only inside these limits and buys only with this card.</p>
 
     <h3 class="om-h3 mb-8">Card</h3>
@@ -103,8 +103,8 @@ async function create() {
         <input id="om-m-order" v-model="perOrder" class="om-input" inputmode="decimal" autocomplete="off" />
       </div>
     </div>
-    <p class="om-label mb-6">Least yield worth a bid</p>
-    <div class="om-seg" role="tablist" aria-label="Least yield">
+    <p class="om-label mb-6">Least you want to earn on an order</p>
+    <div class="om-seg" role="tablist" aria-label="Least you want to earn">
       <button v-for="y in YIELDS" :key="y" type="button" role="tab" :aria-selected="minYield === y" @click="minYield = y">{{ y }}%</button>
     </div>
     <p class="om-label mb-6">Valid for</p>
@@ -112,8 +112,8 @@ async function create() {
       <button v-for="d in DAYS" :key="d" type="button" role="tab" :aria-selected="days === d" @click="days = d">{{ d }} {{ d === 1 ? "day" : "days" }}</button>
     </div>
     <div class="om-card tint mb-16">
-      <div class="om-kv pt-0"><span>Deposit held in escrow ({{ DEPOSIT_PCT }}%)</span><b>{{ rupees(deposit) }}</b></div>
-      <p class="om-hint m-0">Returned when the mandate ends. A partner whose card is declined on a won order loses part of it.</p>
+      <div class="om-kv pt-0"><span>Deposit held ({{ DEPOSIT_PCT }}%)</span><b>{{ rupees(deposit) }}</b></div>
+      <p class="om-hint m-0">You get it back when this ends. A partner whose card is declined on a won order loses part of it.</p>
     </div>
 
     <div class="om-section-head mt-8"><h3 class="om-h3">Your rules</h3><span class="om-small om-muted">Optional, first match wins</span></div>
@@ -144,7 +144,7 @@ async function create() {
       </div>
       <p v-if="table && 'problems' in table" class="om-error" role="alert">{{ table.problems.join(" ") }}</p>
       <div class="om-card tint">
-        <div class="om-small">Try it on a sample order: <b>₹{{ sample.amount.toLocaleString("en-IN") }}</b> {{ sample.category }} on {{ sample.merchant }}, to {{ sample.city }}, yield {{ sample.yieldPct }}%</div>
+        <div class="om-small">Try it on a sample order: <b>₹{{ sample.amount.toLocaleString("en-IN") }}</b> {{ sample.category }} on {{ sample.merchant }}, to {{ sample.city }}, earning {{ sample.yieldPct }}%</div>
         <button class="om-btn small alt mt-10" type="button" :disabled="busy || !table || 'problems' in table" @click="preview">Check my rules</button>
         <p v-if="check?.ok && check.outcome" class="om-small mt-10 mb-0">
           <b>{{ check.outcome.action === "REJECT" ? "Skipped" : check.outcome.action === "FLAG" ? "Flagged" : "Would bid" }}</b>
@@ -165,6 +165,6 @@ async function create() {
     </section>
 
     <p v-if="error" class="om-error mt-12" role="alert">{{ error }}</p>
-    <button class="om-btn mt-16" type="button" :disabled="!ok || busy" @click="create">Start the mandate</button>
+    <button class="om-btn mt-16" type="button" :disabled="!ok || busy" @click="create">Start earning</button>
   </Sheet>
 </template>

@@ -24,7 +24,12 @@ const showProof = ref(false);
 const returning = ref(false);
 const fraction = ref(10_000);
 const FRACTIONS = [[10_000, "All of it"], [5_000, "Half"], [2_500, "A quarter"]] as const;
-const CHECKS = [["hashes", "Hashes match"], ["links", "Links unbroken"], ["seal", "Sealed"], ["witnesses", "Witnessed"]] as const;
+const CHECKS = [["hashes", "Nothing changed"], ["links", "Nothing missing"], ["seal", "Sealed"], ["witnesses", "Witnessed"]] as const;
+const PROOF: Record<string, string> = {
+  "intent.opened": "You asked for it", "auction.awarded": "Best offer picked", "card.hold": "Money held on your card", "execute.approved": "Partner's card accepted",
+  "order.placed": "Ordered at the store", "delivery.proved": "Delivery proved", "hold.captured": "Partner paid", "return.refunded": "Refunded",
+  "credential.issued": "One-time card details made", "payment.approved": "Payment approved", "window.closed": "Return window closed",
+};
 let timer: ReturnType<typeof setInterval> | undefined;
 
 async function load() {
@@ -56,8 +61,7 @@ const back = computed(() => {
 async function approveOnCard() {
   const url = order.value?.cardApproval?.url;
   if (!url) return;
-  if (url.startsWith("sample:")) app.toast("Sample: the card's page would ask for your passkey here.");
-  else await run(() => app.device.open(url));
+  if ((await run(async () => { await app.device.open(url); return true; }))) await load();
 }
 async function deliver() {
   const o = await run(() => app.api.simulateDelivery(props.id));
@@ -79,7 +83,7 @@ async function openProof() {
 
 <template>
   <main class="om-page">
-    <button class="om-back" type="button" @click="emit('back')"><ChevronLeft :size="20" />Orders</button>
+    <button class="om-back" type="button" @click="emit('back')"><ChevronLeft :size="20" />Back</button>
     <p v-if="error" class="om-error" role="alert">{{ error }}</p>
     <div v-if="!order" class="om-stack" aria-busy="true"><div class="om-skel h-110" /><div class="om-skel h-220" /></div>
     <template v-else>
@@ -110,11 +114,11 @@ async function openProof() {
         <div class="om-kv"><span>Store order</span><span class="om-mono">{{ order.storeOrderId }}</span></div>
       </div>
       <div v-if="exchange && order.state === 'PLACED' && app.profile.value?.devCluster" class="om-card tint dashed mt-12">
-        <div class="om-row u-top"><Truck :size="20" class="u-brand" /><span class="om-small">Development cluster: the store and the carrier are simulators. Have them deliver and sign the proof of delivery.</span></div>
-        <button class="om-btn small alt mt-12" type="button" :disabled="busy" @click="deliver">Simulate delivery</button>
+        <div class="om-row u-top"><Truck :size="20" class="u-brand" /><span class="om-small">{{ app.api.demo ? "Demo: no courier is on the way. Skip ahead to see delivery and returns." : "Test system: the store and the courier are simulated." }}</span></div>
+        <button class="om-btn small alt mt-12" type="button" :disabled="busy" @click="deliver">Skip to delivery</button>
       </div>
       <div v-if="exchange && order.state === 'DELIVERED'" class="om-card mt-12">
-        <div class="om-row u-top"><Clock :size="20" class="u-brand" /><span class="om-small">Return window open until <b>{{ until(order.yieldReleaseAtMs!) }}</b>. Then escrow pays the partner.</span></div>
+        <div class="om-row u-top"><Clock :size="20" class="u-brand" /><span class="om-small">Return window open until <b>{{ until(order.yieldReleaseAtMs!) }}</b>. Then the partner is paid.</span></div>
         <button class="om-btn small alt mt-12" type="button" @click="returning = true"><Undo2 :size="16" />Return it</button>
       </div>
 
@@ -124,7 +128,7 @@ async function openProof() {
           <div class="om-kv"><span>Price at the store</span><span>{{ rupees(order.split.listMinor) }}</span></div>
           <div class="om-kv"><span>{{ order.bank }} offer</span><span class="good">−{{ rupees(order.split.discountMinor) }}</span></div>
           <template v-if="order.route === 'exchange'">
-            <div class="om-kv"><span>Partner's yield</span><span>+{{ rupees(order.split.yieldMinor) }}</span></div>
+            <div class="om-kv"><span>Buying partner earns</span><span>+{{ rupees(order.split.yieldMinor) }}</span></div>
             <div class="om-kv"><span>OfferMate fee</span><span>+{{ rupees(order.split.feeMinor) }}</span></div>
           </template>
           <div class="om-kv total"><span>You pay</span><span>{{ rupees(order.split.bMinor) }}</span></div>
@@ -132,13 +136,13 @@ async function openProof() {
           <template v-if="order.hold">
             <hr class="om-divider" />
             <div class="om-kv"><span>Held on your card</span><span>{{ rupees(order.hold.heldMinor) }}</span></div>
-            <div class="om-kv"><span>Paid out of escrow</span><span>{{ rupees(order.hold.releasedMinor) }}</span></div>
+            <div class="om-kv"><span>Paid to the partner</span><span>{{ rupees(order.hold.releasedMinor) }}</span></div>
             <div v-if="order.hold.refundedMinor" class="om-kv"><span>Refunded</span><span class="good">{{ rupees(order.hold.refundedMinor) }}</span></div>
           </template>
           <template v-if="order.refund">
             <hr class="om-divider" />
             <div class="om-kv"><span>Store refund (to the partner's card)</span><span>{{ rupees(order.refund.merchantRefundMinor) }}</span></div>
-            <div class="om-kv"><span>Yield given back</span><span>{{ rupees(order.refund.yieldVoidedMinor) }}</span></div>
+            <div class="om-kv"><span>Partner's earning given back</span><span>{{ rupees(order.refund.yieldVoidedMinor) }}</span></div>
             <div class="om-kv"><span>Fee reversed</span><span>{{ rupees(order.refund.feeReversedMinor) }}</span></div>
             <div class="om-kv total"><span>Back to you</span><span class="good">{{ rupees(order.refund.buyerRefundMinor) }}</span></div>
           </template>
@@ -148,7 +152,7 @@ async function openProof() {
       <section class="om-section">
         <h2 class="om-h3 mb-12">Who bought it</h2>
         <div class="om-card">
-          <div v-if="!exchange" class="om-small">Your agent, with your {{ order.bank }} card, through a one-purchase card mandate you approve with your passkey. The store delivers it.</div>
+          <div v-if="!exchange" class="om-small">Your agents, with your own {{ order.bank }} card. The store delivers it.</div>
           <template v-else>
             <div v-for="a in order.attempts" :key="a.nodeRef" class="om-row between pb-8">
               <span><b>Partner #{{ a.nodeRef }}</b><br /><span class="om-small om-muted">{{ a.responseCode === "00" ? (order.boughtBy === a.nodeRef ? "Bought it with its own card" : "Buying") : `Card declined (${a.responseCode})` }}</span></span>
@@ -160,7 +164,7 @@ async function openProof() {
           <hr class="om-divider" />
           <div class="om-small"><b>Deliver to</b> {{ order.deliverTo.name }}, {{ order.deliverTo.city }} {{ order.deliverTo.pincode }}</div>
         </div>
-        <button v-if="exchange" class="om-btn alt mt-12" type="button" @click="openProof"><FileCheck2 :size="18" />Proof chain</button>
+        <button v-if="exchange" class="om-btn alt mt-12" type="button" @click="openProof"><FileCheck2 :size="18" />Proof of purchase</button>
       </section>
 
       <section class="om-section">
@@ -183,9 +187,9 @@ async function openProof() {
         <button class="om-btn mt-16" type="button" :disabled="busy" @click="doReturn">Return {{ fraction === 10000 ? "it" : "part of it" }}</button>
       </Sheet>
 
-      <Sheet v-if="showProof" label="Proof chain" @close="showProof = false">
-        <h2 class="om-h2 mb-6">Proof chain</h2>
-        <p class="om-hint mb-14">Every step of this order, hashed and linked to the one before{{ evidence?.sealed ? ", sealed and witnessed" : "" }}.</p>
+      <Sheet v-if="showProof" label="Proof of purchase" @close="showProof = false">
+        <h2 class="om-h2 mb-6">Proof of purchase</h2>
+        <p class="om-hint mb-14">Every step of this order is recorded, and nobody can change it later{{ evidence?.sealed ? ". The record is sealed" : "" }}.</p>
         <div v-if="!evidence" class="om-skel h-220" />
         <template v-else>
           <div class="om-grid2 mb-14">
@@ -196,12 +200,12 @@ async function openProof() {
           <ol class="om-chain">
             <li v-for="a in evidence.artifacts" :key="a.seq">
               <span class="seq">{{ a.seq }}</span>
-              <span class="u-min0"><b>{{ a.type }}</b><br /><span class="om-mono om-muted">{{ a.hash.slice(0, 16) }}…</span></span>
+              <span class="u-min0"><b>{{ PROOF[a.type] ?? a.type }}</b><br /><span class="om-mono om-muted">{{ a.hash.slice(0, 16) }}…</span></span>
               <span class="om-small om-muted u-right">{{ a.signal }}</span>
             </li>
           </ol>
           <p class="om-small om-muted mt-12 om-mono">{{ evidence.chain }}</p>
-          <p v-for="n in evidence.verdict.notes" :key="n" class="om-sample">{{ n }}</p>
+          <p v-for="n in evidence.verdict.notes" :key="n" class="om-hint">{{ n }}</p>
         </template>
       </Sheet>
     </template>
