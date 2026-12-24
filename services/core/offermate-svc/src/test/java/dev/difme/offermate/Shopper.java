@@ -65,6 +65,16 @@ final class Shopper {
         return id;
     }
 
+    /** The same with a budget: the agent buys on its own inside it, once the card's passkey approved it. */
+    String budget(long perOrder, long monthly, String addressId, String cardRef, long minSave) throws Exception {
+        JsonNode d = json(post("/allowance/drafts", Map.of("perOrderMaxMinor", perOrder, "monthlyMaxMinor", monthly, "validDays", 90, "holder", holder(),
+                "budget", Map.of("addressId", addressId, "cardRef", cardRef, "minSaveMinor", minSave))), 201);
+        String id = d.path("mandateId").asText();
+        JsonNode m = d.path("mandate");
+        post("/allowance", Map.of("mandateId", id, "jws", sign(m), "proof", proof("register", id, Jose.digest(m)))).then().statusCode(200);
+        return id;
+    }
+
     String address() throws Exception {
         return Jose.JSON.readTree(post("/addresses", Map.of("label", "Home", "name", "Asha Rao", "line", "12 MG Road, Indiranagar", "city", "Bengaluru",
                 "pincode", "560038", "phone", "9876543210")).then().statusCode(201).extract().asString()).path("id").asText();

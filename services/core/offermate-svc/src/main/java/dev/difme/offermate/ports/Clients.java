@@ -166,7 +166,7 @@ public final class Clients {
             }
             @Override public JsonNode closed(String id, String jws, String ev, String eat, String key) {
                 ObjectNode b = Jose.JSON.createObjectNode().put("jws", jws);
-                b.putObject("surface_event").put("event_jws", ev).put("device_eat", eat);
+                if (ev != null) b.putObject("surface_event").put("event_jws", ev).put("device_eat", eat);
                 return s.call("POST", "/v1/mandates/" + id + "/closed", b, key, FAST, 200, 422);
             }
             @Override public JsonNode release(String id, String closedId, String reason, String key) {

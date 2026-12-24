@@ -199,9 +199,9 @@ export function webApi(base = ""): OfferMateApi {
   return client(send, auth);
 }
 
-/** Chooses the transport: the shell when running in Tauri, otherwise VITE_OFFERMATE ("web", default "sample"). */
+/** Chooses the transport: VITE_OFFERMATE "demo" is the sample service everywhere; else the shell in Tauri, "web", or the sample. */
 export async function defaultApi(): Promise<OfferMateApi> {
-  if (isTauri()) return shellApi();
+  if (isTauri() && import.meta.env.VITE_OFFERMATE !== "demo") return shellApi();
   if (import.meta.env.VITE_OFFERMATE === "web") return webApi();
   const { sampleApi } = await import("./fake");
   return sampleApi();

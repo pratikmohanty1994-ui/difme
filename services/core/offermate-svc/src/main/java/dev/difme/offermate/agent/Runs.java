@@ -35,9 +35,11 @@ import java.util.Optional;
  * exchange intent whose auction finds a partner holding that bank's card, and prepares the purchase as a closed
  * mandate for the shopper to approve on their phone. Each thing it does is a step the shopper sees.
  *
- * <p>It never approves on its own: the closed mandate is signed by the agent key only after the shopper's trusted
- * surface confirmed its digest, and vc-mandate-svc refuses it without that confirmation (the allowance's "passkey"
- * step-up). The address is given to nobody until then.
+ * <p>Under a budget the shopper approved (Allowances), it does all of that by itself, picks the way that costs least
+ * and buys, whether or not the shopper is looking: the approval of the budget is the authority, and vc-mandate-svc
+ * checks each closed mandate against it. What the budget does not cover comes back to the shopper. Without a budget
+ * it only prepares: the closed mandate is signed after the shopper's trusted surface confirmed its digest, and
+ * vc-mandate-svc refuses it without that confirmation. The address is given to nobody before the purchase.
  */
 public final class Runs {
     static final long INTENT_TTL_S = 900;
@@ -71,6 +73,7 @@ public final class Runs {
         public String productId;                                // the catalogue's (and its store's) id; null for a link
         public Long auctionId;
         public Pending pending;
+        public boolean auto;                                   // the agent goes on by itself, inside the budget
     }
 
     /** A closed mandate prepared for the shopper's approval: valid for APPROVAL_TTL_MS, for this address and card. */
@@ -106,7 +109,72 @@ public final class Runs {
             }
         }
         x.store().insertRun(sub, r.id, x.json(d), x.now());
-        return r;
+        if (!d.auto) return r;
+        x.store().addAutoRun(sub, r.id, x.now());
+        carry(sub, r.id);
+        return x.read(load(sub, r.id).doc(), RunDoc.class).run;
+    }
+
+    // ---- under a budget: the agent goes on by itself -------------------------------------------------------------------
+
+    /**
+     * Carries a run on as far as the budget lets the agent go now: takes the way found, waits for the auction, buys.
+     * Whatever needs the shopper ends it here and is left for them, with a notice. One carrier at a time (a lease);
+     * nothing happens when the run isn't the agent's to carry on.
+     */
+    public void carry(String sub, String id) {
+        if (!x.store().leaseAutoRun(id, x.now())) return;
+        try {
+            advance(sub, id);
+        } finally {
+            x.store().unleaseAutoRun(id);
+        }
+    }
+
+    private void advance(String sub, String id) {
+        for (int i = 0; i < 4; i++) {
+            Store.Versioned v = load(sub, id);
+            RunDoc d = x.read(v.doc(), RunDoc.class);
+            String was = d.run.state;
+            try {
+                switch (was) {
+                    case "CHOOSE" -> choose(sub, id, d.run.recommended);
+                    case "AUCTION" -> {
+                        if (!settle(d)) return;                 // still open: the next pass looks again
+                        if (!x.store().updateRun(sub, id, x.json(d), v.version())) return;
+                        if (!"APPROVE".equals(d.run.state)) x.notify(sub, "Your agent couldn't buy " + d.run.product.name() + ": " + d.run.note);
+                    }
+                    case "APPROVE" -> buyInBudget(sub, id, d);
+                    default -> {
+                        x.store().endAutoRun(id);
+                        return;
+                    }
+                }
+            } catch (Ports.Unavailable e) {
+                return;                                         // asked again at the next pass
+            } catch (Problem e) {
+                Store.Versioned now = load(sub, id);
+                if (now.version() != v.version() && !"APPROVE".equals(x.read(now.doc(), RunDoc.class).run.state)) continue;   // moved meanwhile
+                x.store().endAutoRun(id);
+                handOver(sub, id, now, e.getMessage());
+            }
+        }
+    }
+
+    /** The budget did not cover it after all: the shopper is told why and can still approve it themselves. */
+    private void handOver(String sub, String id, Store.Versioned v, String why) {
+        RunDoc d = x.read(v.doc(), RunDoc.class);
+        step(d.run, "agent", "Your agent needs you", why, false, null);
+        if (x.store().updateRun(sub, id, x.json(d), v.version())) x.notify(sub, d.run.product.name() + " needs you: " + why);
+    }
+
+    private void buyInBudget(String sub, String id, RunDoc d) {
+        AllowanceRow a = allowances.active(sub).filter(t -> t.mandateId().equals(d.allowanceId))
+                .orElseThrow(() -> new Problem(409, "Your allowance changed. Please ask your agent again."));
+        Allowances.BudgetDoc b = allowances.budget(sub, a).filter(Allowances.BudgetDoc::ready)
+                .orElseThrow(() -> new Problem(409, "Your card's approval of the budget has ended, so this one waits for you."));
+        draft(sub, id, b.addressId(), b.cardRef());
+        place(sub, id, null, b.cardMandateId());
     }
 
     private Understood understand(AskIn in) {
@@ -134,7 +202,7 @@ public final class Runs {
         Optional<AllowanceRow> active = allowances.active(sub);
         if (active.isEmpty()) {
             step(r, "agent", "Checked your allowance", "Your agent has no allowance yet.", false, null);
-            stop(r, "NEEDS_ALLOWANCE", "Set your agent's allowance first: the most it may spend per order and per month. You still approve every purchase.");
+            stop(r, "NEEDS_ALLOWANCE", "Set your agent's allowance first: the most it may spend per order and per month. You approve it once.");
             return;
         }
         AllowanceRow a = active.get();
@@ -197,6 +265,13 @@ public final class Runs {
         }
         fit.sort(Comparator.comparingLong(Route::payAtMostMinor));   // stable: your own card first on a tie
         Route pick = fit.get(0);
+        Allowances.BudgetDoc budget = allowances.budget(sub, a).orElse(null);
+        Route auto = budget == null || !budget.ready() ? null : fit.stream().filter(t -> t.saveAtLeastMinor() >= budget.minSaveMinor()
+                && (t.card() == null || t.card().ref().equals(budget.cardRef()))).findFirst().orElse(null);
+        if (auto != null) {
+            pick = auto;
+            d.auto = true;
+        }
         r.routes = fit;
         r.recommended = pick.id();
         if ("own-card".equals(pick.kind()))
@@ -207,6 +282,12 @@ public final class Runs {
             step(r, "agent", "Recommended a way to buy", "Partners holding a " + pick.offer().bank() + " card bid to buy it for you. You pay at most "
                     + Pricing.rupees(pick.payAtMostMinor()) + " and save at least " + Pricing.rupees(pick.saveAtLeastMinor()) + ".", true,
                     List.of(List.of("You pay at most", Pricing.rupees(pick.payAtMostMinor())), List.of("OfferMate fee", Pricing.rupees(pick.feeMinor()))));
+        if (budget != null)
+            step(r, "agent", auto != null ? "Inside your budget" : "Needs your choice", auto != null
+                    ? "You approved this budget, so your agent goes ahead and buys it. You'll get a notice."
+                    : !budget.ready() ? "Your card hasn't approved the budget, so you approve this one yourself."
+                    : "It isn't covered by your budget (it saves less than " + Pricing.rupees(budget.minSaveMinor()) + ", or uses another card), so you decide.",
+                    auto != null, null);
         r.state = "CHOOSE";
     }
 
@@ -302,7 +383,7 @@ public final class Runs {
                 || Pricing.discount(route.offer(), r.product.listMinor()) != route.discountMinor()) throw Problem.movedOn();
         r.chosen = route.id();
         step(r, "agent", "Chose your own card", "Your agent buys it at " + st.get().name() + " with your " + card.bank() + " card ending " + card.last4()
-                + ", once you approve it on this phone and with your card's passkey.", true, List.of(List.of("You pay", Pricing.rupees(route.payAtMostMinor()))));
+                + (d.auto ? ", inside your budget." : ", once you approve it on this phone and with your card's passkey."), true, List.of(List.of("You pay", Pricing.rupees(route.payAtMostMinor()))));
         r.state = "APPROVE";
     }
 
@@ -310,6 +391,10 @@ public final class Runs {
 
     public Run get(String sub, String id) {
         Store.Versioned v = load(sub, id);
+        if (x.read(v.doc(), RunDoc.class).auto) {
+            carry(sub, id);
+            v = load(sub, id);
+        }
         RunDoc d = x.read(v.doc(), RunDoc.class);
         if ("AUCTION".equals(d.run.state) && settle(d) && !x.store().updateRun(sub, id, x.json(d), v.version()))
             return x.read(load(sub, id).doc(), RunDoc.class).run;   // moved meanwhile: show what is stored
@@ -411,7 +496,7 @@ public final class Runs {
         m.put("amount_minor", b).put("currency", "INR").put("counterparty", own ? Context.OWN_CARD : Context.COUNTERPARTY);
         m.putObject("document_hashes")
                 .put(own ? "route" : "deal", Jose.digest(Jose.JSON.valueToTree(own ? route : r.deal)))
-                .put("ship_to", Jose.digest(Jose.JSON.valueToTree(to)));
+                .put("ship_to", allowances.shipTo(to));
         m.put("iat", now / 1000);
         String digest = Jose.digest(m);
         d.pending = new Pending(closedId, m, digest, addressId, card, now + APPROVAL_TTL_MS);
@@ -424,6 +509,12 @@ public final class Runs {
      * with the confirmation and reserves it against the allowance, and the order is placed for the worker to buy.
      */
     public Order approve(String sub, String id, Proof proof) {
+        if (proof == null) throw new Problem(422, "Please approve it on your phone.");
+        return place(sub, id, proof, null);
+    }
+
+    /** {@code proof}: the shopper's approval of this purchase; null when the agent buys inside their budget. */
+    private Order place(String sub, String id, Proof proof, String standingCardMandate) {
         Store.Versioned v = load(sub, id);
         RunDoc d = x.read(v.doc(), RunDoc.class);
         Run r = d.run;
@@ -431,7 +522,7 @@ public final class Runs {
         if (!"APPROVE".equals(r.state)) throw Problem.movedOn();
         Pending p = d.pending;
         if (p == null || p.expiresAtMs() < x.now()) throw new Problem(409, "That approval has expired. Please review the deal again.");
-        Proofs.require(proof, "approve", d.allowanceId);
+        if (proof != null) Proofs.require(proof, "approve", d.allowanceId);
         if (allowances.active(sub).filter(t -> t.mandateId().equals(d.allowanceId)).isEmpty())
             throw new Problem(409, "Your allowance changed. Please ask your agent again.");
         Address to = people.address(sub, p.addressId());
@@ -440,7 +531,7 @@ public final class Runs {
 
         // the order is kept first (unreserved, held by this request), then the run records it, then vc-mandate-svc
         // checks it: a crash at any point leaves an order the worker carries on, never a reservation nobody knows of
-        Order o = orders.open(sub, d, p, jws, proof, to);
+        Order o = orders.open(sub, d, p, jws, proof, to, standingCardMandate);
         r.state = "DONE";
         r.orderId = o.id;
         d.pending = null;
@@ -455,12 +546,16 @@ public final class Runs {
             orders.abandon(o.id);
             r.state = "APPROVE";
             r.orderId = null;
-            step(r, "vc-mandate-svc", "Checked your approval", out.problem().getMessage(), false, null);
+            step(r, "vc-mandate-svc", proof == null ? "Checked your budget" : "Checked your approval", out.problem().getMessage(), false, null);
             x.store().updateRun(sub, id, x.json(d), version);
             throw out.problem();
         }
         boolean own = "own-card".equals(o.route);
-        step(r, "vc-mandate-svc", "Checked your approval", out.kind() == Orders.Kind.RESERVED
+        if (proof == null) {
+            step(r, "vc-mandate-svc", "Checked your budget", out.kind() == Orders.Kind.RESERVED ? "Your budget covers it. Your agent is buying it now."
+                    : "The check against your budget is finishing; your agent buys it right after.", true, List.of(List.of("Spending", Pricing.rupees(amount))));
+            x.notify(sub, "Your agent is buying " + r.product.name() + " for " + Pricing.rupees(amount) + ", inside your budget.");
+        } else step(r, "vc-mandate-svc", "Checked your approval", out.kind() == Orders.Kind.RESERVED
                 ? "Your allowance covers it and your phone approved it. " + (own ? "Next, approve the payment with your card's passkey." : "Your agent is buying it now.")
                 : "Your approval is in. The check against your allowance is finishing; " + (own ? "then approve the payment with your card's passkey."
                         : "your agent buys it right after."), true,

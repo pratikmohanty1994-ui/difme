@@ -53,7 +53,7 @@ describe("the sample service", () => {
     expect(r.state).toBe("NEEDS_ALLOWANCE");
     expect(r.steps[0]).toMatchObject({ service: "Front door", ok: false });
     const d = await api.draftAllowance(terms(70_000_00, 2_00_000_00));
-    expect(d.mandate).toMatchObject({ kind: "open", agent_may_approve: false });
+    expect(d.mandate).toMatchObject({ kind: "open", agent_may_buy: false });
     const wrong = await device.confirm("approve", d.mandateId);
     await expect(api.registerAllowance(d.mandateId, "jws", wrong)).rejects.toMatchObject({ status: 403 });
     const a = await api.registerAllowance(d.mandateId, "jws", await device.confirm("register", d.mandateId));
@@ -78,6 +78,35 @@ describe("the sample service", () => {
     const r = await api.ask({ productId: "p1" });
     expect(r.state).toBe("NEEDS_ALLOWANCE");
     expect(r.note).toContain("₹5,000");
+  });
+
+  it("buys by itself inside a budget, and stops at its edge", async () => {
+    const c = clock();
+    const api = sampleApi({ now: c.now, signedIn: { name: "Priya S" } });
+    const home = await api.addAddress(HOME);
+    await api.enrolCard();
+    const [card] = await api.cards();
+    const budget = { addressId: home.id, cardRef: card.ref, minSaveMinor: 100_00 };
+    await expect(api.draftAllowance({ ...terms(30_000_00, 40_000_00), budget: { ...budget, cardRef: "x" } })).rejects.toMatchObject({ status: 422 });
+    const d = await api.draftAllowance({ ...terms(30_000_00, 40_000_00), budget });
+    expect(d.mandate).toMatchObject({ agent_may_buy: true });
+    const a = await api.registerAllowance(d.mandateId, "jws", await device.confirm("register", d.mandateId));
+    expect(a.budget?.cardStatus).toBe("WAITING");
+    expect((await api.ask({ productId: "p4" })).state).toBe("CHOOSE"); // the card hasn't approved it yet
+    expect((await api.allowance())!.budget?.cardStatus).toBe("ACTIVE");
+
+    const r = await api.ask({ productId: "p4" });
+    expect(r.state).toBe("AUCTION");
+    c.tick(AUCTION_MS);
+    const done = await api.run(r.id);
+    expect(done.state).toBe("DONE");
+    expect((await api.orders())[0]).toMatchObject({ id: done.orderId, state: "HELD", deliverTo: { city: "Kolkata" } });
+    // a second one would pass the monthly limit: it waits for the shopper instead
+    const again = await api.ask({ productId: "p4" });
+    c.tick(AUCTION_MS);
+    expect((await api.run(again.id)).state).toBe("APPROVE");
+    expect((await api.run(again.id)).steps.at(-1)).toMatchObject({ title: "Your agent needs you", ok: false });
+    expect((await api.orders()).length).toBe(1);
   });
 
   it("runs the exchange route: auction, signed approval, hold, partner buys, delivery, partial return", async () => {

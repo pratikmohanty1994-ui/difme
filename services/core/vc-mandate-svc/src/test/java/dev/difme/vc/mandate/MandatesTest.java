@@ -153,6 +153,26 @@ class MandatesTest extends MandateFixture {
     }
 
     @Test
+    void anIntentThatNamesAnAddressCoversPurchasesSentThereOnly() {
+        ObjectNode o = open(Mandates.uuid7(), 50_000, 100_000, false);
+        ((ObjectNode) o.path("policy_constraints")).put("ship_to", B64.sha256b64("home"));
+        String id = o.path("mandate_id").asText();
+        register(o);
+        ObjectNode home = closed(o, 10_000, "nonce-000000000001");
+        ((ObjectNode) home.path("document_hashes")).put("ship_to", B64.sha256b64("home"));
+        assertTrue(mandates.check(id, sign(home, agent), null).allowed(), "inside the intent the agent needs no approval");
+        // elsewhere, or not saying where: only with the human's approval of that purchase
+        assertEquals(List.of("approval_required"), mandates.check(id, sign(closed(o, 10_000, "nonce-000000000002"), agent), null).reasons());
+        ObjectNode away = closed(o, 10_000, "nonce-000000000003");
+        ((ObjectNode) away.path("document_hashes")).put("ship_to", B64.sha256b64("elsewhere"));
+        String jws = sign(away, agent);
+        assertEquals(List.of("approval_required"), mandates.check(id, jws, null).reasons());
+        String[] ok = surface(human, "approve", id, B64.enc(Mandates.jcsHash(away)));
+        assertTrue(mandates.check(id, jws, null, ok[0], ok[1]).allowed());
+        assertEquals(20_000L, mandates.get(id).spent_minor());
+    }
+
+    @Test
     void aPasskeyMandateNeedsTheHumansApprovalOfEachPurchase() {
         ObjectNode o = open(Mandates.uuid7(), 50_000, 100_000, false);
         ((com.fasterxml.jackson.databind.node.ArrayNode) o.path("step_up_triggers")).add("passkey");

@@ -121,14 +121,14 @@ const pct = (score: number) => ({ width: `${Math.round((score / topScore.value) 
     </section>
 
     <section v-else-if="run.state === 'DONE'" class="om-card u-bg-good flat">
-      <div class="om-row"><CheckCircle2 :size="22" class="u-good" /><b>Approved. Your agent is on it.</b></div>
+      <div class="om-row"><CheckCircle2 :size="22" class="u-good" /><b>Your agent is on it.</b></div>
       <button v-if="run.orderId" class="om-btn alt mt-14" type="button" @click="emit('track', run.orderId)">Track the order</button>
     </section>
 
     <section v-else-if="run.state === 'NEEDS_ALLOWANCE'" class="om-card tint">
       <div class="om-row u-top"><ShieldCheck :size="20" class="u-brand" /><span>{{ run.note }}</span></div>
       <div class="om-grid2 mt-14">
-        <button class="om-btn small" type="button" @click="emit('allowance')">Set allowance</button>
+        <button class="om-btn small" type="button" @click="emit('allowance')">Set a budget</button>
         <button class="om-btn small alt" type="button" :disabled="busy" @click="emit('retry')">Ask again</button>
       </div>
     </section>

@@ -47,6 +47,10 @@
         "max_order_minor": { "$ref": "defs.v1.json#/$defs/minor" },
         "cap_minor": { "$ref": "defs.v1.json#/$defs/minor", "description": "cumulative cap over the mandate's life (NoCapOverflow)" },
         "monthly_cap_minor": { "$ref": "defs.v1.json#/$defs/minor" },
+        "ship_to": {
+          "$ref": "defs.v1.json#/$defs/sha256",
+          "description": "keyed digest of the one delivery address; a closed mandate whose document_hashes.ship_to differs needs the human's approval"
+        },
         "allowed_counterparties": { "type": "array", "items": { "type": "string" }, "uniqueItems": true }
       },
       "additionalProperties": { "$ref": "defs.v1.json#/$defs/noAadhaarNumber" }

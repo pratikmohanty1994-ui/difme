@@ -1,0 +1,17 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "OfferMate Demo",
+  "identifier": "com.kaveq.offermate.demo",
+  "plugins": {
+    "deep-link": {
+      "mobile": [
+        {
+          "scheme": [
+            "com.kaveq.offermate.demo"
+          ],
+          "appLink": false
+        }
+      ]
+    }
+  }
+}

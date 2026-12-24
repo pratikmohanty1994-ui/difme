@@ -6,13 +6,17 @@ info:
     The shopper's API behind the OfferMate app (ADR-038, FR-01). The shopper asks their agent for something; the agent
     understands it (catalogue, then spec-compiler's front door, which routes a purchase under the shopper's allowance to
     DIFME's own agent), finds the best bank offer, and opens an FR-01 exchange intent whose auction finds a partner
-    holding that bank's card. The agent prepares the purchase as a vc-mandate-svc closed mandate; only the shopper's
-    phone approves it (a trusted-surface event over its digest, required by the allowance's passkey step-up). Then the
+    holding that bank's card. The agent makes the purchase as a vc-mandate-svc closed mandate under the shopper's
+    allowance. With a budget the shopper approved it once, on the phone and with the card's passkey, and inside it the
+    agent chooses and buys by itself (human not present), also while the app is closed; what the budget does not cover
+    (a smaller saving, another card or address) waits for the shopper. Without a budget the shopper's phone approves
+    every purchase (a trusted-surface event over its digest, required by the allowance's passkey step-up). Then the
     exchange holds the shopper's card for B and the winning partner's agent buys it; the address is given to the exchange
     for that agent only at this point.
 
     At a store that sells through UCP, when the shopper has enrolled a card of a bank with an offer there, the agent
-    also offers the own-card route: no auction and no fee. After the phone's approval the agent asks the agent PSP for a
+    also offers the own-card route: no auction and no fee. Inside a budget it pays under the budget's standing card
+    mandate. Otherwise, after the phone's approval, the agent asks the agent PSP for a
     mandate of one purchase of exactly that amount, which the shopper approves with the card's passkey on the PSP's
     page (CARD_APPROVAL); then it checks out at the store (every request signed, RFC 9421 Web Bot Auth, with its key
     in the security module), pays with a network-token credential from the PSP, and the store ships the order.
@@ -198,8 +202,10 @@ paths:
       description: >-
         The open mandate for the shopper to sign: purchases (action schema difme.action.purchase.v1) on the FR-01 exchange
         and at UCP stores with the shopper's own card (counterparties exchange:fr01-buy and store:ucp),
-        the limits given, the "passkey" step-up (every purchase needs the shopper's approval), the shopper named only by a
-        salted digest. 409 while an allowance is active.
+        the limits given, the shopper named only by a salted digest. With a budget it also names the least saving, the card
+        and a keyed digest of the one delivery address (vc-mandate-svc asks for the shopper's approval of a purchase sent
+        anywhere else); without one, the "passkey" step-up (every purchase needs the shopper's approval). 409 while an
+        allowance is active.
       parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }]
       requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/AllowanceIn" } } } }
       responses:
@@ -749,6 +755,25 @@ components:
         monthlyMaxMinor: { $ref: "#/components/schemas/Minor" }
         spentMinor: { $ref: "#/components/schemas/Minor", description: Reserved this calendar month (India time) }
         expiresAtMs: { type: integer, format: int64 }
+        budget: { oneOf: [{ $ref: "#/components/schemas/Budget" }, { type: "null" }] }
+    BudgetIn:
+      type: object
+      additionalProperties: false
+      required: [addressId, cardRef, minSaveMinor]
+      description: What the agent may buy by itself, inside the allowance's limits.
+      properties:
+        addressId: { type: string, minLength: 1, maxLength: 36 }
+        cardRef: { type: string, minLength: 1, maxLength: 64 }
+        minSaveMinor: { type: integer, format: int64, minimum: 0, maximum: 50000000, description: The least a purchase must save }
+    Budget:
+      type: object
+      required: [addressId, cardRef, minSaveMinor, cardStatus]
+      properties:
+        addressId: { type: string }
+        cardRef: { type: string }
+        minSaveMinor: { $ref: "#/components/schemas/Minor" }
+        cardStatus: { enum: [WAITING, ACTIVE, ENDED], description: "WAITING until the card's passkey approves the budget; the agent buys by itself only while ACTIVE" }
+        approvalUrl: { type: [string, "null"], description: The agent PSP's page for that approval }
     Holder:
       type: object
       additionalProperties: false
@@ -765,6 +790,7 @@ components:
         perOrderMaxMinor: { type: integer, format: int64, minimum: 50000, maximum: 50000000 }
         monthlyMaxMinor: { type: integer, format: int64, minimum: 50000, maximum: 50000000 }
         validDays: { type: integer, minimum: 1, maximum: 365 }
+        budget: { $ref: "#/components/schemas/BudgetIn" }
         holder: { $ref: "#/components/schemas/Holder" }
     AllowanceDraft:
       type: object

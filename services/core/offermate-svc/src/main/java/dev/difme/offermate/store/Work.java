@@ -10,10 +10,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
  * (the winning partner's agent, or the store).
  *
  * <p>An own-card order also keeps the store's product id, the mandate the agent PSP holds on the shopper's card and,
- * when the PSP asked the cardholder to approve the purchase itself, that approval's id.
+ * when the PSP asked the cardholder to approve the purchase itself, that approval's id. {@code standing}: the card
+ * mandate is the budget's, for many purchases, so an order that fails never cancels it.
  */
 public record Work(String runId, String allowanceId, String closedMandateId, String closedJws, String eventJws, String deviceEat, String addressId,
-                   String cardRef, String merchant, long amountMinor, boolean released, String productId, String cardMandateId, String cardApprovalId) {
+                   String cardRef, String merchant, long amountMinor, boolean released, String productId, String cardMandateId, String cardApprovalId,
+                   boolean standing) {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     /** What this order holds of allowance {@code id}'s budget: its amount until the reservation is given back. */
@@ -24,22 +26,22 @@ public record Work(String runId, String allowanceId, String closedMandateId, Str
     /** Once reserved, the approval is spent: it is not kept any longer than it is needed. */
     public Work reserved() {
         return new Work(runId, allowanceId, closedMandateId, closedJws, null, null, addressId, cardRef, merchant, amountMinor, released, productId,
-                cardMandateId, cardApprovalId);
+                cardMandateId, cardApprovalId, standing);
     }
 
     public Work releasedNow() {
         return new Work(runId, allowanceId, closedMandateId, closedJws, eventJws, deviceEat, addressId, cardRef, merchant, amountMinor, true, productId,
-                cardMandateId, cardApprovalId);
+                cardMandateId, cardApprovalId, standing);
     }
 
     public Work withCardMandate(String id) {
         return new Work(runId, allowanceId, closedMandateId, closedJws, eventJws, deviceEat, addressId, cardRef, merchant, amountMinor, released, productId,
-                id, null);
+                id, null, false);
     }
 
     public Work withCardApproval(String id) {
         return new Work(runId, allowanceId, closedMandateId, closedJws, eventJws, deviceEat, addressId, cardRef, merchant, amountMinor, released, productId,
-                cardMandateId, id);
+                cardMandateId, id, standing);
     }
 
     public String write() {

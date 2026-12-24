@@ -83,6 +83,6 @@ export function noDevice(): Device {
 }
 
 export function defaultDevice(sample: boolean): Device {
-  if (isTauri()) return teeDevice();
-  return sample ? simulatedDevice() : noDevice();
+  if (sample) return simulatedDevice();
+  return isTauri() ? teeDevice() : noDevice();
 }

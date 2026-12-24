@@ -112,10 +112,10 @@ export interface Deal {
 
 export type RunState =
   | "THINKING" // the agent is working
-  | "CHOOSE" // routes found; the shopper picks one
+  | "CHOOSE" // routes found; the shopper picks one (inside a budget the agent does)
   | "AUCTION" // the exchange intent is open
-  | "APPROVE" // a deal is ready; waiting for the shopper's own approval
-  | "DONE" // approved; see the order
+  | "APPROVE" // a deal is ready; the budget doesn't cover it, so it waits for the shopper's own approval
+  | "DONE" // being bought; see the order
   | "NEEDS_ALLOWANCE" // the front door needs the shopper's open mandate (their agent's allowance) first
   | "NO_DEAL" // nothing saves money, or no partner qualified
   | "UNSUPPORTED"; // the front door routed it to a pack OfferMate does not serve yet
@@ -156,6 +156,20 @@ export interface Allowance {
   monthlyMaxMinor: number;
   spentMinor: number;
   expiresAtMs: number;
+  /** What the agent buys on its own; without one, the shopper approves every purchase. */
+  budget?: Budget | null;
+}
+
+/** Approved once, on the phone and with the card's passkey: inside it the agent buys without asking again. */
+export interface BudgetIn {
+  addressId: string;
+  cardRef: string;
+  minSaveMinor: number;
+}
+export interface Budget extends BudgetIn {
+  /** WAITING until the card's passkey approves the budget, on the page at approvalUrl. */
+  cardStatus: "WAITING" | "ACTIVE" | "ENDED";
+  approvalUrl?: string | null;
 }
 
 /** The phone's holder key (public) and its thumbprint URI: the human principal and issuer of the allowance. */
@@ -169,6 +183,7 @@ export interface AllowanceIn {
   monthlyMaxMinor: number;
   validDays: number;
   holder: Holder;
+  budget?: BudgetIn;
 }
 
 /** What the phone confirms for one purchase: the closed mandate the agent prepared, by its digest, under the allowance. */

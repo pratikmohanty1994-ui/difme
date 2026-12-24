@@ -244,8 +244,10 @@ public final class Mandates {
     /**
      * {@code eventJws}/{@code deviceEat}: the human's "approve" event for this one purchase, signed on the trusted
      * surface over the closed mandate's JCS digest. Required when the open mandate lists the passkey step-up (OfferMate:
-     * the shopping agent prepares, only the shopper approves); verified whenever one is sent, and spent with the
-     * reservation, so it approves exactly one closed mandate, once.
+     * the shopping agent prepares, only the shopper approves), and when the open mandate names the one place purchases
+     * are sent to ({@code policy_constraints.ship_to}) and this one goes elsewhere: buying on its own never moves the
+     * delivery address. Verified whenever one is sent, and spent with the reservation, so it approves exactly one closed
+     * mandate, once.
      */
     public Check check(String id, String jws, List<String> chain, String eventJws, String deviceEat) {
         long t = now.getAsLong();
@@ -289,6 +291,8 @@ public final class Mandates {
         else if (ProductMatch.ACTION.equals(o.actionSchema)) reasons.addAll(products.check(open.path("policy_constraints"), m.path("action")));
         boolean approvalNeeded = false;
         for (JsonNode s : open.path("step_up_triggers")) approvalNeeded |= "passkey".equals(s.asText());
+        JsonNode shipTo = open.path("policy_constraints").path("ship_to");
+        if (!shipTo.isMissingNode()) approvalNeeded |= !shipTo.equals(m.path("document_hashes").path("ship_to"));
         SurfaceEvents.Event approval = null;
         if (eventJws != null || deviceEat != null || approvalNeeded) {
             if (eventJws == null || deviceEat == null) reasons.add("approval_required");

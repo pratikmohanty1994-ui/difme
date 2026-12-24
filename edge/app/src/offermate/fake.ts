@@ -136,7 +136,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
   const addresses: Address[] = [];
   const cards: CardRef[] = [];
   let allowance: Allowance | null = null;
-  const drafts = new Map<string, { perOrderMaxMinor: number; monthlyMaxMinor: number; expiresAtMs: number }>();
+  const drafts = new Map<string, { perOrderMaxMinor: number; monthlyMaxMinor: number; expiresAtMs: number; budget?: Allowance["budget"] }>();
   const runs: Run[] = [];
   /** Purchases the agent prepared and the phone has not yet confirmed: run → what the closed mandate binds. */
   const prepared = new Map<string, { addressId: string; cardRef: string; digest: string; expiresAtMs: number }>();
@@ -212,6 +212,104 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     return { product: { name: best.name, store: best.store, kind: best.kind, listMinor: best.listMinor }, category: best.category };
   }
 
+  // ── the budget: inside it the agent goes on by itself ──────────────────────────────────────────────────────────────
+
+  const autoRuns = new Set<string>();
+
+  /** The cheapest route the budget covers, or null when the shopper decides. */
+  function covered(run: Run, allow: Allowance): Route | null {
+    const b = allow.budget;
+    if (!b || b.cardStatus !== "ACTIVE") return null;
+    return run.routes.find((rt) => rt.saveAtLeastMinor >= b.minSaveMinor && (rt.kind === "exchange" || rt.card?.ref === b.cardRef)) ?? null;
+  }
+
+  function goAhead(run: Run, allow: Allowance) {
+    if (run.state !== "CHOOSE" || !allow.budget) return;
+    const rt = covered(run, allow);
+    if (!rt) {
+      run.steps.push(step("Agent", "Needs your choice", allow.budget.cardStatus !== "ACTIVE" ? "Your card hasn't approved the budget, so you approve this one yourself."
+        : `It isn't covered by your budget (it saves less than ${rupees(allow.budget.minSaveMinor)}, or uses another card), so you decide.`, undefined, false));
+      return;
+    }
+    run.recommended = rt.id;
+    autoRuns.add(run.id);
+    run.steps.push(step("Agent", "Inside your budget", "You approved this budget, so your agent goes ahead and buys it. You'll get a notice."));
+    take(run, rt);
+    if (rt.kind === "own-card") buyInBudget(run);              // no auction to wait for
+  }
+
+  /** Buys with the budget's address and card; what it can't, waits for the shopper. */
+  function buyInBudget(run: Run) {
+    if (!autoRuns.delete(run.id)) return;
+    const b = activeAllowance()?.budget;
+    try {
+      if (!b) throw new ApiError(409, "Your allowance changed. Please ask your agent again.");
+      place(run, b.addressId, b.cardRef, true);
+    } catch (e) {
+      const why = e instanceof ApiError ? e.message : "Please review it.";
+      run.steps.push(step("Agent", "Your agent needs you", why, undefined, false));
+      notify(`${run.product!.name} needs you: ${why}`);
+    }
+  }
+
+  /** The way to buy is taken: the auction opens, or your own card is ready. */
+  function take(run: Run, rt: Route) {
+    run.chosen = rt.id;
+    if (rt.kind === "own-card") {
+      run.steps.push(step("Agent PSP", `Ready to pay with your ${rt.card!.bank} card`, autoRuns.has(run.id) ? `${rupees(rt.payAtMostMinor)}, under the card mandate you approved with your budget.`
+        : `A one-purchase card mandate for ${rupees(rt.payAtMostMinor)}, once you approve with your passkey.`, [["Card", `${rt.card!.network} •• ${rt.card!.last4}`]]));
+      run.state = "APPROVE";
+    } else {
+      auctionsAt.set(run.id, now());
+      run.steps.push(step("Exchange", "Intent opened", `Partners holding ${rt.offer.bank} cards bid ${rupees(rt.maxYieldMinor)} at most, so you pay ${rupees(rt.payAtMostMinor)} at most.`,
+        [["Pack", "fr01-buy"], ["Window", "50 ms"]]));
+      run.state = "AUCTION";
+    }
+  }
+
+  const inBudgetOrders = new Set<string>();
+
+  /** One purchase, checked against the allowance: the hold or the card mandate, and the address to whoever buys. */
+  function place(run: Run, addressId: string, cardRef: string, inBudget: boolean): Order {
+    const allow = activeAllowance();
+    if (!allow) throw new ApiError(403, "Your agent's allowance has ended. Set a new one in Account.");
+    const addr = addresses.find((a) => a.id === addressId);
+    const card = cards.find((c) => c.ref === cardRef);
+    if (!addr || !card) throw new ApiError(409, "Your address or card changed. Please approve again.");
+    const rt = run.routes.find((x) => x.id === run.chosen)!;
+    const split = rt.kind === "exchange" ? run.deal!.award!.split : splitOf(run.product!.listMinor, rt.discountMinor, 0, 0);
+    if (split.bMinor > allow.perOrderMaxMinor || allow.spentMinor + split.bMinor > allow.monthlyMaxMinor) throw new ApiError(403, "This would go over your agent's allowance.");
+    allow.spentMinor += split.bMinor;
+    run.steps.push(step("Mandates", inBudget ? "Checked against your budget" : "Checked against your allowance", "A closed mandate for this one purchase, inside your open mandate.", [["Amount", rupees(split.bMinor)]]));
+    const at = now();
+    const p = run.product!;
+    const order: Order = {
+      id: id("ord"), route: rt.kind, product: { name: p.name, store: p.store, kind: p.kind }, bank: rt.offer.bank, split,
+      state: "HELD", attempts: [], slashedMinor: 0,
+      deliverTo: { name: addr.name, city: addr.city, pincode: addr.pincode }, events: [], createdAtMs: at,
+    };
+    if (rt.kind === "exchange") {
+      const deal = run.deal!;
+      order.auctionId = deal.auctionId;
+      order.hold = { heldMinor: split.bMinor, releasedMinor: 0, refundedMinor: 0, state: "AUTHORISED" };
+      // every other sample order shows the failover: the winner's card is declined and the first backup buys
+      const failover = orders.filter((o) => o.route === "exchange").length % 2 === 1 && deal.bids.length > 1;
+      order.attempts = failover
+        ? [{ nodeRef: deal.bids[0].nodeRef, responseCode: "51" }, { nodeRef: deal.bids[1].nodeRef, responseCode: "00" }]
+        : [{ nodeRef: deal.bids[0].nodeRef, responseCode: "00" }];
+      order.events.push({ state: "HELD", atMs: at, note: `${rupees(split.bMinor)} held on your ${card.bank} card; your address went to partner #${deal.bids[0].nodeRef} only` });
+      run.steps.push(step("Escrow", "Card hold placed", `${rupees(split.bMinor)} held on your ${card.bank} card ending ${card.last4}, charged when the shop takes payment.`));
+    } else {
+      order.events.push({ state: "HELD", atMs: at, note: inBudget ? `Inside the budget you approved, so your agent pays with your ${card.bank} card` : `Your agent asked for a one-purchase mandate of ${rupees(split.bMinor)} on your ${card.bank} card` });
+    }
+    if (inBudget) inBudgetOrders.add(order.id);
+    orders.unshift(order);
+    run.orderId = order.id;
+    run.state = "DONE";
+    notify(inBudget ? `Your agent is buying ${p.name} for ${rupees(split.bMinor)}, inside your budget.` : `Approved: your agent is getting your ${p.name}.`, at);
+    return order;
+  }
+
   /** Offers, own cards and the allowance: the routes the shopper can choose from, cheapest first. */
   function propose(run: Run, category: string, allow: Allowance) {
     const p = run.product!;
@@ -278,6 +376,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       `Ranked on price, reputation and speed. You pay ${rupees(s.bMinor)} and save ${rupees(s.buyerSavesMinor)}.`,
       [["Auction", `#${deal.auctionId}`], ["Collateral", rupees(deal.award.collateralMinor)]], true, deal.closedAtMs));
     run.state = "APPROVE";
+    buyInBudget(run);
   }
 
   // ── orders ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -292,7 +391,9 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     for (const o of orders) {
       for (;;) {
         const due = o.events[o.events.length - 1].atMs + STEP_MS;
-        if (o.state === "HELD" && o.route === "own-card" && now() >= due) {
+        if (o.state === "HELD" && o.route === "own-card" && inBudgetOrders.has(o.id) && now() >= due) {
+          move(o, "BUYING", `Your agent is checking out at ${storeName(o.product.store)}, inside your budget`, due);
+        } else if (o.state === "HELD" && o.route === "own-card" && now() >= due) {
           o.cardApproval = { url: "sample:card-approval", expiresAtMs: due + 15 * 60_000 };
           move(o, "CARD_APPROVAL", `Your ${o.bank} card's agent payment page is waiting for your passkey`, due);
         } else if (o.state === "CARD_APPROVAL" && now() >= due) {
@@ -446,6 +547,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
         return copy(run);
       }
       propose(run, u.category, allow);
+      goAhead(run, allow);
       return copy(run);
     },
     async run(rid) {
@@ -465,17 +567,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       if (run.state !== "CHOOSE") throw new ApiError(409, "That request has moved on. Please refresh.");
       const rt = run.routes.find((x) => x.id === routeId);
       if (!rt) throw new ApiError(404, "That option isn't available any more.");
-      run.chosen = rt.id;
-      if (rt.kind === "own-card") {
-        run.steps.push(step("Agent PSP", `Ready to pay with your ${rt.card!.bank} card`, `A one-purchase card mandate for ${rupees(rt.payAtMostMinor)}, once you approve with your passkey.`,
-          [["Card", `${rt.card!.network} •• ${rt.card!.last4}`]]));
-        run.state = "APPROVE";
-      } else {
-        auctionsAt.set(run.id, now());
-        run.steps.push(step("Exchange", "Intent opened", `Partners holding ${rt.offer.bank} cards bid ${rupees(rt.maxYieldMinor)} at most, so you pay ${rupees(rt.payAtMostMinor)} at most.`,
-          [["Pack", "fr01-buy"], ["Window", "50 ms"]]));
-        run.state = "AUCTION";
-      }
+      take(run, rt);
       return copy(run);
     },
     async draftApproval(rid, addressId, cardRef) {
@@ -506,43 +598,15 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       if (!allow) throw new ApiError(403, "Your agent's allowance has ended. Set a new one in Account.");
       requireProof(proof, "approve", allow.mandateId);
       prepared.delete(run.id);
-      const addr = addresses.find((a) => a.id === prep.addressId);
-      const card = cards.find((c) => c.ref === prep.cardRef);
-      if (!addr || !card) throw new ApiError(409, "Your address or card changed. Please approve again.");
-      const rt = run.routes.find((x) => x.id === run.chosen)!;
-      const split = rt.kind === "exchange" ? run.deal!.award!.split : splitOf(run.product!.listMinor, rt.discountMinor, 0, 0);
-      if (split.bMinor > allow.perOrderMaxMinor || allow.spentMinor + split.bMinor > allow.monthlyMaxMinor) throw new ApiError(403, "This would go over your agent's allowance.");
-      allow.spentMinor += split.bMinor;
-      run.steps.push(step("Mandates", "Checked against your allowance", "A closed mandate for this one purchase, inside your open mandate.", [["Amount", rupees(split.bMinor)]]));
-      const at = now();
-      const p = run.product!;
-      const order: Order = {
-        id: id("ord"), route: rt.kind, product: { name: p.name, store: p.store, kind: p.kind }, bank: rt.offer.bank, split,
-        state: "HELD", attempts: [], slashedMinor: 0,
-        deliverTo: { name: addr.name, city: addr.city, pincode: addr.pincode }, events: [], createdAtMs: at,
-      };
-      if (rt.kind === "exchange") {
-        const deal = run.deal!;
-        order.auctionId = deal.auctionId;
-        order.hold = { heldMinor: split.bMinor, releasedMinor: 0, refundedMinor: 0, state: "AUTHORISED" };
-        // every other sample order shows the failover: the winner's card is declined and the first backup buys
-        const failover = orders.filter((o) => o.route === "exchange").length % 2 === 1 && deal.bids.length > 1;
-        order.attempts = failover
-          ? [{ nodeRef: deal.bids[0].nodeRef, responseCode: "51" }, { nodeRef: deal.bids[1].nodeRef, responseCode: "00" }]
-          : [{ nodeRef: deal.bids[0].nodeRef, responseCode: "00" }];
-        order.events.push({ state: "HELD", atMs: at, note: `${rupees(split.bMinor)} held on your ${card.bank} card; your address went to partner #${deal.bids[0].nodeRef} only` });
-        run.steps.push(step("Escrow", "Card hold placed", `${rupees(split.bMinor)} held on your ${card.bank} card ending ${card.last4}, charged when the shop takes payment.`));
-      } else {
-        order.events.push({ state: "HELD", atMs: at, note: `Your agent asked for a one-purchase mandate of ${rupees(split.bMinor)} on your ${card.bank} card` });
-      }
-      orders.unshift(order);
-      run.orderId = order.id;
-      run.state = "DONE";
-      notify(`Approved: your agent is getting your ${p.name}.`, at);
-      return copy(order);
+      return copy(place(run, prep.addressId, prep.cardRef, false));
     },
 
-    async allowance() { need(); return copy(activeAllowance() ?? (allowance?.status === "REVOKED" ? allowance : null)); },
+    async allowance() {
+      need();
+      // the sample stands in for the shopper approving the budget on the card's page
+      if (allowance?.budget?.cardStatus === "WAITING") allowance.budget = { ...allowance.budget, cardStatus: "ACTIVE", approvalUrl: null };
+      return copy(activeAllowance() ?? (allowance?.status === "REVOKED" ? allowance : null));
+    },
     async draftAllowance(a) {
       need();
       const problems: string[] = [];
@@ -551,14 +615,21 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       if (!Number.isSafeInteger(a.monthlyMaxMinor) || a.monthlyMaxMinor < a.perOrderMaxMinor) problems.push("Per month: at least the per-order amount");
       if (a.monthlyMaxMinor > r(5_00_000)) problems.push("Per month: at most ₹5,00,000");
       if (!Number.isInteger(a.validDays) || a.validDays < 1 || a.validDays > 365) problems.push("Valid for 1 to 365 days");
+      const b = a.budget;
+      if (b) {
+        if (!Number.isSafeInteger(b.minSaveMinor) || b.minSaveMinor < 0 || b.minSaveMinor >= a.perOrderMaxMinor) problems.push("Least saving: less than the per-order amount");
+        if (!addresses.some((x) => x.id === b.addressId)) problems.push("Choose where it should be delivered");
+        if (!cards.some((x) => x.ref === b.cardRef)) problems.push("Choose the card to pay with");
+      }
       if (problems.length) throw new ApiError(422, "Please check: " + problems.join(", ") + ".", problems);
       const mandateId = `om-${digest(`${now()}|${++seq}`).slice(0, 12)}`;
       const expiresAtMs = now() + a.validDays * DAY;
-      drafts.set(mandateId, { perOrderMaxMinor: a.perOrderMaxMinor, monthlyMaxMinor: a.monthlyMaxMinor, expiresAtMs });
+      drafts.set(mandateId, { perOrderMaxMinor: a.perOrderMaxMinor, monthlyMaxMinor: a.monthlyMaxMinor, expiresAtMs,
+        ...(b && { budget: { ...b, cardStatus: "WAITING" as const, approvalUrl: "sample:budget-card" } }) });
       return {
         mandateId,
         mandate: { mandate_id: mandateId, kind: "open", purpose: "fr01-buy", payee: "offermate", currency: "INR", max_per_txn_minor: a.perOrderMaxMinor,
-          max_per_month_minor: a.monthlyMaxMinor, expires_at: new Date(expiresAtMs).toISOString(), agent_may_approve: false },
+          max_per_month_minor: a.monthlyMaxMinor, expires_at: new Date(expiresAtMs).toISOString(), agent_may_buy: !!b },
       };
     },
     async registerAllowance(mandateId, jws, proof) {

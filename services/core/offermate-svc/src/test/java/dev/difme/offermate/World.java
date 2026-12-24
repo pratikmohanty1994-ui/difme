@@ -119,6 +119,12 @@ public class World {
         }
     }
 
+    private static boolean sells(ObjectNode m, String merchant) {
+        boolean ok = m.path("merchant").asText().equals(merchant);
+        for (JsonNode n : m.path("merchants")) ok |= n.asText().equals(merchant);
+        return ok;
+    }
+
     /** The holder's wallet answered the request: a verified presentation with this subject digest. */
     public synchronized void walletAnswers(String requestId, String subjectDigest, boolean adult) {
         ObjectNode res = kycRequests.get(requestId).put("status", "verified").putObject("result").put("verified", true).put("subject_digest", subjectDigest);
@@ -197,10 +203,10 @@ public class World {
                 long total = -1;
                 for (JsonNode t : co.path("totals")) if ("total".equals(t.path("type").asText())) total = t.path("amount").asLong();
                 long limit = Math.round(Double.parseDouble(m.path("limit").asText()) * 100);
-                if (total <= 0 || total > limit || !m.path("merchant").asText().equals(co.path("merchant").path("name").asText()))
+                if (total <= 0 || total > limit || !sells(m, co.path("merchant").path("name").asText()))
                     throw new Ports.Refused(403, Jose.JSON.createObjectNode().put("code", "mandate_limit").put("error", "over the mandate"));
                 boolean approved = approvalId != null && "APPROVED".equals(purchaseApprovals.get(approvalId));
-                if (!approved && (pspAsksPurchaseApproval || !m.path("covers").asBoolean())) {
+                if (!approved && (pspAsksPurchaseApproval || !m.path("covers").asBoolean() && !m.path("autonomous").asBoolean())) {
                     String a = approvalId != null && purchaseApprovals.containsKey(approvalId) ? approvalId : "apr_" + (++seq);
                     purchaseApprovals.putIfAbsent(a, "PENDING");
                     pspAsksPurchaseApproval = false;
@@ -601,7 +607,11 @@ public class World {
                 if (!allowed) reasons.add("counterparty_not_allowed");
                 long amount = m.path("amount_minor").asLong();
                 if (amount > open.path("policy_constraints").path("max_order_minor").asLong()) reasons.add("over_order_cap");
-                if (!confirm("approve", id, Jose.digest(m)).equals(ev)) reasons.add(ev == null ? "approval_required" : "approval_refused");
+                boolean asks = false;
+                for (JsonNode u : open.path("step_up_triggers")) asks |= "passkey".equals(u.asText());
+                JsonNode shipTo = open.path("policy_constraints").path("ship_to");
+                if (!shipTo.isMissingNode()) asks |= !shipTo.equals(m.path("document_hashes").path("ship_to"));
+                if ((asks || ev != null) && !confirm("approve", id, Jose.digest(m)).equals(ev)) reasons.add(ev == null ? "approval_required" : "approval_refused");
                 if (reasons.isEmpty() && !nonces.add(m.path("nonce").asText())) reasons.add("nonce_reused");
                 if (reasons.isEmpty()) spent.merge(id, amount, Long::sum);
                 ObjectNode r = Jose.JSON.createObjectNode().put("allowed", reasons.isEmpty());

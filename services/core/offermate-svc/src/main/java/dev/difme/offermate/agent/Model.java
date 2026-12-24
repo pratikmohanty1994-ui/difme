@@ -81,12 +81,21 @@ public final class Model {
     /** A confirmation the device signed in its TEE (ADR-034 §5). */
     public record Proof(String action, String subject, String eventJws, String deviceEat, Boolean simulated) {}
 
-    public record Allowance(String mandateId, String status, long perOrderMaxMinor, long monthlyMaxMinor, long spentMinor, long expiresAtMs) {}
+    public record Allowance(String mandateId, String status, long perOrderMaxMinor, long monthlyMaxMinor, long spentMinor, long expiresAtMs,
+                            Budget budget) {}
+
+    /**
+     * What the shopper lets their agent buy on its own, approved once: where to, with which card, and the least a purchase
+     * must save. cardStatus: WAITING until the card's passkey approves the budget (at approvalUrl), ACTIVE, or ENDED.
+     */
+    public record Budget(String addressId, String cardRef, long minSaveMinor, String cardStatus, String approvalUrl) {}
+
+    public record BudgetIn(String addressId, String cardRef, long minSaveMinor) {}
 
     /** The device's holder key (edge holder_identity): the open mandate names it as the human principal and its issuer. */
     public record Holder(com.fasterxml.jackson.databind.JsonNode jwk, String iss) {}
 
-    public record AllowanceIn(long perOrderMaxMinor, long monthlyMaxMinor, int validDays, Holder holder) {}
+    public record AllowanceIn(long perOrderMaxMinor, long monthlyMaxMinor, int validDays, Holder holder, BudgetIn budget) {}
 
     public record AllowanceDraft(String mandateId, Object mandate) {}
 

@@ -244,7 +244,81 @@ public final class Store {
         }
     }
 
+    /** What an allowance lets the agent buy on its own, as JSON; empty for one whose every purchase the shopper approves. */
+    public Optional<String> budget(String mandateId) {
+        return db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("SELECT doc FROM om_budget WHERE mandate_id = ?")) {
+                p.setString(1, mandateId);
+                try (ResultSet r = p.executeQuery()) {
+                    return r.next() ? Optional.of(r.getString(1)) : Optional.empty();
+                }
+            }
+        });
+    }
+
+    public void addBudget(String mandateId, String doc) {
+        db.tx(c -> update(c, "INSERT INTO om_budget (mandate_id, doc) VALUES (?,?)", mandateId, doc));
+    }
+
+    /** Replaces a budget's record if it is still {@code from}. */
+    public boolean moveBudget(String mandateId, String from, String to) {
+        return db.tx(c -> update(c, "UPDATE om_budget SET doc = ? WHERE mandate_id = ? AND doc = ?", to, mandateId, from) == 1);
+    }
+
     // ---- runs ----------------------------------------------------------------------------------------------------
+
+    public record AutoRun(String id, String customer) {}
+
+    /** The agent carries this run on by itself from now, whether or not the shopper is looking. */
+    public void addAutoRun(String sub, String id, long now) {
+        db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("INSERT INTO om_run_auto (run_id, customer, lease_until, created_at) VALUES (?,?,0,?)")) {
+                p.setString(1, id);
+                p.setString(2, sub);
+                p.setLong(3, now);
+                return p.executeUpdate();
+            }
+        });
+    }
+
+    public void endAutoRun(String id) {
+        db.tx(c -> update(c, "DELETE FROM om_run_auto WHERE run_id = ?", id));
+    }
+
+    /** Runs the agent has to carry on and nobody holds; one still unfinished after a day is dropped. */
+    public List<AutoRun> dueAutoRuns(long now, int limit) {
+        return db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("DELETE FROM om_run_auto WHERE created_at < ?")) {
+                p.setLong(1, now - 86_400_000L);
+                p.executeUpdate();
+            }
+            List<AutoRun> out = new ArrayList<>();
+            try (PreparedStatement p = c.prepareStatement("SELECT run_id, customer FROM om_run_auto WHERE lease_until < ? ORDER BY created_at LIMIT ?")) {
+                p.setLong(1, now);
+                p.setInt(2, limit);
+                try (ResultSet r = p.executeQuery()) {
+                    while (r.next()) out.add(new AutoRun(r.getString(1), r.getString(2)));
+                }
+            }
+            return out;
+        });
+    }
+
+    /** Takes a run for {@code LEASE_MS}; false when it is held, or no longer the agent's to carry on. */
+    public boolean leaseAutoRun(String id, long now) {
+        return db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("UPDATE om_run_auto SET lease_until = ? WHERE run_id = ? AND lease_until < ?")) {
+                p.setLong(1, now + LEASE_MS);
+                p.setString(2, id);
+                p.setLong(3, now);
+                return p.executeUpdate() == 1;
+            }
+        });
+    }
+
+    public void unleaseAutoRun(String id) {
+        db.tx(c -> update(c, "UPDATE om_run_auto SET lease_until = 0 WHERE run_id = ?", id));
+    }
 
     public record Versioned(String doc, int version) {}
 

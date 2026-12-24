@@ -1,5 +1,5 @@
-// The app on the sample service: sign in, give the agent an allowance, let it find a deal through the auction,
-// approve it with the device, follow the order; and as a partner, verify, add a card and start a mandate.
+// The app on the sample service: sign in, give the agent a budget once and let it find and buy through the
+// auction, approve what the budget does not cover, follow the order; and as a partner, verify, add a card and start a mandate.
 import { afterEach, describe, expect, it } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import OfferMateApp from "../OfferMateApp.vue";
@@ -41,11 +41,26 @@ async function start(api = sampleApi(), device: Device = simulatedDevice()) {
   return api;
 }
 
-async function setAllowance(perOrder: string, perMonth: string) {
-  await click("Give your agent an allowance");
+async function closeSheet() {
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  await flushPromises();
+}
+
+async function setBudget(perOrder: string, perMonth: string, minSave = "100") {
+  await click("Give your agent a budget");
   await type("#om-al-order", perOrder);
   await type("#om-al-month", perMonth);
-  await click("Sign on this phone");
+  await type("#om-al-save", minSave);
+  expect(button("Sign on this phone", sheet()).disabled).toBe(true); // no card or address yet
+  await click("Add an address", sheet());
+  await type("#om-aline", "12 Park Street");
+  await type("#om-acity", "Kolkata");
+  await type("#om-apin", "700016");
+  await type("#om-aphone", "9876543210");
+  await click("Save address", sheet());
+  await click("Add a card", sheet());
+  expect(sheet().textContent).toContain("Axis Bank · Visa •• 4417");
+  await click("Sign on this phone", sheet());
 }
 
 describe("OfferMate", () => {
@@ -66,48 +81,58 @@ describe("OfferMate", () => {
     expect(body().querySelector("nav.om-tabs [aria-current=page]")?.textContent).toContain("Agent");
   });
 
-  it("asks, watches the auction, approves on the device and follows the order", async () => {
+  it("approves a budget once; then the agent runs the auction and buys by itself", async () => {
     let t = Date.now();
     const api = sampleApi({ now: () => t, signedIn: { name: "Priya Sharma" } });
     await start(api);
-    await setAllowance("70,000", "2,00,000");
-    expect(body().textContent).toContain("Allowance ₹70,000");
+    await setBudget("70,000", "2,00,000");
+    expect(sheet().textContent).toContain("Until your card approves this budget");
+    await click("Approve with my card", sheet());
+    expect(sheet().textContent).not.toContain("Until your card approves this budget");
+    await closeSheet();
+    await flushPromises();
+    expect(body().textContent).toContain("Budget ₹70,000");
 
-    await click("Smartphone, 256 GB");
+    await click("Noise-cancelling headphones");
     const thread = body().querySelector("article")!;
-    expect(thread.textContent).toContain("Front door");
-    expect(thread.textContent).toContain("A partner's HDFC Bank card");
-    expect(thread.textContent).toContain("₹67,499");
-    await click("Go with this");
+    expect(thread.textContent).toContain("Inside your budget");
     expect(body().textContent).toContain("Partners are bidding");
     t += AUCTION_MS;
     await wait(450); // the view looks again every 400 ms while the auction runs
     await flushPromises();
-    expect(body().textContent).toMatch(/Auction #\d+/);
-    expect(body().textContent).toContain("Partner #12");
-
-    await click("Review and approve");
-    expect(button("Approve ₹", sheet()).disabled).toBe(true); // no address or card yet
-    await click("Add an address", sheet());
-    await type("#om-aline", "12 Park Street");
-    await type("#om-acity", "Kolkata");
-    await type("#om-apin", "700016");
-    await type("#om-aphone", "9876543210");
-    await click("Save address", sheet());
-    await click("Add a card", sheet());
-    expect(sheet().textContent).toContain("Axis Bank · Visa •• 4417");
-    expect(sheet().textContent).toContain("Sample: there is no device key here");
-    await click("Approve ₹", sheet());
-
-    expect(body().textContent).toContain("Payment held on your card");
-    expect(body().textContent).toContain("Proof chain");
+    expect(body().textContent).toContain("Your agent is on it.");
+    expect(body().textContent).not.toContain("Review and approve");
     const [order] = await api.orders();
     expect(order).toMatchObject({ state: "HELD", route: "exchange" });
+    await click("Track the order");
+    expect(body().textContent).toContain("Payment held on your card");
+    expect(body().textContent).toContain("Proof chain");
+  });
+
+  it("asks the shopper when the budget doesn't cover a purchase", async () => {
+    let t = Date.now();
+    const api = sampleApi({ now: () => t, signedIn: { name: "Priya Sharma" } });
+    await start(api);
+    await setBudget("70,000", "2,00,000", "10,000");
+    await click("Approve with my card", sheet());
+    await closeSheet();
+    await flushPromises();
+    await click("Noise-cancelling headphones");
+    expect(body().textContent).toContain("saves less than ₹10,000");
+    await click("Go with this");
+    t += AUCTION_MS;
+    await wait(450);
+    await flushPromises();
+    await click("Review and approve");
+    expect(sheet().textContent).toContain("The shop's bill will be in the partner's name");
+    await click("Approve ₹", sheet());
+    expect((await api.orders())[0]).toMatchObject({ state: "HELD" });
   });
 
   it("says when a request is for something not served yet", async () => {
     await start(sampleApi({ signedIn: { name: "Priya" } }));
-    await setAllowance("25,000", "75,000");
+    await setBudget("25,000", "75,000");
+    await closeSheet();
     await type("#om-ask", "Book a flight to Goa");
     (body().querySelector("button[aria-label='Ask your agent']") as HTMLButtonElement).click();
     await flushPromises();
@@ -160,8 +185,8 @@ describe("OfferMate", () => {
 
   it("can't approve or sign in a browser without the app", async () => {
     await start(sampleApi({ signedIn: { name: "Priya" } }), noDevice());
-    await click("Give your agent an allowance");
-    expect(sheet().textContent).toContain("Set your allowance in the OfferMate app on your phone");
+    await click("Give your agent a budget");
+    expect(sheet().textContent).toContain("Set your budget in the OfferMate app on your phone");
     expect(button("Sign on this phone", sheet()).disabled).toBe(true);
   });
 

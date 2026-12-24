@@ -55,7 +55,7 @@ class ShopperFlowTest {
         JsonNode route = run.path("routes").path(0);
         assertEquals("exchange", route.path("kind").asText());
         assertEquals("HDFC Bank", route.path("offer").path("bank").asText());
-        // d = 714 bps of ₹69,999 as the exchange rounds it (₹4,997.93); F = 10% of it; the shopper keeps ≥ 25% of d − F
+        // d = 714 bps of ₹69,999 as the exchange rounds it (₹4,997.93); F = 10% of it; the shopper keeps at least half of d
         assertEquals(499_793, route.path("discountMinor").asLong());
         assertEquals(49_979, route.path("feeMinor").asLong());
         assertEquals(199_917, route.path("maxYieldMinor").asLong());

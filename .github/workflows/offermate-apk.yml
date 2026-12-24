@@ -14,6 +14,7 @@ on:
     paths: ["edge/app/src-tauri/**", "edge/app/src/offermate/**", "edge/app/offermate.html", "edge/core/**", "edge/Cargo.lock", ".github/workflows/offermate-apk.yml"]
   workflow_dispatch:
     inputs:
+      demo:    { description: "Demo on built-in sample data (no server, nothing real happens)", default: true, type: boolean }
       api:     { description: "OfferMate API (https)", default: "https://offermate-api.difme.local", type: string }
       idp:     { description: "Sign-in realm (https)", default: "https://id.difme.local/realms/offermate", type: string }
       consent: { description: "Agent PSP consent origin (https)", default: "https://agent-psp.difme.local", type: string }
@@ -29,6 +30,9 @@ jobs:
     timeout-minutes: 90
     defaults: { run: { working-directory: edge/app } }
     env:
+      # a push builds the demo: it runs on any phone, installs beside the real app, and says "sample" on its screens
+      DEMO_CONFIG: ${{ (github.event_name == 'push' || inputs.demo) && '--config src-tauri/tauri.offermate-demo.conf.json' || '' }}
+      VITE_OFFERMATE: ${{ (github.event_name == 'push' || inputs.demo) && 'demo' || '' }}
       DIFME_OFFERMATE_API: ${{ inputs.api || 'https://offermate-api.difme.local' }}
       DIFME_OFFERMATE_IDP: ${{ inputs.idp || 'https://id.difme.local/realms/offermate' }}
       DIFME_CONSENT_ORIGIN: ${{ inputs.consent || 'https://agent-psp.difme.local' }}
@@ -60,9 +64,9 @@ jobs:
           echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           rustup target add aarch64-linux-android
-          npx tauri android init --ci --skip-targets-install --config src-tauri/tauri.offermate.conf.json
+          npx tauri android init --ci --skip-targets-install --config src-tauri/tauri.offermate.conf.json $DEMO_CONFIG
       - name: Build (arm64)
-        run: npx tauri android build --ci --apk --target aarch64 --config src-tauri/tauri.offermate.conf.json
+        run: npx tauri android build --ci --apk --target aarch64 --config src-tauri/tauri.offermate.conf.json $DEMO_CONFIG
       # A key made here and gone with the runner: the APK installs for testing and proves nothing about its origin.
       - name: Sign with a throwaway test key
         run: |

@@ -49,6 +49,8 @@
 
   <dependencyManagement>
     <dependencies>
+      <!-- before the Quarkus BOM (the first wins): 4.2.1 has CVE-2026-110985, -111108 and -111115. Drop once the BOM has it. -->
+      <dependency><groupId>org.apache.kafka</groupId><artifactId>kafka-clients</artifactId><version>4.2.2</version></dependency>
       <dependency>
         <groupId>io.quarkus.platform</groupId>
         <artifactId>quarkus-bom</artifactId>

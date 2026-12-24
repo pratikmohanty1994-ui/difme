@@ -161,8 +161,8 @@ public class Wiring {
 
     @Produces
     @Singleton
-    Allowances allowances(Context x) {
-        return new Allowances(x);
+    Allowances allowances(Context x, People people) {
+        return new Allowances(x, people);
     }
 
     @Produces

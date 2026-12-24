@@ -74,8 +74,12 @@ public final class Orders {
 
     public record Outcome(Kind kind, Problem problem) {}
 
-    /** The approved order, kept (unreserved, leased to the caller) before vc-mandate-svc is asked. */
-    Order open(String sub, Runs.RunDoc d, Runs.Pending p, String jws, Proof proof, Address to) {
+    /**
+     * The order, kept (unreserved, leased to the caller) before vc-mandate-svc is asked. {@code proof}: the shopper's
+     * approval of this purchase, or null when the agent buys inside the budget they approved; then
+     * {@code standingCardMandate} is the budget's card mandate, which an own-card order pays with.
+     */
+    Order open(String sub, Runs.RunDoc d, Runs.Pending p, String jws, Proof proof, Address to, String standingCardMandate) {
         Run r = d.run;
         Model.Route route = Runs.chosen(r);
         boolean own = OWN_CARD.equals(route.kind());
@@ -90,9 +94,10 @@ public final class Orders {
         o.split = own ? new Split(list, route.discountMinor(), pay, 0, 0, pay, route.discountMinor()) : r.deal.award().split();
         o.deliverTo = new DeliverTo(to.name(), to.city(), to.pincode());
         o.createdAtMs = x.now();
-        event(o, "HELD", "You approved it on your phone.");
-        Work w = new Work(r.id, d.allowanceId, o.id, jws, proof.eventJws(), proof.deviceEat(), p.addressId(), p.cardRef(), r.product.store(),
-                o.split.bMinor(), false, own ? d.productId : null, null, null);
+        event(o, "HELD", proof != null ? "You approved it on your phone." : "Inside the budget you approved, so your agent went ahead.");
+        Work w = new Work(r.id, d.allowanceId, o.id, jws, proof == null ? null : proof.eventJws(), proof == null ? null : proof.deviceEat(), p.addressId(), p.cardRef(), r.product.store(),
+                o.split.bMinor(), false, own ? d.productId : null,
+                own ? standingCardMandate : null, null, own && standingCardMandate != null);
         try {
             x.store().insertOrder(sub, o.id, x.json(o), w.write(), o.state, x.now());
         } catch (RuntimeException e) {
@@ -320,6 +325,12 @@ public final class Orders {
         if ("HELD".equals(o.state)) {
             if (st == null) { fail(row, o, w, "The store no longer takes orders from your agent."); return; }
             if (card == null) { fail(row, o, w, "The card was removed before it could pay."); return; }
+            if (w.standing()) {                                 // the card's passkey approved the budget: nothing more to ask
+                event(o, "BUYING", "Your agent is buying it with your " + card.bank() + " card, inside your budget.");
+                save(row, o, w, true);
+                checkout(row, o, w, st, card);
+                return;
+            }
             ObjectNode q = Jose.JSON.createObjectNode().put("cardholderId", people.cardholder(sub)).put("cardRef", card.ref()).put("merchant", st.name())
                     .put("description", "OfferMate: " + o.product.name()).put("limit", major(w.amountMinor())).put("currency", "INR").put("validDays", 1)
                     .put("maxPurchases", 1).put("autonomous", false);
@@ -446,7 +457,7 @@ public final class Orders {
 
     /** Best effort: the card's mandate is withdrawn when the order fails (it would expire on its own within a day). */
     private void cancelCardMandate(Work w) {
-        if (w.cardMandateId() == null) return;
+        if (w.cardMandateId() == null || w.standing()) return;
         try {
             x.cardAgent().cancel(w.cardMandateId());
         } catch (Ports.Unavailable | Ports.Refused e) {

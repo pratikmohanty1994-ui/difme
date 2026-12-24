@@ -62,7 +62,7 @@ function added(a: Address) {
     <section class="om-section">
       <button type="button" class="om-strip" @click="app.openAllowance()">
         <ShieldCheck :size="20" :class="app.allowance.value?.status === 'ACTIVE' ? 'u-good' : ''" />
-        <span class="u-grow"><b>Your agent's allowance</b><br /><span class="om-small om-muted">{{
+        <span class="u-grow"><b>Your agent's budget</b><br /><span class="om-small om-muted">{{
           app.allowance.value?.status === "ACTIVE" ? `${rupees(app.allowance.value.perOrderMaxMinor)} an order, ${rupees(app.allowance.value.monthlyMaxMinor)} a month` : "Not set: your agent can't buy yet" }}</span></span>
         <ChevronRight :size="18" class="om-muted" />
       </button>
@@ -119,7 +119,7 @@ function added(a: Address) {
       <div class="om-row u-top"><ShieldCheck :size="20" class="u-good u-none" />
         <div class="om-small">
           <b>How we keep you safe</b>
-          <p class="om-muted mt-4 mb-0">Your agent can't approve a payment, share your address or sign anything: those take your tap on this phone. Your card is held, then charged when the shop takes payment. The money stays in escrow until delivery and the 7-day dispute window. Card numbers stay with the card network; we keep tokens. Your address goes only to the partner who wins your order. We never ask for your Aadhaar number, bank OTPs or PIN.</p>
+          <p class="om-muted mt-4 mb-0">Your agent buys only inside the budget you approved, and sends only to the address in it. Anything else takes your tap on this phone. Your card is held, then charged when the shop takes payment. The money stays in escrow until delivery and the 7-day dispute window. Card numbers stay with the card network; we keep tokens. Your address goes only to the partner who wins your order. We never ask for your Aadhaar number, bank OTPs or PIN.</p>
         </div>
       </div>
     </section>

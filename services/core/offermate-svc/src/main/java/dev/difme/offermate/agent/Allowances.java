@@ -1,7 +1,9 @@
 package dev.difme.offermate.agent;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import dev.difme.offermate.agent.Model.Address;
 import dev.difme.offermate.agent.Model.Allowance;
 import dev.difme.offermate.agent.Model.AllowanceDraft;
 import dev.difme.offermate.agent.Model.AllowanceIn;
@@ -18,15 +20,21 @@ import java.util.Optional;
 /**
  * The shopper's allowance for their agent: a vc-mandate-svc open mandate (ADR-034 §3) for purchases on the FR-01
  * exchange. The service drafts it; the shopper's phone signs it with the holder key and confirms it on the trusted
- * surface; vc-mandate-svc verifies both and registers it. Every purchase is then a closed mandate checked against it,
- * and the "passkey" step-up makes vc-mandate-svc require the shopper's own approval of each one: the agent prepares,
- * only the shopper approves.
+ * surface; vc-mandate-svc verifies both and registers it. Every purchase is then a closed mandate checked against it.
+ *
+ * <p>With a budget (ADR-027, human not present) the one approval covers what it describes: how much per order and per
+ * month, the least a purchase must save, the card, the delivery address and until when. The shopper approves it with
+ * the phone's key and with the card's passkey (a standing card mandate at the agent PSP); inside it the agent buys on
+ * its own, and vc-mandate-svc still refuses any other address without the shopper's approval. Without a budget, the
+ * "passkey" step-up makes vc-mandate-svc require the shopper's approval of every purchase.
  */
 public final class Allowances {
     /** A consumer allowance: at least ₹500 an order, at most ₹5,00,000 a month (so per order too). */
     public static final long MIN_PER_ORDER_MINOR = 50_000L;
     public static final long MAX_MONTHLY_MINOR = 50_000_000L;
     public static final int MAX_DAYS = 365;
+    /** The agent PSP takes at most 20 merchants in a mandate; one is OfferMate itself. */
+    static final int MAX_STORES = 19;
     static final long DRAFT_TTL_MS = 86_400_000L;
     static final ZoneId INDIA = ZoneId.of("Asia/Kolkata");
 
@@ -37,10 +45,28 @@ public final class Allowances {
             waits for your approval on this phone, and a purchase with your own card also for your card's passkey. Your address \
             goes only to whoever buys the item (the partner, or the store), when you approve it. You can revoke this at any time.""";
 
-    private final Context x;
+    /** The same, for an allowance with a budget. */
+    public static final String BUDGET_TERMS = """
+            Inside this budget OfferMate's shopping agent buys what you ask for without asking you again: on the DIFME \
+            exchange, where a partner buys it and the shop's bill is in the partner's name, or at a store with your own card. It \
+            keeps to the limits, the least saving, the card, the delivery address and the end date you set here, and tells you of \
+            every purchase. You approve the budget once, on this phone and with your card's passkey. Anything outside it waits \
+            for you, and your bank may still ask you to approve a payment. Your address goes only to whoever buys the item. You \
+            can revoke this at any time; orders already placed go on.""";
 
-    public Allowances(Context x) {
+    /** A budget as kept: the shopper's choices, and the standing card mandate once the agent PSP opened it. */
+    record BudgetDoc(String addressId, String cardRef, long minSaveMinor, String cardMandateId, String cardStatus, String approvalUrl) {
+        boolean ready() {
+            return "ACTIVE".equals(cardStatus);
+        }
+    }
+
+    private final Context x;
+    private final People people;
+
+    public Allowances(Context x, People people) {
         this.x = x;
+        this.people = people;
     }
 
     /** The shopper's allowance as they see it: active or revoked; one past its expiry is no allowance. */
@@ -60,7 +86,80 @@ public final class Allowances {
     }
 
     private Allowance view(String sub, AllowanceRow a) {
-        return new Allowance(a.mandateId(), a.state(), a.perOrder(), a.monthly(), spentThisMonth(sub, a.mandateId()), a.expiresAt());
+        BudgetDoc b = budget(sub, a).orElse(null);
+        return new Allowance(a.mandateId(), a.state(), a.perOrder(), a.monthly(), spentThisMonth(sub, a.mandateId()), a.expiresAt(),
+                b == null ? null : new Model.Budget(b.addressId(), b.cardRef(), b.minSaveMinor(), b.cardStatus(), b.approvalUrl()));
+    }
+
+    // ---- the budget: what the agent may buy on its own ------------------------------------------------------------------
+
+    /**
+     * The allowance's budget with its card mandate's state as the agent PSP gives it now, asking for that mandate if it
+     * was not yet opened; as last known when the PSP can't be reached. Empty for an allowance without a budget.
+     */
+    Optional<BudgetDoc> budget(String sub, AllowanceRow a) {
+        String doc = x.store().budget(a.mandateId()).orElse(null);
+        if (doc == null) return Optional.empty();
+        BudgetDoc b = x.read(doc, BudgetDoc.class);
+        if (!"ACTIVE".equals(a.state()) || "ENDED".equals(b.cardStatus())) return Optional.of(b);
+        BudgetDoc now;
+        try {
+            now = b.cardMandateId() == null ? askCard(sub, a, b) : withStatus(b, x.cardAgent().mandate(b.cardMandateId()));
+        } catch (Ports.Unavailable e) {
+            return Optional.of(b);
+        } catch (Ports.Refused e) {
+            now = new BudgetDoc(b.addressId(), b.cardRef(), b.minSaveMinor(), b.cardMandateId(), "ENDED", null);
+        }
+        if (now.equals(b)) return Optional.of(b);
+        if (x.store().moveBudget(a.mandateId(), doc, x.json(now))) return Optional.of(now);
+        // another request moved it first; a card mandate this one opened is never approved, so it is withdrawn
+        if (b.cardMandateId() == null && now.cardMandateId() != null) cancelCard(now.cardMandateId());
+        return x.store().budget(a.mandateId()).map(d -> x.read(d, BudgetDoc.class));
+    }
+
+    /** The standing mandate on the shopper's card: the budget's whole amount, until it ends, paying on its own. */
+    private BudgetDoc askCard(String sub, AllowanceRow a, BudgetDoc b) {
+        long days = Math.max(1, (a.expiresAt() - x.now()) / 86_400_000L);
+        ObjectNode q = Jose.JSON.createObjectNode().put("cardholderId", people.cardholder(sub)).put("cardRef", b.cardRef())
+                .put("description", "Your OfferMate budget: up to " + Pricing.rupees(a.perOrder()) + " an order")
+                .put("limit", Orders.major(cap(a))).put("currency", "INR").put("validDays", days).put("autonomous", true);
+        ArrayNode merchants = q.putArray("merchants").add("OfferMate");
+        x.catalogue().get().stores().stream().filter(s -> s.ucp() != null).limit(MAX_STORES).forEach(s -> merchants.add(s.name()));
+        JsonNode m = x.cardAgent().requestMandate(q);
+        String id = m.path("mandateId").asText(""), url = m.path("consentUrl").asText("");
+        if (id.isEmpty() || !Orders.consentPage(url)) throw new Ports.Unavailable("agent PSP: no mandate or consent page in its answer");
+        return new BudgetDoc(b.addressId(), b.cardRef(), b.minSaveMinor(), id, "WAITING", url);
+    }
+
+    private static BudgetDoc withStatus(BudgetDoc b, JsonNode m) {
+        String status = switch (m.path("status").asText("")) {
+            case "ACTIVE" -> "ACTIVE";
+            case "PENDING_APPROVAL", "STEP_UP_REQUIRED" -> "WAITING";
+            default -> "ENDED";
+        };
+        String url = m.path("consentUrl").asText("");
+        return new BudgetDoc(b.addressId(), b.cardRef(), b.minSaveMinor(), b.cardMandateId(), status,
+                !"WAITING".equals(status) ? null : Orders.consentPage(url) ? url : b.approvalUrl());
+    }
+
+    private long cap(AllowanceRow a) {
+        return x.read(a.mandate(), JsonNode.class).path("policy_constraints").path("cap_minor").asLong();
+    }
+
+    /** Best effort: nothing can be bought under a revoked allowance, whatever becomes of its card mandate. */
+    private void cancelCard(String cardMandateId) {
+        try {
+            x.cardAgent().cancel(cardMandateId);
+        } catch (Ports.Unavailable | Ports.Refused e) {
+            // vc-mandate-svc refuses every purchase already
+        }
+    }
+
+    /** A keyed digest of where an order goes (not of its label, or whether it is the default), for the mandates. */
+    String shipTo(Address a) {
+        ObjectNode n = Jose.JSON.createObjectNode().put("name", a.name()).put("line", a.line()).put("city", a.city()).put("pincode", a.pincode())
+                .put("phone", a.phone());
+        return Jose.b64(x.keys().subjectDigest(("offermate:ship-to:" + Jose.digest(n)).getBytes(StandardCharsets.UTF_8)));
     }
 
     public AllowanceDraft draft(String sub, AllowanceIn in) {
@@ -71,6 +170,15 @@ public final class Allowances {
         if (in.monthlyMaxMinor() < in.perOrderMaxMinor() || in.monthlyMaxMinor() > MAX_MONTHLY_MINOR)
             throw new Problem(422, "The most per month is at least the most per order, and at most " + Pricing.rupees(MAX_MONTHLY_MINOR) + ".");
         if (in.validDays() < 1 || in.validDays() > MAX_DAYS) throw new Problem(422, "An allowance lasts between 1 and " + MAX_DAYS + " days.");
+        Address to = null;
+        if (in.budget() != null) {
+            if (in.budget().minSaveMinor() < 0 || in.budget().minSaveMinor() >= in.perOrderMaxMinor())
+                throw new Problem(422, "The least a purchase must save is less than the most per order.");
+            if (in.budget().addressId() == null || in.budget().cardRef() == null)
+                throw new Problem(422, "Choose the card and the delivery address your agent may use.");
+            to = people.address(sub, in.budget().addressId());
+            if (people.cards(sub).stream().noneMatch(c -> c.ref().equals(in.budget().cardRef()))) throw Problem.notFound("card");
+        }
         ObjectNode holder;
         try {
             holder = Jose.jwk(Jose.key(in.holder() == null ? null : in.holder().jwk()));
@@ -98,11 +206,14 @@ public final class Allowances {
         pc.put("currency", "INR").put("max_order_minor", in.perOrderMaxMinor()).put("cap_minor", Math.multiplyExact(in.monthlyMaxMinor(), periods))
                 .put("monthly_cap_minor", in.monthlyMaxMinor());
         pc.putArray("allowed_counterparties").add(Context.COUNTERPARTY).add(Context.OWN_CARD);
-        m.putObject("disclosure_hashes").put("offermate-terms", Jose.b64(Jose.sha256(TERMS.getBytes(StandardCharsets.UTF_8))));
-        m.putArray("step_up_triggers").add("passkey");
+        if (to != null) pc.put("ship_to", shipTo(to)).put("min_saving_minor", in.budget().minSaveMinor()).put("payment_card", in.budget().cardRef());
+        m.putObject("disclosure_hashes").put("offermate-terms", Jose.b64(Jose.sha256((to == null ? TERMS : BUDGET_TERMS).getBytes(StandardCharsets.UTF_8))));
+        ArrayNode stepUp = m.putArray("step_up_triggers");
+        if (to == null) stepUp.add("passkey");
         m.put("iat", iat).put("exp", exp);
         m.putObject("status").putObject("status_list").put("idx", Ids.below(x.cfg().statusSize())).put("uri", x.cfg().statusUri());
         x.store().draft(sub, new AllowanceRow(id, "DRAFT", x.json(m), Jose.digest(m), in.perOrderMaxMinor(), in.monthlyMaxMinor(), exp * 1000, now));
+        if (to != null) x.store().addBudget(id, x.json(new BudgetDoc(in.budget().addressId(), in.budget().cardRef(), in.budget().minSaveMinor(), null, "WAITING", null)));
         return new AllowanceDraft(id, m);
     }
 
@@ -142,6 +253,7 @@ public final class Allowances {
             if (e.status != 409) throw Proofs.refusal(e, "DIFME's mandate service didn't accept the revocation");
         }
         x.store().moveAllowance(sub, mandateId, "ACTIVE", "REVOKED");
+        x.store().budget(mandateId).map(d -> x.read(d, BudgetDoc.class).cardMandateId()).ifPresent(this::cancelCard);
         x.notify(sub, "Your agent's allowance is revoked. It can't prepare purchases until you set a new one.");
         return view(sub, x.store().allowance(sub, mandateId).orElseThrow());
     }

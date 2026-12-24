@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // The shopper's agent (ShopBot): ask in words, paste a store link with the price you see, or pick from the catalogue.
 // The agent works through the platform (front door, catalogue, agent PSP, exchange, mandates) and shows each step;
-// the shopper picks the route and approves. It never approves, pays or shares the address on its own.
+// inside the budget the shopper approved it picks the route and buys by itself; anything else waits for the shopper.
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ArrowUp, Bell, ChevronRight, Gavel, LayoutGrid, Link2, ShieldCheck, Sparkles } from "@lucide/vue";
 import { greeting, useAction, useApp } from "../context";
@@ -62,13 +62,22 @@ function watchAuction() {
   const id = current.value.id;
   poll = setInterval(async () => {
     const r = await app.api.run(id).catch(() => null);
-    if (r && r.state !== "AUCTION") put(r);
+    if (!r || r.state === "AUCTION") return;
+    if (r.state === "DONE") bought();
+    put(r);
   }, 400);
+}
+
+/** The agent bought it inside the budget: say so, and show what the budget has left. */
+function bought() {
+  app.toast("Your agent is buying it, inside your budget.");
+  void app.api.allowance().then((a) => { app.allowance.value = a; }).catch(() => undefined);
 }
 
 async function send(a: Ask) {
   const r = await act(() => app.api.ask(a));
   if (!r) return;
+  if (r.state === "DONE") bought();
   asks.set(r.id, a);
   text.value = title.value = price.value = "";
   put(r);
@@ -117,7 +126,7 @@ onBeforeUnmount(() => clearInterval(poll));
 
 const STATE_PILL: Record<Run["state"], [string, string]> = {
   THINKING: ["Working", "brand"], CHOOSE: ["Choose", "brand"], AUCTION: ["Bidding", "brand"], APPROVE: ["Approve", "warn"],
-  DONE: ["Approved", "good"], NEEDS_ALLOWANCE: ["Allowance", "warn"], NO_DEAL: ["No deal", ""], UNSUPPORTED: ["Coming soon", ""],
+  DONE: ["Buying", "good"], NEEDS_ALLOWANCE: ["Budget", "warn"], NO_DEAL: ["No deal", ""], UNSUPPORTED: ["Coming soon", ""],
 };
 const ordersActive = computed(() => (runs.value ?? []).filter((r) => r.state === "DONE").length);
 </script>
@@ -163,8 +172,8 @@ const ordersActive = computed(() => (runs.value ?? []).filter((r) => r.state ===
     <button class="om-strip mt-12" :class="{ warn: !allowance }" type="button" @click="app.openAllowance()">
       <ShieldCheck :size="20" :class="allowance ? 'u-good' : ''" />
       <span class="u-grow u-min0">
-        <template v-if="allowance"><b>Allowance {{ rupees(allowance.perOrderMaxMinor) }}</b> an order · {{ rupees(allowance.monthlyMaxMinor - allowance.spentMinor) }} left this month</template>
-        <template v-else><b>Give your agent an allowance</b><br /><span class="om-small">It needs one before it can buy for you</span></template>
+        <template v-if="allowance"><b>Budget {{ rupees(allowance.perOrderMaxMinor) }}</b> an order · {{ rupees(allowance.monthlyMaxMinor - allowance.spentMinor) }} left this month<template v-if="allowance.budget?.cardStatus === 'WAITING'"><br /><span class="om-small">Approve it with your card to let your agent buy</span></template></template>
+        <template v-else><b>Give your agent a budget</b><br /><span class="om-small">Approve it once, and it buys for you inside it</span></template>
       </span>
       <ChevronRight :size="18" />
     </button>
@@ -180,13 +189,13 @@ const ordersActive = computed(() => (runs.value ?? []).filter((r) => r.state ===
         <div class="om-stack gap-18">
           <div class="om-row u-top"><span class="om-mark u-bg-brand"><Sparkles :size="18" /></span><span><b>Tell it what you want</b><br /><span class="om-small om-muted">It finds the bank offer that saves you most on Amazon, Flipkart, Myntra or Meesho.</span></span></div>
           <div class="om-row u-top"><span class="om-mark u-bg-ink"><Gavel :size="18" /></span><span><b>Partners bid in 50 ms</b><br /><span class="om-small om-muted">No card for that offer? People who hold one bid to buy it for you; the best deal wins.</span></span></div>
-          <div class="om-row u-top"><span class="om-mark u-avatar"><ShieldCheck :size="18" /></span><span><b>You approve, escrow keeps the money</b><br /><span class="om-small om-muted">Your card is held, then charged when the shop takes payment. The money stays in escrow until delivery and the 7-day dispute window. Your address goes only to the winner.</span></span></div>
+          <div class="om-row u-top"><span class="om-mark u-avatar"><ShieldCheck :size="18" /></span><span><b>You approve a budget, once</b><br /><span class="om-small om-muted">Inside it your agent buys without asking again. Your card is charged when the shop takes payment, and the money stays in escrow until delivery and the 7-day dispute window. Your address goes only to the winner.</span></span></div>
         </div>
       </div>
     </section>
 
     <section v-if="earlier.length" class="om-section">
-      <div class="om-section-head"><h2 class="om-h3">Earlier</h2><span v-if="ordersActive" class="om-small om-muted">{{ ordersActive }} approved</span></div>
+      <div class="om-section-head"><h2 class="om-h3">Earlier</h2><span v-if="ordersActive" class="om-small om-muted">{{ ordersActive }} bought</span></div>
       <div class="om-card pb-4 pt-4">
         <div class="om-list">
           <button v-for="r in earlier" :key="r.id" type="button" class="om-li" @click="r.orderId ? app.openOrder(r.orderId) : (selected = r.id)">

@@ -23,6 +23,7 @@ const KEPT = [
 
     <h3 class="om-h3 mb-8">How a purchase works</h3>
     <ul class="om-small m-0">
+      <li class="mt-6">You approve a budget once, on your phone and with your card. Inside it your agent buys without asking again, and tells you each time.</li>
       <li class="mt-6">A partner buys the item with their own card and has it delivered to you. The shop's bill is in the partner's name.</li>
       <li class="mt-6">Your card is held first, then charged when the shop takes payment. The money stays in escrow until delivery and the 7-day dispute window.</li>
       <li class="mt-6">If no partner can buy it, the hold is released. Returns within the window go through OfferMate.</li>
