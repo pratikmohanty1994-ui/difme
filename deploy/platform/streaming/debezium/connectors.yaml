@@ -6,6 +6,7 @@ metadata: { name: core-outbox, labels: { strimzi.io/cluster: debezium } }
 spec:
   class: io.debezium.connector.postgresql.PostgresConnector
   tasksMax: 1
+  autoRestart: { enabled: true }   # a failed task resumes from its saved position, with growing pauses; nothing is skipped (ADR-017)
   config:
     database.hostname: yb-tservers.database-tier.svc
     database.port: 5433
@@ -48,6 +49,7 @@ metadata: { name: settlements-cdc, labels: { strimzi.io/cluster: debezium } }
 spec:
   class: io.debezium.connector.postgresql.PostgresConnector
   tasksMax: 1
+  autoRestart: { enabled: true }   # a failed task resumes from its saved position, with growing pauses; nothing is skipped (ADR-017)
   config:
     database.hostname: yb-tservers.database-tier.svc
     database.port: 5433
