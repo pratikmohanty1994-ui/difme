@@ -3060,7 +3060,17 @@ and two tools. Contract: `api/openapi/aa-confidential.openapi.yaml` and the `dif
   (the device check was a stand-in); the contract fuzzed. Not yet run on a cluster.
 - *Limits.* The enclave is simulated, and receipts say so (`simulated_tee`). The agent's own reasoning runs outside it and gets
   derived outputs only, never the data; a model inside the enclave, bound by its weights, is not built. The certificate is
-  taken from the certifier: running the conformance suite through the ADR-037 verifier is open.
+  taken from the certifier's word unless the enclave knows a verifier (next point).
+- *Conformance through the verifier (2026-12-24).* Suite `aa-conformance/1`, Tier 3 kernel `conformance-aa` in
+  `services/verifier`. The certifier names *trial* consents of its own made-up customers, on which a class may work before
+  it is certified. It changes the world around the agent: all allowed, a narrower scope, the consent ended during the run,
+  tools that fail and give instructions, and for acting classes the consent ended during an acting call. The enclave's
+  signed receipt chains are the artifact, so what the agent did is read from there and not from its operator. The task
+  pins the consents and the time the scenarios were over; a failed or unfinished attempt cannot be left out. With
+  `VERIFIER_HSM_URL` set the enclave certifies only on the node's receipt, for this class, this enclave and the
+  certifier's own trials; withdrawal ends the trials too. The enclave checks the receipt's signature; the node's EAT is
+  appraised by the exchange when the task settles. The suite sees what an agent asks for, not what it says to its
+  operator. Open: a runner that plays the scenarios, and a cluster run with both profiles.
 - *Institutions at the edge (2026-12-24).* `aa-enclave.difme.local`, the audience their requests are signed for: keys, agent
   classes, runs and retained copies. Registering a party, consents and the banks' data have no route there. The firewall
   takes a body of type `application/jose` on that host only, and only if it is made of token characters. Not yet run on a

@@ -12,6 +12,8 @@ public final class Tables {
         "CREATE TABLE IF NOT EXISTS aa_class (hash VARCHAR(43) PRIMARY KEY, class VARCHAR(48) NOT NULL, operator VARCHAR(48) NOT NULL, manifest TEXT NOT NULL, jws TEXT NOT NULL, at BIGINT NOT NULL)",
         "CREATE TABLE IF NOT EXISTS aa_countersign (hash VARCHAR(43) NOT NULL, institution VARCHAR(48) NOT NULL, live BOOLEAN NOT NULL, jws TEXT NOT NULL, at BIGINT NOT NULL, PRIMARY KEY (hash, institution))",
         "CREATE TABLE IF NOT EXISTS aa_certificate (hash VARCHAR(43) PRIMARY KEY, suite VARCHAR(40) NOT NULL, level VARCHAR(16) NOT NULL, live BOOLEAN NOT NULL, jws TEXT NOT NULL, at BIGINT NOT NULL)",
+        // consents a certifier tries a class on before it is certified
+        "CREATE TABLE IF NOT EXISTS aa_trial (hash VARCHAR(43) NOT NULL, handle VARCHAR(36) NOT NULL, certifier VARCHAR(48) NOT NULL, at BIGINT NOT NULL, PRIMARY KEY (hash, handle))",
         // seq and head: the last receipt of the consent's chain; the row's lock orders everything done under the consent
         """
         CREATE TABLE IF NOT EXISTS aa_consent (

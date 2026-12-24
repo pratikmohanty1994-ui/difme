@@ -258,7 +258,9 @@ public final class Consents {
     /** The chain and what it says in plain words, for the account aggregator that issued the consent and nobody else. */
     public ObjectNode receipts(String handle, Parties.Call call) {
         return db.tx(c -> {
-            Consent k = mine(c, handle, call.party());
+            boolean trial = call.party().role() == Parties.Role.CERTIFIER;
+            if (trial && !Classes.tries(c, call.party().id(), handle)) throw new Refused(404, "no such consent");
+            Consent k = trial ? lock(c, handle) : mine(c, handle, call.party());
             List<String> chain = Receipts.chain(c, handle);
             String head = receipts.head(handle, chain);
             List<JsonNode> all;

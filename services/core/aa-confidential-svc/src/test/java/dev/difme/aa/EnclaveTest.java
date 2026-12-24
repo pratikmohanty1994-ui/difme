@@ -80,6 +80,7 @@ class EnclaveTest {
     @AfterEach void quiet() {
         Fakes.meanwhile = null;
         Fakes.toolDown = false;
+        Fakes.verifier = null;
     }
 
     static String signed(String who, String path, ObjectNode body) {
@@ -323,6 +324,62 @@ class EnclaveTest {
 
         ok(post("the-lender", "/aa/v1/runs/" + run + "/end", obj()));
         refused("run_closed", post("helper-co", child, obj().put("processing", "income_summary")));
+    }
+
+    @Test void aClassIsCertifiedOnTheVerifiersReceiptForItsTrials() {
+        Fakes.verifier = Fakes.es256("verifier-receipt");
+        party("other-lab", "certifier");
+        ObjectNode m = manifest("newcomer", x -> x.put("side_effects", "derive_only").putArray("tools"));
+        String hash = register(m), path = "/aa/v1/agent-classes/" + hash + "/certificate", h = granted(consent(k -> {}, m)), real = granted(consent(k -> {}, m));
+        countersign(hash, true);
+        refused("not_certified", start(h, hash));
+        ObjectNode trial = obj().put("manifest_hash", hash);
+        trial.putArray("trial").add(h);
+        assertEquals("uncertified", ok(post("lab", path, trial)).path("certification").path("status").asText());
+        assertEquals(409, post("other-lab", path, trial).statusCode());
+        trial.putArray("trial").add(Ids.uuid7());
+        assertEquals(422, post("lab", path, trial).statusCode());
+        ok(process(run(h, hash), "income_summary"));
+        refused("not_certified", start(real, hash));
+        assertEquals(4, ok(post("lab", at(h, "receipts"), obj())).path("chain").size());
+        for (var no : List.of(List.of("lab", real), List.of("other-lab", h))) assertEquals(404, post(no.get(0), at(no.get(1), "receipts"), obj()).statusCode());
+
+        ObjectNode problem = obj().put("suite", "aa-conformance/1").put("issuer", AUD).put("manifest_hash", hash);
+        problem.set("key", Fakes.RECEIPTS.jwk());
+        problem.putObject("scenarios").put("work", h);
+        ObjectNode good = evidence(problem, "affirmed"), body = obj().put("manifest_hash", hash).put("suite", "aa-conformance/1").put("level", "derive_only").put("live", true);
+        assertEquals(422, post("lab", path, body).statusCode(), "the certifier's word is not enough");
+        record Wrong(String why, JsonNode evidence) {}
+        ObjectNode otherClass = problem.deepCopy().put("manifest_hash", "x"), otherEnclave = problem.deepCopy(), otherTrial = problem.deepCopy(), swapped = good.deepCopy();
+        otherEnclave.set("key", Fakes.es256("x").jwk());
+        otherTrial.putObject("scenarios").put("work", real);
+        swapped.set("problem", problem.deepCopy().put("read_after", 1));
+        Fakes.Key node = Fakes.verifier;
+        Fakes.verifier = Fakes.es256("someone");
+        ObjectNode forged = evidence(problem, "affirmed");
+        Fakes.verifier = node;
+        for (Wrong w : List.of(new Wrong("did not affirm", evidence(problem, "counterexample")), new Wrong("another class", evidence(otherClass, "affirmed")), new Wrong("another enclave", evidence(otherEnclave, "affirmed")),
+                new Wrong("not a trial of yours", evidence(otherTrial, "affirmed")), new Wrong("not the one the spec pins", swapped), new Wrong("not signed by the verifier", forged))) {
+            Response r = post("lab", path, (ObjectNode) body.deepCopy().set("evidence", w.evidence()));
+            assertEquals(422, r.statusCode(), w.why());
+            assertTrue(r.asString().contains(w.why()), r.asString());
+        }
+        ObjectNode proven = (ObjectNode) body.deepCopy().set("evidence", good);
+        assertEquals(422, post("lab", path, proven.deepCopy().put("level", "internal_action")).statusCode());
+        assertEquals("certified", ok(post("lab", path, proven)).path("certification").path("status").asText());
+        run(real, hash);
+        ok(post("lab", path, body.deepCopy().put("live", false)));
+        refused("not_certified", start(h, hash));
+        assertEquals(422, post("lab", path, proven).statusCode(), "withdrawn: tried again, not certified again");
+    }
+
+    /** What the verifier node signs (services/verifier, service.rs). */
+    static ObjectNode evidence(JsonNode problem, String verdict) {
+        ObjectNode e = obj(), spec = e.putObject("spec"), bundle = e.putObject("bundle").put("verdict", verdict);
+        spec.putObject("verification").put("tier", 3).put("problem_digest", hash(problem));
+        bundle.putObject("kernel").put("kernel", "conformance-aa").put("suite", "aa-conformance/1");
+        e.set("problem", problem);
+        return e.put("receipt", Jws.sign(obj().put("typ", "difme.verification.receipt.v1+jws"), obj().put("verdict", verdict).put("spec_digest", hash(spec)).put("evidence_bundle_digest", hash(bundle)), Fakes.verifier.signer()));
     }
 
     @Test void whatTheConsentRulesOutIsRefused() {

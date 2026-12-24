@@ -123,6 +123,9 @@ spec:
     # buyers (GET /v1/tasks/holdout-key): public keys only
     - from: [{ source: { principals: ["difme.local/ns/core-platform/sa/exchange-svc"] } }]
       to: [{ operation: { methods: ["GET"], paths: ["/v1/certs/verifier-receipt", "/v1/certs/verifier-eat", "/v1/certs/verifier-holdout"] } }]
+    # the confidential runtime certifies agent classes on the node's receipts (ADR-040, conformance-aa)
+    - from: [{ source: { principals: ["difme.local/ns/open-finance/sa/aa-confidential-svc"] } }]
+      to: [{ operation: { methods: ["GET"], paths: ["/v1/certs/verifier-receipt"] } }]
 ---
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy

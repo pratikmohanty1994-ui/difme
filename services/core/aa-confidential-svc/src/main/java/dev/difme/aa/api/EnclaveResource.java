@@ -72,7 +72,7 @@ public class EnclaveResource {
     public Response revoke(@PathParam("handle") String handle, String jws) { return signed(jws, c -> consents.revoke(handle, c), AA); }
 
     @POST @Path("/consents/{handle}/receipts") @Consumes(SIGNED)
-    public Response receipts(@PathParam("handle") String handle, String jws) { return signed(jws, c -> consents.receipts(handle, c), AA); }
+    public Response receipts(@PathParam("handle") String handle, String jws) { return signed(jws, c -> consents.receipts(handle, c), AA, CERTIFIER); }
 
     @POST @Path("/consents/{handle}/data") @Consumes(SIGNED)
     public Response deliver(@PathParam("handle") String handle, String jws) { return signed(jws, c -> consents.deliver(handle, c), PROVIDER); }

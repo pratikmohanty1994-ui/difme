@@ -299,7 +299,7 @@ to the market) built 2026-12-13 through B7c. MCP + A2A intake built 2026-12-24. 
 
 ### Workstream C — open banking / open finance agentic layer (ADR-040) — after Phase 1.4–1.7, own plan checkpoint first
 
-*C1–C6 built 2026-12-13/24 (ADR-040 "as built"). Open: the cluster run, and C2's conformance suite through the verifier.*
+*C1–C6 built 2026-12-13/24 (ADR-040 "as built"). Open: the cluster run, C2's conformance suite included.*
 
 Done: the TLA+ invariants and mutants. In order:
 - **C.1 `services/core/open-finance-gw`** (Quarkus):

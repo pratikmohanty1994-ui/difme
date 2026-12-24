@@ -8,6 +8,7 @@
 //! pinned problem, a timeout, a checker that could not finish, a proof with unchecked (trusted) steps. A
 //! counterexample slashes the provider's bond, so it is never inferred from silence.
 
+pub mod conformance;
 pub mod formal;
 pub mod policy;
 pub mod sandbox;
@@ -96,6 +97,8 @@ pub enum Kind {
     Fulfil,
     /// Tier 2: the provider's WASI preview 1 module run in Wasmtime against the buyer's public and sealed tests.
     SandboxWasi,
+    /// Tier 3: the conformance suite for agents on account data (ADR-040), over the enclave's signed receipts.
+    ConformanceAa,
 }
 
 impl Kind {
@@ -112,13 +115,14 @@ impl Kind {
             Kind::TlaApalache => "tla-apalache",
             Kind::Fulfil => "fulfil",
             Kind::SandboxWasi => "sandbox-wasi",
+            Kind::ConformanceAa => "conformance-aa",
         }
     }
 
     /// The `verification.tier` this kernel serves (ADR-037).
     pub fn tier(self) -> u8 {
         match self {
-            Kind::Fulfil => 3,
+            Kind::Fulfil | Kind::ConformanceAa => 3,
             Kind::SandboxWasi => 2,
             _ => 1,
         }
@@ -126,7 +130,7 @@ impl Kind {
 
     /// Whether a TaskSpec using this kernel must pin a problem (`verification.problem_digest`).
     pub fn needs_problem(self) -> bool {
-        matches!(self, Kind::SatDrat | Kind::TlaTlc | Kind::TlaApalache | Kind::Fulfil | Kind::SandboxWasi)
+        matches!(self, Kind::SatDrat | Kind::TlaTlc | Kind::TlaApalache | Kind::Fulfil | Kind::SandboxWasi | Kind::ConformanceAa)
     }
 }
 
@@ -206,7 +210,7 @@ impl Toolbox {
                 (wasm.clone(), vec![("policy.wasm".to_string(), wasm)])
             }
             // in-process: the runtime and limits are in its description, not in files
-            Kind::SandboxWasi => (PathBuf::new(), Vec::new()),
+            Kind::SandboxWasi | Kind::ConformanceAa => (PathBuf::new(), Vec::new()),
         };
         Some((program, pinned))
     }
@@ -285,6 +289,8 @@ pub fn kernels(tb: &Toolbox) -> std::io::Result<Vec<Kernel>> {
     }
     let (program, pinned) = tb.tool(Kind::SandboxWasi).expect("always present");
     out.push(kernel(Kind::SandboxWasi, Kind::SandboxWasi.name().to_string(), None, program, &pinned, Some(sandbox::description()))?);
+    let (program, pinned) = tb.tool(Kind::ConformanceAa).expect("always present");
+    out.push(kernel(Kind::ConformanceAa, Kind::ConformanceAa.name().to_string(), None, program, &pinned, Some(conformance::description()))?);
     Ok(out)
 }
 
@@ -324,6 +330,7 @@ pub async fn check(kernel: &Kernel, tb: &Toolbox, job: &Job<'_>, dir: &Path) -> 
     match kernel.kind {
         Kind::Fulfil => policy::check(kernel, tb, job).await,
         Kind::SandboxWasi => sandbox::check(tb, job).await,
+        Kind::ConformanceAa => conformance::check(job),
         _ => formal::check(kernel, tb, job, dir).await,
     }
 }

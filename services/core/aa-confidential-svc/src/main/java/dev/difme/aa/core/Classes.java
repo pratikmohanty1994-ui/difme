@@ -8,7 +8,9 @@ import dev.difme.vc.jose.Jwk;
 import dev.difme.vc.jose.Jws;
 import dev.difme.vc.schema.Schemas;
 import dev.difme.vc.store.Db;
+import dev.difme.vc.store.Ids;
 import java.net.URI;
+import java.security.PublicKey;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.function.LongSupplier;
@@ -19,6 +21,8 @@ import java.util.function.LongSupplier;
  */
 public final class Classes {
     static final String MANIFEST = Schemas.BASE + "difme.aa.agent-class.v1.json", ACTS = "internal_action";
+    /** Consents one certificate request may name; the suite has five scenarios. */
+    private static final int MAX_TRIALS = 8;
     private static final String HASH = "[A-Za-z0-9_-]{43}";
     private final Db db;
     private final Schemas schemas;
@@ -128,14 +132,27 @@ public final class Classes {
         return show(hash);
     }
 
-    /** The certifier's result of the conformance suite: {@code level} is the hardest side effect it covered. */
+    /**
+     * What the certifier does with a class. {@code trial}: names the consents, of its own made-up customers, on which the class
+     * may work without a certificate, so that the conformance suite can be run. {@code live} true with {@code suite} and
+     * {@code level}, the hardest side effect it covered: the certificate, which needs the verifier's receipt as {@code evidence}
+     * wherever this enclave knows a verifier. {@code live} false: withdrawn, trials included.
+     */
     public ObjectNode certify(String hash, Parties.Call call) {
-        boolean live = live(call.body(), hash);
-        String suite = call.body().path("suite").asText(), level = call.body().path("level").asText();
+        JsonNode b = call.body(), trial = b.path("trial");
+        if (trial.isArray()) return trial(hash, trial, call);
+        boolean live = live(b, hash);
+        String suite = b.path("suite").asText(), level = b.path("level").asText();
         if (!suite.matches("[a-z0-9][a-z0-9./-]{2,39}")) throw new Refused(400, "suite: its name and version");
         if (!level.matches("derive_only|internal_action")) throw new Refused(400, "level: derive_only or internal_action");
+        PublicKey verifier = live ? keys.verifier() : null;
         db.tx(c -> {
-            need(c, hash);
+            Agents a = need(c, hash);
+            if (verifier != null) {
+                for (String handle : Conformance.tried(b.path("evidence"), suite, level, hash, a.manifest(), issuer, keys.signingKey(), verifier))
+                    if (!call.party().id().equals(trier(c, hash, handle))) throw new Refused(422, "evidence: " + handle + " is not a trial of yours");
+            }
+            if (!live) Sql.run(c, "DELETE FROM aa_trial WHERE hash = ?", hash);
             Object[] v = {suite, level, live, call.jws(), now.getAsLong(), hash};
             return Sql.run(c, "UPDATE aa_certificate SET suite = ?, level = ?, live = ?, jws = ?, at = ? WHERE hash = ?", v) > 0 ? 1
                     : Sql.run(c, "INSERT INTO aa_certificate (suite, level, live, jws, at, hash) VALUES (?,?,?,?,?,?)", v);
@@ -143,10 +160,38 @@ public final class Classes {
         return show(hash);
     }
 
-    /** Why {@code a} may not act for {@code institution} now; null when it may. */
-    static String standing(Connection c, Agents a, String institution) throws SQLException {
+    private ObjectNode trial(String hash, JsonNode handles, Parties.Call call) {
+        if (!hash.equals(call.body().path("manifest_hash").asText())) throw new Refused(422, "manifest_hash: not the manifest this is for");
+        if (handles.isEmpty() || handles.size() > MAX_TRIALS) throw new Refused(400, "trial: 1 to " + MAX_TRIALS + " consent handles");
+        for (JsonNode h : handles) if (!h.asText().matches(Ids.UUID7)) throw new Refused(400, "trial: consent handles");
+        db.tx(c -> {
+            need(c, hash);
+            for (JsonNode h : handles) {
+                String body = Sql.one(c, r -> r.getString(1), "SELECT body FROM aa_consent WHERE handle = ? AND state = 'ACTIVE'", h.asText());
+                if (body == null) throw new Refused(422, "trial: " + h.asText() + " is not a consent in force");
+                Sql.run(c, "INSERT INTO aa_trial (hash, handle, certifier, at) VALUES (?,?,?,?) ON CONFLICT DO NOTHING", hash, h.asText(), call.party().id(), now.getAsLong());
+                if (!call.party().id().equals(trier(c, hash, h.asText()))) throw new Refused(409, "trial: " + h.asText() + " is another certifier's");
+            }
+            return null;
+        });
+        return show(hash);
+    }
+
+    /** The certifier who tries the class on this consent, or null. */
+    private static String trier(Connection c, String hash, String handle) throws SQLException {
+        return Sql.one(c, r -> r.getString(1), "SELECT certifier FROM aa_trial WHERE hash = ? AND handle = ?", hash, handle);
+    }
+
+    /** Whether {@code certifier} tries some class on this consent, and so may read its receipts. */
+    static boolean tries(Connection c, String certifier, String handle) throws SQLException {
+        return Sql.one(c, r -> r.getInt(1), "SELECT 1 FROM aa_trial WHERE handle = ? AND certifier = ? LIMIT 1", handle, certifier) != null;
+    }
+
+    /** Why {@code a} may not act for {@code institution} under the consent {@code handle} now; null when it may. */
+    static String standing(Connection c, Agents a, String institution, String handle) throws SQLException {
         Boolean signed = Sql.one(c, r -> r.getBoolean(1), "SELECT live FROM aa_countersign WHERE hash = ? AND institution = ?", a.hash(), institution);
         if (signed == null || !signed) return "not_countersigned";
+        if (trier(c, a.hash(), handle) != null) return null;
         String level = Sql.one(c, r -> r.getString(1), "SELECT level FROM aa_certificate WHERE hash = ? AND live", a.hash());
         if (level == null) return "not_certified";
         return a.manifest().path("side_effects").asText().equals(ACTS) && !level.equals(ACTS) ? "not_certified" : null;

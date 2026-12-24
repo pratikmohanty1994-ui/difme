@@ -42,6 +42,7 @@ public class Wiring {
     @ConfigProperty(name = "difme.aa.hsm-url") String hsmUrl;
     @ConfigProperty(name = "difme.aa.receipt-key") String receiptKey;
     @ConfigProperty(name = "difme.aa.data-key") String dataKey;
+    @ConfigProperty(name = "difme.aa.verifier-hsm-url") Optional<String> verifierHsmUrl;
     @ConfigProperty(name = "difme.aa.surface-url") String surfaceUrl;
     @ConfigProperty(name = "difme.aa.issuer") String issuer;
     @ConfigProperty(name = "difme.aa.sweep-seconds") long sweepSeconds;
@@ -69,6 +70,7 @@ public class Wiring {
     Ports.Keys keys() {
         HsmSigner sign = new HsmSigner(hsmUrl, receiptKey, "ES256"), data = new HsmSigner(hsmUrl, dataKey);
         HsmData module = new HsmData(hsmUrl);
+        HsmSigner verifier = verifierHsmUrl.filter(u -> !u.isBlank()).map(u -> new HsmSigner(u, "verifier-receipt", "ES256")).orElse(null); // its certificate only
         return new Ports.Keys() {
             @Override public Signer signer() { return sign; }
             @Override public PublicKey signingKey() { return sign.publicKey(); }
@@ -82,6 +84,7 @@ public class Wiring {
                 }
             }
             @Override public byte[] unwrap(byte[] wrapped) { return module.unwrap(dataKey, wrapped); }
+            @Override public PublicKey verifier() { return verifier == null ? null : verifier.publicKey(); }
         };
     }
 

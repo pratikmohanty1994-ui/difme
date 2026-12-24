@@ -30,6 +30,8 @@ ed25519-dalek = "2"
 wasmtime = { version = "=50.0.4", default-features = false, features = ["runtime", "std", "cranelift", "async", "call-hook"] }
 wasmtime-wasi = { version = "=50.0.4", default-features = false, features = ["p1"] }
 aes-gcm = "0.10"
+# Tier 3: the confidential runtime's receipts, ES256 (Apache-2.0 OR MIT)
+p256 = { version = "0.13", features = ["ecdsa"] }
 
 [build-dependencies]
 tonic-prost-build = "0.14"
@@ -37,7 +39,6 @@ protoc-bin-vendored = "3"
 
 [dev-dependencies]
 wat = "1"
-p256 = { version = "0.13", features = ["ecdsa"] }
 tokio-stream = { version = "0.1", features = ["net"] }
 
 [profile.release]

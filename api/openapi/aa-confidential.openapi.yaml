@@ -70,7 +70,7 @@ paths:
     post:
       tags: [agent-classes]
       operationId: certify
-      summary: The certifier's result of the conformance suite, or its withdrawal
+      summary: The certifier tries a class on named consents, certifies it on the verifier's receipt, or withdraws
       requestBody: { $ref: "#/components/requestBodies/Certificate" }
       responses:
         "200": { $ref: "#/components/responses/AgentClass" }
@@ -111,7 +111,7 @@ paths:
     post:
       tags: [consents]
       operationId: receipts
-      summary: The receipt chain and what it says in plain words, only for the aggregator that issued the consent
+      summary: The receipt chain and what it says in plain words, only for the aggregator that issued the consent and a certifier who tries a class on it
       requestBody: { $ref: "#/components/requestBodies/Empty" }
       responses:
         "200":
@@ -213,7 +213,7 @@ components:
       content: { application/jose: { schema: { $ref: "#/components/schemas/Jws" } } }
     Certificate:
       required: true
-      description: "`manifest_hash`, `live`, `suite` (name and version) and `level` (`derive_only`, or `internal_action` for the harder suite)"
+      description: "`manifest_hash` and either `trial`, 1 to 8 handles of consents on which the class may work uncertified, or `live`, `suite` (name and version) and `level` (`derive_only`, or `internal_action` for the harder suite). Where the enclave knows a verifier, `live` true also needs `evidence`: `spec` (the TaskSpec), `problem` (what it pinned), `bundle` (the node's evidence) and `receipt` (its receipt JWS); without them, or when they are for another class, enclave or trial, 422"
       content: { application/jose: { schema: { $ref: "#/components/schemas/Jws" } } }
     Consent:
       required: true

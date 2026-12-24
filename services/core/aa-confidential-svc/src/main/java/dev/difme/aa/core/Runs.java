@@ -115,7 +115,7 @@ public final class Runs {
     private static String allowed(Connection c, Consents.Consent k, Classes.Agents a) throws SQLException {
         if (!k.processing().isObject()) return "no_processing_allowed";
         for (JsonNode x : k.processing().path("agent_classes"))
-            if (x.path("class").asText().equals(a.name()) && x.path("manifest_hash").asText().equals(a.hash())) return Classes.standing(c, a, k.institution());
+            if (x.path("class").asText().equals(a.name()) && x.path("manifest_hash").asText().equals(a.hash())) return Classes.standing(c, a, k.institution(), k.handle());
         return "class_not_in_consent";
     }
 

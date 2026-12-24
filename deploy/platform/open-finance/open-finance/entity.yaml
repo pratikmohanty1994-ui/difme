@@ -46,7 +46,8 @@ spec:
 # Institutions, certifiers and the operators of agents, at the confidential runtime: aa-enclave.difme.local, the audience
 # their requests are signed for. Every POST is a signed request of a registered party (a wrong key, path, time or a repeat
 # is refused there), so no edge JWT policy sits in front. Only what those parties do is listed: registering them
-# (/internal) and what the account aggregator and the banks send (consents, data) have no route here.
+# (/internal) and what the account aggregator and the banks send (consents, data) have no route here. A certifier reads the receipts of
+# the consents it tries a class on.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata: { name: aa-enclave }
@@ -59,7 +60,7 @@ spec:
         - { path: { type: PathPrefix, value: /aa/v1/agent-classes }, method: GET }
         - { path: { type: PathPrefix, value: /aa/v1/agent-classes }, method: POST }
         - { path: { type: PathPrefix, value: /aa/v1/runs }, method: POST }
-        - { path: { type: RegularExpression, value: "/aa/v1/consents/[A-Za-z0-9_-]+/(runs|retained)" }, method: POST }
+        - { path: { type: RegularExpression, value: "/aa/v1/consents/[A-Za-z0-9_-]+/(runs|retained|receipts)" }, method: POST }
       filters:
         - type: ResponseHeaderModifier
           responseHeaderModifier:

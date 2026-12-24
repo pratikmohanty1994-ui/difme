@@ -71,6 +71,8 @@ public class Fakes {
     static final List<ObjectNode> TOOL_CALLS = new CopyOnWriteArrayList<>();
     static volatile Runnable meanwhile;
     static volatile boolean toolDown;
+    /** The verifier node, or null: then the certifier's word is taken. */
+    static volatile Key verifier;
 
     @Produces @Singleton
     Ports.Keys keys() {
@@ -80,6 +82,7 @@ public class Fakes {
             public String dataKid() { return "aa-data"; }
             public PublicKey dataKey() { return DATA.getPublic(); }
             public byte[] unwrap(byte[] w) { return Fakes.unwrap(DATA.getPrivate(), w); }
+            public PublicKey verifier() { return verifier == null ? null : verifier.pair().getPublic(); }
         };
     }
 

@@ -18,6 +18,8 @@ public final class Ports {
         /** Providers encrypt to it. */
         PublicKey dataKey();
         byte[] unwrap(byte[] wrapped);
+        /** The verifier node's receipt key (ADR-037), or null where this enclave knows no verifier and takes the certifier's word. */
+        PublicKey verifier();
     }
 
     /** The customer's confirmation, checked and spent by vc-mandate-svc; returns the signer's key thumbprint. */

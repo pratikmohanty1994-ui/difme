@@ -35,7 +35,7 @@ Per-ADR detail: [architecture/adr-status.md](architecture/adr-status.md). Delega
 1. `offermate` profile cluster run.
 2. B7 end to end: a real open mandate from the bank app (A6) and a facade agent key in the emulated TEE; then
    the `ome` run (`ci/ome-check.py`, with the 400 ms task settle, built 2026-12-24).
-3. ADR-040/043: first cluster run of the profile `openfinance`; C2's conformance suite through the verifier.
+3. ADR-040/043: first cluster run of the profile `openfinance`; C2's conformance suite on a cluster (built 2026-12-24).
 4. vc profile run with the bank app flows (A2–A7).
 5. Cluster run for ADR-018 (escrow pre-authorisation); 002, 011, 017 and 020 are done; the rails run 49067430676 was lost at deploy on an overloaded runner, so the fixes for tasks
    23–25 are not yet confirmed on a cluster (split reruns recommended).
