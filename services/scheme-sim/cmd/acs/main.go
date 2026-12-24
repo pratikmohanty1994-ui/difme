@@ -1,12 +1,16 @@
 // Command acs runs DIFME's lightweight 3-D Secure ACS (ADR-027).
 //
 //	ACS_ADDR            listen address (default :8090)
+//	ACS_DS_LISTEN       a second listener for the directory server alone (POST /3ds/areq): only there is its word on an agent's
+//	                    mandate believed, so the mesh must open it to nobody else; empty: none
 //	ACS_CMS_URL         card management (scheme-sim card API today)
 //	HSM_URL             security module (services/hsm)
 //	TAZAMA_TMS_URL, TAZAMA_ADMIN_URL, TAZAMA_BUDGET_MS   FRM; without them every authentication is challenged
 //	ACS_DS_URL          directory server results endpoint for RReqs (empty: not sent)
 //	ACS_CHALLENGE_URL   acsURL given in ARes for challenges
 //	ACS_FRICTIONLESS_LIMIT_MINOR   frictionless ceiling (default 500000 = INR 5,000)
+//	ACS_ACCEPT_AGENT_MANDATES  "true": a purchase inside a mandate the cardholder approved with a passkey is authenticated
+//	                    without a challenge, so an agent can pay while the cardholder is away (ADR-042)
 //	ACS_DATABASE_URL    PostgreSQL for pending challenges (table acs_challenge, created if missing); empty: in memory
 //	                    (a restart loses them). App-channel session keys are never stored: an app-channel challenge
 //	                    open when the process restarts ends with transStatus U (RReq sent at start-up).
@@ -108,7 +112,7 @@ func main() {
 		time.Sleep(2 * time.Second)
 	}
 	host, _ := os.Hostname()
-	cfg := acs.Config{FrictionlessLimitMinor: limit, ChallengeURL: env("ACS_CHALLENGE_URL", "http://acs/3ds/creq"), Signer: signer,
+	cfg := acs.Config{FrictionlessLimitMinor: limit, AcceptAgentMandates: os.Getenv("ACS_ACCEPT_AGENT_MANDATES") == "true", ChallengeURL: env("ACS_CHALLENGE_URL", "http://acs/3ds/creq"), Signer: signer,
 		MAC: acs.HSMMAC(hsmURL), Instance: env("ACS_INSTANCE", host),
 		FIDO: acs.FIDOConfig{RPID: os.Getenv("ACS_FIDO_RP_ID"), RPName: os.Getenv("ACS_FIDO_RP_NAME"), Origins: list("ACS_FIDO_ORIGINS"),
 			TrustedRequestorRPIDs: list("ACS_FIDO_TRUSTED_REQUESTOR_RP_IDS")}}
@@ -147,6 +151,12 @@ func main() {
 			a.Expire(context.Background())
 		}
 	}()
+	if addr := os.Getenv("ACS_DS_LISTEN"); addr != "" {
+		go func() {
+			log.Fatal((&http.Server{Addr: addr, Handler: a.DirectoryHandler(), ReadHeaderTimeout: 5 * time.Second}).ListenAndServe())
+		}()
+		log.Printf("AReqs from the directory server on %s (agent mandates accepted: %v)", addr, cfg.AcceptAgentMandates)
+	}
 	addr := env("ACS_ADDR", ":8090")
 	log.Printf("acs listening on %s", addr)
 	log.Fatal((&http.Server{Addr: addr, Handler: a.Handler(), ReadHeaderTimeout: 5 * time.Second}).ListenAndServe())

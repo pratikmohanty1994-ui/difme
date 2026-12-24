@@ -99,6 +99,22 @@ type AReq struct {
 	BrowserLanguage  string `json:"browserLanguage,omitempty"`
 	BrowserTZ        string `json:"browserTZ,omitempty"`
 	BrowserIP        string `json:"browserIP,omitempty"`
+	// AgentMandate: the network's word on an agent's purchase (DIFME extension). Only the directory server sets it.
+	AgentMandate *AgentMandate `json:"difmeAgentMandate,omitempty"`
+}
+
+// AgentMandate says whether the cardholder's passkey-approved mandate covers this purchase: this shop, exactly this
+// amount, not revoked, not used before. AgentID etc. are for the record and for risk.
+type AgentMandate struct {
+	Covered       bool   `json:"covered"`
+	Reason        string `json:"reason,omitempty"`
+	InstructionID string `json:"instructionId,omitempty"`
+	MandateID     string `json:"mandateId,omitempty"`
+	AgentID       string `json:"agentId,omitempty"`
+	Provider      string `json:"provider,omitempty"`
+	Transaction   string `json:"transaction,omitempty"`
+	ApprovedAt    int64  `json:"approvedAt,omitempty"`
+	NewMerchant   bool   `json:"newMerchant,omitempty"`
 }
 
 type ARes struct {
@@ -218,11 +234,15 @@ type Config struct {
 	// HighValueMinor: passcode challenges above this open with an information screen and offer several channels
 	// (multi-select); 0 means INR 1,00,000.
 	HighValueMinor int64
-	OTPTTL         time.Duration // passcode lifetime
-	MaxAttempts    int           // wrong passcodes before N
-	ChallengeURL   string        // acsURL (browser challenge page / app CReq endpoint)
-	PayerKey       []byte        // HMAC key for the opaque card reference sent to FRM and for passcode hashing
-	Signer         *Signer       // app channel: signs acsSignedContent (nil: app-channel challenges refused)
+	// AcceptAgentMandates: the issuer takes a purchase the cardholder's mandate covers as authenticated, so that an agent
+	// can pay while the cardholder is away (ADR-042, decision 16). The mandate was approved with the cardholder's passkey
+	// and the credential is unique to the purchase. Off: such a purchase is challenged like any other.
+	AcceptAgentMandates bool
+	OTPTTL              time.Duration // passcode lifetime
+	MaxAttempts         int           // wrong passcodes before N
+	ChallengeURL        string        // acsURL (browser challenge page / app CReq endpoint)
+	PayerKey            []byte        // HMAC key for the opaque card reference sent to FRM and for passcode hashing
+	Signer              *Signer       // app channel: signs acsSignedContent (nil: app-channel challenges refused)
 	// MAC computes HMAC-SHA-256 inside the security module (card references for FRM, passcode hashes); when nil,
 	// PayerKey is used locally (tests only).
 	MAC func(ctx context.Context, data []byte) ([]byte, error)
@@ -372,7 +392,13 @@ func (a *ACS) Authenticate(ctx context.Context, q AReq) (ARes, error) {
 	device, deviceOK, deviceWhy := a.assessDevice(q, ref)
 	var verdict Verdict
 	var detail string
-	if cf, ok := a.frm.(ContextFRM); ok {
+	agent := a.cfg.AcceptAgentMandates && q.MessageCategory == "01" && q.AgentMandate != nil && q.AgentMandate.Covered
+	if cf, ok := a.frm.(ContextFRM); ok && agent {
+		// judged as what it is, an agent's purchase: the agent's browser is not the cardholder's device
+		m := q.AgentMandate
+		verdict, detail = cf.EvaluateContext(ctx, "3ds-"+res.ACSTransID, ref, q.AcquirerMerchantID, amount, currencyAlpha(q.PurchaseCurrency), map[string]any{
+			"channel": "agent", "attended": m.Transaction == "HUMAN_PRESENT", "verifiedNow": false, "agentId": m.AgentID, "newMerchant": m.NewMerchant})
+	} else if ok {
 		verdict, detail = cf.EvaluateContext(ctx, "3ds-"+res.ACSTransID, ref, q.AcquirerMerchantID, amount, currencyAlpha(q.PurchaseCurrency), map[string]any{
 			"channel": "3ds", "deviceChannel": q.DeviceChannel, "methodCompleted": q.ThreeDSCompInd == "Y",
 			"browserMatch": !strings.Contains(deviceWhy, "does not match") && deviceWhy != "threeDSCompInd Y but no collected data",
@@ -424,10 +450,27 @@ func (a *ACS) Authenticate(ctx context.Context, q AReq) (ARes, error) {
 			}
 		}
 	}
+	if q.AgentMandate != nil && !agent {
+		slog.Info("3ds agent purchase: the cardholder is asked", "acsTransID", res.ACSTransID, "accepted", a.cfg.AcceptAgentMandates, "why", q.AgentMandate.Reason)
+	}
+	// A covered purchase needs no challenge, whatever its amount and even if the shop asks for one: the bank authenticated
+	// the cardholder when they approved the mandate. A risk alert still brings the cardholder back.
+	if agent && verdict == NoAlert {
+		v, _, err := threeds.Build(ctx, a.hsm, q.AcctNumber, threeds.ResultFriction, 0)
+		if err != nil {
+			slog.Error("3ds: security module", "err", err)
+			return no("U", ReasonSecurity)
+		}
+		res.TransStatus, res.AuthenticationValue, res.ECI = "Y", v, "05"
+		slog.Info("3ds authentication", "acsTransID", res.ACSTransID, "version", q.MessageVersion, "status", "Y", "flow", "agent mandate",
+			"instruction", q.AgentMandate.InstructionID, "mandate", q.AgentMandate.MandateID, "agent", q.AgentMandate.AgentID)
+		return res, nil
+	}
 	if !deviceOK {
 		slog.Info("3ds device risk: challenge", "acsTransID", res.ACSTransID, "why", deviceWhy)
 	}
-	frictionless := verdict == NoAlert && amount <= a.cfg.FrictionlessLimitMinor && q.ChallengeIndicator != "04" && !spcFallback && deviceOK
+	frictionless := verdict == NoAlert && amount <= a.cfg.FrictionlessLimitMinor && q.ChallengeIndicator != "04" && !spcFallback && deviceOK &&
+		q.AgentMandate == nil // an agent outside its mandate is never waved through for a small amount
 	// 3RI: no cardholder to challenge. Non-payment (card verification, recurring set-up) only, on a clear risk verdict.
 	if q.DeviceChannel == "03" {
 		if q.MessageCategory != "02" {

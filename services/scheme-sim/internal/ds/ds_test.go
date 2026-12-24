@@ -15,6 +15,7 @@ import (
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/ds"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/threeds"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/threeds/threedstest"
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/tokens"
 )
 
 const pan = "4375510000000001"
@@ -77,19 +78,23 @@ type net struct {
 }
 
 func newNet(t *testing.T, verdict acs.Verdict, extra ...ds.Range) *net {
+	return newAgentNet(t, verdict, false, "", extra...)
+}
+
+func newAgentNet(t *testing.T, verdict acs.Verdict, accept bool, tokensURL string, extra ...ds.Range) *net {
 	n := &net{hsm: threedstest.New(), otp: &otpBox{}, srv: &threeDSServer{}}
 	var dsHandler http.Handler
 	dsSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { dsHandler.ServeHTTP(w, r) }))
 	t.Cleanup(dsSrv.Close)
-	n.acs = acs.New(acs.Config{FrictionlessLimitMinor: 500_000, ChallengeURL: "http://acs/3ds/challenge", PayerKey: []byte("test-key-0123456789")},
+	n.acs = acs.New(acs.Config{FrictionlessLimitMinor: 500_000, AcceptAgentMandates: accept, ChallengeURL: "http://acs/3ds/challenge", PayerKey: []byte("test-key-0123456789")},
 		cards{}, frm{verdict}, n.hsm, n.otp, noOOB{}, acs.NewDSClient(dsSrv.URL+"/3ds/rreq"))
-	acsSrv := httptest.NewServer(n.acs.Handler())
+	acsSrv := httptest.NewServer(n.acs.DirectoryHandler())
 	t.Cleanup(acsSrv.Close)
 	srv := httptest.NewServer(n.srv)
 	t.Cleanup(srv.Close)
 	n.ds, n.acsURL, n.srvURL = dsSrv.URL, acsSrv.URL, srv.URL
 	ranges := append([]ds.Range{{Prefix: "437551", ACSURL: acsSrv.URL + "/3ds/areq"}}, extra...)
-	dsHandler = ds.New(ds.Config{Ranges: ranges, HSM: n.hsm, URL: dsSrv.URL + "/3ds/rreq"}).Handler()
+	dsHandler = ds.New(ds.Config{Ranges: ranges, HSM: n.hsm, URL: dsSrv.URL + "/3ds/rreq", TokensURL: tokensURL}).Handler()
 	return n
 }
 
@@ -261,5 +266,80 @@ func TestBadAReqs(t *testing.T) {
 	q := n.areq(pan, "")
 	if out, code := post(t, n.ds+"/3ds/areq", q); code != 400 || out["transStatus"] != nil {
 		t.Errorf("ACS refusal: %d %v", code, out)
+	}
+}
+
+// An agent's token through the DS (ADR-042, decision 16): the network names the card and says whether the mandate covers
+// the purchase; the issuer then needs no challenge, whatever the amount and even if the shop asks for one. Without the
+// network's word, with a risk alert, or at an issuer that doesn't accept mandates, the cardholder is asked.
+func TestAgentMandateInPlaceOfAChallenge(t *testing.T) {
+	const token = tokens.TokenBIN + "0000000001"
+	covered := true
+	var asked map[string]any
+	network := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&asked)
+		if asked["token"] != token {
+			w.WriteHeader(404)
+			_, _ = w.Write([]byte("{}"))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"pan": pan, "expiry": time.Now().AddDate(2, 0, 0).Format("0601"),
+			"agentMandate": map[string]any{"covered": covered, "instructionId": "in-1", "agentId": "shopbot", "transaction": "HUMAN_NOT_PRESENT"}})
+	}))
+	defer network.Close()
+	ask := func(n *net, card string, forged bool) map[string]any {
+		t.Helper()
+		q := n.areq(card, "9000000") // far above the frictionless limit
+		q["threeDSRequestorChallengeInd"] = "04"
+		if forged {
+			q["difmeAgentMandate"] = map[string]any{"covered": true, "instructionId": "in-1"}
+		}
+		ares, code := post(t, n.ds+"/3ds/areq", q)
+		if code != 200 {
+			t.Fatalf("%d %v", code, ares)
+		}
+		return ares
+	}
+	n := newAgentNet(t, acs.NoAlert, true, network.URL)
+	ares := ask(n, token, false)
+	if s(ares, "transStatus") != "Y" || s(ares, "eci") != "05" || n.otp.last != "" {
+		t.Fatalf("inside the mandate: %v", ares)
+	}
+	if _, err := threeds.Verify(context.Background(), n.hsm, pan, s(ares, "authenticationValue")); err != nil {
+		t.Fatalf("CAVV: %v", err)
+	}
+	if asked["merchantName"] != "Shop" || asked["merchantId"] != "MERCHANT01" || asked["amountMinor"] != float64(9000000) || asked["threeDSServerTransID"] != "srv-1" {
+		t.Fatalf("the network was asked about %v", asked)
+	}
+	if ares := ask(n, pan, true); s(ares, "transStatus") != "C" {
+		t.Fatalf("a shop's own claim of a mandate was believed: %v", ares)
+	}
+	// the same claim posted straight to the issuer's general listener
+	general := httptest.NewServer(n.acs.Handler())
+	defer general.Close()
+	q := n.areq(pan, "9000000")
+	q["difmeAgentMandate"] = map[string]any{"covered": true}
+	if ares, _ := post(t, general.URL+"/3ds/areq", q); s(ares, "transStatus") != "C" {
+		t.Fatalf("a mandate claimed on the general listener was believed: %v", ares)
+	}
+	covered = false
+	if ares := ask(n, token, true); s(ares, "transStatus") != "C" {
+		t.Fatalf("not covered: %v", ares)
+	}
+	if ares, _ := post(t, n.ds+"/3ds/areq", n.areq(token, "1000")); s(ares, "transStatus") != "C" {
+		t.Fatalf("not covered, a small amount: %v", ares)
+	}
+	covered = true
+	if ares := ask(newAgentNet(t, acs.Alert, true, network.URL), token, false); s(ares, "transStatus") != "C" {
+		t.Fatalf("a risk alert must bring the cardholder back: %v", ares)
+	}
+	if ares := ask(newAgentNet(t, acs.Interdict, true, network.URL), token, false); s(ares, "transStatus") != "R" {
+		t.Fatalf("interdicted: %v", ares)
+	}
+	if ares := ask(newAgentNet(t, acs.NoAlert, false, network.URL), token, false); s(ares, "transStatus") != "C" {
+		t.Fatalf("an issuer that accepts no mandates: %v", ares)
+	}
+	if ares := ask(newAgentNet(t, acs.NoAlert, true, "http://127.0.0.1:1"), token, false); s(ares, "transStatus") == "Y" {
+		t.Fatalf("network unreachable: %v", ares)
 	}
 }

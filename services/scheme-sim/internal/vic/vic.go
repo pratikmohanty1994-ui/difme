@@ -219,7 +219,8 @@ type binding struct {
 	Currency                         string
 	Expires                          time.Time
 	Used                             bool
-	Code                             bool // a one-time 3-digit code (no cryptogram for the token vault to check)
+	Code                             bool   // a one-time 3-digit code (no cryptogram for the token vault to check)
+	AuthenticatedBy                  string // the 3-D Secure transaction it vouched for (threeds.go), "" before
 }
 
 type agentKey struct {
@@ -1022,15 +1023,8 @@ func (s *Service) risk(in *instruction, t *provisionedToken, td TransactionData,
 	if merchant == "" {
 		merchant = td.MerchantName
 	}
+	newMerchant := s.newMerchant(t.Token, td.MerchantName) // has this card's token paid there before?
 	s.mu.Unlock()
-	newMerchant := true // has this card's token paid at this merchant before (an agent credential that was used)?
-	if c := s.creds[t.Token]; c != nil {
-		for _, b := range c.byCrypto {
-			if b.Used && strings.EqualFold(strings.TrimSpace(b.MerchantName), strings.TrimSpace(td.MerchantName)) {
-				newMerchant = false
-			}
-		}
-	}
 	difme := map[string]any{"channel": "agent", "attended": in.PurchaseType == PurchaseHITL, "verifiedNow": verified,
 		"agentId": in.AgentID, "purchaseType": in.PurchaseType, "newMerchant": newMerchant}
 	verdict, detail := s.cfg.Risk.Evaluate(context.Background(), "vic-"+in.ID+"-"+td.TransactionReferenceID, payer, merchant, amt, in.Currency, difme)

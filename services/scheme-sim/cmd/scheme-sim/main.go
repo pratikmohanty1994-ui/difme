@@ -130,6 +130,12 @@ func main() {
 		}
 		v := vic.New(cfg, n.Tokens)
 		n.VIC = v
+		if addr := os.Getenv("THREEDS_LISTEN"); addr != "" { // the directory server's own way in: its answers carry a card number
+			go func() {
+				log.Fatal((&http.Server{Addr: addr, Handler: v.DirectoryHandler(), ReadHeaderTimeout: 5 * time.Second}).ListenAndServe())
+			}()
+			log.Printf("vic: agents' tokens for the 3-D Secure directory server on %s", addr)
+		}
 		mux := http.NewServeMux()
 		vh := v.Handler(os.Getenv("VIC_API_KEY"))
 		for _, p := range []string{"/vts/", "/vacp/", "/vars/", "/.well-known/http-message-signatures-directory"} {

@@ -13,6 +13,8 @@
 //	                         http://agent-psp.agent-psp.svc:8080; "none" sends none)
 //	SHOP_CATALOG_FILE        OfferMate's catalogue document (stores, products, offers, issuers): the shop sells the
 //	                         products of SHOP_STORE_ID (default difme-shop) and runs its bank offers; without it, shop.Catalog
+//	SHOP_THREEDS_URL         the shop's 3-D Secure server: the card form asks the card's bank before it charges; empty: it doesn't
+//	SHOP_ACQUIRER_MERCHANT_ID  the shop's id at its acquirer, named in 3-D Secure (default HYPERSWITCH)
 //	HTTP_LISTEN              default :8080
 package main
 
@@ -43,10 +45,18 @@ func main() {
 	s := shop.New(shop.Config{PublicURL: env("SHOP_PUBLIC_URL", "http://shop.difme.local:18312"), Name: env("SHOP_NAME", "DIFME shop"),
 		PSP:      &shop.Hyperswitch{URL: env("HYPERSWITCH_URL", "http://hyperswitch.acquirer.svc:8080"), AdminKey: os.Getenv("HYPERSWITCH_ADMIN_KEY"), Merchant: env("HYPERSWITCH_MERCHANT", "difme_marketplace"), HTTP: c},
 		Verifier: &webbotauth.Verifier{Keys: dir.Key}, RequireAgentSignature: os.Getenv("SHOP_REQUIRE_AGENT_SIGNATURE") != "false", MPPKey: mppKey(c),
-		AgentPayURL: agentPay(), HTTP: c, Items: items, Offers: offers, Coupons: coupons})
+		AgentPayURL: agentPay(), HTTP: c, ThreeDS: threeDS(c), Items: items, Offers: offers, Coupons: coupons})
 	srv := &http.Server{Addr: env("HTTP_LISTEN", ":8080"), Handler: s.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	log.Printf("shop: listening on %s", srv.Addr)
 	log.Fatal(srv.ListenAndServe())
+}
+
+func threeDS(c *http.Client) *shop.ThreeDS {
+	u := os.Getenv("SHOP_THREEDS_URL")
+	if u == "" {
+		return nil
+	}
+	return &shop.ThreeDS{URL: u, AcquirerMerchantID: env("SHOP_ACQUIRER_MERCHANT_ID", "HYPERSWITCH"), HTTP: c}
 }
 
 // catalogue is SHOP_CATALOG_FILE's items, offers and coupons for SHOP_STORE_ID (none: shop.Catalog, no offers).

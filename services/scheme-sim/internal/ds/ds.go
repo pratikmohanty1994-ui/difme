@@ -25,11 +25,13 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/threeds"
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/tokens"
 )
 
 // Range maps a card range (BIN prefix, 6–19 digits) to the issuer ACS's AReq URL.
@@ -61,6 +63,7 @@ type Config struct {
 	Reference string       // dsReferenceNumber
 	URL       string       // dsURL: where ACSs post RReqs
 	HTTP      *http.Client // to ACSs and 3DS Servers
+	TokensURL string       // the network's token service for agents' tokens (POST; internal/vic/threeds.go); "" when none
 	TxTTL     time.Duration
 	Now       func() time.Time
 }
@@ -135,6 +138,11 @@ func (d *DS) AReq(ctx context.Context, q map[string]any) (map[string]any, int, e
 	if d.cfg.URL != "" {
 		q["dsURL"] = d.cfg.URL
 	}
+	delete(q, AgentMandate) // only this directory server says so, never the shop
+	if err := d.agentToken(ctx, q, pan); err != nil {
+		slog.Warn("ds: token service", "dsTransID", dsID, "err", err)
+	}
+	pan = str(q, "acctNumber")
 	d.remember(dsID, str(q, "threeDSServerURL"))
 
 	acsURL := d.Route(pan)
@@ -161,6 +169,32 @@ func (d *DS) AReq(ctx context.Context, q map[string]any) (map[string]any, int, e
 
 // standIn is the DS's attempts response (transStatus A, attempts CAVV, ECI 06). If the security module cannot
 // compute the CAVV, the answer is U.
+// AgentMandate is the AReq field (a DIFME extension) in which the directory server tells the ACS what the network knows
+// about an agent's purchase.
+const AgentMandate = "difmeAgentMandate"
+
+// agentToken puts the card behind an agent's token into the AReq, with the network's word on whether the cardholder's
+// mandate covers this purchase. Any other number stays as it is; so does a token when the service can't be asked, and the
+// purchase then goes on as one on a card range nobody enrolled.
+func (d *DS) agentToken(ctx context.Context, q map[string]any, number string) error {
+	if d.cfg.TokensURL == "" || !tokens.IsToken(number) {
+		return nil
+	}
+	amount, _ := strconv.ParseInt(str(q, "purchaseAmount"), 10, 64)
+	a, status, err := d.post(ctx, d.cfg.TokensURL, map[string]any{"token": number, "expiry": str(q, "cardExpiryDate"), "merchantName": str(q, "merchantName"),
+		"merchantId": str(q, "acquirerMerchantID"), "amountMinor": amount, "currency": str(q, "purchaseCurrency"), "threeDSServerTransID": str(q, "threeDSServerTransID")})
+	switch {
+	case err != nil:
+		return err
+	case status == http.StatusNotFound:
+		return nil // not an agent's token
+	case status != http.StatusOK || str(a, "pan") == "":
+		return fmt.Errorf("HTTP %d", status)
+	}
+	q["acctNumber"], q["cardExpiryDate"], q[AgentMandate] = str(a, "pan"), str(a, "expiry"), a["agentMandate"]
+	return nil
+}
+
 func (d *DS) standIn(ctx context.Context, q map[string]any, dsID string) map[string]any {
 	d.forget(dsID)
 	res := map[string]any{"messageType": "ARes", "messageVersion": str(q, "messageVersion"), "threeDSServerTransID": str(q, "threeDSServerTransID"),

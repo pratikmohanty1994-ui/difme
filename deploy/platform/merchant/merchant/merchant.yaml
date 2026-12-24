@@ -68,6 +68,7 @@ spec:
             - { name: HYPERSWITCH_URL, value: "http://hyperswitch.acquirer.svc:8080" }
             - { name: HYPERSWITCH_ADMIN_KEY, valueFrom: { secretKeyRef: { name: shop, key: hyperswitch-admin-key } } }
             - { name: AGENT_KEY_DIRECTORY, value: "http://scheme-sim.card-network.svc:8080/.well-known/http-message-signatures-directory" }
+            - { name: SHOP_THREEDS_URL, value: "http://threeds-server.acquirer.svc:8080" }   # the card form asks the card's bank before it charges
             - { name: SHOP_HSM_URL, value: "http://hsm-possim.merchant.svc:8700" }   # shop-mle: MPP credentials arrive encrypted to it
           ports: [{ name: http, containerPort: 8080 }]
           readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 10 }

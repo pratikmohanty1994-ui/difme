@@ -154,18 +154,35 @@ func mask(pan string) string { return pan[:6] + "******" + pan[len(pan)-4:] }
 //
 // The out-of-band and FIDO registration endpoints are issuer/cardholder endpoints: Config.IssuerAuth (when set) and
 // the mesh policy guard them alike.
-func (a *ACS) Handler() http.Handler {
+func (a *ACS) Handler() http.Handler { return a.handler() }
+
+// DirectoryHandler takes AReqs from the directory server only, on a listener the mesh opens to nobody else: here, and only
+// here, the network's word on an agent's mandate (AReq.AgentMandate) is believed. On Handler it is dropped.
+func (a *ACS) DirectoryHandler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
-	mux.HandleFunc("POST /3ds/areq", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /3ds/areq", a.areq(true))
+	return mux
+}
+
+func (a *ACS) areq(fromDirectory bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
 		var q AReq
 		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&q); err != nil {
 			writeJSON(w, 400, map[string]string{"error": "AReq JSON required"})
 			return
 		}
+		if !fromDirectory {
+			q.AgentMandate = nil
+		}
 		res, err := a.Authenticate(r.Context(), q)
 		reply(w, res, err)
-	})
+	}
+}
+
+func (a *ACS) handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
+	mux.HandleFunc("POST /3ds/areq", a.areq(false))
 	mux.HandleFunc("POST /3ds/creq", func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.Header.Get("content-type"), "application/jose") { // app channel: JWE in, JWE out
 			b, _ := io.ReadAll(io.LimitReader(r.Body, 1<<16))

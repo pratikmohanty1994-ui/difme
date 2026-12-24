@@ -92,6 +92,10 @@ spec:
           command: [/usr/local/bin/acs]
           env:
             - { name: ACS_ADDR, value: ":8090" }
+            - { name: ACS_DS_LISTEN, value: ":8094" }   # AReqs from the directory server: only there is its word on an agent's mandate believed
+            # this issuer takes a purchase inside a passkey-approved mandate as authenticated: no challenge while the
+            # cardholder is away (ADR-042, decision 16); "false": such purchases are challenged like any other
+            - { name: ACS_ACCEPT_AGENT_MANDATES, value: "true" }
             - { name: ACS_CMS_URL, value: "http://card-issuer.rails.svc:8080" }
             - { name: HSM_URL, value: "http://hsm.rails.svc:8700" }
             # Signing certificate issued by the card scheme's CA at start (key acs-sign stays in the security module)
@@ -112,7 +116,7 @@ spec:
             # Passcodes by email and email-to-SMS through Mailpit (development stand-in for the bank's mail relay and
             # SMS gateway): read them at http://mailpit.rails.svc:8025.
             - { name: ACS_SMTP_ADDR, value: "mailpit.rails.svc:1025" }
-          ports: [{ name: http, containerPort: 8090 }]
+          ports: [{ name: http, containerPort: 8090 }, { name: http-ds, containerPort: 8094 }]
           readinessProbe: { httpGet: { path: /healthz, port: 8090 }, periodSeconds: 10 }
           securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
           resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { memory: 64Mi } }
@@ -122,7 +126,29 @@ kind: Service
 metadata: { name: acs }
 spec:
   selector: { app: acs }
-  ports: [{ name: http, port: 8090 }]
+  ports: [{ name: http, port: 8090 }, { name: http-ds, port: 8094 }]
+---
+# Port 8094 believes what an AReq says about an agent's mandate: only the card scheme's directory server may call it
+# (ADR-042, decision 16). At the waypoint and, so that it can't be passed by pod IP, at the pod.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: acs-directory }
+spec:
+  targetRefs: [{ kind: Service, group: "", name: acs }]
+  action: DENY
+  rules:
+    - from: [{ source: { notPrincipals: ["difme.local/ns/card-network/sa/ds"] } }]
+      to: [{ operation: { ports: ["8094"] } }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: acs-directory-pods }
+spec:
+  selector: { matchLabels: { app: acs } }
+  action: DENY
+  rules:
+    - from: [{ source: { notPrincipals: ["difme.local/ns/rails/sa/rails-waypoint"] } }]
+      to: [{ operation: { ports: ["8094"] } }]
 ---
 # Mailpit v1.24.1 (MIT): catches the ACS's passcode emails and email-to-SMS messages in development, with a web inbox
 # on 8025. Messages are kept in memory only (pod restart empties the inbox). Not for production: there the ACS points

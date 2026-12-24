@@ -384,6 +384,18 @@ def shop_stage(o, api, psp, key, ag, ch, card, br, fails):
               f"one-time code -> {res.get('status')}: {str(res.get('text', ''))[:160]}")
         if res.get("status") != "succeeded":
             fails.append("browser agent")
+        # ADR-042, decision 16: the same card without a credential for this purchase (another amount): the bank asks the
+        # cardholder, nobody answers for them, and nothing is charged
+        job["url"] = o.shop_browser.rstrip("/") + "/checkout?item=socks-03"
+        p = subprocess.run(args, input=json.dumps(job) + "\n", capture_output=True, text=True, timeout=120, cwd=os.path.join(HERE, "browser"),
+                           env={**os.environ, "SCHEME_URL": o.scheme_api.rstrip("/")})
+        try:
+            res = json.loads(p.stdout.strip().splitlines()[-1])
+        except (ValueError, IndexError):
+            res = {"status": "error", "text": (p.stderr or p.stdout)[-300:]}
+        print(f"  agent-psp: browser agent outside its credential -> {res.get('status')}: {str(res.get('text', ''))[:160]}")
+        if res.get("status") != "challenge":
+            fails.append("browser agent outside its credential: the bank did not ask the cardholder")
     controls_stage(o, api, psp, key, ag, ch, m, br, fails)
 
 

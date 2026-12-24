@@ -3104,6 +3104,40 @@ request, so an agent that asks each time is not agentic. This is ADR-027's open 
     holder approves it with the card's passkey, and only then is the hold placed (as in decision 14) and the address given
     to the partner. No passkey within 15 minutes, or no partner able to buy: the mandate is cancelled and the allowance has
     its amount back. A purchase with no card chosen is refused, except on a development cluster.
+16. **The bank checks a purchase against the approved mandate, so nobody needs to be there for a passcode (2026-12-24).**
+    When a store has no agent protocol, the agent pays on its card form, and the store may ask for 3-D Secure. There are
+    four routes, in this order:
+
+    | Route | When | Who authenticates |
+    |---|---|---|
+    | 1. Protocol (UCP, MPP, agent PSP) | the store has one | the passkey approval of the mandate; no 3-D Secure |
+    | 2. Card form, purchase inside the mandate | the card's bank accepts agent mandates | the same approval, checked by the bank for this very purchase |
+    | 3. Card form on the cardholder's own phone (a buying partner's) | the bank wants its cardholder | the cardholder, with the code their phone suggests |
+    | 4. Nobody answers in time | after 1 to 3 | nobody: the next partner, or the hold is released |
+
+    *Route 2 as built* (`services/scheme-sim`). The store asks for 3-D Secure with the agent's token. The directory server asks
+    the network's token service, which gives the card behind the token and says whether the purchase is covered: an unused,
+    unexpired credential issued for this store, exactly this amount and currency, an active instruction approved with the
+    cardholder's passkey, an agent in good standing. A credential vouches for one authentication; the charge still spends it.
+    The bank (`ACS_ACCEPT_AGENT_MANDATES`) runs its fraud check on it as an agent's purchase and, with no alert, answers `Y`
+    with its authentication value: no passcode is made or sent. An alert, an uncovered purchase of any amount, or a bank that
+    does not opt in brings the cardholder back. What a store writes about a mandate is removed by the directory server, and
+    the bank believes that field only on a port open to the directory server alone (8094); the network's answer, which holds a
+    card number, has a port of its own too (8092). The demo store charges only after `Y`.
+
+    **The agent never reads or enters a passcode.** The code proves the cardholder is there; an agent that reads messages to
+    enter it proves nothing, and the cardholder may lose the bank's protection. RBI's directions (2025) define authentication
+    as confirming "the customer who is originating the payment instruction" and ask for two factors, one of them made for the
+    transaction, but do not ask for SMS: the passkey and the single-purchase credential are meant to be those two. App stores
+    also refuse reading messages for this. Public documents of agent wallets and checkout services read on 2026-12-24 do the
+    same: a bank's challenge always goes to the buyer, and buying while the buyer is away rests on a standing approval with caps.
+
+    *What this does not claim.* The field between directory server and bank is DIFME's own; EMV 3-D Secure has none yet (EMVCo
+    is drafting a framework for agentic payments). Visa's public documents say 3-D Secure on agentic transactions is not
+    supported in the US and has "region-specific treatment" elsewhere, without saying which for India; Mastercard's advise
+    stores not to start a challenge for an agent. So with real cards route 2 needs the network's and the bank's agreement,
+    and whether RBI accepts the passkey approval as the factor for a later purchase must be confirmed with them. A cardholder's
+    approval is good for seven days here (as Visa's documents ask), then the passkey is asked again. Routes 3 and 4 are not built yet.
 
 What public reports on shopping agents say, and what follows here:
 

@@ -75,6 +75,8 @@ type Config struct {
 	// MPPKey: credentials for MPP arrive encrypted to it (the MPP card Server Enabler); without one, a key in this
 	// process (development only).
 	MPPKey *MPPKey
+	// ThreeDS authenticates what is typed into the card form before it is charged (3-D Secure); nil: no authentication.
+	ThreeDS *ThreeDS
 	// AgentPayURL is the credential provider of the dev.difme.agentpay payment handler (DIFME's agent PSP): its
 	// handler spec, and where the shop sends order events for orders paid with its credentials.
 	AgentPayURL string
@@ -633,6 +635,8 @@ func (s *Shop) checkoutPay(w http.ResponseWriter, r *http.Request) {
 	status, msg := "failed", ""
 	if !ok {
 		msg = "unknown item"
+	} else if why, err := s.cfg.ThreeDS.authenticate(r, it.Price+it.Delivery, s.cfg.Name); err != nil {
+		status, msg = why, err.Error()
 	} else if pay, err := s.cfg.PSP.ChargeCard(it.Price+it.Delivery, "INR", r.PostFormValue("number"), r.PostFormValue("exp_month"), r.PostFormValue("exp_year"),
 		r.PostFormValue("cvc"), r.PostFormValue("name"), "card form "+it.ID+" agent "+a); err != nil {
 		msg = "Payment failed: " + err.Error()
@@ -642,6 +646,45 @@ func (s *Shop) checkoutPay(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("content-type", "text/html; charset=utf-8")
 	_ = checkoutForm.Execute(w, map[string]any{"Shop": s.cfg.Name, "Result": msg, "Status": status})
+}
+
+// ThreeDS is the shop's 3-D Secure server (cmd/threeds-server).
+type ThreeDS struct {
+	URL, AcquirerMerchantID string
+	HTTP                    *http.Client
+}
+
+// authenticate asks the card's bank before the charge; nil when the purchase may be charged. Inside an agent's mandate the
+// bank answers at once (ADR-042, decision 16). When it wants the cardholder instead, the page says so ("challenge") and
+// nothing is charged: this demo shop's card form has no way back from the bank's page.
+func (t *ThreeDS) authenticate(r *http.Request, amount int64, shop string) (string, error) {
+	if t == nil {
+		return "", nil
+	}
+	year := r.PostFormValue("exp_year")
+	if month := r.PostFormValue("exp_month"); len(month) != 2 || len(year) != 4 {
+		return "failed", fmt.Errorf("Payment failed: expiry date")
+	}
+	b, _ := json.Marshal(map[string]any{"acctNumber": strings.ReplaceAll(r.PostFormValue("number"), " ", ""), "cardExpiryDate": year[2:] + r.PostFormValue("exp_month"),
+		"amountMinor": amount, "currency": "356", "merchantName": shop, "acquirerMerchantID": t.AcquirerMerchantID,
+		"browser": map[string]string{"userAgent": r.UserAgent(), "language": r.Header.Get("Accept-Language")}})
+	res, err := t.HTTP.Post(strings.TrimSuffix(t.URL, "/")+"/3dss/v1/authenticate", "application/json", bytes.NewReader(b))
+	if err != nil {
+		return "failed", fmt.Errorf("Payment failed: the bank can't be asked now")
+	}
+	defer res.Body.Close()
+	var out struct{ TransStatus, TransStatusReason string }
+	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<17)).Decode(&out); err != nil || res.StatusCode != 200 {
+		return "failed", fmt.Errorf("Payment failed: the bank can't be asked now")
+	}
+	slog.Info("shop: 3-D Secure", "transStatus", out.TransStatus, "reason", out.TransStatusReason)
+	switch out.TransStatus {
+	case "Y":
+		return "", nil
+	case "C", "D", "S":
+		return "challenge", fmt.Errorf("Your bank wants to check with the cardholder. Nothing was charged.")
+	}
+	return "failed", fmt.Errorf("Payment failed: the bank did not authenticate it (%s)", out.TransStatus)
 }
 
 // --- the merchant's PSP (Hyperswitch) ---
