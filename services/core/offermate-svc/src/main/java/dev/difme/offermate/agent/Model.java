@@ -101,6 +101,8 @@ public final class Model {
         public Deal deal;
         public String orderId;
         public String note;
+        /** Inside the budget the agent takes {@code recommended} at this time unless the shopper picks another way or stops it. */
+        public Long goesAtMs;
         public Watch watch;                                    // the price the shopper waits for; null when they don't
     }
 

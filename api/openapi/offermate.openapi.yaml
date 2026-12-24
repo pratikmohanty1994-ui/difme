@@ -915,6 +915,7 @@ components:
         routes: { type: array, items: { $ref: "#/components/schemas/Route" } }
         recommended: { type: string }
         chosen: { type: string }
+        goesAtMs: { type: integer, format: int64, description: Inside the budget the agent takes `recommended` at this time unless the shopper picks another way or stops it }
         deal: { $ref: "#/components/schemas/Deal" }
         orderId: { $ref: "#/components/schemas/Uuid7" }
         note: { type: string }

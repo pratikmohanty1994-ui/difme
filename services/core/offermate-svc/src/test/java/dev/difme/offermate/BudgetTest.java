@@ -62,6 +62,20 @@ class BudgetTest {
         return s.json(s.post("/runs", Map.of("productId", product)), 201);
     }
 
+    /** Asks inside the budget and leaves the agent to it: it holds back while the shopper could step in, then goes on. */
+    private JsonNode asked(Set b, String product) throws Exception {
+        JsonNode run = ask(b.s, product);
+        assertEquals("CHOOSE", run.path("state").asText(), run.toString());
+        assertEquals(world.now.get() + 15_000, run.path("goesAtMs").asLong());
+        world.now.addAndGet(14_000);
+        runs.carry(b.s.sub, run.path("id").asText());
+        assertEquals("CHOOSE", s(b, "/runs/" + run.path("id").asText()).path("state").asText(), "still the shopper's to stop");
+        world.now.addAndGet(1_001);
+        JsonNode on = s(b, "/runs/" + run.path("id").asText());
+        assertFalse(on.has("goesAtMs"), on.toString());
+        return on;
+    }
+
     private static boolean told(Shopper s, String text) throws Exception {
         return s.json(s.get("/notices"), 200).findValues("text").stream().anyMatch(t -> t.asText().contains(text));
     }
@@ -70,9 +84,9 @@ class BudgetTest {
     void theAgentBuysOnTheExchangeWhileNobodyIsLooking() throws Exception {
         Set b = budget(PER_ORDER, 100_000, true);
         world.auctionOpen = true;
-        JsonNode run = ask(b.s, "p1");
+        JsonNode run = asked(b, "p1");
         String id = run.path("id").asText();
-        assertEquals("AUCTION", run.path("state").asText(), "asked once; the agent already took the way it found: " + run);
+        assertEquals("AUCTION", run.path("state").asText(), "asked once; the agent took the way it found: " + run);
         runs.carry(b.s.sub, id);
         assertFalse(world.spent.containsKey(b.allowance), "an open auction buys nothing");
 
@@ -94,6 +108,48 @@ class BudgetTest {
     }
 
     @Test
+    void theShopperCanStopItBeforeTheAgentBuys() throws Exception {
+        Set b = budget(PER_ORDER, 10_000, true);
+        String id = ask(b.s, "p11").path("id").asText();
+        JsonNode stopped = b.s.json(b.s.post("/runs/" + id + "/stop", "{}"), 200);
+        assertTrue("NO_DEAL".equals(stopped.path("state").asText()) && !stopped.has("goesAtMs"), stopped.toString());
+        world.now.addAndGet(60_000);
+        runs.carry(b.s.sub, id);
+        assertEquals("NO_DEAL", s(b, "/runs/" + id).path("state").asText());
+        assertTrue(!world.spent.containsKey(b.allowance) && world.storeOrders.isEmpty() && s(b, "/orders").isEmpty());
+    }
+
+    @Test
+    void theShoppersPickIsBoughtAtOnceOnlyWhenTheBudgetCoversIt() throws Exception {
+        Set b = budget(PER_ORDER, 10_000, true);
+        JsonNode run = ask(b.s, "p11");
+        String id = run.path("id").asText();
+        b.s.json(b.s.post("/runs/" + id + "/choice", Map.of("routeId", run.path("recommended").asText())), 200);
+        assertEquals("DONE", s(b, "/runs/" + id).path("state").asText(), "picked: nothing left to hold back for");
+
+        // the exchange's way saves less than the budget asks for, so the shopper's pick of it is theirs to approve
+        Set c = budget(PER_ORDER, 45_000, true);
+        run = ask(c.s, "p11");
+        assertEquals("own-card", route(run, run.path("recommended").asText()).path("kind").asText(), run.toString());
+        JsonNode other = null;
+        for (JsonNode t : run.path("routes")) if ("exchange".equals(t.path("kind").asText())) other = t;
+        assertTrue(other != null && other.path("saveAtLeastMinor").asLong() < 45_000, run.toString());
+        id = run.path("id").asText();
+        c.s.json(c.s.post("/runs/" + id + "/choice", Map.of("routeId", other.path("id").asText())), 200);
+        world.now.addAndGet(60_000);
+        runs.carry(c.s.sub, id);
+        assertEquals("APPROVE", s(c, "/runs/" + id).path("state").asText());
+        runs.carry(c.s.sub, id);
+        assertEquals("APPROVE", s(c, "/runs/" + id).path("state").asText(), "it waits for the shopper");
+        assertFalse(world.spent.containsKey(c.allowance));
+    }
+
+    private static JsonNode route(JsonNode run, String id) {
+        for (JsonNode t : run.path("routes")) if (id.equals(t.path("id").asText())) return t;
+        throw new AssertionError("no route " + id + " in " + run);
+    }
+
+    @Test
     void theAgentPaysWithTheBudgetsCardAsOftenAsTheBudgetAllows() throws Exception {
         Set b = budget(PER_ORDER, 10_000, true);
         JsonNode mandate = world.cardMandates.get(b.cardMandate);
@@ -101,8 +157,8 @@ class BudgetTest {
         assertEquals("600000.00", mandate.path("limit").asText(), "three months of the monthly limit");
         assertTrue(mandate.path("merchants").toString().contains("DIFME shop"));
         for (int i = 1; i <= 2; i++) {
-            JsonNode run = ask(b.s, "p11");
-            assertEquals("DONE", run.path("state").asText(), "no auction, so it is bought in the asking: " + run);
+            JsonNode run = asked(b, "p11");
+            assertEquals("DONE", run.path("state").asText(), "no auction, so it is bought at once: " + run);
             orders.carry(run.path("orderId").asText());
             JsonNode order = s(b, "/orders/" + run.path("orderId").asText());
             assertEquals("PLACED", order.path("state").asText(), order.toString());
@@ -115,13 +171,13 @@ class BudgetTest {
     @Test
     void anOrderThatFailsLeavesTheBudgetsCardMandateStanding() throws Exception {
         Set b = budget(PER_ORDER, 10_000, true);
-        String oid = ask(b.s, "p11").path("orderId").asText();
+        String oid = asked(b, "p11").path("orderId").asText();
         b.s.delete("/addresses/" + b.home).then().statusCode(204);
         orders.carry(oid);
         assertEquals("FAILED", s(b, "/orders/" + oid).path("state").asText());
         assertEquals("ACTIVE", world.cardMandates.get(b.cardMandate).path("status").asText());
         // the budget named that address: the next purchase waits, and only the shopper can send it elsewhere
-        JsonNode run = ask(b.s, "p11");
+        JsonNode run = asked(b, "p11");
         assertEquals("APPROVE", run.path("state").asText(), run.toString());
         assertTrue(told(b.s, "needs you"));
         String id = run.path("id").asText(), office = b.s.address();
@@ -137,7 +193,7 @@ class BudgetTest {
         Set picky = budget(PER_ORDER, 60_000, true);            // p11 saves ₹499.90, less than ₹600
         JsonNode run = ask(picky.s, "p11");
         assertEquals("CHOOSE", run.path("state").asText());
-        assertTrue(run.toString().contains("Needs your choice"));
+        assertTrue(run.toString().contains("Needs your choice") && !run.has("goesAtMs"));
         runs.carry(picky.s.sub, run.path("id").asText());
         assertEquals("CHOOSE", s(picky, "/runs/" + run.path("id").asText()).path("state").asText());
         assertTrue(!world.spent.containsKey(picky.allowance) && !world.spent.containsKey(waiting.allowance) && world.storeOrders.isEmpty());
@@ -149,7 +205,7 @@ class BudgetTest {
     void revokingStopsTheAgentMidwayAndWithdrawsTheCardMandate() throws Exception {
         Set b = budget(PER_ORDER, 100_000, true);
         world.auctionOpen = true;
-        String id = ask(b.s, "p1").path("id").asText();
+        String id = asked(b, "p1").path("id").asText();
         b.s.post("/allowance/" + b.allowance + "/revoke", Map.of("proof", Shopper.proof("revoke", b.allowance, null))).then().statusCode(200);
         assertEquals("CANCELLED", world.cardMandates.get(b.cardMandate).path("status").asText());
         world.auctionOpen = false;

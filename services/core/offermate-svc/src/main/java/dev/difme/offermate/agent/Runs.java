@@ -50,6 +50,8 @@ public final class Runs {
     static final long DAY_MS = 86_400_000L;
     static final long LOOK_AGAIN_MS = 1_800_000L;              // how often a price that is waited for is looked at
     static final long WAIT_MS = 30 * DAY_MS;                   // and for how long, at most (never past the allowance)
+    /** Inside a budget the shopper sees the pick this long before the agent takes it, and can stop it or pick another way. */
+    static final long STEP_IN_MS = 15_000;
     static final int MAX_CARRIED = 10;                         // requests one shopper may leave with the agent at a time
 
     private final Context x;
@@ -125,8 +127,8 @@ public final class Runs {
         x.store().insertRun(sub, r.id, x.json(d), x.now());
         boolean waits = "WAITING".equals(r.state);
         if (!d.auto && !waits) return r;
-        x.store().addAutoRun(sub, r.id, waits ? x.now() + LOOK_AGAIN_MS : 0, r.watch != null ? r.watch.untilMs() + DAY_MS : x.now() + DAY_MS);
-        if (waits) return r;
+        x.store().addAutoRun(sub, r.id, waits ? x.now() + LOOK_AGAIN_MS : r.goesAtMs != null ? r.goesAtMs : 0, r.watch != null ? r.watch.untilMs() + DAY_MS : x.now() + DAY_MS);
+        if (waits || r.goesAtMs != null) return r;
         carry(sub, r.id);
         return x.read(load(sub, r.id).doc(), RunDoc.class).run;
     }
@@ -144,6 +146,7 @@ public final class Runs {
         RunDoc d = x.read(v.doc(), RunDoc.class);
         if (!List.of("WAITING", "CHOOSE", "AUCTION", "APPROVE").contains(d.run.state)) throw Problem.movedOn();
         d.run.watch = null;
+        d.run.goesAtMs = null;
         d.pending = null;
         step(d.run, "agent", "Stopped", "You stopped this request.", true, null);
         stop(d.run, "NO_DEAL", "You stopped this. Nothing was bought.");
@@ -175,6 +178,10 @@ public final class Runs {
             Store.Versioned v = load(sub, id);
             RunDoc d = x.read(v.doc(), RunDoc.class);
             String was = d.run.state;
+            if (!d.auto && d.run.watch == null) {               // the shopper picked a way their budget doesn't cover
+                x.store().endAutoRun(id);
+                return 0;
+            }
             try {
                 switch (was) {
                     case "WAITING" -> {
@@ -188,7 +195,10 @@ public final class Runs {
                             return 0;
                         }
                     }
-                    case "CHOOSE" -> choose(sub, id, d.run.recommended);
+                    case "CHOOSE" -> {
+                        if (d.run.goesAtMs != null && x.now() < d.run.goesAtMs) return d.run.goesAtMs;
+                        take(sub, id, v, d, d.run.recommended);
+                    }
                     case "AUCTION" -> {
                         if (!settle(d)) return 0;               // still open: the next pass looks again
                         if (!x.store().updateRun(sub, id, x.json(d), v.version())) return 0;
@@ -208,7 +218,8 @@ public final class Runs {
                 return 0;                                       // asked again at the next pass
             } catch (Problem e) {
                 Store.Versioned now = load(sub, id);
-                if (now.version() != v.version() && !"APPROVE".equals(x.read(now.doc(), RunDoc.class).run.state)) continue;   // moved meanwhile
+                RunDoc is = x.read(now.doc(), RunDoc.class);
+                if (now.version() != v.version() && (!is.auto || !"APPROVE".equals(is.run.state))) continue;   // moved meanwhile
                 x.store().endAutoRun(id);
                 handOver(sub, id, now, e.getMessage());
                 return 0;
@@ -267,6 +278,7 @@ public final class Runs {
     /** The budget did not cover it after all: the shopper is told why and can still approve it themselves. */
     private void handOver(String sub, String id, Store.Versioned v, String why) {
         RunDoc d = x.read(v.doc(), RunDoc.class);
+        d.run.goesAtMs = null;
         step(d.run, "agent", "Your agent needs you", why, false, null);
         if (x.store().updateRun(sub, id, x.json(d), v.version())) x.notify(sub, d.run.product.name() + " needs you: " + why);
     }
@@ -380,11 +392,11 @@ public final class Runs {
         fit.sort(Comparator.comparingLong(Route::payAtMostMinor));   // stable: your own card first on a tie
         Route pick = fit.get(0);
         Allowances.BudgetDoc budget = allowances.budget(sub, a).orElse(null);
-        Route auto = budget == null || !budget.ready() ? null : fit.stream().filter(t -> t.saveAtLeastMinor() >= budget.minSaveMinor()
-                && (t.card() == null || t.card().ref().equals(budget.cardRef()))).findFirst().orElse(null);
+        Route auto = fit.stream().filter(t -> covers(budget, t)).findFirst().orElse(null);
         if (auto != null) {
             pick = auto;
             d.auto = true;
+            if (r.watch == null) r.goesAtMs = x.now() + STEP_IN_MS;   // a price waited for may be gone by then: taken at once
         }
         r.routes = fit;
         r.recommended = pick.id();
@@ -398,11 +410,17 @@ public final class Runs {
                     List.of(List.of("You pay at most", Pricing.rupees(pick.payAtMostMinor())), List.of("OfferMate fee", Pricing.rupees(pick.feeMinor()))));
         if (budget != null)
             step(r, "agent", auto != null ? "Inside your budget" : "Needs your choice", auto != null
-                    ? "You approved this budget, so your agent goes ahead and buys it. You'll get a notice."
+                    ? "You approved this budget, so your agent buys it " + (r.goesAtMs == null ? "now" : "in " + STEP_IN_MS / 1000 + " seconds unless you stop it") + ". You'll get a notice."
                     : !budget.ready() ? "Your card hasn't approved the budget, so you approve this one yourself."
                     : "It isn't covered by your budget (it saves less than " + Pricing.rupees(budget.minSaveMinor()) + ", or uses another card), so you decide.",
                     auto != null, null);
         r.state = "CHOOSE";
+    }
+
+    /** Whether the agent may take this way by itself: the card approved the budget, it saves enough, and it is paid with that card. */
+    private static boolean covers(Allowances.BudgetDoc budget, Route t) {
+        return budget != null && budget.ready() && t.saveAtLeastMinor() >= budget.minSaveMinor()
+                && (t.card() == null || t.card().ref().equals(budget.cardRef()));
     }
 
     /**
@@ -444,14 +462,32 @@ public final class Runs {
 
     // ---- choose: the exchange intent and its auction -----------------------------------------------------------------
 
+    /**
+     * The shopper picks a way. In a run the agent carries on, a way the budget covers is bought like the agent's own pick;
+     * one it doesn't cover is the shopper's to approve.
+     */
     public Run choose(String sub, String id, String routeId) {
         Store.Versioned v = load(sub, id);
         RunDoc d = x.read(v.doc(), RunDoc.class);
+        Long heldUntil = d.run.goesAtMs;
+        boolean carried = d.auto;
+        if (carried) {
+            Allowances.BudgetDoc budget = allowances.active(sub).filter(a -> a.mandateId().equals(d.allowanceId)).flatMap(a -> allowances.budget(sub, a)).orElse(null);
+            d.auto = d.run.routes.stream().anyMatch(t -> t.id().equals(routeId) && covers(budget, t));
+        }
+        Run r = take(sub, id, v, d, routeId);
+        if (carried && !d.auto) x.store().endAutoRun(id);
+        else if (carried && heldUntil != null) x.store().autoRunDue(id, heldUntil);
+        return r;
+    }
+
+    private Run take(String sub, String id, Store.Versioned v, RunDoc d, String routeId) {
         Run r = d.run;
         if (!"CHOOSE".equals(r.state)) throw Problem.movedOn();
         Route route = r.routes.stream().filter(t -> t.id().equals(routeId)).findFirst().orElseThrow(() -> Problem.notFound("way to buy"));
         AllowanceRow a = allowances.active(sub).filter(t -> t.mandateId().equals(d.allowanceId))
                 .orElseThrow(() -> new Problem(409, "Your allowance changed. Please ask your agent again."));
+        r.goesAtMs = null;
         if ("own-card".equals(route.kind())) {
             chooseOwnCard(sub, d, route);
             save(sub, id, d, v.version());

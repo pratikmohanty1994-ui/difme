@@ -341,6 +341,17 @@ public final class Store {
         });
     }
 
+    /** The shopper settled what a run was held back for until {@code heldUntil}: it is due now. A lease someone holds stays theirs. */
+    public void autoRunDue(String id, long heldUntil) {
+        db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("UPDATE om_run_auto SET lease_until = 0 WHERE run_id = ? AND lease_until = ?")) {
+                p.setString(1, id);
+                p.setLong(2, heldUntil);
+                return p.executeUpdate();
+            }
+        });
+    }
+
     public record Versioned(String doc, int version) {}
 
     public void insertRun(String sub, String id, String doc, long now) {

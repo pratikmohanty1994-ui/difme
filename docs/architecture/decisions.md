@@ -3044,8 +3044,10 @@ request, so an agent that asks each time is not agentic. This is ADR-027's open 
    any phone and installs beside the real app. Bank offers in it are live (ADR-045); cards, partners, orders and money are
    simulated, products marked "Example" are made up, and its account page says so.
 9. **Five tabs:** Agents (ask, see each agent's step, pick how to pay), Stores, Orders, Earn, Account. The budget is asked
-   for right after sign-in. A purchase inside the budget starts with a visible countdown and a Stop button (the demo now;
-   `offermate-svc` still buys at once). Each price says what it is made of and why it was picked.
+   for right after sign-in. A purchase inside the budget starts with a visible 15-second countdown and a Stop button. The
+   service holds the purchase back too (2026-12-24, `goesAtMs` on the run), also when the app is closed meanwhile; a price
+   the shopper was waiting for is taken at once. If the shopper picks another way, the agent buys it only when the budget
+   covers it; otherwise it waits for their approval. Each price says what it is made of and why it was picked.
 10. **The Android shell** (`edge/app/android/offermate`, put into the generated project by `scripts/offermate-android.mjs`)
    adds Back, the system bars, links shared from other apps, and stores opened inside the app (ADR-045, decision 6).
 11. **A return refunds when the store confirms, not when the shopper asks** (2026-12-24; before, asking was enough to be

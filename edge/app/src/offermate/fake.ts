@@ -318,7 +318,11 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
   function covered(run: Run, allow: Allowance): Route | null {
     const b = allow.budget;
     if (!b || b.cardStatus !== "ACTIVE") return null;
-    return run.routes.find((rt) => rt.saveAtLeastMinor >= b.minSaveMinor && (rt.kind === "exchange" || rt.card?.ref === b.cardRef)) ?? null;
+    return run.routes.find((rt) => coveredBy(b, rt)) ?? null;
+  }
+
+  function coveredBy(b: NonNullable<Allowance["budget"]>, rt: Route): boolean {
+    return b.cardStatus === "ACTIVE" && rt.saveAtLeastMinor >= b.minSaveMinor && (rt.kind === "exchange" || rt.card?.ref === b.cardRef);
   }
 
   function goAhead(run: Run, allow: Allowance) {
@@ -735,8 +739,11 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       if (run.state !== "CHOOSE") throw new ApiError(409, "That request has moved on. Please refresh.");
       const rt = run.routes.find((x) => x.id === routeId);
       if (!rt) throw new ApiError(404, "That option isn't available any more.");
+      // picked while the agent held back: bought like its own pick if the budget covers it, else the shopper's to approve
+      const b = run.goesAtMs ? activeAllowance()?.budget : undefined;
       delete run.goesAtMs;
-      take(run, rt);
+      if (b && coveredBy(b, rt)) goInBudget(run, rt);
+      else take(run, rt);
       return copy(run);
     },
     async draftApproval(rid, addressId, cardRef) {
