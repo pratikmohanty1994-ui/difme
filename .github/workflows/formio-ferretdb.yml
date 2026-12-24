@@ -1,0 +1,42 @@
+# ADR-008: formio's own test suite on the database we run it on (FerretDB on PostgreSQL + DocumentDB) instead of MongoDB,
+# to find what FerretDB answers differently. On a change to either side, and once a month.
+name: formio-ferretdb
+on:
+  push:
+    branches: [main, "wip-*", "claude/**"]
+    paths: ["vendor/formio/server/**", "deploy/platform/forms/ferretdb/**", "deploy/platform/database-tier/postgres-docdb/**", ".github/workflows/formio-ferretdb.yml"]
+  schedule: [{ cron: "17 3 4 * *" }]
+  workflow_dispatch: {}
+permissions: { contents: read }
+concurrency: { group: "formio-ferretdb-${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  suite:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - name: PostgreSQL + DocumentDB and FerretDB, the images of our manifests
+        run: |
+          image() { grep -ohE "ghcr\.io/ferretdb/$1:[^ ]+" -r deploy/platform | sort -u; }
+          docker network create forms
+          docker run -d --name pg --network forms -e POSTGRES_USER=difme -e POSTGRES_PASSWORD=test -e POSTGRES_DB=postgres "$(image postgres-documentdb)"
+          for _ in $(seq 60); do docker exec pg pg_isready -q -h 127.0.0.1 -U difme && break; sleep 1; done
+          docker run -d --name ferretdb --network forms -p 27017:27017 -e FERRETDB_TELEMETRY=disable \
+            -e FERRETDB_POSTGRESQL_URL=postgres://difme:test@pg:5432/postgres "$(image ferretdb)"
+          docker ps --format '{{.Names}} {{.Image}} {{.Status}}'
+      - name: Install and build
+        working-directory: vendor/formio/server
+        run: npm ci --no-audit --no-fund && npm run build
+      - name: formio's test suite
+        working-directory: vendor/formio/server
+        env: { MONGO: "mongodb://difme:test@127.0.0.1:27017/formio?authMechanism=SCRAM-SHA-256" }
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee /tmp/suite.txt
+      - name: Summary
+        if: always()
+        run: |
+          grep -E "^ +[0-9]+ (passing|failing|pending)" /tmp/suite.txt | tee -a "$GITHUB_STEP_SUMMARY"
+          docker logs ferretdb 2>&1 | grep -E "ERROR|not implemented" | cut -c1-300 | sort | uniq -c | sort -rn | head -15
