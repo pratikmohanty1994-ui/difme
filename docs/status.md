@@ -1,6 +1,6 @@
 # Status and next steps
 
-Updated 2026-12-13 (the dated sections below are history). **Latest:** OfferMate (ADR-042) built and green in CI;
+Updated 2026-12-24 (the dated sections below are history). **Latest:** OfferMate buys inside a budget approved once and compares prices on the phone (ADR-042, 045), a white-label website (ADR-044), an agentic commerce engine (ADR-043). Before that: OfferMate (ADR-042) built and green in CI;
 task market, verifier and front door built (ADR-036…038); rule D05 (ADR-040 C4); one-page
 [context diagram](architecture/context-diagram.md). The ordered remaining work is at the top of docs/next-session.md.
 
