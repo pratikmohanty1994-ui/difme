@@ -3,7 +3,6 @@ package dev.difme.exchange.matching;
 import io.aeron.Aeron;
 import io.aeron.archive.client.AeronArchive;
 import io.aeron.cluster.client.AeronCluster;
-import org.agrona.concurrent.Agent;
 import org.agrona.concurrent.AgentRunner;
 import org.agrona.concurrent.BackoffIdleStrategy;
 import org.agrona.concurrent.ShutdownSignalBarrier;
@@ -39,27 +38,15 @@ public final class ProjectorMain {
              JdbcProjection logRows = new JdbcProjection(url, user, password, batch);
              JdbcProjection closeRows = new JdbcProjection(url, user, password, batch)) {
             LogProjector log = new LogProjector(archive, aeron, logRows, "aeron:ipc?term-length=1m", 3001);
-            ClusterEgress egress = new ClusterEgress(new ClusterEgress.Sink() {
-                @Override public void onClosed(int pack, long id, Ranking r) { }
-                @Override public void onClosed(int pack, long id, Ranking r, long seq, long at, int bids) {
-                    closeRows.closed(seq, id, pack, at, bids, r);
-                }
-            }, new SystemEpochClock());
+            CloseProjector closes = new CloseProjector(closeRows, new SystemEpochClock(), m -> System.out.println("close projector: " + m));
+            ClusterEgress egress = closes.egress();
             // a new session whenever the old one is gone (ADR-018); it asks for the closes after the last one written
             ClusterConnection cluster = ClusterConnection.reconnecting(() -> new AeronCluster.Context().aeronDirectoryName(aeronDir)
                     .egressListener(egress).ingressChannel("aeron:udp?term-length=1m").ingressEndpoints(ingress)
                     .egressChannel("aeron:udp?term-length=1m|endpoint=localhost:0"), new SystemEpochClock(),
                     m -> System.out.println("close projector: " + m));
             egress.attach(cluster);
-            egress.requestCatchUp(closeRows.lastSeq());
-            Agent closes = new Agent() {
-                public int doWork() {
-                    int w = egress.doWork();
-                    if (w > 0) closeRows.flush();
-                    return w;
-                }
-                public String roleName() { return "exchange-close-projector"; }
-            };
+            closes.start();
             var idle = new BackoffIdleStrategy(100, 10, 1_000, 10_000_000);
             AgentRunner logRunner = new AgentRunner(idle, e -> System.out.println("projector: " + e), null, log);
             AgentRunner closeRunner = new AgentRunner(new BackoffIdleStrategy(100, 10, 1_000, 10_000_000),

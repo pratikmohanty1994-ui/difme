@@ -18,9 +18,12 @@ import org.agrona.concurrent.UnsafeBuffer;
  * are followed by the client itself (AeronCluster reconnects its ingress to the new leader); a client whose session is
  * gone is replaced by its {@link ClusterConnection}, and the new session asks for what it missed.
  *
- * <p>Resuming (ADR-033 L2): the view remembers the last close sequence it saw. When a close arrives after a gap, or a
- * new leader takes over (whose egress may have started before this client followed it), it sends CatchUp with that
- * sequence, and the engine resends the closes after it. The same close can therefore arrive twice: the sink must
+ * <p>Resuming (ADR-033 L2): the view remembers the sequence up to which it has seen every record ({@code complete}).
+ * When a record arrives after a gap, a session is replaced, or a new leader takes over (whose egress may have started
+ * before this client followed it), it sends CatchUp with that sequence, and the engine resends the records after it.
+ * Sending the request moves nothing: until the answer has arrived whole, a new leader or session is asked again from
+ * the same place. A new leader or session is asked once more after {@link #RECHECK_MS}, since an engine's first offers
+ * go nowhere until its publication to this client connects. The same close can therefore arrive twice: the sink must
  * ignore a close it has already applied (exchange-svc does: a close for an auction it no longer has open is dropped).
  */
 public final class ClusterEgress implements Agent, EgressListener {
@@ -46,11 +49,12 @@ public final class ClusterEgress implements Agent, EgressListener {
     }
 
     private static final long KEEPALIVE_MS = 1_000;
+    static final long RECHECK_MS = 5_000;
     private ClusterConnection connection;
     private AeronCluster cluster;  // the session being polled (agent thread only)
     private final Sink sink;
     private final EpochClock clock;
-    private long nextKeepAlive;
+    private long nextKeepAlive, recheckAt; // recheckAt: when to ask a new leader or session once more (0: no need)
     private final MessageHeaderDecoder header = new MessageHeaderDecoder();
     private final AuctionClosedDecoder closed = new AuctionClosedDecoder();
     private final dev.difme.exchange.sbe.BookEventDecoder event = new dev.difme.exchange.sbe.BookEventDecoder();
@@ -60,6 +64,7 @@ public final class ClusterEgress implements Agent, EgressListener {
     private final CatchUpEncoder catchUp = new CatchUpEncoder();
     private final MessageHeaderEncoder headerOut = new MessageHeaderEncoder();
     private long lastSeq;          // the highest close sequence seen (0: none yet)
+    private long complete = -1;    // every record up to here has been seen, or was held by the caller (-1: not known yet)
     private volatile long pendingCatchUp = -1; // a CatchUp(afterSeq) still to send (ingress back pressure), or -1
     private static final java.lang.invoke.VarHandle PENDING;
     static {
@@ -94,24 +99,30 @@ public final class ClusterEgress implements Agent, EgressListener {
         int work = 0;
         if (c != cluster) {
             // a new session (not the first): whatever closed while this client was away is asked for
-            if (cluster != null) want(lastSeq);
+            if (cluster != null && complete >= 0) want(complete);
             cluster = c;
+            recheckAt = clock.time() + RECHECK_MS;
             nextKeepAlive = 0;
             work++;
         }
         work += c.pollEgress();
         if (c.isClosed()) return work;      // the poll saw the session end: the connection replaces it next time
+        long now = clock.time();
+        if (recheckAt != 0 && now >= recheckAt) {
+            recheckAt = 0;
+            if (complete >= 0) want(complete);
+        }
         long after = pendingCatchUp;
         if (after >= 0) {
             catchUp.wrapAndApplyHeader(catchUpBuf, 0, headerOut).afterSeq(after);
             if (c.offer(catchUpBuf, 0, catchUpBuf.capacity()) > 0) {
                 PENDING.compareAndSet(this, after, -1L); // unless a newer request came meanwhile
                 lastSeq = Math.max(lastSeq, after);
+                complete = complete < 0 ? after : Math.min(complete, after);
                 catchUps++;
                 work++;
             }
         }
-        long now = clock.time();
         if (now >= nextKeepAlive && c.sendKeepAlive()) {
             nextKeepAlive = now + KEEPALIVE_MS;
             work++;
@@ -155,23 +166,30 @@ public final class ClusterEgress implements Agent, EgressListener {
         sink.onClosed(pack, auctionId, ranking, seq == AuctionClosedDecoder.seqNullValue() ? 0 : seq, closedAt, bids);
     }
 
-    /** Closes and book events share one sequence: a gap in it asks for what was missed. */
+    /**
+     * Closes and book events share one sequence: a gap in it asks for what was missed. An answer repeats the records in
+     * order up to the newest one seen, so that one arriving again means everything the engine still had is here (what
+     * it no longer retains cannot be had from it, and is not asked for again).
+     */
     private void sequenced(long seq) {
-        if (lastSeq > 0 && seq > lastSeq + 1) {
+        if (complete < 0 || seq == complete + 1 || seq == lastSeq) complete = Math.max(complete, seq);
+        else if (seq > lastSeq + 1) {
             gaps++;
-            want(lastSeq);
+            want(complete);
         }
         lastSeq = Math.max(lastSeq, seq);
     }
 
     @Override
     public void onNewLeader(long clusterSessionId, long leadershipTermId, int leaderMemberId, String ingressEndpoints) {
-        if (lastSeq > 0) want(lastSeq); // closes the new leader sent before this client followed it
+        if (complete >= 0) want(complete); // closes the new leader sent before this client followed it
+        recheckAt = clock.time() + RECHECK_MS;
     }
 
     /**
-     * Asks for every retained close after {@code afterSeq} (e.g. 0 at start, to rebuild a view). The caller holds
-     * everything up to {@code afterSeq}, so once it is sent, gaps and new sessions are counted from there. Any thread.
+     * Asks for every retained close after {@code afterSeq} (e.g. 0 at start, to rebuild a view, or the last one the
+     * caller still has). The caller holds everything up to {@code afterSeq}, so once it is sent, gaps, new leaders and
+     * new sessions are counted from there. Any thread.
      */
     public void requestCatchUp(long afterSeq) {
         want(Math.max(0, afterSeq));
@@ -189,8 +207,14 @@ public final class ClusterEgress implements Agent, EgressListener {
     /** The highest close sequence seen. */
     public long lastSeq() { return lastSeq; }
 
+    /** Every record up to this sequence has been seen (-1 before the first). */
+    public long complete() { return complete; }
+
     /** Gaps seen in the close sequence (each answered with a CatchUp). */
     public long gaps() { return gaps; }
+
+    /** The CatchUp still to be sent (-1: none). */
+    long pendingCatchUp() { return pendingCatchUp; }
 
     /** CatchUp requests sent. */
     public long catchUps() { return catchUps; }

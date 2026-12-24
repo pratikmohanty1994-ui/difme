@@ -266,7 +266,15 @@ def step_auctions(lost_after_s, resume_bound_s):
         got = {int(r[0]): int(r[1]) for r in sql(
             f"SELECT auction_id, count(*) FROM exchange_close WHERE auction_id IN ({','.join(map(str, ids))}) GROUP BY auction_id")}
         return got if all(a in got for a in closed) else None
-    counts = until("the projectors' rows for every engine-closed auction", rows, 120, every=3)
+    try:
+        counts = until("the projectors' rows for every engine-closed auction", rows, 120, every=3)
+    except Failed as e:
+        have = {int(r[0]) for r in sql(f"SELECT auction_id FROM exchange_close WHERE auction_id IN ({','.join(map(str, ids))})")}
+        missing = [a for a in closed if a not in have]
+        for pod in PODS:
+            text = kubectl("-n", NS, "logs", pod, "-c", "projector", "--tail=12", check=False) or "(no log)"
+            print(f"  {pod} projector:\n    " + "\n    ".join(line[:300] for line in text.strip().splitlines()))
+        raise Failed(f"{e}: {len(missing)} of {len(closed)} missing: {missing[:20]}") from None
     twice = {a: n for a, n in counts.items() if n != 1}
     ghosts = [a for a in lost if a in counts]
     if twice or ghosts:

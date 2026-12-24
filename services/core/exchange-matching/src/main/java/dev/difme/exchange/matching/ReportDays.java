@@ -60,6 +60,10 @@ public final class ReportDays implements AutoCloseable {
         made.add(day);
     }
 
+    boolean isValid(int seconds) throws SQLException {
+        return conn.isValid(seconds);
+    }
+
     @Override
     public void close() throws SQLException {
         conn.close();

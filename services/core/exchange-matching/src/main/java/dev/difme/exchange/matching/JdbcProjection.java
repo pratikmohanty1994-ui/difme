@@ -14,6 +14,10 @@ import java.sql.Statement;
  * with {@code ON CONFLICT DO NOTHING}, so a replay after a crash, or two projectors, change nothing. The first key
  * column is the hash-shard key on YugabyteDB: auction rows spread by position / sequence, which only grow.
  *
+ * <p>A batch the database refuses is rolled back whole and the call throws: the feed then starts again from {@link
+ * #lastPosition()} (the log) or {@link #takeLostSeq()} (the closes). Both are what this instance itself has stored, not
+ * the table's newest row: another member's projector may be ahead. A connection that is gone is replaced on the next row.
+ *
  * <p>Single-threaded per instance: the log feed and the close feed each get their own instance (own connection).
  */
 public final class JdbcProjection implements LogProjector.Sink, AutoCloseable {
@@ -52,16 +56,32 @@ public final class JdbcProjection implements LogProjector.Sink, AutoCloseable {
     private static final String RANK = "INSERT INTO exchange_close_rank (seq, rank_no, node_ref, ask_minor, score) "
             + "VALUES (?,?,?,?,?) ON CONFLICT DO NOTHING";
 
-    private final Connection conn;
-    private final PreparedStatement log, close, rank, report, book;
-    private final ReportDays days;   // null without declarative partitioning (H2 in tests)
+    private final String url, user, password;
     private final int batch;
+    private Connection conn;         // null: gone, replaced on the next row
+    private PreparedStatement log, close, rank, report, book;
+    private ReportDays days;         // null without declarative partitioning (H2 in tests)
     private int pending;
-    private long lastPosition, lastSeq, written, failures;
+    private long lastPosition, storedPosition, lastSeq, storedSeq, written, failures;
+    private long lostSeq = Long.MAX_VALUE, pendingSeq = Long.MAX_VALUE; // the lowest close sequence refused / in the batch
 
     public JdbcProjection(String url, String user, String password, int batch) throws SQLException {
-        this.conn = DriverManager.getConnection(url, user, password);
+        this.url = url;
+        this.user = user;
+        this.password = password;
         this.batch = Math.max(1, batch);
+        try {
+            connect();
+            lastPosition = storedPosition = max(LAST_POSITION);
+            lastSeq = storedSeq = max("SELECT COALESCE(MAX(seq), 0) FROM exchange_close");
+        } catch (SQLException e) {
+            disconnect();
+            throw e;
+        }
+    }
+
+    private void connect() throws SQLException {
+        conn = DriverManager.getConnection(url, user, password);
         try (Statement s = conn.createStatement()) {
             for (String ddl : SCHEMA) s.execute(ddl);
         }
@@ -75,8 +95,45 @@ public final class JdbcProjection implements LogProjector.Sink, AutoCloseable {
                 + "best_node INT, best_ask_minor BIGINT, PRIMARY KEY (day, seq)");
         report = days == null ? null : conn.prepareStatement("INSERT INTO exchange_report_close (day, seq, auction_id, pack, "
                 + "closed_at, bids, ranked, best_node, best_ask_minor) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING");
-        lastPosition = max(LAST_POSITION);
-        lastSeq = max("SELECT COALESCE(MAX(seq), 0) FROM exchange_close");
+    }
+
+    /** Closes both connections (closing one closes its statements); the next row opens new ones. */
+    private void disconnect() {
+        org.agrona.CloseHelper.quietCloseAll(conn, days);
+        conn = null;
+        days = null;
+        report = null;
+    }
+
+    private void connected() throws SQLException {
+        if (conn != null) return;
+        try {
+            connect();
+        } catch (SQLException e) {
+            disconnect();
+            throw e;
+        }
+    }
+
+    /** Drops the batch the database refused and goes back to what this instance has stored. */
+    private void refused() {
+        failures++;
+        pending = 0;
+        lostSeq = Math.min(lostSeq, pendingSeq);
+        pendingSeq = Long.MAX_VALUE;
+        lastPosition = storedPosition;
+        lastSeq = storedSeq;
+        if (conn == null) return;
+        boolean usable;
+        try {
+            conn.rollback();
+            log.clearBatch(); book.clearBatch(); close.clearBatch(); rank.clearBatch();
+            if (report != null) report.clearBatch();
+            usable = conn.isValid(2) && (days == null || days.isValid(2));
+        } catch (SQLException e) {
+            usable = false;
+        }
+        if (!usable) disconnect();
     }
 
     private long max(String sql) throws SQLException {
@@ -93,9 +150,17 @@ public final class JdbcProjection implements LogProjector.Sink, AutoCloseable {
     /** The highest close sequence stored (0 if none): the egress asks CatchUp from here. */
     public long lastSeq() { return lastSeq; }
 
+    /** The lowest close sequence refused since the last call (Long.MAX_VALUE if none): the closes from it on are to be fed again. */
+    public long takeLostSeq() {
+        long v = lostSeq;
+        lostSeq = Long.MAX_VALUE;
+        return v;
+    }
+
     private void row(long position, long time, String kind, Long auction, Integer pack, Integer node, Long ask, Long max,
                      Long window, Double rep, Long lat, Double wp, Double wr, Double wl) {
         try {
+            connected();
             log.setLong(1, position);
             log.setLong(2, time);
             log.setString(3, kind);
@@ -105,6 +170,7 @@ public final class JdbcProjection implements LogProjector.Sink, AutoCloseable {
             lastPosition = position;
             if (++pending >= batch) flush();
         } catch (SQLException e) {
+            refused();
             throw new IllegalStateException("projection row " + position, e);
         }
     }
@@ -143,6 +209,7 @@ public final class JdbcProjection implements LogProjector.Sink, AutoCloseable {
     private void bookRow(long position, long time, String kind, int pack, long orderId, Integer owner, Integer price, Long qty,
                          Long ticket, Boolean ioc) {
         try {
+            connected();
             book.setLong(1, position);
             book.setLong(2, time);
             book.setString(3, kind);
@@ -157,6 +224,7 @@ public final class JdbcProjection implements LogProjector.Sink, AutoCloseable {
             lastPosition = position;
             if (++pending >= batch) flush();
         } catch (SQLException e) {
+            refused();
             throw new IllegalStateException("projection row " + position, e);
         }
     }
@@ -168,7 +236,9 @@ public final class JdbcProjection implements LogProjector.Sink, AutoCloseable {
 
     /** A close from the engine's egress (sequence, ranking best first); rows are written on the next flush. */
     public void closed(long seq, long auctionId, int pack, long closedAt, int bids, Ranking r) {
+        pendingSeq = Math.min(pendingSeq, seq);
         try {
+            connected();
             close.setLong(1, seq); close.setLong(2, auctionId); close.setInt(3, pack); close.setLong(4, closedAt);
             close.setInt(5, bids); close.setInt(6, r.ranked());
             close.addBatch();
@@ -189,6 +259,7 @@ public final class JdbcProjection implements LogProjector.Sink, AutoCloseable {
             lastSeq = Math.max(lastSeq, seq);
             if (++pending >= batch) flush();
         } catch (SQLException e) {
+            refused();   // whole: a close is never stored without its ranking and its report row
             throw new IllegalStateException("projection close " + seq, e);
         }
     }
@@ -205,19 +276,11 @@ public final class JdbcProjection implements LogProjector.Sink, AutoCloseable {
             conn.commit();
             written += pending;
             pending = 0;
+            storedPosition = lastPosition;
+            storedSeq = lastSeq;
+            pendingSeq = Long.MAX_VALUE;
         } catch (SQLException e) {
-            failures++;
-            pending = 0;
-            try {
-                conn.rollback();
-                log.clearBatch(); book.clearBatch(); close.clearBatch(); rank.clearBatch();
-                if (report != null) report.clearBatch();
-                // back to what the tables hold, so the feeds replay the lost rows from there
-                lastPosition = max(LAST_POSITION);
-                lastSeq = max("SELECT COALESCE(MAX(seq), 0) FROM exchange_close");
-            } catch (SQLException ignored) {
-                // the connection is gone too: positions stay ahead; the process restarts and reloads them
-            }
+            refused();
             throw new IllegalStateException("projection flush failed", e);
         }
     }
@@ -231,9 +294,6 @@ public final class JdbcProjection implements LogProjector.Sink, AutoCloseable {
 
     @Override
     public void close() throws SQLException {
-        try { flush(); } finally {
-            conn.close();
-            if (days != null) days.close();
-        }
+        try { flush(); } finally { disconnect(); }
     }
 }

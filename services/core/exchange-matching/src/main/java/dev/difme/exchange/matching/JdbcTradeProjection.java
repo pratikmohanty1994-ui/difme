@@ -23,9 +23,10 @@ public final class JdbcTradeProjection implements TradeProjector.Sink, AutoClose
     private static final String INSERT = "INSERT INTO exchange_trade (recording_id, position, kind, auction_id, at_ms, body) "
             + "VALUES (?,?,?,?,?,?) ON CONFLICT DO NOTHING";
 
-    private final Connection conn;
-    private final PreparedStatement insert, report;
-    private final ReportDays days;   // null when the database has no declarative partitioning (H2 in tests)
+    private final String url, user, password;
+    private Connection conn;           // null: gone, replaced on the next row
+    private PreparedStatement insert, report;
+    private volatile ReportDays days;  // null when the database has no declarative partitioning (H2 in tests)
     private final int batch;
     private int pending;
     private long[] last;
@@ -33,8 +34,21 @@ public final class JdbcTradeProjection implements TradeProjector.Sink, AutoClose
     private long written, failures;
 
     public JdbcTradeProjection(String url, String user, String password, int batch) throws SQLException {
-        conn = DriverManager.getConnection(url, user, password);
+        this.url = url;
+        this.user = user;
+        this.password = password;
         this.batch = Math.max(1, batch);
+        try {
+            connect();
+            last = committed = stored();
+        } catch (SQLException e) {
+            disconnect();
+            throw e;
+        }
+    }
+
+    private void connect() throws SQLException {
+        conn = DriverManager.getConnection(url, user, password);
         try (Statement s = conn.createStatement()) {
             for (String ddl : SCHEMA) s.execute(ddl);
             // state records ("s.<kind>", ADR-033) need more than the 16 characters trade kinds had
@@ -47,7 +61,40 @@ public final class JdbcTradeProjection implements TradeProjector.Sink, AutoClose
                 + "body TEXT NOT NULL, PRIMARY KEY (day, recording_id, position)");
         report = days == null ? null : conn.prepareStatement("INSERT INTO exchange_report_trade (day, recording_id, position, "
                 + "kind, auction_id, at_ms, body) VALUES (?,?,?,?,?,?,?) ON CONFLICT DO NOTHING");
-        last = committed = stored();
+    }
+
+    /** Closes both connections (closing one closes its statements); the next row opens new ones. */
+    private void disconnect() {
+        org.agrona.CloseHelper.quietCloseAll(conn, days);
+        conn = null;
+    }
+
+    private void connected() throws SQLException {
+        if (conn != null) return;
+        try {
+            connect();
+        } catch (SQLException e) {
+            disconnect();
+            throw e;
+        }
+    }
+
+    /** Drops the batch the database refused; the projector replays from what is committed. */
+    private void refused() {
+        failures++;
+        pending = 0;
+        last = committed;
+        if (conn == null) return;
+        boolean usable;
+        try {
+            conn.rollback();
+            insert.clearBatch();
+            if (report != null) report.clearBatch();
+            usable = conn.isValid(2) && (days == null || days.isValid(2));
+        } catch (SQLException e) {
+            usable = false;
+        }
+        if (!usable) disconnect();
     }
 
     private long[] stored() throws SQLException {
@@ -66,6 +113,7 @@ public final class JdbcTradeProjection implements TradeProjector.Sink, AutoClose
     @Override
     public void record(long recordingId, long position, String kind, long auctionId, long atMillis, String body) {
         try {
+            connected();
             insert.setLong(1, recordingId);
             insert.setLong(2, position);
             insert.setString(3, kind);
@@ -84,6 +132,7 @@ public final class JdbcTradeProjection implements TradeProjector.Sink, AutoClose
             last = new long[] {recordingId, position};
             if (++pending >= batch) flush();
         } catch (SQLException e) {
+            refused();
             throw new IllegalStateException("trade row " + recordingId + "/" + position, e);
         }
     }
@@ -99,16 +148,7 @@ public final class JdbcTradeProjection implements TradeProjector.Sink, AutoClose
             pending = 0;
             committed = last;
         } catch (SQLException e) {
-            failures++;
-            pending = 0;
-            try {
-                conn.rollback();
-                insert.clearBatch();
-                if (report != null) report.clearBatch();
-                last = stored();   // the projector replays from what the table holds
-            } catch (SQLException ignored) {
-                // connection gone: the process restarts and reloads the key
-            }
+            refused();
             throw new IllegalStateException("trade projection flush failed", e);
         }
     }
@@ -126,8 +166,7 @@ public final class JdbcTradeProjection implements TradeProjector.Sink, AutoClose
     @Override
     public void close() throws SQLException {
         try { flush(); } finally {
-            conn.close();
-            if (days != null) days.close();
+            disconnect();
         }
     }
 }

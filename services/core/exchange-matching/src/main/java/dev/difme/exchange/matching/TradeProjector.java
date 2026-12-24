@@ -32,10 +32,13 @@ public final class TradeProjector implements Agent {
     private final Sink sink;
     private final String replayChannel;
     private final int replayStreamId;
-    private final FragmentAssembler assembler = new FragmentAssembler(this::onFragment);
+    private final FragmentAssembler assembler = new FragmentAssembler(this::guarded);
     private Subscription replay;
     private long recording = -1, replaySession, applied, failures;
     private boolean imageSeen;
+    private static final long RETRY_NANOS = 1_000_000_000L; // after the database refused a batch: not at once, it may be down
+    private RuntimeException refused;
+    private long refusedAt = System.nanoTime() - RETRY_NANOS;
     private volatile boolean wantCatchUp, caughtUp;
 
     public TradeProjector(AeronArchive archive, Sink sink, String replayChannel, int replayStreamId) {
@@ -76,6 +79,7 @@ public final class TradeProjector implements Agent {
     @Override
     public int doWork() {
         if (replay == null) {
+            if (System.nanoTime() - refusedAt < RETRY_NANOS) return 0;
             connect();
             return 0;
         }
@@ -83,9 +87,12 @@ public final class TradeProjector implements Agent {
         try {
             long before = applied;
             n = replay.poll(assembler, 256);
+            if (refused != null) throw refused;
             if (applied != before) sink.flush();
         } catch (RuntimeException e) {
             failures++;   // the sink went back to what it stored; replay from there
+            refused = null;
+            refusedAt = System.nanoTime();
             restart();
             return 0;
         }
@@ -129,6 +136,16 @@ public final class TradeProjector implements Agent {
         replay.close();
         replay = null;
         try { archive.stopReplay(replaySession); } catch (RuntimeException ignored) { }   // already over
+    }
+
+    /** Aeron's poll hands a handler's exception to its error handler and goes on: the refusal is kept for doWork instead. */
+    private void guarded(DirectBuffer b, int offset, int length, Header h) {
+        if (refused != null) return;   // replayed from what is stored
+        try {
+            onFragment(b, offset, length, h);
+        } catch (RuntimeException e) {
+            refused = e;
+        }
     }
 
     private void onFragment(DirectBuffer b, int offset, int length, Header h) {

@@ -51,6 +51,7 @@ public final class LogProjector implements Agent {
         long lastPosition();
     }
 
+    private static final long RETRY_NANOS = 1_000_000_000L; // after the database refused a batch: not at once, it may be down
     public static final int LOG_STREAM_ID = 100; // the consensus module's default log stream
 
     private final AeronArchive archive;
@@ -58,7 +59,7 @@ public final class LogProjector implements Agent {
     private final Sink sink;
     private final String replayChannel;
     private final int replayStreamId;
-    private final FragmentAssembler assembler = new FragmentAssembler(this::onFragment);
+    private final FragmentAssembler assembler = new FragmentAssembler(this::guarded);
     private final io.aeron.cluster.codecs.MessageHeaderDecoder clusterHeader = new io.aeron.cluster.codecs.MessageHeaderDecoder();
     private final SessionMessageHeaderDecoder session = new SessionMessageHeaderDecoder();
     private final TimerEventDecoder timer = new TimerEventDecoder();
@@ -71,6 +72,8 @@ public final class LogProjector implements Agent {
     private Subscription replay;
     private long recordingId = -1, replaySession, applied, skipped, gaps, failures;
     private boolean imageSeen;
+    private RuntimeException refused;
+    private long refusedAt = System.nanoTime() - RETRY_NANOS;
 
     public LogProjector(AeronArchive archive, Aeron aeron, Sink sink, String replayChannel, int replayStreamId) {
         this.archive = archive;
@@ -116,6 +119,7 @@ public final class LogProjector implements Agent {
     @Override
     public int doWork() {
         if (replay == null) {
+            if (System.nanoTime() - refusedAt < RETRY_NANOS) return 0;
             connect();
             return 0;
         }
@@ -123,10 +127,13 @@ public final class LogProjector implements Agent {
         try {
             long before = applied + skipped;
             n = replay.poll(assembler, 256);
+            if (refused != null) throw refused;
             if (applied + skipped != before) sink.flush();
         } catch (RuntimeException e) {
             // the database refused a batch: the sink has gone back to what it stored; replay again from there
             failures++;
+            refused = null;
+            refusedAt = System.nanoTime();
             restart();
             return 0;
         }
@@ -149,6 +156,16 @@ public final class LogProjector implements Agent {
     @Override
     public String roleName() {
         return "exchange-log-projector";
+    }
+
+    /** Aeron's poll hands a handler's exception to its error handler and goes on: the refusal is kept for doWork instead. */
+    private void guarded(DirectBuffer b, int offset, int length, Header h) {
+        if (refused != null) return;   // replayed from what is stored
+        try {
+            onFragment(b, offset, length, h);
+        } catch (RuntimeException e) {
+            refused = e;
+        }
     }
 
     private void onFragment(DirectBuffer b, int offset, int length, Header h) {
