@@ -74,7 +74,7 @@ Strict OSI licensing applies. Where the blueprint names a non-OSI or paid compon
 | 9 | UUIDv7 idempotency at every layer, inbox/outbox | Same | `services/core/common/` | ✅ verified on a cluster |
 | 7 / 9 | Deterministic replay + Semgrep purity gate | Same | `services/core/replay-engine/`, `policies/semgrep/` | ✅ verified on a cluster |
 | 10 | VictoriaMetrics, Grafana, Loki, Tempo, Pyroscope, Alloy, Alertmanager, vmalert | Same | `deploy/platform/observability/` | ✅ verified on a cluster |
-| 10 | Hosted load-test execution | **k6-operator** (self-hosted) — free replacement | `tests/perf/`, `deploy/platform/k6/` | ✅ verified on a cluster |
+| 10 | Hosted load-test execution | **k6** (a Job in our own cluster) — free replacement | `tests/perf/`, `ci/measure.sh` | ✅ verified on a cluster |
 | 11.1 | RATS RFC 9334 (TEE, EAT, verifier) | **Veraison** verifier + software-simulated TEE in the emulator | `services/attestation/` | 🟡 partial: Veraison verifier; appraisal of the task verifier's EAT-bound receipts before settlement (ADR-036 B4); service keys released only to attested workloads in the emulated TEE (ADR-026/031); device TEE simulated in the edge core. Hardware TEEs not yet |
 | 11.2 | Syft SBOM, Harbor, GUAC | Same | `.github/workflows/`, `deploy/platform/harbor/` | ✅ verified on a cluster |
 | 13 | Scenarios A–D (on-prem, cloud, hybrid, QUIC proxy chain) | Kustomize overlays + OpenTofu modules (Terraform is BSL) + local QUIC relay | `deploy/overlays/`, `infra/`, `services/hub/quic-relay/`, `docs/deployment-scenarios.md` | 🟡 built and CI-validated (overlays build, OpenTofu validates + module test); no real site brought up yet |

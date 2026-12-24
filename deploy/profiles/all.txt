@@ -89,5 +89,4 @@ process-gateway
 backoffice-web
 tekton
 harbor
-k6-operator
 velero

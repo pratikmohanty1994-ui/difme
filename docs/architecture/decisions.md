@@ -67,7 +67,7 @@ Now staff sign in at Keycloak and open a database session from psql, which waits
 |---|---|---|
 | OpenAPI 4.0 | Not released (the "Moonwalk" draft) | OpenAPI 3.1, with a CI gate (oasdiff) that blocks breaking changes in every contract unless its version says so (`ci/openapi-breaking.sh`; on every push since 2026-12-24) |
 | Financial message / scenario simulators | Not publicly available | Card-scheme simulator on moov-io/iso8583 (Apache-2.0) plus PSP, CBS and payment hub simulators (ADR-022; replaced the jPOS plan) |
-| Hosted load-test execution | Paid SaaS | k6-operator (Apache-2.0) runs distributed tests in-cluster; results go via remote-write to VictoriaMetrics |
+| Hosted load-test execution | Paid SaaS | k6 (AGPL-3.0, run as it is) as a Job in the cluster; results go via remote-write to VictoriaMetrics when the observability profile runs (`ci/measure.sh`). The k6 operator was removed 2026-12-24: one k6 pod makes all the load that our clusters can take, and nothing used it |
 | Hardware TEE | Hardware needed | The Android emulator has no hardware-backed keystore, so a software-simulated TEE signs EAT tokens; the RATS verifier is Veraison (Apache-2.0) |
 | Three active regions | Paid cloud | Three k3d clusters simulate the regions (regions-verify: ClusterMesh, one YugabyteDB universe across them, MirrorMaker 2, WAN delay); provider-neutral OpenTofu modules are in `infra/modules/rke2-node` and `infra/scenarios/{b-cloud,c-hybrid-cloud}` (ADR-028) |
 
@@ -218,7 +218,7 @@ PDF §4.5 lists nine overlapping tools. Each capability is covered once:
 | Capability | Tool | Replaces |
 |---|---|---|
 | UI cross-browser E2E, visual regression, API functional | **Playwright** | Cypress, TestCafe, Karate, Newman |
-| Load / performance (in-cluster via k6-operator, results to VictoriaMetrics) | **k6** | Gatling, Locust |
+| Load / performance (a Job in the cluster, results to VictoriaMetrics) | **k6** | Gatling, Locust |
 | Contract + generated tests from OpenAPI / GraphQL specs | **Schemathesis** | LLM-based test generation (paid API; non-deterministic) |
 | ISO 8583 / financial message simulation | **scheme simulator on moov-io/iso8583** (ADR-022; was jPOS) | MSGSIM / FINSIM |
 Unit tests stay in each stack's native runner (JUnit 5, Vitest, Rust `cargo test`). Fewer tools mean less CI time, fewer images and less RAM (ADR-012).

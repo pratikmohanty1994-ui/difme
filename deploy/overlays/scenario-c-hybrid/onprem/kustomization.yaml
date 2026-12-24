@@ -96,7 +96,6 @@ resources:
 - ../../../../deploy/argocd/apps/process-gateway.yaml
 - ../../../../deploy/argocd/apps/tekton.yaml
 - ../../../../deploy/argocd/apps/harbor.yaml
-- ../../../../deploy/argocd/apps/k6-operator.yaml
 - ../../../../deploy/argocd/apps/velero.yaml
 - crossing.yaml
 patches:

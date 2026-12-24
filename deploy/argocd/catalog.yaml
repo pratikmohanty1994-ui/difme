@@ -145,5 +145,4 @@ components:
   # ── CI / supply chain / backup (profile: platform-ops) ─────────────────────
   - { name: tekton,            ns: tekton-pipelines, kind: path, profile: platform-ops, wave: -1, pdf: "4.5" }
   - { name: harbor,            ns: harbor,          kind: helm, profile: platform-ops, wave: 0, pdf: "11.2", repo: https://helm.goharbor.io, chart: harbor, version: 1.16.2 }
-  - { name: k6-operator,       ns: k6,              kind: helm, profile: platform-ops, wave: 0, pdf: "4.5", repo: https://grafana.github.io/helm-charts, chart: k6-operator, version: 3.11.1 }
   - { name: velero,            ns: backup,          kind: helm, profile: platform-ops, wave: 0, pdf: "4.1", repo: https://vmware-tanzu.github.io/helm-charts, chart: velero, version: 8.5.0 }

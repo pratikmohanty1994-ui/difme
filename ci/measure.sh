@@ -33,6 +33,13 @@ done
 echo "▶ idle snapshot"
 top_pods > "$OUT/idle.txt"; kubectl top node --no-headers > "$OUT/idle-node.txt"
 
+# Results are kept in VictoriaMetrics where it runs (observability profile), under this run's testid.
+RW=""
+if kubectl -n observability get svc vmsingle-victoria-metrics-k8s-stack >/dev/null 2>&1; then
+  TESTID="payments-$(date -u +%Y%m%dT%H%M%SZ)"
+  RW="-o, experimental-prometheus-rw, --tag, testid=$TESTID, "
+  echo "▶ results go to VictoriaMetrics: k6_http_req_duration_p99{testid=\"$TESTID\",phase=\"steady\"}"
+fi
 echo "▶ load: $RATE req/s for $DURATION (+15 s warm-up), open model"
 kubectl -n k6 delete job payments-baseline --ignore-not-found >/dev/null
 kubectl -n k6 create configmap perf-scripts --from-file=tests/perf/payments.js --dry-run=client -o yaml | kubectl apply -f - >/dev/null
@@ -50,8 +57,10 @@ spec:
       containers:
         - name: k6
           image: $K6_IMAGE
-          args: [run, --quiet, /scripts/payments.js]
-          env: [{ name: RATE, value: "$RATE" }, { name: DURATION, value: "$DURATION" }, { name: ACCOUNTS, value: "$ACCOUNTS" }]
+          args: [run, --quiet, $RW/scripts/payments.js]
+          env: [{ name: RATE, value: "$RATE" }, { name: DURATION, value: "$DURATION" }, { name: ACCOUNTS, value: "$ACCOUNTS" },
+                { name: K6_PROMETHEUS_RW_SERVER_URL, value: "http://vmsingle-victoria-metrics-k8s-stack.observability.svc:8429/api/v1/write" },
+                { name: K6_PROMETHEUS_RW_TREND_STATS, value: "p(50),p(95),p(99),max" }]
           volumeMounts: [{ name: scripts, mountPath: /scripts }]
           # Small request: with all profiles up the node's CPU requests are ~99% reserved and a 500m request never
           # schedules (found live). Requests only gate scheduling; k6 still bursts to what it needs.

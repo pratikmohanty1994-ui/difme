@@ -87,6 +87,7 @@ final class Walk: XCTestCase {
         app.terminate()
         app.launch()
         find("Your AI agents", seconds: 60)
+        sleep(2)   // the text can be found before its first frame is drawn
         snap("opened-again")
     }
 }

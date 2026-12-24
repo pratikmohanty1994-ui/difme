@@ -146,7 +146,7 @@ copied-in system reuses DIFME's own database, cache, broker and secrets store is
 | Schemathesis | MIT | Property-based API tests | `ci/` |
 | Playwright | Apache-2.0 | End-to-end browser tests; drives the agent's browser at stores without an agent protocol | `tests/`, `ci/`, `services/checkout-browser/` |
 | Chromium (Debian's headless shell) | BSD-3-Clause | The agent's browser | `deploy/images/checkout-browser/` |
-| k6 + k6-operator | AGPL-3.0 / Apache-2.0 | Load tests (for example p99 targets) | `tests/perf/`, `deploy/platform/k6/` |
+| k6 | AGPL-3.0 | Load tests (for example p99 targets) | `tests/perf/`, `ci/measure.sh` |
 | Semgrep (open-source engine, DIFME rules only) | LGPL-2.1 | Static analysis, replay-purity gate | `policies/semgrep/` |
 | Trivy | Apache-2.0 | Image vulnerability scans | `.github/workflows/` |
 | Syft | Apache-2.0 | CycloneDX SBOMs | `.github/workflows/`, verifier |
