@@ -860,6 +860,20 @@ class ExchangeResourceTest {
                 .body("ok", equalTo(true)).body("outcome.action", equalTo("REJECT"));
     }
 
+    /** A body that isn't text in any encoding JSON allows is the caller's mistake (400), never a server error. */
+    @Test
+    void undecodableBodyIsABadRequest() throws Exception {
+        try (var http = java.net.http.HttpClient.newHttpClient()) {
+            for (byte[] body : java.util.List.of(new byte[] {(byte) 0xC3, (byte) 0xA9, 0, 0}, new byte[] {0, 0, (byte) 0xFF, (byte) 0xFE},
+                    new byte[] {'{', '"', (byte) 0xC3, (byte) 0x28, '"', ':', '1', '}'}, new byte[] {0, 0, 0, '{', 0x7F, 0, 0, 0})) {
+                var r = http.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(io.restassured.RestAssured.baseURI + ":"
+                        + io.restassured.RestAssured.port + "/v1/exchange/fr01-buy/attributes")).header("Content-Type", "application/json")
+                        .PUT(java.net.http.HttpRequest.BodyPublishers.ofByteArray(body)).build(), java.net.http.HttpResponse.BodyHandlers.ofString());
+                org.junit.jupiter.api.Assertions.assertEquals(400, r.statusCode(), java.util.HexFormat.of().formatHex(body) + " " + r.body());
+            }
+        }
+    }
+
     /** The operator's master list of order attributes: what custom rules may name and what intents may carry. */
     @Test
     void uploadedAttributesBecomeUsableInRulesAndIntents() {

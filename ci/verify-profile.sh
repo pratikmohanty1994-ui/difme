@@ -158,6 +158,22 @@ if kubectl -n database-tier get pod yb-master-0 >/dev/null 2>&1 && kubectl -n st
   echo "  stopped: $(yb_reads) Read/s"
   for c in $conns; do kubectl -n streaming patch "$c" --type merge -p '{"spec":{"state":"running"}}' >/dev/null 2>&1; done
 fi
+# Every waypoint must have its proxy: a Service on a waypoint that never started answers nobody (cluster run 8, 2026-12-24:
+# the namespace's admission rules refused the proxy, and the shop's calls to exchange-svc were 502).
+if [ "$rc" -eq 0 ] && kubectl get gatewayclass istio-waypoint >/dev/null 2>&1; then
+  echo "== waypoints"
+  while read -r ns gw; do
+    if kubectl -n "$ns" wait --for=condition=Programmed "gateways.gateway.networking.k8s.io/$gw" --timeout=120s >/dev/null 2>&1 \
+       && kubectl -n "$ns" rollout status "deploy/$gw" --timeout=120s >/dev/null 2>&1; then
+      echo "  $ns/$gw: running"
+    else
+      rc=1; echo "  $ns/$gw: FAILED (gating)"
+      kubectl -n "$ns" get gateways.gateway.networking.k8s.io "$gw" -o jsonpath='{range .status.conditions[*]}    {.type}={.status} {.message}{"\n"}{end}' 2>/dev/null | cut -c1-600
+      kubectl -n "$ns" get events --sort-by=.lastTimestamp 2>/dev/null | grep "$gw" | tail -4 | sed 's/^/    /' | cut -c1-400
+      kubectl -n istio-system logs deploy/istiod --tail=400 2>/dev/null | grep -i "$gw" | grep -iE 'error|denied|fail' | tail -3 | sed 's/^/    istiod: /' | cut -c1-600
+    fi
+  done < <(kubectl get gateways.gateway.networking.k8s.io -A -o jsonpath='{range .items[?(@.spec.gatewayClassName=="istio-waypoint")]}{.metadata.namespace} {.metadata.name}{"\n"}{end}' 2>/dev/null)
+fi
 # Evidence custody smoke: with the security switch present, the published keys must be the transit operator key and the
 # notary's own key (local dev keys are named exchange-svc / exchange-witness).
 if [ "$rc" -eq 0 ] && kubectl -n core-platform get configmap exchange-evidence >/dev/null 2>&1; then
@@ -380,7 +396,10 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
     kill $cp1 $cp2 2>/dev/null
   fi
   # D3 (d/e): a cross-bank payment through the Mojaloop switch to the other bank.
-  if kubectl -n mojaloop get deploy mojaloop-switch >/dev/null 2>&1 && kubectl -n payee-bank get deploy payeefsp-sdk >/dev/null 2>&1; then
+  if ! kubectl -n process get svc fluxnova >/dev/null 2>&1; then
+    # the check opens its account through the account-opening process, which runs on the process profile's engine
+    echo "  mojaloop cross-bank: skipped: needs the process profile"
+  elif kubectl -n mojaloop get deploy mojaloop-switch >/dev/null 2>&1 && kubectl -n payee-bank get deploy payeefsp-sdk >/dev/null 2>&1; then
     # Gating since run 44 (it has passed on every run since 20): a failed cross-bank payment fails the profile.
     # PIPESTATUS: the check's own exit code, not cut's.
     timeout 300 python3 ci/mojaloop-cluster-check.py 2>&1 | cut -c1-500

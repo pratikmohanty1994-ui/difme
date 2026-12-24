@@ -1,9 +1,12 @@
 # Ambient L7: waypoints give VirtualService/DestinationRule features (canary, retries, circuit breaker).
+# Istio copies infrastructure.labels to the Deployment it makes: these two namespaces refuse a workload without the
+# cost labels, or with an image that isn't approved (Kyverno). Without its waypoint a Service on it answers nobody.
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata: { name: waypoint, namespace: core-platform, labels: { istio.io/waypoint-for: service } }
 spec:
   gatewayClassName: istio-waypoint
+  infrastructure: { labels: { difme/team: platform, business.metric: shared-infra } }
   listeners: [{ name: mesh, port: 15008, protocol: HBONE }]
 ---
 apiVersion: gateway.networking.k8s.io/v1
@@ -11,4 +14,5 @@ kind: Gateway
 metadata: { name: waypoint, namespace: back-office-ui, labels: { istio.io/waypoint-for: service } }
 spec:
   gatewayClassName: istio-waypoint
+  infrastructure: { labels: { difme/team: platform, business.metric: shared-infra } }
   listeners: [{ name: mesh, port: 15008, protocol: HBONE }]

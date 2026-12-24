@@ -141,6 +141,8 @@ spec:
                   -H 'Content-Type: application/json' "$FINERACT/api/v1/roles/$gid/permissions" -d "{\"permissions\":{${perms%,}}}")
                 case "$out" in *"HTTP 200") echo "role $gname: granted $*" >&2;; *) echo "role $gname refused permissions $*: ${out:0:400}" >&2;; esac
               }
+              # Fineract answers 200 with an empty body for a datatable that isn't registered: read the name, not the status
+              has_table() { api "$FINERACT/api/v1/datatables/$1" | grep -q "\"registeredTableName\" *: *\"$1\""; }
               user() {  # username role-id
                 [ -n "$(id_of "$(api "$FINERACT/api/v1/users")" username "$1")" ] && { echo "user $1 exists"; return; }
                 # Only ever used through Keycloak: the password is random and thrown away.
@@ -152,6 +154,17 @@ spec:
               \"roles\":[$2],\"sendPasswordToEmail\":false,\"password\":\"$pw\",\"repeatPassword\":\"$pw\"}")
                 case "$out" in *"HTTP 200") echo "user $1 created (role $2)";; *) echo "user $1 refused: ${out:0:400}";; esac
               }
+
+              # Fineract is seeded with USD only, and leaves out charges in a currency the organisation doesn't use (the
+              # penal charge below was made and attached, and stayed invisible). USD stays: accounts may already use it.
+              out=$(curl -s -w ' HTTP %{http_code}' -X PUT -H "Authorization: Bearer $TOKEN" -H 'Fineract-Platform-TenantId: default' \
+                -H 'Content-Type: application/json' "$FINERACT/api/v1/currencies" -d '{"currencies":["INR","USD"]}')
+              case "$out" in *"HTTP 200") echo "currencies: INR, USD";; *) echo "currencies refused: ${out:0:400}";; esac
+              # Every savings withdrawal must name a payment type: card-issuer finds this one by its name
+              if [ -z "$(id_of "$(api "$FINERACT/api/v1/paymenttypes")" name "Card network")" ]; then
+                api -X POST "$FINERACT/api/v1/paymenttypes" -d '{"name":"Card network","description":"Card clearing","isCashPayment":false,"position":10}' >/dev/null \
+                  && echo "payment type Card network created" || echo "payment type Card network refused"
+              fi
 
               hub=$(role "Payment hub" "Mifos payment hub connector (ph-ee-ams)" \
                 READ_INTERID CREATE_INTERID DELETE_INTERID READ_INTERQUOTE CREATE_INTERQUOTE READ_INTERREQUEST CREATE_INTERREQUEST \
@@ -173,7 +186,7 @@ spec:
               # needs no schema rights; its row permissions exist only once it does.
               # Fineract 1.16.1 requires entitySubType on an m_client datatable (Person or Entity); customers are opened as
               # legal form Person (rails-worker Fineract.open), settlement accounts as Entity.
-              if ! api "$FINERACT/api/v1/datatables/difme_payee" >/dev/null 2>&1; then
+              if ! has_table difme_payee; then
                 out=$(curl -s -w ' HTTP %{http_code}' -X POST -H "Authorization: Bearer $TOKEN" -H 'Fineract-Platform-TenantId: default' \
                   -H 'Content-Type: application/json' "$FINERACT/api/v1/datatables" -d '{"datatableName":"difme_payee","apptableName":"m_client",
               "entitySubType":"Person","multiRow":true,"columns":[
@@ -186,7 +199,7 @@ spec:
               grant "$cbank" "Customer bank" READ_difme_payee CREATE_difme_payee   # apart: they exist only with the datatable
               # ADR-038 B7: a delegated task's fee ceiling is held on the customer's own savings account before the
               # exchange funds it (holdAmount), one row per hold in difme_task_hold, settled by the facade's sweep.
-              if ! api "$FINERACT/api/v1/datatables/difme_task_hold" >/dev/null 2>&1; then
+              if ! has_table difme_task_hold; then
                 out=$(curl -s -w ' HTTP %{http_code}' -X POST -H "Authorization: Bearer $TOKEN" -H 'Fineract-Platform-TenantId: default' \
                   -H 'Content-Type: application/json' "$FINERACT/api/v1/datatables" -d '{"datatableName":"difme_task_hold","apptableName":"m_client",
               "entitySubType":"Person","multiRow":true,"columns":[

@@ -20,12 +20,13 @@ type Fineract struct {
 	BaseURL, Tenant                  string
 	TokenURL, ClientID, ClientSecret string
 	User, Password                   string
-	PaymentTypeID                    int64 // Fineract payment type for card withdrawals ("Card network")
+	PaymentTypeID                    int64 // Fineract payment type for card withdrawals; 0: found by PaymentTypeName
 	// Location is the tenant's timezone (FINERACT_TIMEZONE): Fineract dates transactions on its business date, so
 	// dating them in UTC fails around midnight in Asia/Kolkata ("date can not be before last transaction date").
 	Location *time.Location
 	HTTP     *http.Client
 	mu       sync.Mutex
+	payType  int64 // the id behind PaymentTypeName, once found
 	token    string
 	tokenExp time.Time
 }
@@ -147,12 +148,46 @@ func (f *Fineract) Release(ctx context.Context, savings, holdRef int64) error {
 	return f.call(ctx, http.MethodPost, fmt.Sprintf("savingsaccounts/%d/transactions/%d?command=releaseAmount", savings, holdRef), map[string]any{}, nil)
 }
 
+// PaymentTypeName is the payment type card withdrawals are booked under (made by deploy/platform/rails/fineract).
+const PaymentTypeName = "Card network"
+
+// paymentType is the payment type's id: Fineract refuses a savings withdrawal that names none.
+func (f *Fineract) paymentType(ctx context.Context) (int64, error) {
+	if f.PaymentTypeID > 0 {
+		return f.PaymentTypeID, nil
+	}
+	f.mu.Lock()
+	known := f.payType
+	f.mu.Unlock()
+	if known > 0 {
+		return known, nil
+	}
+	var types []struct {
+		ID   int64  `json:"id"`
+		Name string `json:"name"`
+	}
+	if err := f.call(ctx, http.MethodGet, "paymenttypes", nil, &types); err != nil {
+		return 0, fmt.Errorf("payment types: %w", err)
+	}
+	for _, t := range types {
+		if t.Name == PaymentTypeName && t.ID > 0 {
+			f.mu.Lock()
+			f.payType = t.ID
+			f.mu.Unlock()
+			return t.ID, nil
+		}
+	}
+	return 0, fmt.Errorf("payment type %q not found in Fineract", PaymentTypeName)
+}
+
 func (f *Fineract) Withdraw(ctx context.Context, savings, amountMinor int64, note string) error {
 	b := f.today()
 	b["transactionAmount"], b["note"] = money(amountMinor), note
-	if f.PaymentTypeID > 0 {
-		b["paymentTypeId"] = f.PaymentTypeID
+	pt, err := f.paymentType(ctx)
+	if err != nil {
+		return err
 	}
+	b["paymentTypeId"] = pt
 	return f.call(ctx, http.MethodPost, fmt.Sprintf("savingsaccounts/%d/transactions?command=withdrawal", savings), b, nil)
 }
 
