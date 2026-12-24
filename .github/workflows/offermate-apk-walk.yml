@@ -1,0 +1,46 @@
+# The OfferMate demo APK on an Android emulator (its x86_64 image runs arm64 apps): starts, signs in, opens a store inside
+# the app, Back, a link shared from another app (ci/offermate-apk-walk.py). The screenshots are kept with the run.
+# offermate-apk.yml calls it for the APK it built; by hand it takes the run whose APK to walk, so nothing is built again.
+name: offermate-apk-walk
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      run_id: { description: "Run of offermate-apk whose APK to walk", required: true, type: string }
+permissions: { contents: read, actions: read }
+jobs:
+  walk:
+    name: Walk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      ANDROID_AVD_HOME: ${{ github.workspace }}/avd   # avdmanager and the emulator otherwise look in different places
+    steps:
+      - uses: actions/checkout@v4
+        with: { sparse-checkout: ci }
+      - uses: actions/download-artifact@v4
+        with: { name: offermate-test-apk, path: apk, run-id: "${{ inputs.run_id || github.run_id }}", github-token: "${{ github.token }}" }
+      - name: Emulator
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules >/dev/null
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"; adb="$ANDROID_HOME/platform-tools/adb"; image="system-images;android-34;google_apis;x86_64"
+          mkdir -p "$ANDROID_AVD_HOME" shots
+          { yes 2>/dev/null || true; } | "$sdk/sdkmanager" --install "$image" emulator platform-tools >/dev/null
+          echo no | "$sdk/avdmanager" create avd -n phone -k "$image" -d pixel_6 --force
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 >shots/emulator.log 2>&1 &
+          pid=$!
+          for _ in $(seq 150); do
+            [ "$(timeout 10 "$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ] && exit 0
+            kill -0 $pid 2>/dev/null || { echo "the emulator ended"; tail -40 shots/emulator.log; exit 1; }
+            sleep 4
+          done
+          echo "the emulator did not start"; tail -40 shots/emulator.log; exit 1
+      - name: Walk through the app
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          python3 ci/offermate-apk-walk.py apk/offermate-test.apk shots
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: offermate-apk-screens, path: shots, retention-days: 14, overwrite: true }

@@ -11,7 +11,7 @@ name: offermate-apk
 on:
   push:
     branches: [main]
-    paths: ["edge/app/src-tauri/**", "edge/app/src/offermate/**", "edge/app/offermate.html", "edge/app/android/offermate/**", "edge/app/scripts/**", "edge/app/package-lock.json", "ci/offermate-apk-walk.py", "edge/core/**", "edge/Cargo.lock", ".github/workflows/offermate-apk.yml"]
+    paths: ["edge/app/src-tauri/**", "edge/app/src/offermate/**", "edge/app/offermate.html", "edge/app/android/offermate/**", "edge/app/scripts/**", "edge/app/package-lock.json", "edge/core/**", "edge/Cargo.lock", ".github/workflows/offermate-apk.yml"]
   workflow_dispatch:
     inputs:
       demo:    { description: "Demo on built-in sample data (no server, nothing real happens)", default: true, type: boolean }
@@ -21,7 +21,7 @@ on:
       terms:   { description: "Published terms and privacy policy (https)", default: "", type: string }
       grievance: { description: "Grievance officer: name and email", default: "", type: string }
       ca_b64:  { description: "Base64 of the cluster CA's public certificate (PEM); empty = none", default: "", type: string }
-permissions: { contents: read }
+permissions: { contents: read, actions: read }
 concurrency: { group: "offermate-apk-${{ github.ref }}", cancel-in-progress: true }
 jobs:
   apk:
@@ -92,31 +92,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: offermate-test-apk, path: "${{ runner.temp }}/offermate-test.apk", retention-days: 14, if-no-files-found: error }
 
-  # The demo on an Android emulator (its x86_64 image runs arm64 apps): starts, signs in, opens a store inside the app,
-  # Back, a link shared from another app. The screenshots are kept with the run.
   walk:
     name: Demo APK on an emulator
     needs: apk
     if: ${{ github.event_name == 'push' || inputs.demo }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v4
-        with: { sparse-checkout: ci }
-      - uses: actions/download-artifact@v4
-        with: { name: offermate-test-apk, path: apk }
-      - name: Emulator
-        run: |
-          set -euo pipefail
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules >/dev/null
-          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
-          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"; image="system-images;android-34;google_apis;x86_64"
-          yes | "$sdk/sdkmanager" --install "$image" emulator platform-tools >/dev/null || true
-          echo no | "$sdk/avdmanager" create avd -n phone -k "$image" -d pixel_6 --force
-          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 >emulator.log 2>&1 &
-          timeout 600 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
-      - name: Walk through the app
-        run: python3 ci/offermate-apk-walk.py apk/offermate-test.apk shots
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: offermate-apk-screens, path: "shots", retention-days: 14 }
+    uses: ./.github/workflows/offermate-apk-walk.yml
