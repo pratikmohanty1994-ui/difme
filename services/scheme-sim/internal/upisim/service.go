@@ -400,6 +400,40 @@ func (r *Rail) Decide(mandateID, id string, approve bool) (Instruction, error) {
 	return *i, nil
 }
 
+// Refund gives money of a settled instruction back to the payer: the payee's act, idempotent by its refund id. It
+// never raises what the mandate still allows.
+func (r *Rail) Refund(mandateID, id, refundID string, amount int64) (Instruction, error) {
+	if !idRe.MatchString(refundID) || amount <= 0 {
+		return Instruction{}, Invalid("refund_id: 8 to 64 of A-Z a-z 0-9 _ -; amount_minor: positive")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	m, i := r.mandates[mandateID], r.instr[mandateID+"/"+id]
+	if m == nil || i == nil {
+		return Instruction{}, ErrNotFound
+	}
+	if i.State != Settled {
+		return Instruction{}, ErrState
+	}
+	if had, ok := i.refunds[refundID]; ok {
+		if had != amount {
+			return Instruction{}, ErrConflict
+		}
+		return *i, nil
+	}
+	if amount > i.AmountMinor-i.RefundedMinor {
+		return Instruction{}, Invalid("amount_minor: more than is left of the payment")
+	}
+	if i.refunds == nil {
+		i.refunds = map[string]int64{}
+	}
+	i.refunds[refundID] = amount
+	i.RefundedMinor += amount
+	r.accounts[i.Payee] = r.balance(i.Payee) - amount
+	r.accounts[m.Owner] = r.balance(m.Owner) + amount
+	return *i, nil
+}
+
 // Revoke ends a mandate at once; held instructions are refused and a block's remainder goes back.
 func (r *Rail) Revoke(id string) (Mandate, error) {
 	r.mu.Lock()

@@ -1,0 +1,170 @@
+package commerce
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strings"
+
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/webbotauth"
+)
+
+func reply(w http.ResponseWriter, code int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func fail(w http.ResponseWriter, err error) {
+	code := 503
+	var p *Problem
+	if errors.As(err, &p) {
+		code = p.Status
+	}
+	reply(w, code, body(err))
+}
+
+func done(w http.ResponseWriter, v any, err error) {
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	reply(w, 200, v)
+}
+
+func read(w http.ResponseWriter, r *http.Request, v any) bool {
+	d := json.NewDecoder(io.LimitReader(r.Body, 4<<20))
+	d.DisallowUnknownFields()
+	if err := d.Decode(v); err != nil {
+		fail(w, problem(400, "invalid_body", "body: %v", err))
+		return false
+	}
+	return true
+}
+
+// Handler serves agents (/mcp) and sellers (/v1/seller). Origins are the web pages allowed to call /mcp from a browser.
+func (e *Engine) Handler(v *webbotauth.Verifier, origins []string) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
+		if err := e.st.db.Ping(r.Context()); err != nil {
+			fail(w, err)
+			return
+		}
+		_, _ = w.Write([]byte("ok"))
+	})
+	mux.HandleFunc("POST /mcp", func(w http.ResponseWriter, r *http.Request) {
+		if o := r.Header.Get("Origin"); o != "" && !contains(origins, o) { // DNS rebinding (MCP, transports)
+			reply(w, 403, map[string]string{"error": "origin not allowed"})
+			return
+		}
+		signed, agent, _, err := v.Verify(r)
+		if err != nil {
+			reply(w, webbotauth.StatusOf(err), map[string]string{"error": webbotauth.CodeOf(err), "message": err.Error()})
+			return
+		}
+		if !signed {
+			agent = ""
+		}
+		e.mcp(w, r, agent)
+	})
+	mux.HandleFunc("/mcp", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Allow", "POST")
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	})
+
+	seller := func(path string, h func(http.ResponseWriter, *http.Request, *Seller)) {
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+			t, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+			if !ok {
+				fail(w, problem(401, "unauthorized", "a seller's token is required"))
+				return
+			}
+			s, err := e.SellerFor(r.Context(), t)
+			if errors.Is(err, errNotFound) {
+				err = problem(401, "unauthorized", "unknown token")
+			}
+			if err != nil {
+				fail(w, err)
+				return
+			}
+			h(w, r, s)
+		})
+	}
+	of := func(s *Seller) func(Order, string) bool {
+		return func(o Order, _ string) bool { return o.Seller == s.ID }
+	}
+	seller("POST /v1/seller/feed", func(w http.ResponseWriter, r *http.Request, s *Seller) {
+		var f Feed
+		if read(w, r, &f) {
+			taken, err := e.TakeFeed(r.Context(), s.ID, f)
+			done(w, map[string]any{"seq": f.Seq, "taken": taken}, err)
+		}
+	})
+	seller("GET /v1/seller/orders", func(w http.ResponseWriter, r *http.Request, s *Seller) {
+		st := r.URL.Query().Get("state")
+		if st == "" {
+			st = Paid
+		}
+		l, err := e.SellerOrders(r.Context(), s.ID, st)
+		done(w, map[string]any{"orders": l}, err)
+	})
+	seller("POST /v1/seller/orders/{id}/dispatched", func(w http.ResponseWriter, r *http.Request, s *Seller) {
+		var b struct {
+			Tracking string `json:"tracking"`
+		}
+		if read(w, r, &b) {
+			o, err := e.Advance(r.Context(), r.PathValue("id"), Dispatched, b.Tracking, of(s))
+			done(w, o, err)
+		}
+	})
+	seller("POST /v1/seller/orders/{id}/delivered", func(w http.ResponseWriter, r *http.Request, s *Seller) {
+		o, err := e.Advance(r.Context(), r.PathValue("id"), Delivered, "", of(s))
+		done(w, o, err)
+	})
+	seller("POST /v1/seller/orders/{id}/cancel", func(w http.ResponseWriter, r *http.Request, s *Seller) {
+		o, err := e.Cancel(r.Context(), r.PathValue("id"), of(s))
+		done(w, o, err)
+	})
+	seller("POST /v1/seller/orders/{id}/refunds", func(w http.ResponseWriter, r *http.Request, s *Seller) {
+		var b struct {
+			ID     string `json:"refund_id"`
+			Amount int64  `json:"amount_minor"`
+		}
+		if read(w, r, &b) {
+			o, err := e.Refund(r.Context(), r.PathValue("id"), b.ID, b.Amount, of(s))
+			done(w, o, err)
+		}
+	})
+	seller("GET /v1/seller/balance", func(w http.ResponseWriter, r *http.Request, s *Seller) {
+		b, err := e.Balance(r.Context(), s.ID)
+		done(w, map[string]any{"balance_minor": b, "simulated": true}, err)
+	})
+	return mux
+}
+
+// Admin registers sellers: for operators, on a port of its own that no route leads to.
+func (e *Engine) Admin() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("PUT /internal/sellers/{id}", func(w http.ResponseWriter, r *http.Request) {
+		var b struct {
+			Name   string `json:"name"`
+			FeeBps int64  `json:"fee_bps"`
+		}
+		if read(w, r, &b) {
+			t, err := e.Onboard(r.Context(), Seller{ID: r.PathValue("id"), Name: b.Name, FeeBps: b.FeeBps})
+			done(w, map[string]string{"seller_id": r.PathValue("id"), "token": t}, err)
+		}
+	})
+	return mux
+}
+
+func contains(l []string, s string) bool {
+	for _, x := range l {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}

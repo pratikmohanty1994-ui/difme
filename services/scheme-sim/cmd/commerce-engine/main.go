@@ -1,0 +1,85 @@
+// commerce-engine is the agentic commerce engine (ADR-043, internal/commerce): many sellers, one basket, one customer
+// approval, an MCP server for agents, card payments through Hyperswitch.
+//
+//	DATABASE_URL             PostgreSQL protocol (tables are created at start)
+//	HYPERSWITCH_URL          default http://hyperswitch.acquirer.svc:8080
+//	HYPERSWITCH_ADMIN_KEY    makes sellers' merchant accounts and this process's API keys
+//	ACQUIRER_API_KEY         the connector credential at the acquirer; HYPERSWITCH_CONNECTOR its connector_name
+//	A2A_RAIL_URL             the account-to-account rail (upi-sim, simulated); "" offers cards only
+//	HSM_URL                  security module whose key ace-address seals delivery addresses
+//	AGENT_KEY_DIRECTORY      the registered agents' public keys
+//	MCP_ORIGINS              web origins allowed to call /mcp from a browser, comma separated
+//	HTTP_LISTEN, ADMIN_LISTEN  defaults :8080 and :8081 (operators; no route leads there)
+package main
+
+import (
+	"context"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/acs"
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/commerce"
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/webbotauth"
+)
+
+func env(k, d string) string {
+	if v := os.Getenv(k); v != "" {
+		return v
+	}
+	return d
+}
+
+func must(k string) string {
+	v := os.Getenv(k)
+	if v == "" {
+		log.Fatalf("commerce-engine: %s is required", k)
+	}
+	return v
+}
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	c := &http.Client{Timeout: 30 * time.Second}
+	cfg := commerce.Config{DatabaseURL: must("DATABASE_URL"), Sealer: acs.HSMSealer{URL: must("HSM_URL"), Key: "ace-address"},
+		PSP: &commerce.Hyperswitch{URL: env("HYPERSWITCH_URL", "http://hyperswitch.acquirer.svc:8080"), AdminKey: must("HYPERSWITCH_ADMIN_KEY"),
+			AcquirerKey: must("ACQUIRER_API_KEY"), Connector: must("HYPERSWITCH_CONNECTOR"), HTTP: c}}
+	if u := os.Getenv("A2A_RAIL_URL"); u != "" {
+		cfg.Rail = &commerce.A2A{URL: u, HTTP: c}
+	}
+	e, err := commerce.New(ctx, cfg)
+	if err != nil {
+		log.Fatalf("commerce-engine: %v", err)
+	}
+	defer e.Close()
+	go func() {
+		for t := time.NewTicker(15 * time.Second); ; {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				e.Sweep(ctx)
+			}
+		}
+	}()
+	dir := &webbotauth.Directory{URL: env("AGENT_KEY_DIRECTORY", "http://scheme-sim.card-network.svc:8080/.well-known/http-message-signatures-directory"), HTTP: c}
+	pub := &http.Server{Addr: env("HTTP_LISTEN", ":8080"), Handler: e.Handler(&webbotauth.Verifier{Keys: dir.Key}, strings.FieldsFunc(os.Getenv("MCP_ORIGINS"), func(r rune) bool { return r == ',' })), ReadHeaderTimeout: 5 * time.Second}
+	adm := &http.Server{Addr: env("ADMIN_LISTEN", ":8081"), Handler: e.Admin(), ReadHeaderTimeout: 5 * time.Second}
+	for _, s := range []*http.Server{pub, adm} {
+		go func() {
+			if err := s.ListenAndServe(); err != http.ErrServerClosed {
+				log.Fatalf("commerce-engine: %v", err)
+			}
+		}()
+	}
+	log.Printf("commerce-engine: listening on %s", pub.Addr)
+	<-ctx.Done()
+	end, cancel := context.WithTimeout(context.Background(), 40*time.Second) // a basket being placed gets to its end
+	defer cancel()
+	_, _ = pub.Shutdown(end), adm.Shutdown(end)
+}

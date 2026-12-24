@@ -99,6 +99,22 @@ func (r *Rail) Handler() http.Handler {
 		code := map[string]int{Settled: http.StatusCreated, Held: http.StatusAccepted, Refused: http.StatusUnprocessableEntity}[out.State]
 		reply(w, code, out)
 	})
+	mux.HandleFunc("POST /a2a/v1/mandates/{id}/instructions/{iid}/refunds", func(w http.ResponseWriter, q *http.Request) {
+		var b struct {
+			RefundID    string `json:"refund_id"`
+			AmountMinor int64  `json:"amount_minor"`
+		}
+		if json.NewDecoder(io.LimitReader(q.Body, 1<<12)).Decode(&b) != nil {
+			problem(w, Invalid("refund_id and amount_minor"))
+			return
+		}
+		i, err := r.Refund(q.PathValue("id"), q.PathValue("iid"), b.RefundID, b.AmountMinor)
+		if err != nil {
+			problem(w, err)
+			return
+		}
+		reply(w, http.StatusOK, i)
+	})
 	mux.HandleFunc("POST /a2a/v1/mandates/{id}/instructions/{iid}/decision", func(w http.ResponseWriter, q *http.Request) {
 		var d struct {
 			Approve *bool `json:"approve"`

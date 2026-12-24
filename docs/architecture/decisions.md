@@ -2940,3 +2940,48 @@ run).
 - Android: the app trusts only a CA given to the build (`DIFME_OFFERMATE_CA_PEM`); the platform verifier needs its Java
   side wired, which is not done; hardware-backed keys (StrongBox/KeyMint) behind the core's TEE trait are open; release
   signing is the owner's.
+
+## ADR-043 — Agentic commerce engine on Hyperswitch: one integration, many sellers, one approval (owner 2026-12-24)
+
+**Context.** The owner asked for an agentic commerce engine on our own Hyperswitch, after what Indian payment
+aggregators published in 2026. Their public pages agree on the shape: a seller integrates once, its catalogue, price
+and stock become reachable for shopping agents, an agent builds one basket across brands, and the customer approves the
+payment on their own device. None of those pages says how one payment is divided among sellers. ADR-030 already gives us
+the agent's credentials, `shop` one merchant's agent checkout, and ADR-040 the customer-approved account-to-account
+payment. What is missing is the layer between many sellers and many agents.
+
+**Decision.** `commerce-engine` (Go, `services/scheme-sim/cmd/commerce-engine`, `internal/commerce`; state in
+PostgreSQL protocol).
+1. **Sellers.** An operator registers a seller once. The engine makes the seller's own Hyperswitch merchant account and
+   card connector, so the seller stays merchant of record. The seller pushes a numbered catalogue feed (full or delta)
+   and works its orders over the same API. Product text is data from a third party: bounded, stripped of control
+   characters, and labelled so for agents.
+2. **Agents** use an MCP server (Streamable HTTP, JSON-RPC 2.0, no session): `catalog_search`, `product_get`,
+   `basket_quote`, `basket_place`, `order_status`, `order_cancel`. Reading the catalogue is open; everything else needs a
+   request signed by a registered agent (RFC 9421, Web Bot Auth), and an agent sees only its own baskets.
+3. **One basket, one approval.** A quote fixes prices and reserves stock for 15 minutes. Then either:
+   - **Card:** the customer approves one agent-PSP mandate that names every seller of the basket; the agent presents one
+     single-use network credential per seller. The card schemes do not allow one transaction for several merchants
+     (ADR-030), so there is **one Hyperswitch payment per seller**, authorised together and captured together: all
+     sellers are authorised or every authorisation is voided.
+   - **Account to account (simulated rail):** one payment for the whole basket, to a payee made for that basket alone.
+     The payee is new to the customer's intent, so ADR-040 holds it for their confirmation. The engine checks payee,
+     amount, currency and state with the rail, takes a payment once, and divides it in a ledger whose entries always sum
+     to zero: to each seller its part less the fee.
+4. **Failure.** Payment and refund ids are chosen before the PSP is asked. The basket's state is the commit point
+   (`PLACING → CAPTURING`, or `PLACING → VOIDING`); a sweep finishes what a crash interrupted. An answer that never came
+   counts as unknown, not as a decline: the payment is looked up, and voided if it exists.
+5. **What it never does.** It does not approve, ask for or store a PIN, passcode or card number; credentials pass
+   through and are not logged. The delivery address is sealed by the security module and given only to the seller of a
+   paid order.
+
+**Rejected.** One card payment split by the processor: against the scheme rule above, and Hyperswitch supports split
+payments only through some third-party processors. The engine as merchant of record: it would make DIFME the seller.
+
+**Checked 2026-12-24** (local, PostgreSQL 16, race detector): 11 tests against the real Hyperswitch client with a fake PSP
+and the real rail simulator: all or none, lost answers, a crash at each side of the commit point, late authorisations,
+parallel quotes and placements, exact fee return, and 40 random histories that must end with nothing held and a ledger
+that sums to zero. Not yet run against a live Hyperswitch or on a cluster.
+
+**Open.** Assistants that cannot sign requests (they use OAuth): their sign-in would be ADR-040's authorization server.
+WebMCP on sellers' pages. Bill payments. Payout of ledger balances to sellers.

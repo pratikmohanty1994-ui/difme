@@ -7,6 +7,13 @@ permissions: { contents: read }
 jobs:
   test:
     runs-on: ubuntu-24.04
+    services:   # the commerce engine's tests (ADR-043)
+      postgres:
+        image: postgres:16-alpine
+        env: { POSTGRES_USER: ace, POSTGRES_PASSWORD: ace }
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U ace" --health-interval 3s --health-retries 20
+    env: { ACE_TEST_DB: "postgres://ace:ace@127.0.0.1:5432/ace" }
     defaults: { run: { working-directory: services/scheme-sim } }
     steps:
       - uses: actions/checkout@v4

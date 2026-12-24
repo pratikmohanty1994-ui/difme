@@ -91,19 +91,21 @@ type Mandate struct {
 
 // Instruction is one payment an agent asks for under a mandate.
 type Instruction struct {
-	ID          string     `json:"instruction_id"`
-	MandateID   string     `json:"mandate_id"`
-	AmountMinor int64      `json:"amount_minor"`
-	Payee       string     `json:"payee"`
-	Category    string     `json:"category"`
-	Agent       string     `json:"agent"`
-	Device      string     `json:"device,omitempty"`
-	State       string     `json:"state"`
-	Outcome     string     `json:"outcome,omitempty"` // STEP_UP_REQUIRED while HELD
-	Limit       string     `json:"limit,omitempty"`   // the limit that refused it
-	At          time.Time  `json:"at"`
-	HoldUntil   *time.Time `json:"hold_until,omitempty"`
-	Simulated   bool       `json:"simulated"`
+	ID            string           `json:"instruction_id"`
+	MandateID     string           `json:"mandate_id"`
+	AmountMinor   int64            `json:"amount_minor"`
+	Payee         string           `json:"payee"`
+	Category      string           `json:"category"`
+	Agent         string           `json:"agent"`
+	Device        string           `json:"device,omitempty"`
+	State         string           `json:"state"`
+	Outcome       string           `json:"outcome,omitempty"` // STEP_UP_REQUIRED while HELD
+	Limit         string           `json:"limit,omitempty"`   // the limit that refused it
+	At            time.Time        `json:"at"`
+	HoldUntil     *time.Time       `json:"hold_until,omitempty"`
+	RefundedMinor int64            `json:"refunded_minor,omitempty"`
+	refunds       map[string]int64 // refund id -> amount
+	Simulated     bool             `json:"simulated"`
 }
 
 // Headroom is what an agent may still spend now, so it can plan without being refused.

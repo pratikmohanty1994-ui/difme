@@ -345,3 +345,27 @@ func TestModesDecideWhoConfirms(t *testing.T) {
 		}
 	}
 }
+
+func TestRefundsOnceAndNeverMoreThanWasPaid(t *testing.T) {
+	r, _ := rail(clear)
+	m := recurring()
+	must(t, r, m)
+	if _, err := r.Instruct(context.Background(), Instruction{ID: "pay-0001", MandateID: m.ID, AmountMinor: 100, Payee: m.Payee, Category: m.Category, Agent: m.Agent}); err != nil {
+		t.Fatal(err)
+	}
+	before := r.balance(m.Owner)
+	for range 2 {
+		if i, err := r.Refund(m.ID, "pay-0001", "refund-01", 60); err != nil || i.RefundedMinor != 60 {
+			t.Fatalf("%+v %v", i, err)
+		}
+	}
+	if _, err := r.Refund(m.ID, "pay-0001", "refund-01", 61); !errors.Is(err, ErrConflict) {
+		t.Errorf("the same id for another amount: %v", err)
+	}
+	if _, err := r.Refund(m.ID, "pay-0001", "refund-02", 41); err == nil {
+		t.Error("more than was paid")
+	}
+	if got := r.balance(m.Owner) - before; got != 60 {
+		t.Errorf("payer got %d back", got)
+	}
+}

@@ -1,0 +1,145 @@
+openapi: 3.1.0
+info:
+  title: DIFME agentic commerce engine
+  version: 0.1.0
+  description: >-
+    Many sellers, one basket, one customer approval (ADR-043). Agents use the MCP endpoint; the tools and their schemas
+    are what `tools/list` answers. Sellers push a catalogue feed and work their orders. Amounts are minor units.
+  contact: { name: DIFME, url: "https://github.com/pratikmohanty1994-ui/difme" }
+  license: { name: Apache-2.0, identifier: Apache-2.0 }
+servers: [{ url: "http://commerce.difme.local", description: Development cluster }]
+tags:
+  - { name: agents, description: Shopping agents over MCP }
+  - { name: sellers, description: Sellers' catalogue and orders }
+security: [{ sellerToken: [] }]
+paths:
+  /mcp:
+    post:
+      operationId: mcp
+      tags: [agents]
+      summary: One JSON-RPC message of the Model Context Protocol
+      description: >-
+        Streamable HTTP without session or stream. `catalog_search` and `product_get` are open; every other tool needs
+        the request signed by a registered agent (RFC 9421, Web Bot Auth), body included.
+      security: [{}]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/JsonRpc" } } } }
+      responses:
+        "200": { description: The JSON-RPC answer, content: { application/json: { schema: { type: object, required: [jsonrpc, id] } } } }
+        "202": { description: A notification was taken }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+  /v1/seller/feed:
+    post:
+      operationId: feed
+      tags: [sellers]
+      summary: Push products, prices and stock
+      description: Feeds are numbered; a number already seen is taken as the repeat it is, a lower one is refused. A full feed withdraws what it leaves out.
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/Feed" } } } }
+      responses:
+        "200": { description: Taken, content: { application/json: { schema: { type: object, required: [seq, taken], properties: { seq: { type: integer }, taken: { type: integer } } } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /v1/seller/orders:
+    get:
+      operationId: orders
+      tags: [sellers]
+      summary: The seller's orders in a state
+      description: The delivery address is included until the order is delivered or cancelled.
+      parameters:
+        - { name: state, in: query, schema: { type: string, enum: [PAID, DISPATCHED, DELIVERED, CANCELLED], default: PAID } }
+      responses:
+        "200": { description: Orders, content: { application/json: { schema: { type: object, required: [orders], properties: { orders: { type: array, items: { $ref: "#/components/schemas/Order" } } } } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+  /v1/seller/orders/{id}/dispatched:
+    parameters: [{ $ref: "#/components/parameters/OrderId" }]
+    post:
+      operationId: dispatched
+      tags: [sellers]
+      summary: The order left the seller
+      description: Repeating it changes nothing.
+      requestBody: { required: true, content: { application/json: { schema: { type: object, additionalProperties: false, properties: { tracking: { type: string } } } } } }
+      responses: &order
+        "200": { description: The order, content: { application/json: { schema: { $ref: "#/components/schemas/Order" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+  /v1/seller/orders/{id}/delivered:
+    parameters: [{ $ref: "#/components/parameters/OrderId" }]
+    post: { operationId: delivered, tags: [sellers], summary: The order arrived, description: Only after it was dispatched., responses: *order }
+  /v1/seller/orders/{id}/cancel:
+    parameters: [{ $ref: "#/components/parameters/OrderId" }]
+    post: { operationId: cancel, tags: [sellers], summary: Cancel before dispatch, description: The money goes back the way it came., responses: *order }
+  /v1/seller/orders/{id}/refunds:
+    parameters: [{ $ref: "#/components/parameters/OrderId" }]
+    post:
+      operationId: refund
+      tags: [sellers]
+      summary: Give back a part or all of an order
+      description: The refund id makes it safe to repeat. The fee of the part given back is returned to the seller.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [refund_id, amount_minor]
+              properties: { refund_id: { type: string }, amount_minor: { type: integer, minimum: 1 } }
+      responses: *order
+  /v1/seller/balance:
+    get:
+      operationId: balance
+      tags: [sellers]
+      summary: What account payments left for the seller, less fees
+      description: Card sales are settled by the seller's own acquirer account and are not here.
+      responses:
+        "200": { description: The balance, content: { application/json: { schema: { type: object, required: [balance_minor, simulated], properties: { balance_minor: { type: integer }, simulated: { const: true } } } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+components:
+  securitySchemes:
+    sellerToken: { type: http, scheme: bearer, description: Given once when the seller is registered; stored as a hash }
+  parameters:
+    OrderId: { name: id, in: path, required: true, schema: { type: string } }
+  responses:
+    Problem: { description: Refused, content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } } }
+  schemas:
+    Problem: { type: object, required: [error, message], properties: { error: { type: string }, message: { type: string } } }
+    JsonRpc:
+      type: object
+      required: [jsonrpc, method]
+      properties: { jsonrpc: { const: "2.0" }, id: { type: [string, integer] }, method: { type: string }, params: { type: object } }
+    Product:
+      type: object
+      additionalProperties: false
+      required: [sku, title, category, price_minor, currency, stock]
+      properties:
+        sku: { type: string }
+        title: { type: string }
+        description: { type: string }
+        category: { type: string }
+        price_minor: { type: integer, minimum: 1 }
+        currency: { type: string, pattern: "^[A-Z]{3}$" }
+        stock: { type: integer, minimum: 0 }
+    Feed:
+      type: object
+      additionalProperties: false
+      required: [seq, products]
+      properties:
+        seq: { type: integer, minimum: 1 }
+        full: { type: boolean }
+        products: { type: array, items: { $ref: "#/components/schemas/Product" } }
+    Order:
+      type: object
+      required: [order_id, seller_id, state, amount_minor]
+      properties:
+        order_id: { type: string }
+        seller_id: { type: string }
+        state: { type: string }
+        amount_minor: { type: integer }
+        refunded_minor: { type: integer }
+        ship_to: { type: object }
