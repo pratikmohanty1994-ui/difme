@@ -148,7 +148,8 @@ def show_projectors():
 def projectors_connected(timeout):
     """One connected projector writes every row, so ask each: a member whose projector can't connect is a spare that isn't."""
     def connected(pod):
-        text = kubectl("-n", NS, "logs", pod, "-c", "projector", "--tail=200", check=False) or ""
+        text = kubectl("-n", NS, "logs", pod, "-c", "projector", "--tail=-1", check=False) or ""
+        # the whole log: a session outlives an election without a new line, so its line may be far back
         said = [x for x in text.splitlines() if "close projector: cluster " in x]
         return bool(said) and " open, leader member " in said[-1]
     waiting = list(PODS)
