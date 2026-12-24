@@ -31,7 +31,7 @@ copied-in system reuses DIFME's own database, cache, broker and secrets store is
 
 | Technology | Licence | Used for | Where |
 |---|---|---|---|
-| Tauri 2 | MIT / Apache-2.0 | Bank app, standalone wallet and OfferMate shell (desktop and Android) | `edge/app/src-tauri/` |
+| Tauri 2 | MIT / Apache-2.0 | Bank app, standalone wallet and OfferMate shell (desktop, Android and iPhone) | `edge/app/src-tauri/` |
 | Vue 3, Vite, Vitest, vue-tsc | MIT | Bank app, wallet and OfferMate UI, unit tests, type checks | `edge/app/` |
 | Wasmtime | Apache-2.0 with LLVM exception | WASI components on the edge, sandbox in the verifier | `edge/`, `services/verifier/` |
 | automerge | MIT | Offline CRDT state on the device | `edge/core/` |

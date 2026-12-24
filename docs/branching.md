@@ -40,6 +40,7 @@ Pull requests run `verify` and the component workflows whose paths the pull requ
 - `images` builds the groups changed since each group's last green build and publishes them to
   `ghcr.io/<owner>/difme-*:0.1.0`. It can also be started by hand for chosen groups.
 - `offermate-apk` builds a test-signed Android package; the signing key is made in the run and thrown away.
+- `offermate-ios` builds the iPhone app unsigned, also on `claude/**` branches, and walks through the demo on a simulator.
 - `bulk-benchmark` runs when the Flink jobs change.
 
 **By hand**

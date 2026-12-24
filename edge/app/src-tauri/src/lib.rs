@@ -701,7 +701,11 @@ async fn attestation(core: State<'_, Core>) -> Result<AttestationStatus, String>
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // the page's side of the iPhone shell (ios/offermate/OfferMateShell.swift), there before the page's own script
+    #[cfg(target_os = "ios")]
+    let builder = builder.plugin(tauri::plugin::Builder::<tauri::Wry>::new("offermate-shell").js_init_script(include_str!("../../ios/offermate/shim.js").to_string()).build());
+    builder
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
         .setup(|app| {

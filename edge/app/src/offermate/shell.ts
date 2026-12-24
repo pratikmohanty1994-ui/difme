@@ -1,4 +1,4 @@
-// The Android shell around the app (edge/app/android/offermate/MainActivity.kt). It adds what a web view cannot do by
+// The phone's shell around the app (Android: edge/app/android/offermate/MainActivity.kt; iPhone: edge/app/ios/offermate). It adds what a web view cannot do by
 // itself: Back, the size of the system bars, stores opened inside the app, and links shared from other apps.
 // Everything that comes back from a store's page is data the shopper confirms, never an instruction.
 import { goBack } from "./layers";
@@ -23,7 +23,7 @@ interface NativeShell {
   buyAt(url: string, name: string, hosts: string, order: string): void;
   /** Text another app shared with this one, once. */
   takeShared(): string;
-  /** "top,bottom" in CSS pixels. */
+  /** "top,bottom" in CSS pixels; empty where the page's own env(safe-area-inset-*) say it (iPhone). */
   insets(): string;
 }
 
@@ -93,7 +93,10 @@ export function connectShell(on: ShellEvents): void {
   };
   w.offermateShared = shared;
   if (!w.OfferMateShell) return;
-  const [top, bottom] = w.OfferMateShell.insets().split(",").map(Number);
-  inset(top, bottom);
+  const said = w.OfferMateShell.insets();
+  if (said) {
+    const [top, bottom] = said.split(",").map(Number);
+    inset(top, bottom);
+  }
   shared();
 }

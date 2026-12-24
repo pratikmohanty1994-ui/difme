@@ -28,11 +28,16 @@ base64 = "0.22"
 aes-gcm = "0.10"
 rsa = { version = "0.9", features = ["sha2"] }
 
+# iOS lets no app make code at run time: there the rules run in Wasmtime's interpreter (rules.rs)
+[target.'cfg(target_os = "ios")'.dependencies]
+wasmtime = { version = "51", default-features = false, features = ["pulley"] }
+
 [build-dependencies]
 prost-build = "0.14"
 protoc-bin-vendored = "3"
 
 [dev-dependencies]
+wasmtime = { version = "51", default-features = false, features = ["pulley"] } # the iOS way, tested here too
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "time", "sync"] }
 # The real services, used unchanged: the attestation verifier appraises the TEE's EATs, the hub carries sync.
 difme-attestation-verifier = { path = "../../services/attestation" }

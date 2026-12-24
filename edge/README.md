@@ -41,3 +41,6 @@ Standalone wallet on Android (ADR-039; not built here):
   Tauri's barcode-scanner plugin (mobile only) wired to the same `OFFER` check in `src/wallet/links.ts`.
 - Keys: the holder key and the store's sealing key belong in StrongBox/KeyMint behind the core's `Tee` trait, as for the
   bank app; the software key store is for development only.
+
+OfferMate on iPhone: the workflow `offermate-ios` shows the steps (macOS with Xcode only). To put it on a phone, set your
+own team (`APPLE_DEVELOPMENT_TEAM`) and leave out `--no-sign`.

@@ -1,0 +1,98 @@
+# OfferMate for iPhone (ADR-042): the Tauri edge shell with the OfferMate window, as offermate-apk.yml builds it for
+# Android. The Xcode project is generated in the run (`tauri ios init`). Two results, neither signed: the app for an iPhone
+# simulator, which a UI test then walks through, and an .ipa for a device. Apple lets no unsigned app onto a phone: the
+# owner signs the .ipa, or builds with their own team, with a certificate in their own custody, never in this repo.
+name: offermate-ios
+on:
+  push:
+    branches: [main, "claude/**"]   # work branches too: nothing here can be built on Linux
+    paths: ["edge/app/src-tauri/**", "edge/app/src/offermate/**", "edge/app/offermate.html", "edge/app/ios/**", "edge/app/android/offermate/*.js", "edge/app/scripts/offermate-ios.mjs", "edge/app/package-lock.json", "edge/core/**", "edge/Cargo.lock", ".github/workflows/offermate-ios.yml"]
+  workflow_dispatch:
+    inputs:
+      demo:    { description: "Demo on built-in sample data (no server, nothing real happens)", default: true, type: boolean }
+      api:     { description: "OfferMate API (https)", default: "https://offermate-api.difme.local", type: string }
+      idp:     { description: "Sign-in realm (https)", default: "https://id.difme.local/realms/offermate", type: string }
+      consent: { description: "Agent PSP consent origin (https)", default: "https://agent-psp.difme.local", type: string }
+      terms:   { description: "Published terms and privacy policy (https)", default: "", type: string }
+      grievance: { description: "Grievance officer: name and email", default: "", type: string }
+permissions: { contents: read }
+concurrency: { group: "offermate-ios-${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  app:
+    name: iPhone app (${{ matrix.for }})
+    runs-on: macos-15
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { for: simulator, target: aarch64-sim, triple: aarch64-apple-ios-sim }
+          - { for: device, target: aarch64, triple: aarch64-apple-ios }
+    defaults: { run: { working-directory: edge/app } }
+    env:
+      DEMO_CONFIG: ${{ (github.event_name == 'push' || inputs.demo) && '--config src-tauri/tauri.offermate-demo.conf.json' || '' }}
+      VITE_OFFERMATE: ${{ (github.event_name == 'push' || inputs.demo) && 'demo' || '' }}
+      DIFME_OFFERMATE_API: ${{ inputs.api || 'https://offermate-api.difme.local' }}
+      DIFME_OFFERMATE_IDP: ${{ inputs.idp || 'https://id.difme.local/realms/offermate' }}
+      DIFME_CONSENT_ORIGIN: ${{ inputs.consent || 'https://agent-psp.difme.local' }}
+      VITE_OFFERMATE_TERMS_URL: ${{ inputs.terms }}
+      VITE_OFFERMATE_GRIEVANCE: ${{ inputs.grievance }}
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: npm, cache-dependency-path: edge/app/package-lock.json }
+      - name: Inputs are https
+        run: |
+          for v in "$DIFME_OFFERMATE_API" "$DIFME_OFFERMATE_IDP" "$DIFME_CONSENT_ORIGIN"; do
+            [[ "$v" =~ ^https://[a-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._/-]*)?$ ]] || { echo "not an https URL: $v"; exit 1; }
+          done
+      - run: npm ci
+      - run: npm run -s offers:offermate
+      - name: iPhone project
+        run: |
+          rustup target add ${{ matrix.triple }}
+          npx tauri ios init --ci --skip-targets-install --config src-tauri/tauri.offermate.conf.json $DEMO_CONFIG
+          npm run -s ios:offermate   # our store pages, page readers, icon and settings
+      - name: Build
+        run: npx tauri ios build --ci --no-sign --target ${{ matrix.target }} --config src-tauri/tauri.offermate.conf.json $DEMO_CONFIG
+      - name: What was built
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/offermate"; mkdir -p "$out"
+          find src-tauri/gen/apple/build -maxdepth 3 \( -name '*.ipa' -o -name '*.app' \) -print
+          if [ "${{ matrix.for }}" = device ]; then
+            ipa=$(find src-tauri/gen/apple/build -name '*.ipa' | head -1); [ -n "$ipa" ] || { echo "no .ipa"; exit 1; }
+            cp "$ipa" "$out/offermate-unsigned.ipa"
+            unzip -q "$ipa" -d "$RUNNER_TEMP/ipa"; app=$(find "$RUNNER_TEMP/ipa/Payload" -maxdepth 1 -name '*.app')
+          else
+            app=$(find src-tauri/gen/apple/build -maxdepth 3 -name '*.app' | head -1); [ -n "$app" ] || { echo "no .app"; exit 1; }
+            ditto -c -k --keepParent "$app" "$out/offermate-simulator.app.zip"
+          fi
+          plutil -p "$app/Info.plist" | grep -E 'CFBundleIdentifier|MinimumOSVersion|CFBundleURLSchemes|com\.kaveq|UserInterfaceStyle'
+          plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw "$app/Info.plist"   # sign-in comes back through it
+          (cd "$out" && shasum -a 256 *)
+      - uses: actions/upload-artifact@v4
+        with: { name: "offermate-ios-${{ matrix.for }}", path: "${{ runner.temp }}/offermate", retention-days: 14, if-no-files-found: error }
+      - name: Walk through the demo on an iPhone simulator
+        if: ${{ matrix.for == 'simulator' && (github.event_name == 'push' || inputs.demo) }}
+        run: |
+          set -euo pipefail
+          phone=$(xcrun simctl list devices available -j | python3 -c "
+          import json, sys
+          d = json.load(sys.stdin)['devices']
+          phones = [(r, x) for r, xs in d.items() if '.iOS-' in r for x in xs if x['name'].startswith('iPhone')]
+          print(max(phones, key=lambda p: [int(n) for n in p[0].rsplit('iOS-', 1)[1].split('-')])[1]['udid'])")
+          xcrun simctl boot "$phone" || true
+          xcrun simctl bootstatus "$phone" -b
+          ditto -x -k "$RUNNER_TEMP/offermate/offermate-simulator.app.zip" "$RUNNER_TEMP/sim"
+          xcrun simctl install "$phone" "$RUNNER_TEMP"/sim/*.app
+          cd ios/walk && xcodegen generate
+          ok=0; xcodebuild test -project Walk.xcodeproj -scheme Walk -destination "id=$phone" -resultBundlePath "$RUNNER_TEMP/walk.xcresult" | tail -120 || ok=$?
+          mkdir -p "$RUNNER_TEMP/screens"
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/walk.xcresult" --output-path "$RUNNER_TEMP/screens" || true
+          find ~/Library/Logs/DiagnosticReports -name '*.ips' -mmin -20 -exec cp {} "$RUNNER_TEMP/screens" \; 2>/dev/null || true
+          exit $ok
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() && matrix.for == 'simulator' }}
+        with: { name: offermate-ios-screens, path: "${{ runner.temp }}/screens", retention-days: 14, if-no-files-found: ignore, overwrite: true }

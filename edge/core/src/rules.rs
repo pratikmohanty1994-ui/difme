@@ -67,9 +67,18 @@ impl RuleEngine {
 
     /// Loads a rule component after checking it against its pinned Blake3 digest.
     pub fn load(wasm: &[u8], pinned_b3: &str) -> Result<Self, Error> {
+        Self::load_on(wasm, pinned_b3, cfg!(target_os = "ios"))
+    }
+
+    /// `interpret`: as bytecode for Wasmtime's interpreter instead of machine code, where the system lets no app make code
+    /// at run time (iOS). Same component, same digest, same sandbox and fuel.
+    fn load_on(wasm: &[u8], pinned_b3: &str, interpret: bool) -> Result<Self, Error> {
         integrity::verify_pinned(wasm, pinned_b3)?;
         let mut config = Config::new();
         config.wasm_component_model(true).consume_fuel(true);
+        if interpret {
+            config.target("pulley64").map_err(rule_err)?;
+        }
         let engine = Engine::new(&config).map_err(rule_err)?;
         let component = Component::from_binary(&engine, wasm).map_err(rule_err)?;
         let mut linker: Linker<Host> = Linker::new(&engine);
@@ -126,4 +135,21 @@ impl RuleEngine {
 
 fn rule_err(e: impl std::fmt::Display) -> Error {
     Error::Rule(format!("{e:#}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What runs on an iPhone decides as what runs everywhere else.
+    #[test]
+    fn the_interpreter_decides_the_same() {
+        let on = |interpret| RuleEngine::load_on(OFFLINE_LIMIT_WASM, OFFLINE_LIMIT_B3.trim(), interpret).unwrap();
+        let (compiled, interpreted) = (on(false), on(true));
+        assert_eq!((compiled.description(), compiled.sha256()), (interpreted.description(), interpreted.sha256()));
+        for (amount_minor, currency, offline_spent, rights_available) in [(1_000, "INR", 0, 50_000), (60_000, "INR", 0, 50_000), (1_000, "USD", 0, 50_000), (1_000, "INR", 10_000_000, 50_000_000), (0, "INR", 0, 1)] {
+            let input = RuleInput { amount_minor, currency: currency.into(), offline_spent, rights_available };
+            assert_eq!(compiled.check(&input).unwrap(), interpreted.check(&input).unwrap(), "{amount_minor} {currency}");
+        }
+    }
 }

@@ -3108,6 +3108,10 @@ request, so an agent that asks each time is not agentic. This is ADR-027's open 
    covers it; otherwise it waits for their approval. Each price says what it is made of and why it was picked.
 10. **The Android shell** (`edge/app/android/offermate`, put into the generated project by `scripts/offermate-android.mjs`)
    adds Back, the system bars, links shared from other apps, and stores opened inside the app (ADR-045, decision 6).
+    **The iPhone shell** (2026-12-24, `edge/app/ios/offermate`, `scripts/offermate-ios.mjs`, workflow `offermate-ios`) opens
+    stores inside the app the same way and runs the same `reader.js` and `otp.js`, apart from the store page's own scripts.
+    iOS lets no app make machine code at run time, so the offline rules run in Wasmtime's interpreter there; a test holds
+    both ways to the same decisions. Not on iPhone yet: receiving a link from another app's share sheet (paste it instead).
 11. **A return refunds when the store confirms, not when the shopper asks** (2026-12-24; before, asking was enough to be
    refunded). Asking inside the return window (`POST /v1/exchange/auctions/{id}/returns`) moves no money; the partner's
    pay-out and yield wait. The refund runs on the store's credit note, signed with its registered key, for exactly the
@@ -3191,14 +3195,14 @@ request, so an agent that asks each time is not agentic. This is ADR-027's open 
     stock" (91) costs nothing. The address goes to nobody but the partner who started, and only while they buy. When they
     enter the store's order number the shopper's hold is captured into escrow; the partner is paid out of it after the proof
     of delivery and the dispute window, never on their word.
-    On Android the store opens inside the app under a line that says exactly what to pay. On a bank's page (`.bank.in`, and
+    On the phone the store opens inside the app under a line that says exactly what to pay. On a bank's page (`.bank.in`, and
     the hosts the build adds with `DIFME_OFFERMATE_OTP_HOSTS`) `otp.js` compares the amount shown with the order's and warns
     when it differs, marks the code field so that the keyboard offers the code that arrived, and once the partner has filled
     in a complete code for the right amount it presses the page's confirm button, one time per order. The code is not
     returned to the app, sent or kept, the app has no permission to read messages, and a page it does not understand (a
     challenge in another site's frame, split boxes, no amount) is left to the partner.
     *Limits.* A partner's word on "the store changed it" is not checked. Stores whose rules refuse in-app pages open in the
-    browser, without this help. Nothing here has run against a real bank's page, and the Android part has not been tried on a device.
+    browser, without this help. Nothing here has run against a real bank's page, and this part has not been tried on a real phone.
 
 What public reports on shopping agents say, and what follows here:
 
@@ -3235,6 +3239,8 @@ What public reports on shopping agents say, and what follows here:
 - Android: the app trusts only a CA given to the build (`DIFME_OFFERMATE_CA_PEM`); the platform verifier needs its Java
   side wired, which is not done; hardware-backed keys (StrongBox/KeyMint) behind the core's TEE trait are open; release
   signing is the owner's.
+- iPhone: keys in the Secure Enclave are open in the same way. CI's builds are unsigned: one runs on Apple's simulator only,
+  and the `.ipa` needs the owner's Apple Developer certificate and profile before any iPhone installs it.
 
 ## ADR-043 — Agentic commerce engine on Hyperswitch: one integration, many sellers, one approval (owner 2026-12-24)
 

@@ -1,0 +1,20 @@
+# The walk through the OfferMate demo on an iPhone simulator (Tests/Walk.swift), an Xcode project made by xcodegen.
+name: Walk
+options: { deploymentTarget: { iOS: "16.0" } }
+settings: { base: { SWIFT_VERSION: "5.0", CODE_SIGNING_ALLOWED: "NO", GENERATE_INFOPLIST_FILE: "YES" } }
+targets:
+  Host:       # Xcode wants a UI test to have an app; the walk opens the installed demo instead
+    type: application
+    platform: iOS
+    sources: [Host]
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: com.kaveq.offermate.walk.host } }
+  Walk:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Tests]
+    dependencies: [{ target: Host }]
+    settings: { base: { PRODUCT_BUNDLE_IDENTIFIER: com.kaveq.offermate.walk } }
+schemes:
+  Walk:
+    build: { targets: { Host: all, Walk: all } }
+    test: { targets: [Walk] }
