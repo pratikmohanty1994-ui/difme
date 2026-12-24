@@ -42,8 +42,10 @@ pull() {
     if docker exec "$node" crictl pull "$img" >/dev/null 2>&1; then echo "  ✓ $img"; return 0; fi
     sleep $(( 2 ** attempt ))
   done
+  # an image of ours that cannot be pulled was never built: say so now, not after a 90-minute run (rule-d05, run 12)
+  case "$img" in ghcr.io/pratikmohanty1994-ui/*) echo "  ✗ $img: not in the registry, build it first (images.yml)"; return 1 ;; esac
   echo "  ✗ $img (will be pulled by kubelet)"; return 0
 }
 export -f pull
-xargs -a "$tmp/images.txt" -P "$PARALLEL" -I{} bash -c 'pull "$@"' _ {} "$NODE"
+xargs -a "$tmp/images.txt" -P "$PARALLEL" -I{} bash -c 'pull "$@"' _ {} "$NODE" || { rm -rf "$tmp"; exit 1; }
 rm -rf "$tmp"
