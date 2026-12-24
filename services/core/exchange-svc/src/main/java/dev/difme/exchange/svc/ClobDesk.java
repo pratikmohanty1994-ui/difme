@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.LongSupplier;
 
 /**
  * The exchange's side of the CLOB (ADR-018): partners' standing offers and buyers' intents into each pack's
@@ -20,6 +21,10 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>Every client of the cluster gets every event; this instance acts only on its own orders. A fill of its intent
  * becomes an award ({@link Fills#filled}), executed like an auction's; an intent that does not fill (immediate-or-cancel,
  * or cancelled) ends with no match. An event may repeat after a CatchUp: an order already finished is not acted on twice.
+ *
+ * <p>The cluster's ingress can take an order that then never reaches the log (its leader failed, or every member restarted
+ * and this client hadn't noticed yet). The book answers every order it has, so one it said nothing about by the deadline is
+ * {@code LOST} ({@link LostOpens}, as for auctions): an intent ends with no match, and the buyer may ask again.
  */
 public final class ClobDesk {
     /** Into the exchange: a filled or unfilled intent of this instance. */
@@ -27,6 +32,13 @@ public final class ClobDesk {
         void filled(String pack, long intentId, long offerId, int partnerNode, Long mandateId, int priceBps, long amountMinor);
 
         void unfilled(String pack, long intentId, String reason);
+    }
+
+    /** The clustered engine's book, as far as this class needs it; false is back pressure. */
+    interface Engine {
+        boolean place(long orderId, int side, int owner, int priceBps, long quantityMinor, long maxTicketMinor, boolean immediateOrCancel);
+
+        boolean cancel(long orderId);
     }
 
     /** One of this instance's orders as the book last reported it. */
@@ -40,15 +52,21 @@ public final class ClobDesk {
     private final Fills fills;
     private final int orders, maxBps;
     private final Map<String, OrderBook> local = new ConcurrentHashMap<>();
-    private final Map<String, ClusterIntake> remote = new ConcurrentHashMap<>();
+    private final Map<String, Engine> remote = new ConcurrentHashMap<>();
     private final Map<String, Handler> handlers = new ConcurrentHashMap<>();
     private final Map<Long, Order> mine = new ConcurrentHashMap<>();
     /** Offers are journaled: they rest in the clustered engine across this instance's restart, and their fills must
      *  still name the mandate that pays (an offer known only in memory filled after a restart with no mandate). */
     private volatile java.util.function.Consumer<Order> journal = o -> { };
 
-    ClobDesk(Fills fills, int orders, int maxBps) {
+    private final LostOpens unanswered;      // orders sent to the clustered engine
+    private final LongSupplier clock;
+
+    /** {@code lostAfterMs}: how long the clustered engine may take to say something about an order. */
+    ClobDesk(Fills fills, int orders, int maxBps, long lostAfterMs, LongSupplier clock) {
         this.fills = fills;
+        this.unanswered = new LostOpens(lostAfterMs);
+        this.clock = clock;
         this.orders = orders;
         this.maxBps = maxBps;
     }
@@ -78,8 +96,41 @@ public final class ClobDesk {
     }
 
     void clustered(String pack, ClusterIntake intake) {
-        remote.put(pack, intake);
+        clustered(pack, new Engine() {
+            @Override
+            public boolean place(long orderId, int side, int owner, int priceBps, long quantityMinor, long maxTicketMinor, boolean immediateOrCancel) {
+                return intake.place(orderId, side, owner, priceBps, quantityMinor, maxTicketMinor, immediateOrCancel);
+            }
+
+            @Override
+            public boolean cancel(long orderId) {
+                return intake.cancelOrder(orderId);
+            }
+        });
+    }
+
+    void clustered(String pack, Engine engine) {
+        remote.put(pack, engine);
         handlers.put(pack, new Handler(pack));
+        // sent before a restart of this instance: the CatchUp at start brings the engine's answer, if it has the order
+        for (Order o : mine.values()) if (o.pack().equals(pack) && pending(o)) unanswered.track(o.orderId(), clock.getAsLong());
+    }
+
+    /**
+     * Ends the orders the clustered engine never answered; returns how many. On the thread that applies its events, so an
+     * order's loss and its real outcome are never applied at once. The cancel is for one that reaches the book after all.
+     */
+    int endLost(long nowMs) {
+        int[] ended = {0};
+        unanswered.due(nowMs, id -> {
+            Order o = mine.get(id);
+            if (o == null || !pending(o)) return;
+            put(o.with(0, "LOST"));
+            remote.get(o.pack()).cancel(id);
+            if ("INTENT".equals(o.side())) fills.unfilled(o.pack(), id, "LOST");
+            ended[0]++;
+        });
+        return ended[0];
     }
 
     boolean knows(String pack) { return handlers.containsKey(pack); }
@@ -94,7 +145,9 @@ public final class ClobDesk {
             synchronized (b) { b.offer(orderId, node, priceBps, capacityMinor, maxTicketMinor, h); }
             return true;
         }
+        unanswered.track(orderId, clock.getAsLong());
         if (remote.get(pack).place(orderId, OrderBook.OFFER, node, priceBps, capacityMinor, maxTicketMinor, false)) return true;
+        unanswered.forget(orderId);
         put(mine.get(orderId).with(0, "NOT_PLACED"));          // journaled as finished, so a restart doesn't revive it
         return false;
     }
@@ -109,7 +162,9 @@ public final class ClobDesk {
             synchronized (b) { b.intent(orderId, 0, maxPriceBps, amountMinor, immediateOrCancel, h); }
             return true;
         }
+        unanswered.track(orderId, clock.getAsLong());
         if (remote.get(pack).place(orderId, OrderBook.INTENT, 0, maxPriceBps, amountMinor, 0, immediateOrCancel)) return true;
+        unanswered.forget(orderId);
         mine.remove(orderId);
         return false;
     }
@@ -123,7 +178,7 @@ public final class ClobDesk {
             synchronized (b) { b.cancel(orderId, handlers.get(pack)); }
             return true;
         }
-        return remote.get(pack).cancelOrder(orderId);
+        return remote.get(pack).cancel(orderId);
     }
 
     Order order(long orderId) { return mine.get(orderId); }
@@ -169,6 +224,7 @@ public final class ClobDesk {
                      long quantityMinor, long remainingMinor, int reason) {
         Handler h = handlers.get(pack);
         if (h == null) return;
+        unanswered.forget(orderId);
         switch (kind) {
             case 0 -> h.onFill(orderId, owner, counterOrderId, counterOwner, priceBps, quantityMinor, remainingMinor);
             case 1 -> h.onRested(orderId, (byte) side, priceBps, quantityMinor);
@@ -179,7 +235,11 @@ public final class ClobDesk {
     }
 
     private static boolean live(Order o) {
-        return "PENDING".equals(o.state()) || "RESTING".equals(o.state());
+        return pending(o) || "RESTING".equals(o.state());
+    }
+
+    private static boolean pending(Order o) {
+        return "PENDING".equals(o.state());
     }
 
     /** Applies the book's outcomes to this instance's orders; idempotent for a repeated event. */

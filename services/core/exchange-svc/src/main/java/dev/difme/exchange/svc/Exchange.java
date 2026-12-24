@@ -499,7 +499,7 @@ public class Exchange {
             public void unfilled(String pack, long intentId, String reason) {
                 onBookUnfilled(pack, intentId, reason);
             }
-        }, clobOrders, clobMaxBps);
+        }, clobOrders, clobMaxBps, clusterLostAfterMs, System::currentTimeMillis);
         if (store.enabled()) {
             try {
                 long maxOrder = 0;
@@ -660,6 +660,11 @@ public class Exchange {
                     if (now >= nextSweep) {
                         nextSweep = now + 1_000;
                         closeLost(now);
+                        int orders = clob.endLost(now);
+                        if (orders > 0) {
+                            LOG.warnf("%d book orders lost by the matching cluster (no answer in %d ms): ended", orders, clusterLostAfterMs);
+                            metrics.counter("difme_exchange_book_orders_lost_total").increment(orders);
+                        }
                     }
                     return work;
                 }

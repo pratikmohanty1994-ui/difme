@@ -352,6 +352,10 @@ Source documents: DIFME PRD/FRD v1.0 and DiscountAI E2E Architecture v4.1. The f
     in-process transports the book lives in exchange-svc; with the cluster transport in the clustered engine.
   - Not done: in-process resting orders are not in the StateStore (lost on restart; the cluster keeps them in its
     snapshot); over the cluster `GET /book` shows only the instance's own orders.
+  - Lost orders (2026-12-24, found by the cluster check): an order sent on a session that had just died with all three
+    members never reached the log and stayed `PENDING`. The book answers every order it has, so one without an answer after
+    `difme.exchange.cluster.lost-after-ms` (60 s, as for auctions) now ends as `LOST`: an intent is no match and the buyer
+    may ask again; a cancel follows it in case it arrives late.
 
 ## ADR-019 — Temporal persists on the shared platform Postgres (owner-approved 2026-11-18)
 - **Why:** Temporal's visibility schema creates multi-column GIN indexes. YugabyteDB's `ybgin` doesn't support them (found live), and Temporal doesn't officially support YugabyteDB.

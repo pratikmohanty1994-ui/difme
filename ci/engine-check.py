@@ -157,8 +157,9 @@ def resting_offer(mid):
     return oid
 
 
-def fills(offer, mid, timeout):
-    """A buyer's intent into the book, retried while the exchange sheds; it must be filled by `offer` at 600 bps."""
+def fills(offer, mid, timeout, lost_after_s):
+    """A buyer's intent into the book, retried while the exchange sheds; it must be filled by `offer` at 600 bps. One the
+    engine never got (sent on a session that died with its members) must end as LOST, and the buyer asks again."""
     def place():
         status, out = call("POST", "/fr01-buy/book/intents", INTENT)
         if status == 503 or status == 0:
@@ -166,9 +167,13 @@ def fills(offer, mid, timeout):
         if status // 100 != 2:
             raise Failed(f"book intent: HTTP {status} {json.dumps(out)[:300]}")
         return out["orderId"]
-    intent = until("book intent accepted", place, timeout, every=1)
-    state = until(f"intent {intent} done", lambda: (lambda s: s if s not in ("PENDING", "RESTING") else None)(
-        ok("GET", f"/fr01-buy/book/orders/{intent}").get("state")), 60, every=0.2)
+    for attempt in range(3):
+        intent = until("book intent accepted", place, timeout, every=1)
+        state = until(f"intent {intent} done", lambda: (lambda s: s if s not in ("PENDING", "RESTING") else None)(
+            ok("GET", f"/fr01-buy/book/orders/{intent}").get("state")), lost_after_s + 15, every=0.2)
+        if state != "LOST":
+            break
+        print(f"  intent {intent}: lost with the old session and ended after {lost_after_s} s; asking again")
     if state != "FILLED":
         raise Failed(f"intent {intent} is {state}, want FILLED by offer {offer}")
     award = ok("GET", f"/auctions/{intent}").get("award") or {}
@@ -195,7 +200,7 @@ def step_retention(interval_min):
     print(f"  retention: ok ({', '.join(purged)} purged the log before its second-newest snapshot)")
 
 
-def step_book(leader):
+def step_book(leader, lost_after_s):
     mid = offer = None
     try:
         mid = standing_mandate("book")
@@ -204,7 +209,7 @@ def step_book(leader):
         stop(leader)
         new = until("a new leader", lambda: new_leader(leader), 120, every=1)
         elected = time.time() - t0
-        intent = fills(offer, mid, 120)
+        intent = fills(offer, mid, 120, lost_after_s)
         print(f"  order book: ok (leader {leader} stopped, {new} leads after {elected:.1f} s; resting offer {offer} "
               f"filled intent {intent})")
     finally:
@@ -271,7 +276,7 @@ def step_auctions(lost_after_s, resume_bound_s):
           f"{gap:.1f} s)")
 
 
-def step_snapshot(interval_min):
+def step_snapshot(interval_min, lost_after_s):
     until("three members up with one leader", one_leader, 300, every=2)
     mid = offer = None
     try:
@@ -293,7 +298,7 @@ def step_snapshot(interval_min):
         starts = {p: (start.findall(logs(p)) or ["?"])[-1] for p in PODS}
         if not any(v == "a snapshot" for v in starts.values()):
             raise Failed(f"snapshot: no member started from a snapshot: {starts}")
-        intent = fills(offer, mid, 180)
+        intent = fills(offer, mid, 180, lost_after_s)
         s1 = sessions()
         print(f"  snapshot: ok (members restarted from {sorted(set(starts.values()))}; exchange-svc sessions "
               f"{s0} -> {s1}; resting offer {offer} filled intent {intent})")
@@ -327,9 +332,9 @@ def main():
             leader = run(step_membership)
             run(step_retention, a.snapshot_minutes)
             if leader:
-                run(step_book, leader)
+                run(step_book, leader, a.lost_after)
             run(step_auctions, a.lost_after, a.resume_bound)
-            run(step_snapshot, a.snapshot_minutes)
+            run(step_snapshot, a.snapshot_minutes, a.lost_after)
     finally:
         pf.terminate()
     for pod in PODS:
