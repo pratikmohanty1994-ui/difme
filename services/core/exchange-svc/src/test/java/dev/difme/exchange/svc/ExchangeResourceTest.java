@@ -325,6 +325,10 @@ class ExchangeResourceTest {
         }
         exchange.rails().checkout.limit(42, 1);            // the winner's card can't cover A = 8,000,000
         given().contentType(ContentType.JSON).body("{}").post("/v1/exchange/auctions/" + id + "/execute").then().statusCode(400);
+        for (String bad : new String[] {"\"items\": []", "\"discountCodes\": [\"SAVE10\"]", "\"items\": [{\"id\": \"p1\", \"quantity\": 0}]", "\"items\": [{\"quantity\": 1}]",
+                "\"items\": [{\"url\": \"http://shop.example/p1\", \"quantity\": 1}]", "\"items\": [{\"id\": \"p1\", \"quantity\": 1}], \"discountCodes\": [\"a b\"]", "\"items\": [null]"}) {
+            given().contentType(ContentType.JSON).body("{\"merchantId\": \"m-1\", " + bad + "}").post("/v1/exchange/auctions/" + id + "/execute").then().statusCode(400);
+        }
         given().contentType(ContentType.JSON).body("{\"merchantId\": \"m-1\"}")
                 .post("/v1/exchange/auctions/" + id + "/execute").then().statusCode(200)
                 .body("fulfilled", equalTo(true))

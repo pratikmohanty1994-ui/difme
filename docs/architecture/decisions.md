@@ -3241,8 +3241,10 @@ in the demo. Where these differ from the decisions above, these apply.
       doesn't take, or a delivery charge the catalogue missed, ends the purchase unpaid.
     - **Exchange**: the intent's list price is what the store asks for the order (price after the coupon, plus delivery), so
       the card hold, the partner's payment and the shopper's price all include both. The discount in basis points is worked
-      out against that amount. The partner's agent is told the amount and the store, not yet the code: it gets the code
-      together with the order's items, once a real store is behind that route.
+      out against that amount. The partner's agent gets the items (the store's product id, or the page of a shopper's
+      link) and the code with the purchase order (`items`, `discountCodes`), since without the code the store would ask for
+      more than the order's amount. The exchange passes them on and keeps neither. Agents hosted by DIFME charge the
+      simulated store by amount and don't use them.
     - A coupon that can't be used with a card offer is shown in the comparison but not bought with: every way the agent buys
       rests on a card offer. Coupons on a shopper's own link aren't applied, as nobody has confirmed them.
 
@@ -3256,12 +3258,8 @@ the page reader (its rules tested; one store page read live from a development m
 catalogue and API. When a shopper asks in words, `offermate-svc` takes the store where the product costs least. The demo
 APK runs all of it without a server.
 
-**Open.** Coupons are applied in the demo only: a real purchase needs the code at the store's checkout (UCP's discount
-extension) or with the partner's agent, and the exchange has to carry it. Feeds from real stores need the operator's
-affiliate accounts. A product is compared only with stores
-where the shopper has opened it. A real purchase doesn't carry
-the store's delivery charge yet (the exchange's split and the own-card order hold the product's price only), and the
-backend's catalogue has none. The backend knows no categories or selected
+**Open.** Feeds from real stores need the operator's affiliate accounts. A product is compared only with stores
+where the shopper has opened it. The backend knows no categories or selected
 products, so few live offers count there (3 of the 21 read on 2026-12-24). The feed has not run on a cluster yet. Several large banks' offer pages could not be read and are missing; the store's own page
 often shows their offers. A bank can change its page, and then its offers drop out rather than being guessed. Store terms differ, so the operator should review
 `DIFME_OFFERMATE_STORES` and `DIFME_OFFERMATE_BANKS` with a lawyer; an empty value turns reading off.

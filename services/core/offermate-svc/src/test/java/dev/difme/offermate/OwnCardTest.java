@@ -88,7 +88,7 @@ class OwnCardTest {
     @Test
     void theExchangeIsAskedForTheWholeAmountTheStoreAsks() throws Exception {
         Shopper s = new Shopper();
-        s.allowance(PER_ORDER, MONTHLY);
+        String allowance = s.allowance(PER_ORDER, MONTHLY), home = s.address();
         int before = world.intents.size();
         JsonNode run = s.json(s.post("/runs", Map.of("productId", "p12")), 201), route = run.path("routes").path(0);
         assertEquals("exchange", route.path("kind").asText(), run.toString());
@@ -97,6 +97,15 @@ class OwnCardTest {
         assertEquals(1_259_800, intent.path("listMinor").asLong());
         assertTrue(intent.path("maxPriceMinor").asLong() == route.path("payAtMostMinor").asLong());
         assertEquals("APPROVE", s.json(s.get("/runs/" + run.path("id").asText()), 200).path("state").asText(), "the award is for that amount");
+
+        // the partner's agent is told what to buy and the code its price counts on, with the order
+        String at = "/runs/" + run.path("id").asText() + "/approval";
+        JsonNode draft = s.json(s.post(at + "/draft", Map.of("addressId", home)), 201);
+        String oid = s.json(s.post(at, Map.of("proof", Shopper.proof("approve", allowance, draft.path("digest").asText()))), 200).path("id").asText();
+        orders.carry(oid);
+        JsonNode sent = world.executions.get(s.json(s.get("/orders/" + oid), 200).path("auctionId").asLong());
+        assertEquals("[{\"quantity\":1,\"id\":\"p12\"}]", sent.path("items").toString());
+        assertEquals("[\"WEAR500\"]", sent.path("discountCodes").toString());
     }
 
     /** Asks for p11, takes the own-card route and approves on the phone: the order, HELD. */

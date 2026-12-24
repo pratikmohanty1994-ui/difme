@@ -94,4 +94,11 @@ class PricingTest {
                 assertEquals(b.discountMinor(), b.saveAtLeastMinor() + b.maxYieldMinor() + b.feeMinor());
             }
     }
+
+    @Test
+    void aShoppersLinkGoesWithTheOrderOnlyAsAPlainHttpsPage() {
+        assertEquals("https://www.amazon.in/%E0%A4%98/dp/B0X1", Orders.asciiPage("https://www.amazon.in/\u0918/dp/B0X1"));
+        for (String bad : new String[] {null, "http://www.amazon.in/dp/B0X1", "https://www.amazon.in/a b", "https://www.amazon.in/" + "x".repeat(2_000)})
+            org.junit.jupiter.api.Assertions.assertNull(Orders.asciiPage(bad), bad);
+    }
 }

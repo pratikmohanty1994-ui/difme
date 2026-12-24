@@ -24,8 +24,29 @@ public interface PartnerAgentPort {
         }
     }
 
-    /** One purchase for one partner (the winner, or a backup on failover). */
-    record PurchaseOrder(UUID instruction, long auctionId, long partnerId, String merchantId, long amountMinor, String currency, ShipTo shipTo) {}
+    /**
+     * What to buy, given by the buyer's agent with the address: the items as the store knows them, and the discount codes
+     * {@code amountMinor} already counts on (UCP discounts.codes). Without the codes the store would ask for more than that.
+     */
+    record Basket(List<Item> items, List<String> discountCodes) {
+        /** The store's own product id, or the product's page when only that is known. */
+        public record Item(String id, String url, int quantity) {
+            boolean valid() {
+                return quantity >= 1 && quantity <= 99 && (id != null || url != null) && (id == null || id.matches("[\\x21-\\x7e]{1,128}"))
+                        && (url == null || url.matches("https://[\\x21-\\x7e]{1,2000}"));
+            }
+        }
+
+        public boolean valid() {
+            return items != null && !items.isEmpty() && items.size() <= 20 && items.stream().allMatch(i -> i != null && i.valid())
+                    && (discountCodes == null || discountCodes.size() <= 5
+                    && discountCodes.stream().allMatch(c -> c != null && c.matches("[A-Za-z0-9_-]{1,40}")));
+        }
+    }
+
+    /** One purchase for one partner (the winner, or a backup on failover); {@code basket} is null when none was given. */
+    record PurchaseOrder(UUID instruction, long auctionId, long partnerId, String merchantId, long amountMinor, String currency, ShipTo shipTo,
+                         Basket basket) {}
 
     /** ISO 8583 field 39 style: "00" bought; anything else a decline the failover accounts for. */
     record PurchaseResult(String responseCode, String reference) {

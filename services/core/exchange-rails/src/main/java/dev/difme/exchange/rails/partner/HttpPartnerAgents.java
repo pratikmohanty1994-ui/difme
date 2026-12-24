@@ -15,7 +15,7 @@ import java.util.regex.Pattern;
  * order to {@code <url>/v1/purchases}; partners without a URL are served by the fallback (the agents inside DIFME).
  *
  * <p>Request: {@code {instruction, auctionId, partnerId, merchantId, amountMinor, currency, shipTo{recipient,
- * addressLine[], city, region, postalCode, country, phone}}} with {@code Idempotency-Key: <instruction>-<partner>}, so a
+ * addressLine[], city, region, postalCode, country, phone}, items[{id, url, quantity}], discountCodes[]}} with {@code Idempotency-Key: <instruction>-<partner>}, so a
  * retried order is not bought twice. Answer: {@code {responseCode, reference}} ("00" bought). An unreachable agent or
  * any non-2xx answer is a decline ("91", issuer or switch inoperative), which the failover passes to the next partner.
  */
@@ -62,6 +62,18 @@ public final class HttpPartnerAgents implements PartnerAgentPort {
             for (int i = 0; s.addressLine() != null && i < s.addressLine().size(); i++) b.append(i > 0 ? "," : "").append(q(s.addressLine().get(i)));
             b.append("],\"city\":").append(q(s.city())).append(",\"region\":").append(q(s.region())).append(",\"postalCode\":").append(q(s.postalCode()))
                     .append(",\"country\":").append(q(s.country())).append(",\"phone\":").append(q(s.phone())).append('}');
+        }
+        Basket k = o.basket();
+        if (k != null) {
+            b.append(",\"items\":[");
+            for (int i = 0; i < k.items().size(); i++) {
+                Basket.Item it = k.items().get(i);
+                b.append(i > 0 ? "," : "").append("{\"id\":").append(q(it.id())).append(",\"url\":").append(q(it.url())).append(",\"quantity\":")
+                        .append(it.quantity()).append('}');
+            }
+            b.append("],\"discountCodes\":[");
+            for (int i = 0; k.discountCodes() != null && i < k.discountCodes().size(); i++) b.append(i > 0 ? "," : "").append(q(k.discountCodes().get(i)));
+            b.append(']');
         }
         return b.append('}').toString();
     }

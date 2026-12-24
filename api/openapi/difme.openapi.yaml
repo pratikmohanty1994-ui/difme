@@ -992,6 +992,25 @@ components:
             expYear: { type: string, pattern: "^20[0-9]{2}$" }
             cryptogram: { type: string, minLength: 4, maxLength: 128 }
             eci: { type: string, pattern: "^[0-9]{2}$" }
+        items:
+          type: array
+          description: What the partner's agent buys; needed when discountCodes are given
+          minItems: 1
+          maxItems: 20
+          items:
+            type: object
+            description: The store's own product id, or the product's page when only that is known
+            required: [quantity]
+            anyOf: [{ required: [id] }, { required: [url] }]
+            properties:
+              id: { type: string, pattern: "^[!-~]{1,128}$" }
+              url: { type: string, pattern: "^https://[!-~]{1,2000}$" }
+              quantity: { type: integer, minimum: 1, maximum: 99 }
+        discountCodes:
+          type: array
+          description: The store's codes the price already counts on
+          maxItems: 5
+          items: { type: string, pattern: "^[A-Za-z0-9_-]{1,40}$" }
     Execution:
       type: object
       properties:

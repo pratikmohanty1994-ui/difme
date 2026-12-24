@@ -105,8 +105,9 @@ public final class Orders {
         o.createdAtMs = x.now();
         event(o, "HELD", proof != null ? "You approved it on your phone." : "Inside the budget you approved, so your agent went ahead.");
         Work w = new Work(r.id, d.allowanceId, o.id, jws, proof == null ? null : proof.eventJws(), proof == null ? null : proof.deviceEat(), p.addressId(), p.cardRef(), r.product.store(),
-                o.split.bMinor(), false, own ? d.productId : null,
-                standingCardMandate, null, standingCardMandate != null, own ? referrals.attribution(sub, o.id, r.product) : null, null);
+                o.split.bMinor(), false, d.productId,
+                standingCardMandate, null, standingCardMandate != null, own ? referrals.attribution(sub, o.id, r.product) : null, null,
+                d.productId == null ? asciiPage(r.product.url()) : null);
         try {
             x.store().insertOrder(sub, o.id, x.json(o), w.write(), o.state, x.now());
         } catch (RuntimeException e) {
@@ -573,6 +574,16 @@ public final class Orders {
         }
     }
 
+    /** A shopper's link as an order carries it, or null when it isn't usable there (the partner's agent then has the name only). */
+    static String asciiPage(String url) {
+        try {
+            String u = url == null ? null : new URI(url).toASCIIString();
+            return u == null || !u.startsWith("https://") || u.length() > 2_000 ? null : u;
+        } catch (URISyntaxException e) {
+            return null;
+        }
+    }
+
     static boolean consentPage(String url) {
         return page(url, "/consent/mandate/");
     }
@@ -620,6 +631,12 @@ public final class Orders {
         ObjectNode ship = body.putObject("shipTo").put("recipient", to.name());
         ship.putArray("addressLine").add(to.line());
         ship.put("city", to.city()).put("postalCode", to.pincode()).put("country", "IN").put("phone", "+91" + to.phone());
+        if (w.productId() != null || w.productUrl() != null) {  // and the code its price counts on, or the store asks for more
+            ObjectNode item = body.putArray("items").addObject().put("quantity", 1);
+            if (w.productId() != null) item.put("id", w.productId());
+            else item.put("url", w.productUrl());
+            if (o.product.coupon() != null) body.putArray("discountCodes").add(o.product.coupon().code());
+        }
         if (w.cardMandateId() != null) {                        // held on the card whose holder approved the budget, or this purchase
             JsonNode c;
             try {

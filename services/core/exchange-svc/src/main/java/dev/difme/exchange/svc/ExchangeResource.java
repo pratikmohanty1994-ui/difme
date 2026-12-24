@@ -587,9 +587,15 @@ public class ExchangeResource {
     /**
      * shipTo: the shopper's delivery address, passed only to the partner's agent that buys (optional for now).
      * buyerCard: the credential the shopper's agent brings for the card hold; without it the hold is on the buyer's card
-     * the rails are set up with.
+     * the rails are set up with. items, discountCodes: what the partner's agent buys, and the store's codes its price counts on.
      */
-    public record Execute(String merchantId, dev.difme.exchange.rails.partner.PartnerAgentPort.ShipTo shipTo, BuyerCard buyerCard) {}
+    public record Execute(String merchantId, dev.difme.exchange.rails.partner.PartnerAgentPort.ShipTo shipTo, BuyerCard buyerCard,
+                          java.util.List<dev.difme.exchange.rails.partner.PartnerAgentPort.Basket.Item> items, java.util.List<String> discountCodes) {
+        /** Null when the buyer's agent named no items. */
+        dev.difme.exchange.rails.partner.PartnerAgentPort.Basket basket() {
+            return items == null && discountCodes == null ? null : new dev.difme.exchange.rails.partner.PartnerAgentPort.Basket(items, discountCodes);
+        }
+    }
 
     /**
      * A single-use network credential (a network token, never a card number, and its one-time cryptogram) that the
@@ -835,7 +841,10 @@ public class ExchangeResource {
         if (req.buyerCard() != null && !req.buyerCard().valid()) {
             return Response.status(400).entity(Map.of("error", "buyerCard needs a network token, expMonth, expYear and its cryptogram")).build();
         }
-        Exchange.Execution e = exchange.execute(auctionId, req.merchantId(), req.shipTo(), req.buyerCard() == null ? null : req.buyerCard().ref());
+        if (req.basket() != null && !req.basket().valid()) {
+            return Response.status(400).entity(Map.of("error", "items need the store's id or an https url and a quantity; at most 5 discount codes")).build();
+        }
+        Exchange.Execution e = exchange.execute(auctionId, req.merchantId(), req.shipTo(), req.buyerCard() == null ? null : req.buyerCard().ref(), req.basket());
         if (e != null) return Response.ok(e).build();
         return exchange.isOpen(auctionId) || exchange.result(auctionId) != null
                 ? Response.status(409).entity(Map.of("error", "auction has no award yet")).build()

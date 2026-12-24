@@ -33,16 +33,19 @@ class HttpPartnerAgentsTest {
             var ship = new PartnerAgentPort.ShipTo("A \"Shopper\"", List.of("12 MG Road", "Flat 4"), "Bengaluru", "KA", "560001", "IN", null);
             assertTrue(ship.valid());
             UUID ins = new UUID(42, 0);
-            var r = agents.buy(new PartnerAgentPort.PurchaseOrder(ins, 42, 7, "HYPERSWITCH", 16000, "INR", ship), 0);
+            var basket = new PartnerAgentPort.Basket(List.of(new PartnerAgentPort.Basket.Item("p11", null, 1)), List.of("WEAR500"));
+            assertTrue(basket.valid());
+            var r = agents.buy(new PartnerAgentPort.PurchaseOrder(ins, 42, 7, "HYPERSWITCH", 16000, "INR", ship, basket), 0);
             assertTrue(r.bought());
             assertEquals("ord_1", r.reference());
             assertEquals(ins + "-7", key.get());
             assertTrue(body.get().contains("\"recipient\":\"A \\\"Shopper\\\"\""), body.get());
             assertTrue(body.get().contains("\"addressLine\":[\"12 MG Road\",\"Flat 4\"]") && body.get().contains("\"postalCode\":\"560001\""), body.get());
+            assertTrue(body.get().endsWith(",\"items\":[{\"id\":\"p11\",\"url\":null,\"quantity\":1}],\"discountCodes\":[\"WEAR500\"]}"), body.get());
             assertNull(inside.get());
 
             // a partner without its own agent: the agents inside DIFME
-            assertEquals("inside", agents.buy(new PartnerAgentPort.PurchaseOrder(ins, 42, 8, "HYPERSWITCH", 16000, "INR", ship), 0).reference());
+            assertEquals("inside", agents.buy(new PartnerAgentPort.PurchaseOrder(ins, 42, 8, "HYPERSWITCH", 16000, "INR", ship, null), 0).reference());
             assertEquals(8, inside.get().partnerId());
         } finally {
             srv.stop(0);
@@ -50,7 +53,7 @@ class HttpPartnerAgentsTest {
         // an agent that does not answer: a decline the failover passes on
         HttpPartnerAgents gone = new HttpPartnerAgents((o, now) -> fail("not inside"));
         gone.register(7, URI.create("http://127.0.0.1:1"));
-        assertEquals("91", gone.buy(new PartnerAgentPort.PurchaseOrder(new UUID(1, 0), 1, 7, "M", 100, "INR", null), 0).responseCode());
+        assertEquals("91", gone.buy(new PartnerAgentPort.PurchaseOrder(new UUID(1, 0), 1, 7, "M", 100, "INR", null, null), 0).responseCode());
         assertThrows(IllegalArgumentException.class, () -> gone.register(9, URI.create("ftp://x")));
         assertFalse(new PartnerAgentPort.ShipTo("x", List.of("y"), "z", null, "1", "India", null).valid());
     }

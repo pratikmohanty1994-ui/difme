@@ -1537,10 +1537,10 @@ public class Exchange {
         LOG.infof("partner %d: buying agent %s", partnerId, url == null ? "inside DIFME" : url);
     }
 
-    public Execution execute(long auctionId, String merchantId) { return execute(auctionId, merchantId, null, null); }
+    public Execution execute(long auctionId, String merchantId) { return execute(auctionId, merchantId, null, null, null); }
 
     public Execution execute(long auctionId, String merchantId, dev.difme.exchange.rails.partner.PartnerAgentPort.ShipTo shipTo) {
-        return execute(auctionId, merchantId, shipTo, null);
+        return execute(auctionId, merchantId, shipTo, null, null);
     }
 
     /**
@@ -1548,10 +1548,12 @@ public class Exchange {
      * The winning partner's agent (then each backup, on failover) gets the purchase order with the shopper's address,
      * which the buyer's agent gives here; OME keeps it only for the call (not in the execution record or the evidence).
      * buyerCardRef: the credential the buyer's agent brings for the hold (ADR-042: the budget's card mandate), kept no
-     * longer than the address; null: the buyer's card the rails are set up with.
+     * longer than the address; null: the buyer's card the rails are set up with. basket: the items and the discount codes
+     * the price counts on, for the partner's agent, kept as briefly.
      */
-    public Execution execute(long auctionId, String merchantId, dev.difme.exchange.rails.partner.PartnerAgentPort.ShipTo shipTo, String buyerCardRef) {
-        Execution e = executeOnce(auctionId, merchantId, shipTo, buyerCardRef);
+    public Execution execute(long auctionId, String merchantId, dev.difme.exchange.rails.partner.PartnerAgentPort.ShipTo shipTo, String buyerCardRef,
+                             dev.difme.exchange.rails.partner.PartnerAgentPort.Basket basket) {
+        Execution e = executeOnce(auctionId, merchantId, shipTo, buyerCardRef, basket);
         // A sale: the merchant presented the partner's card with the approval, so the buyer's card is presented now too
         if (e != null && e.fulfilled() && rails.cardCheckout().presentsWithAuthorisation()
                 && rails.cardHolds.get(cardHoldId(auctionId)).authorised()) {
@@ -1566,7 +1568,8 @@ public class Exchange {
         return e;
     }
 
-    private Execution executeOnce(long auctionId, String merchantId, dev.difme.exchange.rails.partner.PartnerAgentPort.ShipTo shipTo, String buyerCardRef) {
+    private Execution executeOnce(long auctionId, String merchantId, dev.difme.exchange.rails.partner.PartnerAgentPort.ShipTo shipTo, String buyerCardRef,
+                             dev.difme.exchange.rails.partner.PartnerAgentPort.Basket basket) {
         Result r = results.get(auctionId);
         if (r == null || r.award() == null) return null;
         synchronized (executions) {
@@ -1602,7 +1605,7 @@ public class Exchange {
                     .map(t -> new Failover.Candidate(t.nodeRef(), r.award().collateralMinor())).toList();
             Failover.Result f = Failover.run(ranked, s.a(),
                     new Failover.SlashingBps(settings(r.pack()).slashIso51Bps(), settings(r.pack()).slashOtherBps()), partner -> partnerAgents.buy(
-                            new dev.difme.exchange.rails.partner.PartnerAgentPort.PurchaseOrder(instruction, auctionId, partner, merchantId, s.a(), "INR", shipTo), now)
+                            new dev.difme.exchange.rails.partner.PartnerAgentPort.PurchaseOrder(instruction, auctionId, partner, merchantId, s.a(), "INR", shipTo, basket), now)
                             .responseCode());
             for (Failover.Attempt at : f.attempts()) {
                 if (at.slashMinor() > 0) {        // a decline the partner answers for (FR-15) is a failed task (FR-16)
