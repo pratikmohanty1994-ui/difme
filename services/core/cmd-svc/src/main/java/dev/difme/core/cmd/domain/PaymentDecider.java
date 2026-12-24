@@ -21,10 +21,10 @@ public final class PaymentDecider {
         if (cmd.debitAccountId().equals(cmd.creditAccountId())) {
             return new PaymentRejected(ctx.newId(1), paymentId, ctx.now(), "debit and credit account must differ");
         }
-        if (cmd.attested() && cmd.edgeFraudScore() != null && cmd.edgeFraudScore() > EDGE_SOFT_BLOCK) {
+        if (cmd.edge() != null && cmd.edge().score() > EDGE_SOFT_BLOCK) {
             return new PaymentRejected(ctx.newId(1), paymentId, ctx.now(), "edge fraud score above threshold");
         }
         return new PaymentInitiated(ctx.newId(1), paymentId, ctx.now(), cmd.idempotencyKey(), cmd.debitAccountId(),
-                cmd.creditAccountId(), cmd.amount(), cmd.channel(), cmd.edgeFraudScore(), cmd.targetBank());
+                cmd.creditAccountId(), cmd.amount(), cmd.channel(), cmd.edge() == null ? null : cmd.edge().score(), cmd.targetBank());
     }
 }

@@ -60,7 +60,7 @@ fn the_verifier_rejects_what_it_should() {
     t[mid] ^= 1;
     assert_eq!(v.verify(&req(t, &n, rule.sha256()), NOW).failed_checks, vec!["signature"]);
 
-    // A self-chosen nonce (what the device uses while the hub cannot relay challenges) fails freshness only.
+    // A self-chosen nonce (what the device uses when the verifier is down) fails freshness only.
     let intent = PaymentIntent::new("w1", "dev-emu-2", "shop", 1_000, "INR");
     let self_nonce = difme_edge_core::integrity::unhex(&intent.digest_hex()).unwrap();
     let t = tee::attest(&tee, &Evidence { nonce: &self_nonce, rule_sha256: rule.sha256(), intent_b3: Some(&intent.digest_hex()) }).unwrap();

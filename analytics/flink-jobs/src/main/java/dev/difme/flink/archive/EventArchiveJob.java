@@ -37,7 +37,7 @@ public final class EventArchiveJob {
             CREATE TABLE IF NOT EXISTS lake.events.fraud_alerts (
               payment_id STRING, layer STRING, action STRING, score DOUBLE, rule STRING, archived_at TIMESTAMP(3))
             """);
-        // Edge fraud scores per device (EdgeFraudScore, edge.telemetry.v1): the source of the Feast device_geo features.
+        // Edge fraud scores per device (EdgeFraudScore, edge-scores.events.v1): the source of the Feast device_geo features.
         // score is the on-device fraud probability (0..1, higher = riskier), as in PaymentInitiated.edgeFraudScore.
         t.executeSql("""
             CREATE TABLE IF NOT EXISTS lake.events.edge_scores (
@@ -49,6 +49,12 @@ public final class EventArchiveJob {
             CREATE TABLE IF NOT EXISTS lake.events.task_events (
               event_id STRING, task_id STRING, from_state STRING, to_state STRING, buyer STRING, provider STRING,
               paid_minor BIGINT, slashed_minor BIGINT, receipt_id STRING, hook_veto STRING, event_timestamp TIMESTAMP(3))
+            """);
+
+        // Audit trails kept verbatim: mandates registered, signed and killed (ADR-034), account-opening steps (ADR-035).
+        t.executeSql("""
+            CREATE TABLE IF NOT EXISTS lake.events.audit_events (
+              event_id STRING, topic STRING, subject_id STRING, type STRING, event_timestamp TIMESTAMP(3), payload STRING)
             """);
 
         t.executeSql("""
@@ -67,7 +73,7 @@ public final class EventArchiveJob {
 
         t.executeSql("""
             CREATE TEMPORARY TABLE edge_src (deviceId STRING, paymentId STRING, score DOUBLE, modelVersion STRING, attested BOOLEAN)
-            WITH ('connector' = 'kafka', 'topic' = 'edge.telemetry.v1', 'properties.bootstrap.servers' = '%s',
+            WITH ('connector' = 'kafka', 'topic' = 'edge-scores.events.v1', 'properties.bootstrap.servers' = '%s',
                   'properties.group.id' = 'event-archive-edge', 'scan.startup.mode' = 'group-offsets',
                   'properties.auto.offset.reset' = 'earliest', 'value.format' = 'json',
                   'value.json.ignore-parse-errors' = 'true')
@@ -78,6 +84,14 @@ public final class EventArchiveJob {
               payload STRING, headers MAP<STRING, BYTES> METADATA FROM 'headers')
             WITH ('connector' = 'kafka', 'topic' = 'tasks.events.v1', 'properties.bootstrap.servers' = '%s',
                   'properties.group.id' = 'event-archive-tasks', 'scan.startup.mode' = 'group-offsets',
+                  'properties.auto.offset.reset' = 'earliest', 'value.format' = 'raw')
+            """.formatted(bootstrap));
+
+        t.executeSql("""
+            CREATE TEMPORARY TABLE audit_src (
+              payload STRING, headers MAP<STRING, BYTES> METADATA FROM 'headers', topic STRING METADATA VIRTUAL)
+            WITH ('connector' = 'kafka', 'topic' = 'mandates.status.v1;kyc.stepup.v1', 'properties.bootstrap.servers' = '%s',
+                  'properties.group.id' = 'event-archive-audit', 'scan.startup.mode' = 'group-offsets',
                   'properties.auto.offset.reset' = 'earliest', 'value.format' = 'raw')
             """.formatted(bootstrap));
 
@@ -105,6 +119,14 @@ public final class EventArchiveJob {
                    JSON_VALUE(payload, '$.receipt_id'), JSON_VALUE(payload, '$.hook_veto'),
                    TO_TIMESTAMP(REGEXP_REPLACE(REPLACE(CAST(headers['ce_time'] AS STRING), 'T', ' '), 'Z$', ''))
             FROM tasks_src
+            """);
+        set.addInsertSql("""
+            INSERT INTO lake.events.audit_events
+            SELECT CAST(headers['ce_id'] AS STRING), topic,
+                   COALESCE(JSON_VALUE(payload, '$.mandate_id'), JSON_VALUE(payload, '$.application_id')),
+                   CAST(headers['ce_type'] AS STRING),
+                   TO_TIMESTAMP(REGEXP_REPLACE(REPLACE(CAST(headers['ce_time'] AS STRING), 'T', ' '), 'Z$', '')), payload
+            FROM audit_src
             """);
         set.execute();
     }

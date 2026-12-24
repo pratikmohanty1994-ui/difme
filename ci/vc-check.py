@@ -283,7 +283,7 @@ class Device:
 
     def eat(self, nonce):
         protected = cbor({1: -7})  # alg ES256
-        payload = cbor({10: nonce, 256: b"\x01" + hashlib.sha256(self.sec1).digest(), -70001: APPROVED_RULE})
+        payload = cbor({10: nonce, 256: b"\x01" + hashlib.sha256(self.sec1).digest(), -70002: APPROVED_RULE})
         to_sign = cbor(["Signature1", protected, b"", payload])
         r, s_ = decode_dss_signature(self.key.sign(to_sign, ec.ECDSA(hashes.SHA256())))
         sign1 = cbor([protected, {}, payload, r.to_bytes(32, "big") + s_.to_bytes(32, "big")])

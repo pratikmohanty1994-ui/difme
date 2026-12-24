@@ -3,7 +3,8 @@
 //!
 //! * `freshness`         the nonce was issued to this device, is unexpired, and is used once;
 //! * `signature`         the COSE_Sign1 verifies with the device's registered P-256 key and its EAT nonce claim matches;
-//! * `binary_hash`       the reported Wasm module hash is on the approved list (from SLSA provenance);
+//! * `binary_hash`       the Wasm module hash signed in the EAT is the reported one and on the approved list (from SLSA
+//!                       provenance);
 //! * `revoked_platform`  the device is not on the revocation list.
 //!
 //! Anything but a clean pass sets `fallback_server_check`: the payment goes through the full server-side fraud check.
@@ -23,6 +24,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// EAT nonce claim key (RFC 9711, CWT claim 10).
 pub const EAT_NONCE: i64 = 10;
+/// Private-use claim: SHA-256 (hex text) of the sandboxed rule component the device ran (edge/core `claims::RULE_SHA256`).
+pub const EAT_RULE_SHA256: i64 = -70_002;
 pub const NONCE_TTL_MS: i64 = 60_000;
 /// Fraud scores at or above this send the payment to the server-side check even when attestation passes.
 pub const FRAUD_FALLBACK: f64 = 0.8;
@@ -81,10 +84,17 @@ impl Verifier {
             Some((device, exp)) if device == r.device_id && exp >= now => {}
             _ => failed.push("freshness"),
         }
-        if !self.signature_ok(r) { failed.push("signature"); }
+        let sign1 = CoseSign1::from_tagged_slice(&r.eat_token).or_else(|_| CoseSign1::from_slice(&r.eat_token)).ok();
+        if !sign1.as_ref().is_some_and(|s| self.signature_ok(s, r)) { failed.push("signature"); }
+        let signed_rule = sign1.as_ref().and_then(|s| claim(s, EAT_RULE_SHA256)).and_then(|v| v.into_text().ok());
         {
             let policy = self.policy.read().unwrap();
-            if !policy.approved_wasm.contains(&r.wasm_module_sha256.to_ascii_lowercase()) { failed.push("binary_hash"); }
+            let reported = r.wasm_module_sha256.to_ascii_lowercase();
+            // An unreadable token has already failed `signature`; it signs no hash to compare.
+            let other_rule = sign1.is_some() && signed_rule.map(|h| h.to_ascii_lowercase()).as_ref() != Some(&reported);
+            if other_rule || !policy.approved_wasm.contains(&reported) {
+                failed.push("binary_hash");
+            }
             if policy.revoked.contains(&r.device_id) { failed.push("revoked_platform"); }
         }
         let trusted = failed.is_empty();
@@ -95,26 +105,24 @@ impl Verifier {
         }
     }
 
-    fn signature_ok(&self, r: &VerifyRequest) -> bool {
+    fn signature_ok(&self, sign1: &CoseSign1, r: &VerifyRequest) -> bool {
         let Some(key) = self.policy.read().unwrap().device_keys.get(&r.device_id).copied() else { return false };
-        let sign1 = CoseSign1::from_tagged_slice(&r.eat_token).or_else(|_| CoseSign1::from_slice(&r.eat_token));
-        let Ok(sign1) = sign1 else { return false };
         let sig_ok = sign1
             .verify_signature(b"", |sig, data| {
                 let s = Signature::from_slice(sig).map_err(|_| ())?;
                 key.verify(data, &s).map_err(|_| ())
             })
             .is_ok();
-        sig_ok && eat_nonce(&sign1).is_some_and(|n| n == r.nonce)
+        sig_ok && claim(sign1, EAT_NONCE).and_then(|v| v.into_bytes().ok()).is_some_and(|n| n == r.nonce)
     }
 }
 
-/// The EAT nonce claim from the CWT payload (a CBOR map keyed by integers).
-fn eat_nonce(sign1: &CoseSign1) -> Option<Vec<u8>> {
+/// One claim from the CWT payload (a CBOR map keyed by integers).
+fn claim(sign1: &CoseSign1, key: i64) -> Option<coset::cbor::Value> {
     let payload = sign1.payload.as_ref()?;
     let value: coset::cbor::Value = coset::cbor::from_reader(payload.as_slice()).ok()?;
     value.as_map()?.iter().find_map(|(k, v)| {
-        (k.as_integer().map(i128::from) == Some(EAT_NONCE as i128)).then(|| v.as_bytes().cloned()).flatten()
+        (k.as_integer().map(i128::from) == Some(key as i128)).then(|| v.clone())
     })
 }
 

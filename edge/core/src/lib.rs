@@ -339,7 +339,7 @@ impl EdgeCore {
         let report = match hub {
             Ok(hub) => match sync::HubClient::connect(&hub).await {
                 Ok(client) => {
-                    let r = sync::sync_pending(&mut self.wallet, self.tee.as_ref(), &self.rules, self.fraud.as_ref(), &mut sync::IntentBoundNonce, &client).await;
+                    let r = sync::sync_pending(&mut self.wallet, self.tee.as_ref(), &self.rules, self.fraud.as_ref(), &client).await;
                     client.close().await;
                     r
                 }

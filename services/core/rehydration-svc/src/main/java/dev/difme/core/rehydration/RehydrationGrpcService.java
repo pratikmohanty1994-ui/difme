@@ -1,5 +1,7 @@
 package dev.difme.core.rehydration;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.protobuf.ByteString;
 import dev.difme.grpc.payments.v1.RehydrateRequest;
 import dev.difme.grpc.payments.v1.RehydrateResponse;
@@ -11,6 +13,7 @@ import io.quarkus.redis.datasource.RedisDataSource;
 import io.smallrye.mutiny.Multi;
 import io.smallrye.mutiny.infrastructure.Infrastructure;
 import jakarta.inject.Inject;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -30,9 +33,15 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
  * PDF §7.3: device reconnects → uploads only changed CRDT entries (vector-clock delta) → service looks up the
  * client's last committed offset → replays missed CDC events from that offset → snapshot_complete. Deltas are
  * forwarded to crdt.deltas.v1 where merge is commutative/idempotent, so at-least-once is safe (RPO = 0).
+ *
+ * <p>A client is a wallet, named by its account id, and gets the events of that account only. This service does not
+ * authenticate the client: the mesh admits the QUIC hub alone (istio-config,
+ * rehydration-callers), and the hub has to vouch for the device. The hub does not relay this call yet, and only partition 0
+ * is read: both are open (ADR-016).
  */
 @GrpcService
 public class RehydrationGrpcService implements RehydrationService {
+    private static final ObjectMapper JSON = new ObjectMapper();
     @Inject RedisDataSource redis;
     @Inject MeterRegistry metrics;
     @ConfigProperty(name = "difme.kafka.bootstrap") String bootstrap;
@@ -51,8 +60,9 @@ public class RehydrationGrpcService implements RehydrationService {
         String offsetKey = "rehydrate:offset:" + req.getClientId();
         String stored = redis.value(String.class).get(offsetKey);
         long from = Math.max(req.getLastCommittedOffset(), stored == null ? 0 : Long.parseLong(stored));
-        List<RehydrateResponse> out = replay(from);
-        long last = out.isEmpty() ? from : out.get(out.size() - 1).getOffset() + 1;
+        Replayed replayed = replay(from, req.getClientId());
+        List<RehydrateResponse> out = replayed.events();
+        long last = replayed.next();
         redis.value(String.class).set(offsetKey, Long.toString(last));
         out.add(RehydrateResponse.newBuilder().setOffset(last).setSnapshotComplete(true).build());
         t.stop(Timer.builder("difme_rehydration_seconds").publishPercentileHistogram().register(metrics));
@@ -70,12 +80,27 @@ public class RehydrationGrpcService implements RehydrationService {
         }
     }
 
+    /** The client's events, and the offset after the last record read (its own or another's). */
+    private record Replayed(List<RehydrateResponse> events, long next) {}
+
+    /** Whether a payment event concerns the account; anything unreadable does not. */
+    static boolean concerns(byte[] event, String account) {
+        if (event == null || account == null || account.isBlank()) return false;
+        try {
+            JsonNode e = JSON.readTree(event);
+            return account.equals(e.path("debitAccountId").asText()) || account.equals(e.path("creditAccountId").asText());
+        } catch (IOException notJson) {
+            return false;
+        }
+    }
+
     /** Single-partition replay for clarity; production assigns the client's partition from its account key. */
-    private List<RehydrateResponse> replay(long fromOffset) {
+    private Replayed replay(long fromOffset, String account) {
         Properties p = new Properties();
         p.put("bootstrap.servers", bootstrap);
         p.put("enable.auto.commit", "false");
         List<RehydrateResponse> out = new ArrayList<>();
+        long next = fromOffset;
         try (KafkaConsumer<byte[], byte[]> consumer = new KafkaConsumer<>(p, new ByteArrayDeserializer(), new ByteArrayDeserializer())) {
             TopicPartition tp = new TopicPartition(topic, 0);
             consumer.assign(List.of(tp));
@@ -83,6 +108,8 @@ public class RehydrationGrpcService implements RehydrationService {
             consumer.seek(tp, fromOffset);
             while (consumer.position(tp) < end) {
                 for (ConsumerRecord<byte[], byte[]> r : consumer.poll(Duration.ofMillis(200))) {
+                    next = r.offset() + 1;
+                    if (!concerns(r.value(), account)) continue;
                     Header id = r.headers().lastHeader("ce_id");
                     out.add(RehydrateResponse.newBuilder()
                             .setEventId(id == null ? "" : new String(id.value(), StandardCharsets.UTF_8))
@@ -92,6 +119,6 @@ public class RehydrationGrpcService implements RehydrationService {
                 }
             }
         }
-        return out;
+        return new Replayed(out, next);
     }
 }

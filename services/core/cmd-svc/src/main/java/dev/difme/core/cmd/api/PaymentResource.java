@@ -17,6 +17,8 @@ import java.util.UUID;
 @Path("/v1")
 @RunOnVirtualThread
 public class PaymentResource {
+    /** edgeFraudScore and attestationToken are accepted and not used: evidence needs the verifier's nonce, which only the
+     *  QUIC hub relays, so on this path no device is attested and its score carries no weight. */
     public record MoneyDto(long amountMinor, String currency) {}
     public record PaymentRequest(String debitAccountId, String creditAccountId, MoneyDto amount, String channel,
                                  Double edgeFraudScore, String attestationToken, String targetBank) {}
@@ -42,7 +44,7 @@ public class PaymentResource {
         try {
             cmd = new SubmitPayment(UUID.fromString(key), UUID.fromString(b.debitAccountId()),
                     UUID.fromString(b.creditAccountId()), new Money(b.amount().amountMinor(), b.amount().currency()),
-                    b.channel(), b.edgeFraudScore(), b.attestationToken() != null, b.targetBank());
+                    b.channel(), null, b.targetBank());
         } catch (IllegalArgumentException | NullPointerException e) {
             return problem(422, e.getMessage());
         }

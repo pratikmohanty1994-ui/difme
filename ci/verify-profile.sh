@@ -469,6 +469,14 @@ if [ "$rc" -eq 0 ] && [ "$P" = vc ] && kubectl -n vc get deploy vc-mandate-svc >
   timeout 900 python3 ci/vc-check.py --vc http://127.0.0.1:18095 --register-device --k6 "${VC_K6:-20:45}" --log-cmd "kubectl -n vc logs deploy/vc-mandate-svc --tail=5000" 2>&1 | cut -c1-300
   [ "${PIPESTATUS[0]}" -eq 0 ] || { rc=1; echo "  vc: FAILED (gating)"; kubectl -n vc logs deploy/vc-mandate-svc --tail=400 2>&1 | grep -E 'ERROR|Caused by' | tail -15 | cut -c1-300; }
   kill $vpf 2>/dev/null
+  # The kill-switch audit reaches Kafka (vc_outbox -> mandates.status.v1); only when the streaming profile runs too.
+  kp=$(kubectl -n streaming get pod -l strimzi.io/name=difme-kafka -o jsonpath='{.items[0].metadata.name}' 2>/dev/null)
+  if [ "$rc" -eq 0 ] && [ -n "$kp" ]; then
+    ev=$(kubectl -n streaming exec "$kp" -- /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 \
+      --topic mandates.status.v1 --from-beginning --timeout-ms 20000 2>/dev/null)
+    if grep -q '"registered"' <<<"$ev" && grep -q '"kill_switch"' <<<"$ev"; then echo "  mandate status events on Kafka: ok ($(grep -c mandate_id <<<"$ev"))"
+    else rc=1; echo "  mandate status events on Kafka: FAILED (gating): registered and kill_switch expected, got $(grep -c mandate_id <<<"$ev") events"; fi
+  fi
 fi
 # OfferMate (ADR-042, gating): through the edge only. Two shoppers sign in (code flow + PKCE at the realm offermate);
 # a forged X-Difme-Customer is ignored, one shopper never reaches the other's objects, the agent asks the front door

@@ -4,4 +4,4 @@
  {"name":"score","type":"double"},
  {"name":"modelVersion","type":"string"},
  {"name":"attested","type":"boolean"},
- {"name":"inferenceMicros","type":"long"}]}
+ {"name":"inferenceMicros","type":["null","long"],"default":null}]}

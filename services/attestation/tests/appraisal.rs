@@ -2,7 +2,7 @@
 
 use coset::{CborSerializable, CoseSign1Builder, HeaderBuilder, iana};
 use difme_attestation_verifier::proto::VerifyRequest;
-use difme_attestation_verifier::{Policy, Verifier, EAT_NONCE};
+use difme_attestation_verifier::{Policy, Verifier, EAT_NONCE, EAT_RULE_SHA256};
 use p256::ecdsa::{signature::Signer, Signature, SigningKey};
 use std::collections::{HashMap, HashSet};
 
@@ -14,7 +14,16 @@ fn key(seed: u8) -> SigningKey {
 }
 
 fn eat(signer: &SigningKey, nonce: &[u8]) -> Vec<u8> {
-    let claims = coset::cbor::Value::Map(vec![(coset::cbor::Value::Integer(EAT_NONCE.into()), coset::cbor::Value::Bytes(nonce.to_vec()))]);
+    eat_for(signer, nonce, Some(WASM))
+}
+
+fn eat_for(signer: &SigningKey, nonce: &[u8], rule: Option<&str>) -> Vec<u8> {
+    use coset::cbor::Value;
+    let mut claims = vec![(Value::Integer(EAT_NONCE.into()), Value::Bytes(nonce.to_vec()))];
+    if let Some(r) = rule {
+        claims.push((Value::Integer(EAT_RULE_SHA256.into()), Value::Text(r.into())));
+    }
+    let claims = Value::Map(claims);
     let mut payload = Vec::new();
     coset::cbor::into_writer(&claims, &mut payload).unwrap();
     CoseSign1Builder::new()
@@ -52,6 +61,16 @@ fn clean_evidence_is_trusted_once() {
     let replay = v.verify(&req("dev-1", eat(&key(1), &nonce), &nonce, WASM, 0.1), NOW + 2_000);
     assert_eq!(replay.failed_checks, vec!["freshness"], "a nonce is single use");
     assert!(replay.fallback_server_check);
+}
+
+#[test]
+fn the_approved_rule_must_be_the_one_the_device_signed() {
+    let v = verifier();
+    for rule in [None, Some("0".repeat(64))] {
+        let (n, _) = v.challenge("dev-1", NOW);
+        let r = v.verify(&req("dev-1", eat_for(&key(1), &n, rule.as_deref()), &n, WASM, 0.1), NOW);
+        assert_eq!(r.failed_checks, vec!["binary_hash"], "reported an approved hash, signed {rule:?}");
+    }
 }
 
 #[test]
@@ -104,8 +123,8 @@ fn device_key_files_skip_comments_and_refuse_bad_lines() {
 /// must pass every check here except freshness (its nonce was not issued by this verifier instance).
 #[test]
 fn the_cluster_checks_test_device_eat_verifies() {
-    let pub_hex = "04f53704d9c96e2239c1b45e1b75cb95166a66db6f627906ace723d74dd9b48d33daa64c698a98b2b4a8eb43498d401b74ece0dc7a0fcc8e151646b9bbd8dee2f7";
-    let token_hex = "d28443a10126a05891a30a5820000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f1901005821018c2c7cf11e9d907d894bf656c22ba6ffe7951c2392f7bc2882714a3093708b0c3a000111707840633137666332613862626564386333386364336133323066663135363430623631326335613037363964363834363839316566663035636463643232383738665840e818471e767dfe19b48965d14395686ba609eee2470c6460729f886baa8517f312f327bf781761a5187d304807c6d6cf7499ced42ae4b664e9ad2c3af9d8b416";
+    let pub_hex = "042ceb4dcb9effb5458772998eaad117e3aac9ac30987407c62ad1c15a127470f9e1448fabb1d25d787eedc4fd093c54f2a1bf2f8490e0b359afe5e01aa9a4043b";
+    let token_hex = "d28443a10126a05891a30a5820000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f19010058210195e53cae8c0ad74585d1d8ed0fc2f8dac872185b3dbe2b85d8602abdaa3811863a00011171784063313766633261386262656438633338636433613332306666313536343062363132633561303736396436383436383931656666303563646364323238373866584028399512d2c0730248ff968be6792a8fe6dd99c3b873176b2a9eb53d83346147f5b89af42430986f9e844fc0697675b18df7aef8bb89e6b320f2a00a0d4c56ed";
     let unhex = |s: &str| (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect::<Vec<u8>>();
     let keys = difme_attestation_verifier::device_keys_from(&format!("ci-device-a74a82f730b6 {pub_hex}")).unwrap();
     let v = Verifier::new(Policy {
@@ -120,7 +139,7 @@ fn the_cluster_checks_test_device_eat_verifies() {
 
 #[test]
 fn a_device_registered_after_start_verifies_without_a_restart() {
-    let (pub_hex, token_hex) = ("04f53704d9c96e2239c1b45e1b75cb95166a66db6f627906ace723d74dd9b48d33daa64c698a98b2b4a8eb43498d401b74ece0dc7a0fcc8e151646b9bbd8dee2f7", "d28443a10126a05891a30a5820000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f1901005821018c2c7cf11e9d907d894bf656c22ba6ffe7951c2392f7bc2882714a3093708b0c3a000111707840633137666332613862626564386333386364336133323066663135363430623631326335613037363964363834363839316566663035636463643232383738665840e818471e767dfe19b48965d14395686ba609eee2470c6460729f886baa8517f312f327bf781761a5187d304807c6d6cf7499ced42ae4b664e9ad2c3af9d8b416");
+    let (pub_hex, token_hex) = ("042ceb4dcb9effb5458772998eaad117e3aac9ac30987407c62ad1c15a127470f9e1448fabb1d25d787eedc4fd093c54f2a1bf2f8490e0b359afe5e01aa9a4043b", "d28443a10126a05891a30a5820000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f19010058210195e53cae8c0ad74585d1d8ed0fc2f8dac872185b3dbe2b85d8602abdaa3811863a00011171784063313766633261386262656438633338636433613332306666313536343062363132633561303736396436383436383931656666303563646364323238373866584028399512d2c0730248ff968be6792a8fe6dd99c3b873176b2a9eb53d83346147f5b89af42430986f9e844fc0697675b18df7aef8bb89e6b320f2a00a0d4c56ed");
     let unhex = |s: &str| (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap()).collect::<Vec<u8>>();
     let rule = "c17fc2a8bbed8c38cd3a320ff15640b612c5a0769d6846891eff05cdcd22878f";
     let v = Verifier::new(Policy { device_keys: Default::default(), approved_wasm: HashSet::from([rule.to_string()]), revoked: HashSet::new() });

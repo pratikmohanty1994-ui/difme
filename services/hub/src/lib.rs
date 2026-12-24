@@ -1,7 +1,8 @@
 //! DIFME QUIC hub (PDF §5.2). Edge devices open a QUIC connection (ALPN `difme/1`) and send one payment per
 //! bidirectional stream: a 4-byte big-endian length, then a protobuf `SubmitPaymentRequest`. The hub forwards it to
 //! the core's `PaymentCommandService` over gRPC and answers on the same stream with the length-prefixed
-//! `SubmitPaymentResponse`. Unidirectional streams carry device telemetry (see `telemetry`). Every outcome, telemetry
+//! `SubmitPaymentResponse`. A stream that starts with an empty frame asks for an attestation challenge instead (see
+//! `attest`). Unidirectional streams carry device telemetry (see `telemetry`). Every outcome, telemetry
 //! record and session change is published to the live dashboards (`dashboard`, server-sent events).
 //!
 //! Parts (README row 5.2): `session` (admission, per-device activity, in-flight coalescing by idempotency key),
@@ -9,6 +10,7 @@
 //! `telemetry` (relay to OTLP/HTTP logs), `dashboard` (topics, replay on reconnect). The local QUIC relay for the
 //! scenario D proxy chain is the `quic-relay` crate next to this one.
 
+pub mod attest;
 pub mod bridge;
 pub mod dashboard;
 pub mod session;
@@ -21,7 +23,7 @@ pub mod proto {
 use bridge::{BridgeConfig, GrpcBridge};
 use dashboard::{DashboardRelay, TOPIC_PAYMENTS, TOPIC_SESSIONS, TOPIC_TELEMETRY};
 use proto::payment_command_service_client::PaymentCommandServiceClient;
-use proto::{SubmitPaymentRequest, SubmitPaymentResponse};
+use proto::{DeviceChallengeRequest, SubmitPaymentRequest, SubmitPaymentResponse};
 use prost::Message;
 use session::{Claim, SessionConfig, SessionManager};
 use std::net::SocketAddr;
@@ -78,6 +80,8 @@ pub struct HubOptions {
     pub telemetry: TelemetryConfig,
     /// None: telemetry reaches only the dashboards and the counters.
     pub telemetry_sink: Option<Arc<dyn TelemetrySink>>,
+    /// The attestation verifier's gRPC endpoint. None: no payment counts as attested.
+    pub attestation_url: Option<String>,
     /// Dashboard events kept for reconnecting subscribers (0 = 256).
     pub dashboard_replay: usize,
     /// WASI plug-ins (ADR-016) that serve `check-payment`: each must allow a payment before it reaches core.
@@ -91,6 +95,7 @@ pub struct State {
     pub dashboard: DashboardRelay,
     pub sessions: Arc<SessionManager>,
     pub bridge: GrpcBridge,
+    pub appraiser: attest::Appraiser,
     pub telemetry: TelemetryRelay,
     pub core: PaymentCommandServiceClient<Channel>,
     pub plugins: Vec<Arc<difme_wasi_host::Plugin>>,
@@ -115,6 +120,7 @@ impl State {
             dashboard: DashboardRelay::new(if opts.dashboard_replay == 0 { 256 } else { opts.dashboard_replay }),
             sessions: SessionManager::new(opts.sessions),
             bridge: GrpcBridge::new(core.clone(), opts.bridge),
+            appraiser: attest::Appraiser::new(opts.attestation_url.as_deref())?,
             telemetry: TelemetryRelay::new(opts.telemetry_sink, opts.telemetry),
             core,
             plugins: opts.plugins.into_iter().filter(|p| p.serves("check-payment")).collect(),
@@ -126,7 +132,7 @@ impl State {
     pub fn render_metrics(&self) -> String {
         let s = &self.sessions;
         format!(
-            "{}{}{}# TYPE difme_hub_sessions_active gauge\ndifme_hub_sessions_active {}\n\
+            "{}{}{}{}# TYPE difme_hub_sessions_active gauge\ndifme_hub_sessions_active {}\n\
              # TYPE difme_hub_sessions_opened_total counter\ndifme_hub_sessions_opened_total {}\n\
              # TYPE difme_hub_sessions_refused_total counter\ndifme_hub_sessions_refused_total {}\n\
              # TYPE difme_hub_payments_coalesced_total counter\ndifme_hub_payments_coalesced_total {}\n\
@@ -135,6 +141,7 @@ impl State {
              # TYPE difme_hub_plugin_refusals_total counter\ndifme_hub_plugin_refusals_total {}\n",
             self.metrics.render(),
             self.bridge.render_metrics(),
+            self.appraiser.render_metrics(),
             self.telemetry.render_metrics(),
             s.active(),
             s.opened_total.load(Relaxed),
@@ -271,7 +278,11 @@ pub async fn serve_quic(endpoint: quinn::Endpoint, state: Arc<State>) {
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 async fn handle_stream(mut send: quinn::SendStream, mut recv: quinn::RecvStream, state: &State, session: &session::Session) -> Result<(), BoxError> {
-    let request = SubmitPaymentRequest::decode(read_frame(&mut recv).await?.as_slice())?;
+    let first = read_frame(&mut recv).await?;
+    if first.is_empty() {
+        return handle_challenge(send, recv, state).await;
+    }
+    let mut request = SubmitPaymentRequest::decode(first.as_slice())?;
     session.payments.fetch_add(1, Relaxed);
     // A retry of a payment that is still in flight (same idempotency key) waits for the first attempt's answer.
     let outcome = match state.sessions.claim(&request.idempotency_key) {
@@ -283,6 +294,7 @@ async fn handle_stream(mut send: quinn::SendStream, mut recv: quinn::RecvStream,
                 let _ = send.reset(quinn::VarInt::from_u32(RESET_POLICY_REFUSED));
                 return Err(why.into());
             }
+            request.attested = state.appraiser.appraise(&request).await;
             let outcome = match state.bridge.submit(request).await {
                 Ok(r) => {
                     record(state, &r);
@@ -297,6 +309,23 @@ async fn handle_stream(mut send: quinn::SendStream, mut recv: quinn::RecvStream,
     match outcome {
         Ok(body) => {
             write_frame(&mut send, &body).await?;
+            send.finish()?;
+            Ok(())
+        }
+        Err(e) => {
+            let _ = send.reset(quinn::VarInt::from_u32(RESET_CORE_UNAVAILABLE));
+            Err(e.into())
+        }
+    }
+}
+
+/// Relays the verifier's nonce. Without one the stream is reset and the device sends evidence the verifier will not
+/// find fresh, so its payment counts as not attested.
+async fn handle_challenge(mut send: quinn::SendStream, mut recv: quinn::RecvStream, state: &State) -> Result<(), BoxError> {
+    let request = DeviceChallengeRequest::decode(read_frame(&mut recv).await?.as_slice())?;
+    match state.appraiser.challenge(&request.device_id).await {
+        Ok(answer) => {
+            write_frame(&mut send, &answer.encode_to_vec()).await?;
             send.finish()?;
             Ok(())
         }

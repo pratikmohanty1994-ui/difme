@@ -11,6 +11,8 @@ metadata: { name: vc-mandate-svc }
 data:
   DB_URL: jdbc:postgresql://yb-tservers.database-tier.svc:5433/vc?service=yb
   DIFME_VC_HSM_URL: http://hsm-vc.vc.svc:8700
+  # mandate status changes (the kill-switch audit) go here; they wait in the outbox while the streaming profile is absent
+  DIFME_VC_EVENTS_BOOTSTRAP: difme-kafka-bootstrap.streaming.svc:9092
   # the UIDAI sandbox is on in development clusters only (its issuer URL is its own, never UIDAI's)
   UIDAI_SANDBOX_ENABLED: "true"
   SUNBIRD_RC_ENABLED: "false"

@@ -1,10 +1,11 @@
-//! Sync with the QUIC hub (services/hub) over its existing protocol, unchanged: ALPN `difme/1`, one payment per
+//! Sync with the QUIC hub (services/hub) over its protocol: ALPN `difme/1`, one payment per
 //! bidirectional stream, a 4-byte big-endian length followed by a protobuf `SubmitPaymentRequest`
 //! (api/proto/difme/payments/v1/payments.proto), answered on the same stream with a length-prefixed
 //! `SubmitPaymentResponse`. A stream reset with code 1 means the core was unavailable: the payment stays pending
 //! and the next sync retries it under the same idempotency key (the payment id), which the core deduplicates.
 //!
-//! Each request carries the EAT for that payment (`attestation_token`), the automerge changes that recorded it
+//! Before each payment the device asks the hub for the attestation verifier's nonce (a stream that starts with an empty
+//! frame). The request carries the EAT over that nonce for that payment (`attestation_token`), the automerge changes that recorded it
 //! (`crdt_delta`) and the on-device fraud score. Pulling state down (grants, balance) needs the hub extension
 //! described in edge/README.md; `Wallet::sync_with` is the exchange it would carry.
 
@@ -21,7 +22,7 @@ pub mod proto {
     include!(concat!(env!("OUT_DIR"), "/difme.payments.v1.rs"));
 }
 
-use proto::{Channel, Money, SubmitPaymentRequest, SubmitPaymentResponse, submit_payment_response::Status};
+use proto::{Channel, DeviceChallengeRequest, DeviceChallengeResponse, Money, SubmitPaymentRequest, SubmitPaymentResponse, submit_payment_response::Status};
 
 pub const ALPN: &[u8] = b"difme/1";
 /// Same bound as the hub's.
@@ -68,13 +69,27 @@ impl HubClient {
 
     /// One payment, one stream.
     pub async fn submit(&self, req: &SubmitPaymentRequest) -> Result<SubmitPaymentResponse, Error> {
-        let body = req.encode_to_vec();
-        if body.len() > MAX_FRAME {
-            return Err(Error::Sync(format!("request of {} bytes exceeds the hub frame limit", body.len())));
-        }
+        let answer = self.exchange(&[&req.encode_to_vec()]).await?;
+        SubmitPaymentResponse::decode(answer.as_slice()).map_err(|e| Error::Sync(e.to_string()))
+    }
+
+    /// A nonce the attestation verifier issued to this device, relayed by the hub.
+    pub async fn challenge(&self, device_id: &str) -> Result<Vec<u8>, Error> {
+        let ask = DeviceChallengeRequest { device_id: device_id.into() }.encode_to_vec();
+        let answer = self.exchange(&[&[], &ask]).await?;
+        Ok(DeviceChallengeResponse::decode(answer.as_slice()).map_err(|e| Error::Sync(e.to_string()))?.nonce)
+    }
+
+    /// Sends the frames on a stream of their own and reads the one frame that answers them.
+    async fn exchange(&self, frames: &[&[u8]]) -> Result<Vec<u8>, Error> {
         let (mut send, mut recv) = self.conn.open_bi().await.map_err(|e| Error::Sync(e.to_string()))?;
-        send.write_all(&(body.len() as u32).to_be_bytes()).await.map_err(|e| Error::Sync(e.to_string()))?;
-        send.write_all(&body).await.map_err(|e| Error::Sync(e.to_string()))?;
+        for body in frames {
+            if body.len() > MAX_FRAME {
+                return Err(Error::Sync(format!("request of {} bytes exceeds the hub frame limit", body.len())));
+            }
+            send.write_all(&(body.len() as u32).to_be_bytes()).await.map_err(|e| Error::Sync(e.to_string()))?;
+            send.write_all(body).await.map_err(|e| Error::Sync(e.to_string()))?;
+        }
         send.finish().map_err(|e| Error::Sync(e.to_string()))?;
         let mut len = [0u8; 4];
         match recv.read_exact(&mut len).await {
@@ -90,28 +105,12 @@ impl HubClient {
         }
         let mut buf = vec![0u8; n];
         recv.read_exact(&mut buf).await.map_err(|e| Error::Sync(e.to_string()))?;
-        SubmitPaymentResponse::decode(buf.as_slice()).map_err(|e| Error::Sync(e.to_string()))
+        Ok(buf)
     }
 
     pub async fn close(self) {
         self.conn.close(0u32.into(), b"done");
         self.endpoint.wait_idle().await;
-    }
-}
-
-/// Supplies the verifier's nonce for each payment's evidence.
-pub trait NonceSource: Send {
-    fn nonce(&mut self, device_id: &str, intent_b3: &str) -> Vec<u8>;
-}
-
-/// Used until the hub relays `AttestationVerifierService.Challenge` to devices (see edge/README.md): the nonce is
-/// the intent digest, which binds the evidence to the payment but was not issued by the verifier, so the verifier
-/// fails `freshness` and the payment takes the full server-side fraud check (its documented FAIL path).
-pub struct IntentBoundNonce;
-
-impl NonceSource for IntentBoundNonce {
-    fn nonce(&mut self, _device_id: &str, intent_b3: &str) -> Vec<u8> {
-        crate::integrity::unhex(intent_b3).unwrap_or_default()
     }
 }
 
@@ -134,17 +133,19 @@ fn random_trace_id() -> String {
     crate::integrity::hex(&b)
 }
 
-/// Builds the hub request for one pending payment.
+/// Builds the hub request for one pending payment. `nonce`: from [`HubClient::challenge`]. Without one (the verifier is
+/// down) the evidence is made over the intent digest: the verifier does not find it fresh, and the payment goes on as
+/// not attested.
 pub fn build_request(
     wallet: &mut Wallet,
     tee: &dyn Tee,
     rules: &RuleEngine,
     fraud: &dyn FraudModel,
-    nonces: &mut dyn NonceSource,
+    nonce: Option<Vec<u8>>,
     id: &str,
 ) -> Result<SubmitPaymentRequest, Error> {
     let p = wallet.payment(id).ok_or_else(|| Error::Wallet(format!("no payment {id}")))?;
-    let nonce = nonces.nonce(tee.device_id(), &p.intent_b3);
+    let nonce = nonce.unwrap_or_else(|| crate::integrity::unhex(&p.intent_b3).unwrap_or_default());
     let token = tee::attest(tee, &Evidence { nonce: &nonce, rule_sha256: rules.sha256(), intent_b3: Some(&p.intent_b3) })?;
     let score = fraud.score(&crate::ml::Features { amount_minor: p.amount_minor, offline_spent: wallet.offline_spent(&p.payer), created_ms: p.created_ms });
     Ok(SubmitPaymentRequest {
@@ -159,6 +160,11 @@ pub fn build_request(
         crdt_delta: wallet.delta_for(id),
         target_bank: String::new(),
         client_timestamp_ms: p.created_ms,
+        device_id: tee.device_id().into(),
+        attestation_nonce: nonce,
+        rule_sha256: rules.sha256().into(),
+        score_model: if fraud.ran() { fraud.name().into() } else { String::new() },
+        attested: false, // the hub's to say
     })
 }
 
@@ -168,14 +174,14 @@ pub async fn sync_pending(
     tee: &dyn Tee,
     rules: &RuleEngine,
     fraud: &dyn FraudModel,
-    nonces: &mut dyn NonceSource,
     hub: &HubClient,
 ) -> SyncReport {
     let mut report = SyncReport::default();
     let ids: Vec<String> = wallet.pending(tee.device_id()).into_iter().map(|p| p.id).collect();
     for id in ids {
         report.attempted += 1;
-        let outcome = match build_request(wallet, tee, rules, fraud, nonces, &id) {
+        let nonce = hub.challenge(tee.device_id()).await.ok();
+        let outcome = match build_request(wallet, tee, rules, fraud, nonce, &id) {
             Ok(req) => hub.submit(&req).await,
             Err(e) => Err(e),
         };

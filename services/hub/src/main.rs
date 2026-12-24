@@ -37,6 +37,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             deadline: Duration::from_millis(env_num("HUB_BRIDGE_DEADLINE_MS", 5_000)?),
             ..defaults
         },
+        attestation_url: std::env::var("HUB_ATTESTATION_URL").ok().filter(|u| !u.is_empty()),
         telemetry_sink: sink,
         plugins: load_plugins()?,
         ..HubOptions::default()

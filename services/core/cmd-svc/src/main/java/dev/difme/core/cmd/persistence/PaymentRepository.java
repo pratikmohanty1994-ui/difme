@@ -2,6 +2,8 @@ package dev.difme.core.cmd.persistence;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import dev.difme.core.cmd.domain.SubmitPayment;
+import dev.difme.core.common.Uuid7;
 import dev.difme.core.common.events.PaymentEvent;
 import dev.difme.core.common.events.PaymentEvent.PaymentInitiated;
 import dev.difme.core.consistency.Consistency;
@@ -69,6 +71,23 @@ public class PaymentRepository {
         return p;
     }
 
+    /** The attested device's score, for the fraud features (dbt device_geo): published on edge-scores.events.v1. */
+    @Transactional
+    public void edgeScored(PaymentEvent decided, SubmitPayment.EdgeScore edge, String traceId) {
+        OutboxEntity o = new OutboxEntity();
+        o.id = Uuid7.of(decided.occurredAt(), java.util.concurrent.ThreadLocalRandom.current());
+        o.aggregateType = "edge-scores";
+        o.aggregateId = decided.paymentId();
+        o.type = "dev.difme.edge.EdgeFraudScore.v1";
+        o.payload = toJson(new EdgeFraudScore(edge.deviceId(), decided.paymentId(), edge.score(), edge.model(), true));
+        o.traceId = traceId;
+        o.eventTimestamp = decided.occurredAt();
+        o.persist();
+    }
+
+    /** api/avro/EdgeFraudScore.avsc. */
+    record EdgeFraudScore(String deviceId, java.util.UUID paymentId, double score, String modelVersion, boolean attested) {}
+
     /** Marks sagas as started, many payments per statement (bulk update: no version bump, so it never conflicts with
      *  the running workflow). Called by DispatchMarker with batches of up to 500 ids. */
     @Transactional
@@ -76,7 +95,7 @@ public class PaymentRepository {
         return PaymentEntity.update("dispatchedAt = ?1 where paymentId in ?2 and dispatchedAt is null", at, paymentIds);
     }
 
-    private String toJson(PaymentEvent e) {
+    private String toJson(Object e) {
         try {
             return json.writeValueAsString(e);
         } catch (JsonProcessingException ex) {

@@ -90,6 +90,7 @@ public class PaymentService {
     private Accepted accept(SubmitPayment cmd, PaymentEvent decided, Dispatcher.Mode mode, String traceId, long nowMs) {
         Optional<UUID> duplicate = idempotency.claim(cmd.idempotencyKey(), decided.paymentId(), nowMs);
         if (duplicate.isPresent()) return new Accepted(decided, duplicate.get());
+        if (cmd.edge() != null) repository.edgeScored(decided, cmd.edge(), traceId);
         repository.record(decided, traceId, decided instanceof PaymentEvent.PaymentInitiated ? mode.name() : null);
         return new Accepted(decided, null);
     }

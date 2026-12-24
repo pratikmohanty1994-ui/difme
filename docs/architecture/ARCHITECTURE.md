@@ -196,7 +196,8 @@ string that could carry one; only selectively disclosed claims and salted digest
 - **Ledger.** TigerBeetle handles double-entry transfers with two-phase pending and post.
 - **Sagas.** `saga-orchestrator` runs durable workflows on Temporal: payments, account provisioning and lending.
 - **Consistency.** `consistency-router` routes reads per consistency profile; `rate-limiter` keeps CRDT counters on
-  Valkey; `rehydration-svc` rebuilds caches.
+  Valkey; `rehydration-svc` replays a wallet's own events to its phone (the
+  hub does not relay it yet).
 - **Replay.** `replay-engine` replays deterministically, inspects and replays dead letters, and runs a Semgrep purity
   gate on command handlers.
 
@@ -230,6 +231,7 @@ alert, or voided on an alert or when no verdict arrives.
   engine.
 - **Supply chain.** Images are signed with cosign, with Syft SBOMs and SLSA provenance, and pulled through Harbor.
 - **Attestation.** `services/attestation` is the RATS verifier: device EATs, nonce freshness and approved binaries.
+  The QUIC hub relays its nonces and passes core the verdict on each payment.
   Later it will also appraise verifier nodes (kernel digests as reference values).
 
 ### 4.6 Edge: bank app and wallet — *built, Android build pending*

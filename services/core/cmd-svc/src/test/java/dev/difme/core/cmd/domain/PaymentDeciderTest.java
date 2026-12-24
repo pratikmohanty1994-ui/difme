@@ -16,7 +16,8 @@ class PaymentDeciderTest {
     private final UUID a = Uuid7.derived(now, 1), b = Uuid7.derived(now, 2), key = Uuid7.derived(now, 3);
 
     private SubmitPayment cmd(UUID debit, UUID credit, Double score, boolean attested) {
-        return new SubmitPayment(key, debit, credit, new Money(1000, "INR"), "MOBILE", score, attested, null);
+        return new SubmitPayment(key, debit, credit, new Money(1000, "INR"), "MOBILE",
+                attested && score != null ? new SubmitPayment.EdgeScore("dev-1", score, "m1") : null, null);
     }
 
     @Test

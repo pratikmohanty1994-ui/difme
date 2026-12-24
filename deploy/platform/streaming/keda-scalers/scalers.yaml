@@ -18,15 +18,3 @@ spec:
         lagThreshold: "100"
         activationLagThreshold: "10"
         offsetResetPolicy: earliest
----
-apiVersion: keda.sh/v1alpha1
-kind: ScaledObject
-metadata: { name: rehydration-svc, namespace: core-platform }
-spec:
-  scaleTargetRef: { name: rehydration-svc }
-  minReplicaCount: 2
-  maxReplicaCount: 50
-  cooldownPeriod: 300
-  triggers:
-    - type: kafka
-      metadata: { bootstrapServers: difme-kafka-bootstrap.streaming.svc:9092, consumerGroup: rehydration-svc, topic: crdt.deltas.v1, lagThreshold: "100", activationLagThreshold: "10" }

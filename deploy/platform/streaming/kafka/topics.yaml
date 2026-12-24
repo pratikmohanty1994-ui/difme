@@ -7,17 +7,12 @@ spec: { partitions: 12, replicas: 1, config: { retention.ms: "-1", cleanup.polic
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
-metadata: { name: ledger.cdc.v1, labels: { strimzi.io/cluster: difme } }
-spec: { partitions: 12, replicas: 1, config: { retention.ms: "-1" } }
----
-apiVersion: kafka.strimzi.io/v1
-kind: KafkaTopic
 metadata: { name: settlements.cdc.v1, labels: { strimzi.io/cluster: difme } }
 spec: { partitions: 6, replicas: 1, config: { retention.ms: "-1" } }
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
-metadata: { name: edge.telemetry.v1, labels: { strimzi.io/cluster: difme } }
+metadata: { name: edge-scores.events.v1, labels: { strimzi.io/cluster: difme } }
 spec: { partitions: 6, replicas: 1, config: { retention.ms: "604800000" } }
 ---
 apiVersion: kafka.strimzi.io/v1
@@ -28,7 +23,7 @@ spec: { partitions: 3, replicas: 1, config: { retention.ms: "-1" } }
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
 metadata: { name: crdt.deltas.v1, labels: { strimzi.io/cluster: difme } }
-spec: { partitions: 12, replicas: 1, config: { cleanup.policy: compact, min.compaction.lag.ms: "86400000" } }
+spec: { partitions: 12, replicas: 1, config: { retention.ms: "-1", cleanup.policy: delete } }   # increments, so never compacted: each one counts
 ---
 # ADR-036: TaskSpec job transitions (exchange-svc outbox), for rule-d04 and the Iceberg archive.
 apiVersion: kafka.strimzi.io/v1
@@ -75,6 +70,12 @@ apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
 metadata: { name: fineract.loan-events.v1, labels: { strimzi.io/cluster: difme } }
 spec: { partitions: 6, replicas: 1, config: { retention.ms: "604800000" } }
+---
+# ADR-034: open mandates registered, signed and killed (vc-mandate-svc outbox); key = mandate id. For the audit archive.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaTopic
+metadata: { name: mandates.status.v1, labels: { strimzi.io/cluster: difme } }
+spec: { partitions: 6, replicas: 1, config: { retention.ms: "-1", cleanup.policy: delete } }
 ---
 # ADR-035: KYC route steps (V-CIP, OTP e-KYC caps, upgrade deadline, EDD first credit); key = application id.
 apiVersion: kafka.strimzi.io/v1

@@ -12,47 +12,63 @@ servers:
 channels:
   paymentsEvents:
     address: payments.events.v1
+    x-written-by: services/core/cmd-svc/src/main/java/dev/difme/core/cmd/persistence/PaymentRepository.java
+    x-read-by: services/core/projection-svc/src/main/resources/application.properties
     messages:
       PaymentInitiated: { $ref: "#/components/messages/PaymentInitiated" }
       PaymentCompleted: { $ref: "#/components/messages/PaymentCompleted" }
       PaymentCompensated: { $ref: "#/components/messages/PaymentCompensated" }
-  ledgerCdc:
-    address: ledger.cdc.v1
-    messages: { LedgerTransferPosted: { $ref: "#/components/messages/LedgerTransferPosted" } }
   settlementsCdc:
     address: settlements.cdc.v1
+    x-written-by: deploy/platform/streaming/debezium/connectors.yaml
+    x-read-by: analytics/risingwave/settlement_positions.sql
     messages: { SettlementReserved: { $ref: "#/components/messages/SettlementReserved" } }
-  edgeTelemetry:
-    address: edge.telemetry.v1
+  edgeScores:
+    address: edge-scores.events.v1
+    x-written-by: services/core/cmd-svc/src/main/java/dev/difme/core/cmd/persistence/PaymentRepository.java
+    x-read-by: analytics/flink-jobs/src/main/java/dev/difme/flink/archive/EventArchiveJob.java
+    description: "Fraud scores computed on attested devices (key = payment id), from cmd-svc's outbox; the source of the device_geo features."
     messages: { EdgeFraudScore: { $ref: "#/components/messages/EdgeFraudScore" } }
   fraudAlerts:
     address: fraud.alerts.v1
+    x-written-by: analytics/flink-jobs/src/main/java/dev/difme/flink/fraud/FraudCepJob.java
+    x-read-by: analytics/flink-jobs/src/main/java/dev/difme/flink/archive/EventArchiveJob.java
     messages: { FraudAlert: { $ref: "#/components/messages/FraudAlert" } }
   crdtDeltas:
     address: crdt.deltas.v1
+    x-written-by: services/core/rehydration-svc/src/main/resources/application.properties
+    x-read-by: "none: the merge of wallet deltas on the server is not built (ADR-016)"
     messages: { CrdtDelta: { $ref: "#/components/messages/CrdtDelta" } }
   fineractLoanEvents:
     address: fineract.loan-events.v1
+    x-written-by: deploy/platform/rails/fineract/fineract.yaml
+    x-read-by: deploy/platform/core-platform/loan-origination/loan-origination.yaml
     description: Fineract's external business events (not CloudEvents); key = the loan id (a long), value = Avro MessageV1.
     messages: { FineractMessage: { $ref: "#/components/messages/FineractMessage" } }
   mandateStatus:
     address: mandates.status.v1
-    description: "ADR-034: status-list changes of open mandates (key = mandate_id). Rails act on the live list, not on this topic; it feeds projections and the kill-switch audit. Never carries an Aadhaar number."
+    x-written-by: services/core/vc-mandate-svc/src/main/java/dev/difme/vc/mandate/Mandates.java
+    x-read-by: analytics/flink-jobs/src/main/java/dev/difme/flink/archive/EventArchiveJob.java
+    description: "ADR-034: status-list changes of open mandates (key = mandate_id). Rails act on the live list, not on this topic; it feeds the kill-switch audit (events.audit_events in the lakehouse). Never carries an Aadhaar number."
     messages: { MandateStatusChanged: { $ref: "#/components/messages/MandateStatusChanged" } }
   kycStepUps:
     address: kyc.stepup.v1
+    x-written-by: services/core/saga-orchestrator/src/main/java/dev/difme/core/saga/WorkerSetup.java
+    x-read-by: analytics/flink-jobs/src/main/java/dev/difme/flink/archive/EventArchiveJob.java
     description: "ADR-035: step-up requests and results of the account-opening KYC paths (key = application id)."
     messages: { KycStepUp: { $ref: "#/components/messages/KycStepUp" } }
   taskEvents:
     address: tasks.events.v1
+    x-written-by: services/core/exchange-svc/src/main/java/dev/difme/exchange/svc/Exchange.java
+    x-read-by: analytics/flink-jobs/src/main/java/dev/difme/flink/archive/EventArchiveJob.java
     description: "ADR-036: TaskSpec job transitions (key = task_id), for the registries and the agent-integrity rule."
     messages: { TaskTransitioned: { $ref: "#/components/messages/TaskTransitioned" } }
 operations:
   publishPaymentEvents: { action: send, channel: { $ref: "#/channels/paymentsEvents" } }
   consumePaymentEvents: { action: receive, channel: { $ref: "#/channels/paymentsEvents" } }
-  consumeLedgerCdc: { action: receive, channel: { $ref: "#/channels/ledgerCdc" } }
   consumeSettlementsCdc: { action: receive, channel: { $ref: "#/channels/settlementsCdc" } }
-  publishEdgeTelemetry: { action: send, channel: { $ref: "#/channels/edgeTelemetry" } }
+  publishEdgeScores: { action: send, channel: { $ref: "#/channels/edgeScores" } }
+  consumeEdgeScores: { action: receive, channel: { $ref: "#/channels/edgeScores" } }
   publishFraudAlerts: { action: send, channel: { $ref: "#/channels/fraudAlerts" } }
   consumeCrdtDeltas: { action: receive, channel: { $ref: "#/channels/crdtDeltas" } }
   publishFineractLoanEvents: { action: send, channel: { $ref: "#/channels/fineractLoanEvents" } }
@@ -81,7 +97,6 @@ components:
     PaymentInitiated:   { traits: [{ $ref: "#/components/messageTraits/cloudEvent" }], payload: { schemaFormat: "application/vnd.apache.avro;version=1.9.0", schema: { $ref: "../avro/PaymentInitiated.avsc" } } }
     PaymentCompleted:   { traits: [{ $ref: "#/components/messageTraits/cloudEvent" }], payload: { schemaFormat: "application/vnd.apache.avro;version=1.9.0", schema: { $ref: "../avro/PaymentCompleted.avsc" } } }
     PaymentCompensated: { traits: [{ $ref: "#/components/messageTraits/cloudEvent" }], payload: { schemaFormat: "application/vnd.apache.avro;version=1.9.0", schema: { $ref: "../avro/PaymentCompensated.avsc" } } }
-    LedgerTransferPosted: { traits: [{ $ref: "#/components/messageTraits/cloudEvent" }], payload: { schemaFormat: "application/vnd.apache.avro;version=1.9.0", schema: { $ref: "../avro/LedgerTransferPosted.avsc" } } }
     SettlementReserved: { traits: [{ $ref: "#/components/messageTraits/cloudEvent" }], payload: { schemaFormat: "application/vnd.apache.avro;version=1.9.0", schema: { $ref: "../avro/SettlementReserved.avsc" } } }
     EdgeFraudScore:     { traits: [{ $ref: "#/components/messageTraits/cloudEvent" }], payload: { schemaFormat: "application/vnd.apache.avro;version=1.9.0", schema: { $ref: "../avro/EdgeFraudScore.avsc" } } }
     FraudAlert:         { traits: [{ $ref: "#/components/messageTraits/cloudEvent" }], payload: { schemaFormat: "application/vnd.apache.avro;version=1.9.0", schema: { $ref: "../avro/FraudAlert.avsc" } } }

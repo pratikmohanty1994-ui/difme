@@ -107,6 +107,24 @@ class MandatesTest extends MandateFixture {
             } catch (java.io.IOException e) { throw new IllegalStateException(e); }
             return out;
         }));
+        // the relay sends them in order; a broker that fails keeps the rest, and the next pass sends them under the same id
+        List<String> got = new java.util.ArrayList<>(), ids = new java.util.ArrayList<>();
+        boolean[] down = {false};
+        StatusRelay relay = new StatusRelay(db, (topic, key, payload, headers) -> {
+            ids.add(headers.get("ce_id"));
+            if (down[0]) throw new java.io.IOException("broker down");
+            assertEquals(List.of("mandates.status.v1", id), List.of(topic, key));
+            assertTrue(headers.keySet().containsAll(List.of("ce_specversion", "ce_id", "ce_source", "ce_type", "ce_time", "ce_traceparent", "ce_eventtimestamp")));
+            got.add(M.readTree(payload).path("reason").asText());
+            down[0] = true;
+        });
+        assertThrows(java.io.IOException.class, relay::runOnce);
+        assertEquals(List.of("registered"), got);
+        down[0] = false;
+        assertEquals(1, relay.runOnce());
+        assertEquals(List.of("registered", "kill_switch"), got);
+        assertEquals(ids.get(1), ids.get(2), "sent again under its own id");
+        assertEquals(0, relay.runOnce());
     }
 
     @Test

@@ -15,6 +15,10 @@ pub trait FraudModel: Send + Sync {
     /// Probability-like score in [0, 1]; higher is riskier.
     fn score(&self, features: &Features) -> f32;
     fn name(&self) -> &str;
+    /// False when there is no model behind the score, which then says nothing about the payment.
+    fn ran(&self) -> bool {
+        true
+    }
 }
 
 /// No model on the device: scores 0 and leaves the decision to the server-side check.
@@ -27,5 +31,9 @@ impl FraudModel for NoModel {
 
     fn name(&self) -> &str {
         "none (no ONNX model in ml/ yet)"
+    }
+
+    fn ran(&self) -> bool {
+        false
     }
 }

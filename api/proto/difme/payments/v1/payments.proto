@@ -33,7 +33,17 @@ message SubmitPaymentRequest {
   bytes crdt_delta = 9;
   string target_bank = 10;
   int64 client_timestamp_ms = 11;
+  string device_id = 12;          // whose key signed attestation_token
+  bytes attestation_nonce = 13;   // the nonce in the token: from DeviceChallengeResponse, used once
+  string rule_sha256 = 14;        // the rule component that approved the payment, as claimed in the token
+  string score_model = 15;        // the on-device model behind edge_fraud_score; empty: none ran, the score means nothing
+  bool attested = 16;             // the attestation verifier's verdict. Set by the hub, whatever the device sent
 }
+
+// Device to hub only (QUIC, ALPN difme/1): a bidirectional stream that starts with an empty frame carries a
+// DeviceChallengeRequest instead of a payment. The hub relays the attestation verifier's nonce for the next payment.
+message DeviceChallengeRequest { string device_id = 1; }
+message DeviceChallengeResponse { bytes nonce = 1; int64 expires_at_ms = 2; }
 
 enum Channel {
   CHANNEL_UNSPECIFIED = 0;

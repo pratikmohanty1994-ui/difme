@@ -256,6 +256,8 @@ Kept on purpose:
 - **Why not WasmEdge (the PDF's choice):** Wasmtime is the reference implementation of WASI Preview 2 and the component model, so it has the most complete support; WasmEdge's lags.
 - **Also promoted:** `specs/tla/CrdtMerge.tla` verifies offline edge spending as an escrow ("bounded counter") CRDT. The edge's automerge document carries this counter. A mutation test confirms the spec catches overspending.
 - **Built 2026-12-05.** The hub host (`services/hub/wasi-host`) loads only Blake3-pinned components, grants no capability by default and enforces fuel, deadline and memory limits. FR-01's kernel arithmetic ships as a component (`services/hub/plugins/fr01-buy`, WIT `difme:plugin@0.1.0`): parameters come from `verticals/fr01-buy/vertical.yaml` (`pack.json`, checked in CI), and results equal the Java kernel's on 162 vectors that `exchange-rails` `PluginVectorsTest` writes and the hub tests replay.
+- **The hub has the device's evidence appraised (2026-12-24).** It relays the attestation verifier's nonce to the phone (a stream that starts with an empty frame) and has the evidence that comes back with a payment checked. Core gets the verdict, not the evidence. Before, the phone made its own nonce, the hub never called the verifier, and core took any non-empty token for a genuine device; no check was skipped because of it. The verifier also compares the rule component's hash with the one *signed* in the evidence. If the verifier is down the payment goes on as not attested. A score counts only from an attested device with a model, and is published on `edge-scores.events.v1` for the fraud features (ADR-021).
+- **Open.** The phone has no fraud model yet, so it sends no score. Devices are not registered with the verifier outside the cluster check. The hub does not relay `rehydration-svc` (a phone pulling down what it missed), which reads one partition only; it now answers with the asking wallet's own events and admits the hub alone. Nothing merges `crdt.deltas.v1` on the server.
 
 ## ADR-017 — Error-handling and resilience standard (owner-approved 2026-11-18)
 **Distributed transactions:** Temporal sagas only, no separate LRA coordinator. Temporal provides LRA semantics (start, complete, compensate) with durability.
@@ -1914,7 +1916,10 @@ with SD-JWT/KB, the status list and the delegation chain written in DIFME; netwo
   must appraise that EAT as affirming. This is the only way to register, revoke or start an eSign.
 - Nonce, cap, monthly cap and live status are decided in one transaction (conditional updates), so a closed mandate
   is never accepted twice, past the cap, or after a revoke.
-- Status changes go to `mandates.status.v1` through the service's outbox table.
+- Status changes go to `mandates.status.v1` through the service's outbox table. Until 2026-12-24 nothing sent that table
+  on and the topic did not exist. The service now sends it itself (`StatusRelay`, at least once, in order), and the Flink
+  archive keeps it, with the KYC steps, in `events.audit_events`. `ci/topics-check.py` fails on a topic that nobody
+  creates, writes or reads.
 
 **UIDAI as published (read 2026-12-06; neither page carries a version or a date).**
 - *Aadhaar SD-JWT page:*

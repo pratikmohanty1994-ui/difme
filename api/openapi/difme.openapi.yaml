@@ -805,8 +805,8 @@ components:
         creditAccountId: { $ref: "#/components/schemas/Uuid7" }
         amount: { $ref: "#/components/schemas/Money" }
         channel: { type: string, enum: [MOBILE, NFC_POS, WEB, BACK_OFFICE] }
-        edgeFraudScore: { type: number, minimum: 0, maximum: 1 }
-        attestationToken: { type: string, contentEncoding: base64, description: EAT (RFC 8392) evidence from the device TEE }
+        edgeFraudScore: { type: number, minimum: 0, maximum: 1, description: "Accepted and not used: only a device attested through the QUIC hub has a score that counts" }
+        attestationToken: { type: string, contentEncoding: base64, description: "Accepted and not used: evidence (EAT, RFC 8392) needs the attestation verifier's nonce, which only the QUIC hub relays" }
         crdtDelta: { type: string, contentEncoding: base64 }
     TransferRequest:
       allOf:

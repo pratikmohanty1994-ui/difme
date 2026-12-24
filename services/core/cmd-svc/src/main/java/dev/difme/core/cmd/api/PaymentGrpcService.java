@@ -19,6 +19,12 @@ import java.util.UUID;
 public class PaymentGrpcService implements PaymentCommandService {
     @Inject PaymentService service;
 
+    /** The verdict is the hub's (it had the verifier appraise the evidence); a score no model made is no score. */
+    static SubmitPayment.EdgeScore edge(SubmitPaymentRequest r) {
+        return r.getAttested() && !r.getScoreModel().isEmpty()
+                ? new SubmitPayment.EdgeScore(r.getDeviceId(), r.getEdgeFraudScore(), r.getScoreModel()) : null;
+    }
+
     @Override
     @RunOnVirtualThread
     public Uni<SubmitPaymentResponse> submitPayment(SubmitPaymentRequest r) {
@@ -27,7 +33,7 @@ public class PaymentGrpcService implements PaymentCommandService {
         }
         SubmitPayment cmd = new SubmitPayment(UUID.fromString(r.getIdempotencyKey()), UUID.fromString(r.getDebitAccountId()),
                 UUID.fromString(r.getCreditAccountId()), new Money(r.getAmount().getAmountMinor(), r.getAmount().getCurrency()),
-                r.getChannel().name().replace("CHANNEL_", ""), r.getEdgeFraudScore(), !r.getAttestationToken().isEmpty(),
+                r.getChannel().name().replace("CHANNEL_", ""), edge(r),
                 r.getTargetBank().isEmpty() ? null : r.getTargetBank());
         PaymentService.Outcome o = service.submit(cmd, r.getTraceId());
         SubmitPaymentResponse.Status status = switch (o.status()) {
