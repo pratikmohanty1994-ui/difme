@@ -4,6 +4,7 @@
 FROM quay.io/strimzi/kafka:0.51.0-kafka-4.2.0
 ARG DEBEZIUM=3.7.1.Final
 ARG APICURIO=3.3.4
+ARG KAFKA=4.2.2
 USER root:root
 # Cruise Control (bundled Netty) and kafka_exporter (Go stdlib) are never used by Connect and carry CRITICAL CVEs
 # the gate blocks; removing them also shrinks the image. ca-certificates and the JDK get the distro fixes
@@ -17,4 +18,10 @@ RUN set -eux; m=https://maven-central.storage-download.googleapis.com/maven2; \
       | tar -xz -C /opt/kafka/plugins/debezium-postgres; \
     curl -fsSL "$m/io/apicurio/apicurio-registry-distro-connect-converter/$APICURIO/apicurio-registry-distro-connect-converter-$APICURIO.tar.gz" \
       | tar -xz -C /opt/kafka/plugins/apicurio-converters
+# Kafka's own jars at the patch release (2026-12-24: CVE-2026-110985, -111108, -111115; fixed in 4.2.2). The converter's
+# copy of kafka-clients goes: Connect loads org.apache.kafka classes from its own libraries, never from a plugin.
+RUN set -eux; m=https://maven-central.storage-download.googleapis.com/maven2/org/apache/kafka; cd /opt/kafka/libs; \
+    for old in *-4.2.0.jar; do a=${old%-4.2.0.jar}; curl -fsSL -o "$a-$KAFKA.jar" "$m/$a/$KAFKA/$a-$KAFKA.jar"; rm "$old"; done; \
+    test -s "kafka-clients-$KAFKA.jar"; test -s "connect-runtime-$KAFKA.jar"; \
+    find /opt/kafka/plugins -name 'kafka-clients-*.jar' -delete
 USER 1001
