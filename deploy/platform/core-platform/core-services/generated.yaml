@@ -36,6 +36,13 @@ spec:
           value: 'true'
         - name: FLAGD_HOST
           value: flagd.core-platform.svc
+        - name: DB_USER
+          value: difme
+        - name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: yb-difme
+              key: password
         readinessProbe:
           httpGet:
             path: /q/health/ready
@@ -118,6 +125,13 @@ spec:
           value: 'true'
         - name: FLAGD_HOST
           value: flagd.core-platform.svc
+        - name: DB_USER
+          value: difme_reader
+        - name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: yb-difme-reader
+              key: password
         readinessProbe:
           httpGet:
             path: /q/health/ready
@@ -477,6 +491,11 @@ spec:
           value: flagd.core-platform.svc
         - name: DIFME_EXCHANGE_STORE_URL
           value: jdbc:postgresql://yb-tservers.database-tier.svc:5433/difme
+        - name: DIFME_EXCHANGE_STORE_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: yb-difme
+              key: password
         - name: DIFME_TASKS_EVENTS_BOOTSTRAP
           value: difme-kafka-bootstrap.streaming.svc:9092
         - name: DIFME_TASKS_INTEGRITY_TMS_URL

@@ -117,6 +117,13 @@ spec:
           value: 'true'
         - name: FLAGD_HOST
           value: flagd.core-platform.svc
+        - name: DB_USER
+          value: difme
+        - name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: yb-difme
+              key: password
         readinessProbe:
           httpGet:
             path: /q/health/ready
@@ -199,6 +206,13 @@ spec:
           value: 'true'
         - name: FLAGD_HOST
           value: flagd.core-platform.svc
+        - name: DB_USER
+          value: difme_reader
+        - name: DB_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: yb-difme-reader
+              key: password
         readinessProbe:
           httpGet:
             path: /q/health/ready

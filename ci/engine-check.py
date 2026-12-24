@@ -178,7 +178,7 @@ def pod_age_s(pod):
 def sql(query):
     """One query through a tablet server's ysqlsh (dev YugabyteDB, the projectors' database)."""
     out = kubectl("-n", "database-tier", "exec", "yb-tserver-0", "-c", "yb-tserver", "--", "sh", "-c",
-                  'exec "$(command -v ysqlsh || echo /home/yugabyte/bin/ysqlsh)" -h yb-tservers.database-tier.svc '
+                  'exec "$(command -v ysqlsh || echo /home/yugabyte/bin/ysqlsh)" -h "$(find /tmp -maxdepth 1 -name ".yb.*" | head -1)" '
                   '-p 5433 -U yugabyte -d difme -tAc "$0"', query, timeout=60)
     return [line.split("|") for line in out.strip().splitlines() if line.strip()]
 

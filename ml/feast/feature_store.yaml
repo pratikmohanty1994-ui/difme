@@ -3,7 +3,7 @@ project: difme
 provider: local
 registry:
   registry_type: sql
-  path: postgresql+psycopg://feast@yb-tservers.database-tier.svc:5433/feast
+  path: postgresql+psycopg://feast:${DB_PASSWORD}@yb-tservers.database-tier.svc:5433/feast
 online_store:
   type: redis
   connection_string: valkey.cache-tier.svc:6379,db=2

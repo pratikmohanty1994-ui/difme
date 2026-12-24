@@ -35,6 +35,7 @@ spec:
           envFrom: [{ configMapRef: { name: offermate-svc } }]
           env:
             - { name: QUARKUS_OTEL_SDK_DISABLED, value: "true" }
+            - { name: DB_PASSWORD, valueFrom: { secretKeyRef: { name: yb-offermate, key: password } } }
             # API tokens (not keys): the cardholder session at the agent PSP and the partner app's at the partner agents
             - { name: AGENT_PSP_TOKEN, valueFrom: { secretKeyRef: { name: offermate-svc, key: agent-psp-token } } }
             - { name: PARTNER_AGENT_TOKEN, valueFrom: { secretKeyRef: { name: offermate-svc, key: partner-agent-token } } }

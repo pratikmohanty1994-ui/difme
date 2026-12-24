@@ -14,6 +14,7 @@ spec:
         - name: apply
           image: ghcr.io/pratikmohanty1994-ui/difme-feast:0.1.0
           command: [feast, apply, --skip-source-validation]
+          env: [{ name: DB_PASSWORD, valueFrom: { secretKeyRef: { name: yb-feast, key: password } } }]
           volumeMounts: [{ name: repo, mountPath: /feature_repo/feature_store.yaml, subPath: feature_store.yaml }]
           resources: { requests: { cpu: 50m, memory: 192Mi }, limits: { memory: 512Mi } }
       containers:
@@ -22,6 +23,7 @@ spec:
           args: [feast, serve, --host, 0.0.0.0, --port, "6566"]
           ports: [{ containerPort: 6566 }]
           readinessProbe: { tcpSocket: { port: 6566 }, periodSeconds: 10 }
+          env: [{ name: DB_PASSWORD, valueFrom: { secretKeyRef: { name: yb-feast, key: password } } }]
           volumeMounts: [{ name: repo, mountPath: /feature_repo/feature_store.yaml, subPath: feature_store.yaml }]
           resources: { requests: { cpu: 50m, memory: 256Mi }, limits: { memory: 512Mi } }
       volumes: [{ name: repo, configMap: { name: feast-repo } }]

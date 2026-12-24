@@ -1,5 +1,5 @@
 # PDF §8 — KYC / user accounts (eventual follower reads) AND settlements (serializable; ADR-001 replaces the
-# proprietary settlement DB). Also the Temporal persistence backend and the Apicurio/Polaris metadata store.
+# proprietary settlement DB). Tools with their own migrations use the shared PostgreSQL (ADR-019, 021).
 replicas: { master: 1, tserver: 1 }
 resource:
   master: { requests: { cpu: 200m, memory: 192Mi }, limits: { memory: 1Gi } }   # used 95 Mi (44731237973); YB sizes from the limit
@@ -10,6 +10,9 @@ storage: { master: { size: 4Gi }, tserver: { size: 8Gi } }
 enableLoadBalancer: false
 gflags:
   tserver:
+    # every connection over the network needs its role's password (db-init sets them); only the superuser inside the pod does not.
+    # A string: the chart compares it, and its readiness probe then goes over the socket.
+    ysql_enable_auth: "true"
     yb_enable_read_committed_isolation: true
     ysql_enable_packed_row: true
     enable_automatic_tablet_splitting: true
@@ -23,4 +26,4 @@ gflags:
     enable_automatic_tablet_splitting: true
     ysql_yb_enable_advisory_locks: true
     allowed_preview_flags_csv: ysql_yb_enable_advisory_locks
-tls: { enabled: false }   # Codespace: in-cluster encryption via the mesh; production overlay enables YB TLS + auth
+tls: { enabled: false }   # Codespace: in-cluster encryption via the mesh; production overlay enables YB TLS

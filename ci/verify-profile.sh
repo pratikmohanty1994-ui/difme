@@ -619,6 +619,11 @@ if [ "$rc" -eq 0 ] && [ "$P" = security ] && kubectl -n core-platform get deploy
   fi
   kill $cpf $fpf $tpf 2>/dev/null
 fi
+# ADR-001: every program signs in to YugabyteDB as its own role. Counts: a failure fails the profile.
+if [ "$P" = core ]; then
+  echo "== database sign-in (ADR-001)"
+  timeout 240 bash ci/db-signin-check.sh || rc=1
+fi
 # ADR-020: the request-for-quotes service exchange (FR-07 run-it-for-me: quotes, award, escrow, proof, refund).
 # Counts: a failure fails the profile.
 if [ "$rc" -eq 0 ] && [ "$P" = core ] && kubectl -n core-platform get deploy exchange-svc >/dev/null 2>&1; then

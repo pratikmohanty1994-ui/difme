@@ -31,6 +31,7 @@ spec:
           envFrom: [{ configMapRef: { name: spec-compiler } }]
           env:
             - { name: QUARKUS_OTEL_SDK_DISABLED, value: "true" }
+            - { name: DB_PASSWORD, valueFrom: { secretKeyRef: { name: yb-spec, key: password } } }
           ports: [{ name: http, containerPort: 8096 }]
           readinessProbe: { httpGet: { path: /q/health/ready, port: 8096 }, periodSeconds: 10 }
           livenessProbe: { httpGet: { path: /q/health/live, port: 8096 }, periodSeconds: 20, failureThreshold: 6 }

@@ -6,14 +6,14 @@ server:
   config: { query: { maxMemory: "512MB" } }   # heap-sized (default 4GB assumes big workers)
 # s3.region: SeaweedFS ignores it, but the S3 client SDK refuses to start without one ("Unable to load region", 44731237973).
 # Catalog properties read ${ENV:...}; without these the coordinator exits at start ("Environment variable is not set:
-# POLARIS_CREDENTIAL", cluster-verify 44717717115). YSQL auth is off in dev, so the password is a placeholder.
+# POLARIS_CREDENTIAL", cluster-verify 44717717115).
 env:
   - { name: POLARIS_CREDENTIAL, valueFrom: { secretKeyRef: { name: polaris-client, key: credential } } }
   # SeaweedFS has no STS, so Polaris vends no credentials (catalog stsUnavailable): Trino reads and writes with its own keys.
   - { name: S3_ACCESS_KEY, valueFrom: { secretKeyRef: { name: flink-s3, key: access-key } } }
   - { name: S3_SECRET_KEY, valueFrom: { secretKeyRef: { name: flink-s3, key: secret-key } } }
   - { name: YB_TRINO_USER, value: trino }
-  - { name: YB_TRINO_PASSWORD, value: dev-ysql-auth-off }
+  - { name: YB_TRINO_PASSWORD, valueFrom: { secretKeyRef: { name: yb-trino, key: password } } }
 coordinator:
   labels: { istio.io/dataplane-mode: ambient }   # mTLS to yb-tservers (catalog settlements), STRICT meshed tier
   resources: { requests: { cpu: 200m, memory: 768Mi }, limits: { memory: 1280Mi } }   # used 668 Mi at start (run 44724409966)

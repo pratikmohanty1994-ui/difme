@@ -44,9 +44,14 @@ def manifests(s: dict) -> list[dict]:
         volumes.append({"name": "openbao-sa", "projected": {"sources": [{"serviceAccountToken": {
             "audience": "vault", "expirationSeconds": 3600, "path": "token"}}]}})
         mounts.append({"name": "openbao-sa", "mountPath": "/var/run/secrets/openbao-sa", "readOnly": True})
+    # The service's role on YugabyteDB, each with its own password (db-init; Secret yb-<role>)
+    if s.get("db"):
+        env.append({"name": "DB_USER", "value": s["db"]})
+        env.append({"name": "DB_PASSWORD", "valueFrom": {"secretKeyRef": {"name": "yb-" + s["db"].replace("_", "-"), "key": "password"}}})
     # Durable exchange state (StateStore, 2026-11-21): latest version of each record in YugabyteDB, schema "exchange".
     if s.get("store"):
         env.append({"name": "DIFME_EXCHANGE_STORE_URL", "value": "jdbc:postgresql://yb-tservers.database-tier.svc:5433/difme"})
+        env.append({"name": "DIFME_EXCHANGE_STORE_PASSWORD", "valueFrom": {"secretKeyRef": {"name": "yb-difme", "key": "password"}}})
     # TaskSpec market events (ADR-036): tasks.events.v1 on the streaming profile's Kafka. Without Kafka the events stay in
     # the service's outbox (StateStore) and go out once the broker answers.
     if s.get("taskevents"):

@@ -13,7 +13,7 @@ secret() {  # secret <namespace> <name> key=value...
 }
 
 # Shared credentials, generated once and replicated where several namespaces need them.
-PG_DOCDB=$(rand); FLUX_ADMIN=$(rand); FORMIO_KEY=$(rand 32); S3_KEY=$(rand 20); S3_SECRET=$(rand 40); YB=$(rand)
+PG_DOCDB=$(rand); FLUX_ADMIN=$(rand); FORMIO_KEY=$(rand 32); S3_KEY=$(rand 20); S3_SECRET=$(rand 40)
 
 secret database-tier postgres-docdb password="$PG_DOCDB"
 secret process       postgres-docdb password="$PG_DOCDB"
@@ -119,7 +119,30 @@ secret streaming     risingwave-s3 AWS_ACCESS_KEY_ID="$S3_KEY" AWS_SECRET_ACCESS
 RW_PG=$(kubectl -n streaming get secret risingwave-db -o jsonpath='{.data.password}' 2>/dev/null | base64 -d || true); RW_PG=${RW_PG:-$(rand)}
 secret streaming     risingwave-db username=risingwave password="$RW_PG"
 secret database-tier risingwave-db password="$RW_PG"
-secret streaming     debezium-db password="$YB"
+# YugabyteDB: one role per program, each with its own password. db-init reads them all in database-tier; a program's
+# namespace holds a copy of its own only. An existing password is kept, so that a later run changes nothing.
+yb_role() {  # yb_role <role> [<namespace>/<secret name>]...
+  local role=$1 name pw c; shift; name="yb-${role//_/-}"
+  pw=$(kubectl -n database-tier get secret "$name" -o jsonpath='{.data.password}' 2>/dev/null | base64 -d || true)
+  for c in "$@"; do [ -n "$pw" ] || pw=$(kubectl -n "${c%/*}" get secret "${c#*/}" -o jsonpath='{.data.password}' 2>/dev/null | base64 -d || true); done
+  pw=${pw:-$(rand)}
+  secret database-tier "$name" password="$pw"
+  for c in "$@"; do secret "${c%/*}" "${c#*/}" password="$pw"; done
+}
+yb_role yugabyte
+yb_role difme        core-platform/yb-difme
+yb_role difme_reader core-platform/yb-difme-reader
+yb_role difme_bulk   streaming/bulk-db
+yb_role debezium     streaming/debezium-db
+yb_role trino        lakehouse/yb-trino
+yb_role feast        ml-platform/yb-feast
+yb_role vc           vc/yb-vc
+yb_role offermate    core-platform/yb-offermate
+yb_role spec         core-platform/yb-spec
+yb_role openfinance  open-finance/yb-openfinance
+yb_role aaconf       open-finance/yb-aaconf
+yb_role commerce     commerce/yb-commerce
+yb_role partneragent partner-agent/yb-partneragent
 secret ml-platform   mlflow-s3 AWS_ACCESS_KEY_ID="$S3_KEY" AWS_SECRET_ACCESS_KEY="$S3_SECRET"
 MLFLOW_PG=$(rand)
 secret ml-platform   mlflow-db username=mlflow password="$MLFLOW_PG"
@@ -183,6 +206,5 @@ for n in streaming lakehouse; do
   secret $n polaris-client credential="$POLARIS_CRED"
   secret $n flink-s3 access-key="$S3_KEY" secret-key="$S3_SECRET"
 done
-secret streaming     bulk-db password="$YB"
 # The evidence notary's Ed25519 seed: attested key release from Trustee (generated inside the notary on first start).
 echo "Dev secrets ready. Read one with: kubectl -n <ns> get secret <name> -o jsonpath='{.data.<key>}' | base64 -d"

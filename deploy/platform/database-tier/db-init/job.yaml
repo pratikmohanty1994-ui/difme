@@ -1,4 +1,4 @@
-# Creates roles/databases (CREATE DATABASE can't run inside a DO block, so it is guarded in the shell).
+# Creates the roles, sets their passwords and makes the databases (init.sh).
 apiVersion: batch/v1
 kind: Job
 metadata: { name: db-init, annotations: { argocd.argoproj.io/hook: PostSync, argocd.argoproj.io/hook-delete-policy: BeforeHookCreation } }
@@ -10,20 +10,27 @@ spec:
       containers:
         - name: psql
           image: postgres:17-alpine
-          env: [{ name: PGHOST, value: yb-tservers }, { name: PGPORT, value: "5433" }, { name: PGUSER, value: yugabyte }, { name: PGDATABASE, value: yugabyte }]
-          command: [sh, -c]
-          args:
-            - |
-              set -e
-              until pg_isready -q; do sleep 3; done
-              psql -v ON_ERROR_STOP=1 -f /sql/init.sql
-              for db in difme:difme \
-                        superset:superset feast:feast vc:vc offermate:offermate spec:spec openfinance:openfinance commerce:commerce aaconf:aaconf partneragent:partneragent; do
-                name=${db%%:*}; owner=${db##*:}
-                psql -tAc "SELECT 1 FROM pg_database WHERE datname='$name'" | grep -q 1 || psql -c "CREATE DATABASE $name OWNER $owner"
-              done
-              psql -d difme -c "GRANT CONNECT ON DATABASE difme TO difme_reader, difme_bulk, debezium, trino"
-              echo "db-init done"
-          volumeMounts: [{ name: sql, mountPath: /sql }]
+          env: [{ name: PGHOST, value: yb-tservers }, { name: PGPORT, value: "5433" }]
+          command: [sh, /sql/init.sh]
+          volumeMounts: [{ name: sql, mountPath: /sql }, { name: pw, mountPath: /pw, readOnly: true }]
           resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 64Mi } }
-      volumes: [{ name: sql, configMap: { name: db-init-sql } }]
+      volumes:
+        - { name: sql, configMap: { name: db-init-sql } }
+        - name: pw
+          projected:
+            defaultMode: 0444   # the job may run as any user; only this pod has the volume
+            sources:
+              - { secret: { name: yb-yugabyte, items: [{ key: password, path: yugabyte }] } }
+              - { secret: { name: yb-difme, items: [{ key: password, path: difme }] } }
+              - { secret: { name: yb-difme-reader, items: [{ key: password, path: difme_reader }] } }
+              - { secret: { name: yb-difme-bulk, items: [{ key: password, path: difme_bulk }] } }
+              - { secret: { name: yb-debezium, items: [{ key: password, path: debezium }] } }
+              - { secret: { name: yb-trino, items: [{ key: password, path: trino }] } }
+              - { secret: { name: yb-feast, items: [{ key: password, path: feast }] } }
+              - { secret: { name: yb-vc, items: [{ key: password, path: vc }] } }
+              - { secret: { name: yb-offermate, items: [{ key: password, path: offermate }] } }
+              - { secret: { name: yb-spec, items: [{ key: password, path: spec }] } }
+              - { secret: { name: yb-openfinance, items: [{ key: password, path: openfinance }] } }
+              - { secret: { name: yb-commerce, items: [{ key: password, path: commerce }] } }
+              - { secret: { name: yb-aaconf, items: [{ key: password, path: aaconf }] } }
+              - { secret: { name: yb-partneragent, items: [{ key: password, path: partneragent }] } }

@@ -34,7 +34,9 @@ spec:
             # VERIFIER_HSM_URL (http://hsm-verifier.verifier.svc:8700) where the verifier node runs too: agent classes are then
             # certified only on its receipt for the conformance suite. Without it the certifier's word is taken.
             - configMapRef: { name: aa-verifier, optional: true }
-          env: [{ name: QUARKUS_OTEL_SDK_DISABLED, value: "true" }]
+          env:
+            - { name: QUARKUS_OTEL_SDK_DISABLED, value: "true" }
+            - { name: DB_PASSWORD, valueFrom: { secretKeyRef: { name: yb-aaconf, key: password } } }
           ports: [{ name: http, containerPort: 8098 }]
           readinessProbe: { httpGet: { path: /q/health/ready, port: 8098 }, periodSeconds: 10 }
           livenessProbe: { httpGet: { path: /q/health/live, port: 8098 }, periodSeconds: 20, failureThreshold: 6 }
