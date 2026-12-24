@@ -62,9 +62,17 @@ async function open(user, groups, { flags = true, broken, width = 1280 } = {}) {
     seen.calls.push({ method: r.method(), path: pathname, auth: await r.headerValue('authorization'), body: r.postData() });
     if (pathname === '/api/process/v1/bulk/files') return json(route, [FILE]);
     if (r.method() === 'POST') return json(route, {});
+    if (pathname === '/api/exchange/orders') return json(route, { orders: [], totals: {} });
     return json(route, [], 404);
   });
-  let waiting = true;
+  let waiting = true, reported = true;
+  await context.route(new RegExp(`^${origin}/v1/(exchange|operator)/`), async (route) => {
+    const r = route.request(), { pathname } = new URL(r.url());
+    seen.calls.push({ method: r.method(), path: pathname, auth: await r.headerValue('authorization'), body: r.postData() });
+    if (r.method() === 'POST') { reported = false; return json(route, {}); }
+    if (pathname.endsWith('/reported')) return json(route, { orders: reported ? [{ order_id: 'o-1', seller_name: 'Books', state: 'DELIVERED', amount_minor: 200_000, refunded_minor: 0, currency: 'INR', tracking: 'T1', reported: 'a page is missing' }] : [] });
+    return json(route, { stores: [], offers: [], products: [], coupons: [], sample: true });
+  });
   await context.route(`${origin}/v1/kyc/**`, async (route) => {
     const r = route.request(), { pathname } = new URL(r.url());
     seen.calls.push({ method: r.method(), path: pathname, key: await r.headerValue('idempotency-key'), body: r.postData() });
@@ -95,6 +103,26 @@ test('each team sees its own parts, and every part opens', async () => {
     assert.deepEqual(seen.errors, []);
     await close();
   }
+});
+
+test('a reported order is decided by a person, with a reason and a second look', async () => {
+  const { page, seen, close } = await open('ravi', ['ops']);
+  await page.getByRole('button', { name: 'Decisions & stores', exact: true }).click();
+  await page.getByText('No return is waiting.').waitFor();
+  await page.getByRole('tab', { name: 'Reported orders' }).click();
+  await page.getByText('a page is missing').waitFor();
+  assert.ok(await page.getByRole('button', { name: 'Give everything back' }).isDisabled(), 'decided without a reason');
+  await page.getByLabel('Why (kept with the order)').fill("the customer's photo shows it");
+  await page.getByLabel('Part of it, in INR').fill('150.50');
+  await page.getByRole('button', { name: 'Give this back' }).click();
+  await page.getByText('Give back ₹150.50?').waitFor();
+  assert.ok(!seen.calls.some((c) => c.method === 'POST'));
+  await page.getByRole('button', { name: 'Yes, it is final' }).click();
+  await page.getByText('No report is waiting.').waitFor();
+  assert.deepEqual(seen.calls.find((c) => c.method === 'POST'), { method: 'POST', path: '/v1/operator/commerce/orders/o-1/resolve', auth: 'Bearer the-token',
+    body: '{"refund_minor":15050,"reason":"the customer\'s photo shows it"}' });
+  assert.deepEqual(seen.errors, []);
+  await close();
 });
 
 test('a payment file is released after a second look', async () => {

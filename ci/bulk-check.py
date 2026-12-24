@@ -73,11 +73,21 @@ with open(path, "w") as f:
     f.write(f"{run}-0,{a},{b},100,INR,WEB\n{run}-frozen,{a},{frozen},100,INR,WEB\n=1+{run},{a},{frozen},100,INR,WEB\n")
 total = sum(100 + i for i in range(300))
 
-admin = open_edge(**{"id.difme.local:443": args.edge, "ops.difme.local:443": args.edge})
+admin = open_edge(**{"id.difme.local:443": args.edge, "ops.difme.local:443": args.edge, "api.difme.local:443": args.edge})
 people = []
 try:
-    for group in ("settlements", "ops", "collections"): people.append(Staff(admin, group))
-    first, second, other = (token(p) for p in people)
+    for group in ("settlements", "ops", "collections", "customers"): people.append(Staff(admin, group))
+    first, second, other, customer = (token(p) for p in people)
+    # customers sign in to the same realm as staff: a valid token alone must open nothing of the bank's own (ADR-015)
+    account = f"https://api.difme.local/v1/accounts/{a}"
+    for what in (f"{OPS}/api/settlements/positions", f"{OPS}/api/audit?limit=1", f"{OPS}/api/exchange/orders", f"{OPS}/api/analytics/fraud-daily?days=1",
+                 f"{OPS}/api/process/v1/studio/forms", account, account + "/balance"):
+        s, _, t = curl(what, token=customer)
+        check(f"a customer is refused at {urllib.parse.urlsplit(what).path}", s == 403, f"{s} {t}")
+    s, _, t = curl(account, token=second)
+    check("staff are refused at the systems' API", s == 403, f"{s} {t}")
+    s, _, t = curl(f"{OPS}/api/settlements/positions", token=second)
+    check("staff see the settlements", s == 200, f"{s} {t}")
     upload = f"{API}?name=salaries.csv&format=csv"
     s, _, t = curl(upload, token=other, file=path)
     check("another team uploads nothing", s == 403, f"{s} {t}")

@@ -6,6 +6,7 @@ import dev.difme.exchange.rules.Finding;
 import dev.difme.exchange.rules.PackRules;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.GET;
+import jakarta.ws.rs.HeaderParam;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
@@ -753,16 +754,25 @@ public class ExchangeResource {
 
     public record DecisionIn(Boolean refund, String by, String reason) {}
 
-    /** Operator: a person decides a disputed return, for the buyer (refund) or for the store; final. 409 when none is disputed. */
+    /**
+     * Operator: a person decides a disputed return, for the buyer (refund) or for the store; final. 409 when none is disputed.
+     * The edge admits the ops group and puts the name of the verified sign-in in {@code X-Difme-Operator}; a decision by
+     * something that acts for that person ({@code X-Difme-Acting}) is refused. {@code by} counts only in development,
+     * where the demo's console has no staff sign-in.
+     */
     @POST
     @Path("/auctions/{id}/returns/decision")
-    public Response decideReturn(@PathParam("id") long auctionId, DecisionIn in) {
-        if (in == null || in.refund() == null || in.by() == null || in.by().isBlank() || in.by().length() > 80
+    public Response decideReturn(@HeaderParam("X-Difme-Operator") String operator, @HeaderParam("X-Difme-Acting") String acting,
+                                 @PathParam("id") long auctionId, DecisionIn in) {
+        if (acting != null && !acting.isBlank()) return Response.status(403).entity(Map.of("error", "only a person decides a return")).build();
+        String who = operator != null && !operator.isBlank() ? operator : simParties && in != null ? in.by() : null;
+        if (who == null && !simParties) return Response.status(401).entity(Map.of("error", "an operator's sign-in is required")).build();
+        if (in == null || in.refund() == null || who == null || who.isBlank() || who.length() > 80
                 || in.reason() == null || in.reason().isBlank() || in.reason().length() > 300) {
-            return Response.status(400).entity(Map.of("error", "refund, by (at most 80 characters) and reason (at most 300, shown to the buyer) are required")).build();
+            return Response.status(400).entity(Map.of("error", "refund and reason (at most 300 characters, shown to the buyer) are required")).build();
         }
         try {
-            Exchange.ReturnRequest q = exchange.decideReturn(auctionId, new Exchange.ReturnDecision(in.refund(), in.by().strip(), in.reason().strip(), System.currentTimeMillis()));
+            Exchange.ReturnRequest q = exchange.decideReturn(auctionId, new Exchange.ReturnDecision(in.refund(), who.strip(), in.reason().strip(), System.currentTimeMillis()));
             return q == null ? Response.status(409).entity(Map.of("error", "no return of this order is disputed")).build() : Response.ok(q).build();
         } catch (IllegalStateException e) {
             return Response.status(409).entity(Map.of("error", e.getMessage())).build();

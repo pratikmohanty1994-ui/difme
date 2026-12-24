@@ -169,8 +169,9 @@ class ExchangeResourceTest {
             org.junit.jupiter.api.Assertions.assertTrue(given().get("/v1/exchange/orders?state=RETURN_DISPUTED&limit=500").jsonPath()
                     .getList("orders.auctionId", Long.class).contains(id), "listed for the operator");
             given().contentType(ContentType.JSON).body("{\"refund\": true, \"by\": \"asha\"}").post(path + "/returns/decision").then().statusCode(400);
-            given().contentType(ContentType.JSON).body(decision).post(path + "/returns/decision").then().statusCode(200)
-                    .body("state", equalTo(refund ? "DECIDED_REFUND" : "DECIDED_KEEP"));
+            given().header("X-Difme-Operator", "ravi").header("X-Difme-Acting", "agent-1").contentType(ContentType.JSON).body(decision).post(path + "/returns/decision").then().statusCode(403);
+            given().header("X-Difme-Operator", "ravi").contentType(ContentType.JSON).body(decision).post(path + "/returns/decision").then().statusCode(200)
+                    .body("state", equalTo(refund ? "DECIDED_REFUND" : "DECIDED_KEEP")).body("decision.by", equalTo("ravi"));   // the sign-in, not what was typed
             given().contentType(ContentType.JSON).body(decision).post(path + "/returns/decision").then().statusCode(409);     // final
             exchange.escrowPass(System.currentTimeMillis() + 1_000);
             org.junit.jupiter.api.Assertions.assertEquals(refund ? 8_500_000 : 0, exchange.rails().escrow.get("auction-" + id).refundedMinor());

@@ -244,6 +244,15 @@ Unit tests stay in each stack's native runner (JUnit 5, Vitest, Rust `cargo test
 | PostgresML | MLflow + ONNX serving | about 1 GB |
 | Argo CD's bundled Dex | Keycloak | 1 pod |
 
+**Who may use a route (fixed 2026-12-24).** Customers and staff sign in to one Keycloak realm, so a valid token says who
+someone is, not what they may open. The console's API (`ops.difme.local/api`: settlements, audit, analytics, exchange, process)
+and the public API (`api.difme.local`: payments, transfers, accounts) checked only the token, and the services behind them
+trust the edge. A signed-in customer could have read staff data, and named any account in a payment. Found by reading; the
+platform holds no real customers. Now each part of the console names its groups, and the public API admits only systems the
+operator puts in the group `payments-api` (none by default); customers use `bank.difme.local`, where the account comes from
+their sign-in. `ci/edge-access-check.py` fails when a route of that realm names no group, and `ci/bulk-check.py` tries the
+doors as a customer on a cluster.
+
 Kept on purpose:
 - **Temporal + Fluxnova:** system orchestration vs business processes.
 - **RisingWave + Flink:** serving SQL views vs CEP and sinks.
@@ -3133,7 +3142,9 @@ in the brief (028) is taken, so this is ADR-040.
 
    TLC: 2.6M distinct states, no error; all five mutants are caught.
 
-**Open.** The cluster runs. C1 to C5 are built, as the next paragraphs and `adr-status.md` say.
+**Open.** The cluster runs. C1 to C5 are built, as the next paragraphs and `adr-status.md` say. A service request stops at
+the gateway: the grant, the wait for the customer and the audit are real, but no bank system opens the deposit or changes
+the nominee. Every answer carries `simulated: true`, and the app says so (2026-12-24).
 
 **C5, the permissions screen (2026-12-24).** The bank app's Mandates tab has "Connected apps": what an agent asks for in
 plain words, payments and service requests that wait for the customer, what is left under each permission, what happened,
@@ -3279,6 +3290,11 @@ request, so an agent that asks each time is not agentic. This is ADR-034's open 
     store's credit note arrives or the operator decides in the console (name and reason recorded; the shopper sees the
     reason). No agent decides it. A refund comes out of escrow, and the store still owes the partner's card: the evidence
     says how much, and the partner claims it from the store or its bank (credit not processed). The partner notice says so.
+    *The console* (2026-12-24). Until then only the demo's own console had this, with a typed name. The back office has a part
+    "Decisions & stores" for the ops group: returns that wait, orders reported at the commerce engine (ADR-043), OfferMate's
+    catalogue, and what affiliate networks reported with their statements (ADR-046). None of these had a screen or a way in
+    from outside the cluster before. The name comes from the sign-in (`X-Difme-Operator`, set by the edge), never from the
+    request; something acting for a member of staff is refused; every decision needs a reason and a second look.
 14. **Inside a budget, the exchange's hold is on the card that approved it (2026-12-24).** The agent asks its PSP for one
     single-use credential under the budget's card mandate, bound to OfferMate, to this purchase and to its exact amount, and
     gives it to the exchange with the order; the exchange places the hold with it and keeps none of it. The card's limit,
@@ -3440,7 +3456,7 @@ PostgreSQL protocol).
    money waits in one escrow, the pooled account of a payment aggregator. A seller is paid its part of an order 7 days
    after delivery, once a day, to a reference the aggregator gave for its bank account: the engine takes no account
    numbers. In those 7 days the customer can report a problem through their agent; the order's money then waits until an
-   operator has decided what goes back. A payout is in the ledger under its own id before the rail is asked, so a lost
+   operator has decided what goes back (in the back office, "Decisions & stores"; name and reason stay with the order). A payout is in the ledger under its own id before the rail is asked, so a lost
    answer is asked again and never paid twice; a refused payout returns to the balance. A refund after the payout makes the
    balance negative, and later sales make up for it first. The seller sees its balance, what of it is payable, and its payouts.
 

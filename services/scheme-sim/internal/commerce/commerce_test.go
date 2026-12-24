@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand"
 	"net/http"
 	"net/http/httptest"
@@ -502,15 +503,45 @@ func TestSellersArePaidOnceWhenTheCustomersTimeIsOver(t *testing.T) {
 		t.Errorf("ledger %v", l)
 	}
 
-	_, err = w.e.Resolve(ctx, books.ID, 4003)
+	op := httptest.NewServer(w.e.Handler(nil, nil, SignIn{}))
+	defer op.Close()
+	ask := func(method, path, body string, header ...string) (int, string) {
+		r, _ := http.NewRequest(method, op.URL+"/v1/operator/commerce"+path, strings.NewReader(body))
+		for i := 0; i < len(header); i += 2 {
+			r.Header.Set(header[i], header[i+1])
+		}
+		a, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer a.Body.Close()
+		b, _ := io.ReadAll(a.Body)
+		return a.StatusCode, string(b)
+	}
+	if s, _ := ask("GET", "/reported", ""); s != 401 {
+		t.Errorf("reports without a sign-in: %d", s)
+	}
+	if s, b := ask("GET", "/reported", "", "X-Difme-Operator", "asha"); s != 200 || !strings.Contains(b, books.ID) || strings.Contains(b, shoes.ID) || !strings.Contains(b, "a page is missing") {
+		t.Errorf("%d %s", s, b)
+	}
+	if s, _ := ask("POST", "/orders/"+books.ID+"/resolve", `{"refund_minor": 0, "reason": "x"}`, "X-Difme-Operator", "asha", "X-Difme-Acting", "agent-1"); s != 403 {
+		t.Errorf("an agent decided for a person: %d", s)
+	}
+	if s, _ := ask("POST", "/orders/"+books.ID+"/resolve", `{"refund_minor": 0}`, "X-Difme-Operator", "asha"); s != 400 {
+		t.Errorf("decided without a reason: %d", s)
+	}
+	_, err = w.e.Resolve(ctx, books.ID, 4003, "asha", "too much")
 	want(t, err, "refund_too_large")
 	for range 2 {
-		if o, err := w.e.Resolve(ctx, books.ID, 1000); err != nil || o.RefundedMinor != 1000 || !o.Resolved {
+		if o, err := w.e.Resolve(ctx, books.ID, 1000, "asha", "one page is missing"); err != nil || o.RefundedMinor != 1000 || !o.Resolved {
 			t.Fatalf("%+v %v", o, err)
 		}
 	}
 	_, err = w.e.Report(ctx, books.ID, "again", own("bot"))
 	want(t, err, "already_decided")
+	if s, b := ask("GET", "/reported", "", "X-Difme-Operator", "asha"); s != 200 || strings.Contains(b, books.ID) {
+		t.Errorf("still waiting after the decision: %d %s", s, b)
+	}
 	w.owed("books", 2926, 2926) // 3902 less 1000, of which the fee gave back 24
 	w.e.Sweep(ctx)
 	if l := w.ledger(); l["paid_out"] != 976+2926 || l["seller:books"] != 0 {

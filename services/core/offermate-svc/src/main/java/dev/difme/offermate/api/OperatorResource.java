@@ -12,14 +12,16 @@ import jakarta.ws.rs.PUT;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import java.util.regex.Pattern;
 import org.jboss.logging.Logger;
 
 /**
- * The operator's catalogue: stores, their bank offers and products. Reached only through the operator console's
- * route, where the edge sets {@code X-Difme-Operator} from the operator's token (and strips it everywhere else).
+ * The operator's catalogue: stores, their bank offers and products. Reached only through the operator console's route
+ * (ops group; ingress-system offermate-operator), where the edge sets {@code X-Difme-Operator} from the verified token
+ * and removes what a client sent under that name.
  */
 @Path("/v1/operator/offermate")
 @Produces(MediaType.APPLICATION_JSON)
@@ -30,6 +32,7 @@ public class OperatorResource {
 
     @Inject Catalogue catalogue;
     @Inject Referrals referrals;
+    @jakarta.ws.rs.core.Context HttpHeaders headers;
 
     @GET
     @Path("/catalog")
@@ -45,7 +48,7 @@ public class OperatorResource {
     @Path("/catalog")
     public Response put(@HeaderParam(OPERATOR) String operator, String raw) {
         return Api.read(() -> {
-            String who = operator(operator);
+            String who = person(operator);
             if (raw == null || raw.isBlank()) throw new Problem(400, "A JSON body is required.");
             var c = catalogue.replace(raw);
             LOG.infof("catalogue replaced by %s: %d stores, %d offers, %d products", who, c.stores().size(), c.offers().size(), c.products().size());
@@ -69,11 +72,18 @@ public class OperatorResource {
     @Consumes("text/csv")
     public Response statement(@HeaderParam(OPERATOR) String operator, @PathParam("network") String network, String csv) {
         return Api.read(() -> {
-            String who = operator(operator);
+            String who = person(operator);
             var r = referrals.statement(network, csv == null ? "" : csv);
             LOG.infof("statement of %s loaded by %s: %d recorded, %d not ours, %d to look at", network, who, r.recorded(), r.notOurs(), r.problems().size());
             return r;
         });
+    }
+
+    /** A change is a person's: something that acts for them may read, no more. */
+    private String person(String h) {
+        String acting = headers.getHeaderString("X-Difme-Acting");
+        if (acting != null && !acting.isBlank()) throw new Problem(403, "Only a person can change this.");
+        return operator(h);
     }
 
     private static String operator(String h) {

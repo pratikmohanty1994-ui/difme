@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: DIFME agentic commerce engine
-  version: 0.2.0
+  version: 0.3.0
   description: >-
     Many sellers, one basket, one customer approval (ADR-043). Agents use the MCP endpoint; the tools and their schemas
     are what `tools/list` answers. Sellers push a catalogue feed and work their orders. Amounts are minor units.
@@ -11,6 +11,7 @@ servers: [{ url: "http://commerce.difme.local", description: Development cluster
 tags:
   - { name: agents, description: Shopping agents over MCP }
   - { name: sellers, description: Sellers' catalogue and orders }
+  - { name: operators, description: What a person of the ops group decides }
 security: [{ sellerToken: [] }]
 paths:
   /mcp:
@@ -116,8 +117,44 @@ paths:
       responses:
         "200": { description: Payouts, content: { application/json: { schema: { type: object, required: [payouts, simulated], properties: { payouts: { type: array, items: { $ref: "#/components/schemas/Payout" } }, simulated: { const: true } } } } } }
         "401": { $ref: "#/components/responses/Problem" }
+  /v1/operator/commerce/reported:
+    get:
+      operationId: reportedOrders
+      tags: [operators]
+      summary: Orders a customer reported that wait for a decision, longest first
+      security: [{ staff: [] }]
+      responses:
+        "200": { description: Up to 200 orders, content: { application/json: { schema: { type: object, required: [orders], properties: { orders: { type: array, items: { $ref: "#/components/schemas/ReportedOrder" } } } } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+  /v1/operator/commerce/orders/{id}/resolve:
+    post:
+      operationId: resolveReport
+      tags: [operators]
+      summary: A person decides a report - what the customer gets back, and the hold on the seller's money ends
+      description: Final; repeating it answers with the order as decided. Refused (403) to something that acts for a member of staff.
+      security: [{ staff: [] }]
+      parameters: [{ $ref: "#/components/parameters/OrderId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refund_minor, reason]
+              properties:
+                refund_minor: { type: integer, format: int64, minimum: 0, description: 0 for nothing; at most what is left of the order }
+                reason: { type: string, minLength: 1, maxLength: 300 }
+      responses:
+        "200": { description: The order, content: { application/json: { schema: { $ref: "#/components/schemas/Order" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
 components:
   securitySchemes:
+    staff: { type: http, scheme: bearer, description: "A member of the ops group, on ops.difme.local; the edge checks the token and passes the name on" }
     sellerToken: { type: http, scheme: bearer, description: Given once when the seller is registered; stored as a hash }
   parameters:
     IdempotencyKey:
@@ -132,6 +169,18 @@ components:
   responses:
     Problem: { description: Refused, content: { application/json: { schema: { $ref: "#/components/schemas/Problem" } } } }
   schemas:
+    ReportedOrder:
+      type: object
+      required: [order_id, seller_name, state, amount_minor, refunded_minor, currency, tracking, reported]
+      properties:
+        order_id: { type: string }
+        seller_name: { type: string }
+        state: { type: string }
+        amount_minor: { type: integer, format: int64 }
+        refunded_minor: { type: integer, format: int64 }
+        currency: { type: string }
+        tracking: { type: string }
+        reported: { type: string, description: What the customer says is wrong }
     Problem: { type: object, required: [error, message], properties: { error: { type: string }, message: { type: string } } }
     JsonRpc:
       type: object

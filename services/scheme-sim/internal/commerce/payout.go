@@ -177,7 +177,11 @@ func (e *Engine) Report(ctx context.Context, order, reason string, mine func(Ord
 }
 
 // Resolve is an operator's decision on a report: what the customer gets back (0: nothing), and the hold ends.
-func (e *Engine) Resolve(ctx context.Context, order string, back int64) (*Order, error) {
+// The name and the reason stay with the order.
+func (e *Engine) Resolve(ctx context.Context, order string, back int64, who, reason string) (*Order, error) {
+	if reason = text(reason, 300); reason == "" {
+		return nil, problem(400, "invalid_reason", "reason: why, up to 300 characters")
+	}
 	return e.change(ctx, order, func(Order, string) bool { return true }, func(t pgx.Tx, o *Order) error {
 		if o.Reported == "" {
 			return problem(409, "not_reported", "nobody reported this order")
@@ -193,7 +197,34 @@ func (e *Engine) Resolve(ctx context.Context, order string, back int64) (*Order,
 				return err
 			}
 		}
-		_, err := t.Exec(ctx, `UPDATE ace_order SET resolved = true WHERE id = $1`, o.ID)
+		_, err := t.Exec(ctx, `UPDATE ace_order SET resolved = true, decided_by = $2, decision = $3 WHERE id = $1`, o.ID, who, reason)
 		return err
 	})
+}
+
+// ReportedOrder is a report as an operator sees it: an order whose money waits for a decision.
+type ReportedOrder struct {
+	ID            string `json:"order_id"`
+	SellerName    string `json:"seller_name"`
+	State         string `json:"state"`
+	AmountMinor   int64  `json:"amount_minor"`
+	RefundedMinor int64  `json:"refunded_minor"`
+	Currency      string `json:"currency"`
+	Tracking      string `json:"tracking"`
+	Reported      string `json:"reported"`
+}
+
+// Reported lists the orders that wait for a decision, longest first.
+func (e *Engine) Reported(ctx context.Context) ([]ReportedOrder, error) {
+	rows, err := e.st.db.Query(ctx, `SELECT o.id, s.name, o.state, o.amount_minor, o.refunded_minor, b.currency, o.tracking, o.reported
+		FROM ace_order o JOIN ace_seller s ON s.id = o.seller JOIN ace_basket b ON b.id = o.basket
+		WHERE o.reported <> '' AND NOT o.resolved AND o.refunded_minor < o.amount_minor ORDER BY o.since, o.id LIMIT 200`)
+	if err != nil {
+		return nil, err
+	}
+	l, err := pgx.CollectRows(rows, pgx.RowToStructByPos[ReportedOrder])
+	if l == nil {
+		l = []ReportedOrder{}
+	}
+	return l, err
 }

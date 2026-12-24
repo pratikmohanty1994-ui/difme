@@ -12,7 +12,7 @@ spec:
   # copied in; a token without a claim then leaves its header absent rather than client-chosen (ADR-035).
   headers:
     earlyRequestHeaders:
-      remove: [X-Difme-Investor, X-Difme-Account, X-Difme-Customer, X-Difme-Customer-Phone]
+      remove: [X-Difme-Investor, X-Difme-Account, X-Difme-Customer, X-Difme-Customer-Phone, X-Difme-Operator, X-Difme-Acting]
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: BackendTrafficPolicy

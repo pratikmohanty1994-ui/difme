@@ -695,6 +695,7 @@ paths:
         "200": { description: "The catalogue", content: { application/json: { schema: { $ref: "#/components/schemas/Catalog" } } } }
         "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
 
   /v1/operator/offermate/referrals:
@@ -752,6 +753,7 @@ paths:
                       properties: { line: { type: integer }, order: { type: [string, "null"] }, problem: { type: string } }
         "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
 

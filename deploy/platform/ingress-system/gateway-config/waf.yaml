@@ -33,6 +33,15 @@ spec:
             - '  SecRule REQUEST_BODY "!@rx ^[A-Za-z0-9._-]*$" "t:none"'
             # Signing in from an app returns to a loopback address (RFC 8252); Keycloak accepts only the registered ones.
             - SecRule REQUEST_HEADERS:Host "@rx ^id\.difme\.local(?::[0-9]+)?$" "id:900002,phase:1,t:none,t:lowercase,pass,nolog,ctl:ruleRemoveTargetById=931100;ARGS:redirect_uri,ctl:ruleRemoveTargetById=934110;ARGS:redirect_uri"
+            # The console's own calls (/v1/ on ops) are the same: JSON parsed strictly, with names and reasons in it. An affiliate
+            # network's statement is a CSV file, which the engine would read as a form (its line ends then look like an
+            # attack): staff only, up to 2 MB, and the service parses every line strictly.
+            - 'SecRule REQUEST_HEADERS:Host "@rx ^ops\.difme\.local(?::[0-9]+)?$" "id:900006,phase:1,t:none,t:lowercase,pass,nolog,chain"'
+            - '  SecRule REQUEST_FILENAME "@beginsWith /v1/" "t:none,setvar:tx.blocking_paranoia_level=1"'
+            - 'SecRule REQUEST_HEADERS:Host "@rx ^ops\.difme\.local(?::[0-9]+)?$" "id:900007,phase:1,t:none,t:lowercase,pass,nolog,chain"'
+            - '  SecRule REQUEST_METHOD "@streq POST" "t:none,chain"'
+            - '  SecRule REQUEST_FILENAME "@rx ^/v1/operator/offermate/referrals/[a-z0-9-]{2,24}/statement$" "t:none,chain"'
+            - '  SecRule REQUEST_HEADERS:Content-Type "@streq text/csv" "t:none,ctl:requestBodyAccess=Off,setvar:''tx.allowed_request_content_type=|text/csv|''"'
             # A bulk payment file (ADR-011) may hold 1 GB and is no text to look for attacks in: staff only (JWT), and every
             # record is parsed strictly before anything uses it. This one path and type, nothing below it.
             - 'SecRule REQUEST_HEADERS:Host "@rx ^ops\.difme\.local(?::[0-9]+)?$" "id:900005,phase:1,t:none,t:lowercase,pass,nolog,chain"'

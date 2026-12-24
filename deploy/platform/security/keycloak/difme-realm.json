@@ -18,6 +18,12 @@
       ]
     },
     {
+      "name": "exchange"
+    },
+    {
+      "name": "payments-api"
+    },
+    {
       "name": "card-ops"
     },
     {

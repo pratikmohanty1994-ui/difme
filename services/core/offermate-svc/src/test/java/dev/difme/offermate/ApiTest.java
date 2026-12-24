@@ -151,6 +151,11 @@ class ApiTest {
         String saved = given().header("X-Difme-Operator", "ops-1").contentType("application/json").body(c.toString()).put("/v1/operator/offermate/catalog")
                 .then().statusCode(200).extract().asString();
         assertFalse(Jose.JSON.readTree(saved).path("sample").asBoolean());
+        // a real catalogue is large; a shopper's request is not. And an agent of the operator may read, not change
+        String large = c + " ".repeat(200_000);
+        given().header("X-Difme-Operator", "ops-1").contentType("application/json").body(large).put("/v1/operator/offermate/catalog").then().statusCode(200);
+        given().contentType("application/json").body(large).post("/v1/offermate/addresses").then().statusCode(413);
+        given().header("X-Difme-Operator", "ops-1").header("X-Difme-Acting", "agent-1").contentType("application/json").body(c.toString()).put("/v1/operator/offermate/catalog").then().statusCode(403);
         Shopper s = new Shopper();
         assertFalse(s.json(s.get("/catalog"), 200).path("sample").asBoolean());
     }

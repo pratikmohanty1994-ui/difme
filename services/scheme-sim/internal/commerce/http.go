@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/webbotauth"
@@ -168,10 +169,53 @@ func (e *Engine) Handler(v *webbotauth.Verifier, origins []string, in SignIn) ht
 		l, err := e.Payouts(r.Context(), s.ID)
 		done(w, map[string]any{"payouts": l, "simulated": true}, err)
 	})
+	// the operator console: the edge admits the ops group only, and puts the name of the verified sign-in in X-Difme-Operator
+	mux.HandleFunc("GET /v1/operator/commerce/reported", func(w http.ResponseWriter, r *http.Request) {
+		if _, err := operator(r); err != nil {
+			fail(w, err)
+			return
+		}
+		l, err := e.Reported(r.Context())
+		done(w, map[string]any{"orders": l}, err)
+	})
+	mux.HandleFunc("POST /v1/operator/commerce/orders/{id}/resolve", func(w http.ResponseWriter, r *http.Request) {
+		who, err := operator(r)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		var b struct {
+			Refund *int64 `json:"refund_minor"`
+			Reason string `json:"reason"`
+		}
+		if !read(w, r, &b) {
+			return
+		}
+		if b.Refund == nil {
+			fail(w, problem(400, "invalid_body", "refund_minor: what the customer gets back, 0 for nothing"))
+			return
+		}
+		o, err := e.Resolve(r.Context(), r.PathValue("id"), *b.Refund, who, b.Reason)
+		done(w, o, err)
+	})
 	return mux
 }
 
-// Admin registers sellers and decides on reported orders: for operators, on a port of its own that no route leads to.
+var operatorName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@-]{0,79}$`)
+
+// operator is the person who decides, as the edge read it from their sign-in; not something that acts for them.
+func operator(r *http.Request) (string, error) {
+	who := r.Header.Get("X-Difme-Operator")
+	if !operatorName.MatchString(who) {
+		return "", problem(401, "unauthorized", "an operator's sign-in is required")
+	}
+	if r.Header.Get("X-Difme-Acting") != "" {
+		return "", problem(403, "person_required", "only a person decides this")
+	}
+	return who, nil
+}
+
+// Admin registers sellers: for operators, on a port of its own that no route leads to.
 func (e *Engine) Admin() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("PUT /internal/sellers/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -184,20 +228,6 @@ func (e *Engine) Admin() http.Handler {
 			t, err := e.Onboard(r.Context(), Seller{ID: r.PathValue("id"), Name: b.Name, FeeBps: b.FeeBps, PayoutRef: b.Payout})
 			done(w, map[string]string{"seller_id": r.PathValue("id"), "token": t}, err)
 		}
-	})
-	mux.HandleFunc("POST /internal/orders/{id}/resolve", func(w http.ResponseWriter, r *http.Request) {
-		var b struct {
-			Refund *int64 `json:"refund_minor"`
-		}
-		if !read(w, r, &b) {
-			return
-		}
-		if b.Refund == nil {
-			fail(w, problem(400, "invalid_body", "refund_minor: what the customer gets back, 0 for nothing"))
-			return
-		}
-		o, err := e.Resolve(r.Context(), r.PathValue("id"), *b.Refund)
-		done(w, o, err)
 	})
 	return mux
 }

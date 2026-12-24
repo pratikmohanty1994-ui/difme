@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: DIFME Public API
-  version: 3.0.0
+  version: 3.1.0
   description: |
     External REST surface behind Kong (PDF §5.10). Every mutating call requires an `Idempotency-Key`
     header that must be a UUIDv7 (PDF §9); replays within 24h return the original response.
@@ -506,7 +506,7 @@ paths:
     post:
       operationId: decideReturn
       summary: Operator - a person decides a disputed return, for the buyer (refund out of escrow) or for the store; final
-      description: "After a refund the store still owes its refund to the partner's card; the evidence records the amount, who decided and why."
+      description: "Staff of the ops group, under the name of their sign-in; something acting for them is refused (403). After a refund the store still owes its refund to the partner's card; the evidence records the amount, who decided and why."
       security: [{ oauth2: [exchange:admin] }]
       parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/AuctionId" }]
       requestBody:
@@ -515,10 +515,10 @@ paths:
           application/json:
             schema:
               type: object
-              required: [refund, by, reason]
+              required: [refund, reason]
               properties:
                 refund: { type: boolean }
-                by: { type: string, minLength: 1, maxLength: 80, pattern: "\\S" }
+                by: { type: string, minLength: 1, maxLength: 80, pattern: "\\S", description: "Development only, where the demo's console has no staff sign-in; otherwise the name comes from the sign-in and this is ignored" }
                 reason: { type: string, minLength: 1, maxLength: 300, pattern: "\\S", description: Shown to the buyer }
       responses:
         "200": { description: The decided request, content: { application/json: { schema: { $ref: "#/components/schemas/ReturnRequest" } } } }

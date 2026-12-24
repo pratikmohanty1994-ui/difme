@@ -24,6 +24,8 @@ spec:
     - matches: [{ path: { type: PathPrefix, value: /v1/accounts }, method: GET }]
       backendRefs: [{ name: quarkus-qry-svc, namespace: core-platform, port: 8081 }]
 ---
+# These two services act on any account named to them, so only systems the operator registered (group payments-api, empty
+# by default) may call them. Customers use bank.difme.local, where the account comes from their sign-in.
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: SecurityPolicy
 metadata: { name: public-api-jwt, namespace: ingress-system }
@@ -36,6 +38,11 @@ spec:
       - name: keycloak
         issuer: https://id.difme.local/realms/difme
         remoteJWKS: { uri: http://keycloak.security.svc:8080/realms/difme/protocol/openid-connect/certs }
+  authorization:
+    defaultAction: Deny
+    rules:
+      - action: Allow
+        principal: { jwt: { provider: keycloak, claims: [{ name: groups, valueType: StringArray, values: ["payments-api"] }] } }
 ---
 # Payments: no gateway retries (idempotency is by key; retries stay explicit at the client).
 apiVersion: gateway.envoyproxy.io/v1alpha1
@@ -75,10 +82,13 @@ spec:
     perRetry: { timeout: 2s, backOff: { baseInterval: 50ms, maxInterval: 500ms } }
 ---
 # ── Back-office API: ops.difme.local/api (JWT) ───────────────────────────────────────────────────────────────
-# One match per rule: a prefix rewrite needs exactly one PathPrefix match (Gateway API validation).
+# Customers sign in to the same realm as staff, so a valid token is not enough: each part names the groups it is for
+# (the same as in the shell's config.json), and the services behind it do not check again. One match per rule: a prefix
+# rewrite needs exactly one PathPrefix match (Gateway API validation).
+# Forms, tasks, models and bulk files: any staff group; process-gateway then checks the group for each task and each write.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
-metadata: { name: back-office-api, namespace: ingress-system }
+metadata: { name: back-office-process, namespace: ingress-system }
 spec:
   parentRefs: [{ name: difme-edge, sectionName: https }]
   hostnames: [ops.difme.local]
@@ -86,12 +96,116 @@ spec:
     - matches: [{ path: { type: PathPrefix, value: /api/process } }]
       filters: [{ type: URLRewrite, urlRewrite: { path: { type: ReplacePrefixMatch, replacePrefixMatch: / } } }]
       backendRefs: [{ name: process-gateway, namespace: process, port: 8088 }]
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata: { name: back-office-process-jwt, namespace: ingress-system }
+spec:
+  targetRefs:
+    - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: back-office-process }
+  jwt:
+    providers:
+      - name: keycloak
+        issuer: https://id.difme.local/realms/difme
+        remoteJWKS: { uri: http://keycloak.security.svc:8080/realms/difme/protocol/openid-connect/certs }
+  authorization:
+    defaultAction: Deny
+    rules:
+      - action: Allow
+        principal: { jwt: { provider: keycloak, claims: [{ name: groups, valueType: StringArray, values: ["ops", "card-ops", "collections", "kyc-officers", "settlements", "compliance", "audit", "analytics", "process-designers", "exchange"] }] } }
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: back-office-settlements, namespace: ingress-system }
+spec:
+  parentRefs: [{ name: difme-edge, sectionName: https }]
+  hostnames: [ops.difme.local]
+  rules:
     - matches: [{ path: { type: PathPrefix, value: /api/settlements } }]
       filters: [{ type: URLRewrite, urlRewrite: { path: { type: ReplacePrefixMatch, replacePrefixMatch: /v1/settlements } } }]
       backendRefs: [{ name: quarkus-qry-svc, namespace: core-platform, port: 8081 }]
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata: { name: back-office-settlements-jwt, namespace: ingress-system }
+spec:
+  targetRefs:
+    - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: back-office-settlements }
+  jwt:
+    providers:
+      - name: keycloak
+        issuer: https://id.difme.local/realms/difme
+        remoteJWKS: { uri: http://keycloak.security.svc:8080/realms/difme/protocol/openid-connect/certs }
+  authorization:
+    defaultAction: Deny
+    rules:
+      - action: Allow
+        principal: { jwt: { provider: keycloak, claims: [{ name: groups, valueType: StringArray, values: ["settlements", "collections", "ops"] }] } }
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: back-office-audit, namespace: ingress-system }
+spec:
+  parentRefs: [{ name: difme-edge, sectionName: https }]
+  hostnames: [ops.difme.local]
+  rules:
     - matches: [{ path: { type: PathPrefix, value: /api/audit } }]
       filters: [{ type: URLRewrite, urlRewrite: { path: { type: ReplacePrefixMatch, replacePrefixMatch: /v1/audit } } }]
       backendRefs: [{ name: quarkus-qry-svc, namespace: core-platform, port: 8081 }]
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata: { name: back-office-audit-jwt, namespace: ingress-system }
+spec:
+  targetRefs:
+    - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: back-office-audit }
+  jwt:
+    providers:
+      - name: keycloak
+        issuer: https://id.difme.local/realms/difme
+        remoteJWKS: { uri: http://keycloak.security.svc:8080/realms/difme/protocol/openid-connect/certs }
+  authorization:
+    defaultAction: Deny
+    rules:
+      - action: Allow
+        principal: { jwt: { provider: keycloak, claims: [{ name: groups, valueType: StringArray, values: ["compliance", "audit"] }] } }
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: back-office-analytics, namespace: ingress-system }
+spec:
+  parentRefs: [{ name: difme-edge, sectionName: https }]
+  hostnames: [ops.difme.local]
+  rules:
+    - matches: [{ path: { type: PathPrefix, value: /api/analytics } }]
+      filters: [{ type: URLRewrite, urlRewrite: { path: { type: ReplacePrefixMatch, replacePrefixMatch: /v1/analytics } } }]
+      backendRefs: [{ name: quarkus-qry-svc, namespace: core-platform, port: 8081 }]
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata: { name: back-office-analytics-jwt, namespace: ingress-system }
+spec:
+  targetRefs:
+    - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: back-office-analytics }
+  jwt:
+    providers:
+      - name: keycloak
+        issuer: https://id.difme.local/realms/difme
+        remoteJWKS: { uri: http://keycloak.security.svc:8080/realms/difme/protocol/openid-connect/certs }
+  authorization:
+    defaultAction: Deny
+    rules:
+      - action: Allow
+        principal: { jwt: { provider: keycloak, claims: [{ name: groups, valueType: StringArray, values: ["analytics", "ops"] }] } }
+---
+# Compliance and audit read the evidence and the signed reports here.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: back-office-exchange, namespace: ingress-system }
+spec:
+  parentRefs: [{ name: difme-edge, sectionName: https }]
+  hostnames: [ops.difme.local]
+  rules:
     # Exchange live stream (OpsStream): one long-lived WebSocket per screen, so no request timeout on this rule
     - matches: [{ path: { type: Exact, value: /api/exchange/stream }, method: GET }]
       filters: [{ type: URLRewrite, urlRewrite: { path: { type: ReplaceFullPath, replaceFullPath: /v1/exchange/stream } } }]
@@ -101,16 +215,13 @@ spec:
     - matches: [{ path: { type: PathPrefix, value: /api/exchange }, method: GET }]
       filters: [{ type: URLRewrite, urlRewrite: { path: { type: ReplacePrefixMatch, replacePrefixMatch: /v1/exchange } } }]
       backendRefs: [{ name: exchange-svc, namespace: core-platform, port: 8089 }]
-    - matches: [{ path: { type: PathPrefix, value: /api/analytics } }]
-      filters: [{ type: URLRewrite, urlRewrite: { path: { type: ReplacePrefixMatch, replacePrefixMatch: /v1/analytics } } }]
-      backendRefs: [{ name: quarkus-qry-svc, namespace: core-platform, port: 8081 }]
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: SecurityPolicy
-metadata: { name: back-office-jwt, namespace: ingress-system }
+metadata: { name: back-office-exchange-jwt, namespace: ingress-system }
 spec:
   targetRefs:
-    - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: back-office-api }
+    - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: back-office-exchange }
   jwt:
     providers:
       - name: keycloak
@@ -118,6 +229,11 @@ spec:
         remoteJWKS: { uri: http://keycloak.security.svc:8080/realms/difme/protocol/openid-connect/certs }
         # browsers can't set headers on a WebSocket: the live stream sends the token as ?access_token=
         extractFrom: { headers: [{ name: Authorization, valuePrefix: "Bearer " }], params: [access_token] }
+  authorization:
+    defaultAction: Deny
+    rules:
+      - action: Allow
+        principal: { jwt: { provider: keycloak, claims: [{ name: groups, valueType: StringArray, values: ["exchange", "ops", "compliance", "audit"] }] } }
 ---
 # Long timeout: the settlements live stream uses server-sent events.
 apiVersion: gateway.envoyproxy.io/v1alpha1
@@ -125,7 +241,11 @@ kind: BackendTrafficPolicy
 metadata: { name: back-office-limits, namespace: ingress-system }
 spec:
   targetRefs:
-    - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: back-office-api }
+    - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: back-office-process }
+    - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: back-office-settlements }
+    - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: back-office-audit }
+    - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: back-office-analytics }
+    - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: back-office-exchange }
   rateLimit:
     type: Local
     local: { rules: [{ limit: { requests: 50, unit: Second } }] }
@@ -347,6 +467,39 @@ spec:
       - name: keycloak
         issuer: https://id.difme.local/realms/difme
         remoteJWKS: { uri: http://keycloak.security.svc:8080/realms/difme/protocol/openid-connect/certs }
+  authorization:
+    defaultAction: Deny
+    rules:
+      - action: Allow
+        principal: { jwt: { provider: keycloak, claims: [{ name: groups, valueType: StringArray, values: ["ops"] }] } }
+---
+# A return the store never confirmed (ADR-042, decision 13): a person of the ops group decides, under the name of their
+# sign-in. exchange-svc refuses a token that something else uses for them (X-Difme-Acting).
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: back-office-returns, namespace: ingress-system }
+spec:
+  parentRefs: [{ name: difme-edge, sectionName: https }]
+  hostnames: [ops.difme.local]
+  rules:
+    - matches:
+        - { path: { type: RegularExpression, value: "^/v1/exchange/auctions/[0-9]{1,18}/returns/decision$" }, method: POST }
+      backendRefs: [{ name: exchange-svc, namespace: core-platform, port: 8089 }]
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata: { name: back-office-returns-jwt, namespace: ingress-system }
+spec:
+  targetRefs:
+    - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: back-office-returns }
+  jwt:
+    providers:
+      - name: keycloak
+        issuer: https://id.difme.local/realms/difme
+        remoteJWKS: { uri: http://keycloak.security.svc:8080/realms/difme/protocol/openid-connect/certs }
+        claimToHeaders:
+          - { claim: preferred_username, header: X-Difme-Operator }
+          - { claim: act.sub, header: X-Difme-Acting }
   authorization:
     defaultAction: Deny
     rules:
