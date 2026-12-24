@@ -81,6 +81,13 @@ def bases(repo, branch, this_run, wanted):
     return found
 
 
+def job_block(commit, job_id):
+    """The group's own job in images.yml at a commit, without comments."""
+    text = subprocess.run(["git", "show", f"{commit}:.github/workflows/images.yml"], capture_output=True, text=True).stdout
+    m = re.search(rf"^  {re.escape(job_id)}:\n(?:(?:    .*)?\n)*", text, re.M)
+    return re.sub(r"\s+#.*", "", m.group(0)).strip() if m else ""
+
+
 def main():
     only = os.environ.get("ONLY", "").strip()
     keys = [k for k, _, _ in GROUPS]
@@ -96,7 +103,7 @@ def main():
         found = bases(os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_REF_NAME"],
                       os.environ.get("GITHUB_RUN_ID", ""), set(keys))
         build = {}
-        for key, _, rx in GROUPS:
+        for key, job_id, rx in GROUPS:
             base = found.get(key)
             if not base or subprocess.run(["git", "cat-file", "-e", f"{base}^{{commit}}"]).returncode != 0:
                 build[key] = True
@@ -104,8 +111,10 @@ def main():
                 continue
             files = subprocess.check_output(["git", "diff", "--name-only", base, "HEAD"], text=True).split()
             hit = [f for f in files if re.match(rx, f)]
-            build[key] = bool(hit)
-            print(f"{key}: base {base[:10]}, {len(hit)} changed file(s) -> {'build' if hit else 'skip'}")
+            # an image added to the group's matrix changes no source: rule-d05 was skipped that way (cluster run 12)
+            job = job_block(base, job_id) != job_block("HEAD", job_id)
+            build[key] = bool(hit) or job
+            print(f"{key}: base {base[:10]}, {len(hit)} changed file(s){', its job changed' if job else ''} -> {'build' if build[key] else 'skip'}")
     with open(os.environ.get("GITHUB_OUTPUT", "/dev/stdout"), "a") as out:
         for k in keys:
             out.write(f"{k}={'true' if build[k] else 'false'}\n")
