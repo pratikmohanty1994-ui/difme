@@ -147,6 +147,8 @@ yb_login openfinance  open-finance
 yb_login aaconf       open-finance
 yb_login commerce     commerce
 yb_login partneragent partner-agent
+yb_role support      ingress-system/yb-support   # operators, through Warpgate
+yb_role dbadmin      ingress-system/yb-dbadmin
 secret ml-platform   mlflow-s3 AWS_ACCESS_KEY_ID="$S3_KEY" AWS_SECRET_ACCESS_KEY="$S3_SECRET"
 MLFLOW_PG=$(rand)
 secret ml-platform   mlflow-db username=mlflow password="$MLFLOW_PG"
@@ -192,7 +194,9 @@ secret observability grafana-admin admin-user=admin admin-password="$(rand)"
 secret security      keycloak admin-password="$(rand)"
 # OpenBao static auto-unseal key (32 bytes, hex). Dev only; production uses a KMS/transit seal.
 # openbao-unseal: removed (ADR-026: OpenBao's transit seal, key held by security/openbao-seal's seal-module)
-secret security      warpgate admin-password="$(rand)"
+WARPGATE_CS=$(kubectl -n security get secret warpgate-oidc -o jsonpath='{.data.client-secret}' 2>/dev/null | base64 -d || true); WARPGATE_CS=${WARPGATE_CS:-$(rand 32)}
+secret security       warpgate-oidc client-secret="$WARPGATE_CS"
+secret ingress-system warpgate admin-password="$(rand)" admin-token="$(rand 40)" oidc-client-secret="$WARPGATE_CS"
 # Veraison EAR signing key: EC P-256 as a JWK (Veraison's loader only reads JWK). b64u: hex -> base64url.
 b64u() { xxd -r -p | base64 -w0 | tr '+/' '-_' | tr -d '='; }
 ear_jwk() {

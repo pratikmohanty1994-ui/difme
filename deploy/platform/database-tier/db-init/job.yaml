@@ -34,3 +34,5 @@ spec:
               - { secret: { name: yb-commerce, items: [{ key: password, path: commerce }] } }
               - { secret: { name: yb-aaconf, items: [{ key: password, path: aaconf }] } }
               - { secret: { name: yb-partneragent, items: [{ key: password, path: partneragent }] } }
+              - { secret: { name: yb-support, items: [{ key: password, path: support }] } }
+              - { secret: { name: yb-dbadmin, items: [{ key: password, path: dbadmin }] } }

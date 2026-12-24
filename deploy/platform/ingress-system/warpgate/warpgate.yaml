@@ -1,0 +1,109 @@
+# ADR-001: operators reach the payments database only through Warpgate (Apache-2.0). They sign in with their staff account
+# (Keycloak realm difme), their roles there decide what they reach, and every query is logged with their name.
+#   browser  https://access.difme.local:8888
+#   psql     "host=access.difme.local port=55432 user=<name>#payments-db dbname=difme sslmode=require", then approve in the browser
+apiVersion: apps/v1
+kind: StatefulSet
+metadata: { name: warpgate, labels: { app: warpgate } }
+spec:
+  serviceName: warpgate
+  replicas: 1
+  selector: { matchLabels: { app: warpgate } }
+  template:
+    # pod-level mesh enrolment, as Keycloak's: the meshed database tier takes mTLS only
+    metadata: { labels: { app: warpgate, difme/team: platform, business.metric: operator-access, istio.io/dataplane-mode: ambient } }
+    spec:
+      automountServiceAccountToken: false
+      initContainers:
+        - name: setup
+          image: ghcr.io/warp-tech/warpgate:0.26.0
+          command: [/bin/sh, /config/start.sh]
+          env:
+            - { name: WARPGATE_ADMIN_PASSWORD, valueFrom: { secretKeyRef: { name: warpgate, key: admin-password } } }   # emergencies only
+            - { name: CLIENT_SECRET, valueFrom: { secretKeyRef: { name: warpgate, key: oidc-client-secret } } }
+          volumeMounts: [{ name: data, mountPath: /data }, { name: config, mountPath: /config }, { name: tmp, mountPath: /tmp }]
+          resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 128Mi } }
+      containers:
+        - name: warpgate
+          image: ghcr.io/warp-tech/warpgate:0.26.0
+          args: [--config, /data/warpgate.yaml, run, --enable-admin-token]
+          env:
+            - { name: WARPGATE_ADMIN_TOKEN, valueFrom: { secretKeyRef: { name: warpgate, key: admin-token } } }   # for the Job below
+            - { name: SSL_CERT_FILE, value: /tls/ca.crt }   # id.difme.local's certificate is from our own CA
+          ports: [{ name: https, containerPort: 8888 }, { name: postgres, containerPort: 55432 }]
+          readinessProbe: { tcpSocket: { port: 8888 }, periodSeconds: 10 }
+          volumeMounts: [{ name: data, mountPath: /data }, { name: tls, mountPath: /tls, readOnly: true }, { name: tmp, mountPath: /tmp }]
+          resources: { requests: { cpu: 20m, memory: 64Mi }, limits: { memory: 256Mi } }
+      volumes:
+        - { name: config, configMap: { name: warpgate-config } }
+        - { name: tls, secret: { secretName: warpgate-tls } }
+        - { name: tmp, emptyDir: { sizeLimit: 16Mi } }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec: { accessModes: [ReadWriteOnce], resources: { requests: { storage: 1Gi } } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: warpgate }
+spec:
+  selector: { app: warpgate }
+  ports: [{ name: https, port: 8888 }, { name: postgres, port: 55432 }]
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: { name: warpgate }
+spec: { secretName: warpgate-tls, commonName: access.difme.local, dnsNames: [access.difme.local, warpgate.ingress-system.svc], privateKey: { algorithm: ECDSA, size: 256 }, issuerRef: { name: difme-ca } }
+---
+# its callers are the edge proxy (in the mesh) and the Job below (not)
+apiVersion: security.istio.io/v1
+kind: PeerAuthentication
+metadata: { name: warpgate-permissive }
+spec: { selector: { matchLabels: { app: warpgate } }, mtls: { mode: PERMISSIVE } }
+---
+# The edge passes TLS through: Warpgate ends it itself, for the browser as for psql (listeners access and access-db).
+apiVersion: gateway.networking.k8s.io/v1alpha2
+kind: TLSRoute
+metadata: { name: warpgate }
+spec:
+  parentRefs: [{ name: difme-edge, sectionName: access }]
+  hostnames: [access.difme.local]
+  rules: [{ backendRefs: [{ name: warpgate, port: 8888 }] }]
+---
+apiVersion: gateway.networking.k8s.io/v1alpha2
+kind: TCPRoute
+metadata: { name: warpgate-db }
+spec:
+  parentRefs: [{ name: difme-edge, sectionName: access-db }]
+  rules: [{ backendRefs: [{ name: warpgate, port: 55432 }] }]
+---
+apiVersion: batch/v1
+kind: Job
+metadata: { name: warpgate-configure, annotations: { argocd.argoproj.io/hook: PostSync, argocd.argoproj.io/hook-delete-policy: BeforeHookCreation } }
+spec:
+  backoffLimit: 6
+  template:
+    metadata: { labels: { app: warpgate-configure } }
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext: { runAsNonRoot: true, runAsUser: 65534, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: configure
+          image: python:3.13.1-alpine3.21
+          command: [python3, /config/configure.py]
+          env:
+            - { name: WARPGATE_URL, value: "https://warpgate.ingress-system.svc:8888" }
+            - { name: WARPGATE_ADMIN_TOKEN, valueFrom: { secretKeyRef: { name: warpgate, key: admin-token } } }
+            - { name: CA_FILE, value: /tls/ca.crt }
+            - { name: PW_DIR, value: /pw }
+          volumeMounts: [{ name: config, mountPath: /config }, { name: ca, mountPath: /tls }, { name: pw, mountPath: /pw }]
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 64Mi } }
+      volumes:
+        - { name: config, configMap: { name: warpgate-config } }
+        - { name: ca, secret: { secretName: warpgate-tls, items: [{ key: ca.crt, path: ca.crt }] } }
+        - name: pw
+          projected:
+            sources:
+              - { secret: { name: yb-support, items: [{ key: password, path: support }] } }
+              - { secret: { name: yb-dbadmin, items: [{ key: password, path: dbadmin }] } }

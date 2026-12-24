@@ -25,7 +25,7 @@ components:
   - { name: openbao,           ns: security,        kind: helm, profile: security, wave: -4, pdf: "5.8", repo: https://openbao.github.io/openbao-helm, chart: openbao, version: 0.30.7 }   # OpenBao 2.7.2: static seal + self-init (2.4+)
   - { name: spire-crds,        ns: security,        kind: helm, profile: security, wave: -5, pdf: "5.8", repo: https://spiffe.github.io/helm-charts-hardened, chart: spire-crds, version: 0.5.0 }
   - { name: spire,             ns: security,        kind: helm, profile: security, wave: -4, pdf: "5.8", repo: https://spiffe.github.io/helm-charts-hardened, chart: spire, version: 0.24.1 }
-  - { name: warpgate,          ns: security,        kind: path, profile: security, wave: -3, pdf: "5.8" }
+  - { name: warpgate,          ns: ingress-system,  kind: path, profile: security, wave: 1,  pdf: "5.8" }   # after Keycloak (sign-in) and db-init (its two logins)
   - { name: istio-base,        ns: istio-system,    kind: helm, profile: security, wave: -5, pdf: "4.4", repo: https://blob.istio.io/istio-release/charts, chart: base, version: 1.32.0 }
   - { name: istiod,            ns: istio-system,    kind: helm, profile: security, wave: -4, pdf: "4.4", repo: https://blob.istio.io/istio-release/charts, chart: istiod, version: 1.32.0 }
   - { name: istio-cni,         ns: istio-system,    kind: helm, profile: security, wave: -4, pdf: "4.4", repo: https://blob.istio.io/istio-release/charts, chart: cni, version: 1.32.0 }

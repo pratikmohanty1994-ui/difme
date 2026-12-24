@@ -1,0 +1,27 @@
+# Warpgate's own settings, written at every start with the client secret filled in (warpgate.yaml, init container).
+sso_providers:
+  - name: difme
+    label: DIFME staff
+    # the first sign-in makes the user; what they reach follows their Keycloak roles, read again at every sign-in
+    auto_create_users: true
+    default_credential_policy: { http: [sso], postgres: [web], ssh: [web] }   # web: psql waits until the browser approves
+    provider:
+      type: custom
+      client_id: warpgate
+      client_secret: "@CLIENT_SECRET@"
+      issuer_url: https://id.difme.local/realms/difme
+      scopes: [profile, email]
+      # realm roles, which Keycloak's groups carry (ops: db-read, db-admins: db-admin, audit: session-audit). Not the groups
+      # themselves: Keycloak leaves an empty list out, and Warpgate then keeps the old roles, so that somebody who left their
+      # last group kept their access. The list of roles is never empty: every user has the realm's default role.
+      roles_claim: warpgate_access
+      role_mappings: { db-read: db-read, db-admin: db-admin }
+      admin_roles_claim: warpgate_access
+      admin_role_mappings: { session-audit: session-audit }
+recordings: { enable: true, path: /data/recordings }
+external_host: access.difme.local
+database_url: sqlite:/data/db
+ssh: { enable: false, listen: "0.0.0.0:2222", keys: /data/ssh-keys }
+http: { listen: "0.0.0.0:8888", certificate: /tls/tls.crt, key: /tls/tls.key, session_max_age: 30m }
+postgres: { enable: true, listen: "0.0.0.0:55432", certificate: /tls/tls.crt, key: /tls/tls.key }
+log: { retention: 90days, audit_retention: 1year }

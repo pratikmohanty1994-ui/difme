@@ -43,5 +43,10 @@ spec:
     - { name: fix, protocol: TLS, port: 9878, hostname: fix.difme.local,
         tls: { mode: Passthrough },
         allowedRoutes: { namespaces: { from: All }, kinds: [{ kind: TLSRoute }] } }
+    # ADR-001: operators' access through Warpgate, which ends TLS itself: its web page by server name, and psql
+    - { name: access, protocol: TLS, port: 8888, hostname: access.difme.local,
+        tls: { mode: Passthrough },
+        allowedRoutes: { kinds: [{ kind: TLSRoute }] } }
+    - { name: access-db, protocol: TCP, port: 55432, allowedRoutes: { kinds: [{ kind: TCPRoute }] } }
     # QUIC/WebTransport direct path (PDF §4.3): UDP 4443 → Quinn hub, no L7 termination at the edge.
     - { name: quic, protocol: UDP, port: 4443, allowedRoutes: { namespaces: { from: All }, kinds: [{ kind: UDPRoute }] } }

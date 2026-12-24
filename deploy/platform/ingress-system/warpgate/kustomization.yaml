@@ -1,0 +1,4 @@
+resources: [warpgate.yaml, edge-name.yaml]
+configMapGenerator:
+  - name: warpgate-config
+    files: [warpgate-config.yaml, start.sh, configure.py]

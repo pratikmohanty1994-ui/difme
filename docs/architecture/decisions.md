@@ -48,6 +48,20 @@ changed every 15 minutes and is valid for one hour (`database-tier/db-init/rotat
 - **Passwords that stay the same:** Debezium, Trino, Feast, the bulk-file job and the superuser. They read theirs only
   when they start.
 
+**Operators reach the payment database through Warpgate (2026-12-24).** Until then Warpgate ran with nothing behind it.
+Now staff sign in at Keycloak and open a database session from psql, which waits until they approve it in the browser
+(`ingress-system/warpgate`, `https://access.difme.local:8888`, psql on port 55432).
+
+- **What a person reaches follows their Keycloak group**, read again at each sign-in: `ops` reads (`payments-db`),
+  `db-admins` changes (`payments-db-admin`), `audit` sees the sessions and changes nothing. Others reach nothing.
+- **Nobody learns a database password.** Warpgate signs in as `support` (read-only transactions, the tables qry-svc reads)
+  or `dbadmin` (acts as the tables' owner). Neither is the superuser.
+- **Every query is logged** with the session's person. Recordings hold terminal sessions only, so the query log is the record.
+- **Roles, not groups, in the token.** Keycloak leaves an empty list out, and Warpgate then keeps the old roles: somebody
+  who had left their last group kept their access. The list of roles is never empty.
+- **It moved to `ingress-system`**: it is a way in, and the edge passes its TLS through.
+- **Warpgate's own admin user** (password in the Secret `ingress-system/warpgate`) is for emergencies.
+
 ## ADR-002 — Non-existent or proprietary items
 | PDF item | Issue | Replacement |
 |---|---|---|

@@ -624,6 +624,20 @@ if [ "$P" = core ]; then
   echo "== database sign-in (ADR-001)"
   timeout 420 bash ci/db-signin-check.sh || rc=1
 fi
+# ADR-001: operators reach the payment database through Warpgate, signed in at Keycloak. Counts: a failure fails the profile.
+if [ "$P" = security ] && kubectl -n ingress-system get sts warpgate >/dev/null 2>&1 && kubectl -n database-tier get job db-init >/dev/null 2>&1; then
+  echo "== operator access to the database (ADR-001)"
+  kubectl -n ingress-system rollout status sts/warpgate --timeout=180s 2>&1 | tail -1
+  kubectl -n ingress-system wait --for=condition=complete job/warpgate-configure --timeout=180s 2>&1 | tail -1
+  esvc=$(kubectl -n ingress-system get svc -l gateway.envoyproxy.io/owning-gateway-name=difme-edge -o name 2>/dev/null | head -1)
+  kubectl -n ingress-system port-forward "$esvc" 28443:443 28888:8888 25432:55432 >/dev/null 2>&1 & wpf=$!; sleep 3
+  if ! timeout 180 python3 ci/warpgate-check.py --id 127.0.0.1:28443 --access 127.0.0.1:28888 --db 127.0.0.1:25432; then
+    rc=1
+    kubectl -n ingress-system logs job/warpgate-configure --tail=8 2>&1 | cut -c1-260
+    kubectl -n ingress-system logs sts/warpgate --tail=200 2>&1 | grep -E "ERROR|WARN" | tail -8 | cut -c1-400
+  fi
+  kill $wpf 2>/dev/null
+fi
 # ADR-020: the request-for-quotes service exchange (FR-07 run-it-for-me: quotes, award, escrow, proof, refund).
 # Counts: a failure fails the profile.
 if [ "$rc" -eq 0 ] && [ "$P" = core ] && kubectl -n core-platform get deploy exchange-svc >/dev/null 2>&1; then

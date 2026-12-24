@@ -15,7 +15,7 @@ if ! can yugabyte; then PGPASSWORD=yugabyte setpw yugabyte; echo "the superuser 
 PGPASSWORD=$(cat "$PW/yugabyte"); export PGPASSWORD
 sql() { psql -v ON_ERROR_STOP=1 -q "$@"; }
 
-for role in difme difme_reader difme_bulk debezium trino feast vc offermate spec openfinance commerce aaconf partneragent; do
+for role in difme difme_reader difme_bulk debezium trino feast vc offermate spec openfinance commerce aaconf partneragent support dbadmin; do
   [ "$(sql -d yugabyte -tAc "SELECT 1 FROM pg_roles WHERE rolname = '$role'")" = 1 ] || sql -d yugabyte -c "CREATE ROLE $role"
   # once its short-lived logins are in use, the role itself has no password any more (rotate.sh)
   [ "$(sql -d yugabyte -tAc "SELECT 1 FROM pg_authid WHERE rolname = '${role}_b' AND rolpassword IS NOT NULL")" = 1 ] && continue
@@ -29,6 +29,9 @@ for role in difme difme_reader vc offermate spec openfinance commerce aaconf par
   done
 done
 sql -d yugabyte -c "ALTER ROLE debezium REPLICATION"
+# operators, through Warpgate only (ingress-system/warpgate): one reads what qry-svc reads, one owns the payment tables
+sql -d yugabyte -c "GRANT difme_reader TO support" -c "ALTER ROLE support SET default_transaction_read_only = on" \
+  -c "GRANT difme TO dbadmin" -c "ALTER ROLE dbadmin SET role = 'difme'"
 
 # one database per owner; nobody else may even connect to it (ADR-031)
 for db in difme feast vc offermate spec openfinance commerce aaconf partneragent; do

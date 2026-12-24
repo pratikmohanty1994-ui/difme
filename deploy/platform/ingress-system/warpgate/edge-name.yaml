@@ -1,0 +1,16 @@
+# Warpgate asks Keycloak under the name the staff's browsers use (id.difme.local: it is in every token), so that name has to
+# lead to the edge inside the cluster too. k3s reads this ConfigMap into CoreDNS. Where the names are in real DNS, delete it.
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: coredns-custom, namespace: kube-system }
+data:
+  difme.override: |
+    rewrite name exact id.difme.local edge.ingress-system.svc.cluster.local
+---
+# the edge proxy under a name of ours (Envoy Gateway's own Service has a generated one)
+apiVersion: v1
+kind: Service
+metadata: { name: edge }
+spec:
+  selector: { gateway.envoyproxy.io/owning-gateway-name: difme-edge, gateway.envoyproxy.io/owning-gateway-namespace: ingress-system }
+  ports: [{ name: tls, port: 443, targetPort: 10443 }]   # Envoy Gateway listens on port + 10000 below 1024

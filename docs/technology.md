@@ -55,7 +55,7 @@ copied-in system reuses DIFME's own database, cache, broker and secrets store is
 | SPIFFE / SPIRE | Apache-2.0 | Workload identities for non-mesh workloads | `deploy/platform/security/` |
 | Keycloak | Apache-2.0 | Sign-in (PKCE), realms for the bank app, OfferMate and staff | `deploy/platform/security/` |
 | OpenBao | MPL-2.0 | Secrets, key-release path for the emulated TEE | `deploy/platform/security/` |
-| Warpgate | Apache-2.0 | Just-in-time operator access | `deploy/platform/security/` |
+| Warpgate | Apache-2.0 | Just-in-time operator access | `deploy/platform/ingress-system/warpgate/` |
 | Kyverno | Apache-2.0 | The single admission policy engine | `policies/`, `deploy/platform/security/` |
 
 ## Services, workflow and configuration

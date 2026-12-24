@@ -7,14 +7,14 @@ metadata:
     difme/profile: security
     difme/pdf-section: '5.8'
   annotations:
-    argocd.argoproj.io/sync-wave: '-3'
+    argocd.argoproj.io/sync-wave: '1'
   finalizers:
   - resources-finalizer.argocd.argoproj.io
 spec:
   project: difme
   destination:
     server: https://kubernetes.default.svc
-    namespace: security
+    namespace: ingress-system
   syncPolicy:
     automated:
       prune: true
@@ -31,4 +31,4 @@ spec:
   source:
     repoURL: https://github.com/pratikmohanty1994-ui/difme.git
     targetRevision: main
-    path: deploy/platform/security/warpgate
+    path: deploy/platform/ingress-system/warpgate

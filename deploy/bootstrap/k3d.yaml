@@ -8,6 +8,10 @@ image: rancher/k3s:v1.32.3-k3s1
 ports:
   - port: 443:443
     nodeFilters: [loadbalancer]
+  - port: 8888:8888          # operators: Warpgate (access.difme.local) and psql through it
+    nodeFilters: [loadbalancer]
+  - port: 55432:55432
+    nodeFilters: [loadbalancer]
   - port: 4443:4443/udp      # QUIC / WebTransport direct path to the Quinn hub
     nodeFilters: [loadbalancer]
 options:
