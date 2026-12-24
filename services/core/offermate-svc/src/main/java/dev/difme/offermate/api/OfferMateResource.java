@@ -63,6 +63,8 @@ public class OfferMateResource {
 
     record ReturnIn(int fractionBps) {}
 
+    record DisputeIn(String carrier, String trackingRef) {}
+
     private Response write(Api.Who who, String op, String raw, int status, java.util.function.Supplier<Object> f) {
         return Api.write(x.store(), x.clock(), who, op, raw, status, f);
     }
@@ -224,6 +226,15 @@ public class OfferMateResource {
         return write(who, "keep:" + id, raw, 200, () -> {
             noBody(raw);
             return orders.keepOrder(who.sub(), id);
+        });
+    }
+
+    @POST
+    @Path("/orders/{id}/returns/dispute")
+    public Response disputeReturn(@BeanParam Api.Who who, @PathParam("id") String id, String raw) {
+        return write(who, "dispute:" + id, raw, 200, () -> {
+            DisputeIn in = Api.body(raw, DisputeIn.class);
+            return orders.disputeReturn(who.sub(), id, in.carrier(), in.trackingRef());
         });
     }
 

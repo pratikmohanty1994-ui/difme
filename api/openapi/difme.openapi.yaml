@@ -118,7 +118,7 @@ paths:
   /v1/exchange/orders:
     get:
       operationId: listOrders
-      summary: The operator's order list, newest first, with totals (NO_MATCH, AWARDED, FAILED, BOUGHT, DELIVERED, RETURNED, PARTLY_RETURNED, SETTLED)
+      summary: The operator's order list, newest first, with totals (NO_MATCH, AWARDED, FAILED, BOUGHT, DELIVERED, RETURN_DISPUTED, RETURNED, PARTLY_RETURNED, SETTLED)
       security: [{ oauth2: [exchange:read] }]
       parameters:
         - { name: pack, in: query, schema: { type: string } }
@@ -457,6 +457,48 @@ paths:
       parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/AuctionId" }]
       responses:
         "200": { description: The withdrawn request, content: { application/json: { schema: { $ref: "#/components/schemas/ReturnRequest" } } } }
+        "409": { $ref: "#/components/responses/ExchangeError" }
+  /v1/exchange/auctions/{auctionId}/returns/dispute:
+    post:
+      operationId: disputeReturn
+      summary: The buyer sent the goods back and the store doesn't confirm; the return waits for the store or a person's decision
+      security: [{ oauth2: [exchange:write] }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/AuctionId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [carrier, trackingRef]
+              properties:
+                carrier: { type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9 .&-]{1,39}$" }
+                trackingRef: { type: string, pattern: "^[A-Za-z0-9-]{6,40}$" }
+      responses:
+        "200": { description: The disputed request, content: { application/json: { schema: { $ref: "#/components/schemas/ReturnRequest" } } } }
+        "400": { $ref: "#/components/responses/ExchangeError" }
+        "409": { $ref: "#/components/responses/ExchangeError" }
+  /v1/exchange/auctions/{auctionId}/returns/decision:
+    post:
+      operationId: decideReturn
+      summary: Operator - a person decides a disputed return, for the buyer (refund out of escrow) or for the store; final
+      description: "After a refund the store still owes its refund to the partner's card; the evidence records the amount, who decided and why."
+      security: [{ oauth2: [exchange:admin] }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/AuctionId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [refund, by, reason]
+              properties:
+                refund: { type: boolean }
+                by: { type: string, minLength: 1, maxLength: 80, pattern: "\\S" }
+                reason: { type: string, minLength: 1, maxLength: 300, pattern: "\\S", description: Shown to the buyer }
+      responses:
+        "200": { description: The decided request, content: { application/json: { schema: { $ref: "#/components/schemas/ReturnRequest" } } } }
+        "400": { $ref: "#/components/responses/ExchangeError" }
         "409": { $ref: "#/components/responses/ExchangeError" }
   /v1/exchange/auctions/{auctionId}/returns/credit-note:
     post:
@@ -954,7 +996,15 @@ components:
         fractionBps: { type: integer, minimum: 1, maximum: 10000 }
         openedAtMs: { type: integer, format: int64 }
         confirmByMs: { type: integer, format: int64, description: When an open request lapses }
-        state: { type: string, enum: [OPEN, CONFIRMED, WITHDRAWN, LAPSED] }
+        state: { type: string, enum: [OPEN, DISPUTED, CONFIRMED, WITHDRAWN, LAPSED, DECIDED_REFUND, DECIDED_KEEP] }
+        dispute:
+          anyOf:
+            - { type: object, properties: { carrier: { type: string }, trackingRef: { type: string }, openedAtMs: { type: integer, format: int64 } } }
+            - { type: "null" }
+        decision:
+          anyOf:
+            - { type: object, properties: { refund: { type: boolean }, by: { type: string }, reason: { type: string }, atMs: { type: integer, format: int64 } } }
+            - { type: "null" }
     ReturnRefund:
       type: object
       properties:

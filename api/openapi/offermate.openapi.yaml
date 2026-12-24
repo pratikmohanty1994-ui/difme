@@ -360,6 +360,23 @@ paths:
         "404": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/orders/{orderId}/returns/dispute:
+    post:
+      tags: [orders]
+      operationId: disputeReturn
+      description: >-
+        The shopper sent it back and the store doesn't confirm. The return no longer lapses: the money stays held until the
+        store confirms or the operator decides.
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/OrderId" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ReturnDisputeIn" } } } }
+      responses:
+        "200": { description: "The order with its disputed return", content: { application/json: { schema: { $ref: "#/components/schemas/Order" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
   /v1/offermate/orders/{orderId}/sim/return:
     post:
       tags: [orders]
@@ -1038,6 +1055,7 @@ components:
         fractionBps: { type: integer, minimum: 1, maximum: 10000 }
         openedAtMs: { type: integer, format: int64 }
         confirmByMs: { type: integer, format: int64 }
+        disputedAtMs: { type: integer, format: int64, description: "Set once the shopper said it was sent back; it no longer lapses" }
     OrderState: { enum: [HELD, CARD_APPROVAL, BUYING, PLACED, DELIVERED, SETTLED, RETURNED, FAILED] }
     Order:
       type: object
@@ -1102,6 +1120,13 @@ components:
             seal: { type: boolean }
             witnesses: { type: boolean }
             notes: { type: array, items: { type: string } }
+    ReturnDisputeIn:
+      type: object
+      additionalProperties: false
+      required: [carrier, trackingRef]
+      properties:
+        carrier: { type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9 .&-]{1,39}$" }
+        trackingRef: { type: string, pattern: "^[A-Za-z0-9-]{6,40}$" }
     ReturnIn:
       type: object
       additionalProperties: false

@@ -428,6 +428,12 @@ public class World {
                 return asked(id);
             }
 
+            @Override public JsonNode disputeReturn(long id, String carrier, String trackingRef) {
+                asked(id);
+                returning.get(id).put("state", "DISPUTED").putObject("dispute").put("carrier", carrier).put("trackingRef", trackingRef).put("openedAtMs", now.get());
+                return asked(id);
+            }
+
             @Override public JsonNode simReturn(long id) {
                 asked(id);
                 returning.get(id).put("state", "CONFIRMED");

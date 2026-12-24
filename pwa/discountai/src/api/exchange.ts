@@ -88,6 +88,8 @@ export interface OrderRow {
   winnerNode?: number; mandateId?: number; tier?: string; aMinor?: number; yieldMinor?: number; feeMinor?: number; bMinor?: number;
   boughtBy?: number; failovers?: number; slashedMinor?: number; yieldReleaseAtMs?: number; refundedMinor?: number;
   escrow?: { state: string; heldMinor: number; releasedMinor: number; refundedMinor: number };
+  /** A return that waits for the store, or, once the buyer disputes it, for the operator's decision. */
+  return?: { fractionBps: number; state: string; dispute: { carrier: string; trackingRef: string; openedAtMs: number } | null };
 }
 export interface OrdersView {
   orders: OrderRow[];
@@ -150,6 +152,9 @@ export const exchange = {
     call<AttributeCatalog>('PUT', `/${PACK}/attributes`, { attributes }),
   /** Operator: orders newest first, with totals; optional state filter. */
   orders: (state?: string, limit = 200) => call<OrdersView>('GET', `/orders?limit=${limit}${state ? `&state=${encodeURIComponent(state)}` : ''}`),
+  /** Operator: decides a disputed return; final. The buyer sees the reason. */
+  decideReturn: (id: number, refund: boolean, by: string, reason: string) =>
+    call<unknown>('POST', `/auctions/${id}/returns/decision`, { refund, by, reason }),
   /** Operator: buying partners the exchange knows through their mandates. */
   partnerList: () => call<{ pack: string; partners: PartnerRow[] }>('GET', `/${PACK}/partners`),
   /** Operator: the settings the exchange applies (with defaults and change log). */

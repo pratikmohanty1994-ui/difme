@@ -79,6 +79,8 @@ export interface OfferMateApi {
   keepOrder(id: string): Promise<Order>;
   /** Development clusters and the demo: the simulated store confirms an open return. */
   simulateReturn(id: string): Promise<Order>;
+  /** Sent back, but the store doesn't confirm: the money stays held until it does or OfferMate decides. */
+  disputeReturn(id: string, carrier: string, trackingRef: string): Promise<Order>;
 
   addresses(): Promise<Address[]>;
   addAddress(a: AddressIn): Promise<Address>;
@@ -152,6 +154,7 @@ function client(send: Send, auth: Auth): OfferMateApi {
     evidence: (id) => call("GET", `/orders/${enc(id)}/evidence`),
     simulateDelivery: (id) => call("POST", `/orders/${enc(id)}/sim/delivery`),
     keepOrder: (id) => call("DELETE", `/orders/${enc(id)}/returns`),
+    disputeReturn: (id, carrier, trackingRef) => call("POST", `/orders/${enc(id)}/returns/dispute`, { carrier, trackingRef }),
     simulateReturn: (id) => call("POST", `/orders/${enc(id)}/sim/return`),
     returnOrder: (id, fractionBps) => call("POST", `/orders/${enc(id)}/returns`, { fractionBps }),
     addresses: () => call("GET", "/addresses"),

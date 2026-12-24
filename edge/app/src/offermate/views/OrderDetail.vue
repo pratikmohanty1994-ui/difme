@@ -23,6 +23,9 @@ const order = ref<Order | null>(null);
 const evidence = ref<Evidence | null>(null);
 const showProof = ref(false);
 const returning = ref(false);
+const disputing = ref(false);
+const courier = ref("");
+const tracking = ref("");
 const fraction = ref(10_000);
 const FRACTIONS = [[10_000, "All of it"], [5_000, "Half"], [2_500, "A quarter"]] as const;
 const CHECKS = [["hashes", "Nothing changed"], ["links", "Nothing missing"], ["seal", "Sealed"], ["witnesses", "Witnessed"]] as const;
@@ -80,6 +83,13 @@ async function keep() {
   const o = await run(() => app.api.keepOrder(props.id));
   if (o) order.value = o;
 }
+async function dispute() {
+  const o = await run(() => app.api.disputeReturn(props.id, courier.value, tracking.value));
+  if (!o) return;
+  order.value = o;
+  disputing.value = false;
+  app.toast("Thanks. We're looking into it, and the money stays held.");
+}
 async function storeConfirms() {
   const o = await run(() => app.api.simulateReturn(props.id));
   if (!o) return;
@@ -131,7 +141,8 @@ async function openProof() {
       </div>
       <template v-if="exchange && order.state === 'DELIVERED' && order.returning">
         <div class="om-card mt-12">
-          <div class="om-row u-top"><Undo2 :size="20" class="u-brand" /><span class="om-small"><b>Waiting for the store.</b> Send it back through {{ storeName(order.product.store) }}. Once the store confirms, {{ rupees(refundFor(order.returning.fractionBps)) }} goes back to your card. If it hasn't confirmed by <b>{{ until(order.returning.confirmByMs) }}</b>, the return closes and the partner is paid.</span></div>
+          <div class="om-row u-top"><Undo2 :size="20" class="u-brand" /><span v-if="order.returning.disputedAtMs" class="om-small"><b>We're looking into it.</b> You told us you sent it back. Your money stays held until {{ storeName(order.product.store) }} confirms or we decide; we'll tell you either way.</span><span v-else class="om-small"><b>Waiting for the store.</b> Send it back through {{ storeName(order.product.store) }}. Once the store confirms, {{ rupees(refundFor(order.returning.fractionBps)) }} goes back to your card. If it hasn't confirmed by <b>{{ until(order.returning.confirmByMs) }}</b>, the return closes and the partner is paid.</span></div>
+          <button v-if="!order.returning.disputedAtMs" class="om-btn small alt mt-12" type="button" @click="disputing = true">I sent it, but the store won't confirm</button>
           <button class="om-btn small alt mt-12" type="button" :disabled="busy" @click="keep">Keep it instead</button>
         </div>
         <div v-if="app.profile.value?.devCluster" class="om-card tint dashed mt-12">
@@ -207,6 +218,15 @@ async function openProof() {
         <div class="om-kv total"><span>Back to your card</span><span class="good">{{ rupees(back) }}</span></div>
         <p v-if="error" class="om-error mt-12" role="alert">{{ error }}</p>
         <button class="om-btn mt-16" type="button" :disabled="busy" @click="doReturn">Ask to return {{ fraction === 10000 ? "it" : "part of it" }}</button>
+      </Sheet>
+
+      <Sheet v-if="disputing" label="Sent it back?" @close="disputing = false">
+        <h2 class="om-h2 mb-6">How did you send it back?</h2>
+        <p class="om-hint mb-16">It's on the courier's receipt. We check it with the store, and the partner isn't paid until this is settled.</p>
+        <div class="om-field"><label for="om-courier">Courier</label><input id="om-courier" v-model="courier" class="om-input" maxlength="40" placeholder="Blue Dart" autocomplete="off" /></div>
+        <div class="om-field"><label for="om-tracking">Tracking number</label><input id="om-tracking" v-model="tracking" class="om-input" maxlength="40" autocomplete="off" /></div>
+        <p v-if="error" class="om-error mt-12" role="alert">{{ error }}</p>
+        <button class="om-btn mt-16" type="button" :disabled="busy" @click="dispute">Send</button>
       </Sheet>
 
       <Sheet v-if="showProof" label="Proof of purchase" @close="showProof = false">

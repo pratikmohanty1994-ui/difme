@@ -700,6 +700,38 @@ public class ExchangeResource {
                 : Response.ok(o.refund()).build();
     }
 
+    public record DisputeIn(String carrier, String trackingRef) {}
+
+    /** The buyer sent it back and the store doesn't confirm: the money waits for the store or the operator; 409 when no return is open. */
+    @POST
+    @Path("/auctions/{id}/returns/dispute")
+    public Response disputeReturn(@PathParam("id") long auctionId, DisputeIn in) {
+        if (in == null || in.carrier() == null || !in.carrier().matches("[A-Za-z0-9][A-Za-z0-9 .&-]{1,39}")
+                || in.trackingRef() == null || !in.trackingRef().matches("[A-Za-z0-9-]{6,40}")) {
+            return Response.status(400).entity(Map.of("error", "carrier (2-40 letters, digits, spaces) and trackingRef (6-40 letters, digits, '-') are required")).build();
+        }
+        Exchange.ReturnRequest q = exchange.disputeReturn(auctionId, in.carrier(), in.trackingRef(), System.currentTimeMillis());
+        return q == null ? noOpenReturn() : Response.ok(q).build();
+    }
+
+    public record DecisionIn(Boolean refund, String by, String reason) {}
+
+    /** Operator: a person decides a disputed return, for the buyer (refund) or for the store; final. 409 when none is disputed. */
+    @POST
+    @Path("/auctions/{id}/returns/decision")
+    public Response decideReturn(@PathParam("id") long auctionId, DecisionIn in) {
+        if (in == null || in.refund() == null || in.by() == null || in.by().isBlank() || in.by().length() > 80
+                || in.reason() == null || in.reason().isBlank() || in.reason().length() > 300) {
+            return Response.status(400).entity(Map.of("error", "refund, by (at most 80 characters) and reason (at most 300, shown to the buyer) are required")).build();
+        }
+        try {
+            Exchange.ReturnRequest q = exchange.decideReturn(auctionId, new Exchange.ReturnDecision(in.refund(), in.by().strip(), in.reason().strip(), System.currentTimeMillis()));
+            return q == null ? Response.status(409).entity(Map.of("error", "no return of this order is disputed")).build() : Response.ok(q).build();
+        } catch (IllegalStateException e) {
+            return Response.status(409).entity(Map.of("error", e.getMessage())).build();
+        }
+    }
+
     /** Dev only: the simulated store takes the goods back and signs its credit note, checked exactly like a real one. */
     @POST
     @Path("/auctions/{id}/sim/return")

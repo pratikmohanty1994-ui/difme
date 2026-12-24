@@ -127,6 +127,20 @@ class ShopperFlowTest {
         s.post("/orders/" + closed + "/returns", Map.of("fractionBps", 10_000)).then().statusCode(409);
         assertTrue(s.json(s.delete("/orders/" + closed + "/returns"), 200).path("returning").isMissingNode());
         s.post("/orders/" + closed + "/sim/return", null).then().statusCode(409);
+        s.post("/orders/" + closed + "/returns/dispute", Map.of("carrier", "Blue Dart", "trackingRef", "BD-12345678")).then().statusCode(409);
+
+        // Sent back, not confirmed: the shopper says how, the money stays held, and a decision against them says why.
+        s.json(s.post("/orders/" + closed + "/returns", Map.of("fractionBps", 10_000)), 200);
+        s.post("/orders/" + closed + "/returns/dispute", Map.of("carrier", "Blue Dart", "trackingRef", "x")).then().statusCode(422);
+        JsonNode disputed = s.json(s.post("/orders/" + closed + "/returns/dispute", Map.of("carrier", "Blue Dart", "trackingRef", "BD-12345678")), 200);
+        assertEquals(World.T0, disputed.path("returning").path("disputedAtMs").asLong());
+        s.post("/orders/" + closed + "/returns/dispute", Map.of("carrier", "Blue Dart", "trackingRef", "BD-12345678")).then().statusCode(409);
+        world.returning.get(disputed.path("auctionId").asLong()).put("state", "DECIDED_KEEP").putObject("decision").put("reason", "the courier has no such parcel");
+        world.now.addAndGet(60_000);
+        JsonNode refusedReturn = s.json(s.get("/orders/" + closed), 200);
+        assertTrue(refusedReturn.path("returning").isMissingNode());
+        assertTrue(refusedReturn.toString().contains("couldn't accept it: the courier has no such parcel"), refusedReturn.toString());
+
         s.json(s.post("/orders/" + closed + "/returns", Map.of("fractionBps", 10_000)), 200);
         JsonNode returned = s.json(s.post("/orders/" + closed + "/sim/return", null), 200);
         assertEquals("RETURNED", returned.path("state").asText());
@@ -137,7 +151,7 @@ class ShopperFlowTest {
 
         List<String> states = new ArrayList<>();
         returned.path("events").forEach(e -> states.add(e.path("state").asText()));
-        assertEquals(List.of("HELD", "BUYING", "PLACED", "DELIVERED", "DELIVERED", "DELIVERED", "DELIVERED", "RETURNED"), states);
+        assertEquals(List.of("HELD", "BUYING", "PLACED", "DELIVERED", "DELIVERED", "DELIVERED", "DELIVERED", "DELIVERED", "DELIVERED", "DELIVERED", "RETURNED"), states);
         assertTrue(s.json(s.get("/notices"), 200).size() >= 4);
     }
 

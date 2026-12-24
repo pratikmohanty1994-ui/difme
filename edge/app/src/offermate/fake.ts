@@ -94,12 +94,12 @@ const WEIGHTS = { price: 0.6, reputation: 0.25, latency: 0.15 };
 const DEPOSIT_BPS = 500;
 /** The sample's copy of offermate-svc's notice (Partners.NOTICE). */
 export const PARTNER_NOTICE: PartnerNotice = {
-  version: "2026-12-24.3",
+  version: "2026-12-24.4",
   points: [
     "Your bank decides how your card may be used. Many card terms allow personal use only, and some offers exclude buying for others. Your bank may block the card, or take back rewards and discounts.",
     "The shop's bill is in your name, because your card pays. You may be asked for it if the shopper needs a repair or a return.",
     "What you earn may be taxable, and tax may be deducted before it is paid to you. Large card spending is reported to the tax department, so keep records of these orders.",
-    "You are repaid only after delivery and the 7-day dispute window. If the shopper asks to return it, you wait up to 14 more days for the shop to confirm. Your card bill may fall due before that, and it stays yours to pay.",
+    "You are repaid only after delivery and the 7-day dispute window. If the shopper asks to return it, you wait up to 14 more days for the shop to confirm. If they prove they sent it back and the shop still says nothing, we may refund them; you then claim your money back from the shop or your bank. Your card bill may fall due before that, and it stays yours to pay.",
     "If your card is declined on an order you won, you lose part of your deposit. The rest comes back when your card budget has ended and none of your orders is waiting.",
   ],
 };
@@ -529,7 +529,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
           if (o.route === "own-card") o.storeOrderId = `ord_${o.id.slice(-8)}`;
           move(o, "PLACED", o.route === "exchange" ? `Bought on ${storeName(o.product.store)} by partner #${o.boughtBy}, shipping to you` : `Your agent bought it on ${storeName(o.product.store)} with your ${o.bank} card`, due);
           notify(`Your ${o.product.name} has been ordered.`, due);
-        } else if (o.returning && now() >= o.returning.confirmByMs) {
+        } else if (o.returning && !o.returning.disputedAtMs && now() >= o.returning.confirmByMs) {
           const lapsed = o.returning.confirmByMs;
           delete o.returning;
           move(o, "DELIVERED", "The store didn't confirm the return in time, so it is closed. Nothing was refunded.", lapsed);
@@ -882,6 +882,21 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       if (!o.returning) throw new ApiError(409, "No return is open for this order.");
       delete o.returning;
       move(o, "DELIVERED", "Return cancelled. You're keeping it.", now());
+      return copy(o);
+    },
+    async disputeReturn(oid, carrier, trackingRef) {
+      need();
+      advanceOrders();
+      const o = findOrder(oid);
+      const by = carrier.trim(), ref = trackingRef.trim();
+      const problems: string[] = [];
+      if (!/^[A-Za-z0-9][A-Za-z0-9 .&-]{1,39}$/.test(by)) problems.push("Courier's name");
+      if (!/^[A-Za-z0-9-]{6,40}$/.test(ref)) problems.push("Tracking number from the courier's receipt");
+      if (problems.length) throw new ApiError(422, "Tell us how you sent it back.", problems);
+      if (!o.returning) throw new ApiError(409, "No return is open for this order.");
+      if (o.returning.disputedAtMs) throw new ApiError(409, "We're already looking into this return.");
+      o.returning.disputedAtMs = now();
+      move(o, "DELIVERED", `You sent it back with ${by} and the store hasn't confirmed. We're looking into it; the money stays held.`, now());
       return copy(o);
     },
     async simulateReturn(oid) {

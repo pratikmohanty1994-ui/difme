@@ -141,7 +141,8 @@ public final class Model {
                          long feeReversedMinor) {}
 
     /** A return the shopper asked for and the store has yet to confirm; it lapses at confirmByMs. */
-    public record Returning(int fractionBps, long openedAtMs, long confirmByMs) {}
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Returning(int fractionBps, long openedAtMs, long confirmByMs, Long disputedAtMs) {}
 
     public record OrderEvent(String state, long atMs, String note) {}
 

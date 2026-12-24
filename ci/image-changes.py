@@ -13,7 +13,7 @@ dispatch with `only: all` when that is really wanted.
 
 Needs GH_TOKEN with actions:read, GITHUB_REPOSITORY, GITHUB_REF_NAME, GITHUB_RUN_ID; run from the checkout (full depth).
 """
-import json, os, re, subprocess, sys
+import json, os, re, subprocess, sys, time
 
 # key, job id in images.yml (its -manifest job counts too), source paths
 GROUPS = [
@@ -47,7 +47,14 @@ GROUPS = [
 
 
 def gh(path):
-    return json.loads(subprocess.check_output(["gh", "api", path], text=True))
+    for wait_s in (2, 8, 20, None):          # GitHub answers 502 now and then: no reason to fail a build
+        try:
+            return json.loads(subprocess.check_output(["gh", "api", path], text=True))
+        except subprocess.CalledProcessError:
+            if wait_s is None:
+                raise
+            time.sleep(wait_s)
+    raise AssertionError("unreachable")
 
 
 def group_ok(jobs, job_id):

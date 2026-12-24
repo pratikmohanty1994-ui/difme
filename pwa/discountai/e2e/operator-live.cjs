@@ -70,6 +70,25 @@ srv.listen(18187, async () => {
     await p.getByRole('link', { name: String(aid) }).click(); await p.waitForTimeout(2500);
     t = await p.locator('main').innerText();
     check('auction link opens its evidence, which verifies', t.includes('Chain verifies') && t.includes('refund'));
+    // A return the store never confirms: the operator sees the dispute, decides with a name and a reason, and it is final.
+    await api('POST', '/fr01-buy/mandates', { partnerRef: `${ref}-b`, limitMinor: 2500000, maxPerOrderMinor: 2500000, minYieldPct: 4,
+      depositMinor: 2000000, budgetTotalMinor: 2500000, merchantCount: 2, goodsCount: 5, validityDays: 5, cardJurisdiction: 'IN_DOMESTIC_AFA' });
+    const sent = (await api('POST', '/fr01-buy/intents', { riskScore: 900, offerSanctioned: true, listMinor: 2000000, discountBps: 2000, feeMinor: 20000,
+      maxPriceMinor: 1900000, order: { merchant: 'Electronics Store A' } })).json.auctionId;
+    for (let i = 0; i < 50 && !(await api('GET', `/auctions/${sent}`)).json.award; i++) await new Promise((r) => setTimeout(r, 100));
+    await api('POST', `/auctions/${sent}/execute`, { merchantId: 'M1' });
+    await api('POST', `/auctions/${sent}/sim/delivery`);
+    await api('POST', `/auctions/${sent}/returns`, { fractionBps: 10000 });
+    await api('POST', `/auctions/${sent}/returns/dispute`, { carrier: 'Blue Dart', trackingRef: 'BD-12345678' });
+    await p.goto('http://127.0.0.1:18187/#/exchange'); await p.getByText(`Disputed return · ${sent}`).waitFor({ timeout: 8000 });
+    const refund = p.getByRole('button', { name: 'Refund the buyer' });
+    check('a disputed return waits for the operator, with its tracking number; no decision without a name and a reason',
+      (await p.locator('main').innerText()).includes('BD-12345678') && await refund.isDisabled());
+    await p.getByLabel('Decided by').fill('asha'); await p.getByLabel(/^Reason/).fill('Courier shows it delivered to the store');
+    await p.screenshot({ path: path.join(OUT, 'operator-dispute.png'), fullPage: true });
+    await refund.click(); await p.getByText(`Disputed return · ${sent}`).waitFor({ state: 'detached', timeout: 8000 });
+    const settled = (await api('GET', `/auctions/${sent}/returns`)).json;
+    check('the decision refunds the buyer', settled.request.state === 'DECIDED_REFUND' && settled.refund.buyerRefundMinor === 1684000);
     await p.goto('http://127.0.0.1:18187/#/exchange/network'); await p.waitForTimeout(2000);
     t = await p.locator('main').innerText();
     check('partners page lists the partner with its win and tier', t.includes(ref) && t.includes('cold start') && !t.includes('Aeron'));

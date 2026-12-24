@@ -115,6 +115,10 @@ public final class Clients {
             }
             @Override public JsonNode returned(long id) { return s.call("GET", "/v1/exchange/auctions/" + id + "/returns", null, null, FAST, 200); }
             @Override public JsonNode withdrawReturn(long id) { return s.call("DELETE", "/v1/exchange/auctions/" + id + "/returns", null, null, FAST, 200); }
+            @Override public JsonNode disputeReturn(long id, String carrier, String trackingRef) {
+                return s.call("POST", "/v1/exchange/auctions/" + id + "/returns/dispute",
+                        Jose.JSON.createObjectNode().put("carrier", carrier).put("trackingRef", trackingRef), null, FAST, 200);
+            }
             @Override public JsonNode simReturn(long id) { return s.call("POST", "/v1/exchange/auctions/" + id + "/sim/return", null, null, FAST, 200); }
             @Override public JsonNode evidence(long id) { return s.call("GET", "/v1/exchange/auctions/" + id + "/evidence", null, null, FAST, 200); }
             @Override public JsonNode payout(long id) { return s.call("GET", "/v1/exchange/auctions/" + id + "/payout", null, null, FAST, 200); }

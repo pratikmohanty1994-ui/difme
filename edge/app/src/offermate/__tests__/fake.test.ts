@@ -188,6 +188,12 @@ describe("the sample service", () => {
     expect((await api.keepOrder(o.id)).returning).toBeUndefined();
     await expect(api.simulateReturn(o.id)).rejects.toMatchObject({ status: 409 });
     await api.returnOrder(o.id, 5_000);
+    // Sent back but not confirmed: once the shopper says how, it no longer lapses.
+    await expect(api.disputeReturn(o.id, "", "1")).rejects.toMatchObject({ status: 422, problems: [expect.any(String), expect.any(String)] });
+    expect((await api.disputeReturn(o.id, "Blue Dart", "BD-12345678")).returning).toMatchObject({ disputedAtMs: c.now() });
+    await expect(api.disputeReturn(o.id, "Blue Dart", "BD-12345678")).rejects.toMatchObject({ status: 409 });
+    c.tick(15 * 86_400_000);
+    expect((await api.order(o.id)).returning).toBeDefined();
     o = await api.simulateReturn(o.id);
     const half = (v: number) => Math.round(v / 2);
     expect(o.refund).toEqual({ fractionBps: 5_000, merchantRefundMinor: half(s.aMinor), yieldVoidedMinor: half(s.yieldMinor), feeReversedMinor: half(s.feeMinor),

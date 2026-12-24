@@ -137,6 +137,41 @@ class ExchangeResourceTest {
         org.junit.jupiter.api.Assertions.assertEquals(422, auctionWithMandate(mandateId));   // 8,000 < A: BUDGET_EXHAUSTED
     }
 
+    /** ADR-042: sent back but not confirmed. The money waits past the store's time until a person decides, either way. */
+    @Test
+    void aDisputedReturnWaitsForAPersonsDecision() throws InterruptedException {
+        String good = "{\"carrier\": \"Blue Dart\", \"trackingRef\": \"BD-12345678\"}";
+        for (boolean refund : new boolean[] {true, false}) {
+            long id = given().contentType(ContentType.JSON).body(intent(900, 9_500_000))
+                    .post("/v1/exchange/fr01-buy/intents").then().statusCode(202).extract().jsonPath().getLong("auctionId");
+            String path = "/v1/exchange/auctions/" + id;
+            expect(place(id, bid(62, 400_000, 95, 5_000, 6_000_000)), 202, null);
+            long deadline = System.currentTimeMillis() + 10_000;
+            while (System.currentTimeMillis() < deadline && given().get(path).jsonPath().get("award") == null) Thread.sleep(20);
+            given().contentType(ContentType.JSON).body("{\"merchantId\": \"m-8\"}").post(path + "/execute").then().statusCode(200);
+            long now = System.currentTimeMillis();
+            given().post(path + "/sim/delivery").then().statusCode(200);
+            given().contentType(ContentType.JSON).body(good).post(path + "/returns/dispute").then().statusCode(409);          // nothing to dispute
+            long lapse = exchange.requestReturn(id, 10_000, now - 1_000).confirmByMs();
+            String decision = "{\"refund\": " + refund + ", \"by\": \"asha\", \"reason\": \"courier says delivered\"}";
+            given().contentType(ContentType.JSON).body(decision).post(path + "/returns/decision").then().statusCode(409);     // not disputed
+            given().contentType(ContentType.JSON).body("{\"carrier\": \"Blue Dart\", \"trackingRef\": \"<b>\"}").post(path + "/returns/dispute").then().statusCode(400);
+            given().contentType(ContentType.JSON).body(good).post(path + "/returns/dispute").then().statusCode(200).body("state", equalTo("DISPUTED"));
+            exchange.escrowPass(lapse + 1);
+            org.junit.jupiter.api.Assertions.assertNull(exchange.payout(id), "a disputed return doesn't lapse");
+            org.junit.jupiter.api.Assertions.assertTrue(given().get("/v1/exchange/orders?state=RETURN_DISPUTED&limit=500").jsonPath()
+                    .getList("orders.auctionId", Long.class).contains(id), "listed for the operator");
+            given().contentType(ContentType.JSON).body("{\"refund\": true, \"by\": \"asha\"}").post(path + "/returns/decision").then().statusCode(400);
+            given().contentType(ContentType.JSON).body(decision).post(path + "/returns/decision").then().statusCode(200)
+                    .body("state", equalTo(refund ? "DECIDED_REFUND" : "DECIDED_KEEP"));
+            given().contentType(ContentType.JSON).body(decision).post(path + "/returns/decision").then().statusCode(409);     // final
+            exchange.escrowPass(System.currentTimeMillis() + 1_000);
+            org.junit.jupiter.api.Assertions.assertEquals(refund ? 8_500_000 : 0, exchange.rails().escrow.get("auction-" + id).refundedMinor());
+            org.junit.jupiter.api.Assertions.assertEquals(!refund, exchange.rails().escrow.get("auction-" + id).releasedMinor() > 0, "the partner is paid when the sale is kept");
+            given().get(path + "/evidence").then().statusCode(200).body("verdict.hashes", equalTo(true)).body("verdict.links", equalTo(true));
+        }
+    }
+
     static io.restassured.path.json.JsonPath mandateNow(long id) {
         return given().get("/v1/exchange/fr01-buy/mandates/" + id).then().statusCode(200).extract().jsonPath();
     }

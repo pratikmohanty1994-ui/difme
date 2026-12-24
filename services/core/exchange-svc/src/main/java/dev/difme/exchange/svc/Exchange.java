@@ -1903,16 +1903,36 @@ public class Exchange {
 
     private Map<Long, Return> returns;
 
-    /** Where a buyer's request to return an order stands. A request nobody confirms in time lapses by itself. */
-    public enum ReturnState { OPEN, CONFIRMED, WITHDRAWN, LAPSED }
+    /**
+     * Where a buyer's request to return an order stands. A request nobody confirms in time lapses by itself, unless the
+     * buyer said it was sent back (DISPUTED): then the money waits until the store confirms or a person at the exchange
+     * decides (DECIDED_REFUND, DECIDED_KEEP).
+     */
+    public enum ReturnState { OPEN, DISPUTED, CONFIRMED, WITHDRAWN, LAPSED, DECIDED_REFUND, DECIDED_KEEP }
+
+    /** The buyer sent it back and the store doesn't confirm: the courier and its tracking number, for whoever decides. */
+    public record ReturnDispute(String carrier, String trackingRef, long openedAtMs) {}
+
+    /** A person's decision on a dispute. The reason is shown to the buyer; {@code by} is not. */
+    public record ReturnDecision(boolean refund, String by, String reason, long atMs) {}
 
     /**
      * The buyer wants to send an order back, in full or in part. Nothing is refunded yet: the pay-out and the yield wait
      * until the store confirms (its signed credit note, {@link #confirmReturn}), the buyer withdraws, or confirmByMs passes.
      */
-    public record ReturnRequest(long auctionId, int fractionBps, long openedAtMs, long confirmByMs, ReturnState state) {
+    public record ReturnRequest(long auctionId, int fractionBps, long openedAtMs, long confirmByMs, ReturnState state,
+                                ReturnDispute dispute, ReturnDecision decision) {
         ReturnRequest in(ReturnState s) {
-            return new ReturnRequest(auctionId, fractionBps, openedAtMs, confirmByMs, s);
+            return new ReturnRequest(auctionId, fractionBps, openedAtMs, confirmByMs, s, dispute, decision);
+        }
+
+        ReturnRequest disputed(ReturnDispute d) {
+            return new ReturnRequest(auctionId, fractionBps, openedAtMs, confirmByMs, ReturnState.DISPUTED, d, null);
+        }
+
+        ReturnRequest decided(ReturnDecision d) {
+            return new ReturnRequest(auctionId, fractionBps, openedAtMs, confirmByMs,
+                    d.refund() ? ReturnState.DECIDED_REFUND : ReturnState.DECIDED_KEEP, dispute, d);
         }
 
         /** The request as it stands at a time: an open one past its time has lapsed. */
@@ -1945,7 +1965,7 @@ public class Exchange {
                 throw new IllegalStateException("a return of " + open.fractionBps() + " basis points is already open");
             }
             if (nowMs >= f.yieldReleaseAtMs()) throw new IllegalStateException("the return window has closed");
-            ReturnRequest q = new ReturnRequest(auctionId, fractionBps, nowMs, nowMs + returnConfirmDays * 86_400_000L, ReturnState.OPEN);
+            ReturnRequest q = new ReturnRequest(auctionId, fractionBps, nowMs, nowMs + returnConfirmDays * 86_400_000L, ReturnState.OPEN, null, null);
             returnRequests.put(auctionId, q);
             evidence(auctionId, "return requested", Map.of("fractionBps", fractionBps, "confirmByMs", q.confirmByMs()));
             saveAuction(auctionId);
@@ -1977,8 +1997,55 @@ public class Exchange {
             List<String> problems = ProofOfReturn.check(note, auctionId, executions.get(auctionId).merchantId(),
                     returnedPrincipal(auctionId, open.fractionBps()), partyKeys);
             if (!problems.isEmpty()) return new ReturnOutcome(problems, null);
-            Return done = refundReturn(auctionId, open, note);
-            return new ReturnOutcome(List.of(), done);
+            Map<String, Object> basis = new LinkedHashMap<>();
+            basis.put("creditNoteId", note.creditNoteId());
+            basis.put("merchantId", note.merchantId());
+            basis.put("receivedAtMs", note.receivedAtMs());
+            return new ReturnOutcome(List.of(), refundReturn(auctionId, open.in(ReturnState.CONFIRMED), basis));
+        }
+    }
+
+    /**
+     * The buyer sent the goods back and the store hasn't confirmed: the request no longer lapses, and a person at the
+     * exchange decides unless the store confirms first. Repeating it is answered with the dispute as it stands. Null when
+     * no return is open.
+     */
+    public ReturnRequest disputeReturn(long auctionId, String carrier, String trackingRef, long nowMs) {
+        synchronized (fulfilments) {
+            ReturnRequest open = openReturn(auctionId, nowMs);
+            if (open == null || open.state() == ReturnState.DISPUTED) return open;
+            ReturnRequest q = open.disputed(new ReturnDispute(carrier, trackingRef, nowMs));
+            returnRequests.put(auctionId, q);
+            evidence(auctionId, "return disputed", Map.of("carrier", carrier, "trackingRef", trackingRef));
+            saveAuction(auctionId);
+            metrics.counter("difme_exchange_return_disputes_total", "pack", results.get(auctionId).pack()).increment();
+            return q;
+        }
+    }
+
+    /**
+     * A person decides a dispute: refund the buyer out of escrow, or keep the sale and let the pay-out go on. The store's
+     * refund to the partner's card is then still owed (the evidence says so): the partner claims it from the store or its
+     * own bank. Null when nothing is disputed.
+     */
+    public ReturnRequest decideReturn(long auctionId, ReturnDecision d) {
+        synchronized (fulfilments) {
+            ReturnRequest open = openReturn(auctionId, d.atMs());
+            if (open == null || open.state() != ReturnState.DISPUTED) return null;
+            if (d.refund() && payouts.containsKey(auctionId)) throw new IllegalStateException("the partner is already paid: escrow can't refund this");
+            ReturnRequest q = open.decided(d);
+            Map<String, Object> basis = new LinkedHashMap<>();
+            basis.put("decidedBy", d.by());
+            basis.put("reason", d.reason());
+            if (d.refund()) {
+                basis.put("merchantStillOwesPartner", returnedPrincipal(auctionId, open.fractionBps()));
+                refundReturn(auctionId, q, basis);
+            } else {
+                returnRequests.put(auctionId, q);
+                evidence(auctionId, "return refused", basis);
+                saveAuction(auctionId);
+            }
+            return q;
         }
     }
 
@@ -1987,10 +2054,10 @@ public class Exchange {
         return Math.round(results.get(auctionId).award().split().a() * (fractionBps / 10_000.0));
     }
 
-    /** The return the store still has to confirm, or null. */
+    /** The return that still waits, for the store or for a decision, or null. */
     ReturnRequest openReturn(long auctionId, long nowMs) {
         ReturnRequest q = returnRequest(auctionId, nowMs);
-        return q != null && q.state() == ReturnState.OPEN ? q : null;
+        return q != null && (q.state() == ReturnState.OPEN || q.state() == ReturnState.DISPUTED) ? q : null;
     }
 
     /** The newest return request of an order as it stands now, or null. */
@@ -1999,7 +2066,8 @@ public class Exchange {
         return q == null ? null : q.at(nowMs);
     }
 
-    private Return refundReturn(long auctionId, ReturnRequest request, ProofOfReturn.CreditNote note) {
+    /** Refunds a return; {@code request} is its final state and {@code basis} what the refund rests on, for the evidence. */
+    private Return refundReturn(long auctionId, ReturnRequest request, Map<String, Object> basis) {
         int fractionBps = request.fractionBps();
         Result r = results.get(auctionId);
         synchronized (returns) {
@@ -2026,13 +2094,11 @@ public class Exchange {
                 p.put("yieldVoided", yieldBack);
                 p.put("feeReversed", feeBack);
                 p.put("currency", "INR");
-                p.put("creditNoteId", note.creditNoteId());
-                p.put("merchantId", note.merchantId());
-                p.put("receivedAtMs", note.receivedAtMs());
+                p.putAll(basis);
                 chain.append(EvidenceChain.Type.refund, EvidenceChain.Signal.Attested, p);
             }
             returns.put(auctionId, ret);
-            returnRequests.put(auctionId, request.in(ReturnState.CONFIRMED));
+            returnRequests.put(auctionId, request);
             // The partner earns no yield on what came back: the winning mandate's tally and history go down too.
             Long winnerMandate = r.award().mandateId();
             MandateState wm = winnerMandate == null ? null : mandates.get(winnerMandate);
@@ -2067,7 +2133,7 @@ public class Exchange {
         Execution e = executions.get(auctionId);
         if (f == null || r == null || e == null) return null;
         if (nowMs < f.yieldReleaseAtMs()) throw new IllegalStateException("return window open for another " + (f.yieldReleaseAtMs() - nowMs) + " ms");
-        if (openReturn(auctionId, nowMs) != null) throw new IllegalStateException("a return is open: the store has not confirmed it yet");
+        if (openReturn(auctionId, nowMs) != null) throw new IllegalStateException("a return is open: neither confirmed by the store nor decided");
         if (!payouts.containsKey(auctionId)) {
             EscrowPort.Hold h = rails.escrow.get("auction-" + auctionId);
             if (h.state() != EscrowPort.State.REFUNDED) throw new IllegalStateException("not paid out yet (the dispute window is open or the buyer's card is not presented)");
@@ -2084,7 +2150,7 @@ public class Exchange {
     /**
      * The operator's order list: the newest closed auctions of a pack (all packs when null) with where each order
      * stands, from the exchange's own records. State: NO_MATCH, AWARDED (not bought yet), FAILED (nobody could buy;
-     * buyer refunded), BOUGHT, DELIVERED, RETURNED / PARTLY_RETURNED, SETTLED (yield released).
+     * buyer refunded), BOUGHT, DELIVERED, RETURN_DISPUTED (waits for the operator), RETURNED / PARTLY_RETURNED, SETTLED (yield released).
      */
     public List<Map<String, Object>> orders(String pack, String state, int limit) {
         List<Result> all;
@@ -2134,15 +2200,18 @@ public class Exchange {
         Execution e = executions.get(id);
         Fulfilment f = fulfilments.get(id);
         Return ret = returns.get(id);
+        ReturnRequest waiting = openReturn(id, System.currentTimeMillis());
         EscrowPort.Hold hold = null;
         try { hold = rails.escrow.get("auction-" + id); } catch (IllegalArgumentException none) { /* not executed */ }
         String state = r.award() == null ? "NO_MATCH" : e == null ? "AWARDED" : !e.fulfilled() ? "FAILED" : f == null || !f.verified() ? "BOUGHT"
                 : ret != null ? (ret.fractionBps() >= 10_000 ? "RETURNED" : "PARTLY_RETURNED")
+                : waiting != null && waiting.state() == ReturnState.DISPUTED ? "RETURN_DISPUTED"
                 : hold != null && hold.state() == EscrowPort.State.SETTLED ? "SETTLED" : "DELIVERED";
         row.put("auctionId", id);
         row.put("pack", r.pack());
         row.put("closedAtMs", r.closedAtMs());
         row.put("state", state);
+        if (waiting != null) row.put("return", waiting);
         row.put("ranked", r.ranked());
         EvidenceChain chain = chains.get(id);
         if (chain != null && !chain.artifacts().isEmpty()) {

@@ -267,7 +267,7 @@ public final class Orders {
         if (current.yieldReleaseAtMs != null && x.now() >= current.yieldReleaseAtMs) throw new Problem(409, "The return window is over.");
         return change(sub, id, "The exchange didn't accept the return.", o -> {
             JsonNode q = x.exchange().requestReturn(o.auctionId, fractionBps);
-            o.returning = new Returning(q.path("fractionBps").asInt(), q.path("openedAtMs").asLong(), q.path("confirmByMs").asLong());
+            o.returning = new Returning(q.path("fractionBps").asInt(), q.path("openedAtMs").asLong(), q.path("confirmByMs").asLong(), null);
             event(o, "DELIVERED", "Return requested. Send it back through the store; your money comes back once the store confirms.");
         });
     }
@@ -279,6 +279,23 @@ public final class Orders {
             x.exchange().withdrawReturn(o.auctionId);
             o.returning = null;
             event(o, "DELIVERED", "Return cancelled. You're keeping it.");
+        });
+    }
+
+    /** The shopper sent it back and the store doesn't confirm: the money stays held until the store does or we decide. */
+    public Order disputeReturn(String sub, String id, String carrier, String trackingRef) {
+        String by = carrier == null ? "" : carrier.strip(), ref = trackingRef == null ? "" : trackingRef.strip();
+        List<String> bad = new ArrayList<>();
+        if (!by.matches("[A-Za-z0-9][A-Za-z0-9 .&-]{1,39}")) bad.add("Courier's name");
+        if (!ref.matches("[A-Za-z0-9-]{6,40}")) bad.add("Tracking number from the courier's receipt");
+        if (!bad.isEmpty()) throw new Problem(422, "Tell us how you sent it back.", bad);
+        Returning open = get(sub, id).returning;
+        if (open == null) throw new Problem(409, "No return is open for this order.");
+        if (open.disputedAtMs() != null) throw new Problem(409, "We're already looking into this return.");
+        return change(sub, id, "The return can't be disputed any more.", o -> {
+            JsonNode q = x.exchange().disputeReturn(o.auctionId, by, ref);
+            o.returning = new Returning(open.fractionBps(), open.openedAtMs(), open.confirmByMs(), q.path("dispute").path("openedAtMs").asLong());
+            event(o, "DELIVERED", "You sent it back with " + by + " and the store hasn't confirmed. We're looking into it; the money stays held.");
         });
     }
 
@@ -328,15 +345,20 @@ public final class Orders {
                     done.path("partnerClawbackMinor").asLong(), done.path("yieldVoidedMinor").asLong(), done.path("feeReversedMinor").asLong());
             o.hold = hold(done.path("escrow"), o.hold);
             o.returning = null;
-            event(o, "RETURNED", "The store confirmed your return" + (o.refund.fractionBps() == 10_000 ? "" : " in part") + ". "
+            event(o, "RETURNED", (r.path("request").path("decision").isObject() ? "We looked into it and accepted your return" : "The store confirmed your return") + (o.refund.fractionBps() == 10_000 ? "" : " in part") + ". "
                     + Pricing.rupees(o.refund.buyerRefundMinor()) + " comes back to you.");
             x.notify(row.customer(), Pricing.rupees(o.refund.buyerRefundMinor()) + " is on its way back to you for " + o.product.name() + ".");
             return true;
         }
-        if (!"OPEN".equals(r.path("request").path("state").asText())) {
+        String state = r.path("request").path("state").asText();
+        if ("DECIDED_KEEP".equals(state)) {
+            o.returning = null;
+            event(o, "DELIVERED", "We looked into your return and couldn't accept it: " + r.path("request").path("decision").path("reason").asText());
+            x.notify(row.customer(), "We couldn't accept your return of " + o.product.name() + ". The reason is in the order.");
+        } else if (!"OPEN".equals(state) && !"DISPUTED".equals(state)) {
             o.returning = null;
             event(o, "DELIVERED", "The store didn't confirm the return in time, so it is closed. Nothing was refunded.");
-            x.notify(row.customer(), "The store didn't confirm your return of " + o.product.name() + " in time. Contact the store, or us if you sent it back.");
+            x.notify(row.customer(), "The store didn't confirm your return of " + o.product.name() + " in time, so it is closed.");
         }
         return false;
     }

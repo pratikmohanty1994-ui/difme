@@ -1,18 +1,45 @@
 import { useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
-import { exchange, ExchangeError, type OrdersView } from '../../api/exchange';
+import { exchange, ExchangeError, type OrderRow, type OrdersView } from '../../api/exchange';
 import { href } from '../../router';
 import { Badge, Callout, Card, PageHeader, Stat, type Tone } from '../../components/ui';
 
 const inr = (minor?: number) => (minor === undefined ? '—' : `₹${(minor / 100).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`);
-const STATES = ['NO_MATCH', 'AWARDED', 'FAILED', 'BOUGHT', 'DELIVERED', 'PARTLY_RETURNED', 'RETURNED', 'SETTLED'] as const;
+const STATES = ['NO_MATCH', 'AWARDED', 'FAILED', 'BOUGHT', 'DELIVERED', 'RETURN_DISPUTED', 'PARTLY_RETURNED', 'RETURNED', 'SETTLED'] as const;
 const LABEL: Record<string, string> = {
   NO_MATCH: 'No match', AWARDED: 'Awarded', FAILED: 'Failed · refunded', BOUGHT: 'Bought', DELIVERED: 'Delivered',
-  PARTLY_RETURNED: 'Partly returned', RETURNED: 'Returned', SETTLED: 'Settled',
+  RETURN_DISPUTED: 'Return disputed', PARTLY_RETURNED: 'Partly returned', RETURNED: 'Returned', SETTLED: 'Settled',
 };
 const TONE: Record<string, Tone> = {
-  NO_MATCH: 'gray', AWARDED: 'blue', FAILED: 'red', BOUGHT: 'blue', DELIVERED: 'green', PARTLY_RETURNED: 'amber', RETURNED: 'amber', SETTLED: 'green',
+  NO_MATCH: 'gray', AWARDED: 'blue', FAILED: 'red', BOUGHT: 'blue', DELIVERED: 'green', RETURN_DISPUTED: 'red', PARTLY_RETURNED: 'amber', RETURNED: 'amber', SETTLED: 'green',
 };
+
+/** A person settles a return the buyer says was sent back and the store never confirmed. */
+function DisputeCard({ order, onDone }: { order: OrderRow; onDone: () => void }) {
+  const [by, setBy] = useState('');
+  const [reason, setReason] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string>();
+  const ready = by.trim() !== '' && reason.trim() !== '' && !busy;
+  const decide = (refund: boolean) => {
+    setBusy(true);
+    exchange.decideReturn(order.auctionId, refund, by.trim(), reason.trim()).then(onDone, (e) => { setErr(e instanceof Error ? e.message : String(e)); setBusy(false); });
+  };
+  const share = (order.return?.fractionBps ?? 10_000) / 10_000;
+  return (
+    <Card title={`Disputed return · ${order.auctionId}`} className="mb-5"
+      sub={`${order.merchant ?? 'store unknown'} · sent back with ${order.return?.dispute?.carrier}, tracking ${order.return?.dispute?.trackingRef}`}>
+      <p className="text-sm mb-3">Check the tracking number with the courier and ask the store. Refunding returns {inr(Math.round((order.bMinor ?? 0) * share))} to the buyer from escrow, and the store still owes the partner {inr(Math.round((order.aMinor ?? 0) * share))}. This can't be changed afterwards.</p>
+      <div className="flex flex-wrap gap-3 items-end">
+        <label className="text-xs">Decided by<input className="input mt-1" value={by} maxLength={80} onChange={(e) => setBy(e.target.value)} /></label>
+        <label className="text-xs grow">Reason (the buyer sees it)<input className="input mt-1" value={reason} maxLength={300} onChange={(e) => setReason(e.target.value)} /></label>
+        <button className="btn-primary" disabled={!ready} onClick={() => decide(true)}>Refund the buyer</button>
+        <button className="btn-secondary" disabled={!ready} onClick={() => decide(false)}>Refuse the return</button>
+      </div>
+      {err && <Callout tone="warn" title="Not decided">{err}</Callout>}
+    </Card>
+  );
+}
 
 /** Exchange operator, live builds: every order the exchange holds, newest first, from its own records. */
 export default function Orders() {
@@ -39,6 +66,7 @@ export default function Orders() {
           <Stat label="Refunded" value={inr(t.refundedMinor)} sub={`${(t.byState.RETURNED ?? 0) + (t.byState.PARTLY_RETURNED ?? 0)} returns · ${t.byState.FAILED ?? 0} failed`} tone={t.refundedMinor ? 'warn' : 'neutral'} />
         </div>
       )}
+      {view?.orders.filter((o) => o.state === 'RETURN_DISPUTED').map((o) => <DisputeCard key={o.auctionId} order={o} onDone={load} />)}
       <div className="flex flex-wrap gap-2 mb-3" role="group" aria-label="Filter by state">
         <button className={state ? 'btn-ghost text-xs' : 'btn-secondary text-xs'} onClick={() => setState(undefined)}>All</button>
         {STATES.map((s) => <button key={s} className={state === s ? 'btn-secondary text-xs' : 'btn-ghost text-xs'} onClick={() => setState(s)}>{LABEL[s]} {t?.byState[s] ? `(${t.byState[s]})` : ''}</button>)}

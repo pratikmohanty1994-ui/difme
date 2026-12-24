@@ -92,6 +92,9 @@ public final class Ports {
 
         JsonNode withdrawReturn(long auctionId);
 
+        /** The shopper sent it back and the store doesn't confirm: the return waits for the store or the exchange's operator. */
+        JsonNode disputeReturn(long auctionId, String carrier, String trackingRef);
+
         /** Development clusters: the simulated store takes the goods back and signs its credit note. */
         JsonNode simReturn(long auctionId);
 

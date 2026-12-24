@@ -3059,6 +3059,11 @@ request, so an agent that asks each time is not agentic. This is ADR-027's open 
     partner answers for (FR-15) is paid from it and noted in the evidence, owed and taken. What is left goes back when the
     mandate has ended and no order it won waits to be bought (24 hours at most). A mandate bids only for its own partner,
     and a partner counts once in an auction, by its best bid: it can't be its own backup, or be slashed twice.
+13. **A return the store never confirms is settled by a person (2026-12-24).** While a return is open the shopper can say it
+    was sent back, with the courier and tracking number. It then no longer lapses, and the money stays in escrow until the
+    store's credit note arrives or the operator decides in the console (name and reason recorded; the shopper sees the
+    reason). No agent decides it. A refund comes out of escrow, and the store still owes the partner's card: the evidence
+    says how much, and the partner claims it from the store or its bank (credit not processed). The partner notice says so.
 
 What public reports on shopping agents say, and what follows here:
 
@@ -3077,7 +3082,8 @@ What public reports on shopping agents say, and what follows here:
   `PSP_RBI_EMANDATE=true` the PSP asks the cardholder instead. Networks may ask for a new authentication after seven days;
   not built. The budget and waiting flows have not run on a cluster. A lawyer or licensed partner must confirm the model.
 - A real store must confirm a return with a signed credit note, as it signs its invoice; no store is connected yet, so only
-  the simulated one does. A shopper whose store never confirms has no dispute path in the app beyond the notice they get.
+  the simulated one does. Nor is a courier's own tracking service connected: the operator checks the number by hand, and the partner's claim
+  against the store or its bank is made outside the platform.
   A price is watched in the operator's catalogue, not at the store itself.
 - The partner's deposit is in the exchange's escrow (decision 12), which is simulated: no licensed payment aggregator
   collects it from the partner's bank account yet, and a slash is kept by the exchange, not yet paid to whoever lost by it.

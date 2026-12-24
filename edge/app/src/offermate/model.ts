@@ -299,6 +299,8 @@ export interface Returning {
   fractionBps: number;
   openedAtMs: number;
   confirmByMs: number;
+  /** Set once the shopper said it was sent back: it no longer lapses, and OfferMate decides unless the store confirms. */
+  disputedAtMs?: number;
 }
 
 export interface OrderEvent {
