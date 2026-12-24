@@ -16,6 +16,8 @@ Sends real messages to the deployed TMS (kubectl port-forward) and reads Tazama'
   4. a task award as exchange-svc sends it (ci/tazama/pain013.json, produced by TazamaIntegrity) -> scored by
      difme-agent-integrity (rule D04) only: the buyer's own agent wins with two linked co-bidders and concentrated awards
      (150 + 150 + 100), so D04 says .03 with value 400 and the typology scores 400 (ADR-037 §1).
+  5. an agent's account-to-account instruction (pain.001 with DifmeIntentCtx) -> rule D05: within the signed intent .01,
+     to another payee .03 (ADR-040 C4).
 Exact typology scores depend on the deployed fraud scorer and on earlier traffic, so they are printed, not asserted
 (the local test, with a fixed stand-in scorer and an empty database, asserts them); part 3 uses its own debtor, so its
 rule results are asserted. Exit 1 on a failed check.
@@ -23,6 +25,7 @@ rule results are asserted. Exit 1 on a failed check.
 Templates: ci/tazama/pacs008.json and pacs002.json (frms-coe-lib's test samples, extracted), the ACS's pain.001 and
 the exchange's pain.013."""
 import json
+import os
 import pathlib
 import socket
 import subprocess
@@ -33,8 +36,16 @@ import urllib.request
 import uuid
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-PORT = 13000
+PORT = int(os.environ.get("TAZAMA_TMS_PORT", "13000"))
 TMS = f"http://127.0.0.1:{PORT}/v1/evaluate/iso20022/"
+
+
+# ci/tazama-e2e.sh runs these same checks on containers: it names the PostgreSQL container and TMS is already on PORT.
+LOCAL_PG = os.environ.get("TAZAMA_PG_CONTAINER")
+if LOCAL_PG:
+    PSQL = ["docker", "exec", LOCAL_PG, "psql", "-U", "postgres"]
+else:
+    PSQL = ["kubectl", "-n", "database-tier", "exec", "postgres-docdb-0", "-c", "postgres", "--", "psql", "-U", "difme"]
 
 
 def new_id():
@@ -52,8 +63,7 @@ def post(kind, body):
 
 
 def psql(sql):
-    r = subprocess.run(["kubectl", "-n", "database-tier", "exec", "postgres-docdb-0", "-c", "postgres", "--",
-                        "psql", "-U", "difme", "-d", "tazama_evaluation", "-tAc", sql], capture_output=True, text=True)
+    r = subprocess.run([*PSQL, "-d", "tazama_evaluation", "-tAc", sql], capture_output=True, text=True)
     return r.stdout.strip()
 
 
@@ -96,6 +106,8 @@ def status(e2e):
 
 
 def main():
+    if LOCAL_PG:
+        return run()
     pf = subprocess.Popen(["kubectl", "-n", "fraud", "port-forward", "svc/tazama-tms", f"{PORT}:3000"],
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:

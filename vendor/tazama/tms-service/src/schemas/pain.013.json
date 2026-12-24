@@ -551,6 +551,19 @@
                                 }
                               },
                               "required": ["Amt"]
+                            },
+                            "DifmeAgentCtx": {
+                              "type": "object",
+                              "properties": {
+                                "channel": { "type": "string" },
+                                "selfAward": { "type": "boolean" },
+                                "linked": { "type": "boolean" },
+                                "linkedBids": { "type": "number" },
+                                "buyerAwards30d": { "type": "number" },
+                                "winnerShare30d": { "type": "number" },
+                                "providerAwards24h": { "type": "number" },
+                                "affirmZ": { "type": "number" }
+                              }
                             }
                           },
                           "required": ["PyeeRcvAmt", "PyeeFinSvcsPrvdrFee", "PyeeFinSvcsPrvdrComssn"]

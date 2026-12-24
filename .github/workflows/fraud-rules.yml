@@ -4,12 +4,25 @@
 name: fraud-rules
 on:
   push:
-    branches: [main, "wip-*"]
-    paths: ["services/fraud-rules/**", "vendor/tazama/frms-coe-lib/**", "vendor/tazama/rule-901/**", ".github/workflows/fraud-rules.yml"]
+    branches: [main, "wip-*", "claude/**"]
+    paths: ["services/fraud-rules/**", "vendor/tazama/**", "deploy/images/tazama/**", "deploy/platform/fraud/**", "ci/tazama*", ".github/workflows/fraud-rules.yml"]
   pull_request:
     paths: ["services/fraud-rules/**"]
 permissions: { contents: read }
 jobs:
+  # The whole of Tazama in containers: every service image, the committed settings and network map, real messages in and
+  # verdicts out. The cluster check's own cases run here too, so a rule that never sees its facts fails here first.
+  end-to-end:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - name: frms-coe-lib (message samples)
+        working-directory: vendor/tazama/frms-coe-lib
+        run: npm pkg delete scripts.prepare && npm ci --install-links --ignore-scripts --no-audit --no-fund && npm run build && rm -rf node_modules
+      - run: bash ci/tazama-e2e.sh
   rules:
     runs-on: ubuntu-24.04
     services:

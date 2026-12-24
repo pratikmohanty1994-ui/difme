@@ -1,0 +1,68 @@
+DIFME patch: the pain.001 and pain.013 schemas name the facts rules D05 and D04 read; TMS removes every member its schemas
+do not name (removeAdditional: all).
+
+diff --git a/src/schemas/pain.001.json b/src/schemas/pain.001.json
+index 43544e33..a7ae1411 100644
+--- a/src/schemas/pain.001.json
++++ b/src/schemas/pain.001.json
+@@ -562,6 +562,36 @@
+                             },
+                             "Xprtn": {
+                               "type": "string"
++                            },
++                            "DifmeIntentCtx": {
++                              "type": "object",
++                              "properties": {
++                                "channel": { "type": "string" },
++                                "intent": {
++                                  "type": "object",
++                                  "properties": {
++                                    "amountMinor": { "type": "number" },
++                                    "payee": { "type": "string" },
++                                    "category": { "type": "string" },
++                                    "notBeforeMs": { "type": "number" },
++                                    "notAfterMs": { "type": "number" }
++                                  }
++                                },
++                                "instruction": {
++                                  "type": "object",
++                                  "properties": {
++                                    "amountMinor": { "type": "number" },
++                                    "payee": { "type": "string" },
++                                    "category": { "type": "string" },
++                                    "atMs": { "type": "number" }
++                                  }
++                                },
++                                "periodCount": { "type": "number" },
++                                "periodLimit": { "type": "number" },
++                                "payeeChanged": { "type": "boolean" },
++                                "deviceChanged": { "type": "boolean" },
++                                "agentChanged": { "type": "boolean" }
++                              }
+                             }
+                           },
+                           "required": ["Dbtr", "Cdtr", "DbtrFinSvcsPrvdrFees", "Xprtn"]
+diff --git a/src/schemas/pain.013.json b/src/schemas/pain.013.json
+index 1bf33953..b8a67d17 100644
+--- a/src/schemas/pain.013.json
++++ b/src/schemas/pain.013.json
+@@ -551,6 +551,19 @@
+                                 }
+                               },
+                               "required": ["Amt"]
++                            },
++                            "DifmeAgentCtx": {
++                              "type": "object",
++                              "properties": {
++                                "channel": { "type": "string" },
++                                "selfAward": { "type": "boolean" },
++                                "linked": { "type": "boolean" },
++                                "linkedBids": { "type": "number" },
++                                "buyerAwards30d": { "type": "number" },
++                                "winnerShare30d": { "type": "number" },
++                                "providerAwards24h": { "type": "number" },
++                                "affirmZ": { "type": "number" }
++                              }
+                             }
+                           },
+                           "required": ["PyeeRcvAmt", "PyeeFinSvcsPrvdrFee", "PyeeFinSvcsPrvdrComssn"]

@@ -17,12 +17,14 @@ diagnose() {  # on failure: what each service last reported
   for s in "${svc[@]}"; do echo "== ${s%%:*}"; docker logs "tz-e2e-${s%%:*}" 2>&1 | grep -iE 'error|fail|not defined|alerting|completed' | tail -3 || true; done
 }
 cleanup; trap cleanup EXIT
-for s in "${svc[@]}"; do
-  img=${s%%:*}; case $img in tms) b=tms-service r=rule-901;; rule-*) b=rule-executer r=$img;; *) b=$img r=rule-901;; esac
+build() {
+  local img=$1 b r; case $img in tms) b=tms-service r=rule-901;; rule-*) b=rule-executer r=$img;; *) b=$img r=rule-901;; esac
   # shellcheck disable=SC2086
   docker build -q ${DOCKER_BUILD_ARGS:-} -f "${TAZAMA_DOCKERFILE:-deploy/images/tazama/Dockerfile}" --build-arg SERVICE=$b --build-arg RULE=$r \
-    -t difme-tazama-$img:e2e . >/dev/null
-done
+    -t "difme-tazama-$img:e2e" . >"$work/build-$img.log" 2>&1 || { echo "build of $img failed"; tail -30 "$work/build-$img.log"; return 1; }
+}
+export -f build; export work
+printf '%s\n' "${names[@]}" | xargs -P 4 -I{} bash -c 'build {}'   # four at a time
 echo "images built"
 sql=$work/sql; mkdir -p "$sql"
 cp vendor/tazama/stack-postgres/base/{00-CREATE,01-tcs-init,02-trs-init}.sql vendor/tazama/stack-postgres/config/00-public-base.sql \
@@ -96,4 +98,6 @@ for _ in $(seq 1 30); do
   [ -n "$s3" ] && break; sleep 2
 done
 echo "3DS pain.001 $e3 -> typology scores: ${s3:-no evaluation}"
-[ "$s3" = "difme-3ds-risk@1.0.0=400 difme-intent-divergence@1.0.0=0" ] && echo PASS || { echo FAIL; diagnose; exit 1; }
+[ "$s3" = "difme-3ds-risk@1.0.0=400 difme-intent-divergence@1.0.0=0" ] || { echo FAIL; diagnose; exit 1; }
+# the cluster's own checks on the same stack: count-once (901, D02), a task award (D04), an A2A instruction (D05)
+TAZAMA_PG_CONTAINER=tz-e2e-pg TAZAMA_TMS_PORT=3000 python3 ci/tazama-cluster-check.py && echo PASS || { echo FAIL; diagnose; exit 1; }

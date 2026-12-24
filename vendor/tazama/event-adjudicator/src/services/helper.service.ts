@@ -2,7 +2,7 @@
 import apm from '../apm';
 
 import { databaseManager, loggerService } from '..';
-import { isBaseMessageTransaction, isPacs002Transaction, isPain001Transaction, isStructuredTransaction } from '@tazama-lf/frms-coe-lib';
+import { isBaseMessageTransaction, isPacs002Transaction, isPain001Transaction, isPain013Transaction, isStructuredTransaction } from '@tazama-lf/frms-coe-lib';
 import type { NetworkMap, SupportedTransactionMessage } from '@tazama-lf/frms-coe-lib/lib/interfaces';
 import type { TypologyResult } from '@tazama-lf/frms-coe-lib/lib/interfaces/processor-files/TypologyResult';
 
@@ -22,6 +22,9 @@ export const handleTypologies = async (
       } else if (isPain001Transaction(transaction)) {
         // DIFME: pain.001 (the ACS's 3-D Secure authentication, typology difme-3ds-risk) is evaluated like pacs.002
         transactionID = transaction.CstmrCdtTrfInitn.GrpHdr.MsgId;
+      } else if (isPain013Transaction(transaction)) {
+        // DIFME: pain.013 (the exchange's task award, typology difme-agent-integrity) likewise
+        transactionID = transaction.CdtrPmtActvtnReq.GrpHdr.MsgId;
       } else {
         loggerService.error('Unsupported structured transaction type', new Error('Unsupported structured transaction type'), functionName);
         return { typologyResult: [], review: false };

@@ -2,6 +2,11 @@
 // Rule D05 with Tazama's banding function.
 import type { RuleConfig, RuleRequest, RuleResult } from '@tazama-lf/frms-coe-lib/lib/interfaces';
 import { determineOutcome } from '@tazama-lf/frms-coe-lib/lib/tests/mocks/mock-rule-executor';
+import { createMessageBuffer, decodeMessageBuffer } from '@tazama-lf/frms-coe-lib/lib/helpers/protobuf';
+import { Pain001Sample } from '@tazama-lf/frms-coe-lib/lib/tests/data';
+import Ajv from 'ajv';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { handleTransaction, score } from '../src';
 
 const ruleConfig = {
@@ -76,4 +81,44 @@ test('the log carries the score only, never the payee', async () => {
   logger.trace.mockClear();
   await run(mandate({ payee: 'payee-h2' }));
   expect(JSON.stringify(logger.trace.mock.calls)).not.toContain('payee-h');
+});
+
+// The facts must survive the way here: TMS drops every member its schema does not name, and the services exchange
+// protobuf messages. In the cluster both lost them, and the rule saw no context (cluster-verify, 2026-12-24).
+describe('through TMS and the message bus', () => {
+  const trip = (doc: Record<string, unknown>): RuleRequest => {
+    const transaction = structuredClone(Pain001Sample) as unknown as Record<string, never>;
+    ((transaction as never as { CstmrCdtTrfInitn: { PmtInf: { CdtTrfTxInf: object } } }).CstmrCdtTrfInitn.PmtInf.CdtTrfTxInf as unknown as { SplmtryData: { Envlp: { Doc: Record<string, unknown> } } }).SplmtryData.Envlp.Doc = {
+      ...((transaction as never as { CstmrCdtTrfInitn: { PmtInf: { CdtTrfTxInf: object } } }).CstmrCdtTrfInitn.PmtInf.CdtTrfTxInf as unknown as { SplmtryData: { Envlp: { Doc: Record<string, unknown> } } }).SplmtryData.Envlp.Doc,
+      ...doc,
+    };
+    // the validator TMS builds (vendor/tazama/tms-service/src/clients/fastify.ts)
+    const ajv = new Ajv({ removeAdditional: 'all', useDefaults: true, coerceTypes: 'array', strictTuples: false, strict: false });
+    const { TenantId: _tenant, ...body } = JSON.parse(JSON.stringify(transaction)); // TMS sets the tenant itself
+    const valid = ajv.compile(JSON.parse(readFileSync(join(__dirname, '../../../../vendor/tazama/tms-service/src/schemas/pain.001.json'), 'utf8')));
+    if (!valid(body)) throw new Error(ajv.errorsText(valid.errors));
+    const sent = createMessageBuffer({ transaction: { ...body, TxTp: 'pain.001.001.11', TenantId: 'DEFAULT' }, networkMap: {}, DataCache: {} });
+    return decodeMessageBuffer(sent!) as unknown as RuleRequest;
+  };
+  const through = async (doc: Record<string, unknown>) => handleTransaction(trip(doc), determineOutcome, result(), logger as never, ruleConfig);
+  const full = {
+    channel: 'a2a-mandate',
+    intent: { amountMinor: 50000, payee: 'grocer', category: 'groceries', notBeforeMs: 1798140000000, notAfterMs: 1798230000000 },
+    instruction: { amountMinor: 20000, payee: 'grocer', category: 'groceries', atMs: 1798145430076 },
+    periodCount: 1, periodLimit: 10, payeeChanged: false, deviceChanged: false, agentChanged: false,
+  };
+
+  test('every fact arrives as it was sent', async () => {
+    const tx = trip({ DifmeIntentCtx: full }).transaction as unknown as { CstmrCdtTrfInitn: { PmtInf: { CdtTrfTxInf: { SplmtryData: { Envlp: { Doc: object } } } } } };
+    expect(tx.CstmrCdtTrfInitn.PmtInf.CdtTrfTxInf.SplmtryData.Envlp.Doc).toMatchObject({ DifmeIntentCtx: full });
+    expect(await through({ DifmeIntentCtx: full })).toMatchObject({ subRuleRef: '.01', indpdntVarbl: 0 });
+    expect((await through({ DifmeIntentCtx: { ...full, instruction: { ...full.instruction, payee: 'stranger' } } })).subRuleRef).toBe('.03');
+  });
+  test('a missing amount is not read as zero', async () => {
+    const { amountMinor: _, ...rest } = full.instruction;
+    expect((await through({ DifmeIntentCtx: { ...full, instruction: rest } })).indpdntVarbl).toBe(400);
+  });
+  test('no context stays no context', async () => {
+    expect((await through({})).subRuleRef).toBe('.x01');
+  });
 });

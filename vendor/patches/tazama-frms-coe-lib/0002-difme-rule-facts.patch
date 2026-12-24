@@ -1,0 +1,62 @@
+DIFME patch: the message format carries the facts rules D04 (pain.013) and D05 (pain.001) read, with presence; without
+them protobuf drops the members silently (cluster-verify 2026-12-24: D05 .x01, no context).
+
+diff --git a/src/helpers/proto/Full.proto b/src/helpers/proto/Full.proto
+index a79915e7..298ad273 100644
+--- a/src/helpers/proto/Full.proto
++++ b/src/helpers/proto/Full.proto
+@@ -170,6 +170,34 @@ message FRMSMessage {
+         Dbtrfinsvcsprvdrfees DbtrFinSvcsPrvdrFees = 3;
+         // google.protobuf.Timestamp Xprtn = 4;
+         string Xprtn = 4;
++        // DIFME (ADR-040): rule D05's facts. Every field has presence: a missing one must not read as 0 or false.
++        optional DifmeIntentCtx DifmeIntentCtx = 100;
++    }
++
++    message DifmeIntentCtx {
++        optional string channel = 1;
++        optional DifmeIntent intent = 2;
++        optional DifmeInstruction instruction = 3;
++        optional double periodCount = 4;
++        optional double periodLimit = 5;
++        optional bool payeeChanged = 6;
++        optional bool deviceChanged = 7;
++        optional bool agentChanged = 8;
++    }
++
++    message DifmeIntent {
++        optional double amountMinor = 1;
++        optional string payee = 2;
++        optional string category = 3;
++        optional double notBeforeMs = 4;
++        optional double notAfterMs = 5;
++    }
++
++    message DifmeInstruction {
++        optional double amountMinor = 1;
++        optional string payee = 2;
++        optional string category = 3;
++        optional double atMs = 4;
+     }
+ 
+     message EnvlpPain001 {
+@@ -260,6 +288,19 @@ message FRMSMessage {
+         Pyeercvamt PyeeRcvAmt = 1;
+         Pyeefinsvcsprvdrfee PyeeFinSvcsPrvdrFee = 2;
+         Pyeefinsvcsprvdrcomssn PyeeFinSvcsPrvdrComssn = 3;
++        // DIFME (ADR-037): rule D04's facts, with presence as above.
++        optional DifmeAgentCtx DifmeAgentCtx = 100;
++    }
++
++    message DifmeAgentCtx {
++        optional string channel = 1;
++        optional bool selfAward = 2;
++        optional bool linked = 3;
++        optional double linkedBids = 4;
++        optional double buyerAwards30d = 5;
++        optional double winnerShare30d = 6;
++        optional double providerAwards24h = 7;
++        optional double affirmZ = 8;
+     }
+ 
+     message EnvlpPain013 {

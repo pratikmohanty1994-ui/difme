@@ -7,7 +7,7 @@ import type { TypologyResult } from '@tazama-lf/frms-coe-lib/lib/interfaces/proc
 import * as util from 'node:util';
 import { configuration, databaseManager, loggerService, server } from '.';
 import { evaluateTypologyExpression } from './utils/evaluateTExpression';
-import { isBaseMessageTransaction, isPacs002Transaction, isPain001Transaction, isStructuredTransaction } from '@tazama-lf/frms-coe-lib';
+import { isBaseMessageTransaction, isPacs002Transaction, isPain001Transaction, isPain013Transaction, isStructuredTransaction } from '@tazama-lf/frms-coe-lib';
 
 const saveToRedisGetAll = async (cacheKey: string, ruleResult: RuleResult): Promise<RuleResult[] | undefined> => {
   const currentlyStoredRuleResult = await databaseManager.addOneGetAll(cacheKey, {
@@ -194,6 +194,9 @@ export const handleTransaction = async (req: unknown): Promise<void> => {
     } else if (isPain001Transaction(transaction)) {
       // DIFME: pain.001 (the ACS's 3-D Secure authentication, typology difme-3ds-risk) is evaluated like pacs.002
       transactionId = transaction.CstmrCdtTrfInitn.GrpHdr.MsgId;
+    } else if (isPain013Transaction(transaction)) {
+      // DIFME: pain.013 (the exchange's task award, typology difme-agent-integrity) likewise
+      transactionId = transaction.CdtrPmtActvtnReq.GrpHdr.MsgId;
     } else {
       loggerService.error('Unsupported structured transaction type', new Error('Unsupported structured transaction type'), context);
       return;

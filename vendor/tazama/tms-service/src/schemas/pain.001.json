@@ -562,6 +562,36 @@
                             },
                             "Xprtn": {
                               "type": "string"
+                            },
+                            "DifmeIntentCtx": {
+                              "type": "object",
+                              "properties": {
+                                "channel": { "type": "string" },
+                                "intent": {
+                                  "type": "object",
+                                  "properties": {
+                                    "amountMinor": { "type": "number" },
+                                    "payee": { "type": "string" },
+                                    "category": { "type": "string" },
+                                    "notBeforeMs": { "type": "number" },
+                                    "notAfterMs": { "type": "number" }
+                                  }
+                                },
+                                "instruction": {
+                                  "type": "object",
+                                  "properties": {
+                                    "amountMinor": { "type": "number" },
+                                    "payee": { "type": "string" },
+                                    "category": { "type": "string" },
+                                    "atMs": { "type": "number" }
+                                  }
+                                },
+                                "periodCount": { "type": "number" },
+                                "periodLimit": { "type": "number" },
+                                "payeeChanged": { "type": "boolean" },
+                                "deviceChanged": { "type": "boolean" },
+                                "agentChanged": { "type": "boolean" }
+                              }
                             }
                           },
                           "required": ["Dbtr", "Cdtr", "DbtrFinSvcsPrvdrFees", "Xprtn"]
