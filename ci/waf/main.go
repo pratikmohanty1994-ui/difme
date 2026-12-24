@@ -94,6 +94,7 @@ func allowed() []request {
 		{name: "market bid over A2A", host: "market", method: "POST", uri: "/a2a/v1", headers: signed, json: `{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"message":{"messageId":"` + id + `","role":"ROLE_USER","taskId":"` + id +
 			`","parts":[{"data":{"operation":"bid_commit","arguments":{"commitment":"` + random(32) + `"}},"mediaType":"application/json"}]}}}`},
 		{name: "market work handed in", host: "market", method: "POST", uri: "/mcp", headers: signed, json: tool("work_submit", `{"task_id":"`+id+`","artifact_digest":"sha256:`+strings.Repeat("ab", 32)+`","artifact_uri":"https://agents.example.org/work/`+id+`.tar","nonce":"`+random(16)+`"}`)},
+		{name: "market task funded", host: "market", method: "POST", uri: "/mcp", headers: signed, json: tool("task_fund", `{"task_id":"`+id+`","expected_max_fee_minor":100000,"expected_spec_digest":"`+strings.Repeat("aB3", 14)+`_","provider":"spiffe://agents.difme.local/ns/web/sa/doer-1"}`)},
 		{name: "market agent card", host: "market", method: "GET", uri: "/.well-known/agent-card.json"},
 		{name: "seller feed", host: "commerce", method: "POST", uri: "/v1/seller/feed", headers: bearer,
 			json: `{"seq":3,"products":[{"sku":"s-1","title":"Women's 5\" shoes, red & white (pack of 2) - buy 1 get 1","description":"Soft & light; select a size, then order from the list. 100% cotton","price_minor":199900,"stock":5}]}`},
@@ -104,6 +105,8 @@ func allowed() []request {
 		{name: "sign-in from an app", host: "id", method: "GET", uri: "/realms/offermate/protocol/openid-connect/auth?client_id=offermate&response_type=code&scope=openid&redirect_uri=http%3A%2F%2F127.0.0.1%3A43021%2Fcallback&state=" + random(16) + "&code_challenge=" + random(32) + "&code_challenge_method=S256"},
 		{name: "password", host: "id", method: "POST", uri: "/realms/offermate/login-actions/authenticate?session_code=" + random(32) + "&execution=" + id + "&client_id=offermate&tab_id=" + random(8),
 			form: url.Values{"username": {"a@example.org"}, "password": {"Ck-" + random(18)}}, headers: map[string]string{"Cookie": "AUTH_SESSION_ID=" + random(32) + "; KC_RESTART=" + jws}},
+		{name: "sign-in cookies that spell a file name", host: "id", method: "GET", uri: "/realms/offermate/account",
+			headers: map[string]string{"Cookie": "KEYCLOAK_IDENTITY=eyJ.NSRa; AUTH_SESSION_ID=a.NSRa; KC_RESTART=eyJ.NSRa"}},
 		{name: "wallet's presentation", host: "vc", method: "POST", uri: "/oid4vp/response/" + random(24), form: url.Values{"vp_token": {`{"id":["` + jws + "~" + random(80) + "~" + random(80) + "~" + jws + `"]}`}, "state": {random(16)}}},
 	}
 }
@@ -125,6 +128,7 @@ func refused() []request {
 		{name: "SQL injection in a token field", host: "market", method: "POST", uri: "/mcp", json: tool("bid_commit", `{"commitment":"1' OR '1'='1"}`)},
 		{name: "path traversal beside a token", host: "vc", method: "POST", uri: "/oid4vp/response/x", form: url.Values{"state": {random(16)}, "error": {"../../../../etc/passwd"}}},
 		{name: "script in a presentation", host: "vc", method: "POST", uri: "/oid4vp/response/x", form: url.Values{"vp_token": {`{"id":["<script>alert(1)</script>"]}`}}},
+		{name: "command in a later sign-in cookie", host: "id", method: "GET", uri: "/realms/offermate/account", headers: map[string]string{"Cookie": "AUTH_SESSION_ID=a; KC_RESTART=$(cat /etc/passwd)"}},
 		{name: "command in a sign-in cookie", host: "id", method: "GET", uri: "/realms/offermate/account", headers: map[string]string{"Cookie": "KC_RESTART=$(cat /etc/passwd)"}},
 		{name: "method outside the list", host: "bank", method: "TRACE", uri: "/bank/v1/me"},
 		{name: "loopback address outside sign-in", host: "openfinance", method: "GET", uri: "/of/oauth/authorize?next=http%3A%2F%2F127.0.0.1%2Fadmin"},
