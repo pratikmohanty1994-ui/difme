@@ -238,6 +238,7 @@ if [ "$rc" -eq 0 ] && kubectl -n acquirer get deploy hyperswitch >/dev/null 2>&1
         -d '{"amount":100,"currency":"INR","confirm":true,"capture_method":"manual","payment_method":"card","payment_method_type":"credit","authentication_type":"no_three_ds","description":"verify probe","payment_method_data":{"card":{"card_number":"4375510000000007","card_exp_month":"12","card_exp_year":"2030","card_holder_name":"verify probe","card_cvc":"123"}}}' \
         http://127.0.0.1:18282/payments 2>&1 || echo "  hyperswitch probe payment: curl exit $? (connection closed or timed out)"
       echo "  hyperswitch probe body: $(head -c 400 /tmp/hs-pay.json 2>/dev/null)"
+      python3 "$(dirname "$0")/reauth-check.py" http://127.0.0.1:18282 /tmp/hs-pay.json <<<"$pk" || rc=1
     else
       echo "  hyperswitch probe payment: no API key issued"
     fi

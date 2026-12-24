@@ -135,6 +135,9 @@ type AuthRequest struct {
 	// OriginalTxnID: a merchant-initiated payment on stored credentials names the network transaction id (the RRN) of
 	// the first, customer-initiated payment (field 62)
 	OriginalTxnID string `json:"originalTxnId,omitempty"`
+	// MITReason: why a merchant-initiated payment is sent, when it is not a plain stored-credential one (field 63);
+	// scheme.ReasonReauthorisation is the only one the network knows
+	MITReason string `json:"mitReason,omitempty"`
 	// Terminal security (ADR-026): KSN of the PIN pad's AES DUKPT key; with it PINBlock is ISO 9564 format 4 under
 	// that key, and EncryptedTrack2 is track 2 (ASCII, hex) encrypted with the DUKPT data key (P2PE). The adapter
 	// turns both into the clear-track / ZPK form the network takes (Terminal).
@@ -183,7 +186,7 @@ func (c *Client) Authorise(a AuthRequest) (AuthResult, error) {
 	for f, v := range map[int]string{
 		2: a.PAN, 3: "000000", 4: fmt.Sprintf("%012d", a.AmountMinor), 7: now.Format("0102150405"), 11: stan,
 		12: now.Format("150405"), 13: now.Format("0102"), 14: a.Expiry, 18: a.MCC, 22: a.EntryMode, 35: a.Track2, 55: strings.ToUpper(a.ICC),
-		41: fmt.Sprintf("%-8.8s", a.TerminalID), 42: fmt.Sprintf("%-15.15s", a.MerchantID), 43: name, 49: a.Currency, 48: f48(a.Cryptogram, a.CAVV, a.CVV2), 52: pinField(a.PINBlock), 62: a.OriginalTxnID,
+		41: fmt.Sprintf("%-8.8s", a.TerminalID), 42: fmt.Sprintf("%-15.15s", a.MerchantID), 43: name, 49: a.Currency, 48: f48(a.Cryptogram, a.CAVV, a.CVV2), 52: pinField(a.PINBlock), 62: a.OriginalTxnID, 63: a.MITReason,
 		53: c.securityControl(a.PINBlock), 25: pos,
 	} {
 		if v != "" {

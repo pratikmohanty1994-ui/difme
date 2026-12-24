@@ -130,17 +130,20 @@ final class CardTasks implements Tasks {
 
     /**
      * DifmeCardHold: the buyer's pre-authorisation behind the exchange's escrow (ADR-018). holdAction: preauth (needs
-     * cardRef, amountMinor), extend, capture (amountMinor), void. Out: holdStatus (authorised | declined | extended |
+     * cardRef, amountMinor), reauthorise (also originalPaymentId: a merchant-initiated authorisation naming it), extend, capture (amountMinor), void. Out: holdStatus (authorised | declined | extended |
      * captured | voided | failed), holdCode (the network's response code on a decline), holdMessage.
      */
     private Map<String, Object> hold(Fluxnova.Task t) {
         Map<String, Object> out = new LinkedHashMap<>();
         String id = t.str("paymentId"), action = t.str("holdAction");
         switch (action == null ? "" : action) {
-            case "preauth" -> {
+            case "preauth", "reauthorise" -> {
                 Hyperswitch.Card card = cards.card(t.str("cardRef"));
                 if (card == null) return holdOut(out, "declined", "14", "no card on file for reference " + t.str("cardRef"));
-                Hyperswitch.Outcome o = psp.preAuth(id, t.num("amountMinor"), t.str("currency") == null ? "INR" : t.str("currency"), card, t.str("description"));
+                String currency = t.str("currency") == null ? "INR" : t.str("currency");
+                Hyperswitch.Outcome o = "preauth".equals(action)
+                        ? psp.preAuth(id, t.num("amountMinor"), currency, card, t.str("description"))
+                        : psp.reauthorise(id, t.str("originalPaymentId"), t.num("amountMinor"), currency, card, t.str("description"));
                 out.put("pspPaymentId", o.id());
                 if (o.authorised()) return holdOut(out, "authorised", "00", "held");
                 String msg = o.errorMessage() == null ? o.status() : o.errorMessage();
@@ -162,7 +165,7 @@ final class CardTasks implements Tasks {
                 return "cancelled".equals(o.status()) ? holdOut(out, "voided", "00", "released")
                         : holdOut(out, "failed", code(o.errorCode(), o.errorMessage()), "void: " + o.status() + " " + o.errorMessage());
             }
-            default -> throw new IllegalArgumentException("holdAction must be preauth, extend, capture or void: " + action);
+            default -> throw new IllegalArgumentException("holdAction must be preauth, reauthorise, extend, capture or void: " + action);
         }
     }
 

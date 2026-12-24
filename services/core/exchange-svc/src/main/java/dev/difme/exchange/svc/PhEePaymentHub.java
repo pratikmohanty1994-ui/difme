@@ -166,6 +166,21 @@ final class PhEePaymentHub implements PaymentHub {
         vars.put("paymentId", paymentId); vars.put("holdAction", action); vars.put("amountMinor", amountMinor); vars.put("currency", "INR");
         if (card != null && card.ref() != null) vars.put("cardRef", card.ref());
         if (reason != null) vars.put("reason", reason);
+        return holdStep(stepId, paymentId, vars);
+    }
+
+    /** As {@link #holdCard}, holdAction reauthorise: the worker looks up the original's network transaction id. */
+    @Override
+    public Outcome reauthoriseCard(String stepId, String paymentId, String originalPaymentId, long amountMinor, CardOnFile card) {
+        if (!cardFlows) return cards.reauthoriseCard(stepId, paymentId, originalPaymentId, amountMinor, card);
+        Map<String, Object> vars = new LinkedHashMap<>();
+        vars.put("paymentId", paymentId); vars.put("originalPaymentId", originalPaymentId); vars.put("holdAction", "reauthorise");
+        vars.put("amountMinor", amountMinor); vars.put("currency", "INR");
+        if (card != null && card.ref() != null) vars.put("cardRef", card.ref());
+        return holdStep(stepId, paymentId, vars);
+    }
+
+    private Outcome holdStep(String stepId, String paymentId, Map<String, Object> vars) {
         vars.put("description", "DIFME escrow hold " + paymentId);
         Map<String, String> r = runFlow(HOLD, stepId, vars);
         String detail = r.getOrDefault("holdCode", "05") + ": " + r.getOrDefault("holdMessage", "");

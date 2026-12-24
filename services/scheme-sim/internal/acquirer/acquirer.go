@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/adapter"
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/scheme"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/tokens"
 )
 
@@ -195,10 +196,15 @@ func (a *Acquirer) pay(w http.ResponseWriter, r *http.Request) {
 	}
 	manual := strings.EqualFold(req.CaptureMethod, "manual")
 	name, _ := a.merchant(r)
+	pan := strings.ReplaceAll(c.Number, " ", "")
+	mitReason := ""
+	if manual && a.preAuthOn(req.NetworkTransactionID, pan) {
+		mitReason = scheme.ReasonReauthorisation
+	}
 	res, err := a.net.Authorise(adapter.AuthRequest{PAN: strings.ReplaceAll(c.Number, " ", ""), Expiry: year + month,
 		AmountMinor: req.Amount, Currency: cur, MCC: "5999", MerchantID: "HYPERSWITCH", MerchantName: name, TerminalID: "PSP00001", Capture: !manual, PreAuth: manual,
 		Cryptogram: tokenCryptogram(strings.ReplaceAll(c.Number, " ", ""), c.CVC), CVV2: tokenCode(strings.ReplaceAll(c.Number, " ", ""), c.CVC),
-		OriginalTxnID: req.NetworkTransactionID})
+		OriginalTxnID: req.NetworkTransactionID, MITReason: mitReason})
 	if err != nil {
 		fail(w, 502, "91", reason["91"], err.Error())
 		return
@@ -221,6 +227,18 @@ func (a *Acquirer) pay(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Unlock()
 	writeJSON(w, 200, paymentBody(p))
+}
+
+// preAuthOn says whether a network transaction id names a pre-authorisation of this acquirer on the card, so that a
+// further one naming it is a re-authorisation (the hold it renews may already be reversed, never captured).
+func (a *Acquirer) preAuthOn(rrn, pan string) bool {
+	if rrn == "" {
+		return false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	p, ok := a.payments["acq_"+rrn]
+	return ok && p.pan == pan && p.stan != "" && p.CapturedMinor == 0
 }
 
 func paymentBody(p *payment) map[string]any {

@@ -33,4 +33,12 @@ public interface PaymentHub {
     default Outcome holdCard(String stepId, String paymentId, String action, long amountMinor, CardOnFile card, String reason) {
         return new Outcome("FAILED", "05: card holds are not served by this hub");
     }
+
+    /**
+     * Authorises the full amount again as paymentId, merchant-initiated, naming the buyer's own first authorisation
+     * (originalPaymentId) to the network: a Visa hold about to lapse before shipment. Status as for a preauth.
+     */
+    default Outcome reauthoriseCard(String stepId, String paymentId, String originalPaymentId, long amountMinor, CardOnFile card) {
+        return new Outcome("FAILED", "05: card holds are not served by this hub");
+    }
 }

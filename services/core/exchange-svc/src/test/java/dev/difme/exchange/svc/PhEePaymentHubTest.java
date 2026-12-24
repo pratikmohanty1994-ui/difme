@@ -67,6 +67,12 @@ class PhEePaymentHubTest {
                 reply(x, "{\"id\":\"ci-" + bk + "\"}");
                 return;
             }
+            if (def.startsWith("DifmeCardHold")) {
+                payers.add(vars.path("holdAction").path("value").asText() + " " + vars.path("originalPaymentId").path("value").asText());
+                flows.put(bk, Map.of("holdStatus", "authorised", "holdCode", "00", "holdMessage", "held"));
+                reply(x, "{\"id\":\"ci-" + bk + "\"}");
+                return;
+            }
             flows.put(bk, def.startsWith("DifmeCardCheckout")
                     ? switch (chargeResult) {
                         case "succeeded" -> Map.of("chargeStatus", "succeeded", "pspPaymentId", "pay_1");
@@ -123,6 +129,17 @@ class PhEePaymentHubTest {
 
     @AfterEach
     void stop() { server.stop(0); }
+
+    /** A Visa hold authorised again: its own flow and business key, with the first authorisation's id for the network. */
+    @Test
+    void reauthorisationNamesTheFirstAuthorisation() {
+        var card = new PaymentHub.CardOnFile("4375510000000001", "12", "2030", "123", "1");
+        assertEquals("AUTHORISED", flowHub.reauthoriseCard("esc~1:reauthorise", "esc~1", "esc", 120_000, card).status());
+        flowHub.reauthoriseCard("esc~1:reauthorise", "esc~1", "esc", 120_000, card);   // retried: the first instance answers
+        assertEquals(List.of("DifmeCardHold-default esc~1:reauthorise 1 120000/Long"), flowStarts);
+        assertEquals("reauthorise esc", payers.get(payers.size() - 1));
+        assertEquals("FAILED", hub.reauthoriseCard("s", "p", "o", 1, card).status());   // no card flows, and the other hub serves none
+    }
 
     @Test
     void transferIsAnOnUsTransferAndIsStartedOnce() {

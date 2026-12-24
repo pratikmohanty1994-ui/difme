@@ -464,7 +464,7 @@ class ExchangeResourceTest {
             var renewed = exchange.rails().cardHolds.get(cardId);
             org.junit.jupiter.api.Assertions.assertEquals(cardId + "~1", renewed.ref());
             org.junit.jupiter.api.Assertions.assertEquals(t1 + 172_800_000L, renewed.validUntilMs());
-            org.junit.jupiter.api.Assertions.assertTrue(card.steps().containsAll(java.util.List.of("reauth " + cardId + "~1", "void " + cardId)),
+            org.junit.jupiter.api.Assertions.assertTrue(card.steps().containsAll(java.util.List.of("reauth " + cardId + "~1 of " + cardId, "void " + cardId)),
                     card.steps().toString());
             // the issuer declines the next re-authorisation: nothing is captured before presentment
             card.declineExtensions(true);

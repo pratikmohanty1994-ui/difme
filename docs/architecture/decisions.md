@@ -328,8 +328,14 @@ Source documents: DIFME PRD/FRD v1.0 and DiscountAI E2E Architecture v4.1. The f
     configured margin and half the validity. A declined re-authorisation captures nothing (no deposit before the goods
     are shipped, §1.5.6.1); the old hold stands and the next pass tries again. A hold that lapsed anyway is released by
     the issuer and becomes an operator case, as before. The presentment captures whichever authorisation is live.
-    Not done: the merchant-initiated "reauthorisation" indicator and the original transaction's id on the message —
-    the simulated scheme does not read them, and Hyperswitch has no field for them without another patch.
+    **The message says what it is (built 2026-12-24).** A re-authorisation is a DifmeCardHold step of its own
+    (`holdAction = reauthorise`, naming the first authorisation, the one the buyer took part in). The rails worker reads
+    that payment's network transaction id from Hyperswitch and sends an off-session payment with it
+    (`recurring_details` of type `network_transaction_id_and_card_details`; no patch needed) and no security code. The
+    acquirer puts the original's id in field 62 and the public merchant-initiated reason code for a re-authorisation,
+    3903, in field 63; the scheme refuses one that names another card's or merchant's authorisation, a captured one, or
+    asks for more than the original. Without the original's network id nothing is sent: an unmarked authorisation never
+    stands in for a re-authorisation, and the old hold stands as on any decline.
 
 - **CLOB built (2026-12-06).** What it trades, per vertical pack: **funding of a purchase, priced as a yield in basis
   points of the principal A** — the PWA's "buyer intent and buying partner liquidity books". An *offer* is a buying

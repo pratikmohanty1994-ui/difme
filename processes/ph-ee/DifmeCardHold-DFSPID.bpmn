@@ -2,10 +2,11 @@
 <!--
   DIFME card hold for Mifos Payment Hub EE: the buyer's pre-authorisation behind the exchange's escrow (ADR-018). Written in
   PH-EE's Zeebe dialect and converted for Fluxnova by ci/zeebe-bpmn-to-fluxnova.py, like the other flows.
-  One step on a hold through Hyperswitch, by holdAction: preauth (hold the amount on the card), extend (a zero-amount
+  One step on a hold through Hyperswitch, by holdAction: preauth (hold the amount on the card), reauthorise (hold it
+  again, merchant-initiated, naming the first authorisation: a Visa hold about to lapse before shipment), extend (a zero-amount
   pre-authorisation restarting the hold's validity at the issuer), capture (take up to the held amount), void (release it).
-  Variables in: paymentId (the hold's id at the PSP), holdAction, and for preauth cardRef, amountMinor, currency,
-  description; for capture amountMinor; for void reason. Business key: paymentId:holdAction[:n], so a retry finds the
+  Variables in: paymentId (the hold's id at the PSP), holdAction, and for preauth and reauthorise cardRef, amountMinor, currency,
+  description; for reauthorise originalPaymentId; for capture amountMinor; for void reason. Business key: paymentId:holdAction[:n], so a retry finds the
   same instance. Out: holdStatus (authorised | declined | extended | captured | voided | failed), holdCode, holdMessage.
   Transient failures (PSP unreachable) are retried by the worker; when retries run out Fluxnova raises an incident.
 -->

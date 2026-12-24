@@ -314,3 +314,65 @@ func TestEachSellerIsKnownToTheNetworkByName(t *testing.T) {
 		}
 	}
 }
+
+// A merchant-initiated re-authorisation (delayed shipment): a further pre-authorisation naming an earlier one by its
+// network transaction id, without a security code. The network records it as such and refuses one on another card, for
+// more than the original, or of a payment already captured.
+func TestReauthorisationNamesTheOriginalPreAuthorisation(t *testing.T) {
+	n, srv := acq(t, "k1")
+	base, pan := srv.URL+"/dummy-connector", "4375510000000001"
+	send := func(pan, ntid string, amount int64) (int, map[string]any) {
+		b := payBody(pan, amount)
+		b["capture_method"] = "manual"
+		if ntid != "" {
+			b["payment_method_data"].(map[string]any)["card"].(map[string]any)["cvc"] = ""
+			b["network_transaction_id"] = ntid
+		}
+		return call(t, "POST", base+"/payment", "k1", b)
+	}
+	_, first := send(pan, "", 100_000)
+	ntid := first["network_transaction_id"].(string)
+	code, again := send(pan, ntid, 100_000)
+	if code != 200 || again["status"] != "authorized" || again["network_transaction_id"] == ntid {
+		t.Fatalf("re-authorisation: %d %v", code, again)
+	}
+	var seen bool
+	for _, x := range n.Transactions(20) {
+		if x.RRN == again["network_transaction_id"] {
+			seen = x.MIT == ntid && x.MITReason == scheme.ReasonReauthorisation && x.PreAuth
+		}
+	}
+	if !seen {
+		t.Fatal("the network did not record the re-authorisation with its original")
+	}
+	// the hold it renews is reversed, and a later renewal still names the first authorisation
+	if code, v := call(t, "POST", base+"/"+first["id"].(string)+"/void", "k1", nil); code != 200 {
+		t.Fatalf("void of the replaced hold: %d %v", code, v)
+	}
+	if code, third := send(pan, ntid, 100_000); code != 200 {
+		t.Fatalf("second re-authorisation: %d %v", code, third)
+	}
+	if code, over := send(pan, ntid, 100_001); code != 400 || over["code"] == nil && over["error"] == nil {
+		t.Fatalf("re-authorisation above the original: %d %v", code, over)
+	}
+	_, taken := send(pan, "", 5_000)
+	if code, c := call(t, "POST", base+"/"+taken["id"].(string)+"/capture", "k1", nil); code != 200 {
+		t.Fatalf("capture: %d %v", code, c)
+	}
+	// straight to the network: the acquirer itself no longer marks these
+	a := adapter.NewClient(startISO(t, n), 3*time.Second)
+	for name, r := range map[string]struct {
+		req  adapter.AuthRequest
+		want string
+	}{
+		"captured original": {adapter.AuthRequest{PAN: pan, OriginalTxnID: taken["network_transaction_id"].(string)}, scheme.InvalidTransaction},
+		"another card":      {adapter.AuthRequest{PAN: "4375510000000002", OriginalTxnID: ntid}, scheme.UnableToLocate},
+		"unknown original":  {adapter.AuthRequest{PAN: pan, OriginalTxnID: "000000000000"}, scheme.UnableToLocate},
+	} {
+		q := r.req
+		q.AmountMinor, q.Expiry, q.MerchantID, q.PreAuth, q.MITReason = 1_000, "3012", "HYPERSWITCH", true, scheme.ReasonReauthorisation
+		if res, err := a.Authorise(q); err != nil || res.ResponseCode != r.want {
+			t.Fatalf("%s: %+v %v, want %s", name, res, err, r.want)
+		}
+	}
+}

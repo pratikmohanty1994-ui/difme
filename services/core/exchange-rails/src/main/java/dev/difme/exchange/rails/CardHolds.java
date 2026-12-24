@@ -35,9 +35,10 @@ public final class CardHolds implements CardHoldPort {
 
         /**
          * A re-authorisation: a new merchant-initiated authorisation for the full amount under its own network id,
-         * replacing a hold about to lapse before the goods are presented (Visa: delayed shipment).
+         * replacing a hold about to lapse before the goods are presented (Visa: delayed shipment). originalRef is the
+         * first authorisation, the one the buyer took part in; the network is told its transaction id.
          */
-        default Answer reauthorise(String networkRef, String buyer, long amountMinor) { return preAuth(networkRef, buyer, amountMinor); }
+        Answer reauthorise(String networkRef, String originalRef, String buyer, long amountMinor);
     }
 
     private final Map<String, CardHold> holds = new ConcurrentHashMap<>();
@@ -98,7 +99,7 @@ public final class CardHolds implements CardHoldPort {
      */
     private CardHold reauthorise(CardHold h, int n, long nowMs) {
         String ref = h.holdId() + "~" + n;
-        Card.Answer a = card.reauthorise(ref, h.buyer(), h.amountMinor());
+        Card.Answer a = card.reauthorise(ref, h.holdId(), h.buyer(), h.amountMinor());
         if (!a.approved()) {
             h = new CardHold(h.holdId(), h.buyer(), h.amountMinor(), 0, State.AUTHORISED, h.createdAtMs(), h.validUntilMs(),
                     h.extensions(), a.code(), a.detail(), h.networkRef());

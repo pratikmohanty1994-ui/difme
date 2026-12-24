@@ -114,6 +114,29 @@ public final class Hyperswitch {
         return charge(paymentId, amountMinor, currency, card, description, true, true);
     }
 
+    /**
+     * A merchant-initiated re-authorisation of originalPaymentId (a Visa hold about to lapse before shipment): a new
+     * manual-capture payment naming the original's network transaction id. The cardholder is not there, so no security
+     * code is sent. Refused when the original has no network transaction id: an authorisation that hides being
+     * merchant-initiated is never sent in its place.
+     */
+    public Outcome reauthorise(String paymentId, String originalPaymentId, long amountMinor, String currency, Card card, String description) {
+        if (originalPaymentId == null) throw new IllegalArgumentException("a re-authorisation names its original payment");
+        bootstrap();
+        String ntid = text(ok(call("GET", "payments/" + originalPaymentId, null, apiKey, "api-key"), "original payment"), "network_transaction_id");
+        if (ntid == null) return new Outcome(paymentId, "failed", amountMinor, "12", "no network transaction id for " + originalPaymentId, null);
+        ObjectNode p = JSON.createObjectNode();
+        p.put("payment_id", paymentId).put("amount", amountMinor).put("currency", currency).put("confirm", true).put("off_session", true)
+                .put("capture_method", "manual").put("description", description).put("authentication_type", "no_three_ds")
+                .put("payment_method", "card");
+        ObjectNode d = p.putObject("recurring_details").put("type", "network_transaction_id_and_card_details").putObject("data");
+        d.put("card_number", card.number()).put("card_exp_month", card.expiryMonth()).put("card_exp_year", card.expiryYear())
+                .put("card_holder_name", card.holder()).put("network_transaction_id", ntid);
+        Reply r = call("POST", "payments", p, apiKey, "api-key");
+        if (r.status() >= 400 && duplicate(r.body())) return payment(paymentId);
+        return payment(ok(r, "re-authorisation"));
+    }
+
     private Outcome charge(String paymentId, long amountMinor, String currency, Card card, String description, boolean authoriseOnly, boolean extendable) {
         bootstrap();
         ObjectNode p = JSON.createObjectNode();

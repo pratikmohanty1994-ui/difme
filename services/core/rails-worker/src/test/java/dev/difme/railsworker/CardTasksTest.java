@@ -93,11 +93,15 @@ class CardTasksTest {
                     state.put(id, seg[3].equals("capture") ? "succeeded" : "cancelled");
                 }
                 reply(x, 200, "{\"payment_id\":\"" + id + "\",\"status\":\"" + state.get(id) + "\",\"amount\":1"
+                        + (id.contains("x05") ? "" : ",\"network_transaction_id\":\"rrn-" + id + "\"")
                         + (extendedAt.containsKey(id) ? ",\"extended_authorization_last_applied_at\":\"" + extendedAt.get(id) + "\"" : "") + err + "}");
                 return;
             }
             JsonNode b = JSON.readTree(x.getRequestBody());
-            String pan = b.at("/payment_method_data/card/card_number").asText();
+            JsonNode mit = b.at("/recurring_details/data");       // merchant-initiated: the card with its original's id
+            String pan = (mit.isMissingNode() ? b.at("/payment_method_data/card") : mit).path("card_number").asText();
+            if (!mit.isMissingNode()) psp.add("mit " + b.at("/recurring_details/type").asText() + " " + mit.path("network_transaction_id").asText()
+                    + " " + b.path("off_session").asBoolean() + (b.toString().contains("cvc") ? " cvc" : ""));
             String id = b.path("payment_id").asText();
             charged.add(id + " " + pan + " " + b.path("amount").asLong() + " " + b.path("capture_method").asText());
             if (b.path("request_extended_authorization").asBoolean()) extendable.add(id);
@@ -177,6 +181,19 @@ class CardTasksTest {
         task("v2", CardTasks.HOLD, Map.of("paymentId", "esc-auction-7", "holdAction", "void"));   // captured: stays captured
         Worker.runOnce(fx, tasks, 100);
         assertEquals("failed", completed.get("v2").at("/holdStatus/value").asText());
+    }
+
+    /** Visa: the hold is authorised again naming the first one to the network, with no security code; never unmarked. */
+    @Test
+    void reauthorisesNamingTheOriginal() throws Exception {
+        task("r1", CardTasks.HOLD, Map.of("paymentId", "esc-auction-7~1", "originalPaymentId", "esc-auction-7", "holdAction", "reauthorise", "cardRef", "1", "amountMinor", 120000));
+        task("r2", CardTasks.HOLD, Map.of("paymentId", "esc-auction-x05~1", "originalPaymentId", "esc-auction-x05", "holdAction", "reauthorise", "cardRef", "1", "amountMinor", 900));
+        Worker.runOnce(fx, tasks, 100);
+        assertEquals("authorised", completed.get("r1").at("/holdStatus/value").asText());
+        assertEquals(List.of("esc-auction-7~1 4375510000000007 120000 manual"), charged);
+        assertEquals(List.of("mit network_transaction_id_and_card_details rrn-esc-auction-7 true"), psp);
+        assertEquals("declined", completed.get("r2").at("/holdStatus/value").asText());   // no network id: not sent at all
+        assertEquals("12", completed.get("r2").at("/holdCode/value").asText());
     }
 
     @Test

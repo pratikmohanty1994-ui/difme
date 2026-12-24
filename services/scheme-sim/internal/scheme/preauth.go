@@ -20,6 +20,9 @@ import (
 //     issuer approves it while the card can still be charged and the validity restarts, nothing more is held;
 //   - 0220 (financial transaction advice), field 37 = the pre-authorisation's RRN, field 4 = at most the held amount:
 //     the completion, posted by the issuer; the rest of the hold is released;
+//   - 0100 with field 25 = 06, field 62 = an earlier pre-authorisation's RRN and field 63 = 3903: a merchant-initiated
+//     re-authorisation (delayed shipment): a new hold on the same card at the same merchant, for at most the original
+//     amount, while the original has not been completed. It carries no security code;
 //   - 0400 reverses (voids) a pre-authorisation not yet completed, as for any authorisation.
 
 // POSPreAuth is field 25 for a pre-authorisation.
@@ -27,6 +30,9 @@ const POSPreAuth = "06"
 
 // DefaultPreAuthValidity: how long the network keeps a pre-authorisation open unless extended (as card-issuer).
 const DefaultPreAuthValidity = 30 * 24 * time.Hour
+
+// ReasonReauthorisation is field 63 for a re-authorisation: the public merchant-initiated reason code.
+const ReasonReauthorisation = "3903"
 
 // InvalidTransaction: no live pre-authorisation to extend or complete (lapsed, completed, reversed).
 const InvalidTransaction = "12"
@@ -57,6 +63,24 @@ func (n *Network) livePreAuth(rrn string) (*Txn, string) {
 		return t, InvalidTransaction // lapsed: the issuer has released (or will release) the hold
 	}
 	return t, ""
+}
+
+// reauthorises checks a merchant-initiated re-authorisation against the pre-authorisation it names (field 62) and marks
+// t with it; it returns the decline code, or "". pan is the card number behind a token (caller holds n.mu).
+func (n *Network) reauthorises(t *Txn, req *iso8583.Message, mti, pan string, amount int64) string {
+	orig, ok := n.byRRN[strings.TrimSpace(wire.Get(req, 62))]
+	switch {
+	case wire.Get(req, 63) != ReasonReauthorisation:
+		return FormatError
+	case !ok || (orig.pan != pan && orig.pan != t.pan) || strings.TrimSpace(orig.Merchant) != strings.TrimSpace(wire.Get(req, 42)):
+		return UnableToLocate
+	case mti != "0100" || !isPreAuth(req) || !orig.PreAuth || orig.Completed:
+		return InvalidTransaction
+	case amount > orig.AmountMinor:
+		return InvalidAmount
+	}
+	t.MIT, t.MITReason = orig.RRN, ReasonReauthorisation
+	return ""
 }
 
 // extend answers a zero-amount extension.

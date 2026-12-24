@@ -26,8 +26,8 @@ public final class SimBuyerCard implements CardHolds.Card {
 
     @Override public boolean zeroAmountExtension() { return !visa; }
 
-    @Override public Answer reauthorise(String networkRef, String buyer, long amountMinor) {
-        steps.add("reauth " + networkRef);
+    @Override public Answer reauthorise(String networkRef, String originalRef, String buyer, long amountMinor) {
+        steps.add("reauth " + networkRef + " of " + originalRef);
         return declineExtensions || decliningBuyers.contains(buyer) ? new Answer("05", "Do not honour") : new Answer("00", "held");
     }
 

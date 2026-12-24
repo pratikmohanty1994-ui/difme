@@ -59,8 +59,9 @@ type Txn struct {
 	Currency     string    `json:"currency"`
 	MCC          string    `json:"mcc,omitempty"`
 	Merchant     string    `json:"merchant,omitempty"`
-	Agent        string    `json:"agent,omitempty"` // agent-initiated (ADR-030): the VIC instruction
-	MIT          string    `json:"mit,omitempty"`   // merchant-initiated on stored credentials: the first payment's RRN
+	Agent        string    `json:"agent,omitempty"`     // agent-initiated (ADR-030): the VIC instruction
+	MIT          string    `json:"mit,omitempty"`       // merchant-initiated on stored credentials: the first payment's RRN
+	MITReason    string    `json:"mitReason,omitempty"` // field 63: why it is merchant-initiated (re-authorisation)
 	agent        *AgentInfo
 	reported     bool   // its commerce event went to the VIC role
 	STAN         string `json:"stan"`
@@ -391,8 +392,12 @@ func (n *Network) authorise(req *iso8583.Message, mti string) *Txn {
 			pan = real
 		}
 	}
+	reauthCode := ""
+	if tokenErr == nil && wire.Get(req, 63) != "" {
+		reauthCode = n.reauthorises(t, req, mti, pan, amount)
+	}
 	c, ok := n.cards[pan]
-	if !ok && n.Issuer != nil && tokenErr == nil && cavvErr == nil && stan != "" && pan != "" && aerr == nil && amount > 0 &&
+	if !ok && n.Issuer != nil && tokenErr == nil && reauthCode == "" && cavvErr == nil && stan != "" && pan != "" && aerr == nil && amount > 0 &&
 		!(cavv != nil && n.atns[pan+"|"+strconv.FormatUint(uint64(cavv.ATN), 10)]) {
 		return n.viaIssuer(t, key, req, mti, pan, amount, cavv)
 	}
@@ -405,6 +410,8 @@ func (n *Network) authorise(req *iso8583.Message, mti string) *Txn {
 		t.ResponseCode = Restricted
 	case tokenErr != nil: // cryptogram missing, invalid or replayed
 		t.ResponseCode = DoNotHonour
+	case reauthCode != "":
+		t.ResponseCode = reauthCode
 	case errors.Is(cavvErr, errNoHSM):
 		t.ResponseCode = IssuerDown
 	case cavvErr != nil && !errors.Is(cavvErr, threeds.ErrFormat) && !errors.Is(cavvErr, threeds.ErrCryptogram):

@@ -27,6 +27,10 @@ public final class HubBuyerCard implements CardHolds.Card {
         return answer(hub.holdCard(holdId + ":preauth", holdId, "preauth", amountMinor, card, null), "AUTHORISED");
     }
 
+    @Override public Answer reauthorise(String networkRef, String originalRef, String buyer, long amountMinor) {
+        return answer(hub.reauthoriseCard(networkRef + ":reauthorise", networkRef, originalRef, amountMinor, card), "AUTHORISED");
+    }
+
     @Override public Answer extend(String holdId, int n) {
         return answer(hub.holdCard(holdId + ":extend:" + n, holdId, "extend", 0, card, null), "EXTENDED");
     }
@@ -35,7 +39,7 @@ public final class HubBuyerCard implements CardHolds.Card {
         return answer(hub.holdCard(holdId + ":capture", holdId, "capture", amountMinor, card, null), "CAPTURED");
     }
 
-    /** Visa (BIN 4…): no zero-amount extension, so the hold is re-authorised (a new DifmeCardHold preauth) instead. */
+    /** Visa (BIN 4…): no zero-amount extension, so the hold is re-authorised ({@link #reauthorise}) instead. */
     @Override public boolean zeroAmountExtension() { return card.pan() == null || !card.pan().startsWith("4"); }
 
     @Override public Answer voidHold(String holdId, String reason) {
