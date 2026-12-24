@@ -4,6 +4,10 @@
   "sslRequired": "external",
   "registrationAllowed": false,
   "bruteForceProtected": true,
+  "ssoSessionIdleTimeout": 1800,
+  "ssoSessionMaxLifespan": 36000,
+  "revokeRefreshToken": true,
+  "refreshTokenMaxReuse": 0,
   "passwordPolicy": "length(12) and notUsername and upperCase(1) and digits(1)",
   "otpPolicyType": "totp",
   "groups": [

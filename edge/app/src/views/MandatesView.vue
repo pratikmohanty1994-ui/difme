@@ -72,11 +72,11 @@ const STATE: Record<Mandate["state"], string> = { proposed: "waiting for you", s
         <div class="bar"><span :style="{ width: `${pct(open)}%` }" /></div>
       </div>
 
-      <h2>Documents you agree to</h2>
-      <div class="card">
+      <h2 v-if="open.documents.length">Documents you agree to</h2>
+      <div v-if="open.documents.length" class="card">
         <ul class="plain"><li v-for="d in open.documents" :key="d.name">{{ d.name }}<div class="hash">SHA-256 {{ d.sha256 }}</div></li></ul>
       </div>
-      <p class="muted">You'll be asked again for: {{ open.stepUps.join(", ").replace(/_/g, " ") }}.</p>
+      <p v-if="open.stepUps.length" class="muted">You'll be asked again for: {{ open.stepUps.join(", ").replace(/_/g, " ") }}.</p>
       <div v-if="open.esign" class="card"><div class="muted">e-signature (mock signing service)</div><div class="hash">input hash {{ open.esign.inputHash }}</div></div>
 
       <button v-if="open.state === 'proposed'" class="primary" type="button" data-test="sign" @click="sign(open)">Confirm and sign</button>

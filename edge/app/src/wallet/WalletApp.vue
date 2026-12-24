@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // The standalone holder wallet (ADR-039): the bank app's wallet code (holder key in the TEE, sealed credential store),
-// with only the credential screens; as its own app it keeps its own key and store. Offers arrive by deep link, QR code or a pasted link.
+// with only the credential screens; as its own app it keeps its own key and store. Offers and requests arrive by deep link, QR code or a pasted link.
 import { onMounted, onUnmounted, ref } from "vue";
 import CredentialsView from "../views/CredentialsView.vue";
 import type { CredentialApi } from "../credentials";
@@ -28,7 +28,7 @@ async function scan(e: Event) {
   try {
     const text = await qr.read(file);
     if (text) link.value = text;
-    else scanMessage.value = "No credential offer in that QR code.";
+    else scanMessage.value = "That QR code has nothing for this wallet.";
   } catch {
     scanMessage.value = "Couldn't read that image.";
   }
@@ -41,10 +41,10 @@ async function scan(e: Event) {
     <CredentialsView :api="props.api" :link="link" />
     <section class="view">
       <h2>Scan a QR code</h2>
-      <label v-if="qr.available()">Photo of the bank's QR code
+      <label v-if="qr.available()">Photo of the QR code
         <input type="file" accept="image/*" capture="environment" data-test="qr" @change="scan" />
       </label>
-      <p v-else class="muted" data-test="qr-unavailable">This device can't read QR codes here. Open the link from your bank, or paste it above.</p>
+      <p v-else class="muted" data-test="qr-unavailable">This device can't read QR codes here. Open the link instead, or paste it above.</p>
       <p v-if="scanMessage" role="alert" class="error">{{ scanMessage }}</p>
     </section>
   </main>

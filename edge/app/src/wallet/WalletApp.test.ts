@@ -18,6 +18,21 @@ describe("standalone wallet", () => {
     expect(w.find("[data-test=cred-MutualFundFolioVC]").exists()).toBe(true);
   });
 
+  it("shows a verifier's request before anything is shared, and does not swap it", async () => {
+    let push: (l: string) => void = () => {};
+    const links: LinkSource = { initial: async () => "openid4vp://?client_id=x", watch: async (on) => { push = on; return () => {}; } };
+    const w = mount(WalletApp, { props: { api: simulatedCredentials(), links, qr: noQr } });
+    await flushPromises();
+    expect(w.get("[data-test=consent]").text()).toContain("vc.difme.local");
+    push(LINK);
+    await flushPromises();
+    expect(w.find("[data-test=offer]").exists()).toBe(false);
+    expect(w.text()).toContain("Answer this request first");
+    await w.get("[data-test=consent-decline]").trigger("click");
+    await flushPromises();
+    expect(w.text()).toContain("Nothing was shared");
+  });
+
   it("ignores a launch link that is not a credential offer", async () => {
     const w = mount(WalletApp, { props: { api: simulatedCredentials(), links: queryLinks("?offer=https%3A%2F%2Fevil.example"), qr: noQr } });
     await flushPromises();

@@ -18,8 +18,10 @@ use serde::Serialize;
 use std::time::Duration;
 use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tokio::sync::Mutex;
+use session::Session;
 
 mod page;
+mod session;
 mod signin;
 
 struct Core(Mutex<EdgeCore>);
@@ -89,9 +91,9 @@ fn bank_path(path: &str) -> Result<&str, String> {
     if clean && allowed { Ok(path) } else { Err(format!("not a bank API path: {path}")) }
 }
 
-/// The customer's bank session: the access token from Keycloak (client difme-bank-app), held here and never given to
-/// the page. bank_call sends it to the gateway; the edge checks it and passes the customer's identity on.
-struct BankSession(Mutex<Option<String>>);
+/// The customer's bank session: the tokens from Keycloak (client difme-bank-app), held here and never given to
+/// the page. bank_call sends the access token to the gateway; the edge checks it and passes the customer's identity on.
+struct BankSession(Session);
 
 /// The bank's identity provider realm (DIFME_IDP, default https://id.difme.local/realms/difme): https, or http to loopback.
 fn idp_url() -> Result<reqwest::Url, String> {
@@ -170,10 +172,10 @@ async fn bank_sign_in(app: tauri::AppHandle, gw: State<'_, Gateway>, session: St
 #[derive(Default)]
 struct SignInLink(std::sync::Mutex<Option<tokio::sync::oneshot::Sender<String>>>);
 
-/// One PKCE sign-in for `client_id` at realm `idp`; the access token goes into `slot` and nowhere else. Desktop: a
+/// One PKCE sign-in for `client_id` at realm `idp`; the tokens go into `session` and nowhere else. Desktop: a
 /// loopback redirect. Mobile: `app_redirect`, the app's own scheme, which the OS hands back to this app only; a client
 /// without one cannot sign in on mobile.
-async fn sign_in(app: &tauri::AppHandle, client: &reqwest::Client, idp: &reqwest::Url, slot: &Mutex<Option<String>>, client_id: &'static str,
+async fn sign_in(app: &tauri::AppHandle, client: &reqwest::Client, idp: &reqwest::Url, session: &Session, client_id: &'static str,
                  app_redirect: Option<&'static str>) -> Result<SignedIn, String> {
     #[cfg(desktop)]
     let (pending, code) = {
@@ -202,31 +204,21 @@ async fn sign_in(app: &tauri::AppHandle, client: &reqwest::Client, idp: &reqwest
         let code = pending.code_from_link(&link)?;
         (pending, code)
     };
-    let url = idp.join("protocol/openid-connect/token").map_err(err)?;
-    let r = client
-        .post(url)
-        .header("content-type", "application/x-www-form-urlencoded")
-        .body(pending.token_form(&code))
-        .send()
-        .await
-        .map_err(err)?;
-    let status = r.status().as_u16();
-    let v: serde_json::Value = serde_json::from_slice(&r.bytes().await.map_err(err)?).map_err(err)?;
-    let token = v.get("access_token").and_then(|t| t.as_str()).ok_or_else(|| format!("sign-in refused (HTTP {status})"))?;
-    *slot.lock().await = Some(token.to_string());
-    Ok(SignedIn { signed_in: true, expires_in: v.get("expires_in").and_then(|e| e.as_u64()).unwrap_or(0) })
+    Ok(SignedIn { signed_in: true, expires_in: session.start(client, idp, pending.token_form(&code)).await? })
 }
 
 #[tauri::command]
-async fn bank_logout(session: State<'_, BankSession>) -> Result<(), String> {
-    *session.0.lock().await = None;
+async fn bank_logout(gw: State<'_, Gateway>, session: State<'_, BankSession>) -> Result<(), String> {
+    if let Some((_, client)) = gw.0.as_ref() {
+        session.0.end(client, &idp_url()?, signin::BANK_CLIENT).await;
+    }
     Ok(())
 }
 
 #[tauri::command]
 async fn bank_call(gw: State<'_, Gateway>, session: State<'_, BankSession>, method: String, path: String, body: Option<String>, idempotency_key: Option<String>) -> Result<Reply, String> {
     let (base, client) = gw.0.as_ref().ok_or("no gateway configured (DIFME_GATEWAY)")?;
-    let token = session.0.lock().await.clone();
+    let token = session.0.token(client, &idp_url()?, signin::BANK_CLIENT).await?;
     send_as(base, client, &method, bank_path(&path)?, body, idempotency_key.as_deref(), token.as_deref()).await
 }
 
@@ -244,7 +236,7 @@ struct OfferMate {
     idp: reqwest::Url,
     consent: reqwest::Url,
     client: reqwest::Client,
-    session: Mutex<Option<String>>,
+    session: Session,
 }
 
 /// OfferMate's configuration, or why it is unusable (the other windows work either way).
@@ -290,7 +282,7 @@ impl OfferMate {
         let idp = idp_url_from("DIFME_OFFERMATE_IDP", Some(setting("DIFME_OFFERMATE_IDP", option_env!("DIFME_OFFERMATE_IDP"), "https://id.difme.local/realms/offermate/")), "")?;
         let consent = consent_origin(&setting("DIFME_CONSENT_ORIGIN", option_env!("DIFME_CONSENT_ORIGIN"), "https://agent-psp.difme.local"))?;
         let client = offermate_client(&setting("DIFME_OFFERMATE_CA_PEM", option_env!("DIFME_OFFERMATE_CA_PEM"), ""))?;
-        Ok(OfferMate { api, idp, consent, client, session: Mutex::new(None) })
+        Ok(OfferMate { api, idp, consent, client, session: Session::default() })
     }
 }
 
@@ -328,14 +320,15 @@ async fn offermate_sign_in(app: tauri::AppHandle, om: State<'_, OfferMateState>)
 
 #[tauri::command]
 async fn offermate_logout(om: State<'_, OfferMateState>) -> Result<(), String> {
-    *om.get()?.session.lock().await = None;
+    let om = om.get()?;
+    om.session.end(&om.client, &om.idp, signin::OFFERMATE_CLIENT).await;
     Ok(())
 }
 
 /// Whether this app holds an OfferMate session (the page never learns the token itself).
 #[tauri::command]
 async fn offermate_session(om: State<'_, OfferMateState>) -> Result<bool, String> {
-    Ok(om.get()?.session.lock().await.is_some())
+    Ok(om.get()?.session.signed_in().await)
 }
 
 /// One OfferMate API request; every write carries an idempotency key (a UUID), so a retried tap cannot pay twice.
@@ -345,7 +338,7 @@ async fn offermate_call(om: State<'_, OfferMateState>, method: String, path: Str
     if method != "GET" && idempotency_key.is_none() {
         return Err("Idempotency-Key: required on writes".into());
     }
-    let token = om.session.lock().await.clone().ok_or("not signed in")?;
+    let token = om.session.token(&om.client, &om.idp, signin::OFFERMATE_CLIENT).await?.ok_or("not signed in")?;
     send_as(&om.api, &om.client, &method, offermate_path(&path)?, body, idempotency_key.as_deref(), Some(&token)).await
 }
 
@@ -447,12 +440,15 @@ struct Credentials {
     pending: usize,
 }
 
-/// The `openid-credential-offer://` link the standalone wallet was opened with, not yet shown (ADR-039, deep link).
+/// The link the standalone wallet was opened with, not yet shown (ADR-039): an offer, or a verifier's request.
 struct LaunchLink(std::sync::Mutex<Option<String>>);
 
-/// Only credential-offer links are accepted from the OS; anything else that arrives through the deep link is dropped.
-fn offer_link(url: &str) -> Option<String> {
-    (url.starts_with("openid-credential-offer://") && url.len() <= 4096).then(|| url.to_string())
+/// Only credential offers and presentation requests are accepted from the OS; anything else is dropped. Neither does
+/// anything by itself: the page shows it, and the holder decides.
+fn wallet_link(url: &str) -> Option<String> {
+    let offer = url.starts_with("openid-credential-offer://") && url.len() <= 4096;
+    let request = url.starts_with("openid4vp://") && url.len() <= 8192;
+    (offer || request).then(|| url.to_string())
 }
 
 /// An agent's request the bank app was opened with, not yet shown (ADR-040): the open-finance gateway sends the
@@ -486,7 +482,7 @@ fn agent_address(url: &str) -> Result<reqwest::Url, String> {
     if plain { Ok(u) } else { Err("the agent's address is neither https nor on this computer".into()) }
 }
 
-/// Hands the pending deep link to the wallet page once (the page also listens for "credential-offer-link").
+/// Hands the pending deep link to the wallet page once (the page also listens for "wallet-link").
 #[tauri::command]
 fn wallet_launch_link(link: State<'_, LaunchLink>) -> Option<String> {
     link.0.lock().ok().and_then(|mut l| l.take())
@@ -563,12 +559,24 @@ async fn presentation_open(core: State<'_, Core>, link: String) -> Result<difme_
     core.0.lock().await.open_presentation(&link).map_err(err)
 }
 
+/// A page a browser may be sent to after sharing: https, with a host and no credentials in the address.
+fn verifier_page(url: &str) -> bool {
+    url.len() <= 2048 && reqwest::Url::parse(url).is_ok_and(|u| u.scheme() == "https" && u.has_host() && u.username().is_empty() && u.password().is_none())
+}
+
 /// The human approved: exactly the claims shown are disclosed, bound to the request's nonce by a key-binding JWT
 /// signed in the TEE.
 #[tauri::command]
-async fn presentation_answer(core: State<'_, Core>, gw: State<'_, Gateway>) -> Result<PresentationDone, String> {
+async fn presentation_answer(window: tauri::WebviewWindow, core: State<'_, Core>, gw: State<'_, Gateway>) -> Result<PresentationDone, String> {
     let http = issuer_http(&gw)?;
-    core.0.lock().await.answer_presentation(&http).await.map(done).map_err(err)
+    let answered = core.0.lock().await.answer_presentation(&http).await.map(done).map_err(err)?;
+    // OpenID4VP 8.2: the holder goes on at the verifier's page. The bank app asked for itself and goes on by the code.
+    if window.label() == "wallet"
+        && let Some(url) = answered.redirect.as_deref().filter(|u| verifier_page(u))
+    {
+        let _ = open_browser(window.app_handle(), url); // the details are shared either way
+    }
+    Ok(answered)
 }
 
 #[tauri::command]
@@ -605,7 +613,7 @@ async fn challenge(core: &Core, gw: &Gateway) -> Result<Option<Vec<u8>>, String>
 
 /// The same for OfferMate, once signed in; the demo runs on the device alone and has no platform to ask.
 async fn offermate_challenge(core: &Core, om: &OfferMate) -> Result<Option<Vec<u8>>, String> {
-    if om.session.lock().await.is_none() {
+    if !om.session.signed_in().await {
         return Ok(None);
     }
     let device = core.0.lock().await.device_id().to_string();
@@ -724,7 +732,7 @@ pub fn run() {
             use tauri::Emitter;
             use tauri_plugin_deep_link::DeepLinkExt;
             let first = app.deep_link().get_current().ok().flatten().unwrap_or_default();
-            app.manage(LaunchLink(std::sync::Mutex::new(first.iter().find_map(|u| offer_link(u.as_str())))));
+            app.manage(LaunchLink(std::sync::Mutex::new(first.iter().find_map(|u| wallet_link(u.as_str())))));
             app.manage(ApprovalLink(std::sync::Mutex::new(first.iter().find_map(|u| approval_link(u.as_str())))));
             #[cfg(any(target_os = "linux", all(debug_assertions, windows)))]
             let _ = app.deep_link().register_all(); // the scheme is registered by the installer elsewhere; best effort here
@@ -741,13 +749,13 @@ pub fn run() {
                         let _ = tx.send(url.to_string());
                     }
                 }
-                for link in urls.iter().filter_map(|u| offer_link(u.as_str())) {
+                for link in urls.iter().filter_map(|u| wallet_link(u.as_str())) {
                     if let Some(l) = handle.try_state::<LaunchLink>()
                         && let Ok(mut l) = l.0.lock()
                     {
                         *l = Some(link.clone());
                     }
-                    let _ = handle.emit_to("wallet", "credential-offer-link", link);
+                    let _ = handle.emit_to("wallet", "wallet-link", link);
                 }
                 for link in urls.iter().filter_map(|u| approval_link(u.as_str())) {
                     if let Some(l) = handle.try_state::<ApprovalLink>()
@@ -772,7 +780,7 @@ pub fn run() {
                 Err(_) => None,
             };
             app.manage(Gateway(gateway));
-            app.manage(BankSession(Mutex::new(None)));
+            app.manage(BankSession(Session::default()));
             app.manage(OfferMateState(OfferMate::from_settings()));
             Ok(())
         })
@@ -847,11 +855,14 @@ mod tests {
     }
 
     #[test]
-    fn only_credential_offer_links_come_in() {
-        assert!(offer_link("openid-credential-offer://?credential_offer_uri=https%3A%2F%2Fvc.difme.local%2Fx").is_some());
-        assert!(offer_link("https://evil.example/").is_none());
-        assert!(offer_link("openid4vp://?request_uri=x").is_none());
-        assert!(offer_link(&format!("openid-credential-offer://?{}", "a".repeat(5000))).is_none());
+    fn only_offers_and_requests_come_in() {
+        assert!(wallet_link("openid-credential-offer://?credential_offer_uri=https%3A%2F%2Fvc.difme.local%2Fx").is_some());
+        assert!(wallet_link("openid4vp://?client_id=x").is_some());
+        assert!(wallet_link("https://evil.example/").is_none() && wallet_link("").is_none());
+        assert!(wallet_link(&format!("openid-credential-offer://?{}", "a".repeat(5000))).is_none());
+        assert!(wallet_link(&format!("openid4vp://?{}", "a".repeat(9000))).is_none());
+        assert!(verifier_page("https://shop.example/back#response_code=x"));
+        assert!(["http://shop.example/", "file:///etc/passwd", "javascript:alert(1)", "https://a:b@shop.example/", "intent://x"].iter().all(|u| !verifier_page(u)));
     }
 
     #[test]

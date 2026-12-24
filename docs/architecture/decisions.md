@@ -2769,7 +2769,8 @@ trustworthy is proof of work checked the way a proof assistant checks a proof (A
    same image and contract (`difme.verifier.v1`). Either way: its own namespace and workload identity, no access to
    escrow or the order book, keys made inside its isolated runtime, and every receipt carries an EAT that the
    exchange appraises before settling (ADR-036 §5). Several verifier operators can serve one TaskSpec; the spec
-   names which kernel digest and how many concurring receipts it needs.
+   names which kernel digest and how many concurring receipts it needs. (2026-12-24: the count is not built. There is one
+   verifier operator, and a second receipt from the same one proves nothing more.)
 4. **Everything open source, no vendor references** (owner 2026-12-06): every component, kernel and dependency is
    OSI-licensed and named as a project, never as a vendor's product.
 
@@ -2884,7 +2885,23 @@ native apps, and the app never sees the customer's password.
 - *Open.*
   - Mobile: the claimed-scheme redirect `dev.difme.edge:/oauth/callback` is registered in the realm, but the Android
     path (deep link → `bank_sign_in`) is not built, because there is no Android SDK here.
-  - There are no refresh tokens: the customer signs in again when the 300-second access token ends.
+  - ~~There are no refresh tokens: the customer signs in again when the 300-second access token ends.~~ Built
+    2026-12-24, next paragraph.
+
+**Staying signed in, request links, the real mandate (built 2026-12-24).**
+- *Staying signed in.* Keycloak always gave a refresh token; the shell threw it away, so the bank app and OfferMate signed
+  customers out after five minutes. The shell now holds it in memory (`session.rs`) and renews the access token shortly
+  before it ends. Each refresh token works once (both realms: `revokeRefreshToken`), the session ends after 30 minutes
+  unused or 10 hours in all, and closing the app ends it on the device. Signing out ends it at Keycloak too; before, it
+  only forgot the token. Checked on Keycloak 26.8.2 with this realm, with two back-office tabs of one sign-in as well.
+- *Request links.* The standalone wallet opens `openid4vp://` links from the OS and QR codes. Nothing is sent before the
+  holder answers, a second link does not replace the request on the screen, and after sharing the browser goes to the
+  verifier's page (OpenID4VP 8.2, https only).
+- *The real mandate.* In gateway mode the Mandates screen showed a sample mandate. It shows the customer's limit for tasks
+  (ADR-038), the one mandate this app lets them give, and stops it. Mandates given elsewhere (an outside agent's
+  registration at vc-mandate-svc) are not listed: there is no list by holder.
+- *A transfer that got no answer* is asked about again under the same idempotency key. Tapping again used to send a new
+  transfer.
 
 **As built (Phase 1.9, embedded wallet).**
 - *Keys (`edge/core/src/tee.rs`):* the `Tee` trait gains holder keys (`holder_key`/`holder_sign` by alias) and

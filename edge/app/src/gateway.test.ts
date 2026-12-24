@@ -41,6 +41,44 @@ describe("bank through the gateway (accounts facade)", () => {
     await expect(b.transfer(11, 8, 1, "")).rejects.toThrow(/no such payee/);
   });
 
+  it("asks again about a transfer that got no answer, and never pays it twice", async () => {
+    const keys: (string | undefined)[] = [];
+    let down = true, short = false;
+    const b = gatewayBank(async (m, _p, _b, k) => {
+      if (m !== "POST") return { status: 200, body: '{"payees":[]}' };
+      keys.push(k);
+      if (down) throw new Error("connection lost");
+      if (short) return { status: 409, body: '{"message":"not enough available balance"}' };
+      return { status: 200, body: '{"transfer_id":1}' };
+    }, simulatedBank());
+    await expect(b.transfer(11, 3, 500, "rent")).rejects.toThrow("connection lost");
+    down = false;
+    short = true;
+    await expect(b.transfer(11, 3, 500, "rent")).rejects.toThrow("can't tell yet");
+    short = false;
+    await b.transfer(11, 3, 500, "rent");
+    expect(new Set(keys).size).toBe(1);
+    await new Promise((r) => setTimeout(r, 2));
+    await b.transfer(11, 3, 500, "rent");
+    expect(keys[3]).not.toBe(keys[0]);   // answered: the next one is a new transfer
+  });
+
+  it("shows the customer's real limit as their mandate, and stops it", async () => {
+    let limit: object | null = { mandate_id: "m-1", currency: "INR", per_task_minor: 100, total_minor: 500, used_minor: 20, left_minor: 480, expires_at: 4_000_000_000 };
+    const posts: unknown[] = [];
+    const b = gatewayBank(async (m, p, body, k) => {
+      if (m === "POST") { posts.push([p, body, k]); limit = null; }
+      return { status: 200, body: JSON.stringify({ limit }) };
+    }, simulatedBank());
+    const [m] = await b.mandates();
+    expect(m).toMatchObject({ id: "m-1", state: "signed", spent: 20, bounds: { maxOrder: 100, cap: 500 }, simulated: false });
+    const ev = { action: "revoke-mandate" as const, subject: "m-1", at: 1, signature: "j", eventJws: "e", deviceEat: "d", simulated: false };
+    expect((await b.revokeMandate("m-1", ev)).state).toBe("revoked");
+    expect(posts).toEqual([[`${BANK}/delegation/limits/m-1/revoke`, { event_jws: "e", device_eat: "d" }, "stop-m-1"]]);
+    expect(await b.mandates()).toEqual([]);
+    await expect(b.revokeMandate("m-1", ev)).rejects.toThrow("already ended");
+  });
+
   it("maps transactions", () => {
     expect(fromBankTxn({ id: 1, date: "2026-12-01", type: "withdrawal", amount_minor: 1250, running_balance_minor: 10_000, description: "Withdrawal" }))
       .toEqual({ id: 1, date: "2026-12-01", type: "withdrawal", amount: 1250, runningBalance: 10_000, description: "Withdrawal" });

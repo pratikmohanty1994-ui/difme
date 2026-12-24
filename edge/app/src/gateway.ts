@@ -3,11 +3,11 @@
 // bank.openapi.yaml) behind the edge gateway (route bank-app on bank.difme.local, which checks the customer's token and
 // passes only the token's account on). The shell holds the token; the page never sees it. The exchange route of Ask
 // runs through the facade's /bank/v1/delegation (delegation.ts) with this device signing the limit and every request; the
-// Mandates screen and the in-house route keep answering from the given fallback until they are routed for customers, labelled `simulated`.
+// Mandates screen shows that limit, the one mandate a customer gives in this app, and stops it.
 import { invoke } from "@tauri-apps/api/core";
-import type { BankApi, Beneficiary, LoanAccount, SavingsAccount, Txn } from "./bank";
+import type { BankApi, Beneficiary, LoanAccount, Mandate, SavingsAccount, Txn } from "./bank";
 import type { BankCall } from "./invest";
-import type { DeviceSigner } from "./delegation";
+import type { DeviceSigner, Limit } from "./delegation";
 
 const BANK = "/bank/v1";
 
@@ -54,10 +54,33 @@ export function fromBankTxn(t: BTxn): Txn {
   return { id: t.id, date: t.date, type: t.type, amount: t.amount_minor, runningBalance: t.running_balance_minor, description: t.description };
 }
 
+/** The customer's limit for tasks as a mandate; an ended one is not shown as active. */
+export function fromLimit(l: Limit, state: Mandate["state"] = "signed"): Mandate {
+  return {
+    id: l.mandate_id, title: "Tasks on the exchange", vertical: "tasks", agent: { name: "DIFME, for requests you approve", workload: "" }, platform: "", state,
+    bounds: { currency: l.currency, maxOrder: l.per_task_minor, cap: l.total_minor, counterparties: [], extra: {} }, spent: l.used_minor,
+    documents: [], disclosures: [], stepUps: [], expires: new Date(l.expires_at * 1000).toISOString().slice(0, 10), statusIdx: 0, simulated: false,
+  };
+}
+
 export function gatewayBank(call: BankCall, delegation: BankApi, today = () => new Date().toISOString().slice(0, 10)): BankApi {
   const accounts = () => get<{ savings: BSavings[]; loans: BLoan[] }>(call, `${BANK}/accounts`);
+  const unanswered = new Map<string, string>();
+  const limit = async () => (await get<{ limit: Limit | null }>(call, `${BANK}/delegation/limits`)).limit;
   return {
     ...delegation,
+    mandates: async () => {
+      const l = await limit();
+      return l ? [fromLimit(l, l.expires_at * 1000 > Date.now() ? "signed" : "expired")] : [];
+    },
+    signMandate: async () => { throw new Error("Set a limit under Ask to let DIFME act for you."); },
+    revokeMandate: async (id, ev) => {
+      const l = await limit();
+      if (l?.mandate_id !== id) throw new Error("This mandate has already ended.");
+      const r = await call("POST", `${BANK}/delegation/limits/${encodeURIComponent(id)}/revoke`, { event_jws: ev.eventJws, device_eat: ev.deviceEat }, `stop-${id}`);
+      if (r.status !== 200) throw new Error(`Not stopped (HTTP ${r.status}). Try again.`);
+      return fromLimit(l, "revoked");
+    },
     profile: async () => {
       const me = await get<{ client_id: number; display_name: string }>(call, `${BANK}/me`);
       return { name: me.display_name, clientId: me.client_id, kyc: "", simulated: false };
@@ -68,8 +91,15 @@ export function gatewayBank(call: BankCall, delegation: BankApi, today = () => n
     beneficiaries: async () =>
       (await get<{ payees: BPayee[] }>(call, `${BANK}/payees`)).payees.map((p): Beneficiary => ({ id: p.id, name: p.label, accountNo: p.account, bank: "DIFME Bank", transferLimit: p.limit_minor })),
     transfer: async (fromId, benId, amount, note) => {
-      const key = `tpt-${fromId}-${benId}-${amount}-${Date.now()}`;
+      // a transfer with no clear answer keeps its key: tapping again asks about that one and never pays a second time
+      const same = JSON.stringify([fromId, benId, amount, note]);
+      const again = unanswered.has(same);
+      const key = unanswered.get(same) ?? `tpt-${fromId}-${benId}-${amount}-${Date.now()}`;
+      unanswered.set(same, key);
       const r = await call("POST", `${BANK}/transfers`, { from_account_id: fromId, payee_id: benId, amount_minor: amount, note }, key);
+      // a refusal the second time says nothing about the first: it may have been paid, and that is why the balance is short
+      if (again && r.status !== 200) throw new Error("We can't tell yet whether this transfer went through. Check your transactions before you send it again.");
+      if (r.status < 500) unanswered.delete(same);
       if (r.status !== 200) throw new Error(JSON.parse(r.body || "{}").message ?? `transfer refused (HTTP ${r.status})`);
       const t = JSON.parse(r.body) as { transfer_id: number };
       const payee = (await get<{ payees: BPayee[] }>(call, `${BANK}/payees`)).payees.find((p) => p.id === benId);

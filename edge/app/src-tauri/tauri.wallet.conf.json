@@ -7,8 +7,8 @@
   },
   "plugins": {
     "deep-link": {
-      "desktop": { "schemes": ["openid-credential-offer"] },
-      "mobile": [{ "scheme": ["openid-credential-offer"], "appLink": false }]
+      "desktop": { "schemes": ["openid-credential-offer", "openid4vp"] },
+      "mobile": [{ "scheme": ["openid-credential-offer", "openid4vp"], "appLink": false }]
     }
   }
 }

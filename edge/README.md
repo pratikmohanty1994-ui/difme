@@ -32,12 +32,12 @@ Still to add for the phone: the Kotlin side of NFC and background sync.
 Standalone wallet on Android (ADR-039; not built here):
 - Initialise with the wallet config: `npx tauri android init --config src-tauri/tauri.wallet.conf.json`, so the package
   is `dev.difme.wallet` and the window loads `wallet.html`.
-- Offer links: the desktop scheme list does not reach Android. Add an intent filter for the custom scheme to the
+- Offer and request links: the desktop scheme list does not reach Android. Add an intent filter for the custom scheme to the
   generated `MainActivity` in `AndroidManifest.xml` (`<action android:name="android.intent.action.VIEW"/>`, categories
-  `DEFAULT` and `BROWSABLE`, `<data android:scheme="openid-credential-offer"/>`). The deep-link plugin then delivers the
+  `DEFAULT` and `BROWSABLE`, `<data android:scheme="openid-credential-offer"/>` and a second filter for `openid4vp`). The deep-link plugin then delivers the
   link to `on_open_url`, as on desktop. Do not add an `autoVerify` App Link: the scheme is not an https domain.
 - QR codes: Android's WebView has no `BarcodeDetector`, so the page falls back to pasted links. A camera scan needs
-  Tauri's barcode-scanner plugin (mobile only) wired to the same `OFFER` check in `src/wallet/links.ts`.
+  Tauri's barcode-scanner plugin (mobile only) wired to the same `LINK` check in `src/wallet/links.ts`.
 - Keys: the core uses Android Keystore by itself (`core/src/hardware.rs`); the app's `JNI_OnLoad` gives it the virtual
   machine.
 

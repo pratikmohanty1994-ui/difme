@@ -81,6 +81,8 @@ const open = () => held.value.find((c) => c.id === openId.value) ?? null;
 onMounted(refresh);
 watch(() => props.link, (l) => {
   if (!l) return;
+  // a request on the screen is never swapped for another under the holder's finger
+  if (asked.value) { error.value = "Answer this request first, then open the new link again."; return; }
   link.value = l;
   openId.value = null;
   resolve();
