@@ -9,8 +9,8 @@
 #   Ethos (BSD-3-Clause)       cvc5/ethos at the commit cvc5 1.5.0 names (contrib/get-ethos-checker), with the CPC
 #                              signature from cvc5 1.5.0 (proofs/eo/cpc)
 #   drat-trim (MIT)            marijnheule/drat-trim at a commit
-#   TLC 1.8.0 (MIT)            tla2tools.jar (a pre-release asset that upstream rebuilds in place: when the checksum
-#                              stops matching, re-check the specs and mutants with the new jar, then update it.
+#   TLC 1.8.0 (MIT)            tla2tools.jar, from our image of 2026-12-13: upstream rebuilds its pre-release asset every day.
+#                              For a newer one, take upstream's, re-check the specs and mutants, and set its checksum.
 #                              1.7.4 does not name a violated temporal property, which the mutants and the kernel need)
 #   Apalache 0.63.0 (Apache-2.0)
 # Tier 3: OPA 1.4.2 (Apache-2.0), the release binary per arch, compiles the fulfilment policies (services/verifier/policies)
@@ -41,8 +41,8 @@ RUN case "$TARGETARCH" in \
       *) echo "no Z3 build for $TARGETARCH" >&2; exit 1 ;; esac \
     && curl -fsSL -o z3.zip "https://github.com/Z3Prover/z3/releases/download/z3-4.15.4/$z.zip" \
     && echo "$s  z3.zip" | sha256sum -c - && unzip -q z3.zip && install "$z/bin/z3" /tools/bin/z3 && cp "$z/LICENSE.txt" /tools/z3-LICENSE
-RUN curl -fsSL -o /tools/tla2tools.jar https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar \
-    && echo "60f4f0a3d591b159868005c3a00c76859b4cd709a8a7817a414b6e9380f0875f  /tools/tla2tools.jar" | sha256sum -c - \
+COPY --from=ghcr.io/pratikmohanty1994-ui/difme-verifier:0.1.0@sha256:ac365f28d8b4fcc04025416893226e7c304ed8f8b5fa691deedbd231074f82a1 /opt/verifier/lib/tla2tools.jar /tools/tla2tools.jar
+RUN echo "60f4f0a3d591b159868005c3a00c76859b4cd709a8a7817a414b6e9380f0875f  /tools/tla2tools.jar" | sha256sum -c - \
     && curl -fsSL -o apalache.tgz https://github.com/apalache-mc/apalache/releases/download/v0.63.0/apalache.tgz \
     && echo "0d135c7a5756a0bb47174a6767ca05dbebbc6ad3e2254f0f19fa574ea86d4da8  apalache.tgz" | sha256sum -c - \
     && tar xzf apalache.tgz && cp apalache/lib/apalache.jar /tools/apalache.jar && cp apalache/LICENSE /tools/apalache-LICENSE

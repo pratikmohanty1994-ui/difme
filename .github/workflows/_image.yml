@@ -48,9 +48,20 @@ jobs:
           sudo mkdir -p "$D/difme"
           DIFME_SWAP_FILE="$D/difme/swap" bash ci/image-disk.sh swap
           free -g; df -h / /mnt 2>/dev/null | sed 1d
+      # The JDK comes from the image our services run on (eclipse-temurin, by digest), not from Adoptium's download API:
+      # that went offline on 2026-12-24 for a security investigation and asked automation to stay away. The build and the
+      # runtime then have the same Java, which the AOT cache needs. Raise it together with 25-jre in services/core.
       - if: inputs.java
-        uses: actions/setup-java@v4
-        with: { distribution: temurin, java-version: "25", cache: maven }
+        name: JDK 25
+        env: { JDK: "eclipse-temurin:25-jdk@sha256:a3004be8af9de358fb952d3535a3c3475d16d32430b9dff29f91a6fb8f9c8677" }
+        run: |
+          docker pull -q "mirror.gcr.io/library/$JDK" && JDK="mirror.gcr.io/library/$JDK" || docker pull -q "$JDK"
+          id=$(docker create "$JDK"); docker cp -q "$id:/opt/java/openjdk" "$RUNNER_TEMP/jdk"; docker rm "$id" >/dev/null
+          echo "JAVA_HOME=$RUNNER_TEMP/jdk" >> "$GITHUB_ENV"; echo "$RUNNER_TEMP/jdk/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/jdk/bin/java" -version
+      - if: inputs.java
+        uses: actions/cache@v4
+        with: { path: ~/.m2/repository, key: "maven-${{ runner.arch }}-${{ hashFiles('**/pom.xml') }}", restore-keys: "maven-${{ runner.arch }}-" }
       # Maven Central rate-limits shared CI IPs (HTTP 429 seen 2026-11-20 with ~30 parallel jobs); resolve through
       # a public Maven Central mirror instead.
       - if: inputs.java

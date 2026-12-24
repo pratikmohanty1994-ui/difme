@@ -1,5 +1,6 @@
 # Generic runtime image for every Quarkus module (fast-jar layout). Built by .github/workflows/_image.yml.
-FROM eclipse-temurin:25-jre
+# by digest, the same Java build as the JDK in _image.yml: another build would not read the AOT cache
+FROM eclipse-temurin:25-jre@sha256:daac5882d913911e9e6a8636545b89fa774963a97a2f18f57825d288246ff15a
 ARG MODULE
 WORKDIR /deployments
 # Whole fast-jar layout, including the AOT cache (app.aot) when the build generated one.
