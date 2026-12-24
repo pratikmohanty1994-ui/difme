@@ -5,11 +5,13 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.difme.exchange.rails.A2AMandateRail;
 import dev.difme.openfinance.fapi.OAuthError;
 import dev.difme.openfinance.ports.Ports;
+import dev.difme.vc.jose.Form;
 import dev.difme.vc.jose.Jwk;
 import jakarta.ws.rs.core.HttpHeaders;
-import jakarta.ws.rs.core.MultivaluedMap;
 import jakarta.ws.rs.core.Response;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.function.Supplier;
 import org.jboss.logging.Logger;
 
@@ -18,6 +20,11 @@ final class Web {
     private Web() {}
 
     static final String JSON = "application/json", PROBLEM = "application/problem+json";
+
+    /** What the two endpoints that take a form read from it. */
+    private static final Set<String> PARAMETERS = Set.of("client_assertion_type", "client_assertion", "client_id", "request_uri", "redirect_uri",
+            "code_challenge", "code_challenge_method", "response_type", "state", "authorization_details", "grant_management_action", "grant_id",
+            "grant_type", "code", "code_verifier", "refresh_token");
 
     record Answer(int status, String type, byte[] body, String challenge) {}
 
@@ -64,11 +71,18 @@ final class Web {
     }
 
     /** RFC 6749 §3.1: a parameter sent twice makes the request invalid; an empty one counts as absent. */
-    static String param(MultivaluedMap<String, String> p, String name) {
-        List<String> v = p == null ? null : p.get(name);
-        if (v == null) return null;
-        if (v.size() != 1) throw OAuthError.request(name + " is repeated");
-        return v.get(0).isEmpty() ? null : v.get(0);
+    static Map<String, String> form(String body) {
+        try {
+            return Form.parse(body, PARAMETERS, 64 * 1024);
+        } catch (IllegalArgumentException e) {
+            throw OAuthError.request(e.getMessage());
+        }
+    }
+
+    static String param(Map<String, String> form, String name) {
+        if (!PARAMETERS.contains(name)) throw new IllegalArgumentException(name);
+        String v = form.get(name);
+        return v == null || v.isEmpty() ? null : v;
     }
 
     static JsonNode body(byte[] b) {

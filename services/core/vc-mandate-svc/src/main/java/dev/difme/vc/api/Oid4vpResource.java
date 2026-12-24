@@ -1,6 +1,7 @@
 package dev.difme.vc.api;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import dev.difme.vc.jose.Form;
 import dev.difme.vc.ovse.Oid4vp;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.Consumes;
@@ -13,8 +14,8 @@ import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
-import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * OpenID4VP 1.0 (ADR-039, tag oid4vp): relying parties inside DIFME create a request and collect its outcome
@@ -64,29 +65,8 @@ public class Oid4vpResource {
         }
     }
 
-    /**
-     * The parameters this endpoint reads from an application/x-www-form-urlencoded body (UTF-8). Parsed here rather
-     * than by the framework, so a malformed body is the wallet's 400, not a server error; others are ignored.
-     */
     static Map<String, String> form(String body) {
-        Map<String, String> f = new HashMap<>();
-        if (body == null) return f;
-        if (body.length() > 256 * 1024) throw new IllegalArgumentException("body too large");
-        java.util.Set<String> wanted = java.util.Set.of("vp_token", "state", "error", "error_description");
-        for (String pair : body.split("&")) {
-            if (pair.isEmpty()) continue;
-            int eq = pair.indexOf('=');
-            String k, v;
-            try {
-                k = java.net.URLDecoder.decode(eq < 0 ? pair : pair.substring(0, eq), java.nio.charset.StandardCharsets.UTF_8);
-                v = eq < 0 ? "" : java.net.URLDecoder.decode(pair.substring(eq + 1), java.nio.charset.StandardCharsets.UTF_8);
-            } catch (IllegalArgumentException e) {
-                throw new IllegalArgumentException("malformed form encoding");
-            }
-            if (!wanted.contains(k)) continue;
-            if (f.putIfAbsent(k, v) != null) throw new IllegalArgumentException(k + " appears more than once");
-        }
-        return f;
+        return Form.parse(body, Set.of("vp_token", "state", "error", "error_description"), 256 * 1024);
     }
 
     private static Response error(int status, String error, String description) {

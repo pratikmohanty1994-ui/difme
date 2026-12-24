@@ -20,10 +20,10 @@ import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.Context;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
-import jakarta.ws.rs.core.MultivaluedMap;
 import jakarta.ws.rs.core.Response;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
 
 /** The authorization server's endpoints: metadata, pushed requests, the way to the customer, tokens; and client registration for operators. */
@@ -78,7 +78,7 @@ public class OAuthResource {
         })).build();
     }
 
-    private String client(MultivaluedMap<String, String> f) {
+    private String client(Map<String, String> f) {
         String id = ClientAssertion.verify(Web.param(f, "client_assertion_type"), Web.param(f, "client_assertion"), grants.config().issuer(), Wiring.now(), c -> {
             Store.Client k = store.client(c);
             return k == null ? null : k.jwk();
@@ -95,8 +95,9 @@ public class OAuthResource {
     @POST
     @Path("/of/oauth/par")
     @Consumes(MediaType.APPLICATION_FORM_URLENCODED)
-    public Response push(@Context HttpHeaders h, MultivaluedMap<String, String> f) {
+    public Response push(@Context HttpHeaders h, String body) {
         return Web.response(Web.run(() -> {
+            Map<String, String> f = Web.form(body);
             String client = client(f), jkt = proof(h, "/of/oauth/par");
             if (Web.param(f, "request_uri") != null) throw OAuthError.request("request_uri is not accepted here");
             Grants.Pushed p = grants.push(client, Web.param(f, "redirect_uri"), Web.param(f, "code_challenge"), Web.param(f, "code_challenge_method"),
@@ -119,8 +120,9 @@ public class OAuthResource {
     @POST
     @Path("/of/oauth/token")
     @Consumes(MediaType.APPLICATION_FORM_URLENCODED)
-    public Response token(@Context HttpHeaders h, MultivaluedMap<String, String> f) {
+    public Response token(@Context HttpHeaders h, String body) {
         return Web.response(Web.run(() -> {
+            Map<String, String> f = Web.form(body);
             String client = client(f), jkt = proof(h, "/of/oauth/token"), type = Web.param(f, "grant_type");
             Grants.Tokens t = switch (type == null ? "" : type) {
                 case "authorization_code" -> grants.redeem(client, Web.param(f, "code"), Web.param(f, "redirect_uri"), Web.param(f, "code_verifier"), jkt);

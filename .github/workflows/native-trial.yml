@@ -6,11 +6,12 @@ on:
   workflow_dispatch:
     inputs:
       module: { description: "core module", default: process-gateway }
+      runner: { description: "Runner", default: "ubuntu-24.04", type: choice, options: ["ubuntu-24.04", "ubuntu-24.04-arm"] }
       args: { description: "extra native-image args (comma-separated)", default: "" }
 permissions: { contents: read }
 jobs:
   native:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.runner }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4

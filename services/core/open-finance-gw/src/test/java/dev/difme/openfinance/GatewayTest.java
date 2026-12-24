@@ -297,6 +297,15 @@ class GatewayTest {
                 .post("/of/oauth/token"));
     }
 
+    @Test void malformedFormsAreTheClientsError() {
+        for (String path : new String[] {"/of/oauth/par", "/of/oauth/token"}) {
+            for (String body : new String[] {"grant_type=%ZZ", "grant_type=a&grant_type=b"})
+                error(400, "invalid_request", given().contentType("application/x-www-form-urlencoded").body(body).post(path));
+            for (String body : new String[] {"=&=", "=1%C2%8D&=&x", ""})   // the framework's own parser answered 500 to a pair without a name
+                error(401, "invalid_client", given().contentType("application/x-www-form-urlencoded").body(body).post(path));
+        }
+    }
+
     @Test void codeUsedTwiceTakesBackItsTokens() {
         Agent a = new Agent();
         a.obtain(new Customer(), READ, null, null);
