@@ -68,7 +68,7 @@ const pct = (score: number) => ({ width: `${Math.round((score / topScore.value) 
             </template>
             <template v-else>
               <span class="om-small">You pay at most <b class="om-num">{{ rupees(rt.payAtMostMinor) }}</b> · save at least <b class="u-good om-num">{{ rupees(rt.saveAtLeastMinor) }}</b></span><br />
-              <span class="om-small om-muted">Partners bid; your card is held, charged after delivery</span>
+              <span class="om-small om-muted">Partners bid; your card is held, then charged when the shop takes payment</span>
             </template>
           </span>
         </button>

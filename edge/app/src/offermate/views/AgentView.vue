@@ -180,7 +180,7 @@ const ordersActive = computed(() => (runs.value ?? []).filter((r) => r.state ===
         <div class="om-stack gap-18">
           <div class="om-row u-top"><span class="om-mark u-bg-brand"><Sparkles :size="18" /></span><span><b>Tell it what you want</b><br /><span class="om-small om-muted">It finds the bank offer that saves you most on Amazon, Flipkart, Myntra or Meesho.</span></span></div>
           <div class="om-row u-top"><span class="om-mark u-bg-ink"><Gavel :size="18" /></span><span><b>Partners bid in 50 ms</b><br /><span class="om-small om-muted">No card for that offer? People who hold one bid to buy it for you; the best deal wins.</span></span></div>
-          <div class="om-row u-top"><span class="om-mark u-avatar"><ShieldCheck :size="18" /></span><span><b>You approve, it's held until delivery</b><br /><span class="om-small om-muted">Your card is held, not charged, until delivery is proved. Your address goes only to the winner.</span></span></div>
+          <div class="om-row u-top"><span class="om-mark u-avatar"><ShieldCheck :size="18" /></span><span><b>You approve, escrow keeps the money</b><br /><span class="om-small om-muted">Your card is held, then charged when the shop takes payment. The money stays in escrow until delivery and the 7-day dispute window. Your address goes only to the winner.</span></span></div>
         </div>
       </div>
     </section>

@@ -519,7 +519,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
           ? [{ nodeRef: deal.bids[0].nodeRef, responseCode: "51" }, { nodeRef: deal.bids[1].nodeRef, responseCode: "00" }]
           : [{ nodeRef: deal.bids[0].nodeRef, responseCode: "00" }];
         order.events.push({ state: "HELD", atMs: at, note: `${rupees(split.bMinor)} held on your ${card.bank} card; your address went to partner #${deal.bids[0].nodeRef} only` });
-        run.steps.push(step("Escrow", "Card hold placed", `${rupees(split.bMinor)} held on your ${card.bank} card ending ${card.last4}, charged only after delivery.`));
+        run.steps.push(step("Escrow", "Card hold placed", `${rupees(split.bMinor)} held on your ${card.bank} card ending ${card.last4}, charged when the shop takes payment.`));
       } else {
         order.events.push({ state: "HELD", atMs: at, note: `Your agent asked for a one-purchase mandate of ${rupees(split.bMinor)} on your ${card.bank} card` });
       }

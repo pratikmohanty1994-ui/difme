@@ -83,7 +83,7 @@ async function approve() {
 
     <div class="om-card tint mb-16">
       <div class="om-kv total pt-0"><span>{{ exchange ? "Held on your card" : "You pay" }}</span><span>{{ rupees(amount) }}</span></div>
-      <div class="om-trust mt-6"><Lock :size="16" />{{ exchange ? "Charged only after delivery is proved; released if it isn't bought." : "Paid now with a one-time card credential." }}</div>
+      <div class="om-trust mt-6"><Lock :size="16" />{{ exchange ? "Charged when the shop takes payment, then kept in escrow until delivery and the 7-day dispute window. Released if it isn't bought." : "Paid now with a one-time card credential." }}</div>
       <div v-if="exchange && winner" class="om-trust mt-6"><MapPin :size="16" />Your address goes to partner #{{ winner }} only, and only after you approve.</div>
       <div class="om-trust mt-6"><ShieldCheck :size="16" />
         <span v-if="allowance && within">Inside your allowance: {{ rupees(allowance.perOrderMaxMinor) }} an order, {{ rupees(monthLeft) }} left this month.</span>
