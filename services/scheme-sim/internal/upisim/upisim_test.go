@@ -31,13 +31,13 @@ func clear(Score) bool { return true }
 func alert(Score) bool { return false }
 
 func recurring() Mandate {
-	return Mandate{ID: "mandate-01", Kind: Recurring, Owner: "cust-a", Agent: "agent-1", Payee: "grocer", Category: "groceries", Currency: "INR",
+	return Mandate{ID: "mandate-01", Kind: Recurring, Mode: Autonomous, Owner: "cust-a", Agent: "agent-1", Payee: "grocer", Category: "groceries", Currency: "INR",
 		Limits:    Limits{PerPaymentMinor: 500_00, PerPeriodMinor: 1200_00, PeriodCount: 4, Period: "week", TotalMinor: 3000_00},
 		NotBefore: t0, NotAfter: t0.AddDate(0, 2, 0)}
 }
 
 func block() Mandate {
-	return Mandate{ID: "block-0001", Kind: Block, Owner: "cust-a", Agent: "agent-1", Payee: "grocer", Category: "groceries", Currency: "INR",
+	return Mandate{ID: "block-0001", Kind: Block, Mode: Autonomous, Owner: "cust-a", Agent: "agent-1", Payee: "grocer", Category: "groceries", Currency: "INR",
 		BlockMinor: 1000_00, NotBefore: t0, NotAfter: t0.AddDate(0, 0, 7)}
 }
 
@@ -242,6 +242,7 @@ func TestInvalidMandates(t *testing.T) {
 		"period":          func(m *Mandate) { m.Limits.Period = "hour" },
 		"past":            func(m *Mandate) { m.NotAfter = t0 },
 		"too long":        func(m *Mandate) { m.NotAfter = t0.AddDate(2, 0, 0) },
+		"mode":            func(m *Mandate) { m.Mode = "" },
 		"kind":            func(m *Mandate) { m.Kind = "other" },
 	} {
 		m := recurring()
@@ -327,5 +328,20 @@ func TestHTTPSaysSimulatedEverywhere(t *testing.T) {
 	call("POST", base+"/mandate-01/revoke", "", 200)
 	if out := call("GET", base+"/mandate-01/instructions", "", 200); len(out["instructions"].([]any)) != 3 {
 		t.Fatalf("%v", out)
+	}
+}
+
+func TestModesDecideWhoConfirms(t *testing.T) {
+	for _, c := range []struct{ mode, payee, state string }{
+		{Authorised, "grocer", Held}, {UserConsented, "grocer", Settled}, {UserConsented, "stranger", Held}, {Autonomous, "stranger", Settled},
+	} {
+		r, _ := rail(clear) // rule D05 is content every time
+		m := recurring()
+		m.Mode = c.mode
+		must(t, r, m)
+		i, err := r.Instruct(context.Background(), Instruction{ID: "mode-0001", MandateID: m.ID, AmountMinor: 1_00, Payee: c.payee, Category: "groceries", Agent: "agent-1"})
+		if err != nil || i.State != c.state {
+			t.Errorf("%s to %s: %s %v", c.mode, c.payee, i.State, err)
+		}
 	}
 }

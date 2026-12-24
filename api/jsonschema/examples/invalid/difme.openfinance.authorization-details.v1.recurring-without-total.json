@@ -1,0 +1,15 @@
+[
+  {
+    "type": "payment_initiation",
+    "mode": "user_consented",
+    "rail": "recurring",
+    "payee": "payee:grocer-1",
+    "category": "groceries",
+    "currency": "INR",
+    "per_payment_minor": 50000,
+    "per_period_minor": 120000,
+    "period": "week",
+    "period_count": 4,
+    "not_after": 1830000000
+  }
+]

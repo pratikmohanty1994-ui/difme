@@ -84,6 +84,9 @@ func validate(m Mandate, now time.Time) error {
 	if m.NotAfter.After(now.AddDate(1, 0, 1)) {
 		return Invalid("not_after: at most one year ahead")
 	}
+	if m.Mode != Authorised && m.Mode != UserConsented && m.Mode != Autonomous {
+		return Invalid("mode: authorised, user_consented or autonomous")
+	}
 	l := m.Limits
 	switch m.Kind {
 	case Recurring:
@@ -110,7 +113,7 @@ func validate(m Mandate, now time.Time) error {
 }
 
 func sameTerms(a, b Mandate) bool {
-	return a.Kind == b.Kind && a.Owner == b.Owner && a.Agent == b.Agent && a.Payee == b.Payee && a.Category == b.Category &&
+	return a.Kind == b.Kind && a.Mode == b.Mode && a.Owner == b.Owner && a.Agent == b.Agent && a.Payee == b.Payee && a.Category == b.Category &&
 		a.Currency == b.Currency && a.Limits == b.Limits && a.BlockMinor == b.BlockMinor &&
 		a.NotBefore.Equal(b.NotBefore) && a.NotAfter.Equal(b.NotAfter)
 }
@@ -333,7 +336,11 @@ func (r *Rail) Instruct(ctx context.Context, in Instruction) (Instruction, error
 	}
 	r.mu.Unlock()
 
-	clear, _ := r.Scorer.Clear(ctx, s) // outside the lock: the amount is reserved, the mandate may be revoked meanwhile
+	// outside the lock: the amount is reserved, and the mandate may be revoked meanwhile
+	clear := false
+	if m.Mode == Autonomous || m.Mode == UserConsented && identical(s) {
+		clear, _ = r.Scorer.Clear(ctx, s)
+	}
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -351,6 +358,12 @@ func (r *Rail) Instruct(ctx context.Context, in Instruction) (Instruction, error
 		i.State, i.Outcome, i.HoldUntil = Held, "STEP_UP_REQUIRED", &until
 	}
 	return *i, nil
+}
+
+// identical: nothing about the instruction differs from what the customer signed or from the last payment.
+func identical(s Score) bool {
+	m, i := s.Mandate, s.Instruction
+	return i.Payee == m.Payee && i.Category == m.Category && !s.PayeeChanged && !s.DeviceChanged && !s.AgentChanged
 }
 
 // shown hides the internal state from a retry that arrives while the first request is still being scored.

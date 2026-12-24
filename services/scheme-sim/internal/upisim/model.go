@@ -21,6 +21,13 @@ const (
 	Block     Kind = "block"     // one amount blocked once, debited in parts, the rest released
 )
 
+// Modes of a grant (ADR-040): who decides that an instruction runs.
+const (
+	Authorised    = "authorised"     // the customer confirms every instruction
+	UserConsented = "user_consented" // only what is identical to the signed intent runs without a prompt
+	Autonomous    = "autonomous"     // whatever rule D05 finds within the intent runs
+)
+
 // Mandate states.
 const (
 	Active  = "ACTIVE"
@@ -63,6 +70,7 @@ type Limits struct {
 type Mandate struct {
 	ID           string    `json:"mandate_id"`
 	Kind         Kind      `json:"kind"`
+	Mode         string    `json:"mode"`
 	Owner        string    `json:"owner"`
 	Agent        string    `json:"agent"`
 	Payee        string    `json:"payee"`

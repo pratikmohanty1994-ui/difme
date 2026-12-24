@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.difme.local/difme.service.update-contact.v1.json",
+  "title": "Change contact details (ADR-040 C3)",
+  "description": "Changes the email address or mobile number the bank writes to. The customer confirms each request on the trusted surface, whatever the grant's mode.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [],
+  "properties": {
+    "email": {
+      "type": "string",
+      "format": "email",
+      "maxLength": 254
+    },
+    "mobile": {
+      "type": "string",
+      "pattern": "^\\+91[6-9][0-9]{9}$"
+    }
+  },
+  "minProperties": 1
+}

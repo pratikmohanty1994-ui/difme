@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.difme.local/difme.service.close-deposit.v1.json",
+  "title": "Close a deposit (ADR-040 C3)",
+  "description": "Closes a term deposit, possibly before maturity, into the customer's own account. The customer confirms each request on the trusted surface, whatever the grant's mode.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "deposit_ref"
+  ],
+  "properties": {
+    "deposit_ref": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]{1,64}$"
+    }
+  }
+}

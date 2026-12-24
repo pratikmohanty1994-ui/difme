@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.difme.local/difme.service.open-deposit.v1.json",
+  "title": "Open a deposit (ADR-040 C3)",
+  "description": "Opens a term deposit from the customer's own account.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "amount_minor",
+    "currency",
+    "tenure_months"
+  ],
+  "properties": {
+    "amount_minor": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "currency": {
+      "$ref": "defs.v1.json#/$defs/currency"
+    },
+    "tenure_months": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 120
+    },
+    "on_maturity": {
+      "enum": [
+        "pay_out",
+        "renew"
+      ]
+    }
+  }
+}

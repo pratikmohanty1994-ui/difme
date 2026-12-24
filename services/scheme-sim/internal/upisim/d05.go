@@ -51,6 +51,5 @@ func IntentCtx(s Score) map[string]any {
 type ExactIntent struct{}
 
 func (ExactIntent) Clear(_ context.Context, s Score) (bool, string) {
-	m, i := s.Mandate, s.Instruction
-	return i.Payee == m.Payee && i.Category == m.Category && !s.PayeeChanged && !s.DeviceChanged && !s.AgentChanged, "exact intent only"
+	return identical(s), "exact intent only"
 }

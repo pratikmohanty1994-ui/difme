@@ -40,29 +40,33 @@ public final class Jws {
     /** Verifies and returns the parsed JWS; throws on a bad signature or an alg that doesn't match the key. */
     public static Parsed verify(String compact, PublicKey key) {
         Parsed j = parse(compact);
-        String alg = j.header().path("alg").asText();
+        if (!verify(j.header().path("alg").asText(), key, j.signingInput().getBytes(StandardCharsets.US_ASCII), j.signature()))
+            throw new IllegalArgumentException("jws: bad signature");
+        return j;
+    }
+
+    /** Whether {@code signature} (JWS form) over {@code input} is the key's; throws when alg is refused or not the key's. */
+    public static boolean verify(String alg, PublicKey key, byte[] input, byte[] signature) {
         try {
-            boolean ok = switch (alg) {
+            return switch (alg) {
                 case "ES256" -> {
                     if (!(key instanceof ECPublicKey)) throw new IllegalArgumentException("jws: ES256 needs an EC key");
-                    if (j.signature().length != 64) yield false;
+                    if (signature.length != 64) yield false;
                     Signature v = Signature.getInstance("SHA256withECDSA");
                     v.initVerify(key);
-                    v.update(j.signingInput().getBytes(StandardCharsets.US_ASCII));
-                    yield v.verify(der(j.signature()));
+                    v.update(input);
+                    yield v.verify(der(signature));
                 }
                 case "PS256" -> {
                     if (!(key instanceof RSAPublicKey)) throw new IllegalArgumentException("jws: PS256 needs an RSA key");
                     Signature v = Signature.getInstance("RSASSA-PSS");
                     v.setParameter(new PSSParameterSpec("SHA-256", "MGF1", MGF1ParameterSpec.SHA256, 32, 1));
                     v.initVerify(key);
-                    v.update(j.signingInput().getBytes(StandardCharsets.US_ASCII));
-                    yield v.verify(j.signature());
+                    v.update(input);
+                    yield v.verify(signature);
                 }
                 default -> throw new IllegalArgumentException("jws: alg " + alg + " refused");
             };
-            if (!ok) throw new IllegalArgumentException("jws: bad signature");
-            return j;
         } catch (GeneralSecurityException e) {
             throw new IllegalArgumentException("jws: " + e.getMessage(), e);
         }

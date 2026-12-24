@@ -1,0 +1,6 @@
+{
+  "amount_minor": 1000000,
+  "currency": "INR",
+  "tenure_months": 12,
+  "on_maturity": "pay_out"
+}

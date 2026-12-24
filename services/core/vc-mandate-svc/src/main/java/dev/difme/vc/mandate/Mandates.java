@@ -24,7 +24,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.UUID;
 import java.util.function.LongSupplier;
 
 /**
@@ -536,13 +535,7 @@ public final class Mandates {
         }
     }
 
-    private static final java.security.SecureRandom RNG = new java.security.SecureRandom();
 
     /** UUIDv7 (RFC 9562): 48-bit Unix milliseconds, version 7, variant 10, the rest random. */
-    public static String uuid7() {
-        long ms = System.currentTimeMillis();
-        long hi = (ms << 16) | 0x7000L | (RNG.nextInt() & 0x0FFF);
-        long lo = (RNG.nextLong() & 0x3FFFFFFFFFFFFFFFL) | 0x8000000000000000L;
-        return new UUID(hi, lo).toString();
-    }
+    public static String uuid7() { return dev.difme.vc.store.Ids.uuid7(); }
 }

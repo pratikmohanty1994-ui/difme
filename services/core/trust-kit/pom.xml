@@ -8,6 +8,8 @@
     client (signatures and keyed data operations; no private key ever reaches a service) and the small transactional
     store. Plain Java, no framework.</description>
   <dependencies>
+    <!-- JSON Schema 2020-12 (Apache-2.0): documents against api/jsonschema, bundled by the service that uses them -->
+    <dependency><groupId>com.networknt</groupId><artifactId>json-schema-validator</artifactId><version>2.0.1</version></dependency>
     <dependency><groupId>com.fasterxml.jackson.core</groupId><artifactId>jackson-databind</artifactId></dependency>
     <dependency><groupId>org.junit.jupiter</groupId><artifactId>junit-jupiter</artifactId><scope>test</scope></dependency>
   </dependencies>

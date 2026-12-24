@@ -1,8 +1,8 @@
 # Builds and tests the Quarkus core (Java 25) and enforces the Semgrep purity gate (PDF §4.5, §9).
 name: core-services
 on:
-  push: { branches: [main, "wip-*"], paths: ["services/core/**", "services/hsm/**", "services/verifier/policies/vectors.json", "services/verifier/tests/fixtures/receipt.golden.json", "ci/vc-check.py", "edge/core/**", "edge/Cargo.lock", "api/proto/**", "api/openapi/**", "api/jsonschema/**", "verticals/**", "policies/semgrep/**", "services/hub/plugins/fr01-buy/**", ".github/workflows/core-services.yml"] }
-  pull_request: { paths: ["services/core/**", "services/hsm/**", "services/verifier/policies/vectors.json", "services/verifier/tests/fixtures/receipt.golden.json", "ci/vc-check.py", "edge/core/**", "edge/Cargo.lock", "api/proto/**", "api/openapi/**", "policies/semgrep/**", "services/hub/plugins/fr01-buy/**"] }
+  push: { branches: [main, "wip-*"], paths: ["services/core/**", "services/hsm/**", "services/scheme-sim/internal/upisim/**", "services/verifier/policies/vectors.json", "services/verifier/tests/fixtures/receipt.golden.json", "ci/vc-check.py", "edge/core/**", "edge/Cargo.lock", "api/proto/**", "api/openapi/**", "api/jsonschema/**", "verticals/**", "policies/semgrep/**", "services/hub/plugins/fr01-buy/**", ".github/workflows/core-services.yml"] }
+  pull_request: { paths: ["services/core/**", "services/hsm/**", "services/scheme-sim/internal/upisim/**", "services/verifier/policies/vectors.json", "services/verifier/tests/fixtures/receipt.golden.json", "ci/vc-check.py", "edge/core/**", "edge/Cargo.lock", "api/proto/**", "api/openapi/**", "policies/semgrep/**", "services/hub/plugins/fr01-buy/**"] }
 permissions: { contents: read }
 jobs:
   semgrep:
@@ -64,7 +64,7 @@ jobs:
           sudo -u postgres psql -c "CREATE ROLE vc LOGIN PASSWORD 'vc'" -c "CREATE DATABASE vc OWNER vc"
           mvn -B -ntp -q -f services/hsm/pom.xml -DskipTests package dependency:build-classpath -Dmdep.outputFile=/tmp/hsm.cp
           HSM_DEV_INSECURE=true HSM_DEV_REBUILD_LMK=true HSM_ADDR=127.0.0.1:18702 \
-            HSM_DEV_KEYS="vc-issuer=RSA;uidai-sandbox=EC;esign-asp=EC;esign-mock-esp=EC;ovse-subject=AES/M7;ovse-claims=AES/D0" \
+            HSM_DEV_KEYS="vc-issuer=RSA;uidai-sandbox=EC;esign-asp=EC;of-gateway=EC;esign-mock-esp=EC;ovse-subject=AES/M7;ovse-claims=AES/D0" \
             java -cp "services/hsm/target/classes:$(cat /tmp/hsm.cp)" dev.difme.hsm.HsmServer > /tmp/hsm.log 2>&1 &
           for i in $(seq 1 60); do grep -q "signing key esign-mock-esp" /tmp/hsm.log && break; sleep 1; done
           DB_URL=jdbc:postgresql://127.0.0.1:5432/vc DB_USER=vc DB_PASSWORD=vc DIFME_VC_HSM_URL=http://127.0.0.1:18702 \
@@ -112,6 +112,20 @@ jobs:
       # ADR-039: the edge wallet core against the same service — OpenID4VCI (immediate and deferred), UIDAI sandbox →
       # OVSE presentation with only the chosen claim, and a mandate registration that must fail only at the EAT step
       # (the holder signature, JCS digest and surface-event format are the platform's).
+      # ADR-040: the gateway's whole flow on PostgreSQL and against the real rail simulator (unit tests use H2 and memory),
+      # then its contract, fuzzed for 5xx.
+      - name: open-finance-gw on PostgreSQL with the A2A rail simulator, and its contract
+        run: |
+          sudo -u postgres psql -c "CREATE ROLE openfinance LOGIN PASSWORD 'of'" -c "CREATE DATABASE openfinance OWNER openfinance"
+          (cd services/scheme-sim && go build -o /tmp/upi-sim ./cmd/upi-sim)
+          HTTP_LISTEN=127.0.0.1:18080 /tmp/upi-sim > /tmp/upi-sim.log 2>&1 &
+          A2A_RAIL_URL=http://127.0.0.1:18080 OF_TEST_DB_URL=jdbc:postgresql://127.0.0.1:5432/openfinance OF_TEST_DB_USER=openfinance \
+            OF_TEST_DB_PASSWORD=of mvn -B -ntp -q -f services/core/pom.xml -pl open-finance-gw -am test -Dtest=GatewayTest -Dsurefire.failIfNoSpecifiedTests=false
+          DB_URL=jdbc:postgresql://127.0.0.1:5432/openfinance DB_PASSWORD=of RAIL_URL=http://127.0.0.1:18080 SURFACE_URL=http://127.0.0.1:8095 \
+            HSM_URL=http://127.0.0.1:18702 java -jar services/core/open-finance-gw/target/quarkus-app/quarkus-run.jar > /tmp/of.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf localhost:8096/q/health/ready >/dev/null && break; sleep 1; done
+          st run api/openapi/open-finance.openapi.yaml --url http://localhost:8096 --checks not_a_server_error --max-examples 20 \
+            -H "X-Difme-Investor: fuzz" -H "X-Difme-Account: fuzz" || { tail -40 /tmp/of.log; exit 1; }
       - name: Edge wallet against vc-mandate-svc
         working-directory: edge
         env: { DIFME_VC_URL: "http://127.0.0.1:8095", CARGO_PROFILE_DEV_DEBUG: "0" }

@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.difme.local/difme.service.raise-dispute.v1.json",
+  "title": "Raise a dispute (ADR-040 C3)",
+  "description": "Disputes one booked transaction.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "transaction_ref",
+    "reason"
+  ],
+  "properties": {
+    "transaction_ref": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]{1,64}$"
+    },
+    "reason": {
+      "enum": [
+        "not_authorised",
+        "amount_wrong",
+        "not_received",
+        "duplicate",
+        "other"
+      ]
+    },
+    "note": {
+      "allOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        {
+          "$ref": "defs.v1.json#/$defs/noAadhaarNumber"
+        }
+      ]
+    }
+  }
+}

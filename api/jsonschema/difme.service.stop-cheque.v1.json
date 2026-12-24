@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.difme.local/difme.service.stop-cheque.v1.json",
+  "title": "Stop a cheque (ADR-040 C3)",
+  "description": "Stops one cheque of the customer's own cheque book.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "cheque_number"
+  ],
+  "properties": {
+    "cheque_number": {
+      "type": "string",
+      "pattern": "^[0-9]{6}$"
+    },
+    "reason": {
+      "enum": [
+        "lost",
+        "stolen",
+        "dispute",
+        "other"
+      ]
+    }
+  }
+}

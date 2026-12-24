@@ -1,0 +1,972 @@
+openapi: 3.1.0
+info:
+  title: DIFME open-finance API for agents (open-finance-gw)
+  version: 0.1.0
+  description: |
+    ADR-040. An authorization server after the FAPI 2.0 security profile (PAR, PKCE S256, private_key_jwt, DPoP-bound
+    tokens, `iss` in the answer) with rich authorization requests and grant management, and the resources behind it. The
+    customer approves every grant on their trusted surface. Requests that change something carry an RFC 9421 signature over
+    @method, @target-uri, authorization and content-digest; every answer to an agent is signed by the gateway. The payment
+    rail and the service register are simulated, and their answers say so (`simulated: true`). No message carries an
+    identity number.
+servers:
+- url: https://openfinance.difme.local
+security:
+- dpop: []
+tags:
+- name: oauth
+  description: Authorization server
+- name: agent
+  description: For agents, with a DPoP-bound token
+- name: customer
+  description: For the bank app; the edge verifies the sign-in and names the customer
+paths:
+  /.well-known/oauth-authorization-server:
+    get:
+      tags:
+      - oauth
+      operationId: metadata
+      summary: Authorization server metadata (RFC 8414)
+      security: []
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema:
+                type: object
+  /.well-known/oauth-protected-resource:
+    get:
+      tags:
+      - oauth
+      operationId: resourceMetadata
+      summary: Protected resource metadata (RFC 9728)
+      security: []
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema:
+                type: object
+  /.well-known/jwks.json:
+    get:
+      tags:
+      - oauth
+      operationId: jwks
+      summary: The key that signs the gateway's answers
+      security: []
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema:
+                type: object
+        '503':
+          $ref: '#/components/responses/Problem'
+  /of/oauth/par:
+    post:
+      tags:
+      - oauth
+      operationId: push
+      summary: Push an authorization request (RFC 9126)
+      security: []
+      parameters:
+      - $ref: '#/components/parameters/DPoP'
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required:
+              - client_assertion_type
+              - client_assertion
+              - response_type
+              - redirect_uri
+              - code_challenge
+              - code_challenge_method
+              - authorization_details
+              properties:
+                client_assertion_type:
+                  const: urn:ietf:params:oauth:client-assertion-type:jwt-bearer
+                client_assertion:
+                  type: string
+                  description: private_key_jwt (RFC 7523); aud is the issuer, at most 5 minutes, used once
+                client_id:
+                  type: string
+                response_type:
+                  const: code
+                redirect_uri:
+                  type: string
+                  format: uri
+                state:
+                  type: string
+                  maxLength: 500
+                code_challenge:
+                  type: string
+                  pattern: ^[A-Za-z0-9_-]{43}$
+                code_challenge_method:
+                  const: S256
+                authorization_details:
+                  type: string
+                  description: JSON text after difme.openfinance.authorization-details.v1 (RFC 9396)
+                grant_management_action:
+                  enum:
+                  - create
+                  - merge
+                  - replace
+                  description: merge stays within the grant's level; only replace turns a read grant into a write grant, and the customer approves
+                    it as an upgrade
+                grant_id:
+                  $ref: '#/components/schemas/Uuid7'
+      responses:
+        '201':
+          description: Done
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  request_uri:
+                    type: string
+                  expires_in:
+                    type: integer
+                    format: int64
+        '400':
+          $ref: '#/components/responses/OAuthError'
+        '401':
+          $ref: '#/components/responses/OAuthError'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /of/oauth/authorize:
+    get:
+      tags:
+      - oauth
+      operationId: authorize
+      security: []
+      summary: Send the customer to their bank app, which shows the request
+      parameters:
+      - name: client_id
+        in: query
+        required: true
+        schema:
+          type: string
+          maxLength: 64
+      - name: request_uri
+        in: query
+        required: true
+        schema:
+          type: string
+          maxLength: 200
+      responses:
+        '303':
+          description: To the bank app
+        '400':
+          $ref: '#/components/responses/OAuthError'
+  /of/oauth/token:
+    post:
+      tags:
+      - oauth
+      operationId: token
+      summary: Exchange a code or refresh token for a DPoP-bound access token
+      security: []
+      parameters:
+      - $ref: '#/components/parameters/DPoP'
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required:
+              - client_assertion_type
+              - client_assertion
+              - grant_type
+              properties:
+                client_assertion_type:
+                  const: urn:ietf:params:oauth:client-assertion-type:jwt-bearer
+                client_assertion:
+                  type: string
+                  description: private_key_jwt (RFC 7523); aud is the issuer, at most 5 minutes, used once
+                client_id:
+                  type: string
+                grant_type:
+                  enum:
+                  - authorization_code
+                  - refresh_token
+                code:
+                  type: string
+                redirect_uri:
+                  type: string
+                code_verifier:
+                  type: string
+                  pattern: ^[A-Za-z0-9._~-]{43,128}$
+                refresh_token:
+                  type: string
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  access_token:
+                    type: string
+                  token_type:
+                    const: DPoP
+                  expires_in:
+                    type: integer
+                    format: int64
+                  refresh_token:
+                    type: string
+                  grant_id:
+                    $ref: '#/components/schemas/Uuid7'
+                  authorization_details:
+                    type: array
+                    items: { type: object }
+        '400':
+          $ref: '#/components/responses/OAuthError'
+        '401':
+          $ref: '#/components/responses/OAuthError'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /of/v1/accounts/balances:
+    get:
+      tags:
+      - agent
+      operationId: balances
+      summary: Balances (difme.balance.v1), as the grant covers them
+      parameters:
+      - $ref: '#/components/parameters/DPoP'
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  balances:
+                    type: array
+                    items: { type: object }
+        '400':
+          $ref: '#/components/responses/OAuthError'
+        '401':
+          $ref: '#/components/responses/OAuthError'
+        '403':
+          $ref: '#/components/responses/OAuthError'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /of/v1/accounts/{ref}/transactions:
+    get:
+      tags:
+      - agent
+      operationId: transactions
+      summary: Transactions of one account
+      parameters:
+      - name: ref
+        in: path
+        required: true
+        schema:
+          type: string
+          maxLength: 64
+      - $ref: '#/components/parameters/DPoP'
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  account_ref:
+                    type: string
+                  transactions:
+                    type: array
+                    items: { type: object }
+        '400':
+          $ref: '#/components/responses/OAuthError'
+        '401':
+          $ref: '#/components/responses/OAuthError'
+        '403':
+          $ref: '#/components/responses/OAuthError'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /of/v1/mandates:
+    get:
+      tags:
+      - agent
+      operationId: mandates
+      summary: The grant's mandates and what may still be asked for; never a balance
+      parameters:
+      - $ref: '#/components/parameters/DPoP'
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  mandates:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Mandate'
+        '400':
+          $ref: '#/components/responses/OAuthError'
+        '401':
+          $ref: '#/components/responses/OAuthError'
+        '403':
+          $ref: '#/components/responses/OAuthError'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /of/v1/payments:
+    post:
+      tags:
+      - agent
+      operationId: pay
+      summary: Ask for a payment under a mandate
+      parameters:
+      - $ref: '#/components/parameters/DPoP'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/ContentDigest'
+      - $ref: '#/components/parameters/SignatureInput'
+      - $ref: '#/components/parameters/Signature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required:
+              - mandate_id
+              - amount_minor
+              - payee
+              - category
+              properties:
+                mandate_id:
+                  type: string
+                  maxLength: 40
+                amount_minor:
+                  type: integer
+                  format: int64
+                  minimum: 1
+                payee:
+                  type: string
+                  pattern: ^[A-Za-z0-9][A-Za-z0-9:._@-]{0,127}$
+                category:
+                  type: string
+                  pattern: ^[a-z0-9_]{1,40}$
+      responses:
+        '201':
+          description: Done
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '202':
+          description: Waiting for the customer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '422':
+          description: Refused; `limit` names the limit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '400':
+          $ref: '#/components/responses/OAuthError'
+        '401':
+          $ref: '#/components/responses/OAuthError'
+        '403':
+          $ref: '#/components/responses/OAuthError'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /of/v1/payments/{id}:
+    get:
+      tags:
+      - agent
+      operationId: payment
+      summary: State of a payment
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Uuid7'
+      - $ref: '#/components/parameters/DPoP'
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Payment'
+        '400':
+          $ref: '#/components/responses/OAuthError'
+        '401':
+          $ref: '#/components/responses/OAuthError'
+        '403':
+          $ref: '#/components/responses/OAuthError'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /of/v1/services/{verb}:
+    post:
+      tags:
+      - agent
+      operationId: service
+      summary: Start a service request
+      description: Only raise_dispute and stop_cheque can run without a prompt, and only under an autonomous grant; the others always wait for
+        the customer.
+      parameters:
+      - name: verb
+        in: path
+        required: true
+        schema:
+          enum:
+          - open_deposit
+          - close_deposit
+          - update_nominee
+          - raise_dispute
+          - stop_cheque
+          - update_contact
+      - $ref: '#/components/parameters/DPoP'
+      - $ref: '#/components/parameters/IdempotencyKey'
+      - $ref: '#/components/parameters/ContentDigest'
+      - $ref: '#/components/parameters/SignatureInput'
+      - $ref: '#/components/parameters/Signature'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: difme.service.<verb>.v1
+      responses:
+        '201':
+          description: Done
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Service'
+        '202':
+          description: Waiting for the customer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Service'
+        '422':
+          description: Refused; `limit` names the limit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Service'
+        '400':
+          $ref: '#/components/responses/OAuthError'
+        '401':
+          $ref: '#/components/responses/OAuthError'
+        '403':
+          $ref: '#/components/responses/OAuthError'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /of/v1/service-requests/{id}:
+    get:
+      tags:
+      - agent
+      operationId: serviceRequest
+      summary: State of a service request
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Uuid7'
+      - $ref: '#/components/parameters/DPoP'
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Service'
+        '400':
+          $ref: '#/components/responses/OAuthError'
+        '401':
+          $ref: '#/components/responses/OAuthError'
+        '403':
+          $ref: '#/components/responses/OAuthError'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /of/v1/grants/{id}:
+    get:
+      tags:
+      - agent
+      operationId: grant
+      summary: The grant this token belongs to
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Uuid7'
+      - $ref: '#/components/parameters/DPoP'
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/OAuthError'
+        '401':
+          $ref: '#/components/responses/OAuthError'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+    delete:
+      tags:
+      - agent
+      operationId: endGrant
+      summary: End it
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Uuid7'
+      - $ref: '#/components/parameters/DPoP'
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/OAuthError'
+        '401':
+          $ref: '#/components/responses/OAuthError'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /of/v1/customer/approvals:
+    post:
+      tags:
+      - customer
+      operationId: openRequest
+      parameters:
+      - { name: Idempotency-Key, in: header, required: false, description: "Accepted but not needed: opening a request again gives the same answer", schema: { type: string } }
+      summary: 'Open an agent''s request: what it asks, and the digest to sign'
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - client_id
+              - request_uri
+              properties:
+                client_id:
+                  type: string
+                request_uri:
+                  type: string
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Signable'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /of/v1/customer/approvals/{id}/decision:
+    post:
+      tags:
+      - customer
+      operationId: decideRequest
+      summary: Approve or decline it
+      security: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Uuid7'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Decision'
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  redirect:
+                    type: string
+                  grant_id:
+                    $ref: '#/components/schemas/Uuid7'
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '422':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /of/v1/customer/permissions:
+    get:
+      tags:
+      - customer
+      operationId: permissions
+      summary: Every permission given, with what is left under each
+      security: []
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  permissions:
+                    type: array
+                    items: { type: object }
+        '401':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /of/v1/customer/grants/{id}/revoke:
+    post:
+      tags:
+      - customer
+      operationId: revoke
+      summary: End a permission at once
+      security: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Uuid7'
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema:
+                type: object
+        '401':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /of/v1/customer/holds:
+    get:
+      tags:
+      - customer
+      operationId: holds
+      summary: What waits for the customer
+      security: []
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  holds:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/Signable'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /of/v1/customer/holds/{id}/decision:
+    post:
+      tags:
+      - customer
+      operationId: decideHold
+      summary: Confirm or decline it
+      security: []
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Uuid7'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Decision'
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema:
+                type: object
+        '400':
+          $ref: '#/components/responses/Problem'
+        '401':
+          $ref: '#/components/responses/Problem'
+        '403':
+          $ref: '#/components/responses/Problem'
+        '404':
+          $ref: '#/components/responses/Problem'
+        '409':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+  /of/v1/customer/audit:
+    get:
+      tags:
+      - customer
+      operationId: audit
+      summary: The last 200 things done under the customer's permissions
+      security: []
+      responses:
+        '200':
+          description: Done
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  entries:
+                    type: array
+                    items: { type: object }
+        '401':
+          $ref: '#/components/responses/Problem'
+        '503':
+          $ref: '#/components/responses/Problem'
+components:
+  securitySchemes:
+    dpop:
+      type: http
+      scheme: DPoP
+      description: 'RFC 9449: Authorization: DPoP <token> with a proof in the DPoP header'
+  parameters:
+    DPoP:
+      name: DPoP
+      in: header
+      required: true
+      description: Proof for this request, used once
+      schema:
+        type: string
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: Names the action within the grant
+      schema:
+        type: string
+        pattern: ^[A-Za-z0-9._:-]{8,128}$
+    ContentDigest:
+      name: Content-Digest
+      in: header
+      required: true
+      description: RFC 9530, sha-256
+      schema:
+        type: string
+    SignatureInput:
+      name: Signature-Input
+      in: header
+      required: true
+      description: RFC 9421
+      schema:
+        type: string
+    Signature:
+      name: Signature
+      in: header
+      required: true
+      description: RFC 9421, by the client's registered key
+      schema:
+        type: string
+  responses:
+    Problem:
+      description: RFC 9457 problem
+      content:
+        application/problem+json:
+          schema:
+            type: object
+            properties:
+              type:
+                type: string
+              title:
+                type: string
+              status:
+                type: integer
+    OAuthError:
+      description: OAuth error
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+            - error
+            properties:
+              error:
+                type: string
+              error_description:
+                type: string
+  schemas:
+    Uuid7:
+      type: string
+      pattern: ^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$
+    Mandate:
+      type: object
+      properties:
+        mandate_id:
+          type: string
+        state:
+          type: string
+        mode:
+          type: string
+        rail:
+          type: string
+        payee:
+          type: string
+        category:
+          type: string
+        currency:
+          type: string
+        next_payment_minor:
+          type: integer
+          format: int64
+        period_minor:
+          type: integer
+          format: int64
+        total_minor:
+          type: integer
+          format: int64
+        not_after:
+          type: integer
+          format: int64
+        simulated:
+          type: boolean
+    Payment:
+      type: object
+      properties:
+        payment_id:
+          $ref: '#/components/schemas/Uuid7'
+        mandate_id:
+          type: string
+        amount_minor:
+          type: integer
+          format: int64
+        payee:
+          type: string
+        state:
+          enum:
+          - SETTLED
+          - HELD
+          - REFUSED
+        limit:
+          type: string
+        hold_until:
+          type: integer
+          format: int64
+        simulated:
+          type: boolean
+    Service:
+      type: object
+      properties:
+        service_id:
+          $ref: '#/components/schemas/Uuid7'
+        verb:
+          type: string
+        state:
+          enum:
+          - DONE
+          - HELD
+          - REFUSED
+        hold_until:
+          type: integer
+          format: int64
+        simulated:
+          type: boolean
+    Signable:
+      type: object
+      required:
+      - action
+      - digest
+      - statement
+      properties:
+        action:
+          enum:
+          - grant
+          - instruct
+          - service
+        digest:
+          type: string
+          description: base64url SHA-256 of the statement's JCS form (RFC 8785); what the trusted surface signs
+        statement:
+          type: object
+    Decision:
+      type: object
+      required:
+      - approve
+      properties:
+        approve:
+          type: boolean
+        holder_jwk:
+          type: object
+        surface_event:
+          type: object
+          properties:
+            event_jws:
+              type: string
+            device_eat:
+              type: string
+      description: An approval needs holder_jwk and surface_event; a refusal needs neither.

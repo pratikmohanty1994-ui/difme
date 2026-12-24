@@ -1,0 +1,16 @@
+[
+  {
+    "type": "payment_initiation",
+    "mode": "user_consented",
+    "rail": "recurring",
+    "payee": "2345-6789-0123",
+    "category": "groceries",
+    "currency": "INR",
+    "per_payment_minor": 50000,
+    "per_period_minor": 120000,
+    "period": "week",
+    "period_count": 4,
+    "total_minor": 300000,
+    "not_after": 1830000000
+  }
+]

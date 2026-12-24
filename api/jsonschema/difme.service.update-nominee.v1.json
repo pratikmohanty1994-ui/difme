@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.difme.local/difme.service.update-nominee.v1.json",
+  "title": "Change a nominee (ADR-040 C3)",
+  "description": "Names the nominee on one account. The customer confirms each request on the trusted surface, whatever the grant's mode. The nominee's date of birth is not sent; only whether the nominee is a minor.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "account_ref",
+    "nominee_name",
+    "relationship"
+  ],
+  "properties": {
+    "account_ref": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]{1,64}$"
+    },
+    "nominee_name": {
+      "allOf": [
+        {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        {
+          "$ref": "defs.v1.json#/$defs/noAadhaarNumber"
+        }
+      ]
+    },
+    "relationship": {
+      "enum": [
+        "spouse",
+        "child",
+        "parent",
+        "sibling",
+        "other"
+      ]
+    },
+    "nominee_is_minor": {
+      "type": "boolean"
+    }
+  }
+}

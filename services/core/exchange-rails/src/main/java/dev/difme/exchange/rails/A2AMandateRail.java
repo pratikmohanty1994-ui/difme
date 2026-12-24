@@ -17,6 +17,9 @@ import java.util.List;
 public interface A2AMandateRail {
     enum Kind { RECURRING, BLOCK }
 
+    /** Who decides that an instruction runs: the customer each time; identical ones run; whatever fits the policy runs. */
+    enum Mode { AUTHORISED, USER_CONSENTED, AUTONOMOUS }
+
     enum State { ACTIVE, REVOKED, EXPIRED }
 
     enum Outcome { SETTLED, HELD, REFUSED }
@@ -25,7 +28,7 @@ public interface A2AMandateRail {
     record Limits(long perPaymentMinor, long perPeriodMinor, int periodCount, String period, long totalMinor) {}
 
     /** What the customer signed. owner and payee are opaque references, never an account or identity number. */
-    record Terms(String mandateId, Kind kind, String owner, String agent, String payee, String category, String currency,
+    record Terms(String mandateId, Kind kind, Mode mode, String owner, String agent, String payee, String category, String currency,
                  Limits limits, long blockMinor, long notBeforeS, long notAfterS) {}
 
     record Mandate(Terms terms, State state, long settledMinor, long releasedMinor, long remainingMinor, Long lastUsedS, boolean simulated) {}

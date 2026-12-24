@@ -1,0 +1,249 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.difme.local/difme.openfinance.authorization-details.v1.json",
+  "title": "Rich authorization details an agent may ask for (RFC 9396, ADR-040 C1)",
+  "description": "One array, all of one level: account_read alone (a read grant), or payment_initiation and service_initiation (a write grant). A write is never folded into a read grant.",
+  "type": "array",
+  "minItems": 1,
+  "maxItems": 8,
+  "items": {
+    "oneOf": [
+      {
+        "$ref": "#/$defs/account_read"
+      },
+      {
+        "$ref": "#/$defs/payment_initiation"
+      },
+      {
+        "$ref": "#/$defs/service_initiation"
+      }
+    ]
+  },
+  "$defs": {
+    "account_read": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "datatypes"
+      ],
+      "properties": {
+        "type": {
+          "const": "account_read"
+        },
+        "datatypes": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "balances",
+              "transactions"
+            ]
+          }
+        }
+      }
+    },
+    "payment_initiation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "mode",
+        "rail",
+        "payee",
+        "category",
+        "currency",
+        "not_after"
+      ],
+      "properties": {
+        "type": {
+          "const": "payment_initiation"
+        },
+        "mode": {
+          "enum": [
+            "authorised",
+            "user_consented",
+            "autonomous"
+          ],
+          "description": "authorised: the customer confirms every action; user_consented: actions identical to the signed intent run without a prompt; autonomous: actions run within the policy. In every mode a payment that strays from the intent is held for the customer."
+        },
+        "rail": {
+          "enum": [
+            "recurring",
+            "block"
+          ],
+          "description": "variable recurring payments, or one block debited in parts (both simulated)"
+        },
+        "payee": {
+          "allOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9:._@-]{0,127}$"
+            },
+            {
+              "$ref": "defs.v1.json#/$defs/noAadhaarNumber"
+            }
+          ]
+        },
+        "category": {
+          "type": "string",
+          "pattern": "^[a-z0-9_]{1,40}$"
+        },
+        "currency": {
+          "$ref": "defs.v1.json#/$defs/currency"
+        },
+        "per_payment_minor": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "per_period_minor": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "period": {
+          "enum": [
+            "day",
+            "week",
+            "month"
+          ]
+        },
+        "period_count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000
+        },
+        "total_minor": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "block_minor": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "not_after": {
+          "$ref": "defs.v1.json#/$defs/epochSeconds"
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "rail": {
+              "const": "recurring"
+            }
+          },
+          "required": [
+            "per_payment_minor",
+            "per_period_minor",
+            "period",
+            "period_count",
+            "total_minor"
+          ],
+          "not": {
+            "required": [
+              "block_minor"
+            ]
+          }
+        },
+        {
+          "properties": {
+            "rail": {
+              "const": "block"
+            }
+          },
+          "required": [
+            "block_minor"
+          ],
+          "not": {
+            "anyOf": [
+              {
+                "required": [
+                  "per_period_minor"
+                ]
+              },
+              {
+                "required": [
+                  "period"
+                ]
+              },
+              {
+                "required": [
+                  "period_count"
+                ]
+              },
+              {
+                "required": [
+                  "total_minor"
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    "service_initiation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "mode",
+        "verbs"
+      ],
+      "properties": {
+        "type": {
+          "const": "service_initiation"
+        },
+        "mode": {
+          "enum": [
+            "authorised",
+            "user_consented",
+            "autonomous"
+          ],
+          "description": "authorised: the customer confirms every action; user_consented: actions identical to the signed intent run without a prompt; autonomous: actions run within the policy. In every mode a payment that strays from the intent is held for the customer."
+        },
+        "verbs": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "open_deposit",
+              "close_deposit",
+              "update_nominee",
+              "raise_dispute",
+              "stop_cheque",
+              "update_contact"
+            ]
+          }
+        }
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "const": "account_read"
+          }
+        }
+      }
+    },
+    {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "enum": [
+              "payment_initiation",
+              "service_initiation"
+            ]
+          }
+        }
+      }
+    }
+  ]
+}
