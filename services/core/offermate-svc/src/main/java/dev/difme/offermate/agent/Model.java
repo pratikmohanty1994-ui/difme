@@ -28,8 +28,23 @@ public final class Model {
      */
     public record Affiliate(String network, String publisherId, String link, boolean agentOrders) {}
 
-    /** A card offer a store runs with a bank: pct off, at most capMinor, on orders of at least minOrderMinor. */
-    public record Offer(String id, String store, String bank, int pct, long capMinor, long minOrderMinor) {}
+    /**
+     * A card offer a store runs with a bank: pct off, at most capMinor (pct 0: capMinor off flat), on orders of at least
+     * minOrderMinor. {@code untilMs}: its last moment, when stated; {@code source}: where a live one was read
+     * ({@link LiveOffers}), null for the operator's own.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Offer(String id, String store, String bank, int pct, long capMinor, long minOrderMinor, Long untilMs, Source source) {
+        public Offer(String id, String store, String bank, int pct, long capMinor, long minOrderMinor) {
+            this(id, store, bank, pct, capMinor, minOrderMinor, null, null);
+        }
+
+        boolean runs(long now) {
+            return untilMs == null || now <= untilMs;
+        }
+    }
+
+    public record Source(String url, long seenAtMs) {}
 
     /**
      * What a store sells. {@code model}: the same for the same thing at different stores, so prices can be compared;

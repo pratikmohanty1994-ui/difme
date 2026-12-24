@@ -22,7 +22,13 @@ public final class Pricing {
     /** The offer's discount on an order of {@code listMinor}: 0 below its minimum, never above its cap. */
     public static long discount(Offer o, long listMinor) {
         if (listMinor < o.minOrderMinor()) return 0;
+        if (o.pct() == 0) return o.capMinor() < listMinor ? o.capMinor() : 0;
         return Math.min(o.capMinor(), Math.floorDiv(listMinor * o.pct(), 100));
+    }
+
+    /** "10% off, up to ₹1,500" or "₹500 off". */
+    public static String terms(Offer o) {
+        return o.pct() == 0 ? rupees(o.capMinor()) + " off" : o.pct() + "% off, up to " + rupees(o.capMinor());
     }
 
     public static long fee(long discountMinor) {

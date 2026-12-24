@@ -15,6 +15,8 @@ data:
   DB_USER: offermate
   # the store and carrier are simulators in development clusters: a shopper may simulate delivery
   OFFERMATE_DEV_CLUSTER: "true"
+  # http://offer-feed.core-platform.svc:8096 once offer-feed.yaml reads banks; empty: the operator's offers only
+  OFFERMATE_OFFERS_URL: ""
 ---
 apiVersion: apps/v1
 kind: Deployment

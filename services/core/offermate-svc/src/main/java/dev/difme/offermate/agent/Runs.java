@@ -247,7 +247,7 @@ public final class Runs {
         if (u instanceof Found f) {
             d.run.product = f.item();
             long list = f.item().listMinor();
-            Offer best = Pricing.best(x.catalogue().get().offers().stream().filter(o -> o.store().equals(f.item().store())).toList(), list);
+            Offer best = Pricing.best(x.catalogue().offers(f.item().store()), list);
             if (best != null && list - Pricing.discount(best, list) <= w.maxPayMinor()) {
                 RunDoc now = new RunDoc();
                 now.run = new Run();
@@ -337,15 +337,15 @@ public final class Runs {
 
         long list = r.product.listMinor();
         String store = storeName(r.product.store());
-        List<Offer> offers = x.catalogue().get().offers().stream().filter(o -> o.store().equals(r.product.store())).toList();
+        List<Offer> offers = x.catalogue().offers(r.product.store());
         Offer best = Pricing.best(offers, list);
         Route exchange = null;
         if (best == null) {
             step(r, "catalogue", "Checked bank offers", "No bank offer at " + store + " applies at this price.", false, null);
         } else {
             Pricing.Bounds b = Pricing.bounds(best, list);
-            step(r, "catalogue", "Found the best bank offer", best.bank() + " cards: " + best.pct() + "% off, up to " + Pricing.rupees(best.capMinor()) + ".",
-                    b != null, List.of(List.of("Offer", best.bank() + " " + best.pct() + "%"), List.of("Discount", Pricing.rupees(Pricing.discount(best, list)))));
+            step(r, "catalogue", "Found the best bank offer", best.bank() + " cards: " + Pricing.terms(best) + (best.source() == null ? "." : ", from the bank's own offer page."),
+                    b != null, List.of(List.of("Offer", best.bank() + ": " + Pricing.terms(best)), List.of("Discount", Pricing.rupees(Pricing.discount(best, list)))));
             if (b != null)
                 exchange = new Route("exchange", "exchange-" + best.id(), best, b.discountMinor(), b.feeMinor(), b.maxYieldMinor(), b.payAtMostMinor(),
                         b.saveAtLeastMinor(), null);
@@ -431,7 +431,7 @@ public final class Runs {
                         + Pricing.rupees(Pricing.discount(best, list)) + ".", false, null);
             return null;
         }
-        step(r, "agent-psp", "Checked your cards", "Your " + card.bank() + " card ending " + card.last4() + " gets " + pick.offer().pct() + "% off at "
+        step(r, "agent-psp", "Checked your cards", "Your " + card.bank() + " card ending " + card.last4() + " gets " + Pricing.terms(pick.offer()) + ", at "
                 + st.get().name() + ".", true, List.of(List.of("Card", card.bank() + " •••• " + card.last4()), List.of("You pay", Pricing.rupees(pick.payAtMostMinor()))));
         return pick;
     }
@@ -493,7 +493,7 @@ public final class Runs {
         Run r = d.run;
         Optional<Model.Store> st = x.catalogue().store(r.product.store());
         Store.Card card = people.enrolledCards(sub).stream().filter(c -> c.ref().equals(route.card().ref())).findFirst().orElse(null);
-        if (st.isEmpty() || st.get().ucp() == null || card == null || !x.catalogue().get().offers().contains(route.offer())
+        if (st.isEmpty() || st.get().ucp() == null || card == null || x.catalogue().offers(r.product.store()).stream().noneMatch(o -> o.id().equals(route.offer().id()) && o.bank().equals(route.offer().bank()))
                 || Pricing.discount(route.offer(), r.product.listMinor()) != route.discountMinor()) throw Problem.movedOn();
         r.chosen = route.id();
         step(r, "agent", "Chose your own card", "Your agent buys it at " + st.get().name() + " with your " + card.bank() + " card ending " + card.last4()

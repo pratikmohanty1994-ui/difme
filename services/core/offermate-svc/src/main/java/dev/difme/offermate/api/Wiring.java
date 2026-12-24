@@ -5,6 +5,7 @@ import dev.difme.offermate.agent.Catalogue;
 import dev.difme.offermate.agent.Context;
 import dev.difme.offermate.agent.Orders;
 import dev.difme.offermate.agent.Partners;
+import dev.difme.offermate.agent.LiveOffers;
 import dev.difme.offermate.agent.Networks;
 import dev.difme.offermate.agent.People;
 import dev.difme.offermate.agent.Referrals;
@@ -54,6 +55,7 @@ public class Wiring {
     @ConfigProperty(name = "difme.offermate.agent-workload") String agentWorkload;
     @ConfigProperty(name = "difme.offermate.postback-keys") Optional<String> postbackKeys;
     @ConfigProperty(name = "difme.offermate.postback-networks") Optional<String> postbackNetworks;
+    @ConfigProperty(name = "difme.offermate.offers-url") Optional<String> offersUrl;
     @ConfigProperty(name = "difme.offermate.dev-cluster") boolean devCluster;
 
     @Produces
@@ -71,6 +73,19 @@ public class Wiring {
     @DefaultBean
     LongSupplier clock() {
         return System::currentTimeMillis;
+    }
+
+    @Produces
+    @Singleton
+    LiveOffers liveOffers(LongSupplier clock) {
+        return new LiveOffers(clock);
+    }
+
+    @Produces
+    @Singleton
+    @DefaultBean
+    Ports.OfferFeed offerFeed() {
+        return offersUrl.filter(u -> !u.isBlank()).map(Clients::offerFeed).orElse(() -> null);
     }
 
     @Produces
@@ -144,8 +159,8 @@ public class Wiring {
 
     @Produces
     @Singleton
-    Catalogue catalogue(Store store, LongSupplier clock) {
-        return new Catalogue(store, clock);
+    Catalogue catalogue(Store store, LiveOffers live, LongSupplier clock) {
+        return new Catalogue(store, live, clock);
     }
 
     @Produces

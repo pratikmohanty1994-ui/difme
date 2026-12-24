@@ -59,6 +59,11 @@ public final class Ports {
     }
 
     /** spec-compiler's front door (ADR-038): {@code POST /v1/intents}. */
+    /** The banks' live offers (ADR-045); null when no feed is set up. */
+    public interface OfferFeed {
+        JsonNode read();
+    }
+
     public interface FrontDoor {
         JsonNode submit(ObjectNode intent);
     }

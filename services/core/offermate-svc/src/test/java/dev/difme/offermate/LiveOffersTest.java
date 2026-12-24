@@ -1,0 +1,136 @@
+package dev.difme.offermate;
+
+import static io.restassured.RestAssured.given;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import dev.difme.offermate.agent.Catalogue;
+import dev.difme.offermate.agent.LiveOffers;
+import dev.difme.offermate.agent.Model.Offer;
+import dev.difme.offermate.jose.Jose;
+import io.quarkus.test.junit.QuarkusTest;
+import jakarta.inject.Inject;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+/** The banks' published offers lower a price only when they surely apply, and never in the sample catalogue. */
+@QuarkusTest
+class LiveOffersTest {
+    private static final long DAY = 86_400_000;
+
+    @Inject World world;
+    @Inject LiveOffers live;
+    @Inject Catalogue catalogue;
+    private String before;
+
+    @BeforeEach
+    void reset() throws Exception {
+        world.reset();
+        before = given().header("X-Difme-Operator", "ops-1").get("/v1/operator/offermate/catalog").then().statusCode(200).extract().asString();
+    }
+
+    @AfterEach
+    void restore() {
+        live.accept(feed());
+        put(before);
+    }
+
+    private static void put(String catalogue) {
+        given().header("X-Difme-Operator", "ops-1").contentType("application/json").body(catalogue).put("/v1/operator/offermate/catalog").then().statusCode(200);
+    }
+
+    /** The operator's catalogue, with no offers of its own at the store. */
+    private void withoutOffersAt(String store) throws Exception {
+        ObjectNode c = (ObjectNode) Jose.JSON.readTree(before);
+        ArrayNode kept = Jose.JSON.createArrayNode();
+        for (JsonNode o : c.path("offers")) if (!store.equals(o.path("store").asText())) kept.add(o);
+        c.set("offers", kept);
+        put(c.toString());
+    }
+
+    private static ObjectNode feed(ObjectNode... offers) {
+        ObjectNode f = Jose.JSON.createObjectNode();
+        f.putArray("offers").addAll(List.of(offers));
+        return f;
+    }
+
+    private static ObjectNode offer(String bank, int pct, long cap, long min, Consumer<ObjectNode> more) {
+        ObjectNode o = Jose.JSON.createObjectNode().put("id", "x-1").put("store", "flipkart").put("bank", bank).put("pct", pct).put("capMinor", cap).put("minOrderMinor", min)
+                .put("text", "the bank's words");
+        o.putObject("source").put("url", "https://bank.example/offers/1").put("seenAtMs", World.T0);
+        more.accept(o);
+        return o;
+    }
+
+    private static ObjectNode offer(String bank, int pct, long cap, long min) {
+        return offer(bank, pct, cap, min, o -> {});
+    }
+
+    @Test
+    void anOfferCountsOnlyWhenItSurelyApplies() throws Exception {
+        withoutOffersAt("flipkart");
+        assertEquals(2, live.accept(feed(
+                offer("Kotak Bank", 10, 50_000, 400_000), offer("RBL Bank", 0, 15_000, 150_000), offer("Kotak Bank", 10, 50_000, 400_000),
+                offer("A Bank", 10, 50_000, 0, o -> o.put("needs", "Only on selected products")), offer("B Bank", 10, 50_000, 0, o -> o.put("emi", true)),
+                offer("C Bank", 10, 50_000, 0, o -> o.putArray("only").add("Mobiles")), offer("D Bank", 10, 50_000, 0, o -> o.putArray("except").add("Mobiles")),
+                offer("E Bank", 10, 0, 0), offer("F Bank", 95, 50_000, 0), offer("G Bank", 10, 50_000, -1), offer("<b>", 10, 50_000, 0),
+                offer("H Bank", 10, 50_000, 0, o -> o.put("pct", 7.5)), offer("I Bank", 10, 50_000, 0, o -> o.remove("source")),
+                offer("J Bank", 10, 50_000, 0, o -> ((ObjectNode) o.path("source")).put("url", "javascript:alert(1)")))));
+        List<Offer> at = catalogue.offers("flipkart");
+        assertEquals(List.of("Kotak Bank", "RBL Bank"), at.stream().map(Offer::bank).toList());
+        assertTrue(catalogue.offers("amazon").stream().allMatch(o -> o.source() == null));
+
+        String id = at.get(0).id();
+        live.accept(feed(offer("Z Bank", 5, 10_000, 0), offer("Kotak Bank", 10, 50_000, 400_000, o -> o.put("id", "x-9"))));
+        assertTrue(catalogue.offers("flipkart").stream().anyMatch(o -> o.id().equals(id)), "the same terms stay the same offer");
+        assertThrows(IllegalArgumentException.class, () -> live.accept(Jose.JSON.readTree("{\"error\":1}")));
+        assertEquals(2, catalogue.offers("flipkart").size(), "a broken feed changes nothing");
+    }
+
+    @Test
+    void offersEndOnTheirDateAndWhenTheFeedStops() throws Exception {
+        withoutOffersAt("flipkart");
+        live.accept(feed(offer("Kotak Bank", 10, 50_000, 0, o -> o.put("untilMs", World.T0 + DAY)), offer("RBL Bank", 10, 50_000, 0)));
+        assertEquals(2, catalogue.offers("flipkart").size());
+        world.now.set(World.T0 + DAY + 1);
+        assertEquals(List.of("RBL Bank"), catalogue.offers("flipkart").stream().map(Offer::bank).toList());
+        world.now.set(World.T0 + 3 * DAY);
+        assertTrue(catalogue.offers("flipkart").isEmpty());
+    }
+
+    @Test
+    void theOperatorsOwnWordOnABankAtAStoreWins() throws Exception {
+        put(before);
+        List<Offer> own = catalogue.offers("flipkart");
+        String bank = own.get(0).bank();
+        live.accept(feed(offer(bank, 90, 90_000_000, 0), offer("Kotak Bank", 1, 1_000, 0)));
+        assertEquals(own.size() + 1, catalogue.offers("flipkart").size());
+        assertTrue(catalogue.offers("flipkart").containsAll(own));
+        String operator = given().header("X-Difme-Operator", "ops-1").get("/v1/operator/offermate/catalog").asString();
+        assertTrue(!operator.contains("live-"), "the operator's document stays the operator's");
+    }
+
+    @Test
+    void theAgentBuysWithABanksOwnOffer() throws Exception {
+        withoutOffersAt("flipkart");
+        live.accept(feed(offer("Kotak Bank", 0, 400_000, 500_000)));
+        Shopper s = new Shopper();
+        s.allowance(10_000_000, 20_000_000);
+        assertTrue(s.json(s.get("/catalog"), 200).path("offers").findValuesAsText("url").contains("https://bank.example/offers/1"), "the app shows where it is from");
+        JsonNode run = s.json(s.post("/runs", Map.of("productId", "p1")), 201);
+        assertEquals("CHOOSE", run.path("state").asText(), run.toString());
+        JsonNode route = run.path("routes").path(0);
+        assertEquals("Kotak Bank", route.path("offer").path("bank").asText());
+        assertEquals(400_000, route.path("discountMinor").asLong(), 1_000);
+        assertTrue(run.toString().contains("₹4,000 off, from the bank's own offer page"), run.toString());
+        s.json(s.post("/runs/" + run.path("id").asText() + "/choice", Map.of("routeId", route.path("id").asText())), 200);
+    }
+}

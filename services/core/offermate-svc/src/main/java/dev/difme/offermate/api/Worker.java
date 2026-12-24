@@ -1,8 +1,10 @@
 package dev.difme.offermate.api;
 
 import dev.difme.offermate.agent.Context;
+import dev.difme.offermate.agent.LiveOffers;
 import dev.difme.offermate.agent.Orders;
 import dev.difme.offermate.agent.Runs;
+import dev.difme.offermate.ports.Ports;
 import dev.difme.offermate.store.Store;
 import io.quarkus.runtime.ShutdownEvent;
 import io.quarkus.runtime.StartupEvent;
@@ -27,6 +29,8 @@ public class Worker {
     @Inject Context x;
     @Inject Orders orders;
     @Inject Runs runs;
+    @Inject Ports.OfferFeed feed;
+    @Inject LiveOffers live;
     private final ExecutorService now = Executors.newVirtualThreadPerTaskExecutor();
 
     void start(@Observes StartupEvent e) {
@@ -47,6 +51,17 @@ public class Worker {
             }
         }
         for (String id : x.store().dueOrders(x.now(), BATCH)) carry(id);
+    }
+
+    /** The banks' live offers; when the feed can't be read, those known stay until they end or are too old. */
+    @Scheduled(every = "${difme.offermate.offers-every:30m}", concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
+    void offers() {
+        try {
+            var read = feed.read();
+            if (read != null) LOG.infof("live bank offers: %d count", live.accept(read));
+        } catch (RuntimeException e) {
+            LOG.warnf("live bank offers not read: %s", e.getMessage());
+        }
     }
 
     private void carry(String id) {

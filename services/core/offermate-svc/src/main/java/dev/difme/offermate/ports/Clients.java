@@ -90,6 +90,11 @@ public final class Clients {
     /** Buying runs the partners' failover (each a card authorisation): the exchange may take this long to answer. */
     private static final Duration EXECUTE = Duration.ofSeconds(90);
 
+    public static Ports.OfferFeed offerFeed(String base) {
+        Service s = new Service(base, "offer feed");
+        return () -> s.call("GET", "/v1/offers", null, null, FAST, 200);
+    }
+
     public static Ports.FrontDoor frontDoor(String base) {
         Service s = new Service(base, "front door");
         return intent -> s.call("POST", "/v1/intents", intent, null, FAST, 200);

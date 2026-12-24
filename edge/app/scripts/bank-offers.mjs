@@ -8,13 +8,10 @@ import { createServer } from "vite";
 const root = fileURLToPath(new URL("..", import.meta.url));
 const vite = await createServer({ root, configFile: false, appType: "custom", logLevel: "error", server: { middlewareMode: true, hmr: false, ws: false } });
 try {
-  const { collect } = await vite.ssrLoadModule("/src/offermate/offers.ts");
+  const { collect, SOURCES } = await vite.ssrLoadModule("/src/offermate/offers.ts");
+  const { politeReader } = await vite.ssrLoadModule("/src/offermate/robots.ts");
   const { STORES } = await vite.ssrLoadModule("/src/offermate/stores.ts");
-  const read = async (url) => {
-    const r = await fetch(url, { headers: { "User-Agent": "OfferMate/build (reads public offer pages once)", Accept: "text/html" }, signal: AbortSignal.timeout(30_000) });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    return r.text();
-  };
+  const read = politeReader(SOURCES.map((s) => new URL(s.url).hostname), "OfferMate/build (reads public offer pages once)");
   const feed = await collect(read, STORES, null);
   for (const s of feed.sources) console.log(`${s.bank}: ${s.error ?? `${s.offers} offers`}`);
   await mkdir(new URL("../src/offermate/generated/", import.meta.url), { recursive: true });

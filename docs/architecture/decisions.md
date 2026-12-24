@@ -3121,6 +3121,11 @@ in the demo. Where these differ from the decisions above, these apply.
    other stores, matched by GTIN with a right check digit, by brand and model number, or because the shopper says so.
    Another size or model is never matched by its name alone.
 10. **Made-up and live data never mix.** A product marked "Example" uses example offers only; a real one uses live offers only.
+11. **The same reader serves the backend** (`offer-feed`): one small service reads the banks' offer pages (decision 7, not the
+    stores') once a day and `offermate-svc` fetches the result, so nothing new may call `offermate-svc` and no shopper's data
+    reaches the feed. The agent counts only offers without any condition; the operator's own word on a bank at a store wins
+    over the bank's page; an offer ends on its date, and three days after it was last read. Never with the sample catalogue.
+    Off by default: the operator checks the banks' terms, names the banks (`OFFER_BANKS`) and sets `OFFERMATE_OFFERS_URL`.
 
 **Why not scrape stores from a server.** Large stores forbid it in their terms and block it. Courts have looked at who is
 accessing the store: public reports on a 2026 US case say an appeals court lifted an order against a shopping agent
@@ -3135,8 +3140,8 @@ APK runs all of it without a server.
 **Open.** Coupons are applied in the demo only: a real purchase needs the code at the store's checkout (UCP's discount
 extension) or with the partner's agent, and the exchange has to carry it. Feeds from real stores need the operator's
 affiliate accounts. A product is compared only with stores
-where the shopper has opened it. Delivery charges are not compared. Live bank offers do not reach `offermate-svc` yet; it
-uses the operator's catalogue. Several large banks' offer pages could not be read and are missing; the store's own page
+where the shopper has opened it. Delivery charges are not compared. The backend knows no categories or selected
+products, so few live offers count there (3 of the 21 read on 2026-12-24). The feed has not run on a cluster yet. Several large banks' offer pages could not be read and are missing; the store's own page
 often shows their offers. A bank can change its page, and then its offers drop out rather than being guessed. Store terms differ, so the operator should review
 `DIFME_OFFERMATE_STORES` and `DIFME_OFFERMATE_BANKS` with a lawyer; an empty value turns reading off.
 

@@ -26,6 +26,7 @@ jobs:
       backoffice: ${{ steps.d.outputs.backoffice }}
       pwa: ${{ steps.d.outputs.pwa }}
       offermateweb: ${{ steps.d.outputs.offermateweb }}
+      offerfeed: ${{ steps.d.outputs.offerfeed }}
       flink: ${{ steps.d.outputs.flink }}
       dbt: ${{ steps.d.outputs.dbt }}
       formio: ${{ steps.d.outputs.formio }}
@@ -158,6 +159,18 @@ jobs:
     with:
       name: difme-offermate-web
       dockerfile: deploy/images/offermate-web/Dockerfile
+
+  offer-feed:
+    needs: changes
+    if: needs.changes.outputs.offerfeed == 'true'
+    # ADR-045: the banks' public offers for offermate-svc. The smoke reads no bank: it starts and serves an empty feed.
+    uses: ./.github/workflows/_image.yml
+    with:
+      name: difme-offer-feed
+      dockerfile: deploy/images/offer-feed/Dockerfile
+      smoke: |
+        docker run -d --name feed -p 18096:8096 "$IMAGE:scan" && sleep 3
+        curl -fsS localhost:18096/v1/offers | grep -q '"offers":\[\]' || { docker logs feed; exit 1; }
 
   ph-ee:
     needs: changes

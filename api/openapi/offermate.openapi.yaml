@@ -733,9 +733,15 @@ components:
         id: { type: string }
         store: { type: string }
         bank: { type: string }
-        pct: { type: integer, minimum: 1, maximum: 90 }
+        pct: { type: integer, minimum: 0, maximum: 90, description: "0: capMinor comes off flat" }
         capMinor: { $ref: "#/components/schemas/Minor" }
         minOrderMinor: { $ref: "#/components/schemas/Minor" }
+        untilMs: { type: integer, format: int64, description: Its last moment, when stated }
+        source:
+          type: object
+          description: Where a bank's live offer was read (ADR-045); never in the operator's own catalogue
+          required: [url, seenAtMs]
+          properties: { url: { type: string }, seenAtMs: { type: integer, format: int64 } }
     Product:
       type: object
       required: [id, name, category, store, listMinor, kind]

@@ -1,4 +1,4 @@
 # OfferMate (ADR-042): offermate-svc, its own security module hsm-offermate and the web build. The edge routes and the
 # sign-in clients are in ingress-system/gateway-config (offermate.yaml) and security/keycloak (offermate-realm.json).
 namespace: core-platform
-resources: [offermate.yaml]
+resources: [offermate.yaml, offer-feed.yaml]

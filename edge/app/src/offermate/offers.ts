@@ -195,9 +195,9 @@ export const SOURCES: Source[] = [
 export const BANKS = SOURCES.map((s) => s.bank);
 
 /** Reads every bank's page. One that can't be read keeps what it gave last time, until those offers end. */
-export async function collect(read: Read, stores: Store[], last: Feed | null, now = Date.now()): Promise<Feed> {
+export async function collect(read: Read, stores: Store[], last: Feed | null, now = Date.now(), sources = SOURCES): Promise<Feed> {
   const feed: Feed = { atMs: now, offers: [], sources: [] };
-  await Promise.all(SOURCES.map(async (s) => {
+  await Promise.all(sources.map(async (s) => {
     const page = (path: string) => read(new URL(path, s.url).toString());
     let error: string | undefined, found: Offer[];
     try {

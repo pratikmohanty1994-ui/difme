@@ -36,11 +36,11 @@ public final class Catalogue {
     /** The highest price the agent takes (₹10,00,000), as the exchange's sample merchants do. */
     public static final long MAX_LIST_MINOR = 100_000_000L;
 
-    private static final Pattern STORE_ID = Pattern.compile("^[a-z0-9-]{2,24}$");
+    static final Pattern STORE_ID = Pattern.compile("^[a-z0-9-]{2,24}$");
     private static final Pattern HOST = Pattern.compile("^(?=.{3,63}$)[a-z0-9-]+(\\.[a-z0-9-]+)+$");
     private static final Pattern ID = Pattern.compile("^[A-Za-z0-9-]{1,24}$");
     private static final Pattern BIN = Pattern.compile("^[0-9]{6}$");
-    private static final Pattern WORDS = Pattern.compile("^[\\p{L}\\p{N} .,&'()/+-]{2,80}$");
+    static final Pattern WORDS = Pattern.compile("^[\\p{L}\\p{N} .,&'()/+-]{2,80}$");
     /** Other kinds of purchase, in the order they are checked (the first that matches names it). */
     private static final List<Map.Entry<Pattern, String>> OTHER_PACKS = List.of(
             Map.entry(Pattern.compile("\\b(flights?|hotels?|trains?|bus|travel|trip)\\b", Pattern.CASE_INSENSITIVE), "Travel bookings"),
@@ -50,12 +50,14 @@ public final class Catalogue {
             Map.entry(Pattern.compile("\\b(bills?|recharge|electricity)\\b", Pattern.CASE_INSENSITIVE), "Bills and recharges"));
 
     private final dev.difme.offermate.store.Store store;
+    private final LiveOffers live;
     private final LongSupplier clock;
     private volatile Catalog cached;
     private volatile long cachedAt;
 
-    public Catalogue(dev.difme.offermate.store.Store store, LongSupplier clock) {
+    public Catalogue(dev.difme.offermate.store.Store store, LiveOffers live, LongSupplier clock) {
         this.store = store;
+        this.live = live;
         this.clock = clock;
         store.putCatalogue(write(sample()), true, clock.getAsLong());
     }
@@ -111,7 +113,8 @@ public final class Catalogue {
             if (o == null || o.id() == null || !ID.matcher(o.id()).matches() || !offers.add(o.id())) { p.add("offer id: letters, digits and -, unique"); continue; }
             if (!stores.contains(o.store())) p.add("offer " + o.id() + ": unknown store");
             if (o.bank() == null || !WORDS.matcher(o.bank()).matches()) p.add("offer " + o.id() + ": a bank name");
-            if (o.pct() < 1 || o.pct() > 90) p.add("offer " + o.id() + ": pct 1 to 90");
+            if (o.pct() < 0 || o.pct() > 90) p.add("offer " + o.id() + ": pct 1 to 90, or 0 for a flat amount");
+            if (o.source() != null) p.add("offer " + o.id() + ": source is for offers read from the banks");
             if (o.capMinor() < 100 || o.capMinor() > MAX_LIST_MINOR) p.add("offer " + o.id() + ": capMinor ₹1 to ₹10,00,000");
             if (o.minOrderMinor() < 0 || o.minOrderMinor() > MAX_LIST_MINOR) p.add("offer " + o.id() + ": minOrderMinor up to ₹10,00,000");
         }
@@ -144,6 +147,21 @@ public final class Catalogue {
         } catch (URISyntaxException e) {
             return false;
         }
+    }
+
+    /**
+     * The card offers that count at a store now: the operator's, and the banks' live ones for banks the operator says
+     * nothing about there (the operator knows its stores better than a page does). Live offers never mix with the sample.
+     */
+    public List<Offer> offers(String store) {
+        Catalog c = get();
+        long now = clock.getAsLong();
+        List<Offer> out = new ArrayList<>(c.offers().stream().filter(o -> o.store().equals(store) && o.runs(now)).toList());
+        if (c.sample()) return out;
+        Set<String> named = new HashSet<>();
+        for (Offer o : c.offers()) if (o.store().equals(store)) named.add(o.bank());
+        for (Offer o : live.at(store)) if (!named.contains(o.bank())) out.add(o);
+        return out;
     }
 
     /** The store, if the catalogue has it. */
@@ -193,7 +211,9 @@ public final class Catalogue {
 
     /** What a shopper sees: {@code earns} says the store may pay OfferMate, without the terms. */
     public com.fasterxml.jackson.databind.JsonNode shoppers() {
-        com.fasterxml.jackson.databind.node.ObjectNode c = Jose.JSON.valueToTree(get());
+        Catalog all = get();
+        com.fasterxml.jackson.databind.node.ObjectNode c = Jose.JSON.valueToTree(all);
+        c.set("offers", Jose.JSON.valueToTree(all.stores().stream().flatMap(s -> offers(s.id()).stream()).toList()));
         for (var s : c.path("stores")) if (((com.fasterxml.jackson.databind.node.ObjectNode) s).remove("affiliate") != null)
             ((com.fasterxml.jackson.databind.node.ObjectNode) s).put("earns", true);
         return c;
@@ -233,7 +253,7 @@ public final class Catalogue {
     private Product cheapest(String model) {
         Catalog c = get();
         java.util.function.ToLongFunction<Product> after = p -> {
-            Offer o = Pricing.best(c.offers().stream().filter(x -> x.store().equals(p.store())).toList(), p.listMinor());
+            Offer o = Pricing.best(offers(p.store()), p.listMinor());
             return p.listMinor() - (o == null ? 0 : Pricing.discount(o, p.listMinor()));
         };
         return c.products().stream().filter(p -> model.equals(p.model())).min(java.util.Comparator.comparingLong(after)).orElseThrow();

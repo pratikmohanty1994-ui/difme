@@ -1,0 +1,56 @@
+# The offer feed (ADR-045): once a day it reads the public offer pages of the banks in OFFER_BANKS, as their robots.txt
+# allows, and serves them to offermate-svc. Off until the operator has checked the banks' terms: then name the banks,
+# set replicas to 1 and offermate-svc's OFFERMATE_OFFERS_URL. It holds no key and learns nothing about shoppers.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: offer-feed }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: offer-feed, labels: { app: offer-feed } }
+spec:
+  replicas: 0
+  selector: { matchLabels: { app: offer-feed } }
+  template:
+    metadata: { labels: { app: offer-feed, difme/team: exchange, business.metric: exchange-matching } }
+    spec:
+      serviceAccountName: offer-feed
+      securityContext: { runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: offer-feed
+          image: ghcr.io/pratikmohanty1994-ui/difme-offer-feed:0.1.0
+          env:
+            - { name: OFFER_BANKS, value: "" }   # of: SBI Card, Axis Bank, Kotak Bank, RBL Bank, HSBC
+          ports: [{ name: http, containerPort: 8096 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8096 }, periodSeconds: 10 }
+          livenessProbe: { httpGet: { path: /healthz, port: 8096 }, periodSeconds: 30 }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 5m, memory: 64Mi }, limits: { memory: 160Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: offer-feed }
+spec:
+  selector: { app: offer-feed }
+  ports: [{ name: http, port: 8096 }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: offer-feed-callers }
+spec:
+  selector: { matchLabels: { app: offer-feed } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/core-platform/sa/offermate-svc"] } }]
+      to: [{ operation: { ports: ["8096"] } }]
+---
+# The mesh lets workloads reach only declared hosts (REGISTRY_ONLY): the banks' public sites.
+apiVersion: networking.istio.io/v1
+kind: ServiceEntry
+metadata: { name: bank-offer-pages }
+spec:
+  hosts: [www.sbicard.com, www.axis.bank.in, www.kotak.bank.in, www.rbl.bank.in, www.hsbc.bank.in]
+  location: MESH_EXTERNAL
+  ports: [{ number: 443, name: https, protocol: TLS }]
+  resolution: DNS
