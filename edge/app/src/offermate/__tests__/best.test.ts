@@ -1,7 +1,7 @@
 // The comparison finds the cheapest combination each store allows, among the products that meet the conditions; the
 // page reader takes only a page's own product data.
 import { describe, expect, it } from "vitest";
-import { bestWay, compare, trusted } from "../best";
+import { bestWay, compare, landed, trusted } from "../best";
 import { productIn } from "../page";
 import type { Catalog, Coupon, Offer, Product } from "../model";
 
@@ -65,6 +65,15 @@ describe("the best way to buy", () => {
   });
 });
 
+describe("delivery", () => {
+  it("decides which store is cheapest and counts towards the most the shopper would pay", () => {
+    const c = catalog({ products: [product("near", "a", 1_000, { model: "k", deliveryMinor: 99_00 }), product("free", "b", 1_050, { model: "k", deliveryMinor: 0 })] });
+    const [g] = compare(c, []);
+    expect([g.best.product.id, g.best.payMinor, landed(g.best), landed(g.others[0])]).toEqual(["free", 1_050_00, 1_050_00, 1_099_00]);
+    expect(compare(c, [], { maxPayMinor: 1_060_00 })[0].others).toEqual([]);
+  });
+});
+
 describe("a store's page", () => {
   const page = (...data: unknown[]) => `<html>${data.map((d) => `<script type="application/ld+json">${typeof d === "string" ? d : JSON.stringify(d)}</script>`).join("")}</html>`;
   const item = { "@type": "Product", name: "Kettle &amp; lid", offers: { "@type": "Offer", price: "2,499.50", priceCurrency: "INR" }, aggregateRating: { ratingValue: "4.36", ratingCount: "1,204" } };
@@ -72,6 +81,17 @@ describe("a store's page", () => {
   it("gives the name, price and rating it publishes", () => {
     expect(productIn(page("{broken", { "@context": "https://schema.org", "@graph": [{ "@type": "WebPage" }, item] }))).toEqual({ name: "Kettle & lid", listMinor: 2_499_50, rating: 4.4, ratings: 1204 });
     expect(productIn(page([{ ...item, "@type": ["Product", "Thing"], aggregateRating: { ratingValue: 8, bestRating: 10, reviewCount: 5 }, offers: { "@type": "AggregateOffer", lowPrice: 100, priceCurrency: "INR" } }]))).toMatchObject({ listMinor: 100_00, rating: 4, ratings: 5 });
+  });
+
+  it("gives what delivery in India costs, at the most, or nothing when it isn't sure", () => {
+    const ship = (value: unknown, country?: string, currency = "INR") => ({ "@type": "OfferShippingDetails", shippingRate: { "@type": "MonetaryAmount", value, currency },
+      ...(country && { shippingDestination: { "@type": "DefinedRegion", addressCountry: country } }) });
+    const of = (shippingDetails: unknown) => productIn(page({ ...item, offers: { ...item.offers, shippingDetails } }))?.deliveryMinor;
+    expect(of(ship("0"))).toBe(0);
+    expect(of([ship(40, "IN"), ship(99.5, "IN"), ship(2_000, "US")])).toBe(99_50);
+    for (const unsure of [undefined, [], ship(5, "US"), ship(5, "IN", "USD"), ship("varies"), [ship(0), ship(-1)], "free"]) expect(of(unsure)).toBeUndefined();
+    // two sellers: the one that is cheaper at the door
+    expect(productIn(page({ ...item, offers: [{ price: 100, shippingDetails: ship(60) }, { price: 120, shippingDetails: ship(0) }] }))).toMatchObject({ listMinor: 120_00, deliveryMinor: 0 });
   });
 
   it("gives nothing it can't be sure of", () => {

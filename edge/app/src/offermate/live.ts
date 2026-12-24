@@ -20,6 +20,7 @@ export interface Tracked {
   group?: string;
   rating?: number;
   ratings?: number;
+  deliveryMinor?: number;
   offers: Offer[];
 }
 export interface PageSeen {
@@ -30,6 +31,7 @@ export interface PageSeen {
   code?: string;
   rating?: number;
   ratings?: number;
+  deliveryMinor?: number;
 }
 
 const FEED = "offermate.offers", SEEN = "offermate.products", EMI = "offermate.emi";
@@ -97,7 +99,7 @@ export function track(p: PageSeen, store: StoreId, now = Date.now()): Tracked {
   const prices = old?.prices ?? [], last = prices[prices.length - 1];
   const read = pageOffers(p.offers, store, url, now);
   const t: Tracked = {
-    ...old, id: old?.id ?? `seen-${now.toString(36)}-${live.tracked.length}`, store, url, name: p.title, seenAtMs: now,
+    ...old, id: old?.id ?? `seen-${now.toString(36)}-${live.tracked.length}`, store, url, name: p.title, seenAtMs: now, deliveryMinor: p.deliveryMinor,
     prices: last?.minor === p.listMinor ? prices : [...prices, { atMs: now, minor: p.listMinor }].slice(-MAX_PRICES),
     offers: read.length || p.offers !== undefined ? read : old?.offers ?? [],
     ...(p.code && { code: p.code }), ...(p.rating && p.ratings && { rating: p.rating, ratings: p.ratings }),
@@ -162,6 +164,7 @@ export function trackedProducts(): Product[] {
   return plain(live.tracked).map((t) => ({
     id: t.id, name: t.name, store: t.store, listMinor: priceOf(t), url: t.url, ...kindOf(t.name), model: t.group ?? byCode.get(t.code) ?? modelOf(t),
     ...(t.rating && { rating: t.rating, ratings: t.ratings }),
+    ...(t.deliveryMinor !== undefined && { deliveryMinor: t.deliveryMinor }),
   }));
 }
 

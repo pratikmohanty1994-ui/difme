@@ -10,7 +10,7 @@ import {
   type PartnerNotice,
 } from "./model";
 import { bestOffer, discount, exchangeBounds, rupees, splitOf } from "./money";
-import { bestWay, offersFor } from "./best";
+import { bestWay, landed, offersFor } from "./best";
 import { decide } from "./rules";
 import { DAY_MS, istDay, nextIstDay } from "./dates";
 import { parseLink } from "./links";
@@ -248,7 +248,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     if (!best) return { none: "I couldn't find that in the catalogue. Paste the product's link from the store, with the price you see." };
     if (best.model) {
       const c = catalog(), same = c.products.filter((p) => p.model === best!.model).map((p) => bestWay(p, c, cards.map((x) => x.bank)));
-      best = same.reduce((x, y) => (y.payMinor < x.payMinor ? y : x)).product;
+      best = same.reduce((x, y) => (landed(y) < landed(x) ? y : x)).product;
     }
     return { product: { name: best.name, store: best.store, kind: best.kind, listMinor: best.listMinor, ...(best.url && { url: best.url }), ...(best.example && { example: true }) }, category: best.category };
   }

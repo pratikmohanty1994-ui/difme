@@ -72,6 +72,8 @@ export interface Product {
   /** Out of 5, and how many people gave one. */
   rating?: number;
   ratings?: number;
+  /** What the store charges to deliver it, on top; 0 is free, undefined when its page doesn't say. */
+  deliveryMinor?: number;
   /** The store's page of it, for a product the shopper opened there. */
   url?: string;
   /** The demo's: its price is made up, and only the example offers apply. */

@@ -167,7 +167,7 @@ function seenWay(p: PageSeen) {
   const c = catalog.value, l = c && parseLink(p.url, c.stores);
   if (!c || !l) return null;
   const url = pageKey(p.url), offers = [...c.offers.filter((o) => o.page !== url), ...pageOffers(p.offers, l.store, url)];
-  return bestWay({ id: "", name: p.title, store: l.store, listMinor: p.listMinor, url, ...kindOf(p.title) }, { ...c, offers }, banks.value);
+  return bestWay({ id: "", name: p.title, store: l.store, listMinor: p.listMinor, url, deliveryMinor: p.deliveryMinor, ...kindOf(p.title) }, { ...c, offers }, banks.value);
 }
 /** The budget comes first: it is what lets the agents buy. */
 function onboarded() {

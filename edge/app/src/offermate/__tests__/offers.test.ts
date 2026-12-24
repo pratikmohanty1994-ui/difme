@@ -83,6 +83,7 @@ describe("a store's own page", () => {
   });
   it("takes a product from the shell only when it is believable", () => {
     expect(seenProduct({ step: "product", title: "A  phone", price: 19999, url, offers: ["x", 1], rating: 4.26, ratings: 1200 })).toMatchObject({ title: "A phone", listMinor: r(19999), offers: ["x"], rating: 4.3 });
+    expect(seenProduct({ step: "product", title: "A phone", price: 19999, url, delivery: { shippingRate: { value: 49, currency: "INR" } } })).toMatchObject({ deliveryMinor: r(49) });
     for (const bad of [{ step: "cart" }, { step: "product", title: "A", price: 0, url }, { step: "product", title: "A", price: 5, url: "http://x" }, null]) expect(seenProduct(bad)).toBeNull();
   });
   it("trusts a GTIN with a right check digit, else brand and model number", () => {

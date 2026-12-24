@@ -3,8 +3,8 @@
 // stores; then either the agents buy it, or the shopper buys it at the store.
 import { computed, onMounted, ref } from "vue";
 import { ChevronLeft, ExternalLink, Sparkles, Star, Tag } from "@lucide/vue";
-import { bestWay, toCheck, type Best } from "../best";
-import { alone, visit } from "../buying";
+import { bestWay, landed, toCheck, type Best } from "../best";
+import { alone, visit, delivery } from "../buying";
 import { ago, useAction, useApp } from "../context";
 import { day } from "../dates";
 import { forget, history, join, live, maybeSame, payByEmi } from "../live";
@@ -29,14 +29,14 @@ const banks = computed(() => cards.value.map((c) => c.bank));
 const ways = computed<Best[]>(() => {
   const c = app.catalog.value, p = c?.products.find((x) => x.id === props.id);
   if (!c || !p) return [];
-  return c.products.filter((x) => x.id === p.id || (p.model && x.model === p.model)).map((x) => bestWay(x, c, banks.value)).sort((x, y) => x.payMinor - y.payMinor);
+  return c.products.filter((x) => x.id === p.id || (p.model && x.model === p.model)).map((x) => bestWay(x, c, banks.value)).sort((x, y) => landed(x) - landed(y));
 });
 const way = computed(() => ways.value.find((w) => w.product.id === picked.value) ?? ways.value[0]);
 const offMinor = computed(() => (way.value ? way.value.product.listMinor - way.value.couponMinor - way.value.payMinor : 0));
 const why = computed(() => {
   const [first, second] = ways.value;
   if (!first || way.value !== first) return "";
-  return second ? `Cheapest of ${ways.value.length} stores: ${rupees(second.payMinor - first.payMinor)} less than ${storeName(second.product.store)}, with every discount counted.`
+  return second ? `Cheapest of ${ways.value.length} stores: ${rupees(landed(second) - landed(first))} less than ${storeName(second.product.store)}, with every discount${ways.value.some((w) => w.product.deliveryMinor) ? " and delivery" : ""} counted.`
     : first.payMinor < first.product.listMinor ? "The cheapest way we found, with every discount that surely applies."
       : "No offer surely applies to this product today. Open it at the store and your agents also read the offers on its page.";
 });
@@ -88,6 +88,7 @@ const store = computed(() => app.catalog.value?.stores.find((s) => s.id === way.
         <div v-if="way.offer" class="om-kv"><span class="u-min0"><span class="om-row gap-8"><Sparkles :size="16" class="u-brand" />{{ way.offer.bank }} offer</span>
           <span class="om-small om-muted">{{ offerLine(way.offer) }}. {{ way.how === "own" ? "On your own card." : "On a buying partner's card, after their earning and our fee." }}</span></span><span class="good">−{{ rupees(offMinor) }}</span></div>
         <div class="om-kv total"><span>{{ way.how === "partner" ? "You pay at most" : "You pay" }}</span><span>{{ rupees(way.payMinor) }}</span></div>
+        <div v-if="!way.product.example" class="om-kv om-small"><span>Delivery</span><span>{{ way.product.deliveryMinor === undefined ? "The store's page doesn't say" : way.product.deliveryMinor ? `${rupees(way.product.deliveryMinor)} more, to the store` : "Free" }}</span></div>
       </div>
       <p v-if="way.offer?.code" class="om-hint mt-8 mb-0">{{ way.how === "own" ? "Use" : "The buying partner uses" }} code <b class="om-mono">{{ way.offer.code }}</b> at the store.</p>
       <p v-if="why" class="om-why"><Sparkles :size="15" />{{ why }}</p>
@@ -105,7 +106,7 @@ const store = computed(() => app.catalog.value?.stores.find((s) => s.id === way.
       <div class="om-stack" role="radiogroup" aria-label="Store">
         <button v-for="w in ways" :key="w.product.id" type="button" class="om-option" role="radio" :aria-checked="w === way" @click="picked = w.product.id">
           <StoreMark :store="w.product.store" />
-          <span class="u-grow u-min0"><b>{{ storeName(w.product.store) }}</b><br /><span class="om-small om-muted">{{ w.product.rating ? `Rated ${w.product.rating}` : "Not rated" }}{{ w.coupon ? ` · coupon ${w.coupon.code}` : "" }}</span></span>
+          <span class="u-grow u-min0"><b>{{ storeName(w.product.store) }}</b><br /><span class="om-small om-muted">{{ w.product.rating ? `Rated ${w.product.rating}` : "Not rated" }}{{ w.coupon ? ` · coupon ${w.coupon.code}` : "" }}{{ delivery(w) ? ` · ${delivery(w)}` : "" }}</span></span>
           <b class="om-num">{{ rupees(w.payMinor) }}</b>
         </button>
       </div>

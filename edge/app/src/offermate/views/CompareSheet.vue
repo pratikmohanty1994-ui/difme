@@ -4,7 +4,7 @@
 import { computed, onMounted, ref } from "vue";
 import { Star, Tag } from "@lucide/vue";
 import { compare, type Best } from "../best";
-import { alone as aloneAt, parts, visit } from "../buying";
+import { alone as aloneAt, parts, visit, delivery } from "../buying";
 import { useAction, useApp } from "../context";
 import type { CardRef } from "../model";
 import { parseRupees, rupees } from "../money";
@@ -84,13 +84,13 @@ function details(b: Best) {
             <div class="om-row gap-6 om-small om-muted mt-2 u-wrap"><StoreMark :store="g.best.product.store" class="xs" />{{ storeName(g.best.product.store) }}
               <template v-if="g.best.product.rating"><Star :size="13" class="u-none" />{{ g.best.product.rating }} from {{ people(g.best.product.ratings ?? 0) }}</template></div>
           </div>
-          <div class="u-right"><b class="om-num">{{ rupees(g.best.payMinor) }}</b><br /><span v-if="g.best.saveMinor" class="om-small om-muted om-num"><s>{{ rupees(g.best.product.listMinor) }}</s></span></div>
+          <div class="u-right"><b class="om-num">{{ rupees(g.best.payMinor) }}</b><br /><span v-if="g.best.saveMinor" class="om-small om-muted om-num"><s>{{ rupees(g.best.product.listMinor) }}</s></span><span v-if="delivery(g.best)" class="om-small om-muted"><br />{{ delivery(g.best) }}</span></div>
         </div>
         <div v-for="t in parts(g.best)" :key="t" class="om-row gap-6 om-small mt-8"><Tag :size="14" class="u-brand" />{{ t }}</div>
         <p v-if="g.best.product.rating && (g.best.product.ratings ?? 0) < 50" class="om-hint mt-8 mb-0">Very few people rated this, so the rating says little.</p>
         <p v-if="g.best.how === 'none' && g.best.coupon" class="om-hint mt-8 mb-0">Buying it yourself with this code is cheapest. {{ storeName(g.best.product.store) }} doesn't take it together with a bank offer.</p>
         <div v-if="open === g.key" class="om-list mt-8">
-          <div v-for="o in g.others" :key="o.product.id" class="om-kv om-small"><span>{{ storeName(o.product.store) }}<template v-if="parts(o).length"> · {{ parts(o).join(", ") }}</template></span><span>{{ rupees(o.payMinor) }}</span></div>
+          <div v-for="o in g.others" :key="o.product.id" class="om-kv om-small"><span>{{ storeName(o.product.store) }}<template v-if="parts(o).length"> · {{ parts(o).join(", ") }}</template></span><span>{{ rupees(o.payMinor) }} {{ delivery(o) }}</span></div>
         </div>
         <div class="om-row gap-8 mt-14 u-wrap">
           <button type="button" class="om-btn small" @click="buy(g.best)">Buy it for me</button>

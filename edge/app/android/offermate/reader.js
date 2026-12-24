@@ -1,5 +1,5 @@
 /* What OfferMate reads on a store's page while the shopper is on it (MainActivity.kt runs it, ADR-045): on a product's
-   page its name, price, rating, maker's code and the offers printed there. On sign-in, account, address, checkout and
+   page its name, price, delivery charge, rating, maker's code and the offers printed there. On sign-in, account, address, checkout and
    payment pages it looks at the address only. It never reads a form field, and never clicks or types.
    Returns one JSON string. */
 (function () {
@@ -23,6 +23,7 @@
       var o = Array.isArray(x.offers) ? x.offers[0] : x.offers, r = x.aggregateRating || {};
       ld = { title: clean(x.name), price: o ? num(o.price || o.lowPrice || (o.priceSpecification && o.priceSpecification.price)) : 0,
         ids: { gtin: x.gtin, gtin8: x.gtin8, gtin12: x.gtin12, gtin13: x.gtin13, gtin14: x.gtin14, mpn: x.mpn, brand: x.brand && (x.brand.name || x.brand) },
+        delivery: (o && o.shippingDetails) || null,
         rating: num(r.ratingValue) * 5 / (num(r.bestRating) || 5), ratings: num(r.ratingCount || r.reviewCount) };
       return;
     }
@@ -69,5 +70,5 @@
     for (var c = all[a].firstElementChild; c && !inner; c = c.nextElementSibling) inner = offer(clean(c.textContent));
     if (!inner && all[a].getBoundingClientRect().height && offers.indexOf(t) < 0) offers.push(t);
   }
-  return out({ step: 'product', title: title.slice(0, 200), price: price, offers: offers, ids: fresh ? ld.ids : null, rating: fresh && ld.rating || null, ratings: fresh && ld.ratings || null });
+  return out({ step: 'product', title: title.slice(0, 200), price: price, offers: offers, ids: fresh ? ld.ids : null, delivery: fresh ? ld.delivery : null, rating: fresh && ld.rating || null, ratings: fresh && ld.ratings || null });
 })()

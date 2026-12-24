@@ -47,6 +47,7 @@ export function toCheck(p: Product, offers: Offer[], emi = false, now = Date.now
 /** One listing bought the cheapest way: what comes off, and what the shopper pays (at most, when partners bid). */
 export interface Best {
   product: Product;
+  /** For the product; what the store charges for delivery comes on top (`landed`). */
   payMinor: number;
   saveMinor: number;
   coupon?: Coupon;
@@ -55,6 +56,9 @@ export interface Best {
   /** own: the shopper holds the offer's card; partner: a buying partner does; none: a coupon alone, or the plain price. */
   how: "own" | "partner" | "none";
 }
+
+/** What it comes to at the shopper's door, as far as the store says: listings are ranked by this. */
+export const landed = (b: Best): number => b.payMinor + (b.product.deliveryMinor ?? 0);
 
 /** One product: the best listing first, then the same thing at other stores. */
 export interface Compared {
@@ -114,12 +118,12 @@ export function compare(catalog: Catalog, banks: string[], c: Criteria = {}): Co
     if (c.minRating && trusted(p) < c.minRating) continue;
     if (c.minRatings && (p.ratings ?? 0) < c.minRatings) continue;
     const b = bestWay(p, catalog, banks);
-    if (c.maxPayMinor && b.payMinor > c.maxPayMinor) continue;
+    if (c.maxPayMinor && landed(b) > c.maxPayMinor) continue;
     const key = p.model ?? p.id;
     groups.set(key, [...(groups.get(key) ?? []), b]);
   }
-  const byPrice = (x: Best, y: Best) => x.payMinor - y.payMinor || trusted(y.product) - trusted(x.product);
-  const byRating = (x: Best, y: Best) => trusted(y.product) - trusted(x.product) || x.payMinor - y.payMinor;
+  const byPrice = (x: Best, y: Best) => landed(x) - landed(y) || trusted(y.product) - trusted(x.product);
+  const byRating = (x: Best, y: Best) => trusted(y.product) - trusted(x.product) || landed(x) - landed(y);
   return [...groups].map(([key, all]) => {
     const [best, ...others] = all.sort(byPrice);
     return { key, best, others };

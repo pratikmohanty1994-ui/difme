@@ -2,7 +2,7 @@
 // itself: Back, the size of the system bars, stores opened inside the app, and links shared from other apps.
 // Everything that comes back from a store's page is data the shopper confirms, never an instruction.
 import { goBack } from "./layers";
-import { codeOf } from "./page";
+import { codeOf, deliveryOf } from "./page";
 
 export interface SeenProduct {
   url: string;
@@ -13,6 +13,7 @@ export interface SeenProduct {
   code?: string;
   rating?: number;
   ratings?: number;
+  deliveryMinor?: number;
 }
 
 interface NativeShell {
@@ -37,13 +38,15 @@ const w = window as unknown as ShellWindow;
 /** What the shell read on a store page, or null when it is not a product with a believable price. */
 export function seenProduct(page: unknown): SeenProduct | null {
   if (typeof page !== "object" || page === null) return null;
-  const { step, title, price, url, offers, ids, rating, ratings } = page as Record<string, unknown>;
+  const { step, title, price, url, offers, ids, rating, ratings, delivery } = page as Record<string, unknown>;
   if (step !== "product" || typeof title !== "string" || typeof price !== "number" || typeof url !== "string") return null;
   const listMinor = Math.round(price * 100);
+  const deliveryMinor = deliveryOf(delivery);
   const name = title.replace(/\s+/g, " ").trim().slice(0, 80);
   return name && /^https:\/\//.test(url) && Number.isSafeInteger(listMinor) && listMinor >= 100 && listMinor <= 10_00_000_00 ? {
     url, title: name, listMinor, offers: Array.isArray(offers) ? offers.filter((o): o is string => typeof o === "string").slice(0, 30) : [],
     ...(typeof ids === "object" && ids !== null && { code: codeOf(ids as Record<string, unknown>) }),
+    ...(deliveryMinor !== undefined && { deliveryMinor }),
     ...(typeof rating === "number" && rating >= 1 && rating <= 5 && Number.isSafeInteger(ratings) && (ratings as number) > 0 && { rating: Math.round(rating * 10) / 10, ratings: ratings as number }),
   } : null;
 }

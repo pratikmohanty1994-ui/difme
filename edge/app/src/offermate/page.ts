@@ -1,5 +1,6 @@
 // A product page the shopper opened by its link, read on their phone. Stores publish what a page sells as schema.org
-// data (JSON-LD) for search engines; only that is read: the name, the price in rupees, the rating and how many gave it.
+// data (JSON-LD) for search engines; only that is read: the name, the price in rupees, what delivery costs, the rating and
+// how many gave it.
 // The page is fetched by the shell (src-tauri/src/page.rs), once per tap, without the shopper's cookies, and only where
 // the store's robots.txt allows it. The page is data: none of it is run or shown as markup.
 import { invoke, isTauri } from "@tauri-apps/api/core";
@@ -10,6 +11,7 @@ export interface PageProduct {
   listMinor: number;
   rating?: number;
   ratings?: number;
+  deliveryMinor?: number;
   /** The maker's code: GTIN, else brand and model number. */
   code?: string;
   /** Lines of the page that name a bank and a discount (offers.ts reads them). */
@@ -51,9 +53,11 @@ function product(p: Json): PageProduct | null {
   const name = typeof p.name === "string" ? unescape(p.name).replace(/\s+/g, " ").trim().slice(0, 80) : "";
   const prices = list(p.offers).filter(isObject).flatMap((o) => (o.offers ? list(o.offers).filter(isObject) : [o]).map((x) => ({ ...o, ...x })))
     .filter((o) => (o.priceCurrency ?? "INR") === "INR" && !/OutOfStock|SoldOut|Discontinued/.test(String(o.availability ?? "")))
-    .map((o) => Math.round(number(o.price ?? o.lowPrice) * 100)).filter((m) => Number.isSafeInteger(m) && m >= 100 && m <= 1_00_00_00_00);
+    .map((o) => ({ minor: Math.round(number(o.price ?? o.lowPrice) * 100), delivery: deliveryOf(o.shippingDetails) }))
+    .filter(({ minor: m }) => Number.isSafeInteger(m) && m >= 100 && m <= 1_00_00_00_00)
+    .sort((a, b) => a.minor + (a.delivery ?? 0) - b.minor - (b.delivery ?? 0));
   if (!name || !prices.length) return null;
-  const out: PageProduct = { name, listMinor: Math.min(...prices) };
+  const out: PageProduct = { name, listMinor: prices[0].minor, ...(prices[0].delivery !== undefined && { deliveryMinor: prices[0].delivery }) };
   const c = codeOf(p);
   if (c) out.code = c;
   const r = list(p.aggregateRating).find(isObject);
@@ -62,6 +66,22 @@ function product(p: Json): PageProduct | null {
     if (value >= 1 && value <= 5 && Number.isSafeInteger(n) && n > 0) Object.assign(out, { rating: Math.round(value * 10) / 10, ratings: n });
   }
   return out;
+}
+
+/** What delivery within India costs by the store's published shipping data: the most any of its rates asks, since we don't
+ *  know the shopper's place. Undefined when it doesn't say, or says it in a way we can't be sure of. */
+export function deliveryOf(shipping: unknown): number | undefined {
+  const rates: number[] = [];
+  for (const s of list(shipping).slice(0, 50)) {
+    if (!isObject(s)) return undefined;
+    const countries = list(s.shippingDestination).filter(isObject).flatMap((d) => list(d.addressCountry)).map((c) => String(isObject(c) ? c.name : c).toUpperCase());
+    if (countries.length && !countries.some((c) => c === "IN" || c === "IND" || c === "INDIA")) continue;
+    const rate = list(s.shippingRate).find(isObject);
+    const minor = rate && (rate.currency ?? "INR") === "INR" ? Math.round(number(rate.maxValue ?? rate.value) * 100) : NaN;
+    if (!Number.isSafeInteger(minor) || minor < 0 || minor > 1_00_000_00) return undefined;
+    rates.push(minor);
+  }
+  return rates.length ? Math.max(...rates) : undefined;
 }
 
 /** The code a maker gives a product, the same at every store. A GTIN must have a right check digit. */

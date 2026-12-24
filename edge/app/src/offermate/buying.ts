@@ -15,6 +15,9 @@ export function parts(b: Best): string[] {
   return out;
 }
 
+/** What the store charges for delivery, on top of the price; "" when its page doesn't say. */
+export const delivery = (b: Best): string => (b.product.deliveryMinor === undefined ? "" : b.product.deliveryMinor ? `+ ${rupees(b.product.deliveryMinor)} delivery` : "Free delivery");
+
 /** What the shopper pays buying it themselves at the store: the coupon, and the bank offer only with their own card. */
 export function alone(b: Best, catalog: Catalog, banks: string[]): number {
   const mine: Catalog = { ...catalog, offers: catalog.offers.filter((o) => banks.includes(o.bank)) };

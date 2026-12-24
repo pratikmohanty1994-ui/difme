@@ -4,7 +4,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { AlertTriangle, BellRing, CheckCircle2, ChevronDown, Clock, CreditCard, Lock, Plus, ShieldCheck, Sparkles, Users } from "@lucide/vue";
 import { AGENTS, agentOf, progressOf } from "../agents";
-import { bestWay } from "../best";
+import { bestWay, landed } from "../best";
 import { ago, useApp } from "../context";
 import { day } from "../dates";
 import type { CardRef, Route, Run } from "../model";
@@ -49,10 +49,10 @@ const why = computed(() => {
   const c = app.catalog.value, p = props.run.product, banks = props.cards.map((x) => x.bank);
   const me = c?.products.find((x) => x.store === p?.store && (p?.url ? x.url === p.url : x.name === p?.name));
   if (!c || !me) return "";
-  const rest = me.model ? c.products.filter((x) => x.model === me.model && x.id !== me.id).map((x) => bestWay(x, c, banks)).sort((x, y) => x.payMinor - y.payMinor) : [];
+  const rest = me.model ? c.products.filter((x) => x.model === me.model && x.id !== me.id).map((x) => bestWay(x, c, banks)).sort((x, y) => landed(x) - landed(y)) : [];
   const rated = me.rating ? `Rated ${me.rating} by ${me.ratings!.toLocaleString("en-IN")} people. ` : "";
-  const mine = bestWay(me, c, banks).payMinor;
-  return rated + (rest[0] && rest[0].payMinor >= mine ? `Cheapest of ${rest.length + 1} stores: ${storeName(rest[0].product.store)} comes to ${rupees(rest[0].payMinor)}.` : "");
+  const mine = landed(bestWay(me, c, banks));
+  return rated + (rest[0] && landed(rest[0]) >= mine ? `Cheapest of ${rest.length + 1} stores: ${storeName(rest[0].product.store)} comes to ${rupees(landed(rest[0]))}.` : "");
 });
 
 /** Before the agents may buy: the best price anyway, so the shopper sees what a budget would get them. */
