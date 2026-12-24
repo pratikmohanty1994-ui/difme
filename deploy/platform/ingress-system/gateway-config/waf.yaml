@@ -20,5 +20,14 @@ spec:
             - SecAuditLogFormat JSON
             - Include @crs-setup-conf
             - SecAction "id:900000,phase:1,pass,nolog,setvar:tx.blocking_paranoia_level=2"
+            # PUT and DELETE: shoppers change their profile and remove an address, agents end a grant (the rule set's own list has GET HEAD POST OPTIONS)
+            - 'SecAction "id:900200,phase:1,pass,nolog,setvar:''tx.allowed_methods=GET HEAD POST OPTIONS PUT DELETE''"'
+            # Hosts whose requests are JSON a service parses strictly, or OAuth messages: level 1. Level 2 counts special
+            # characters and matches shell and SQL fragments in prose, so it refused an apostrophe in a name ("men's
+            # shoes", "D'Souza"), every signed token and every redirect_uri. ci/waf shows both sides: what must pass and
+            # what must still be refused.
+            - SecRule REQUEST_HEADERS:Host "@rx ^(?:api|agent-psp|openfinance|commerce|offermate|offermate-api|bank|vc|id)\.difme\.local(?::[0-9]+)?$" "id:900001,phase:1,t:none,t:lowercase,pass,nolog,setvar:tx.blocking_paranoia_level=1"
+            # Signing in from an app returns to a loopback address (RFC 8252); Keycloak accepts only the registered ones.
+            - SecRule REQUEST_HEADERS:Host "@rx ^id\.difme\.local(?::[0-9]+)?$" "id:900002,phase:1,t:none,t:lowercase,pass,nolog,ctl:ruleRemoveTargetById=931100;ARGS:redirect_uri,ctl:ruleRemoveTargetById=934110;ARGS:redirect_uri"
             - Include @owasp_crs/*.conf
         default_directives: default

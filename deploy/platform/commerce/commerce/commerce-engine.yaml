@@ -1,0 +1,123 @@
+# The commerce engine (ADR-043, services/scheme-sim/internal/commerce): many sellers, one basket, one customer approval.
+# API tokens come from Secrets; the key that seals delivery addresses stays in hsm-commerce.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: commerce-engine }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: commerce-engine, labels: { app: commerce-engine } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: commerce-engine } }
+  template:
+    metadata: { labels: { app: commerce-engine, difme/team: rails, business.metric: commerce-engine } }
+    spec:
+      serviceAccountName: commerce-engine
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      terminationGracePeriodSeconds: 45   # a basket being placed gets to its end
+      containers:
+        - name: commerce-engine
+          image: ghcr.io/pratikmohanty1994-ui/difme-scheme-sim:0.1.0
+          command: [/usr/local/bin/commerce-engine]
+          env:
+            - { name: DATABASE_URL, value: "postgres://commerce@yb-tservers.database-tier.svc:5433/commerce?pool_max_conns=8" }
+            - { name: HYPERSWITCH_URL, value: "http://hyperswitch.acquirer.svc:8080" }
+            - { name: HYPERSWITCH_CONNECTOR, value: stripe_test }   # the connector's test mode, answered by iso-adapter (ADR-024)
+            - { name: HYPERSWITCH_ADMIN_KEY, valueFrom: { secretKeyRef: { name: commerce-engine, key: hyperswitch-admin-key } } }
+            - { name: ACQUIRER_API_KEY, valueFrom: { secretKeyRef: { name: commerce-engine, key: acquirer-api-key } } }
+            - { name: A2A_RAIL_URL, value: "http://upi-sim.open-finance.svc:8080" }
+            - { name: HSM_URL, value: "http://hsm-commerce.commerce.svc:8700" }
+            - { name: AGENT_KEY_DIRECTORY, value: "http://scheme-sim.card-network.svc:8080/.well-known/http-message-signatures-directory" }
+          ports: [{ name: http, containerPort: 8080 }, { name: admin, containerPort: 8081 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 10 }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 10m, memory: 24Mi }, limits: { memory: 128Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: commerce-engine }
+spec: { selector: { app: commerce-engine }, ports: [{ name: http, port: 8080 }] }
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: commerce-engine-pods }
+spec:
+  selector: { matchLabels: { app: commerce-engine } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { namespaces: ["ingress-system"] } }]
+      to: [{ operation: { ports: ["8080"] } }]
+---
+# hsm-commerce: the entity's own security module (ADR-026/031). Its key is generated inside it on the first start,
+# stored create-only and released only to this module's attested measurement (svn 16).
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: hsm-commerce }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: hsm-commerce, labels: { app: hsm-commerce } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: hsm-commerce } }
+  template:
+    metadata: { labels: { app: hsm-commerce, difme/team: rails, business.metric: security-module } }
+    spec:
+      serviceAccountName: hsm-commerce
+      securityContext: { runAsNonRoot: true, runAsUser: 185, runAsGroup: 185, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: hsm
+          image: ghcr.io/pratikmohanty1994-ui/difme-hsm:0.1.0
+          env:
+            - { name: HSM_KBS_URL, value: "http://trustee-kbs.security.svc:8080" }
+            - { name: HSM_KBS_PREFIX, value: "difme/hsm-commerce" }
+            - { name: HSM_TEE_SVN, value: "16" }         # emulated TEE: this instance's measurement registered in Trustee (dev)
+            - { name: HSM_TMPFS, value: /run/hsm }
+            - { name: HSM_BOOTSTRAP_OPENBAO, value: "http://openbao.security.svc:8200" }
+            - { name: HSM_BOOTSTRAP_ROLE, value: "hsm-commerce-bootstrap" }
+            - { name: HSM_BOOTSTRAP_KEYS, value: "ace-address=AES/D0" }   # seals delivery addresses
+            - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70 -XX:+DisableAttachMechanism -XX:-CreateCoredumpOnCrash" }
+          ports: [{ name: http, containerPort: 8700 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8700 }, periodSeconds: 10 }
+          volumeMounts:
+            - { name: run, mountPath: /run/hsm }
+            - { name: tmp, mountPath: /tmp }
+            - { name: openbao-token, mountPath: /var/run/secrets/openbao, readOnly: true }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 10m, memory: 96Mi }, limits: { memory: 192Mi } }
+      volumes:
+        - { name: run, emptyDir: { medium: Memory, sizeLimit: 1Mi } }   # LMK never on disk
+        - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 16Mi } }
+        - name: openbao-token   # used only on the first start (create-only role hsm-commerce-bootstrap)
+          projected: { sources: [{ serviceAccountToken: { audience: vault, expirationSeconds: 600, path: token } }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: hsm-commerce, labels: { istio.io/use-waypoint: commerce-waypoint } }
+spec:
+  selector: { app: hsm-commerce }
+  ports: [{ name: http, port: 8700 }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: hsm-commerce-callers }
+spec:
+  targetRefs: [{ kind: Service, group: "", name: hsm-commerce }]
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/commerce/sa/commerce-engine"] } }]
+      to:
+        - operation: { methods: ["POST"], paths: ["/v1/data/encrypt", "/v1/data/decrypt"] }
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: hsm-commerce-pods }
+spec:
+  selector: { matchLabels: { app: hsm-commerce } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/commerce/sa/commerce-waypoint"] } }]
+      to: [{ operation: { ports: ["8700"] } }]

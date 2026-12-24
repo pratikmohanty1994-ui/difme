@@ -75,6 +75,12 @@ The owner chose each of these when offered a newer free alternative to the PDF c
 | Iceberg catalog (unspecified) | **Apache Polaris** (Iceberg REST) | One catalog with RBAC and credential vending for Trino, Spark and Flink (StarRocks dropped, ADR-021). |
 | Kong + APISIX | **Kept as in the PDF** | Owner's choice: Kong external, APISIX back-office, both behind Envoy Gateway. |
 
+**Amended 2026-12-24 (web application firewall).** The edge ran the OWASP rules at paranoia level 2 for every host. Tested
+with the deployed plugin release's own engine and rules, that refused ordinary requests: an apostrophe in a name or a
+search ("men's shoes"), `PUT` and `DELETE`, signed tokens, and signing in from an app (a loopback `redirect_uri`). The hosts
+whose requests are strictly parsed JSON or OAuth messages now run at level 1, the operators' tools stay at level 2, and
+`ci/waf` checks on every push what must pass and what must still be refused.
+
 ## ADR-006 — Kafka tiered storage (decided 2026-11-17)
 The PDF tiers old broker segments to object storage. Apache Kafka has the KIP-405 interface but no built-in S3 RemoteStorageManager; the available Apache-2.0 plugins are published by vendors.
 **Current state:** event topics keep infinite local retention, and Flink archives every event to Iceberg on SeaweedFS (Day-0 history). **Decision (owner):** no KIP-405 plugin. Infinite retention plus the Flink→Iceberg archive is the tiering mechanism, which avoids vendor-named plugins.
@@ -2894,6 +2900,14 @@ in the brief (028) is taken, so this is ADR-040.
 **Open.** Everything except the TLA+ invariants. This is built after Phase 1.4–1.7, as Workstream C in
 `docs/plan/delegation-platform.md`.
 
+**Deployment, profile `openfinance` (2026-12-24).** Two entities with their own namespace, waypoint, fence and security
+module: `open-finance` (gateway, `hsm-openfinance` svn 15, the simulated rail) and `commerce` (ADR-043, `hsm-commerce` svn
+16). Agents reach the gateway at `openfinance.difme.local`, path by path: the customer's side and agent registration have
+no route there. The customer's side is on `bank.difme.local` behind the bank app's sign-in. `ci/openfinance-check.py` walks
+both services as one story (an agent reads a balance, buys at two sellers, the customer pays from their account and then
+ends the grant). It passed locally with the real gateway, engine, rail, key directory and security module; the bank,
+Hyperswitch, sign-in and attestation were stand-ins. Not yet run on a cluster.
+
 ## ADR-042 — OfferMate: the consumer face of the FR-01 exchange (owner 2026-12-12)
 ADR-041 is reserved for Workstream D (Hyperswitch patch 0005).
 
@@ -3026,7 +3040,8 @@ payments only through some third-party processors. The engine as merchant of rec
 **Checked 2026-12-24** (local, PostgreSQL 16, race detector): 11 tests against the real Hyperswitch client with a fake PSP
 and the real rail simulator: all or none, lost answers, a crash at each side of the commit point, late authorisations,
 parallel quotes and placements, exact fee return, and 40 random histories that must end with nothing held and a ledger
-that sums to zero. Not yet run against a live Hyperswitch or on a cluster.
+that sums to zero. Deployed by the profile `openfinance` (ADR-040, deployment); not yet run against a live Hyperswitch or
+on a cluster, and `ci/openfinance-check.py` pays from the account only: a card credential needs a cardholder's passkey.
 
 **Open.** Payments under the platform's own key (the demo shop, card checkout) still carry no merchant name, so there the
 network checks a credential's amount and use but not its merchant. Assistants that cannot sign requests (they use OAuth): their sign-in would be ADR-040's authorization server.

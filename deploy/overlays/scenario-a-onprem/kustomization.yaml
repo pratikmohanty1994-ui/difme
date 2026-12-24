@@ -87,6 +87,8 @@ resources:
 - ../../../deploy/argocd/apps/exchange-verifier.yaml
 - ../../../deploy/argocd/apps/spec-compiler.yaml
 - ../../../deploy/argocd/apps/offermate.yaml
+- ../../../deploy/argocd/apps/open-finance.yaml
+- ../../../deploy/argocd/apps/commerce.yaml
 - ../../../deploy/argocd/apps/tazama.yaml
 - ../../../deploy/argocd/apps/victoria-metrics.yaml
 - ../../../deploy/argocd/apps/loki.yaml

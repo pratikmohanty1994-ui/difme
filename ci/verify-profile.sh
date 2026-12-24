@@ -460,6 +460,16 @@ if [ "$rc" -eq 0 ] && [ "$P" = offermate ] && kubectl -n core-platform get deplo
   [ "${PIPESTATUS[0]}" -eq 0 ] || { rc=1; echo "  offermate: FAILED (gating)"
     for d in offermate-svc spec-compiler hsm-offermate; do kubectl -n core-platform logs deploy/$d --tail=300 2>&1 | grep -E 'ERROR|WARN|Caused by' | tail -6 | sed "s/^/    $d: /" | cut -c1-300; done; }
 fi
+# Open finance and the commerce engine (ADR-040/043, gating): through the edge as agents, sellers and the bank app. An
+# agent reads a balance and buys at two sellers with one approval on an attested device; needs vc and rails.
+if [ "$rc" -eq 0 ] && [ "$P" = openfinance ] && kubectl -n open-finance get deploy open-finance-gw >/dev/null 2>&1; then
+  echo "== openfinance"
+  python3 -c "import cryptography" 2>/dev/null || pip install -q --break-system-packages cryptography 2>&1 | tail -1
+  timeout 600 python3 ci/openfinance-check.py 2>&1 | cut -c1-400
+  [ "${PIPESTATUS[0]}" -eq 0 ] || { rc=1; echo "  openfinance: FAILED (gating)"
+    for d in open-finance/open-finance-gw open-finance/upi-sim open-finance/hsm-openfinance commerce/commerce-engine commerce/hsm-commerce; do
+      kubectl -n "${d%/*}" logs "deploy/${d#*/}" --tail=300 2>&1 | grep -iE 'ERROR|WARN|Caused by|fail|panic' | tail -6 | sed "s|^|    ${d#*/}: |" | cut -c1-300; done; }
+fi
 # MF vertical (ADR-035, gating when rails is up): mf-sim's investor order paid A2A through the PH-EE channel into the
 # fund house's collection account, folio credential offered, agent order without a valid closed mandate refused, SIP
 # presented NACH-style. Without the rails profile there is no PH-EE to settle through, so the check is skipped.

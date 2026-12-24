@@ -69,6 +69,8 @@ verifier
 exchange-verifier
 spec-compiler
 offermate
+open-finance
+commerce
 tazama
 victoria-metrics
 loki

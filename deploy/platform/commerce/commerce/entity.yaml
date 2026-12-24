@@ -1,0 +1,33 @@
+# ADR-043: the agentic commerce engine and its security module, its own entity. Only the edge (agents and sellers), the
+# mesh and metrics connect to it.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata: { name: commerce-waypoint, labels: { istio.io/waypoint-for: service } }
+spec:
+  gatewayClassName: istio-waypoint
+  listeners: [{ name: mesh, port: 15008, protocol: HBONE }]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: { name: entity-callers }
+spec:
+  endpointSelector: {}
+  ingressDeny:
+    - fromEndpoints:
+        - matchExpressions:
+            - { key: "k8s:io.cilium.k8s.namespace.labels.difme/workload-type", operator: Exists }
+            - { key: "k8s:io.kubernetes.pod.namespace", operator: NotIn, values: [commerce, ingress-system, observability, istio-system] }
+---
+# commerce.difme.local: agents (/mcp, signed by a registered agent for anything that touches a basket) and sellers
+# (/v1/seller, their own token). Sellers are registered on the operators' port, which no route leads to.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: commerce }
+spec:
+  parentRefs: [{ name: difme-edge, namespace: ingress-system, sectionName: https }]
+  hostnames: [commerce.difme.local]
+  rules:
+    - matches:
+        - { path: { type: Exact, value: /mcp } }
+        - { path: { type: PathPrefix, value: /v1/seller } }
+      backendRefs: [{ name: commerce-engine, port: 8080 }]

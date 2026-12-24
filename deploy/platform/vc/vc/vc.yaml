@@ -72,6 +72,9 @@ spec:
     # own TEE-signed surface event and device EAT, which vc-mandate-svc checks as it does for the bank app's
     - from: [{ source: { principals: ["difme.local/ns/core-platform/sa/offermate-svc"] } }]
       to: [{ operation: { methods: ["POST"], paths: ["/v1/mandates/open", "/v1/mandates/*/revoke"] } }]
+    # The open-finance gateway (ADR-040) has a customer's confirmation checked and spent; it learns only that it was given
+    - from: [{ source: { principals: ["difme.local/ns/open-finance/sa/open-finance-gw"] } }]
+      to: [{ operation: { methods: ["POST"], paths: ["/v1/surface/confirmations"] } }]
     - from: [{ source: { namespaces: ["core-platform", "rails", "mf"] } }]   # mf: the MF simulator's closed-mandate checks and folio / SIP offers (ADR-035)
       to:
         - operation: { methods: ["POST"], paths: ["/v1/mandates/*/closed", "/v1/mandates/*/release", "/v1/issuer/*", "/v1/ovse/presentations", "/v1/oid4vp/requests"] }

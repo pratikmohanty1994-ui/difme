@@ -73,6 +73,15 @@ jobs:
         run: python deploy/platform/security/openbao-config/render.py --check
       - name: Deployment scenario overlays are current (ADR-028)
         run: python deploy/overlays/render.py --check
+      # What the edge's firewall lets through and refuses, with the engine and rules of the plugin release deployed there
+      - uses: actions/setup-go@v5
+        with: { go-version: "1.27", cache-dependency-path: ci/waf/go.sum }
+      - name: Edge firewall passes real requests and refuses attacks
+        working-directory: ci/waf
+        run: |
+          rel=$(sed -n 's|.*coraza-proxy-wasm:\([0-9.]*\).*|\1|p' ../../deploy/platform/ingress-system/gateway-config/waf.yaml)
+          git clone -q --depth 1 -b "$rel" https://github.com/corazawaf/coraza-proxy-wasm /tmp/coraza-proxy-wasm
+          go vet . && go run . /tmp/coraza-proxy-wasm/wasmplugin/rules ../../deploy/platform/ingress-system/gateway-config/waf.yaml
       - name: OpenTofu roots validate, RKE2 node module test (ADR-028)
         run: |
           curl -fsSL -o /tmp/tofu.zip https://github.com/opentofu/opentofu/releases/download/v1.9.1/tofu_1.9.1_linux_amd64.zip

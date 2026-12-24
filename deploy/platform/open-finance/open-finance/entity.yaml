@@ -1,0 +1,77 @@
+# ADR-040: the open-finance entity (the gateway agents reach a customer's bank through, its own security module and the
+# simulated account-to-account rail). Its own waypoint (path rules on the security module) and a network fence: only the
+# edge (agents, and the customer's bank app), the commerce engine (the rail, ADR-043), the mesh and metrics connect.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata: { name: open-finance-waypoint, labels: { istio.io/waypoint-for: service } }
+spec:
+  gatewayClassName: istio-waypoint
+  listeners: [{ name: mesh, port: 15008, protocol: HBONE }]
+---
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: { name: entity-callers }
+spec:
+  endpointSelector: {}
+  ingressDeny:
+    - fromEndpoints:
+        - matchExpressions:
+            - { key: "k8s:io.cilium.k8s.namespace.labels.difme/workload-type", operator: Exists }
+            - { key: "k8s:io.kubernetes.pod.namespace", operator: NotIn, values: [open-finance, ingress-system, commerce, observability, istio-system] }
+---
+# Agents: openfinance.difme.local, which is also the OAuth issuer. Listed path by path: the customer's side
+# (/of/v1/customer) and agent registration (/internal) have no route here. Requests carry their own proof (private_key_jwt
+# or a DPoP-bound token, and the agent's signature on what changes something), so no edge JWT policy sits in front.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: open-finance-agents }
+spec:
+  parentRefs: [{ name: difme-edge, namespace: ingress-system, sectionName: https }]
+  hostnames: [openfinance.difme.local]
+  rules:
+    - matches:
+        - { path: { type: PathPrefix, value: /.well-known }, method: GET }
+        - { path: { type: PathPrefix, value: /of/oauth } }
+        - { path: { type: PathPrefix, value: /of/v1/accounts }, method: GET }
+        - { path: { type: PathPrefix, value: /of/v1/mandates }, method: GET }
+        - { path: { type: PathPrefix, value: /of/v1/payments } }
+        - { path: { type: PathPrefix, value: /of/v1/services }, method: POST }
+        - { path: { type: PathPrefix, value: /of/v1/service-requests }, method: GET }
+      backendRefs: [{ name: open-finance-gw, port: 8096 }]
+    - matches:
+        - { path: { type: PathPrefix, value: /of/v1/grants }, method: GET }
+        - { path: { type: PathPrefix, value: /of/v1/grants }, method: DELETE }
+      backendRefs: [{ name: open-finance-gw, port: 8096 }]
+---
+# The customer, in the bank app: what agents ask for, what they hold and what waits for an answer. The same sign-in and
+# identity headers as the bank app's other routes (ingress-system/gateway-config/routes.yaml, bank-app).
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: open-finance-customer }
+spec:
+  parentRefs: [{ name: difme-edge, namespace: ingress-system, sectionName: https }]
+  hostnames: [bank.difme.local]
+  rules:
+    - matches: [{ path: { type: PathPrefix, value: /of/v1/customer } }]
+      backendRefs: [{ name: open-finance-gw, port: 8096 }]
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: SecurityPolicy
+metadata: { name: open-finance-customer-jwt }
+spec:
+  targetRefs:
+    - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: open-finance-customer }
+  jwt:
+    providers:
+      - name: keycloak
+        issuer: https://id.difme.local/realms/difme
+        audiences: [difme-bank-app]
+        remoteJWKS: { uri: http://keycloak.security.svc:8080/realms/difme/protocol/openid-connect/certs }
+        claimToHeaders:
+          - { claim: sub, header: X-Difme-Investor }
+          - { claim: difme_account, header: X-Difme-Account }
+  authorization:
+    defaultAction: Deny
+    rules:
+      - action: Allow
+        principal: { jwt: { provider: keycloak, claims: [{ name: groups, valueType: StringArray, values: ["customers"] }] } }

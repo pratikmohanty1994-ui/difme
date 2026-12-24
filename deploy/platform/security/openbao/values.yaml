@@ -337,6 +337,40 @@ server:
               token_ttl = "5m"
             }
           }
+          # ADR-040: the open-finance gateway's own security module (hsm-openfinance): creates difme/hsm-openfinance/* once, nothing else.
+          request "hsm-openfinance-bootstrap-policy" {
+            operation = "update"
+            path = "sys/policies/acl/hsm-openfinance-bootstrap"
+            data = { policy = "path \"kbs/difme/hsm-openfinance/*\" { capabilities = [\"create\"] }" }
+          }
+          request "hsm-openfinance-bootstrap-role" {
+            operation = "update"
+            path = "auth/kubernetes/role/hsm-openfinance-bootstrap"
+            data = {
+              bound_service_account_names = ["hsm-openfinance"]
+              bound_service_account_namespaces = ["open-finance"]
+              audience = "vault"
+              token_policies = ["hsm-openfinance-bootstrap"]
+              token_ttl = "5m"
+            }
+          }
+          # ADR-043: the commerce engine's own security module (hsm-commerce): creates difme/hsm-commerce/* once, nothing else.
+          request "hsm-commerce-bootstrap-policy" {
+            operation = "update"
+            path = "sys/policies/acl/hsm-commerce-bootstrap"
+            data = { policy = "path \"kbs/difme/hsm-commerce/*\" { capabilities = [\"create\"] }" }
+          }
+          request "hsm-commerce-bootstrap-role" {
+            operation = "update"
+            path = "auth/kubernetes/role/hsm-commerce-bootstrap"
+            data = {
+              bound_service_account_names = ["hsm-commerce"]
+              bound_service_account_namespaces = ["commerce"]
+              audience = "vault"
+              token_policies = ["hsm-commerce-bootstrap"]
+              token_ttl = "5m"
+            }
+          }
           # ADR-031: the acquirer entity's own security module (hsm-acquirer): creates difme/hsm-acquirer/* once, nothing else.
           request "hsm-acquirer-bootstrap-policy" {
             operation = "update"

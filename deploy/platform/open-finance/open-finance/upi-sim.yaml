@@ -1,0 +1,43 @@
+# The payer bank's rail for agent-initiated account-to-account mandates, simulated (ADR-040 C3): every answer says
+# "simulated": true and nothing here is NPCI's behaviour. Mandates live in this process and end with it. Without a fraud
+# system named (TAZAMA_TMS_URL, TAZAMA_ADMIN_URL) only an instruction identical to its signed intent settles at once and
+# everything else waits for the customer.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: upi-sim }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: upi-sim, labels: { app: upi-sim } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: upi-sim } }
+  template:
+    metadata: { labels: { app: upi-sim, difme/team: rails, business.metric: a2a-rail-sim } }
+    spec:
+      serviceAccountName: upi-sim
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: upi-sim
+          image: ghcr.io/pratikmohanty1994-ui/difme-scheme-sim:0.1.0
+          command: [/usr/local/bin/upi-sim]
+          ports: [{ name: http, containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 10 }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 10m, memory: 24Mi }, limits: { memory: 64Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: upi-sim }
+spec: { selector: { app: upi-sim }, ports: [{ name: http, port: 8080 }] }
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: upi-sim-pods }
+spec:
+  selector: { matchLabels: { app: upi-sim } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/open-finance/sa/open-finance-gw", "difme.local/ns/commerce/sa/commerce-engine"] } }]
+      to: [{ operation: { ports: ["8080"] } }]

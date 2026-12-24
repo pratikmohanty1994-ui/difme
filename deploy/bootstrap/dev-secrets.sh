@@ -85,6 +85,8 @@ secret merchant      shop hyperswitch-admin-key="$(hs admin-api-key)"
 # the issuer bank's rails-worker (card checkout through the acquirer's PSP): the admin key it creates merchants with and
 # the acquirer key its connector setup uses
 secret rails         rails-worker-psp admin-api-key="$(hs admin-api-key)" acquirer-api-key="$(hs acquirer-api-key)"
+# the commerce engine (ADR-043): it opens each seller's merchant account at the acquirer's PSP and its connector
+secret commerce      commerce-engine hyperswitch-admin-key="$(hs admin-api-key)" acquirer-api-key="$(hs acquirer-api-key)"
 # the acquirer's ISO adapter (its own namespace): the API key Hyperswitch's connector calls it with
 secret acquirer      iso-adapter acquirer-api-key="$(hs acquirer-api-key)"
 # the agent PSP's admin token (registers agents; not a key: keys are in the security module)

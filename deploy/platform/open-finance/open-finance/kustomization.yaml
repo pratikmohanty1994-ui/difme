@@ -1,0 +1,2 @@
+resources: [entity.yaml, open-finance-gw.yaml, upi-sim.yaml]
+namespace: open-finance

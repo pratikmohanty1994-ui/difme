@@ -1,0 +1,371 @@
+#!/usr/bin/env python3
+"""Open finance and agentic commerce on the cluster (ADR-040, ADR-043), through the edge as agents, sellers and the bank
+app reach them. One story with both: an agent buys from two sellers and the customer pays from their account.
+
+Setup: a customer (Keycloak realm difme, group customers, and their account in Fineract with 1,000.00 INR), a throwaway
+test device registered with the attestation verifier, an agent registered at the gateway (its operators' port) and in the
+card network's key directory, two sellers registered at the engine's operators' port, which makes each a merchant account
+and a connector at the live Hyperswitch.
+
+  - the edge: metadata names the edge's address, no route to agent registration or to the customer's side for an agent;
+    a forged identity header and no token is 401;
+  - reading: the customer signs the grant on the device; the agent reads the balance Fineract holds, cannot pay with it,
+    and the token is useless with another key;
+  - buying: search without a signature, a quote only with one; the customer approves one payment to this basket;
+    the payment settles on the simulated rail and the basket is placed, once; each seller sees its own order and the
+    address, no other seller's; one order is cancelled before dispatch and its money goes back;
+  - the customer ends the grant in the bank app: the agent's next call is refused;
+  - the delivery address is in no log.
+Not here: card credentials through Hyperswitch (they need a cardholder's passkey in a browser).
+Exit 1 on a failed check."""
+import base64
+import datetime
+import hashlib
+import importlib.util
+import json
+import os
+import secrets
+import sys
+import time
+import urllib.parse
+import urllib.request
+import uuid
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name.replace("-", "_"), os.path.join(HERE, name + ".py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+edge, bank, vc = load("offermate-check"), load("bank-check"), load("vc-check")
+b64u = vc.b64u
+GATEWAY, ENGINE, NETWORK, SURFACE = 18701, 18702, 18703, 18704
+OF, SHOP, BANK = "openfinance.difme.local", "commerce.difme.local", "bank.difme.local"
+ISSUER, BACK = "https://" + OF, "https://agent.example/cb"
+fails = []
+
+
+def check(name, ok, detail=""):
+    print(f"  openfinance: {name}: {'ok' if ok else 'FAILED'}{(' (' + str(detail)[:260] + ')') if detail and not ok else ''}")
+    if not ok:
+        fails.append(name)
+    return ok
+
+
+def sha(b):
+    return hashlib.sha256(b if isinstance(b, bytes) else b.encode()).digest()
+
+
+def thumb(jwk):
+    return b64u(sha(json.dumps({k: jwk[k] for k in sorted(jwk) if k in ("crv", "kty", "x", "y")}, separators=(",", ":"))))
+
+
+def digest(raw):
+    return "sha-256=:" + base64.b64encode(sha(raw)).decode() + ":"
+
+
+class Http:
+    """The edge, seen by one client."""
+
+    def __init__(self, browser):
+        self.b = browser
+
+    def send(self, method, host, path, body=None, headers=None, form=None):
+        s, h, t = self.b.send(method, f"https://{host}{path}", body, headers, form)
+        try:
+            return s, json.loads(t)
+        except ValueError:
+            return s, {"raw": t[:300]}
+
+
+class Agent:
+    """An AI agent: its client key and DPoP key (P-256) at the gateway, its web key (Ed25519) at the card network."""
+
+    def __init__(self, http):
+        from cryptography.hazmat.primitives.asymmetric import ed25519
+        self.http, self.id = http, "check-" + secrets.token_hex(5)
+        self.key, self.dpop, self.web = vc.Wallet(), vc.Wallet(), ed25519.Ed25519PrivateKey.generate()
+        self.web_id = f"agent-{self.id}"
+
+    def register(self, gateway, network):
+        from cryptography.hazmat.primitives import serialization as ser
+        s, r = bank.call("PUT", f"{gateway}/internal/clients/{self.id}", {"name": "Check agent", "jwk": self.key.jwk, "redirect_uris": [BACK]})
+        check("setup: agent registered at the gateway (operators' side)", s == 200, f"{s} {r}")
+        self.x = b64u(self.web.public_key().public_bytes(ser.Encoding.Raw, ser.PublicFormat.Raw))
+        der = self.web.public_key().public_bytes(ser.Encoding.DER, ser.PublicFormat.SubjectPublicKeyInfo)
+        s, r = bank.call("POST", f"{network}/vars/v1/agents", {"agentId": self.web_id, "keyId": "web-" + self.id, "alg": "Ed25519", "publicKey": base64.b64encode(der).decode()})
+        check("setup: agent's web key in the network's directory", s in (200, 201), f"{s} {r}")
+
+    def proof(self, method, path, token=None, key=None):
+        k = key or self.dpop
+        p = {"htm": method, "htu": ISSUER + path, "iat": int(time.time()), "jti": secrets.token_urlsafe(16)}
+        if token:
+            p["ath"] = b64u(sha(token))
+        return k.sign({"alg": "ES256", "typ": "dpop+jwt", "jwk": k.jwk}, p)
+
+    def form(self, path, fields):
+        now = int(time.time())
+        assertion = self.key.sign({"alg": "ES256"}, {"iss": self.id, "sub": self.id, "aud": ISSUER, "iat": now, "exp": now + 60, "jti": secrets.token_urlsafe(16)})
+        return self.http.send("POST", OF, path, headers={"DPoP": self.proof("POST", path)}, form={
+            **fields, "client_assertion_type": "urn:ietf:params:oauth:client-assertion-type:jwt-bearer", "client_assertion": assertion})
+
+    def obtain(self, customer, details, what):
+        """Ask, have the customer agree in the bank app, and take the tokens."""
+        verifier = secrets.token_urlsafe(48)
+        s, r = self.form("/of/oauth/par", {"response_type": "code", "redirect_uri": BACK, "state": "s1", "code_challenge": b64u(sha(verifier)),
+                                           "code_challenge_method": "S256", "authorization_details": json.dumps(details)})
+        if not check(f"{what}: the agent's request is taken", s == 201, f"{s} {r}"):
+            return False
+        s, asked = customer.post("/of/v1/customer/approvals", {"client_id": self.id, "request_uri": r["request_uri"]})
+        if not check(f"{what}: the bank app shows the customer what is asked", s == 200 and asked.get("action") == "grant", f"{s} {asked}"):
+            return False
+        st = asked["statement"]
+        check(f"{what}: the digest is of what is shown", asked["digest"] == b64u(sha(vc.jcs(st))), asked["digest"])
+        s, r = customer.confirm(f"/of/v1/customer/approvals/{st['approval_id']}/decision", "grant", st["approval_id"], asked["digest"])
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(r.get("redirect", "")).query)
+        if not check(f"{what}: granted with the device's attested confirmation", s == 200 and q.get("iss") == [ISSUER] and "code" in q, f"{s} {r}"):
+            return False
+        s, t = self.form("/of/oauth/token", {"grant_type": "authorization_code", "code": q["code"][0], "redirect_uri": BACK, "code_verifier": verifier})
+        self.token, self.grant = t.get("access_token"), t.get("grant_id")
+        return check(f"{what}: tokens for the agent's key", s == 200 and bool(self.token), f"{s} {str(t)[:200] if s != 200 else ''}")
+
+    def get(self, path, key=None):
+        return self.http.send("GET", OF, path, headers={"Authorization": "DPoP " + self.token, "DPoP": self.proof("GET", path, self.token, key)})
+
+    def pay(self, body, idem):
+        path, raw, auth = "/of/v1/payments", json.dumps(body).encode(), "DPoP " + self.token
+        params = f'("@method" "@target-uri" "authorization" "content-digest");created={int(time.time())};keyid="{thumb(self.key.jwk)}"'
+        base = f'"@method": POST\n"@target-uri": {ISSUER}{path}\n"authorization": {auth}\n"content-digest": {digest(raw)}\n"@signature-params": {params}'
+        from cryptography.hazmat.primitives import hashes
+        from cryptography.hazmat.primitives.asymmetric import ec
+        r, s = vc.decode_dss_signature(self.key.key.sign(base.encode(), ec.ECDSA(hashes.SHA256())))
+        sig = base64.b64encode(r.to_bytes(32, "big") + s.to_bytes(32, "big")).decode()
+        return self.http.send("POST", OF, path, body, {"Authorization": auth, "DPoP": self.proof("POST", path, self.token), "Content-Digest": digest(raw),
+                                                       "Signature-Input": "a=" + params, "Signature": f"a=:{sig}:", "Idempotency-Key": idem})
+
+    def tool(self, name, args, signed=True):
+        """One MCP tool call at the engine; signed as Web Bot Auth agents sign."""
+        body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": args}}
+        h, raw = {"MCP-Protocol-Version": "2025-11-25"}, json.dumps(body).encode()
+        if signed:
+            now = int(time.time())
+            kid = b64u(sha(f'{{"crv":"Ed25519","kty":"OKP","x":"{self.x}"}}'))
+            params = f'("@method" "@authority" "@path" "content-digest");created={now};expires={now + 50};keyid="{kid}";alg="ed25519";nonce="{secrets.token_hex(12)}";tag="agent-payer-auth"'
+            base = f'"@method": POST\n"@authority": {SHOP}\n"@path": /mcp\n"content-digest": {digest(raw)}\n"@signature-params": {params}'
+            h.update({"Content-Digest": digest(raw), "Signature-Input": "sig1=" + params, "Signature": "sig1=:" + base64.b64encode(self.web.sign(base.encode())).decode() + ":"})
+        s, r = self.http.send("POST", SHOP, "/mcp", body, h)
+        res = r.get("result") or {}
+        return s == 200 and "result" in r and not res.get("isError"), res.get("structuredContent") or r
+
+
+class Customer:
+    """The bank app: the edge's token, the device and the holder key."""
+
+    def __init__(self, http, token, device, surface):
+        self.http, self.token, self.device, self.surface, self.key = http, token, device, surface, vc.Wallet()
+
+    def headers(self):
+        return {"Authorization": "Bearer " + self.token}
+
+    def get(self, path):
+        return self.http.send("GET", BANK, path, headers=self.headers())
+
+    def post(self, path, body):
+        return self.http.send("POST", BANK, path, body, self.headers())
+
+    def confirm(self, path, action, subject, shown):
+        # a mounted ConfigMap reaches the attestation verifier within about a minute; until then the EAT fails "signature"
+        deadline = time.time() + 150
+        while True:
+            ev, why = vc.surface_event(self.surface, self.device, self.key, action, subject, shown)
+            if not ev:
+                return 0, {"raw": why}
+            s, r = self.post(path, {"approve": True, "holder_jwk": self.key.jwk, "surface_event": ev})
+            if s == 200 or "signature" not in json.dumps(r) or time.time() > deadline:
+                return s, r
+            time.sleep(10)
+
+
+def fineract_account(name):
+    """The customer's client and wallet account in Fineract with 1,000.00 INR, as ci/bank-check.py makes them."""
+    auth = {"Authorization": bank.admin_token(), "Fineract-Platform-TenantId": "default"}
+    f = f"http://127.0.0.1:{bank.FINERACT}/fineract-provider/api/v1"
+    today = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=5, minutes=30))).strftime("%d %B %Y")
+    dated = {"dateFormat": "dd MMMM yyyy", "locale": "en"}
+    _, prods = bank.call("GET", f"{f}/savingsproducts", headers=auth)
+    product = next((p["id"] for p in (prods if isinstance(prods, list) else []) if p.get("name") == "DIFME Wallet"), None)
+    if product is None:
+        _, r = bank.call("POST", f"{f}/savingsproducts", {"name": "DIFME Wallet", "shortName": "DWL", "currencyCode": "INR", "digitsAfterDecimal": 2, "inMultiplesOf": 0,
+                                                          "nominalAnnualInterestRate": 0, "interestCompoundingPeriodType": 1, "interestPostingPeriodType": 4,
+                                                          "interestCalculationType": 1, "interestCalculationDaysInYearType": 365, "accountingRule": 1, "locale": "en"}, auth)
+        product = r.get("resourceId") if isinstance(r, dict) else None
+    _, c = bank.call("POST", f"{f}/clients", {**dated, "officeId": 1, "legalFormId": 1, "firstname": "Check", "lastname": name, "externalId": name,
+                                              "active": True, "activationDate": today, "submittedOnDate": today}, auth)
+    s, a = bank.call("POST", f"{f}/savingsaccounts", {**dated, "clientId": c.get("clientId") if isinstance(c, dict) else None, "productId": product,
+                                                      "externalId": name, "submittedOnDate": today}, auth)
+    sid = a.get("savingsId") if isinstance(a, dict) else None
+    if not sid:
+        return False, f"{c} / {s} {a}"
+    bank.call("POST", f"{f}/savingsaccounts/{sid}?command=approve", {**dated, "approvedOnDate": today}, auth)
+    bank.call("POST", f"{f}/savingsaccounts/{sid}?command=activate", {**dated, "activatedOnDate": today}, auth)
+    _, types = bank.call("GET", f"{f}/paymenttypes", headers=auth)
+    s, d = bank.call("POST", f"{f}/savingsaccounts/{sid}/transactions?command=deposit", {
+        **dated, "transactionDate": today, "transactionAmount": "1000", "paymentTypeId": types[0]["id"] if isinstance(types, list) and types else 1}, auth)
+    return s == 200, f"{s} {d}"
+
+
+def bank_sign_in(ca, account):
+    """A bank app customer signs in: code flow with PKCE of the public client difme-bank-app, a loopback redirect."""
+    form = urllib.parse.urlencode({"grant_type": "password", "client_id": "admin-cli", "username": "admin", "password": edge.secret("security", "keycloak", "admin-password")}).encode()
+    with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{edge.KEYCLOAK}/realms/master/protocol/openid-connect/token", data=form), timeout=20) as r:
+        adm = json.loads(r.read())["access_token"]
+    user, password, back = f"of-check-{uuid.uuid4().hex[:10]}@example.org", "Ck-" + secrets.token_urlsafe(18), "http://127.0.0.1/openfinance-check"
+    s, r = edge.admin("POST", "/admin/realms/difme/users", {"username": user, "email": user, "firstName": "Check", "lastName": "Customer", "enabled": True, "emailVerified": True,
+                                                            "groups": ["/customers"], "attributes": {"difme_account": [account]},
+                                                            "credentials": [{"type": "password", "value": password, "temporary": False}]}, adm)
+    if s != 201:
+        return None, f"user: {s} {r}"
+    b, verifier = edge.Browser(ca), secrets.token_urlsafe(48)
+    q = urllib.parse.urlencode({"client_id": "difme-bank-app", "response_type": "code", "scope": "openid", "redirect_uri": back, "state": "s1",
+                                "code_challenge": b64u(sha(verifier)), "code_challenge_method": "S256"})
+    loc = edge.login(b, edge.url(edge.ID, "/realms/difme/protocol/openid-connect/auth?" + q), user, password, lambda l: l.startswith(back))
+    code = urllib.parse.parse_qs(urllib.parse.urlsplit(loc or "").query).get("code", [""])[0]
+    s, _, t = b.send("POST", edge.url(edge.ID, "/realms/difme/protocol/openid-connect/token"), form={
+        "grant_type": "authorization_code", "client_id": "difme-bank-app", "code": code, "redirect_uri": back, "code_verifier": verifier})
+    if s != 200:
+        return None, f"token: {s} {t[:200]}"
+    c = edge.claims(json.loads(t)["access_token"])
+    return json.loads(t)["access_token"], "" if c.get("difme_account") == account and "customers" in c.get("groups", []) else f"claims: {c}"
+
+
+def sellers(engine, http):
+    """Two sellers with a merchant account each at Hyperswitch, and what they sell. Returns their ids and tokens."""
+    run, out = secrets.token_hex(3), {}
+    for i, (kind, title, price) in enumerate([("shoes", "Red running shoes, men's", 49900), ("books", "A book about running", 19900)]):
+        sid = f"check-{kind}-{run}"
+        s, r = bank.call("PUT", f"{engine}/internal/sellers/{sid}", {"name": f"Check {kind} {run}", "fee_bps": 200}, timeout=60)
+        if not check(f"seller {kind}: merchant account and connector at Hyperswitch", s == 200 and r.get("token"), f"{s} {r}"):
+            return None
+        out[sid] = r["token"]
+        h = {"Authorization": "Bearer " + r["token"]}
+        s, r = http.send("POST", SHOP, "/v1/seller/feed", {"seq": 1, "full": True, "products": [
+            {"sku": f"sku-{i}", "title": title, "description": f"check {run}", "category": kind, "price_minor": price, "currency": "INR", "stock": 5}]}, h)
+        check(f"seller {kind}: feed taken", s == 200 and r.get("taken") is True, f"{s} {r}")
+    return run, out
+
+
+def reading(agent, customer, http):
+    if not agent.obtain(customer, [{"type": "account_read", "datatypes": ["balances"]}], "read"):
+        return
+    s, r = agent.get("/of/v1/accounts/balances")
+    check("read: the balance is Fineract's", s == 200 and "100000" in json.dumps(r), f"{s} {r}")
+    s, r = agent.get("/of/v1/accounts/balances", key=vc.Wallet())
+    check("read: the token with another key is 401", s == 401, f"{s} {r}")
+    s, r = agent.pay({"mandate_id": vc.uuid7(), "amount_minor": 100, "payee": "grocer", "category": "groceries"}, str(uuid.uuid4()))
+    check("read: a read grant pays nothing", s in (403, 404), f"{s} {r}")
+    s, r = customer.get("/of/v1/customer/permissions")
+    check("read: the bank app lists the permission", s == 200 and agent.grant in json.dumps(r), f"{s} {str(r)[:200]}")
+
+
+def buying(agent, customer, http, engine, line):
+    made = sellers(engine, http)
+    if not made:
+        return
+    run, tokens = made
+    shoes, books = tokens
+    ok, r = agent.tool("catalog_search", {"query": "men's running shoes", "seller_id": shoes}, signed=False)
+    check("buy: search needs no signature", ok and len(r.get("products", [])) == 1, r)
+    items = {"items": [{"seller_id": shoes, "sku": "sku-0", "quantity": 1}, {"seller_id": books, "sku": "sku-1", "quantity": 2}]}
+    ok, r = agent.tool("basket_quote", items, signed=False)
+    check("buy: a quote needs the agent's signature", not ok and r.get("error") == "agent_signature_required", r)
+    ok, basket = agent.tool("basket_quote", items)
+    total = 49900 + 2 * 19900
+    if not check("buy: one basket at two sellers", ok and basket.get("total_minor") == total, basket):
+        return
+    payee, bid = "basket:" + basket["basket_id"], basket["basket_id"]
+    grant = [{"type": "payment_initiation", "mode": "user_consented", "rail": "recurring", "payee": payee, "category": "shopping", "currency": "INR", "per_payment_minor": total,
+              "per_period_minor": total, "period": "month", "period_count": 1, "total_minor": total, "not_after": int(time.time()) + 86400}]
+    if not agent.obtain(customer, grant, "buy"):
+        return
+    s, m = agent.get("/of/v1/mandates")
+    mid = (m.get("mandates") or [{}])[0].get("mandate_id")
+    pay, idem = {"mandate_id": mid, "amount_minor": total, "payee": payee, "category": "shopping"}, str(uuid.uuid4())
+    s, p = agent.pay(pay, idem)
+    check("buy: the approved payment settles on the simulated rail", s == 201 and p.get("simulated") is True, f"{s} {p}")
+    s, again = agent.pay(pay, idem)
+    check("buy: the same key is the same payment", again.get("payment_id") == p.get("payment_id"), f"{s} {again}")
+    s, more = agent.pay({**pay, "amount_minor": 100}, str(uuid.uuid4()))
+    check("buy: nothing beyond what was approved", s != 201, f"{s} {more}")
+    place = {"basket_id": bid, "payment": {"method": "account", "mandate_id": mid, "payment_id": p.get("payment_id")},
+             "ship_to": {"recipient": "A. D'Souza", "address_line": line, "city": "Bengaluru", "postal_code": "560001", "country": "IN"}}
+    ok, r = agent.tool("basket_place", place)
+    check("buy: the basket is placed at both sellers", ok and r.get("state") == "PLACED" and all(o.get("state") == "PAID" for o in r.get("orders", [])), r)
+    ok, r = agent.tool("basket_place", place)
+    check("buy: placing it again changes nothing", ok and r.get("state") == "PLACED" and line not in json.dumps(r), r)
+    orders = {}
+    for sid, token in tokens.items():
+        s, r = http.send("GET", SHOP, "/v1/seller/orders", headers={"Authorization": "Bearer " + token})
+        l = r.get("orders", [])
+        orders[sid] = l[0].get("order_id") if l else None
+        check(f"buy: {sid.split('-')[1]} sees its own order and where to send it", s == 200 and len(l) == 1 and l[0].get("ship_to", {}).get("address_line") == line, f"{s} {len(l)} orders")
+    s, r = http.send("POST", SHOP, f"/v1/seller/orders/{orders[shoes]}/dispatched", {"tracking": "X"}, {"Authorization": "Bearer " + tokens[books]})
+    check("buy: a seller cannot touch another's order", s == 404, f"{s} {r}")
+    ok, r = agent.tool("order_cancel", {"order_id": orders[books]})
+    check("buy: an order is cancelled before dispatch", ok and r.get("state") in ("CANCELLED", "REFUNDED"), r)
+    s, r = http.send("GET", SHOP, "/v1/seller/balance", headers={"Authorization": "Bearer " + tokens[books]})
+    check("buy: and its money left the seller's balance", s == 200 and not any((r.get("balance_minor") or {}).values()), f"{s} {r}")
+    s, r = customer.post(f"/of/v1/customer/grants/{agent.grant}/revoke", {})
+    check("end: the customer ends the grant in the bank app", s == 200, f"{s} {r}")
+    s, r = agent.get("/of/v1/mandates")
+    check("end: the agent's next call is refused", s == 401, f"{s} {r}")
+
+
+def main():
+    esvc = edge.kubectl("-n", "ingress-system", "get", "svc", "-l", "gateway.envoyproxy.io/owning-gateway-name=difme-edge", "-o", "name").split("\n")[0]
+    if not check("the edge proxy is there", bool(esvc)):
+        return 1
+    procs = [edge.forward(*f) for f in [("ingress-system", esvc, edge.EDGE, 443), ("security", "svc/keycloak", edge.KEYCLOAK, 8080), ("rails", "svc/fineract", bank.FINERACT, 8080),
+                                        ("security", "svc/keycloak", bank.KEYCLOAK, 8080), ("open-finance", "deploy/open-finance-gw", GATEWAY, 8096),
+                                        ("commerce", "deploy/commerce-engine", ENGINE, 8081), ("card-network", "svc/scheme-sim", NETWORK, 8080), ("vc", "svc/vc-mandate-svc", SURFACE, 8095)]]
+    line = f"Flat {secrets.randbelow(900) + 100}, 3rd Cross & Check Rd, {secrets.token_hex(4)}"
+    device = vc.Device()
+    try:
+        ca = edge.secret("ingress-system", "difme-ca", "ca.crt")   # the CA's public certificate only
+        http = Http(edge.Browser(ca))
+        s, r = http.send("GET", OF, "/.well-known/oauth-authorization-server")
+        check("edge: the server's metadata names the edge's address", s == 200 and r.get("issuer") == ISSUER, f"{s} {r}")
+        s, _ = http.send("PUT", OF, "/internal/clients/intruder", {"name": "x"})
+        s2, _ = http.send("GET", OF, "/of/v1/customer/permissions", headers={"X-Difme-Investor": "someone"})
+        s3, _ = http.send("PUT", SHOP, "/internal/sellers/intruder", {"name": "x"})
+        check("edge: no route to registration or to the customer's side", (s, s2, s3) == (404, 404, 404), (s, s2, s3))
+        s, _ = http.send("GET", BANK, "/of/v1/customer/permissions", headers={"X-Difme-Investor": "someone", "X-Difme-Account": "someone"})
+        check("edge: a forged identity without a token is 401", s == 401, s)
+        account = f"cust-ofcheck-{int(time.time())}"
+        check("setup: the customer's account", *fineract_account(account))
+        token, why = bank_sign_in(ca, account)
+        if not check("setup: the customer signs in to the bank app", bool(token) and not why, why):
+            return 1
+        if not vc.register_device(device):
+            return 1
+        agent, customer = Agent(http), Customer(http, token, device, f"http://127.0.0.1:{SURFACE}")
+        agent.register(f"http://127.0.0.1:{GATEWAY}", f"http://127.0.0.1:{NETWORK}")
+        reading(agent, customer, http)
+        buying(agent, customer, http, f"http://127.0.0.1:{ENGINE}", line)
+        for ns, d in (("open-finance", "open-finance-gw"), ("commerce", "commerce-engine")):
+            log = edge.kubectl("-n", ns, "logs", "deploy/" + d, "--tail=5000")
+            check(f"the address is not in {d}'s log", line not in log, "found")
+        return 1 if fails else 0
+    finally:
+        vc.unregister_device()
+        for p in procs:
+            p.terminate()
+
+
+if __name__ == "__main__":
+    rc = main()
+    print("openfinance: ok" if rc == 0 else f"openfinance: FAILED ({', '.join(fails)})")
+    sys.exit(rc)

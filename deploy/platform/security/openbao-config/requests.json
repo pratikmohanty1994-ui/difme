@@ -494,6 +494,62 @@
  {
   "block": "key-release",
   "data": {
+   "policy": "path \"kbs/difme/hsm-openfinance/*\" { capabilities = [\"create\"] }"
+  },
+  "name": "hsm-openfinance-bootstrap-policy",
+  "operation": "update",
+  "path": "sys/policies/acl/hsm-openfinance-bootstrap"
+ },
+ {
+  "block": "key-release",
+  "data": {
+   "audience": "vault",
+   "bound_service_account_names": [
+    "hsm-openfinance"
+   ],
+   "bound_service_account_namespaces": [
+    "open-finance"
+   ],
+   "token_policies": [
+    "hsm-openfinance-bootstrap"
+   ],
+   "token_ttl": "5m"
+  },
+  "name": "hsm-openfinance-bootstrap-role",
+  "operation": "update",
+  "path": "auth/kubernetes/role/hsm-openfinance-bootstrap"
+ },
+ {
+  "block": "key-release",
+  "data": {
+   "policy": "path \"kbs/difme/hsm-commerce/*\" { capabilities = [\"create\"] }"
+  },
+  "name": "hsm-commerce-bootstrap-policy",
+  "operation": "update",
+  "path": "sys/policies/acl/hsm-commerce-bootstrap"
+ },
+ {
+  "block": "key-release",
+  "data": {
+   "audience": "vault",
+   "bound_service_account_names": [
+    "hsm-commerce"
+   ],
+   "bound_service_account_namespaces": [
+    "commerce"
+   ],
+   "token_policies": [
+    "hsm-commerce-bootstrap"
+   ],
+   "token_ttl": "5m"
+  },
+  "name": "hsm-commerce-bootstrap-role",
+  "operation": "update",
+  "path": "auth/kubernetes/role/hsm-commerce-bootstrap"
+ },
+ {
+  "block": "key-release",
+  "data": {
    "policy": "path \"kbs/difme/hsm-acquirer/*\" { capabilities = [\"create\"] }"
   },
   "name": "hsm-acquirer-bootstrap-policy",
