@@ -27,6 +27,7 @@ public class RateLimitResource {
     public record Decision(boolean allowed, long current) {}
 
     @Inject RedisDataSource redis;
+    @Inject Replication regions;
     @ConfigProperty(name = "difme.region") String region;
     @ConfigProperty(name = "difme.rate.window") Duration window;
     private String script;
@@ -50,6 +51,7 @@ public class RateLimitResource {
         String prev = "rl:{" + a.subject() + "}:" + a.scope() + ":" + (bucket - 1);
         Response r = redis.execute("EVAL", script, "2", cur, prev, region, Long.toString(limit),
                 Long.toString(Math.max(1, windowMs / 1000)), Double.toString(elapsed), "1");
+        if (r.get(0).toInteger() == 1) regions.changed(cur);
         return new Decision(r.get(0).toInteger() == 1, r.get(1).toLong());
     }
 

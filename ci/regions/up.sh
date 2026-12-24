@@ -4,7 +4,7 @@
 #     each with Cilium, joined by ClusterMesh, and a global echo service with backends in a and b;
 #   - one YugabyteDB universe across the regions (a node per region, placement difme.region-<r>.zone-<r>, RF 3);
 #   - Kafka (KRaft, one broker) in a and b, MirrorMaker 2 from a to b;
-#   - Valkey per region (the rate limiter's PN-counter, ADR-001);
+#   - Valkey and a rate limiter per region, the limiters replicating their counters (ADR-001);
 #   - WAN delay: every container of a region delays what it sends (netem): a and b 20 ms, c 60 ms, each with jitter,
 #     so a-b round trips are ~40 ms and anything to or from c ~80 ms.
 # The data stores run as containers beside each region's cluster, not in it: the run needs one universe across three
@@ -18,6 +18,7 @@ CILIUM=1.17.3
 YB=yugabytedb/yugabyte:2.25.1.0-b381
 KAFKA=apache/kafka:3.9.0
 VALKEY=valkey/valkey:8.1.1
+LIMITER=${LIMITER:-ghcr.io/pratikmohanty1994-ui/difme-rate-limiter:0.1.0}
 REGIONS=(a b c)
 declare -A ID=([a]=1 [b]=2 [c]=3) DELAY=([a]="20ms 5ms" [b]="20ms 5ms" [c]="60ms 10ms")
 log() { echo "== $(date +%T) $*"; }
@@ -112,8 +113,17 @@ docker run -d --name mm2 --net "$NET" --memory 512m -e KAFKA_HEAP_OPTS="-Xmx320m
 log "Valkey per region"
 port=16379
 for r in "${REGIONS[@]}"; do
-  docker run -d --name "valkey-$r" --net "$NET" --memory 64m -p "$port:6379" "$VALKEY" valkey-server --save "" --appendonly no >/dev/null
+  docker run -d --name "valkey-$r" --net "$NET" --memory 64m -p "$port:6379" -p "$((port + 1705)):8084" "$VALKEY" valkey-server --save "" --appendonly no >/dev/null
   port=$((port + 10000))
+done
+
+log "Rate limiter per region, telling the others what it counted"
+for r in "${REGIONS[@]}"; do
+  peers=""
+  for p in "${REGIONS[@]}"; do [ "$p" = "$r" ] || peers="$peers${peers:+,}region-$p=http://valkey-$p:8084"; done
+  # in its Valkey's network namespace, so that the WAN delay and a cut hold for both
+  docker run -d --name "limiter-$r" --net "container:valkey-$r" --memory 128m -e VALKEY_URL=redis://127.0.0.1:6379 -e DIFME_REGION="region-$r" \
+    -e DIFME_RATE_WINDOW=PT60S -e DIFME_RATE_PEERS="$peers" "$LIMITER" >/dev/null
 done
 
 log "WAN delay (netem)"

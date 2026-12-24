@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: DIFME agentic commerce engine
-  version: 0.1.0
+  version: 0.2.0
   description: >-
     Many sellers, one basket, one customer approval (ADR-043). Agents use the MCP endpoint; the tools and their schemas
     are what `tools/list` answers. Sellers push a catalogue feed and work their orders. Amounts are minor units.

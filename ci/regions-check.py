@@ -9,9 +9,11 @@
                 acknowledged write is still there (RPO 0), the pause is measured (RTO); a table partitioned by region
                 keeps a's and b's rows writable and refuses c's while c is away (its rows live only in c); c rejoins.
   rate limit    the rate limiter's PN-counter (pn_counter.lua) in each region's Valkey: replicas merged slot by slot
-                (as a replicator would; replication between regions is not built) agree; while partitioned, the global
+                agree; while partitioned, the global
                 limit is overshot by exactly (regions - 1) x the headroom at the partition; after healing they agree
                 again and refuse.
+  replication   the rate limiters themselves, over their API: what a and b count reaches c; with c cut off each side
+                goes on alone and admits no more than what was left; joined again, all three agree and refuse.
   kafka         10,000 payment events in region a reach region b through MirrorMaker 2, in order per key, none lost
                 (lag printed); a consumer group stopped half way in a goes on in b from the translated offsets after
                 a's broker is stopped: nothing lost, nothing re-read from the start.
@@ -27,9 +29,11 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 import uuid
 
 import psycopg
+import rate_regions
 import redis
 from confluent_kafka import Consumer, Producer, TopicPartition
 
@@ -367,9 +371,24 @@ def check_global_service():
           f"over {gap} s)")
 
 
+def check_replication():
+    urls = {"a": "http://localhost:18084", "b": "http://localhost:28084", "c": "http://localhost:38084"}
+    for u in urls.values():
+        until(f"limiter {u}", lambda u=u: urllib.request.urlopen(u + "/q/health/ready", timeout=3).status == 200, 60)
+    pid = sh("docker", "inspect", "-f", "{{.State.Pid}}", "valkey-c").strip()
+    others = [sh("docker", "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", f"valkey-{r}").strip() for r in "ab"]
+
+    def rules(op):
+        for ip in others:
+            for chain, side in (("INPUT", "-s"), ("OUTPUT", "-d")):
+                sh("sudo", "nsenter", "-t", pid, "-n", "iptables", op, chain, side, ip, "-j", "DROP")
+
+    print("  replication: ok (" + rate_regions.check(urls, lambda: rules("-I"), lambda: rules("-D"), "regions-check-live") + ")")
+
+
 def main():
     failures = 0
-    for check in (check_universe, check_serializable, check_latency, check_region_loss, check_rate_limit, check_kafka,
+    for check in (check_universe, check_serializable, check_latency, check_region_loss, check_rate_limit, check_replication, check_kafka,
                   check_global_service):
         try:
             check()

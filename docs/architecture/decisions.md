@@ -25,7 +25,7 @@ DIFME follows Financial Platform Architecture v1.2. These records log every devi
 ## ADR-002 — Non-existent or proprietary items
 | PDF item | Issue | Replacement |
 |---|---|---|
-| OpenAPI 4.0 | Not released (the "Moonwalk" draft) | OpenAPI 3.1, with a CI gate (oasdiff) that blocks breaking changes |
+| OpenAPI 4.0 | Not released (the "Moonwalk" draft) | OpenAPI 3.1, with a CI gate (oasdiff) that blocks breaking changes in every contract unless its version says so (`ci/openapi-breaking.sh`; on every push since 2026-12-24) |
 | Financial message / scenario simulators | Not publicly available | Card-scheme simulator on moov-io/iso8583 (Apache-2.0) plus PSP, CBS and payment hub simulators (ADR-022; replaced the jPOS plan) |
 | Hosted load-test execution | Paid SaaS | k6-operator (Apache-2.0) runs distributed tests in-cluster; results go via remote-write to VictoriaMetrics |
 | Hardware TEE | Hardware needed | The Android emulator has no hardware-backed keystore, so a software-simulated TEE signs EAT tokens; the RATS verifier is Veraison (Apache-2.0) |
@@ -51,8 +51,13 @@ measured) while c's partition is refused until c returns; replicated PN-counters
 by exactly (regions − 1) × the headroom while partitioned; 10,000 events reach b in order per key and a consumer
 group goes on in b from translated offsets after a's broker stops; region c is answered by a and b through the global
 service and by b alone once a's backend is gone. Not simulated: real WAN loss and bandwidth, real sites (BGP,
-WireGuard, provider networks: ADR-028 bring-up), and replication between the regions' Valkeys, which is not built (the
-check merges the counters slot by slot, as a replicator would).
+WireGuard, provider networks: ADR-028 bring-up).
+
+**Counters between regions (built 2026-12-24).** Each region's limiter tells the others its own slots, at most every 50 ms and only
+for counters that changed; the receiver keeps the larger value, so a lost or repeated message does no harm. The limiters
+talk to each other (`POST /v1/slots`, only from a region named in `DIFME_RATE_PEERS`), so no region's Valkey is open to
+another; the caller's identity is the mesh's to prove. While regions are cut off, the limit can be exceeded by (regions − 1) ×
+what was left of it. Requests admitted within the replication delay can also exceed it. `ci/rate_regions.py` checks this with real limiters.
 
 ## ADR-003 — Runtime environment
 **Decision:** GitHub Codespaces (4 cores / 16 GB) is the only runtime; there is no always-on host. The platform is split into profiles that can be switched on and off. CI (GitHub Actions, which is free for public repos) runs each profile's integration tests in ephemeral k3d clusters.

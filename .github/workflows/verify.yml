@@ -43,12 +43,14 @@ jobs:
           npm i --no-save --prefix /tmp/gql graphql@16.10.0
           NODE_PATH=/tmp/gql/node_modules node -e "const g=require('graphql');const s=g.buildSchema(require('fs').readFileSync('api/graphql/backoffice.graphql','utf8'));console.log('schema ok:',Object.keys(s.getQueryType().getFields()).length,'queries')"
       - uses: bufbuild/buf-action@v1
-        with: { input: api/proto, lint: true, format: false, breaking: "${{ github.event_name == 'pull_request' }}", breaking_against: "${{ github.event.repository.clone_url }}#branch=main,subdir=api/proto", push: false, pr_comment: false }
+        with: { input: api/proto, lint: true, format: false, breaking: "${{ github.event_name == 'pull_request' || !startsWith(github.event.before, '0000') }}", breaking_against: "${{ github.event.repository.clone_url }}#format=git,ref=${{ github.event_name == 'pull_request' && 'main' || github.event.before }},subdir=api/proto", push: false, pr_comment: false }
       - name: OpenAPI breaking-change gate
-        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          OASDIFF: docker run --rm -v ${{ github.workspace }}:${{ github.workspace }} -v /tmp:/tmp -w ${{ github.workspace }} tufin/oasdiff:v1.11.1
         run: |
-          git show origin/main:api/openapi/difme.openapi.yaml > /tmp/base.yaml
-          docker run --rm -v "$PWD:/w" -v /tmp:/t tufin/oasdiff:v1.11.1 breaking /t/base.yaml /w/api/openapi/difme.openapi.yaml --fail-on ERR
+          case "$BASE" in ("" | 0000*) BASE=$(git rev-parse HEAD^) ;; esac   # a new branch has no commit before
+          bash ci/openapi-breaking.sh "$BASE"
 
   gitops:
     name: GitOps catalog + manifests
