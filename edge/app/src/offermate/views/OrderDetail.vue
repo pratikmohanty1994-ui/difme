@@ -7,9 +7,10 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { Check, ChevronLeft, CircleCheck, CircleMinus, Clock, CreditCard, FileCheck2, Truck, Undo2 } from "@lucide/vue";
 import { ago, useAction, useApp } from "../context";
-import { rupees } from "../money";
+import { rupees, savesOn } from "../money";
 import { ACTIVE, type Evidence, type Order, type OrderState } from "../model";
 import { TONE, label, path, stepText } from "../status";
+import PriceLines from "../ui/PriceLines.vue";
 import ProductArt from "../ui/ProductArt.vue";
 import StoreMark from "../ui/StoreMark.vue";
 import Sheet from "../ui/Sheet.vue";
@@ -158,14 +159,13 @@ async function openProof() {
       <section class="om-section">
         <h2 class="om-h3 mb-12">Money</h2>
         <div class="om-card">
-          <div class="om-kv"><span>Price at the store</span><span>{{ rupees(order.split.listMinor) }}</span></div>
-          <div class="om-kv"><span>{{ order.bank }} offer</span><span class="good">−{{ rupees(order.split.discountMinor) }}</span></div>
+          <PriceLines :due-minor="order.split.listMinor" :product="order.product" :bank="order.bank" :discount-minor="order.split.discountMinor" />
           <template v-if="order.route === 'exchange'">
             <div class="om-kv"><span>Buying partner earns</span><span>+{{ rupees(order.split.yieldMinor) }}</span></div>
             <div class="om-kv"><span>OfferMate fee</span><span>+{{ rupees(order.split.feeMinor) }}</span></div>
           </template>
           <div class="om-kv total"><span>You pay</span><span>{{ rupees(order.split.bMinor) }}</span></div>
-          <div class="om-kv"><span>You save</span><span class="good">{{ rupees(order.split.buyerSavesMinor) }}</span></div>
+          <div class="om-kv"><span>You save</span><span class="good">{{ rupees(savesOn(order.split, order.product)) }}</span></div>
           <template v-if="order.hold">
             <hr class="om-divider" />
             <div class="om-kv"><span>Held on your card</span><span>{{ rupees(order.hold.heldMinor) }}</span></div>

@@ -7,6 +7,7 @@
 //     The agent gives the shipping address (the shopper's) per purchase, on the session or at complete: it is not part
 //     of the buyer's mandate; without one the session stays "incomplete". An agent may name the card it pays with
 //     ("card_offer", offers.go): the shop's bank offer for that card comes off the total, and only that card may pay.
+//     Discount codes go in "discounts": {"codes"} (UCP's discount extension): the first that applies comes off first.
 //   - MPP (HTTP 402, machine payments): GET /api/insights answers 402 with a Payment challenge; the agent retries with
 //     "Authorization: Payment <credential>" (a network token and cryptogram), the shop charges and answers 200 with
 //     a Payment-Receipt.
@@ -38,10 +39,13 @@ import (
 
 type Item struct {
 	ID, Title string
-	Price     int64 // minor units, INR
+	Price     int64  // minor units, INR
+	Category  string // for coupons that name one
+	Delivery  int64  // what the shop charges to deliver it, on top of the price
 }
 
-var Catalog = []Item{{"shoes-run-01", "Running shoes", 12500}, {"socks-03", "Running socks (3 pairs)", 4000}, {"bottle-750", "Steel bottle 750 ml", 2500}}
+var Catalog = []Item{{ID: "shoes-run-01", Title: "Running shoes", Price: 12500}, {ID: "socks-03", Title: "Running socks (3 pairs)", Price: 4000},
+	{ID: "bottle-750", Title: "Steel bottle 750 ml", Price: 2500}}
 
 // items is what the shop sells: Config.Items, or Catalog.
 func (s *Shop) items() []Item {
@@ -75,9 +79,11 @@ type Config struct {
 	// handler spec, and where the shop sends order events for orders paid with its credentials.
 	AgentPayURL string
 	HTTP        *http.Client
-	// Items replace Catalog; Offers are the card offers the shop runs with banks (LoadCatalog reads both).
-	Items  []Item
-	Offers []Offer
+	// Items replace Catalog; Offers are the card offers the shop runs with banks and Coupons the codes it takes
+	// (LoadCatalog reads all three).
+	Items   []Item
+	Offers  []Offer
+	Coupons []Coupon
 }
 
 type line struct {
@@ -109,6 +115,8 @@ type session struct {
 	Created                             time.Time
 	CardBIN                             string            // the card the agent said it pays with ("card_offer"), if it said
 	Offer                               *Offer            // the card offer that applies to it
+	Codes                               []string          // the discount codes the agent sent (UCP discount extension)
+	Coupon                              *Coupon           // the one of them that applies
 	Attribution                         map[string]string // who sent the buyer (UCP "attribution"); the shop's record only, never priced on
 }
 
@@ -141,14 +149,34 @@ func (s *session) subtotal() int64 {
 	return t
 }
 
-func (s *session) discount() int64 {
+// couponOff is what the discount code takes off the lines it is for.
+func (s *session) couponOff() int64 {
+	if s.Coupon == nil {
+		return 0
+	}
+	return s.Coupon.off(s.Lines)
+}
+
+// offerOff is what the card offer takes off, worked out after the coupon.
+func (s *session) offerOff() int64 {
 	if s.Offer == nil {
 		return 0
 	}
-	return s.Offer.discount(s.subtotal())
+	return s.Offer.discount(s.subtotal() - s.couponOff())
 }
 
-func (s *session) total() int64 { return s.subtotal() - s.discount() }
+func (s *session) discount() int64 { return s.couponOff() + s.offerOff() }
+
+// delivery is the dearest line's charge: one order, one delivery.
+func (s *session) delivery() int64 {
+	var d int64
+	for _, l := range s.Lines {
+		d = max(d, l.Item.Delivery)
+	}
+	return d
+}
+
+func (s *session) total() int64 { return s.subtotal() - s.discount() + s.delivery() }
 
 type Shop struct {
 	cfg  Config
@@ -228,6 +256,9 @@ func (s *Shop) view(se *session) map[string]any {
 	if d := se.discount(); d > 0 {
 		totals = append(totals, map[string]any{"type": "discount", "amount": d})
 	}
+	if d := se.delivery(); d > 0 {
+		totals = append(totals, map[string]any{"type": "fulfillment", "display_text": "Delivery", "amount": d})
+	}
 	totals = append(totals, map[string]any{"type": "total", "amount": se.total()})
 	v := map[string]any{"id": se.ID, "status": se.Status, "currency": "INR", "line_items": lines, "totals": totals,
 		"merchant": map[string]any{"name": s.cfg.Name, "id": "HYPERSWITCH"}, "payment": map[string]any{"handlers": []any{s.handler()}}}
@@ -235,15 +266,30 @@ func (s *Shop) view(se *session) map[string]any {
 		co := map[string]any{"issuer_bin": se.CardBIN, "simulated": true}
 		if se.Offer != nil {
 			co["applied"] = map[string]any{"id": se.Offer.ID, "title": fmt.Sprintf("%s cards: %d%% off, up to %s", se.Offer.Bank, se.Offer.Pct, money(se.Offer.CapMinor)),
-				"amount": se.discount()}
+				"amount": se.offerOff()}
 		}
 		v["card_offer"] = co
+	}
+	msgs := []any{}
+	if len(se.Codes) > 0 {
+		applied := []any{}
+		for _, c := range se.Codes {
+			if se.Coupon != nil && strings.EqualFold(c, se.Coupon.Code) {
+				applied = append(applied, map[string]any{"code": se.Coupon.Code, "title": "Coupon " + se.Coupon.Code, "amount": se.couponOff()})
+			} else {
+				msgs = append(msgs, map[string]any{"type": "warning", "code": "discount_code_invalid", "path": "$.discounts.codes", "content": "the code " + c + " doesn't apply to this order"})
+			}
+		}
+		v["discounts"] = map[string]any{"codes": se.Codes, "applied": applied}
 	}
 	if se.Ship != nil {
 		v["shipping_address"] = se.Ship
 	}
 	if se.Status == "incomplete" {
-		v["messages"] = []any{map[string]any{"type": "error", "code": "missing", "path": "$.shipping_address", "content": "a shipping address is needed (recipient, address_line, city, postal_code, country)"}}
+		msgs = append(msgs, map[string]any{"type": "error", "code": "missing", "path": "$.shipping_address", "content": "a shipping address is needed (recipient, address_line, city, postal_code, country)"})
+	}
+	if len(msgs) > 0 {
+		v["messages"] = msgs
 	}
 	if se.OrderID != "" {
 		v["order"] = map[string]any{"id": se.OrderID, "payment_id": se.Payment}
@@ -294,8 +340,9 @@ func (s *Shop) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok")) })
 	mux.HandleFunc("GET /.well-known/ucp", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 200, map[string]any{"ucp": map[string]any{"version": "2026-01-01",
-			"services":     map[string]any{"dev.ucp.shopping": map[string]any{"version": "2026-01-01", "rest": map[string]any{"endpoint": strings.TrimSuffix(s.cfg.PublicURL, "/") + "/ucp"}}},
-			"capabilities": []any{map[string]any{"name": "dev.ucp.shopping.checkout", "version": "2026-01-01"}}},
+			"services": map[string]any{"dev.ucp.shopping": map[string]any{"version": "2026-01-01", "rest": map[string]any{"endpoint": strings.TrimSuffix(s.cfg.PublicURL, "/") + "/ucp"}}},
+			"capabilities": []any{map[string]any{"name": "dev.ucp.shopping.checkout", "version": "2026-01-01"},
+				map[string]any{"name": "dev.ucp.shopping.discount", "version": "2026-01-01", "extends": "dev.ucp.shopping.checkout"}}},
 			"payment": map[string]any{"handlers": []any{s.handler()}},
 			"signing": map[string]any{"agents": "RFC 9421 Web Bot Auth required; keys from the card network's agent registry"},
 			"openapi": strings.TrimSuffix(s.cfg.PublicURL, "/") + "/openapi.json"})
@@ -310,6 +357,9 @@ func (s *Shop) Handler() http.Handler {
 			CardOffer *struct {
 				IssuerBIN string `json:"issuer_bin"`
 			} `json:"card_offer"`
+			Discounts struct {
+				Codes []string `json:"codes"`
+			} `json:"discounts"`
 			Attribution map[string]string `json:"attribution"`
 		}
 		if json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&q) != nil || len(q.LineItems) == 0 {
@@ -320,11 +370,15 @@ func (s *Shop) Handler() http.Handler {
 			writeJSON(w, 400, map[string]string{"error": "card_offer.issuer_bin is the card's first six digits"})
 			return
 		}
+		if !validCodes(q.Discounts.Codes) {
+			writeJSON(w, 400, map[string]string{"error": "discounts.codes: at most 5 short codes"})
+			return
+		}
 		if !validAttribution(q.Attribution) {
 			writeJSON(w, 400, map[string]string{"error": "attribution: at most 20 short parameters"})
 			return
 		}
-		se := &session{ID: rid("cs_"), Agent: a, Ship: q.Ship, Created: time.Now(), Attribution: q.Attribution}
+		se := &session{ID: rid("cs_"), Agent: a, Ship: q.Ship, Created: time.Now(), Attribution: q.Attribution, Codes: q.Discounts.Codes}
 		se.ready()
 		for _, li := range q.LineItems {
 			it, ok := s.item(li.Item.ID)
@@ -336,8 +390,8 @@ func (s *Shop) Handler() http.Handler {
 		}
 		if q.CardOffer != nil {
 			se.CardBIN = q.CardOffer.IssuerBIN
-			se.Offer = best(s.cfg.Offers, se.CardBIN, se.subtotal())
 		}
+		se.price(s.cfg)
 		s.mu.Lock()
 		s.sess[se.ID] = se
 		v := s.view(se)
@@ -565,7 +619,7 @@ func (s *Shop) checkoutPage(w http.ResponseWriter, r *http.Request) {
 		it = s.items()[0]
 	}
 	w.Header().Set("content-type", "text/html; charset=utf-8")
-	_ = checkoutForm.Execute(w, map[string]any{"Shop": s.cfg.Name, "Item": it.ID, "Title": it.Title, "Amount": money(it.Price)})
+	_ = checkoutForm.Execute(w, map[string]any{"Shop": s.cfg.Name, "Item": it.ID, "Title": it.Title, "Amount": money(it.Price + it.Delivery)})
 }
 
 func (s *Shop) checkoutPay(w http.ResponseWriter, r *http.Request) {
@@ -579,11 +633,11 @@ func (s *Shop) checkoutPay(w http.ResponseWriter, r *http.Request) {
 	status, msg := "failed", ""
 	if !ok {
 		msg = "unknown item"
-	} else if pay, err := s.cfg.PSP.ChargeCard(it.Price, "INR", r.PostFormValue("number"), r.PostFormValue("exp_month"), r.PostFormValue("exp_year"),
+	} else if pay, err := s.cfg.PSP.ChargeCard(it.Price+it.Delivery, "INR", r.PostFormValue("number"), r.PostFormValue("exp_month"), r.PostFormValue("exp_year"),
 		r.PostFormValue("cvc"), r.PostFormValue("name"), "card form "+it.ID+" agent "+a); err != nil {
 		msg = "Payment failed: " + err.Error()
 	} else {
-		status, msg = "succeeded", "Paid INR "+money(it.Price)+" ("+pay+"). Thank you!"
+		status, msg = "succeeded", "Paid INR "+money(it.Price+it.Delivery)+" ("+pay+"). Thank you!"
 		slog.Info("shop: card-form order", "item", it.ID, "agent", a, "payment", pay)
 	}
 	w.Header().Set("content-type", "text/html; charset=utf-8")

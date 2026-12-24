@@ -1,6 +1,6 @@
 // Rupee formatting and the offer arithmetic, in integer paise. The exchange is the authority on a deal; the app uses
 // the same identity only to explain one.
-import type { Offer, Split } from "./model";
+import type { CouponUse, Offer, Split } from "./model";
 
 const INR = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
 const INR2 = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -26,6 +26,12 @@ export const MIN_SAVE_SHARE_PCT = 50;
 export function fee(discountMinor: number): number {
   return Math.max(FEE_MIN_MINOR, Math.round((discountMinor * FEE_PCT) / 100));
 }
+
+/** What the store asks for a product without a bank offer: its price after the coupon, delivered. A purchase's split starts here. */
+export const due = (p: { listMinor: number; deliveryMinor?: number }): number => p.listMinor + (p.deliveryMinor ?? 0);
+
+/** What the shopper saves on a purchase in all: against the store's price before the coupon. */
+export const savesOn = (split: Split, p: { coupon?: CouponUse }): number => split.buyerSavesMinor + (p.coupon?.offMinor ?? 0);
 
 /** The exchange route's bounds: the most yield partners may ask, so the shopper pays at most `payAtMostMinor`. */
 export function exchangeBounds(offer: Offer, listMinor: number): { discountMinor: number; feeMinor: number; maxYieldMinor: number; payAtMostMinor: number; saveAtLeastMinor: number } | null {

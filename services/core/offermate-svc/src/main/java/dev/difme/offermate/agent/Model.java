@@ -48,25 +48,51 @@ public final class Model {
 
     /**
      * What a store sells. {@code model}: the same for the same thing at different stores, so prices can be compared;
-     * {@code rating}: out of 5, from {@code ratings} people; {@code url}: its page at the store.
+     * {@code rating}: out of 5, from {@code ratings} people; {@code url}: its page at the store; {@code deliveryMinor}:
+     * what the store charges to deliver it, on top (0: free; null: not stated).
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Product(String id, String name, String category, String store, long listMinor, String kind, String model, Double rating, Integer ratings,
-                          String url) {}
+                          String url, Long deliveryMinor) {}
+
+    /**
+     * A code a store takes off the price: pct of it, at most capMinor (no pct: capMinor off flat), from minOrderMinor on,
+     * for one category when it names one. {@code withBankOffer}: whether the store takes it together with a card offer.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Coupon(String id, String store, String code, Integer pct, long capMinor, long minOrderMinor, String category, boolean withBankOffer) {}
 
     /** Which bank issues the cards of a BIN (the first six digits): the operator's table, so offers match enrolled cards. */
     public record Issuer(String bin, String bank) {}
 
-    public record Catalog(List<Store> stores, List<Offer> offers, List<Product> products, List<Issuer> issuers, boolean sample) {
+    public record Catalog(List<Store> stores, List<Offer> offers, List<Product> products, List<Issuer> issuers, List<Coupon> coupons, boolean sample) {
         public Catalog {
             if (issuers == null) issuers = List.of();
+            if (coupons == null) coupons = List.of();
         }
     }
 
     // ---- the shopper's agent ---------------------------------------------------------------------------------------
 
+    /** The code a purchase uses and what it takes off. */
+    public record CouponUse(String code, long offMinor) {}
+
+    /** What is bought. {@code listMinor}: the store's price, with {@code coupon} already off; delivery comes on top. */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record Item(String name, String store, String kind, long listMinor, String url) {}
+    public record Item(String name, String store, String kind, long listMinor, String url, CouponUse coupon, Long deliveryMinor) {
+        long delivery() {
+            return deliveryMinor == null ? 0 : deliveryMinor;
+        }
+
+        /** What the store asks without a bank offer: the price after the coupon, delivered. */
+        long due() {
+            return listMinor + delivery();
+        }
+
+        Item with(CouponUse c) {
+            return new Item(name, store, kind, listMinor - c.offMinor(), url, c, deliveryMinor);
+        }
+    }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Step(String id, String service, String title, String detail, boolean ok, long atMs, List<List<String>> facts) {}
@@ -148,7 +174,8 @@ public final class Model {
 
     public record OrderEvent(String state, long atMs, String note) {}
 
-    public record OrderItem(String name, String store, String kind) {}
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record OrderItem(String name, String store, String kind, CouponUse coupon, Long deliveryMinor) {}
 
     public record DeliverTo(String name, String city, String pincode) {}
 

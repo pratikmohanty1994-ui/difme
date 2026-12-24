@@ -2,6 +2,7 @@ package dev.difme.offermate.agent;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import dev.difme.offermate.agent.Model.Catalog;
+import dev.difme.offermate.agent.Model.Coupon;
 import dev.difme.offermate.agent.Model.Issuer;
 import dev.difme.offermate.agent.Model.Item;
 import dev.difme.offermate.agent.Model.Offer;
@@ -39,6 +40,7 @@ public final class Catalogue {
     static final Pattern STORE_ID = Pattern.compile("^[a-z0-9-]{2,24}$");
     private static final Pattern HOST = Pattern.compile("^(?=.{3,63}$)[a-z0-9-]+(\\.[a-z0-9-]+)+$");
     private static final Pattern ID = Pattern.compile("^[A-Za-z0-9-]{1,24}$");
+    private static final Pattern CODE = Pattern.compile("^[A-Z0-9-]{2,24}$");
     private static final Pattern BIN = Pattern.compile("^[0-9]{6}$");
     static final Pattern WORDS = Pattern.compile("^[\\p{L}\\p{N} .,&'()/+-]{2,80}$");
     /** Other kinds of purchase, in the order they are checked (the first that matches names it). */
@@ -83,7 +85,7 @@ public final class Catalogue {
         if (in == null) throw new Problem(400, "The catalogue is not a stores/offers/products document.");
         List<String> problems = check(in);
         if (!problems.isEmpty()) throw new Problem(422, "The catalogue has problems.", problems.subList(0, Math.min(20, problems.size())));
-        Catalog c = new Catalog(in.stores(), in.offers(), in.products(), in.issuers(), false);
+        Catalog c = new Catalog(in.stores(), in.offers(), in.products(), in.issuers(), in.coupons(), false);
         store.putCatalogue(write(c), false, clock.getAsLong());
         cached = c;
         cachedAt = clock.getAsLong();
@@ -96,6 +98,7 @@ public final class Catalogue {
         if (c.offers() == null || c.offers().size() > 500) p.add("offers: at most 500");
         if (c.products() == null || c.products().size() > 2_000) p.add("products: at most 2000");
         if (c.issuers().size() > 500) p.add("issuers: at most 500");
+        if (c.coupons().size() > 500) p.add("coupons: at most 500");
         if (!p.isEmpty()) return p;
         Set<String> stores = new HashSet<>(), hosts = new HashSet<>(), offers = new HashSet<>(), products = new HashSet<>();
         for (Store s : c.stores()) {
@@ -128,7 +131,18 @@ public final class Catalogue {
             if ((x.rating() == null) != (x.ratings() == null) || x.rating() != null && !(x.rating() >= 1 && x.rating() <= 5) || x.ratings() != null && x.ratings() < 1)
                 p.add("product " + x.id() + ": a rating from 1 to 5 with how many people gave it");
             if (x.url() != null && !parseLink(x.url(), c.stores()).map(l -> l[0].equals(x.store())).orElse(false)) p.add("product " + x.id() + ": url is its https page at the store");
+            if (x.deliveryMinor() != null && (x.deliveryMinor() < 0 || x.deliveryMinor() > MAX_LIST_MINOR)) p.add("product " + x.id() + ": deliveryMinor ₹0 to ₹10,00,000");
             if (!KINDS.contains(x.kind())) p.add("product " + x.id() + ": kind one of " + new java.util.TreeSet<>(KINDS));
+        }
+        Set<String> coupons = new HashSet<>();
+        for (Coupon k : c.coupons()) {
+            if (k == null || k.id() == null || !ID.matcher(k.id()).matches() || !coupons.add(k.id())) { p.add("coupon id: letters, digits and -, unique"); continue; }
+            if (!stores.contains(k.store())) p.add("coupon " + k.id() + ": unknown store");
+            if (k.code() == null || !CODE.matcher(k.code()).matches()) p.add("coupon " + k.id() + ": code of capital letters, digits and -");
+            if (k.pct() != null && (k.pct() < 1 || k.pct() > 90)) p.add("coupon " + k.id() + ": pct 1 to 90, or none for a flat amount");
+            if (k.capMinor() < 100 || k.capMinor() > MAX_LIST_MINOR) p.add("coupon " + k.id() + ": capMinor ₹1 to ₹10,00,000");
+            if (k.minOrderMinor() < 0 || k.minOrderMinor() > MAX_LIST_MINOR) p.add("coupon " + k.id() + ": minOrderMinor up to ₹10,00,000");
+            if (k.category() != null && !WORDS.matcher(k.category()).matches()) p.add("coupon " + k.id() + ": a category");
         }
         Set<String> bins = new HashSet<>();
         for (Issuer i : c.issuers()) {
@@ -164,6 +178,24 @@ public final class Catalogue {
         return out;
     }
 
+    /** The store's coupons that take something off this product together with a bank offer: the agent only buys with one. */
+    public List<Coupon> coupons(Item item, String category) {
+        return get().coupons().stream().filter(k -> k.store().equals(item.store()) && k.withBankOffer() && Pricing.couponOff(k, item.listMinor(), category) > 0).toList();
+    }
+
+    /** The least it could cost, delivered: the best coupon and bank offer together, whoever holds the card. */
+    long least(Item item, String category) {
+        List<Offer> offers = offers(item.store());
+        long least = afterOffer(offers, item.listMinor());
+        for (Coupon k : coupons(item, category)) least = Math.min(least, afterOffer(offers, item.listMinor() - Pricing.couponOff(k, item.listMinor(), category)));
+        return least + item.delivery();
+    }
+
+    private static long afterOffer(List<Offer> offers, long price) {
+        Offer o = Pricing.best(offers, price);
+        return o == null ? price : price - Pricing.discount(o, price);
+    }
+
     /** The store, if the catalogue has it. */
     public Optional<Store> store(String id) {
         return get().stores().stream().filter(s -> s.id().equals(id)).findFirst();
@@ -188,7 +220,15 @@ public final class Catalogue {
     public Understood product(String id) {
         Product p = get().products().stream().filter(x -> x.id().equals(id)).findFirst()
                 .orElseThrow(() -> new Problem(404, "That product isn't in the catalogue any more."));
-        return new Found(new Item(p.name(), p.store(), p.kind(), p.listMinor(), null), p.category(), p.id());
+        return found(p);
+    }
+
+    private static Item item(Product p) {
+        return new Item(p.name(), p.store(), p.kind(), p.listMinor(), null, null, p.deliveryMinor());
+    }
+
+    private static Found found(Product p) {
+        return new Found(item(p), p.category(), p.id());
     }
 
     /** A page at a store, for a shopper who buys there. */
@@ -219,16 +259,17 @@ public final class Catalogue {
         return c;
     }
 
-    public Understood link(String link, String title, long listMinor) {
+    public Understood link(String link, String title, long listMinor, Long deliveryMinor) {
         Catalog c = get();
         Optional<String[]> l = parseLink(link, c.stores());
         if (l.isEmpty()) throw new Problem(422, "That isn't a product link from a store OfferMate supports.");
         if (listMinor < 100 || listMinor > MAX_LIST_MINOR) throw new Problem(422, "Enter the price the store shows.");
+        if (deliveryMinor != null && (deliveryMinor < 0 || deliveryMinor > MAX_LIST_MINOR)) throw new Problem(422, "Enter the delivery charge the store shows.");
         String t = title == null ? "" : title.strip();
         if (t.isEmpty()) t = l.get()[2];
         if (t.isEmpty()) t = "Product from your link";
         if (t.length() > 80) t = t.substring(0, 80);
-        return new Found(new Item(t, l.get()[0], "other", listMinor, l.get()[1]), "Other", null);
+        return new Found(new Item(t, l.get()[0], "other", listMinor, l.get()[1], null, deliveryMinor), "Other", null);
     }
 
     public Understood text(String text) {
@@ -246,17 +287,12 @@ public final class Catalogue {
         }
         if (best == null) return new Unknown("I couldn't find that in the catalogue. Paste the product's link from the store, with the price you see.");
         if (best.model() != null) best = cheapest(best.model());
-        return new Found(new Item(best.name(), best.store(), best.kind(), best.listMinor(), null), best.category(), best.id());
+        return found(best);
     }
 
-    /** The listing of a model that costs least after its store's best bank offer. */
+    /** The listing of a model that costs least, delivered, after its store's best coupon and bank offer. */
     private Product cheapest(String model) {
-        Catalog c = get();
-        java.util.function.ToLongFunction<Product> after = p -> {
-            Offer o = Pricing.best(offers(p.store()), p.listMinor());
-            return p.listMinor() - (o == null ? 0 : Pricing.discount(o, p.listMinor()));
-        };
-        return c.products().stream().filter(p -> model.equals(p.model())).min(java.util.Comparator.comparingLong(after)).orElseThrow();
+        return get().products().stream().filter(p -> model.equals(p.model())).min(java.util.Comparator.comparingLong(p -> least(item(p), p.category()))).orElseThrow();
     }
 
     /** {store, url without its fragment, a title from the path} for an https link to a catalogue store's host. */

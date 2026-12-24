@@ -47,6 +47,58 @@ class OwnCardTest {
         return url.substring(url.lastIndexOf('/') + 1);
     }
 
+    /** The sample's watch: ₹12,999, a ₹500 coupon, then HDFC's 10% up to ₹1,000, and ₹99 for delivery. */
+    @Test
+    void aCouponAndTheDeliveryChargeAreInWhatTheShopperApprovesAndTheStoreAsks() throws Exception {
+        Shopper s = new Shopper();
+        String allowance = s.allowance(PER_ORDER, MONTHLY);
+        String home = s.address();
+        hdfcCard(s);
+        long pay = 1_299_900 - 50_000 - 100_000 + 9_900;
+        JsonNode run = s.json(s.post("/runs", Map.of("productId", "p12")), 201);
+        JsonNode product = run.path("product");
+        assertEquals(1_249_900, product.path("listMinor").asLong(), run.toString());
+        assertEquals("WEAR500", product.path("coupon").path("code").asText());
+        assertEquals(50_000, product.path("coupon").path("offMinor").asLong());
+        assertEquals(9_900, product.path("deliveryMinor").asLong());
+        JsonNode own = run.path("routes").path(0), partner = run.path("routes").path(1);
+        assertEquals("own-card", own.path("kind").asText());
+        assertEquals(100_000, own.path("discountMinor").asLong());
+        assertEquals(pay, own.path("payAtMostMinor").asLong());
+        assertEquals("exchange", partner.path("kind").asText());
+        assertEquals(1_249_900 + 9_900, partner.path("payAtMostMinor").asLong() + partner.path("saveAtLeastMinor").asLong(), "delivery is in what a partner's card pays too");
+
+        String id = run.path("id").asText();
+        s.json(s.post("/runs/" + id + "/choice", Map.of("routeId", own.path("id").asText())), 200);
+        JsonNode draft = s.json(s.post("/runs/" + id + "/approval/draft", Map.of("addressId", home)), 201);
+        assertEquals(pay, draft.path("amountMinor").asLong());
+        String oid = s.json(s.post("/runs/" + id + "/approval", Map.of("proof", Shopper.proof("approve", allowance, draft.path("digest").asText()))), 200).path("id").asText();
+        world.approveOnCard(toCardApproval(s, oid));
+        orders.carry(oid);
+        JsonNode placed = s.json(s.get("/orders/" + oid), 200);
+        assertEquals("PLACED", placed.path("state").asText(), placed.toString());
+        assertEquals("WEAR500", placed.path("product").path("coupon").path("code").asText());
+        assertEquals(9_900, placed.path("product").path("deliveryMinor").asLong());
+        JsonNode split = placed.path("split");
+        assertEquals(1_259_800, split.path("listMinor").asLong());
+        assertEquals(pay, split.path("bMinor").asLong());
+        assertEquals("WEAR500", world.checkouts.get("om-co-" + oid).path("request").path("discounts").path("codes").path(0).asText());
+    }
+
+    @Test
+    void theExchangeIsAskedForTheWholeAmountTheStoreAsks() throws Exception {
+        Shopper s = new Shopper();
+        s.allowance(PER_ORDER, MONTHLY);
+        int before = world.intents.size();
+        JsonNode run = s.json(s.post("/runs", Map.of("productId", "p12")), 201), route = run.path("routes").path(0);
+        assertEquals("exchange", route.path("kind").asText(), run.toString());
+        s.json(s.post("/runs/" + run.path("id").asText() + "/choice", Map.of("routeId", route.path("id").asText())), 200);
+        JsonNode intent = world.intents.get(before);
+        assertEquals(1_259_800, intent.path("listMinor").asLong());
+        assertTrue(intent.path("maxPriceMinor").asLong() == route.path("payAtMostMinor").asLong());
+        assertEquals("APPROVE", s.json(s.get("/runs/" + run.path("id").asText()), 200).path("state").asText(), "the award is for that amount");
+    }
+
     /** Asks for p11, takes the own-card route and approves on the phone: the order, HELD. */
     private JsonNode approved(Shopper s, String allowance, String home) throws Exception {
         JsonNode run = s.json(s.post("/runs", Map.of("productId", "p11")), 201);

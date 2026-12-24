@@ -9,7 +9,7 @@ import {
   type Store, type SurfaceProof,
   type PartnerNotice,
 } from "./model";
-import { bestOffer, discount, exchangeBounds, rupees, splitOf } from "./money";
+import { bestOffer, discount, due, exchangeBounds, rupees, splitOf } from "./money";
 import { bestWay, landed, offersFor } from "./best";
 import { decide } from "./rules";
 import { DAY_MS, istDay, nextIstDay } from "./dates";
@@ -225,14 +225,14 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     if ("productId" in a) {
       const p = catalog().products.find((x) => x.id === a.productId);
       if (!p) throw new ApiError(404, "That product isn't in the catalogue any more.");
-      return { product: { name: p.name, store: p.store, kind: p.kind, listMinor: p.listMinor, ...(p.url && { url: p.url }), ...(p.example && { example: true }) }, category: p.category };
+      return { product: { name: p.name, store: p.store, kind: p.kind, listMinor: p.listMinor, ...(p.deliveryMinor !== undefined && { deliveryMinor: p.deliveryMinor }), ...(p.url && { url: p.url }), ...(p.example && { example: true }) }, category: p.category };
     }
     if ("link" in a) {
       const l = parseLink(a.link, STORES);
       if (!l) throw new ApiError(422, "That isn't a product link from a store OfferMate supports.");
       if (!Number.isSafeInteger(a.listMinor) || a.listMinor < 100 || a.listMinor > r(10_00_000)) throw new ApiError(422, "Enter the price the store shows.");
       const title = a.title.trim().slice(0, 80) || l.title || "Product from your link";
-      return { product: { name: title, store: l.store, kind: opts.live ? kindOf(title).kind : "other", listMinor: a.listMinor, url: opts.live ? pageKey(l.url) : l.url, ...(!opts.live && { example: true }) }, category: opts.live ? kindOf(title).category : "Other" };
+      return { product: { name: title, store: l.store, kind: opts.live ? kindOf(title).kind : "other", listMinor: a.listMinor, ...(a.deliveryMinor !== undefined && { deliveryMinor: a.deliveryMinor }), url: opts.live ? pageKey(l.url) : l.url, ...(!opts.live && { example: true }) }, category: opts.live ? kindOf(title).category : "Other" };
     }
     const text = a.text.trim();
     if (text.length < 2 || text.length > 200) throw new ApiError(422, "Tell your agent what you'd like to buy.");
@@ -250,7 +250,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       const c = catalog(), same = c.products.filter((p) => p.model === best!.model).map((p) => bestWay(p, c, cards.map((x) => x.bank)));
       best = same.reduce((x, y) => (landed(y) < landed(x) ? y : x)).product;
     }
-    return { product: { name: best.name, store: best.store, kind: best.kind, listMinor: best.listMinor, ...(best.url && { url: best.url }), ...(best.example && { example: true }) }, category: best.category };
+    return { product: { name: best.name, store: best.store, kind: best.kind, listMinor: best.listMinor, ...(best.deliveryMinor !== undefined && { deliveryMinor: best.deliveryMinor }), ...(best.url && { url: best.url }), ...(best.example && { example: true }) }, category: best.category };
   }
 
   // ── the budget: inside it the agent goes on by itself ──────────────────────────────────────────────────────────────
@@ -283,6 +283,8 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
         : `You'd pay up to ${rupees(least)} now; you want to pay at most ${rupees(max)}.`, undefined, fits));
       if (!fits) {
         waiting.set(run.id, { category, since: now() });
+        const { coupon, ...plain } = run.product!;           // the next look decides on a coupon again
+        run.product = { ...plain, listMinor: plain.listMinor + (coupon?.offMinor ?? 0) };
         Object.assign(run, { state: "WAITING", routes: [], recommended: undefined, note: undefined });
         return;
       }
@@ -299,7 +301,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     run.watch!.checkedAtMs = now();
     for (let pct = 95; pct >= 50; pct -= 5) {
       const list = Math.round((p.listMinor * pct) / 100);
-      if (!offers.some((o) => (exchangeBounds(o, list)?.payAtMostMinor ?? Infinity) <= run.watch!.maxPayMinor)) continue;
+      if (!offers.some((o) => (exchangeBounds(o, list)?.payAtMostMinor ?? Infinity) + (p.deliveryMinor ?? 0) <= run.watch!.maxPayMinor)) continue;
       waiting.delete(run.id);
       const allow = activeAllowance();
       run.product = { ...p, listMinor: list };
@@ -395,14 +397,14 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     const card = cards.find((c) => c.ref === cardRef);
     if (!addr || !card) throw new ApiError(409, "Your address or card changed. Please approve again.");
     const rt = run.routes.find((x) => x.id === run.chosen)!;
-    const split = rt.kind === "exchange" ? run.deal!.award!.split : splitOf(run.product!.listMinor, rt.discountMinor, 0, 0);
+    const split = rt.kind === "exchange" ? run.deal!.award!.split : splitOf(due(run.product!), rt.discountMinor, 0, 0);
     if (split.bMinor > allow.perOrderMaxMinor || allow.spentMinor + split.bMinor > allow.monthlyMaxMinor) throw new ApiError(403, "This would go over your budget.");
     allow.spentMinor += split.bMinor;
     run.steps.push(step("Mandates", inBudget ? "Checked against your budget" : "Checked your approval", "The amount, the item and the card match what you approved.", [["Amount", rupees(split.bMinor)]]));
     const at = now();
     const p = run.product!;
     const order: Order = {
-      id: id("ord"), route: rt.kind, product: { name: p.name, store: p.store, kind: p.kind }, bank: rt.offer.bank, split,
+      id: id("ord"), route: rt.kind, product: { name: p.name, store: p.store, kind: p.kind, coupon: p.coupon, deliveryMinor: p.deliveryMinor }, bank: rt.offer.bank, split,
       state: "HELD", attempts: [], slashedMinor: 0,
       deliverTo: { name: addr.name, city: addr.city, pincode: addr.pincode }, events: [], createdAtMs: at,
     };
@@ -444,13 +446,13 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     for (const c of mine) {
       const o = bestOffer(offers.filter((x) => x.bank === c.bank), p.listMinor)!;
       const d = discount(o, p.listMinor);
-      routes.push({ kind: "own-card", id: id("rt"), offer: o, card: c, discountMinor: d, feeMinor: 0, maxYieldMinor: 0, payAtMostMinor: p.listMinor - d, saveAtLeastMinor: d });
+      routes.push({ kind: "own-card", id: id("rt"), offer: o, card: c, discountMinor: d, feeMinor: 0, maxYieldMinor: 0, payAtMostMinor: due(p) - d, saveAtLeastMinor: d });
     }
     run.steps.push(step("Agent PSP", mine.length ? `Your ${mine.map((c) => c.bank).join(", ")} card can take an offer` : "None of your cards has these offers",
       mine.length ? "Your agent can pay with your own card after you approve with your passkey." : "Buying partners who hold these cards can buy it for you."));
     const best = bestOffer(offers.filter((o) => !o.emi && !mine.some((c) => c.bank === o.bank)), p.listMinor);
     const bounds = best && exchangeBounds(best, p.listMinor);
-    if (best && bounds) routes.push({ kind: "exchange", id: id("rt"), offer: best, ...bounds });
+    if (best && bounds) routes.push({ kind: "exchange", id: id("rt"), offer: best, ...bounds, payAtMostMinor: bounds.payAtMostMinor + (p.deliveryMinor ?? 0) });
     const within = routes.filter((rt) => rt.payAtMostMinor <= allow.perOrderMaxMinor);
     run.steps.push(step("Mandates", within.length ? "Inside your limit" : "Over your limit",
       `Your agent may spend up to ${rupees(allow.perOrderMaxMinor)} an order.`, undefined, within.length > 0));
@@ -474,7 +476,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     }).filter((b) => b.askMinor <= rt.maxYieldMinor).sort((a, b) => b.score - a.score);
     const closedAtMs = auctionsAt.get(run.id)! + 50;
     if (!bids.length) return { auctionId: ++auctionSeq, closedAtMs, bids, award: null };
-    const split = splitOf(run.product!.listMinor, rt.discountMinor, bids[0].askMinor, rt.feeMinor);
+    const split = splitOf(due(run.product!), rt.discountMinor, bids[0].askMinor, rt.feeMinor);
     return { auctionId: ++auctionSeq, closedAtMs, bids, award: { winner: bids[0], split, collateralMinor: Math.ceil((split.aMinor * DEPOSIT_BPS) / 10_000 / 100) * 100 } };
   }
 
@@ -755,7 +757,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       if (!cards.some((c) => c.ref === cardRef)) throw new ApiError(422, "Choose a card for the payment.");
       const rt = run.routes.find((x) => x.id === run.chosen)!;
       if (rt.kind === "own-card" && rt.card!.ref !== cardRef) throw new ApiError(422, `This offer needs your ${rt.card!.bank} card.`);
-      const split = rt.kind === "exchange" ? run.deal!.award!.split : splitOf(run.product!.listMinor, rt.discountMinor, 0, 0);
+      const split = rt.kind === "exchange" ? run.deal!.award!.split : splitOf(due(run.product!), rt.discountMinor, 0, 0);
       const allow = activeAllowance();
       if (!allow) throw new ApiError(403, "Your budget has ended. Set a new one in Account.");
       if (split.bMinor > allow.perOrderMaxMinor || allow.spentMinor + split.bMinor > allow.monthlyMaxMinor) throw new ApiError(403, "This would go over your budget.");

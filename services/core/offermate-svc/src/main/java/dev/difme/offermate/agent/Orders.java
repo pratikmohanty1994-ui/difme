@@ -90,10 +90,10 @@ public final class Orders {
         o.id = p.closedMandateId();
         o.auctionId = own ? null : d.auctionId;
         o.route = route.kind();
-        o.product = new OrderItem(r.product.name(), r.product.store(), r.product.kind());
+        o.product = new OrderItem(r.product.name(), r.product.store(), r.product.kind(), r.product.coupon(), r.product.deliveryMinor());
         o.bank = route.offer().bank();
         o.state = "HELD";
-        long list = r.product.listMinor(), pay = route.payAtMostMinor();
+        long list = r.product.due(), pay = route.payAtMostMinor();
         o.split = own ? new Split(list, route.discountMinor(), pay, 0, 0, pay, route.discountMinor()) : r.deal.award().split();
         o.deliverTo = new DeliverTo(to.name(), to.city(), to.pincode());
         o.createdAtMs = x.now();
@@ -483,6 +483,7 @@ public final class Orders {
         ObjectNode ship = q.putObject("shipping_address").put("recipient", to.name());
         ship.putArray("address_line").add(to.line());
         ship.put("city", to.city()).put("postal_code", to.pincode()).put("country", "IN").put("phone", "+91" + to.phone());
+        if (o.product.coupon() != null) q.putObject("discounts").putArray("codes").add(o.product.coupon().code());
         q.putObject("card_offer").put("issuer_bin", card.bin());
         if (w.attribution() != null) q.set("attribution", Jose.JSON.valueToTree(w.attribution()));
         JsonNode session, cred, done;

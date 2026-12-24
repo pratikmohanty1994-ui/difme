@@ -6,6 +6,7 @@ import { AUCTION_MS, AWARD_MS, PARTNER_NOTICE, STEP_MS, sampleApi } from "../fak
 import { simulatedDevice } from "../device";
 import { ApiError, type CustomTable, type Run } from "../model";
 import type { OfferMateApi } from "../api";
+import { due, savesOn } from "../money";
 
 function clock(start = 1_800_000_000_000) {
   let t = start;
@@ -135,6 +136,29 @@ describe("the sample service", () => {
     expect((await api.run(again.id)).state).toBe("APPROVE");
     expect((await api.run(again.id)).steps.at(-1)).toMatchObject({ title: "Your agent needs you", ok: false });
     expect((await api.orders()).length).toBe(1);
+  });
+
+  it("counts the store's delivery charge in what the shopper pays, holds and approves", async () => {
+    const c = clock();
+    const api = sampleApi({ now: c.now, signedIn: { name: "Priya S" } });
+    await allow(api, 80_000_00);
+    const home = await api.addAddress(HOME);
+    await api.enrolCard();
+    const card = (await api.cards())[0];
+    const link = { link: "https://www.flipkart.com/phone-256gb/p/itm1", title: "Phone", listMinor: 69_999_00 };
+    const free = await api.ask(link), r = await api.ask({ ...link, deliveryMinor: 99_00 });
+    expect(r.product).toMatchObject({ listMinor: free.product!.listMinor, deliveryMinor: 99_00 });
+    expect(r.routes.map((x) => x.payAtMostMinor)).toEqual(free.routes.map((x) => x.payAtMostMinor + 99_00));
+    expect(r.routes.map((x) => x.discountMinor)).toEqual(free.routes.map((x) => x.discountMinor)); // delivery earns no discount
+    await api.choose(r.id, r.routes.find((x) => x.kind === "exchange")!.id);
+    c.tick(AUCTION_MS);
+    const split = (await api.run(r.id)).deal!.award!.split;
+    expect(split.listMinor).toBe(due(r.product!));
+    expect(split.bMinor).toBeLessThanOrEqual(r.routes.find((x) => x.kind === "exchange")!.payAtMostMinor);
+    expect((await api.draftApproval(r.id, home.id, card.ref)).amountMinor).toBe(split.bMinor);
+    const o = await buy(api, r.id, home.id, card.ref);
+    expect(o.hold!.heldMinor).toBe(split.bMinor);
+    expect(savesOn(o.split, o.product)).toBe(split.buyerSavesMinor + (o.product.coupon?.offMinor ?? 0));
   });
 
   it("runs the exchange route: auction, signed approval, hold, partner buys, delivery, partial return", async () => {

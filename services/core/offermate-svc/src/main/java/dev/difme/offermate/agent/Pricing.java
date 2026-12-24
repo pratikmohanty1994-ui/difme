@@ -1,5 +1,6 @@
 package dev.difme.offermate.agent;
 
+import dev.difme.offermate.agent.Model.Coupon;
 import dev.difme.offermate.agent.Model.Offer;
 import java.text.DecimalFormat;
 import java.text.DecimalFormatSymbols;
@@ -11,6 +12,8 @@ import java.util.Locale;
  * S = P − B. OfferMate's fee F is 10 % of the discount, at least ₹49, and the agent caps the partners' yield so the
  * shopper keeps at least half of the whole discount d. The discount is expressed to the exchange in basis points and
  * the exchange rounds it back to paise; the route is priced on that rounded discount, so "you pay at most" holds.
+ * P is what the store asks for the order: its price after a coupon, plus delivery. A bank offer is worked out on the
+ * price after the coupon, never on delivery.
  */
 public final class Pricing {
     public static final int FEE_PCT = 10;
@@ -24,6 +27,13 @@ public final class Pricing {
         if (listMinor < o.minOrderMinor()) return 0;
         if (o.pct() == 0) return o.capMinor() < listMinor ? o.capMinor() : 0;
         return Math.min(o.capMinor(), Math.floorDiv(listMinor * o.pct(), 100));
+    }
+
+    /** What a coupon takes off at this price: 0 below its minimum or for another category, never the whole price. */
+    public static long couponOff(Coupon c, long listMinor, String category) {
+        if (listMinor < c.minOrderMinor() || c.category() != null && !c.category().equals(category)) return 0;
+        long off = c.pct() == null ? c.capMinor() : Math.min(c.capMinor(), Math.floorDiv(listMinor * c.pct(), 100));
+        return off < listMinor ? off : 0;
     }
 
     /** "10% off, up to ₹1,500" or "₹500 off". */
@@ -53,19 +63,20 @@ public final class Pricing {
     /** The exchange route's numbers, or null when the fee and the shopper's half leave partners nothing. */
     public record Bounds(int discountBps, long discountMinor, long feeMinor, long maxYieldMinor, long payAtMostMinor, long saveAtLeastMinor) {}
 
-    public static Bounds bounds(Offer o, long listMinor) {
-        long d = discount(o, listMinor);
+    /** The offer on {@code priceMinor}, on an order the store asks {@code priceMinor + deliveryMinor} for. */
+    public static Bounds bounds(Offer o, long priceMinor, long deliveryMinor) {
+        long d = discount(o, priceMinor), due = priceMinor + deliveryMinor;
         if (d <= 0) return null;
-        int bps = (int) Math.floorDiv(d * 10_000, listMinor);
+        int bps = (int) Math.floorDiv(d * 10_000, due);
         if (bps <= 0) return null;
-        long exchanged = Math.round(listMinor * (bps / 10_000.0));     // as CommerceSplit.of and the exchange round it
+        long exchanged = Math.round(due * (bps / 10_000.0));     // as CommerceSplit.of and the exchange round it
         long f = fee(exchanged);
         long pool = exchanged - f;
         if (pool <= 1) return null;
         long keep = Math.ceilDiv(exchanged * MIN_SAVE_SHARE_PCT, 100);
         long maxYield = Math.min(pool - keep, pool - 1);               // the exchange's own room is d·P − F − 1
         if (maxYield <= 0) return null;
-        return new Bounds(bps, exchanged, f, maxYield, listMinor - exchanged + maxYield + f, exchanged - maxYield - f);
+        return new Bounds(bps, exchanged, f, maxYield, due - exchanged + maxYield + f, exchanged - maxYield - f);
     }
 
     private static final DecimalFormatSymbols SYMBOLS = DecimalFormatSymbols.getInstance(Locale.ROOT);

@@ -3,7 +3,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { ChevronRight, Package } from "@lucide/vue";
 import { ago, useAction, useApp } from "../context";
-import { rupees } from "../money";
+import { rupees, savesOn } from "../money";
 import { ACTIVE, type Order, type Referral } from "../model";
 import { label, TONE, progress } from "../status";
 import StoreMark from "../ui/StoreMark.vue";
@@ -29,7 +29,7 @@ onBeforeUnmount(() => clearInterval(timer));
 
 const VISIT = { OPENED: "Opened", PENDING: "Order reported", CONFIRMED: "Order confirmed", REJECTED: "Cancelled or returned" } as const;
 const shown = computed(() => (orders.value ?? []).filter((o) => ACTIVE.has(o.state) === (view.value === "active")));
-const saved = computed(() => (orders.value ?? []).filter((o) => o.state === "SETTLED").reduce((s, o) => s + o.split.buyerSavesMinor, 0));
+const saved = computed(() => (orders.value ?? []).filter((o) => o.state === "SETTLED").reduce((s, o) => s + savesOn(o.split, o.product), 0));
 </script>
 
 <template>
@@ -56,7 +56,7 @@ const saved = computed(() => (orders.value ?? []).filter((o) => o.state === "SET
         </div>
         <div class="om-row between mt-14">
           <span class="om-pill" :class="TONE[o.state]">{{ label(o) }}</span>
-          <span class="om-small om-muted">{{ o.route === "exchange" ? `Partner #${o.boughtBy ?? o.attempts[0]?.nodeRef}` : `Your ${o.bank} card` }} · save {{ rupees(o.split.buyerSavesMinor) }}</span>
+          <span class="om-small om-muted">{{ o.route === "exchange" ? `Partner #${o.boughtBy ?? o.attempts[0]?.nodeRef}` : `Your ${o.bank} card` }} · save {{ rupees(savesOn(o.split, o.product)) }}</span>
         </div>
         <div v-if="ACTIVE.has(o.state)" class="om-progress mt-12"><span :style="{ width: `${progress(o) * 100}%` }" /></div>
       </button>

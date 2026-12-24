@@ -70,7 +70,7 @@ public final class Runs {
 
     /** What the shopper asked: words, a catalogue product, or a store link with the price they see. Exactly one.
      * {@code maxPayMinor}: buy only when they pay at most this; the agent waits for it. */
-    public record AskIn(String text, String productId, String link, String title, Long listMinor, Long maxPayMinor) {}
+    public record AskIn(String text, String productId, String link, String title, Long listMinor, Long maxPayMinor, Long deliveryMinor) {}
 
     /** What the service keeps of a run: the run as shown, and what the agent needs to carry it on. */
     public static final class RunDoc {
@@ -136,8 +136,9 @@ public final class Runs {
     private void found(RunDoc d, Found f) {
         d.category = f.category();
         d.productId = f.productId();
-        step(d.run, "catalogue", "Found the product", f.item().name() + " at " + storeName(f.item().store()) + ".",
-                true, List.of(List.of("Store", storeName(f.item().store())), List.of("Price", Pricing.rupees(f.item().listMinor()))));
+        List<List<String>> facts = new ArrayList<>(List.of(List.of("Store", storeName(f.item().store())), List.of("Price", Pricing.rupees(f.item().listMinor()))));
+        if (f.item().deliveryMinor() != null) facts.add(List.of("Delivery", f.item().delivery() == 0 ? "Free" : Pricing.rupees(f.item().delivery())));
+        step(d.run, "catalogue", "Found the product", f.item().name() + " at " + storeName(f.item().store()) + ".", true, facts);
     }
 
     /** The shopper stops a request the agent has not bought yet; nothing is bought for it after this returns. */
@@ -257,9 +258,8 @@ public final class Runs {
         }
         if (u instanceof Found f) {
             d.run.product = f.item();
-            long list = f.item().listMinor();
-            Offer best = Pricing.best(x.catalogue().offers(f.item().store()), list);
-            if (best != null && list - Pricing.discount(best, list) <= w.maxPayMinor()) {
+            Offer best = Pricing.best(x.catalogue().offers(f.item().store()), f.item().listMinor());
+            if (best != null && x.catalogue().least(f.item(), f.category()) <= w.maxPayMinor()) {
                 RunDoc now = new RunDoc();
                 now.run = new Run();
                 now.run.id = d.run.id;
@@ -297,18 +297,18 @@ public final class Runs {
         int given = (in.text() != null ? 1 : 0) + (in.productId() != null ? 1 : 0) + (in.link() != null ? 1 : 0);
         if (given != 1) throw new Problem(422, "Ask with words, a product or a link: one of them.");
         if (in.text() != null) {
-            if ((in.title() != null || in.listMinor() != null)) throw new Problem(422, "A title and price go with a link.");
+            if (in.title() != null || in.listMinor() != null || in.deliveryMinor() != null) throw new Problem(422, "A title and price go with a link.");
             String t = in.text().strip();
             if (t.isEmpty() || t.length() > MAX_ASK || t.codePoints().anyMatch(c -> Character.isISOControl(c)))
                 throw new Problem(422, "Ask in up to " + MAX_ASK + " characters.");
             return x.catalogue().text(t);
         }
         if (in.productId() != null) {
-            if (in.title() != null || in.listMinor() != null) throw new Problem(422, "A title and price go with a link.");
+            if (in.title() != null || in.listMinor() != null || in.deliveryMinor() != null) throw new Problem(422, "A title and price go with a link.");
             return x.catalogue().product(in.productId());
         }
         if (in.listMinor() == null) throw new Problem(422, "Enter the price the store shows.");
-        return x.catalogue().link(in.link(), in.title(), in.listMinor());
+        return x.catalogue().link(in.link(), in.title(), in.listMinor(), in.deliveryMinor());
     }
 
     /** The front door's decision, then the best offer and the exchange route, bounded by what the allowance has left. */
@@ -347,22 +347,24 @@ public final class Runs {
         step(r, "front door", "Routed to Buy It For Me", "DIFME's own agent buys this for you under your allowance (fr01-buy).", true,
                 List.of(List.of("Route", "in-house agent"), List.of("Allowance left", Pricing.rupees(d.limitMinor))));
 
-        long list = r.product.listMinor();
         String store = storeName(r.product.store());
         List<Offer> offers = x.catalogue().offers(r.product.store());
+        List<Store.Card> cards = ownCards(sub, d, a);
+        useCoupon(d, offers, cards == null ? List.of() : cards);
+        long list = r.product.listMinor();
         Offer best = Pricing.best(offers, list);
         Route exchange = null;
         if (best == null) {
             step(r, "catalogue", "Checked bank offers", "No bank offer at " + store + " applies at this price.", false, null);
         } else {
-            Pricing.Bounds b = Pricing.bounds(best, list);
+            Pricing.Bounds b = Pricing.bounds(best, list, r.product.delivery());
             step(r, "catalogue", "Found the best bank offer", best.bank() + " cards: " + Pricing.terms(best) + (best.source() == null ? "." : ", from the bank's own offer page."),
                     b != null, List.of(List.of("Offer", best.bank() + ": " + Pricing.terms(best)), List.of("Discount", Pricing.rupees(Pricing.discount(best, list)))));
             if (b != null)
                 exchange = new Route("exchange", "exchange-" + best.id(), best, b.discountMinor(), b.feeMinor(), b.maxYieldMinor(), b.payAtMostMinor(),
                         b.saveAtLeastMinor(), null);
         }
-        Route own = ownCard(sub, d, a, offers, best);
+        Route own = cards == null ? null : ownCard(d, cards, offers, best);
         if (own == null && exchange == null) {
             stop(r, "NO_DEAL", best == null ? "No bank offer applies to this at " + store + " right now."
                     : "The bank offer saves too little to share after OfferMate's fee.");
@@ -424,33 +426,72 @@ public final class Runs {
     }
 
     /**
-     * Your own card, when it can buy this: the store sells through UCP, the product is the catalogue's (so the store
-     * knows it), the allowance covers purchases at stores, and one of the shopper's enrolled cards is of a bank with an
-     * offer here. The card whose offer saves the most; null otherwise (with a hint when only the card is missing).
+     * The coupon that makes the cheapest way to buy cheaper still, taken off the product's price. Each one is tried with
+     * the ways it would be bought: a smaller price can also fall below a bank offer's minimum, so the largest coupon is
+     * not always the best one.
      */
-    private Route ownCard(String sub, RunDoc d, AllowanceRow a, List<Offer> offers, Offer best) {
+    private void useCoupon(RunDoc d, List<Offer> offers, List<Store.Card> cards) {
+        Model.Item p = d.run.product, best = p;
+        long least = atMost(p, offers, cards);
+        for (Model.Coupon k : x.catalogue().coupons(p, d.category)) {
+            Model.Item with = p.with(new Model.CouponUse(k.code(), Pricing.couponOff(k, p.listMinor(), d.category)));
+            long pay = atMost(with, offers, cards);
+            if (pay < least) {
+                least = pay;
+                best = with;
+            }
+        }
+        if (best == p) return;
+        d.run.product = best;
+        step(d.run, "catalogue", "Coupon " + best.coupon().code() + " applied", storeName(p.store()) + " takes it together with a bank offer: "
+                + Pricing.rupees(p.listMinor()) + " becomes " + Pricing.rupees(best.listMinor()) + ".", true, List.of(List.of("Coupon", "−" + Pricing.rupees(best.coupon().offMinor()))));
+    }
+
+    /** The most the shopper would pay the cheapest way, or no limit when there is no way. */
+    private static long atMost(Model.Item p, List<Offer> offers, List<Store.Card> cards) {
+        long least = Long.MAX_VALUE;
+        for (Store.Card c : cards)
+            for (Offer o : offers) {
+                long dm = o.bank().equals(c.bank()) ? Pricing.discount(o, p.listMinor()) : 0;
+                if (dm > 0) least = Math.min(least, p.due() - dm);
+            }
+        Offer best = Pricing.best(offers, p.listMinor());
+        Pricing.Bounds b = best == null ? null : Pricing.bounds(best, p.listMinor(), p.delivery());
+        return b == null ? least : Math.min(least, b.payAtMostMinor());
+    }
+
+    /**
+     * The shopper's enrolled cards, when their agent can pay with one: the store sells through UCP, the product is the
+     * catalogue's (so the store knows it) and the allowance covers purchases at stores. Null when it can't.
+     */
+    private List<Store.Card> ownCards(String sub, RunDoc d, AllowanceRow a) {
+        Optional<Model.Store> st = x.catalogue().store(d.run.product.store());
+        return st.isEmpty() || st.get().ucp() == null || d.productId == null || !allows(a, Context.OWN_CARD) ? null : people.enrolledCards(sub);
+    }
+
+    /** The shopper's card whose bank's offer here saves the most; null when none has one (with a hint which card would). */
+    private Route ownCard(RunDoc d, List<Store.Card> cards, List<Offer> offers, Offer best) {
         Run r = d.run;
-        Optional<Model.Store> st = x.catalogue().store(r.product.store());
-        if (st.isEmpty() || st.get().ucp() == null || d.productId == null || !allows(a, Context.OWN_CARD)) return null;
+        String store = storeName(r.product.store());
         long list = r.product.listMinor();
         Route pick = null;
         Store.Card card = null;
-        for (Store.Card c : people.enrolledCards(sub))
+        for (Store.Card c : cards)
             for (Offer o : offers) {
                 long dm = Pricing.discount(o, list);
                 if (o.bank().equals(c.bank()) && dm > 0 && (pick == null || dm > pick.discountMinor())) {
-                    pick = new Route("own-card", "own-card-" + o.id(), o, dm, 0, 0, list - dm, dm, new Model.CardRef(c.ref(), c.bank(), c.network(), c.last4()));
+                    pick = new Route("own-card", "own-card-" + o.id(), o, dm, 0, 0, r.product.due() - dm, dm, new Model.CardRef(c.ref(), c.bank(), c.network(), c.last4()));
                     card = c;
                 }
             }
         if (pick == null) {
             if (best != null)
-                step(r, "agent-psp", "Checked your cards", "Add a " + best.bank() + " card to buy it at " + st.get().name() + " yourself and save "
+                step(r, "agent-psp", "Checked your cards", "Add a " + best.bank() + " card to buy it at " + store + " yourself and save "
                         + Pricing.rupees(Pricing.discount(best, list)) + ".", false, null);
             return null;
         }
         step(r, "agent-psp", "Checked your cards", "Your " + card.bank() + " card ending " + card.last4() + " gets " + Pricing.terms(pick.offer()) + ", at "
-                + st.get().name() + ".", true, List.of(List.of("Card", card.bank() + " •••• " + card.last4()), List.of("You pay", Pricing.rupees(pick.payAtMostMinor()))));
+                + store + ".", true, List.of(List.of("Card", card.bank() + " •••• " + card.last4()), List.of("You pay", Pricing.rupees(pick.payAtMostMinor()))));
         return pick;
     }
 
@@ -493,12 +534,12 @@ public final class Runs {
             save(sub, id, d, v.version());
             return r;
         }
-        Pricing.Bounds b = Pricing.bounds(route.offer(), r.product.listMinor());
+        Pricing.Bounds b = Pricing.bounds(route.offer(), r.product.listMinor(), r.product.delivery());
         if (b == null || b.payAtMostMinor() != route.payAtMostMinor()) throw Problem.movedOn();
         ObjectNode in = Jose.JSON.createObjectNode()
                 .put("riskScore", 0)
                 .put("offerSanctioned", true)                    // the offer is the operator's catalogue's, not the shopper's claim
-                .put("listMinor", r.product.listMinor())
+                .put("listMinor", r.product.due())
                 .put("discountBps", b.discountBps())
                 .put("feeMinor", b.feeMinor())
                 .put("maxPriceMinor", b.payAtMostMinor())
@@ -596,7 +637,7 @@ public final class Runs {
             return true;
         }
         Split s = award.split();
-        if (s.bMinor() > route.payAtMostMinor() || s.listMinor() != r.product.listMinor()) {
+        if (s.bMinor() > route.payAtMostMinor() || s.listMinor() != r.product.due()) {
             step(r, "exchange", "The auction closed", "The deal came back above the price agreed, so your agent didn't take it.", false, null);
             stop(r, "NO_DEAL", "The deal came back above the price agreed. Please ask again.");
             return true;

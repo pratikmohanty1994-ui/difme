@@ -249,14 +249,17 @@ public class World {
                 Long price = SHOP_PRICES.get(li.path("item").path("id").asText());
                 if (price == null || li.path("quantity").asInt() != 1) throw new Ports.Refused(400, Jose.JSON.createObjectNode().put("error", "unknown item"));
                 String bin = q.path("card_offer").path("issuer_bin").asText("");
-                long d = shopDiscount(bin, price);
+                boolean watch = "p12".equals(li.path("item").path("id").asText());
+                long coupon = watch && q.path("discounts").path("codes").path(0).asText().equals("WEAR500") ? 50_000 : 0, delivery = watch ? 9_900 : 0;
+                long d = coupon + shopDiscount(bin, price - coupon);
                 ObjectNode se = Jose.JSON.createObjectNode().put("id", "cs_" + (++seq)).put("currency", "INR")
                         .put("status", q.path("shipping_address").path("postal_code").isTextual() ? "ready_for_complete" : "incomplete");
                 se.putObject("merchant").put("name", "DIFME shop");
                 ArrayNode t = se.putArray("totals");
                 t.addObject().put("type", "subtotal").put("amount", price);
                 if (d > 0) t.addObject().put("type", "discount").put("amount", d);
-                t.addObject().put("type", "total").put("amount", price - d + storePriceChange);
+                if (delivery > 0) t.addObject().put("type", "fulfillment").put("amount", delivery);
+                t.addObject().put("type", "total").put("amount", price - d + delivery + storePriceChange);
                 ObjectNode rec = Jose.JSON.createObjectNode().put("bin", bin).put("discount", d);
                 rec.set("request", q.deepCopy());
                 rec.set("session", se.deepCopy());

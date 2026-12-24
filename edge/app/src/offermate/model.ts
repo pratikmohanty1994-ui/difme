@@ -94,6 +94,9 @@ export interface Coupon {
   withBankOffer: boolean;
 }
 
+/** The code a purchase uses and what it takes off. */
+export interface CouponUse { code: string; offMinor: number }
+
 /** The operator's catalogue. `sample` while it is seeded with samples rather than kept by an operator. */
 export interface Catalog {
   stores: Store[];
@@ -111,7 +114,7 @@ export interface Catalog {
 export type Ask =
   | { text: string; maxPayMinor?: number }                     // buy only when they pay at most this; the agent waits for it
   | { productId: string; maxPayMinor?: number }
-  | { link: string; title: string; listMinor: number };
+  | { link: string; title: string; listMinor: number; deliveryMinor?: number };
 
 /** One thing the agent did, shown as a card: which service it asked and what came back. */
 export interface AgentStep {
@@ -183,7 +186,7 @@ export type RunState =
 export interface Run {
   id: string;
   ask: string;
-  product?: { name: string; store: StoreId; kind: ProductKind; listMinor: number; url?: string; example?: boolean; /** Already taken off listMinor. */ coupon?: { code: string; offMinor: number } };
+  product?: { name: string; store: StoreId; kind: ProductKind; listMinor: number; url?: string; example?: boolean; /** Already taken off listMinor. */ coupon?: CouponUse; /** On top of listMinor. */ deliveryMinor?: number };
   state: RunState;
   steps: AgentStep[];
   routes: Route[];
@@ -315,7 +318,7 @@ export interface Order {
   id: string;
   auctionId?: number;
   route: "exchange" | "own-card";
-  product: { name: string; store: StoreId; kind: ProductKind };
+  product: { name: string; store: StoreId; kind: ProductKind; coupon?: CouponUse; deliveryMinor?: number };
   bank: string;
   state: OrderState;
   split: Split;

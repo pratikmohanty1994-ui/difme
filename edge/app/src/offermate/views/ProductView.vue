@@ -59,7 +59,7 @@ async function again() {
 }
 function buy() {
   const p = way.value!.product;
-  app.ask(p.url && !p.example && !app.api.demo ? { link: p.url, title: p.name, listMinor: p.listMinor } : { productId: p.id });
+  app.ask(p.url && !p.example && !app.api.demo ? { link: p.url, title: p.name, listMinor: p.listMinor, ...(p.deliveryMinor !== undefined && { deliveryMinor: p.deliveryMinor }) } : { productId: p.id });
 }
 function drop() {
   forget(way.value!.product.id);
@@ -87,8 +87,8 @@ const store = computed(() => app.catalog.value?.stores.find((s) => s.id === way.
         <div v-if="way.coupon" class="om-kv"><span class="om-row gap-8"><Tag :size="16" class="u-brand" />Coupon {{ way.coupon.code }}</span><span class="good">−{{ rupees(way.couponMinor) }}</span></div>
         <div v-if="way.offer" class="om-kv"><span class="u-min0"><span class="om-row gap-8"><Sparkles :size="16" class="u-brand" />{{ way.offer.bank }} offer</span>
           <span class="om-small om-muted">{{ offerLine(way.offer) }}. {{ way.how === "own" ? "On your own card." : "On a buying partner's card, after their earning and our fee." }}</span></span><span class="good">−{{ rupees(offMinor) }}</span></div>
-        <div class="om-kv total"><span>{{ way.how === "partner" ? "You pay at most" : "You pay" }}</span><span>{{ rupees(way.payMinor) }}</span></div>
-        <div v-if="!way.product.example" class="om-kv om-small"><span>Delivery</span><span>{{ way.product.deliveryMinor === undefined ? "The store's page doesn't say" : way.product.deliveryMinor ? `${rupees(way.product.deliveryMinor)} more, to the store` : "Free" }}</span></div>
+        <div v-if="!way.product.example || way.product.deliveryMinor !== undefined" class="om-kv"><span>Delivery</span><span>{{ way.product.deliveryMinor === undefined ? "The store's page doesn't say" : way.product.deliveryMinor ? `+${rupees(way.product.deliveryMinor)}` : "Free" }}</span></div>
+        <div class="om-kv total"><span>{{ way.how === "partner" ? "You pay at most" : "You pay" }}</span><span>{{ rupees(landed(way)) }}</span></div>
       </div>
       <p v-if="way.offer?.code" class="om-hint mt-8 mb-0">{{ way.how === "own" ? "Use" : "The buying partner uses" }} code <b class="om-mono">{{ way.offer.code }}</b> at the store.</p>
       <p v-if="why" class="om-why"><Sparkles :size="15" />{{ why }}</p>
@@ -128,6 +128,6 @@ const store = computed(() => app.catalog.value?.stores.find((s) => s.id === way.
       <p v-if="store?.earns" class="om-hint">{{ store.name }} may pay OfferMate a commission if you buy there yourself. You pay the same, and it never changes what we show first.</p>
       <button v-if="way.product.url" type="button" class="om-btn ghost mt-8" @click="drop">Stop following this price</button>
     </section>
-    <PayBar :label="way.how === 'partner' ? 'You pay at most' : 'You pay'" :pay-minor="way.payMinor" :save-minor="way.saveMinor" @buy="buy" />
+    <PayBar :label="way.how === 'partner' ? 'You pay at most' : 'You pay'" :pay-minor="landed(way)" :save-minor="way.saveMinor" @buy="buy" />
   </main>
 </template>

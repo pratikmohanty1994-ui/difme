@@ -33,7 +33,7 @@ class PricingTest {
     void theRouteAlwaysSavesTheShopperMoney() {
         for (long list = 99_900; list <= 20_000_000; list += 7_919) {
             for (Offer o : List.of(HDFC, ICICI, new Offer("m", "meesho", "Axis Bank", 10, 20_000, 99_900))) {
-                Pricing.Bounds b = Pricing.bounds(o, list);
+                Pricing.Bounds b = Pricing.bounds(o, list, 0);
                 if (b == null) continue;
                 long exchanged = Math.round(list * (b.discountBps() / 10_000.0));
                 assertEquals(exchanged, b.discountMinor());
@@ -49,8 +49,8 @@ class PricingTest {
 
     @Test
     void aDiscountTooSmallToShareIsNoRoute() {
-        assertNull(Pricing.bounds(new Offer("x", "s", "B", 1, 4_000, 0), 400_000));
-        assertNull(Pricing.bounds(new Offer("x", "s", "B", 1, 9_800, 0), 980_000), "₹98 off: ₹49 fee, ₹49 to the shopper");
+        assertNull(Pricing.bounds(new Offer("x", "s", "B", 1, 4_000, 0), 400_000, 0));
+        assertNull(Pricing.bounds(new Offer("x", "s", "B", 1, 9_800, 0), 980_000, 0), "₹98 off: ₹49 fee, ₹49 to the shopper");
     }
 
     @Test
@@ -69,5 +69,29 @@ class PricingTest {
         assertEquals(10, Risk.z(List.of(100L, 100L, 100L), 101));
         assertEquals(2.0, Risk.z(List.of(100L, 200L, 300L), 400), 1e-9);      // mean 200, sample sd 100
         assertEquals(10, Risk.z(List.of(100L, 200L, 300L), 100_000));
+    }
+
+    @Test
+    void aCouponCountsFromItsMinimumInItsCategoryAndUpToItsCap() {
+        Model.Coupon pct = new Model.Coupon("c", "s", "TEN", 10, 50_000, 100_000, "Audio", true), flat = new Model.Coupon("f", "s", "FLAT", null, 20_000, 0, null, true);
+        assertEquals(15_000, Pricing.couponOff(pct, 150_000, "Audio"));
+        assertEquals(50_000, Pricing.couponOff(pct, 900_000, "Audio"));
+        assertEquals(0, Pricing.couponOff(pct, 99_999, "Audio"));
+        assertEquals(0, Pricing.couponOff(pct, 150_000, "Mobiles"));
+        assertEquals(20_000, Pricing.couponOff(flat, 150_000, "Mobiles"));
+        assertEquals(0, Pricing.couponOff(flat, 20_000, "Mobiles"), "never the whole price");
+    }
+
+    /** Delivery is paid in full: it never earns a discount, and the shopper saves no more than without it. */
+    @Test
+    void deliveryIsChargedOnTopOfADiscountWorkedOutOnThePriceAlone() {
+        for (long price = 1_500_000; price < 9_000_000; price += 77_777)
+            for (long delivery : new long[] {1, 4_900, 99_900}) {
+                Pricing.Bounds b = Pricing.bounds(HDFC, price, delivery);
+                long d = Pricing.discount(HDFC, price);
+                assertTrue(b.discountMinor() <= d && d - b.discountMinor() <= (price + delivery) / 10_000 + 1, "to the exchange's basis point");
+                assertEquals(price + delivery, b.payAtMostMinor() + b.saveAtLeastMinor());
+                assertEquals(b.discountMinor(), b.saveAtLeastMinor() + b.maxYieldMinor() + b.feeMinor());
+            }
     }
 }

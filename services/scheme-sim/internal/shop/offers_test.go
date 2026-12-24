@@ -16,24 +16,27 @@ import (
 )
 
 const catalogueDoc = `{"stores":[{"id":"difme-shop","name":"DIFME shop","hosts":["shop.difme.local"]}],
- "products":[{"id":"p9","name":"Wireless earbuds","category":"Audio","store":"difme-shop","listMinor":499900,"kind":"audio"},
+ "products":[{"id":"p9","name":"Wireless earbuds","category":"Audio","store":"difme-shop","listMinor":499900,"deliveryMinor":9900,"kind":"audio"},
              {"id":"p1","name":"Smartphone","category":"Mobiles","store":"elsewhere","listMinor":6999900,"kind":"phone"}],
  "offers":[{"id":"o9","store":"difme-shop","bank":"HDFC Bank","pct":10,"capMinor":40000,"minOrderMinor":300000},
            {"id":"o8","store":"difme-shop","bank":"ICICI Bank","pct":5,"capMinor":100000,"minOrderMinor":0},
            {"id":"o1","store":"elsewhere","bank":"HDFC Bank","pct":50,"capMinor":900000,"minOrderMinor":0}],
+ "coupons":[{"id":"c1","store":"difme-shop","code":"AUDIO10","pct":10,"capMinor":20000,"minOrderMinor":100000,"category":"Audio","withBankOffer":true},
+            {"id":"c2","store":"difme-shop","code":"ALONE","capMinor":60000,"minOrderMinor":0,"withBankOffer":false},
+            {"id":"c3","store":"elsewhere","code":"AUDIO10","capMinor":90000,"minOrderMinor":0,"withBankOffer":true}],
  "issuers":[{"bin":"437551","bank":"HDFC Bank"},{"bin":"437552","bank":"ICICI Bank"}],"sample":true}`
 
 func TestLoadCatalog(t *testing.T) {
-	items, offers, err := LoadCatalog(strings.NewReader(catalogueDoc), "difme-shop")
-	if err != nil || len(items) != 1 || items[0] != (Item{"p9", "Wireless earbuds", 499900}) || len(offers) != 2 ||
-		offers[0].ID != "o9" || len(offers[0].BINs) != 1 || offers[0].BINs[0] != "437551" {
+	items, offers, coupons, err := LoadCatalog(strings.NewReader(catalogueDoc), "difme-shop")
+	if err != nil || len(items) != 1 || items[0] != (Item{ID: "p9", Title: "Wireless earbuds", Price: 499900, Category: "Audio", Delivery: 9900}) || len(offers) != 2 ||
+		offers[0].ID != "o9" || len(offers[0].BINs) != 1 || len(coupons) != 2 || coupons[0] != (Coupon{Code: "AUDIO10", Category: "Audio", Pct: 10, CapMinor: 20000, MinOrderMinor: 100000, WithBankOffer: true}) || offers[0].BINs[0] != "437551" {
 		t.Fatalf("%v %v %v", items, offers, err)
 	}
-	if _, _, err := LoadCatalog(strings.NewReader(catalogueDoc), "nobody"); err == nil {
+	if _, _, _, err := LoadCatalog(strings.NewReader(catalogueDoc), "nobody"); err == nil {
 		t.Fatal("a store with no products")
 	}
 	bad := strings.Replace(catalogueDoc, `"pct":10`, `"pct":0`, 1)
-	if _, _, err := LoadCatalog(strings.NewReader(bad), "difme-shop"); err == nil {
+	if _, _, _, err := LoadCatalog(strings.NewReader(bad), "difme-shop"); err == nil {
 		t.Fatal("an offer of 0%")
 	}
 	// the best offer for the card: HDFC 10% capped at ₹400 beats nothing; below its minimum only ICICI's would apply
@@ -66,7 +69,7 @@ func TestCardOffer(t *testing.T) {
 		}
 	}))
 	defer hs.Close()
-	items, offers, err := LoadCatalog(strings.NewReader(catalogueDoc), "difme-shop")
+	items, offers, coupons, err := LoadCatalog(strings.NewReader(catalogueDoc), "difme-shop")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +78,7 @@ func TestCardOffer(t *testing.T) {
 		return webbotauth.Key{AgentID: "offermate", Status: "ACTIVE", Pub: pub}, kid == webbotauth.Thumbprint(pub)
 	}}
 	srv := httptest.NewServer(New(Config{PublicURL: "http://shop.test", PSP: &Hyperswitch{URL: hs.URL, AdminKey: "a", Merchant: "m1", HTTP: hs.Client()},
-		Verifier: v, RequireAgentSignature: true, Items: items, Offers: offers}).Handler())
+		Verifier: v, RequireAgentSignature: true, Items: items, Offers: offers, Coupons: coupons}).Handler())
 	defer srv.Close()
 	call := func(path string, body any, idem string) (int, map[string]any) {
 		b, _ := json.Marshal(body)
@@ -108,15 +111,37 @@ func TestCardOffer(t *testing.T) {
 	if code, _ := call("/ucp/checkout-sessions", map[string]any{"line_items": line, "attribution": tooLong}, "s-a"); code != 400 {
 		t.Fatalf("an oversized attribution: %d", code)
 	}
-	totals := map[string]float64{}
-	for _, x := range se["totals"].([]any) {
-		m := x.(map[string]any)
-		totals[m["type"].(string)] = m["amount"].(float64)
+	sum := func(se map[string]any) map[string]float64 {
+		totals := map[string]float64{}
+		for _, x := range se["totals"].([]any) {
+			m := x.(map[string]any)
+			totals[m["type"].(string)] = m["amount"].(float64)
+		}
+		return totals
 	}
+	totals := sum(se)
 	co, _ := se["card_offer"].(map[string]any)
 	applied, _ := co["applied"].(map[string]any)
-	if totals["subtotal"] != 499900 || totals["discount"] != 40000 || totals["total"] != 459900 || applied["id"] != "o9" || co["simulated"] != true {
+	if totals["subtotal"] != 499900 || totals["discount"] != 40000 || totals["fulfillment"] != 9900 || totals["total"] != 469800 || applied["id"] != "o9" || co["simulated"] != true {
 		t.Fatalf("offer on the totals: %v %v", totals, co)
+	}
+	// discount codes: AUDIO10 comes off first and the card's offer after it; ALONE rules the offer out; an unknown one is named
+	for i, c := range []struct {
+		code            string
+		discount, total float64
+		applied         int
+	}{{"audio10", 60000, 449800, 1}, {"ALONE", 60000, 449800, 1}, {"NOPE", 40000, 469800, 0}} {
+		_, co := call("/ucp/checkout-sessions", map[string]any{"line_items": line, "shipping_address": ship, "card_offer": map[string]any{"issuer_bin": "437551"},
+			"discounts": map[string]any{"codes": []string{c.code}}}, "s-c"+string(rune('0'+i)))
+		got, d := sum(co), co["discounts"].(map[string]any)
+		offer, _ := co["card_offer"].(map[string]any)
+		if got["discount"] != c.discount || got["total"] != c.total || len(d["applied"].([]any)) != c.applied || (co["messages"] == nil) != (c.applied == 1) ||
+			(offer["applied"] == nil) != (c.code == "ALONE") {
+			t.Fatalf("%s: %v", c.code, co)
+		}
+	}
+	if code, _ := call("/ucp/checkout-sessions", map[string]any{"line_items": line, "discounts": map[string]any{"codes": []string{""}}}, "s-ce"); code != 400 {
+		t.Fatalf("an empty code: %d", code)
 	}
 	id := se["id"].(string)
 	cred := map[string]any{"type": "network_token", "token": "4895370000000001", "exp_month": "12", "exp_year": "2030", "cryptogram": "TAVV:x", "eci": "07",
@@ -128,7 +153,7 @@ func TestCardOffer(t *testing.T) {
 	}
 	cred["issuer_bin"] = "437551"
 	code, out = call("/ucp/checkout-sessions/"+id+"/complete", pay, "p-2")
-	if code != 200 || out["status"] != "completed" || charged.Load() != 459900 {
+	if code != 200 || out["status"] != "completed" || charged.Load() != 469800 {
 		t.Fatalf("the offer's card: %d %v charged %d", code, out, charged.Load())
 	}
 }

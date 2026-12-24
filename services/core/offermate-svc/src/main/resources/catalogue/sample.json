@@ -265,7 +265,8 @@
    "listMinor": 1299900,
    "kind": "watch",
    "rating": 3.9,
-   "ratings": 410
+   "ratings": 410,
+   "deliveryMinor": 9900
   },
   {
    "id": "p13",
@@ -299,6 +300,17 @@
    "model": "running-shoes",
    "rating": 4.2,
    "ratings": 1905
+  }
+ ],
+ "coupons": [
+  {
+   "id": "c1",
+   "store": "difme-shop",
+   "code": "WEAR500",
+   "capMinor": 50000,
+   "minOrderMinor": 1000000,
+   "category": "Wearables",
+   "withBankOffer": true
   }
  ],
  "sample": true,

@@ -800,6 +800,26 @@ components:
         rating: { type: number, minimum: 1, maximum: 5, description: Given together with ratings }
         ratings: { type: integer, format: int32, minimum: 1, description: How many people rated it }
         url: { type: string, format: uri, maxLength: 2000, description: "Its https page at the store" }
+        deliveryMinor: { type: integer, format: int64, minimum: 0, maximum: 100000000, description: "What the store charges to deliver it, on top; 0 is free, absent when not stated" }
+    Coupon:
+      type: object
+      required: [id, store, code, capMinor, minOrderMinor, withBankOffer]
+      properties:
+        id: { type: string }
+        store: { type: string }
+        code: { type: string, pattern: "^[A-Z0-9-]{2,24}$" }
+        pct: { type: integer, format: int32, minimum: 1, maximum: 90, description: "Absent: capMinor comes off flat" }
+        capMinor: { $ref: "#/components/schemas/Minor" }
+        minOrderMinor: { $ref: "#/components/schemas/Minor" }
+        category: { type: string, description: Only for products of this category }
+        withBankOffer: { type: boolean, description: "Whether the store takes it together with a card offer; the agent uses only such coupons" }
+    CouponUse:
+      type: object
+      description: The code a purchase uses and what it takes off the store's price
+      required: [code, offMinor]
+      properties:
+        code: { type: string }
+        offMinor: { $ref: "#/components/schemas/Minor" }
     Referral:
       type: object
       required: [store, item, state, atMs]
@@ -816,6 +836,7 @@ components:
         offers: { type: array, maxItems: 500, items: { $ref: "#/components/schemas/Offer" } }
         products: { type: array, maxItems: 2000, items: { $ref: "#/components/schemas/Product" } }
         issuers: { type: array, maxItems: 500, items: { $ref: "#/components/schemas/Issuer" }, description: "Which bank issues the cards of a BIN, so offers match enrolled cards" }
+        coupons: { type: array, maxItems: 500, items: { $ref: "#/components/schemas/Coupon" } }
         sample: { type: boolean, description: True while it is the seeded sample }
     Issuer:
       type: object
@@ -827,13 +848,14 @@ components:
     AskIn:
       type: object
       additionalProperties: false
-      description: "Exactly one of: text; productId; link with title and listMinor (the price the store shows)."
+      description: "Exactly one of: text; productId; link with title, listMinor (the price the store shows) and, when it charges for delivery, deliveryMinor."
       properties:
         text: { type: string, minLength: 1, maxLength: 300 }
         productId: { type: string, maxLength: 64 }
         link: { type: string, maxLength: 2000 }
         title: { type: string, maxLength: 200 }
         listMinor: { type: integer, format: int64, minimum: 100, maximum: 100000000 }
+        deliveryMinor: { type: integer, format: int64, minimum: 0, maximum: 100000000 }
         maxPayMinor: { type: integer, format: int64, minimum: 100, maximum: 100000000, description: "Buy only when the shopper pays at most this, all in. Catalogue products only: a link's price can't be watched" }
     Step:
       type: object
@@ -908,8 +930,10 @@ components:
             name: { type: string }
             store: { type: string }
             kind: { type: string }
-            listMinor: { $ref: "#/components/schemas/Minor" }
+            listMinor: { type: integer, format: int64, description: "The store's price, with the coupon already off; delivery comes on top" }
             url: { type: string }
+            coupon: { $ref: "#/components/schemas/CouponUse" }
+            deliveryMinor: { $ref: "#/components/schemas/Minor" }
         state: { enum: [THINKING, WAITING, CHOOSE, AUCTION, APPROVE, DONE, NEEDS_ALLOWANCE, NO_DEAL, UNSUPPORTED] }
         steps: { type: array, items: { $ref: "#/components/schemas/Step" } }
         routes: { type: array, items: { $ref: "#/components/schemas/Route" } }
@@ -1065,7 +1089,7 @@ components:
         id: { $ref: "#/components/schemas/Uuid7" }
         auctionId: { type: integer, format: int64 }
         route: { enum: [exchange, own-card] }
-        product: { type: object, required: [name, store, kind], properties: { name: { type: string }, store: { type: string }, kind: { type: string } } }
+        product: { type: object, required: [name, store, kind], properties: { name: { type: string }, store: { type: string }, kind: { type: string }, coupon: { $ref: "#/components/schemas/CouponUse" }, deliveryMinor: { $ref: "#/components/schemas/Minor" } } }
         bank: { type: string }
         state: { $ref: "#/components/schemas/OrderState" }
         split: { $ref: "#/components/schemas/Split" }

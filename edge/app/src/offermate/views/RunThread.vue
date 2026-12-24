@@ -8,8 +8,9 @@ import { bestWay, landed } from "../best";
 import { ago, useApp } from "../context";
 import { day } from "../dates";
 import type { CardRef, Route, Run } from "../model";
-import { rupees } from "../money";
+import { due, rupees, savesOn } from "../money";
 import { storeName } from "../stores";
+import PriceLines from "../ui/PriceLines.vue";
 import ProductArt from "../ui/ProductArt.vue";
 
 const props = defineProps<{ run: Run; busy: boolean; cards: CardRef[] }>();
@@ -33,12 +34,12 @@ const partner = computed(() => props.run.routes.find((r) => r.kind === "exchange
 /** The partner route's offer, for a shopper who holds such a card and hasn't added it. */
 const toAdd = computed(() => {
   const p = partner.value;
-  return p && !props.cards.some((c) => c.bank === p.offer.bank) && props.run.product!.listMinor - p.discountMinor < Math.min(Infinity, ...own.value.map((r) => r.payAtMostMinor)) ? { bank: p.offer.bank, payMinor: props.run.product!.listMinor - p.discountMinor, saveMinor: p.discountMinor } : null;
+  return p && !props.cards.some((c) => c.bank === p.offer.bank) && due(props.run.product!) - p.discountMinor < Math.min(Infinity, ...own.value.map((r) => r.payAtMostMinor)) ? { bank: p.offer.bank, payMinor: due(props.run.product!) - p.discountMinor, saveMinor: p.discountMinor } : null;
 });
 const bestMinor = computed(() => Math.min(...props.run.routes.map((r) => r.payAtMostMinor)));
-const storeMinor = computed(() => props.run.product!.listMinor + (props.run.product!.coupon?.offMinor ?? 0));
+const storeMinor = computed(() => due(props.run.product!) + (props.run.product!.coupon?.offMinor ?? 0));
 const shown = computed(() => chosen.value ?? props.run.routes.find((r) => r.id === props.run.recommended));
-const nowMinor = computed(() => award.value?.split.bMinor ?? chosen.value?.payAtMostMinor ?? (props.run.routes.length ? bestMinor.value : quoteMinor.value ?? props.run.product!.listMinor));
+const nowMinor = computed(() => award.value?.split.bMinor ?? chosen.value?.payAtMostMinor ?? (props.run.routes.length ? bestMinor.value : quoteMinor.value ?? due(props.run.product!)));
 const pickedName = computed(() => {
   const r = props.run.routes.find((x) => x.id === props.run.recommended);
   return r?.kind === "own-card" ? `your ${r.card?.bank} card` : `a buying partner's ${r?.offer.bank} card`;
@@ -58,7 +59,7 @@ const why = computed(() => {
 /** Before the agents may buy: the best price anyway, so the shopper sees what a budget would get them. */
 const quoteMinor = computed(() => {
   const c = app.catalog.value, p = props.run.product;
-  return c && p && !props.run.routes.length ? bestWay({ ...p, id: "", category: c.products.find((x) => x.store === p.store && x.name === p.name)?.category ?? "Other" }, c, props.cards.map((x) => x.bank)).payMinor : null;
+  return c && p && !props.run.routes.length ? landed(bestWay({ ...p, listMinor: p.listMinor + (p.coupon?.offMinor ?? 0), id: "", category: c.products.find((x) => x.store === p.store && x.name === p.name)?.category ?? "Other" }, c, props.cards.map((x) => x.bank))) : null;
 });
 
 const said = computed(() => {
@@ -70,7 +71,7 @@ const said = computed(() => {
     case "APPROVE": return `The best deal for ${name} is ready. It needs your yes.`;
     case "WAITING": return `I'm watching ${name} for you.`;
     case "DONE": return `Done. We're buying ${name}. You can follow the order.`;
-    case "NEEDS_ALLOWANCE": return p ? quoteMinor.value! < p.listMinor ? `Found ${name} on ${storeName(p.store)}. Your agents can get it for ${rupees(quoteMinor.value!)} at most.` : `Found ${name} on ${storeName(p.store)} at ${rupees(p.listMinor)}.` : "Almost there.";
+    case "NEEDS_ALLOWANCE": return p ? quoteMinor.value! < due(p) ? `Found ${name} on ${storeName(p.store)}. Your agents can get it for ${rupees(quoteMinor.value!)} at most.` : `Found ${name} on ${storeName(p.store)} at ${rupees(p.listMinor)}.` : "Almost there.";
     default: return r.note ?? "I couldn't do that one.";
   }
 });
@@ -92,7 +93,8 @@ const said = computed(() => {
       </div>
       <div v-if="shown && !award" class="mt-8">
         <div v-if="run.product.coupon" class="om-kv om-small"><span>Coupon {{ run.product.coupon.code }}</span><span class="good">−{{ rupees(run.product.coupon.offMinor) }}</span></div>
-        <div class="om-kv om-small"><span>{{ shown.offer.bank }} offer<template v-if="shown.offer.code">, code {{ shown.offer.code }}</template></span><span class="good">−{{ rupees(run.product.listMinor - shown.payAtMostMinor) }}</span></div>
+        <div class="om-kv om-small"><span>{{ shown.offer.bank }} offer<template v-if="shown.offer.code">, code {{ shown.offer.code }}</template></span><span class="good">−{{ rupees(due(run.product) - shown.payAtMostMinor) }}</span></div>
+        <div v-if="run.product.deliveryMinor !== undefined" class="om-kv om-small"><span>Delivery</span><span>{{ run.product.deliveryMinor ? `+${rupees(run.product.deliveryMinor)}` : "Free" }}</span></div>
       </div>
       <p v-if="why" class="om-why"><Sparkles :size="15" />{{ why }}</p>
 
@@ -159,18 +161,16 @@ const said = computed(() => {
           </div>
         </div>
         <hr class="om-divider" />
-        <div class="om-kv"><span>Price at the store</span><span>{{ rupees(award.split.listMinor) }}</span></div>
-        <div class="om-kv"><span>{{ chosen.offer.bank }} offer</span><span class="good">−{{ rupees(award.split.discountMinor) }}</span></div>
+        <PriceLines :due-minor="award.split.listMinor" :product="run.product!" :bank="chosen.offer.bank" :discount-minor="award.split.discountMinor" />
         <div class="om-kv"><span>Buying partner earns</span><span>+{{ rupees(award.split.yieldMinor) }}</span></div>
         <div class="om-kv"><span>OfferMate fee</span><span>+{{ rupees(award.split.feeMinor) }}</span></div>
         <div class="om-kv total"><span>You pay</span><span>{{ rupees(award.split.bMinor) }}</span></div>
-        <div class="om-kv"><span>You save</span><span class="good">{{ rupees(award.split.buyerSavesMinor) }}</span></div>
+        <div class="om-kv"><span>You save</span><span class="good">{{ rupees(savesOn(award.split, run.product!)) }}</span></div>
         <p class="om-hint mt-8 mb-0">If this partner's card is declined, the next one buys it and you pay the same. The shop's bill will be in the partner's name.</p>
       </template>
       <template v-else-if="chosen.kind === 'own-card'">
         <h3 class="om-h3 mb-6">Ready to buy</h3>
-        <div class="om-kv"><span>Price at the store</span><span>{{ rupees(chosen.payAtMostMinor + chosen.discountMinor) }}</span></div>
-        <div class="om-kv"><span>{{ chosen.offer.bank }} offer</span><span class="good">−{{ rupees(chosen.discountMinor) }}</span></div>
+        <PriceLines :due-minor="chosen.payAtMostMinor + chosen.discountMinor" :product="run.product!" :bank="chosen.offer.bank" :discount-minor="chosen.discountMinor" />
         <div class="om-kv total"><span>You pay</span><span>{{ rupees(chosen.payAtMostMinor) }}</span></div>
         <p v-if="chosen.card" class="om-hint mt-8 mb-0">With your {{ chosen.card.network }} card ending {{ chosen.card.last4 }}.</p>
       </template>
@@ -178,7 +178,7 @@ const said = computed(() => {
     </section>
 
     <section v-else-if="run.state === 'DONE'" class="om-card u-bg-good flat">
-      <div class="om-row"><CheckCircle2 :size="22" class="u-good" /><span><b>Your agents are on it.</b><template v-if="award"><br /><span class="om-small">You save {{ rupees(award.split.buyerSavesMinor) }}.</span></template></span></div>
+      <div class="om-row"><CheckCircle2 :size="22" class="u-good" /><span><b>Your agents are on it.</b><template v-if="award"><br /><span class="om-small">You save {{ rupees(savesOn(award.split, run.product!)) }}.</span></template></span></div>
       <button v-if="run.orderId" class="om-btn mt-14" type="button" @click="emit('track', run.orderId)">Track the order</button>
     </section>
 

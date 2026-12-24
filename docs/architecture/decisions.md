@@ -3217,7 +3217,21 @@ in the demo. Where these differ from the decisions above, these apply.
 12. **Delivery counts** (2026-12-24). What a store charges to deliver is read from the shipping data on its product page
     (schema.org `shippingDetails`: rates for India, the highest of them, as the shopper's place isn't known). Stores are
     ranked, and the shopper's price limit is kept, by price plus delivery. When the page doesn't say, the app says so and adds
-    nothing. The amount the agent pays doesn't include it yet.
+    nothing.
+13. **The agent pays the total the app shows** (2026-12-24). The operator's catalogue carries each store's coupons (code,
+    amount or percentage with a cap, minimum, category, and whether the store takes it together with a card offer) and each
+    product's delivery charge; a shopper's link carries the delivery charge its page states. `offermate-svc` tries every
+    coupon with the ways the shopper could buy and uses the one that makes the cheapest way cheaper. A bank offer is worked
+    out on the price after the coupon, never on delivery.
+    - **Own card**: the approved amount is price − coupon − bank offer + delivery. The code goes in the store's UCP checkout
+      (`discounts.codes`). The agent still pays only when the store's total equals the approved amount, so a code the store
+      doesn't take, or a delivery charge the catalogue missed, ends the purchase unpaid.
+    - **Exchange**: the intent's list price is what the store asks for the order (price after the coupon, plus delivery), so
+      the card hold, the partner's payment and the shopper's price all include both. The discount in basis points is worked
+      out against that amount. The partner's agent is told the amount and the store, not yet the code: it gets the code
+      together with the order's items, once a real store is behind that route.
+    - A coupon that can't be used with a card offer is shown in the comparison but not bought with: every way the agent buys
+      rests on a card offer. Coupons on a shopper's own link aren't applied, as nobody has confirmed them.
 
 **Why not scrape stores from a server.** Large stores forbid it in their terms and block it. Courts have looked at who is
 accessing the store: public reports on a 2026 US case say an appeals court lifted an order against a shopping agent

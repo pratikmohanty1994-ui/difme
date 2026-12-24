@@ -38,34 +38,34 @@ func env(k, d string) string {
 
 func main() {
 	c := &http.Client{Timeout: 30 * time.Second}
-	items, offers := catalogue()
+	items, offers, coupons := catalogue()
 	dir := &webbotauth.Directory{URL: env("AGENT_KEY_DIRECTORY", "http://scheme-sim.card-network.svc:8080/.well-known/http-message-signatures-directory"), HTTP: c}
 	s := shop.New(shop.Config{PublicURL: env("SHOP_PUBLIC_URL", "http://shop.difme.local:18312"), Name: env("SHOP_NAME", "DIFME shop"),
 		PSP:      &shop.Hyperswitch{URL: env("HYPERSWITCH_URL", "http://hyperswitch.acquirer.svc:8080"), AdminKey: os.Getenv("HYPERSWITCH_ADMIN_KEY"), Merchant: env("HYPERSWITCH_MERCHANT", "difme_marketplace"), HTTP: c},
 		Verifier: &webbotauth.Verifier{Keys: dir.Key}, RequireAgentSignature: os.Getenv("SHOP_REQUIRE_AGENT_SIGNATURE") != "false", MPPKey: mppKey(c),
-		AgentPayURL: agentPay(), HTTP: c, Items: items, Offers: offers})
+		AgentPayURL: agentPay(), HTTP: c, Items: items, Offers: offers, Coupons: coupons})
 	srv := &http.Server{Addr: env("HTTP_LISTEN", ":8080"), Handler: s.Handler(), ReadHeaderTimeout: 5 * time.Second}
 	log.Printf("shop: listening on %s", srv.Addr)
 	log.Fatal(srv.ListenAndServe())
 }
 
-// catalogue is SHOP_CATALOG_FILE's items and offers for SHOP_STORE_ID (none: shop.Catalog, no offers).
-func catalogue() ([]shop.Item, []shop.Offer) {
+// catalogue is SHOP_CATALOG_FILE's items, offers and coupons for SHOP_STORE_ID (none: shop.Catalog, no offers).
+func catalogue() ([]shop.Item, []shop.Offer, []shop.Coupon) {
 	p := os.Getenv("SHOP_CATALOG_FILE")
 	if p == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	f, err := os.Open(p)
 	if err != nil {
 		log.Fatalf("shop: %v", err)
 	}
 	defer f.Close()
-	items, offers, err := shop.LoadCatalog(f, env("SHOP_STORE_ID", "difme-shop"))
+	items, offers, coupons, err := shop.LoadCatalog(f, env("SHOP_STORE_ID", "difme-shop"))
 	if err != nil {
 		log.Fatalf("shop: %s: %v", p, err)
 	}
-	log.Printf("shop: %d items and %d bank offers from %s", len(items), len(offers), p)
-	return items, offers
+	log.Printf("shop: %d items, %d bank offers and %d coupons from %s", len(items), len(offers), len(coupons), p)
+	return items, offers, coupons
 }
 
 // mppKey is the public half of shop-mle from the merchant's security module (it waits up to two minutes for the module).
