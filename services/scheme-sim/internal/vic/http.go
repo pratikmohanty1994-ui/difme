@@ -211,7 +211,7 @@ func (s *Service) Handler(apiKey string) http.Handler {
 		}
 		chain, err := s.cfg.SignChain()
 		if err != nil {
-			return nil, &Error{HTTP: 503, Reason: "serviceUnavailable", Status: "SERVICE_UNAVAILABLE", Message: err.Error(), Code: "DECLINED", Category: "PROCESSING_ERROR", DetailCode: "PROCESSING_ERROR"}
+			return nil, &Error{HTTP: 503, Reason: "UNAVAILABLE", Message: err.Error(), Code: "DECLINED", Category: "PROCESSING_ERROR", DetailCode: "PROCESSING_ERROR"}
 		}
 		return map[string]any{"kid": "vic-sign", "alg": "PS256", "x5c": chain}, nil
 	})

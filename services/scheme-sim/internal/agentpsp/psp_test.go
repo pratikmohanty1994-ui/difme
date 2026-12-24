@@ -170,6 +170,13 @@ func TestAgentPSP(t *testing.T) {
 	if err != nil || m.Status != "ACTIVE" || m.InstructionID == "" || strings.Count(m.Token, "~") != 5 {
 		t.Fatalf("approve: %v %+v", err, m)
 	}
+	hd, cl, _ := strings.Cut(m.Token, ".")
+	cl, _, _ = strings.Cut(cl, ".")
+	for part, want := range map[string]string{hd: `"alg":"ES256"`, cl: `"vct":"` + agentpsp.MandateType + `"`} {
+		if b, _ := base64.RawURLEncoding.DecodeString(part); !strings.Contains(string(b), want) {
+			t.Fatalf("mandate token: %s without %s", b, want)
+		}
+	}
 	c, err := p.RequestCredential(agentID, m.ID, agentpsp.CredentialRequest{Merchant: "Shop", Amount: "100.00", Channel: "api"})
 	if err != nil || !tokens.IsToken(c.Token) || !strings.HasPrefix(c.Value, "TAVV:") || c.Last4 != "0015" {
 		t.Fatalf("credential: %v %+v", err, c)

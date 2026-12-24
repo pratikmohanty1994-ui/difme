@@ -73,7 +73,7 @@ func TestSignVerify(t *testing.T) {
 	}
 	signed := func(method, url, body string, at time.Time) *http.Request {
 		o := outgoing(method, url, body)
-		Sign(o, priv, "agent-payer-auth", at)
+		Sign(o, priv, "Agent-pay-auth", at)
 		return received(o)
 	}
 	check("another host", CodeInvalid, func(*http.Request) *http.Request {

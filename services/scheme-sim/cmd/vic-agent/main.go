@@ -30,6 +30,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -99,6 +100,8 @@ func call(method, path string, body any) (map[string]any, error) {
 
 func b64u(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 
+func epoch(t time.Time) string { return strconv.FormatInt(t.Unix(), 10) }
+
 func nonce() string {
 	b := make([]byte, 12)
 	_, _ = rand.Read(b)
@@ -116,8 +119,8 @@ func run() (map[string]any, error) {
 		return probeMerchant(priv, *probe)
 	}
 	client := func(tag string) map[string]any {
-		in, _ := json.Marshal(map[string]any{"created": time.Now().Unix(), "expires": time.Now().Add(5 * time.Minute).Unix(), "keyId": "k1", "alg": "Ed25519", "nonce": nonce(), "tag": tag})
-		return map[string]any{"externalClientId": *trid, "agent": map[string]any{"agentId": *agentID,
+		in, _ := json.Marshal(map[string]any{"created": epoch(time.Now()), "expires": epoch(time.Now().Add(5 * time.Minute)), "keyId": "k1", "alg": "Ed25519", "nonce": nonce(), "tag": tag})
+		return map[string]any{"externalClientId": *trid, "externalAppId": "difme-vic-agent", "agent": map[string]any{"agentId": *agentID,
 			"agentSignature": map[string]any{"signature": base64.StdEncoding.EncodeToString(ed25519.Sign(priv, in)), "signatureInput": json.RawMessage(in)}}}
 	}
 	var mleKey *rsa.PrivateKey
@@ -167,32 +170,40 @@ func run() (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	assurance := []any{map[string]any{"verificationType": "CARDHOLDER", "verificationMethod": "23", "verificationTimestamp": time.Now().Unix(),
-		"verificationResults": a.get(opt["publicKey"].(map[string]any)["challenge"].(string))}}
-	txRef := "tx-" + nonce()
+	assurance := []any{map[string]any{"verificationType": "CARDHOLDER", "verificationEntity": "10", "verificationEvents": []string{"01"},
+		"verificationMethod": "23", "verificationResults": "01", "verificationTimestamp": epoch(time.Now()),
+		"methodResults": map[string]any{"identifier": opt["identifier"], "dfpSessionId": opt["dfpSessionId"],
+			"fidoAssertionData": map[string]string{"code": b64u(a.get(opt["publicKey"].(map[string]any)["challenge"].(string)))}}}}
+	txRef, mandate := "tx-"+nonce(), "vmd-"+nonce()
 	res, err := call("POST", "/vacp/v2/credentials-for-instruction", map[string]any{"client": client("credential-request"), "tokenId": tok,
 		"consumer": map[string]any{"consumerId": *consumer, "countryCode": "IN"}, "purchaseType": *purchase, "assuranceData": assurance,
-		"mandates": []any{map[string]any{"preferredMerchantName": *merchant, "description": "cluster check purchase",
-			"declineThreshold": map[string]string{"amount": *limit, "currencyCode": *currency}, "effectiveUntilTime": time.Now().Add(24 * time.Hour).Unix()}},
+		"mandates": []any{map[string]any{"mandateId": mandate, "preferredMerchantName": *merchant,
+			"declineThreshold": map[string]string{"amount": *limit, "currencyCode": *currency}, "effectiveUntilTime": epoch(time.Now().Add(24 * time.Hour))}},
 		"transactionData": map[string]any{"merchantName": *merchant, "merchantId": *mid, "merchantUrl": "https://shop.difme.local", "transactionReferenceId": txRef,
-			"transactionAmount": map[string]string{"transactionAmount": *amount, "transactionCurrencyCode": *currency}, "dynamicDataType": *dynamic},
-		"clientReferenceId": ref, "appInstance": map[string]any{"userAgent": "vic-agent", "applicationName": "DIFME cluster check"}})
+			"transactionAmount": map[string]string{"transactionAmount": *amount, "transactionCurrencyCode": *currency}, "paymentOptions": map[string]any{"dynamicDataType": *dynamic},
+			"mandateReferenceData": []any{map[string]string{"mandateId": mandate}}},
+		"clientReferenceId": ref, "appInstance": map[string]any{"ipAddress": "127.0.0.1", "applicationName": "DIFME cluster check",
+			"deviceData": map[string]string{"type": "Other", "brand": "DIFME"}}})
 	if err != nil {
 		return nil, err
 	}
-	// the credential as delivered: payload (clear), signedPayload (JWS), encryptedPayload / encryptedSignedPayload (JWE)
+	// the credential as delivered: payload {card metadata, and signedPayload (JWS) or encryptedSignedPayload (JWE)}; a
+	// network without a signing key puts the claims in clear or in encryptedPayload
 	p, _ := res["payload"].(map[string]any)
+	if p == nil {
+		return nil, fmt.Errorf("no payload in %v", res)
+	}
 	encrypted, signed := false, false
 	var body []byte
 	for _, f := range []string{"encryptedSignedPayload", "encryptedPayload"} {
-		if jwe, ok := res[f].(string); ok && mleKey != nil {
+		if jwe, ok := p[f].(string); ok && mleKey != nil {
 			if body, err = ntadapter.DecryptJWE(mleKey, jwe); err != nil {
 				return nil, fmt.Errorf("%s: %w", f, err)
 			}
 			encrypted, signed = true, f == "encryptedSignedPayload"
 		}
 	}
-	if jws, ok := res["signedPayload"].(string); ok {
+	if jws, ok := p["signedPayload"].(string); ok {
 		body, signed = []byte(jws), true
 	}
 	if signed {
@@ -205,8 +216,8 @@ func run() (map[string]any, error) {
 			return nil, err
 		}
 	}
-	if p == nil {
-		return nil, fmt.Errorf("no payload in %v", res)
+	if p["token"] == nil {
+		return nil, fmt.Errorf("no credential in %v", res)
 	}
 	tk, dd := p["token"].(map[string]any), p["dynamicData"].(map[string]any)
 	return map[string]any{"instructionId": res["instructionId"], "transactionReferenceId": txRef, "token": tk["paymentToken"], "tokenExpirationMonth": tk["tokenExpirationMonth"],

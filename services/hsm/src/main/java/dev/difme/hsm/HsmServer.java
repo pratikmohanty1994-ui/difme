@@ -407,7 +407,10 @@ public final class HsmServer {
                 out.put("signature", ISOUtil.hexString(hsm.signPs256(keys.rsa(in.getOrDefault("key", "acs-sign")), h(in, "data"))));
             }
             // ES256 with an EC P-256 signing key (bootstrap type EC): issuers whose credential format fixes ES256 (ADR-034)
-            case "/v1/sign/es256" -> out.put("signature", ISOUtil.hexString(hsm.signEs256(keys.rsa(in.get("key")), h(in, "data"))));
+            case "/v1/sign/es256" -> {
+                if (in.getOrDefault("key", "").startsWith("agent-psp-")) throw new IllegalArgumentException("agent PSP keys only through /v1/agent-psp/*");
+                out.put("signature", ISOUtil.hexString(hsm.signEs256(keys.rsa(in.get("key")), h(in, "data"))));
+            }
             // Ed25519 with an Ed25519 signing key (bootstrap type ED25519): an agent's RFC 9421 request signatures
             case "/v1/sign/ed25519" -> out.put("signature", ISOUtil.hexString(hsm.signEd25519(keys.rsa(in.get("key")), h(in, "data"))));
             // ADR-030: the card network's signature on agent credentials (PS256, key vic-sign); only the scheme simulator
@@ -427,9 +430,9 @@ public final class HsmServer {
                 out.put("data", ISOUtil.hexString(hsm.rsaOaepDecrypt(keys.rsa(in.getOrDefault("key", "nts-jwe")), h(in, "data"))));
             }
             // ADR-030: the agent PSP's own keys, reachable only by the agent PSP (AuthorizationPolicy hsm-callers): its
-            // signature for its agents and on mandates (PS256, agent-psp-sign), and the content key of credentials the
+            // signature for its agents and on mandates (ES256, agent-psp-es256), and the content key of credentials the
             // network encrypted to it (RSA-OAEP-256, agent-psp-mle)
-            case "/v1/agent-psp/sign" -> out.put("signature", ISOUtil.hexString(hsm.signPs256(keys.rsa("agent-psp-sign"), h(in, "data"))));
+            case "/v1/agent-psp/sign" -> out.put("signature", ISOUtil.hexString(hsm.signEs256(keys.rsa("agent-psp-es256"), h(in, "data"))));
             case "/v1/agent-psp/decrypt" -> out.put("data", ISOUtil.hexString(hsm.rsaOaepDecrypt(keys.rsa("agent-psp-mle"), h(in, "data"))));
             // ADR-030 MPP card Server Enabler: the content key of agents' payment credentials encrypted to the shop
             // (RSA-OAEP-256, shop-mle), only for the shop (AuthorizationPolicy hsm-possim-callers)

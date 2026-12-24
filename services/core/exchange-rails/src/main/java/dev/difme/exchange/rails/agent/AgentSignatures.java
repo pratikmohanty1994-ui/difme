@@ -37,7 +37,7 @@ import java.util.regex.Pattern;
  * A request without Signature-Input is not an agent request ({@link Result#none}). Refusals carry a stable code.
  */
 public final class AgentSignatures {
-    public static final Set<String> TAGS = Set.of("web-bot-auth", "agent-browser-auth", "agent-payer-auth");
+    public static final Set<String> TAGS = Set.of("web-bot-auth", "agent-browser-auth", "agent-payer-auth", "Agent-pay-auth");
     public static final long SKEW_S = 30, MAX_WINDOW_S = 60;
 
     public static final String MALFORMED = "agent_signature_malformed", COMPONENT = "agent_signature_component_missing",

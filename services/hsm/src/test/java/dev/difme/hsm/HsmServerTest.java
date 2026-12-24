@@ -208,6 +208,7 @@ class HsmServerTest {
         ev.update("tbs".getBytes());
         assertTrue(ev.verify(ISOUtil.hex2byte(es)));
         assertEquals(500, post("/v1/sign/es256", Map.of("key", "acs-sign", "data", "00")).statusCode(), "an RSA key is not an EC signing key");
+        assertTrue(post("/v1/sign/es256", Map.of("key", "agent-psp-es256", "data", "00")).body().contains("only through /v1/agent-psp"), "the agent PSP's key has its own path");
         // Ed25519 (an agent's request signatures): verifies with the key's certificate; EC and RSA keys refused, and back
         String edCert = C.send(HttpRequest.newBuilder(URI.create(base + "/v1/certs/offermate-web")).GET().build(), HttpResponse.BodyHandlers.ofString())
                 .body().replaceAll(".*\"x5c\":\"([^\"]+)\".*", "$1");

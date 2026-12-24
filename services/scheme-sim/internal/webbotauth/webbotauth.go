@@ -5,7 +5,7 @@
 //   - covered: "@method", "@authority" and "@path" always; "@query" when the request has a query; "content-digest"
 //     (RFC 9530, sha-256, checked against the body) when it has a body; "signature-agent" when that header is sent;
 //     "@scheme" may be covered;
-//   - tag web-bot-auth, agent-browser-auth or agent-payer-auth; alg ed25519;
+//   - tag web-bot-auth, agent-browser-auth, agent-payer-auth (Visa) or Agent-pay-auth (Mastercard); alg ed25519;
 //   - created/expires: a validity window of at most 60 s, created at most 30 s ahead of the verifier's clock;
 //   - keyid = the key's RFC 7638 thumbprint in the agent registry's key directory, whose agent is ACTIVE (a paused or
 //     revoked agent is refused even with a valid signature); a nonce once.
@@ -32,7 +32,7 @@ import (
 	"time"
 )
 
-var Tags = map[string]bool{"web-bot-auth": true, "agent-browser-auth": true, "agent-payer-auth": true}
+var Tags = map[string]bool{"web-bot-auth": true, "agent-browser-auth": true, "agent-payer-auth": true, "Agent-pay-auth": true}
 
 const (
 	MaxWindow = 60 * time.Second

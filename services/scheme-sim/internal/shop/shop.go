@@ -490,7 +490,7 @@ func (s *Shop) openAPI() map[string]any {
 		"components": map[string]any{"securitySchemes": map[string]any{"agentSignature": map[string]any{"type": "apiKey", "in": "header", "name": "Signature",
 			"description": "RFC 9421 HTTP Message Signatures (Web Bot Auth): Signature-Input covering @method @authority @path, @query when present, " +
 				"content-digest for a body, signature-agent when sent; ed25519; at most 60 s; keyid = RFC 7638 thumbprint in the card network's key directory; " +
-				"tag web-bot-auth, agent-browser-auth or agent-payer-auth; nonce once.",
+				"tag web-bot-auth, agent-browser-auth, agent-payer-auth or Agent-pay-auth; nonce once.",
 			"x-key-directory": "/.well-known/http-message-signatures-directory (card network)"}}},
 		"paths": map[string]any{
 			"/.well-known/ucp": map[string]any{"get": map[string]any{"summary": "UCP discovery", "responses": map[string]any{"200": map[string]any{"description": "UCP profile"}}}},

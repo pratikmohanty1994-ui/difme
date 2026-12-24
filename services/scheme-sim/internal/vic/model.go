@@ -15,9 +15,10 @@
 //   - [VTS-API] Visa Token Service paths named in the VIC workflows (panEnrollments, provisionedTokens, attestation
 //     options, deviceBinding, stepUpOptions method/validateOTP).
 //
-// Not public, so DIFME's choice (marked "unverified" where used): the mandate object's exact JSON keys, the field names
-// inside the credential payload (token, cryptogram, eci, expiry), the mapping of business errors to HTTP statuses, and
-// how the passkey assertion is carried in assuranceData (here: the WebAuthn PublicKeyCredential JSON of the assertion).
+// DIFME's own where the reference is silent or not public (ADR-030 lists each): the VTS bodies, the reason words of
+// business errors, that fidoAssertionData.code is the base64url WebAuthn assertion, and agentTransactionType MACHINE. Not
+// taken: encryptedInstruction, encryptionOverride true and dynamicDataType NONE (credentials always carry a one-time
+// value and leave encrypted once the requestor filed a key).
 package vic
 
 import (
@@ -69,6 +70,12 @@ const (
 	TxnCancelled = "CANCELLED"
 )
 
+// Mandate statuses in a v2 confirmation [VIC-API].
+const (
+	MandateActive    = "ACTIVE"
+	MandateCompleted = "COMPLETED"
+)
+
 // Error is the [VIC-API] error body: {reason, status, message, errorDetail}. Code/Category use the BusinessError enums
 // (DECLINED|EXPIRED; VALIDATION_ERROR|AUTHORIZATION_ERROR|PROCESSING_ERROR|LIMIT_ERROR) and DetailCode the
 // BusinessErrorDetail enum (CURRENCY_MISMATCH|THRESHOLD_EXCEEDED|AUTHORIZATION_EXPIRED|PROCESSING_ERROR) or a DIFME
@@ -76,7 +83,6 @@ const (
 type Error struct {
 	HTTP       int    `json:"-"`
 	Reason     string `json:"reason"`
-	Status     string `json:"status"`
 	Message    string `json:"message"`
 	Code       string `json:"-"`
 	Category   string `json:"-"`
@@ -96,31 +102,45 @@ func (e *Error) Body() map[string]any {
 }
 
 func invalid(msg string) *Error {
-	return &Error{HTTP: http.StatusBadRequest, Reason: "invalidRequest", Status: "BAD_REQUEST", Message: msg, Code: "DECLINED", Category: "VALIDATION_ERROR"}
+	return &Error{HTTP: http.StatusBadRequest, Reason: "INVALID_ARGUMENT", Message: msg, Code: "DECLINED", Category: "VALIDATION_ERROR", DetailCode: "INVALID_FIELD"}
+}
+
+// duplicate: a transactionReferenceId used or confirmed before.
+func duplicate(msg string) *Error {
+	return &Error{HTTP: http.StatusBadRequest, Reason: "INVALID_ARGUMENT", Message: msg, Code: "DECLINED", Category: "VALIDATION_ERROR", DetailCode: "DUPLICATE_TRANSACTION_REFERENCE_ID"}
+}
+
+// inactive: the instruction or mandate is past being used.
+func inactive(msg string) *Error {
+	return &Error{HTTP: http.StatusBadRequest, Reason: "INVALID_ARGUMENT", Message: msg, Code: "DECLINED", Category: "PROCESSING_ERROR", DetailCode: "INTENT_STATUS_FAILURE"}
 }
 
 func unauthorised(msg string) *Error {
-	return &Error{HTTP: http.StatusUnauthorized, Reason: "unauthorized", Status: "UNAUTHORIZED", Message: msg, Code: "DECLINED", Category: "AUTHORIZATION_ERROR"}
+	return &Error{HTTP: http.StatusUnauthorized, Reason: "UNAUTHENTICATED", Message: msg, Code: "DECLINED", Category: "AUTHORIZATION_ERROR", DetailCode: "INVALID_CREDENTIALS"}
 }
 
 func notFound(msg string) *Error {
-	return &Error{HTTP: http.StatusNotFound, Reason: "notFound", Status: "NOT_FOUND", Message: msg, Code: "DECLINED", Category: "VALIDATION_ERROR"}
+	return &Error{HTTP: http.StatusNotFound, Reason: "NOT_FOUND", Message: msg, Code: "DECLINED", Category: "VALIDATION_ERROR", DetailCode: "RESOURCE_NOT_FOUND"}
 }
 
 func conflict(msg string) *Error {
-	return &Error{HTTP: http.StatusConflict, Reason: "operationNotAllowed", Status: "CONFLICT", Message: msg, Code: "DECLINED", Category: "PROCESSING_ERROR"}
+	return &Error{HTTP: http.StatusConflict, Reason: "CONFLICT", Message: msg, Code: "DECLINED", Category: "PROCESSING_ERROR"}
+}
+
+func internal(msg string) *Error {
+	return &Error{HTTP: http.StatusInternalServerError, Reason: "INTERNAL", Message: msg, Code: "DECLINED", Category: "PROCESSING_ERROR", DetailCode: "PROCESSING_ERROR"}
 }
 
 func declined(detail, msg string) *Error {
 	cat := "AUTHORIZATION_ERROR"
-	if detail == "THRESHOLD_EXCEEDED" || detail == "TOKEN_LIMIT" || detail == "CRYPTOGRAM_LIMIT" {
+	if detail == "THRESHOLD_EXCEEDED" || detail == "CRYPTOGRAM_LIMIT" {
 		cat = "LIMIT_ERROR"
 	}
-	return &Error{HTTP: http.StatusForbidden, Reason: "declined", Status: "FORBIDDEN", Message: msg, Code: "DECLINED", Category: cat, DetailCode: detail}
+	return &Error{HTTP: http.StatusForbidden, Reason: "PERMISSION_DENIED", Message: msg, Code: "DECLINED", Category: cat, DetailCode: detail}
 }
 
 func expired(detail, msg string) *Error {
-	return &Error{HTTP: http.StatusForbidden, Reason: "expired", Status: "FORBIDDEN", Message: msg, Code: "EXPIRED", Category: "AUTHORIZATION_ERROR", DetailCode: detail}
+	return &Error{HTTP: http.StatusForbidden, Reason: "PERMISSION_DENIED", Message: msg, Code: "EXPIRED", Category: "AUTHORIZATION_ERROR", DetailCode: detail}
 }
 
 // ErrNotBound: a VIC credential presented at authorisation that the scheme didn't issue for an instruction.

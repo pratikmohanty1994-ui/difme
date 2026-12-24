@@ -15,9 +15,11 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -95,6 +97,7 @@ func (s *softAuth) get(challenge string) json.RawMessage {
 }
 
 type world struct {
+	tok   string // the token of the last enrolment
 	t     *testing.T
 	srv   *httptest.Server
 	svc   *vic.Service
@@ -143,7 +146,7 @@ func (w *world) client(tag string) map[string]any {
 	w.nonce++
 	in, _ := json.Marshal(map[string]any{"created": w.now.Unix(), "expires": w.now.Add(5 * time.Minute).Unix(), "keyId": "k1", "alg": "Ed25519",
 		"nonce": fmt.Sprintf("n-%d", w.nonce), "tag": tag})
-	return map[string]any{"externalClientId": trid, "agent": map[string]any{"agentId": agent,
+	return map[string]any{"externalClientId": trid, "externalAppId": "difme-test", "agent": map[string]any{"agentId": agent,
 		"agentSignature": map[string]any{"signature": base64.StdEncoding.EncodeToString(ed25519.Sign(w.agent, in)), "signatureInput": json.RawMessage(in)}}}
 }
 
@@ -170,6 +173,7 @@ func (w *world) enrolled(pan, consumer string) (string, *softAuth) {
 	w.ok("POST", "/vts/provisionedTokens/"+id+"/stepUpOptions/validateOTP", map[string]any{"otpValue": sent["simOtpValue"]})
 	reg := w.ok("POST", "/vts/provisionedTokens/"+id+"/attestation/options", map[string]any{"type": "REGISTER", "reasonCode": "DEVICE_BINDING", "clientReferenceId": "dev-1"})
 	a := newSoftAuth()
+	w.tok = id
 	w.ok("POST", "/vts/provisionedTokens/"+id+"/attestation/result", map[string]any{"clientReferenceId": "dev-1",
 		"fidoBlob": a.create(reg["publicKey"].(map[string]any)["challenge"].(string))})
 	return id, a
@@ -178,20 +182,45 @@ func (w *world) enrolled(pan, consumer string) (string, *softAuth) {
 // approve is the consumer's passkey approval for clientReferenceId (assuranceData).
 func (w *world) approve(tokenID, ref string, a *softAuth) []map[string]any {
 	opt := w.ok("POST", "/vts/provisionedTokens/"+tokenID+"/attestation/options", map[string]any{"type": "AUTHENTICATE", "reasonCode": "PAYMENT", "clientReferenceId": ref})
-	return []map[string]any{{"verificationMethod": "23", "verificationResults": a.get(opt["publicKey"].(map[string]any)["challenge"].(string)),
-		"verificationTimestamp": w.now.Unix()}}
+	return []map[string]any{{"verificationType": "CARDHOLDER", "verificationEntity": "10", "verificationMethod": "23", "verificationResults": "01",
+		"verificationTimestamp": epoch(w.now), "methodResults": map[string]any{"identifier": opt["identifier"], "dfpSessionId": opt["dfpSessionId"],
+			"fidoAssertionData": map[string]string{"code": b64u(a.get(opt["publicKey"].(map[string]any)["challenge"].(string)))}}}}
+}
+
+func epoch(t time.Time) string { return strconv.FormatInt(t.Unix(), 10) }
+
+// device is an appInstance [VIC-API].
+func device() map[string]any {
+	return map[string]any{"ipAddress": "203.0.113.7", "applicationName": "shopbot", "deviceData": map[string]string{"type": "Mobile Phone", "brand": "Apple"}}
+}
+
+// mandate completes a test's mandate: the client's own id (m1 unless given) and a week to buy.
+func (w *world) mandate(m map[string]any) map[string]any {
+	if m["mandateId"] == nil {
+		m["mandateId"] = "m1"
+	}
+	if m["effectiveUntilTime"] == nil {
+		m["effectiveUntilTime"] = epoch(w.now.Add(7 * 24 * time.Hour))
+	}
+	return m
+}
+
+func done(ref, status, mandateStatus string, w *world, amount string) map[string]any {
+	return map[string]any{"transactionReferenceId": ref, "transactionStatus": status, "transactionTimestamp": epoch(w.now),
+		"mandateReferenceData": []any{map[string]string{"mandateId": "m1", "status": mandateStatus}},
+		"transactionAmount":    map[string]string{"transactionAmount": amount, "transactionCurrencyCode": "INR"}}
 }
 
 func txn(ref, merchant, amount string) map[string]any {
-	return map[string]any{"merchantUrl": "https://" + merchant + ".example", "merchantName": merchant, "transactionReferenceId": ref,
+	return map[string]any{"merchantUrl": "https://" + merchant + ".example", "merchantName": merchant, "transactionReferenceId": ref, "mandateReferenceData": []any{map[string]string{"mandateId": "m1"}},
 		"transactionAmount": map[string]string{"transactionAmount": amount, "transactionCurrencyCode": "INR"}}
 }
 
 func (w *world) instruction(tokenID string, a *softAuth, mandate map[string]any, first map[string]any) (int, map[string]any) {
 	return w.call("POST", "/vacp/v2/credentials-for-instruction", map[string]any{"client": w.client("credential-request"), "tokenId": tokenID,
 		"consumer": map[string]any{"consumerId": "cons-1", "countryCode": "IN"}, "purchaseType": "PURCHASE_AUTONOMOUS",
-		"mandates": []any{mandate}, "assuranceData": w.approve(tokenID, "ref-"+first["transactionReferenceId"].(string), a),
-		"transactionData": first, "clientReferenceId": "ref-" + first["transactionReferenceId"].(string), "appInstance": map[string]any{"userAgent": "shopbot"}})
+		"mandates": []any{w.mandate(mandate)}, "assuranceData": w.approve(tokenID, "ref-"+first["transactionReferenceId"].(string), a),
+		"transactionData": first, "clientReferenceId": "ref-" + first["transactionReferenceId"].(string), "appInstance": device()})
 }
 
 func cred(out map[string]any) (token, cryptogram string) {
@@ -203,7 +232,7 @@ func TestAutonomousPurchasesInsideAMandate(t *testing.T) {
 	w := newWorld(t)
 	tok, a := w.enrolled("4375510000000015", "cons-1")
 	nike := map[string]any{"declineThreshold": map[string]string{"amount": "120.00", "currencyCode": "INR"},
-		"effectiveUntilTime": w.now.Add(7 * 24 * time.Hour).Unix(), "preferredMerchantName": "Nike"}
+		"effectiveUntilTime": epoch(w.now.Add(7 * 24 * time.Hour)), "preferredMerchantName": "Nike"}
 	code, first := w.instruction(tok, a, nike, txn("t1", "Nike", "40.00"))
 	if code != 200 || first["instructionId"] == nil {
 		t.Fatalf("instruction: %d %v", code, first)
@@ -222,7 +251,7 @@ func TestAutonomousPurchasesInsideAMandate(t *testing.T) {
 	}
 	// later purchases on the same mandate: no consumer approval, a fresh agent signature each time
 	more := func(ref, merchant, amount string) (int, map[string]any) {
-		return w.call("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"),
+		return w.call("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"), "tokenId": w.tok,
 			"transactionData": txn(ref, merchant, amount), "clientReferenceId": "ref-" + ref})
 	}
 	code, second := more("t2", "Nike", "50.00")
@@ -244,7 +273,7 @@ func TestAutonomousPurchasesInsideAMandate(t *testing.T) {
 	}
 	// replayed agent signature
 	c := w.client("credential-request")
-	body := map[string]any{"client": c, "transactionData": txn("t5", "Nike", "1.00"), "clientReferenceId": "r5"}
+	body := map[string]any{"client": c, "tokenId": w.tok, "transactionData": txn("t5", "Nike", "1.00"), "clientReferenceId": "r5"}
 	w.ok("POST", "/vacp/v2/instructions/"+id+"/credentials", body)
 	body["transactionData"] = txn("t6", "Nike", "1.00")
 	if code, _ := w.call("POST", "/vacp/v2/instructions/"+id+"/credentials", body); code != 401 {
@@ -252,7 +281,7 @@ func TestAutonomousPurchasesInsideAMandate(t *testing.T) {
 	}
 	// 7 days later the consumer's approval has lapsed for a non-recurring instruction
 	w.now = w.now.Add(8 * 24 * time.Hour)
-	if code, _ := more("t7", "Nike", "1.00"); code != 403 && code != 409 {
+	if code, _ := more("t7", "Nike", "1.00"); code != 403 && code != 400 {
 		t.Fatalf("after 7 days: %d", code)
 	}
 }
@@ -264,19 +293,18 @@ func TestCancelNeedsConfirmationFirst(t *testing.T) {
 	_, first := w.instruction(tok, a, m, txn("t1", "Shop", "100.00"))
 	id := first["instructionId"].(string)
 	cancel := func() (int, map[string]any) {
-		return w.call("PUT", "/vacp/v2/instructions/"+id+"/cancel", map[string]any{"client": w.client("cancel-request"), "appInstance": map[string]any{"userAgent": "x"}, "clientReferenceId": "c1"})
+		return w.call("PUT", "/vacp/v2/instructions/"+id+"/cancel", map[string]any{"client": w.client("cancel-request"), "appInstance": device(), "clientReferenceId": "c1"})
 	}
 	if code, _ := cancel(); code != 409 {
 		t.Fatalf("cancel before confirmation: %d", code)
 	}
 	w.ok("POST", "/vacp/v2/instructions/"+id+"/confirmation", map[string]any{"client": w.client("confirmation-request"), "clientReferenceId": "f1",
-		"confirmationData": []any{map[string]any{"transactionReferenceId": "t1", "transactionStatus": "APPROVED", "transactionTimestamp": w.now.Unix(),
-			"transactionAmount": map[string]string{"transactionAmount": "100.00", "transactionCurrencyCode": "INR"}}}})
+		"confirmationData": []any{done("t1", "APPROVED", "ACTIVE", w, "10.00")}})
 	if code, out := cancel(); code != 200 || out["instructionId"] != id {
 		t.Fatalf("cancel: %d %v", code, out)
 	}
-	if code, _ := w.call("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"),
-		"transactionData": txn("t2", "Shop", "1.00"), "clientReferenceId": "r2"}); code != 409 {
+	if code, _ := w.call("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"), "tokenId": w.tok,
+		"transactionData": txn("t2", "Shop", "1.00"), "clientReferenceId": "r2"}); code != 400 {
 		t.Fatalf("credential on a cancelled instruction: %d", code)
 	}
 }
@@ -295,7 +323,7 @@ func TestInstructionNeedsTheConsumersPasskey(t *testing.T) {
 	}
 	code, _ := w.call("POST", "/vacp/v2/credentials-for-instruction", map[string]any{"client": w.client("credential-request"), "tokenId": tok,
 		"purchaseType": "PURCHASE_AUTONOMOUS", "mandates": many, "assuranceData": []any{}, "transactionData": txn("t2", "Shop", "1.00"),
-		"clientReferenceId": "x", "appInstance": map[string]any{"userAgent": "x"}})
+		"clientReferenceId": "x", "appInstance": device()})
 	if code != 400 {
 		t.Fatalf("11 mandates: %d", code)
 	}
@@ -305,16 +333,16 @@ func TestRecurringOnePurchasePerPeriod(t *testing.T) {
 	w := newWorld(t)
 	tok, a := w.enrolled("4375510000000015", "cons-1")
 	m := map[string]any{"declineThreshold": map[string]string{"amount": "199.00", "currencyCode": "INR"}, "recurringFrequency": "MONTHLY",
-		"effectiveUntilTime": w.now.Add(365 * 24 * time.Hour).Unix(), "preferredMerchantName": "Streamly"}
+		"effectiveUntilTime": epoch(w.now.Add(365 * 24 * time.Hour)), "preferredMerchantName": "Streamly"}
 	code, first := w.call("POST", "/vacp/v2/credentials-for-instruction", map[string]any{"client": w.client("credential-request"), "tokenId": tok,
-		"purchaseType": "PURCHASE_RECURRING", "mandates": []any{m}, "assuranceData": w.approve(tok, "r1", a), "transactionData": txn("m1", "Streamly", "199.00"),
-		"clientReferenceId": "r1", "appInstance": map[string]any{"userAgent": "x"}})
+		"purchaseType": "PURCHASE_RECURRING", "mandates": []any{w.mandate(m)}, "assuranceData": w.approve(tok, "r1", a), "transactionData": txn("m1", "Streamly", "199.00"),
+		"clientReferenceId": "r1", "appInstance": device()})
 	if code != 200 {
 		t.Fatalf("recurring: %d %v", code, first)
 	}
 	id := first["instructionId"].(string)
 	again := func(ref string) int {
-		c, _ := w.call("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"),
+		c, _ := w.call("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"), "tokenId": w.tok,
 			"transactionData": txn(ref, "Streamly", "199.00"), "clientReferenceId": ref})
 		return c
 	}
@@ -336,7 +364,7 @@ func TestFiftyTokensPerConsumer(t *testing.T) {
 			t.Fatalf("token %d: %d %v", i, code, out)
 		}
 	}
-	if code, _ := w.call("POST", path, map[string]any{"clientAppID": trid, "consumerId": "cons-9"}); code != 403 {
+	if code, _ := w.call("POST", path, map[string]any{"clientAppID": trid, "consumerId": "cons-9"}); code != 400 {
 		t.Fatalf("51st token: %d", code)
 	}
 }
@@ -350,11 +378,10 @@ func TestApprovedPurchaseCompletesTheMandate(t *testing.T) {
 	id := first["instructionId"].(string)
 	confirm := func(ref, status string) {
 		w.ok("POST", "/vacp/v2/instructions/"+id+"/confirmation", map[string]any{"client": w.client("confirmation-request"), "clientReferenceId": "f-" + ref,
-			"confirmationData": []any{map[string]any{"transactionReferenceId": ref, "transactionStatus": status, "transactionTimestamp": w.now.Unix(),
-				"transactionAmount": map[string]string{"transactionAmount": "100.00", "transactionCurrencyCode": "INR"}}}})
+			"confirmationData": []any{done(ref, status, map[string]string{"APPROVED": "COMPLETED", "DECLINED": "ACTIVE"}[status], w, "100.00")}})
 	}
 	more := func(ref string) int {
-		c, _ := w.call("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"),
+		c, _ := w.call("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"), "tokenId": w.tok,
 			"transactionData": txn(ref, "Shop", "100.00"), "clientReferenceId": "r-" + ref})
 		return c
 	}
@@ -363,7 +390,7 @@ func TestApprovedPurchaseCompletesTheMandate(t *testing.T) {
 		t.Fatalf("after a decline the mandate stays active: %d", c)
 	}
 	confirm("t2", "APPROVED")
-	if c := more("t3"); c != 409 {
+	if c := more("t3"); c != 400 {
 		t.Fatalf("after an approved purchase the one-off mandate is completed: %d", c)
 	}
 }
@@ -374,9 +401,9 @@ func TestOneTimeCodeForACardForm(t *testing.T) {
 	w := newWorld(t)
 	tok, a := w.enrolled("4375510000000015", "cons-1")
 	shop := map[string]any{"declineThreshold": map[string]string{"amount": "500.00", "currencyCode": "INR"},
-		"effectiveUntilTime": w.now.Add(7 * 24 * time.Hour).Unix(), "preferredMerchantName": "Shop"}
+		"effectiveUntilTime": epoch(w.now.Add(7 * 24 * time.Hour)), "preferredMerchantName": "Shop"}
 	first := txn("c1", "Shop", "100.00")
-	first["dynamicDataType"] = vic.DynamicCode
+	first["paymentOptions"] = map[string]any{"dynamicDataType": vic.DynamicCode}
 	code, out := w.instruction(tok, a, shop, first)
 	if code != 200 {
 		t.Fatalf("instruction: %d %v", code, out)
@@ -384,7 +411,7 @@ func TestOneTimeCodeForACardForm(t *testing.T) {
 	id := out["instructionId"].(string)
 	token, c1 := cred(out)
 	dd := out["payload"].(map[string]any)["dynamicData"].(map[string]any)
-	if len(c1) != 3 || dd["dynamicDataType"] != vic.DynamicCode || int64(dd["dynamicDataExpiration"].(float64)) != w.now.Add(vic.DynamicCodeLifetime).Unix() {
+	if len(c1) != 3 || dd["dynamicDataType"] != vic.DynamicCode || dd["dynamicDataExpiration"] != epoch(w.now.Add(vic.DynamicCodeLifetime)) {
 		t.Fatalf("one-time code payload %v", dd)
 	}
 	info, bound, err := w.svc.AgentAuthorize(token, "CVV2:"+c1, "Shop", "", 10000)
@@ -397,8 +424,8 @@ func TestOneTimeCodeForACardForm(t *testing.T) {
 	// guessing: three codes never issued void the outstanding ones
 	more := func(ref string) string {
 		td := txn(ref, "Shop", "10.00")
-		td["dynamicDataType"] = vic.DynamicCode
-		_, c := cred(w.ok("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"),
+		td["paymentOptions"] = map[string]any{"dynamicDataType": vic.DynamicCode}
+		_, c := cred(w.ok("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"), "tokenId": w.tok,
 			"transactionData": td, "clientReferenceId": "ref-" + ref}))
 		return c
 	}
@@ -422,8 +449,8 @@ func TestOneTimeCodeForACardForm(t *testing.T) {
 		t.Fatalf("fresh code after lockout: %v", err)
 	}
 	bad := txn("c4", "Shop", "1.00")
-	bad["dynamicDataType"] = "STATIC"
-	if code, _ := w.call("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"),
+	bad["paymentOptions"] = map[string]any{"dynamicDataType": "STATIC"}
+	if code, _ := w.call("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"), "tokenId": w.tok,
 		"transactionData": bad, "clientReferenceId": "ref-c4"}); code != 400 {
 		t.Fatalf("unknown dynamicDataType: %d", code)
 	}
@@ -455,7 +482,7 @@ func TestRiskDecidesEachCredentialInRealTime(t *testing.T) {
 	w.ok("POST", "/vars/v1/agents", map[string]any{"agentId": agent, "keyId": "k1", "alg": "Ed25519", "publicKey": base64.StdEncoding.EncodeToString(der)})
 	tok, a := w.enrolled("4375510000000015", "cons-1")
 	m := map[string]any{"declineThreshold": map[string]string{"amount": "500.00", "currencyCode": "INR"},
-		"effectiveUntilTime": w.now.Add(7 * 24 * time.Hour).Unix(), "preferredMerchantName": "Shop"}
+		"effectiveUntilTime": epoch(w.now.Add(7 * 24 * time.Hour)), "preferredMerchantName": "Shop"}
 	code, out := w.instruction(tok, a, m, txn("r1", "Shop", "100.00"))
 	if code != 200 {
 		t.Fatalf("ALERT with the passkey in the same request must pass (step-up): %d %v", code, out)
@@ -471,9 +498,12 @@ func TestRiskDecidesEachCredentialInRealTime(t *testing.T) {
 		}
 		return out["errorDetail"].([]any)[0].(map[string]any)["reason"].(string)
 	}
+	mandateID := "m1"
 	next := func(ref string) string {
-		return reason(w.call("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"),
-			"transactionData": txn(ref, "Shop", "10.00"), "clientReferenceId": "ref-" + ref}))
+		td := txn(ref, "Shop", "10.00")
+		td["mandateReferenceData"] = []any{map[string]string{"mandateId": mandateID}}
+		return reason(w.call("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"), "tokenId": w.tok,
+			"transactionData": td, "clientReferenceId": "ref-" + ref}))
 	}
 	if got := next("r2"); got != "RISK_DECLINED" {
 		t.Fatalf("ALERT on an autonomous purchase: %s", got)
@@ -493,8 +523,8 @@ func TestRiskDecidesEachCredentialInRealTime(t *testing.T) {
 	r.verdict = "NO_ALERT"
 	code, out = w.call("POST", "/vacp/v2/credentials-for-instruction", map[string]any{"client": w.client("credential-request"), "tokenId": tok2,
 		"consumer": map[string]any{"consumerId": "cons-2", "countryCode": "IN"}, "purchaseType": "PURCHASE_HITL",
-		"mandates": []any{m}, "assuranceData": w.approve(tok2, "ref-h1", a2), "transactionData": txn("h1", "Shop", "50.00"),
-		"clientReferenceId": "ref-h1", "appInstance": map[string]any{"userAgent": "shopbot"}})
+		"mandates": []any{w.mandate(m)}, "assuranceData": w.approve(tok2, "ref-h1", a2), "transactionData": txn("h1", "Shop", "50.00"),
+		"clientReferenceId": "ref-h1", "appInstance": device()})
 	if code != 200 {
 		t.Fatalf("HITL instruction: %d %v", code, out)
 	}
@@ -506,8 +536,11 @@ func TestRiskDecidesEachCredentialInRealTime(t *testing.T) {
 	}
 	// the step-up: the cardholder re-approves the instruction with the passkey (PUT /vacp/v1/instructions/{id});
 	// the next credential within StepUpWindow passes the ALERT
+	renewed := maps.Clone(m)
+	renewed["mandateId"], renewed["description"] = "m1-b", "groceries"
 	w.ok("PUT", "/vacp/v1/instructions/"+id, map[string]any{"client": w.client("credential-request"), "clientReferenceId": "ref-su",
-		"appInstance": map[string]any{"userAgent": "shopbot"}, "assuranceData": w.approve(tok2, "ref-su", a2), "mandates": []any{m}})
+		"tokenId": tok2, "appInstance": device(), "assuranceData": w.approve(tok2, "ref-su", a2), "mandates": []any{renewed}})
+	mandateID = "m1-b"
 	if got := next("h3"); got != "issued" {
 		t.Fatalf("ALERT after the passkey step-up: %s", got)
 	}
@@ -526,12 +559,13 @@ func TestCredentialsEncryptedToTheAgentPSP(t *testing.T) {
 	w.ok("POST", "/vars/v1/requestors/"+trid+"/encryption-keys", map[string]any{"keyId": "mle-1", "publicKey": base64.StdEncoding.EncodeToString(der)})
 	tok, a := w.enrolled("4375510000000015", "cons-1")
 	m := map[string]any{"declineThreshold": map[string]string{"amount": "500.00", "currencyCode": "INR"},
-		"effectiveUntilTime": w.now.Add(7 * 24 * time.Hour).Unix(), "preferredMerchantName": "Shop"}
+		"effectiveUntilTime": epoch(w.now.Add(7 * 24 * time.Hour)), "preferredMerchantName": "Shop"}
 	code, out := w.instruction(tok, a, m, txn("e1", "Shop", "10.00"))
-	if code != 200 || out["payload"] != nil {
+	enc := out["payload"].(map[string]any)
+	if code != 200 || enc["token"] != nil {
 		t.Fatalf("clear payload despite MLE: %d %v", code, out)
 	}
-	jwe, _ := out["encryptedPayload"].(string)
+	jwe, _ := enc["encryptedPayload"].(string)
 	plain, err := ntadapter.DecryptJWE(priv, jwe)
 	if err != nil {
 		t.Fatalf("decrypt: %v", err)
@@ -578,23 +612,25 @@ func TestSignedAndEncryptedCredentials(t *testing.T) {
 	}
 	tok, a := w.enrolled("4375510000000015", "cons-1")
 	m := map[string]any{"declineThreshold": map[string]string{"amount": "500.00", "currencyCode": "INR"},
-		"effectiveUntilTime": w.now.Add(7 * 24 * time.Hour).Unix(), "preferredMerchantName": "Shop"}
+		"effectiveUntilTime": epoch(w.now.Add(7 * 24 * time.Hour)), "preferredMerchantName": "Shop"}
 	code, out := w.instruction(tok, a, m, txn("s1", "Shop", "10.00"))
-	if code != 200 || out["payload"] != nil || out["signedPayload"] == nil {
+	pl, _ := out["payload"].(map[string]any)
+	if code != 200 || pl["token"] != nil || pl["signedPayload"] == nil || pl["panLastFour"] != "0015" || pl["network"] != "visa" {
 		t.Fatalf("signed delivery: %d %v", code, out)
 	}
-	if p := verify(out["signedPayload"].(string)); p["token"] == nil {
+	if p := verify(pl["signedPayload"].(string)); p["token"] == nil || p["dynamicData"].(map[string]any)["transactionReferenceId"] != "s1" {
 		t.Fatalf("signed payload %v", p)
 	}
 	priv, _ := rsa.GenerateKey(rand.Reader, 2048)
 	pder, _ := x509.MarshalPKIXPublicKey(&priv.PublicKey)
 	w.ok("POST", "/vars/v1/requestors/"+trid+"/encryption-keys", map[string]any{"keyId": "mle-1", "publicKey": base64.StdEncoding.EncodeToString(pder)})
-	out = w.ok("POST", "/vacp/v2/instructions/"+out["instructionId"].(string)+"/credentials", map[string]any{"client": w.client("credential-request"),
+	out = w.ok("POST", "/vacp/v2/instructions/"+out["instructionId"].(string)+"/credentials", map[string]any{"client": w.client("credential-request"), "tokenId": w.tok,
 		"transactionData": txn("s2", "Shop", "10.00"), "clientReferenceId": "ref-s2"})
-	if out["signedPayload"] != nil || out["encryptedSignedPayload"] == nil {
+	pl = out["payload"].(map[string]any)
+	if pl["signedPayload"] != nil || pl["encryptedSignedPayload"] == nil {
 		t.Fatalf("signed and encrypted delivery: %v", out)
 	}
-	jws, err := ntadapter.DecryptJWE(priv, out["encryptedSignedPayload"].(string))
+	jws, err := ntadapter.DecryptJWE(priv, pl["encryptedSignedPayload"].(string))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -629,7 +665,7 @@ func TestAgentStatus(t *testing.T) {
 	}
 	id := out["instructionId"].(string)
 	more := func(ref string) (int, map[string]any) {
-		return w.call("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"), "transactionData": txn(ref, "grocer", "50.00")})
+		return w.call("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"), "tokenId": w.tok, "transactionData": txn(ref, "grocer", "50.00")})
 	}
 	pub := w.agent.Public().(ed25519.PublicKey)
 	if k := w.ok("GET", "/vars/v1/keys/"+vic.Thumbprint(pub), nil); k["agentId"] != agent || k["status"] != "ACTIVE" {
@@ -704,7 +740,7 @@ func TestAgentRegistrationAndMachinePurchases(t *testing.T) {
 	id := first["instructionId"].(string)
 	td := txn("o-2", "Reports", "5.00")
 	td["agentTransactionType"] = "MACHINE"
-	code, out := w.call("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"), "transactionData": td})
+	code, out := w.call("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"), "tokenId": w.tok, "transactionData": td})
 	if code != 200 {
 		t.Fatalf("machine credential: %d %v", code, out)
 	}
@@ -718,7 +754,96 @@ func TestAgentRegistrationAndMachinePurchases(t *testing.T) {
 	}
 	td = txn("o-3", "Reports", "5.00")
 	td["agentTransactionType"] = "PHONE"
-	if code, _ := w.call("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"), "transactionData": td}); code != 400 {
+	if code, _ := w.call("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"), "tokenId": w.tok, "transactionData": td}); code != 400 {
 		t.Fatalf("unknown agentTransactionType: %d", code)
+	}
+}
+
+// What the API reference requires of a request is required here: an agent PSP that leaves a field out learns it from this
+// network and not at onboarding.
+func TestTheReferencesRequiredFields(t *testing.T) {
+	w := newWorld(t)
+	tok, a := w.enrolled("4375510000000015", "cons-1")
+	body := func(ref string) map[string]any {
+		return map[string]any{"client": w.client("credential-request"), "tokenId": tok, "consumer": map[string]any{"consumerId": "cons-1"}, "purchaseType": "PURCHASE_AUTONOMOUS",
+			"mandates":      []any{w.mandate(map[string]any{"declineThreshold": map[string]string{"amount": "100.00", "currencyCode": "INR"}, "preferredMerchantName": "Shop, Other shop"})},
+			"assuranceData": w.approve(tok, ref, a), "transactionData": txn(ref, "Shop", "10.00"), "clientReferenceId": ref, "appInstance": device()}
+	}
+	sub := func(b map[string]any, k string) map[string]any { return b[k].(map[string]any) }
+	first := func(b map[string]any) map[string]any { return b["assuranceData"].([]map[string]any)[0] }
+	for name, c := range map[string]struct {
+		code  int
+		spoil func(map[string]any)
+	}{
+		"no externalAppId":        {400, func(b map[string]any) { delete(sub(b, "client"), "externalAppId") }},
+		"no ipAddress":            {400, func(b map[string]any) { delete(sub(b, "appInstance"), "ipAddress") }},
+		"no device brand":         {400, func(b map[string]any) { sub(b, "appInstance")["deviceData"] = map[string]string{"type": "Tablet"} }},
+		"no mandateId":            {400, func(b map[string]any) { delete(b["mandates"].([]any)[0].(map[string]any), "mandateId") }},
+		"no effectiveUntilTime":   {400, func(b map[string]any) { delete(b["mandates"].([]any)[0].(map[string]any), "effectiveUntilTime") }},
+		"no mandateReferenceData": {400, func(b map[string]any) { delete(sub(b, "transactionData"), "mandateReferenceData") }},
+		"no dynamic data": {400, func(b map[string]any) {
+			sub(b, "transactionData")["paymentOptions"] = map[string]any{"dynamicDataType": "NONE"}
+		}},
+		"clear credentials": {400, func(b map[string]any) {
+			sub(b, "transactionData")["paymentOptions"] = map[string]any{"encryptionOverride": true}
+		}},
+		"an encrypted instruction": {400, func(b map[string]any) { sub(b, "transactionData")["encryptedInstruction"] = "eyJ" }},
+		"no verificationEntity":    {400, func(b map[string]any) { delete(first(b), "verificationEntity") }},
+		"not verified":             {401, func(b map[string]any) { first(b)["verificationResults"] = "02" }},
+		"another session's result": {401, func(b map[string]any) { sub(first(b), "methodResults")["dfpSessionId"] = "dfp_x" }},
+		"no methodResults":         {400, func(b map[string]any) { delete(first(b), "methodResults") }},
+	} {
+		b := body("ref-" + strings.ReplaceAll(name, " ", "-"))
+		c.spoil(b)
+		if code, out := w.call("POST", "/vacp/v2/credentials-for-instruction", b); code != c.code {
+			t.Errorf("%s: %d %v", name, code, out)
+		}
+	}
+	// complete: the answer is {instructionId, clientReferenceId, payload}, and any of the mandate's merchants may be paid
+	out := w.ok("POST", "/vacp/v2/credentials-for-instruction", body("ok-1"))
+	if len(out) != 3 || out["clientReferenceId"] != "ok-1" {
+		t.Fatalf("answer %v", out)
+	}
+	path := "/vacp/v2/instructions/" + out["instructionId"].(string)
+	next := map[string]any{"client": w.client("credential-request"), "transactionData": txn("ok-2", "other SHOP", "10.00"), "clientReferenceId": "ok-2"}
+	if code, _ := w.call("POST", path+"/credentials", next); code != 400 {
+		t.Fatalf("a further credential without tokenId: %d", code)
+	}
+	next["client"], next["tokenId"] = w.client("credential-request"), tok
+	w.ok("POST", path+"/credentials", next)
+
+	confirm := func(c map[string]any) (int, string) {
+		code, out := w.call("POST", path+"/confirmation", map[string]any{"client": w.client("confirmation-request"), "clientReferenceId": "cf", "confirmationData": []any{c}})
+		if code == 200 {
+			return code, ""
+		}
+		return code, out["errorDetail"].([]any)[0].(map[string]any)["reason"].(string)
+	}
+	if code, _ := confirm(done("ok-1", "PENDING", "ACTIVE", w, "10.00")); code != 400 {
+		t.Fatalf("PENDING is not a v2 outcome: %d", code)
+	}
+	noTime := done("ok-1", "APPROVED", "ACTIVE", w, "10.00")
+	delete(noTime, "transactionTimestamp")
+	if code, _ := confirm(noTime); code != 400 {
+		t.Fatalf("no transactionTimestamp: %d", code)
+	}
+	// the agent keeps the mandate ACTIVE after an approved purchase, and ends it with a later one
+	if code, r := confirm(done("ok-1", "APPROVED", "ACTIVE", w, "10.00")); code != 200 {
+		t.Fatalf("confirmation: %d %s", code, r)
+	}
+	if code, r := confirm(done("ok-1", "DECLINED", "ACTIVE", w, "10.00")); code != 400 || r != "DUPLICATE_TRANSACTION_REFERENCE_ID" {
+		t.Fatalf("confirmed twice: %d %s", code, r)
+	}
+	next["client"], next["transactionData"] = w.client("credential-request"), txn("ok-3", "Shop", "10.00")
+	w.ok("POST", path+"/credentials", next)
+	if code, r := confirm(done("ok-2", "APPROVED", "COMPLETED", w, "10.00")); code != 200 {
+		t.Fatalf("completing: %d %s", code, r)
+	}
+	if code, r := confirm(done("ok-3", "APPROVED", "ACTIVE", w, "10.00")); code != 400 || r != "INTENT_STATUS_FAILURE" {
+		t.Fatalf("a confirmation on a completed mandate: %d %s", code, r)
+	}
+	next["client"], next["transactionData"] = w.client("credential-request"), txn("ok-4", "Shop", "10.00")
+	if code, _ := w.call("POST", path+"/credentials", next); code != 400 {
+		t.Fatalf("a credential on a completed mandate: %d", code)
 	}
 }

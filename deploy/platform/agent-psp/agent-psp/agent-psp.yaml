@@ -1,6 +1,6 @@
 # DIFME's agent PSP (ADR-030 step 4, services/scheme-sim cmd/agent-psp): cardholders enrol cards and approve agents'
 # mandates with a payment passkey on its consent pages; registered agents get one network credential per purchase from
-# the scheme's VIC role. Keys: agent-psp-sign (its signature for its agents and on mandates) and agent-psp-mle
+# the scheme's VIC role. Keys: agent-psp-es256 (its signature for its agents and on mandates) and agent-psp-mle
 # (credentials arrive encrypted to it) are in the security module, reachable only by this service account. Cardholder
 # push (mandate approval, risk step-up) through ntfy. State in memory (development and verification).
 apiVersion: v1
@@ -122,7 +122,7 @@ spec:
             - { name: HSM_TMPFS, value: /run/hsm }
             - { name: HSM_BOOTSTRAP_OPENBAO, value: "http://openbao.security.svc:8200" }
             - { name: HSM_BOOTSTRAP_ROLE, value: "hsm-agentpsp-bootstrap" }
-            - { name: HSM_BOOTSTRAP_KEYS, value: "agent-psp-sign=RSA;agent-psp-mle=RSA-ENC" }
+            - { name: HSM_BOOTSTRAP_KEYS, value: "agent-psp-es256=EC;agent-psp-mle=RSA-ENC" }
             - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70 -XX:+DisableAttachMechanism -XX:-CreateCoredumpOnCrash" }
           ports: [{ name: http, containerPort: 8700 }]
           readinessProbe: { httpGet: { path: /healthz, port: 8700 }, periodSeconds: 10 }
@@ -155,7 +155,7 @@ spec:
     - from: [{ source: { principals: ["difme.local/ns/agent-psp/sa/agent-psp"] } }]
       to: [{ operation: { methods: ["POST"], paths: ["/v1/agent-psp/sign", "/v1/agent-psp/decrypt"] } }]
     - from: [{ source: { principals: ["difme.local/ns/agent-psp/sa/agent-psp"] } }]
-      to: [{ operation: { methods: ["GET"], paths: ["/v1/certs/agent-psp-sign", "/v1/certs/agent-psp-mle"] } }]
+      to: [{ operation: { methods: ["GET"], paths: ["/v1/certs/agent-psp-es256", "/v1/certs/agent-psp-mle"] } }]
 ---
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy

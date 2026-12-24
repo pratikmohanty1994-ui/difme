@@ -65,6 +65,7 @@ class AgentSignaturesTest {
         assertTrue(ok.ok() && ok.signed(), ok.reason());
         assertEquals("shopbot", ok.agentId());
         assertEquals(AgentSignatures.REPLAY, v.verify("POST", "http", host, path, null, sign(a, "POST", host, path, null, body, NOW - 10, NOW + 50, "n1", "agent-browser-auth"), body, NOW).code());
+        assertTrue(v.verify("GET", "http", host, "/p", null, sign(a, "GET", host, "/p", null, NONE, NOW, NOW + 60, "n1b", "Agent-pay-auth"), NONE, NOW).signed(), "the other network's tag");
         // another host, method, query, body
         assertEquals(AgentSignatures.INVALID, v.verify("POST", "http", "evil.example", path, null, sign(a, "POST", host, path, null, NONE, NOW, NOW + 60, "n2", "web-bot-auth"), NONE, NOW).code());
         assertEquals(AgentSignatures.INVALID, v.verify("DELETE", "http", host, path, null, sign(a, "POST", host, path, null, NONE, NOW, NOW + 60, "n3", "web-bot-auth"), NONE, NOW).code());

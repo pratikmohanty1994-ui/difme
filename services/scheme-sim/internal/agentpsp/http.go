@@ -303,6 +303,7 @@ func (p *PSP) Handler() http.Handler {
 			reply(w, 400, nil, ErrInvalidInput)
 			return
 		}
+		p.noteConsent(r.PathValue("kind"), r.PathValue("id"), r)
 		switch r.PathValue("kind") {
 		case "passkey":
 			reply(w, 200, map[string]any{"status": "registered"}, p.PasskeyResult(r.PathValue("id"), b))

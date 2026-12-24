@@ -98,6 +98,9 @@ type challenge struct {
 	Value   []byte
 	Type    string // REGISTER | AUTHENTICATE
 	Expires time.Time
+	// Identifier and Session: what the network's passkey page hands back with the result (identifier, dfpSessionId), so an
+	// assuranceData.methodResults is tied to the authentication it came from
+	Identifier, Session string
 }
 
 type otp struct {
@@ -154,7 +157,7 @@ func (s *Service) ProvisionToken(enrollmentID, requestor, consumerID string) (*p
 		return nil, notFound("vPanEnrollmentID not found")
 	}
 	if n >= MaxTokensPerConsumer {
-		return nil, declined("TOKEN_LIMIT", fmt.Sprintf("consumer already holds %d tokens", MaxTokensPerConsumer))
+		return nil, &Error{HTTP: 400, Reason: "INVALID_ARGUMENT", Message: fmt.Sprintf("consumer already holds %d tokens", MaxTokensPerConsumer), Code: "DECLINED", Category: "LIMIT_ERROR", DetailCode: "TOKEN_LIMIT_EXCEEDED"}
 	}
 	t, err := s.vault.Provision(e.PAN, requestor)
 	if err != nil {
@@ -202,8 +205,9 @@ func (s *Service) AttestationOptions(id, typ, reasonCode, clientRef string) (map
 		if t.Passkey == nil {
 			return map[string]any{"action": "REGISTER", "clientReferenceId": clientRef}, nil
 		}
-		t.challenges[clientRef] = challenge{Value: ch, Type: "AUTHENTICATE", Expires: s.cfg.Now().Add(5 * time.Minute)}
-		return map[string]any{"action": "AUTHENTICATE", "clientReferenceId": clientRef, "reasonCode": reasonCode,
+		c := challenge{Value: ch, Type: "AUTHENTICATE", Expires: s.cfg.Now().Add(5 * time.Minute), Identifier: newID("auth_"), Session: newID("dfp_")}
+		t.challenges[clientRef] = c
+		return map[string]any{"action": "AUTHENTICATE", "clientReferenceId": clientRef, "reasonCode": reasonCode, "identifier": c.Identifier, "dfpSessionId": c.Session,
 			"publicKey": map[string]any{"challenge": b64u(ch), "rpId": s.cfg.RPID, "userVerification": "required", "timeout": 300000,
 				"allowCredentials": []map[string]string{{"type": "public-key", "id": b64u(t.Passkey.ID)}}}}, nil
 	case "REGISTER":

@@ -18,7 +18,7 @@ func TestThreeDSecureOnAnAgentsToken(t *testing.T) {
 	w := newWorld(t)
 	tok, a := w.enrolled("4375510000000015", "cons-1")
 	code, first := w.instruction(tok, a, map[string]any{"declineThreshold": map[string]string{"amount": "500.00", "currencyCode": "INR"},
-		"effectiveUntilTime": w.now.Add(6 * 24 * time.Hour).Unix(), "maxPurchases": 10}, txn("t1", "DIFME shop", "40.00"))
+		"effectiveUntilTime": epoch(w.now.Add(6 * 24 * time.Hour))}, txn("t1", "DIFME shop", "40.00"))
 	if code != 200 {
 		t.Fatalf("instruction: %d %v", code, first)
 	}
@@ -35,7 +35,7 @@ func TestThreeDSecureOnAnAgentsToken(t *testing.T) {
 	}
 	more := func(ref string) string {
 		t.Helper()
-		out := w.ok("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"),
+		out := w.ok("POST", "/vacp/v2/instructions/"+id+"/credentials", map[string]any{"client": w.client("credential-request"), "tokenId": w.tok,
 			"transactionData": txn(ref, "DIFME shop", "40.00"), "clientReferenceId": "ref-" + ref})
 		_, c := cred(out)
 		return c

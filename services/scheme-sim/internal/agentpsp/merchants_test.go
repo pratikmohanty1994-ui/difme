@@ -45,6 +45,9 @@ func TestMerchantList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := p.RequestMandate(agentID, agentpsp.MandateRequest{CardholderID: "partner-1", CardRef: card.Ref, Merchant: "Shop A, Shop B", Limit: "500.00", Currency: "INR"}); !errors.Is(err, agentpsp.ErrInvalidInput) {
+		t.Fatalf("a comma in a merchant's name: %v", err)
+	}
 	if len(m.Merchants) != 2 || m.Merchant != "Shop A, Shop B" {
 		t.Fatalf("merchants %q (%s)", m.Merchants, m.Merchant)
 	}
@@ -73,7 +76,7 @@ func TestMerchantList(t *testing.T) {
 	}
 
 	// a standing mandate keeps buying after APPROVED confirmations (each charged purchase is confirmed), up to its
-	// maxPurchases on the network; a VIC mandate otherwise ends with its first APPROVED purchase
+	// the PSP counts maxPurchases and tells the network with the last one that the mandate is COMPLETED
 	m2, err := p.RequestMandate(agentID, agentpsp.MandateRequest{CardholderID: "partner-1", CardRef: card.Ref, Merchants: []string{"Shop A"},
 		Limit: "1000.00", Currency: "INR", ValidDays: 30, Autonomous: true, MaxPurchases: 2})
 	if err != nil || m2.MaxPurchases != 2 {
@@ -90,6 +93,12 @@ func TestMerchantList(t *testing.T) {
 		}
 		if err := p.Confirm(agentID, c.Ref, "APPROVED"); err != nil {
 			t.Fatalf("confirm %d: %v", i+1, err)
+		}
+		if err := p.Confirm(agentID, c.Ref, "APPROVED"); err != nil {
+			t.Fatalf("the same outcome again: %v", err)
+		}
+		if err := p.Confirm(agentID, c.Ref, "CANCELLED"); !errors.Is(err, agentpsp.ErrState) {
+			t.Fatalf("another outcome after a final one: %v", err)
 		}
 	}
 	if _, err := p.RequestCredential(agentID, m2.ID, agentpsp.CredentialRequest{Merchant: "Shop A", Amount: "10.00"}); err == nil {

@@ -192,6 +192,9 @@ func (p *PSP) enrolmentRoutes(mux *http.ServeMux, admin func(http.ResponseWriter
 		if !decode(w, r, &q) {
 			return
 		}
+		if e, _, _, err := p.EnrolmentState(r.PathValue("id")); err == nil {
+			p.noteDevice(e.CardholderID, r)
+		}
 		c, err := p.EnrolCard(r.PathValue("id"), q.Pan, q.ExpMonth, q.ExpYear)
 		reply(w, 201, cardView(p, c), err)
 	})

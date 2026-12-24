@@ -2,7 +2,8 @@ package agentpsp
 
 import (
 	"bytes"
-	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -19,8 +20,11 @@ import (
 	"time"
 )
 
-// KeyModule holds the agent PSP's keys (ADR-026: in the security module on the cluster). Sign: PS256 for the PSP's
-// signature on behalf of its agents and on mandates (key agent-psp-sign). Unwrap: RSA-OAEP-256 of a JWE content key,
+// signKey is the signing key's name in the security module and its kid.
+const signKey = "agent-psp-es256"
+
+// KeyModule holds the agent PSP's keys (ADR-026: in the security module on the cluster). Sign: ES256 (r || s) for the
+// PSP's signature on behalf of its agents and on mandates (key agent-psp-es256; the networks take Ed25519, RS256 or ES256). Unwrap: RSA-OAEP-256 of a JWE content key,
 // for credentials the network encrypted to the PSP (key agent-psp-mle). The PSP holds no private key.
 type KeyModule interface {
 	Sign(signingInput []byte) ([]byte, error)
@@ -91,17 +95,18 @@ func (h *HSMKeys) public(label string) (string, error) {
 	return out.X5c, nil
 }
 
-func (h *HSMKeys) SigningCert() (string, error)   { return h.public("agent-psp-sign") }
+func (h *HSMKeys) SigningCert() (string, error)   { return h.public(signKey) }
 func (h *HSMKeys) EncryptionKey() (string, error) { return h.public("agent-psp-mle") }
 
 // LocalKeys keeps the keys in this process: unit tests and local development only, never on the cluster.
 type LocalKeys struct {
-	sign, mle *rsa.PrivateKey
-	cert      string
+	sign *ecdsa.PrivateKey
+	mle  *rsa.PrivateKey
+	cert string
 }
 
 func NewLocalKeys() *LocalKeys {
-	s, _ := rsa.GenerateKey(rand.Reader, 2048)
+	s, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	m, _ := rsa.GenerateKey(rand.Reader, 2048)
 	tpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "DIFME agent PSP (local)"},
 		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().AddDate(1, 0, 0)}
@@ -111,7 +116,14 @@ func NewLocalKeys() *LocalKeys {
 
 func (l *LocalKeys) Sign(in []byte) ([]byte, error) {
 	d := sha256.Sum256(in)
-	return rsa.SignPSS(rand.Reader, l.sign, crypto.SHA256, d[:], &rsa.PSSOptions{SaltLength: rsa.PSSSaltLengthEqualsHash})
+	r, s, err := ecdsa.Sign(rand.Reader, l.sign, d[:])
+	if err != nil {
+		return nil, err
+	}
+	out := make([]byte, 64)
+	r.FillBytes(out[:32])
+	s.FillBytes(out[32:])
+	return out, nil
 }
 func (l *LocalKeys) Unwrap(ek []byte) ([]byte, error) {
 	return rsa.DecryptOAEP(sha256.New(), nil, l.mle, ek, nil)

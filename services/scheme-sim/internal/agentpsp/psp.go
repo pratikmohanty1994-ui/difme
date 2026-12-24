@@ -28,6 +28,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -40,6 +41,7 @@ type Config struct {
 	SchemeURL  string // the network's VIC/VTS API (scheme simulator)
 	SchemeKey  string // its API key, if set
 	TRID       string // the PSP's token requestor id
+	AppID      string // the PSP's application profile at the network (externalAppId; default difme-agent-psp)
 	PublicURL  string // where cardholders open the consent pages (e.g. https://agent-psp.difme.local)
 	AdminToken string // registers agents (POST /v1/agents); not a key
 	Keys       KeyModule
@@ -83,7 +85,18 @@ type Mandate struct {
 	Token                              string // the SD-JWT, once approved
 	ApprovedAt                         time.Time
 	coversNext                         bool // a passkey approval of the mandate itself, not yet used by a purchase
+	network                            []netMandate
 }
+
+// netMandate is the mandate at the network: an id of its own for every approval (the network never takes one twice) and
+// the merchants it names.
+type netMandate struct {
+	ID        string
+	Merchants []string
+}
+
+// passkeyAuth is what the network's options answer gave for an authentication, handed back with its result.
+type passkeyAuth struct{ Identifier, Session string }
 
 // Credential is one purchase's network credential, as handed to the agent.
 type Credential struct {
@@ -97,7 +110,9 @@ type Credential struct {
 	IssuerBIN                                 string // dev.difme.agentpay: the funding card's first six digits (simulated field)
 	cardholderID, agentID                     string
 	issued                                    time.Time
-	confirming                                bool // the PSP is confirming it from an order event (once)
+	confirming                                bool   // the PSP is confirming it from an order event (once)
+	netMandate                                string // the mandate it was issued on, at the network
+	sent                                      string // the outcome last sent to the network
 }
 
 type agent struct{ ID, Name string }
@@ -121,7 +136,9 @@ type PSP struct {
 	seen       map[string]bool           // event ids taken
 	debits     map[string]*Debit         // pre-notified debits (RBI rules)
 	nonceID    int
-	enrolments map[string]*Enrolment // hosted card entry pages
+	enrolments map[string]*Enrolment  // hosted card entry pages
+	devices    map[string]Device      // cardholder -> the device last seen on a consent page
+	auths      map[string]passkeyAuth // clientReferenceId -> the passkey authentication under way
 }
 
 var (
@@ -134,6 +151,9 @@ var (
 )
 
 func New(cfg Config) *PSP {
+	if cfg.AppID == "" {
+		cfg.AppID = "difme-agent-psp"
+	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
@@ -142,7 +162,8 @@ func New(cfg Config) *PSP {
 	}
 	return &PSP{cfg: cfg, http: &http.Client{Timeout: 20 * time.Second}, cards: map[string]*Card{}, mand: map[string]*Mandate{},
 		creds: map[string]*Credential{}, refs: map[string]*reference{}, agents: map[string]*agent{}, keys: map[string]string{}, ctl: map[string]*Controls{},
-		approvals: map[string]*approval{}, changes: map[string]*change{}, events: map[string][]NetworkEvent{}, seen: map[string]bool{}, debits: map[string]*Debit{}, enrolments: map[string]*Enrolment{}}
+		approvals: map[string]*approval{}, changes: map[string]*change{}, events: map[string][]NetworkEvent{}, seen: map[string]bool{}, debits: map[string]*Debit{}, enrolments: map[string]*Enrolment{},
+		devices: map[string]Device{}, auths: map[string]passkeyAuth{}}
 }
 
 func newID(prefix string) string {
@@ -228,7 +249,7 @@ func (p *PSP) registerAgentKey(agentID string) error {
 	if err != nil {
 		return err
 	}
-	_, err = p.call("POST", "/vars/v1/agents", map[string]any{"agentId": agentID, "keyId": "agent-psp-sign", "alg": "PS256", "publicKey": pk})
+	_, err = p.call("POST", "/vars/v1/agents", map[string]any{"agentId": agentID, "keyId": signKey, "alg": "ES256", "publicKey": pk})
 	return err
 }
 
@@ -239,15 +260,18 @@ func (p *PSP) client(agentID, tag string) (map[string]any, error) {
 	n := p.nonceID
 	p.mu.Unlock()
 	now := p.cfg.Now()
-	in, _ := json.Marshal(map[string]any{"created": now.Unix(), "expires": now.Add(5 * time.Minute).Unix(), "keyId": "agent-psp-sign",
-		"alg": "PS256", "nonce": fmt.Sprintf("%s-%d", newID(""), n), "tag": tag})
+	in, _ := json.Marshal(map[string]any{"created": epoch(now), "expires": epoch(now.Add(5 * time.Minute)), "keyId": signKey,
+		"alg": "ES256", "nonce": fmt.Sprintf("%s-%d", newID(""), n), "tag": tag})
 	sig, err := p.cfg.Keys.Sign(in)
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"externalClientId": p.cfg.TRID, "agent": map[string]any{"agentId": agentID,
+	return map[string]any{"externalClientId": p.cfg.TRID, "externalAppId": p.cfg.AppID, "agent": map[string]any{"agentId": agentID,
 		"agentSignature": map[string]any{"signature": base64.StdEncoding.EncodeToString(sig), "signatureInput": json.RawMessage(in)}}}, nil
 }
+
+// epoch is a time as the network wants it: Unix seconds in a string.
+func epoch(t time.Time) string { return strconv.FormatInt(t.Unix(), 10) }
 
 // --- cardholders and their cards ---
 
@@ -317,11 +341,12 @@ func (p *PSP) SubmitOTP(ref, otp string) (*Card, error) {
 
 func (p *PSP) vicEnroll(c *Card) error {
 	now := p.cfg.Now()
-	_, err := p.call("POST", "/vacp/v1/cards", map[string]any{"client": map[string]any{"externalClientId": p.cfg.TRID}, "clientReferenceId": c.Ref,
-		"consumer":                map[string]any{"consumerId": c.CardholderID, "countryCode": "IN", "languageCode": "en"},
-		"appInstance":             map[string]any{"applicationName": "DIFME agent PSP"},
+	_, err := p.call("POST", "/vacp/v1/cards", map[string]any{"client": map[string]any{"externalClientId": p.cfg.TRID, "externalAppId": p.cfg.AppID}, "clientReferenceId": c.Ref,
+		"consumer": map[string]any{"consumerId": c.CardholderID, "countryCode": "IN", "languageCode": "en", // the PSP's own user name: no email or phone number leaves
+			"consumerIdentities": []any{map[string]any{"identityType": "USER_NAME", "identityValue": c.CardholderID, "identityProvider": "PARTNER"}}},
+		"appInstance":             p.appInstance(c.CardholderID),
 		"enrollmentReferenceData": map[string]any{"enrollmentReferenceId": c.TokenID, "enrollmentReferenceType": "TOKEN_REFERENCE_ID", "enrollmentReferenceProvider": "VTS"},
-		"consentData":             []any{map[string]any{"id": "difme-agent-payments-1", "type": "PERSONALIZATION", "acceptedTime": now.Unix(), "effectiveUntil": now.AddDate(1, 0, 0).Unix()}}})
+		"consentData":             []any{map[string]any{"id": "difme-agent-payments-1", "type": "PERSONALIZATION", "source": "CLIENT", "acceptedTime": epoch(now), "effectiveUntil": epoch(now.AddDate(1, 0, 0))}}})
 	return err
 }
 
@@ -466,7 +491,7 @@ func (p *PSP) RequestMandate(agentID string, q MandateRequest) (*Mandate, error)
 // cardholder for each purchase anyway.
 const DefaultMaxPurchases = 100
 
-// MaxMerchants is how many merchants one mandate may name (each becomes a mandate on the VIC instruction).
+// MaxMerchants is how many merchants one mandate may name.
 const MaxMerchants = 20
 
 // merchantList is a mandate's merchants: trimmed, no duplicates (case-insensitive), 1..MaxMerchants.
@@ -477,6 +502,9 @@ func merchantList(one string, many []string) ([]string, error) {
 		x = strings.TrimSpace(x)
 		if x == "" || seen[strings.ToLower(x)] {
 			continue
+		}
+		if strings.Contains(x, ",") || len(x) > 100 { // the network takes the merchants as one comma-separated list
+			return nil, fmt.Errorf("%w: a merchant's name has no comma and at most 100 characters", ErrInvalidInput)
 		}
 		seen[strings.ToLower(x)] = true
 		out = append(out, x)
@@ -500,8 +528,17 @@ func (m *Mandate) merchantIndex(name string) int {
 	return -1
 }
 
-// vicMandateID is the id of the VIC mandate for the mandate's i-th merchant.
-func (m *Mandate) vicMandateID(i int) string { return fmt.Sprintf("%s-%d", m.ID, i+1) }
+// netMandateFor is the id of the network's mandate that names this merchant.
+func (m *Mandate) netMandateFor(merchant string) string {
+	for _, n := range m.network {
+		for _, x := range n.Merchants {
+			if strings.EqualFold(strings.TrimSpace(merchant), x) {
+				return n.ID
+			}
+		}
+	}
+	return ""
+}
 
 func agentName(p *PSP, id string) string {
 	p.mu.Lock()
@@ -547,7 +584,17 @@ func (p *PSP) ApprovalOptions(id string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return p.call("POST", "/vts/provisionedTokens/"+c.TokenID+"/attestation/options", map[string]any{"type": "AUTHENTICATE", "reasonCode": "PAYMENT", "clientReferenceId": m.ID})
+	o, err := p.call("POST", "/vts/provisionedTokens/"+c.TokenID+"/attestation/options", map[string]any{"type": "AUTHENTICATE", "reasonCode": "PAYMENT", "clientReferenceId": m.ID})
+	if err != nil {
+		return nil, err
+	}
+	var a passkeyAuth
+	a.Identifier, _ = o["identifier"].(string)
+	a.Session, _ = o["dfpSessionId"].(string)
+	p.mu.Lock()
+	p.auths[m.ID] = a
+	p.mu.Unlock()
+	return o, nil
 }
 
 // Approve takes the cardholder's passkey assertion: a new mandate becomes a VIC instruction (and an SD-JWT); an active
@@ -562,14 +609,26 @@ func (p *PSP) Approve(id string, assertion json.RawMessage) (*Mandate, error) {
 		return nil, err
 	}
 	now := p.cfg.Now()
+	p.mu.Lock()
+	left := m.LimitMinor - p.mandateSpent(m.ID) // a re-approval replaces the network's mandates: they start with what is left
+	auth := p.auths[m.ID]
+	delete(p.auths, m.ID)
+	p.mu.Unlock()
+	if left <= 0 {
+		return nil, &LimitError{Code: CodeMandateLimit, LimitMinor: m.LimitMinor, Used: m.LimitMinor - left}
+	}
 	cl, err := p.client(m.AgentID, "credential-request")
 	if err != nil {
 		return nil, err
 	}
-	body := map[string]any{"client": cl, "clientReferenceId": m.ID, "appInstance": map[string]any{"applicationName": "DIFME agent PSP consent"},
+	network := networkMandates(m.Merchants)
+	body := map[string]any{"client": cl, "clientReferenceId": m.ID, "appInstance": p.appInstance(m.CardholderID),
 		"consumerId": m.CardholderID, "tokenId": c.TokenID, "purchaseType": m.PurchaseType,
-		"assuranceData": []any{map[string]any{"verificationType": "CARDHOLDER", "verificationMethod": "23", "verificationTimestamp": now.Unix(), "verificationResults": assertion}},
-		"mandates":      vicMandates(m)}
+		"assuranceData": []any{map[string]any{"verificationType": "CARDHOLDER", "verificationEntity": "10", "verificationEvents": []string{"01"}, // the network's passkey page verified the cardholder
+			"verificationMethod": "23", "verificationResults": "01", "verificationTimestamp": epoch(now),
+			"methodResults": map[string]any{"identifier": auth.Identifier, "dfpSessionId": auth.Session,
+				"fidoAssertionData": map[string]string{"code": base64.RawURLEncoding.EncodeToString(assertion)}}}},
+		"mandates": vicMandates(m, network, left)}
 	var out map[string]any
 	if m.InstructionID == "" {
 		out, err = p.call("POST", "/vacp/v1/instructions", body)
@@ -588,26 +647,52 @@ func (p *PSP) Approve(id string, assertion json.RawMessage) (*Mandate, error) {
 	if mm.InstructionID == "" {
 		mm.InstructionID, _ = out["instructionId"].(string)
 	}
-	mm.Status, mm.ApprovedAt, mm.Token, mm.coversNext = "ACTIVE", now, tok, true
+	mm.Status, mm.ApprovedAt, mm.Token, mm.coversNext, mm.network = "ACTIVE", now, tok, true, network
 	cp := *mm
 	p.mu.Unlock()
 	log.Printf("agent-psp: mandate %s approved with the passkey (instruction %s, agent %s, %s up to %d.%02d %s)", id, cp.InstructionID, cp.AgentID, cp.Merchant, cp.LimitMinor/100, cp.LimitMinor%100, cp.Currency)
 	return &cp, nil
 }
 
-// vicMandates is the mandate on the network: one VIC mandate per merchant (preferredMerchantName), each with the whole
-// limit as its declineThreshold. The network keeps each purchase at a named merchant; the PSP keeps the sum across them
-// within the limit (RequestCredential).
-func vicMandates(m *Mandate) []any {
-	out := make([]any, 0, len(m.Merchants))
-	for i, name := range m.Merchants {
-		out = append(out, map[string]any{"mandateId": m.vicMandateID(i), "preferredMerchantName": name, "description": m.Description, "maxPurchases": m.MaxPurchases,
-			"effectiveUntilTime": m.Until.Unix(), "declineThreshold": map[string]string{"amount": money(m.LimitMinor), "currencyCode": m.Currency}})
+// maxMerchantList is the longest preferredMerchantName the network takes.
+const maxMerchantList = 255
+
+// networkMandates puts the merchants on as few network mandates as their names fit in: normally one, so the network itself
+// holds the sum across the merchants to the limit. With more, the PSP does (RequestCredential).
+func networkMandates(merchants []string) []netMandate {
+	var out []netMandate
+	size := 0
+	for _, x := range merchants {
+		if len(out) == 0 || size+1+len(x) > maxMerchantList {
+			out = append(out, netMandate{ID: newID("vmd_")})
+			size = -1
+		}
+		n := &out[len(out)-1]
+		n.Merchants = append(n.Merchants, x)
+		size += 1 + len(x)
 	}
 	return out
 }
 
-// mandateToken is the mandate as an SD-JWT (IETF SD-JWT; AP2's payment mandate in spirit): signed by the PSP in the
+func vicMandates(m *Mandate, network []netMandate, leftMinor int64) []any {
+	what := m.Description
+	if what == "" {
+		what = "Purchases by the cardholder's agent"
+	}
+	out := make([]any, 0, len(network))
+	for _, n := range network {
+		out = append(out, map[string]any{"mandateId": n.ID, "preferredMerchantName": strings.Join(n.Merchants, ","), "description": what,
+			"effectiveUntilTime": epoch(m.Until), "declineThreshold": map[string]string{"amount": money(leftMinor), "currencyCode": m.Currency}})
+	}
+	return out
+}
+
+// MandateType is the vct of the mandate token. It is DIFME's own: the token says who may buy what for how much, which is
+// near Verifiable Intent's open payment mandate but has neither its constraints nor its holder binding, so it does not
+// borrow that name.
+const MandateType = "urn:difme:agent-mandate:1"
+
+// mandateToken is the mandate as an SD-JWT (IETF SD-JWT, ES256): signed by the PSP in the
 // security module, merchant / limit / description / consent as selectively disclosable claims.
 func (p *PSP) mandateToken(m *Mandate, approved time.Time) (string, error) {
 	var sd []string
@@ -622,9 +707,9 @@ func (p *PSP) mandateToken(m *Mandate, approved time.Time) (string, error) {
 		sd = append(sd, base64.RawURLEncoding.EncodeToString(h[:]))
 		disclosures = append(disclosures, ds)
 	}
-	hdr, _ := json.Marshal(map[string]any{"alg": "PS256", "typ": "dc+sd-jwt", "kid": "agent-psp-sign"})
+	hdr, _ := json.Marshal(map[string]any{"alg": "ES256", "typ": "dc+sd-jwt", "kid": signKey})
 	claims, _ := json.Marshal(map[string]any{"iss": p.cfg.PublicURL, "sub": m.CardholderID, "iat": approved.Unix(), "exp": m.Until.Unix(),
-		"vct": "mandate.payment.1", "agent": m.AgentID, "mandate_id": m.ID, "instruction_id": m.InstructionID,
+		"vct": MandateType, "agent": m.AgentID, "mandate_id": m.ID, "instruction_id": m.InstructionID,
 		"purchase_type": m.PurchaseType, "_sd": sd, "_sd_alg": "sha-256"})
 	in := base64.RawURLEncoding.EncodeToString(hdr) + "." + base64.RawURLEncoding.EncodeToString(claims)
 	sig, err := p.cfg.Keys.Sign([]byte(in))
@@ -646,7 +731,7 @@ func (p *PSP) CancelMandate(agentID, id string) error {
 			return err
 		}
 		if _, err := p.call("PUT", "/vacp/v2/instructions/"+m.InstructionID+"/cancel", map[string]any{"client": cl, "clientReferenceId": newID("cx_"),
-			"appInstance": map[string]any{"applicationName": "DIFME agent PSP"}}); err != nil {
+			"appInstance": p.appInstance(m.CardholderID)}); err != nil {
 			return err
 		}
 	}
@@ -738,7 +823,11 @@ func (p *PSP) issueCredential(agentID, mandateID string, q CredentialRequest) (*
 	}
 	p.mu.Lock()
 	left := m.LimitMinor - p.mandateSpent(m.ID)
+	approved, _ := p.outcomes(m.ID, "")
 	p.mu.Unlock()
+	if approved >= m.MaxPurchases {
+		return nil, fmt.Errorf("%w: the mandate's %d purchases are used", ErrState, m.MaxPurchases)
+	}
 	if amount > left {
 		return nil, &LimitError{Code: CodeMandateLimit, LimitMinor: m.LimitMinor, Used: m.LimitMinor - left}
 	}
@@ -754,25 +843,29 @@ func (p *PSP) issueCredential(agentID, mandateID string, q CredentialRequest) (*
 }
 
 func (p *PSP) requestCredential(m *Mandate, q CredentialRequest) (*Credential, error) {
-	mandateID := m.ID
+	mandateID, netID := m.ID, m.netMandateFor(q.Merchant)
 	if q.MerchantURL == "" {
 		q.MerchantURL = "https://" + strings.ToLower(strings.ReplaceAll(q.Merchant, " ", "-")) + ".difme.local"
 	}
-	dt := ""
+	dt := "CARD_APPLICATION_CRYPTOGRAM_SHORT_FORM"
 	if q.Channel == "browser" {
 		dt = "DYNAMIC_CARD_SECURITY_CODE"
+	}
+	c, err := p.card(m.CardRef)
+	if err != nil {
+		return nil, err
 	}
 	cl, err := p.client(m.AgentID, "credential-request")
 	if err != nil {
 		return nil, err
 	}
 	ref := newID("tx_")
-	td := map[string]any{"mandateReferenceData": map[string]string{"mandateId": m.vicMandateID(m.merchantIndex(q.Merchant))}, "merchantName": q.Merchant, "merchantId": q.MerchantID, "merchantUrl": q.MerchantURL, "transactionReferenceId": ref,
-		"transactionAmount": map[string]string{"transactionAmount": q.Amount, "transactionCurrencyCode": m.Currency}, "dynamicDataType": dt}
+	td := map[string]any{"mandateReferenceData": []any{map[string]string{"mandateId": netID}}, "merchantName": q.Merchant, "merchantId": q.MerchantID, "merchantUrl": q.MerchantURL, "transactionReferenceId": ref,
+		"transactionAmount": map[string]string{"transactionAmount": q.Amount, "transactionCurrencyCode": m.Currency}, "paymentOptions": map[string]any{"dynamicDataType": dt}}
 	if q.Machine {
 		td["agentTransactionType"] = "MACHINE"
 	}
-	out, err := p.call("POST", "/vacp/v2/instructions/"+m.InstructionID+"/credentials", map[string]any{"client": cl, "clientReferenceId": ref, "transactionData": td})
+	out, err := p.call("POST", "/vacp/v2/instructions/"+m.InstructionID+"/credentials", map[string]any{"client": cl, "clientReferenceId": ref, "tokenId": c.TokenID, "transactionData": td})
 	var ne *netError
 	if errors.As(err, &ne) && ne.Reason == "STEP_UP_REQUIRED" {
 		p.mu.Lock()
@@ -790,9 +883,12 @@ func (p *PSP) requestCredential(m *Mandate, q CredentialRequest) (*Credential, e
 	}
 	tk, _ := payload["token"].(map[string]any)
 	dd, _ := payload["dynamicData"].(map[string]any)
+	if dd["transactionReferenceId"] != ref {
+		return nil, errors.New("credential: it is not for this transaction")
+	}
 	amt, _ := minor(q.Amount)
 	cr := &Credential{Ref: newID("crd_"), MandateID: m.ID, InstructionID: m.InstructionID, TxnRef: ref, AmountMinor: amt, Currency: m.Currency,
-		Merchant: q.Merchant, MerchantID: q.MerchantID, cardholderID: m.CardholderID, agentID: m.AgentID, issued: p.cfg.Now()}
+		Merchant: q.Merchant, MerchantID: q.MerchantID, cardholderID: m.CardholderID, agentID: m.AgentID, issued: p.cfg.Now(), netMandate: netID}
 	cr.Token, _ = tk["paymentToken"].(string)
 	cr.ExpMonth, _ = tk["tokenExpirationMonth"].(string)
 	cr.ExpYear, _ = tk["tokenExpirationYear"].(string)
@@ -819,9 +915,10 @@ func last4(s string) string {
 	return s[len(s)-4:]
 }
 
-// open turns the network's answer into the payload: JWE to the PSP (unwrapped in the security module), JWS by the
-// network (checked against its published certificate).
-func (p *PSP) open(out map[string]any) (map[string]any, error) {
+// open turns the network's answer into the credential: the payload's card metadata, and its secured claims from a JWE to
+// the PSP (unwrapped in the security module) around a JWS by the network (checked against its published certificate).
+func (p *PSP) open(answer map[string]any) (map[string]any, error) {
+	out, _ := answer["payload"].(map[string]any)
 	var body []byte
 	signed := false
 	switch {
@@ -838,7 +935,7 @@ func (p *PSP) open(out map[string]any) (map[string]any, error) {
 	case out["signedPayload"] != nil:
 		s, _ := out["signedPayload"].(string)
 		body, signed = []byte(s), true
-	case out["payload"] != nil:
+	case out["token"] != nil:
 		return nil, errors.New("credential: the network sent it in clear (message-level encryption not in force)")
 	default:
 		return nil, errors.New("credential: no payload")
@@ -847,15 +944,14 @@ func (p *PSP) open(out map[string]any) (map[string]any, error) {
 		if !p.cfg.AllowUnsignedCredentials {
 			return nil, errors.New("credential: not signed by the network")
 		}
-		var m map[string]any
-		return m, json.Unmarshal(body, &m)
+	} else {
+		var err error
+		if body, err = p.verifyNetwork(string(body)); err != nil {
+			return nil, err
+		}
 	}
-	pl, err := p.verifyNetwork(string(body))
-	if err != nil {
-		return nil, err
-	}
-	var m map[string]any
-	if err := json.Unmarshal(pl, &m); err != nil {
+	m := map[string]any{"panLastFour": out["panLastFour"], "paymentAccountReference": out["paymentAccountReference"]}
+	if err := json.Unmarshal(body, &m); err != nil {
 		return nil, err
 	}
 	return m, nil
@@ -891,8 +987,29 @@ func (p *PSP) verifyNetwork(jws string) ([]byte, error) {
 	return base64.RawURLEncoding.DecodeString(parts[1])
 }
 
-// Confirm reports a purchase's outcome to the network (APPROVED completes a one-time mandate's purchase; DECLINED
-// leaves the mandate usable; CANCELLED voids the credential).
+// outcomes counts a mandate's APPROVED purchases and, on one network mandate, its credentials without a final outcome.
+// Caller holds p.mu.
+func (p *PSP) outcomes(mandateID, netID string) (approved, open int) {
+	for _, c := range p.creds {
+		if c.MandateID != mandateID {
+			continue
+		}
+		switch c.Confirmed {
+		case "APPROVED":
+			approved++
+		case "", "PENDING":
+			if c.netMandate == netID {
+				open++
+			}
+		}
+	}
+	return
+}
+
+// Confirm reports a purchase's outcome to the network, once, with the mandate's status there: ACTIVE while it may still
+// buy, COMPLETED with the last purchase it covers. DECLINED leaves the mandate usable; CANCELLED voids the credential. The
+// network knows only those final outcomes: PENDING stays here until one follows, and ERROR (the charge failed) is told as
+// DECLINED.
 func (p *PSP) Confirm(agentID, credRef, status string) error {
 	p.mu.Lock()
 	cr, ok := p.creds[credRef]
@@ -909,14 +1026,46 @@ func (p *PSP) Confirm(agentID, credRef, status string) error {
 	default:
 		return fmt.Errorf("%w: status APPROVED | DECLINED | CANCELLED | PENDING | ERROR", ErrInvalidInput)
 	}
+	told := status
+	if status == "ERROR" {
+		told = "DECLINED"
+	}
+	p.mu.Lock()
+	switch cr.Confirmed {
+	case "", "PENDING":
+	case status:
+		p.mu.Unlock()
+		return nil
+	default:
+		p.mu.Unlock()
+		return fmt.Errorf("%w: confirmed before as %s", ErrState, cr.Confirmed)
+	}
+	if status == "PENDING" {
+		cr.Confirmed = status
+		p.mu.Unlock()
+		return nil
+	}
+	before := cr.sent
+	cr.sent = told
+	approved, open := p.outcomes(m.ID, cr.netMandate)
+	p.mu.Unlock()
+	mandateStatus := "ACTIVE"
+	if told == "APPROVED" && approved+1 >= m.MaxPurchases && open <= 1 { // the open one is this purchase
+		mandateStatus = "COMPLETED"
+	}
 	cl, err := p.client(m.AgentID, "confirmation-request")
 	if err != nil {
 		return err
 	}
 	if _, err := p.call("POST", "/vacp/v2/instructions/"+cr.InstructionID+"/confirmation", map[string]any{"client": cl, "clientReferenceId": newID("cf_"),
-		"confirmationData": []any{map[string]any{"transactionReferenceId": cr.TxnRef, "transactionStatus": status,
+		"confirmationData": []any{map[string]any{"transactionReferenceId": cr.TxnRef, "transactionStatus": told,
+			"transactionTimestamp": epoch(p.cfg.Now()), "mandateReferenceData": []any{map[string]string{"mandateId": cr.netMandate, "status": mandateStatus}},
 			"transactionAmount": map[string]string{"transactionAmount": fmt.Sprintf("%d.%02d", cr.AmountMinor/100, cr.AmountMinor%100), "transactionCurrencyCode": cr.Currency}}}}); err != nil {
-		return err
+		var ne *netError
+		if !errors.As(err, &ne) || ne.Reason != "DUPLICATE_TRANSACTION_REFERENCE_ID" || before != told {
+			return err
+		}
+		// the network has this very outcome already: its answer to the first try was lost
 	}
 	p.mu.Lock()
 	cr.Confirmed = status
