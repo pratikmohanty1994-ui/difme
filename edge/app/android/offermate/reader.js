@@ -50,7 +50,7 @@
   /* after a tap inside the store, the last product's published data can stay on the page: trust it only when it fits the heading */
   var low = function (t) { return t.toLowerCase().slice(0, 12); };
   var fresh = ld && ld.title && (!h1 || h1.toLowerCase().indexOf(low(ld.title)) >= 0 || ld.title.toLowerCase().indexOf(low(h1)) >= 0);
-  var title = (fresh && ld.title) || h1 || clean(document.title);
+  var title = ((fresh && ld.title) || h1 || clean(document.title)).replace(/\s*(\.{3}|…)\s*more$/i, '');
   /* the published price when the page shows it too, wherever that is (an advert's price can be bigger), else the biggest
      one a person sees; sold out has none */
   var words = clean(document.body.innerText);
