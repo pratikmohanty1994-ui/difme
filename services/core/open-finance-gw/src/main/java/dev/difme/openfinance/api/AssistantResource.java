@@ -70,9 +70,7 @@ public class AssistantResource {
             Map<String, String> f = Web.form(u.getRequestUri().getRawQuery());
             Store.Client k = client(f);
             String back = Web.param(f, "redirect_uri"), state = Web.param(f, "state");
-            boolean known = false;
-            for (JsonNode r : k.redirects()) known |= r.asText().equals(back);
-            if (!known) throw OAuthError.request("redirect_uri is not registered for this client");
+            if (!k.returnsTo(back)) throw OAuthError.request("redirect_uri is not registered for this client");
             try {
                 forEngine(f);
                 Grants.Pushed p = grants.pushAssistant(k.id(), back, Web.param(f, "code_challenge"), Web.param(f, "code_challenge_method"), Web.param(f, "response_type"), state);
@@ -115,7 +113,7 @@ public class AssistantResource {
         return Web.response(Web.run(() -> {
             JsonNode b = Web.body(body), limits = b.path("budget"), redirects = b.path("redirect_uris");
             String name = b.path("name").asText("");
-            OAuthResource.checkNames(id, name, redirects);
+            OAuthResource.checkNames(id, name, redirects, true);
             long per = limits.path("per_payment_minor").asLong(), month = limits.path("per_month_minor").asLong(), days = limits.path("days").asLong();
             String currency = limits.path("currency").asText("");
             if (per < 1 || month < per || month > 1_000_000_000_000L || days < 1 || days > 365 || !currency.matches("[A-Z]{3}"))

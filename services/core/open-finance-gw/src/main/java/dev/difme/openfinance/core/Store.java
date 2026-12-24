@@ -19,7 +19,24 @@ public final class Store {
 
     /** An agent has a key; an assistant has none ({@code jwk} is empty) and a {@code budget} its customers are asked for. */
     public record Client(String id, String name, JsonNode jwk, JsonNode redirects, JsonNode budget) {
+        /** An assistant on the customer's own computer listens there, on a port it only knows when it starts (RFC 8252, 7.3). */
+        public static final String LOOPBACK = "http://(127\\.0\\.0\\.1|\\[::1]|localhost)/[A-Za-z0-9._~/-]{0,200}";
+
         public boolean assistant() { return budget != null; }
+
+        /** Exactly a registered address, but any port on this computer where a loopback address is registered. */
+        public boolean returnsTo(String uri) {
+            if (uri == null) return false;
+            for (JsonNode r : redirects) {
+                String known = r.asText();
+                if (known.equals(uri)) return true;
+                if (!known.matches(LOOPBACK)) continue;
+                int path = known.indexOf('/', "http://".length());
+                if (uri.startsWith(known.substring(0, path) + ":") && uri.endsWith(known.substring(path))
+                        && uri.length() > known.length() && uri.substring(path + 1, uri.length() - known.length() + path).matches("[1-9][0-9]{0,4}")) return true;
+            }
+            return false;
+        }
     }
 
     public record Request(String id, String clientId, String redirectUri, String challenge, String jkt, String clientState, JsonNode details,

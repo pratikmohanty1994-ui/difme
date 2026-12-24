@@ -3350,8 +3350,10 @@ that sums to zero. Deployed by the profile `openfinance` (ADR-040, deployment); 
 on a cluster, and `ci/openfinance-check.py` pays from the account only: a card credential needs a cardholder's passkey.
 
 **Open.** Payments under the platform's own key (the demo shop, card checkout) still carry no merchant name, so there the
-network checks a credential's amount and use but not its merchant. Assistants register through an operator, with https redirect addresses: client
-metadata documents and assistants on a desktop (loopback addresses) are not taken yet.
+network checks a credential's amount and use but not its merchant. Assistants register through an operator; client
+metadata documents are not taken, because the gateway would have to fetch an address that a stranger names. An assistant on the
+customer's computer may listen on 127.0.0.1, `[::1]` or localhost, on any port (RFC 8252), but the bank app must be on that same computer: an approval on
+the phone can't return to it.
 WebMCP on sellers' pages. Bill payments. Real payouts need a licensed payment aggregator, whose escrow rules
 (settlement times, who may hold the money) then decide instead of our 7 days.
 

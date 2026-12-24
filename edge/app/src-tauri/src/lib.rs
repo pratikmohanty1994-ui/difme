@@ -471,7 +471,8 @@ fn approval_launch_link(link: State<'_, ApprovalLink>) -> Option<String> {
     link.0.lock().ok().and_then(|mut l| l.take())
 }
 
-/// After the answer the customer's browser goes back to the agent (its registered https address, given by the gateway).
+/// After the answer the customer's browser goes back to the agent (its registered address, given by the gateway:
+/// https, or an assistant that listens on this same computer).
 #[tauri::command]
 fn agent_return(app: tauri::AppHandle, url: String) -> Result<(), String> {
     let u = agent_address(&url)?;
@@ -480,8 +481,9 @@ fn agent_return(app: tauri::AppHandle, url: String) -> Result<(), String> {
 
 fn agent_address(url: &str) -> Result<reqwest::Url, String> {
     let u = reqwest::Url::parse(url).map_err(err)?;
-    let plain = u.scheme() == "https" && u.has_host() && u.username().is_empty() && u.password().is_none() && url.len() <= 2048;
-    if plain { Ok(u) } else { Err("the agent's address is not an https address".into()) }
+    let here = u.scheme() == "http" && matches!(u.host_str(), Some("127.0.0.1" | "[::1]" | "localhost"));
+    let plain = (u.scheme() == "https" || here) && u.has_host() && u.username().is_empty() && u.password().is_none() && url.len() <= 2048;
+    if plain { Ok(u) } else { Err("the agent's address is neither https nor on this computer".into()) }
 }
 
 /// Hands the pending deep link to the wallet page once (the page also listens for "credential-offer-link").
@@ -929,7 +931,10 @@ mod tests {
             assert!(approval_link(bad).is_none(), "{bad}");
         }
         assert!(agent_address("https://agent.example/cb?code=c&iss=https%3A%2F%2Fo").is_ok());
-        for bad in ["http://agent.example/cb", "file:///etc/passwd", "javascript:alert(1)", "https://u:p@agent.example/", "intent://x"] {
+        for here in ["http://127.0.0.1:49152/cb?code=c", "http://[::1]:8/", "http://localhost:3000/cb"] {
+            assert!(agent_address(here).is_ok(), "{here}");
+        }
+        for bad in ["http://agent.example/cb", "http://127.0.0.1@agent.example/", "http://localhost.agent.example/", "file:///etc/passwd", "javascript:alert(1)", "https://u:p@agent.example/", "intent://x"] {
             assert!(agent_address(bad).is_err(), "{bad}");
         }
     }

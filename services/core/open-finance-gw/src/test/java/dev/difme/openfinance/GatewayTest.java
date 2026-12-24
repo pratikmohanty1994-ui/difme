@@ -525,6 +525,37 @@ class GatewayTest {
                 .put("/internal/assistants/" + a.id).statusCode(), "an agent does not become an assistant");
     }
 
+    @Test void anAssistantOnTheCustomersComputerListensOnAnyPort() {
+        String id = "desktop-" + java.util.UUID.randomUUID().toString().substring(0, 8), local = "http://127.0.0.1/callback";
+        ObjectNode b = obj().put("name", "Desktop assistant");
+        b.putObject("budget").put("per_payment_minor", 1).put("per_month_minor", 1).put("days", 1).put("currency", "INR");
+        for (String bad : java.util.List.of("http://127.0.0.1:80/callback", "http://10.0.0.1/callback", "http://localhost.example/callback", "http://127.0.0.1", "http://localhost/a?b")) {
+            b.putArray("redirect_uris").add(bad);
+            error(400, "invalid_request", given().contentType("application/json").body(b.toString()).put("/internal/assistants/" + id));
+        }
+        b.putArray("redirect_uris").add(local).add("http://[::1]/");
+        given().contentType("application/json").body(b.toString()).put("/internal/assistants/" + id).then().statusCode(200);
+        for (String good : java.util.List.of(local, "http://127.0.0.1:49152/callback", "http://[::1]:8/")) {
+            Response r = authorize(id, good, ENGINE, "S256", Ids.secret(32));
+            assertEquals(303, r.statusCode(), good + r.asString());
+        }
+        for (String bad : java.util.List.of("http://127.0.0.1:/callback", "http://127.0.0.1:0/callback", "http://127.0.0.1:123456/callback", "http://127.0.0.1:80/other", "http://127.0.0.1:80/callback/",
+                "http://127.0.0.1:80@evil.example/callback", "http://127.0.0.1:80/x/callback", "http://localhost:80/callback", "https://127.0.0.1:80/callback"))
+            error(400, "invalid_request", authorize(id, bad, ENGINE, "S256", Ids.secret(32)));
+
+        // the code is for the very address that was asked with
+        Customer c = new Customer();
+        String verifier = Ids.secret(32), mine = "http://127.0.0.1:49152/callback";
+        JsonNode asked = c.open(id, query(authorize(id, mine, ENGINE, "S256", verifier).header("Location")).get("request_uri"));
+        String to = json(c.decide(asked, c.yes(asked))).path("redirect").asText();
+        assertTrue(to.startsWith(mine + "?"), to);
+        error(400, "invalid_grant", token(id, "grant_type", "authorization_code", "code", query(to).get("code"), "redirect_uri", local, "code_verifier", verifier));
+        assertEquals(200, token(id, "grant_type", "authorization_code", "code", query(to).get("code"), "redirect_uri", mine, "code_verifier", verifier).statusCode());
+        // an agent with a key gets no such address
+        b.remove("budget");
+        assertEquals(400, given().contentType("application/json").body(b.toString()).put("/internal/clients/agent-" + id).statusCode());
+    }
+
     @Test void anAssistantsRefreshTokenWorksOnce() {
         String id = assistant();
         JsonNode t = signIn(new Customer(), id);

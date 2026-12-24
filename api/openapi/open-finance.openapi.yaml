@@ -87,7 +87,8 @@ paths:
       summary: Send the customer to their bank app to let an assistant shop
       description: >-
         OAuth 2.1 for a registered public client, as MCP clients speak it. What the customer is asked for is the budget the
-        assistant was registered with; they confirm every payment. Errors go back only to a registered redirect_uri.
+        assistant was registered with; they confirm every payment. Errors go back only to a registered redirect_uri;
+        where a loopback address is registered (without a port), any port of it is taken.
       security: []
       parameters:
       - { name: response_type, in: query, required: true, schema: { const: code } }

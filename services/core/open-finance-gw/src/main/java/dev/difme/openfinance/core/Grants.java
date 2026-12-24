@@ -76,9 +76,7 @@ public final class Grants {
         Store.Client client = store.client(clientId);
         if (!"code".equals(responseType)) throw OAuthError.request("response_type must be code");
         if (!"S256".equals(method) || challenge == null || !challenge.matches("[A-Za-z0-9_-]{43}")) throw OAuthError.request("PKCE with S256 is required");
-        boolean known = false;
-        for (JsonNode r : client.redirects()) known |= r.asText().equals(redirectUri);
-        if (!known) throw OAuthError.request("redirect_uri is not registered for this client");
+        if (!client.returnsTo(redirectUri)) throw OAuthError.request("redirect_uri is not registered for this client");
         if (state != null && state.length() > 500) throw OAuthError.request("state: at most 500 characters");
         JsonNode details;
         try {

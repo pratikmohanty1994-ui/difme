@@ -151,7 +151,7 @@ public class OAuthResource {
         return Web.response(Web.run(() -> {
             JsonNode b = Web.body(body), jwk = b.path("jwk"), redirects = b.path("redirect_uris");
             String name = b.path("name").asText("");
-            checkNames(id, name, redirects);
+            checkNames(id, name, redirects, false);
             try {
                 Jwk.toKey(jwk);
             } catch (IllegalArgumentException e) {
@@ -163,11 +163,12 @@ public class OAuthResource {
         })).build();
     }
 
-    static void checkNames(String id, String name, JsonNode redirects) {
+    static void checkNames(String id, String name, JsonNode redirects, boolean loopback) {
         if (!id.matches("[a-z0-9][a-z0-9-]{2,63}")) throw OAuthError.request("client id: 3 to 64 of a-z 0-9 -");
         if (name.isBlank() || name.length() > 80 || name.chars().anyMatch(Character::isISOControl)) throw OAuthError.request("name: 1 to 80 characters");
         if (!redirects.isArray() || redirects.isEmpty() || redirects.size() > 5) throw OAuthError.request("redirect_uris: 1 to 5");
         for (JsonNode r : redirects)
-            if (!r.asText().matches("https://[a-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9._~/-]{0,200}")) throw OAuthError.request("redirect_uris: https, without query or fragment");
+            if (!r.asText().matches("https://[a-z0-9.-]+(:[0-9]{1,5})?/[A-Za-z0-9._~/-]{0,200}") && !(loopback && r.asText().matches(Store.Client.LOOPBACK)))
+                throw OAuthError.request("redirect_uris: https" + (loopback ? ", or http on 127.0.0.1, [::1] or localhost without a port" : "") + ", without query or fragment");
     }
 }
