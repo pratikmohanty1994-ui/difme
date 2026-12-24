@@ -23,6 +23,7 @@ import org.eclipse.microprofile.faulttolerance.Timeout;
 public class GuardedCalls {
     @Inject WorkflowClient temporal;
     @Inject LedgerClient ledger;
+    @Inject PaymentMetrics payments;
 
     /**
      * Starts the saga. Workflow id = payment id and REJECT_DUPLICATE: a retry or recovery sweep can never start a
@@ -38,7 +39,7 @@ public class GuardedCalls {
                 .setTaskQueue(PaymentWorkflow.TASK_QUEUE)
                 .build());
         try {
-            WorkflowClient.start(wf::run, in);
+            payments.timed("difme_saga_start_seconds", () -> WorkflowClient.start(wf::run, in));
         } catch (WorkflowExecutionAlreadyStarted alreadyRunningOrDone) {
             // idempotent: the payment is already being (or has been) processed
         }
@@ -54,6 +55,6 @@ public class GuardedCalls {
     @CircuitBreaker(requestVolumeThreshold = 20, failureRatio = 0.5, delay = 5000, successThreshold = 3,
                     skipOn = LedgerClient.LedgerRejected.class)
     public String directTransfer(UUID paymentId, UUID debit, UUID credit, long amountMinor) {
-        return ledger.direct(StepIds.of(paymentId, "direct"), debit, credit, amountMinor);
+        return payments.timed("difme_ledger_write_seconds", () -> ledger.direct(StepIds.of(paymentId, "direct"), debit, credit, amountMinor));
     }
 }

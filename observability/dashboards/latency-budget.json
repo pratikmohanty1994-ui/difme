@@ -6,12 +6,10 @@
     { "type": "table", "title": "p99 vs target", "gridPos": {"x":0,"y":0,"w":24,"h":12},
       "targets": [
         { "expr": "histogram_quantile(0.99, sum by (le) (rate(difme_ledger_write_seconds_bucket[5m])))", "legendFormat": "TigerBeetle write (target 50µs)" },
-        { "expr": "histogram_quantile(0.99, sum by (le) (rate(difme_quic_rtt_seconds_bucket[5m])))", "legendFormat": "QUIC RTT (target 30ms)" },
         { "expr": "histogram_quantile(0.99, sum by (le) (rate(http_server_requests_seconds_bucket{service=\"quarkus-cmd-svc\"}[5m])))", "legendFormat": "Core processing (target 5ms)" },
         { "expr": "histogram_quantile(0.99, sum by (le, tier) (rate(difme_cache_get_seconds_bucket[5m])))", "legendFormat": "Cache {{tier}} (L1 0.5ms / L2 1ms)" },
         { "expr": "histogram_quantile(0.99, sum by (le) (rate(difme_settlement_write_seconds_bucket[5m])))", "legendFormat": "Settlement write (target 15ms)" },
-        { "expr": "histogram_quantile(0.99, sum by (le) (rate(temporal_workflow_start_latency_bucket[5m])))", "legendFormat": "Temporal start (target 5ms)" },
-        { "expr": "histogram_quantile(0.99, sum by (le) (rate(difme_edge_to_lake_seconds_bucket[5m])))", "legendFormat": "Edge→Lakehouse (target 3s)" },
+        { "expr": "histogram_quantile(0.99, sum by (le) (rate(difme_saga_start_seconds_bucket[5m])))", "legendFormat": "Temporal start (target 5ms)" },
         { "expr": "histogram_quantile(0.99, sum by (le) (rate(difme_rehydration_seconds_bucket[5m])))", "legendFormat": "Rehydration (target 30s)" }
       ] }
   ]

@@ -17,6 +17,9 @@ spec:
         version: stable
         difme/team: edge
         business.metric: offline-rehydration
+        difme/metrics: 'true'
+      annotations:
+        difme/metrics-path: /q/metrics
     spec:
       serviceAccountName: rehydration-svc
       enableServiceLinks: false
@@ -98,6 +101,9 @@ spec:
         version: stable
         difme/team: payments
         business.metric: payment-processing
+        difme/metrics: 'true'
+      annotations:
+        difme/metrics-path: /q/metrics
     spec:
       serviceAccountName: projection-svc
       enableServiceLinks: false
@@ -192,6 +198,9 @@ spec:
         version: stable
         difme/team: compliance
         business.metric: audit-replay
+        difme/metrics: 'true'
+      annotations:
+        difme/metrics-path: /q/metrics
     spec:
       serviceAccountName: replay-engine
       enableServiceLinks: false

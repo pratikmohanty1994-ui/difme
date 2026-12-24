@@ -16,4 +16,27 @@ spec:
       relabelConfigs:
         - { sourceLabels: [__meta_kubernetes_pod_annotation_difme_metrics_path], regex: "(.+)", targetLabel: __metrics_path__ }
         - { sourceLabels: [__meta_kubernetes_pod_label_app], targetLabel: app }
+        - { sourceLabels: [__meta_kubernetes_pod_label_app], targetLabel: service }   # what the alerts, dashboards and the canary gate go by
         - { sourceLabels: [__meta_kubernetes_namespace], targetLabel: namespace }
+---
+# Kafka's brokers, consumer lag (Kafka Exporter) and Kafka Connect: Strimzi names their metrics port tcp-prometheus.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMPodScrape
+metadata: { name: kafka }
+spec:
+  namespaceSelector: { matchNames: [streaming] }
+  selector: { matchExpressions: [{ key: strimzi.io/kind, operator: In, values: [Kafka, KafkaConnect] }] }
+  podMetricsEndpoints:
+    - port: tcp-prometheus
+      interval: 30s
+      relabelConfigs: [{ sourceLabels: [__meta_kubernetes_namespace], targetLabel: namespace }]
+---
+# What a CPU core and a GB cost per hour, and who has them reserved (ADR-008's FinOps layer; rules in alerts.yaml).
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMPodScrape
+metadata: { name: opencost }
+spec:
+  namespaceSelector: { matchNames: [opencost] }
+  selector: { matchLabels: { app.kubernetes.io/name: opencost } }
+  # honorLabels: the metrics name the workload's namespace and pod, not OpenCost's own
+  podMetricsEndpoints: [{ port: http, interval: 60s, honorLabels: true }]

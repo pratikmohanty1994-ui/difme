@@ -1,5 +1,6 @@
 package dev.difme.core.cmd.saga;
 
+import dev.difme.core.cmd.app.PaymentMetrics;
 import dev.difme.core.cmd.ledger.LedgerClient;
 import dev.difme.core.cmd.persistence.PaymentRepository;
 import dev.difme.core.common.Uuid7;
@@ -29,6 +30,7 @@ public class PaymentActivitiesImpl implements PaymentActivities {
     @Inject PaymentRepository repository;
     @Inject AgroalDataSource db;
     @Inject io.micrometer.core.instrument.MeterRegistry metrics;
+    @Inject PaymentMetrics payments;
     static final java.util.List<String> NOTHING_TO_REFUND =
             java.util.List.of("PendingTransferNotFound", "PendingTransferAlreadyVoided", "PendingTransferExpired");
     Clock clock = Clock.systemUTC();
@@ -39,18 +41,20 @@ public class PaymentActivitiesImpl implements PaymentActivities {
 
     @Override
     public String debitSource(TransferInput in) {
-        return ledger.pending(stepId(in.paymentId(), "debit"), UUID.fromString(in.debitAccountId()),
-                UUID.fromString(in.creditAccountId()), in.amountMinor());
+        return payments.timed("difme_ledger_write_seconds", () -> ledger.pending(stepId(in.paymentId(), "debit"),
+                UUID.fromString(in.debitAccountId()), UUID.fromString(in.creditAccountId()), in.amountMinor()));
     }
 
     @Override
     @ConsistencyProfile(Consistency.SERIALIZABLE)
     public String reserveSettlement(TransferInput in) {
         UUID id = stepId(in.paymentId(), "reserve");
-        exec("INSERT INTO settlement.reservation (reservation_id, payment_id, bank_pair, amount_minor, status, updated_at) "
-                + "VALUES (?, ?::uuid, ?, ?, 'RESERVED', ?) ON CONFLICT (payment_id) DO NOTHING",
-                id, in.paymentId(), "self->" + in.targetBank(), in.amountMinor(), Timestamp.from(clock.instant()));
-        return id.toString();
+        return payments.timed("difme_settlement_write_seconds", () -> {
+            exec("INSERT INTO settlement.reservation (reservation_id, payment_id, bank_pair, amount_minor, status, updated_at) "
+                    + "VALUES (?, ?::uuid, ?, ?, 'RESERVED', ?) ON CONFLICT (payment_id) DO NOTHING",
+                    id, in.paymentId(), "self->" + in.targetBank(), in.amountMinor(), Timestamp.from(clock.instant()));
+            return id.toString();
+        });
     }
 
     @Override
@@ -63,7 +67,8 @@ public class PaymentActivitiesImpl implements PaymentActivities {
 
     @Override
     public String creditBeneficiary(TransferInput in) {
-        return ledger.postPending(stepId(in.paymentId(), "credit"), stepId(in.paymentId(), "debit"));
+        return payments.timed("difme_ledger_write_seconds",
+                () -> ledger.postPending(stepId(in.paymentId(), "credit"), stepId(in.paymentId(), "debit")));
     }
 
     @Override
@@ -78,6 +83,7 @@ public class PaymentActivitiesImpl implements PaymentActivities {
         Instant now = clock.instant();
         repository.record(new PaymentEvent.PaymentCompleted(Uuid7.derived(now, stepId(in.paymentId(), "done").getLeastSignificantBits()),
                 UUID.fromString(in.paymentId()), now, in.paymentId(), ledgerTransferId), in.traceId());
+        payments.ended(UUID.fromString(in.paymentId()), PaymentMetrics.End.COMPLETED, in.targetBank(), now);
     }
 
     @Override
@@ -122,6 +128,9 @@ public class PaymentActivitiesImpl implements PaymentActivities {
         Instant now = clock.instant();
         repository.record(new PaymentEvent.PaymentCompensated(Uuid7.derived(now, stepId(in.paymentId(), "comp").getLeastSignificantBits()),
                 UUID.fromString(in.paymentId()), now, in.paymentId(), failedStep, reason), in.traceId());
+        // refused at the debit (no money, closed account): the customer's side, not a failure of ours
+        payments.ended(UUID.fromString(in.paymentId()), "debit".equals(failedStep) ? PaymentMetrics.End.REJECTED : PaymentMetrics.End.COMPENSATED,
+                in.targetBank(), now);
     }
 
     private void exec(String sql, Object... args) {

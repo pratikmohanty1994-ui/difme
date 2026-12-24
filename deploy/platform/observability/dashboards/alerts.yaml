@@ -6,8 +6,10 @@ spec:
   groups:
     - name: business
       rules:
+        # counts the failures: a ratio of successes has no value, and so no alert, when every payment fails. Refusals (no
+        # money, closed account) are the customer's side and in neither number.
         - alert: PaymentSuccessRateLow
-          expr: sum by (bank, channel) (rate(difme_payments_total{outcome="success"}[5m])) / sum by (bank, channel) (rate(difme_payments_total[5m])) < 0.995
+          expr: sum by (route) (rate(difme_payments_ended_total{outcome="compensated"}[5m])) / sum by (route) (rate(difme_payments_ended_total{outcome=~"completed|compensated"}[5m])) > 0.005
           for: 5m
           labels: { severity: P1 }
         - alert: CostPerTransactionHigh
@@ -15,11 +17,11 @@ spec:
           for: 15m
           labels: { severity: warn }
         - alert: SettlementLagHigh
-          expr: histogram_quantile(0.99, sum by (le, bank_pair) (rate(difme_settlement_lag_seconds_bucket[5m]))) > 0.5
+          expr: histogram_quantile(0.99, sum by (le, route) (rate(difme_settlement_lag_seconds_bucket[5m]))) > 0.5
           for: 5m
           labels: { severity: warn }
         - alert: SagaCompensationRateHigh
-          expr: sum by (saga_type) (rate(difme_saga_compensations_total[15m])) / sum by (saga_type) (rate(difme_saga_started_total[15m])) > 0.001
+          expr: sum by (route) (rate(difme_payments_ended_total{outcome="compensated"}[15m])) / sum by (route) (rate(difme_payments_ended_total[15m])) > 0.001
           for: 10m
           labels: { severity: P2 }
         - alert: ConsumerLagHigh
@@ -32,20 +34,14 @@ spec:
         - alert: ReplayDivergence
           expr: increase(difme_replay_divergence_total[5m]) > 0
           labels: { severity: P1 }
-        - alert: ApiSchemaDrift
-          expr: increase(difme_schema_breaking_change_total[5m]) > 0
-          labels: { severity: P1 }
-        - alert: FraudFalsePositiveReview
-          expr: sum by (model_version) (rate(difme_fraud_false_positive_total[1d])) > 0
-          labels: { severity: review }
     - name: resilience            # ADR-017: every fallback path is visible, so degraded modes never stay silent
       rules:
         - alert: CircuitBreakerOpened
-          expr: sum by (application, method) (increase(ft_circuitbreaker_opened_total[5m])) > 0
+          expr: sum by (service, method) (increase(ft_circuitbreaker_opened_total[5m])) > 0
           labels: { severity: P2 }
           annotations: { summary: "Circuit opened on {{ $labels.method }} — dependency failing; fallback in use" }
         - alert: BulkheadRejecting
-          expr: sum by (application, method) (rate(ft_bulkhead_calls_total{bulkheadResult="rejected"}[5m])) > 1
+          expr: sum by (service, method) (rate(ft_bulkhead_calls_total{bulkheadResult="rejected"}[5m])) > 1
           for: 5m
           labels: { severity: P2 }
         - alert: RateLimiterDegraded
@@ -54,7 +50,7 @@ spec:
           labels: { severity: P2 }
           annotations: { summary: "Shared rate limiter unreachable; pods are on the local degraded limit" }
         - alert: LoadShedding
-          expr: sum by (application) (rate(difme_loadshed_rejected_total[5m])) > 5
+          expr: sum by (service) (rate(difme_loadshed_rejected_total[5m])) > 5
           for: 5m
           labels: { severity: P2 }
         - alert: DispatchBacklog
@@ -78,10 +74,17 @@ spec:
           labels: { severity: P2 }
           annotations: { summary: "Flink job {{ $labels.job_name }} keeps restarting" }
         - alert: OutboxRelayDown
-          expr: max(kafka_connect_connector_status{connector="core-outbox", status!="running"}) > 0
+          expr: (max(kafka_connect_connector_tasks{connector="core-outbox", state="running"}) or vector(0)) < 1
           for: 2m
           labels: { severity: P1 }
           annotations: { summary: "Outbox relay stopped — events are being kept in core.outbox, not published" }
+    - name: collection            # an alert without data never fires: watch the watching
+      rules:
+        - alert: MetricsMissing
+          expr: absent(up{service="quarkus-cmd-svc"}) or up{service!=""} == 0
+          for: 5m
+          labels: { severity: P1 }
+          annotations: { summary: "No metrics from {{ $labels.service }}: its alerts and the canary gate are blind" }
     # the services' database passwords live one hour (ADR-001): after three missed changes, new connections are about to fail
     - name: database-credentials
       rules:
@@ -92,7 +95,12 @@ spec:
           annotations: { summary: "Database passwords are not being changed; services lose new connections one hour after the last change" }
     - name: finops
       rules:
+        # what each pod has reserved, at OpenCost's prices
+        - record: difme:pod_cost_per_hour_usd
+          expr: |
+            sum by (namespace, pod) (container_cpu_allocation * on (node) group_left () max by (node) (node_cpu_hourly_cost))
+            + sum by (namespace, pod) (container_memory_allocation_bytes / 1073741824 * on (node) group_left () max by (node) (node_ram_hourly_cost))
         - record: difme:cost_per_transaction_usd
           expr: |
-            sum(opencost_namespace_cost_hourly{namespace=~"core-platform|quinn-hub|streaming|database-tier"}) / 3600
-            / clamp_min(sum(rate(difme_payments_total[1h])), 1)
+            sum(difme:pod_cost_per_hour_usd{namespace=~"core-platform|quinn-hub|streaming|database-tier"}) / 3600
+            / clamp_min(sum(rate(difme_payments_ended_total[1h])), 1)

@@ -629,6 +629,14 @@ if [ "$P" = streaming ] && kubectl -n core-platform get deploy replay-engine >/d
   kubectl -n core-platform logs deploy/replay-engine --tail=200 2>/dev/null | grep -iE "DLQ|error|exception" | tail -4 | cut -c1-220
   kill $dpf 2>/dev/null
 fi
+# Every metric an alert, dashboard or the canary gate reads is really collected (ADR-017). Informational on its first run.
+if [ "$P" = observability ]; then
+  echo "== alerts have data"
+  kubectl -n observability port-forward svc/vmsingle-victoria-metrics-k8s-stack 18429:8429 >/dev/null 2>&1 & vpf=$!; sleep 3
+  for _ in 1 2 3 4 5 6; do out=$(timeout 60 python3 ci/alerts-check.py --live http://127.0.0.1:18429 2>&1) && break; sleep 30; done
+  echo "$out" | cut -c1-240
+  kill $vpf 2>/dev/null
+fi
 # ADR-032: a buying partner bids over FIX 4.4 (Artio gateway in exchange-svc, bids to the matching engine over Aeron):
 # logon (a wrong password refused), QuoteRequest when an intent opens, Quote accepted, a second quote refused (a sealed
 # bid is final), the outcome at close. Counts: a failure fails the profile.

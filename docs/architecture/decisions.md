@@ -303,6 +303,15 @@ Kept on purpose:
 
 **Observability:** every degraded path has a metric and an alert. That covers circuit opened, bulkhead rejecting, rate limiter degraded, load shedding, dispatch backlog, stuck compensation, DLQ growth and outbox relay down.
 
+*Made true on 2026-12-24.* The alerts existed, but most had no data: nothing collected the core services' metrics, and eleven
+of the metrics that alerts and dashboards read were sent by nobody. The canary gate read "no data" as "no errors" and let every version
+through. Now the services' pods are scraped, payments report how they ended and how long they took (`PaymentMetrics`), Kafka
+reports consumer lag and Connect its dead tasks, and costs come from OpenCost's own metrics. The gate first asks whether
+the service is measured, and `MetricsMissing` fires when it isn't. `ci/alerts-check.py` fails when a metric has no sender.
+Dropped: the alert on schema breaks (CI and the registry refuse them), the one on fraud false positives (nobody labels
+them yet), and the QUIC and edge-to-lakehouse latency panels (neither is measured).
+A connector whose task dies is started again by the Kafka operator (a slow database once stopped the relay for good).
+
 **Lifecycle:** 20 s graceful shutdown. Outbound HTTP clients have connect and read timeouts.
 
 **Gateway (done 2026-12-05):** `BackendTrafficPolicy` on the three API routes (gateway-config/routes.yaml): circuit

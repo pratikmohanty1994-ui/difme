@@ -18,7 +18,9 @@ spec:
   replicas: 1
   selector: { matchLabels: { app: rails-worker } }
   template:
-    metadata: { labels: { app: rails-worker, difme/team: rails, business.metric: card-checkout } }
+    metadata:
+      labels: { app: rails-worker, difme/team: rails, business.metric: card-checkout, difme/metrics: "true" }
+      annotations: { difme/metrics-path: /q/metrics }
     spec:
       serviceAccountName: rails-worker
       securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }

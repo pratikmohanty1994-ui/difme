@@ -4,12 +4,12 @@
   "schemaVersion": 39,
   "panels": [
     { "type": "timeseries", "title": "Hourly cost by namespace", "gridPos": {"x":0,"y":0,"w":12,"h":8},
-      "targets": [{ "expr": "sum by (namespace) (opencost_namespace_cost_hourly)" }] },
+      "targets": [{ "expr": "sum by (namespace) (difme:pod_cost_per_hour_usd)" }] },
     { "type": "timeseries", "title": "Cost by business.metric", "gridPos": {"x":12,"y":0,"w":12,"h":8},
-      "targets": [{ "expr": "sum by (label_business_metric) (opencost_workload_cost_hourly)" }] },
+      "targets": [{ "expr": "sum by (label_business_metric) (difme:pod_cost_per_hour_usd * on (namespace, pod) group_left (label_business_metric) max by (namespace, pod, label_business_metric) (kube_pod_labels))" }] },
     { "type": "timeseries", "title": "KEDA replicas: idle vs peak", "gridPos": {"x":0,"y":8,"w":12,"h":8},
-      "targets": [{ "expr": "sum by (scaledObject) (keda_scaler_active)" }, { "expr": "sum by (deployment) (kube_deployment_status_replicas{namespace=\"core-platform\"})" }] },
+      "targets": [{ "expr": "sum by (horizontalpodautoscaler) (kube_horizontalpodautoscaler_status_desired_replicas)" }, { "expr": "sum by (deployment) (kube_deployment_status_replicas{namespace=\"core-platform\"})" }] },
     { "type": "timeseries", "title": "CI test cost per pipeline run (k6 / Playwright / Karate)", "gridPos": {"x":12,"y":8,"w":12,"h":8},
-      "targets": [{ "expr": "sum by (label_difme_pipeline_run) (opencost_workload_cost_hourly{namespace=\"k6\"})" }] }
+      "targets": [{ "expr": "sum by (label_difme_pipeline_run) (difme:pod_cost_per_hour_usd{namespace=\"k6\"} * on (namespace, pod) group_left (label_difme_pipeline_run) max by (namespace, pod, label_difme_pipeline_run) (kube_pod_labels))" }] }
   ]
 }

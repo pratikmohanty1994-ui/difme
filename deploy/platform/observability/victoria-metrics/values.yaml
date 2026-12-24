@@ -26,7 +26,8 @@ grafana:
     - { name: Tempo, type: tempo, url: http://tempo.observability.svc:3100, jsonData: { tracesToProfiles: { datasourceUid: pyroscope, profileTypeId: "process_cpu:cpu:nanoseconds:cpu:nanoseconds" }, tracesToLogsV2: { datasourceUid: loki } } }
     - { name: Pyroscope, uid: pyroscope, type: grafana-pyroscope-datasource, url: http://pyroscope.observability.svc:4040 }
   resources: { requests: { cpu: 50m, memory: 128Mi } }
-kube-state-metrics: { resources: { requests: { cpu: 10m, memory: 32Mi } } }
+# kube-state-metrics leaves pod labels out unless asked: the FinOps dashboard joins costs on these.
+kube-state-metrics: { resources: { requests: { cpu: 10m, memory: 32Mi } }, metricLabelsAllowlist: ["pods=[business.metric,difme/team,difme/pipeline-run]"] }
 prometheus-node-exporter: { resources: { requests: { cpu: 10m, memory: 32Mi } } }
 # bitnami/kubectl was withdrawn; the CRD cleanup hook uses the upstream kubectl image (knowledge-base/gitops.md).
 victoria-metrics-operator:

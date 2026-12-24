@@ -39,6 +39,7 @@ public class Dispatcher {
     @Inject PaymentRepository repository;
     @Inject DispatchMarker marker;
     @Inject MeterRegistry metrics;
+    @Inject PaymentMetrics payments;
     Clock clock = Clock.systemUTC();
 
     /** @return true if dispatch finished; false if deferred to the sweeper. Never throws. */
@@ -54,9 +55,11 @@ public class Dispatcher {
                     String tb = calls.directTransfer(job.paymentId(), job.debit(), job.credit(), job.amountMinor());
                     record(new PaymentEvent.PaymentCompleted(eventId(job, "done"), job.paymentId(), now(),
                             job.paymentId().toString(), tb), job.traceId());
+                    payments.ended(job.paymentId(), PaymentMetrics.End.COMPLETED, job.targetBank(), now());
                 } catch (LedgerClient.LedgerRejected rejected) {
                     record(new PaymentEvent.PaymentRejected(eventId(job, "rejected"), job.paymentId(), now(),
                             rejected.getMessage()), job.traceId());
+                    payments.ended(job.paymentId(), PaymentMetrics.End.REJECTED, job.targetBank(), now());
                 }
             }
             return true;

@@ -29,6 +29,11 @@ spec:
       default.replication.factor: 1
       min.insync.replicas: 1
     metricsConfig: { type: jmxPrometheusExporter, valueFrom: { configMapKeyRef: { name: kafka-metrics, key: kafka-metrics-config.yml } } }
+  # Consumer lag per group, for the ConsumerLagHigh alert.
+  kafkaExporter:
+    topicRegex: ".*"
+    groupRegex: ".*"
+    resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 96Mi } }
   # No KafkaUser resources exist, so no user operator (saves ~200 Mi); topic operator heap capped.
   entityOperator:
     topicOperator:

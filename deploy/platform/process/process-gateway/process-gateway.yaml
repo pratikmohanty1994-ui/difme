@@ -5,7 +5,9 @@ spec:
   replicas: 1
   selector: { matchLabels: { app: process-gateway } }
   template:
-    metadata: { labels: { app: process-gateway, difme/team: process, business.metric: business-process } }
+    metadata:
+      labels: { app: process-gateway, difme/team: process, business.metric: business-process, difme/metrics: "true" }
+      annotations: { difme/metrics-path: /q/metrics }
     spec:
       containers:
         - name: app
@@ -19,7 +21,7 @@ spec:
             - { name: S3_ACCESS_KEY, valueFrom: { secretKeyRef: { name: bulk-s3, key: access-key } } }
             - { name: S3_SECRET_KEY, valueFrom: { secretKeyRef: { name: bulk-s3, key: secret-key } } }
           volumeMounts: [{ name: uploads, mountPath: /tmp }]
-          ports: [{ containerPort: 8088 }]
+          ports: [{ name: http, containerPort: 8088 }]
           readinessProbe: { httpGet: { path: /q/health/ready, port: 8088 } }
           resources: { requests: { cpu: 50m, memory: 192Mi }, limits: { memory: 384Mi } }
       volumes: [{ name: uploads, emptyDir: { sizeLimit: 4Gi } }]   # an upload is digested before it goes to the store

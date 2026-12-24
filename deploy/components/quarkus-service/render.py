@@ -15,7 +15,8 @@ OUT = {
 
 
 def manifests(s: dict) -> list[dict]:
-    labels = {"app": s["name"], "version": "stable", "difme/team": s["team"], "business.metric": s["metric"]}
+    # difme/metrics: vmagent collects the pod's metrics (observability/dashboards/scrape.yaml)
+    labels = {"app": s["name"], "version": "stable", "difme/team": s["team"], "business.metric": s["metric"], "difme/metrics": "true"}
     env = [
         {"name": "QUARKUS_HTTP_PORT", "value": str(s["port"])},
         {"name": "QUARKUS_OTEL_EXPORTER_OTLP_ENDPOINT", "value": "http://alloy.observability.svc:4317"},
@@ -120,7 +121,7 @@ def manifests(s: dict) -> list[dict]:
     if volumes:
         spec["volumes"] = volumes
     deploy_spec = {"selector": {"matchLabels": {"app": s["name"]}},
-                   "template": {"metadata": {"labels": labels}, "spec": spec}}
+                   "template": {"metadata": {"labels": labels, "annotations": {"difme/metrics-path": "/q/metrics"}}, "spec": spec}}
     # KEDA owns the replica count of autoscaled services; declaring it here made Argo CD and the HPA reset each
     # other's value in a loop (found live). Same for services behind a canary Rollout (canary-gates, workloadRef with
     # scaleDown): Argo Rollouts scales the Deployment to 0 and Argo CD self-heal put it back to 1, so a fresh pod was
