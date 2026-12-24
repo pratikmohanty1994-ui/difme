@@ -1318,8 +1318,15 @@ What DIFME does not take, or adds, on the VIC surface:
 The PSP's mandate token is DIFME's own type (`vct` `urn:difme:agent-mandate:1`). The networks' shared draft for such
 tokens (Verifiable Intent, 0.1) uses `mandate.payment.open.1`. DIFME takes over the draft's type once it is stable:
 - `merchants` maps to `payment.allowed_payees` and `amount_limit` to `payment.budget`.
-- **Gap:** the draft binds the token to the agent's key (`cnf`); DIFME's names the agent only by its id.
-- **Gap:** the token holds no per-purchase range (`payment.amount_range`) and no recurrence (`payment.agent_recurrence`).
+- **Key binding (2026-12-24):** an agent may register its own Ed25519 key (`publicKey` on `POST /v1/agents`). Its mandates
+  then name the key (`cnf`), and the PSP takes its API key only on requests signed with it (RFC 9421, as at the stores):
+  a copied API key or mandate is of no use. The same key again is the same agent, so one that lost its API key keeps its
+  mandates. OfferMate registers this way, with the key it signs store requests with. The buying partners' agents don't yet:
+  their API keys stay sealed in partner-agent.
+- **Terms (2026-12-24):** a mandate may say what one purchase may cost at most (`maxPerPurchase`) and how often it may buy
+  (`recurrence`: so many purchases a day, week or month). The cardholder sees both on the consent page, the token carries
+  them, and the PSP refuses a purchase outside them (`purchase_limit`, `recurrence`). A cardholder's purchases are checked
+  and issued one at a time, so requests at the same moment can't pass a limit together.
 
 ### Who holds the money: pass-through and merchant of record (owner 2026-11-30)
 Two independent axes:

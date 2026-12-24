@@ -16,6 +16,7 @@ package agentpsp
 import (
 	"bytes"
 	"crypto"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
@@ -34,6 +35,7 @@ import (
 	"time"
 
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/ntadapter"
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/webbotauth"
 )
 
 // Config for the PSP.
@@ -77,6 +79,8 @@ type Mandate struct {
 	Merchants                          []string // the merchants the agent may buy from (at least one)
 	MaxPurchases                       int      // purchases it covers on the network (a standing mandate: many)
 	LimitMinor                         int64
+	PerPurchaseMinor                   int64       // the most one purchase may cost (0: only the limit)
+	Recurrence                         *Recurrence // how often it may buy (nil: no rule)
 	Currency, PurchaseType             string
 	Category                           string // RBI category (rbi.go)
 	Until                              time.Time
@@ -115,30 +119,36 @@ type Credential struct {
 	sent                                      string // the outcome last sent to the network
 }
 
-type agent struct{ ID, Name string }
+type agent struct {
+	ID, Name string
+	Key      ed25519.PublicKey // the agent's own, if it registered one: its requests are signed with it and its mandates name it
+}
 
 // PSP is the agent PSP.
 type PSP struct {
-	cfg        Config
-	http       *http.Client
-	mu         sync.Mutex
-	cards      map[string]*Card    // ref
-	mand       map[string]*Mandate // id
-	creds      map[string]*Credential
-	refs       map[string]*reference     // agent | mandate | the agent's reference
-	agents     map[string]*agent         // id
-	keys       map[string]string         // sha256(api key) -> agent id
-	ctl        map[string]*Controls      // cardholder -> owner controls
-	approvals  map[string]*approval      // purchase approvals
-	changes    map[string]*change        // settings changes waiting for the passkey
-	reg        bool                      // registered with the network (agent key, encryption key)
-	events     map[string][]NetworkEvent // mandate id -> the network's commerce events
-	seen       map[string]bool           // event ids taken
-	debits     map[string]*Debit         // pre-notified debits (RBI rules)
-	nonceID    int
-	enrolments map[string]*Enrolment  // hosted card entry pages
-	devices    map[string]Device      // cardholder -> the device last seen on a consent page
-	auths      map[string]passkeyAuth // clientReferenceId -> the passkey authentication under way
+	cfg         Config
+	http        *http.Client
+	mu          sync.Mutex
+	cards       map[string]*Card    // ref
+	mand        map[string]*Mandate // id
+	creds       map[string]*Credential
+	refs        map[string]*reference     // agent | mandate | the agent's reference
+	agents      map[string]*agent         // id
+	keys        map[string]string         // sha256(api key) -> agent id
+	ctl         map[string]*Controls      // cardholder -> owner controls
+	approvals   map[string]*approval      // purchase approvals
+	changes     map[string]*change        // settings changes waiting for the passkey
+	reg         bool                      // registered with the network (agent key, encryption key)
+	events      map[string][]NetworkEvent // mandate id -> the network's commerce events
+	seen        map[string]bool           // event ids taken
+	debits      map[string]*Debit         // pre-notified debits (RBI rules)
+	nonceID     int
+	enrolments  map[string]*Enrolment  // hosted card entry pages
+	devices     map[string]Device      // cardholder -> the device last seen on a consent page
+	auths       map[string]passkeyAuth // clientReferenceId -> the passkey authentication under way
+	buying      map[string]*sync.Mutex // cardholder -> held while a purchase is checked against the limits and issued
+	signed      webbotauth.Verifier    // requests of agents that registered a key
+	registering sync.Mutex             // one agent registration at a time: a key is one agent's
 }
 
 var (
@@ -160,10 +170,12 @@ func New(cfg Config) *PSP {
 	if cfg.Notify == nil {
 		cfg.Notify = func(c, t, u string) { log.Printf("agent-psp: cardholder %s: %s %s", c, t, u) }
 	}
-	return &PSP{cfg: cfg, http: &http.Client{Timeout: 20 * time.Second}, cards: map[string]*Card{}, mand: map[string]*Mandate{},
+	p := &PSP{cfg: cfg, http: &http.Client{Timeout: 20 * time.Second}, cards: map[string]*Card{}, mand: map[string]*Mandate{},
 		creds: map[string]*Credential{}, refs: map[string]*reference{}, agents: map[string]*agent{}, keys: map[string]string{}, ctl: map[string]*Controls{},
 		approvals: map[string]*approval{}, changes: map[string]*change{}, events: map[string][]NetworkEvent{}, seen: map[string]bool{}, debits: map[string]*Debit{}, enrolments: map[string]*Enrolment{},
-		devices: map[string]Device{}, auths: map[string]passkeyAuth{}}
+		devices: map[string]Device{}, auths: map[string]passkeyAuth{}, buying: map[string]*sync.Mutex{}}
+	p.signed.Now, p.signed.Keys = cfg.Now, p.agentKey
+	return p
 }
 
 func newID(prefix string) string {
@@ -394,21 +406,77 @@ func (p *PSP) PasskeyResult(ref string, credential json.RawMessage) error {
 // RegisterAgent files an agent with the PSP (and its id in the network's agent registry under the PSP's key) and
 // returns its API key once.
 func (p *PSP) RegisterAgent(name string) (id, apiKey string, err error) {
+	return p.RegisterAgentWithKey(name, nil)
+}
+
+// RegisterAgentWithKey also binds the agent to its own Ed25519 key: the API key then works only on requests signed with
+// it (webbotauth), and the agent's mandates name it (cnf), so neither is of use to anyone who copies it. Registering the
+// same key again is the same agent, with one more API key: an agent that lost its API key keeps its mandates.
+func (p *PSP) RegisterAgentWithKey(name string, key ed25519.PublicKey) (id, apiKey string, err error) {
 	if strings.TrimSpace(name) == "" {
 		return "", "", fmt.Errorf("%w: name", ErrInvalidInput)
 	}
-	id = newID("agt_")
-	if err := p.registerAgentKey(id); err != nil {
-		return "", "", err
+	if len(key) != 0 {
+		if len(key) != ed25519.PublicKeySize {
+			return "", "", fmt.Errorf("%w: publicKey", ErrInvalidInput)
+		}
+	}
+	p.registering.Lock()
+	defer p.registering.Unlock()
+	known := false
+	if len(key) != 0 {
+		var k webbotauth.Key
+		k, known = p.agentKey(webbotauth.Thumbprint(key))
+		id = k.AgentID
+	}
+	if !known {
+		id = newID("agt_")
+		if err := p.registerAgentKey(id); err != nil {
+			return "", "", err
+		}
 	}
 	apiKey = newID("apk_") + newID("")
 	h := sha256.Sum256([]byte(apiKey))
 	p.mu.Lock()
-	p.agents[id] = &agent{ID: id, Name: name}
+	if !known {
+		p.agents[id] = &agent{ID: id, Name: name, Key: key}
+	}
 	p.keys[hex.EncodeToString(h[:])] = id
 	p.mu.Unlock()
 	log.Printf("agent-psp: agent %s registered (%s)", id, name)
 	return id, apiKey, nil
+}
+
+// agentKey finds the agent that registered a key, by its thumbprint.
+func (p *PSP) agentKey(kid string) (webbotauth.Key, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, a := range p.agents {
+		if len(a.Key) > 0 && webbotauth.Thumbprint(a.Key) == kid {
+			return webbotauth.Key{AgentID: a.ID, Pub: a.Key}, true
+		}
+	}
+	return webbotauth.Key{}, false
+}
+
+// signedByAgent checks that a request of an agent with its own key is signed with that key.
+func (p *PSP) signedByAgent(r *http.Request, agentID string) error {
+	p.mu.Lock()
+	a := p.agents[agentID]
+	p.mu.Unlock()
+	if a == nil || len(a.Key) == 0 {
+		return nil
+	}
+	signed, by, _, err := p.signed.Verify(r)
+	switch {
+	case err != nil:
+		return err
+	case !signed:
+		return &webbotauth.Refusal{Code: webbotauth.CodeRequired, Msg: "this agent signs its requests with the key it registered"}
+	case by != agentID:
+		return &webbotauth.Refusal{Code: webbotauth.CodeInvalid, Msg: "signed with another agent's key"}
+	}
+	return nil
 }
 
 // AgentFor resolves an API key.
@@ -424,19 +492,35 @@ func (p *PSP) AgentFor(apiKey string) (string, bool) {
 
 // MandateRequest is an agent's request for a mandate on a cardholder's card.
 type MandateRequest struct {
-	CardholderID string   `json:"cardholderId"`
-	CardRef      string   `json:"cardRef"`
-	Merchant     string   `json:"merchant,omitempty"`   // one merchant (older callers); same as merchants: [merchant]
-	Merchants    []string `json:"merchants,omitempty"`  // the merchants the agent may buy from; no address here
-	MerchantID   string   `json:"merchantId,omitempty"` // with a single merchant only
-	Description  string   `json:"description"`
-	Limit        string   `json:"limit"` // major units, e.g. "500.00"
-	Currency     string   `json:"currency"`
-	ValidDays    int      `json:"validDays"`
-	MaxPurchases int      `json:"maxPurchases,omitempty"` // purchases the mandate covers (default DefaultMaxPurchases, at most 1000)
-	Category     string   `json:"category,omitempty"`     // RBI: insurance | mutual_fund | credit_card_bill (higher AFA-free limit)
-	Autonomous   bool     `json:"autonomous"`             // the agent asks to pay on its own inside the mandate (the cardholder sees and approves that)
-	Attended     bool     `json:"attended"`               // kept for older callers: attended is the default anyway
+	CardholderID string      `json:"cardholderId"`
+	CardRef      string      `json:"cardRef"`
+	Merchant     string      `json:"merchant,omitempty"`   // one merchant (older callers); same as merchants: [merchant]
+	Merchants    []string    `json:"merchants,omitempty"`  // the merchants the agent may buy from; no address here
+	MerchantID   string      `json:"merchantId,omitempty"` // with a single merchant only
+	Description  string      `json:"description"`
+	Limit        string      `json:"limit"`                    // major units, e.g. "500.00"
+	PerPurchase  string      `json:"maxPerPurchase,omitempty"` // the most one purchase may cost, major units
+	Recurrence   *Recurrence `json:"recurrence,omitempty"`
+	Currency     string      `json:"currency"`
+	ValidDays    int         `json:"validDays"`
+	MaxPurchases int         `json:"maxPurchases,omitempty"` // purchases the mandate covers (default DefaultMaxPurchases, at most 1000)
+	Category     string      `json:"category,omitempty"`     // RBI: insurance | mutual_fund | credit_card_bill (higher AFA-free limit)
+	Autonomous   bool        `json:"autonomous"`             // the agent asks to pay on its own inside the mandate (the cardholder sees and approves that)
+	Attended     bool        `json:"attended"`               // kept for older callers: attended is the default anyway
+}
+
+// Recurrence is how often a mandate may buy: at most Purchases in a calendar DAY, WEEK (from Monday) or MONTH.
+type Recurrence struct {
+	Every     string `json:"every"`
+	Purchases int    `json:"purchases"`
+}
+
+func (r *Recurrence) text() string {
+	n := "once"
+	if r.Purchases > 1 {
+		n = fmt.Sprintf("at most %d times", r.Purchases)
+	}
+	return n + " a " + strings.ToLower(r.Every)
 }
 
 // RequestMandate records a mandate awaiting the cardholder's approval and tells the cardholder (push).
@@ -459,6 +543,15 @@ func (p *PSP) RequestMandate(agentID string, q MandateRequest) (*Mandate, error)
 	if !ok || limit <= 0 || len(q.Currency) != 3 {
 		return nil, fmt.Errorf("%w: merchants, limit (e.g. 500.00) and currency", ErrInvalidInput)
 	}
+	var perPurchase int64
+	if q.PerPurchase != "" {
+		if perPurchase, ok = minor(q.PerPurchase); !ok || perPurchase <= 0 || perPurchase > limit {
+			return nil, fmt.Errorf("%w: maxPerPurchase is above 0 and at most the limit", ErrInvalidInput)
+		}
+	}
+	if r := q.Recurrence; r != nil && (r.Purchases < 1 || r.Purchases > 1000 || r.Every != "DAY" && r.Every != "WEEK" && r.Every != "MONTH") {
+		return nil, fmt.Errorf("%w: recurrence is every DAY, WEEK or MONTH and 1..1000 purchases", ErrInvalidInput)
+	}
 	if q.ValidDays <= 0 || q.ValidDays > 365 {
 		q.ValidDays = 7
 	}
@@ -473,7 +566,7 @@ func (p *PSP) RequestMandate(agentID string, q MandateRequest) (*Mandate, error)
 		pt = "PURCHASE_AUTONOMOUS"
 	}
 	m := &Mandate{ID: newID("mdt_"), AgentID: agentID, CardholderID: q.CardholderID, CardRef: q.CardRef, Merchant: strings.Join(merchants, ", "),
-		Merchants: merchants, MaxPurchases: q.MaxPurchases, MerchantID: q.MerchantID, Description: q.Description, LimitMinor: limit, Currency: strings.ToUpper(q.Currency), PurchaseType: pt, Category: q.Category,
+		Merchants: merchants, MaxPurchases: q.MaxPurchases, MerchantID: q.MerchantID, Description: q.Description, LimitMinor: limit, PerPurchaseMinor: perPurchase, Recurrence: q.Recurrence, Currency: strings.ToUpper(q.Currency), PurchaseType: pt, Category: q.Category,
 		Until: p.cfg.Now().AddDate(0, 0, q.ValidDays), Status: "PENDING_APPROVAL"}
 	p.mu.Lock()
 	p.mand[m.ID] = m
@@ -688,8 +781,7 @@ func vicMandates(m *Mandate, network []netMandate, leftMinor int64) []any {
 }
 
 // MandateType is the vct of the mandate token. It is DIFME's own: the token says who may buy what for how much, which is
-// near Verifiable Intent's open payment mandate but has neither its constraints nor its holder binding, so it does not
-// borrow that name.
+// near Verifiable Intent's open payment mandate, but that is still a draft, so it does not borrow that name.
 const MandateType = "urn:difme:agent-mandate:1"
 
 // mandateToken is the mandate as an SD-JWT (IETF SD-JWT, ES256): signed by the PSP in the
@@ -697,8 +789,15 @@ const MandateType = "urn:difme:agent-mandate:1"
 func (p *PSP) mandateToken(m *Mandate, approved time.Time) (string, error) {
 	var sd []string
 	var disclosures []string
-	for _, c := range [][2]any{{"merchants", m.Merchants}, {"amount_limit", map[string]any{"value": fmt.Sprintf("%d.%02d", m.LimitMinor/100, m.LimitMinor%100), "currency": m.Currency}},
-		{"description", m.Description}, {"consent", map[string]any{"method": "passkey", "at": approved.Unix()}}} {
+	terms := [][2]any{{"merchants", m.Merchants}, {"amount_limit", map[string]any{"value": money(m.LimitMinor), "currency": m.Currency}},
+		{"description", m.Description}, {"consent", map[string]any{"method": "passkey", "at": approved.Unix()}}}
+	if m.PerPurchaseMinor > 0 {
+		terms = append(terms, [2]any{"purchase_limit", map[string]any{"value": money(m.PerPurchaseMinor), "currency": m.Currency}})
+	}
+	if m.Recurrence != nil {
+		terms = append(terms, [2]any{"recurrence", m.Recurrence})
+	}
+	for _, c := range terms {
 		salt := make([]byte, 16)
 		_, _ = rand.Read(salt)
 		d, _ := json.Marshal([]any{base64.RawURLEncoding.EncodeToString(salt), c[0], c[1]})
@@ -708,9 +807,15 @@ func (p *PSP) mandateToken(m *Mandate, approved time.Time) (string, error) {
 		disclosures = append(disclosures, ds)
 	}
 	hdr, _ := json.Marshal(map[string]any{"alg": "ES256", "typ": "dc+sd-jwt", "kid": signKey})
-	claims, _ := json.Marshal(map[string]any{"iss": p.cfg.PublicURL, "sub": m.CardholderID, "iat": approved.Unix(), "exp": m.Until.Unix(),
+	body := map[string]any{"iss": p.cfg.PublicURL, "sub": m.CardholderID, "iat": approved.Unix(), "exp": m.Until.Unix(),
 		"vct": MandateType, "agent": m.AgentID, "mandate_id": m.ID, "instruction_id": m.InstructionID,
-		"purchase_type": m.PurchaseType, "_sd": sd, "_sd_alg": "sha-256"})
+		"purchase_type": m.PurchaseType, "_sd": sd, "_sd_alg": "sha-256"}
+	p.mu.Lock()
+	if a := p.agents[m.AgentID]; a != nil && len(a.Key) > 0 {
+		body["cnf"] = map[string]any{"jwk": map[string]string{"kty": "OKP", "crv": "Ed25519", "x": base64.RawURLEncoding.EncodeToString(a.Key)}}
+	}
+	p.mu.Unlock()
+	claims, _ := json.Marshal(body)
 	in := base64.RawURLEncoding.EncodeToString(hdr) + "." + base64.RawURLEncoding.EncodeToString(claims)
 	sig, err := p.cfg.Keys.Sign([]byte(in))
 	if err != nil {
@@ -803,6 +908,19 @@ func (p *PSP) issueCredential(agentID, mandateID string, q CredentialRequest) (*
 	if err != nil {
 		return nil, err
 	}
+	// one purchase of a cardholder at a time: what it is checked against holds until it counts itself
+	p.mu.Lock()
+	one := p.buying[m.CardholderID]
+	if one == nil {
+		one = &sync.Mutex{}
+		p.buying[m.CardholderID] = one
+	}
+	p.mu.Unlock()
+	one.Lock()
+	defer one.Unlock()
+	if m, err = p.Mandate(agentID, mandateID); err != nil {
+		return nil, err
+	}
 	p.mu.Lock()
 	st := p.agentControls(m.CardholderID, m.AgentID).Status
 	p.mu.Unlock()
@@ -824,7 +942,14 @@ func (p *PSP) issueCredential(agentID, mandateID string, q CredentialRequest) (*
 	p.mu.Lock()
 	left := m.LimitMinor - p.mandateSpent(m.ID)
 	approved, _ := p.outcomes(m.ID, "")
+	recent := p.purchasesThisPeriod(m)
 	p.mu.Unlock()
+	if m.PerPurchaseMinor > 0 && amount > m.PerPurchaseMinor {
+		return nil, &LimitError{Code: CodePurchaseLimit, LimitMinor: m.PerPurchaseMinor}
+	}
+	if m.Recurrence != nil && recent >= m.Recurrence.Purchases {
+		return nil, fmt.Errorf("%w (%s)", ErrRecurrence, m.Recurrence.text())
+	}
 	if approved >= m.MaxPurchases {
 		return nil, fmt.Errorf("%w: the mandate's %d purchases are used", ErrState, m.MaxPurchases)
 	}

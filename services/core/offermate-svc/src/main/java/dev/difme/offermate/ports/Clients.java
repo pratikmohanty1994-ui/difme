@@ -206,10 +206,12 @@ public final class Clients {
     /**
      * The agent PSP's agent API under this agent's key: {@code agentKey} when one is configured (a Secret), otherwise
      * registered on first use with the owner token, and again if the PSP no longer knows the key (its state is in
-     * memory, so a restart forgets agents).
+     * memory, so a restart forgets agents). It registers with its web key, and signs each request with it: the PSP
+     * takes the agent key only that way, and a restarted OfferMate is the same agent there, with its mandates.
      */
-    public static Ports.CardAgent cardAgent(String base, String agentId, String agentKey, String ownerToken) {
+    public static Ports.CardAgent cardAgent(String base, Ports.Keys keys, String agentId, String agentKey, String ownerToken) {
         Service psp = new Service(base, "agent PSP");
+        Signer sign = signer(keys);
         boolean fixed = !agentKey.isBlank();
         if (fixed && agentId.isBlank()) throw new IllegalArgumentException("an agent PSP key needs its agent id");
         return new Ports.CardAgent() {
@@ -219,8 +221,10 @@ public final class Clients {
             private synchronized Service register(Service stale) {
                 if (as != null && as != stale) return as;
                 if (fixed) throw new Ports.Unavailable("agent PSP: it refused OfferMate's configured agent key");
-                JsonNode r = psp.as(ownerToken.isBlank() ? null : ownerToken).call("POST", "/v1/agents",
-                        Jose.JSON.createObjectNode().put("name", "OfferMate"), null, FAST, 201);
+                ObjectNode me = Jose.JSON.createObjectNode().put("name", "OfferMate");
+                me.putObject("publicKey").put("kty", "OKP").put("crv", "Ed25519")
+                        .put("x", Base64.getUrlEncoder().withoutPadding().encodeToString(raw(keys.webPublicKey())));
+                JsonNode r = psp.as(ownerToken.isBlank() ? null : ownerToken).call("POST", "/v1/agents", me, null, FAST, 201);
                 if (!r.path("agentId").isTextual() || !r.path("apiKey").isTextual()) throw new Ports.Unavailable("agent PSP: no agent key in its answer");
                 id = r.path("agentId").asText();
                 return as = psp.as(r.path("apiKey").asText());
@@ -229,10 +233,10 @@ public final class Clients {
             private JsonNode call(String method, String path, JsonNode body, int... ok) {
                 Service s = as != null ? as : register(null);
                 try {
-                    return s.call(method, path, body, null, FAST, ok);
+                    return s.call(method, path, body, null, sign, FAST, ok);
                 } catch (Ports.Refused e) {
                     if (e.status != 401) throw e;
-                    return register(s).call(method, path, body, null, FAST, ok);
+                    return register(s).call(method, path, body, null, sign, FAST, ok);
                 }
             }
 
@@ -282,6 +286,17 @@ public final class Clients {
         };
     }
 
+    /** Signs a request with the agent's web key. */
+    private static Signer signer(Ports.Keys keys) {
+        SecureRandom random = new SecureRandom();
+        return (m, uri, bytes) -> {
+            byte[] n = new byte[16];
+            random.nextBytes(n);
+            return WebBotAuth.headers(m, uri, bytes, raw(keys.webPublicKey()), keys::signEd25519, System.currentTimeMillis() / 1000,
+                    Base64.getUrlEncoder().withoutPadding().encodeToString(n));
+        };
+    }
+
     /**
      * Stores over UCP, each request signed with the agent's web key (WebBotAuth). The key is filed in the card
      * network's agent registry under the agent's id before the first request, and again when a store does not know it
@@ -289,7 +304,7 @@ public final class Clients {
      */
     public static Ports.Stores stores(Ports.Keys keys, String networkBase, Supplier<String> agentId) {
         Service network = new Service(networkBase, "card network");
-        SecureRandom random = new SecureRandom();
+        Signer sign = signer(keys);
         return new Ports.Stores() {
             private volatile boolean registered;
 
@@ -308,12 +323,6 @@ public final class Clients {
             private JsonNode signed(String endpoint, String method, String path, JsonNode body, String idem, Duration timeout, int... ok) {
                 if (!registered) register();
                 Service store = new Service(endpoint, "store");
-                Signer sign = (m, uri, bytes) -> {
-                    byte[] n = new byte[16];
-                    random.nextBytes(n);
-                    return WebBotAuth.headers(m, uri, bytes, raw(keys.webPublicKey()), keys::signEd25519, System.currentTimeMillis() / 1000,
-                            Base64.getUrlEncoder().withoutPadding().encodeToString(n));
-                };
                 try {
                     return store.call(method, path, body, idem, sign, timeout, ok);
                 } catch (Ports.Refused e) {

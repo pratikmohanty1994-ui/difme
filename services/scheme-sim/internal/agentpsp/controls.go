@@ -38,6 +38,7 @@ var (
 	ErrAgentPaused      = errors.New("the cardholder paused this agent")
 	ErrAgentRevoked     = errors.New("the cardholder revoked this agent")
 	ErrLimit            = errors.New("over the cardholder's limit")
+	ErrRecurrence       = errors.New("the mandate has bought as often as it may in this period")
 	ErrMerchant         = errors.New("the merchant is not one of the mandate's merchants")
 )
 
@@ -49,6 +50,8 @@ const (
 	CodeAgentLimit       = "agent_total_limit"
 	CodeDailyCap         = "daily_cap"
 	CodeMandateLimit     = "mandate_limit"
+	CodePurchaseLimit    = "purchase_limit"
+	CodeRecurrence       = "recurrence"
 	CodeMerchant         = "merchant_not_in_mandate"
 )
 
@@ -349,6 +352,28 @@ func (p *PSP) mandateSpent(mandateID string) int64 {
 			continue
 		}
 		n += c.AmountMinor
+	}
+	return n
+}
+
+// purchasesThisPeriod counts a mandate's purchases since its recurrence period began; refused ones don't count. Caller
+// holds p.mu.
+func (p *PSP) purchasesThisPeriod(m *Mandate) (n int) {
+	if m.Recurrence == nil {
+		return 0
+	}
+	from := p.dayStart(p.cfg.Now())
+	switch m.Recurrence.Every {
+	case "WEEK":
+		from = from.AddDate(0, 0, -(int(from.Weekday())+6)%7)
+	case "MONTH":
+		from = from.AddDate(0, 0, 1-from.Day())
+	}
+	for _, c := range p.creds {
+		if c.MandateID != m.ID || c.issued.Before(from) || c.Confirmed == "DECLINED" || c.Confirmed == "CANCELLED" || c.Confirmed == "ERROR" {
+			continue
+		}
+		n++
 	}
 	return n
 }

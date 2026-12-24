@@ -1,7 +1,9 @@
 package agentpsp
 
 import (
+	"crypto/ed25519"
 	"crypto/subtle"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +12,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/webbotauth"
 )
 
 // Handler is the PSP's HTTP API:
@@ -92,11 +96,22 @@ func (p *PSP) Handler() http.Handler {
 		if !admin(w, r) {
 			return
 		}
-		var q struct{ Name string }
+		var q struct {
+			Name      string
+			PublicKey *struct{ Kty, Crv, X string } // the agent's own Ed25519 key as a JWK (optional)
+		}
 		if !decode(w, r, &q) {
 			return
 		}
-		id, key, err := p.RegisterAgent(q.Name)
+		var pub []byte
+		if k := q.PublicKey; k != nil {
+			var err error
+			if pub, err = base64.RawURLEncoding.DecodeString(k.X); err != nil || k.Kty != "OKP" || k.Crv != "Ed25519" || len(pub) != ed25519.PublicKeySize {
+				reply(w, 400, nil, fmt.Errorf("%w: publicKey is an Ed25519 JWK", ErrInvalidInput))
+				return
+			}
+		}
+		id, key, err := p.RegisterAgentWithKey(q.Name, pub)
 		reply(w, 201, map[string]any{"agentId": id, "apiKey": key}, err)
 	})
 	mux.HandleFunc("POST /v1/cardholders/{cid}/cards", func(w http.ResponseWriter, r *http.Request) {
@@ -120,6 +135,10 @@ func (p *PSP) Handler() http.Handler {
 			id, ok := p.AgentFor(bearer(r))
 			if !ok {
 				reply(w, 401, nil, errors.New("agent API key required"))
+				return
+			}
+			if err := p.signedByAgent(r, id); err != nil {
+				reply(w, webbotauth.StatusOf(err), map[string]any{"code": webbotauth.CodeOf(err), "error": err.Error()}, nil)
 				return
 			}
 			f(w, r, id)
@@ -250,8 +269,15 @@ func (p *PSP) Handler() http.Handler {
 		if m.Status == "STEP_UP_REQUIRED" {
 			title = "Confirm it's you"
 		}
+		upTo := "Up to: " + money(m.LimitMinor) + " " + m.Currency
+		if m.PerPurchaseMinor > 0 {
+			upTo += ", at most " + money(m.PerPurchaseMinor) + " a purchase"
+		}
+		if m.Recurrence != nil {
+			upTo += ", " + m.Recurrence.text()
+		}
 		page(w, pageData{Kind: "mandate", ID: m.ID, Title: title, Button: "Approve with passkey", Lines: []string{
-			"Agent: " + agentName(p, m.AgentID), "Merchants: " + m.Merchant, "Up to: " + money(m.LimitMinor) + " " + m.Currency,
+			"Agent: " + agentName(p, m.AgentID), "Merchants: " + m.Merchant, upTo,
 			"For: " + m.Description, "Delivery address: not part of this approval (the agent gives it to the merchant at each purchase)", "Until: " + m.Until.Format("2 Jan 2006"), "Each purchase: " + map[string]string{"PURCHASE_HITL": "you approve it with your passkey", "PURCHASE_AUTONOMOUS": "the agent pays on its own within these limits, without asking you"}[m.PurchaseType]}})
 	})
 	mux.HandleFunc("GET /consent/purchase/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -351,6 +377,12 @@ func mandateView(p *PSP, m *Mandate) map[string]any {
 	}
 	v := map[string]any{"mandateId": m.ID, "status": m.Status, "merchant": m.Merchant, "merchants": m.Merchants, "limit": money(m.LimitMinor), "currency": m.Currency,
 		"spent": money(p.spentOn(m.ID)), "maxPurchases": m.MaxPurchases, "purchaseType": m.PurchaseType, "until": m.Until.Unix(), "consentUrl": p.ConsentURL(m.ID)}
+	if m.PerPurchaseMinor > 0 {
+		v["maxPerPurchase"] = money(m.PerPurchaseMinor)
+	}
+	if m.Recurrence != nil {
+		v["recurrence"] = m.Recurrence
+	}
 	if m.InstructionID != "" {
 		v["instructionId"] = m.InstructionID
 	}
@@ -388,6 +420,8 @@ func reply(w http.ResponseWriter, code int, v any, err error) {
 			code, v = 202, map[string]any{"status": "CONFIRM_REQUIRED", "changeId": ce.ID, "confirmUrl": ce.URL, "error": err.Error()}
 		case errors.As(err, &le):
 			code, v = 403, map[string]any{"code": le.Code, "limit": money(le.LimitMinor), "used": money(le.Used), "error": err.Error()}
+		case errors.Is(err, ErrRecurrence):
+			code, v = 403, map[string]any{"code": CodeRecurrence, "error": err.Error()}
 		case errors.Is(err, ErrMerchant):
 			code, v = 403, map[string]any{"code": CodeMerchant, "error": err.Error()}
 		case errors.Is(err, ErrAgentPaused):

@@ -128,8 +128,8 @@ public class Wiring {
     @Produces
     @Singleton
     @DefaultBean
-    Ports.CardAgent cardAgent() {
-        return Clients.cardAgent(agentPspUrl, agentPspAgentId.orElse(""), agentPspAgentKey.orElse(""), agentPspToken.orElse(""));
+    Ports.CardAgent cardAgent(Ports.Keys keys) {
+        return Clients.cardAgent(agentPspUrl, keys, agentPspAgentId.orElse(""), agentPspAgentKey.orElse(""), agentPspToken.orElse(""));
     }
 
     @Produces
