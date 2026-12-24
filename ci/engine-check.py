@@ -128,6 +128,47 @@ def stop(*pods):
     until("replacement pods", lambda: all((u := uid(p)) and u != old[p] for p in pods), 120, every=1)
 
 
+def show_projectors():
+    """What a projector that doesn't connect needs explained: its log and the one before it, how often each container
+    restarted and why, and whether the members' names resolve to the pods' present addresses."""
+    print(kubectl("-n", NS, "get", "pods", "-l", "app=exchange-engine", "-o", "jsonpath={range .items[*]}  {.metadata.name} "
+                  "{.status.podIP} started {.status.startTime}{range .status.containerStatuses[*]}; {.name} restarts "
+                  "{.restartCount} {.lastState.terminated.reason} {.lastState.terminated.exitCode}{end}{\"\\n\"}{end}", check=False))
+    print("  headless service: " + (kubectl("-n", NS, "get", "endpoints", "exchange-engine", "-o",
+          "jsonpath={range .subsets[*].addresses[*]}{.targetRef.name}={.ip} {end}", check=False) or "?"))
+    for pod in PODS:
+        for title, args in (("projector", ["-c", "projector", "--tail=12"]),
+                            ("projector before its restart", ["-c", "projector", "--previous", "--tail=6"]),
+                            ("engine", ["-c", "engine", "--tail=8"])):
+            text = kubectl("-n", NS, "logs", pod, *args, check=False)
+            if text and text.strip():
+                print(f"  {pod} {title}:\n    " + "\n    ".join(line[:420] for line in text.strip().splitlines()))
+
+
+def projectors_connected(timeout):
+    """One connected projector writes every row, so ask each: a member whose projector can't connect is a spare that isn't."""
+    def connected(pod):
+        text = kubectl("-n", NS, "logs", pod, "-c", "projector", "--tail=200", check=False) or ""
+        said = [x for x in text.splitlines() if "close projector: cluster " in x]
+        return bool(said) and " open, leader member " in said[-1]
+    waiting = list(PODS)
+
+    def all_connected():
+        waiting[:] = [p for p in waiting if not connected(p)]
+        return not waiting
+    try:
+        until("projectors", all_connected, timeout, every=3)
+    except Failed:
+        show_projectors()
+        raise Failed(f"projectors not connected to the cluster within {timeout} s: {', '.join(waiting)}") from None
+
+
+def step_projectors():
+    """Before any member is stopped: a failure here is the set-up, one after a stop is the recovery."""
+    projectors_connected(60)
+    print("  projectors: ok (each member's has a cluster session)")
+
+
 def pod_age_s(pod):
     out = kubectl("-n", NS, "get", "pod", pod, "-o", "jsonpath={.status.startTime}", check=False)
     return time.time() - calendar.timegm(time.strptime(out, "%Y-%m-%dT%H:%M:%SZ")) if out else 0
@@ -273,18 +314,9 @@ def step_auctions(lost_after_s, resume_bound_s):
     except Failed as e:
         have = {int(r[0]) for r in sql(f"SELECT auction_id FROM exchange_close WHERE auction_id IN ({','.join(map(str, ids))})")}
         missing = [a for a in closed if a not in have]
-        for pod in PODS:
-            text = kubectl("-n", NS, "logs", pod, "-c", "projector", "--tail=12", check=False) or "(no log)"
-            print(f"  {pod} projector:\n    " + "\n    ".join(line[:300] for line in text.strip().splitlines()))
+        show_projectors()
         raise Failed(f"{e}: {len(missing)} of {len(closed)} missing: {missing[:20]}") from None
-    # one connected projector writes every row, so ask each: a member whose projector can't connect is a spare that isn't
-
-    def connected(pod):
-        text = kubectl("-n", NS, "logs", pod, "-c", "projector", "--tail=200", check=False) or ""
-        said = [x for x in text.splitlines() if "close projector: cluster " in x]
-        return bool(said) and " open, leader member " in said[-1]
-    for pod in PODS:
-        until(f"the projector of {pod} connected to the cluster", lambda pod=pod: connected(pod), 90, every=3)
+    projectors_connected(90)
     twice = {a: n for a, n in counts.items() if n != 1}
     ghosts = [a for a in lost if a in counts]
     if twice or ghosts:
@@ -348,6 +380,7 @@ def main():
     try:
         if run(until, "exchange-svc reachable", lambda: call("GET", "/orders?limit=1")[0] == 200, 30) is not None:
             leader = run(step_membership)
+            run(step_projectors)
             run(step_retention, a.snapshot_minutes)
             if leader:
                 run(step_book, leader, a.lost_after)

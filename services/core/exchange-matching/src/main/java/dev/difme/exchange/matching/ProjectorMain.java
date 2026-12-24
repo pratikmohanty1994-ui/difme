@@ -21,6 +21,9 @@ import org.agrona.concurrent.SystemEpochClock;
  * the pod's own address, never localhost, once there are several members), DIFME_PROJECTOR_BATCH (rows per transaction, 256).
  */
 public final class ProjectorMain {
+    /** The driver's heartbeat is written about once a second; older than this it is dead or badly starved. */
+    private static final long DRIVER_HEARTBEAT_MS = 3_000;
+
     private ProjectorMain() {}
 
     public static void main(String[] args) throws Exception {
@@ -32,7 +35,7 @@ public final class ProjectorMain {
         String answerAt = egressEndpoint(env.getOrDefault("DIFME_PROJECTOR_EGRESS", "localhost:0"), ingress);
         int batch = Integer.parseInt(env.getOrDefault("DIFME_PROJECTOR_BATCH", "256"));
 
-        awaitDriver(aeronDir);
+        awaitDriver(aeronDir, DRIVER_HEARTBEAT_MS);
         try (ShutdownSignalBarrier barrier = new ShutdownSignalBarrier();
              Aeron aeron = Aeron.connect(new Aeron.Context().aeronDirectoryName(aeronDir));
              AeronArchive archive = AeronArchive.connect(new AeronArchive.Context().aeron(aeron).ownsAeronClient(false)
@@ -77,9 +80,19 @@ public final class ProjectorMain {
         return endpoint;
     }
 
-    /** The member's media driver is up once its CnC file exists (the sidecar may start first). */
-    private static void awaitDriver(String aeronDir) throws InterruptedException {
-        java.io.File cnc = new java.io.File(aeronDir, "cnc.dat");
-        while (!cnc.exists()) Thread.sleep(1_000);
+    /**
+     * Waits for a media driver that is running. After a member was killed its directory is still on the volume, with a
+     * heartbeat only seconds old: the projector would attach to the dead driver, time out and exit. So the heartbeat must
+     * be fresh twice, further apart than it may be old.
+     */
+    static void awaitDriver(String aeronDir, long maxAgeMs) throws InterruptedException {
+        java.io.File dir = new java.io.File(aeronDir);
+        while (true) {
+            if (io.aeron.CommonContext.isDriverActive(dir, maxAgeMs, m -> { })) {
+                Thread.sleep(maxAgeMs + 500);
+                if (io.aeron.CommonContext.isDriverActive(dir, maxAgeMs, m -> { })) return;
+            }
+            Thread.sleep(500);
+        }
     }
 }
