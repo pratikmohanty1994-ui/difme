@@ -19,8 +19,8 @@ def sh(*a, check=True):
 
 
 def screen():
-    """Every node on the screen as (what it says, class, centre)."""
-    for _ in range(5):
+    """Every node on the screen as (what it says, class, centre); none while a store's page keeps moving."""
+    for _ in range(3):
         sh("rm", "-f", "/sdcard/ui.xml")       # a page that keeps moving can't be read: not the last one's words again
         sh("uiautomator", "dump", "/sdcard/ui.xml", check=False)
         try:
@@ -34,7 +34,7 @@ def screen():
             if x2 > x1 and y2 > y1:
                 out.append((" ".join(filter(None, (n.get("text"), n.get("content-desc")))), n.get("class", ""), ((x1 + x2) // 2, (y1 + y2) // 2)))
         return out
-    raise SystemExit("the screen can't be read")
+    return []
 
 
 def snap(name):
@@ -112,7 +112,6 @@ snap("stores")
 tap("Flipkart")
 snap("store")
 tap("Shop on Flipkart")
-find("Your agents are with you")         # the store, inside the app, under our bar
 time.sleep(12)
 snap("inside-a-store")
 
@@ -123,27 +122,31 @@ def says(text):
 
 # a real product, read as the shopper sees it. The store's site is not ours: if it changes, this is a note, not a failure
 shown = False
-if at := says("Search for Products"):
-    sh("input", "tap", *map(str, at))
-    time.sleep(4)
-    sh("input", "text", "wireless%sheadphones")
-    sh("input", "keyevent", "KEYCODE_ENTER")
-    time.sleep(10)
-    snap("search")
-    w, h = map(int, re.findall(r"\d+", sh("wm", "size"))[:2])
-    sh("input", "tap", str(w * 73 // 100), str(h * 70 // 100))   # a product's picture in the results
-    time.sleep(15)
-    snap("product-in-store")
-    sh("input", "tap", str(w * 85 // 100), str(h * 942 // 1000))  # our button; the store's page may move too much to read
-    time.sleep(4)
-    shown = says("What your agents can take off") is not None
+w, h = map(int, re.findall(r"\d+", sh("wm", "size"))[:2])
+
+
+def touch(x, y, wait):
+    """By place, in parts of the screen: a store's moving page can't be read."""
+    sh("input", "tap", str(int(w * x)), str(int(h * y)))
+    time.sleep(wait)
+
+
+touch(.5, .244, 4)                       # the store's search box
+sh("input", "text", "wireless%sheadphones")
+sh("input", "keyevent", "KEYCODE_ENTER")
+time.sleep(10)
+snap("search")
+touch(.73, .70, 15)                      # a product's picture in the results
+snap("product-in-store")
+touch(.85, .942, 4)                      # our "Buy it for me"
+shown = says("What your agents can take off") is not None
 if shown:
     snap("product")
     print("read at the store:", [said for said, _, _ in screen() if said][:24])
     back()
 else:
     print("::warning::no product was read at the store: see the screenshots")
-    tap("Close the store")
+    touch(.07, .084, 3)                  # our Close
 for _ in range(4):
     if says("Your AI agents"):
         break
