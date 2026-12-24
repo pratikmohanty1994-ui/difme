@@ -5,11 +5,12 @@ the work with Z3 and signs the receipt in its own security module; the exchange 
 
   - correct work: the provider is paid the fee it bid, not the buyer's ceiling; the rest goes back;
   - wrong work: the fee goes back whole and the provider's bond goes to the buyer;
-  - only the buyer awards and funds; a receipt from anyone but the verifier is refused;
+  - only the buyer awards, which it does itself; without a budget of its own it cannot fund;
+  - only the buyer funds; a receipt from anyone but the verifier is refused;
   - the buyer's review counts towards the provider's reputation;
   - LOAD jobs settle, each within 400 ms from receipt to money moved (the exchange's own timer, difme_task_settle).
 
-Awarding, funding and reviews are calls from inside the platform. They are made here through a port-forward to the
+Funding (these agents have no budget) and reviews are calls from inside the platform. They are made here through a port-forward to the
 exchange with the buyer's identity in the header the mesh normally sets, so the mesh's own part is not checked here.
 Exit 1 on a failed check."""
 import base64
@@ -128,9 +129,12 @@ def run(http, call, inside, network, metrics):
     def fund(job):
         who, task, digest, salt, _ = job
         provider.mcp("bid_reveal", {"task_id": task, "fee_minor": BID, "bond_minor": BOND, "salt": salt})
-        s, v = inside[names[who]]("POST", f"/v1/tasks/{task}/award")
-        if s != 200:
-            return s, v
+        v = who.mcp("task_award", {"task_id": task})
+        if "provider" not in v:
+            return v.get("refused"), v
+        if job is jobs[0]:
+            r = who.mcp("task_fund", {"task_id": task, "expected_max_fee_minor": v["max_fee_minor"], "expected_spec_digest": digest, "provider": v["provider"]})
+            check("an agent without a budget cannot fund", r.get("refused") == 403, r)
         return inside[names[who]]("POST", f"/v1/tasks/{task}/fund", {"expected_max_fee_minor": v["max_fee_minor"], "expected_spec_digest": digest, "provider": v.get("provider")})
 
     def submit(job, x):

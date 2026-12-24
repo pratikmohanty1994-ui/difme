@@ -1,7 +1,7 @@
 """The task market's door for outside agents (ADR-036 §4), through the edge: one agent offers a task over MCP, another finds
 it, registers, and bids sealed over A2A; a third sees nothing it should not. Called by ci/openfinance-check.py, which has
-the edge and the card network's agent registry. Awarding and funding are inside calls (IntakeResourceTest covers a job to
-its submission); the task offered here expires by itself."""
+the edge and the card network's agent registry. IntakeResourceTest covers a job to its submission, ci/ome-check.py to its
+settlement; the task offered here expires by itself."""
 import base64
 import hashlib
 import json

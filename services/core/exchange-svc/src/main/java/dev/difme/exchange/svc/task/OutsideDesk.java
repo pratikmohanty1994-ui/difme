@@ -1,7 +1,9 @@
 package dev.difme.exchange.svc.task;
 
 import dev.difme.exchange.svc.Exchange;
+import io.quarkus.runtime.StartupEvent;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.event.Observes;
 import jakarta.inject.Inject;
 import java.security.GeneralSecurityException;
 import java.util.ArrayList;
@@ -27,7 +29,8 @@ import org.eclipse.microprofile.config.inject.ConfigProperty;
  * asked for is not shown or open to bids here: the customer never agreed to have it read outside. A task an agent may
  * not see is answered like one that does not exist.
  *
- * <p><b>What it cannot do.</b> Award, fund or refund: money moves only on calls from inside.
+ * <p><b>What it may spend.</b> A buyer awards its own task, which moves no money. It funds one only within the budget a
+ * person at the operator granted it ({@link OutsideBudgets}); without one, funding is a call from inside.
  */
 @ApplicationScoped
 public class OutsideDesk {
@@ -58,6 +61,12 @@ public class OutsideDesk {
     /** Jobs one outside agent may have running as a buyer. */
     @ConfigProperty(name = "difme.tasks.outside.max-live", defaultValue = "20") int maxLive;
 
+    /** What each outside agent may spend by itself; empty: nobody. */
+    @ConfigProperty(name = "difme.tasks.outside.budgets") Optional<List<String>> budgetEntries;
+    private OutsideBudgets budgets;
+
+    void start(@Observes StartupEvent e) { budgets = new OutsideBudgets(budgetEntries.orElse(List.of())); }
+
     private static final Map<String, Object> TASK_ID = Map.of("type", "string", "description", "the task's id, a UUIDv7");
     private static final Map<String, Object> MINOR = Map.of("type", "integer", "minimum", 0, "description", "in minor units of the task's currency");
 
@@ -79,8 +88,21 @@ public class OutsideDesk {
         add(new Operation("verifier_info", "What can judge the work", "The kernels the verifier runs, each with its tier and the digest a TaskSpec pins in "
                 + "verification.kernel_digest, and the key tier 2 buyers wrap their holdout key to.", true, Map.of(), List.of(), this::verifier));
         add(new Operation("task_open", "Offer a task", "Hands in a TaskSpec (difme.task.spec.v1) as a compact JWS, alg EdDSA, signed with the key that signs this "
-                + "request; its buyer is " + DOMAIN + "<your agent id>. Repeating it is safe. Awarding and funding are arranged with the platform.", false,
+                + "request; its buyer is " + DOMAIN + "<your agent id>. Repeating it is safe.", false,
                 Map.of("jws", Map.of("type", "string")), List.of("jws"), this::open));
+        add(new Operation("task_award", "Choose the winner", "For your own task, after its window closed: ends the reveals and ranks them by fee and "
+                + "reputation. Answers the provider and its fee. Wait long enough for bidders to reveal.", false,
+                Map.of("task_id", TASK_ID), List.of("task_id"), (a, in) -> {
+                    String id = mine(in, a).view().taskId();
+                    tasks().award(id);
+                    return describe(tasks().entry(id, a.identity()), a);
+                }));
+        add(new Operation("task_fund", "Pay in for your task", "Holds the task's ceiling from you and the bond from the winner, so the work can start. The provider "
+                + "is paid what it bid once an independent verifier affirms the work; the rest comes back. Only within the budget the platform's operator granted "
+                + "you. Name the terms you expect, as task_award answered them: if they differ, nothing is held.", false,
+                Map.of("task_id", TASK_ID, "expected_max_fee_minor", MINOR, "expected_spec_digest", Map.of("type", "string", "pattern", "^[A-Za-z0-9_-]{43}$"),
+                        "provider", Map.of("type", "string")),
+                List.of("task_id", "expected_max_fee_minor", "expected_spec_digest", "provider"), this::fund));
         add(new Operation("bid_commit", "Commit a sealed bid", "While bids are open: base64url SHA-256 of the canonical JSON {bond_minor, fee_minor, salt}. "
                 + "Your latest commitment stands.", false,
                 Map.of("task_id", TASK_ID, "commitment", Map.of("type", "string", "pattern", "^[A-Za-z0-9_-]{43}$")), List.of("task_id", "commitment"), this::commit));
@@ -207,6 +229,27 @@ public class OutsideDesk {
             throw new TaskMarket.Refused(422, "the agent's key cannot be read");
         }
         return describe(tasks().entry(tasks().open(jws).taskId(), a.identity()), a);
+    }
+
+    /** Synchronized: what is left of the budget is read and taken in one step. */
+    private synchronized Map<String, Object> fund(Agent a, Map<String, Object> in) {
+        TaskMarket.Entry e = mine(in, a);
+        String id = e.view().taskId();
+        if (e.view().state() == TaskMarket.State.OPEN) {   // a repeated call takes nothing more
+            Object currency = tasks().spec(id).get("currency");
+            long used = own(a).stream().filter(x -> x.buyer().equals(a.identity()) && currency.equals(tasks().spec(x.view().taskId()).get("currency")))
+                    .mapToLong(x -> OutsideBudgets.used(x.view())).sum();
+            budgets.require(a.id(), e.view().maxFeeMinor(), (String) currency, used, System.currentTimeMillis());
+        }
+        tasks().fund(id, whole(in, "expected_max_fee_minor"), text(in, "expected_spec_digest"), text(in, "provider"));
+        return describe(tasks().entry(id, a.identity()), a);
+    }
+
+    /** The caller's own task as its buyer. */
+    private TaskMarket.Entry mine(Map<String, Object> in, Agent a) {
+        TaskMarket.Entry e = visible(text(in, "task_id"), a);
+        if (!e.buyer().equals(a.identity())) throw new TaskMarket.Refused(403, "only the task's buyer may do this");
+        return e;
     }
 
     private Map<String, Object> commit(Agent a, Map<String, Object> in) {

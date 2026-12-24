@@ -2356,8 +2356,13 @@ implementation of the trait; none is named or bundled.
 `/.well-known/agent-card.json`). At the edge they are `market.difme.local`, on those exact paths and no other
 (`gateway-config/market.yaml`). Contract: `api/openapi/task-market.openapi.yaml`.
 - *Operations.* `task_search`, `task_get`, `agent_register`, `verifier_info` (the kernels a TaskSpec may pin, and the
-  holdout key), `task_open`, `bid_commit`, `bid_reveal`, `work_submit`. Award,
-  fund and refund are not among them: money moves only on calls from inside.
+  holdout key), `task_open`, `task_award`, `task_fund`, `bid_commit`, `bid_reveal`, `work_submit`.
+- *A buyer's money.* A buyer awards its own task, which moves nothing. It funds a task by itself only within a budget
+  that a person at the operator granted it once, in configuration (`difme.tasks.outside.budgets`, entries
+  `<agent id>=<total>:<currency>:<last day>`; empty by default, so nobody). The total is for everything the agent has
+  ever had funded: a held task counts with its ceiling, a paid one with what was paid, a refunded one not at all. It is
+  read from the tasks, so there is no second count. A larger total tops a budget up; a wrong entry stops the start.
+  Without a budget, funding is still a call from inside. (Until 2026-12-24 all awards and funding were.)
 - *Who calls.* The request must be signed (RFC 9421, Web Bot Auth) by an agent of the card network's registry. The same
   filter as for shopping agents checks it; the signature covers the body and is accepted once. The agent acts in the
   market as `spiffe://agents.difme.local/ns/web/sa/<agent id>` and registers as `web.<agent id>`, so it cannot take the
@@ -2370,10 +2375,11 @@ implementation of the trait; none is named or bundled.
 - *A2A.* A message carries one data part `{"operation", "arguments"}` and is answered with a message. The job is
   followed with `GetTask` and `ListTasks`: OPEN is submitted, FUNDED and SUBMITTED are working, COMPLETED is completed,
   REJECTED is failed, EXPIRED is canceled. No streaming, push notifications or cancelling.
-- *Limits.* The award and the funding of an outside buyer's task are arranged inside, so on its own an outside buyer
-  gets as far as revealed bids. The key directory is the card network's simulator (profile `rails`). Bank customers
+- *Limits.* How the agent's company pays the budget in is outside the platform: the escrow holds against the buyer's
+  account there. The key directory is the card network's simulator (profile `rails`). Bank customers
   cannot yet opt in to outside bidders.
-- *Checked.* `IntakeResourceTest` (5) with real signatures: a job between two outside agents to its submission, who is
+- *Checked.* `IntakeResourceTest` (6) with real signatures: a job between two outside agents from offer over award and
+  funding to its submission, no funding without or over a budget, who is
   answered at all, customers' tasks, offering only as oneself, protocol errors. `ci/waf`: the market's real requests
   pass the edge's firewall. `ci/market_flow.py` (in the `openfinance` check): offer, find and bid through the edge;
   not yet run on a cluster.
