@@ -419,6 +419,11 @@ Source documents: DIFME PRD/FRD v1.0 and DiscountAI E2E Architecture v4.1. The f
     `difme.exchange.cluster.lost-after-ms` (60 s, as for auctions) now ends as `LOST`: an intent is no match and the buyer
     may ask again; a cancel follows it in case it arrives late.
 
+- **Resting bids are checked before the window opens (2026-12-24).** The first purchase after a restart of exchange-svc got
+  no bids: a new process needs longer than 50 ms for its first rules, so the partners' bids reached the engine after the
+  close (cluster run 13, twice in three). Their eligibility is now decided first and only the publishing spends the
+  window. A partner on FIX still gets the whole window.
+
 ## ADR-019 — Temporal persists on the shared platform Postgres (owner-approved 2026-11-18)
 - **Why:** Temporal's visibility schema creates multi-column GIN indexes. YugabyteDB's `ybgin` doesn't support them (found live), and Temporal doesn't officially support YugabyteDB.
 - **Change:** the PostgreSQL 17 instance that already hosts FerretDB, Fluxnova and Keycloak moves into the core profile as the **shared platform Postgres**. It now also hosts Temporal's default and visibility stores, under a `temporal` role without CREATEDB.

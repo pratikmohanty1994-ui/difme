@@ -261,10 +261,13 @@ public class ExchangeResource {
             return Response.accepted(Map.of("auctionId", order, "orderId", order, "tif", bookTif, "maxYieldMinor", maxYield,
                     "state", o == null ? "PENDING" : o.state(), "findings", findings, "riskSource", evidence.get("riskSource"))).build();
         }
-        long auction = exchange.open(packId, maxYield, new Exchange.Terms(in.listMinor(), in.discountBps(), in.feeMinor()), evidence, facts);
+        int[] standing = {0};
+        long auction = exchange.open(packId, maxYield, new Exchange.Terms(in.listMinor(), in.discountBps(), in.feeMinor()), evidence, facts, id -> {
+            List<BidAdmission.Ready> bids = standingBids(id);
+            return () -> { for (BidAdmission.Ready b : bids) if (b.publish().accepted()) standing[0]++; };
+        });
         if (auction < 0) return Response.status(503).entity(Map.of("error", "exchange busy, retry")).build();
-        int standing = standingBids(auction);
-        return Response.accepted(Map.of("auctionId", auction, "maxYieldMinor", maxYield, "findings", findings, "standingBids", standing,
+        return Response.accepted(Map.of("auctionId", auction, "maxYieldMinor", maxYield, "findings", findings, "standingBids", standing[0],
                 "riskSource", evidence.get("riskSource"))).build();
     }
 
@@ -275,12 +278,13 @@ public class ExchangeResource {
      * records as an external bid; ineligible mandates simply don't bid. Remote partners bid over FIX (ADR-032); there is no REST bid path, since nothing inside the window is HTTP.
      * A partner logged on over FIX (ADR-032) prices each auction itself from the QuoteRequest it gets, so its mandates
      * are not bid here while its session is up.
+     * The checks run before the window opens; the caller publishes what is returned inside it.
      */
-    int standingBids(long auctionId) {
+    private List<BidAdmission.Ready> standingBids(long auctionId) {
         Exchange.Context ctx = exchange.context(auctionId);
         String packId = exchange.packOf(auctionId);
-        if (ctx == null || packId == null) return 0;
-        int placed = 0;
+        if (ctx == null || packId == null) return List.of();
+        List<BidAdmission.Ready> ready = new java.util.ArrayList<>();
         for (long mandateId : exchange.standingMandates(packId)) {
             Exchange.MandateState ms = exchange.mandate(mandateId);
             if (ms == null) continue;
@@ -290,9 +294,10 @@ public class ExchangeResource {
             Partner p = new Partner("A", ms.ageDays(), exchange.depositLeft(mandateId), ms.budgetLeftMinor().get(), true, true,
                     ms.terms().maxPerOrderMinor(), ms.terms().validityDays(), mandateId);
             // Co-located with the exchange: no network hop, so latency is reported as zero.
-            if (admission.admit(auctionId, new Bid(ms.nodeRef(), ask, 0, 0, p)).accepted()) placed++;
+            BidAdmission.Ready r = admission.ready(auctionId, new Bid(ms.nodeRef(), ask, 0, 0, p));
+            if (r != null) ready.add(r);
         }
-        return placed;
+        return ready;
     }
 
     /** What a buying partner sees about one mandate: what is left, what it won and earned, and its tier. */

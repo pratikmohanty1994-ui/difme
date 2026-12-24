@@ -49,12 +49,41 @@ public class BidAdmission {
     public Outcome admit(long auctionId, Bid b) {
         long t0 = System.nanoTime();
         try {
-            return check(auctionId, b);
+            Outcome refusal = check(auctionId, b);
+            return refusal != null ? refusal : publish(auctionId, b);
         } finally {
             timer.record(System.nanoTime() - t0, java.util.concurrent.TimeUnit.NANOSECONDS);
         }
     }
 
+    /** A checked bid, ready to go to the engine. */
+    public interface Ready {
+        Outcome publish();
+    }
+
+    /**
+     * Checks a resting bid before its auction's window opens, so that only the publish spends the window: the first rules
+     * a fresh process evaluates take longer than the 50 ms there are. Null when the bid is refused.
+     */
+    public Ready ready(long auctionId, Bid b) {
+        long t0 = System.nanoTime();
+        boolean refused = check(auctionId, b) != null;
+        long checked = System.nanoTime() - t0;
+        if (refused) {
+            timer.record(checked, java.util.concurrent.TimeUnit.NANOSECONDS);
+            return null;
+        }
+        return () -> {
+            long t1 = System.nanoTime();
+            try {
+                return publish(auctionId, b);
+            } finally {
+                timer.record(checked + System.nanoTime() - t1, java.util.concurrent.TimeUnit.NANOSECONDS);
+            }
+        };
+    }
+
+    /** The refusal, or null for a bid that may go to the engine. */
     private Outcome check(long auctionId, Bid b) {
         if (b == null) return Outcome.of(400, Map.of("error", "a bid body is required"));
         if (!exchange.isOpen(auctionId)) return Outcome.of(409, Map.of("error", "auction not open"));
@@ -104,6 +133,10 @@ public class BidAdmission {
             }
         }
         if (b.partner() != null && b.partner().mandateId() != null) exchange.bindBidMandate(auctionId, b.nodeRef(), b.partner().mandateId());
+        return null;
+    }
+
+    private Outcome publish(long auctionId, Bid b) {
         double rep = exchange.reputationOf(exchange.packOf(auctionId), b.nodeRef(), b.reputation());   // FR-16: tracked once known
         if (!exchange.bid(auctionId, b.nodeRef(), b.askMinor(), rep, b.latencyMicros())) {
             return Outcome.of(503, Map.of("error", "exchange busy, retry"));

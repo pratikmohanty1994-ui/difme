@@ -1015,6 +1015,12 @@ public class Exchange {
     }
 
     public long open(String pack, long maxAcceptableMinor, Terms t, Map<String, Object> intentEvidence, Map<String, Object> facts) {
+        return open(pack, maxAcceptableMinor, t, intentEvidence, facts, id -> () -> {});
+    }
+
+    /** {@code resting}: given the auction's id, checks the resting bids before the window opens and returns what publishes them in it. */
+    public long open(String pack, long maxAcceptableMinor, Terms t, Map<String, Object> intentEvidence, Map<String, Object> facts,
+                     java.util.function.LongFunction<Runnable> resting) {
         long id = ids.incrementAndGet();
         VerticalPack p = packs.get(pack);
         EvidenceChain chain = new EvidenceChain("auction-" + id, EvidenceChain.Kind.B);
@@ -1028,6 +1034,13 @@ public class Exchange {
         contexts.put(id, new Context(cardPrice, maxAcceptableMinor, facts));
         openAuctions.put(id, pack);
         terms.put(id, t);
+        Runnable restingBids;
+        try {
+            restingBids = resting.apply(id);
+        } catch (RuntimeException e) {
+            LOG.warnf(e, "auction %d opens without the resting bids", id);
+            restingBids = () -> {};
+        }
         long window = windowOverrideMs > 0 ? windowOverrideMs * 1_000_000L : settings(pack).windowMs() * 1_000_000L;
         long closesAt = System.currentTimeMillis() + window / 1_000_000L;
         if (lostOpens != null) lostOpens.track(id, closesAt);   // before the open: its close may come back at once
@@ -1038,6 +1051,7 @@ public class Exchange {
             contexts.remove(id);
             return -1;
         }
+        restingBids.run();
         Context opened = contexts.get(id);
         for (AuctionListener l : listeners) {
             try {
