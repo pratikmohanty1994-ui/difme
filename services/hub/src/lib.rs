@@ -160,8 +160,8 @@ pub struct QuicServer {
     pub cert_der: Vec<u8>,
 }
 
-/// Binds the QUIC endpoint. Without a certificate pair a self-signed one is generated (dev and tests); production
-/// mounts the SPIFFE X.509 SVID instead.
+/// Binds the QUIC endpoint. Without a certificate pair a self-signed one is generated (dev and tests); a cluster mounts
+/// one from its own CA, which the phones trust (HUB_TLS_CERT, HUB_TLS_KEY).
 pub fn bind_quic(addr: SocketAddr, cert_and_key: Option<(Vec<u8>, Vec<u8>)>) -> Result<QuicServer, Box<dyn std::error::Error + Send + Sync>> {
     let (cert_der, key_der) = match cert_and_key {
         Some(pair) => pair,
@@ -211,6 +211,35 @@ pub fn bind_quic_identity(
     key: rustls::pki_types::PrivateKeyDer<'static>,
 ) -> Result<QuicServer, Box<dyn std::error::Error + Send + Sync>> {
     let cert_der = chain.first().ok_or("empty certificate chain")?.to_vec();
+    Ok(QuicServer { endpoint: quinn::Endpoint::server(server_config(chain, key)?, addr)?, cert_der })
+}
+
+/// Reads the PEM pair again every `period` and serves new connections with it once it changed (cert-manager renews the
+/// Secret in place). A pair that can't be read, as in the middle of an update, leaves the current one in use.
+pub async fn follow_pem_identity(endpoint: quinn::Endpoint, cert_path: String, key_path: String, period: std::time::Duration) {
+    let read = || (std::fs::read(&cert_path).ok(), std::fs::read(&key_path).ok());
+    let mut current = read();
+    loop {
+        tokio::time::sleep(period).await;
+        let found = read();
+        if found == current {
+            continue;
+        }
+        match load_pem_identity(&cert_path, &key_path).and_then(|(chain, key)| server_config(chain, key)) {
+            Ok(config) => {
+                endpoint.set_server_config(Some(config));
+                current = found;
+                eprintln!("quinn-hub: renewed certificate in use");
+            }
+            Err(e) => eprintln!("quinn-hub: changed certificate not used: {e}"),
+        }
+    }
+}
+
+fn server_config(
+    chain: Vec<rustls::pki_types::CertificateDer<'static>>,
+    key: rustls::pki_types::PrivateKeyDer<'static>,
+) -> Result<quinn::ServerConfig, Box<dyn std::error::Error + Send + Sync>> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let mut tls = rustls::ServerConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])?
@@ -224,7 +253,7 @@ pub fn bind_quic_identity(
         .max_concurrent_uni_streams(16u32.into())           // telemetry streams
         .keep_alive_interval(Some(std::time::Duration::from_secs(15)));
     server.transport_config(Arc::new(transport));
-    Ok(QuicServer { endpoint: quinn::Endpoint::server(server, addr)?, cert_der })
+    Ok(server)
 }
 
 /// Accepts connections until the endpoint closes.

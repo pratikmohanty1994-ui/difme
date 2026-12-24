@@ -454,6 +454,7 @@ if [ "$rc" -eq 0 ] && [ "$P" = hub ] && kubectl -n quinn-hub get statefulset qui
   echo "  hub: /healthz -> $(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:18330/healthz)"
   curl -s --max-time 5 http://127.0.0.1:18330/metrics | grep -E '^difme_hub_(sessions_(active|opened_total|refused_total)|plugin_refusals_total) ' | sed 's/^/  hub: /'
   kill $hpf 2>/dev/null
+  echo "  hub: certificate: $(kubectl -n quinn-hub get secret quinn-hub-tls -o jsonpath='{.data.tls\.crt}' 2>/dev/null | base64 -d | openssl x509 -noout -subject -issuer -enddate 2>/dev/null | tr '\n' ' ')"
   pl=$(kubectl -n quinn-hub logs statefulset/quinn-hub --tail=500 2>/dev/null | grep -c "hub: plug-in ")
   echo "  hub: WASI plug-ins loaded: $pl ($([ -n "$(kubectl -n quinn-hub get statefulset quinn-hub -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="HUB_PLUGINS")].value}' 2>/dev/null)" ] && echo "HUB_PLUGINS set" || echo "HUB_PLUGINS not set"))"
 fi

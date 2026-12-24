@@ -203,3 +203,37 @@ async fn sessions_endpoint_lists_devices() {
     s.read_to_string(&mut body).await.unwrap();
     assert!(body.contains(r#""payments":1"#) && body.contains(r#""remote":"127.0.0.1:"#), "{body}");
 }
+
+/// cert-manager renews the certificate in place: new connections get the new one, and the hub keeps running.
+#[tokio::test]
+async fn a_renewed_certificate_is_served_without_a_restart() {
+    let dir = std::env::temp_dir().join(format!("hub-tls-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (cert, key) = (dir.join("tls.crt"), dir.join("tls.key"));
+    let issue = || {
+        let ck = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        std::fs::write(&key, ck.signing_key.serialize_pem()).unwrap();
+        std::fs::write(&cert, ck.cert.pem()).unwrap();
+        ck.cert.der().to_vec()
+    };
+    let path = |p: &std::path::Path| p.to_str().unwrap().to_string();
+    let first = issue();
+    let (chain, k) = difme_quinn_hub::load_pem_identity(&path(&cert), &path(&key)).unwrap();
+    let server = difme_quinn_hub::bind_quic_identity("127.0.0.1:0".parse().unwrap(), chain, k).unwrap();
+    let addr = server.endpoint.local_addr().unwrap();
+    let state = difme_quinn_hub::State::new(&dead_core().await).unwrap();
+    tokio::spawn(difme_quinn_hub::follow_pem_identity(server.endpoint.clone(), path(&cert), path(&key), Duration::from_millis(20)));
+    tokio::spawn(difme_quinn_hub::serve_quic(server.endpoint, state));
+    let trusts = |der: Vec<u8>| async move { client(&der).connect(addr, "localhost").unwrap().await.is_ok() };
+    assert!(trusts(first.clone()).await);
+
+    std::fs::write(&cert, "half written").unwrap();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(trusts(first.clone()).await, "an unreadable pair changes nothing");
+
+    let second = issue();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert!(trusts(second).await);
+    assert!(!trusts(first).await, "the old certificate is gone");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

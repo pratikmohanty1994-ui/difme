@@ -48,7 +48,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let quic = match (std::env::var("HUB_TLS_CERT"), std::env::var("HUB_TLS_KEY"), std::env::var("HUB_TLS_CERT_DER"), std::env::var("HUB_TLS_KEY_DER")) {
         (Ok(c), Ok(k), _, _) => {
             let (chain, key) = difme_quinn_hub::load_pem_identity(&c, &k)?;
-            difme_quinn_hub::bind_quic_identity(quic_addr, chain, key)?
+            let server = difme_quinn_hub::bind_quic_identity(quic_addr, chain, key)?;
+            tokio::spawn(difme_quinn_hub::follow_pem_identity(server.endpoint.clone(), c, k, Duration::from_secs(60)));
+            server
         }
         (_, _, Ok(c), Ok(k)) => difme_quinn_hub::bind_quic(quic_addr, Some((std::fs::read(c)?, std::fs::read(k)?)))?,
         _ => difme_quinn_hub::bind_quic(quic_addr, None)?,

@@ -12,25 +12,28 @@ spec:
       annotations: { profiles.grafana.com/cpu.scrape: "true", profiles.grafana.com/cpu.port: "9100" }
     spec:
       serviceAccountName: quinn-hub
+      securityContext: { runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, fsGroup: 65532, seccompProfile: { type: RuntimeDefault } }
       containers:
         - name: hub
           image: ghcr.io/pratikmohanty1994-ui/difme-quinn-hub:0.1.0
           ports: [{ name: quic, containerPort: 4443, protocol: UDP }, { name: sse, containerPort: 8443 }, { name: metrics, containerPort: 9100 }]
           env:
             - { name: HUB_GRPC_CORE, value: "http://quarkus-cmd-svc.core-platform.svc:9000" }
-            - { name: HUB_KAFKA_BROKERS, value: "difme-kafka-bootstrap.streaming.svc:9092" }
-            - { name: HUB_VALKEY_URL, value: "redis://valkey.cache-tier.svc:6379/1" }
+            - { name: HUB_TLS_CERT, value: /tls/tls.crt }   # from the platform's CA, which the phones trust; read again when renewed
+            - { name: HUB_TLS_KEY, value: /tls/tls.key }
             - { name: HUB_ATTESTATION_URL, value: "http://attestation-verifier.security.svc:8443" }   # h2c; mTLS from the mesh
-            - { name: SPIFFE_ENDPOINT_SOCKET, value: "unix:///spiffe-workload-api/spire-agent.sock" }
-            - { name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://alloy.observability.svc:4317" }
             - { name: HUB_TELEMETRY_OTLP_URL, value: "http://alloy.observability.svc:4318/v1/logs" }   # device telemetry relay → Loki
-            - { name: PYROSCOPE_URL, value: "http://pyroscope.observability.svc:4040" }
             - { name: HUB_WORKER_THREADS, value: "2" }   # process-level memory: 2 runtime workers, not one per node CPU
           readinessProbe: { httpGet: { path: /healthz, port: 9100 }, periodSeconds: 10 }
-          volumeMounts: [{ name: spiffe, mountPath: /spiffe-workload-api, readOnly: true }]
+          volumeMounts: [{ name: tls, mountPath: /tls, readOnly: true }]
           # Measured 2026-11-20: ~6 MiB RSS and 3 threads idle (release build); the limit leaves room for load.
           resources: { requests: { cpu: 50m, memory: 24Mi }, limits: { memory: 96Mi } }
-      volumes: [{ name: spiffe, csi: { driver: csi.spiffe.io, readOnly: true } }]
+      volumes: [{ name: tls, secret: { secretName: quinn-hub-tls, defaultMode: 0440 } }]
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata: { name: quinn-hub }
+spec: { secretName: quinn-hub-tls, commonName: hub.difme.local, dnsNames: [hub.difme.local, quinn-hub.quinn-hub.svc], privateKey: { algorithm: ECDSA, size: 256, encoding: PKCS8 }, issuerRef: { name: difme-ca, kind: ClusterIssuer } }
 ---
 apiVersion: v1
 kind: ServiceAccount
