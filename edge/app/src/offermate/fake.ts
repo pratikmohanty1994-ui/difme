@@ -15,6 +15,7 @@ import { decide } from "./rules";
 import { DAY_MS, istDay, nextIstDay } from "./dates";
 import { parseLink } from "./links";
 import { kindOf, pageKey } from "./live";
+import { LIMITS } from "./limits";
 import { STORES, storeName } from "./stores";
 import type { Auth, OfferMateApi } from "./api";
 
@@ -154,15 +155,15 @@ interface PartnerMandate extends Mandate {
   asked?: { purchase: PartnerPurchase; yieldMinor: number; to: NonNullable<PartnerPurchase["address"]>; done?: boolean };
 }
 
-/** A sample digest (not cryptographic: the sample's chain says so). */
+/** A sample digest as long as a real one (not cryptographic: the sample's chain says so). */
 function digest(text: string): string {
   let out = "";
-  for (let seed = 0; seed < 4; seed++) {
+  for (let seed = 0; seed < 6; seed++) {
     let h = 0x811c9dc5 ^ seed;
     for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
     out += (h >>> 0).toString(16).padStart(8, "0");
   }
-  return out;
+  return out.slice(0, 43);
 }
 
 export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
@@ -189,7 +190,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
   const notices: Notice[] = [];
   const kycRequests = new Set<string>();
   const partner: Omit<Partner, "mandates" | "notice"> & { mandates: PartnerMandate[] } = {
-    kyc: { verified: false, claims: [] }, tier: "COLD_START", reputation: null, verifiedDeliveries: 0, mandates: [], activity: [],
+    kyc: { verified: false, claims: [] }, tier: "COLD_START", verifiedDeliveries: 0, mandates: [], activity: [],
   };
   let auctionSeq = 7000;
 
@@ -242,7 +243,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       return { product: { name: title, store: l.store, kind: opts.live ? kindOf(title).kind : "other", listMinor: a.listMinor, ...(a.deliveryMinor !== undefined && { deliveryMinor: a.deliveryMinor }), url: opts.live ? pageKey(l.url) : l.url, ...(!opts.live && { example: true }) }, category: opts.live ? kindOf(title).category : "Other" };
     }
     const text = a.text.trim();
-    if (text.length < 2 || text.length > 200) throw new ApiError(422, "Tell your agent what you'd like to buy.");
+    if (text.length < 2 || text.length > 300) throw new ApiError(422, "Tell your agent what you'd like to buy.");
     for (const [re, name] of OTHER_PACKS) if (re.test(text)) return { other: name };
     const words = text.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3);
     let best: Product | null = null;
@@ -453,7 +454,10 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       return;
     }
     const routes: Route[] = [];
-    const mine = cards.filter((c) => offers.some((o) => o.bank === c.bank));
+    // the agent pays itself only at a store that takes it, for a product the store's checkout knows (the service's rule)
+    const st = STORES.find((s) => s.id === p.store);
+    const listed = catalog().products.some((x) => x.store === p.store && x.name === p.name);
+    const mine = listed && (st?.ucp || st?.agentPays) ? cards.filter((c) => offers.some((o) => o.bank === c.bank)) : [];
     for (const c of mine) {
       const o = bestOffer(offers.filter((x) => x.bank === c.bank), p.listMinor)!;
       const d = discount(o, p.listMinor);
@@ -723,7 +727,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     async ask(a) {
       need();
       const maxPay = "link" in a ? undefined : a.maxPayMinor;
-      if (maxPay !== undefined && (!Number.isSafeInteger(maxPay) || maxPay < 100 || maxPay > r(10_00_000))) throw new ApiError(422, "Wait for a price between ₹1 and ₹10,00,000.");
+      if (maxPay !== undefined && (!Number.isSafeInteger(maxPay) || maxPay < LIMITS.waitMin || maxPay > LIMITS.priceMax)) throw new ApiError(422, "Wait for a price between ₹1 and ₹10,00,000.");
       const u = understand(a);
       const askText = "text" in a ? a.text.trim() : "product" in u ? `Buy the ${u.product.name}` : "Buy this";
       const run: Run = { id: id("run"), ask: askText, state: "THINKING", steps: [], routes: [] };
@@ -830,12 +834,13 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     },
     async draftAllowance(a) {
       need();
+      if (activeAllowance()) throw new ApiError(409, "You already have a budget. Turn it off first to set a new one.");
       const problems: string[] = [];
       if (!a.holder || typeof a.holder.iss !== "string" || !a.holder.jwk) problems.push("This phone's key is missing");
-      if (!Number.isSafeInteger(a.perOrderMaxMinor) || a.perOrderMaxMinor < r(500)) problems.push("Per order: at least ₹500");
+      if (!Number.isSafeInteger(a.perOrderMaxMinor) || a.perOrderMaxMinor < LIMITS.allowance.perOrderMin) problems.push("Per order: at least ₹500");
       if (!Number.isSafeInteger(a.monthlyMaxMinor) || a.monthlyMaxMinor < a.perOrderMaxMinor) problems.push("Per month: at least the per-order amount");
-      if (a.monthlyMaxMinor > r(5_00_000)) problems.push("Per month: at most ₹5,00,000");
-      if (!Number.isInteger(a.validDays) || a.validDays < 1 || a.validDays > 365) problems.push("Valid for 1 to 365 days");
+      if (a.monthlyMaxMinor > LIMITS.allowance.max) problems.push("Per month: at most ₹5,00,000");
+      if (!Number.isInteger(a.validDays) || a.validDays < 1 || a.validDays > LIMITS.allowance.daysMax) problems.push("Valid for 1 to 365 days");
       const b = a.budget;
       if (b) {
         if (!Number.isSafeInteger(b.minSaveMinor) || b.minSaveMinor < 0 || b.minSaveMinor >= a.perOrderMaxMinor) problems.push("Least saving: less than the per-order amount");
@@ -977,8 +982,9 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       if (a.line.trim().length < 6) problems.push("House, street and area");
       if (a.city.trim().length < 2) problems.push("City");
       if (!/^[1-9]\d{5}$/.test(a.pincode)) problems.push("6-digit PIN code");
-      if (!/^[6-9]\d{9}$/.test(a.phone.replace(/\D/g, "").slice(-10))) problems.push("10-digit mobile number");
+      if (!/^[6-9]\d{9}$/.test(a.phone)) problems.push("10-digit mobile number");
       if (problems.length) throw new ApiError(422, "Please check: " + problems.join(", ") + ".", problems);
+      if (addresses.length >= LIMITS.addresses) throw new ApiError(409, `You can keep up to ${LIMITS.addresses} addresses. Remove one first.`);
       const addr: Address = { ...a, name: a.name.trim(), line: a.line.trim(), city: a.city.trim(), id: id("a"), isDefault: addresses.length === 0 };
       addresses.push(addr);
       return copy(addr);
@@ -1039,10 +1045,10 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       const card = cards.find((c) => c.ref === m.cardRef);
       const problems: string[] = [];
       if (!card) problems.push("A card you've added");
-      if (!Number.isSafeInteger(m.limitMinor) || m.limitMinor < r(1000) || m.limitMinor > r(10_00_000)) problems.push("Budget: ₹1,000 to ₹10,00,000");
-      if (!Number.isSafeInteger(m.maxPerOrderMinor) || m.maxPerOrderMinor < r(500) || m.maxPerOrderMinor > Math.min(m.limitMinor, r(25_000))) problems.push("Per order: ₹500 up to the budget and ₹25,000");
-      if (!(m.minYieldPct >= 2 && m.minYieldPct <= 20)) problems.push("Least earning: 2% to 20%");
-      if (!Number.isInteger(m.validityDays) || m.validityDays < 1 || m.validityDays > 7) problems.push("Valid for 1 to 7 days");
+      if (!Number.isSafeInteger(m.limitMinor) || m.limitMinor < LIMITS.mandate.budgetMin || m.limitMinor > LIMITS.mandate.budgetMax) problems.push("Budget: ₹1,000 to ₹2,00,000");
+      if (!Number.isSafeInteger(m.maxPerOrderMinor) || m.maxPerOrderMinor < LIMITS.mandate.perOrderMin || m.maxPerOrderMinor > Math.min(m.limitMinor, LIMITS.mandate.perOrderMax)) problems.push("Per order: ₹100 up to the budget and ₹25,000");
+      if (!(m.minYieldPct >= LIMITS.mandate.yieldMin && m.minYieldPct <= LIMITS.mandate.yieldMax)) problems.push("Least earning: 2% to 50%");
+      if (!Number.isInteger(m.validityDays) || m.validityDays < 1 || m.validityDays > LIMITS.mandate.daysMax) problems.push("Valid for 1 to 7 days");
       if (m.noticeVersion !== PARTNER_NOTICE.version) problems.push("The notice on buying for others, read and accepted");
       if (partner.mandates.some((x) => x.status !== "REVOKED")) throw new ApiError(409, "You already have a card budget running. End it first.");
       if (m.customRules) {

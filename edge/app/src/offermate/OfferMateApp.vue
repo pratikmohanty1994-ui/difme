@@ -10,6 +10,7 @@ import { defaultDevice, type Device } from "./device";
 import { useLayer } from "./layers";
 import { bestWay } from "./best";
 import { looksLikeLink, parseLink } from "./links";
+import { learnStores } from "./stores";
 import { kindOf, live, pageKey, track, type PageSeen } from "./live";
 import { pageOffers } from "./offers";
 import { rupees } from "./money";
@@ -130,7 +131,7 @@ async function enter() {
     phase.value = "welcome";
     return;
   }
-  catalog.value ??= await api.catalog().catch(() => null);
+  if (!catalog.value) await loadCatalog();
   allowance.value = await api.allowance().catch(() => null);
   phase.value = profile.value.name ? "app" : "onboard";
   void loadNotices();
@@ -176,7 +177,10 @@ function onboarded() {
 }
 const banks = ref<string[]>([]);
 async function loadCatalog() {
-  catalog.value = await api.catalog().catch(() => catalog.value);
+  const c = await api.catalog().catch(() => null);
+  if (!c) return;
+  learnStores(c.stores);
+  catalog.value = c;
 }
 // new offers, a price just seen or the instalment choice change what everything costs
 watch(() => [live.feed, live.tracked, live.emi], () => { if (catalog.value) void loadCatalog(); });

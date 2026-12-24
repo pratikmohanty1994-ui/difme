@@ -32,6 +32,7 @@ const products = computed(() => (app.catalog.value?.products ?? []).filter((p) =
     <header class="om-row mt-8"><StoreMark :store="store.id" size="lg" /><div><h1 class="om-h1 u-f26 m-0">{{ store.name }}</h1><span class="om-small om-muted">Deals your agents can get</span></div></header>
     <button class="om-btn mt-16" type="button" :disabled="busy" @click="run(() => visit(app, { store: store!.id }))"><ShoppingBag :size="18" />Shop on {{ store.name }}</button>
     <p class="om-hint mt-8 mb-0">Open a product there and your agents show what they can save. They read the product, its price and the offers on its page, never sign-in or payment pages.</p>
+    <p v-if="store.ucp || store.agentPays" class="om-hint mt-8 mb-0">Your agent can also buy here with your own card, after you approve.</p>
     <p v-if="error" class="om-error mt-12" role="alert">{{ error }}</p>
 
     <section v-if="coupons.length || offers.length" class="om-section">

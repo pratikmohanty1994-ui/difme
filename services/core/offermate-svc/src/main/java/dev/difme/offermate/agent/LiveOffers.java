@@ -23,7 +23,7 @@ import java.util.function.LongSupplier;
 public final class LiveOffers {
     static final long FRESH_MS = 3 * 86_400_000L;
     private static final int MAX = 500;
-    private static final List<String> CONDITIONS = List.of("needs", "emi", "only", "except");
+    private static final List<String> CONDITIONS = List.of("needs", "emi", "only", "except", "code");   // a code nobody would enter at the store
 
     private final LongSupplier clock;
     private volatile List<Offer> offers = List.of();

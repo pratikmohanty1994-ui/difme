@@ -16,6 +16,10 @@ export interface Store {
   hosts: string[];
   /** The store's UCP endpoint: the agent can buy there with the shopper's own card. */
   ucp?: string;
+  /** No agent protocol, but the agent can pay on the store's card form with the shopper's own card. */
+  agentPays?: boolean;
+  /** Only its cardholder can pay there: a buying partner buys on their own phone. */
+  phoneCheckout?: boolean;
   /** The store may pay OfferMate for sales it sends (ADR-046); shown to the shopper, never used to rank. */
   earns?: boolean;
 }
@@ -103,6 +107,8 @@ export interface Catalog {
   offers: Offer[];
   products: Product[];
   coupons?: Coupon[];
+  /** Which bank issues the cards of a BIN: the service matches offers to enrolled cards with it. */
+  issuers?: { bin: string; bank: string }[];
   /** The shopper would pay in card instalments, so offers that need it count. */
   emi?: boolean;
   sample: boolean;
@@ -206,7 +212,7 @@ export interface Run {
 
 /** A confirmation the device signed (ADR-034 §5): the key is in the device's TEE; agents cannot make one. */
 export interface SurfaceProof {
-  action: string;
+  action: "approve" | "register" | "revoke";
   subject: string;
   eventJws: string;
   deviceEat: string;
@@ -381,7 +387,8 @@ export type AddressIn = Omit<Address, "id" | "isDefault">;
 
 export interface Profile {
   name: string;
-  phoneMasked: string;
+  /** Null when the sign-in carries no phone number. */
+  phoneMasked: string | null;
   /** A development cluster: delivery can be simulated there (the store and carrier are simulators). */
   devCluster: boolean;
 }
@@ -481,11 +488,11 @@ export interface PartnerNotice {
 /** The partner's standing at the exchange and what their agent has done. */
 export interface Partner {
   /** Verified by presenting a KYC credential from the wallet (OpenID4VP): adult, a masked UID digest; no Aadhaar. */
-  kyc: { verified: boolean; claims: string[] };
+  kyc: { verified: boolean; claims: ("AgeAbove18" | "MaskedUID")[] };
   nodeRef?: number;
-  tier: "COLD_START" | "ESTABLISHED";
+  tier: "COLD_START" | "ESTABLISHED" | "ENTERPRISE";
   /** Absent until the partner has verified deliveries. */
-  reputation?: number | null;
+  reputation?: number;
   verifiedDeliveries: number;
   mandates: Mandate[];
   activity: { atMs: number; text: string; yieldMinor?: number }[];

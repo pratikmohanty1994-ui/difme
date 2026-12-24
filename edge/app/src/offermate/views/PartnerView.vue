@@ -143,7 +143,7 @@ const STATUS: Record<Mandate["status"], [string, string]> = {
     <!-- command center -->
     <template v-else>
       <div class="om-hero">
-        <div class="om-row between"><span class="label">Earned so far</span><span class="om-pill">{{ partner.tier === "ESTABLISHED" ? "Established" : "New partner" }}</span></div>
+        <div class="om-row between"><span class="label">Earned so far</span><span class="om-pill">{{ partner.tier === "COLD_START" ? "New partner" : partner.tier === "ENTERPRISE" ? "Enterprise" : "Established" }}</span></div>
         <div class="big">{{ rupees(totals.yield) }}</div>
         <div class="om-grid3 mt-14">
           <div class="om-stat"><span class="v">{{ totals.awards }}</span><span class="k">orders won</span></div>

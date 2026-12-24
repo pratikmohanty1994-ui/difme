@@ -8,6 +8,7 @@ import { CreditCard, Fingerprint, Plus, ShieldCheck } from "@lucide/vue";
 import { startCardEnrolment, useAction, useApp } from "../context";
 import type { Address, CardRef } from "../model";
 import { parseRupees, rupees } from "../money";
+import { LIMITS } from "../limits";
 import Sheet from "../ui/Sheet.vue";
 import AddressForm from "../ui/AddressForm.vue";
 
@@ -62,7 +63,9 @@ const minSaveMinor = computed(() => (minSave.value.trim() === "0" ? 0 : parseRup
 const budget = computed(() => current.value?.budget ?? null);
 const payCard = computed(() => cards.value?.find((c) => c.ref === budget.value?.cardRef));
 const sendTo = computed(() => addresses.value?.find((a) => a.id === budget.value?.addressId));
-const ok = computed(() => !!perOrderMinor.value && !!perMonthMinor.value && perMonthMinor.value >= perOrderMinor.value
+const L = LIMITS.allowance;
+// checked before the budget in force is ended, so a new one is never refused after that
+const ok = computed(() => !!perOrderMinor.value && !!perMonthMinor.value && perOrderMinor.value >= L.perOrderMin && perMonthMinor.value >= perOrderMinor.value && perMonthMinor.value <= L.max
   && minSaveMinor.value !== null && minSaveMinor.value < perOrderMinor.value && !!addressId.value && !!cardRef.value && app.device.kind !== "none");
 const spentShare = computed(() => (current.value ? { width: `${Math.min(100, Math.round((current.value.spentMinor / current.value.monthlyMaxMinor) * 100))}%` } : {}));
 
@@ -141,6 +144,9 @@ async function revoke() {
           <input id="om-al-month" v-model="perMonth" class="om-input" inputmode="decimal" autocomplete="off" />
         </div>
       </div>
+      <p v-if="perOrderMinor && perOrderMinor < L.perOrderMin" class="om-error" role="alert">One order: at least {{ rupees(L.perOrderMin) }}.</p>
+      <p v-else-if="perOrderMinor && perMonthMinor && perMonthMinor < perOrderMinor" class="om-error" role="alert">One month is at least the most for one order.</p>
+      <p v-else-if="perMonthMinor && perMonthMinor > L.max" class="om-error" role="alert">One month: at most {{ rupees(L.max) }}.</p>
       <div class="om-field">
         <label for="om-al-save">Only buy if I save at least (₹)</label>
         <input id="om-al-save" v-model="minSave" class="om-input" inputmode="decimal" autocomplete="off" />

@@ -59,7 +59,7 @@ describe("the web transport", () => {
   it("sends the approval with the device's proof and the allowance with its signature", async () => {
     const calls = stubFetch(() => json(200, {}));
     const api = webApi();
-    const proof = { action: "approve", subject: "run-1", eventJws: "e", deviceEat: "d", simulated: false };
+    const proof = { action: "approve", subject: "run-1", eventJws: "e", deviceEat: "d", simulated: false } as const;
     await api.draftApproval("run-1", "a-1", "card-1");
     await api.approve("run-1", proof);
     await api.registerAllowance("om-1", "jws", { ...proof, action: "register", subject: "om-1" });

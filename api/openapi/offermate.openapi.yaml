@@ -879,7 +879,7 @@ components:
         category: { type: string }
         store: { type: string }
         listMinor: { $ref: "#/components/schemas/Minor" }
-        kind: { enum: [phone, laptop, washer, headphones, tv, shoe, watch, tablet, kurta, home, other] }
+        kind: { $ref: "#/components/schemas/ProductKind" }
         model: { type: string, description: "The same for the same thing at different stores, so prices can be compared" }
         rating: { type: number, minimum: 1, maximum: 5, description: Given together with ratings }
         ratings: { type: integer, format: int32, minimum: 1, description: How many people rated it }
@@ -897,6 +897,7 @@ components:
         minOrderMinor: { $ref: "#/components/schemas/Minor" }
         category: { type: string, description: Only for products of this category }
         withBankOffer: { type: boolean, description: "Whether the store takes it together with a card offer; the agent uses only such coupons" }
+    ProductKind: { enum: [phone, laptop, washer, headphones, tv, shoe, watch, tablet, kurta, home, other] }
     CouponUse:
       type: object
       description: The code a purchase uses and what it takes off the store's price
@@ -1013,7 +1014,7 @@ components:
           properties:
             name: { type: string }
             store: { type: string }
-            kind: { type: string }
+            kind: { $ref: "#/components/schemas/ProductKind" }
             listMinor: { type: integer, format: int64, description: "The store's price, with the coupon already off; delivery comes on top" }
             url: { type: string }
             coupon: { $ref: "#/components/schemas/CouponUse" }
@@ -1173,7 +1174,7 @@ components:
         id: { $ref: "#/components/schemas/Uuid7" }
         auctionId: { type: integer, format: int64 }
         route: { enum: [exchange, own-card] }
-        product: { type: object, required: [name, store, kind], properties: { name: { type: string }, store: { type: string }, kind: { type: string }, coupon: { $ref: "#/components/schemas/CouponUse" }, deliveryMinor: { $ref: "#/components/schemas/Minor" } } }
+        product: { type: object, required: [name, store, kind], properties: { name: { type: string }, store: { type: string }, kind: { $ref: "#/components/schemas/ProductKind" }, coupon: { $ref: "#/components/schemas/CouponUse" }, deliveryMinor: { $ref: "#/components/schemas/Minor" } } }
         bank: { type: string }
         state: { $ref: "#/components/schemas/OrderState" }
         split: { $ref: "#/components/schemas/Split" }
@@ -1194,7 +1195,7 @@ components:
           required: [url, expiresAtMs]
           description: "CARD_APPROVAL: the agent PSP's page where the shopper approves the payment with the card's passkey"
           properties: { url: { type: string, format: uri }, expiresAtMs: { type: integer, format: int64 } }
-        storeOrderId: { type: string, description: "Own-card: the store's order id" }
+        storeOrderId: { type: string, description: "Own-card: the store's order id; absent when the store took the payment and showed none" }
         events:
           type: array
           items:

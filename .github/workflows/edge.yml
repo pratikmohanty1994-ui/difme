@@ -3,8 +3,8 @@
 # and verifier (core/tests/vc_wallet.rs) runs in core-services, where vc-mandate-svc is up.
 name: edge
 on:
-  push: { branches: [main, "wip-*"], paths: ["edge/**", "services/attestation/**", "services/hub/**", ".github/workflows/edge.yml"] }
-  pull_request: { paths: ["edge/**", "services/attestation/**", "services/hub/**"] }
+  push: { branches: [main, "wip-*"], paths: ["edge/**", "api/openapi/offermate.openapi.yaml", "services/attestation/**", "services/hub/**", ".github/workflows/edge.yml"] }
+  pull_request: { paths: ["edge/**", "api/openapi/offermate.openapi.yaml", "services/attestation/**", "services/hub/**"] }
 permissions: { contents: read }
 jobs:
   app:

@@ -3,8 +3,12 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import OfferMateApp from "../OfferMateApp.vue";
-import { AUCTION_MS, sampleApi } from "../fake";
+import { AUCTION_MS, sampleApi as sample } from "../fake";
+import { checked } from "./contract";
 import { noDevice, simulatedDevice, type Device } from "../device";
+
+/** The sample service, with every request and answer held to the contract. */
+const sampleApi: typeof sample = (o) => checked(sample(o));
 
 let w: VueWrapper | undefined;
 afterEach(() => {

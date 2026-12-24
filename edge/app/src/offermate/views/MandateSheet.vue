@@ -8,6 +8,7 @@ import { startCardEnrolment, useAction, useApp } from "../context";
 import type { CardRef, CustomAction, Mandate, PartnerNotice, RuleCheck, RuleOrder } from "../model";
 import { parseRupees, rupees } from "../money";
 import { KEYS, sentence, toTable, type Condition, type Op } from "../rules";
+import { LIMITS } from "../limits";
 import Sheet from "../ui/Sheet.vue";
 
 const props = defineProps<{ notice: PartnerNotice }>();
@@ -20,7 +21,7 @@ const DEPOSIT_PCT = 5;
 // A 10 % offer leaves partners at most about 4.4 % (the shopper keeps half of it, OfferMate a tenth).
 const YIELDS = [2, 3, 4];
 const DAYS = [1, 3, 7];
-const MAX_PER_ORDER_MINOR = 25_000_00;
+const L = LIMITS.mandate;
 const OPS: Op[] = ["<", "<=", ">", ">=", "="];
 const ACTIONS: [CustomAction, string][] = [["REJECT", "Skip"], ["FLAG", "Flag"], ["APPROVE", "Bid"]];
 
@@ -40,7 +41,9 @@ const budgetMinor = computed(() => parseRupees(budget.value));
 const perOrderMinor = computed(() => parseRupees(perOrder.value));
 const deposit = computed(() => (budgetMinor.value ? Math.ceil((budgetMinor.value * DEPOSIT_PCT) / 100) : 0));
 const table = computed(() => (conds.value.length ? toTable(conds.value, otherwise.value) : null));
-const ok = computed(() => accepted.value && !!cardRef.value && !!budgetMinor.value && !!perOrderMinor.value && perOrderMinor.value <= budgetMinor.value && perOrderMinor.value <= MAX_PER_ORDER_MINOR && !(table.value && "problems" in table.value));
+const budgetOk = computed(() => !!budgetMinor.value && budgetMinor.value >= L.budgetMin && budgetMinor.value <= L.budgetMax);
+const perOrderOk = computed(() => !!perOrderMinor.value && perOrderMinor.value >= L.perOrderMin && perOrderMinor.value <= Math.min(budgetMinor.value ?? 0, L.perOrderMax));
+const ok = computed(() => accepted.value && !!cardRef.value && budgetOk.value && perOrderOk.value && !(table.value && "problems" in table.value));
 
 async function loadCards() {
   cards.value = await app.api.cards();
@@ -99,10 +102,12 @@ async function create() {
         <input id="om-m-budget" v-model="budget" class="om-input" inputmode="decimal" autocomplete="off" />
       </div>
       <div class="om-field">
-        <label for="om-m-order">Per order, at most (₹25,000)</label>
+        <label for="om-m-order">Per order, at most (₹)</label>
         <input id="om-m-order" v-model="perOrder" class="om-input" inputmode="decimal" autocomplete="off" />
       </div>
     </div>
+    <p v-if="budget && !budgetOk" class="om-error" role="alert">Set a budget between {{ rupees(L.budgetMin) }} and {{ rupees(L.budgetMax) }}.</p>
+    <p v-else-if="perOrder && !perOrderOk" class="om-error" role="alert">Per order: {{ rupees(L.perOrderMin) }} up to {{ rupees(Math.min(budgetMinor ?? 0, L.perOrderMax)) }}.</p>
     <p class="om-label mb-6">Least you want to earn on an order</p>
     <div class="om-seg" role="tablist" aria-label="Least you want to earn">
       <button v-for="y in YIELDS" :key="y" type="button" role="tab" :aria-selected="minYield === y" @click="minYield = y">{{ y }}%</button>

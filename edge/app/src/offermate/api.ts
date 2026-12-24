@@ -111,15 +111,16 @@ export interface OfferMateApi {
   readNotices(): Promise<void>;
 }
 
-type Method = "GET" | "POST" | "PUT" | "DELETE";
-type Send = (method: Method, path: string, body: string | undefined, key: string | undefined) => Promise<{ status: number; body: string }>;
+export type Method = "GET" | "POST" | "PUT" | "DELETE";
+export type Send = (method: Method, path: string, body: string | undefined, key: string | undefined) => Promise<{ status: number; body: string }>;
 
 /** A UUID for the Idempotency-Key of one user action. */
 export function newKey(): string {
   return crypto.randomUUID();
 }
 
-function client(send: Send, auth: Auth): OfferMateApi {
+/** The service behind any transport (also what the contract test records). */
+export function client(send: Send, auth: Auth): OfferMateApi {
   async function call<T>(method: Method, path: string, body?: unknown, key?: string): Promise<T> {
     const json = body === undefined ? undefined : JSON.stringify(body);
     const idem = method === "GET" ? undefined : key ?? newKey();

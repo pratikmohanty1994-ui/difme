@@ -58,7 +58,7 @@ function added(a: Address) {
       <span class="om-mark lg u-avatar">{{ (app.profile.value?.name ?? "?").charAt(0).toUpperCase() }}</span>
       <div class="u-grow">
         <div class="om-h2">{{ app.profile.value?.name }}</div>
-        <div class="om-small om-muted">{{ app.profile.value?.phoneMasked }}</div>
+        <div v-if="app.profile.value?.phoneMasked" class="om-small om-muted">{{ app.profile.value.phoneMasked }}</div>
       </div>
     </section>
     <p v-if="error" class="om-error mt-14" role="alert">{{ error }}</p>

@@ -2,11 +2,15 @@
 // approval, the address goes nowhere before it, the deal follows the pack's identity, and partners bid only inside
 // their mandates and rules.
 import { describe, expect, it } from "vitest";
-import { AUCTION_MS, AWARD_MS, PARTNER_NOTICE, STEP_MS, sampleApi } from "../fake";
+import { AUCTION_MS, AWARD_MS, PARTNER_NOTICE, STEP_MS, sampleApi as sample } from "../fake";
+import { checked } from "./contract";
 import { simulatedDevice } from "../device";
 import { ApiError, type CustomTable, type Run } from "../model";
 import type { OfferMateApi } from "../api";
 import { due, savesOn } from "../money";
+
+/** The sample service, with every request and answer held to the contract. */
+const sampleApi: typeof sample = (o) => checked(sample(o));
 
 function clock(start = 1_800_000_000_000) {
   let t = start;
@@ -57,9 +61,10 @@ describe("the sample service", () => {
     expect(d.mandate).toMatchObject({ kind: "open", agent_may_buy: false });
     const wrong = await device.confirm("approve", d.mandateId);
     await expect(api.registerAllowance(d.mandateId, "jws", wrong)).rejects.toMatchObject({ status: 403 });
+    await expect(api.draftAllowance(terms(10_000_00, 5_000_00))).rejects.toMatchObject({ status: 422 });
     const a = await api.registerAllowance(d.mandateId, "jws", await device.confirm("register", d.mandateId));
     expect(a).toMatchObject({ status: "ACTIVE", perOrderMaxMinor: 70_000_00, spentMinor: 0 });
-    await expect(api.draftAllowance(terms(10_000_00, 5_000_00))).rejects.toMatchObject({ status: 422 });
+    await expect(api.draftAllowance(terms(10_000_00, 20_000_00))).rejects.toMatchObject({ status: 409 }); // one at a time
   });
 
   it("understands what it can buy, and says what isn't served yet", async () => {
@@ -290,7 +295,8 @@ describe("the sample service", () => {
     await api.enrolCard();
     await api.enrolCard();
     const hdfc = (await api.cards()).find((x) => x.bank === "HDFC Bank")!;
-    const terms = { cardRef: hdfc.ref, limitMinor: 3_00_000_00, maxPerOrderMinor: 25_000_00, minYieldPct: 2, validityDays: 7, noticeVersion: PARTNER_NOTICE.version };
+    await expect(api.createMandate({ cardRef: hdfc.ref, limitMinor: 3_00_000_00, maxPerOrderMinor: 25_000_00, minYieldPct: 2, validityDays: 7, noticeVersion: PARTNER_NOTICE.version })).rejects.toBeInstanceOf(ApiError);
+    const terms = { cardRef: hdfc.ref, limitMinor: 2_00_000_00, maxPerOrderMinor: 25_000_00, minYieldPct: 2, validityDays: 7, noticeVersion: PARTNER_NOTICE.version };
     await expect(api.createMandate(terms)).rejects.toMatchObject({ status: 403 });
     const k = await api.startKyc();
     expect(k.link).toMatch(/^openid4vp:\/\//);
@@ -301,7 +307,7 @@ describe("the sample service", () => {
     const skipFlipkart = { fields: [], rules: [{ tests: { merchant: '"flipkart"' }, action: "REJECT" as const, message: "no Flipkart" }], defaultAction: "APPROVE" as const };
     await expect(api.createMandate({ ...terms, noticeVersion: "old" })).rejects.toMatchObject({ status: 422 });
     const m = await api.createMandate({ ...terms, customRules: skipFlipkart });
-    expect(m).toMatchObject({ status: "AWAITING_CARD", depositMinor: 15_000_00, depositHeldMinor: 0, budgetLeftMinor: 3_00_000_00, cardApproval: { url: "sample:card-mandate" } });
+    expect(m).toMatchObject({ status: "AWAITING_CARD", depositMinor: 10_000_00, depositHeldMinor: 0, budgetLeftMinor: 2_00_000_00, cardApproval: { url: "sample:card-mandate" } });
     // The agent asked for the card mandate; only the partner approves it, and nothing else may happen until then.
     await expect(api.setMandateStatus(m.mandateId, "ACTIVE")).rejects.toMatchObject({ status: 409 });
     await expect(api.createMandate(terms)).rejects.toMatchObject({ status: 409 }); // one live mandate
@@ -309,7 +315,7 @@ describe("the sample service", () => {
     const live = (await api.partner()).mandates[0];
     expect(live.status).toBe("ACTIVE");
     expect(live.cardApproval).toBeUndefined();
-    expect(live.depositHeldMinor).toBe(15_000_00);
+    expect(live.depositHeldMinor).toBe(10_000_00);
     c.tick(AWARD_MS * 20);
     let now = (await api.partner()).mandates[0];
     expect(now.awards).toBeGreaterThan(0);
@@ -343,7 +349,7 @@ describe("the sample service", () => {
       await api.enrolCard();
       const hdfc = (await api.cards()).find((x) => x.bank === "HDFC Bank")!;
       await api.kycResult((await api.startKyc()).requestId);
-      await api.createMandate({ cardRef: hdfc.ref, limitMinor: 3_00_000_00, maxPerOrderMinor: 25_000_00, minYieldPct: 2, validityDays: 7, noticeVersion: PARTNER_NOTICE.version });
+      await api.createMandate({ cardRef: hdfc.ref, limitMinor: 2_00_000_00, maxPerOrderMinor: 25_000_00, minYieldPct: 2, validityDays: 7, noticeVersion: PARTNER_NOTICE.version });
       await api.demo!.approve("sample:card-mandate");
       for (let i = 0; i < 40 && !(await api.purchases()).length; i++) c.tick(AWARD_MS);
       return { c, api, asked: (await api.purchases())[0], before: (await api.partner()).mandates[0] };
