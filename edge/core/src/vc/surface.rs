@@ -89,6 +89,30 @@ pub fn event(t: &dyn Tee, rule_sha256: &str, action: &str, mandate_id: &str, dig
     if !ACTIONS.contains(&action) {
         return Err(vc(format!("no trusted-surface action {action}")));
     }
+    sign_event(t, rule_sha256, action, mandate_id, digest, now, challenge)
+}
+
+/// The action and subject a permission statement of the open-finance gateway (ADR-040) is confirmed under: a request for
+/// access (`grant`, by its approval id), a held payment (`instruct`) or a held service request (`service`), by hold id.
+fn statement_subject(s: &Value) -> Result<(&'static str, &str), Error> {
+    let id = |f: &str| s.get(f).and_then(Value::as_str).filter(|v| !v.is_empty());
+    match (s.get("kind").and_then(Value::as_str), id("approval_id"), id("hold_id")) {
+        (None, Some(a), None) if s.get("authorization_details").is_some_and(Value::is_array) => Ok(("grant", a)),
+        (Some("payment"), None, Some(h)) if s.get("amount_minor").is_some_and(Value::is_i64) => Ok(("instruct", h)),
+        (Some("service"), None, Some(h)) if s.get("verb").is_some_and(Value::is_string) => Ok(("service", h)),
+        _ => Err(vc("permission: not a statement this device confirms")),
+    }
+}
+
+/// The human's yes to `statement`, exactly as it was shown to them: the action, the subject and the digest all come from
+/// the statement here, so a page cannot show one thing and have another confirmed. The gateway compares the digest with
+/// that of its own statement.
+pub fn confirm_statement(t: &dyn Tee, rule_sha256: &str, statement: &Value, now: i64, challenge: Option<&[u8]>) -> Result<SurfaceEvent, Error> {
+    let (action, subject) = statement_subject(statement)?;
+    sign_event(t, rule_sha256, action, subject, Some(&mandate_digest(statement)?), now, challenge)
+}
+
+fn sign_event(t: &dyn Tee, rule_sha256: &str, action: &str, mandate_id: &str, digest: Option<&str>, now: i64, challenge: Option<&[u8]>) -> Result<SurfaceEvent, Error> {
     if challenge.is_some_and(|c| c.is_empty() || c.len() > 64) {
         return Err(vc("attestation challenge: 1 to 64 bytes"));
     }
@@ -133,6 +157,30 @@ mod tests {
         assert!(sign_task_spec(&t, &b64e(loose), &b64e(&sha256(loose))).is_err());
         let mandate = jose::jcs(&json!({"type": "difme.mandate.open.v1", "task_id": "t", "buyer": "b", "open_mandate_id": "m"})).unwrap();
         assert!(sign_task_spec(&t, &b64e(mandate.as_bytes()), &b64e(&sha256(mandate.as_bytes()))).is_err());
+    }
+
+    #[test]
+    fn a_permission_is_confirmed_as_shown() {
+        let t = SoftwareTee::from_seed("dev-1", [9; 32]).unwrap();
+        let grant = json!({"approval_id": "a-1", "client_name": "Café", "authorization_details": [{"type": "account_read"}]});
+        let pay = json!({"kind": "payment", "hold_id": "h-1", "amount_minor": 5000});
+        let service = json!({"kind": "service", "hold_id": "h-2", "verb": "open_deposit"});
+        for (s, action, subject) in [(&grant, "grant", "a-1"), (&pay, "instruct", "h-1"), (&service, "service", "h-2")] {
+            let e = confirm_statement(&t, "r", s, 7, None).unwrap();
+            let (_, p) = jose::verify(&e.event_jws, &human_jwk(&t).unwrap()).unwrap();
+            assert_eq!((p["action"].as_str(), p["mandate_id"].as_str()), (Some(action), Some(subject)));
+            assert_eq!(p["digest"].as_str(), Some(mandate_digest(s).unwrap().as_str()));
+        }
+        // neither one thing nor the other, or without what the human decides on: nothing is signed
+        for s in [json!({}), json!({"approval_id": "a-1"}), json!({"kind": "payment", "hold_id": "h-1"}), json!({"kind": "service", "hold_id": "h"}),
+                  json!({"kind": "payment", "hold_id": "h-1", "approval_id": "a-1", "amount_minor": 1, "authorization_details": []}),
+                  json!({"kind": "revoke", "hold_id": "m-1", "amount_minor": 1})] {
+            assert!(confirm_statement(&t, "r", &s, 7, None).is_err(), "{s}");
+        }
+        // and the general confirmation, which OfferMate's window has too, does not reach the bank's permissions
+        for a in ["grant", "instruct", "service"] {
+            assert!(event(&t, "r", a, "a-1", None, 7, None).is_err(), "{a}");
+        }
     }
 
     #[test]

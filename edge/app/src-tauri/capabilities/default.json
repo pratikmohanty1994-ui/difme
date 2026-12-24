@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The wallet window: core events, the wallet, credential and bank commands (lib.rs) and opening the embedded role apps. Trusted-surface confirmations, mandate signatures and TaskSpec signatures (task_sign) are made only here, never in a role app.",
+  "description": "The wallet window: core events, the wallet, credential and bank commands (lib.rs) and opening the embedded role apps. Trusted-surface confirmations, mandate signatures TaskSpec signatures (task_sign) and answers to agents that ask for the account (permission_confirm) are made only here, never in a role app.",
   "windows": [
     "main"
   ],
@@ -23,6 +23,9 @@
     "allow-surface-confirm",
     "allow-mandate-sign",
     "allow-task-sign",
+    "allow-permission-confirm",
+    "allow-approval-launch-link",
+    "allow-agent-return",
     "allow-bank-sign-in",
     "allow-bank-logout",
     "allow-presentation-open",

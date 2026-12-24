@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { onBeforeUnmount, onMounted, ref } from "vue";
 import { simulatedBank, type BankApi } from "./bank";
 import { api as walletDefault, type WalletApi } from "./api";
 import HomeView from "./views/HomeView.vue";
@@ -7,6 +7,8 @@ import PayView from "./views/PayView.vue";
 import AskView from "./views/AskView.vue";
 import type { Delegation } from "./delegation";
 import MandatesView from "./views/MandatesView.vue";
+import PermissionsView from "./views/PermissionsView.vue";
+import { approvalLinks, simulatedPermissions, type ApprovalLinks, type PermissionsApi } from "./permissions";
 import WalletView from "./views/WalletView.vue";
 import CredentialsView from "./views/CredentialsView.vue";
 import InvestView from "./views/InvestView.vue";
@@ -18,12 +20,15 @@ import type { Confirm } from "./trusted";
 
 /** signIn: given when the app talks to the real bank. The shell opens the identity provider in the system browser
  * (authorization code + PKCE) and keeps the token; the page never sees a password or a token. */
-const props = defineProps<{ bank?: BankApi; wallet?: WalletApi; credentials?: CredentialApi; confirm?: Confirm; invest?: InvestApi; apply?: ApplyApi; signIn?: () => Promise<unknown>; delegation?: Delegation }>();
+const props = defineProps<{ bank?: BankApi; wallet?: WalletApi; credentials?: CredentialApi; confirm?: Confirm; invest?: InvestApi; apply?: ApplyApi; signIn?: () => Promise<unknown>; delegation?: Delegation; permissions?: PermissionsApi; approvals?: ApprovalLinks }>();
 const bank = props.bank ?? simulatedBank();
 const wallet = props.wallet ?? walletDefault;
 const credentials = props.credentials ?? credentialsDefault;
 const invest = props.invest ?? simulatedInvest();
 const apply = props.apply ?? simulatedApply();
+const permissions = props.permissions ?? simulatedPermissions();
+const approvals = props.approvals ?? approvalLinks;
+const mandatePart = ref<"mandates" | "apps">("mandates");
 const walletPart = ref<"credentials" | "cash">("credentials");
 const walletLink = ref<string | undefined>();
 const signedIn = ref(!props.signIn);
@@ -62,7 +67,23 @@ const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: "wallet", label: "Wallet", icon: "M3 7h16a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 7l3-4h11M16 13h.01" },
 ];
 
+/** An agent's request for access (ADR-040): the app opens on it, after sign-in. */
+const approval = ref<string | null>(null);
+let stop: (() => void) | undefined;
+function takeApproval(link: string | null) {
+  if (!link) return;
+  approval.value = link;
+  mandatePart.value = "apps";
+  tab.value = "mandates";
+}
+onMounted(async () => {
+  stop = await approvals.watch(takeApproval);
+  takeApproval(await approvals.initial());
+});
+onBeforeUnmount(() => stop?.());
+
 function openMandate(id: string) {
+  mandatePart.value = "mandates";
   focusMandate.value = id;
   tab.value = "mandates";
 }
@@ -85,7 +106,14 @@ function openMandate(id: string) {
     <ApplyView v-else-if="tab === 'apply'" :apply="apply" :credentials="credentials" @back="tab = 'home'" />
     <PayView v-else-if="tab === 'pay'" :bank="bank" />
     <AskView v-else-if="tab === 'ask'" :bank="bank" :confirm="confirm" :delegation="delegation" @review="openMandate" />
-    <MandatesView v-else-if="tab === 'mandates'" :bank="bank" :confirm="confirm" :focus="focusMandate" @close="focusMandate = null" />
+    <template v-else-if="tab === 'mandates'">
+      <div class="chips" role="tablist" aria-label="who may act for you" style="padding-top: 14px">
+        <button type="button" role="tab" data-test="part-mandates" :aria-selected="mandatePart === 'mandates'" @click="mandatePart = 'mandates'">Mandates</button>
+        <button type="button" role="tab" data-test="part-apps" :aria-selected="mandatePart === 'apps'" @click="mandatePart = 'apps'">Connected apps</button>
+      </div>
+      <MandatesView v-if="mandatePart === 'mandates'" :bank="bank" :confirm="confirm" :focus="focusMandate" @close="focusMandate = null" />
+      <PermissionsView v-else :api="permissions" :link="approval" @answered="approval = null" />
+    </template>
     <template v-else>
       <div class="chips" role="tablist" aria-label="wallet" style="padding-top: 14px">
         <button type="button" role="tab" data-test="wallet-credentials" :aria-selected="walletPart === 'credentials'" @click="walletPart = 'credentials'">Credentials</button>

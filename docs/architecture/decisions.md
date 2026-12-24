@@ -2900,6 +2900,13 @@ in the brief (028) is taken, so this is ADR-040.
 **Open.** Everything except the TLA+ invariants. This is built after Phase 1.4–1.7, as Workstream C in
 `docs/plan/delegation-platform.md`.
 
+**C5, the permissions screen (2026-12-24).** The bank app's Mandates tab has "Connected apps": what an agent asks for in
+plain words, payments and service requests that wait for the customer, what is left under each permission, what happened,
+and ending one. The gateway sends the customer's browser to the app's own link (`dev.difme.bank:/permissions/approve`), and
+the app opens on the request after sign-in. A yes is signed by `permission_confirm` in the edge core, which takes the action,
+the subject and the digest from the statement shown, so the page cannot show one thing and have another confirmed; only the
+bank's window has that command. A no, or ending a permission, needs only the sign-in.
+
 **Deployment, profile `openfinance` (2026-12-24).** Two entities with their own namespace, waypoint, fence and security
 module: `open-finance` (gateway, `hsm-openfinance` svn 15, the simulated rail) and `commerce` (ADR-043, `hsm-commerce` svn
 16). Agents reach the gateway at `openfinance.difme.local`, path by path: the customer's side and agent registration have

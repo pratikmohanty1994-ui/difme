@@ -22,7 +22,8 @@ Per-ADR detail: [architecture/adr-status.md](architecture/adr-status.md). Delega
   mutual funds, task market, verifier tiers 1–4, front door, and the bank app delegating to the market on the
   customer's own device key (B7a–B7c). `ConfidentialEvalProvider` with the local simulated TEE.
 - **OfferMate (ADR-042):** the FR-01 consumer app on the whole backend, green in CI; test-signed APK builds in CI.
-- **Open finance (ADR-040):** the FAPI 2.0 gateway (C1), the simulated A2A rail (C3), rule D05 (C4) and the profile
+- **Open finance (ADR-040):** the FAPI 2.0 gateway (C1), the simulated A2A rail (C3), rule D05 (C4), the bank app's permissions
+  screen (C5) and the profile
   `openfinance` (C6), which also deploys the commerce engine (ADR-043).
 - **Licences:** OSI only. CKEditor removed (Quill instead); Form.io's runtime libraries are served by the back office,
   not a CDN; the licence scan now covers the back office's pnpm packages ([knowledge-base/licence-scan.md](knowledge-base/licence-scan.md)).
@@ -32,7 +33,7 @@ Per-ADR detail: [architecture/adr-status.md](architecture/adr-status.md). Delega
 1. `offermate` profile cluster run.
 2. B7 end to end: a real open mandate from the bank app (A6) and a facade agent key in the emulated TEE; then B7d
    (`ci/ome-check.py`, k6 task-settle p99 ≤ 400 ms) and the `ome` run.
-3. ADR-040/043: first cluster run of the profile `openfinance`; C2 consent-bound enclave; C5 permissions screen.
+3. ADR-040/043: first cluster run of the profile `openfinance`; C2 consent-bound enclave.
 4. vc profile run with the bank app flows (A2–A7).
 5. Cluster runs for ADR-002 (regions), 011 (bulk benchmark), 017 (fraud-cep DLQ), 018 (engine check), 020
    (service exchange); the rails run 49067430676 was lost at deploy on an overloaded runner, so the fixes for tasks

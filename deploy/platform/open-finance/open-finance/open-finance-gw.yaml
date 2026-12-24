@@ -15,7 +15,7 @@ data:
   BANK_URL: http://rails-worker.rails.svc:8091
   RAIL_URL: http://upi-sim.open-finance.svc:8080
   ISSUER: https://openfinance.difme.local
-  APPROVAL_URL: https://bank.difme.local/permissions/approve
+  APPROVAL_URL: dev.difme.bank:/permissions/approve
 ---
 apiVersion: apps/v1
 kind: Deployment

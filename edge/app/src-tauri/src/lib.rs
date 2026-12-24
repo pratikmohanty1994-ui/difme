@@ -72,9 +72,9 @@ async fn forward(base: &reqwest::Url, client: &reqwest::Client, method: &str, pa
 }
 
 /// The bank APIs the wallet window may reach through the gateway (ADR-039).
-const BANK_PREFIXES: [&str; 10] = [
+const BANK_PREFIXES: [&str; 11] = [
     "/bank/v1/", "/v1/mandates/", "/v1/ovse/", "/v1/tasks/", "/oid4vci/", "/.well-known/", "/status/", "/uidai-sandbox/",
-    "/mf/v1/", "/rta/v1/",
+    "/mf/v1/", "/rta/v1/", "/of/v1/customer/",
 ];
 
 /// No traversal, no fragment, printable ASCII only.
@@ -455,6 +455,35 @@ fn offer_link(url: &str) -> Option<String> {
     (url.starts_with("openid-credential-offer://") && url.len() <= 4096).then(|| url.to_string())
 }
 
+/// An agent's request the bank app was opened with, not yet shown (ADR-040): the open-finance gateway sends the
+/// customer's browser here, and only the signed-in customer's own answer gives anything.
+struct ApprovalLink(std::sync::Mutex<Option<String>>);
+
+const APPROVAL_LINK: &str = "dev.difme.bank:/permissions/approve?";
+
+fn approval_link(url: &str) -> Option<String> {
+    (url.starts_with(APPROVAL_LINK) && url.len() <= 1024 && url.bytes().all(|b| b.is_ascii_graphic())).then(|| url.to_string())
+}
+
+/// Hands the pending request to the bank page once (the page also listens for "approval-link").
+#[tauri::command]
+fn approval_launch_link(link: State<'_, ApprovalLink>) -> Option<String> {
+    link.0.lock().ok().and_then(|mut l| l.take())
+}
+
+/// After the answer the customer's browser goes back to the agent (its registered https address, given by the gateway).
+#[tauri::command]
+fn agent_return(app: tauri::AppHandle, url: String) -> Result<(), String> {
+    let u = agent_address(&url)?;
+    open_browser(&app, u.as_str())
+}
+
+fn agent_address(url: &str) -> Result<reqwest::Url, String> {
+    let u = reqwest::Url::parse(url).map_err(err)?;
+    let plain = u.scheme() == "https" && u.has_host() && u.username().is_empty() && u.password().is_none() && url.len() <= 2048;
+    if plain { Ok(u) } else { Err("the agent's address is not an https address".into()) }
+}
+
 /// Hands the pending deep link to the wallet page once (the page also listens for "credential-offer-link").
 #[tauri::command]
 fn wallet_launch_link(link: State<'_, LaunchLink>) -> Option<String> {
@@ -549,16 +578,24 @@ async fn presentation_decline(core: State<'_, Core>, gw: State<'_, Gateway>) -> 
 /// The human's confirmation of `action` on a mandate, made only from the wallet window (capabilities/default.json).
 #[tauri::command]
 async fn surface_confirm(core: State<'_, Core>, gw: State<'_, Gateway>, action: String, mandate_id: String, digest: Option<String>) -> Result<difme_edge_core::vc::surface::SurfaceEvent, String> {
-    // With a platform to talk to, the EAT carries the attestation verifier's challenge for this device (fresh, single
-    // use); without one (development) the core uses a local nonce, which the platform would refuse.
-    let challenge = match gw.0.as_ref() {
-        Some((base, client)) => {
-            let device = core.0.lock().await.device_id().to_string();
-            Some(challenge_for(base, client, &device).await?)
-        }
-        None => None,
-    };
+    let challenge = challenge(&core, &gw).await?;
     core.0.lock().await.surface_event(&action, &mandate_id, digest.as_deref(), challenge.as_deref()).map_err(err)
+}
+
+/// The customer's yes to an agent's request, or to a payment or service request that waits for them (ADR-040). The core
+/// takes the action and the digest from the statement the page shows; only the bank window has this command.
+#[tauri::command]
+async fn permission_confirm(core: State<'_, Core>, gw: State<'_, Gateway>, statement: serde_json::Value) -> Result<difme_edge_core::vc::surface::SurfaceEvent, String> {
+    let challenge = challenge(&core, &gw).await?;
+    core.0.lock().await.confirm_statement(&statement, challenge.as_deref()).map_err(err)
+}
+
+/// With a platform to talk to, the EAT carries the attestation verifier's challenge for this device (fresh, single
+/// use); without one (development) the core uses a local nonce, which the platform would refuse.
+async fn challenge(core: &Core, gw: &Gateway) -> Result<Option<Vec<u8>>, String> {
+    let Some((base, client)) = gw.0.as_ref() else { return Ok(None) };
+    let device = core.0.lock().await.device_id().to_string();
+    challenge_for(base, client, &device).await.map(Some)
 }
 
 /// The attestation verifier's nonce for `device`, through vc-mandate-svc's relay (POST /v1/surface/challenges).
@@ -661,6 +698,7 @@ pub fn run() {
             use tauri_plugin_deep_link::DeepLinkExt;
             let first = app.deep_link().get_current().ok().flatten().unwrap_or_default();
             app.manage(LaunchLink(std::sync::Mutex::new(first.iter().find_map(|u| offer_link(u.as_str())))));
+            app.manage(ApprovalLink(std::sync::Mutex::new(first.iter().find_map(|u| approval_link(u.as_str())))));
             #[cfg(any(target_os = "linux", all(debug_assertions, windows)))]
             let _ = app.deep_link().register_all(); // the scheme is registered by the installer elsewhere; best effort here
             let handle = app.handle().clone();
@@ -684,6 +722,14 @@ pub fn run() {
                     }
                     let _ = handle.emit_to("wallet", "credential-offer-link", link);
                 }
+                for link in urls.iter().filter_map(|u| approval_link(u.as_str())) {
+                    if let Some(l) = handle.try_state::<ApprovalLink>()
+                        && let Ok(mut l) = l.0.lock()
+                    {
+                        *l = Some(link.clone());
+                    }
+                    let _ = handle.emit_to("main", "approval-link", link);
+                }
             });
             let cfg = EdgeConfig { data_dir: Some(app.path().app_data_dir()?), ..EdgeConfig::default() };
             app.manage(Core(Mutex::new(EdgeCore::open(cfg).map_err(|e| e.to_string())?)));
@@ -701,7 +747,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             wallet_status, pay_offline, sync, attestation, open_app, exchange_call, bank_call, holder_identity, credentials_list,
-            credential_offer, credential_accept, credentials_poll, credential_present, credential_delete, surface_confirm, mandate_sign, task_sign, wallet_launch_link, bank_sign_in, bank_logout,
+            credential_offer, credential_accept, credentials_poll, credential_present, credential_delete, surface_confirm, mandate_sign, task_sign, permission_confirm, approval_launch_link, agent_return, wallet_launch_link, bank_sign_in, bank_logout,
             presentation_open, presentation_answer, presentation_decline, offermate_sign_in, offermate_logout, offermate_session,
             offermate_call, offermate_open, page::open_store, page::read_page
         ])
@@ -842,12 +888,24 @@ mod tests {
     fn only_bank_paths_are_forwarded() {
         for ok in ["/bank/v1/accounts", "/bank/v1/accounts/11/transactions", "/v1/mandates/open", "/v1/ovse/presentations", "/v1/tasks", "/v1/tasks/1",
                    "/oid4vci/token", "/.well-known/openid-credential-issuer", "/status/2", "/uidai-sandbox/v1/credentials",
-                   "/mf/v1/schemes", "/mf/v1/orders", "/rta/v1/folios/F1"] {
+                   "/mf/v1/schemes", "/mf/v1/orders", "/rta/v1/folios/F1", "/of/v1/customer/permissions"] {
             assert!(bank_path(ok).is_ok(), "{ok}");
         }
         for bad in ["/v1/mandatesX", "/v1/exchange/x", "/v1/issuer/offers", "/v1/esign/response", "/v1/mandates/../issuer/offers",
-                    "/fineract-provider/api/v1/self/clients", "/bank/v1/../../q/health", "/bankX/v1/me", "//evil/v1/mandates/", "/v1/tasks?x#y", "/q/health/ready"] {
+                    "/fineract-provider/api/v1/self/clients", "/bank/v1/../../q/health", "/bankX/v1/me", "//evil/v1/mandates/", "/of/v1/payments", "/of/oauth/token", "/v1/tasks?x#y", "/q/health/ready"] {
             assert!(bank_path(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn approval_links_and_return_addresses() {
+        assert!(approval_link("dev.difme.bank:/permissions/approve?client_id=a&request_uri=urn%3Ax").is_some());
+        for bad in ["dev.difme.bank:/other?client_id=a", "https://bank.difme.local/permissions/approve?client_id=a", "dev.difme.bank:/permissions/approve?a b"] {
+            assert!(approval_link(bad).is_none(), "{bad}");
+        }
+        assert!(agent_address("https://agent.example/cb?code=c&iss=https%3A%2F%2Fo").is_ok());
+        for bad in ["http://agent.example/cb", "file:///etc/passwd", "javascript:alert(1)", "https://u:p@agent.example/", "intent://x"] {
+            assert!(agent_address(bad).is_err(), "{bad}");
         }
     }
 
