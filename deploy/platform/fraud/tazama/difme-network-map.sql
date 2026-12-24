@@ -2,7 +2,8 @@
 -- to the alert threshold (200) on every first payment, and real-time card checkout cancelled every purchase. Normal
 -- velocity weighs 0; elevated (.02) 100 each, high (.03) 200 each: both elevated alert, both high interdict.
 -- DIFME configuration (ADR-023): a typology from public rules 901 + 902 and one from DIFME's fraud-model rule D01, and a
--- network map routing pacs.002.001.12 to both, pain.001.001.11 (3-D Secure risk) to the fraud model only and
+-- network map routing pacs.002.001.12 to both, pain.001.001.11 (3-D Secure risk; A2A mandate instructions, ADR-040) to the
+-- fraud model and to intent divergence, and
 -- pain.013.001.09 (task awards, ADR-037) to agent integrity only. Loaded after vendor/tazama/stack-postgres/config/00-public-base.sql.
 \connect configuration;
 insert into typology (configuration) values ('{
@@ -75,6 +76,20 @@ insert into rule (configuration) values ('{
   }
 }');
 
+-- DIFME rule D05 (services/fraud-rules/rule-d05): intent divergence of an agent's account-to-account instruction
+-- (ADR-040 C4; DifmeIntentCtx in the pain.001's supplementary data, sent by the A2A mandate rail). Points, banded.
+insert into rule (configuration) values ('{
+  "id": "D05@1.0.0", "cfg": "1.0.0", "tenantId": "DEFAULT", "desc": "Intent divergence: an agent instruction against the signed A2A mandate",
+  "config": {
+    "exitConditions": [{"subRuleRef": ".x01", "reason": "No DIFME A2A mandate context"}],
+    "bands": [
+      {"subRuleRef": ".01", "upperLimit": 150, "reason": "Within the signed intent"},
+      {"subRuleRef": ".02", "lowerLimit": 150, "upperLimit": 300, "reason": "Unusual for the signed intent: review"},
+      {"subRuleRef": ".03", "lowerLimit": 300, "reason": "STEP_UP_REQUIRED: strays from the signed intent"}
+    ]
+  }
+}');
+
 -- REVIEW alerts (200), BLOCK interdicts (400); no score (.err) carries no weight.
 insert into typology (configuration) values ('{
   "typology_name": "DIFME-fraud-model", "id": "typology-processor", "cfg": "difme-fraud-model@1.0.0", "tenantId": "DEFAULT",
@@ -110,6 +125,17 @@ insert into typology (configuration) values ('{
   "expression": ["Add", "vD04at100at100", 0]
 }');
 
+-- A2A mandates (ADR-040 C4): the rail reads this typology alone. An alert holds the instruction until the customer
+-- confirms it on the trusted surface; review (.02) is recorded and does not hold. A 3-D Secure pain.001 exits .x01.
+insert into typology (configuration) values ('{
+  "typology_name": "DIFME-intent-divergence", "id": "typology-processor", "cfg": "difme-intent-divergence@1.0.0", "tenantId": "DEFAULT",
+  "workflow": {"alertThreshold": 200, "interdictionThreshold": 400},
+  "rules": [
+    {"id": "D05@1.0.0", "cfg": "1.0.0", "termId": "vD05at100at100", "wghts": [{"ref": ".err", "wght": "200"}, {"ref": ".x01", "wght": "0"}, {"ref": ".01", "wght": "0"}, {"ref": ".02", "wght": "100"}, {"ref": ".03", "wght": "200"}]}
+  ],
+  "expression": ["Add", "vD05at100at100", 0]
+}');
+
 insert into network_map (configuration) values ('{
   "active": true, "name": "DIFME test network map", "cfg": "1.0.0", "tenantId": "DEFAULT",
   "messages": [{"id": "004@4.0.0", "cfg": "4.0.0", "txTp": "pacs.002.001.12",
@@ -119,7 +145,9 @@ insert into network_map (configuration) values ('{
       "rules": [{"id": "D01@1.0.0", "cfg": "1.0.0"}, {"id": "D02@1.0.0", "cfg": "1.0.0"}]}]},
    {"id": "004@4.0.0", "cfg": "4.0.0", "txTp": "pain.001.001.11",
     "typologies": [{"id": "typology-processor", "cfg": "difme-3ds-risk@1.0.0",
-      "rules": [{"id": "D01@1.0.0", "cfg": "1.0.0"}, {"id": "D03@1.0.0", "cfg": "1.0.0"}]}]},
+      "rules": [{"id": "D01@1.0.0", "cfg": "1.0.0"}, {"id": "D03@1.0.0", "cfg": "1.0.0"}]},
+     {"id": "typology-processor", "cfg": "difme-intent-divergence@1.0.0",
+      "rules": [{"id": "D05@1.0.0", "cfg": "1.0.0"}]}]},
    {"id": "004@4.0.0", "cfg": "4.0.0", "txTp": "pain.013.001.09",
     "typologies": [{"id": "typology-processor", "cfg": "difme-agent-integrity@1.0.0",
       "rules": [{"id": "D04@1.0.0", "cfg": "1.0.0"}]}]}]

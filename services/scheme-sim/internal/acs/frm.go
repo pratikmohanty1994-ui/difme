@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -94,6 +95,37 @@ func (t *Tazama) Evaluate(ctx context.Context, id, payer, merchant string, amoun
 // EvaluateContext sends the pain.001 with DIFME's context in CdtTrfTxInf.SplmtryData.Envlp.Doc.DifmeCtx (Tazama
 // rule D03, services/fraud-rules/rule-d03; the TMS schema allows the extra member).
 func (t *Tazama) EvaluateContext(ctx context.Context, id, payer, merchant string, amountMinor int64, currency string, difme map[string]any) (Verdict, string) {
+	data, err := t.report(ctx, id, payer, merchant, amountMinor, currency, "DifmeCtx", difme)
+	if err != nil {
+		return Unknown, err.Error()
+	}
+	return ParseEvaluation(data)
+}
+
+// TypologyScore sends the pain.001 with doc under the given member of the supplementary data and answers one typology's
+// result and whether it reached its alert threshold. Every typology on pain.001 runs; the caller reads only its own.
+func (t *Tazama) TypologyScore(ctx context.Context, id, payer, payee string, amountMinor int64, currency, member string, doc map[string]any, typology string) (float64, bool, error) {
+	data, err := t.report(ctx, id, payer, payee, amountMinor, currency, member, doc)
+	if err != nil {
+		return 0, false, err
+	}
+	rep, err := parseReport(data)
+	if err != nil {
+		return 0, false, err
+	}
+	for _, ty := range rep.TadpResult.TypologyResult {
+		if ty.Cfg == typology {
+			if ty.Workflow.AlertThreshold == nil {
+				return ty.Result, false, fmt.Errorf("typology %s has no alert threshold", typology)
+			}
+			return ty.Result, ty.Result >= *ty.Workflow.AlertThreshold, nil
+		}
+	}
+	return 0, false, fmt.Errorf("typology %s is not in the evaluation", typology)
+}
+
+// report evaluates one pain.001 and answers the admin service's evaluation report.
+func (t *Tazama) report(ctx context.Context, id, payer, merchant string, amountMinor int64, currency, member string, difme map[string]any) (json.RawMessage, error) {
 	ctx, cancel := context.WithTimeout(ctx, t.Budget)
 	defer cancel()
 	now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -124,33 +156,33 @@ func (t *Tazama) EvaluateContext(ctx context.Context, id, payer, merchant string
 	at(tx, "CdtrAcct", "Id", "Othr")["Id"] = merchant
 	at(tx, "Cdtr")["Nm"], at(tx, "CdtrAcct")["Nm"] = merchant, merchant
 	if difme != nil {
-		at(tx, "SplmtryData", "Envlp", "Doc")["DifmeCtx"] = difme
+		at(tx, "SplmtryData", "Envlp", "Doc")[member] = difme
 	}
 	if err := t.post(ctx, "/v1/evaluate/iso20022/pain.001.001.11", p1); err != nil {
-		return Unknown, "TMS: " + err.Error()
+		return nil, fmt.Errorf("TMS: %w", err)
 	}
 	for {
 		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, t.Admin+"/v1/admin/reports/getreportbymsgid?msgid="+statusID, nil)
 		r, err := t.HTTP.Do(req)
 		if err != nil {
-			return Unknown, "admin service: " + err.Error()
+			return nil, fmt.Errorf("admin service: %w", err)
 		}
 		if r.StatusCode == http.StatusOK {
 			var body struct{ Data json.RawMessage }
 			err := json.NewDecoder(r.Body).Decode(&body)
 			r.Body.Close()
 			if err != nil {
-				return Unknown, "admin service: " + err.Error()
+				return nil, fmt.Errorf("admin service: %w", err)
 			}
-			return ParseEvaluation(body.Data)
+			return body.Data, nil
 		}
 		r.Body.Close()
 		if r.StatusCode != http.StatusNoContent {
-			return Unknown, fmt.Sprintf("admin service: HTTP %d", r.StatusCode)
+			return nil, fmt.Errorf("admin service: HTTP %d", r.StatusCode)
 		}
 		select {
 		case <-ctx.Done():
-			return Unknown, fmt.Sprintf("no evaluation within %s", t.Budget)
+			return nil, fmt.Errorf("no evaluation within %s", t.Budget)
 		case <-time.After(100 * time.Millisecond):
 		}
 	}
@@ -158,21 +190,9 @@ func (t *Tazama) EvaluateContext(ctx context.Context, id, payer, merchant string
 
 // ParseEvaluation: INTERDICT when a typology reached its interdiction threshold, ALERT on ALRT, NO_ALERT on NALT.
 func ParseEvaluation(data []byte) (Verdict, string) {
-	var e struct {
-		Report     *report `json:"report"`
-		Evaluation struct {
-			Report *report `json:"report"`
-		} `json:"evaluation"`
-	}
-	if err := json.Unmarshal(data, &e); err != nil {
-		return Unknown, "evaluation: " + err.Error()
-	}
-	rep := e.Report
-	if rep == nil {
-		rep = e.Evaluation.Report
-	}
-	if rep == nil {
-		return Unknown, "evaluation without report"
+	rep, err := parseReport(data)
+	if err != nil {
+		return Unknown, err.Error()
 	}
 	var scores []string
 	interdict := false
@@ -197,6 +217,25 @@ func ParseEvaluation(data []byte) (Verdict, string) {
 	return Unknown, "unrecognised report status: " + detail
 }
 
+func parseReport(data []byte) (*report, error) {
+	var e struct {
+		Report     *report `json:"report"`
+		Evaluation struct {
+			Report *report `json:"report"`
+		} `json:"evaluation"`
+	}
+	if err := json.Unmarshal(data, &e); err != nil {
+		return nil, fmt.Errorf("evaluation: %w", err)
+	}
+	if e.Report != nil {
+		return e.Report, nil
+	}
+	if e.Evaluation.Report != nil {
+		return e.Evaluation.Report, nil
+	}
+	return nil, errors.New("evaluation without report")
+}
+
 type report struct {
 	Status     string `json:"status"`
 	TadpResult struct {
@@ -204,6 +243,7 @@ type report struct {
 			Cfg      string  `json:"cfg"`
 			Result   float64 `json:"result"`
 			Workflow struct {
+				AlertThreshold        *float64 `json:"alertThreshold"`
 				InterdictionThreshold *float64 `json:"interdictionThreshold"`
 			} `json:"workflow"`
 		} `json:"typologyResult"`

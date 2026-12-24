@@ -6,7 +6,7 @@ Sends real messages to the deployed TMS (kubectl port-forward) and reads Tazama'
   1. a payment: pacs.008 + pacs.002 with a fresh EndToEndId -> evaluated with both payment typologies
      (difme-901-902: velocity rules 901/902; difme-fraud-model: DIFME's ONNX model as rule D01);
   2. a 3-D Secure authentication as the ACS sends it (services/scheme-sim/internal/acs/tazama/pain001.json) -> scored by
-     difme-3ds-risk only, so velocity rules and D02 never count an authentication as a payment (ADR-027);
+     difme-3ds-risk (and difme-intent-divergence at 0), so velocity rules and D02 never count an authentication as a payment (ADR-027);
   3. rule D02 end to end with one purchase counted once (ADR-023): a fresh debtor makes six purchases, each one the
      ACS's authentication (pain.001, same debtor account, a large amount) followed by the hub's pacs.008 + pacs.002, and
      purchase 3's report re-sent (a retried fraud check). Rule 901 must say .01 on purchase 1 and .02 on purchase 2 (one
@@ -147,11 +147,12 @@ def run():
     got3 = typologies(e3)
     cfgs3 = sorted(x.split("=")[0] for x in got3.split()) if got3 else []
     print(f"  tazama 3DS {e3}: typologies {got3 or 'none'}; rule D01: {d01(e3)[:160]}")
-    if cfgs3 != ["difme-3ds-risk@1.0.0"]:
-        print("  tazama 3DS: FAILED - expected difme-3ds-risk only (no double counting of authentications)")
+    if cfgs3 != ["difme-3ds-risk@1.0.0", "difme-intent-divergence@1.0.0"] or "difme-intent-divergence@1.0.0=0" not in got3.split():
+        print("  tazama 3DS: FAILED - expected difme-3ds-risk, and difme-intent-divergence at 0 (no double counting of authentications)")
         ok = False
     ok = count_once() and ok
     ok = award() and ok
+    ok = a2a() and ok
     print("  tazama end to end: " + ("ok" if ok else "FAILED"))
     return 0 if ok else 1
 
@@ -183,6 +184,35 @@ def award():
         print("  tazama award: FAILED - expected difme-agent-integrity only, D04 .03 400, typology 400")
         return False
     return True
+
+
+def a2a():
+    """Part 5: an agent's A2A instruction (pain.001 with DifmeIntentCtx, ADR-040 C4): one within the signed intent scores
+    0, one to another payee is STEP_UP_REQUIRED (D05 .03, typology 200)."""
+    ok = True
+    for payee, want_ref, want in (("grocer", ".01", 0), ("stranger", ".03", 200)):
+        key = "a2a-" + new_id()
+        p = json.loads((ROOT / "services/scheme-sim/internal/acs/tazama/pain001.json").read_text())
+        p.pop("TenantId", None)
+        ms = int(time.time() * 1000)
+        p["CstmrCdtTrfInitn"]["GrpHdr"].update({"MsgId": new_id(), "CreDtTm": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())})
+        tx = p["CstmrCdtTrfInitn"]["PmtInf"]["CdtTrfTxInf"]
+        tx["PmtId"]["EndToEndId"] = key
+        tx["SplmtryData"]["Envlp"]["Doc"]["DifmeIntentCtx"] = {
+            "channel": "a2a-mandate", "periodCount": 1, "periodLimit": 10, "payeeChanged": False, "deviceChanged": False, "agentChanged": False,
+            "intent": {"amountMinor": 50000, "payee": "grocer", "category": "groceries", "notBeforeMs": ms - 1000, "notAfterMs": ms + 86400000},
+            "instruction": {"amountMinor": 20000, "payee": payee, "category": "groceries", "atMs": ms}}
+        code = post("pain.001.001.11", p)
+        if code != 200:
+            print(f"  tazama a2a: FAILED - TMS answered {code} to pain.001")
+            return False
+        got = dict(x.split("=") for x in typologies(key).split())
+        ref, val = rule_result(key, "D05@")
+        print(f"  tazama a2a to the {payee}: typologies {got or 'none'}; rule D05 {ref} {val}")
+        if ref != want_ref or float(got.get("difme-intent-divergence@1.0.0", -1)) != want:
+            print(f"  tazama a2a: FAILED - expected D05 {want_ref} and difme-intent-divergence {want}")
+            ok = False
+    return ok
 
 
 def count_once():

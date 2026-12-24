@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # ADR-023 end-to-end check of Tazama on DIFME's stack, with Docker: Postgres 18 (Tazama's schema), Valkey and Kafka in
-# containers, the six images built from deploy/images/tazama, the committed env files (deploy/platform/fraud/tazama/env)
+# containers, the images built from deploy/images/tazama, the committed env files (deploy/platform/fraud/tazama/env)
 # pointed at localhost. Sends one pacs.008 + pacs.002 to TMS and expects the adjudicator to store an evaluation with
-# status ALRT for that EndToEndId (rules 901 + 902 at .01 each = 200, the typology's alert threshold).
+# status ALRT for that EndToEndId (the stub scorer's 0.7 puts rule D01 in the BLOCK band; a first payment's velocity weighs 0).
 # Extra docker build args (e.g. a proxy) in DOCKER_BUILD_ARGS; another Dockerfile (e.g. one adding a proxy CA) in
 # TAZAMA_DOCKERFILE.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd); cd "$root"
 work=$(mktemp -d); pw=tazama-e2e
-svc=(tms:tms-service event-director:event-director rule-901:rule-901 rule-902:rule-902 rule-d01:rule-d01 rule-d02:rule-d02 typology-processor:typology-processor
+svc=(tms:tms-service event-director:event-director rule-901:rule-901 rule-902:rule-902 rule-d01:rule-d01 rule-d02:rule-d02 rule-d03:rule-d03 rule-d04:rule-d04 rule-d05:rule-d05
+     typology-processor:typology-processor
      event-adjudicator:event-adjudicator admin-service:admin-service)
 names=("${svc[@]%%:*}")  # entries are image:envfile; containers are named after the image
 cleanup() { docker rm -f tz-e2e-pg tz-e2e-valkey tz-e2e-kafka tz-e2e-scorer "${names[@]/#/tz-e2e-}" >/dev/null 2>&1 || true; }
@@ -72,13 +73,14 @@ for _ in $(seq 1 30); do
 done
 echo "EndToEndId $e2e -> ${st:-no evaluation}"
 [ "$st" = ALRT ] || { echo FAIL; diagnose; exit 1; }
-# Typology scores: public rules 901 + 902 = 200 (alert); DIFME's D01 at the model's BLOCK band = 400 (interdiction).
+# Typology scores: public rules 901 + 902 at normal velocity = 0; DIFME's D01 at the model's BLOCK band = 400 (interdiction).
 scores=$(docker exec tz-e2e-pg psql -U postgres -d tazama_evaluation -tAc "select string_agg(t->>'cfg' || '=' || (t->>'result'), ' ' order by t->>'cfg')
   from evaluation, jsonb_array_elements(evaluation->'report'->'tadpResult'->'typologyResult') t where evaluation::text like '%$e2e%'")
 echo "typology scores: $scores"
-[ "$scores" = "difme-901-902@1.0.0=200 difme-fraud-model@1.0.0=400" ] || { echo FAIL; diagnose; exit 1; }
+[ "$scores" = "difme-901-902@1.0.0=0 difme-fraud-model@1.0.0=400" ] || { echo FAIL; diagnose; exit 1; }
 # 3-D Secure risk (ADR-027): the ACS's pain.001 (same template as services/scheme-sim/internal/acs) is scored by the
-# fraud model alone (typology difme-3ds-risk), so velocity rules and D02 never see an authentication.
+# fraud model (typology difme-3ds-risk; no DifmeIntentCtx, so difme-intent-divergence is 0): velocity rules and D02 never
+# see an authentication.
 e3=$(node -e "
   const fs = require('fs'), id = () => require('crypto').randomUUID().replace(/-/g, ''), e2e = 'acs-' + id();
   const p = JSON.parse(fs.readFileSync('services/scheme-sim/internal/acs/tazama/pain001.json')); delete p.TenantId;
@@ -89,9 +91,9 @@ code=$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: applicat
   "http://127.0.0.1:3000/v1/evaluate/iso20022/pain.001.001.11")
 [ "$code" = 200 ] || { echo "FAIL: TMS answered $code to pain.001"; exit 1; }
 for _ in $(seq 1 30); do
-  s3=$(docker exec tz-e2e-pg psql -U postgres -d tazama_evaluation -tAc "select string_agg(t->>'cfg' || '=' || (t->>'result'), ' ')
+  s3=$(docker exec tz-e2e-pg psql -U postgres -d tazama_evaluation -tAc "select string_agg(t->>'cfg' || '=' || (t->>'result'), ' ' order by t->>'cfg')
     from evaluation, jsonb_array_elements(evaluation->'report'->'tadpResult'->'typologyResult') t where evaluation::text like '%$e3%'")
   [ -n "$s3" ] && break; sleep 2
 done
 echo "3DS pain.001 $e3 -> typology scores: ${s3:-no evaluation}"
-[ "$s3" = "difme-3ds-risk@1.0.0=400" ] && echo PASS || { echo FAIL; diagnose; exit 1; }
+[ "$s3" = "difme-3ds-risk@1.0.0=400 difme-intent-divergence@1.0.0=0" ] && echo PASS || { echo FAIL; diagnose; exit 1; }

@@ -14,6 +14,7 @@ SERVICES = [  # deployment name, image, env file, HTTP port (None: no HTTP), mem
     ("rule-d02", "rule-d02", "rule-d02", None, "256Mi"),  # DIFME: amount anomaly, PDF §7.4 L1 (services/fraud-rules/rule-d02)
     ("rule-d03", "rule-d03", "rule-d03", None, "256Mi"),  # DIFME: 3-D Secure device / agent risk context (services/fraud-rules/rule-d03)
     ("rule-d04", "rule-d04", "rule-d04", None, "256Mi"),  # DIFME: task-market agent integrity (services/fraud-rules/rule-d04)
+    ("rule-d05", "rule-d05", "rule-d05", None, "256Mi"),  # DIFME: A2A mandate intent divergence (services/fraud-rules/rule-d05)
     ("typology-processor", "typology-processor", "typology-processor", None, "256Mi"),
     ("event-adjudicator", "event-adjudicator", "event-adjudicator", None, "256Mi"),
     ("admin-service", "admin-service", "admin-service", 3100, "320Mi"),  # evaluation reports for the payment hub

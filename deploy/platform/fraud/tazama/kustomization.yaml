@@ -22,6 +22,8 @@ configMapGenerator:
     envs: [env/rule-d03.env]
   - name: tazama-rule-d04
     envs: [env/rule-d04.env]
+  - name: tazama-rule-d05
+    envs: [env/rule-d05.env]
   - name: tazama-tms-service
     envs: [env/tms-service.env]
   - name: tazama-typology-processor

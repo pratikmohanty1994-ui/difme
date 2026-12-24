@@ -212,6 +212,7 @@ jobs:
           - { image: rule-d02,           service: rule-executer, rule: rule-d02 }   # DIFME: amount anomaly (§7.4)
           - { image: rule-d03,           service: rule-executer, rule: rule-d03 }   # DIFME: authentication context (3DS device, agents)
           - { image: rule-d04,           service: rule-executer, rule: rule-d04 }   # DIFME: task-market agent integrity (ADR-037)
+          - { image: rule-d05,           service: rule-executer, rule: rule-d05 }   # DIFME: A2A mandate intent divergence (ADR-040)
     uses: ./.github/workflows/_image.yml
     with:
       name: difme-tazama-${{ matrix.image }}
