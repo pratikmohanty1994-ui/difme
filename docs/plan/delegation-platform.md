@@ -89,12 +89,12 @@ Per-ADR detail and test counts: [adr-status.md](../architecture/adr-status.md). 
 | B7: bank app delegates to the market (device-signed TaskSpecs, fee held on the customer's savings account) | B7a–B7c built 2026-12-13; open: B7d `ci/ome-check.py` + `ome` run | 628a74dc, 40c9b689, b9a8ae14, 1cdf3841 |
 | Phase 4 (D): `ConfidentialEvalProvider` SPI with the local simulated TEE | done | e5cbadff |
 | Phase 4: k6 p99 ≤ 400 ms on task settle | open (in B7d) | — |
-| Workstream C (ADR-040) | C4 `rule-d05` built 2026-12-13; C1, C2, C3, C5, C6 open | see ADR-040 |
+| Workstream C (ADR-040) | C1–C6 built 2026-12-13/24; cluster run open | see ADR-040 |
 | ADR-042 OfferMate (FR-01 consumer app on the whole backend) | built 2026-12-12/13; `offermate` cluster run open | see ADR-042 |
 
 **Immediately next** (details in next-session.md): (1) `offermate` profile cluster run; (2) B7 end to end: a real
 open mandate from the bank app (A6) and a facade agent key in the emulated TEE, then B7d (`ci/ome-check.py`, k6 settle
-p99) and the `ome` run; (3) Workstream C: C1 gateway, C2 enclave, C3 rail and UPI simulators, C5 screen, C6 profile;
+p99) and the `ome` run; (3) Workstream C: the `openfinance` cluster run;
 (4) the vc profile run with the bank app flows (A2–A7).
 
 ## 5. Architecture at a glance
@@ -146,7 +146,7 @@ Every implementation step below names the invariant it must respect; add a code 
 | `services/verifier/` | Rust clearinghouse | built (Phase 3: tiers 1–4, `ConfidentialEvalProvider`) |
 | `services/fraud-rules/rule-d04/` | `difme-agent-integrity` | built (Phase 3) |
 | `edge/app/src/delegation.ts`, `views/TaskDelegation.vue` | bank app: draft, sign on the device, award, fund, receipts | built (B7c) |
-| `services/fraud-rules/rule-d05/` | `difme-intent-divergence` (ADR-040 C4) | built; deployment waits for C3 |
+| `services/fraud-rules/rule-d05/` | `difme-intent-divergence` (ADR-040 C4) | built; configured with C3 |
 | `services/core/offermate-svc/`, `edge/app/src/offermate/` | OfferMate (ADR-042) | built; cluster run open |
 
 ## 7. The steps
@@ -299,7 +299,7 @@ run.*
 
 ### Workstream C — open banking / open finance agentic layer (ADR-040) — after Phase 1.4–1.7, own plan checkpoint first
 
-*C4 (`rule-d05`) built 2026-12-13. C1, C2, C3, C5 and C6 are open; D05's deployment waits for C3.*
+*C1–C6 built 2026-12-13/24 (ADR-040 "as built"). Open: the cluster run, and C2's conformance suite through the verifier.*
 
 Done: the TLA+ invariants and mutants. In order:
 - **C.1 `services/core/open-finance-gw`** (Quarkus):

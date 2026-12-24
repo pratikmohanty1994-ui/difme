@@ -208,7 +208,7 @@ string that could carry one; only selectively disclosed claims and salted digest
 | Accounts | Fineract via Mifos PH-EE (BPMN on Fluxnova) | Account opening, transfers, escrow |
 | Account-to-account | Mojaloop switch (FSPIOP, ILP fulfilment in security modules) | Cross-bank both ways |
 | Lending | Loan origination workflows, Fineract loans | IRAC, provisioning, collections, co-lending, write-off, restructuring, reports (ADR-025) |
-| Open finance (designed; rule D05 built) | FAPI 2.0 gateway, account-aggregator processing, A2A mandate rail, intent-divergence rule | ADR-040 |
+| Open finance (built; cluster run open) | FAPI 2.0 gateway, account-aggregator processing, A2A mandate rail, intent-divergence rule | ADR-040 |
 | Mutual funds (built) | PH-EE A2A settlement, NACH-style SIP, RTA/KRA simulators (`mf-sim`) | ADR-035 |
 
 Card payments are decided by fraud scoring in real time: the card is authorised only, then captured if there is no

@@ -1,0 +1,253 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.difme.local/difme.aa.agent-class.v1.json",
+  "title": "Agent class manifest (ADR-040 C2)",
+  "description": "What a class of agents is and may do with account-aggregator data. Signed by its operator, identified by the SHA-256 of its canonical JSON (RFC 8785), countersigned by each institution it serves and certified by the conformance suite. Any change is a new manifest.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "class",
+    "version",
+    "name",
+    "operator",
+    "shape",
+    "deployment_digest",
+    "institutions",
+    "data_scopes",
+    "vocabulary",
+    "kinds",
+    "side_effects",
+    "tools",
+    "model",
+    "permitted_children"
+  ],
+  "properties": {
+    "class": {
+      "allOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,47}$"
+        },
+        {
+          "$ref": "defs.v1.json#/$defs/noAadhaarNumber"
+        }
+      ]
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,4}$"
+    },
+    "name": {
+      "allOf": [
+        {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        {
+          "$ref": "defs.v1.json#/$defs/noAadhaarNumber"
+        }
+      ]
+    },
+    "operator": {
+      "allOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,47}$"
+        },
+        {
+          "$ref": "defs.v1.json#/$defs/noAadhaarNumber"
+        }
+      ]
+    },
+    "shape": {
+      "enum": [
+        "institution",
+        "service_provider",
+        "model_in_enclave"
+      ],
+      "description": "who runs the agents; model_in_enclave needs a weight digest"
+    },
+    "deployment_digest": {
+      "$ref": "defs.v1.json#/$defs/digest"
+    },
+    "institutions": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "uniqueItems": true,
+      "items": {
+        "allOf": [
+          {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{1,47}$"
+          },
+          {
+            "$ref": "defs.v1.json#/$defs/noAadhaarNumber"
+          }
+        ]
+      }
+    },
+    "data_scopes": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "deposit.balance",
+          "deposit.transactions"
+        ]
+      }
+    },
+    "vocabulary": {
+      "const": "aa-processing/1",
+      "description": "the vocabulary the kinds, outputs and transforms below come from"
+    },
+    "kinds": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "income_summary",
+          "cashflow_summary",
+          "spending_categories",
+          "affordability_band"
+        ]
+      }
+    },
+    "side_effects": {
+      "enum": [
+        "derive_only",
+        "internal_action"
+      ]
+    },
+    "tools": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 20,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "server",
+          "image_digest",
+          "names"
+        ],
+        "properties": {
+          "server": {
+            "allOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{1,47}$"
+              },
+              {
+                "$ref": "defs.v1.json#/$defs/noAadhaarNumber"
+              }
+            ]
+          },
+          "image_digest": {
+            "$ref": "defs.v1.json#/$defs/digest"
+          },
+          "names": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 20,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_.]{1,47}$"
+            }
+          }
+        }
+      }
+    },
+    "model": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "name",
+            "version"
+          ],
+          "properties": {
+            "name": {
+              "allOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 60
+                },
+                {
+                  "$ref": "defs.v1.json#/$defs/noAadhaarNumber"
+                }
+              ]
+            },
+            "version": {
+              "allOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 40
+                },
+                {
+                  "$ref": "defs.v1.json#/$defs/noAadhaarNumber"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "weight_digest"
+          ],
+          "properties": {
+            "weight_digest": {
+              "$ref": "defs.v1.json#/$defs/digest"
+            }
+          }
+        }
+      ]
+    },
+    "permitted_children": {
+      "type": "array",
+      "minItems": 0,
+      "maxItems": 20,
+      "uniqueItems": true,
+      "items": {
+        "allOf": [
+          {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{1,47}$"
+          },
+          {
+            "$ref": "defs.v1.json#/$defs/noAadhaarNumber"
+          }
+        ]
+      }
+    }
+  },
+  "if": {
+    "properties": {
+      "shape": {
+        "const": "model_in_enclave"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "model": {
+        "type": "object",
+        "required": [
+          "weight_digest"
+        ]
+      }
+    }
+  }
+}

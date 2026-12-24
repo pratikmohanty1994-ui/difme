@@ -73,7 +73,8 @@ spec:
     - from: [{ source: { principals: ["difme.local/ns/core-platform/sa/offermate-svc"] } }]
       to: [{ operation: { methods: ["POST"], paths: ["/v1/mandates/open", "/v1/mandates/*/revoke"] } }]
     # The open-finance gateway (ADR-040) has a customer's confirmation checked and spent; it learns only that it was given
-    - from: [{ source: { principals: ["difme.local/ns/open-finance/sa/open-finance-gw"] } }]
+    # (aa-confidential-svc: the same for a consent to share account data)
+    - from: [{ source: { principals: ["difme.local/ns/open-finance/sa/open-finance-gw", "difme.local/ns/open-finance/sa/aa-confidential-svc"] } }]
       to: [{ operation: { methods: ["POST"], paths: ["/v1/surface/confirmations"] } }]
     - from: [{ source: { namespaces: ["core-platform", "rails", "mf"] } }]   # mf: the MF simulator's closed-mandate checks and folio / SIP offers (ADR-035)
       to:

@@ -41,6 +41,8 @@ apply 'sys/policies/acl/hsm-offermate-bootstrap' '{"policy":"path \"kbs/difme/hs
 apply 'auth/kubernetes/role/hsm-offermate-bootstrap' '{"audience":"vault","bound_service_account_names":["hsm-offermate"],"bound_service_account_namespaces":["core-platform"],"token_policies":["hsm-offermate-bootstrap"],"token_ttl":"5m"}'
 apply 'sys/policies/acl/hsm-openfinance-bootstrap' '{"policy":"path \"kbs/difme/hsm-openfinance/*\" { capabilities = [\"create\"] }"}'
 apply 'auth/kubernetes/role/hsm-openfinance-bootstrap' '{"audience":"vault","bound_service_account_names":["hsm-openfinance"],"bound_service_account_namespaces":["open-finance"],"token_policies":["hsm-openfinance-bootstrap"],"token_ttl":"5m"}'
+apply 'sys/policies/acl/hsm-aa-bootstrap' '{"policy":"path \"kbs/difme/hsm-aa/*\" { capabilities = [\"create\"] }"}'
+apply 'auth/kubernetes/role/hsm-aa-bootstrap' '{"audience":"vault","bound_service_account_names":["hsm-aa"],"bound_service_account_namespaces":["open-finance"],"token_policies":["hsm-aa-bootstrap"],"token_ttl":"5m"}'
 apply 'sys/policies/acl/hsm-commerce-bootstrap' '{"policy":"path \"kbs/difme/hsm-commerce/*\" { capabilities = [\"create\"] }"}'
 apply 'auth/kubernetes/role/hsm-commerce-bootstrap' '{"audience":"vault","bound_service_account_names":["hsm-commerce"],"bound_service_account_namespaces":["commerce"],"token_policies":["hsm-commerce-bootstrap"],"token_ttl":"5m"}'
 apply 'sys/policies/acl/hsm-acquirer-bootstrap' '{"policy":"path \"kbs/difme/hsm-acquirer/*\" { capabilities = [\"create\"] }"}'

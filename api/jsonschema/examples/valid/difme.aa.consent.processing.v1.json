@@ -1,0 +1,49 @@
+{
+  "consent_handle": "018f3c7e-1a2b-7c3d-8e4f-0a1b2c3d4e5f",
+  "aa": "aa-sim",
+  "provider": "bank-sim",
+  "institution": "lender-sim",
+  "purpose": {
+    "code": "103",
+    "text": "To decide on your loan application"
+  },
+  "data_scopes": [
+    "deposit.balance",
+    "deposit.transactions"
+  ],
+  "data_range": {
+    "from": "2026-06-01",
+    "to": "2026-12-01"
+  },
+  "frequency": {
+    "unit": "MONTH",
+    "value": 2
+  },
+  "data_life_seconds": 604800,
+  "issued_at": 1796000000,
+  "expires_at": 1798592000,
+  "processing": {
+    "vocabulary": "aa-processing/1",
+    "agent_classes": [
+      {
+        "class": "loan-analyst",
+        "manifest_hash": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      }
+    ],
+    "kinds": [
+      "income_summary",
+      "affordability_band"
+    ],
+    "side_effects": "derive_only",
+    "retained_outputs": [
+      {
+        "output": "affordability_band",
+        "ttl_seconds": 86400
+      }
+    ],
+    "forbidden_transforms": [
+      "train_model",
+      "marketing_profile"
+    ]
+  }
+}

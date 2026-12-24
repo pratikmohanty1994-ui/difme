@@ -15,7 +15,9 @@ and a connector at the live Hyperswitch.
     the payment settles on the simulated rail and the basket is placed, once; each seller sees its own order and the
     address, no other seller's; one order is cancelled before dispatch and its money goes back;
   - the customer ends the grant in the bank app: the agent's next call is refused;
-  - the delivery address is in no log.
+  - the delivery address is in no log;
+  - shared data (ci/aa_flow.py): a lender's agent works on it inside the confidential runtime, every step receipted, and
+    stops when the customer ends the consent; the figures are in no log.
 Not here: card credentials through Hyperswitch (they need a cardholder's passkey in a browser).
 Exit 1 on a failed check."""
 import base64
@@ -41,9 +43,9 @@ def load(name):
     return m
 
 
-edge, bank, vc = load("offermate-check"), load("bank-check"), load("vc-check")
+edge, bank, vc, aa = load("offermate-check"), load("bank-check"), load("vc-check"), load("aa_flow")
 b64u = vc.b64u
-GATEWAY, ENGINE, NETWORK, SURFACE = 18701, 18702, 18703, 18704
+GATEWAY, ENGINE, NETWORK, SURFACE, ENCLAVE, AGGREGATOR = 18701, 18702, 18703, 18704, 18705, 18706
 OF, SHOP, BANK = "openfinance.difme.local", "commerce.difme.local", "bank.difme.local"
 ISSUER, BACK = "https://" + OF, "https://agent.example/cb"
 fails = []
@@ -330,7 +332,8 @@ def main():
         return 1
     procs = [edge.forward(*f) for f in [("ingress-system", esvc, edge.EDGE, 443), ("security", "svc/keycloak", edge.KEYCLOAK, 8080), ("rails", "svc/fineract", bank.FINERACT, 8080),
                                         ("security", "svc/keycloak", bank.KEYCLOAK, 8080), ("open-finance", "deploy/open-finance-gw", GATEWAY, 8096),
-                                        ("commerce", "deploy/commerce-engine", ENGINE, 8081), ("card-network", "svc/scheme-sim", NETWORK, 8080), ("vc", "svc/vc-mandate-svc", SURFACE, 8095)]]
+                                        ("commerce", "deploy/commerce-engine", ENGINE, 8081), ("card-network", "svc/scheme-sim", NETWORK, 8080), ("vc", "svc/vc-mandate-svc", SURFACE, 8095),
+                                        ("open-finance", "deploy/aa-confidential-svc", ENCLAVE, 8098), ("open-finance", "deploy/aa-sim", AGGREGATOR, 8080)]]
     line = f"Flat {secrets.randbelow(900) + 100}, 3rd Cross & Check Rd, {secrets.token_hex(4)}"
     device = vc.Device()
     try:
@@ -355,6 +358,13 @@ def main():
         agent.register(f"http://127.0.0.1:{GATEWAY}", f"http://127.0.0.1:{NETWORK}")
         reading(agent, customer, http)
         buying(agent, customer, http, f"http://127.0.0.1:{ENGINE}", line)
+        s, _ = http.send("POST", OF, "/aa/v1/consents", {})
+        s2, _ = http.send("GET", BANK, "/aa/v1/customer/consents", headers={"X-Difme-Investor": edge.claims(token)["sub"]})
+        check("aa: edge: no route to the enclave, and a named customer without a token is 401", (s, s2) == (404, 401), (s, s2))
+        aa.run(vc, check, customer, edge.claims(token)["sub"], f"http://127.0.0.1:{ENCLAVE}", f"http://127.0.0.1:{AGGREGATOR}")
+        for d in ("aa-confidential-svc", "aa-sim"):
+            log = edge.kubectl("-n", "open-finance", "logs", "deploy/" + d, "--tail=5000")
+            check(f"aa: no figure is in {d}'s log", "8500000" not in log, "found")
         for ns, d in (("open-finance", "open-finance-gw"), ("commerce", "commerce-engine")):
             log = edge.kubectl("-n", ns, "logs", "deploy/" + d, "--tail=5000")
             check(f"the address is not in {d}'s log", line not in log, "found")

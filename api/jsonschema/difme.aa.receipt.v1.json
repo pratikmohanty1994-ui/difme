@@ -1,0 +1,293 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.difme.local/difme.aa.receipt.v1.json",
+  "title": "Enclave receipt (ADR-040 C2)",
+  "description": "Payload of one signed entry in a consent's receipt chain. `seq` counts from 1 without gaps and `prev` is the SHA-256 of the entry before it. It holds digests and classes, never the data.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "iss",
+    "type",
+    "consent",
+    "seq",
+    "at",
+    "simulated_tee"
+  ],
+  "properties": {
+    "iss": {
+      "type": "string"
+    },
+    "type": {
+      "enum": [
+        "DeliveryReceipt",
+        "ReadReceipt",
+        "SystemReceipt",
+        "RefusalReceipt",
+        "TerminationReceipt",
+        "ExpiryReceipt",
+        "DeletionReceipt"
+      ]
+    },
+    "consent": {
+      "$ref": "defs.v1.json#/$defs/uuid7"
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "prev": {
+      "$ref": "defs.v1.json#/$defs/sha256"
+    },
+    "at": {
+      "$ref": "defs.v1.json#/$defs/epochSeconds"
+    },
+    "simulated_tee": {
+      "const": true
+    },
+    "run": {
+      "$ref": "defs.v1.json#/$defs/uuid7"
+    },
+    "class": {
+      "allOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,47}$"
+        },
+        {
+          "$ref": "defs.v1.json#/$defs/noAadhaarNumber"
+        }
+      ]
+    },
+    "manifest_hash": {
+      "$ref": "defs.v1.json#/$defs/sha256"
+    },
+    "read": {
+      "$ref": "defs.v1.json#/$defs/sha256"
+    },
+    "spawned_by": {
+      "$ref": "defs.v1.json#/$defs/sha256"
+    },
+    "provider": {
+      "allOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,47}$"
+        },
+        {
+          "$ref": "defs.v1.json#/$defs/noAadhaarNumber"
+        }
+      ]
+    },
+    "dataset_digest": {
+      "$ref": "defs.v1.json#/$defs/sha256"
+    },
+    "action": {
+      "enum": [
+        "process",
+        "tool",
+        "spawn"
+      ]
+    },
+    "output": {
+      "enum": [
+        "income_summary",
+        "cashflow_summary",
+        "spending_categories",
+        "affordability_band"
+      ]
+    },
+    "output_digest": {
+      "$ref": "defs.v1.json#/$defs/sha256"
+    },
+    "retained_until": {
+      "$ref": "defs.v1.json#/$defs/epochSeconds"
+    },
+    "child_run": {
+      "$ref": "defs.v1.json#/$defs/uuid7"
+    },
+    "child_class": {
+      "allOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,47}$"
+        },
+        {
+          "$ref": "defs.v1.json#/$defs/noAadhaarNumber"
+        }
+      ]
+    },
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "server",
+        "name",
+        "side_effect",
+        "image_digest",
+        "arguments_digest"
+      ],
+      "properties": {
+        "server": {
+          "allOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{1,47}$"
+            },
+            {
+              "$ref": "defs.v1.json#/$defs/noAadhaarNumber"
+            }
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "side_effect": {
+          "enum": [
+            "read_only",
+            "internal_action"
+          ]
+        },
+        "image_digest": {
+          "$ref": "defs.v1.json#/$defs/digest"
+        },
+        "arguments_digest": {
+          "$ref": "defs.v1.json#/$defs/sha256"
+        },
+        "result_digest": {
+          "$ref": "defs.v1.json#/$defs/sha256"
+        },
+        "outcome": {
+          "enum": [
+            "answered",
+            "error",
+            "no_answer"
+          ]
+        }
+      }
+    },
+    "reason": {
+      "type": "string",
+      "pattern": "^[a-z_]{3,40}$"
+    },
+    "deleted": {
+      "enum": [
+        "data",
+        "output"
+      ]
+    }
+  },
+  "if": {
+    "properties": {
+      "seq": {
+        "const": 1
+      }
+    }
+  },
+  "then": {
+    "not": {
+      "required": [
+        "prev"
+      ]
+    }
+  },
+  "else": {
+    "required": [
+      "prev"
+    ]
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "DeliveryReceipt"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "provider",
+          "dataset_digest"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "ReadReceipt"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "run",
+          "dataset_digest"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "SystemReceipt"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "run",
+          "class",
+          "manifest_hash",
+          "action"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "RefusalReceipt"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "class",
+          "manifest_hash",
+          "reason"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "TerminationReceipt"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "run",
+          "reason"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "type": {
+            "const": "DeletionReceipt"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "deleted",
+          "reason"
+        ]
+      }
+    }
+  ]
+}

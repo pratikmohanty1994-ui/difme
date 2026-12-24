@@ -465,9 +465,9 @@ fi
 if [ "$rc" -eq 0 ] && [ "$P" = openfinance ] && kubectl -n open-finance get deploy open-finance-gw >/dev/null 2>&1; then
   echo "== openfinance"
   python3 -c "import cryptography" 2>/dev/null || pip install -q --break-system-packages cryptography 2>&1 | tail -1
-  timeout 600 python3 ci/openfinance-check.py 2>&1 | cut -c1-400
+  timeout 780 python3 ci/openfinance-check.py 2>&1 | cut -c1-400
   [ "${PIPESTATUS[0]}" -eq 0 ] || { rc=1; echo "  openfinance: FAILED (gating)"
-    for d in open-finance/open-finance-gw open-finance/upi-sim open-finance/hsm-openfinance commerce/commerce-engine commerce/hsm-commerce; do
+    for d in open-finance/open-finance-gw open-finance/upi-sim open-finance/hsm-openfinance open-finance/aa-confidential-svc open-finance/aa-sim open-finance/hsm-aa commerce/commerce-engine commerce/hsm-commerce; do
       kubectl -n "${d%/*}" logs "deploy/${d#*/}" --tail=300 2>&1 | grep -iE 'ERROR|WARN|Caused by|fail|panic' | tail -6 | sed "s|^|    ${d#*/}: |" | cut -c1-300; done; }
 fi
 # MF vertical (ADR-035, gating when rails is up): mf-sim's investor order paid A2A through the PH-EE channel into the

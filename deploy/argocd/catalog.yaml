@@ -115,7 +115,7 @@ components:
   - { name: offermate,         ns: core-platform,   kind: path, profile: offermate, wave: 3, pdf: "ADR-042" }   # offermate-svc + hsm-offermate + web build (needs core, security, vc, rails)
 
   # ── Open finance and agentic commerce (profile: openfinance; ADR-040, ADR-043; needs core, security, vc, rails) ──
-  - { name: open-finance,      ns: open-finance,    kind: path, profile: openfinance, wave: 2, pdf: "ADR-040" }   # open-finance-gw + hsm-openfinance + the simulated account-to-account rail
+  - { name: open-finance,      ns: open-finance,    kind: path, profile: openfinance, wave: 2, pdf: "ADR-040" }   # open-finance-gw + hsm-openfinance + the simulated account-to-account rail; aa-confidential-svc + hsm-aa + the simulated aggregator
   - { name: commerce,          ns: commerce,        kind: path, profile: openfinance, wave: 3, pdf: "ADR-043" }   # commerce-engine + hsm-commerce (card payments through the acquirer's Hyperswitch)
 
   # ── Fraud and AML monitoring (profile: fraud; owner 2026-11-22, ADR-023) ─────

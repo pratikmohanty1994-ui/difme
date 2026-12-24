@@ -1,2 +1,2 @@
-resources: [entity.yaml, open-finance-gw.yaml, upi-sim.yaml]
+resources: [entity.yaml, open-finance-gw.yaml, upi-sim.yaml, aa-confidential.yaml]
 namespace: open-finance

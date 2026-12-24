@@ -1,4 +1,4 @@
-package dev.difme.vc.ovse;
+package dev.difme.vc;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.util.regex.Pattern;

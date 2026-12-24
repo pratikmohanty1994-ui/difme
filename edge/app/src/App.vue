@@ -7,7 +7,9 @@ import PayView from "./views/PayView.vue";
 import AskView from "./views/AskView.vue";
 import type { Delegation } from "./delegation";
 import MandatesView from "./views/MandatesView.vue";
+import ConsentsView from "./views/ConsentsView.vue";
 import PermissionsView from "./views/PermissionsView.vue";
+import { simulatedConsents, type ConsentsApi } from "./consents";
 import { approvalLinks, simulatedPermissions, type ApprovalLinks, type PermissionsApi } from "./permissions";
 import WalletView from "./views/WalletView.vue";
 import CredentialsView from "./views/CredentialsView.vue";
@@ -20,15 +22,16 @@ import type { Confirm } from "./trusted";
 
 /** signIn: given when the app talks to the real bank. The shell opens the identity provider in the system browser
  * (authorization code + PKCE) and keeps the token; the page never sees a password or a token. */
-const props = defineProps<{ bank?: BankApi; wallet?: WalletApi; credentials?: CredentialApi; confirm?: Confirm; invest?: InvestApi; apply?: ApplyApi; signIn?: () => Promise<unknown>; delegation?: Delegation; permissions?: PermissionsApi; approvals?: ApprovalLinks }>();
+const props = defineProps<{ bank?: BankApi; wallet?: WalletApi; credentials?: CredentialApi; confirm?: Confirm; invest?: InvestApi; apply?: ApplyApi; signIn?: () => Promise<unknown>; delegation?: Delegation; permissions?: PermissionsApi; consents?: ConsentsApi; approvals?: ApprovalLinks }>();
 const bank = props.bank ?? simulatedBank();
 const wallet = props.wallet ?? walletDefault;
 const credentials = props.credentials ?? credentialsDefault;
 const invest = props.invest ?? simulatedInvest();
 const apply = props.apply ?? simulatedApply();
 const permissions = props.permissions ?? simulatedPermissions();
+const consents = props.consents ?? simulatedConsents();
 const approvals = props.approvals ?? approvalLinks;
-const mandatePart = ref<"mandates" | "apps">("mandates");
+const mandatePart = ref<"mandates" | "apps" | "data">("mandates");
 const walletPart = ref<"credentials" | "cash">("credentials");
 const walletLink = ref<string | undefined>();
 const signedIn = ref(!props.signIn);
@@ -110,8 +113,10 @@ function openMandate(id: string) {
       <div class="chips" role="tablist" aria-label="who may act for you" style="padding-top: 14px">
         <button type="button" role="tab" data-test="part-mandates" :aria-selected="mandatePart === 'mandates'" @click="mandatePart = 'mandates'">Mandates</button>
         <button type="button" role="tab" data-test="part-apps" :aria-selected="mandatePart === 'apps'" @click="mandatePart = 'apps'">Connected apps</button>
+        <button type="button" role="tab" data-test="part-data" :aria-selected="mandatePart === 'data'" @click="mandatePart = 'data'">Shared data</button>
       </div>
       <MandatesView v-if="mandatePart === 'mandates'" :bank="bank" :confirm="confirm" :focus="focusMandate" @close="focusMandate = null" />
+      <ConsentsView v-else-if="mandatePart === 'data'" :api="consents" />
       <PermissionsView v-else :api="permissions" :link="approval" @answered="approval = null" />
     </template>
     <template v-else>

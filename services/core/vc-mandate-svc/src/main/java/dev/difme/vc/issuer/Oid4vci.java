@@ -6,7 +6,7 @@ import dev.difme.vc.jose.B64;
 import dev.difme.vc.jose.Jwk;
 import dev.difme.vc.jose.Jws;
 import dev.difme.vc.mandate.Mandates;
-import dev.difme.vc.ovse.AadhaarGuard;
+import dev.difme.vc.AadhaarGuard;
 import dev.difme.vc.status.StatusList;
 import dev.difme.vc.store.Db;
 import java.net.URLEncoder;

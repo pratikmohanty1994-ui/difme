@@ -93,9 +93,15 @@ pub fn event(t: &dyn Tee, rule_sha256: &str, action: &str, mandate_id: &str, dig
 }
 
 /// The action and subject a permission statement of the open-finance gateway (ADR-040) is confirmed under: a request for
-/// access (`grant`, by its approval id), a held payment (`instruct`) or a held service request (`service`), by hold id.
+/// access (`grant`, by its approval id), a held payment (`instruct`) or a held service request (`service`), by hold id; or
+/// an account aggregator's consent, with what agents may do with the data (`consent`, by its handle).
 fn statement_subject(s: &Value) -> Result<(&'static str, &str), Error> {
     let id = |f: &str| s.get(f).and_then(Value::as_str).filter(|v| !v.is_empty());
+    if let Some(h) = id("consent_handle") {
+        let alone = ["kind", "approval_id", "hold_id"].iter().all(|f| s.get(f).is_none());
+        let told = s.get("data_scopes").is_some_and(Value::is_array) && s.get("purpose").is_some_and(Value::is_object);
+        return if alone && told { Ok(("consent", h)) } else { Err(vc("consent: not a statement this device confirms")) };
+    }
     match (s.get("kind").and_then(Value::as_str), id("approval_id"), id("hold_id")) {
         (None, Some(a), None) if s.get("authorization_details").is_some_and(Value::is_array) => Ok(("grant", a)),
         (Some("payment"), None, Some(h)) if s.get("amount_minor").is_some_and(Value::is_i64) => Ok(("instruct", h)),
@@ -165,7 +171,8 @@ mod tests {
         let grant = json!({"approval_id": "a-1", "client_name": "Café", "authorization_details": [{"type": "account_read"}]});
         let pay = json!({"kind": "payment", "hold_id": "h-1", "amount_minor": 5000});
         let service = json!({"kind": "service", "hold_id": "h-2", "verb": "open_deposit"});
-        for (s, action, subject) in [(&grant, "grant", "a-1"), (&pay, "instruct", "h-1"), (&service, "service", "h-2")] {
+        let consent = json!({"consent_handle": "c-1", "purpose": {"code": "103", "text": "A loan"}, "data_scopes": ["deposit.balance"]});
+        for (s, action, subject) in [(&grant, "grant", "a-1"), (&pay, "instruct", "h-1"), (&service, "service", "h-2"), (&consent, "consent", "c-1")] {
             let e = confirm_statement(&t, "r", s, 7, None).unwrap();
             let (_, p) = jose::verify(&e.event_jws, &human_jwk(&t).unwrap()).unwrap();
             assert_eq!((p["action"].as_str(), p["mandate_id"].as_str()), (Some(action), Some(subject)));
@@ -174,11 +181,12 @@ mod tests {
         // neither one thing nor the other, or without what the human decides on: nothing is signed
         for s in [json!({}), json!({"approval_id": "a-1"}), json!({"kind": "payment", "hold_id": "h-1"}), json!({"kind": "service", "hold_id": "h"}),
                   json!({"kind": "payment", "hold_id": "h-1", "approval_id": "a-1", "amount_minor": 1, "authorization_details": []}),
-                  json!({"kind": "revoke", "hold_id": "m-1", "amount_minor": 1})] {
+                  json!({"kind": "revoke", "hold_id": "m-1", "amount_minor": 1}), json!({"consent_handle": "c-1"}),
+                  json!({"consent_handle": "c-1", "hold_id": "h-1", "purpose": {}, "data_scopes": []})] {
             assert!(confirm_statement(&t, "r", &s, 7, None).is_err(), "{s}");
         }
         // and the general confirmation, which OfferMate's window has too, does not reach the bank's permissions
-        for a in ["grant", "instruct", "service"] {
+        for a in ["grant", "instruct", "service", "consent"] {
             assert!(event(&t, "r", a, "a-1", None, 7, None).is_err(), "{a}");
         }
     }

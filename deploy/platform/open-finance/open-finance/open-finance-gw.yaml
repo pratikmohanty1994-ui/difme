@@ -90,7 +90,7 @@ spec:
             - { name: HSM_TMPFS, value: /run/hsm }
             - { name: HSM_BOOTSTRAP_OPENBAO, value: "http://openbao.security.svc:8200" }
             - { name: HSM_BOOTSTRAP_ROLE, value: "hsm-openfinance-bootstrap" }
-            - { name: HSM_BOOTSTRAP_KEYS, value: "of-gateway=EC" }   # ES256: answers to agents
+            - { name: HSM_BOOTSTRAP_KEYS, value: "of-gateway=EC;aa-sim=EC;bank-sim=EC" }   # ES256: answers to agents; requests of the simulated aggregator and bank (aa-confidential.yaml)
             - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70 -XX:+DisableAttachMechanism -XX:-CreateCoredumpOnCrash" }
           ports: [{ name: http, containerPort: 8700 }]
           readinessProbe: { httpGet: { path: /healthz, port: 8700 }, periodSeconds: 10 }
@@ -124,6 +124,10 @@ spec:
       to:
         - operation: { methods: ["POST"], paths: ["/v1/sign/es256"] }
         - operation: { methods: ["GET"], paths: ["/v1/certs/of-gateway"] }
+    - from: [{ source: { principals: ["difme.local/ns/open-finance/sa/aa-sim"] } }]
+      to:
+        - operation: { methods: ["POST"], paths: ["/v1/sign/es256"] }
+        - operation: { methods: ["GET"], paths: ["/v1/certs/aa-sim", "/v1/certs/bank-sim"] }
 ---
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy

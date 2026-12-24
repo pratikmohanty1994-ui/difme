@@ -1,0 +1,16 @@
+{
+  "account_ref": "XXXXXXXX1234",
+  "currency": "INR",
+  "balance": {
+    "as_of": "2026-11-30",
+    "amount_minor": 4200000
+  },
+  "transactions": [
+    {
+      "date": "2026-11-01",
+      "type": "CREDIT",
+      "amount_minor": 9000000,
+      "category": "salary"
+    }
+  ]
+}

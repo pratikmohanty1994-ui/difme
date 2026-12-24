@@ -30,6 +30,7 @@
     <module>trust-kit</module>
     <module>vc-mandate-svc</module>
     <module>open-finance-gw</module>
+    <module>aa-confidential-svc</module>
     <module>spec-compiler</module>
     <module>offermate-svc</module>
   </modules>

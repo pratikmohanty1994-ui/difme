@@ -1843,7 +1843,7 @@ with SD-JWT/KB, the status list and the delegation chain written in DIFME; netwo
   - Receipts are PS256 JWS (`consent-receipt+jwt`, `deletion-receipt+jwt`). They name claims, never values.
   - The idempotency store keeps a verification's answer without its claims.
 - *Aadhaar guard:*
-  - `ovse/AadhaarGuard` refuses any value shaped like an Aadhaar number.
+  - `AadhaarGuard` (`trust-kit`) refuses any value shaped like an Aadhaar number.
   - `policies/semgrep/aadhaar.yaml` blocks separated 12-digit literals, 12 digits next to "aadhaar", and log calls that
     pass a value named like an Aadhaar number.
   - A unit test scans every table the flows write, and the captured logs.
@@ -2918,6 +2918,31 @@ no route there. The customer's side is on `bank.difme.local` behind the bank app
 both services as one story (an agent reads a balance, buys at two sellers, the customer pays from their account and then
 ends the grant). It passed locally with the real gateway, engine, rail, key directory and security module; the bank,
 Hyperswitch, sign-in and attestation were stand-ins. Not yet run on a cluster.
+
+**C2, the confidential runtime, as built (2026-12-24).** `aa-confidential-svc` with its own security module (`hsm-aa`, svn 17:
+`aa-receipts` signs, `aa-data` opens what providers encrypt), and `aa-sim`, a labelled simulator of the aggregator, one bank
+and two tools. Contract: `api/openapi/aa-confidential.openapi.yaml` and the `difme.aa.*` schemas.
+- *Who may ask.* Every request is a JWS under the party's registered key: aggregator, provider, institution, agent operator or
+  certifier, each with one role. It names its path and is accepted once.
+- *Consent.* The customer's device key confirms the digest of the whole consent, processing section included, with a fresh
+  attestation (ADR-039); this takes the place of the separate WebAuthn assertion above. A consent without a processing
+  section allows no agent at all. Vocabulary `aa-processing/1`: income summary, cash-flow summary, spending categories,
+  affordability band.
+- *Agent class.* The manifest's hash is its identity, so the certification is kept beside it, signed by the certifier over that
+  hash, not inside it. A class acts only while the institution's countersignature and the certificate stand; both are checked
+  before every action.
+- *Data.* Stored only as the provider encrypted it, opened in memory for one action, deleted when the consent ends. A kept
+  output is encrypted to the institution's key and deleted on its own date.
+- *Tool calls* are made by the runtime, so it records them itself: once before the call and once with the outcome. If the
+  consent ends while a tool is answering, the answer is discarded and a TerminationReceipt written.
+- *Receipts* form one signed chain per consent. The aggregator checks the chain before the bank app shows it in plain words
+  ("Shared data", next to "Connected apps").
+- *Checked:* the five cases of the plan as tests on PostgreSQL; `ci/aa_flow.py` with the real security module and simulator
+  (the device check was a stand-in); the contract fuzzed. Not yet run on a cluster.
+- *Limits.* The enclave is simulated, and receipts say so (`simulated_tee`). The agent's own reasoning runs outside it and gets
+  derived outputs only, never the data; a model inside the enclave, bound by its weights, is not built. The certificate is
+  taken from the certifier: running the conformance suite through the ADR-037 verifier is open. Institutions reach the
+  runtime only inside the cluster; the edge has no route for them yet.
 
 ## ADR-042 — OfferMate: the consumer face of the FR-01 exchange (owner 2026-12-12)
 ADR-041 is reserved for Workstream D (Hyperswitch patch 0005).

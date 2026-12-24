@@ -64,7 +64,7 @@ jobs:
           sudo -u postgres psql -c "CREATE ROLE vc LOGIN PASSWORD 'vc'" -c "CREATE DATABASE vc OWNER vc"
           mvn -B -ntp -q -f services/hsm/pom.xml -DskipTests package dependency:build-classpath -Dmdep.outputFile=/tmp/hsm.cp
           HSM_DEV_INSECURE=true HSM_DEV_REBUILD_LMK=true HSM_ADDR=127.0.0.1:18702 \
-            HSM_DEV_KEYS="vc-issuer=RSA;uidai-sandbox=EC;esign-asp=EC;of-gateway=EC;esign-mock-esp=EC;ovse-subject=AES/M7;ovse-claims=AES/D0" \
+            HSM_DEV_KEYS="vc-issuer=RSA;uidai-sandbox=EC;esign-asp=EC;of-gateway=EC;aa-receipts=EC;aa-data=RSA-ENC;esign-mock-esp=EC;ovse-subject=AES/M7;ovse-claims=AES/D0" \
             java -cp "services/hsm/target/classes:$(cat /tmp/hsm.cp)" dev.difme.hsm.HsmServer > /tmp/hsm.log 2>&1 &
           for i in $(seq 1 60); do grep -q "signing key esign-mock-esp" /tmp/hsm.log && break; sleep 1; done
           DB_URL=jdbc:postgresql://127.0.0.1:5432/vc DB_USER=vc DB_PASSWORD=vc DIFME_VC_HSM_URL=http://127.0.0.1:18702 \
@@ -126,6 +126,17 @@ jobs:
           for i in $(seq 1 60); do curl -sf localhost:8096/q/health/ready >/dev/null && break; sleep 1; done
           st run api/openapi/open-finance.openapi.yaml --url http://localhost:8096 --checks not_a_server_error --max-examples 20 \
             -H "X-Difme-Investor: fuzz" -H "X-Difme-Account: fuzz" || { tail -40 /tmp/of.log; exit 1; }
+      # ADR-040 C2: the same for the confidential runtime.
+      - name: aa-confidential-svc on PostgreSQL, and its contract
+        run: |
+          sudo -u postgres psql -c "CREATE ROLE aaconf LOGIN PASSWORD 'aa'" -c "CREATE DATABASE aaconf OWNER aaconf"
+          AA_TEST_DB_URL=jdbc:postgresql://127.0.0.1:5432/aaconf AA_TEST_DB_USER=aaconf AA_TEST_DB_PASSWORD=aa \
+            mvn -B -ntp -q -f services/core/pom.xml -pl aa-confidential-svc -am test -Dtest=EnclaveTest -Dsurefire.failIfNoSpecifiedTests=false
+          DB_URL=jdbc:postgresql://127.0.0.1:5432/aaconf DB_PASSWORD=aa SURFACE_URL=http://127.0.0.1:8095 HSM_URL=http://127.0.0.1:18702 \
+            java -jar services/core/aa-confidential-svc/target/quarkus-app/quarkus-run.jar > /tmp/aa.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf localhost:8098/q/health/ready >/dev/null && break; sleep 1; done
+          SCHEMATHESIS_HOOKS=ci/schemathesis_hooks.py st run api/openapi/aa-confidential.openapi.yaml --url http://localhost:8098 \
+            --checks not_a_server_error --max-examples 20 || { tail -40 /tmp/aa.log; exit 1; }
       - name: Edge wallet against vc-mandate-svc
         working-directory: edge
         env: { DIFME_VC_URL: "http://127.0.0.1:8095", CARGO_PROFILE_DEV_DEBUG: "0" }

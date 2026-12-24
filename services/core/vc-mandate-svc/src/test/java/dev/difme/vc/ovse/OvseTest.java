@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import dev.difme.vc.AadhaarGuard;
 import dev.difme.vc.TestKeys;
 import dev.difme.vc.jose.B64;
 import dev.difme.vc.jose.Jwk;

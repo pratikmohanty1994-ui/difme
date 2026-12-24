@@ -1,0 +1,272 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.difme.local/difme.aa.consent.processing.v1.json",
+  "title": "Account-aggregator consent with its processing section (ADR-040 C2)",
+  "description": "The consent artefact the account aggregator signs and the customer confirms as a whole on the trusted surface: what is read, why, how often and how long it is kept, and in `processing` what agents may do with it. Without `processing` no agent may touch the data. It names no person: only the pseudonymous consent handle.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "consent_handle",
+    "aa",
+    "provider",
+    "institution",
+    "purpose",
+    "data_scopes",
+    "data_range",
+    "frequency",
+    "data_life_seconds",
+    "issued_at",
+    "expires_at"
+  ],
+  "properties": {
+    "consent_handle": {
+      "$ref": "defs.v1.json#/$defs/uuid7"
+    },
+    "aa": {
+      "allOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,47}$"
+        },
+        {
+          "$ref": "defs.v1.json#/$defs/noAadhaarNumber"
+        }
+      ]
+    },
+    "provider": {
+      "allOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,47}$"
+        },
+        {
+          "$ref": "defs.v1.json#/$defs/noAadhaarNumber"
+        }
+      ]
+    },
+    "institution": {
+      "allOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{1,47}$"
+        },
+        {
+          "$ref": "defs.v1.json#/$defs/noAadhaarNumber"
+        }
+      ]
+    },
+    "purpose": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "text"
+      ],
+      "properties": {
+        "code": {
+          "enum": [
+            "101",
+            "102",
+            "103",
+            "104",
+            "105"
+          ],
+          "description": "purpose code as the account-aggregator specifications number them"
+        },
+        "text": {
+          "allOf": [
+            {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 160
+            },
+            {
+              "$ref": "defs.v1.json#/$defs/noAadhaarNumber"
+            }
+          ]
+        }
+      }
+    },
+    "data_scopes": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 20,
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "deposit.balance",
+          "deposit.transactions"
+        ]
+      }
+    },
+    "data_range": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to"
+      ],
+      "properties": {
+        "from": {
+          "type": "string",
+          "format": "date",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "to": {
+          "type": "string",
+          "format": "date",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        }
+      }
+    },
+    "frequency": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "unit",
+        "value"
+      ],
+      "properties": {
+        "unit": {
+          "enum": [
+            "HOUR",
+            "DAY",
+            "MONTH",
+            "YEAR"
+          ]
+        },
+        "value": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      },
+      "description": "how many deliveries of data in one unit of time"
+    },
+    "data_life_seconds": {
+      "type": "integer",
+      "minimum": 60,
+      "maximum": 31536000,
+      "description": "how long delivered data, and anything derived from it, may exist"
+    },
+    "issued_at": {
+      "$ref": "defs.v1.json#/$defs/epochSeconds"
+    },
+    "expires_at": {
+      "$ref": "defs.v1.json#/$defs/epochSeconds"
+    },
+    "processing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "vocabulary",
+        "agent_classes",
+        "kinds",
+        "side_effects",
+        "retained_outputs",
+        "forbidden_transforms"
+      ],
+      "properties": {
+        "vocabulary": {
+          "const": "aa-processing/1",
+          "description": "the vocabulary the kinds, outputs and transforms below come from"
+        },
+        "agent_classes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "class",
+              "manifest_hash"
+            ],
+            "properties": {
+              "class": {
+                "allOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{1,47}$"
+                  },
+                  {
+                    "$ref": "defs.v1.json#/$defs/noAadhaarNumber"
+                  }
+                ]
+              },
+              "manifest_hash": {
+                "$ref": "defs.v1.json#/$defs/sha256"
+              }
+            }
+          }
+        },
+        "kinds": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "income_summary",
+              "cashflow_summary",
+              "spending_categories",
+              "affordability_band"
+            ]
+          }
+        },
+        "side_effects": {
+          "enum": [
+            "derive_only",
+            "internal_action"
+          ]
+        },
+        "retained_outputs": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "output",
+              "ttl_seconds"
+            ],
+            "properties": {
+              "output": {
+                "enum": [
+                  "income_summary",
+                  "cashflow_summary",
+                  "spending_categories",
+                  "affordability_band"
+                ]
+              },
+              "ttl_seconds": {
+                "type": "integer",
+                "minimum": 60,
+                "maximum": 31536000
+              }
+            }
+          }
+        },
+        "forbidden_transforms": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 20,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "aggregate",
+              "classify",
+              "score",
+              "share_with_tool",
+              "train_model",
+              "marketing_profile"
+            ]
+          }
+        }
+      }
+    }
+  }
+}

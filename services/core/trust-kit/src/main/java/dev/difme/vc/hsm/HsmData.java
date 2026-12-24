@@ -29,6 +29,9 @@ public class HsmData {
 
     public byte[] decrypt(String key, byte[] ciphertext, byte[] aad) { return call("/v1/data/decrypt", key, "ciphertext", ciphertext, aad, "data"); }
 
+    /** RSA-OAEP-256 with a key made for decryption: the content key of a JWE encrypted to it. */
+    public byte[] unwrap(String key, byte[] wrapped) { return call("/v1/rsa/decrypt", key, "data", wrapped, null, "data"); }
+
     private byte[] call(String path, String key, String field, byte[] value, byte[] aad, String out) {
         HexFormat hex = HexFormat.of();
         String body = "{\"key\":\"" + key + "\",\"" + field + "\":\"" + hex.formatHex(value) + "\""

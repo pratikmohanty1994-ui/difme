@@ -354,6 +354,23 @@ server:
               token_ttl = "5m"
             }
           }
+          # ADR-040: the confidential runtime's own security module (hsm-aa): creates difme/hsm-aa/* once, nothing else.
+          request "hsm-aa-bootstrap-policy" {
+            operation = "update"
+            path = "sys/policies/acl/hsm-aa-bootstrap"
+            data = { policy = "path \"kbs/difme/hsm-aa/*\" { capabilities = [\"create\"] }" }
+          }
+          request "hsm-aa-bootstrap-role" {
+            operation = "update"
+            path = "auth/kubernetes/role/hsm-aa-bootstrap"
+            data = {
+              bound_service_account_names = ["hsm-aa"]
+              bound_service_account_namespaces = ["open-finance"]
+              audience = "vault"
+              token_policies = ["hsm-aa-bootstrap"]
+              token_ttl = "5m"
+            }
+          }
           # ADR-043: the commerce engine's own security module (hsm-commerce): creates difme/hsm-commerce/* once, nothing else.
           request "hsm-commerce-bootstrap-policy" {
             operation = "update"

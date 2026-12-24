@@ -11,3 +11,8 @@ rules:
     given: "$..properties[?(@property.match(/amount(?!Zscore)|Minor/))]"
     severity: error
     then: { field: type, function: pattern, functionOptions: { notMatch: "^number$" } }
+overrides:
+  # The confidential runtime takes signed requests only; the once-only id is `jti` inside the signature, where nobody on
+  # the way can change it.
+  - files: ["aa-confidential.openapi.yaml"]
+    rules: { difme-idempotency-key-on-post: "off" }

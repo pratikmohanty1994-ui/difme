@@ -54,6 +54,9 @@ spec:
   rules:
     - matches: [{ path: { type: PathPrefix, value: /of/v1/customer } }]
       backendRefs: [{ name: open-finance-gw, port: 8096 }]
+    # what they share through the (simulated) account aggregator, and what was done with it (C2)
+    - matches: [{ path: { type: PathPrefix, value: /aa/v1/customer } }]
+      backendRefs: [{ name: aa-sim, port: 8080 }]
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1
 kind: SecurityPolicy

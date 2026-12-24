@@ -80,7 +80,7 @@ profiles up on a throwaway cluster and runs the end-to-end checks in `ci/`. Day-
 | KYC paths (Temporal: full V-CIP, capped OTP e-KYC, remote EDD) and mutual funds (simulated order routing, RTA, KRA, NACH-style SIP over PH-EE A2A) | built (ADR-035); RBI figures not yet checked against the text |
 | Task market, verifier and front door | built (ADR-036…038): TaskSpec job machine, registries, verifier tiers 1–4 with EAT receipts and appraisal, `spec-compiler` (Z3/cvc5, proofs checked), confidential evaluation behind one interface (local simulated TEE); the bank app delegates to it with each customer's own device signing and the fee held on their own account ([§3.3](docs/architecture/ARCHITECTURE.md#33-the-bank-app-delegates-to-the-market-adr-038-b7)); the `ome` cluster run is open |
 | OfferMate (shopper's and buying partner's agents) | built (ADR-042): app (desktop, Android, web), `offermate-svc`, partner KYC and card mandates, edge sign-in, `offermate` profile, test-signed APK ([journey](docs/architecture/ARCHITECTURE.md#34-offermate-buy-it-for-me-fr-01)); cluster run open |
-| Open finance | designed (ADR-040); fraud rule D05 (intent divergence) built, gateway, enclave and A2A rail open |
+| Open finance | built (ADR-040): FAPI 2.0 gateway, simulated A2A rail, fraud rule D05, account data processed only in a simulated enclave with a receipt for every step, customer screens; cluster run open |
 
 The plan for the delegation work is in [docs/plan/delegation-platform.md](docs/plan/delegation-platform.md).
 

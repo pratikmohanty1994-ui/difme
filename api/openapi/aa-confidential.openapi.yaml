@@ -1,0 +1,262 @@
+openapi: 3.1.0
+info:
+  title: DIFME confidential runtime for account-aggregator data (aa-confidential-svc)
+  version: 0.1.0
+  description: |
+    ADR-040 C2. Agents work on consented account data only inside a simulated enclave, and every step leaves a signed
+    receipt. The path is read-only: nothing here can write to an account.
+
+    Every POST is a compact JWS (`application/jose`, ES256) under the key the party is registered with. Header: `typ`
+    `aa-request+jwt` and `kid`, the party's id. Payload: `aud` (the enclave), `path` (this request's path), `iat` (now, within
+    two minutes), `jti` (used once) and the fields the operation names. The schemas below describe the decoded payload.
+
+    A refused action answers 403 with the signed RefusalReceipt (or TerminationReceipt) that went into the consent's chain.
+servers:
+- url: http://aa-confidential-svc.open-finance.svc:8098
+security: []
+tags:
+- name: keys
+  description: What providers encrypt to and what verifies receipts
+- name: agent-classes
+  description: The register of agent classes
+- name: consents
+  description: For the account aggregator, the provider and the institution
+- name: runs
+  description: For the operators of agents
+paths:
+  /aa/v1/keys:
+    get:
+      tags: [keys]
+      operationId: keys
+      summary: The enclave's public keys (one to verify, one to encrypt to)
+      responses:
+        "200":
+          description: The keys
+          content: { application/json: { schema: { type: object, required: [keys, simulated_tee], properties: { simulated_tee: { const: true }, keys: { type: array, items: { type: object } } } } } }
+        "503": { $ref: "#/components/responses/Problem" }
+  /aa/v1/agent-classes:
+    post:
+      tags: [agent-classes]
+      operationId: registerAgentClass
+      summary: Register a manifest, by its operator
+      requestBody: { $ref: "#/components/requestBodies/Manifest" }
+      responses:
+        "200": { $ref: "#/components/responses/AgentClass" }
+        default: { $ref: "#/components/responses/Problem" }
+  /aa/v1/agent-classes/{hash}:
+    parameters: [{ $ref: "#/components/parameters/Hash" }]
+    get:
+      tags: [agent-classes]
+      operationId: agentClass
+      summary: The manifest, who stands behind it and its certification, also as a verifiable credential
+      responses:
+        "200": { $ref: "#/components/responses/AgentClass" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /aa/v1/agent-classes/{hash}/countersignature:
+    parameters: [{ $ref: "#/components/parameters/Hash" }]
+    post:
+      tags: [agent-classes]
+      operationId: countersign
+      summary: An institution stands behind the class for its data, or withdraws
+      requestBody: { $ref: "#/components/requestBodies/Countersignature" }
+      responses:
+        "200": { $ref: "#/components/responses/AgentClass" }
+        default: { $ref: "#/components/responses/Problem" }
+  /aa/v1/agent-classes/{hash}/certificate:
+    parameters: [{ $ref: "#/components/parameters/Hash" }]
+    post:
+      tags: [agent-classes]
+      operationId: certify
+      summary: The certifier's result of the conformance suite, or its withdrawal
+      requestBody: { $ref: "#/components/requestBodies/Certificate" }
+      responses:
+        "200": { $ref: "#/components/responses/AgentClass" }
+        default: { $ref: "#/components/responses/Problem" }
+  /aa/v1/consents:
+    post:
+      tags: [consents]
+      operationId: grantConsent
+      summary: A consent the customer confirmed whole on the trusted surface, by the aggregator that issues it
+      requestBody: { $ref: "#/components/requestBodies/Consent" }
+      responses:
+        "200": { $ref: "#/components/responses/State" }
+        default: { $ref: "#/components/responses/Problem" }
+  /aa/v1/consents/{handle}/revoke:
+    parameters: [{ $ref: "#/components/parameters/Handle" }]
+    post:
+      tags: [consents]
+      operationId: revokeConsent
+      summary: End the consent; running agents stop, the data and what was kept are deleted. Repeating it is safe.
+      requestBody: { $ref: "#/components/requestBodies/Empty" }
+      responses:
+        "200": { $ref: "#/components/responses/State" }
+        default: { $ref: "#/components/responses/Problem" }
+  /aa/v1/consents/{handle}/data:
+    parameters: [{ $ref: "#/components/parameters/Handle" }]
+    post:
+      tags: [consents]
+      operationId: deliverData
+      summary: Account data from the provider, encrypted to the enclave
+      requestBody: { $ref: "#/components/requestBodies/Data" }
+      responses:
+        "200":
+          description: The signed DeliveryReceipt
+          content: { application/json: { schema: { type: object, required: [receipt], properties: { receipt: { $ref: "#/components/schemas/Jws" } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /aa/v1/consents/{handle}/receipts:
+    parameters: [{ $ref: "#/components/parameters/Handle" }]
+    post:
+      tags: [consents]
+      operationId: receipts
+      summary: The receipt chain and what it says in plain words, only for the aggregator that issued the consent
+      requestBody: { $ref: "#/components/requestBodies/Empty" }
+      responses:
+        "200":
+          description: The chain, its signed end and the customer's receipt
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [consent_handle, state, summary, lines, chain, head]
+                properties:
+                  consent_handle: { $ref: "#/components/schemas/Uuid7" }
+                  state: { $ref: "#/components/schemas/ConsentState" }
+                  simulated_tee: { const: true }
+                  summary: { type: string }
+                  lines: { type: array, items: { type: object, required: [at, text], properties: { at: { type: integer, format: int64 }, text: { type: string } } } }
+                  chain: { type: array, description: "each entry's payload follows api/jsonschema/difme.aa.receipt.v1.json", items: { $ref: "#/components/schemas/Jws" } }
+                  head: { $ref: "#/components/schemas/Jws" }
+        default: { $ref: "#/components/responses/Problem" }
+  /aa/v1/consents/{handle}/retained:
+    parameters: [{ $ref: "#/components/parameters/Handle" }]
+    post:
+      tags: [consents]
+      operationId: retained
+      summary: The outputs the consent lets the institution keep, encrypted to its key
+      requestBody: { $ref: "#/components/requestBodies/Empty" }
+      responses:
+        "200":
+          description: What is kept now
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [outputs]
+                properties:
+                  consent_handle: { $ref: "#/components/schemas/Uuid7" }
+                  state: { $ref: "#/components/schemas/ConsentState" }
+                  outputs: { type: array, items: { type: object, required: [output, jwe, delete_at], properties: { output: { $ref: "#/components/schemas/Kind" }, jwe: { type: string }, delete_at: { type: integer, format: int64 } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /aa/v1/consents/{handle}/runs:
+    parameters: [{ $ref: "#/components/parameters/Handle" }]
+    post:
+      tags: [runs]
+      operationId: startRun
+      summary: Start an agent of a class, or let a running agent bring in another
+      requestBody: { $ref: "#/components/requestBodies/Run" }
+      responses:
+        "200":
+          description: The run and the scope it has, never wider than its parent's
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [run, class, scope]
+                properties:
+                  run: { $ref: "#/components/schemas/Uuid7" }
+                  class: { type: string }
+                  scope: { type: object, properties: { kinds: { type: array, items: { $ref: "#/components/schemas/Kind" } }, side_effects: { $ref: "#/components/schemas/SideEffects" } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /aa/v1/runs/{id}/actions:
+    parameters: [{ $ref: "#/components/parameters/Run" }]
+    post:
+      tags: [runs]
+      operationId: act
+      summary: One action, checked against the consent, the class and the scope before it begins
+      requestBody: { $ref: "#/components/requestBodies/Action" }
+      responses:
+        "200":
+          description: The output and the signed SystemReceipt
+          content: { application/json: { schema: { type: object, required: [output, receipt], properties: { output: { type: object }, receipt: { $ref: "#/components/schemas/Jws" } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+  /aa/v1/runs/{id}/end:
+    parameters: [{ $ref: "#/components/parameters/Run" }]
+    post:
+      tags: [runs]
+      operationId: endRun
+      summary: The agent is done; agents it brought in end with it
+      requestBody: { $ref: "#/components/requestBodies/Empty" }
+      responses:
+        "200":
+          description: The run's state
+          content: { application/json: { schema: { type: object, properties: { run: { $ref: "#/components/schemas/Uuid7" }, state: { enum: [ENDED, TERMINATED] } } } } }
+        default: { $ref: "#/components/responses/Problem" }
+components:
+  parameters:
+    Hash: { name: hash, in: path, required: true, description: base64url SHA-256 of the manifest's canonical JSON, schema: { type: string, pattern: "^[A-Za-z0-9_-]{43}$" } }
+    Handle: { name: handle, in: path, required: true, description: the pseudonymous consent handle, schema: { $ref: "#/components/schemas/Uuid7" } }
+    Run: { name: id, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }
+  requestBodies:
+    Empty:
+      required: true
+      content: { application/jose: { schema: { $ref: "#/components/schemas/Jws" } } }
+    Manifest:
+      required: true
+      description: "`manifest`: api/jsonschema/difme.aa.agent-class.v1.json"
+      content: { application/jose: { schema: { $ref: "#/components/schemas/Jws" } } }
+    Countersignature:
+      required: true
+      description: "`manifest_hash`, the class in the path, and `live`: true to stand behind it, false to withdraw"
+      content: { application/jose: { schema: { $ref: "#/components/schemas/Jws" } } }
+    Certificate:
+      required: true
+      description: "`manifest_hash`, `live`, `suite` (name and version) and `level` (`derive_only`, or `internal_action` for the harder suite)"
+      content: { application/jose: { schema: { $ref: "#/components/schemas/Jws" } } }
+    Consent:
+      required: true
+      description: "`consent`: api/jsonschema/difme.aa.consent.processing.v1.json; `confirmation`: `holder_jwk`, `event_jws` and `device_eat` of the customer's confirmation (action `consent`, subject the handle, digest of the canonical consent)"
+      content: { application/jose: { schema: { $ref: "#/components/schemas/Jws" } } }
+    Data:
+      required: true
+      description: "`dataset`: compact JWE (RSA-OAEP-256, A256GCM, `kid` aa-data) of api/jsonschema/difme.aa.dataset.v1.json; `dataset_digest`: base64url SHA-256 of its plaintext"
+      content: { application/jose: { schema: { $ref: "#/components/schemas/Jws" } } }
+    Run:
+      required: true
+      description: "`manifest_hash` and, to bring in an agent from a running one, `parent_run`"
+      content: { application/jose: { schema: { $ref: "#/components/schemas/Jws" } } }
+    Action:
+      required: true
+      description: "either `processing`, one kind of the vocabulary, or `tool` with `server`, `name` and `arguments`"
+      content: { application/jose: { schema: { $ref: "#/components/schemas/Jws" } } }
+  responses:
+    AgentClass:
+      description: The class as it stands
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [manifest_hash, manifest, countersigned_by, certification, credential]
+            properties:
+              manifest_hash: { type: string }
+              manifest: { type: object }
+              countersigned_by: { type: array, items: { type: string } }
+              certification: { type: object, required: [status], properties: { status: { enum: [certified, withdrawn, uncertified] }, suite: { type: string }, level: { $ref: "#/components/schemas/SideEffects" }, at: { type: integer, format: int64 } } }
+              credential: { type: string, description: SD-JWT VC without hidden claims, valid for a day }
+    State:
+      description: The consent's state
+      content: { application/json: { schema: { type: object, required: [consent_handle, state], properties: { consent_handle: { $ref: "#/components/schemas/Uuid7" }, state: { $ref: "#/components/schemas/ConsentState" }, digest: { type: string } } } } }
+    Problem:
+      description: RFC 9457 problem, with the signed receipt when the refusal is on the record
+      content:
+        application/problem+json:
+          schema:
+            type: object
+            required: [title, status]
+            properties: { type: { type: string }, title: { type: string }, status: { type: integer }, receipt: { $ref: "#/components/schemas/Jws" } }
+  schemas:
+    Uuid7: { type: string, pattern: "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$" }
+    Jws: { type: string, pattern: "^[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+$" }
+    ConsentState: { type: string, enum: [ACTIVE, REVOKED, EXPIRED] }
+    SideEffects: { type: string, enum: [derive_only, internal_action] }
+    Kind: { type: string, enum: [income_summary, cashflow_summary, spending_categories, affordability_band] }
