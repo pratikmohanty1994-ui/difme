@@ -354,7 +354,8 @@ Source documents: DIFME PRD/FRD v1.0 and DiscountAI E2E Architecture v4.1. The f
   - **Merchant dispute window:** it starts at the delivery confirmation (proof of delivery) and lasts the pack's
     `settlement.dispute_tat_days` (default 7). When it closes, the card is captured (0220 completion, at most the held
     amount), the captured amount is booked into escrow, and only then are principal A paid to the partner and fee F to
-    the exchange (owner: "after capture"). Yield Y follows after the return window, as before.
+    the exchange (owner: "after capture"). Yield Y follows after the return window, as before. (Fixed 2026-12-24: the
+    escrow pass releases it. Until then only a call that nobody made did, so it would have stayed in escrow.)
   - **Keeping the hold alive:** while the window is open, a hold about to lapse (the issuer keeps a pre-authorisation 30
     days on the simulated scheme, `CARD_PREAUTH_VALIDITY`) is extended with the scheme's zero-amount pre-authorisation
     naming the original (field 37 = its RRN, field 90 = its original data elements). If the issuer declines the

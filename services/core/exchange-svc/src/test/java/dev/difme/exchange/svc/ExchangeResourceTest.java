@@ -405,8 +405,13 @@ class ExchangeResourceTest {
                 .body("escrow.releasedMinor", equalTo(0));                                       // nothing before the pass
         given().post("/v1/exchange/auctions/" + id + "/settle").then().statusCode(409);          // not paid out yet
         given().get("/v1/exchange/auctions/" + id + "/payout").then().statusCode(404);
-        // the dispute window has closed: A goes to the partner and F to the exchange out of escrow
-        given().post("/v1/exchange/escrow/run").then().statusCode(200);
+        // the dispute window has closed: A goes to the partner and F to the exchange out of escrow; with the return window
+        // closed too (0 here) the yield follows, once
+        given().post("/v1/exchange/escrow/run").then().statusCode(200)
+                .body("steps.findAll { it.auctionId == " + id + "L }.action", org.hamcrest.Matchers.hasItems("payout", "yield"));
+        given().get("/v1/exchange/orders?state=SETTLED&limit=500").then().statusCode(200).body("orders.auctionId", hasItem(id));
+        given().post("/v1/exchange/escrow/run").then().statusCode(200)
+                .body("steps.findAll { it.auctionId == " + id + "L }", org.hamcrest.Matchers.empty());
         given().get("/v1/exchange/auctions/" + id + "/payout").then().statusCode(200)
                 .body("capturedMinor", equalTo(8_500_000)).body("principalMinor", equalTo(8_000_000)).body("feeMinor", equalTo(100_000));
         org.junit.jupiter.api.Assertions.assertEquals(dev.difme.exchange.rails.CardHoldPort.State.CAPTURED,

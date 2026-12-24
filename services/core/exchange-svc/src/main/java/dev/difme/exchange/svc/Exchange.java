@@ -2439,7 +2439,8 @@ public class Exchange {
      *     see ADR-018); if the issuer declines it, capture now while the hold is still valid;</li>
      * <li>everything came back before capture (a full return): void the hold;</li>
      * <li>captured and the dispute window closed (payoutAtMs after delivery): pay principal A (less any merchant refund
-     *     the partner kept) to the partner and fee F to the exchange out of escrow. An open return holds this back.</li>
+     *     the partner kept) to the partner and fee F to the exchange out of escrow. An open return holds this back;</li>
+     * <li>paid out and the return window closed too: release the yield Y to the partner.</li>
      * </ol>
      * A step the card network or the hub cannot answer now is tried again on the next pass.
      */
@@ -2450,15 +2451,31 @@ public class Exchange {
             if (!e.fulfilled()) continue;
             long id = e.auctionId();
             var card = rails.cardHolds.get(cardHoldId(id));
-            if (card == null || payouts.containsKey(id)) continue;
+            if (card == null) continue;
             try {
-                synchronized (fulfilments) { escrowStep(e, card, nowMs, done); }
+                synchronized (fulfilments) {
+                    if (!payouts.containsKey(id)) escrowStep(e, card, nowMs, done);
+                    if (payouts.containsKey(id)) releaseYield(id, nowMs, done);
+                }
             } catch (RuntimeException ex) {
                 done.add(new EscrowStep(id, "retry", "91", ex.getMessage()));
                 LOG.warnf("escrow %d: %s (next pass)", id, ex.toString());
             }
         }
         return done;
+    }
+
+    /** The partner's yield Y leaves escrow once the return window has closed and no return is open; once. */
+    private void releaseYield(long id, long nowMs, List<EscrowStep> done) {
+        Fulfilment f = fulfilments.get(id);
+        if (f == null || !f.verified() || nowMs < f.yieldReleaseAtMs() || openReturn(id, nowMs) != null) return;
+        EscrowPort.Hold before = rails.escrow.get("auction-" + id);
+        if (before.remainingMinor() == 0) return;
+        long paid = settleNow(id, nowMs).releasedMinor() - before.releasedMinor();
+        if (paid <= 0) return;
+        done.add(new EscrowStep(id, "yield", "00", "yield " + paid + " to partner-" + executions.get(id).boughtBy()));
+        evidence(id, "yield released", Map.of("yield", paid, "partner", executions.get(id).boughtBy(), "currency", "INR"));
+        saveAuction(id);
     }
 
     private void escrowStep(Execution e, dev.difme.exchange.rails.CardHoldPort.CardHold card, long nowMs, List<EscrowStep> done) {
