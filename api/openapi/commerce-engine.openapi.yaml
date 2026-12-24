@@ -102,7 +102,18 @@ paths:
       summary: What account payments left for the seller, less fees
       description: Card sales are settled by the seller's own acquirer account and are not here.
       responses:
-        "200": { description: The balance, content: { application/json: { schema: { type: object, required: [balance_minor, simulated], properties: { balance_minor: { type: integer }, simulated: { const: true } } } } } }
+        "200": { description: The balance, content: { application/json: { schema: { type: object, required: [balances, simulated], properties: { balances: { type: object, description: By currency, additionalProperties: { $ref: "#/components/schemas/Balance" } }, simulated: { const: true } } } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+  /v1/seller/payouts:
+    get:
+      operationId: payouts
+      tags: [sellers]
+      summary: The seller's last 100 payouts, newest first
+      description: >-
+        One a day at most, of what is payable: orders delivered 7 days ago with no open report. A refused payout is back in
+        the balance and is tried again the next day.
+      responses:
+        "200": { description: Payouts, content: { application/json: { schema: { type: object, required: [payouts, simulated], properties: { payouts: { type: array, items: { $ref: "#/components/schemas/Payout" } }, simulated: { const: true } } } } } }
         "401": { $ref: "#/components/responses/Problem" }
 components:
   securitySchemes:
@@ -145,6 +156,21 @@ components:
         seq: { type: integer, minimum: 1 }
         full: { type: boolean }
         products: { type: array, items: { $ref: "#/components/schemas/Product" } }
+    Balance:
+      type: object
+      required: [balance_minor, payable_minor]
+      properties:
+        balance_minor: { type: integer, description: Negative when refunds came after the payout }
+        payable_minor: { type: integer, minimum: 0 }
+    Payout:
+      type: object
+      required: [payout_id, currency, amount_minor, state, since]
+      properties:
+        payout_id: { type: string }
+        currency: { type: string }
+        amount_minor: { type: integer, minimum: 1 }
+        state: { enum: [PENDING, DONE, REFUSED] }
+        since: { type: string, format: date-time }
     Order:
       type: object
       required: [order_id, seller_id, state, amount_minor]
@@ -154,4 +180,6 @@ components:
         state: { type: string }
         amount_minor: { type: integer }
         refunded_minor: { type: integer }
+        reported: { type: string, description: What the customer says is wrong with it }
+        resolved: { type: boolean, description: An operator decided on the report }
         ship_to: { type: object }

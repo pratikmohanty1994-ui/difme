@@ -131,6 +131,18 @@ func (e *Engine) tools() []tool {
 				}
 				return e.Cancel(ctx, a.Order, own(agent))
 			}},
+		{name: "order_report", title: "Report a problem", description: "Tells that an order did not arrive or is not what was bought, up to 7 days after delivery. The seller is not paid for it until this is settled. Only on the customer's word.",
+			schema: `{"type":"object","additionalProperties":false,"required":["order_id","reason"],"properties":{"order_id":` + str + `,"reason":{"type":"string","minLength":1,"maxLength":300}}}`,
+			run: func(ctx context.Context, agent string, raw json.RawMessage) (any, error) {
+				a, err := args[struct {
+					Order  string `json:"order_id"`
+					Reason string `json:"reason"`
+				}](raw)
+				if err != nil {
+					return nil, err
+				}
+				return e.Report(ctx, a.Order, a.Reason, own(agent))
+			}},
 	}
 }
 

@@ -139,23 +139,42 @@ func (e *Engine) Handler(v *webbotauth.Verifier, origins []string) http.Handler 
 	})
 	seller("GET /v1/seller/balance", func(w http.ResponseWriter, r *http.Request, s *Seller) {
 		b, err := e.Balance(r.Context(), s.ID)
-		done(w, map[string]any{"balance_minor": b, "simulated": true}, err)
+		done(w, map[string]any{"balances": b, "simulated": true}, err)
+	})
+	seller("GET /v1/seller/payouts", func(w http.ResponseWriter, r *http.Request, s *Seller) {
+		l, err := e.Payouts(r.Context(), s.ID)
+		done(w, map[string]any{"payouts": l, "simulated": true}, err)
 	})
 	return mux
 }
 
-// Admin registers sellers: for operators, on a port of its own that no route leads to.
+// Admin registers sellers and decides on reported orders: for operators, on a port of its own that no route leads to.
 func (e *Engine) Admin() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("PUT /internal/sellers/{id}", func(w http.ResponseWriter, r *http.Request) {
 		var b struct {
 			Name   string `json:"name"`
 			FeeBps int64  `json:"fee_bps"`
+			Payout string `json:"payout_ref"`
 		}
 		if read(w, r, &b) {
-			t, err := e.Onboard(r.Context(), Seller{ID: r.PathValue("id"), Name: b.Name, FeeBps: b.FeeBps})
+			t, err := e.Onboard(r.Context(), Seller{ID: r.PathValue("id"), Name: b.Name, FeeBps: b.FeeBps, PayoutRef: b.Payout})
 			done(w, map[string]string{"seller_id": r.PathValue("id"), "token": t}, err)
 		}
+	})
+	mux.HandleFunc("POST /internal/orders/{id}/resolve", func(w http.ResponseWriter, r *http.Request) {
+		var b struct {
+			Refund *int64 `json:"refund_minor"`
+		}
+		if !read(w, r, &b) {
+			return
+		}
+		if b.Refund == nil {
+			fail(w, problem(400, "invalid_body", "refund_minor: what the customer gets back, 0 for nothing"))
+			return
+		}
+		o, err := e.Resolve(r.Context(), r.PathValue("id"), *b.Refund)
+		done(w, o, err)
 	})
 	return mux
 }

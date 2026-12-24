@@ -36,6 +36,13 @@ var schema = []string{
 	`CREATE TABLE IF NOT EXISTS ace_rail_payment (id text PRIMARY KEY, basket text NOT NULL)`,
 	`CREATE TABLE IF NOT EXISTS ace_refund (id text PRIMARY KEY, order_id text NOT NULL, amount_minor bigint NOT NULL, state text NOT NULL, since timestamptz NOT NULL)`,
 	`CREATE INDEX IF NOT EXISTS ace_refund_state ON ace_refund (state)`,
+	`ALTER TABLE ace_seller ADD COLUMN IF NOT EXISTS payout_ref text NOT NULL DEFAULT ''`,
+	`ALTER TABLE ace_order ADD COLUMN IF NOT EXISTS reported text NOT NULL DEFAULT ''`,
+	`ALTER TABLE ace_order ADD COLUMN IF NOT EXISTS resolved boolean NOT NULL DEFAULT false`,
+	`CREATE TABLE IF NOT EXISTS ace_payout (id text PRIMARY KEY, seller text NOT NULL, payee text NOT NULL, currency text NOT NULL,
+		amount_minor bigint NOT NULL CHECK (amount_minor > 0), state text NOT NULL, since timestamptz NOT NULL)`,
+	`CREATE INDEX IF NOT EXISTS ace_payout_seller ON ace_payout (seller, since)`,
+	`CREATE INDEX IF NOT EXISTS ace_payout_state ON ace_payout (state)`,
 	// double entry: the entries of one event sum to zero
 	`CREATE TABLE IF NOT EXISTS ace_entry (event text NOT NULL, account text NOT NULL, amount_minor bigint NOT NULL, currency text NOT NULL,
 		at timestamptz NOT NULL, PRIMARY KEY (event, account))`,
@@ -230,13 +237,13 @@ func (s *store) basket(ctx context.Context, q querier, id string, lock bool) (*B
 }
 
 func (s *store) orders(ctx context.Context, q querier, where string, args ...any) ([]Order, error) {
-	rows, err := q.Query(ctx, `SELECT o.id, o.basket, o.seller, s.name, o.state, o.amount_minor, o.refunded_minor, o.tracking, o.payment, s.merchant, s.fee_bps
+	rows, err := q.Query(ctx, `SELECT o.id, o.basket, o.seller, s.name, o.state, o.amount_minor, o.refunded_minor, o.tracking, o.reported, o.resolved, o.payment, s.merchant, s.fee_bps
 		FROM ace_order o JOIN ace_seller s ON s.id = o.seller WHERE `+where, args...)
 	if err != nil {
 		return nil, err
 	}
 	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (o Order, err error) {
-		err = r.Scan(&o.ID, &o.Basket, &o.Seller, &o.SellerName, &o.State, &o.AmountMinor, &o.RefundedMinor, &o.Tracking, &o.payment, &o.merchant, &o.feeBps)
+		err = r.Scan(&o.ID, &o.Basket, &o.Seller, &o.SellerName, &o.State, &o.AmountMinor, &o.RefundedMinor, &o.Tracking, &o.Reported, &o.Resolved, &o.payment, &o.merchant, &o.feeBps)
 		return
 	})
 	if err != nil {

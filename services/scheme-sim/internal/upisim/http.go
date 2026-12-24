@@ -115,6 +115,17 @@ func (r *Rail) Handler() http.Handler {
 		}
 		reply(w, http.StatusOK, i)
 	})
+	mux.HandleFunc("POST /a2a/v1/payouts", func(w http.ResponseWriter, q *http.Request) {
+		var p Payout
+		if !read(w, q, &p) {
+			return
+		}
+		if err := r.Pay(p); err != nil {
+			problem(w, err)
+			return
+		}
+		reply(w, http.StatusOK, p)
+	})
 	mux.HandleFunc("POST /a2a/v1/mandates/{id}/instructions/{iid}/decision", func(w http.ResponseWriter, q *http.Request) {
 		var d struct {
 			Approve *bool `json:"approve"`

@@ -188,7 +188,7 @@ func setup(t *testing.T) *world {
 	}
 	t.Cleanup(w.e.Close)
 	for i, s := range []string{"shoes", "books"} {
-		if w.token[s], err = w.e.Onboard(ctx, Seller{ID: s, Name: "Seller " + s, FeeBps: 250}); err != nil {
+		if w.token[s], err = w.e.Onboard(ctx, Seller{ID: s, Name: "Seller " + s, FeeBps: 250, PayoutRef: "acct:" + s}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := w.e.TakeFeed(ctx, s, Feed{Seq: 1, Full: true, Products: []Product{{SKU: "a-1", Title: "Red " + s, Category: s, PriceMinor: int64(1001 + i*1000), Currency: "INR", Stock: 5}}}); err != nil {
@@ -441,6 +441,135 @@ func TestAccountPaymentIsDividedAndGivenBackExactly(t *testing.T) {
 		t.Errorf("the rail gave back %d", n)
 	}
 }
+
+// sold is a basket of both sellers, paid from the account and delivered.
+func (w *world) sold(n int) (shoes, books Order) {
+	w.t.Helper()
+	b := w.quote(both...)
+	p := w.payOnRail("mandate-01", fmt.Sprintf("payment-%03d", n), b.Payee(), b.TotalMinor)
+	if _, err := w.rail.Decide(p.MandateID, p.PaymentID, true); err != nil {
+		w.t.Fatal(err)
+	}
+	for _, o := range w.place(b, p).Orders {
+		for _, to := range []string{Dispatched, Delivered} {
+			if _, err := w.e.Advance(ctx, o.ID, to, "", anyone); err != nil {
+				w.t.Fatal(err)
+			}
+		}
+		if o.Seller == "shoes" {
+			shoes = o
+		} else {
+			books = o
+		}
+	}
+	return
+}
+
+func anyone(Order, string) bool { return true }
+
+func (w *world) owed(seller string, balance, payable int64) {
+	w.t.Helper()
+	b, err := w.e.Balance(ctx, seller)
+	if err != nil || b["INR"] != (Balance{balance, payable}) {
+		w.t.Errorf("%s: %v %v, want %d of which %d payable", seller, b, err, balance, payable)
+	}
+}
+
+func TestSellersArePaidOnceWhenTheCustomersTimeIsOver(t *testing.T) {
+	w := setup(t)
+	shoes, books := w.sold(1)
+	w.pass(protect - time.Hour)
+	w.e.Sweep(ctx)
+	w.owed("shoes", 976, 0)
+	if _, err := w.e.Report(ctx, books.ID, "a page is \u202e missing", own("someone else")); code(err) != "not_found" {
+		t.Errorf("reported by a stranger: %v", err)
+	}
+	if o, err := w.e.Report(ctx, books.ID, "a page is \u202e missing", own("bot")); err != nil || o.Reported != "a page is missing" {
+		t.Fatalf("%+v %v", o, err)
+	}
+	w.pass(time.Hour)
+	_, err := w.e.Report(ctx, shoes.ID, "too late", own("bot"))
+	want(t, err, "too_late")
+	w.owed("shoes", 976, 976)
+	w.owed("books", 3902, 0)
+	var wg sync.WaitGroup
+	for range 6 {
+		wg.Go(func() { w.e.Sweep(ctx) })
+	}
+	wg.Wait()
+	w.owed("shoes", 0, 0)
+	if l := w.ledger(); l["paid_out"] != 976 {
+		t.Errorf("ledger %v", l)
+	}
+
+	_, err = w.e.Resolve(ctx, books.ID, 4003)
+	want(t, err, "refund_too_large")
+	for range 2 {
+		if o, err := w.e.Resolve(ctx, books.ID, 1000); err != nil || o.RefundedMinor != 1000 || !o.Resolved {
+			t.Fatalf("%+v %v", o, err)
+		}
+	}
+	_, err = w.e.Report(ctx, books.ID, "again", own("bot"))
+	want(t, err, "already_decided")
+	w.owed("books", 2926, 2926) // 3902 less 1000, of which the fee gave back 24
+	w.e.Sweep(ctx)
+	if l := w.ledger(); l["paid_out"] != 976+2926 || l["seller:books"] != 0 {
+		t.Errorf("ledger %v", l)
+	}
+
+	// a refund after the payout: the next sale makes up for it
+	for i, x := range []string{"shoes", "books"} {
+		if _, err := w.e.TakeFeed(ctx, x, Feed{Seq: 2, Products: []Product{{SKU: "a-1", Title: "Red " + x, Category: x, PriceMinor: int64(1001 + i*1000), Currency: "INR", Stock: 50}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := w.e.Refund(ctx, shoes.ID, "refund-09", 1001, anyone); err != nil {
+		t.Fatal(err)
+	}
+	w.owed("shoes", -976, 0)
+	w.sold(2)
+	w.owed("shoes", 0, 0)
+	w.sold(3)
+	w.pass(protect)
+	w.owed("shoes", 976, 976)
+	l, err := w.e.Payouts(ctx, "books")
+	if err != nil || len(l) != 1 || l[0].State != "DONE" || l[0].AmountMinor != 2926 {
+		t.Errorf("%+v %v", l, err)
+	}
+}
+
+func TestARefusedPayoutGoesBackToTheBalance(t *testing.T) {
+	w := setup(t)
+	w.sold(1)
+	w.pass(protect)
+	good := w.e.rl
+	w.e.rl = payRail{good, errors.New("no answer")}
+	w.e.Sweep(ctx)
+	if l := w.ledger(); l["seller:shoes"] != 0 || l["paid_out"] != 976+3902 {
+		t.Errorf("an unknown outcome is not given up: %v", l)
+	}
+	w.e.rl = payRail{good, ErrRefused}
+	w.e.Sweep(ctx)
+	w.owed("shoes", 976, 976)
+	w.e.rl = good
+	w.e.Sweep(ctx)
+	w.owed("shoes", 976, 976)
+	w.pass(payoutEvery)
+	w.e.Sweep(ctx)
+	w.owed("shoes", 0, 0)
+	if err := w.rail.Pay(upisim.Payout{ID: "payout-one-too-many", Payee: "acct:x", Currency: "INR", AmountMinor: 126}); err == nil {
+		t.Error("the escrow holds the fee of 125 and paid out more")
+	}
+	_, err := w.e.Onboard(ctx, Seller{ID: "third", Name: "Third", PayoutRef: "acct:12345678901"})
+	want(t, err, "invalid_seller")
+}
+
+type payRail struct {
+	Rail
+	err error
+}
+
+func (r payRail) Pay(context.Context, string, string, string, int64) error { return r.err }
 
 func TestPaymentsThatDoNotFitGoBack(t *testing.T) {
 	w := setup(t)

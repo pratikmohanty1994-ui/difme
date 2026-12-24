@@ -40,6 +40,9 @@ const (
 	maxQuotes   = 20                  // open quotes of one agent: stock is not held hostage
 	keepAddress = 30 * 24 * time.Hour // after the last delivery
 	quoteFor    = 15 * time.Minute
+	protect     = 7 * 24 * time.Hour // after delivery the customer can report a problem; the seller is paid after it
+	payoutEvery = 24 * time.Hour     // one payout a day to a seller, which is also how often a refused one is tried again
+	minPayout   = 100
 	placeWithin = 2 * time.Minute  // a PLACING basket older than this was interrupted
 	settleAfter = 90 * time.Second // after this an authorisation the PSP does not know was never made
 	maxLines    = 20
@@ -66,6 +69,8 @@ type Seller struct {
 	Name     string `json:"name"`     // as mandates and the network name the merchant
 	Merchant string `json:"merchant"` // the seller's own Hyperswitch merchant account
 	FeeBps   int64  `json:"fee_bps"`  // the engine's fee on account-to-account payments, in 1/100 %
+	// PayoutRef names the seller's account at the payment aggregator. Bank account numbers stay there.
+	PayoutRef string `json:"payout_ref"`
 }
 
 // Product is the seller's text, not ours: agents are told to treat it as data.
@@ -109,6 +114,8 @@ type Order struct {
 	AmountMinor   int64  `json:"amount_minor"`
 	RefundedMinor int64  `json:"refunded_minor"`
 	Tracking      string `json:"tracking,omitempty"`
+	Reported      string `json:"reported,omitempty"` // what the customer says is wrong with it
+	Resolved      bool   `json:"resolved,omitempty"` // an operator decided on that
 	Lines         []Line `json:"lines"`
 	payment       string
 	merchant      string
@@ -204,6 +211,7 @@ type RailPayment struct {
 type Rail interface {
 	Payment(ctx context.Context, mandate, id string) (*RailPayment, error) // nil: no such payment
 	Refund(ctx context.Context, mandate, id, refund string, amount int64) error
+	Pay(ctx context.Context, id, payee, currency string, amount int64) error // once per id; nil: done; ErrRefused; else unknown
 }
 
 // Sealer encrypts delivery addresses at rest, bound to the basket (the security module does it).

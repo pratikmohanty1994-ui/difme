@@ -3297,7 +3297,7 @@ PostgreSQL protocol).
    and works its orders over the same API. Product text is data from a third party: bounded, stripped of control
    characters, and labelled so for agents.
 2. **Agents** use an MCP server (Streamable HTTP, JSON-RPC 2.0, no session): `catalog_search`, `product_get`,
-   `basket_quote`, `basket_place`, `order_status`, `order_cancel`. Reading the catalogue is open; everything else needs a
+   `basket_quote`, `basket_place`, `order_status`, `order_cancel`, `order_report`. Reading the catalogue is open; everything else needs a
    request signed by a registered agent (RFC 9421, Web Bot Auth), and an agent sees only its own baskets.
 3. **One basket, one approval.** A quote fixes prices and reserves stock for 15 minutes. Then either:
    - **Card:** the customer approves one agent-PSP mandate that names every seller of the basket; the agent presents one
@@ -3317,18 +3317,27 @@ PostgreSQL protocol).
    through and are not logged. The delivery address is sealed by the security module and given only to the seller of a
    paid order.
 
+6. **Paying the sellers** (account to account; a card sale is settled to the seller by its own acquirer). Customers'
+   money waits in one escrow, the pooled account of a payment aggregator. A seller is paid its part of an order 7 days
+   after delivery, once a day, to a reference the aggregator gave for its bank account: the engine takes no account
+   numbers. In those 7 days the customer can report a problem through their agent; the order's money then waits until an
+   operator has decided what goes back. A payout is in the ledger under its own id before the rail is asked, so a lost
+   answer is asked again and never paid twice; a refused payout returns to the balance. A refund after the payout makes the
+   balance negative, and later sales make up for it first. The seller sees its balance, what of it is payable, and its payouts.
+
 **Rejected.** One card payment split by the processor: against the scheme rule above, and Hyperswitch supports split
 payments only through some third-party processors. The engine as merchant of record: it would make DIFME the seller.
 
-**Checked 2026-12-24** (local, PostgreSQL 16, race detector): 11 tests against the real Hyperswitch client with a fake PSP
+**Checked 2026-12-24** (local, PostgreSQL 16, race detector): 13 tests against the real Hyperswitch client with a fake PSP
 and the real rail simulator: all or none, lost answers, a crash at each side of the commit point, late authorisations,
-parallel quotes and placements, exact fee return, and 40 random histories that must end with nothing held and a ledger
+parallel quotes and placements, exact fee return, payouts by six sweeps at once, a payout refused or without an answer, and 40 random histories that must end with nothing held and a ledger
 that sums to zero. Deployed by the profile `openfinance` (ADR-040, deployment); not yet run against a live Hyperswitch or
 on a cluster, and `ci/openfinance-check.py` pays from the account only: a card credential needs a cardholder's passkey.
 
 **Open.** Payments under the platform's own key (the demo shop, card checkout) still carry no merchant name, so there the
 network checks a credential's amount and use but not its merchant. Assistants that cannot sign requests (they use OAuth): their sign-in would be ADR-040's authorization server.
-WebMCP on sellers' pages. Bill payments. Payout of ledger balances to sellers.
+WebMCP on sellers' pages. Bill payments. Real payouts need a licensed payment aggregator, whose escrow rules
+(settlement times, who may hold the money) then decide instead of our 7 days.
 
 ## ADR-044 — A website any company can put its name on (owner 2026-12-24)
 

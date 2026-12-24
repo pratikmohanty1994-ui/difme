@@ -4,6 +4,7 @@ import (
 	"context"
 	"regexp"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 )
@@ -37,11 +38,30 @@ type Rail struct {
 	instr    map[string]*Instruction // mandate id + "/" + instruction id
 	order    map[string][]string     // mandate id -> instruction ids, oldest first
 	accounts map[string]int64
+	payouts  map[string]Payout
+}
+
+// escrow holds what customers paid to the payees made for one basket ("basket:<id>"): those are virtual accounts over it.
+const escrow = "escrow"
+
+func account(payee string) string {
+	if strings.HasPrefix(payee, "basket:") {
+		return escrow
+	}
+	return payee
+}
+
+// Payout is money the commerce engine owes a seller, sent from the escrow.
+type Payout struct {
+	ID          string `json:"payout_id"`
+	Payee       string `json:"payee"`
+	Currency    string `json:"currency"`
+	AmountMinor int64  `json:"amount_minor"`
 }
 
 func New(scorer Scorer, opening int64) *Rail {
 	return &Rail{Now: time.Now, Scorer: scorer, HoldFor: 10 * time.Minute, Opening: opening,
-		mandates: map[string]*Mandate{}, instr: map[string]*Instruction{}, order: map[string][]string{}, accounts: map[string]int64{}}
+		mandates: map[string]*Mandate{}, instr: map[string]*Instruction{}, order: map[string][]string{}, accounts: map[string]int64{escrow: 0}, payouts: map[string]Payout{}}
 }
 
 var (
@@ -264,7 +284,8 @@ func (r *Rail) settle(m *Mandate, i *Instruction, now time.Time) {
 	} else {
 		r.accounts[m.Owner] = r.balance(m.Owner) - i.AmountMinor
 	}
-	r.accounts[i.Payee] = r.balance(i.Payee) + i.AmountMinor
+	to := account(i.Payee)
+	r.accounts[to] = r.balance(to) + i.AmountMinor
 	m.SettledMinor += i.AmountMinor
 	t := now
 	m.LastUsed = &t
@@ -429,9 +450,38 @@ func (r *Rail) Refund(mandateID, id, refundID string, amount int64) (Instruction
 	}
 	i.refunds[refundID] = amount
 	i.RefundedMinor += amount
-	r.accounts[i.Payee] = r.balance(i.Payee) - amount
+	from := account(i.Payee)
+	r.accounts[from] = r.balance(from) - amount
 	r.accounts[m.Owner] = r.balance(m.Owner) + amount
 	return *i, nil
+}
+
+// Pay sends a payout from the escrow, once per id. It never sends more than the escrow holds.
+func (r *Rail) Pay(p Payout) error {
+	if !idRe.MatchString(p.ID) || !ccyRe.MatchString(p.Currency) || p.AmountMinor <= 0 {
+		return Invalid("payout_id: 8 to 64 of A-Z a-z 0-9 _ -; currency: ISO 4217; amount_minor: positive")
+	}
+	if err := ref("payee", p.Payee); err != nil {
+		return err
+	}
+	if account(p.Payee) == escrow {
+		return Invalid("payee: a payout leaves the escrow")
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if had, ok := r.payouts[p.ID]; ok {
+		if had != p {
+			return ErrConflict
+		}
+		return nil
+	}
+	if p.AmountMinor > r.accounts[escrow] {
+		return Invalid("amount_minor: more than the escrow holds")
+	}
+	r.accounts[escrow] -= p.AmountMinor
+	r.accounts[p.Payee] = r.balance(p.Payee) + p.AmountMinor
+	r.payouts[p.ID] = p
+	return nil
 }
 
 // Revoke ends a mandate at once; held instructions are refused and a block's remainder goes back.

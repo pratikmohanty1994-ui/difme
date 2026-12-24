@@ -51,9 +51,12 @@ var (
 	sellerRe = regexp.MustCompile(`^[a-z][a-z0-9-]{2,39}$`)
 	nameRe   = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9 .&'-]{0,38}[A-Za-z0-9.])?$`) // fits ISO 8583 field 43
 	skuRe    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
-	catRe    = regexp.MustCompile(`^[a-z0-9_]{1,40}$`)
-	ccyRe    = regexp.MustCompile(`^[A-Z]{3}$`)
-	refRe    = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
+	payeeRe  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9:._@-]{2,63}$`)
+	// eight digits in a row could be a bank account number
+	manyDigits = regexp.MustCompile(`[0-9]{8}`)
+	catRe      = regexp.MustCompile(`^[a-z0-9_]{1,40}$`)
+	ccyRe      = regexp.MustCompile(`^[A-Z]{3}$`)
+	refRe      = regexp.MustCompile(`^[A-Za-z0-9_-]{8,64}$`)
 )
 
 const maxPrice = 1_000_000_000 // minor units; keeps every sum of a basket far from overflow
@@ -75,6 +78,9 @@ func (e *Engine) Onboard(ctx context.Context, s Seller) (token string, err error
 	if !sellerRe.MatchString(s.ID) || !nameRe.MatchString(s.Name) || s.FeeBps < 0 || s.FeeBps > 3000 {
 		return "", problem(400, "invalid_seller", "id: 3 to 40 of a-z 0-9 -; name: up to 40 letters, digits, spaces and . & ' -; fee_bps: 0 to 3000")
 	}
+	if s.PayoutRef != "" && (!payeeRe.MatchString(s.PayoutRef) || manyDigits.MatchString(s.PayoutRef)) {
+		return "", problem(400, "invalid_seller", "payout_ref: the payment aggregator's reference for the seller's account, 3 to 64 of A-Z a-z 0-9 : . _ @ -; never an account number")
+	}
 	taken := problem(409, "seller_exists", "the id or the name belongs to another seller")
 	var other bool // asked first: no merchant account is made in a name that is another seller's
 	if err := e.st.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM ace_seller WHERE (id = $1) <> (lower(name) = lower($2)))`, s.ID, s.Name).Scan(&other); err != nil {
@@ -87,8 +93,9 @@ func (e *Engine) Onboard(ctx context.Context, s Seller) (token string, err error
 		return "", fmt.Errorf("onboarding at the PSP: %w", err)
 	}
 	token = letters("acs_", 40)
-	c, err := e.st.db.Exec(ctx, `INSERT INTO ace_seller (id, name, merchant, token_hash, fee_bps) VALUES ($1,$2,$3,$4,$5)
-		ON CONFLICT (id) DO UPDATE SET token_hash = excluded.token_hash, fee_bps = excluded.fee_bps WHERE ace_seller.name = excluded.name`, s.ID, s.Name, s.Merchant, hash(token), s.FeeBps)
+	c, err := e.st.db.Exec(ctx, `INSERT INTO ace_seller (id, name, merchant, token_hash, fee_bps, payout_ref) VALUES ($1,$2,$3,$4,$5,$6)
+		ON CONFLICT (id) DO UPDATE SET token_hash = excluded.token_hash, fee_bps = excluded.fee_bps, payout_ref = excluded.payout_ref WHERE ace_seller.name = excluded.name`,
+		s.ID, s.Name, s.Merchant, hash(token), s.FeeBps, s.PayoutRef)
 	if unique(err) || err == nil && c.RowsAffected() == 0 {
 		return "", taken
 	}
@@ -650,6 +657,7 @@ func (e *Engine) Sweep(ctx context.Context) {
 	each(Capturing, now, "since", again)
 	each(Voiding, now, "since", again)
 	e.refunds(ctx)
+	e.payouts(ctx)
 }
 
 // ---------------------------------------------------------------------------------------------- the seller's view
@@ -684,17 +692,4 @@ func (e *Engine) SellerOrders(ctx context.Context, seller, state string) ([]Sell
 		out = append(out, x)
 	}
 	return out, nil
-}
-
-// Balance is what the ledger owes a seller from account-to-account sales, by currency.
-func (e *Engine) Balance(ctx context.Context, seller string) (map[string]int64, error) {
-	rows, err := e.st.db.Query(ctx, `SELECT currency, sum(amount_minor)::bigint FROM ace_entry WHERE account = $1 GROUP BY currency`, "seller:"+seller)
-	if err != nil {
-		return nil, err
-	}
-	out := map[string]int64{}
-	var c string
-	var n int64
-	_, err = pgx.ForEachRow(rows, []any{&c, &n}, func() error { out[c] = n; return nil })
-	return out, err
 }

@@ -250,7 +250,7 @@ def sellers(engine, http):
     run, out = secrets.token_hex(3), {}
     for i, (kind, title, price) in enumerate([("shoes", "Red running shoes, men's", 49900), ("books", "A book about running", 19900)]):
         sid = f"check-{kind}-{run}"
-        s, r = bank.call("PUT", f"{engine}/internal/sellers/{sid}", {"name": f"Check {kind} {run}", "fee_bps": 200}, timeout=60)
+        s, r = bank.call("PUT", f"{engine}/internal/sellers/{sid}", {"name": f"Check {kind} {run}", "fee_bps": 200, "payout_ref": f"acct:{sid}"}, timeout=60)
         if not check(f"seller {kind}: merchant account and connector at Hyperswitch", s == 200 and r.get("token"), f"{s} {r}"):
             return None
         out[sid] = r["token"]
@@ -320,7 +320,15 @@ def buying(agent, customer, http, engine, line):
     ok, r = agent.tool("order_cancel", {"order_id": orders[books]})
     check("buy: an order is cancelled before dispatch", ok and r.get("state") in ("CANCELLED", "REFUNDED"), r)
     s, r = http.send("GET", SHOP, "/v1/seller/balance", headers={"Authorization": "Bearer " + tokens[books]})
-    check("buy: and its money left the seller's balance", s == 200 and not any((r.get("balance_minor") or {}).values()), f"{s} {r}")
+    check("buy: and its money left the seller's balance", s == 200 and not any(b["balance_minor"] for b in (r.get("balances") or {}).values()), f"{s} {r}")
+    for state in ("dispatched", "delivered"):
+        s, r = http.send("POST", SHOP, f"/v1/seller/orders/{orders[shoes]}/{state}", {}, {"Authorization": "Bearer " + tokens[shoes]})
+        check(f"sell: the shoes are {state}", s == 200 and r.get("state") == state.upper(), f"{s} {r}")
+    s, r = http.send("GET", SHOP, "/v1/seller/balance", headers={"Authorization": "Bearer " + tokens[shoes]})
+    b = (r.get("balances") or {}).get("INR") or {}
+    check("sell: the seller's part waits out the customer's time", s == 200 and b.get("balance_minor", 0) > 0 and b.get("payable_minor") == 0, f"{s} {r}")
+    ok, r = agent.tool("order_report", {"order_id": orders[shoes], "reason": "one shoe is missing"})
+    check("sell: the customer reports a problem", ok and r.get("reported") == "one shoe is missing", r)
     s, r = customer.post(f"/of/v1/customer/grants/{agent.grant}/revoke", {})
     check("end: the customer ends the grant in the bank app", s == 200, f"{s} {r}")
     s, r = agent.get("/of/v1/mandates")
