@@ -79,17 +79,16 @@ spec:
                  -cp, "/deployments/lib/main/*", dev.difme.exchange.matching.ProjectorMain]
           env:
             - { name: DIFME_ENGINE_DIR, value: /var/lib/difme-engine }
-            - { name: DIFME_PROJECTOR_JDBC_URL, value: "jdbc:postgresql://yb-tservers.database-tier.svc:5433/difme" }
-            - { name: DIFME_PROJECTOR_USER, value: difme }   # as exchange-svc's state store
-            - { name: DIFME_PROJECTOR_PASSWORD, valueFrom: { secretKeyRef: { name: yb-difme, key: password } } }
+            - { name: DIFME_PROJECTOR_JDBC_URL, value: "jdbc:postgresql://yb-tservers.database-tier.svc:5433/difme?service=yb" }
+            - { name: PGSERVICEFILE, value: /run/yb/pg_service.conf }   # read again for every new connection (ADR-001)
             - { name: DIFME_PROJECTOR_INGRESS, value: "0=exchange-engine-0.exchange-engine.core-platform.svc:9010,1=exchange-engine-1.exchange-engine.core-platform.svc:9010,2=exchange-engine-2.exchange-engine.core-platform.svc:9010" }
             # the members, in other pods, answer the projector here: the pod's address, not localhost
             - { name: DIFME_POD_IP, valueFrom: { fieldRef: { fieldPath: status.podIP } } }
             - { name: DIFME_PROJECTOR_EGRESS, value: "$(DIFME_POD_IP):9021" }
           ports: [{ name: udp-answers, containerPort: 9021, protocol: UDP }]
           resources: { requests: { cpu: 10m, memory: 128Mi }, limits: { memory: 160Mi } }
-          volumeMounts: [{ name: data, mountPath: /var/lib/difme-engine }, { name: tmp, mountPath: /tmp }]
-      volumes: [{ name: tmp, emptyDir: { sizeLimit: 16Mi } }]   # read-only root filesystem (kyverno mutate-defaults)
+          volumeMounts: [{ name: data, mountPath: /var/lib/difme-engine }, { name: tmp, mountPath: /tmp }, { name: yb-login, mountPath: /run/yb, readOnly: true }]
+      volumes: [{ name: tmp, emptyDir: { sizeLimit: 16Mi } }, { name: yb-login, secret: { secretName: yb-login-difme } }]   # read-only root filesystem (kyverno mutate-defaults)
   volumeClaimTemplates:
     - metadata: { name: data }
       spec: { accessModes: [ReadWriteOnce], resources: { requests: { storage: 2Gi } } }

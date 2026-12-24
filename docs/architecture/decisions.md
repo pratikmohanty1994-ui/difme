@@ -26,12 +26,27 @@ DIFME follows Financial Platform Architecture v1.2. These records log every devi
 | PDF role | Issue | Replacement | Licence | Notes |
 |---|---|---|---|---|
 | L2 cache + CRDT rate limits | Non-OSI licence | Valkey 8 | BSD-3 | PDF §8 already evaluates Valkey. The PN-Counter CRDT for rate limiting is a Lua script plus per-region counters (`services/core/rate-limiter`). |
-| Secrets management | Non-OSI licence | OpenBao 2 | MPL-2.0 | Linux Foundation project. Dynamic DB creds TTL=1h, PKI, transit. |
+| Secrets management | Non-OSI licence | OpenBao 2 | MPL-2.0 | Linux Foundation project. PKI, transit, key release. Database passwords live one hour but are changed next to the database, not by OpenBao (2026-12-24, below). |
 | Just-in-time infra access | Non-OSI licence | Warpgate | Apache-2.0 | Identity-aware SSH/HTTP/DB bastion with session recording. |
 | Streaming SQL views | Non-OSI licence | RisingWave | Apache-2.0 | Postgres-wire streaming SQL with incremental materialized views, Kafka source and sink. |
 | Event broker (Kafka API) | Non-OSI licence | Apache Kafka 4 (KRaft) via Strimzi | Apache-2.0 | No ZooKeeper. Tiered storage: see ADR-006. Wasm transforms → Kafka Streams / Flink. |
 | Settlements DB (serializable, multi-region) | Non-OSI licence | YugabyteDB 2.25 YSQL | Apache-2.0 | Serializable isolation, geo-partitioned tablespaces, Raft. Also the Temporal persistence backend. |
 | Audit log store | Non-OSI licence | ~~Apache Cassandra 5~~ Iceberg archive (ADR-015) | Apache-2.0 | Append-only audit history with time travel. |
+
+**Database passwords that live one hour (2026-12-24).** Each service signs in to YugabyteDB with a login whose password is
+changed every 15 minutes and is valid for one hour (`database-tier/db-init/rotate.sh`, CronJob `db-credentials`).
+
+- **Not OpenBao's one-hour logins.** They are dropped when they expire, and on YugabyteDB `DROP ROLE` aborts the
+  transactions running at that moment: 20 payments-like transactions for 6 drops at 1,500 a second. A changed password
+  aborts none (0 of 29,844).
+- **Two logins per role**, `<role>_a` and `<role>_b`, that act as the role, so tables keep one owner. A change touches the
+  login that the service's Secret does not name, tries it, and then points the Secret at it. The one before still works.
+- **The driver reads the login file** (`PGSERVICEFILE`) for each new connection; open connections stay open.
+- **Not run by OpenBao**, because the database takes only mesh traffic, and the mesh's identities come from OpenBao. It also
+  keeps an OpenBao outage away from payments, and works in the core profile.
+- **If the changes stop,** new connections fail one hour after the last one; an alert goes out after 40 minutes.
+- **Passwords that stay the same:** Debezium, Trino, Feast, the bulk-file job and the superuser. They read theirs only
+  when they start.
 
 ## ADR-002 — Non-existent or proprietary items
 | PDF item | Issue | Replacement |

@@ -22,8 +22,8 @@ spec:
           image: ghcr.io/pratikmohanty1994-ui/difme-scheme-sim:0.1.0
           command: [/usr/local/bin/commerce-engine]
           env:
-            - { name: DB_PASSWORD, valueFrom: { secretKeyRef: { name: yb-commerce, key: password } } }
-            - { name: DATABASE_URL, value: "postgres://commerce:$(DB_PASSWORD)@yb-tservers.database-tier.svc:5433/commerce?pool_max_conns=8" }
+            - { name: PGSERVICEFILE, value: /run/yb/pg_service.conf }   # read again for every new connection (ADR-001)
+            - { name: DATABASE_URL, value: "postgres://yb-tservers.database-tier.svc:5433/commerce?service=yb&pool_max_conns=8" }
             - { name: HYPERSWITCH_URL, value: "http://hyperswitch.acquirer.svc:8080" }
             - { name: HYPERSWITCH_CONNECTOR, value: stripe_test }   # the connector's test mode, answered by iso-adapter (ADR-024)
             - { name: HYPERSWITCH_ADMIN_KEY, valueFrom: { secretKeyRef: { name: commerce-engine, key: hyperswitch-admin-key } } }
@@ -36,8 +36,10 @@ spec:
             - { name: AGENT_KEY_DIRECTORY, value: "http://scheme-sim.card-network.svc:8080/.well-known/http-message-signatures-directory" }
           ports: [{ name: http, containerPort: 8080 }, { name: admin, containerPort: 8081 }]
           readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 10 }
+          volumeMounts: [{ name: yb-login, mountPath: /run/yb, readOnly: true }]
           securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
           resources: { requests: { cpu: 10m, memory: 24Mi }, limits: { memory: 128Mi } }
+      volumes: [{ name: yb-login, secret: { secretName: yb-login-commerce } }]
 ---
 apiVersion: v1
 kind: Service

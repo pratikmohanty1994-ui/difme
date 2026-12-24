@@ -1,4 +1,4 @@
-# PDF §5.8 — secrets management (OpenBao, ADR-001): dynamic DB creds TTL=1h, PKI CA, transit encryption-as-a-service.
+# PDF §5.8 — secrets management (OpenBao, ADR-001): PKI CA, transit encryption-as-a-service.
 # Dev/verification (owner decision 2026-11-20): one Raft replica (the PDF's vault-0/1/2 HA belongs in production
 # overlays; three replicas can't schedule on one node). Seal (ADR-026, "OpenBao's seal without a cycle"): the transit
 # seal, answered by seal-module (security/openbao-seal), which holds the seal key in its emulated TEE after attested

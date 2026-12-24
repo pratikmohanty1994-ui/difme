@@ -44,14 +44,18 @@ def manifests(s: dict) -> list[dict]:
         volumes.append({"name": "openbao-sa", "projected": {"sources": [{"serviceAccountToken": {
             "audience": "vault", "expirationSeconds": 3600, "path": "token"}}]}})
         mounts.append({"name": "openbao-sa", "mountPath": "/var/run/secrets/openbao-sa", "readOnly": True})
-    # The service's role on YugabyteDB, each with its own password (db-init; Secret yb-<role>)
+    # The service's login on YugabyteDB, a new one every 15 minutes (ADR-001, database-tier/db-init/rotate.sh): the driver reads
+    # user and password from the mounted file for every new connection
     if s.get("db"):
-        env.append({"name": "DB_USER", "value": s["db"]})
-        env.append({"name": "DB_PASSWORD", "valueFrom": {"secretKeyRef": {"name": "yb-" + s["db"].replace("_", "-"), "key": "password"}}})
+        env.append({"name": "PGSERVICEFILE", "value": "/run/yb/pg_service.conf"})
+        volumes.append({"name": "yb-login", "secret": {"secretName": "yb-login-" + s["db"].replace("_", "-")}})
+        mounts.append({"name": "yb-login", "mountPath": "/run/yb", "readOnly": True})
+        if not s.get("store"):
+            env.append({"name": "DB_URL", "value": "jdbc:postgresql://yb-tservers.database-tier.svc:5433/difme?service=yb"})
+            env.append({"name": "DB_USER", "value": ""})
     # Durable exchange state (StateStore, 2026-11-21): latest version of each record in YugabyteDB, schema "exchange".
     if s.get("store"):
-        env.append({"name": "DIFME_EXCHANGE_STORE_URL", "value": "jdbc:postgresql://yb-tservers.database-tier.svc:5433/difme"})
-        env.append({"name": "DIFME_EXCHANGE_STORE_PASSWORD", "valueFrom": {"secretKeyRef": {"name": "yb-difme", "key": "password"}}})
+        env.append({"name": "DIFME_EXCHANGE_STORE_URL", "value": "jdbc:postgresql://yb-tservers.database-tier.svc:5433/difme?service=yb"})
     # TaskSpec market events (ADR-036): tasks.events.v1 on the streaming profile's Kafka. Without Kafka the events stay in
     # the service's outbox (StateStore) and go out once the broker answers.
     if s.get("taskevents"):

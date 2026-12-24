@@ -1,7 +1,6 @@
 package dev.difme.exchange.matching;
 
 import java.sql.Connection;
-import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -48,7 +47,7 @@ public final class JdbcTradeProjection implements TradeProjector.Sink, AutoClose
     }
 
     private void connect() throws SQLException {
-        conn = DriverManager.getConnection(url, user, password);
+        conn = Jdbc.open(url, user, password);
         try (Statement s = conn.createStatement()) {
             for (String ddl : SCHEMA) s.execute(ddl);
             // state records ("s.<kind>", ADR-033) need more than the 16 characters trade kinds had

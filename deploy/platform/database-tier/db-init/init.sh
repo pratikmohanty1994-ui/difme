@@ -17,7 +17,16 @@ sql() { psql -v ON_ERROR_STOP=1 -q "$@"; }
 
 for role in difme difme_reader difme_bulk debezium trino feast vc offermate spec openfinance commerce aaconf partneragent; do
   [ "$(sql -d yugabyte -tAc "SELECT 1 FROM pg_roles WHERE rolname = '$role'")" = 1 ] || sql -d yugabyte -c "CREATE ROLE $role"
+  # once its short-lived logins are in use, the role itself has no password any more (rotate.sh)
+  [ "$(sql -d yugabyte -tAc "SELECT 1 FROM pg_authid WHERE rolname = '${role}_b' AND rolpassword IS NOT NULL")" = 1 ] && continue
   can $role || { setpw $role; echo "password set: $role"; }
+done
+# the services' two logins each, which act as the role; rotate.sh gives them their passwords
+for role in difme difme_reader vc offermate spec openfinance commerce aaconf partneragent; do
+  for l in ${role}_a ${role}_b; do
+    [ "$(sql -d yugabyte -tAc "SELECT 1 FROM pg_roles WHERE rolname = '$l'")" = 1 ] && continue
+    sql -d yugabyte -c "CREATE ROLE $l LOGIN IN ROLE $role" -c "ALTER ROLE $l SET role = '$role'"
+  done
 done
 sql -d yugabyte -c "ALTER ROLE debezium REPLICATION"
 

@@ -129,20 +129,24 @@ yb_role() {  # yb_role <role> [<namespace>/<secret name>]...
   secret database-tier "$name" password="$pw"
   for c in "$@"; do secret "${c%/*}" "${c#*/}" password="$pw"; done
 }
+yb_login() {  # yb_login <role> <namespace>: a service's login file; db-credentials replaces what it holds every 15 minutes
+  yb_role "$1"
+  secret "$2" "yb-login-${1//_/-}" pg_service.conf="$(printf '[yb]\nuser=%s\npassword=%s' "$1" "$(kubectl -n database-tier get secret "yb-${1//_/-}" -o jsonpath='{.data.password}' | base64 -d)")"
+}
 yb_role yugabyte
-yb_role difme        core-platform/yb-difme
-yb_role difme_reader core-platform/yb-difme-reader
+yb_login difme        core-platform
+yb_login difme_reader core-platform
 yb_role difme_bulk   streaming/bulk-db
 yb_role debezium     streaming/debezium-db
 yb_role trino        lakehouse/yb-trino
 yb_role feast        ml-platform/yb-feast
-yb_role vc           vc/yb-vc
-yb_role offermate    core-platform/yb-offermate
-yb_role spec         core-platform/yb-spec
-yb_role openfinance  open-finance/yb-openfinance
-yb_role aaconf       open-finance/yb-aaconf
-yb_role commerce     commerce/yb-commerce
-yb_role partneragent partner-agent/yb-partneragent
+yb_login vc           vc
+yb_login offermate    core-platform
+yb_login spec         core-platform
+yb_login openfinance  open-finance
+yb_login aaconf       open-finance
+yb_login commerce     commerce
+yb_login partneragent partner-agent
 secret ml-platform   mlflow-s3 AWS_ACCESS_KEY_ID="$S3_KEY" AWS_SECRET_ACCESS_KEY="$S3_SECRET"
 MLFLOW_PG=$(rand)
 secret ml-platform   mlflow-db username=mlflow password="$MLFLOW_PG"

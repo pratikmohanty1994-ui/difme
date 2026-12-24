@@ -8,6 +8,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/pglogin"
 )
 
 // Registry keeps the partners' agents: ids and the sealed key, never the key itself.
@@ -68,7 +70,7 @@ type PostgresRegistry struct{ db *pgxpool.Pool }
 
 // NewPostgresRegistry connects and creates the table when it is missing.
 func NewPostgresRegistry(ctx context.Context, url string) (*PostgresRegistry, error) {
-	db, err := pgxpool.New(ctx, url)
+	db, err := pglogin.Open(ctx, url)
 	if err != nil {
 		return nil, err
 	}

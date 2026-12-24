@@ -622,7 +622,7 @@ fi
 # ADR-001: every program signs in to YugabyteDB as its own role. Counts: a failure fails the profile.
 if [ "$P" = core ]; then
   echo "== database sign-in (ADR-001)"
-  timeout 240 bash ci/db-signin-check.sh || rc=1
+  timeout 420 bash ci/db-signin-check.sh || rc=1
 fi
 # ADR-020: the request-for-quotes service exchange (FR-07 run-it-for-me: quotes, award, escrow, proof, refund).
 # Counts: a failure fails the profile.

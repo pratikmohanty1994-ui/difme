@@ -38,7 +38,7 @@ public final class ReportDays implements AutoCloseable {
     public static ReportDays of(Connection data, String url, String user, String password, String table, String columns)
             throws SQLException {
         if (!"PostgreSQL".equals(data.getMetaData().getDatabaseProductName())) return null;
-        Connection conn = java.sql.DriverManager.getConnection(url, user, password);
+        Connection conn = Jdbc.open(url, user, password);
         conn.setAutoCommit(true);
         try (Statement s = conn.createStatement()) {
             s.execute("CREATE TABLE IF NOT EXISTS " + table + " (" + columns + ") PARTITION BY RANGE (day)");

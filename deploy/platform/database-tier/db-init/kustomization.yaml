@@ -1,4 +1,4 @@
-resources: [job.yaml]
+resources: [job.yaml, credentials.yaml]
 configMapGenerator:
   - name: db-init-sql
-    files: [init.sh]
+    files: [init.sh, rotate.sh]

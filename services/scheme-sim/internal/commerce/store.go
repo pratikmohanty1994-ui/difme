@@ -12,6 +12,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/pglogin"
 )
 
 var schema = []string{
@@ -55,7 +57,7 @@ var schema = []string{
 type store struct{ db *pgxpool.Pool }
 
 func openStore(ctx context.Context, url string) (*store, error) {
-	db, err := pgxpool.New(ctx, url)
+	db, err := pglogin.Open(ctx, url)
 	if err != nil {
 		return nil, err
 	}

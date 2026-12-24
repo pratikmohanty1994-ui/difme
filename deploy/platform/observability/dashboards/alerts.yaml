@@ -82,6 +82,14 @@ spec:
           for: 2m
           labels: { severity: P1 }
           annotations: { summary: "Outbox relay stopped — events are being kept in core.outbox, not published" }
+    # the services' database passwords live one hour (ADR-001): after three missed changes, new connections are about to fail
+    - name: database-credentials
+      rules:
+        - alert: DatabaseCredentialsNotChanged
+          expr: time() - max(kube_cronjob_status_last_successful_time{namespace="database-tier", cronjob="db-credentials"}) > 2400
+          for: 1m
+          labels: { severity: P1 }
+          annotations: { summary: "Database passwords are not being changed; services lose new connections one hour after the last change" }
     - name: finops
       rules:
         - record: difme:cost_per_transaction_usd

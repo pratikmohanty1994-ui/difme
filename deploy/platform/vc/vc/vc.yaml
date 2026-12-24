@@ -9,8 +9,7 @@ apiVersion: v1
 kind: ConfigMap
 metadata: { name: vc-mandate-svc }
 data:
-  DB_URL: jdbc:postgresql://yb-tservers.database-tier.svc:5433/vc
-  DB_USER: vc
+  DB_URL: jdbc:postgresql://yb-tservers.database-tier.svc:5433/vc?service=yb
   DIFME_VC_HSM_URL: http://hsm-vc.vc.svc:8700
   # the UIDAI sandbox is on in development clusters only (its issuer URL is its own, never UIDAI's)
   UIDAI_SANDBOX_ENABLED: "true"
@@ -33,15 +32,16 @@ spec:
           envFrom: [{ configMapRef: { name: vc-mandate-svc } }]
           env:
             - { name: QUARKUS_OTEL_SDK_DISABLED, value: "true" }
-            - { name: DB_PASSWORD, valueFrom: { secretKeyRef: { name: yb-vc, key: password } } }
+            - { name: PGSERVICEFILE, value: /run/yb/pg_service.conf }   # read again for every new connection (ADR-001)
           ports: [{ name: http, containerPort: 8095 }]
           readinessProbe: { httpGet: { path: /q/health/ready, port: 8095 }, periodSeconds: 10 }
           livenessProbe: { httpGet: { path: /q/health/live, port: 8095 }, periodSeconds: 20, failureThreshold: 6 }
           startupProbe: { httpGet: { path: /q/health/started, port: 8095 }, periodSeconds: 5, failureThreshold: 60 }
-          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+          volumeMounts: [{ name: tmp, mountPath: /tmp }, { name: yb-login, mountPath: /run/yb, readOnly: true }]
           securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
           resources: { requests: { cpu: 20m, memory: 192Mi }, limits: { memory: 384Mi } }
       volumes:
+        - { name: yb-login, secret: { secretName: yb-login-vc } }
         - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 16Mi } }
 ---
 apiVersion: v1

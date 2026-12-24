@@ -36,13 +36,12 @@ spec:
           value: 'true'
         - name: FLAGD_HOST
           value: flagd.core-platform.svc
+        - name: PGSERVICEFILE
+          value: /run/yb/pg_service.conf
+        - name: DB_URL
+          value: jdbc:postgresql://yb-tservers.database-tier.svc:5433/difme?service=yb
         - name: DB_USER
-          value: difme
-        - name: DB_PASSWORD
-          valueFrom:
-            secretKeyRef:
-              name: yb-difme
-              key: password
+          value: ''
         readinessProbe:
           httpGet:
             path: /q/health/ready
@@ -62,10 +61,16 @@ spec:
         volumeMounts:
         - name: tmp
           mountPath: /tmp
+        - name: yb-login
+          mountPath: /run/yb
+          readOnly: true
       volumes:
       - name: tmp
         emptyDir:
           sizeLimit: 64Mi
+      - name: yb-login
+        secret:
+          secretName: yb-login-difme
 ---
 apiVersion: v1
 kind: Service
@@ -125,13 +130,12 @@ spec:
           value: 'true'
         - name: FLAGD_HOST
           value: flagd.core-platform.svc
+        - name: PGSERVICEFILE
+          value: /run/yb/pg_service.conf
+        - name: DB_URL
+          value: jdbc:postgresql://yb-tservers.database-tier.svc:5433/difme?service=yb
         - name: DB_USER
-          value: difme_reader
-        - name: DB_PASSWORD
-          valueFrom:
-            secretKeyRef:
-              name: yb-difme-reader
-              key: password
+          value: ''
         readinessProbe:
           httpGet:
             path: /q/health/ready
@@ -151,10 +155,16 @@ spec:
         volumeMounts:
         - name: tmp
           mountPath: /tmp
+        - name: yb-login
+          mountPath: /run/yb
+          readOnly: true
       volumes:
       - name: tmp
         emptyDir:
           sizeLimit: 64Mi
+      - name: yb-login
+        secret:
+          secretName: yb-login-difme-reader
 ---
 apiVersion: v1
 kind: Service
@@ -489,13 +499,10 @@ spec:
           value: 'true'
         - name: FLAGD_HOST
           value: flagd.core-platform.svc
+        - name: PGSERVICEFILE
+          value: /run/yb/pg_service.conf
         - name: DIFME_EXCHANGE_STORE_URL
-          value: jdbc:postgresql://yb-tservers.database-tier.svc:5433/difme
-        - name: DIFME_EXCHANGE_STORE_PASSWORD
-          valueFrom:
-            secretKeyRef:
-              name: yb-difme
-              key: password
+          value: jdbc:postgresql://yb-tservers.database-tier.svc:5433/difme?service=yb
         - name: DIFME_TASKS_EVENTS_BOOTSTRAP
           value: difme-kafka-bootstrap.streaming.svc:9092
         - name: DIFME_TASKS_INTEGRITY_TMS_URL
@@ -556,6 +563,9 @@ spec:
         - name: openbao-sa
           mountPath: /var/run/secrets/openbao-sa
           readOnly: true
+        - name: yb-login
+          mountPath: /run/yb
+          readOnly: true
         - name: fix-log
           mountPath: /var/lib/difme-fix
       securityContext:
@@ -571,6 +581,9 @@ spec:
               audience: vault
               expirationSeconds: 3600
               path: token
+      - name: yb-login
+        secret:
+          secretName: yb-login-difme
       - name: fix-log
         persistentVolumeClaim:
           claimName: exchange-svc-fix-log

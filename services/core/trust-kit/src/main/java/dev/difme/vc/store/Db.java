@@ -36,13 +36,16 @@ public final class Db implements AutoCloseable {
     private Connection open() throws SQLException {
         // the driver from this class's loader (DriverManager checks the caller's loader, which differs under Quarkus tests)
         java.util.Properties p = new java.util.Properties();
-        p.setProperty("user", user);
-        p.setProperty("password", password);
+        // with "service=" the driver reads user and password from PGSERVICEFILE, each time: they change every 15 minutes (ADR-001)
+        if (!url.contains("service=")) {
+            p.setProperty("user", user);
+            p.setProperty("password", password);
+        }
         Connection c = null;
         for (java.sql.Driver d : java.util.ServiceLoader.load(java.sql.Driver.class, Db.class.getClassLoader())) {
             if (d.acceptsURL(url)) { c = d.connect(url, p); break; }
         }
-        if (c == null) c = DriverManager.getConnection(url, user, password);
+        if (c == null) c = DriverManager.getConnection(url, p);
         c.setAutoCommit(false);
         return c;
     }

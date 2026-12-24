@@ -10,7 +10,7 @@ apiVersion: v1
 kind: ConfigMap
 metadata: { name: aa-confidential-svc }
 data:
-  DB_URL: jdbc:postgresql://yb-tservers.database-tier.svc:5433/aaconf
+  DB_URL: jdbc:postgresql://yb-tservers.database-tier.svc:5433/aaconf?service=yb
   HSM_URL: http://hsm-aa.open-finance.svc:8700
   SURFACE_URL: http://vc-mandate-svc.vc.svc:8095
   ISSUER: https://aa-enclave.difme.local
@@ -36,15 +36,16 @@ spec:
             - configMapRef: { name: aa-verifier, optional: true }
           env:
             - { name: QUARKUS_OTEL_SDK_DISABLED, value: "true" }
-            - { name: DB_PASSWORD, valueFrom: { secretKeyRef: { name: yb-aaconf, key: password } } }
+            - { name: PGSERVICEFILE, value: /run/yb/pg_service.conf }   # read again for every new connection (ADR-001)
           ports: [{ name: http, containerPort: 8098 }]
           readinessProbe: { httpGet: { path: /q/health/ready, port: 8098 }, periodSeconds: 10 }
           livenessProbe: { httpGet: { path: /q/health/live, port: 8098 }, periodSeconds: 20, failureThreshold: 6 }
           startupProbe: { httpGet: { path: /q/health/started, port: 8098 }, periodSeconds: 5, failureThreshold: 60 }
-          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+          volumeMounts: [{ name: tmp, mountPath: /tmp }, { name: yb-login, mountPath: /run/yb, readOnly: true }]
           securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
           resources: { requests: { cpu: 20m, memory: 192Mi }, limits: { memory: 384Mi } }
       volumes:
+        - { name: yb-login, secret: { secretName: yb-login-aaconf } }
         - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 16Mi } }
 ---
 apiVersion: v1
