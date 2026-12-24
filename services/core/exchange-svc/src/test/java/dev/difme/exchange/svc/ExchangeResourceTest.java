@@ -98,15 +98,21 @@ class ExchangeResourceTest {
 
     /** Runs one small auction (P = ₹20,000, A = ₹16,000) with a single mandate-backed bid; returns the bid's status. */
     int auctionWithMandate(long mandateId) throws InterruptedException {
+        return auctionWithMandate(mandateId, new java.util.concurrent.atomic.AtomicLong());
+    }
+
+    int auctionWithMandate(long mandateId, java.util.concurrent.atomic.AtomicLong auction) throws InterruptedException {
+        for (long other : exchange.standingMandates("fr01-buy")) if (other != mandateId) setStatus(other, "REVOKED");   // other tests'
         long id = given().contentType(ContentType.JSON).body("""
                 {"riskScore": 900, "offerSanctioned": true, "listMinor": 2000000, "discountBps": 2000,
                  "feeMinor": 20000, "maxPriceMinor": 1900000}""")
                 .post("/v1/exchange/fr01-buy/intents").then().statusCode(202).extract().jsonPath().getLong("auctionId");
+        auction.set(id);
         int status = place(id, """
-                {"nodeRef": 9, "askMinor": 100000, "reputation": 90, "latencyMicros": 5000,
+                {"nodeRef": %d, "askMinor": 100000, "reputation": 90, "latencyMicros": 5000,
                  "partner": {"flow": "A", "intentAgeDays": 0, "depositMinor": 0, "budgetLeftMinor": 999999999,
                              "merchantApproved": true, "goodsInScope": true, "maxPerOrderMinor": 0, "validityDays": 0,
-                             "mandateId": %d}}""".formatted(mandateId)).status();
+                             "mandateId": %d}}""".formatted(mandateNow(mandateId).getInt("nodeRef"), mandateId)).status();
         if (status == 202) {
             long deadline = System.currentTimeMillis() + 10_000;
             while (System.currentTimeMillis() < deadline && given().get("/v1/exchange/auctions/" + id).jsonPath().get("award") == null) {
@@ -129,6 +135,63 @@ class ExchangeResourceTest {
         org.junit.jupiter.api.Assertions.assertEquals(202, auctionWithMandate(mandateId));   // budget 40,000 -> 24,000
         org.junit.jupiter.api.Assertions.assertEquals(202, auctionWithMandate(mandateId));   // 24,000 -> 8,000
         org.junit.jupiter.api.Assertions.assertEquals(422, auctionWithMandate(mandateId));   // 8,000 < A: BUDGET_EXHAUSTED
+    }
+
+    static io.restassured.path.json.JsonPath mandateNow(long id) {
+        return given().get("/v1/exchange/fr01-buy/mandates/" + id).then().statusCode(200).extract().jsonPath();
+    }
+
+    static void setStatus(long mandateId, String status) {
+        given().contentType(ContentType.JSON).body("{\"status\": \"" + status + "\"}")
+                .post("/v1/exchange/fr01-buy/mandates/" + mandateId + "/status").then().statusCode(200);
+    }
+
+    static void expectDeposit(long mandateId, String state, long leftMinor, long slashedMinor) {
+        var m = mandateNow(mandateId);
+        org.junit.jupiter.api.Assertions.assertEquals(java.util.List.of(state, leftMinor, slashedMinor),
+                java.util.List.of(m.getString("depositState"), m.getLong("depositLeftMinor"), m.getLong("depositSlashedMinor")));
+    }
+
+    /** ADR-042: the deposit sits in escrow while the mandate bids, pays the slash, and the rest goes back afterwards. */
+    @Test
+    void depositIsHeldInEscrowPaysTheSlashAndTheRestGoesBack() throws InterruptedException {
+        long mandateId = given().contentType(ContentType.JSON).body(mandate(1_500_000, 5).replace("bp-7", "bp-deposit"))
+                .post("/v1/exchange/fr01-buy/mandates?status=PAUSED").then().statusCode(201).extract().jsonPath().getLong("mandateId");
+        expectDeposit(mandateId, "NOT_TAKEN", 0, 0);                       // nothing is taken before the partner's approvals are in
+        setStatus(mandateId, "ACTIVE");
+        expectDeposit(mandateId, "HELD", 1_500_000, 0);
+        org.junit.jupiter.api.Assertions.assertEquals(1_500_000, exchange.rails().escrow.get("deposit-" + mandateId).heldMinor());
+
+        int node = mandateNow(mandateId).getInt("nodeRef");
+        java.util.concurrent.atomic.AtomicLong auction = new java.util.concurrent.atomic.AtomicLong();
+        org.junit.jupiter.api.Assertions.assertEquals(202, auctionWithMandate(mandateId, auction));
+        setStatus(mandateId, "REVOKED");
+        long now = System.currentTimeMillis();
+        exchange.returnDeposits(now);
+        expectDeposit(mandateId, "HELD", 1_500_000, 0);                    // it still answers for the order it won
+
+        exchange.rails().checkout.limit(node, 1);                           // the card can't cover A = 1,600,000, and no backup
+        given().contentType(ContentType.JSON).body("{\"merchantId\": \"m-1\"}")
+                .post("/v1/exchange/auctions/" + auction.get() + "/execute").then().statusCode(200)
+                .body("fulfilled", equalTo(false)).body("slashedMinor", equalTo(48_000));      // 1,600,000 × 2 % × 1.5
+        expectDeposit(mandateId, "HELD", 1_452_000, 48_000);
+        exchange.returnDeposits(now);
+        exchange.returnDeposits(now);
+        expectDeposit(mandateId, "RETURNED", 0, 48_000);
+        var hold = exchange.rails().escrow.get("deposit-" + mandateId);
+        org.junit.jupiter.api.Assertions.assertEquals(1_452_000, hold.refundedMinor());
+        org.junit.jupiter.api.Assertions.assertEquals(48_000, hold.releasedMinor());
+    }
+
+    /** A bid answers with the mandate it names, so nobody bids on another partner's deposit. */
+    @Test
+    void aMandateBidsOnlyForItsOwnPartner() {
+        long mandateId = given().contentType(ContentType.JSON).body(mandate(1_500_000, 5).replace("bp-7", "bp-own"))
+                .post("/v1/exchange/fr01-buy/mandates").then().statusCode(201).extract().jsonPath().getLong("mandateId");
+        long id = given().contentType(ContentType.JSON).body(intent(900, 9_500_000))
+                .post("/v1/exchange/fr01-buy/intents").then().statusCode(202).extract().jsonPath().getLong("auctionId");
+        expect(place(id, bid(mandateNow(mandateId).getInt("nodeRef") + 1, 400_000, 90, 5_000, 6_000_000)
+                .replace("\"flow\"", "\"mandateId\": " + mandateId + ", \"flow\"")), 409, null);
     }
 
     /** Found by Schemathesis (ADR-014): a JSON null body was a NullPointerException, i.e. HTTP 500. */
@@ -691,7 +754,7 @@ class ExchangeResourceTest {
                 .body("nodeRef", equalTo(reg.getInt("nodeRef")));
         long id = given().contentType(ContentType.JSON).body(intent(900, 9_500_000))
                 .post("/v1/exchange/fr01-buy/intents").then().statusCode(202).extract().jsonPath().getLong("auctionId");
-        expectError(place(id, bid(72, 400_000, 90, 5_000, 6_000_000).replace("\"validityDays\": 30}", "\"validityDays\": 30, \"mandateId\": " + m + "}")),
+        expectError(place(id, bid(mandateNow(m).getInt("nodeRef"), 400_000, 90, 5_000, 6_000_000).replace("\"validityDays\": 30}", "\"validityDays\": 30, \"mandateId\": " + m + "}")),
                 409, "mandate is paused");
         given().contentType(ContentType.JSON).body("{\"status\":\"REVOKED\"}").post(path + "/status").then().statusCode(200);
     }
@@ -707,7 +770,7 @@ class ExchangeResourceTest {
                 .body("status", equalTo("PAUSED")).body("standing", equalTo(false));
         long id = given().contentType(ContentType.JSON).body(intent(900, 9_500_000))
                 .post("/v1/exchange/fr01-buy/intents").then().statusCode(202).extract().jsonPath().getLong("auctionId");
-        String pausedBid = bid(71, 400_000, 90, 5_000, 6_000_000).replace("\"validityDays\": 30}", "\"validityDays\": 30, \"mandateId\": " + m + "}");
+        String pausedBid = bid(mandateNow(m).getInt("nodeRef"), 400_000, 90, 5_000, 6_000_000).replace("\"validityDays\": 30}", "\"validityDays\": 30, \"mandateId\": " + m + "}");
         org.junit.jupiter.api.Assertions.assertTrue(pausedBid.contains("\"mandateId\": " + m), pausedBid);
         expectError(place(id, pausedBid), 409, "mandate is paused");
         given().contentType(ContentType.JSON).body("{\"status\":\"ACTIVE\"}").post(path + "/status").then().statusCode(200)
@@ -734,7 +797,7 @@ class ExchangeResourceTest {
         String intentAt = """
                 {"riskScore": 900, "offerSanctioned": true, "listMinor": 2000000, "discountBps": 2000, "feeMinor": 20000,
                  "maxPriceMinor": 1900000, "order": {"merchant": "%s"}}""";
-        String bidWith = bid(81, 64_000, 90, 5_000, 6_000_000).replace("\"validityDays\": 30}", "\"validityDays\": 30, \"mandateId\": " + mid + "}");
+        String bidWith = bid(mandateNow(mid).getInt("nodeRef"), 64_000, 90, 5_000, 6_000_000).replace("\"validityDays\": 30}", "\"validityDays\": 30, \"mandateId\": " + mid + "}");
         long shopB = given().contentType(ContentType.JSON).body(intentAt.formatted("Shop B")).post("/v1/exchange/fr01-buy/intents")
                 .then().statusCode(202).extract().jsonPath().getLong("auctionId");
         expectFirst(place(shopB, bidWith), 422, "CUSTOM_RULE_REJECT", "Only Shop A.");
@@ -785,7 +848,7 @@ class ExchangeResourceTest {
         String intentWith = """
                 {"riskScore": 900, "offerSanctioned": true, "listMinor": 2000000, "discountBps": 2000, "feeMinor": 20000,
                  "maxPriceMinor": 1900000, "attributes": %s}""";
-        String bidWith = bid(91, 64_000, 90, 5_000, 6_000_000).replace("\"validityDays\": 30}", "\"validityDays\": 30, \"mandateId\": " + mid + "}");
+        String bidWith = bid(mandateNow(mid).getInt("nodeRef"), 64_000, 90, 5_000, 6_000_000).replace("\"validityDays\": 30}", "\"validityDays\": 30, \"mandateId\": " + mid + "}");
         long none = given().contentType(ContentType.JSON).body(intentWith.formatted("{\"warrantyYears\": 0, \"giftWrap\": true}"))
                 .post("/v1/exchange/fr01-buy/intents").then().statusCode(202).extract().jsonPath().getLong("auctionId");
         expectFirst(place(none, bidWith), 422, null, "Needs a warranty.");

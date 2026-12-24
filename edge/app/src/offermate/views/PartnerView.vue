@@ -72,7 +72,7 @@ const totals = computed(() => {
     yield: ms.reduce((s, m) => s + m.yieldEarnedMinor, 0),
     awards: ms.reduce((s, m) => s + m.awards, 0),
     left: live.value.reduce((s, m) => s + m.budgetLeftMinor, 0),
-    deposit: live.value.reduce((s, m) => s + m.depositMinor, 0),
+    deposit: live.value.reduce((s, m) => s + m.depositHeldMinor, 0),
   };
 });
 /** Net yield per IST day, the last DAYS days, oldest first; bar heights in px (CSSOM, no inline style text). */
@@ -128,7 +128,7 @@ const STATUS: Record<Mandate["status"], [string, string]> = {
             <span class="bullet"><Gavel :size="15" /></span>
             <span class="om-stack gap-6 u-min0">
               <b>Set your limits</b>
-              <span class="om-small om-muted">How much, the most for one order, the least you want to earn, and your own rules. A 5% deposit is held while it runs.</span>
+              <span class="om-small om-muted">How much, the most for one order, the least you want to earn, and your own rules. A 5% deposit is held while it runs and comes back after.</span>
               <button v-if="partner.kyc.verified && cards.length" class="om-btn small u-self-start mt-4" type="button" @click="making = true">Set limits</button>
             </span>
           </li>

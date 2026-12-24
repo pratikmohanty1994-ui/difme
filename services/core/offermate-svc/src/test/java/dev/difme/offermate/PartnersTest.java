@@ -40,7 +40,7 @@ class PartnersTest {
         return s.json(s.get("/cards"), 200).get(0).path("ref").asText();
     }
 
-    private static final String NOTICE = "2026-12-24.2";
+    private static final String NOTICE = "2026-12-24.3";
 
     private static Map<String, Object> terms(String card) {
         return Map.of("cardRef", card, "limitMinor", 5_000_000, "maxPerOrderMinor", 2_000_000, "minYieldPct", 4, "validityDays", 7, "noticeVersion", NOTICE);
@@ -105,6 +105,7 @@ class PartnersTest {
         assertTrue(m.path("cardApproval").path("url").asText().startsWith("https://agent-psp.difme.local/consent/mandate/"), m.toString());
         assertEquals("0015", m.path("card").path("last4").asText());
         assertEquals(250_000, m.path("depositMinor").asLong(), "the deposit the exchange requires");
+        assertEquals(0, m.path("depositHeldMinor").asLong(), "nothing is held before the card is approved");
         JsonNode ex = world.exchangeMandates.get(id);
         assertEquals("PAUSED", ex.path("status").asText(), "the exchange holds it paused");
         assertTrue(ex.path("partnerRef").asText().startsWith("omp-") && !ex.path("partnerRef").asText().contains(s.sub), "a pseudonym, not the subject");
@@ -123,6 +124,7 @@ class PartnersTest {
         assertEquals(node, p.path("nodeRef").asInt());
         JsonNode live = p.path("mandates").get(0);
         assertEquals("ACTIVE", live.path("status").asText(), p.toString());
+        assertEquals(250_000, live.path("depositHeldMinor").asLong(), "what the exchange holds");
         assertTrue(live.path("cardApproval").isMissingNode());
         assertEquals("ACTIVE", world.exchangeMandates.get(id).path("status").asText());
 

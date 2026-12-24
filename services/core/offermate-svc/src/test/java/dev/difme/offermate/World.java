@@ -493,6 +493,7 @@ public class World {
                     if (m == null) throw new Ports.Refused(404, Jose.JSON.createObjectNode());
                     ObjectNode v = m.deepCopy();
                     v.remove("request");
+                    v.put("depositLeftMinor", "ACTIVE".equals(m.path("status").asText()) ? m.path("budgetTotalMinor").asLong() / 20 : 0);
                     return v;
                 }
             }

@@ -835,6 +835,10 @@ components:
         standing: { type: boolean, description: "Within validity and with budget left: bids automatically" }
         budgetTotalMinor: { type: integer, format: int64 }
         budgetLeftMinor: { type: integer, format: int64 }
+        depositMinor: { type: integer, format: int64, description: "The deposit this mandate needs" }
+        depositState: { type: string, enum: [NOT_TAKEN, HELD, RETURNED], description: "In escrow from the mandate's first activation until it has ended and no order it won waits to be bought" }
+        depositLeftMinor: { type: integer, format: int64, description: "What is in escrow now: a bid counts only this" }
+        depositSlashedMinor: { type: integer, format: int64, description: "Taken for declines the partner answered for (FR-15)" }
         awards: { type: integer, minimum: 0 }
         yieldEarnedMinor: { type: integer, format: int64 }
         minYieldPct: { type: number }

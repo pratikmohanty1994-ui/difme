@@ -49,16 +49,18 @@ class BidLatencyGateTest {
 
     @Test
     void admissionPlusPublishStaysWithinNfr02() {
-        long mandate = given().contentType(ContentType.JSON).body("""
+        var registered = given().contentType(ContentType.JSON).body("""
                 {"partnerRef": "bp-gate", "limitMinor": 5000000000, "maxPerOrderMinor": 2000000, "minYieldPct": 4,
                  "depositMinor": 200000000, "budgetTotalMinor": 4000000000, "merchantCount": 2, "goodsCount": 5,
                  "validityDays": 5, "cardJurisdiction": "IN_DOMESTIC_AFA", "customRules": %s}""".formatted(CUSTOM_RULES))
-                .post("/v1/exchange/fr01-buy/mandates").then().statusCode(201).extract().jsonPath().getLong("mandateId");
+                .post("/v1/exchange/fr01-buy/mandates").then().statusCode(201).extract().jsonPath();
+        long mandate = registered.getLong("mandateId");
+        int node = registered.getInt("nodeRef");
         ExchangeResource.Partner partner = new ExchangeResource.Partner("A", 0, 0, 0, true, true, 0, 0, mandate);
 
-        measure(partner, 40, false);   // warm-up: JIT, caches
+        measure(node, partner, 40, false);   // warm-up: JIT, caches
         long best = Long.MAX_VALUE;
-        for (int round = 1; round <= 3; round++) best = Math.min(best, measure(partner, 80, true));
+        for (int round = 1; round <= 3; round++) best = Math.min(best, measure(node, partner, 80, true));
         // Best of three rounds: a shared CI runner's transient noise doesn't fail the build, a real regression (the FEEL
         // interpreter on the bid path was p99 1.9 ms) fails every round.
         assertTrue(best < BUDGET_NANOS, "NFR-02: p99 per bid " + best + " ns must be < 100 µs");
@@ -68,7 +70,7 @@ class BidLatencyGateTest {
     }
 
     /** Opens {@code auctions} auctions with 100 bids each; returns the p99 of admission + publish (ns). */
-    long measure(ExchangeResource.Partner partner, int auctions, boolean report) {
+    long measure(int node, ExchangeResource.Partner partner, int auctions, boolean report) {
         int bidsEach = 100;
         long[] samples = new long[auctions * bidsEach];
         int n = 0;
@@ -78,7 +80,7 @@ class BidLatencyGateTest {
                      "feeMinor": 20000, "maxPriceMinor": 1900000, "order": {"merchant": "Shop A"}}""")
                     .post("/v1/exchange/fr01-buy/intents").then().statusCode(202).extract().jsonPath().getLong("auctionId");
             for (int i = 0; i < bidsEach; i++) {
-                ExchangeResource.Bid bid = new ExchangeResource.Bid(10_000 + i, 64_000 + i, 0, 1_000, partner);
+                ExchangeResource.Bid bid = new ExchangeResource.Bid(node, 64_000 + i, 0, 1_000, partner);
                 long t0 = System.nanoTime();
                 BidAdmission.Outcome o = admission.admit(id, bid);
                 samples[n++] = System.nanoTime() - t0;

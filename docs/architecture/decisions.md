@@ -3054,6 +3054,11 @@ request, so an agent that asks each time is not agentic. This is ADR-027's open 
    returned share of what it was paid (`.../returns/credit-note`), even if the window has closed since. The shopper may
    cancel until then. A request nobody confirms in 14 days (`difme.exchange.return-confirm-days`) lapses and the partner
    is paid. The partner notice says so.
+12. **A partner's deposit is held, not just written down (2026-12-24).** It goes into escrow when the mandate first
+    becomes active (after the card's passkey, never before), and a bid counts only what is still there. A decline the
+    partner answers for (FR-15) is paid from it and noted in the evidence, owed and taken. What is left goes back when the
+    mandate has ended and no order it won waits to be bought (24 hours at most). A mandate bids only for its own partner,
+    and a partner counts once in an auction, by its best bid: it can't be its own backup, or be slashed twice.
 
 What public reports on shopping agents say, and what follows here:
 
@@ -3074,7 +3079,8 @@ What public reports on shopping agents say, and what follows here:
 - A real store must confirm a return with a signed credit note, as it signs its invoice; no store is connected yet, so only
   the simulated one does. A shopper whose store never confirms has no dispute path in the app beyond the notice they get.
   A price is watched in the operator's catalogue, not at the store itself.
-- The partner's 5 % deposit is recorded and checked by the exchange, not held in escrow.
+- The partner's deposit is in the exchange's escrow (decision 12), which is simulated: no licensed payment aggregator
+  collects it from the partner's bank account yet, and a slash is kept by the exchange, not yet paid to whoever lost by it.
 - The partner agents are kept in the database `partneragent` (2026-12-24), their keys only as their security module sealed
   them. The agent PSP is a simulator and forgets at a restart; a partner that enrols again then gets a new agent and
   approves a new mandate.

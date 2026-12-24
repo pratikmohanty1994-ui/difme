@@ -50,12 +50,12 @@ public final class Partners {
     static final long MAX_LIMIT_MINOR = 20_000_000L;        // ₹2,00,000
     static final int MAX_VALIDITY_DAYS = 7;
     /** What a partner accepts before each mandate. Change the version with the words, so everyone reads the new ones. */
-    static final Model.PartnerNotice NOTICE = new Model.PartnerNotice("2026-12-24.2", List.of(
+    static final Model.PartnerNotice NOTICE = new Model.PartnerNotice("2026-12-24.3", List.of(
             "Your bank decides how your card may be used. Many card terms allow personal use only, and some offers exclude buying for others. Your bank may block the card, or take back rewards and discounts.",
             "The shop's bill is in your name, because your card pays. You may be asked for it if the shopper needs a repair or a return.",
             "What you earn may be taxable, and tax may be deducted before it is paid to you. Large card spending is reported to the tax department, so keep records of these orders.",
             "You are repaid only after delivery and the 7-day dispute window. If the shopper asks to return it, you wait up to 14 more days for the shop to confirm. Your card bill may fall due before that, and it stays yours to pay.",
-            "If your card is declined on an order you won, you lose part of your deposit."));
+            "If your card is declined on an order you won, you lose part of your deposit. The rest comes back when your card budget has ended and none of your orders is waiting."));
     private static final Set<String> CARD_ENDED = Set.of("CANCELLED", "EXPIRED", "REVOKED", "REJECTED", "EXHAUSTED");
 
     /** What OfferMate keeps of a mandate beside the exchange's record. */
@@ -244,7 +244,9 @@ public final class Partners {
                 .orElseThrow(() -> Problem.notFound("mandate"));
         Integer node = x.store().partner(sub).map(Store.PartnerRow::nodeRef).orElse(null);
         JsonNode ex = exchangeMandate(mandateId);
+        String was = row.state();
         row = settle(sub, node, row, ex);
+        if (!row.state().equals(was)) ex = exchangeMandate(mandateId);
         Terms t = x.read(row.doc(), Terms.class);
         if (row.state().equals(status)) return view(row, ex);
         switch (row.state()) {
@@ -276,7 +278,8 @@ public final class Partners {
         List<PartnerMandate> mandates = new ArrayList<>();
         for (Store.PartnerMandateRow row : x.store().partnerMandates(sub)) {
             JsonNode ex = exchangeMandate(row.id());
-            mandates.add(view(settle(sub, node, row, ex), ex));
+            Store.PartnerMandateRow now = settle(sub, node, row, ex);
+            mandates.add(view(now, now.state().equals(row.state()) ? ex : exchangeMandate(row.id())));   // it moved: read it again
         }
         String tier = "COLD_START";
         Double reputation = null;
@@ -387,7 +390,7 @@ public final class Partners {
         CardApproval approval = "AWAITING_CARD".equals(row.state()) && t.approvalUrl() != null ? new CardApproval(t.approvalUrl(), t.approvalExpiresAtMs()) : null;
         return new PartnerMandate(row.id(), new CardRef(t.cardRef(), t.bank(), t.network(), t.last4()), row.state(),
                 ex.path("budgetTotalMinor").asLong(t.limitMinor()), ex.path("budgetLeftMinor").asLong(t.limitMinor()), t.maxPerOrderMinor(),
-                t.minYieldPct(), t.depositMinor(), ex.path("awards").asInt(row.awards()), ex.path("yieldEarnedMinor").asLong(row.yieldMinor()),
+                t.minYieldPct(), t.depositMinor(), ex.path("depositLeftMinor").asLong(0), ex.path("awards").asInt(row.awards()), ex.path("yieldEarnedMinor").asLong(row.yieldMinor()),
                 ex.path("ageDays").asInt((int) ((x.now() - row.createdAt()) / 86_400_000L)), t.validityDays(), byDay, approval);
     }
 

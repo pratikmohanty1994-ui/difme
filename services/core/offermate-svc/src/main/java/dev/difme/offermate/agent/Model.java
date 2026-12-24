@@ -211,7 +211,7 @@ public final class Model {
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record PartnerMandate(long mandateId, CardRef card, String status, long budgetTotalMinor, long budgetLeftMinor, long maxPerOrderMinor,
-                                 double minYieldPct, long depositMinor, int awards, long yieldEarnedMinor, int ageDays, int validityDays,
+                                 double minYieldPct, long depositMinor, long depositHeldMinor, int awards, long yieldEarnedMinor, int ageDays, int validityDays,
                                  java.util.Map<String, Long> yieldByDay, CardApproval cardApproval) {}
 
     public record Kyc(boolean verified, List<String> claims) {}

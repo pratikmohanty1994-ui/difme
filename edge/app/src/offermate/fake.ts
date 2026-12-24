@@ -94,13 +94,13 @@ const WEIGHTS = { price: 0.6, reputation: 0.25, latency: 0.15 };
 const DEPOSIT_BPS = 500;
 /** The sample's copy of offermate-svc's notice (Partners.NOTICE). */
 export const PARTNER_NOTICE: PartnerNotice = {
-  version: "2026-12-24.2",
+  version: "2026-12-24.3",
   points: [
     "Your bank decides how your card may be used. Many card terms allow personal use only, and some offers exclude buying for others. Your bank may block the card, or take back rewards and discounts.",
     "The shop's bill is in your name, because your card pays. You may be asked for it if the shopper needs a repair or a return.",
     "What you earn may be taxable, and tax may be deducted before it is paid to you. Large card spending is reported to the tax department, so keep records of these orders.",
     "You are repaid only after delivery and the 7-day dispute window. If the shopper asks to return it, you wait up to 14 more days for the shop to confirm. Your card bill may fall due before that, and it stays yours to pay.",
-    "If your card is declined on an order you won, you lose part of your deposit.",
+    "If your card is declined on an order you won, you lose part of your deposit. The rest comes back when your card budget has ended and none of your orders is waiting.",
   ],
 };
 const SLASH_ISO51_BPS = 200;
@@ -611,7 +611,8 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
 
   const mandateView = (m: PartnerMandate, from: string): Mandate => ({
     mandateId: m.mandateId, card: m.card, status: m.status, budgetTotalMinor: m.budgetTotalMinor, budgetLeftMinor: m.budgetLeftMinor,
-    maxPerOrderMinor: m.maxPerOrderMinor, minYieldPct: m.minYieldPct, depositMinor: m.depositMinor, awards: m.awards, yieldEarnedMinor: m.yieldEarnedMinor,
+    maxPerOrderMinor: m.maxPerOrderMinor, minYieldPct: m.minYieldPct, depositMinor: m.depositMinor,
+    depositHeldMinor: m.status === "ACTIVE" || m.status === "PAUSED" ? m.depositMinor : 0, awards: m.awards, yieldEarnedMinor: m.yieldEarnedMinor,
     ageDays: m.ageDays, validityDays: m.validityDays, yieldByDay: Object.fromEntries(Object.entries(m.yieldByDay).filter(([d]) => d >= from)),
     ...(m.cardApproval && { cardApproval: { ...m.cardApproval } }),
   });
@@ -985,7 +986,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       const at = now();
       const mandate: PartnerMandate = {
         mandateId: 901 + partner.mandates.length, card, status: "AWAITING_CARD", budgetTotalMinor: m.limitMinor, budgetLeftMinor: m.limitMinor,
-        maxPerOrderMinor: m.maxPerOrderMinor, minYieldPct: m.minYieldPct, depositMinor: Math.ceil((m.limitMinor * DEPOSIT_BPS) / 10_000), awards: 0,
+        maxPerOrderMinor: m.maxPerOrderMinor, minYieldPct: m.minYieldPct, depositMinor: Math.ceil((m.limitMinor * DEPOSIT_BPS) / 10_000), depositHeldMinor: 0, awards: 0,
         yieldEarnedMinor: 0, ageDays: 0, validityDays: m.validityDays, yieldByDay: {},
         cardApproval: { url: "sample:card-mandate", expiresAtMs: at + 15 * 60_000 },
         createdAtMs: at, nextAwardAtMs: at + STEP_MS + AWARD_MS, inflight: [], perDay: {}, seq: 0, rules: m.customRules && copy(m.customRules),

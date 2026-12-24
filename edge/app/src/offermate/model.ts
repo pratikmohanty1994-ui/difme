@@ -428,8 +428,10 @@ export interface Mandate {
   budgetLeftMinor: number;
   maxPerOrderMinor: number;
   minYieldPct: number;
-  /** The security deposit the exchange holds in escrow (a share of the budget, the pack's mandate_deposit_bps). */
+  /** The security deposit this mandate needs (a share of the budget, the pack's mandate_deposit_bps). */
   depositMinor: number;
+  /** What is in escrow now: nothing before the card is approved, less after a declined order, nothing once returned. */
+  depositHeldMinor: number;
   awards: number;
   yieldEarnedMinor: number;
   ageDays: number;

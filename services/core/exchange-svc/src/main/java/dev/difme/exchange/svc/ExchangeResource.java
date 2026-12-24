@@ -287,7 +287,7 @@ public class ExchangeResource {
             if (exchange.quotesForItself(ms.nodeRef())) continue;   // logged on over FIX: it gets a QuoteRequest instead (ADR-032)
             long ask = (long) Math.ceil(ctx.cardPriceMinor() * (ms.terms().minYieldPct() / 100.0));
             if (ask > ctx.yieldRoomMinor() || ms.budgetLeftMinor().get() < ctx.cardPriceMinor()) continue;
-            Partner p = new Partner("A", ms.ageDays(), ms.terms().depositMinor(), ms.budgetLeftMinor().get(), true, true,
+            Partner p = new Partner("A", ms.ageDays(), exchange.depositLeft(mandateId), ms.budgetLeftMinor().get(), true, true,
                     ms.terms().maxPerOrderMinor(), ms.terms().validityDays(), mandateId);
             // Co-located with the exchange: no network hop, so latency is reported as zero.
             if (admission.admit(auctionId, new Bid(ms.nodeRef(), ask, 0, 0, p)).accepted()) placed++;
@@ -518,6 +518,11 @@ public class ExchangeResource {
         out.put("yieldByDay", ms.yieldByDay().tailMap(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata")).minusDays(29).toString()));
         out.put("budgetTotalMinor", ms.terms().budgetTotalMinor());
         out.put("budgetLeftMinor", ms.budgetLeftMinor().get());
+        Deposits.Deposit d = exchange.deposit(mandateId);
+        out.put("depositMinor", ms.terms().depositMinor());
+        out.put("depositState", d == null ? "NOT_TAKEN" : d.returned() ? "RETURNED" : "HELD");
+        out.put("depositLeftMinor", d == null ? 0 : d.leftMinor());
+        out.put("depositSlashedMinor", d == null ? 0 : d.slashedMinor());
         out.put("awards", ms.awards().get());
         out.put("yieldEarnedMinor", ms.yieldEarnedMinor().get());
         out.put("minYieldPct", ms.terms().minYieldPct());

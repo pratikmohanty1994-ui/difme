@@ -1205,7 +1205,7 @@ components:
       properties: { status: { enum: [ACTIVE, PAUSED, REVOKED] } }
     PartnerMandate:
       type: object
-      required: [mandateId, card, status, budgetTotalMinor, budgetLeftMinor, maxPerOrderMinor, minYieldPct, depositMinor, awards, yieldEarnedMinor, ageDays, validityDays, yieldByDay]
+      required: [mandateId, card, status, budgetTotalMinor, budgetLeftMinor, maxPerOrderMinor, minYieldPct, depositMinor, depositHeldMinor, awards, yieldEarnedMinor, ageDays, validityDays, yieldByDay]
       properties:
         mandateId: { type: integer, format: int64 }
         card: { $ref: "#/components/schemas/CardRef" }
@@ -1215,6 +1215,7 @@ components:
         maxPerOrderMinor: { $ref: "#/components/schemas/Minor" }
         minYieldPct: { type: number }
         depositMinor: { $ref: "#/components/schemas/Minor" }
+        depositHeldMinor: { allOf: [{ $ref: "#/components/schemas/Minor" }], description: "In escrow now: 0 before the card is approved and once returned, less after a declined order" }
         awards: { type: integer }
         yieldEarnedMinor: { $ref: "#/components/schemas/Minor" }
         ageDays: { type: integer }

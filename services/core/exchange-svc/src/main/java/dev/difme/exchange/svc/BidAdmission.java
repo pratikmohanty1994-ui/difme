@@ -69,6 +69,9 @@ public class BidAdmission {
             if (ms != null && !ms.pack().equals(exchange.packOf(auctionId))) {
                 return Outcome.of(409, Map.of("error", "mandate belongs to another vertical"));
             }
+            if (ms != null && ms.nodeRef() != b.nodeRef()) {      // its deposit answers for the bid (FR-15)
+                return Outcome.of(409, Map.of("error", "mandate belongs to another partner"));
+            }
             if (ms != null && ms.status().get() != Exchange.MandateStatus.ACTIVE) {
                 return Outcome.of(409, Map.of("error", "mandate is " + ms.status().get().name().toLowerCase()));
             }
@@ -76,7 +79,7 @@ public class BidAdmission {
             in.put("flow", pt.flow());
             in.put("intentAgeDays", ms != null ? ms.ageDays() : pt.intentAgeDays());
             in.put("validityDays", ms != null ? ms.terms().validityDays() : pt.validityDays());
-            in.put("deposit", (ms != null ? ms.terms().depositMinor() : pt.depositMinor()) / 100.0);
+            in.put("deposit", (ms != null ? exchange.depositLeft(pt.mandateId()) : pt.depositMinor()) / 100.0);
             // The exchange's own number at this partner's own tier (from its delivery history), not the bidder's claim.
             in.put("maxDepositNeeded", exchange.depositNeeded(auctionId, b.nodeRef()) / 100.0);
             in.put("amountA", ctx.cardPriceMinor() / 100.0);

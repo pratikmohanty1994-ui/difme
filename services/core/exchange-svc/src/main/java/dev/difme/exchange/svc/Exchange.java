@@ -740,6 +740,11 @@ public class Exchange {
             for (var n : store.load("returnrequest")) { ReturnRequest q = json.treeToValue(n, ReturnRequest.class); returnRequests.put(q.auctionId(), q); }
             for (var n : store.load("escrow")) rails.escrow.restore(json.treeToValue(n, EscrowPort.Hold.class));
             for (var n : store.load("cardhold")) rails.cardHolds.restore(json.treeToValue(n, dev.difme.exchange.rails.CardHoldPort.CardHold.class));
+            for (var n : store.load("deposit")) deposits.restore(json.treeToValue(n, Deposits.Deposit.class));
+            for (var n : store.load("awaiting")) {
+                AwaitingPurchase a = json.treeToValue(n, AwaitingPurchase.class);
+                if (!a.mandates().isEmpty()) awaitingPurchase.put(a.auctionId(), a);
+            }
             for (var n : store.load("payout")) { Payout p = json.treeToValue(n, Payout.class); payouts.put(p.auctionId(), p); }
             ids.accumulateAndGet(maxAuction, Math::max);
             LOG.infof("exchange state restored: %d mandates, %d results, %d executions, %d deliveries, %d returns",
@@ -940,6 +945,7 @@ public class Exchange {
     /** Persists a mandate change made outside the exchange's own methods (status changes via the API). */
     public void mandateChanged(long id) {
         saveMandate(id);
+        depositLeft(id);
         MandateState ms = mandates.get(id);
         if (ms != null && !ms.standing()) {
             // a paused or revoked mandate stops quoting: its resting offers leave the book
@@ -1281,11 +1287,87 @@ public class Exchange {
                 nodeRefOf(m.partnerRef()), new java.util.concurrent.atomic.AtomicInteger(), new AtomicLong(),
                 new java.util.concurrent.atomic.AtomicReference<>(status), new java.util.concurrent.ConcurrentSkipListMap<>()));
         saveMandate(id);
+        depositLeft(id);                                  // active: its deposit goes into escrow before its first bid
         return id;
     }
 
     public MandateState mandate(long id) {
         return mandates.get(id);
+    }
+
+    /** Partners' deposits, in the same escrow as the buyers' money. */
+    private final Deposits deposits = new Deposits(() -> rails.escrow, (d, hold) -> {
+        store.put("deposit", d.mandateId(), d);
+        if (hold != null) store.put("escrow", hold.holdId(), hold);
+    });
+
+    /** The mandates behind an award's winner and backups until it is bought: their deposits stay until then. */
+    record AwaitingPurchase(long auctionId, Map<Integer, Long> mandates, long closedAtMs) {}
+
+    private final Map<Long, AwaitingPurchase> awaitingPurchase = new ConcurrentHashMap<>();
+    /** An award nobody executed by then is dead: its partners' deposits no longer wait for it. */
+    private static final long AWARD_WAIT_MS = 86_400_000L;
+
+    /** A mandate's deposit as it stands, or null while none was taken (it has never been active). */
+    Deposits.Deposit deposit(long mandateId) {
+        return deposits.get(mandateId);
+    }
+
+    /** What a bid under this mandate can answer with: what is left of its deposit, taken now if it is active. */
+    long depositLeft(long mandateId) {
+        MandateState m = mandates.get(mandateId);
+        if (m == null) return 0;
+        Deposits.Deposit d = m.status().get() == MandateStatus.ACTIVE ? deposits.take(mandateId, m.nodeRef(), m.terms().depositMinor())
+                : deposits.get(mandateId);
+        return d == null ? 0 : d.leftMinor();
+    }
+
+    /** Gives back the deposits of mandates that ended (revoked or past their days) with no order left to answer for. */
+    int returnDeposits(long nowMs) {
+        awaitingPurchase.values().removeIf(a -> nowMs - a.closedAtMs() > AWARD_WAIT_MS);
+        int back = 0;
+        for (Deposits.Deposit d : deposits.open()) {
+            long id = d.mandateId();
+            MandateState m = mandates.get(id);
+            boolean ended = m == null || m.status().get() == MandateStatus.REVOKED
+                    || nowMs - m.registeredAtMillis() >= m.terms().validityDays() * 86_400_000L;
+            if (!ended || bidMandates.values().stream().anyMatch(b -> b.containsValue(id))
+                    || awaitingPurchase.values().stream().anyMatch(a -> a.mandates().containsValue(id))) continue;
+            try {
+                deposits.giveBack(id);
+                back++;
+            } catch (RuntimeException e) {
+                LOG.warnf("deposit of mandate %d not given back (next pass): %s", id, e.toString());
+            }
+        }
+        return back;
+    }
+
+    /** Takes the slashes of an execution from the deposits of the partners who owe them (FR-15). */
+    private void collectSlashes(long auctionId, List<Failover.Attempt> attempts) {
+        AwaitingPurchase a = awaitingPurchase.get(auctionId);
+        for (Failover.Attempt at : attempts) {
+            if (at.slashMinor() <= 0) continue;
+            Long mandateId = a == null ? null : a.mandates().get((int) at.partnerId());
+            long taken = 0;
+            try {
+                if (mandateId != null) taken = deposits.slash(mandateId, auctionId, at.slashMinor());
+            } catch (RuntimeException e) {
+                LOG.errorf("slash of partner %d for auction %d not taken from its deposit: %s", at.partnerId(), auctionId, e.toString());
+            }
+            Map<String, Object> p = new LinkedHashMap<>();
+            p.put("partner", at.partnerId());
+            p.put("code", at.responseCode());
+            p.put("owed", at.slashMinor());
+            p.put("taken", taken);
+            p.put("currency", "INR");
+            evidence(auctionId, "slash from deposit", p);
+        }
+    }
+
+    private void purchased(long auctionId) {
+        AwaitingPurchase a = awaitingPurchase.remove(auctionId);
+        if (a != null) store.put("awaiting", auctionId, new AwaitingPurchase(auctionId, Map.of(), a.closedAtMs()));
     }
 
     public void bindBidMandate(long auctionId, int nodeRef, long mandateId) {
@@ -1502,6 +1584,7 @@ public class Exchange {
                     chain.append(EvidenceChain.Type.refund, EvidenceChain.Signal.Deterministic, refund);
                 }
                 metrics.counter("difme_exchange_executions_total", "pack", r.pack(), "fulfilled", "card-declined").increment();
+                purchased(auctionId);
                 Execution e = new Execution(auctionId, merchantId, 0, false, List.of(), 0, refunded);
                 executions.put(auctionId, e);
                 saveAuction(auctionId);
@@ -1519,6 +1602,8 @@ public class Exchange {
                     learn(r.pack(), at.partnerId(), 0, s.a(), Reputation.PRIOR_UNVERIFIED);
                 }
             }
+            collectSlashes(auctionId, f.attempts());
+            purchased(auctionId);
             // Bought: nothing is paid out before the dispute window closes (escrowPass). Nobody could buy: release the card.
             if (!f.fulfilled()) rails.cardHolds.voidHold(cardHoldId(auctionId), "no partner could buy");
             EscrowPort.Hold hold = f.fulfilled() ? rails.escrow.get(holdId) : rails.escrow.refund(holdId);
@@ -2108,7 +2193,8 @@ public class Exchange {
             p.merge("yieldEarnedMinor", m.yieldEarnedMinor().get(), (a, b) -> (Long) a + (Long) b);
             if (m.status().get() != MandateStatus.REVOKED) {
                 p.merge("budgetLeftMinor", m.budgetLeftMinor().get(), (a, b) -> (Long) a + (Long) b);
-                p.merge("depositMinor", m.terms().depositMinor(), (a, b) -> (Long) a + (Long) b);
+                Deposits.Deposit d = deposits.get(id);
+                p.merge("depositMinor", d == null ? 0L : d.leftMinor(), (a, b) -> (Long) a + (Long) b);
             }
         });
         return new ArrayList<>(byNode.values());
@@ -2141,6 +2227,7 @@ public class Exchange {
      */
     public List<EscrowStep> escrowPass(long nowMs) {
         List<EscrowStep> done = new ArrayList<>();
+        returnDeposits(nowMs);
         for (Execution e : List.copyOf(executions.values())) {
             if (!e.fulfilled()) continue;
             long id = e.auctionId();
@@ -2306,14 +2393,24 @@ public class Exchange {
 
     private void onClosed(String pack, int backups, long auctionId, Ranking closed, boolean lost) {
         int ranked = closed.ranked();
-        int keep = Math.min(ranked, 1 + backups);
-        List<Ranked> top = new ArrayList<>(keep);
-        for (int r = 0; r < keep; r++) {
-            top.add(new Ranked(closed.node(r), closed.ask(r), closed.score(r)));
+        List<Ranked> top = new ArrayList<>(1 + backups);
+        for (int r = 0; r < ranked && top.size() <= backups; r++) {
+            int node = closed.node(r);         // a partner counts once, by its best bid: it can't be its own backup
+            if (top.stream().noneMatch(t -> t.nodeRef() == node)) top.add(new Ranked(node, closed.ask(r), closed.score(r)));
         }
         Terms t = terms.remove(auctionId);
         contexts.remove(auctionId);
-        Map<Integer, Long> bound = bidMandates.remove(auctionId);
+        Map<Integer, Long> bound = bidMandates.get(auctionId);
+        if (bound != null && !top.isEmpty() && t != null) {        // before the bids are let go: a deposit is never free between
+            Map<Integer, Long> answering = new LinkedHashMap<>();
+            for (Ranked r : top) if (bound.containsKey(r.nodeRef())) answering.put(r.nodeRef(), bound.get(r.nodeRef()));
+            if (!answering.isEmpty()) {
+                AwaitingPurchase a = new AwaitingPurchase(auctionId, answering, System.currentTimeMillis());
+                awaitingPurchase.put(auctionId, a);
+                store.put("awaiting", auctionId, a);
+            }
+        }
+        bidMandates.remove(auctionId);
         Award award = null;
         if (!top.isEmpty() && t != null) {
             VerticalPack p = packs.get(pack);

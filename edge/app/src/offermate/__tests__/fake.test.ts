@@ -266,7 +266,7 @@ describe("the sample service", () => {
     const skipFlipkart = { fields: [], rules: [{ tests: { merchant: '"flipkart"' }, action: "REJECT" as const, message: "no Flipkart" }], defaultAction: "APPROVE" as const };
     await expect(api.createMandate({ ...terms, noticeVersion: "old" })).rejects.toMatchObject({ status: 422 });
     const m = await api.createMandate({ ...terms, customRules: skipFlipkart });
-    expect(m).toMatchObject({ status: "AWAITING_CARD", depositMinor: 15_000_00, budgetLeftMinor: 3_00_000_00, cardApproval: { url: "sample:card-mandate" } });
+    expect(m).toMatchObject({ status: "AWAITING_CARD", depositMinor: 15_000_00, depositHeldMinor: 0, budgetLeftMinor: 3_00_000_00, cardApproval: { url: "sample:card-mandate" } });
     // The agent asked for the card mandate; only the partner approves it, and nothing else may happen until then.
     await expect(api.setMandateStatus(m.mandateId, "ACTIVE")).rejects.toMatchObject({ status: 409 });
     await expect(api.createMandate(terms)).rejects.toMatchObject({ status: 409 }); // one live mandate
@@ -274,6 +274,7 @@ describe("the sample service", () => {
     const live = (await api.partner()).mandates[0];
     expect(live.status).toBe("ACTIVE");
     expect(live.cardApproval).toBeUndefined();
+    expect(live.depositHeldMinor).toBe(15_000_00);
     c.tick(AWARD_MS * 20);
     let now = (await api.partner()).mandates[0];
     expect(now.awards).toBeGreaterThan(0);

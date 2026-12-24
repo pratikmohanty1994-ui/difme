@@ -100,9 +100,13 @@ p = start()
 try:
     s, mm = call("GET", f"/fr01-buy/mandates/{mid}")
     check("mandate is back", s == 200)
-    for k in ("budgetLeftMinor", "awards", "yieldEarnedMinor", "nodeRef", "partnerRef", "yieldByDay"):
+    for k in ("budgetLeftMinor", "awards", "yieldEarnedMinor", "nodeRef", "partnerRef", "yieldByDay", "depositState", "depositLeftMinor"):
         check(f"mandate {k} = {before['mandate'][k]}", mm.get(k) == before["mandate"][k])
     check("mandate status change made just before the stop is kept (PAUSED)", mm.get("status") == "PAUSED")
+    call("POST", f"/fr01-buy/mandates/{mid}/status", {"status": "REVOKED"})
+    call("POST", "/escrow/run")
+    s, back = call("GET", f"/fr01-buy/mandates/{mid}")
+    check("the restored deposit goes back in full once its mandate is revoked", back.get("depositState") == "RETURNED" and back.get("depositLeftMinor") == 0)
     s, cat2 = call("GET", "/fr01-buy/attributes")
     check("attribute master list survived the restart", [a["key"] for a in cat2.get("attributes", [])] == ["merchant", "warrantyYears"])
     s, st3 = call("GET", "/fr01-buy/settings")
