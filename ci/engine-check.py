@@ -110,8 +110,10 @@ def one_leader():
     return leaders[0] if len(leaders) == 1 and all(r.values()) else None
 
 
-def new_leader(old):
-    return next((p for p, role in roles().items() if role == "LEADER" and p != old), None)
+def leader_now():
+    """Whoever leads after stop(). It may be the stopped member: its replacement is up in seconds, before the others miss
+    the old one's heartbeats, takes part in the election and can win it (cluster-verify 2026-12-24, twice in one run)."""
+    return next((p for p, role in roles().items() if role == "LEADER"), None)
 
 
 def uid(pod):
@@ -207,7 +209,7 @@ def step_book(leader, lost_after_s):
         offer = resting_offer(mid)
         t0 = time.time()
         stop(leader)
-        new = until("a new leader", lambda: new_leader(leader), 120, every=1)
+        new = until("a leader again", leader_now, 120, every=1)
         elected = time.time() - t0
         intent = fills(offer, mid, 120, lost_after_s)
         print(f"  order book: ok (leader {leader} stopped, {new} leads after {elected:.1f} s; resting offer {offer} "
@@ -235,7 +237,7 @@ def step_auctions(lost_after_s, resume_bound_s):
     time.sleep(5)
     killed_at = time.time()
     stop(leader)
-    until("a new leader", lambda: new_leader(leader), 120, every=1)
+    until("a leader again", leader_now, 120, every=1)
     until("an auction accepted after the election", lambda: any(ts > killed_at + 2 for ts, _, _ in accepted), 120)
     stop_at[0] = time.time() + 10
     t.join(30)
