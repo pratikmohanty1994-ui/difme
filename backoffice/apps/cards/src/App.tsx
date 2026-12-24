@@ -7,7 +7,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { hasGroup } from "@difme/auth";
 import { Badge, Button, Card, DataTable } from "@difme/ui";
-import { cards, formatMinor, parseCardId, PUT_DATA_TAGS, SCRIPTS, type AgentControls, type CardView } from "./api";
+import { cards, CHANNELS, formatMinor, parseCardId, PUT_DATA_TAGS, SCRIPTS, type AgentControls, type CardControls, type CardView, type Channel } from "./api";
 
 export const retryTransient = (n: number, e: unknown) => n < 1 && !((e as { status?: number }).status! >= 400 && (e as { status?: number }).status! < 500);
 
@@ -94,22 +94,64 @@ function Scripts({ c, canWrite }: { c: CardView; canWrite: boolean }) {
   );
 }
 
+const rupees = (minor?: number) => (minor ? String(minor / 100) : "");
+const toMinor = (s: string) => (s.trim() === "" ? undefined : Math.round(Number(s) * 100));
+const isAmount = (s: string) => s.trim() === "" || /^[0-9]+(\.[0-9]{1,2})?$/.test(s.trim());
+const FIELD = "rounded-md border border-border bg-bg px-2 py-1";
+
+function Controls({ c, canWrite }: { c: CardView; canWrite: boolean }) {
+  const [perTxn, setPerTxn] = useState(rupees(c.controls?.perTxnMinor));
+  const [daily, setDaily] = useState(rupees(c.controls?.dailyMinor));
+  const [mccs, setMccs] = useState((c.controls?.blockedMccs ?? []).join(", "));
+  const names = Object.keys(CHANNELS) as Channel[];
+  const [ch, setCh] = useState(() => Object.fromEntries(names.map((n) =>
+    [n, { off: c.controls?.channels?.[n]?.off ?? false, limit: rupees(c.controls?.channels?.[n]?.perTxnMinor) }])) as Record<Channel, { off: boolean; limit: string }>);
+  const blocked = mccs.split(",").map((s) => s.trim()).filter(Boolean);
+  const valid = [perTxn, daily, ...names.map((n) => ch[n].limit)].every(isAmount) && blocked.every((m) => /^[0-9]{4}(-[0-9]{4})?$/.test(m));
+  const m = useAction(c.id, (x: CardControls) => cards.setControls(c.id, x));
+  return (
+    <Card title="Card controls">
+      <form className="grid grid-cols-2 gap-2 text-sm" onSubmit={(e: FormEvent) => {
+        e.preventDefault();
+        if (!valid) return;
+        const channels: CardControls["channels"] = {};
+        for (const n of names) if (ch[n].off || toMinor(ch[n].limit)) channels[n] = { off: ch[n].off || undefined, perTxnMinor: toMinor(ch[n].limit) };
+        m.mutate({ perTxnMinor: toMinor(perTxn), dailyMinor: toMinor(daily), channels, blockedMccs: blocked });
+      }}>
+        <label className="flex flex-col">Per purchase limit (₹)<input aria-label="Card per purchase limit" disabled={!canWrite} className={FIELD} value={perTxn} onChange={(e) => setPerTxn(e.target.value)} /></label>
+        <label className="flex flex-col">Daily limit (₹)<input aria-label="Card daily limit" disabled={!canWrite} className={FIELD} value={daily} onChange={(e) => setDaily(e.target.value)} /></label>
+        {names.map((n) => (
+          <div key={n} className="flex items-center gap-2">
+            <label className="w-32"><input type="checkbox" aria-label={`${CHANNELS[n]} on`} checked={!ch[n].off} disabled={!canWrite}
+              onChange={(e) => setCh({ ...ch, [n]: { ...ch[n], off: !e.target.checked } })} /> {CHANNELS[n]}</label>
+            <input aria-label={`${CHANNELS[n]} limit`} placeholder="No limit (₹)" disabled={!canWrite || ch[n].off} className={`${FIELD} min-w-0 flex-1`} value={ch[n].limit}
+              onChange={(e) => setCh({ ...ch, [n]: { ...ch[n], limit: e.target.value } })} />
+          </div>
+        ))}
+        <label className="col-span-2 flex flex-col">Blocked merchant categories (four digits or a range, comma separated)<input aria-label="Blocked categories" disabled={!canWrite} className={`${FIELD} font-mono`} value={mccs} onChange={(e) => setMccs(e.target.value)} /></label>
+        {canWrite && <div className="col-span-2"><Button type="submit" disabled={!valid || m.isPending}>Save card controls</Button>
+          {m.isSuccess && <span className="ml-2 text-sm">Saved.</span>}
+          {m.error && <span className="ml-2 text-danger text-sm" role="alert">{errorText(m.error)}</span>}</div>}
+      </form>
+    </Card>
+  );
+}
+
 function Agent({ c, canWrite }: { c: CardView; canWrite: boolean }) {
   const a = c.agentControls;
   const [off, setOff] = useState(a?.off ?? false);
   const [attended, setAttended] = useState(a?.attendedOnly ?? false);
-  const [perTxn, setPerTxn] = useState(a?.perTxnMinor ? String(a.perTxnMinor / 100) : "");
-  const [daily, setDaily] = useState(a?.dailyMinor ? String(a.dailyMinor / 100) : "");
+  const [perTxn, setPerTxn] = useState(rupees(a?.perTxnMinor));
+  const [daily, setDaily] = useState(rupees(a?.dailyMinor));
   const [merchants, setMerchants] = useState((a?.merchants ?? []).join(", "));
-  const minor = (s: string) => (s.trim() === "" ? undefined : Math.round(Number(s) * 100));
-  const valid = [perTxn, daily].every((s) => s.trim() === "" || (/^[0-9]+(\.[0-9]{1,2})?$/.test(s.trim())));
+  const valid = [perTxn, daily].every(isAmount);
   const m = useAction(c.id, (x: AgentControls) => cards.setAgentControls(c.id, x));
   return (
     <Card title="Agent payment controls (ADR-030)">
       <form className="grid grid-cols-2 gap-2 text-sm" onSubmit={(e: FormEvent) => {
         e.preventDefault();
         if (!valid) return;
-        m.mutate({ off, attendedOnly: attended, perTxnMinor: minor(perTxn), dailyMinor: minor(daily),
+        m.mutate({ off, attendedOnly: attended, perTxnMinor: toMinor(perTxn), dailyMinor: toMinor(daily),
           merchants: merchants.split(",").map((s) => s.trim()).filter(Boolean) });
       }}>
         <label><input type="checkbox" aria-label="No agent payments" checked={off} disabled={!canWrite} onChange={(e) => setOff(e.target.checked)} /> No agent payments</label>
@@ -159,6 +201,7 @@ function Detail({ id }: { id: string }) {
           </dl>
         </Card>
         <Scripts c={c} canWrite={canWrite} />
+        <Controls key={`c${JSON.stringify(c.controls ?? null)}`} c={c} canWrite={canWrite} />
         <Agent key={JSON.stringify(c.agentControls ?? null)} c={c} canWrite={canWrite} />
         <Statements c={c} canWrite={canWrite} />
       </div>

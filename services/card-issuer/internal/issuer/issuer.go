@@ -48,6 +48,10 @@ type Card struct {
 	// Today's agent spend (approved authorisations, UTC day YYYYMMDD) for AgentControls.DailyMinor.
 	AgentDay      string `json:"agentDay,omitempty"`
 	AgentDayMinor int64  `json:"agentDayMinor,omitempty"`
+	// Controls on any use of the card, and today's approved spend for Controls.DailyMinor (controls.go).
+	Controls *Controls `json:"controls,omitempty"`
+	Day      string    `json:"day,omitempty"`
+	DayMinor int64     `json:"dayMinor,omitempty"`
 	// Where 3-D Secure passcodes go (channels sms / email). Cardholder data: in the card document, in the CDE database.
 	Email      string    `json:"email,omitempty"`
 	Mobile     string    `json:"mobile,omitempty"` // E.164
@@ -339,10 +343,7 @@ func (i *Issuer) agentRefusal(c Card, r AuthRequest) (why, day string) {
 	if r.TokenRequestorType != "08" || ac == nil {
 		return "", day
 	}
-	spent := int64(0)
-	if c.AgentDay == day {
-		spent = c.AgentDayMinor
-	}
+	spent := spentOn(day, c.AgentDay, c.AgentDayMinor)
 	switch {
 	case ac.Off:
 		return "agent payments are off for this card", day
@@ -365,6 +366,7 @@ type AuthRequest struct {
 	AmountMinor int64  `json:"amountMinor"`
 	Currency    string `json:"currency"`
 	Merchant    string `json:"merchant"`
+	MCC         string `json:"mcc,omitempty"`      // merchant category (field 18)
 	CVV2        string `json:"cvv2,omitempty"`     // static or dynamic (dCVV2)
 	PINBlock    string `json:"pinBlock,omitempty"` // ISO 9564 format 0 under the issuer ZPK (already translated by the network)
 	// Card present (ADR-026): POS entry mode (field 22), chip data with the ARQC (field 55, hex) and track 2 or the
@@ -541,12 +543,14 @@ func (i *Issuer) authoriseOne(ctx context.Context, r AuthRequest, chOut **online
 	}
 	i.mu.Lock() // one decision at a time per issuer: open-to-buy must not be spent twice
 	defer i.mu.Unlock()
-	if r.TokenRequestorType == "08" && c.Agent != nil {
-		if fresh, err := i.store.Card(ctx, c.ID); err == nil {
-			c = fresh // the daily spend as of now, under the lock
-		}
+	if c, err = i.store.Card(ctx, c.ID); err != nil { // the controls and the daily spend as of now, under the lock
+		return sysErr("card", err)
 	}
 	why, day := i.agentRefusal(c, r)
+	if code, why := c.Controls.refusal(r, spentOn(day, c.Day, c.DayMinor)); code != "" {
+		slog.InfoContext(ctx, "authorisation: refused by the card's controls", "auth", a.ID, "card", c.ID, "why", why)
+		return decline(code)
+	}
 	if why != "" {
 		slog.InfoContext(ctx, "authorisation: refused by the cardholder's agent controls", "auth", a.ID, "card", c.ID, "why", why)
 		return decline(Restricted)
@@ -582,13 +586,16 @@ func (i *Issuer) authoriseOne(ctx context.Context, r AuthRequest, chOut **online
 	if err := i.store.PutAuth(ctx, a); err != nil {
 		return a, err
 	}
-	if r.TokenRequestorType == "08" && c.Agent != nil { // count today's agent spend (a reversal doesn't give it back)
-		if c.AgentDay != day {
-			c.AgentDay, c.AgentDayMinor = day, 0
+	byAgent := r.TokenRequestorType == "08" && c.Agent != nil
+	if byAgent || c.Controls != nil { // count today's spend (a reversal doesn't give it back)
+		if byAgent {
+			c.AgentDay, c.AgentDayMinor = day, spentOn(day, c.AgentDay, c.AgentDayMinor)+r.AmountMinor
 		}
-		c.AgentDayMinor += r.AmountMinor
+		if c.Controls != nil {
+			c.Day, c.DayMinor = day, spentOn(day, c.Day, c.DayMinor)+r.AmountMinor
+		}
 		if err := i.store.PutCard(ctx, c); err != nil {
-			slog.ErrorContext(ctx, "agent spend not recorded", "card", c.ID, "err", err)
+			slog.ErrorContext(ctx, "daily spend not recorded", "card", c.ID, "err", err)
 		}
 	}
 	if c.FirstUsedAt == nil || (newUsed && c.PrevExpiry != "") {

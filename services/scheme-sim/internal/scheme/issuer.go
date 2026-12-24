@@ -17,6 +17,7 @@ type IssuerRequest struct {
 	AmountMinor int64  `json:"amountMinor"`
 	Currency    string `json:"currency"`
 	Merchant    string `json:"merchant"`
+	MCC         string `json:"mcc,omitempty"` // merchant category (field 18), for the card's controls
 	CVV2        string `json:"cvv2,omitempty"`
 	PINBlock    string `json:"pinBlock,omitempty"` // under the issuer's ZPK (translated by the network, pin.go)
 	// Card present (ADR-026): POS entry mode (field 22), chip data with the ARQC (field 55, hex), track 2 or the

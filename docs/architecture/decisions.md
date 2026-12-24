@@ -626,6 +626,12 @@ of its own (`hsm-issuervault`, attested key release like every entity module, AD
 card-issuer's own database holds only those. Tartarus would keep its master key in OpenBao, outside the TEE, against
 the owner's rule that keys live only in the emulated TEE. card-issuer uses it when `CARD_VAULT_URL` is set.
 
+**Limits and controls (built 2026-12-24):** part 3's limits existed only for payments by AI agents. `PUT
+/v1/cards/{id}/controls` now sets a per-purchase and a daily limit, switches a channel (terminal, contactless, online,
+cash machine) off or limits it, and blocks merchant categories; the network passes the category (field 18). Amounts above
+a limit answer 61, the rest 62. A reissued card keeps the controls, the agent controls included, and the day's spend;
+before, a card replaced after a loss came back without the holder's agent limits. Back-office: "Card controls".
+
 ## ADR-025 — Lending: Fineract as LMS, loan origination on DIFME's process stack (owner 2026-11-22)
 **Survey (2026-11-22; licence files, size, activity and code checked, not READMEs):**
 

@@ -235,7 +235,7 @@ spec:
   rules:
     - matches:
         - { path: { type: RegularExpression, value: "^/v1/cards/[A-Za-z0-9_-]*[A-Za-z_-][A-Za-z0-9_-]*(/open-to-buy)?$" }, method: GET }
-        - { path: { type: RegularExpression, value: "^/v1/cards/[A-Za-z0-9_-]*[A-Za-z_-][A-Za-z0-9_-]*/(status|agent-controls)$" }, method: PUT }
+        - { path: { type: RegularExpression, value: "^/v1/cards/[A-Za-z0-9_-]*[A-Za-z_-][A-Za-z0-9_-]*/(status|controls|agent-controls)$" }, method: PUT }
         - { path: { type: RegularExpression, value: "^/v1/cards/[A-Za-z0-9_-]*[A-Za-z_-][A-Za-z0-9_-]*/(scripts|statements)$" }, method: POST }
       backendRefs: [{ name: card-issuer, namespace: rails, port: 8080 }]
 ---

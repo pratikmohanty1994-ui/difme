@@ -35,10 +35,10 @@ func TestCardPresentChipAuthorisation(t *testing.T) {
 	n.Issuer, n.PIN = is, pt
 	pan := "4375519999999995"
 	const arqc = "9F2608AABBCCDDEEFF00119F270180"
-	r, _ := n.Handle(msg(t, "0100", pan, 5000, map[int]string{22: "051", 35: pan + "=31122010000099900000", 55: arqc,
+	r, _ := n.Handle(msg(t, "0100", pan, 5000, map[int]string{18: "5411", 22: "051", 35: pan + "=31122010000099900000", 55: arqc,
 		52: "0102030405060708"}))
 	got := is.got[0]
-	if wire.Get(r, 39) != Approved || got.EntryMode != "051" || got.ICC != arqc || got.Track2 != pan+"=31122010000099900000" {
+	if wire.Get(r, 39) != Approved || got.EntryMode != "051" || got.MCC != "5411" || got.ICC != arqc || got.Track2 != pan+"=31122010000099900000" {
 		t.Fatalf("%s %+v", wire.Get(r, 39), got)
 	}
 	if wire.Get(r, 55) != is.answerICC {

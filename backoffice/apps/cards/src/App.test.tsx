@@ -31,6 +31,7 @@ beforeEach(() => {
     if (url === "/v1/cards/card-7/status") { card.status = JSON.parse(init!.body as string).status; return ok(card); }
     if (url === "/v1/cards/card-7/scripts") { card.pendingScripts.push(JSON.parse(init!.body as string).command); return ok(card); }
     if (url === "/v1/cards/card-7/agent-controls") { card.agentControls = JSON.parse(init!.body as string); return ok(card); }
+    if (url === "/v1/cards/card-7/controls") return ok({ ...card, controls: JSON.parse(init!.body as string) });
     return new Response(JSON.stringify({ error: "not found" }), { status: 404 });
   }));
   host = document.createElement("div");
@@ -103,6 +104,23 @@ describe("Card operations remote", () => {
     await click(byText("button", "Save controls"));
     await until(() => calls.some((c) => c.url.endsWith("/agent-controls")));
     expect(JSON.parse(calls.find((c) => c.url.endsWith("/agent-controls"))!.body!)).toMatchObject({ attendedOnly: true, perTxnMinor: 50_000, dailyMinor: 25_050 });
+  });
+
+  it("saves limits, switches a channel off and refuses a malformed category", async () => {
+    session.setState({ groups: ["card-ops"] });
+    await open("card-7");
+    await until(() => !!byText("button", "Save card controls"));
+    await set("input[aria-label='Card daily limit']", "1000");
+    await set("input[aria-label='Contactless limit']", "50.5");
+    await click(host.querySelector("input[aria-label='Online on']"));
+    await set("input[aria-label='Blocked categories']", "799");
+    expect((byText("button", "Save card controls") as HTMLButtonElement).disabled).toBe(true);
+    await set("input[aria-label='Blocked categories']", "7995, 5812-5814");
+    await click(byText("button", "Save card controls"));
+    await until(() => calls.some((c) => c.url.endsWith("/card-7/controls")));
+    expect(JSON.parse(calls.find((c) => c.url.endsWith("/card-7/controls"))!.body!)).toEqual({
+      dailyMinor: 100_000, channels: { contactless: { perTxnMinor: 5_050 }, online: { off: true } }, blockedMccs: ["7995", "5812-5814"] });
+    await until(() => host.querySelector<HTMLInputElement>("input[aria-label='Online on']")!.checked === false);
   });
 
   it("shows an unknown card as not found", async () => {

@@ -458,7 +458,8 @@ var errNoHSM = errors.New("no security module for CAVV")
 
 // viaIssuer asks the issuer host for the decision (caller holds n.mu). 0200 purchases are cleared at once.
 func (n *Network) viaIssuer(t *Txn, key string, req *iso8583.Message, mti, pan string, amount int64, cavv *threeds.CAVV) *Txn {
-	ir := IssuerRequest{PAN: pan, Expiry: wire.Get(req, 14), AmountMinor: amount, Currency: wire.Get(req, 49), Merchant: wire.Get(req, 42)}
+	ir := IssuerRequest{PAN: pan, Expiry: wire.Get(req, 14), AmountMinor: amount, Currency: wire.Get(req, 49), Merchant: wire.Get(req, 42),
+		MCC: wire.Get(req, 18)}
 	if tokens.IsToken(t.pan) {
 		ir.Expiry = "" // field 14 is the token's expiry, not the card's: the network checked the token, the issuer checks the card
 	}

@@ -1,16 +1,21 @@
 // Card operations against card-issuer (services/card-issuer/internal/issuer/http.go), ADR-024. The gateway exposes only
 // these card-issuer paths to the back-office (routes.yaml, back-office-cards; writes need the card-ops / ops groups):
-// card detail, open-to-buy, status, agent controls, issuer scripts, statements. PINs, dCVV2, perso and authorisations
+// card detail, open-to-buy, status, card and agent controls, issuer scripts, statements. PINs, dCVV2, perso and authorisations
 // are never reachable from here. Cards are looked up by card id only, never by PAN; the PAN is shown masked.
 import { api } from "@difme/auth";
 
 export const BASE = "/v1/cards";
 
 export interface AgentControls { off: boolean; attendedOnly: boolean; perTxnMinor?: number; dailyMinor?: number; merchants?: string[] }
+export const CHANNELS = { pos: "At a terminal", contactless: "Contactless", online: "Online", atm: "Cash machine" } as const;
+export type Channel = keyof typeof CHANNELS;
+export interface CardControls {
+  perTxnMinor?: number; dailyMinor?: number; channels?: Partial<Record<Channel, { off?: boolean; perTxnMinor?: number }>>; blockedMccs?: string[];
+}
 export interface ScriptOutcome { id: string; command: string; result: "PERFORMED" | "FAILED" | "NOT_PERFORMED"; at: string }
 export interface CardView {
   id: string; maskedPan: string; expiry: string; product: string; account: number; limitMinor?: number; status: string; holder: string;
-  channels?: string[]; agentControls?: AgentControls; createdAt: string; replacedBy?: string; replaces?: string; lastAtc?: number;
+  channels?: string[]; agentControls?: AgentControls; controls?: CardControls; createdAt: string; replacedBy?: string; replaces?: string; lastAtc?: number;
   pendingScripts?: string[]; sentScripts?: Record<string, string>; scriptLog?: ScriptOutcome[];
 }
 
@@ -36,6 +41,7 @@ export const cards = {
   openToBuy: (c: string) => api<{ openToBuyMinor: number }>(`${BASE}/${id(c)}/open-to-buy`),
   setStatus: (c: string, status: "ACTIVE" | "BLOCKED") => api<CardView>(`${BASE}/${id(c)}/status`, json("PUT", { status })),
   queueScript: (c: string, r: { command: string; tag?: string; value?: string }) => api<CardView>(`${BASE}/${id(c)}/scripts`, json("POST", r)),
+  setControls: (c: string, x: CardControls) => api<CardView>(`${BASE}/${id(c)}/controls`, json("PUT", x)),
   setAgentControls: (c: string, a: AgentControls | null) => api<CardView>(`${BASE}/${id(c)}/agent-controls`, json("PUT", a)),
   closeCycle: (c: string, cycleDays: number) => api<unknown>(`${BASE}/${id(c)}/statements`, json("POST", { cycleDays })),
 };

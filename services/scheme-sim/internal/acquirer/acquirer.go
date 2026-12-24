@@ -51,7 +51,7 @@ var numeric = map[string]string{"INR": "356", "USD": "840", "EUR": "978", "GBP":
 // Reasons for the response codes the network answers (shown by Hyperswitch as the error message).
 var reason = map[string]string{
 	"05": "Do not honour", "12": "Invalid transaction", "13": "Invalid amount", "14": "Invalid card number", "25": "Original transaction not found",
-	"30": "Format error", "51": "Insufficient funds", "54": "Expired card", "62": "Restricted card", "91": "Issuer unavailable",
+	"30": "Format error", "51": "Insufficient funds", "54": "Expired card", "61": "Above the card's limit", "62": "Restricted card", "91": "Issuer unavailable",
 }
 
 type payment struct {

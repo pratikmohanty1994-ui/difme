@@ -16,6 +16,7 @@ import (
 //	PUT  /v1/cards/{id}/status           {"status":"BLOCKED"}
 //	POST /v1/cards/{id}/scripts          {"command":"APPLICATION_BLOCK|APPLICATION_UNBLOCK|PIN_UNBLOCK|PUT_DATA","tag":"9F14","value":"05"}: issuer script for the chip's next online use (PIN CHANGE follows a PIN set/generate); results come back in tag 9F5B
 //	PUT  /v1/cards/{id}/agent-controls   {"off":false,"attendedOnly":true,"perTxnMinor":…,"dailyMinor":…,"merchants":[…]} (null clears)
+//	PUT  /v1/cards/{id}/controls         {"perTxnMinor":…,"dailyMinor":…,"channels":{"online":{"off":true}},"blockedMccs":["7995"]} (null clears)
 //	POST /v1/cards/{id}/pin              {"pinBlock":"<ISO 9564 format 4, hex>"} (app PIN set)
 //	POST /v1/cards/{id}/pin/generate     random PIN (issuance / reset), kept for one reveal; returns no PIN data
 //	POST /v1/cards/{id}/pin/reveal       {"appPublicKey":"<SPKI, base64>"}: the generated PIN once, as a JWE to the app's key
@@ -84,6 +85,14 @@ func Handler(i *Issuer) http.Handler {
 			return
 		}
 		c, err := i.SetAgentControls(r.Context(), r.PathValue("id"), q)
+		reply(w, 200, c, err)
+	})
+	mux.HandleFunc("PUT /v1/cards/{id}/controls", func(w http.ResponseWriter, r *http.Request) {
+		var q *Controls
+		if !decode(w, r, &q) {
+			return
+		}
+		c, err := i.SetControls(r.Context(), r.PathValue("id"), q)
 		reply(w, 200, c, err)
 	})
 	mux.HandleFunc("POST /v1/cards/{id}/scripts", func(w http.ResponseWriter, r *http.Request) {
