@@ -1,0 +1,17 @@
+{
+  "company": "DIFME",
+  "tagline": "Do it for me",
+  "product": "OfferMate",
+  "agent": "ShopBot",
+  "logo": "logo.svg",
+  "siteUrl": "",
+  "language": "en-IN",
+  "colors": { "ink": "#12211b", "primary": "#0b5a44", "accent": "#f0a45d", "paper": "#f3f6f2" },
+  "links": {
+    "app": "",
+    "source": "https://github.com/pratikmohanty1994-ui/difme",
+    "social": []
+  },
+  "preview": "Preview: sample orders only. No real orders are placed and no money moves.",
+  "legal": { "entity": "", "address": "", "email": "", "grievanceOfficer": "", "grievanceEmail": "", "termsUrl": "", "privacyUrl": "" }
+}
