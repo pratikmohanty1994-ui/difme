@@ -31,7 +31,7 @@ def screen():
         for n in root.iter("node"):
             x1, y1, x2, y2 = map(int, re.findall(r"-?\d+", n.get("bounds", "0 0 0 0")))
             if x2 > x1 and y2 > y1:
-                out.append((n.get("text") or n.get("content-desc") or "", n.get("class", ""), ((x1 + x2) // 2, (y1 + y2) // 2)))
+                out.append((" ".join(filter(None, (n.get("text"), n.get("content-desc")))), n.get("class", ""), ((x1 + x2) // 2, (y1 + y2) // 2)))
         return out
     raise SystemExit("the screen can't be read")
 
@@ -114,10 +114,39 @@ tap("Shop on Flipkart")
 find("Your agents are with you")         # the store, inside the app, under our bar
 time.sleep(12)
 snap("inside-a-store")
-tap("Close the store")
-find("Shop on Flipkart")
-back()
-back()
+
+
+def says(text):
+    return next((at for said, _, at in screen() if text.lower() in said.lower()), None)
+
+
+# a real product, read as the shopper sees it. The store's site is not ours: if it changes, this is a note, not a failure
+shown = False
+if at := says("Search for Products"):
+    sh("input", "tap", *map(str, at))
+    time.sleep(4)
+    sh("input", "text", "wireless%sheadphones")
+    sh("input", "keyevent", "KEYCODE_ENTER")
+    time.sleep(10)
+    snap("search")
+    if price := next((at for said, _, at in screen() if re.match(r"₹\s?\d", said) and 500 < at[1] < 2000), None):
+        sh("input", "tap", *map(str, price))
+        time.sleep(12)
+        snap("product-in-store")
+        shown = says("Buy it for me") is not None
+if shown:
+    tap("Buy it for me")
+    find("What your agents can take off")
+    snap("product")
+    back()
+    print("a product was read at the store")
+else:
+    print("::warning::no product was read at the store: see the screenshots")
+    tap("Close the store")
+for _ in range(4):
+    if says("Your AI agents"):
+        break
+    back()
 find("Your AI agents")
 
 # a link shared from another app

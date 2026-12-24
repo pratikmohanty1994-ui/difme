@@ -137,6 +137,8 @@ class MainActivity : TauriActivity() {
 
   private fun openStorePage(url: String, name: String, hosts: List<String>) {
     closeStore()
+    // a screen reader stays on the store, not on the app underneath it
+    app?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
     store = StorePage(name, hosts).also {
       addContentView(it.view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
       ViewCompat.requestApplyInsets(findViewById(android.R.id.content))
@@ -148,6 +150,7 @@ class MainActivity : TauriActivity() {
     val s = store ?: return
     store = null
     s.close()
+    app?.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
   }
 
   /** A store's site under a bar that names where the shopper is, and over one that says what the agents can save there. */
