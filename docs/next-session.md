@@ -9,6 +9,11 @@ Code, tests, contracts, demo and website. Not run on a cluster. The film must sh
 `docs/film/` makes the film: `script.json` (the words), `tts.py` (the narrator, a synthetic Indian English voice), `record.cjs`
 (the screens), `mux.sh`, `check.py`. Needs a web build of the demo app on 127.0.0.1:5199. The film and the app builds are not in the repository.
 
+`docs/film/opening/` makes the third cut's new parts, all original: two animated characters show the problem, the app is revealed, and
+one of them talks to it. In order: `say.py` (voices, from `lines.json`), `cues.py`, `shots.cjs` (the real app's screens; the words come
+from the app's own speech engine), `srv.mjs` with `render.cjs` (`scene.js`, drawn with three.js), then `mux.sh`, which adds `sound.py` and
+the recorded film. Beside them it needs three.js, the reference voices and `fonts.css`.
+
 Voice (ADR-048) is in the Android build. Still to measure on real phones: how well it hears real voices and noise, and how long an
 older phone takes. The engine is built for every 64-bit phone, without the faster instructions newer ones have.
 

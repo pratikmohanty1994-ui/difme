@@ -37,6 +37,7 @@ copied-in system reuses DIFME's own database, cache, broker and secrets store is
 | automerge | MIT | Offline CRDT state on the device | `edge/core/` |
 | ONNX Runtime | MIT | On-device and server model scoring | `edge/`, `ml/` |
 | whisper.cpp and its speech models, through whisper-rs | MIT; whisper-rs Unlicense | OfferMate hears spoken requests on the phone (ADR-048) | `edge/app/src-tauri/src/voice.rs` |
+| three.js, Chatterbox, Kokoro, Whisper base (faster-whisper) | MIT; MIT; Apache-2.0; MIT | The film only: animation, synthetic voices, checking that every line is understood. Not in any app | `docs/film/` |
 | React, ECharts, Storybook, Turborepo, pnpm | MIT / Apache-2.0 / MIT / MIT / MIT | Back office (module federation, monorepo build) | `backoffice/` |
 | Svelte, Angular | MIT | Back-office compliance and analytics modules | `backoffice/` |
 | Form.io renderer (formio.js 5.7) | MIT | Dynamic forms in the bank app and back office | `vendor/formio/js`, `forms/` |
