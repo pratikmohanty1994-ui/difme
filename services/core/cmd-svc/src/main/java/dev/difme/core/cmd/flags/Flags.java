@@ -34,6 +34,7 @@ public class Flags {
                 new ImmutableContext(Map.of("channel", new Value(channel))));
     }
 
+    /** The payment step operators switched off (an activity's name in kebab case, as in flags.json), or "". */
     public String killedSagaStep() {
         return client.getStringValue("kill-saga-step", "");
     }

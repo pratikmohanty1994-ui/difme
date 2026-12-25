@@ -63,7 +63,7 @@ Strict OSI licensing applies. Where the blueprint names a non-OSI or paid compon
 | 5.10 | AsyncAPI 3, CloudEvents 1.0, GraphQL SDL, proto3 + Buf, Apicurio, Swagger UI, AsyncAPI Studio | Same | `api/` | ✅ verified on a cluster |
 | 6.1 | Temporal OSS | Same — persistence on **YugabyteDB YSQL** | `deploy/platform/temporal/` | ✅ verified on a cluster |
 | 6.2 | KEDA lag scaler (100 / 10 / 2–50) | Same, Kafka scaler | `deploy/platform/streaming/keda/` | ✅ verified on a cluster |
-| 6.3 | OpenFeature + flagd | Same | `deploy/platform/core-platform/flagd/`, `config/flags/` | ✅ verified on a cluster |
+| 6.3 | OpenFeature + flagd | Same. Flags: `use-temporal-saga`, `kill-saga-step` (that payment step is refused and the payment refunded) and the back-office modules. What runs as its own workload is stopped by its operator, in Git: a CDC connector with `state: paused`, a Flink sink with `job.state: suspended`, replay-engine with 0 replicas | `deploy/platform/core-platform/flagd/`, `config/flags/`, `ci/flags-check.py` | ✅ verified on a cluster (`kill-saga-step`: tests only) |
 | 8 | TigerBeetle | Same | `deploy/platform/database-tier/tigerbeetle/` | ✅ verified on a cluster |
 | 8 | Settlements DB (serializable, multi-region) | **YugabyteDB** (serializable, geo-partitioned tablespaces) — OSI replacement | `deploy/platform/database-tier/yugabytedb/` | ✅ verified on a cluster |
 | 8 | YugabyteDB | Same | `deploy/platform/database-tier/yugabytedb/` | ✅ verified on a cluster |

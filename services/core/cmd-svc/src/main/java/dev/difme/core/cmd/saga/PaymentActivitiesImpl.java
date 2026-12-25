@@ -1,6 +1,7 @@
 package dev.difme.core.cmd.saga;
 
 import dev.difme.core.cmd.app.PaymentMetrics;
+import dev.difme.core.cmd.flags.Flags;
 import dev.difme.core.cmd.ledger.LedgerClient;
 import dev.difme.core.cmd.persistence.PaymentRepository;
 import dev.difme.core.common.Uuid7;
@@ -10,6 +11,8 @@ import dev.difme.core.common.saga.TransferInput;
 import dev.difme.core.consistency.Consistency;
 import dev.difme.core.consistency.ConsistencyProfile;
 import io.agroal.api.AgroalDataSource;
+import io.temporal.activity.Activity;
+import io.temporal.failure.ApplicationFailure;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import java.nio.charset.StandardCharsets;
@@ -31,6 +34,8 @@ public class PaymentActivitiesImpl implements PaymentActivities {
     @Inject AgroalDataSource db;
     @Inject io.micrometer.core.instrument.MeterRegistry metrics;
     @Inject PaymentMetrics payments;
+    @Inject Flags flags;
+    static final String SWITCHED_OFF = "SagaStepSwitchedOff";
     static final java.util.List<String> NOTHING_TO_REFUND =
             java.util.List.of("PendingTransferNotFound", "PendingTransferAlreadyVoided", "PendingTransferExpired");
     Clock clock = Clock.systemUTC();
@@ -39,8 +44,19 @@ public class PaymentActivitiesImpl implements PaymentActivities {
         return dev.difme.core.common.StepIds.of(paymentId, step);
     }
 
+    /**
+     * The operators' switch (flag kill-saga-step): the payment is given up here and what it did so far is undone. Only on
+     * the first attempt: an earlier one may have done the step with its answer lost, and undoing a credit that was made
+     * is impossible. Refunds and cancellations have no switch.
+     */
+    private void unlessSwitchedOff(String step) {
+        if (step.equals(flags.killedSagaStep()) && Activity.getExecutionContext().getInfo().getAttempt() <= 1)
+            throw ApplicationFailure.newNonRetryableFailure("step " + step + " is switched off", SWITCHED_OFF);
+    }
+
     @Override
     public String debitSource(TransferInput in) {
+        unlessSwitchedOff("debit-account");
         return payments.timed("difme_ledger_write_seconds", () -> ledger.pending(stepId(in.paymentId(), "debit"),
                 UUID.fromString(in.debitAccountId()), UUID.fromString(in.creditAccountId()), in.amountMinor()));
     }
@@ -48,6 +64,7 @@ public class PaymentActivitiesImpl implements PaymentActivities {
     @Override
     @ConsistencyProfile(Consistency.SERIALIZABLE)
     public String reserveSettlement(TransferInput in) {
+        unlessSwitchedOff("reserve-settlement");
         UUID id = stepId(in.paymentId(), "reserve");
         return payments.timed("difme_settlement_write_seconds", () -> {
             exec("INSERT INTO settlement.reservation (reservation_id, payment_id, bank_pair, amount_minor, status, updated_at) "
@@ -59,6 +76,7 @@ public class PaymentActivitiesImpl implements PaymentActivities {
 
     @Override
     public void notifyTargetBank(TransferInput in) {
+        unlessSwitchedOff("notify-target-bank");
         // Settlement instruction row is the durable record; the bank gateway adapter (UPI/ISO 20022) reads it via CDC.
         exec("INSERT INTO settlement.instruction (instruction_id, payment_id, target_bank, status, sent_at) "
                 + "VALUES (?, ?::uuid, ?, 'SENT', ?) ON CONFLICT (payment_id) DO NOTHING",
@@ -67,6 +85,7 @@ public class PaymentActivitiesImpl implements PaymentActivities {
 
     @Override
     public String creditBeneficiary(TransferInput in) {
+        unlessSwitchedOff("credit-beneficiary");
         return payments.timed("difme_ledger_write_seconds",
                 () -> ledger.postPending(stepId(in.paymentId(), "credit"), stepId(in.paymentId(), "debit")));
     }
@@ -128,8 +147,8 @@ public class PaymentActivitiesImpl implements PaymentActivities {
         Instant now = clock.instant();
         repository.record(new PaymentEvent.PaymentCompensated(Uuid7.derived(now, stepId(in.paymentId(), "comp").getLeastSignificantBits()),
                 UUID.fromString(in.paymentId()), now, in.paymentId(), failedStep, reason), in.traceId());
-        // refused at the debit (no money, closed account): the customer's side, not a failure of ours
-        payments.ended(UUID.fromString(in.paymentId()), "debit".equals(failedStep) ? PaymentMetrics.End.REJECTED : PaymentMetrics.End.COMPENSATED,
+        // refused at the debit (no money, closed account): the customer's side, not a failure of ours; a switch is ours
+        payments.ended(UUID.fromString(in.paymentId()), "debit".equals(failedStep) && !reason.contains(SWITCHED_OFF) ? PaymentMetrics.End.REJECTED : PaymentMetrics.End.COMPENSATED,
                 in.targetBank(), now);
     }
 

@@ -64,6 +64,7 @@ jobs:
       - run: python3 ci/topics-check.py
       - run: python3 ci/edge-access-check.py
       - run: python3 ci/alerts-check.py
+      - run: python3 ci/flags-check.py
       - run: python3 ci/contracts-check.py
       - run: cd ci && python3 footprint_test.py
       - name: Generated Argo CD apps are current
