@@ -3,6 +3,8 @@ package dev.difme.railsworker;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
+import org.jboss.logging.Logger;
+
 /**
  * The work of PH-EE's card flows. DifmeCardCheckout: hyperswitch-charge (authorise only), tazama-check (fraud check
  * before capture, ADR-023), then hyperswitch-capture or hyperswitch-cancel. DifmeCardRefund: hyperswitch-refund.
@@ -122,6 +124,7 @@ final class CardTasks implements Tasks {
     private Map<String, Object> cancel(Fluxnova.Task t) {
         Map<String, Object> out = new LinkedHashMap<>();
         Hyperswitch.Outcome o = psp.cancel(t.str("paymentId"), "fraud");
+        Logger.getLogger(CardTasks.class).warnf("payment %s not captured, no clean fraud verdict: %s", t.str("paymentId"), t.str("fraudDetail"));
         out.put("chargeStatus", "declined");
         out.put("declineCode", "59");   // ISO 8583: suspected fraud
         out.put("declineMessage", "FRAUD: " + t.str("fraudDetail") + " (authorisation " + o.status() + ")");

@@ -16,6 +16,10 @@ gflags:
     yb_enable_read_committed_isolation: true
     ysql_enable_packed_row: true
     enable_automatic_tablet_splitting: true
+    # New tables get PostgreSQL's replica identity. YugabyteDB's own (CHANGE) is refused by pgoutput, the only output plugin
+    # Debezium takes, so the change feeds read nothing (cluster run 19, 2026-12-25). A slot keeps the identity its tables had
+    # when it was made: on a database older than this line, ALTER TABLE … REPLICA IDENTITY DEFAULT and make the slots again.
+    ysql_yb_default_replica_identity: DEFAULT
     ysql_pg_conf_csv: "default_transaction_isolation='serializable'"
     # Flyway serialises migrations with pg_advisory_lock; YugabyteDB 2.25 ships advisory locks as a preview feature
     # (found live: "advisory locks feature is currently in preview"). The community Flyway YugabyteDB module, which

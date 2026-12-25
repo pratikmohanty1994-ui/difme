@@ -315,6 +315,7 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
   sleep 20
   kubectl -n rails logs deploy/rails-worker --tail=2000 2>/dev/null | grep -E "flows worker|card task|hyperswitch-|tazama-check|fineract-open-account|Fluxnova poll|ERROR|Exception" \
     | tail -12 | sed 's/^/  card checkout: /' | cut -c1-240
+  kubectl -n rails logs deploy/rails-worker --tail=20000 2>/dev/null | grep "not captured" | tail -8 | sed 's/^/  refused for fraud: /' | cut -c1-400
   # Network tokens through Hyperswitch (informational): tokenise on a saved card, cryptogram (TAVV) on the next charge.
   timeout 240 python3 ci/hyperswitch-nt-check.py 2>&1 | cut -c1-400
   # ADR-030 step 2 (informational): an agent's VIC credential charged by the merchant through Hyperswitch, marked by the scheme.
@@ -715,6 +716,11 @@ fi
 if [ "$P" = core ]; then
   echo "== database sign-in (ADR-001)"
   timeout 420 bash ci/db-signin-check.sh || rc=1
+fi
+# ADR-001/017: a payment's event reaches the read side through the change feed. Counts: a failure fails the profile.
+if [ "$P" = streaming ] && kubectl -n streaming get kafkaconnector core-outbox >/dev/null 2>&1; then
+  echo "== events: outbox to read side"
+  timeout 420 python3 ci/events-check.py || rc=1
 fi
 # ADR-001: operators reach the payment database through Warpgate, signed in at Keycloak. Counts: a failure fails the profile.
 if [ "$P" = security ] && kubectl -n ingress-system get sts warpgate >/dev/null 2>&1 && kubectl -n database-tier get job db-init >/dev/null 2>&1; then
