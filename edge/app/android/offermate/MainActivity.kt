@@ -44,6 +44,7 @@ import org.json.JSONTokener
 class MainActivity : TauriActivity() {
   private var app: WebView? = null
   private var store: StorePage? = null
+  private val speaker by lazy { Speaker(this) }
   @Volatile private var insets = "0,0"
   @Volatile private var shared = ""
 
@@ -91,11 +92,13 @@ class MainActivity : TauriActivity() {
 
   override fun onPause() {
     store?.web?.onPause()
+    speaker.hush()
     super.onPause()
   }
 
   override fun onDestroy() {
     closeStore()
+    speaker.close()
     super.onDestroy()
   }
 
@@ -131,6 +134,11 @@ class MainActivity : TauriActivity() {
     /** The page behind the status bar is dark: its clock and icons turn white. */
     @JavascriptInterface fun darkPage(dark: Boolean) {
       runOnUiThread { WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !dark }
+    }
+
+    /** Says an answer to somebody who spoke to the app; empty words stop it. */
+    @JavascriptInterface fun speak(words: String) {
+      runOnUiThread { if (words.isEmpty()) speaker.hush() else speaker.say(words.take(MAX_SPOKEN)) }
     }
 
     @JavascriptInterface fun takeShared(): String = shared.also { shared = "" }
@@ -350,6 +358,7 @@ class MainActivity : TauriActivity() {
 
   private companion object {
     const val MAX_SHARED = 2_000
+    const val MAX_SPOKEN = 300
     const val READ_EVERY_MS = 1_200L
     /** Indian banks' own domain (only RBI-regulated banks get one), and what the build adds (DIFME_OFFERMATE_OTP_HOSTS). */
     val BANK_HOSTS = listOf("bank.in") + "__OTP_HOSTS__".split(',').filter { it.isNotEmpty() }

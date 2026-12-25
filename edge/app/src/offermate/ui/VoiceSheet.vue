@@ -6,6 +6,7 @@ import { Check, Download, Mic, Search, Trash2 } from "@lucide/vue";
 import { readCommand, saying, type Command } from "../commands";
 import { cities } from "../concierge";
 import { useApp } from "../context";
+import { canSpeak, speak } from "../shell";
 import { expected, SPOKEN, type Ear, type Spoken, type VoiceStatus } from "../voice";
 import Sheet from "./Sheet.vue";
 
@@ -14,10 +15,11 @@ const emit = defineEmits<{ close: [] }>();
 const app = useApp();
 
 const SAY = ["Book a flight to Goa on Saturday for two", "Recharge my mobile", "Headphones under twenty thousand", "Where is my order?", "What did I earn this month?"];
-const KEY = "offermate.voice";
+const KEY = "offermate.voice", QUIET = "offermate.voice.quiet";
 const status = ref<VoiceStatus | null>(null);
 const lang = ref<Spoken>(window.localStorage?.getItem(KEY) === "hi" ? "hi" : "en");
 const step = ref<"ready" | "listening" | "reading" | "heard" | "getting">("ready");
+const aloud = ref(canSpeak() && window.localStorage?.getItem(QUIET) !== "1");
 const level = ref(0);
 const got = ref(0);
 const words = ref("");
@@ -29,6 +31,8 @@ const command = computed<Command | null>(() => (words.value.trim() ? readCommand
 let turn: ReturnType<Ear["listen"]> | null = null;
 let going: ReturnType<typeof setTimeout> | undefined;
 let gone = false;
+/** The screen it named is open: the sentence may finish there. */
+let answered = false;
 
 const fail = (e: unknown) => { note.value = e instanceof Error ? e.message : String(e); };
 const look = async () => { status.value = await props.ear.status().catch(() => null); };
@@ -37,11 +41,17 @@ onMounted(async () => {
   await look();
   if (has(lang.value) && !gone) void listen();
 });
-onBeforeUnmount(() => { gone = true; clearTimeout(going); turn?.cancel(); });
+onBeforeUnmount(() => { gone = true; clearTimeout(going); turn?.cancel(); if (!answered) speak(""); });
 
 function choose(l: Spoken) {
   lang.value = l;
   try { window.localStorage?.setItem(KEY, l); } catch { /* it is asked again next time */ }
+}
+
+function setAloud(on: boolean) {
+  aloud.value = on;
+  if (!on) speak("");
+  try { if (on) window.localStorage?.removeItem(QUIET); else window.localStorage?.setItem(QUIET, "1"); } catch { /* as above */ }
 }
 
 async function fetchIt() {
@@ -65,6 +75,7 @@ async function remove() {
 
 async function listen() {
   clearTimeout(going);
+  speak(""); // it must not hear itself
   note.value = words.value = "";
   level.value = 0;
   step.value = "listening";
@@ -82,6 +93,7 @@ async function listen() {
   turn = null;
   step.value = words.value ? "heard" : "ready";
   const next = command.value;
+  if (aloud.value && words.value) speak(next ? saying(next) : "I didn't get that.");
   if (next && !["ask", "help", "yours"].includes(next.do)) going = setTimeout(() => go(next), 1_400);
 }
 function tap() {
@@ -91,6 +103,7 @@ function tap() {
 const clearGoing = () => clearTimeout(going);
 function go(c: Command) {
   clearTimeout(going);
+  answered = true;
   emit("close");
   app.follow(c);
 }
@@ -114,6 +127,7 @@ function go(c: Command) {
       <button v-else class="om-btn" type="button" @click="has(lang) ? ((settings = false), listen()) : fetchIt()">
         <Mic v-if="has(lang)" :size="18" /><Download v-else :size="18" />{{ has(lang) ? "Talk" : `Download ${chosen.mb} MB` }}
       </button>
+      <label v-if="canSpeak() && step !== 'getting'" class="om-row between mt-16"><span>Say answers aloud<br /><span class="om-small om-muted">In your phone's own voice. Not when it is on silent.</span></span><input type="checkbox" role="switch" class="om-switch" :checked="aloud" @change="setAloud(($event.target as HTMLInputElement).checked)" /></label>
       <button v-if="settings && (status.english || status.hindi)" class="om-btn ghost mt-8" type="button" @click="remove"><Trash2 :size="18" />Take voice off this phone</button>
     </template>
 

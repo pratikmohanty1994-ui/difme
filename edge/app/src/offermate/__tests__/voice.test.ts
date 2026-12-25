@@ -135,6 +135,24 @@ describe("talking to the app", () => {
     expect(body().textContent).toContain("₹75,000");
   });
 
+  it("answers aloud when the phone can, unless told not to, and never into its own microphone", async () => {
+    const said: string[] = [], shell = window as unknown as { OfferMateShell?: unknown };
+    shell.OfferMateShell = { insets: () => "", takeShared: () => "", speak: (s: string) => said.push(s) };
+    try {
+      await start(hears("approve it"));
+      await click("Speak to OfferMate");
+      expect(said).toEqual(["", expect.stringContaining("needs your finger")]);
+      await click("Language and download");
+      const aloud = body().querySelector<HTMLInputElement>("input[role=switch]")!;
+      expect(aloud.checked).toBe(true);
+      aloud.click();
+      await flushPromises();
+      said.length = 0;
+      await click("Talk", true);
+      expect(said).toEqual([""]);
+    } finally { delete shell.OfferMateShell; }
+  });
+
   it("says no to approving by voice", async () => {
     await start(hears("approve it"));
     await click("Speak to OfferMate");

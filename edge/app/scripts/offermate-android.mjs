@@ -26,6 +26,7 @@ const pkg = /^package ([\w.]+)$/m.exec(readFileSync(`${main}java/${activity[0]}`
 const otpHosts = (process.env.DIFME_OFFERMATE_OTP_HOSTS ?? "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean);
 for (const h of otpHosts) if (!/^([a-z0-9-]+\.)+[a-z]{2,}$/.test(h)) throw new Error(`DIFME_OFFERMATE_OTP_HOSTS: not a host name: ${h}`);
 writeFileSync(`${main}java/${activity[0]}`, readFileSync(`${own}MainActivity.kt`, "utf8").replace("__PACKAGE__", pkg).replace("__OTP_HOSTS__", otpHosts.join(",")));
+writeFileSync(`${main}java/${activity[0].replace("MainActivity.kt", "Speaker.kt")}`, readFileSync(`${own}Speaker.kt`, "utf8").replace("__PACKAGE__", pkg));
 
 mkdirSync(`${main}assets`, { recursive: true });
 for (const js of ["reader.js", "otp.js"]) copyFileSync(`${own}${js}`, `${main}assets/${js}`);
@@ -42,6 +43,7 @@ edit(`${main}AndroidManifest.xml`, [
   ["    <application\n", `    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <queries><intent><action android:name="android.intent.action.TTS_SERVICE" /></intent></queries>
     <application\n`],
   ["<application\n", '<application\n        android:allowBackup="false"\n        android:fullBackupContent="false"\n'],
   ['            android:launchMode="singleTask"\n', '            android:launchMode="singleTask"\n            android:screenOrientation="portrait"\n            android:windowSoftInputMode="adjustResize"\n'],

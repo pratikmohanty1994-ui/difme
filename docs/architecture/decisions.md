@@ -4157,8 +4157,13 @@ beyond the OSI ones is needed.
 7. The microphone is asked for the first time the person taps it, and only OfferMate's own page gets it: a store's or bank's page
    opened in the app is refused.
 
-**Open.** The app doesn't speak back: the good open voices we found bring in a GPL library. Tested so far on clear synthetic
-speech; real voices, street noise and slower phones are still to be measured. iPhone builds don't have it yet.
+8. **It answers aloud (2026-12-25),** in the voice the phone already has, since the good open voices we found bring in a GPL
+   library. Only a voice that is installed and needs no network is used, so the answer stays on the phone; an Indian English one
+   when there is one. It says the line that is on the screen, to somebody who spoke, never into its own microphone, and not on
+   silent or over a screen reader. The person can turn it off.
+
+**Open.** The answers haven't been heard on a phone yet. Listening is tested so far on clear synthetic speech; real voices, street
+noise and slower phones are still to be measured. iPhone builds don't have either yet.
 
 **Android wake-up (2026-12-25).** The window library's Android event loop (tao 0.35) loses a wake-up that arrives together
 with a phone event, so the answer to "can this phone listen?" could wait for the next native call and the microphone stayed

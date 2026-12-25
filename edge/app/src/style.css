@@ -37,7 +37,7 @@ button { font: inherit; border-radius: 10px; border: 1px solid var(--line); back
 button.primary { background: var(--brand); color: var(--brand-ink); border-color: var(--brand); font-weight: 600; width: 100%; margin-top: 14px; }
 button.danger { background: var(--danger); color: #fff; border-color: var(--danger); font-weight: 600; width: 100%; margin-top: 14px; }
 button:disabled { opacity: .55; cursor: default; }
-button.link { border: 0; background: none; color: var(--brand); padding: 6px 0; }
+button.link { border: 0; background: none; color: var(--brand); padding: 6px 0; white-space: nowrap; }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chips button { font-size: .85rem; padding: 7px 11px; border-radius: 999px; }
 ul.plain { list-style: none; padding: 0; margin: 0; }

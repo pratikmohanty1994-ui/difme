@@ -23,6 +23,8 @@ interface NativeShell {
   buyAt(url: string, name: string, hosts: string, order: string): void;
   /** The page is dark at the top. Not on iPhone yet. */
   darkPage?(dark: boolean): void;
+  /** Says it in the phone's own voice, or stops with "". Not on iPhone yet. */
+  speak?(words: string): void;
   /** Text another app shared with this one, once. */
   takeShared(): string;
   /** "top,bottom" in CSS pixels; empty where the page's own env(safe-area-inset-*) say it (iPhone). */
@@ -60,6 +62,10 @@ export const canOpenInside = (): boolean => !!w.OfferMateShell;
 export function openInside(url: string, name: string, hosts: string[]): void {
   w.OfferMateShell?.openStore(url, name, hosts.join(","));
 }
+
+export const canSpeak = (): boolean => !!w.OfferMateShell?.speak;
+/** The phone decides whether it may: not on silent, and not over a screen reader. */
+export const speak = (words: string): void => w.OfferMateShell?.speak?.(words);
 
 export const darkPage = (dark: boolean): void => w.OfferMateShell?.darkPage?.(dark);
 
