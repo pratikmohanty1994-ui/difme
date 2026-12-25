@@ -258,7 +258,7 @@ func (p *PSP) ChangeOptions(id string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return p.call("POST", "/vts/provisionedTokens/"+c.TokenID+"/attestation/options", map[string]any{"type": "AUTHENTICATE", "reasonCode": "PAYMENT", "clientReferenceId": ch.ID})
+	return p.call(c.net, "POST", "/vts/provisionedTokens/"+c.TokenID+"/attestation/options", map[string]any{"type": "AUTHENTICATE", "reasonCode": "PAYMENT", "clientReferenceId": ch.ID})
 }
 
 // ConfirmChange applies a settings change once the network verified the cardholder's passkey assertion.
@@ -273,7 +273,7 @@ func (p *PSP) ConfirmChange(id string, assertion json.RawMessage) (map[string]an
 	if err != nil {
 		return nil, err
 	}
-	out, err := p.call("POST", "/vts/provisionedTokens/"+c.TokenID+"/attestation/result", map[string]any{"clientReferenceId": ch.ID, "fidoBlob": assertion})
+	out, err := p.call(c.net, "POST", "/vts/provisionedTokens/"+c.TokenID+"/attestation/result", map[string]any{"clientReferenceId": ch.ID, "fidoBlob": assertion})
 	if err != nil {
 		return nil, err
 	}
@@ -532,16 +532,4 @@ func (p *PSP) change(id string) (change, bool) {
 		return change{}, false
 	}
 	return *ch, true
-}
-
-// SetRegistryStatus pauses, resumes or revokes an agent in the network's agent registry (the PSP registered it there):
-// merchants then refuse its signed requests and the network its credentials, for every cardholder.
-func (p *PSP) SetRegistryStatus(agentID, status, reason string) (map[string]any, error) {
-	p.mu.Lock()
-	_, ok := p.agents[agentID]
-	p.mu.Unlock()
-	if !ok {
-		return nil, ErrNotFound
-	}
-	return p.call("PUT", "/vars/v1/agents/"+agentID+"/status", map[string]any{"status": status, "reason": reason})
 }

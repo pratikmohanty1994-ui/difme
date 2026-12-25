@@ -1,0 +1,2 @@
+resources: [entity.yaml, card-network-b.yaml]
+namespace: card-network-b

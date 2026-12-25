@@ -20,6 +20,8 @@ spec:
           command: [/usr/local/bin/iso-adapter]
           env:
             - { name: NETWORK_ADDR, value: "scheme-sim.card-network.svc:8583" }
+            # the second, simulated network (ADR-018): its cards, its agents' tokens and its merchants' tokens go there
+            - { name: OTHER_NETWORKS, value: "network-b=scheme-sim.card-network-b.svc:8583=935690,935698,935699" }
             # Acquirer for the PSP simulator (/dummy-connector): Hyperswitch's connector account sends this api-key.
             - { name: ACQUIRER_API_KEY, valueFrom: { secretKeyRef: { name: iso-adapter, key: acquirer-api-key } } }
             # terminals (ADR-026): DUKPT PIN and P2PE in the acquirer's own module; its zone PIN key from the network's
@@ -27,7 +29,7 @@ spec:
             - { name: NETWORK_HSM_URL, value: "http://hsm-network.card-network.svc:8700" }   # zone master key once, RSA-OAEP
             - { name: KEY_CHANGE_MINUTES, value: "60" }   # dynamic key exchange: a new zone PIN key under the ZMK (0800/161)
           ports: [{ name: http, containerPort: 8080 }]
-          readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 15 }   # an ISO echo test to the network
+          readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 15 }   # an ISO echo test: ready while any network answers
           securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
           resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { memory: 64Mi } }
 ---

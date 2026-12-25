@@ -49,6 +49,9 @@ func (i *Issuer) Perso(ctx context.Context, ids []string) (string, error) {
 		if c.Status != "ACTIVE" {
 			return "", fmt.Errorf("%w: card %s is %s", ErrInvalid, id, c.Status)
 		}
+		if !plastic(c.Network) {
+			return "", fmt.Errorf("%w: card %s is digital only: network %s has no chip profile", ErrInvalid, id, c.Network)
+		}
 		cards = append(cards, c.PAN+":00:"+c.Expiry)
 	}
 	f, err := i.hsm.PersoBatch(ctx, i.BIN, cards, *i.PersoIssuerCert)

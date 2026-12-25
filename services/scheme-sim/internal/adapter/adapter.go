@@ -354,8 +354,19 @@ func (c *Client) Echo() error {
 	return nil
 }
 
+// Apply turns a terminal's encrypted data into the form the network takes (Terminal).
+func (c *Client) Apply(ctx context.Context, a *AuthRequest) error { return c.Terminal.Apply(ctx, a) }
+
+// Link is a way to the card networks: one of them (Client) or several (Router).
+type Link interface {
+	Apply(context.Context, *AuthRequest) error
+	Authorise(AuthRequest) (AuthResult, error)
+	Reverse(rrn string, amountMinor int64) (AuthResult, error)
+	Echo() error
+}
+
 // HTTP is the adapter's JSON API: POST /v1/authorize, POST /v1/reverse, GET /healthz (echo test to the network).
-func HTTP(c *Client) http.Handler {
+func HTTP(c Link) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		if err := c.Echo(); err != nil {
@@ -370,7 +381,7 @@ func HTTP(c *Client) http.Handler {
 			writeJSON(w, 400, map[string]string{"error": "pan (or encryptedTrack2) and a positive amountMinor are required"})
 			return
 		}
-		if err := c.Terminal.Apply(r.Context(), &a); err != nil {
+		if err := c.Apply(r.Context(), &a); err != nil {
 			code := 502
 			if errors.Is(err, ErrTerminal) {
 				code = 400

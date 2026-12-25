@@ -231,10 +231,14 @@ func TestStandInAttempts(t *testing.T) {
 		checkAttempts(t, n, ares, "4222220000000001")
 	})
 	t.Run("security module down", func(t *testing.T) {
-		d := ds.New(ds.Config{HSM: brokenHSM{}})
+		d := ds.New(ds.Config{HSM: brokenHSM{}, NotOurs: []string{"935690"}})
 		res, _, err := d.AReq(context.Background(), n.areq("6011000000000004", "1000"))
 		if err != nil || res["transStatus"] != "U" || res["authenticationValue"] != nil {
 			t.Fatalf("%v %v", err, res)
+		}
+		// another network's card: no answer in its name, whatever the security module could sign
+		if res, _, err = d.AReq(context.Background(), n.areq("9356900000000002", "1000")); err != nil || res["transStatus"] != "U" || res["transStatusReason"] != "08" {
+			t.Fatalf("another network's card: %v %v", err, res)
 		}
 	})
 }

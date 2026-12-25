@@ -345,6 +345,17 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
       --shop-agent "kubectl -n agent-psp exec deploy/agent-psp -- /usr/local/bin/shop-agent -scheme http://scheme-sim.card-network.svc:8080 -psp http://127.0.0.1:8080 -shop http://shop.merchant.svc:8080" \
       --shop-browser http://shop.difme.local:18312 --scheme-api http://127.0.0.1:18288 \
       --partner-agent http://127.0.0.1:18303 --partner-app-token "$patok" --exchange http://127.0.0.1:18389 2>&1 | cut -c1-400
+    # ADR-018: the same agent and cardholder with a card on the second, simulated network
+    if kubectl -n card-network-b get deploy scheme-sim >/dev/null 2>&1; then
+      kubectl -n card-network port-forward svc/scheme-sim 18583:8583 >/dev/null 2>&1 & isoa=$!
+      kubectl -n card-network-b port-forward svc/scheme-sim 18289:8080 18584:8583 >/dev/null 2>&1 & netb=$!
+      sleep 3
+      timeout 300 python3 ci/second-network-check.py --card-issuer http://127.0.0.1:18322 --psp http://agent-psp.difme.local:18300 --api http://127.0.0.1:18300 --admin "$adm" \
+        --host agent-psp.difme.local=127.0.0.1 --hyperswitch http://127.0.0.1:18302 --hs-admin "$hsadm" --network-a http://127.0.0.1:18288 --iso-a 127.0.0.1:18583 \
+        --network-b http://127.0.0.1:18289 --iso-b 127.0.0.1:18584 2>&1 | cut -c1-400
+      [ "${PIPESTATUS[0]}" = 0 ] || rc=1
+      kill $isoa $netb 2>/dev/null
+    fi
     # ADR-043: the shop page's tools for a browser's agent (localhost: browsers offer them on secure pages only)
     timeout 90 node ci/browser/shop-tools.mjs http://localhost:18312 2>&1 | cut -c1-300
     kubectl -n agent-psp logs deploy/agent-psp --tail=40 2>/dev/null | grep -E "agent-psp:" | tail -8 | sed 's/^/    /' | cut -c1-240

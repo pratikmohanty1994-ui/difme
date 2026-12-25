@@ -1,6 +1,7 @@
 // iso-adapter: JSON over HTTP (:8080) in, ISO 8583 to the card network (NETWORK_ADDR, default the scheme simulator) out.
 // It also serves the acquirer for the PSP simulator under /dummy-connector (Hyperswitch's test-processor contract);
 // ACQUIRER_API_KEY, when set, is the connector key Hyperswitch must send (Authorization header).
+// OTHER_NETWORKS ("name=host:port=prefix,prefix;…"): further card networks, each with the card and token ranges that go there.
 package main
 
 import (
@@ -62,9 +63,17 @@ func main() {
 			}()
 		}
 	}
+	others, err := adapter.ParseRoutes(os.Getenv("OTHER_NETWORKS"), func(a string) *adapter.Client { return adapter.NewClient(a, 15*time.Second) })
+	if err != nil {
+		log.Fatalf("OTHER_NETWORKS: %v", err)
+	}
+	for _, o := range others {
+		log.Printf("iso-adapter: %s takes %v", o.Name, o.Prefixes)
+	}
+	net := &adapter.Router{Default: c, Others: others}
 	mux := http.NewServeMux()
-	mux.Handle("/dummy-connector/", acquirer.New(c, os.Getenv("ACQUIRER_API_KEY")).Handler("/dummy-connector"))
-	mux.Handle("/", adapter.HTTP(c))
+	mux.Handle("/dummy-connector/", acquirer.New(net, os.Getenv("ACQUIRER_API_KEY")).Handler("/dummy-connector"))
+	mux.Handle("/", adapter.HTTP(net))
 	// ReadTimeout: a client that stalls its body fails instead of holding a handler (cluster runs 36-38: Hyperswitch's
 	// connector calls timed out at 30 s while direct calls answered in milliseconds).
 	srv := &http.Server{Addr: listen, Handler: logRequests(mux), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,

@@ -465,6 +465,26 @@ partner's own agent that took the order and didn't answer) nobody else may buy: 
 and the same call later finds the first attempt, because a purchase has one payment id per order and partner. A partner's own
 agent outside DIFME gets two minutes from the first sending, always under the same `Idempotency-Key`; after that its order
 counts as declined, and the agent must cancel whatever it could not confirm in time.
+- **Amendment (built 2026-12-25): the second card network.** The product scope asks for agents' credentials on two card
+  networks; only one was simulated, so nothing had ever been routed, refused or failed over between two. "DIFME Test
+  Network B" is a second instance of the same simulator (`deploy/platform/card-network-b`), an entity of its own under
+  ADR-031. **It is simulated and is no real network's behaviour**: its name, its ranges (from ISO/IEC 7812's range for
+  national use, which no international network issues from) and the range that marks an agent's token are DIFME's own.
+  - **Routing:** the acquirer's ISO adapter picks the network by the card's or token's range (`OTHER_NETWORKS`), and sends
+    captures, voids and refunds to the network that authorised. It stays ready while any network answers.
+  - **Agents' credentials:** the agent PSP enrols a card at its own network, and takes that network's passkey, mandate and
+    credential. An agent is registered at every network; one that is away gets its registration or suspension before that
+    agent's next mandate or credential there. Events are accepted only when signed by the network the mandate belongs to.
+  - **Refusals:** a credential of one network presented at the other answers 14; the first network's directory server gives
+    no authentication for the other's cards.
+  - **Issuing:** card-issuer issues on it (`"network": "b"`) digital-only cards: no chip, no PIN, nothing for the card
+    bureau. So no zone key is exchanged, and the issuer's CVV2 key never leaves the issuer. Its own security module
+    (`hsm-network-b`, emulated TEE) holds two keys: one for token cryptograms, one that signs credentials and events.
+  - **Failover** is a choice of card, not of network: a card belongs to one network, so when that one cannot reach the bank
+    the payment is declined (91) and the agent pays under the mandate for the holder's other card.
+  - Not on it: 3-D Secure, token provisioning for Hyperswitch, chip cards. Check: `ci/second-network-check.py`.
+  - Found on the way and fixed: a hold paid with a token on one of the simulator's own test cards kept its amount after it was
+    captured in part or voided, and the simulator's issuer outage switch did nothing for cards of an issuer host.
 
 ## ADR-019 — Temporal persists on the shared platform Postgres (owner-approved 2026-11-18)
 - **Why:** Temporal's visibility schema creates multi-column GIN indexes. YugabyteDB's `ybgin` doesn't support them (found live), and Temporal doesn't officially support YugabyteDB.

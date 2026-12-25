@@ -1,6 +1,7 @@
 package agentpsp
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -42,6 +43,24 @@ func (p *PSP) eventsURL() string {
 	return p.publicBase() + "/network/events"
 }
 
+// eventNetwork is the network whose signature an event needs: that of the card behind the instruction it is about, so
+// one network can't report on another's. Read before the signature is checked, and only to choose the certificate.
+func (p *PSP) eventNetwork(jws string) *link {
+	var e NetworkEvent
+	if parts := strings.Split(jws, "."); len(parts) == 3 {
+		b, _ := base64.RawURLEncoding.DecodeString(parts[1])
+		_ = json.Unmarshal(b, &e)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, m := range p.mand {
+		if c := p.cards[m.CardRef]; c != nil && e.InstructionID != "" && m.InstructionID == e.InstructionID {
+			return c.net
+		}
+	}
+	return p.nets[0]
+}
+
 // ReceiveEvent takes one pushed body ({"signedEvent": JWS} or, only when unsigned credentials are allowed,
 // {"event": …}). A repeat is accepted and ignored.
 func (p *PSP) ReceiveEvent(body []byte) (*NetworkEvent, error) {
@@ -55,7 +74,7 @@ func (p *PSP) ReceiveEvent(body []byte) (*NetworkEvent, error) {
 	raw := []byte(in.Event)
 	switch {
 	case in.SignedEvent != "":
-		pl, err := p.verifyNetwork(in.SignedEvent)
+		pl, err := p.verifyNetwork(p.eventNetwork(in.SignedEvent), in.SignedEvent)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %v", ErrForbidden, err)
 		}

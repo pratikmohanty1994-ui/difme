@@ -108,7 +108,7 @@ func (n *Network) extend(req *iso8583.Message) *Txn {
 			default:
 				code = c
 			}
-		} else if c, ok := n.cards[t.pan]; ok && c.Status != "ACTIVE" {
+		} else if c, ok := n.cards[t.card]; ok && c.Status != "ACTIVE" {
 			code = DoNotHonour
 		}
 	}
@@ -146,7 +146,7 @@ func (n *Network) complete(req *iso8583.Message) *Txn {
 		cancel()
 	}
 	if code == "" {
-		if c, ok := n.cards[t.pan]; ok && amount < t.AmountMinor { // the simulator's own cards: release the rest
+		if c, ok := n.cards[t.card]; ok && amount < t.AmountMinor { // the simulator's own cards: release the rest
 			c.OutstandingMinor -= t.AmountMinor - amount
 		}
 		t.Completed, t.AmountMinor = true, amount

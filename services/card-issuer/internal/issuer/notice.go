@@ -98,7 +98,7 @@ func (i *Issuer) sendNotice(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if err := i.Notify(ctx, notice(c, held, i.MoveTokens != nil)); err != nil {
+	if err := i.Notify(ctx, notice(c, held, i.mover(c.Network) != nil)); err != nil {
 		return err
 	}
 	i.mu.Lock()

@@ -251,6 +251,7 @@ spec:
             - { name: CARD_PERSO_EMV_CA, value: "true" }
             - { name: NETWORK_HSM_URL, value: "http://hsm-network.card-network.svc:8700" }   # the scheme's EMV CA certifies the issuer key there (ADR-031)
             - { name: NETWORK_ISSUERS_URL, value: "http://scheme-sim.card-network.svc:8093" }   # a replaced card's tokens move to the new one
+            - { name: OTHER_NETWORKS, value: "b=935690=http://scheme-sim.card-network-b.svc:8093" }   # the second, simulated network (ADR-018)
             # cardholders are told about a renewed or replaced card where the ACS reaches them: push topic, mail, SMS gateway
             - { name: NTFY_URL, value: "http://ntfy.rails.svc:8080" }
             - { name: CARD_SMTP_ADDR, value: "mailpit.rails.svc:1025" }
@@ -284,7 +285,9 @@ spec:
   action: ALLOW
   rules:
     - from: [{ source: { principals: ["difme.local/ns/card-network/sa/scheme-sim"] } }]
-    # key exchange (/v1/keys/*, ADR-031) is the network's only
+    - from: [{ source: { principals: ["difme.local/ns/card-network-b/sa/scheme-sim"] } }]
+      to: [{ operation: { methods: ["POST"], paths: ["/v1/authorisations", "/v1/authorisations/*"] } }]
+    # key exchange (/v1/keys/*, ADR-031) is the first network's only
     - from: [{ source: { principals: ["difme.local/ns/rails/sa/acs"] } }]
       to: [{ operation: { notPaths: ["/v1/keys/*"] } }]
     - from: [{ source: { namespaces: ["core-platform"] } }]
@@ -309,7 +312,7 @@ spec:
 ---
 # ADR-031 rule 4 for what is left in rails (the issuer bank: card-issuer, ACS, its security modules, Fineract, PH-EE,
 # ntfy): only the namespaces that call into it may open connections, as for every entity namespace
-# (deploy/platform/card-network/card-network/entity.yaml). Callers: agent-psp (ntfy), card-network (card-issuer, ACS),
+# (deploy/platform/card-network/card-network/entity.yaml). Callers: agent-psp (ntfy), card-network (card-issuer, ACS), card-network-b (card-issuer),
 # core-platform (PH-EE channel, Fineract), merchant (issuer hsm), mojaloop (the DFSP
 # connector), open-finance (balances and transactions a customer shared with an agent, ADR-040), mf (mf-sim's A2A settlement through the PH-EE channel, ADR-035), ingress-system (the back-office card route).
 apiVersion: cilium.io/v2
@@ -321,4 +324,4 @@ spec:
     - fromEndpoints:
         - matchExpressions:
             - { key: "k8s:io.cilium.k8s.namespace.labels.difme/workload-type", operator: Exists }
-            - { key: "k8s:io.kubernetes.pod.namespace", operator: NotIn, values: [rails, agent-psp, card-network, core-platform, merchant, mf, mojaloop, ingress-system, open-finance, observability, istio-system] }
+            - { key: "k8s:io.kubernetes.pod.namespace", operator: NotIn, values: [rails, agent-psp, card-network, card-network-b, core-platform, merchant, mf, mojaloop, ingress-system, open-finance, observability, istio-system] }

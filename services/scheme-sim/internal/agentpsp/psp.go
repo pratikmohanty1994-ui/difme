@@ -14,7 +14,6 @@
 package agentpsp
 
 import (
-	"bytes"
 	"crypto"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -26,7 +25,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"strconv"
@@ -40,14 +38,16 @@ import (
 
 // Config for the PSP.
 type Config struct {
-	SchemeURL  string // the network's VIC/VTS API (scheme simulator)
-	SchemeKey  string // its API key, if set
-	TRID       string // the PSP's token requestor id
-	AppID      string // the PSP's application profile at the network (externalAppId; default difme-agent-psp)
-	PublicURL  string // where cardholders open the consent pages (e.g. https://agent-psp.difme.local)
-	AdminToken string // registers agents (POST /v1/agents); not a key
-	Keys       KeyModule
-	Now        func() time.Time
+	SchemeURL string // the network's VIC/VTS API (scheme simulator)
+	SchemeKey string // its API key, if set
+	// OtherNetworks are card networks besides SchemeURL's, each for the cards of its ranges.
+	OtherNetworks []Network
+	TRID          string // the PSP's token requestor id
+	AppID         string // the PSP's application profile at the network (externalAppId; default difme-agent-psp)
+	PublicURL     string // where cardholders open the consent pages (e.g. https://agent-psp.difme.local)
+	AdminToken    string // registers agents (POST /v1/agents); not a key
+	Keys          KeyModule
+	Now           func() time.Time
 	// AllowUnsignedCredentials accepts credentials the network didn't sign (a network without a security module):
 	// local development only, never on the cluster.
 	AllowUnsignedCredentials bool
@@ -66,6 +66,7 @@ type Card struct {
 	Ref, CardholderID, TokenID, Last4 string
 	BIN, Network                      string // the first six digits and the network: shown with the last four, never the number
 	Passkey                           bool
+	net                               *link  // the network it was enrolled at: its token, mandates and credentials live there
 	pendingOTP                        string // device-binding step-up identifier, when the OTP is still to come
 }
 
@@ -122,6 +123,8 @@ type Credential struct {
 type agent struct {
 	ID, Name string
 	Key      ed25519.PublicKey // the agent's own, if it registered one: its requests are signed with it and its mandates name it
+	// registry is its status at the networks once somebody changed it ("": as registered), and why
+	registry, reason string
 }
 
 // PSP is the agent PSP.
@@ -138,7 +141,7 @@ type PSP struct {
 	ctl         map[string]*Controls      // cardholder -> owner controls
 	approvals   map[string]*approval      // purchase approvals
 	changes     map[string]*change        // settings changes waiting for the passkey
-	reg         bool                      // registered with the network (agent key, encryption key)
+	nets        []*link                   // the card networks, the default one first
 	events      map[string][]NetworkEvent // mandate id -> the network's commerce events
 	seen        map[string]bool           // event ids taken
 	debits      map[string]*Debit         // pre-notified debits (RBI rules)
@@ -174,6 +177,7 @@ func New(cfg Config) *PSP {
 		creds: map[string]*Credential{}, refs: map[string]*reference{}, agents: map[string]*agent{}, keys: map[string]string{}, ctl: map[string]*Controls{},
 		approvals: map[string]*approval{}, changes: map[string]*change{}, events: map[string][]NetworkEvent{}, seen: map[string]bool{}, debits: map[string]*Debit{}, enrolments: map[string]*Enrolment{},
 		devices: map[string]Device{}, auths: map[string]passkeyAuth{}, buying: map[string]*sync.Mutex{}}
+	p.nets = links(cfg)
 	p.signed.Now, p.signed.Keys = cfg.Now, p.agentKey
 	return p
 }
@@ -196,74 +200,6 @@ func (e *netError) Error() string {
 	return fmt.Sprintf("network HTTP %d %s: %s", e.HTTP, e.Reason, e.Msg)
 }
 func (e *netError) Unwrap() error { return ErrNetwork }
-
-func (p *PSP) call(method, path string, body any) (map[string]any, error) {
-	var rd io.Reader
-	if body != nil {
-		b, _ := json.Marshal(body)
-		rd = bytes.NewReader(b)
-	}
-	req, _ := http.NewRequest(method, strings.TrimSuffix(p.cfg.SchemeURL, "/")+path, rd)
-	req.Header.Set("Content-Type", "application/json")
-	if p.cfg.SchemeKey != "" {
-		req.Header.Set("x-api-key", p.cfg.SchemeKey)
-	}
-	r, err := p.http.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer r.Body.Close()
-	var out map[string]any
-	_ = json.NewDecoder(r.Body).Decode(&out)
-	if r.StatusCode != 200 {
-		e := &netError{HTTP: r.StatusCode}
-		if d, ok := out["errorDetail"].([]any); ok && len(d) > 0 {
-			if m, ok := d[0].(map[string]any); ok {
-				e.Reason, _ = m["reason"].(string)
-				e.Msg, _ = m["message"].(string)
-			}
-		}
-		if e.Msg == "" {
-			e.Msg = fmt.Sprint(out)
-		}
-		return out, e
-	}
-	return out, nil
-}
-
-// register files the PSP's signing key in the network's agent registry (one key, agentId per agent) and its
-// encryption key for credentials, and where its commerce events go. Idempotent; done on first use.
-func (p *PSP) register() error {
-	p.mu.Lock()
-	done := p.reg
-	p.mu.Unlock()
-	if done {
-		return nil
-	}
-	enc, err := p.cfg.Keys.EncryptionKey()
-	if err != nil {
-		return err
-	}
-	if _, err := p.call("POST", "/vars/v1/requestors/"+p.cfg.TRID+"/encryption-keys", map[string]any{"keyId": "agent-psp-mle", "publicKey": enc}); err != nil {
-		return err
-	}
-	if _, err := p.call("PUT", "/vars/v1/requestors/"+p.cfg.TRID+"/event-endpoint", map[string]any{"url": p.eventsURL()}); err != nil {
-		return err
-	}
-	p.mu.Lock()
-	p.reg = true
-	p.mu.Unlock()
-	return nil
-}
-
-func (p *PSP) registerAgentKey(agentID string) error {
-	pk, err := signingPublicKey(p.cfg.Keys)
-	if err != nil {
-		return err
-	}
-	_, err = p.call("POST", "/vars/v1/agents", map[string]any{"agentId": agentID, "keyId": signKey, "alg": "ES256", "publicKey": pk})
-	return err
-}
 
 // client is the VIC client block: the PSP as token requestor, the agent, and the PSP's signature for the agent.
 func (p *PSP) client(agentID, tag string) (map[string]any, error) {
@@ -294,29 +230,30 @@ func (p *PSP) EnrollCard(cardholderID, pan, expMonth, expYear string) (*Card, er
 	if cardholderID == "" || len(pan) < 12 || len(expMonth) != 2 || len(expYear) != 4 {
 		return nil, fmt.Errorf("%w: cardholderId, pan, expMonth (MM) and expYear (YYYY)", ErrInvalidInput)
 	}
-	if err := p.register(); err != nil {
+	net := p.netFor(pan)
+	if err := p.register(net); err != nil {
 		return nil, err
 	}
-	pt, err := p.call("POST", "/vts/provisionedTokens", map[string]any{"clientAppID": p.cfg.TRID, "consumerId": cardholderID,
+	pt, err := p.call(net, "POST", "/vts/provisionedTokens", map[string]any{"clientAppID": p.cfg.TRID, "consumerId": cardholderID,
 		"encryptedPaymentInstrument": map[string]any{"accountNumber": pan, "expirationDate": map[string]string{"month": expMonth, "year": expYear}}})
 	if err != nil {
 		return nil, err
 	}
-	c := &Card{Ref: newID("card_"), CardholderID: cardholderID, Last4: pan[len(pan)-4:], BIN: pan[:6], Network: networkOf(pan)}
+	c := &Card{Ref: newID("card_"), CardholderID: cardholderID, Last4: pan[len(pan)-4:], BIN: pan[:6], Network: p.networkName(pan), net: net}
 	c.TokenID, _ = pt["vProvisionedTokenID"].(string)
-	db, err := p.call("POST", "/vts/provisionedTokens/"+c.TokenID+"/deviceBinding", map[string]any{"intent": "FIDO", "clientReferenceId": c.Ref})
+	db, err := p.call(c.net, "POST", "/vts/provisionedTokens/"+c.TokenID+"/deviceBinding", map[string]any{"intent": "FIDO", "clientReferenceId": c.Ref})
 	if err != nil {
 		return nil, err
 	}
 	if db["status"] == "CHALLENGE" {
 		ident, _ := db["stepUpRequest"].([]any)[0].(map[string]any)["identifier"].(string)
-		sent, err := p.call("PUT", "/vts/provisionedTokens/"+c.TokenID+"/stepUpOptions/method", map[string]any{"identifier": ident})
+		sent, err := p.call(c.net, "PUT", "/vts/provisionedTokens/"+c.TokenID+"/stepUpOptions/method", map[string]any{"identifier": ident})
 		if err != nil {
 			return nil, err
 		}
 		if otp, _ := sent["simOtpValue"].(string); otp != "" {
 			log.Printf("agent-psp: card ...%s: device-binding OTP echoed by the network (development) and used", c.Last4)
-			if _, err := p.call("POST", "/vts/provisionedTokens/"+c.TokenID+"/stepUpOptions/validateOTP", map[string]any{"otpValue": otp}); err != nil {
+			if _, err := p.call(c.net, "POST", "/vts/provisionedTokens/"+c.TokenID+"/stepUpOptions/validateOTP", map[string]any{"otpValue": otp}); err != nil {
 				return nil, err
 			}
 		} else {
@@ -344,7 +281,7 @@ func (p *PSP) SubmitOTP(ref, otp string) (*Card, error) {
 	if c.pendingOTP == "" {
 		return c, nil
 	}
-	if _, err := p.call("POST", "/vts/provisionedTokens/"+c.TokenID+"/stepUpOptions/validateOTP", map[string]any{"otpValue": otp}); err != nil {
+	if _, err := p.call(c.net, "POST", "/vts/provisionedTokens/"+c.TokenID+"/stepUpOptions/validateOTP", map[string]any{"otpValue": otp}); err != nil {
 		return nil, err
 	}
 	c.pendingOTP = ""
@@ -353,7 +290,7 @@ func (p *PSP) SubmitOTP(ref, otp string) (*Card, error) {
 
 func (p *PSP) vicEnroll(c *Card) error {
 	now := p.cfg.Now()
-	_, err := p.call("POST", "/vacp/v1/cards", map[string]any{"client": map[string]any{"externalClientId": p.cfg.TRID, "externalAppId": p.cfg.AppID}, "clientReferenceId": c.Ref,
+	_, err := p.call(c.net, "POST", "/vacp/v1/cards", map[string]any{"client": map[string]any{"externalClientId": p.cfg.TRID, "externalAppId": p.cfg.AppID}, "clientReferenceId": c.Ref,
 		"consumer": map[string]any{"consumerId": c.CardholderID, "countryCode": "IN", "languageCode": "en", // the PSP's own user name: no email or phone number leaves
 			"consumerIdentities": []any{map[string]any{"identityType": "USER_NAME", "identityValue": c.CardholderID, "identityProvider": "PARTNER"}}},
 		"appInstance":             p.appInstance(c.CardholderID),
@@ -378,7 +315,7 @@ func (p *PSP) PasskeyOptions(ref string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	o, err := p.call("POST", "/vts/provisionedTokens/"+c.TokenID+"/attestation/options", map[string]any{"type": "REGISTER", "reasonCode": "DEVICE_BINDING", "clientReferenceId": c.Ref})
+	o, err := p.call(c.net, "POST", "/vts/provisionedTokens/"+c.TokenID+"/attestation/options", map[string]any{"type": "REGISTER", "reasonCode": "DEVICE_BINDING", "clientReferenceId": c.Ref})
 	if err != nil {
 		return nil, err
 	}
@@ -391,7 +328,7 @@ func (p *PSP) PasskeyResult(ref string, credential json.RawMessage) error {
 	if err != nil {
 		return err
 	}
-	if _, err := p.call("POST", "/vts/provisionedTokens/"+c.TokenID+"/attestation/result", map[string]any{"clientReferenceId": c.Ref, "fidoBlob": credential}); err != nil {
+	if _, err := p.call(c.net, "POST", "/vts/provisionedTokens/"+c.TokenID+"/attestation/result", map[string]any{"clientReferenceId": c.Ref, "fidoBlob": credential}); err != nil {
 		return err
 	}
 	p.mu.Lock()
@@ -677,7 +614,7 @@ func (p *PSP) ApprovalOptions(id string) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	o, err := p.call("POST", "/vts/provisionedTokens/"+c.TokenID+"/attestation/options", map[string]any{"type": "AUTHENTICATE", "reasonCode": "PAYMENT", "clientReferenceId": m.ID})
+	o, err := p.call(c.net, "POST", "/vts/provisionedTokens/"+c.TokenID+"/attestation/options", map[string]any{"type": "AUTHENTICATE", "reasonCode": "PAYMENT", "clientReferenceId": m.ID})
 	if err != nil {
 		return nil, err
 	}
@@ -714,6 +651,9 @@ func (p *PSP) Approve(id string, assertion json.RawMessage) (*Mandate, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := p.syncAgent(c.net, m.AgentID); err != nil {
+		return nil, err
+	}
 	network := networkMandates(m.Merchants)
 	body := map[string]any{"client": cl, "clientReferenceId": m.ID, "appInstance": p.appInstance(m.CardholderID),
 		"consumerId": m.CardholderID, "tokenId": c.TokenID, "purchaseType": m.PurchaseType,
@@ -724,9 +664,9 @@ func (p *PSP) Approve(id string, assertion json.RawMessage) (*Mandate, error) {
 		"mandates": vicMandates(m, network, left)}
 	var out map[string]any
 	if m.InstructionID == "" {
-		out, err = p.call("POST", "/vacp/v1/instructions", body)
+		out, err = p.call(c.net, "POST", "/vacp/v1/instructions", body)
 	} else {
-		out, err = p.call("PUT", "/vacp/v1/instructions/"+m.InstructionID, body)
+		out, err = p.call(c.net, "PUT", "/vacp/v1/instructions/"+m.InstructionID, body)
 	}
 	if err != nil {
 		return nil, err
@@ -831,11 +771,15 @@ func (p *PSP) CancelMandate(agentID, id string) error {
 		return err
 	}
 	if m.InstructionID != "" {
+		c, err := p.card(m.CardRef)
+		if err != nil {
+			return err
+		}
 		cl, err := p.client(m.AgentID, "cancel-request")
 		if err != nil {
 			return err
 		}
-		if _, err := p.call("PUT", "/vacp/v2/instructions/"+m.InstructionID+"/cancel", map[string]any{"client": cl, "clientReferenceId": newID("cx_"),
+		if _, err := p.call(c.net, "PUT", "/vacp/v2/instructions/"+m.InstructionID+"/cancel", map[string]any{"client": cl, "clientReferenceId": newID("cx_"),
 			"appInstance": p.appInstance(m.CardholderID)}); err != nil {
 			return err
 		}
@@ -984,13 +928,16 @@ func (p *PSP) requestCredential(m *Mandate, q CredentialRequest) (*Credential, e
 	if err != nil {
 		return nil, err
 	}
+	if err := p.syncAgent(c.net, m.AgentID); err != nil {
+		return nil, err
+	}
 	ref := newID("tx_")
 	td := map[string]any{"mandateReferenceData": []any{map[string]string{"mandateId": netID}}, "merchantName": q.Merchant, "merchantId": q.MerchantID, "merchantUrl": q.MerchantURL, "transactionReferenceId": ref,
 		"transactionAmount": map[string]string{"transactionAmount": q.Amount, "transactionCurrencyCode": m.Currency}, "paymentOptions": map[string]any{"dynamicDataType": dt}}
 	if q.Machine {
 		td["agentTransactionType"] = "MACHINE"
 	}
-	out, err := p.call("POST", "/vacp/v2/instructions/"+m.InstructionID+"/credentials", map[string]any{"client": cl, "clientReferenceId": ref, "tokenId": c.TokenID, "transactionData": td})
+	out, err := p.call(c.net, "POST", "/vacp/v2/instructions/"+m.InstructionID+"/credentials", map[string]any{"client": cl, "clientReferenceId": ref, "tokenId": c.TokenID, "transactionData": td})
 	var ne *netError
 	if errors.As(err, &ne) && ne.Reason == "STEP_UP_REQUIRED" {
 		p.mu.Lock()
@@ -1002,7 +949,7 @@ func (p *PSP) requestCredential(m *Mandate, q CredentialRequest) (*Credential, e
 	if err != nil {
 		return nil, err
 	}
-	payload, err := p.open(out)
+	payload, err := p.open(c.net, out)
 	if err != nil {
 		return nil, err
 	}
@@ -1045,7 +992,7 @@ func last4(s string) string {
 
 // open turns the network's answer into the credential: the payload's card metadata, and its secured claims from a JWE to
 // the PSP (unwrapped in the security module) around a JWS by the network (checked against its published certificate).
-func (p *PSP) open(answer map[string]any) (map[string]any, error) {
+func (p *PSP) open(net *link, answer map[string]any) (map[string]any, error) {
 	out, _ := answer["payload"].(map[string]any)
 	var body []byte
 	signed := false
@@ -1074,7 +1021,7 @@ func (p *PSP) open(answer map[string]any) (map[string]any, error) {
 		}
 	} else {
 		var err error
-		if body, err = p.verifyNetwork(string(body)); err != nil {
+		if body, err = p.verifyNetwork(net, string(body)); err != nil {
 			return nil, err
 		}
 	}
@@ -1085,12 +1032,12 @@ func (p *PSP) open(answer map[string]any) (map[string]any, error) {
 	return m, nil
 }
 
-func (p *PSP) verifyNetwork(jws string) ([]byte, error) {
+func (p *PSP) verifyNetwork(net *link, jws string) ([]byte, error) {
 	parts := strings.Split(jws, ".")
 	if len(parts) != 3 {
 		return nil, errors.New("credential: not a compact JWS")
 	}
-	c, err := p.call("GET", "/vars/v1/signing-certificate", nil)
+	c, err := p.call(net, "GET", "/vars/v1/signing-certificate", nil)
 	if err != nil {
 		return nil, err
 	}
@@ -1181,11 +1128,15 @@ func (p *PSP) Confirm(agentID, credRef, status string) error {
 	if told == "APPROVED" && approved+1 >= m.MaxPurchases && open <= 1 { // the open one is this purchase
 		mandateStatus = "COMPLETED"
 	}
+	c, err := p.card(m.CardRef)
+	if err != nil {
+		return err
+	}
 	cl, err := p.client(m.AgentID, "confirmation-request")
 	if err != nil {
 		return err
 	}
-	if _, err := p.call("POST", "/vacp/v2/instructions/"+cr.InstructionID+"/confirmation", map[string]any{"client": cl, "clientReferenceId": newID("cf_"),
+	if _, err := p.call(c.net, "POST", "/vacp/v2/instructions/"+cr.InstructionID+"/confirmation", map[string]any{"client": cl, "clientReferenceId": newID("cf_"),
 		"confirmationData": []any{map[string]any{"transactionReferenceId": cr.TxnRef, "transactionStatus": told,
 			"transactionTimestamp": epoch(p.cfg.Now()), "mandateReferenceData": []any{map[string]string{"mandateId": cr.netMandate, "status": mandateStatus}},
 			"transactionAmount": map[string]string{"transactionAmount": fmt.Sprintf("%d.%02d", cr.AmountMinor/100, cr.AmountMinor%100), "transactionCurrencyCode": cr.Currency}}}}); err != nil {

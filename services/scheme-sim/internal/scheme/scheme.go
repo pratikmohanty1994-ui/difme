@@ -77,7 +77,8 @@ type Txn struct {
 	Extensions int       `json:"extensions,omitempty"`
 	Completed  bool      `json:"completed,omitempty"`
 
-	pan           string // full PAN, never serialised: reversals and refunds find the card by it, not by the mask
+	pan           string // the full number presented (a card's or its token's), never serialised
+	card          string // the card's number behind it: reversals, completions and refunds find the card by it, not by the mask
 	issuerAuth    string // the issuer host's authorisation id (cards held by card-issuer)
 	icc           string // the issuer's field 55 for the response (ARPC, issuer scripts)
 	refundedMinor int64  // purchases: total credited back so far
@@ -396,8 +397,10 @@ func (n *Network) authorise(req *iso8583.Message, mti string) *Txn {
 	if tokenErr == nil && wire.Get(req, 63) != "" {
 		reauthCode = n.reauthorises(t, req, mti, pan, amount)
 	}
+	t.card = pan
+	down := len(pan) >= 6 && n.down[pan[:6]]
 	c, ok := n.cards[pan]
-	if !ok && n.Issuer != nil && tokenErr == nil && reauthCode == "" && cavvErr == nil && stan != "" && pan != "" && aerr == nil && amount > 0 &&
+	if !ok && !down && n.Issuer != nil && tokenErr == nil && reauthCode == "" && cavvErr == nil && stan != "" && pan != "" && aerr == nil && amount > 0 &&
 		!(cavv != nil && n.atns[pan+"|"+strconv.FormatUint(uint64(cavv.ATN), 10)]) {
 		return n.viaIssuer(t, key, req, mti, pan, amount, cavv)
 	}
@@ -422,10 +425,10 @@ func (n *Network) authorise(req *iso8583.Message, mti string) *Txn {
 		t.ResponseCode = DoNotHonour // CAVV replayed: the authentication was already used
 	case amount <= 0:
 		t.ResponseCode = InvalidAmount
+	case down:
+		t.ResponseCode = IssuerDown
 	case !ok:
 		t.ResponseCode = InvalidCard
-	case n.down[pan[:6]]:
-		t.ResponseCode = IssuerDown
 	case c.Status == "BLOCKED":
 		t.ResponseCode = DoNotHonour
 	case c.Status == "RESTRICTED":
@@ -563,7 +566,7 @@ func (n *Network) refund(req *iso8583.Message, mti string) *Txn {
 		t.ResponseCode = InvalidAmount
 	default:
 		p.refundedMinor += amount
-		if c, ok := n.cards[pan]; ok {
+		if c, ok := n.cards[p.card]; ok {
 			c.OutstandingMinor -= amount
 			if c.OutstandingMinor < 0 {
 				c.OutstandingMinor = 0
@@ -608,7 +611,7 @@ func (n *Network) reverse(req *iso8583.Message) string {
 			return IssuerDown
 		}
 	}
-	if c, ok := n.cards[t.pan]; ok {
+	if c, ok := n.cards[t.card]; ok {
 		c.OutstandingMinor -= t.AmountMinor - t.refundedMinor // what a refund already credited isn't released twice
 		if c.OutstandingMinor < 0 {
 			c.OutstandingMinor = 0

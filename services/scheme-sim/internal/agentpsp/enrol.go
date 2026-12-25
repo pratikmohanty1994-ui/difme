@@ -96,7 +96,7 @@ func (p *PSP) EnrolmentState(id string) (*Enrolment, *Card, string, error) {
 // EnrolCard takes the card typed on the enrolment's page: once, before the page expires.
 func (p *PSP) EnrolCard(id, pan, expMonth, expYear string) (*Card, error) {
 	pan = strings.ReplaceAll(strings.ReplaceAll(pan, " ", ""), "-", "")
-	if !luhn(pan) || networkOf(pan) == "" {
+	if !luhn(pan) || p.networkName(pan) == "" {
 		return nil, fmt.Errorf("%w: that card number isn't valid", ErrInvalidInput)
 	}
 	if !validExpiry(expMonth, expYear, p.cfg.Now()) {

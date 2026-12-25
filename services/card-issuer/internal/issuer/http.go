@@ -10,7 +10,7 @@ import (
 
 // Handler: the issuer's API.
 //
-//	POST /v1/cards                       issue (returns PAN and CVV2 once)
+//	POST /v1/cards                       issue (returns PAN and CVV2 once); "network": one of the other card networks (networks.go)
 //	GET  /v1/cards/{id}                  card (masked)
 //	POST /v1/cards/{id}/renew            {"reason":"RENEWAL|REPLACEMENT|LOST_STOLEN","graceDays":45}: new card / expiry, PAN and CVV2 once
 //	POST /v1/cards/{id}/reissue          the same for an operator: the card masked, no PAN, no CVV2
