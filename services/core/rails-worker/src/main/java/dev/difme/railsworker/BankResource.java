@@ -46,10 +46,14 @@ public class BankResource {
     @ConfigProperty(name = "difme.railsworker.delegation.platform-did", defaultValue = "did:web:vc.difme.local") String platformDid;
     @ConfigProperty(name = "difme.railsworker.delegation.status-uri", defaultValue = "https://vc.difme.local/status/1") String statusUri;
     @ConfigProperty(name = "difme.railsworker.delegation.status-size", defaultValue = "131072") int statusSize;
-    /** The bank's account that receives what customers pay providers, and pays slashed bonds back. */
-    @ConfigProperty(name = "difme.railsworker.delegation.escrow-account", defaultValue = "DIFME task escrow") String escrowAccount;
+    /**
+     * The bank's settlement account with the task exchange (exchange-svc difme.exchange.hub.party-accounts names it too):
+     * the exchange takes a task's fee from it at funding and pays what it returns and slashed bonds into it; customers'
+     * fees go in, their bonds out. Every ended task leaves it as it found it.
+     */
+    @ConfigProperty(name = "difme.railsworker.delegation.escrow-account", defaultValue = "bank-tasks-settlement") String escrowAccount;
     @ConfigProperty(name = "difme.railsworker.delegation.sweep-seconds", defaultValue = "60") long sweepSeconds;
-    // the account-opening worker's identity: only it may open the bank's escrow account
+    // the account-opening worker's identity: only it may open the bank's account for tasks
     @ConfigProperty(name = "difme.railsworker.fineract.client-id") java.util.Optional<String> workerClientId;
     @ConfigProperty(name = "difme.railsworker.fineract.client-secret") java.util.Optional<String> workerClientSecret;
 

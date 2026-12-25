@@ -98,7 +98,7 @@ class RegistriesTest {
         assertEquals(Reputation.update(afterSettle, 40, 60_000, 100_000, Registries.ALPHA * 0.8), s.score(), 1e-9);
         assertEquals(409, status(() -> reg.review(closed, TaskMarketTest.BUYER, TaskMarketTest.BUYER, 40)));
         TaskMarket.View self = new TaskMarket.View(closed.taskId() + "x", TaskMarket.State.COMPLETED, closed.specDigest(), TaskMarketTest.BUYER, 1L,
-                closed.maxFeeMinor(), closed.collateralBondMinor(), 1, 0, 0, closed.expiresAt(), null, List.of());
+                closed.maxFeeMinor(), closed.collateralBondMinor(), 1, 0, 0, null, closed.expiresAt(), null, List.of());
         assertEquals(403, status(() -> reg.review(self, TaskMarketTest.BUYER, TaskMarketTest.BUYER, 100)));
 
         // slashed: score 0 weighted by fee + bond (the fast drop), one slash

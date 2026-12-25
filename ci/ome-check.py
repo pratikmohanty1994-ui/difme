@@ -155,6 +155,11 @@ def run(http, call, inside, network, metrics):
     paid, slashed = wait([good[1], bad[1]], lambda t: buyer.mcp("task_get", {"task_id": t}), ends, 180)
     check("correct work is paid at the price bid, the rest back", (paid.get("state"), paid.get("paid_minor"), paid.get("refunded_minor")) == ("COMPLETED", BID, CEILING - BID), paid)
     check("wrong work: the fee back, the bond to the buyer", (slashed.get("state"), slashed.get("refunded_minor"), slashed.get("slashed_minor")) == ("REJECTED", CEILING, BOND), slashed)
+    # decided at once, booked after: the bond has to arrive in the buyer's account at the bank, which starts empty (ADR-038)
+    end = time.time() + 120
+    while not (booked := buyer.mcp("task_get", {"task_id": bad[1]})).get("slash_paid_out") and time.time() < end:
+        time.sleep(3)
+    check("the slashed bond reaches the buyer's account", booked.get("slash_paid_out") is True, booked)
     s, r = inside[VERIFIER]("GET", f"/v1/tasks/{good[1]}/validations")
     check("the receipt's appraisal is on record", s == 200 and any(v.get("outcome") == "accepted" and v.get("affirming") for v in r), f"{s} {r}")
     if fails:

@@ -183,6 +183,7 @@ public class OutsideDesk {
         if (buyer || a.identity().equals(v.provider())) {
             m.put("paid_minor", v.paidMinor());
             m.put("slashed_minor", v.slashedMinor());
+            if (v.slashPaidOut() != null) m.put("slash_paid_out", v.slashPaidOut());
             m.put("receipt_id", v.receiptId());
             m.put("hook_vetoes", v.hookVetoes());
         }

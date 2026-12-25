@@ -17,6 +17,13 @@ data:
   # the buying partners' own agents (ADR-031): a partner whose agent holds an approved autonomous mandate is charged with
   # the network credential its agent gets; the others keep the card above
   DIFME_EXCHANGE_PARTNER_AGENT_URL: "http://partner-agent.partner-agent.svc:8080"
+  # the bank's settlement account with the exchange for its customers' tasks (ADR-038; rails-worker's
+  # difme.railsworker.delegation.escrow-account): fees are taken from it, returned fees and slashed bonds paid into it
+  DIFME_EXCHANGE_HUB_PARTY_ACCOUNTS: "spiffe://difme.local/ns/rails/sa/rails-worker=bank-tasks-settlement"
+  # the payment aggregator that keeps the escrow's money, simulated (ADR-042, deploy/platform/rails/pa-sim); its settlement
+  # report is compared with the exchange's escrow ledger every minute
+  DIFME_EXCHANGE_AGGREGATOR_URL: "http://pa-sim.rails.svc:8080"
+  DIFME_EXCHANGE_AGGREGATOR_RECONCILE_SECONDS: "60"
   # the buyer's card hold behind the escrow (ADR-018 amendment 2026-12-05) is on the scheme's seeded buyer card
   # (rails-worker card reference "buyer"). The verification timing (dispute window 0) is in ConfigMap
   # exchange-verification (core-services), so it applies in every profile.

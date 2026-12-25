@@ -1,0 +1,2 @@
+resources: [pa-sim.yaml]
+namespace: rails

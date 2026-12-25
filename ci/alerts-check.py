@@ -23,7 +23,7 @@ EXPORTERS = {
     "node_cpu_hourly_cost": "OpenCost", "node_ram_hourly_cost": "OpenCost",
 }
 # sent only once the thing it counts has happened, or by a program that not every profile has: a healthy cluster may not hold them
-ON_EVENT = re.compile(r"difme_.*_total$|ft_|difme_saga_start|difme_settlement_write|difme_rehydration|difme_cache_get|difme_request_duration|difme_tls_edge_|flink_|istio_|envoy_")
+ON_EVENT = re.compile(r"difme_exchange_aggregator_|difme_.*_total$|ft_|difme_saga_start|difme_settlement_write|difme_rehydration|difme_cache_get|difme_request_duration|difme_tls_edge_|flink_|istio_|envoy_")
 WORDS = set("sum by rate increase histogram_quantile max min avg count time clamp_min absent vector on ignoring group_left group_right or and unless".split())
 
 exprs = []

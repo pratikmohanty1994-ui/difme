@@ -527,7 +527,7 @@ public class ExchangeResource {
         Deposits.Deposit d = exchange.deposit(mandateId);
         out.put("depositMinor", ms.terms().depositMinor());
         out.put("depositState", d == null ? "NOT_TAKEN" : d.returned() ? "RETURNED" : "HELD");
-        out.put("depositLeftMinor", d == null ? 0 : d.leftMinor());
+        out.put("depositLeftMinor", exchange.depositLeft(mandateId));
         out.put("depositSlashedMinor", d == null ? 0 : d.slashedMinor());
         out.put("awards", ms.awards().get());
         out.put("yieldEarnedMinor", ms.yieldEarnedMinor().get());

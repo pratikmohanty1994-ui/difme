@@ -2903,6 +2903,18 @@ front door could never draft under it, and funding checked no mandate at all. No
 
 **Open.** The cluster check (step B7).
 
+**The bond's way to the customer (2026-12-25).** A slashed bond was credited from an account of the bank, "DIFME task escrow",
+that only ever received paid fees, so on a fresh cluster the credit waited for money that never came. The exchange paid the
+bond, and every provider's fee, to accounts named after mesh identities, which the core bank cannot open. Now:
+- The bank has a settlement account with the exchange, `bank-tasks-settlement` (it may go below zero: it is what the bank and
+  the exchange owe each other). The exchange takes a task's fee from it at funding and pays into it what comes back and a
+  slashed bond; the customer's fee goes in, the customer's bond goes out. Each ended task leaves it as it found it.
+- Order: a task says `slash_paid_out` once the bond is in that account, in the core bank's books and at the payment
+  aggregator (ADR-042). The bank credits the customer only then; until then the hold stays `PAYING` and is tried every
+  60 s. A bond that was refused on the way is never credited, and `EscrowMismatch` or the exchange's log shows it.
+- Any other workload or outside agent is paid on an account of its own, `agent-<name>-<digest of its identity>`.
+- Tested against fakes. `ci/ome-check.py` now waits for a slashed bond to reach an outside buyer's account; no check follows a
+  bank customer's task to the credit on a cluster yet.
 
 ## ADR-039 — One holder wallet: embedded in the bank app, also a standalone app (owner 2026-12-06)
 **Context.** Credentials (ADR-034 §6: `BankAccountVC`, `MutualFundFolioVC`, `SIPMandateVC`, …) are issued inside the
@@ -3475,8 +3487,8 @@ What public reports on shopping agents say, and what follows here:
   the simulated one does. Nor is a courier's own tracking service connected: the operator checks the number by hand, and the partner's claim
   against the store or its bank is made outside the platform.
   A price is watched in the operator's catalogue, not at the store itself.
-- The partner's deposit is in the exchange's escrow (decision 12), which is simulated: no licensed payment aggregator
-  collects it from the partner's bank account yet, or pays a slash out to the shopper's.
+- The escrow's money is at a simulated payment aggregator ("The payment aggregator, simulated", below); no licensed one is
+  contracted.
 - The partner agents are kept in the database `partneragent` (2026-12-24), their keys only as their security module sealed
   them. The agent PSP is a simulator and forgets at a restart; a partner that enrols again then gets a new agent and
   approves a new mandate.
@@ -3498,6 +3510,22 @@ What public reports on shopping agents say, and what follows here:
   keys' attestation certificates are not sent to a verifier.
 - iPhone: CI's builds are unsigned: one runs on Apple's simulator only,
   and the `.ipa` needs the owner's Apple Developer certificate and profile before any iPhone installs it.
+
+**The payment aggregator, simulated (built 2026-12-25).** `pa-sim` (services/scheme-sim, namespace `rails`) stands in for the
+licensed payment aggregator that keeps the escrow. Its messages are DIFME's own, every answer says `simulated: true`, and
+the exchange accepts no answer that does not.
+- *Movements.* The exchange's escrow ledger still decides. Each movement it decides (a partner's deposit, a buyer's captured
+  money, a task's fee or bond) is then collected into the aggregator's escrow, paid out of it or refunded from it, under
+  the same id as the booking at the core bank, so a repeat moves nothing twice. The aggregator lets nothing out beyond
+  what that collection brought in. An unreachable aggregator is asked again, also after a restart.
+- *A deposit the partner's bank refuses* counts for nothing: the mandate has nothing to answer with, so it cannot win on it.
+- *Reconciliation.* Every five minutes (every minute on our clusters) the exchange reads the settlement reports of
+  yesterday, today and any day with something open, and compares each line and the balance with its own journal. A movement
+  missing, unknown, different, reported twice or refused is a mismatch, kept through a restart until a later report puts it
+  right. Alerts: `EscrowMismatch` (P1), and `EscrowNotCompared` when no report could be read for half an hour.
+- *Still to do with a real one.* Its API, credentials and signed notices, the settlement delay of its bank, its fees and tax
+  lines, and a person's screen for mismatches (today the exchange's log names them). `ci/live-buy.py` follows a purchase
+  through the report and has the simulator misreport one amount; it has not run on a cluster yet.
 
 ## ADR-043 — Agentic commerce engine on Hyperswitch: one integration, many sellers, one approval (owner 2026-12-24)
 
