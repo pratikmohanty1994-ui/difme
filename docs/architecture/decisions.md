@@ -3507,13 +3507,21 @@ on a cluster, and `ci/openfinance-check.py` pays from the account only: a card c
 and, like the marketplace's card checkout, holds only its own acquirer key: its name, bound to the acquirer's key. No
 payment goes out under the platform's unnamed key, except the cluster checks' own probes. Local tests only, not yet run on a cluster.
 
+**The shop's page has tools for a browser's agent** (WebMCP, a W3C community group draft, read 2026-12-25; our own
+script, no library). `find_products`, `view_checkout` and `fill_delivery` are registered with the draft's
+`window.toolManager`, or with `document.modelContext`, an earlier draft that Chromium has behind a flag. No tool pays or
+touches a card field: a person presses Pay, or an agent pays inside its approved budget at the signed UCP endpoint. The
+page can't be framed and runs only the shop's own script. Browsers offer the interface only on secure pages (https or
+localhost), so the demo's plain-http address shows no tools. Checked in Chromium 159 through its own API and a stand-in
+for `window.toolManager` (`ci/browser/shop-tools.mjs`); no browser we have implements the current draft yet.
+
 **Open.** The network compares the name only for a credential that carries no merchant id. The shop's and the
 marketplace's credentials carry the platform's id (`HYPERSWITCH`), which is the same for both, so between those two the name
 is recorded with each payment but does not yet stop a credential of one at the other. Assistants register through an operator; client
 metadata documents are not taken, because the gateway would have to fetch an address that a stranger names. An assistant on the
 customer's computer may listen on 127.0.0.1, `[::1]` or localhost, on any port (RFC 8252), but the bank app must be on that same computer: an approval on
 the phone can't return to it.
-WebMCP on sellers' pages. Bill payments. Real payouts need a licensed payment aggregator, whose escrow rules
+The engine's sellers have no pages of their own here, so only the shop's page has browser tools. Bill payments. Real payouts need a licensed payment aggregator, whose escrow rules
 (settlement times, who may hold the money) then decide instead of our 7 days.
 
 ## ADR-044 — A website any company can put its name on (owner 2026-12-24)

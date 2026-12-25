@@ -469,6 +469,8 @@ func (s *Shop) Handler() http.Handler {
 	mux.HandleFunc("GET /openapi.json", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, s.openAPI()) })
 	mux.HandleFunc("GET /api/insights", s.mppResource)
 	mux.HandleFunc("GET /checkout", s.checkoutPage)
+	mux.HandleFunc("GET /products", s.products)
+	mux.HandleFunc("GET /webmcp.js", webMCPScript)
 	mux.HandleFunc("POST /checkout/pay", s.checkoutPay)
 	return mux
 }
@@ -599,9 +601,9 @@ func challengeID(raw json.RawMessage) string {
 var checkoutForm = template.Must(template.New("c").Parse(`<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>Checkout · {{.Shop}}</title>
 <style>body{font:16px system-ui,sans-serif;margin:16px;max-width:420px}input,button{font:inherit;padding:8px;width:100%;margin:4px 0;box-sizing:border-box}
-#result{font-weight:600}</style></head><body>
+#result{font-weight:600}</style><script src="/webmcp.js" defer></script></head><body>
 {{if .Result}}<h1>{{.Shop}}</h1><p id="result" data-status="{{.Status}}">{{.Result}}</p>{{if .Order}}<p>Order <b id="order">{{.Order}}</b></p>{{end}}
-{{else}}<h1>{{.Shop}}</h1><p>{{.Title}}{{if .Off}} · INR {{.Off}} off{{end}} · <span id="total">INR {{.Amount}}</span></p>
+{{else}}<h1>{{.Shop}}</h1><p><span id="item">{{.Title}}</span>{{if .Off}} · INR {{.Off}} off{{end}} · <span id="total">INR {{.Amount}}</span></p>
 <form method="post" action="/checkout/pay"><input type="hidden" name="checkout" value="{{.Checkout}}">
 <label>Deliver to<input name="ship_name" autocomplete="shipping name"></label>
 <label>Address<input name="ship_line" autocomplete="shipping street-address"></label>
@@ -631,7 +633,7 @@ func (s *Shop) checkoutPage(w http.ResponseWriter, r *http.Request) {
 	if d := se.discount(); d > 0 {
 		v["Off"] = money(d)
 	}
-	w.Header().Set("content-type", "text/html; charset=utf-8")
+	checkoutHeaders(w)
 	_ = checkoutForm.Execute(w, v)
 }
 
@@ -691,7 +693,7 @@ func (s *Shop) checkoutPay(w http.ResponseWriter, r *http.Request) {
 		}
 		s.mu.Unlock()
 	}
-	w.Header().Set("content-type", "text/html; charset=utf-8")
+	checkoutHeaders(w)
 	_ = checkoutForm.Execute(w, page)
 }
 

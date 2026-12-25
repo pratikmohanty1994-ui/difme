@@ -344,6 +344,8 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
       --shop-agent "kubectl -n agent-psp exec deploy/agent-psp -- /usr/local/bin/shop-agent -scheme http://scheme-sim.card-network.svc:8080 -psp http://127.0.0.1:8080 -shop http://shop.merchant.svc:8080" \
       --shop-browser http://shop.difme.local:18312 --scheme-api http://127.0.0.1:18288 \
       --partner-agent http://127.0.0.1:18303 --partner-app-token "$patok" --exchange http://127.0.0.1:18389 2>&1 | cut -c1-400
+    # ADR-043: the shop page's tools for a browser's agent (localhost: browsers offer them on secure pages only)
+    timeout 90 node ci/browser/shop-tools.mjs http://localhost:18312 2>&1 | cut -c1-300
     kubectl -n agent-psp logs deploy/agent-psp --tail=40 2>/dev/null | grep -E "agent-psp:" | tail -8 | sed 's/^/    /' | cut -c1-240
     kubectl -n partner-agent logs deploy/partner-agent --tail=10 2>/dev/null | sed 's/^/    /' | cut -c1-240
     kubectl -n rails logs deploy/rails-worker --tail=300 2>/dev/null | grep -E "card task hyperswitch-(charge|capture)|network.token|nt:" | tail -4 | sed 's/^/    partner buy (rails-worker): /' | cut -c1-240
