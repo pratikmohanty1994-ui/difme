@@ -53,7 +53,7 @@ class PosSimTest {
     static void setUp() throws Exception {
         Path d = Files.createTempDirectory("possim");
         issuer = start(d.resolve("i").toString(), "imk-ac=MK-AC;imk-smi=MK-SMI;imk-smc=MK-SMC;cvk=CVK;perso-kek=ZMK;zpk=ZPK;issuer-rsa=RSA-EMV/1408;kex-rsa=RSA-ENC", "perso-kek");
-        acquirerHsm = start(d.resolve("a").toString(), "bdk-aes=AES/B0;zpk-acq=ZPK", "zpk-acq");
+        acquirerHsm = start(d.resolve("a").toString(), "bdk-aes=AES/B0;zpk-acq=ZPK;zmk-iss=ZMK", "zmk-iss,zpk-acq");
         device = start(d.resolve("d").toString(), "kex-rsa=RSA-ENC", null);
         KeyPairGenerator g = KeyPairGenerator.getInstance("RSA");
         g.initialize(new RSAKeyGenParameterSpec(1408, RSAKeyGenParameterSpec.F4));
@@ -105,10 +105,13 @@ class PosSimTest {
         host.start();
         acquirer = "http://127.0.0.1:" + host.getAddress().getPort();
         sim = new PosSim(device, acquirer, acquirerHsm, caPub, "FFFF000100000001");
-        // the acquirer-issuer zone PIN key, RSA-wrapped from one module to the other (the network's ZPK exchange)
+        // the acquirer-issuer zone PIN key: a transport key RSA-wrapped from one module to the other, and the PIN key under
+        // it, as entities do (ADR-031); a module exports no working key any other way
         HttpResponse<String> kex = HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create(issuer + "/v1/certs/kex-rsa")).build(), HttpResponse.BodyHandlers.ofString());
-        Map<String, String> z = call(acquirerHsm, "/v1/keys/export", "key", "zpk-acq", "type", "ZPK", "publicKey", HsmServer.parse(kex.body()).get("x5c"));
-        assertEquals(z.get("kcv"), call(issuer, "/v1/keys/import", "label", "zpk-acq", "type", "ZPK", "wrapped", z.get("wrapped")).get("kcv"));
+        Map<String, String> zmk = call(acquirerHsm, "/v1/keys/export", "key", "zmk-iss", "type", "ZMK", "publicKey", HsmServer.parse(kex.body()).get("x5c"));
+        assertEquals(zmk.get("kcv"), call(issuer, "/v1/keys/import", "label", "zmk-iss", "type", "ZMK", "wrapped", zmk.get("wrapped")).get("kcv"));
+        Map<String, String> z = call(acquirerHsm, "/v1/keys/export-under-zmk", "key", "zpk-acq", "type", "ZPK", "zmk", "zmk-iss");
+        assertEquals(z.get("kcv"), call(issuer, "/v1/keys/import-under-zmk", "label", "zpk-acq", "type", "ZPK", "zmk", "zmk-iss", "wrapped", z.get("wrapped"), "kcv", z.get("kcv")).get("kcv"));
         // the issuer's public key certified by the CA, then a bureau file for two cards
         HttpResponse<String> cert = HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create(issuer + "/v1/certs/issuer-rsa")).build(), HttpResponse.BodyHandlers.ofString());
         RSAPublicKey ipk = (RSAPublicKey) KeyFactory.getInstance("RSA").generatePublic(new X509EncodedKeySpec(Base64.getDecoder().decode(HsmServer.parse(cert.body()).get("x5c"))));
