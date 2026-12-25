@@ -1192,6 +1192,14 @@ already pointed at per-region overlays that did not exist (and from a bundle pat
 peering, the ClusterMesh connection and the WireGuard routes are checked at the first real bring-up. Cross-site
 authorisation relies on Keycloak tokens, because Istio ambient identities are per cluster.
 
+**Amendment 2026-12-25 (owner: use emulators where a real site is missing).** Scenario C is brought up on one runner
+(`sites-verify`, dispatched by hand): an on-premises and a cloud cluster on separate networks, an FRR router as the
+site's, WireGuard between them from the repo's own cloud-init, the overlays' Cilium, MetalLB and crossing files. Found
+while writing it, and fixed in `values/cilium-mesh-*.yaml`: the chart's default makes a new CA at every rendering, so the
+two sites would never have trusted each other, and each Argo CD sync would have replaced the certificates; the
+certificates did not name the address the other site calls; and full-size packets did not fit the tunnel. Now the
+chart's job makes the certificates from one CA given to both sites, with that name, and the MTU is the tunnel's.
+
 ## ADR-029 — Scale idle tools to zero, with cold starts taken by whoever can wait (owner 2026-11-24)
 **Owner:** "Idle services scaling to zero would present a cold start problem… if you feel that helps then handle the
 cold start problem intelligently."

@@ -1,0 +1,39 @@
+# Stand-ins, on the on-premises site, for the three services that cross to the cloud (deploy/overlays/scenarios.yaml):
+# same namespaces, labels and ports. "edge" is a service for the site's own network, announced over BGP.
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: keycloak, namespace: security }
+spec:
+  selector: { matchLabels: { app: keycloak } }
+  template:
+    metadata: { labels: { app: keycloak } }
+    spec: { containers: [{ name: http, image: "traefik/whoami:v1.10.3", args: [--port=8080, --name=onprem-keycloak] }] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: attestation-verifier, namespace: security }
+spec:
+  selector: { matchLabels: { app: attestation-verifier } }
+  template:
+    metadata: { labels: { app: attestation-verifier } }
+    spec: { containers: [{ name: https, image: "traefik/whoami:v1.10.3", args: [--port=8443, --name=onprem-attestation-verifier] }] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: quarkus-cmd-svc, namespace: core-platform }
+spec:
+  selector: { matchLabels: { app: quarkus-cmd-svc } }
+  template:
+    metadata: { labels: { app: quarkus-cmd-svc } }
+    spec:
+      containers:
+        - { name: http, image: "traefik/whoami:v1.10.3", args: [--port=8080, --name=onprem-quarkus-cmd-svc] }
+        - { name: grpc, image: "traefik/whoami:v1.10.3", args: [--port=9000, --name=onprem-quarkus-cmd-svc-grpc] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: edge, namespace: security }
+spec:
+  type: LoadBalancer
+  selector: { app: keycloak }
+  ports: [{ port: 80, targetPort: 8080 }]

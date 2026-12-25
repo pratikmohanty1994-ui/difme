@@ -1,0 +1,42 @@
+# ADR-028, scenario C (on premises and cloud) emulated on one hosted runner: two k3d clusters on networks of their own,
+# a site router that speaks BGP with MetalLB, a WireGuard tunnel as the only way between them, and Cilium ClusterMesh over
+# it (ci/sites/up.sh); then ci/sites-check.py. Dispatch only. Shares the cluster-verify concurrency group.
+name: sites-verify
+on: { workflow_dispatch: {} }
+permissions: { contents: read }
+concurrency: { group: cluster-verify, cancel-in-progress: false }
+jobs:
+  sites:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults: { run: { shell: bash } }   # -eo pipefail: a failing script fails its step through `| tee`
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools (pinned)
+        run: |
+          set -eux
+          B=/usr/local/bin
+          curl -fsSL https://raw.githubusercontent.com/k3d-io/k3d/main/install.sh | TAG=v5.8.3 bash
+          curl -fsSL -o /tmp/kubectl "https://dl.k8s.io/release/v1.32.3/bin/linux/amd64/kubectl" && sudo install /tmp/kubectl $B/kubectl
+          curl -fsSL "https://get.helm.sh/helm-v3.17.3-linux-amd64.tar.gz" | sudo tar xz -C $B --strip-components=1 linux-amd64/helm
+          curl -fsSL "https://github.com/cilium/cilium-cli/releases/download/v0.18.3/cilium-linux-amd64.tar.gz" | sudo tar xz -C $B cilium
+          command -v tcpdump || { sudo apt-get -qq update; sudo apt-get -qq install -y tcpdump; }
+      - name: Sites up
+        run: bash ci/sites/up.sh 2>&1 | tee /tmp/sites-up.txt
+      - name: Checks
+        run: python3 ci/sites-check.py 2>&1 | tee /tmp/sites-check.txt
+      - name: Report
+        if: always()
+        run: |
+          { echo "## Two sites, one tunnel (ADR-028)"; echo '```'; cat /tmp/sites-check.txt 2>/dev/null || echo "(checks did not run)"; free -m | sed -n 1,2p; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Diagnostics on failure
+        if: failure()
+        run: |
+          docker exec router vtysh -c "show bgp summary" -c "show ip route" 2>&1 | tail -40
+          for h in router gateway; do echo "== $h"; docker exec "$h" sh -c 'wg show | grep -v key; ip route' 2>&1; done
+          for s in onprem cloud; do
+            echo "== $s"; kubectl --context "k3d-$s" get pods,svc,jobs -A -o wide 2>&1 | tail -50
+            cilium clustermesh status --context "k3d-$s" 2>&1 | tail -20
+            kubectl --context "k3d-$s" -n kube-system logs deploy/clustermesh-apiserver --all-containers --tail=25 2>&1
+            kubectl --context "k3d-$s" -n kube-system logs job/clustermesh-apiserver-generate-certs --tail=15 2>&1
+          done

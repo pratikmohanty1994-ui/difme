@@ -3,8 +3,19 @@ cluster: { name: difme-cloud, id: 2 }
 ipam: { operator: { clusterPoolIPv4PodCIDRList: ["10.48.0.0/12"], clusterPoolIPv4MaskSize: 23 } }
 clustermesh:
   useAPIServer: true
-  apiserver: { service: { type: LoadBalancer } }
+  apiserver:
+    service: { type: LoadBalancer }
+    # the name the other site calls has to be in the certificate; cronJob: see certgen below
+    tls: { auto: { method: cronJob }, server: { extraDnsNames: [clustermesh.difme-cloud.internal] } }
   config:
     enabled: true
     clusters:
       - { name: difme-onprem, port: 2379, address: clustermesh.difme-onprem.internal }
+# Certificates come from the chart's job, which signs with the CA both sites were given and waits while it isn't there.
+# The chart's default makes a CA whenever it is rendered: another one at each site, and at each Argo CD sync.
+certgen:
+  generateCA: false
+  # with the other resources, not after them: the mesh's API server can't start before it has its certificate
+  annotations: { job: { argocd.argoproj.io/hook: Sync, argocd.argoproj.io/hook-delete-policy: BeforeHookCreation } }
+hubble: { tls: { auto: { method: cronJob } } }
+MTU: 1420   # what the WireGuard tunnel between the sites carries; larger packets would be cut in two there

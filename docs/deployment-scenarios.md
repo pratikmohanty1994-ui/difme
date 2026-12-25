@@ -37,7 +37,10 @@ plus an ExternalName `<name>` pointing at it, so cloud workloads keep the DNS na
 manifest changes.
 
 ClusterMesh prerequisites:
-- the two clusters share one Cilium CA;
+- the two clusters share one CA, made once and given to both before Cilium is installed (each site's certificates are
+  then made there by the chart's job, `certgen` in `values/cilium-mesh-*.yaml`; keep the key in OpenBao, not on disk):
+  `openssl req -x509 -newkey rsa:3072 -nodes -days 3650 -subj "/CN=Cilium CA" -addext "keyUsage=critical,keyCertSign,cRLSign" -keyout ca.key -out ca.crt`,
+  then at each site `kubectl -n kube-system create secret generic cilium-ca --from-file=ca.crt --from-file=ca.key`;
 - pod ranges don't overlap (on-premises 10.32.0.0/12, cloud 10.48.0.0/12, in `values/cilium-mesh-*.yaml`);
 - nodes and pods reach each other through the WireGuard tunnel (cloud gateway from `infra/scenarios/c-hybrid-cloud`,
   routes for the on-premises ranges in the cloud network; the site router routes 10.10.0.0/16 and 10.48.0.0/12 back);
@@ -72,8 +75,11 @@ certificate), and `RELAY_TLS_CERT` / `RELAY_TLS_KEY` for the relay's own listene
 ## Not verified here
 
 The overlays build in CI and the OpenTofu roots validate (with a module test of the rendered cloud-init), but no
-real on-premises site, Hetzner project or ClusterMesh pair has been brought up from them. The first real bring-up
-must check:
+real on-premises site, Hetzner project or ClusterMesh pair has been brought up from them. Scenario C is emulated instead
+(`sites-verify` workflow: `ci/sites/up.sh`, `ci/sites-check.py`): two clusters on networks of their own, a router that
+speaks BGP with MetalLB, and a WireGuard tunnel set up by the cloud-init line of `infra/scenarios/c-hybrid-cloud`. It
+can't show what depends on the machines: RKE2, kube-proxy replacement, a provider's network. The first real bring-up
+must still check:
 - BGP peering;
 - the ClusterMesh connection and global service endpoints;
 - the WireGuard routes.
