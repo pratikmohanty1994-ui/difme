@@ -26,8 +26,11 @@ def check(what, good, seen=""):
 class Staff(Member):
     def sign_in(self):
         if os.path.exists(self.jar): os.remove(self.jar)
-        s, _, t = curl(f"{WG}/@warpgate/api/sso/providers/difme/start", jar=self.jar)
-        if s != 200: return f"start: {s} {t[:160]}"
+        for _ in range(12):   # the cluster's DNS learns Keycloak's edge name up to two minutes after Warpgate is ready
+            s, _, t = curl(f"{WG}/@warpgate/api/sso/providers/difme/start", jar=self.jar)
+            if s != 500 or "provider discovery" not in t: break
+            time.sleep(10)
+        if s != 200: return f"start: {s} {t[-160:]}"
         s, final, t = self.sign_in_at(json.loads(t)["url"])
         return "" if s == 200 and final.startswith(WG) else f"{s} at {final} {t[:160]}"
 

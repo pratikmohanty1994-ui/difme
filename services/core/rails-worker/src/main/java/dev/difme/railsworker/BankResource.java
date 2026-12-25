@@ -322,7 +322,10 @@ public class BankResource {
             case 403 -> error(403, "forbidden", "this phone may not answer that");
             case 404 -> error(404, "not_found", path.startsWith("/requests/") ? "that request has ended" : "no such phone");
             case 409 -> error(409, "refused", key == null ? "your account can't take a phone now; ask the bank" : detail(r.body()));
-            default -> error(503, "unavailable", "payments are unavailable; try again");
+            default -> {
+                org.jboss.logging.Logger.getLogger(BankResource.class).errorf("the phones' service answered %s with %d: %.300s", method, r.status(), r.body());
+                yield error(503, "unavailable", "payments are unavailable; try again");
+            }
         };
     }
 
