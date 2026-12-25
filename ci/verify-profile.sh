@@ -505,6 +505,19 @@ if [ "$rc" -eq 0 ] && [ "$P" = ome ] && kubectl -n verifier get deploy verifier 
     echo "  ome: skipped (no card network, so no agent directory: the rails profile is not deployed)"
   fi
 fi
+# Work given out from the bank app (ADR-038 B7, gating): a signed-in customer, their limit signed on the device, the fee
+# held in Fineract. Needs rails (the bank's side) and vc (the limit is a mandate).
+if [ "$rc" -eq 0 ] && [ "$P" = ome ] && kubectl -n verifier get deploy verifier >/dev/null 2>&1; then
+  echo "== delegation"
+  if kubectl -n rails get deploy rails-worker >/dev/null 2>&1 && kubectl -n vc get deploy vc-mandate-svc >/dev/null 2>&1; then
+    timeout 1200 python3 ci/delegation-check.py 2>&1 | cut -c1-400
+    [ "${PIPESTATUS[0]}" -eq 0 ] || { rc=1; echo "  delegation: FAILED (gating)"
+      for d in rails/rails-worker core-platform/exchange-svc vc/vc-mandate-svc verifier/verifier; do
+        kubectl -n "${d%/*}" logs "deploy/${d#*/}" --tail=300 2>&1 | grep -iE 'ERROR|WARN|Caused by|receipt|panic' | tail -8 | sed "s|^|    ${d#*/}: |" | cut -c1-300; done; }
+  else
+    echo "  delegation: skipped (needs the rails and vc profiles)"
+  fi
+fi
 # Open finance and the commerce engine (ADR-040/043, gating): through the edge as agents, sellers and the bank app. An
 # agent reads a balance and buys at two sellers with one approval on an attested device; needs vc and rails. Classes of
 # agents for shared data are certified through the conformance suite at the verifier node, which this profile brings.

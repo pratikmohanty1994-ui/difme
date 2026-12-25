@@ -2844,7 +2844,14 @@ front door could never draft under it, and funding checked no mandate at all. No
   `ci/mesh-paths-check.py` keeps it so. The phone's attestation challenge was routed only on vc.difme.local: the bank's
   and OfferMate's API hosts route it too, and OfferMate's window asks its own host once signed in.
 
-**Open.** The cluster check (step B7).
+**The cluster check (written 2026-12-25, step B7).** `ci/delegation-check.py`, run by `ci/verify-profile.sh` for the
+profile `ome` when `rails` and `vc` are deployed. A signed-in customer goes through the edge: the limit (altered,
+confirmed for something else, in force, revoked), offering, award and funding, the hold and the limit's count, right work
+paid from the account, wrong work paid for by the provider's bond, and what another customer or an agent outside gets to
+see. It passed locally with the real bank facade, exchange, mandate service, verifier node, attestation verifier and
+security modules; Fineract, the edge with its sign-in and the mesh identities were stand-ins.
+
+**Open.** Its run on a cluster.
 
 
 ## ADR-039 — One holder wallet: embedded in the bank app, also a standalone app (owner 2026-12-06)
