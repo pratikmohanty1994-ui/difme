@@ -357,7 +357,7 @@ spec:
     - matches:
         - { path: { type: RegularExpression, value: "^/v1/cards/[A-Za-z0-9_-]*[A-Za-z_-][A-Za-z0-9_-]*(/open-to-buy)?$" }, method: GET }
         - { path: { type: RegularExpression, value: "^/v1/cards/[A-Za-z0-9_-]*[A-Za-z_-][A-Za-z0-9_-]*/(status|controls|agent-controls)$" }, method: PUT }
-        - { path: { type: RegularExpression, value: "^/v1/cards/[A-Za-z0-9_-]*[A-Za-z_-][A-Za-z0-9_-]*/(scripts|statements|reissue)$" }, method: POST }
+        - { path: { type: RegularExpression, value: "^/v1/cards/[A-Za-z0-9_-]*[A-Za-z_-][A-Za-z0-9_-]*/(scripts|statements|reissue|activate)$" }, method: POST }
       backendRefs: [{ name: card-issuer, namespace: rails, port: 8080 }]
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1

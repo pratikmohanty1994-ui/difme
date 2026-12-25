@@ -231,6 +231,9 @@ def post(ci, bureau, cid):
     check(d.get("state") == "POSTED", "the card was made and posted", d)
     if fails:
         return fails
+    _, c = call("GET", f"{ci}/v1/cards/{cid}")
+    st, a = call("POST", f"{ci}/v1/cards/{cid}/activate", {})
+    check(c.get("activationDue") and st == 200 and not a.get("activationDue"), "in the post it waits for its holder, who activates it", (c.get("activationDue"), st, a))
     st, r = call("POST", f"{bureau}/v1/returns", {"cardId": cid, "reason": "addressee unknown"})
     seen = listed()
     check(st == 200 and seen and seen["delivery"]["state"] == "RETURNED" and "pan" not in seen, "it came back, and operators see it", (st, r, seen))

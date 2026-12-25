@@ -91,7 +91,7 @@ def main():
     fails = []
 
     def card(holder, channels):
-        code, c = call("POST", f"{o.card_issuer.rstrip('/')}/v1/cards", {"product": "DEBIT", "account": 1, "holder": holder,
+        code, c = call("POST", f"{o.card_issuer.rstrip('/')}/v1/cards", {"product": "DEBIT", "account": 1, "holder": holder, "virtual": True,
                                                                         "channels": channels, "email": holder + "@difme.local",
                                                                         "mobile": "+919800000027"})
         return (c.get("panFull") or c.get("pan"), c.get("expiry"), c.get("id")) if code in (200, 201) else (None, f"HTTP {code} {c}", None)

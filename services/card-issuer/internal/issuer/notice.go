@@ -85,6 +85,14 @@ func (i *Issuer) SendNotices(ctx context.Context) error {
 			errs = append(errs, fmt.Errorf("card %s: %w", id, err))
 		}
 	}
+	if ids, err = i.store.ActivationsToSay(ctx); err != nil {
+		return errors.Join(append(errs, err)...)
+	}
+	for _, id := range ids {
+		if err := i.sendActivation(ctx, id); err != nil {
+			errs = append(errs, fmt.Errorf("card %s: %w", id, err))
+		}
+	}
 	return errors.Join(errs...)
 }
 

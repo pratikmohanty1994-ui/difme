@@ -298,12 +298,18 @@ spec:
       to: [{ operation: { notPaths: ["/v1/keys/*"] } }]
     - from: [{ source: { namespaces: ["core-platform"] } }]
       to: [{ operation: { notPaths: ["/v1/keys/*"] } }]
+    # the bank app's cards (rails-worker /bank/v1/cards), only those on the signed-in customer's accounts
+    - from: [{ source: { principals: ["difme.local/ns/rails/sa/rails-worker"] } }]
+      to:
+        - operation: { methods: ["GET"], paths: ["/v1/accounts/{*}/cards"] }
+        - operation: { methods: ["POST"], paths: ["/v1/cards/{*}/activate"] }
+        - operation: { methods: ["PUT"], paths: ["/v1/cards/{*}/status"] }
     # the back-office through the edge gateway (route back-office-cards; JWT and groups checked there): these operations only
     - from: [{ source: { namespaces: ["envoy-gateway-system", "ingress-system"] } }]
       to:
         - operation: { methods: ["GET"], paths: ["/v1/cards/*"], notPaths: ["*/dcvv2", "*/push-topic"] }
         - operation: { methods: ["PUT"], paths: ["/v1/cards/{*}/status", "/v1/cards/{*}/controls", "/v1/cards/{*}/agent-controls"] }
-        - operation: { methods: ["POST"], paths: ["/v1/cards/{*}/scripts", "/v1/cards/{*}/statements", "/v1/cards/{*}/reissue"] }
+        - operation: { methods: ["POST"], paths: ["/v1/cards/{*}/scripts", "/v1/cards/{*}/statements", "/v1/cards/{*}/reissue", "/v1/cards/{*}/activate"] }
 ---
 # ztunnel on card-issuer's pods (L4): only the waypoint may reach the API port, so the path rules above can't be bypassed
 apiVersion: security.istio.io/v1

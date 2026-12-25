@@ -12,6 +12,8 @@ import PermissionsView from "./views/PermissionsView.vue";
 import { simulatedConsents, type ConsentsApi } from "./consents";
 import { approvalLinks, simulatedPermissions, type ApprovalLinks, type PermissionsApi } from "./permissions";
 import WalletView from "./views/WalletView.vue";
+import BankCards from "./components/BankCards.vue";
+import { simulatedCards, type CardsApi } from "./cards";
 import PhoneNotice from "./components/PhoneNotice.vue";
 import type { PhonesApi } from "./phones";
 import CredentialsView from "./views/CredentialsView.vue";
@@ -25,12 +27,13 @@ import type { Confirm } from "./trusted";
 /** signIn: given when the app talks to the real bank. The shell opens the identity provider in the system browser
  * (authorization code + PKCE) and keeps the token; the page never sees a password or a token. sessionEnded: how the app
  * learns that the bank no longer knows the sign-in; it then asks for a new one. */
-const props = defineProps<{ bank?: BankApi; wallet?: WalletApi; credentials?: CredentialApi; confirm?: Confirm; invest?: InvestApi; apply?: ApplyApi; signIn?: () => Promise<unknown>; signOut?: () => Promise<unknown>; sessionEnded?: (tell: () => void) => void; delegation?: Delegation; permissions?: PermissionsApi; consents?: ConsentsApi; approvals?: ApprovalLinks; phones?: PhonesApi }>();
+const props = defineProps<{ bank?: BankApi; cards?: CardsApi; wallet?: WalletApi; credentials?: CredentialApi; confirm?: Confirm; invest?: InvestApi; apply?: ApplyApi; signIn?: () => Promise<unknown>; signOut?: () => Promise<unknown>; sessionEnded?: (tell: () => void) => void; delegation?: Delegation; permissions?: PermissionsApi; consents?: ConsentsApi; approvals?: ApprovalLinks; phones?: PhonesApi }>();
 const bank = props.bank ?? simulatedBank();
 const wallet = props.wallet ?? walletDefault;
 const credentials = props.credentials ?? credentialsDefault;
 const invest = props.invest ?? simulatedInvest();
 const apply = props.apply ?? simulatedApply();
+const cards = props.cards ?? simulatedCards();
 const permissions = props.permissions ?? simulatedPermissions();
 const consents = props.consents ?? simulatedConsents();
 const approvals = props.approvals ?? approvalLinks;
@@ -129,6 +132,7 @@ function openMandate(id: string) {
     <template v-if="tab === 'home'">
       <PhoneNotice v-if="phones" :phones="phones" :wallet="wallet" />
       <HomeView :bank="bank" :credentials="credentials" @go="(t: Tab) => (tab = t)" />
+      <BankCards :api="cards" />
       <button v-if="signOut" class="link" type="button" data-test="sign-out" @click="doSignOut">Sign out</button>
     </template>
     <InvestView v-else-if="tab === 'invest'" :invest="invest" @back="tab = 'home'" @offer="takeOffer" />

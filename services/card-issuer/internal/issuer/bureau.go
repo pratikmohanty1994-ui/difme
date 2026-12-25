@@ -77,6 +77,7 @@ func (i *Issuer) order(ctx context.Context, ids []string) (PersoOrder, error) {
 			continue // renewed meanwhile: the card in this file is out of date, the new one still due
 		}
 		c.BureauDue, c.Delivery = false, &Delivery{Order: o.Order, State: Ordered, At: i.now()}
+		c.ActivationDue, c.ActivationAsked, c.ActivationSay = nil, nil, "" // until this one is posted
 		if err := i.store.PutCard(ctx, c); err != nil {
 			return PersoOrder{}, err
 		}
@@ -110,6 +111,11 @@ func (i *Issuer) ReportCard(ctx context.Context, id, order, state, reason string
 		reason = ""
 	}
 	c.Delivery = &Delivery{Order: order, State: state, Reason: reason, At: i.now()}
+	if state == Posted {
+		at := i.now()
+		c.ActivationDue, c.ActivationAsked = &at, nil
+		c.sayActivation(sayPosted, i.Notify != nil)
+	}
 	if err := i.store.PutCard(ctx, c); err != nil {
 		return Delivery{}, err
 	}

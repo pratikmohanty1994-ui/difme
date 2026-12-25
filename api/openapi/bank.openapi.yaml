@@ -14,6 +14,7 @@ security: [{ bearer: [] }]
 tags:
   - { name: accounts, description: "The customer's own accounts, balances (difme.balance.v1) and transactions" }
   - { name: payments, description: Payees and transfers to them }
+  - { name: cards, description: "The customer's debit cards (ADR-024)" }
   - { name: delegation, description: "Work on the task exchange (ADR-038), under a limit the customer signs on the phone" }
 paths:
   /bank/v1/me:
@@ -218,6 +219,44 @@ paths:
         "201": { description: Set aside, content: { application/json: { schema: { type: object, required: [status], properties: { status: { type: string, enum: [DONE, PENDING] } } } } } }
         "202": { description: Taken; the ledger is not reachable and it is done as soon as it is, content: { application/json: { schema: { type: object, required: [status], properties: { status: { type: string, enum: [DONE, PENDING] } } } } } }
         "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /bank/v1/cards:
+    get:
+      tags: [cards]
+      operationId: cards
+      summary: The debit cards on the customer's accounts, newest first
+      description: Closed and replaced cards are left out, unless a replaced one still works. The full number is never here.
+      parameters: [{ $ref: "#/components/parameters/Account" }]
+      responses:
+        "200": { description: Cards, content: { application/json: { schema: { type: object, required: [cards], properties: { cards: { type: array, items: { $ref: "#/components/schemas/Card" } } } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /bank/v1/cards/{id}/activate:
+    post:
+      tags: [cards]
+      operationId: activateCard
+      summary: The customer has the card that was in the post
+      description: Until then the card itself pays for nothing (its tokens do). Its chip with its PIN activates it too. Doing it again changes nothing.
+      parameters: [{ $ref: "#/components/parameters/Account" }, { name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "204": { description: Activated }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /bank/v1/cards/{id}/block:
+    post:
+      tags: [cards]
+      operationId: blockCard
+      summary: Lost or stolen; the card is refused from now on
+      description: Only the bank's staff can open it again or send a new one.
+      parameters: [{ $ref: "#/components/parameters/Account" }, { name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "204": { description: Blocked }
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
@@ -428,6 +467,19 @@ components:
         application/json:
           schema: { type: object, required: [error, message], properties: { error: { type: string }, message: { type: string } } }
   schemas:
+    Card:
+      type: object
+      required: [id, account_id, last4, expiry, status, delivery, activation_due, replaced, push_topic]
+      properties:
+        id: { type: string }
+        account_id: { type: integer, description: The savings account it pays from }
+        last4: { type: string, pattern: "^[0-9]{4}$" }
+        expiry: { type: string, pattern: "^[0-9]{4}$", description: YYMM }
+        status: { type: string, enum: [ACTIVE, BLOCKED, RESTRICTED] }
+        delivery: { type: string, enum: ["", ORDERED, MADE, POSTED, RETURNED, REJECTED], description: How far the bureau got with it }
+        activation_due: { type: boolean, description: "In the post: pays for nothing until activated" }
+        replaced: { type: boolean, description: Works until its successor is used }
+        push_topic: { type: string, description: Where notices about this card are pushed; whoever knows it can listen }
     TaskLimitAnswer:
       type: object
       required: [limit]

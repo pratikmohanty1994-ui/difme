@@ -21,7 +21,7 @@ export const DELIVERY: Record<Delivery["state"], string> = {
 };
 export interface CardView {
   id: string; maskedPan: string; expiry: string; product: string; account: number; limitMinor?: number; status: string; holder: string;
-  channels?: string[]; agentControls?: AgentControls; controls?: CardControls; createdAt: string; replacedBy?: string; replaces?: string; bureauDue?: boolean; delivery?: Delivery; prevExpiry?: string; lastAtc?: number;
+  channels?: string[]; agentControls?: AgentControls; controls?: CardControls; createdAt: string; replacedBy?: string; replaces?: string; bureauDue?: boolean; delivery?: Delivery; activationDue?: string; virtual?: boolean; prevExpiry?: string; lastAtc?: number;
   pendingScripts?: string[]; sentScripts?: Record<string, string>; scriptLog?: ScriptOutcome[];
 }
 
@@ -55,6 +55,7 @@ export const cards = {
   undelivered: () => api<{ cards: Undelivered[] }>(`${BASE}/undelivered`),
   openToBuy: (c: string) => api<{ openToBuyMinor: number }>(`${BASE}/${id(c)}/open-to-buy`),
   setStatus: (c: string, status: "ACTIVE" | "BLOCKED") => api<CardView>(`${BASE}/${id(c)}/status`, json("PUT", { status })),
+  activate: (c: string) => api<CardView>(`${BASE}/${id(c)}/activate`, { method: "POST" }),
   queueScript: (c: string, r: { command: string; tag?: string; value?: string }) => api<CardView>(`${BASE}/${id(c)}/scripts`, json("POST", r)),
   setControls: (c: string, x: CardControls) => api<CardView>(`${BASE}/${id(c)}/controls`, json("PUT", x)),
   setAgentControls: (c: string, a: AgentControls | null) => api<CardView>(`${BASE}/${id(c)}/agent-controls`, json("PUT", a)),

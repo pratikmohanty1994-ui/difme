@@ -184,6 +184,18 @@ func (s *PGStore) NoticesDue(ctx context.Context) ([]string, error) {
 	return s.ids(ctx, `SELECT id FROM cards WHERE doc->>'noticeDue' IS NOT NULL ORDER BY (doc->>'createdAt')::timestamptz, id`)
 }
 
+func (s *PGStore) ActivationsDue(ctx context.Context, t time.Time) ([]string, error) {
+	return s.ids(ctx, `SELECT id FROM cards WHERE `+liveCard+` AND (doc->>'activationDue')::timestamptz < $1 ORDER BY (doc->>'createdAt')::timestamptz, id`, t)
+}
+
+func (s *PGStore) ActivationsToSay(ctx context.Context) ([]string, error) {
+	return s.ids(ctx, `SELECT id FROM cards WHERE doc->>'activationSay' IS NOT NULL ORDER BY (doc->>'createdAt')::timestamptz, id`)
+}
+
+func (s *PGStore) DebitCards(ctx context.Context, account int64) ([]string, error) {
+	return s.ids(ctx, `SELECT id FROM cards WHERE doc->>'product' = 'DEBIT' AND (doc->>'account')::bigint = $1 ORDER BY (doc->>'createdAt')::timestamptz, id`, account)
+}
+
 func (s *PGStore) ids(ctx context.Context, query string, args ...any) ([]string, error) {
 	rows, err := s.db.Query(ctx, query, args...)
 	if err != nil {

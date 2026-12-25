@@ -55,6 +55,9 @@ func (i *Issuer) persoFile(ctx context.Context, ids []string) (string, map[strin
 		if err != nil {
 			return "", nil, err
 		}
+		if c.Virtual {
+			return "", nil, fmt.Errorf("%w: card %s is virtual", ErrInvalid, id)
+		}
 		if c.Status != "ACTIVE" {
 			return "", nil, fmt.Errorf("%w: card %s is %s", ErrInvalid, id, c.Status)
 		}

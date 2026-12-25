@@ -210,7 +210,8 @@ async fn sign_in(app: &tauri::AppHandle, client: &reqwest::Client, idp: &reqwest
 }
 
 #[tauri::command]
-async fn bank_logout(gw: State<'_, Gateway>, session: State<'_, BankSession>) -> Result<(), String> {
+async fn bank_logout(app: tauri::AppHandle, gw: State<'_, Gateway>, session: State<'_, BankSession>) -> Result<(), String> {
+    let _ = hear_cards(app.clone(), app.state(), vec![]); // whoever signs in next has other cards
     if let Some((_, client)) = gw.0.as_ref() {
         session.0.end(client, &idp_url()?, signin::BANK_CLIENT).await;
     }
@@ -739,6 +740,12 @@ enum Linking {
     Waiting { code: String, free_at: Option<String> },
 }
 
+/// Notices about these cards are shown on this phone (ADR-024); the bank named their topics to the signed-in customer.
+#[tauri::command]
+fn hear_cards(app: tauri::AppHandle, push: State<'_, push::Push>, topics: Vec<String>) -> Result<(), String> {
+    push::hear_cards(&push, &app.path().app_data_dir().map_err(err)?, topics).map_err(err)
+}
+
 const DEVICES: &str = "/bank/v1/wallet/devices";
 
 /// Registers this phone at the bank for the signed-in customer, and opens the wallet of the account the bank names. Asked
@@ -889,7 +896,7 @@ pub fn run() {
             // the bank's push server: https, or http on loopback for development; none set, nothing listens
             let push = Some(setting("DIFME_PUSH", option_env!("DIFME_PUSH"), "")).filter(|p| !p.is_empty()).map(|p| gateway_url(&p)).transpose()?;
             let listens = push.is_some();
-            app.manage(push::Push(push));
+            app.manage(push::Push(push, Default::default()));
             if listens {
                 push::listen(app.handle(), app.path().app_data_dir()?);
             }
@@ -897,7 +904,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            wallet_status, link_phone, answer_phone, pay_offline, give_back, sync, attestation, open_app, exchange_call, bank_call, holder_identity, credentials_list,
+            wallet_status, hear_cards, link_phone, answer_phone, pay_offline, give_back, sync, attestation, open_app, exchange_call, bank_call, holder_identity, credentials_list,
             credential_offer, credential_accept, credentials_poll, credential_delete, surface_confirm, mandate_sign, mandates_held, mandate_stop, task_sign, permission_confirm, approval_launch_link, agent_return, wallet_launch_link, bank_sign_in, bank_logout,
             presentation_open, presentation_answer, presentation_decline, offermate_sign_in, offermate_logout, offermate_session,
             offermate_call, offermate_open, page::open_store, page::read_offers, page::read_page,

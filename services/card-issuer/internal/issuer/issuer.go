@@ -70,6 +70,12 @@ type Card struct {
 	FirstUsedAt    *time.Time `json:"firstUsedAt,omitempty"`
 	BureauDue      bool       `json:"bureauDue,omitempty"` // the card has yet to be made (perso.go)
 	Delivery       *Delivery  `json:"delivery,omitempty"`  // since the bureau got it (bureau.go)
+	Virtual        bool       `json:"virtual,omitempty"`   // no plastic, now or when renewed
+	// ActivationDue: since when the plastic is in the post and not yet confirmed to be in its holder's hands;
+	// ActivationAsked: when they were asked about it a second time; ActivationSay: what they are yet to be told (activation.go).
+	ActivationDue   *time.Time `json:"activationDue,omitempty"`
+	ActivationAsked *time.Time `json:"activationAsked,omitempty"`
+	ActivationSay   string     `json:"activationSay,omitempty"`
 	// TokensDue: the network hasn't yet moved the replaced card's tokens (at merchants, with agents) to this one, or
 	// doesn't know its new expiry yet.
 	TokensDue bool `json:"tokensDue,omitempty"`
@@ -164,6 +170,7 @@ const (
 	Expired      = "54"
 	Restricted   = "62"
 	WrongPIN     = "55"
+	NotActivated = "78"
 	SystemError  = "96"
 )
 
@@ -213,6 +220,7 @@ type IssueRequest struct {
 	Channels   []string `json:"channels"`
 	Email      string   `json:"email,omitempty"`
 	Mobile     string   `json:"mobile,omitempty"`
+	Virtual    bool     `json:"virtual,omitempty"` // a number in the app only: nothing is made or posted
 	Network    string   `json:"network,omitempty"` // one of Issuer.Networks; "": the default network
 }
 
@@ -242,7 +250,7 @@ func (i *Issuer) Issue(ctx context.Context, r IssueRequest) (Issued, error) {
 	}
 	c := Card{ID: "card-" + randomDigits(12), PAN: pan, MaskedPAN: Mask(pan), Expiry: expiry, Product: r.Product, Account: r.Account,
 		LimitMinor: r.LimitMinor, Status: "ACTIVE", Holder: r.Holder, Channels: r.Channels, Email: r.Email, Mobile: r.Mobile, CreatedAt: i.now(),
-		Network: r.Network, BureauDue: plastic(r.Network), PushTopic: newTopic()}
+		Network: r.Network, Virtual: r.Virtual, BureauDue: !r.Virtual && plastic(r.Network), PushTopic: newTopic()}
 	if err := i.store.PutCard(ctx, c); err != nil {
 		return Issued{}, err
 	}
@@ -583,6 +591,7 @@ func (i *Issuer) authoriseOne(ctx context.Context, r AuthRequest, chOut **online
 			return decline(WrongPIN)
 		}
 	}
+	thisPlastic := !viaPrev && (r.Expiry != "" || c.PrevExpiry == "" || c.PrevValidUntil == nil || i.now().After(*c.PrevValidUntil))
 	i.mu.Lock() // one decision at a time per issuer: open-to-buy must not be spent twice
 	defer i.mu.Unlock()
 	if c, err = i.store.Card(ctx, c.ID); err != nil { // the controls and the daily spend as of now, under the lock
@@ -590,6 +599,16 @@ func (i *Issuer) authoriseOne(ctx context.Context, r AuthRequest, chOut **online
 	}
 	if c.Status != "ACTIVE" { // blocked while this payment was being checked
 		return decline(DoNotHonour)
+	}
+	if c.ActivationDue != nil && !r.NetworkToken && thisPlastic {
+		// its chip and its PIN together: only its holder has both, as the PIN never travels with the card
+		if r.ICC == "" || r.PINBlock == "" {
+			slog.InfoContext(ctx, "authorisation: the card is not activated", "auth", a.ID, "card", c.ID)
+			return decline(NotActivated)
+		}
+		if c, err = i.activated(ctx, c, "chip and PIN"); err != nil {
+			return sysErr("activation", err)
+		}
 	}
 	why, day := i.agentRefusal(c, r)
 	if code, why := c.Controls.refusal(r, spentOn(day, c.Day, c.DayMinor)); code != "" {

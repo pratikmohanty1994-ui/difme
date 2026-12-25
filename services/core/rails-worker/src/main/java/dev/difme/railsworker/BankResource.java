@@ -33,6 +33,8 @@ public class BankResource {
 
     @ConfigProperty(name = "difme.railsworker.core-url", defaultValue = "http://quarkus-cmd-svc.core-platform.svc:8080") String coreUrl;
 
+    @ConfigProperty(name = "difme.railsworker.issuer-url", defaultValue = "http://card-issuer.rails.svc:8080") String issuerUrl;
+
     // ADR-038 B7: the bank app's delegation to the task exchange (Delegation); on only where the ome profile runs
     @ConfigProperty(name = "difme.railsworker.delegation.enabled", defaultValue = "false") boolean delegationEnabled;
     @ConfigProperty(name = "difme.railsworker.delegation.spec-compiler-url", defaultValue = "http://spec-compiler.core-platform.svc:8096") String specCompilerUrl;
@@ -327,6 +329,64 @@ public class BankResource {
                 yield error(503, "unavailable", "payments are unavailable; try again");
             }
         };
+    }
+
+    // ---- the customer's debit cards (ADR-024) ------------------------------------------------------------------------
+
+    /** The cards on the customer's own accounts, with where their notices are pushed. Card numbers never come here. */
+    @GET @Path("/cards")
+    public Response cards(@HeaderParam("X-Difme-Account") String account) {
+        return cardsOf(account, cards -> Response.ok(Delegation.JSON.createObjectNode().set("cards", cards).toString()).header("cache-control", "no-store").build());
+    }
+
+    /** The customer has the card that was in the post: from now on it pays. */
+    @POST @Path("/cards/{id}/activate")
+    public Response activateCard(@HeaderParam("X-Difme-Account") String account, @PathParam("id") String id) {
+        return onCard(account, id, "POST", "/activate", null);
+    }
+
+    /** Lost or stolen: it pays for nothing from now on. Opening it again, or a new card, is the bank staff's. */
+    @POST @Path("/cards/{id}/block")
+    public Response blockCard(@HeaderParam("X-Difme-Account") String account, @PathParam("id") String id) {
+        return onCard(account, id, "PUT", "/status", "{\"status\":\"BLOCKED\"}");
+    }
+
+    private Response onCard(String account, String id, String method, String path, String body) {
+        return cardsOf(account, cards -> {
+            for (com.fasterxml.jackson.databind.JsonNode c : cards) {
+                if (!c.path("id").asText().equals(id)) continue;
+                Delegation.Reply r = mesh.call(method, issuerUrl + "/v1/cards/" + id + path, body, null);
+                if (r.status() == 200) return Response.noContent().build();
+                return r.status() == 400 ? error(409, "refused", "this card can't be changed any more; ask the bank") : issuerAway(method, r);
+            }
+            return error(404, "not_found", "no such card");
+        });
+    }
+
+    /** What to do with the cards on the signed-in customer's accounts; the customer comes from the gateway alone. */
+    private Response cardsOf(String account, java.util.function.Function<com.fasterxml.jackson.databind.node.ArrayNode, Response> then) {
+        Response own = run(account, b -> b.accounts(account));
+        if (own.getStatus() != 200) return own;
+        var cards = Delegation.JSON.createArrayNode();
+        for (CustomerBank.Savings s : ((CustomerBank.Accounts) own.getEntity()).savings()) {
+            Delegation.Reply r = mesh.call("GET", issuerUrl + "/v1/accounts/" + s.id() + "/cards", null, null);
+            try {
+                if (r.status() != 200) return issuerAway("GET", r);
+                for (com.fasterxml.jackson.databind.JsonNode c : Delegation.JSON.readTree(r.body()).path("cards"))
+                    cards.addObject().put("id", c.path("id").asText()).put("account_id", s.id()).put("last4", c.path("last4").asText())
+                            .put("expiry", c.path("expiry").asText()).put("status", c.path("status").asText()).put("delivery", c.path("delivery").asText(""))
+                            .put("activation_due", c.path("activationDue").asBoolean()).put("replaced", c.path("replaced").asBoolean())
+                            .put("push_topic", c.path("pushTopic").asText());
+            } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+                return issuerAway("GET", r);
+            }
+        }
+        return then.apply(cards);
+    }
+
+    private static Response issuerAway(String method, Delegation.Reply r) {
+        org.jboss.logging.Logger.getLogger(BankResource.class).errorf("the card issuer answered %s with %d", method, r.status());
+        return error(503, "unavailable", "your cards are unavailable; try again");
     }
 
     /** Why core set nothing aside, in its words. */

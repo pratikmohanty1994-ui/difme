@@ -83,6 +83,20 @@ function Status({ c, canWrite }: { c: CardView; canWrite: boolean }) {
   );
 }
 
+/** In the post: the holder activates it in the bank's app or with its PIN. For one who calls, staff do it after the caller proved who they are. */
+function Activate({ c }: { c: CardView }) {
+  const [sure, setSure] = useState(false);
+  const m = useAction(c.id, () => cards.activate(c.id));
+  return (
+    <span className="ml-2 inline-flex items-center gap-2">
+      {sure
+        ? <Button onClick={() => m.mutate(undefined)} disabled={m.isPending}>I checked who is calling: activate</Button>
+        : <Button onClick={() => setSure(true)}>Activate</Button>}
+      {m.error && <span className="text-danger text-sm" role="alert">{errorText(m.error)}</span>}
+    </span>
+  );
+}
+
 function Scripts({ c, canWrite }: { c: CardView; canWrite: boolean }) {
   const [cmd, setCmd] = useState<string>(SCRIPTS[0]);
   const [tag, setTag] = useState("9F14");
@@ -245,6 +259,8 @@ function Detail({ id, onOpen }: { id: string; onOpen: (id: string) => void }) {
             <Row k="Product">{c.product}</Row>
             <Row k="Expiry (YYMM)">{c.expiry}{c.prevExpiry && ` (the card in use: ${c.prevExpiry})`}</Row>
             {c.bureauDue ? <Row k="Card">Waiting to be made</Row> : c.delivery && <Row k="Card"><Where d={c.delivery} /></Row>}
+            {c.virtual && <Row k="Card">Virtual: a number in the app only</Row>}
+            {c.activationDue && c.status === "ACTIVE" && <Row k="Activation">Pays for nothing until its holder has it{canWrite && <Activate c={c} />}</Row>}
             <Row k="Status"><Status c={c} canWrite={canWrite} /></Row>
             <Row k="Account">{c.account}</Row>
             {c.limitMinor ? <Row k="Credit limit">{formatMinor(c.limitMinor)}</Row> : null}

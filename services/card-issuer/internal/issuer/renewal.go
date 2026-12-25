@@ -109,7 +109,8 @@ func (i *Issuer) Renew(ctx context.Context, id string, r RenewRequest) (Renewed,
 			c.PrevExpiry, c.PrevValidUntil, c.Expiry, c.FirstUsedAt = c.Expiry, &until, expiry, nil
 			c.TokensDue = c.TokensDue || i.mover(c.Network) != nil // the network learns the new expiry
 		}
-		c.BureauDue, c.Delivery, c.NoticeDue = plastic(c.Network), nil, i.noticeDue(c)
+		c.BureauDue, c.Delivery, c.NoticeDue = !c.Virtual && plastic(c.Network), nil, i.noticeDue(c)
+		c.ActivationDue, c.ActivationAsked, c.ActivationSay = nil, nil, "" // the one in the post never works; the next one is activated
 		if err := i.store.PutCard(ctx, c); err != nil {
 			return Renewed{}, err
 		}
@@ -125,7 +126,7 @@ func (i *Issuer) Renew(ctx context.Context, id string, r RenewRequest) (Renewed,
 	}
 	n := Card{ID: "card-" + randomDigits(12), PAN: pan, MaskedPAN: Mask(pan), Expiry: expiry, Product: c.Product, Account: c.Account,
 		LimitMinor: c.LimitMinor, Status: "ACTIVE", Holder: c.Holder, Channels: c.Channels, Email: c.Email, Mobile: c.Mobile, CreatedAt: i.now(), Replaces: c.ID,
-		Network: c.Network, BureauDue: plastic(c.Network), TokensDue: i.mover(c.Network) != nil, NoticeDue: i.noticeDue(c), PushTopic: c.PushTopic,
+		Network: c.Network, Virtual: c.Virtual, BureauDue: !c.Virtual && plastic(c.Network), TokensDue: i.mover(c.Network) != nil, NoticeDue: i.noticeDue(c), PushTopic: c.PushTopic,
 		// the cardholder's limits, and what is already spent of them today, go on with the new card
 		Agent: c.Agent, AgentDay: c.AgentDay, AgentDayMinor: c.AgentDayMinor, Controls: c.Controls, Day: c.Day, DayMinor: c.DayMinor}
 	if err := i.store.PutCard(ctx, n); err != nil {
@@ -141,7 +142,7 @@ func (i *Issuer) Renew(ctx context.Context, id string, r RenewRequest) (Renewed,
 			return Renewed{}, err
 		}
 	}
-	c.ReplacedBy, c.BureauDue, c.NoticeDue = n.ID, false, "" // the next card's notice says it all
+	c.ReplacedBy, c.BureauDue, c.NoticeDue, c.ActivationSay = n.ID, false, "", "" // the next card's notice says it all
 	if r.Reason == LostStolen {
 		c.Status = "BLOCKED"
 	} else {

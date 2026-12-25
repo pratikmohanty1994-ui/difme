@@ -37,6 +37,7 @@ beforeEach(() => {
       Object.assign(card, { status: "BLOCKED", replacedBy: "card-8" });
       return ok({ card: { ...CARD, id: "card-8", maskedPan: "437551******0002", replaces: "card-7" }, samePan: false, pinRequired: true });
     }
+    if (url === "/v1/cards/card-7/activate") { delete (card as { activationDue?: string }).activationDue; return ok(card); }
     if (url === "/v1/cards/card-7/controls") return ok({ ...card, controls: JSON.parse(init!.body as string) });
     return new Response(JSON.stringify({ error: "not found" }), { status: 404 });
   }));
@@ -137,6 +138,18 @@ describe("Card operations remote", () => {
     await click(byText("button", "card-7"));
     await until(() => host.textContent!.includes("Posted, 24 Dec 2026"));
     expect(host.textContent).not.toContain("Cards not delivered");
+  });
+
+  it("activates a posted card for a caller, after a second click", async () => {
+    session.setState({ groups: ["card-ops"] });
+    Object.assign(card, { activationDue: "2026-12-24T10:00:00Z" });
+    await open("card-7");
+    await until(() => !!byText("button", "Activate"));
+    await click(byText("button", "Activate"));
+    expect(calls.some((c) => c.url.endsWith("/activate"))).toBe(false);
+    await click(byText("button", "I checked who is calling: activate"));
+    await until(() => !host.textContent!.includes("Pays for nothing"));
+    expect(calls.filter((c) => c.url === "/v1/cards/card-7/activate")).toHaveLength(1);
   });
 
   it("replaces a lost card only after a second click, and leads to the new one", async () => {

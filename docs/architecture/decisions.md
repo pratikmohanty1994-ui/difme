@@ -747,7 +747,7 @@ security module) stands in for the bureau. **No card is made or sent**; the file
   older order is refused, since the card is being made again. A card whose order stays unanswered for a day is due again.
 - *Operators* see cards that came back, could not be made, or were made and not posted for a day ("Cards not delivered",
   `GET /v1/cards/undelivered`, masked). Replacing or blocking the card takes it off.
-- *Not modelled:* postal addresses (the issuer holds none), and activation: a new card works before it arrives.
+- *Not modelled:* postal addresses (the issuer holds none). Activation: see below.
 - The security module's RSA key export now gives out transport keys only. It would also have wrapped the issuer's CVK for a
   caller allowed to fetch the bureau key.
 
@@ -758,7 +758,20 @@ nothing new is kept in a Secret, and no derivation has to be shared. The ACS get
 cardholder's app gets it from `GET /v1/cards/{id}/push-topic`, which the back-office route and the mesh keep from operators; no
 log names it. Older cards get theirs at first use. A replacement keeps the topic, so the app goes on listening where it does.
 When the push can't be delivered the ACS now says so (ARes U) instead of waiting for an answer nobody was asked for. Who may
-publish and read there: ADR-016 (2026-12-25). *Not done:* no DIFME app listens to card topics yet, only the checks do.
+publish and read there: ADR-016 (2026-12-25). The bank's app listens there too (below).
+
+**Activation (built 2026-12-25; replaces "a new card works before it arrives"):**
+
+- From the moment the bureau says it posted a card, the plastic pays for nothing: response code 78, online and in shops. It
+  could be in anybody's hands. Tokens of the card go on, and so does the card it replaces (its old expiry, or its old number).
+- Its holder activates it in the bank's app, or by using its chip with its PIN, which never travels with the card. Staff can do
+  it for a caller whose identity they checked, after a second click. Each is in the audit log.
+- A card not activated for 30 days is asked about once more. A credit card not activated 10 days after that is closed, as RBI's
+  card directions ask (30 days, then 7 working days). It is not closed when there was no address to ask at.
+- **Virtual cards** (`virtual` when issued): a number in the app, no plastic, nothing to activate, now or when renewed.
+- **The bank's app** shows the cards on the customer's own savings accounts (`/bank/v1/cards`, rails-worker), activates one and
+  stops a lost one; only staff can open it again. The full number never gets there. The app listens on its cards' topics while it
+  runs and forgets them when the customer signs out. *Not done:* credit cards there.
 
 ## ADR-025 — Lending: Fineract as LMS, loan origination on DIFME's process stack (owner 2026-11-22)
 **Survey (2026-11-22; licence files, size, activity and code checked, not READMEs):**

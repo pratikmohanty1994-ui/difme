@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 )
 
 // Handler: the issuer's API.
@@ -85,6 +86,21 @@ func Handler(i *Issuer) http.Handler {
 		topic, err := i.PushTopic(r.Context(), r.PathValue("id"))
 		w.Header().Set("cache-control", "no-store")
 		reply(w, 200, map[string]string{"topic": topic}, err)
+	})
+	mux.HandleFunc("POST /v1/cards/{id}/activate", func(w http.ResponseWriter, r *http.Request) {
+		c, err := i.Activate(r.Context(), r.PathValue("id"))
+		reply(w, 200, c, err)
+	})
+	// for the bank's app: the cards on one of its customer's accounts, and where their notices go
+	mux.HandleFunc("GET /v1/accounts/{account}/cards", func(w http.ResponseWriter, r *http.Request) {
+		account, err := strconv.ParseInt(r.PathValue("account"), 10, 64)
+		if err != nil || account <= 0 {
+			reply(w, 200, nil, ErrNotFound)
+			return
+		}
+		cards, err := i.CardsOf(r.Context(), account)
+		w.Header().Set("cache-control", "no-store")
+		reply(w, 200, map[string]any{"cards": cards}, err)
 	})
 	mux.HandleFunc("POST /v1/cards/{id}/renew", func(w http.ResponseWriter, r *http.Request) {
 		var q RenewRequest

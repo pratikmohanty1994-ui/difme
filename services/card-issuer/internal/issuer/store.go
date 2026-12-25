@@ -30,6 +30,12 @@ type Store interface {
 	TokensDue(ctx context.Context) ([]string, error)
 	// NoticesDue: cards whose cardholder has yet to be told about them, oldest first.
 	NoticesDue(ctx context.Context) ([]string, error)
+	// ActivationsDue: active cards in the post since before t, oldest first.
+	ActivationsDue(ctx context.Context, t time.Time) ([]string, error)
+	// ActivationsToSay: cards whose holder has yet to be told about their activation, oldest first.
+	ActivationsToSay(ctx context.Context) ([]string, error)
+	// DebitCards: the cards on a deposit account, oldest first.
+	DebitCards(ctx context.Context, account int64) ([]string, error)
 	// LapsedPreAuths: held pre-authorisations whose validity ended before t.
 	LapsedPreAuths(ctx context.Context, t time.Time) ([]Auth, error)
 }
@@ -154,6 +160,18 @@ func (m *MemStore) TokensDue(context.Context) ([]string, error) {
 
 func (m *MemStore) NoticesDue(context.Context) ([]string, error) {
 	return m.where(func(c Card) bool { return c.NoticeDue != "" }), nil
+}
+
+func (m *MemStore) ActivationsDue(_ context.Context, t time.Time) ([]string, error) {
+	return m.where(func(c Card) bool { return live(c) && c.ActivationDue != nil && c.ActivationDue.Before(t) }), nil
+}
+
+func (m *MemStore) ActivationsToSay(context.Context) ([]string, error) {
+	return m.where(func(c Card) bool { return c.ActivationSay != "" }), nil
+}
+
+func (m *MemStore) DebitCards(_ context.Context, account int64) ([]string, error) {
+	return m.where(func(c Card) bool { return c.Product == Debit && c.Account == account }), nil
 }
 
 func live(c Card) bool { return c.Status == "ACTIVE" && c.ReplacedBy == "" }

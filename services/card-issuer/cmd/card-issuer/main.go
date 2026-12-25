@@ -144,6 +144,13 @@ func main() {
 			}
 		}()
 	}
+	go func() { // cards posted long ago and never activated (activation.go)
+		for ; ; time.Sleep(24 * time.Hour) {
+			if err := i.RunActivations(context.Background()); err != nil {
+				log.Printf("activations: %v", err)
+			}
+		}
+	}()
 	if d, err := time.ParseDuration(os.Getenv("CARD_PREAUTH_VALIDITY")); err == nil && d > 0 {
 		i.PreAuthValidity = d
 	}
