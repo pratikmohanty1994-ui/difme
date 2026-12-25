@@ -97,9 +97,12 @@ spec:
         - operation: { methods: ["POST"], paths: ["/bank/v1/delegation/keys", "/bank/v1/delegation/intents", "/bank/v1/delegation/tasks",
                                                   "/bank/v1/delegation/tasks/{*}/award", "/bank/v1/delegation/tasks/{*}/fund", "/bank/v1/delegation/tasks/{*}/refund",
                                                   "/bank/v1/delegation/limits", "/bank/v1/delegation/limits/{*}/register", "/bank/v1/delegation/limits/{*}/revoke"] }
-    # The open-finance gateway (ADR-040): balances and transactions of a customer who granted an agent to read them
+    # The open-finance gateway (ADR-040): balances and transactions of a customer who granted an agent to read them, and
+    # the service requests it checked the grant and the customer's confirmation for (the edge has no route to them)
     - from: [{ source: { principals: ["difme.local/ns/open-finance/sa/open-finance-gw"] } }]
-      to: [{ operation: { methods: ["GET"], paths: ["/bank/v1/accounts", "/bank/v1/accounts/{*}/transactions"] } }]
+      to:
+        - operation: { methods: ["GET"], paths: ["/bank/v1/accounts", "/bank/v1/accounts/{*}/transactions"] }
+        - operation: { methods: ["PUT"], paths: ["/internal/bank/service-requests/{*}"] }
 ---
 # ztunnel on the worker's pods (L4): the API port only through the waypoint, metrics from vmagent's namespace
 apiVersion: security.istio.io/v1

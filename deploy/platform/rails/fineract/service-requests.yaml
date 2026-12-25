@@ -1,0 +1,57 @@
+# What core banking needs to carry out agents' service requests (ADR-040; rails-worker, ServiceRequests), after every sync
+# (idempotent): a term deposit product, the datatable that records each request, and the rights for both on the role
+# "Customer bank", which the Job fineract-service-users (fineract.yaml) makes; this one waits for it. Its login is the same.
+apiVersion: batch/v1
+kind: Job
+metadata: { name: fineract-service-requests, annotations: { argocd.argoproj.io/hook: PostSync, argocd.argoproj.io/hook-delete-policy: BeforeHookCreation } }
+spec:
+  backoffLimit: 30
+  template:
+    spec:
+      restartPolicy: OnFailure
+      securityContext: { runAsNonRoot: true, runAsUser: 100, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: service-requests
+          image: curlimages/curl:8.11.1
+          env:
+            - { name: CLIENT_ID, valueFrom: { secretKeyRef: { name: fineract-admin-oauth, key: client-id } } }
+            - { name: CLIENT_SECRET, valueFrom: { secretKeyRef: { name: fineract-admin-oauth, key: client-secret } } }
+            - { name: TOKEN_URL, value: "http://keycloak.security.svc:8080/realms/difme/protocol/openid-connect/token" }
+            - { name: API, value: "http://fineract:8080/fineract-provider/api/v1" }
+          command: [sh, -c]
+          args:
+            - |
+              set -eu
+              TOKEN=$(curl -s -X POST "$TOKEN_URL" -d grant_type=client_credentials --data-urlencode "client_id=$CLIENT_ID" \
+                --data-urlencode "client_secret=$CLIENT_SECRET" | sed -n 's/.*"access_token":"\([^"]*\)".*/\1/p')
+              [ -n "$TOKEN" ] || { echo "no token from Keycloak yet"; sleep 10; exit 1; }
+              api() { curl -s -H "Authorization: Bearer $TOKEN" -H 'Fineract-Platform-TenantId: default' -H 'Content-Type: application/json' "$@"; }
+              # a change must answer 200; otherwise say why and let the Job try again
+              must() { what=$1; shift; out=$(api -w ' HTTP %{http_code}' "$@"); case "$out" in *"HTTP 200") echo "$what: done";; *) echo "$what refused: $(printf '%.400s' "$out")"; exit 1;; esac; }
+
+              ROLE=$(api "$API/roles" | tr '{' '\n' | grep '"name":"Customer bank"' | sed -n 's/.*"id":\([0-9]*\).*/\1/p' | head -1)
+              [ -n "$ROLE" ] || { echo "waiting for the role Customer bank"; sleep 15; exit 1; }
+
+              # Fineract has no nominee or cheque book: for those the row is the bank's record. authority = grant, confirmation.
+              if ! api "$API/datatables/difme_service_request" | grep -q '"registeredTableName" *: *"difme_service_request"'; then
+                must "datatable difme_service_request" -X POST "$API/datatables" -d '{"datatableName":"difme_service_request","apptableName":"m_client",
+              "entitySubType":"Person","multiRow":true,"columns":[
+              {"name":"request_id","type":"String","length":40,"mandatory":true},{"name":"verb","type":"String","length":20,"mandatory":true},
+              {"name":"body","type":"Text","mandatory":true},{"name":"authority","type":"String","length":120,"mandatory":true},
+              {"name":"state","type":"String","length":16,"mandatory":true},{"name":"result","type":"Text","mandatory":true}]}'
+              fi
+              # A made-up rate: 6.5% a year for 1 to 120 months, 1% less when closed early. No GL postings, as the savings product.
+              if ! api "$API/fixeddepositproducts" | grep -q '"name" *: *"DIFME term deposit"'; then
+                must "product DIFME term deposit" -X POST "$API/fixeddepositproducts" -d '{"name":"DIFME term deposit","shortName":"DTD",
+              "description":"Term deposit paid from the customer account","currencyCode":"INR","digitsAfterDecimal":2,"inMultiplesOf":0,"locale":"en",
+              "interestCompoundingPeriodType":1,"interestPostingPeriodType":4,"interestCalculationType":1,"interestCalculationDaysInYearType":365,"accountingRule":1,
+              "preClosurePenalApplicable":true,"preClosurePenalInterest":1,"preClosurePenalInterestOnTypeId":2,
+              "minDepositTerm":1,"minDepositTermTypeId":2,"maxDepositTerm":120,"maxDepositTermTypeId":2,"depositAmount":10000,"depositMinAmount":100,"depositMaxAmount":10000000,
+              "charts":[{"fromDate":"01 January 2026","dateFormat":"dd MMMM yyyy","locale":"en","isPrimaryGroupingByAmount":false,
+              "chartSlabs":[{"description":"any term","periodType":2,"fromPeriod":0,"annualInterestRate":6.5,"locale":"en"}]}]}'
+              fi
+              # UPDATE_CLIENT: the worker sends only the email address and the mobile number
+              must "role Customer bank" -X PUT "$API/roles/$ROLE/permissions" -d '{"permissions":{"READ_FIXEDDEPOSITPRODUCT":true,"READ_FIXEDDEPOSITACCOUNT":true,
+              "CREATE_FIXEDDEPOSITACCOUNT":true,"APPROVE_FIXEDDEPOSITACCOUNT":true,"APPROVALUNDO_FIXEDDEPOSITACCOUNT":true,"ACTIVATE_FIXEDDEPOSITACCOUNT":true,
+              "DELETE_FIXEDDEPOSITACCOUNT":true,"CLOSE_FIXEDDEPOSITACCOUNT":true,"PREMATURECLOSE_FIXEDDEPOSITACCOUNT":true,"UPDATE_CLIENT":true,
+              "READ_difme_service_request":true,"CREATE_difme_service_request":true,"UPDATE_difme_service_request":true}}'

@@ -1,2 +1,2 @@
-resources: [fineract.yaml]
+resources: [fineract.yaml, service-requests.yaml]
 namespace: rails

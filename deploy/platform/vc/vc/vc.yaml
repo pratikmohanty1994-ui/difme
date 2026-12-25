@@ -65,11 +65,11 @@ spec:
   targetRefs: [{ kind: Service, group: "", name: vc-mandate-svc }]
   action: ALLOW
   rules:
-    - to: [{ operation: { methods: ["GET"], paths: ["/status/*", "/.well-known/*", "/uidai-sandbox/.well-known/jwks.json", "/uidai-sandbox/credentials/status/*", "/q/health/*"] } }]
+    - to: [{ operation: { methods: ["GET"], paths: ["/status/*", "/.well-known/*", "/oid4vp/request/*", "/uidai-sandbox/.well-known/jwks.json", "/uidai-sandbox/credentials/status/*", "/q/health/*"] } }]
     - from: [{ source: { namespaces: ["ingress-system"] } }]
       to:
         - operation: { methods: ["GET", "POST"], paths: ["/oid4vci/*", "/uidai-sandbox/v1/credentials", "/uidai-sandbox/v1/credentials/*"] }
-        - operation: { methods: ["POST"], paths: ["/v1/mandates/open", "/v1/mandates/{*}/revoke", "/v1/mandates/{*}/esign", "/v1/surface/challenges", "/oid4vp/response/*"] }   # ADR-039: OpenID4VP Response URI
+        - operation: { methods: ["POST"], paths: ["/v1/mandates/open", "/v1/mandates/held", "/v1/mandates/{*}/revoke", "/v1/mandates/{*}/esign", "/v1/surface/challenges", "/oid4vp/response/*"] }   # ADR-039: OpenID4VP Response URI
         - operation: { methods: ["GET"], paths: ["/v1/mandates/*"] }
     # OfferMate (ADR-042) and the bank app's facade (ADR-038) register and revoke their customers' open mandates for them:
     # each request carries the customer's own TEE-signed surface event and device EAT, which vc-mandate-svc checks
@@ -103,7 +103,7 @@ spec:
 ---
 # hsm-vc: the entity's own security module (ADR-026/031). Keys are generated inside it on first start and stored
 # create-only, released afterwards only to this module's attested measurement (svn 11): vc-issuer (PS256),
-# uidai-sandbox, esign-asp, esign-mock-esp (ES256), ovse-subject (HMAC), ovse-claims (AES-GCM).
+# uidai-sandbox, esign-asp, esign-mock-esp, vp-request (ES256), ovse-subject (HMAC), ovse-claims (AES-GCM).
 apiVersion: v1
 kind: ServiceAccount
 metadata: { name: hsm-vc }
@@ -130,7 +130,7 @@ spec:
             - { name: HSM_TMPFS, value: /run/hsm }
             - { name: HSM_BOOTSTRAP_OPENBAO, value: "http://openbao.security.svc:8200" }
             - { name: HSM_BOOTSTRAP_ROLE, value: "hsm-vc-bootstrap" }
-            - { name: HSM_BOOTSTRAP_KEYS, value: "vc-issuer=RSA;uidai-sandbox=EC;esign-asp=EC;esign-mock-esp=EC;ovse-subject=AES/M7;ovse-claims=AES/D0" }
+            - { name: HSM_BOOTSTRAP_KEYS, value: "vc-issuer=RSA;uidai-sandbox=EC;esign-asp=EC;esign-mock-esp=EC;vp-request=EC;ovse-subject=AES/M7;ovse-claims=AES/D0" }
             - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70 -XX:+DisableAttachMechanism -XX:-CreateCoredumpOnCrash" }
           ports: [{ name: http, containerPort: 8700 }]
           readinessProbe: { httpGet: { path: /healthz, port: 8700 }, periodSeconds: 10 }
@@ -163,7 +163,7 @@ spec:
     - from: [{ source: { principals: ["difme.local/ns/vc/sa/vc-mandate-svc"] } }]
       to:
         - operation: { methods: ["POST"], paths: ["/v1/sign/ps256", "/v1/sign/es256", "/v1/hmac", "/v1/data/encrypt", "/v1/data/decrypt"] }
-        - operation: { methods: ["GET"], paths: ["/v1/certs/vc-issuer", "/v1/certs/uidai-sandbox", "/v1/certs/esign-asp", "/v1/certs/esign-mock-esp"] }
+        - operation: { methods: ["GET"], paths: ["/v1/certs/vc-issuer", "/v1/certs/uidai-sandbox", "/v1/certs/esign-asp", "/v1/certs/esign-mock-esp", "/v1/certs/vp-request"] }
 ---
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy

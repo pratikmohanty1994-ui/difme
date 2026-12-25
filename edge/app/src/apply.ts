@@ -71,7 +71,7 @@ export function simulatedApply(): ApplyApi {
   return {
     presentation: async () => {
       const requestId = `01900000-0000-7000-8000-${String(++req).padStart(12, "0")}`;
-      return { requestId, authorizationRequest: `openid4vp://?client_id=redirect_uri%3Ahttps%3A%2F%2Fvc.difme.local%2Foid4vp%2Fresponse%2F${requestId}&simulated=1`, expiresAt: Math.floor(Date.now() / 1000) + 300, simulated: true };
+      return { requestId, authorizationRequest: `openid4vp://?client_id=decentralized_identifier%3Adid%3Aweb%3Avc.difme.local&request_uri=https%3A%2F%2Fvc.difme.local%2Foid4vp%2Frequest%2F${requestId}&simulated=1`, expiresAt: Math.floor(Date.now() / 1000) + 300, simulated: true };
     },
     submit: async (requestId, responseCode, form) => {
       if (!responseCode) throw new Error("share your identity from the wallet first");

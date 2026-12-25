@@ -25,7 +25,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * own. Money moves as account transfers carrying an {@code Idempotency-Key}: a retried posting is answered from
  * Fineract's record of the first one, never booked twice.
  */
-public final class Fineract implements CustomerBank.Cbs, Delegation.Ledger {
+public final class Fineract implements CustomerBank.Cbs, Delegation.Ledger, ServiceRequests.Desk {
     /** The payer's account can't cover the amount (Fineract domain rule); retrying won't help. */
     public static final class Insufficient extends RuntimeException {
         public Insufficient(String m) { super(m); }
@@ -270,6 +270,81 @@ public final class Fineract implements CustomerBank.Cbs, Delegation.Ledger {
         put("api/v1/datatables/" + TASK_LIMITS + "/" + clientId + "/" + rowId, b);
     }
 
+    // ── service requests from agents (ServiceRequests, ADR-040) ─────────────────────────────────────────────────────
+
+    static final String SERVICE_REQUESTS = "difme_service_request", TERM_DEPOSIT = "DIFME term deposit";
+    private static final int TO_SAVINGS = 200, REINVEST = 300;   // Fineract's DepositAccountOnClosureType
+
+    @Override
+    public JsonNode serviceRequests(long clientId) {
+        JsonNode rows = get("api/v1/datatables/" + SERVICE_REQUESTS + "/" + clientId);
+        return rows == null ? JSON.createArrayNode() : rows;
+    }
+
+    @Override
+    public long addServiceRequest(long clientId, String requestId, String verb, String body, String authority) {
+        ObjectNode b = JSON.createObjectNode();
+        b.put("request_id", requestId).put("verb", verb).put("body", body).put("authority", authority).put("state", "RECEIVED").put("result", "{}").put("locale", "en");
+        post("api/v1/datatables/" + SERVICE_REQUESTS + "/" + clientId, b, null);
+        for (JsonNode r : serviceRequests(clientId)) if (requestId.equals(r.path("request_id").asText())) return r.path("id").asLong();
+        throw new IllegalStateException("the service request was not recorded");
+    }
+
+    @Override
+    public void setServiceRequest(long clientId, long rowId, String state, String result) {
+        put("api/v1/datatables/" + SERVICE_REQUESTS + "/" + clientId + "/" + rowId,
+                JSON.createObjectNode().put("state", state).put("result", result).put("locale", "en"));
+    }
+
+    /** The term deposit product, made by the provisioning Job with its interest chart. */
+    @Override
+    public long depositProduct() {
+        JsonNode all = get("api/v1/fixeddepositproducts");
+        if (all != null) for (JsonNode p : all) if (TERM_DEPOSIT.equals(p.path("name").asText())) return p.path("id").asLong();
+        throw new IllegalStateException("core banking has no term deposit product");
+    }
+
+    @Override
+    public JsonNode deposit(long depositId) { return get("api/v1/fixeddepositaccounts/" + depositId); }
+
+    /** Applies for a deposit that is paid from {@code account} (linkAccountId) when it is activated. */
+    @Override
+    public long applyForDeposit(long clientId, long product, String externalId, long account, long amountMinor, int months, boolean renew) {
+        ObjectNode b = dated();
+        b.put("clientId", clientId).put("productId", product).put("externalId", externalId).put("submittedOnDate", today()).put("depositAmount", toMajor(amountMinor))
+                .put("depositPeriod", months).put("depositPeriodFrequencyId", 2).put("linkAccountId", account).put("maturityInstructionId", renew ? REINVEST : TO_SAVINGS);
+        if (!renew) b.put("transferToSavingsId", account);
+        return post("api/v1/fixeddepositaccounts", b, null).path("savingsId").asLong();
+    }
+
+    private void depositCommand(long depositId, String command, ObjectNode body) { post("api/v1/fixeddepositaccounts/" + depositId + "?command=" + command, body, null); }
+
+    @Override
+    public void approveDeposit(long depositId) { depositCommand(depositId, "approve", dated().put("approvedOnDate", today())); }
+
+    @Override
+    public void activateDeposit(long depositId) { depositCommand(depositId, "activate", dated().put("activatedOnDate", today())); }
+
+    @Override
+    public void dropDeposit(long depositId) {
+        depositCommand(depositId, "undoapproval", JSON.createObjectNode());
+        parse(send(req("api/v1/fixeddepositaccounts/" + depositId).DELETE().build()));
+    }
+
+    @Override
+    public void closeDeposit(long depositId, boolean matured, long toAccount) {
+        depositCommand(depositId, matured ? "close" : "prematureClose", dated().put("closedOnDate", today()).put("onAccountClosureId", TO_SAVINGS)
+                .put("toSavingsAccountId", toAccount).put("transferDescription", "Deposit closed"));
+    }
+
+    @Override
+    public void updateContact(long clientId, String email, String mobile) {
+        ObjectNode b = JSON.createObjectNode();
+        if (email != null) b.put("emailAddress", email);
+        if (mobile != null) b.put("mobileNo", mobile);
+        put("api/v1/clients/" + clientId, b);
+    }
+
     /** A transfer between two accounts already resolved (the facade checked ownership); idempotent by key. */
     @Override
     public long transfer(String idempotencyKey, Account f, Account t, long amountMinor, String note) {
@@ -382,6 +457,7 @@ public final class Fineract implements CustomerBank.Cbs, Delegation.Ledger {
         String why = n.path("errors").path(0).path("defaultUserMessage").asText(n.path("defaultUserMessage").asText("HTTP " + s));
         String code = n.path("errors").path(0).path("userMessageGlobalisationCode").asText("");
         if (s >= 500 || s == 401 || s == 429) throw new IllegalStateException("core banking HTTP " + s + ": " + why);  // retryable
+        if (code.contains("not.authorized")) throw new IllegalStateException("core banking does not let this service do that: " + why);   // our role, not the request
         if (code.contains("insufficient") || why.toLowerCase(Locale.ROOT).contains("insufficient")) throw new Insufficient(why);
         throw new Rejected(why);
     }

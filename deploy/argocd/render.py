@@ -101,7 +101,8 @@ def render() -> dict[pathlib.Path, str]:
     profiles: dict[str, list[str]] = {}
     for c in catalog:
         out[APPS / f"{c['name']}.yaml"] = yaml.safe_dump(application(c), sort_keys=False)
-        profiles.setdefault(c["profile"], []).append(c["name"])
+        for p in [c["profile"], *c.get("also", [])]:   # `also`: other profiles that need the component
+            profiles.setdefault(p, []).append(c["name"])
     for name, members in COMPOSITE.items():
         apps = [c["name"] for c in catalog if c["profile"] != "base"] if members is None else [
             a for p in members for a in profiles.get(p, [])

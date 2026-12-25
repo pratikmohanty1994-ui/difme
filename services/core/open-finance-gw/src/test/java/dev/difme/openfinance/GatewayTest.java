@@ -4,6 +4,8 @@ import static io.restassured.RestAssured.given;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -36,6 +38,7 @@ class GatewayTest {
 
     @Inject A2AMandateRail rail;
     @Inject Grants grants;
+    @Inject dev.difme.openfinance.core.Actions actions;
 
     @AfterEach void railUp() { Fakes.railDown = false; }
 
@@ -377,6 +380,43 @@ class GatewayTest {
         for (JsonNode h : c.holds()) assertEquals("DONE", json(c.answer(h, c.yes(h))).path("state").asText());
         assertEquals("DONE", json(a.get("/of/v1/service-requests/" + json(r).path("service_id").asText())).path("state").asText());
         assertEquals(201, a.post("/of/v1/services/open_deposit", "idem-0003", obj().put("amount_minor", 100000).put("currency", "INR").put("tenure_months", 12)).statusCode());
+    }
+
+    @Test void theBankCarriesServiceRequestsOutAndIsAskedAgainWhenItIsAway() {
+        Customer c = new Customer();
+        Agent a = new Agent();
+        a.obtain(c, "[{\"type\":\"service_initiation\",\"mode\":\"autonomous\",\"verbs\":[\"raise_dispute\",\"stop_cheque\",\"open_deposit\",\"close_deposit\"]}]", null, null);
+        ObjectNode open = obj().put("amount_minor", 100000).put("currency", "INR").put("tenure_months", 12);
+        String id = json(a.post("/of/v1/services/open_deposit", "idem-0001", open)).path("service_id").asText();
+        assertFalse(Fakes.CARRIED.containsKey(id));                                     // nothing before the customer's yes
+        JsonNode h = c.holds().path(0);
+        JsonNode done = json(c.answer(h, c.yes(h)));
+        assertEquals("dep-1", done.path("result").path("deposit_ref").asText());
+        assertFalse(done.path("simulated").asBoolean());
+        Fakes.Carried b = Fakes.CARRIED.get(id);
+        assertEquals("open_deposit", b.verb());
+        assertNotNull(b.confirmation());                                                // the bank keeps which yes it was
+
+        String close = json(a.post("/of/v1/services/close_deposit", "idem-0002", obj().put("deposit_ref", "dep-9"))).path("service_id").asText();
+        h = c.holds().path(0);
+        assertEquals("REFUSED", json(c.answer(h, c.yes(h))).path("state").asText());
+        assertEquals("no such deposit", json(a.get("/of/v1/service-requests/" + close)).path("reason").asText());
+
+        Fakes.bankDown = true;
+        ObjectNode dispute = obj().put("transaction_ref", "77").put("reason", "duplicate");
+        try {
+            Response r = a.post("/of/v1/services/raise_dispute", "idem-0003", dispute);
+            assertEquals(202, r.statusCode(), r.asString());
+            assertEquals("ACCEPTED", json(r).path("state").asText());
+            assertEquals(202, a.post("/of/v1/services/raise_dispute", "idem-0003", dispute).statusCode());
+        } finally {
+            Fakes.bankDown = false;
+        }
+        actions.sendWaiting();
+        Response again = a.post("/of/v1/services/raise_dispute", "idem-0003", dispute);
+        assertEquals(201, again.statusCode(), again.asString());
+        assertNull(Fakes.CARRIED.get(json(again).path("service_id").asText()).confirmation());
+        assertTrue(json(a.post("/of/v1/services/stop_cheque", "idem-0004", obj().put("cheque_number", "000123"))).path("simulated").asBoolean());
     }
 
     @Test void revocationIsImmediateEvenWhenTheRailIsDown() {

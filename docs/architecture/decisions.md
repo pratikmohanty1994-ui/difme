@@ -2972,7 +2972,14 @@ front door could never draft under it, and funding checked no mandate at all. No
   `ci/mesh-paths-check.py` keeps it so. The phone's attestation challenge was routed only on vc.difme.local: the bank's
   and OfferMate's API hosts route it too, and OfferMate's window asks its own host once signed in.
 
-**Open.** The cluster check (step B7).
+**The cluster check (written 2026-12-25, step B7).** `ci/delegation-check.py`, run by `ci/verify-profile.sh` for the
+profile `ome` when `rails` and `vc` are deployed. A signed-in customer goes through the edge: the limit (altered,
+confirmed for something else, in force, revoked), offering, award and funding, the hold and the limit's count, right work
+paid from the account, wrong work paid for by the provider's bond, and what another customer or an agent outside gets to
+see. It passed locally with the real bank facade, exchange, mandate service, verifier node, attestation verifier and
+security modules; Fineract, the edge with its sign-in and the mesh identities were stand-ins.
+
+**Open.** Its run on a cluster.
 
 **The bond's way to the customer (2026-12-25).** A slashed bond was credited from an account of the bank, "DIFME task escrow",
 that only ever received paid fees, so on a fresh cluster the credit waited for money that never came. The exchange paid the
@@ -3073,7 +3080,7 @@ native apps, and the app never sees the customer's password.
   verifier's page (OpenID4VP 8.2, https only).
 - *The real mandate.* In gateway mode the Mandates screen showed a sample mandate. It shows the customer's limit for tasks
   (ADR-038), the one mandate this app lets them give, and stops it. Mandates given elsewhere (an outside agent's
-  registration at vc-mandate-svc) are not listed: there is no list by holder.
+  registration at vc-mandate-svc) are listed since 2026-12-25 (below).
 - *A transfer that got no answer* is asked about again under the same idempotency key. Tapping again used to send a new
   transfer.
 
@@ -3138,7 +3145,7 @@ native apps, and the app never sees the customer's password.
   open: the KYC workflow does not yet create the Fineract self-service user the bank sign-in needs.
 - ~~The standalone shell with deep-link and QR intake~~ built in Phase 2 (above).
 - ~~Presenting to a relying party's OpenID4VP request~~ built 2026-12-11 (below), with the bank app's screens
-  (below). Still open: signed requests and the other client identifier prefixes, `credential_sets`,
+  (below); signed requests built 2026-12-25 (below). Still open: the other client identifier prefixes, `credential_sets`,
   `transaction_data`, `direct_post.jwt` (encrypted responses), and `openid4vp://` deep links from the OS (the
   standalone wallet still takes only credential offers that way).
 
@@ -3170,6 +3177,46 @@ native apps, and the app never sees the customer's password.
   (wallet against the running service on PostgreSQL: request → DCQL match → direct_post → result; a second answer
   refused). Schemathesis on the whole contract: no server errors.
 - Hardware keys: built 2026-12-24 (ADR-042, "Open"); a verifier does not see their attestation certificates yet.
+
+**Signed OpenID4VP requests (built 2026-12-25; replaces the unsigned request and the `redirect_uri` prefix above).**
+Read first: sections 5, 5.8 and 5.9.3 of the same specification, and RFC 9101 for `request_uri`. Until now nobody
+could tell who had made a request: the consent screen showed the host the answer would go to, and that was all.
+- *Verifier.* The Client Identifier is `decentralized_identifier:did:web:vc.difme.local`, the DID mandates already name
+  as the platform. The link carries `client_id` and `request_uri` only. `GET /oid4vp/request/{id}` gives a JWT
+  (`typ` `oauth-authz-req+jwt`, ES256, `aud` `https://self-issued.me/v2`, `iat`, `exp`) with the parameters the link used
+  to carry; it is served until the request is answered, declined or 300 s old. `GET /.well-known/did.json` publishes
+  the key. The key (`vp-request`) is made in the entity's security module and signs nothing else. The request is signed
+  once, when the relying party creates it, so the public address never reaches the security module; without the module
+  there is no request (503), never an unsigned one. The Key Binding JWT's `aud` is the new Client Identifier.
+- *Wallet.* `resolve` fetches the request and the DID document and checks: the `typ`; that `kid` is a key the DID itself
+  controls and lists for `authentication`; the signature; that the signed `client_id` is the link's; `aud`, `iat`, `exp`;
+  and that both the request and the Response URI are on the DID's own host. Anything else in the link is ignored, as it
+  is not signed. Unsigned requests are refused: this is DIFME's rule, stricter than the specification, and possible
+  because the wallet answers only the platform's verifier. A `did:web` with a path and other DID methods are refused.
+- *Why this prefix.* It needs no certificate authority: whoever controls the host's TLS controls its DID document, and
+  that host is the name the human sees. `x509_san_dns` would need a CA the wallet trusts for one verifier.
+- *Also fixed.* The wallet took any address that began with `http://localhost` as this machine, so also
+  `http://localhost.example`; the host is now compared whole (credential offers and the verifier's redirect).
+- *Checked.* `Oid4vpTest`, `Oid4vpResourceTest`; core: changed after signing, `alg` none, another DID's key or document,
+  a key not listed for authentication, another token type by the same key, each signed parameter. `ci/vc-check.py`
+  verifies a request as an independent wallet does and answers it; with `vc_wallet` it was run against the service on
+  PostgreSQL with the development security module.
+
+**Mandates given outside the app (built 2026-12-25).** The Mandates screen used to show only the limit the customer set
+in the bank app, so an agent with a mandate from elsewhere (another app on the phone, or its own registration at
+vc-mandate-svc) could not be seen there, or stopped.
+- *Registry.* `POST /v1/mandates/held` lists every mandate one holder key signed, newest first (at most 100, and it says
+  when there are more), with the agent, the bounds, what is spent and the live state. The caller proves the key: a JWT of
+  its own type (`mandate-list+jwt`) with the public key in its header, this service as `aud`, and `iat` within a minute.
+  No account or name is asked for, so the registry learns nothing it did not have, and nobody can list by guessing. It
+  is routed with the other wallet calls on `vc.difme.local`.
+- *App.* The core signs the proof and the shell sends it to the issuer's host itself (`mandates_held`, `mandate_stop`;
+  bank window only), so the bank's servers do not learn what its customer agreed elsewhere. The screen lists these under
+  "Given outside this app" and stops one with the same confirmation as any mandate. If the registry or the bank cannot be
+  reached the screen says that it could not look; it used to show nothing.
+- *Limit.* A holder key belongs to one device. A mandate signed on another phone is listed and stopped on that phone.
+- *Checked.* `MandatesTest`, `gateway.test.ts`, `App.test.ts`; `vc_wallet` against the running service. `ci/vc-check.py`
+  lists a registered mandate when it runs on the cluster with a test device.
 
 **OpenID4VP screens in the bank app (built 2026-12-11).**
 - *Core (`EdgeCore`).* `open_presentation` parses the request and runs `select`, and keeps the request. A request the
@@ -3308,9 +3355,8 @@ in the brief (028) is taken, so this is ADR-040.
 
    TLC: 2.6M distinct states, no error; all five mutants are caught.
 
-**Open.** The cluster runs. C1 to C5 are built, as the next paragraphs and `adr-status.md` say. A service request stops at
-the gateway: the grant, the wait for the customer and the audit are real, but no bank system opens the deposit or changes
-the nominee. Every answer carries `simulated: true`, and the app says so (2026-12-24).
+**Open.** The cluster runs. C1 to C5 are built, as the next paragraphs and `adr-status.md` say. Service requests
+have a bank side since 2026-12-25 (last paragraph of this ADR).
 
 **C5, the permissions screen (2026-12-24).** The bank app's Mandates tab has "Connected apps": what an agent asks for in
 plain words, payments and service requests that wait for the customer, what is left under each permission, what happened,
@@ -3321,7 +3367,7 @@ bank's window has that command. A no, or ending a permission, needs only the sig
 
 **Deployment, profile `openfinance` (2026-12-24).** Two entities with their own namespace, waypoint, fence and security
 module: `open-finance` (gateway, `hsm-openfinance` svn 15, the simulated rail) and `commerce` (ADR-043, `hsm-commerce` svn
-16). Agents reach the gateway at `openfinance.difme.local`, path by path: the customer's side and agent registration have
+16). The profile also brings the verifier node of ADR-037, which judges the conformance suite below. Agents reach the gateway at `openfinance.difme.local`, path by path: the customer's side and agent registration have
 no route there. The customer's side is on `bank.difme.local` behind the bank app's sign-in. `ci/openfinance-check.py` walks
 both services as one story (an agent reads a balance, buys at two sellers, the customer pays from their account and then
 ends the grant). It passed locally with the real gateway, engine, rail, key directory and security module; the bank,
@@ -3349,7 +3395,7 @@ and two tools. Contract: `api/openapi/aa-confidential.openapi.yaml` and the `dif
   (the device check was a stand-in); the contract fuzzed. Not yet run on a cluster.
 - *Limits.* The enclave is simulated, and receipts say so (`simulated_tee`). The agent's own reasoning runs outside it and gets
   derived outputs only, never the data; a model inside the enclave, bound by its weights, is not built. The certificate is
-  taken from the certifier's word unless the enclave knows a verifier (next point).
+  taken from the certifier's word only where the enclave knows no verifier (next point); as deployed it knows one.
 - *Conformance through the verifier (2026-12-24).* Suite `aa-conformance/1`, Tier 3 kernel `conformance-aa` in
   `services/verifier`. The certifier names *trial* consents of its own made-up customers, on which a class may work before
   it is certified. It changes the world around the agent: all allowed, a narrower scope, the consent ended during the run,
@@ -3360,11 +3406,37 @@ and two tools. Contract: `api/openapi/aa-confidential.openapi.yaml` and the `dif
   certifier's own trials; withdrawal ends the trials too. The enclave checks the receipt's signature; the node's EAT is
   appraised by the exchange when the task settles. The suite sees what an agent asks for, not what it says to its
   operator. `ci/aa_conformance.py` plays the scenarios on any agent given as a function; its reference agent passed on a
-  real enclave, security module and PostgreSQL, judged by the kernel. Open: a cluster run with both profiles.
+  real enclave, security module and PostgreSQL, judged by the kernel.
+- *Conformance as part of the profile (2026-12-25).* The profile `openfinance` deploys the verifier node and sets
+  `VERIFIER_HSM_URL`, so no class is certified there without the node's receipt. `ci/aa_flow.py`, part of
+  `ci/openfinance-check.py`, takes a deriving and an acting class through the suite: the certifier's word alone is
+  refused, mixed-up receipt chains are judged a counterexample, the real ones are affirmed and then certified. It passed
+  locally with the real enclave, node and security modules (the device check was a stand-in). The check asks the node
+  directly through a port-forward; the mesh lets only the exchange ask it, so a certifier in production goes through a
+  task on the market. Open: a cluster run.
 - *Institutions at the edge (2026-12-24).* `aa-enclave.difme.local`, the audience their requests are signed for: keys, agent
   classes, runs and retained copies. Registering a party, consents and the banks' data have no route there. The firewall
   takes a body of type `application/jose` on that host only, and only if it is made of token characters. Not yet run on a
   cluster.
+
+**Service requests at the bank, as built (2026-12-25).** The gateway keeps what it had: the grant, the customer's yes and the
+audit. A request that passed goes to the bank (`PUT /internal/bank/service-requests/{id}` at rails-worker, which only the
+gateway may call and the edge does not route), and its answer is the request's outcome.
+- *States.* `HELD` (waits for the customer), `ACCEPTED` (allowed, no answer from the bank yet; HTTP 202), `DONE`, `REFUSED`
+  with a reason. Every 30 seconds the gateway asks again about what is `ACCEPTED`. The bank carries a request id out once: it
+  writes the request down in core banking first and goes on from there when asked again.
+- *The bank checks for itself* the verb's schema, that the account, deposit or transaction is this customer's, and that a verb
+  other than `raise_dispute` and `stop_cheque` names the customer's confirmation.
+- *What each does.* `open_deposit`: a term deposit in Fineract, paid from the customer's account. `close_deposit`: paid back to
+  it, early with the product's penalty. `update_contact`: the client's mobile number or email. `raise_dispute`: a case for the
+  bank's staff (`dispute-case`), once per request. `update_nominee` and `stop_cheque`: the record itself, because Fineract has
+  neither a nominee nor a cheque book.
+- *Shown to the customer.* The bank app lists deposits apart from the savings and says what the bank answered to a yes. Only
+  `stop_cheque` still says `simulated: true`: no cheque clearing exists here that would present the cheque.
+- *Limits.* Ending a permission does not call back a request that is already `ACCEPTED`. The app does not show the nominee.
+  The deposit's rate is made up. rails-worker keeps requests of one customer apart in memory, so it stays at one replica.
+- *Checked:* tests of both services against stand-ins for each other and for core banking; request shapes compared with
+  Fineract 1.16.1's source. `ci/openfinance-check.py` has the steps for a cluster; not yet run on one.
 
 ## ADR-042 — OfferMate: the consumer face of the FR-01 exchange (owner 2026-12-12)
 ADR-041 is reserved for Workstream D (Hyperswitch patch 0005).

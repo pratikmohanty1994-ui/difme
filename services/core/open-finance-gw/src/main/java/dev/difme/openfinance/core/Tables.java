@@ -39,6 +39,11 @@ public final class Tables {
           id VARCHAR(36) PRIMARY KEY, grant_id VARCHAR(36) NOT NULL, verb VARCHAR(20) NOT NULL, body TEXT NOT NULL, state VARCHAR(9) NOT NULL,
           hold_until BIGINT, at BIGINT NOT NULL)""",
         "CREATE INDEX IF NOT EXISTS of_service_grant ON of_service (grant_id)",
+        // state HELD (waits for the customer), ACCEPTED (goes to the bank, no answer yet), DONE, REFUSED; the customer's
+        // confirmation and the bank's answer
+        "ALTER TABLE of_service ADD COLUMN IF NOT EXISTS confirmation VARCHAR(64)",
+        "ALTER TABLE of_service ADD COLUMN IF NOT EXISTS answer TEXT",
+        "CREATE INDEX IF NOT EXISTS of_service_state ON of_service (state, at)",
         // an agent's Idempotency-Key and the action it named; the action's id is the rail's idempotency key
         """
         CREATE TABLE IF NOT EXISTS of_idem (

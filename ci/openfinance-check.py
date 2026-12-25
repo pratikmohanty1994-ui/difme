@@ -11,11 +11,15 @@ and a connector at the live Hyperswitch.
     a forged identity header and no token is 401;
   - reading: the customer signs the grant on the device; the agent reads the balance Fineract holds, cannot pay with it,
     and the token is useless with another key;
+  - asking the bank: a deposit is opened in core banking only after the customer's yes, shows in the bank app and is paid
+    back when closed; a dispute reaches the bank's staff without a prompt; a stopped cheque says it is simulated;
   - buying: search without a signature, a quote only with one; the customer approves one payment to this basket;
     the payment settles on the simulated rail and the basket is placed, once; each seller sees its own order and the
     address, no other seller's; one order is cancelled before dispatch and its money goes back;
   - the customer ends the grant in the bank app: the agent's next call is refused;
   - the delivery address is in no log;
+  - certifying agents (ci/aa_conformance.py): two classes go through the conformance suite on trial consents, the verifier
+    node judges the enclave's receipts, and the enclave certifies on the node's receipt only;
   - shared data (ci/aa_flow.py): a lender's agent works on it inside the confidential runtime, every step receipted, and
     stops when the customer ends the consent; the figures are in no log;
   - the task market's door (ci/market_flow.py): one agent offers a task, another bids on it, over MCP and A2A.
@@ -46,7 +50,7 @@ def load(name):
 
 edge, bank, vc, aa, market = (load(n) for n in ("offermate-check", "bank-check", "vc-check", "aa_flow", "market_flow"))
 b64u = vc.b64u
-GATEWAY, ENGINE, NETWORK, SURFACE, ENCLAVE, AGGREGATOR = 18701, 18702, 18703, 18704, 18705, 18706
+GATEWAY, ENGINE, NETWORK, SURFACE, ENCLAVE, AGGREGATOR, VERIFIER = 18701, 18702, 18703, 18704, 18705, 18706, 18707
 OF, SHOP, BANK, LENDERS = "openfinance.difme.local", "commerce.difme.local", "bank.difme.local", "aa-enclave.difme.local"
 ISSUER, BACK = "https://" + OF, "https://agent.example/cb"
 fails = []
@@ -140,7 +144,10 @@ class Agent:
         return self.http.send("GET", OF, path, headers={"Authorization": "DPoP " + self.token, "DPoP": self.proof("GET", path, self.token, key)})
 
     def pay(self, body, idem):
-        path, raw, auth = "/of/v1/payments", json.dumps(body).encode(), "DPoP " + self.token
+        return self.signed("/of/v1/payments", body, idem)
+
+    def signed(self, path, body, idem):
+        raw, auth = json.dumps(body).encode(), "DPoP " + self.token
         params = f'("@method" "@target-uri" "authorization" "content-digest");created={int(time.time())};keyid="{thumb(self.key.jwk)}"'
         base = f'"@method": POST\n"@target-uri": {ISSUER}{path}\n"authorization": {auth}\n"content-digest": {digest(raw)}\n"@signature-params": {params}'
         from cryptography.hazmat.primitives import hashes
@@ -272,6 +279,55 @@ def reading(agent, customer, http):
     check("read: a read grant pays nothing", s in (403, 404), f"{s} {r}")
     s, r = customer.get("/of/v1/customer/permissions")
     check("read: the bank app lists the permission", s == 200 and agent.grant in json.dumps(r), f"{s} {str(r)[:200]}")
+
+
+def asking(agent, customer, http):
+    """Service requests: the gateway checks who allowed them, the bank carries them out."""
+    s, _ = http.send("PUT", BANK, f"/internal/bank/service-requests/{vc.uuid7()}", {"verb": "stop_cheque"}, customer.headers())
+    check("ask: edge: no route to the bank's side", s == 404, s)
+    if not agent.obtain(customer, [{"type": "service_initiation", "mode": "autonomous", "verbs": ["open_deposit", "close_deposit", "raise_dispute", "stop_cheque"]}], "ask"):
+        return
+
+    def money():
+        s, r = customer.get("/bank/v1/accounts")
+        sav, dep = (r.get("savings") or [{}])[0], r.get("deposits") or []
+        return sav.get("id"), (sav.get("balance") or {}).get("ledger_minor"), [(d["account_no"], d["amount_minor"]) for d in dep]
+
+    def confirmed(verb, body):
+        s, r = agent.signed(f"/of/v1/services/{verb}", body, str(uuid.uuid4()))
+        if not check(f"ask: {verb} waits for the customer", s == 202 and r.get("state") == "HELD", f"{s} {r}"):
+            return {}
+        s, h = customer.get("/of/v1/customer/holds")
+        mine = next((x for x in h.get("holds", []) if x["statement"]["hold_id"] == r["service_id"]), None)
+        if not check(f"ask: {verb} is shown to the customer as asked", bool(mine) and mine["statement"].get("request") == body, h):
+            return {}
+        s, d = customer.confirm(f"/of/v1/customer/holds/{r['service_id']}/decision", "service", r["service_id"], mine["digest"])
+        for _ in range(10):   # the gateway asks the bank again every 30 s while it gets no answer
+            if d.get("state") != "ACCEPTED":
+                break
+            time.sleep(10)
+            _, d = agent.get(f"/of/v1/service-requests/{r['service_id']}")
+        check(f"ask: the bank carries out {verb}", d.get("state") == "DONE" and d.get("simulated") is False, f"{s} {d}")
+        return d.get("result") or {}
+
+    ref = confirmed("open_deposit", {"amount_minor": 10000, "currency": "INR", "tenure_months": 12}).get("deposit_ref")
+    sid, left, deposits = money()
+    check("ask: the deposit is in core banking, paid from the account", bool(ref) and left == 90000 and deposits == [(ref, 10000)], (left, deposits))
+    if ref:
+        confirmed("close_deposit", {"deposit_ref": ref})
+        _, left, deposits = money()
+        check("ask: closed the same day, the money is back", left == 100000 and deposits == [], (left, deposits))
+    s, t = customer.get(f"/bank/v1/accounts/{sid}/transactions")
+    dispute = {"transaction_ref": str(t[0]["id"]) if s == 200 and isinstance(t, list) and t else "0", "reason": "not_authorised"}
+    if edge.kubectl("-n", "process", "get", "svc", "fluxnova", "-o", "name"):
+        s, r = agent.signed("/of/v1/services/raise_dispute", dispute, str(uuid.uuid4()))
+        check("ask: a dispute goes to the bank's staff without a prompt", s == 201 and r.get("state") == "DONE", f"{s} {r}")
+    else:
+        print("  openfinance: ask: a dispute for the bank's staff: skipped: needs the process profile")
+    s, r = agent.signed("/of/v1/services/raise_dispute", {**dispute, "transaction_ref": "999999999"}, str(uuid.uuid4()))
+    check("ask: the bank refuses a transaction that is not the customer's", s == 422 and r.get("reason") == "no such transaction", f"{s} {r}")
+    s, r = agent.signed("/of/v1/services/stop_cheque", {"cheque_number": "000123"}, str(uuid.uuid4()))
+    check("ask: a stopped cheque is recorded and says it is simulated", s == 201 and r.get("simulated") is True, f"{s} {r}")
 
 
 def buying(agent, customer, http, engine, line):
@@ -428,7 +484,8 @@ def main():
     procs = [edge.forward(*f) for f in [("ingress-system", esvc, edge.EDGE, 443), ("security", "svc/keycloak", edge.KEYCLOAK, 8080), ("rails", "svc/fineract", bank.FINERACT, 8080),
                                         ("security", "svc/keycloak", bank.KEYCLOAK, 8080), ("open-finance", "deploy/open-finance-gw", GATEWAY, 8096),
                                         ("commerce", "deploy/commerce-engine", ENGINE, 8081), ("card-network", "svc/scheme-sim", NETWORK, 8080), ("vc", "svc/vc-mandate-svc", SURFACE, 8095),
-                                        ("open-finance", "deploy/aa-confidential-svc", ENCLAVE, 8098), ("open-finance", "deploy/aa-sim", AGGREGATOR, 8080)]]
+                                        ("open-finance", "deploy/aa-confidential-svc", ENCLAVE, 8098), ("open-finance", "deploy/aa-sim", AGGREGATOR, 8080),
+                                        ("verifier", "deploy/verifier", VERIFIER, 8443)]]
     line = f"Flat {secrets.randbelow(900) + 100}, 3rd Cross & Check Rd, {secrets.token_hex(4)}"
     device = vc.Device()
     try:
@@ -452,6 +509,7 @@ def main():
         agent, customer = Agent(http), Customer(http, token, device, f"http://127.0.0.1:{SURFACE}")
         agent.register(f"http://127.0.0.1:{GATEWAY}", f"http://127.0.0.1:{NETWORK}")
         reading(agent, customer, http)
+        asking(agent, customer, http)
         buying(agent, customer, http, f"http://127.0.0.1:{ENGINE}", line)
         billing(agent, customer)
         assisting(customer, http, f"http://127.0.0.1:{ENGINE}", line)
@@ -462,7 +520,7 @@ def main():
               out[:3] == [404] * 3 and out[3] in (400, 401), out)
         s2, _ = http.send("GET", BANK, "/aa/v1/customer/consents", headers={"X-Difme-Investor": edge.claims(token)["sub"]})
         check("aa: edge: no route to the enclave, and a named customer without a token is 401", (s, s2) == (404, 401), (s, s2))
-        aa.run(vc, check, customer, edge.claims(token)["sub"], f"http://127.0.0.1:{ENCLAVE}", f"http://127.0.0.1:{AGGREGATOR}",
+        aa.run(vc, check, customer, edge.claims(token)["sub"], f"http://127.0.0.1:{ENCLAVE}", f"http://127.0.0.1:{AGGREGATOR}", f"127.0.0.1:{VERIFIER}",
                front=lambda path, jws: http.send("POST", LENDERS, path, jws, {"Content-Type": "application/jose"}))
         market.run(check, bank.call, http, f"http://127.0.0.1:{NETWORK}")
         for d in ("aa-confidential-svc", "aa-sim"):

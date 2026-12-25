@@ -176,6 +176,68 @@ public final class Mandates {
         return db.tx(c -> view(c, id));
     }
 
+    /** {@code typ} of the proof a holder lists their mandates with. */
+    public static final String LIST_TYP = "mandate-list+jwt";
+    static final int LIST_MAX = 100;
+
+    /** One of a holder's mandates, with what the human agreed to; the agent as the mandate names it. */
+    public record Held(String mandate_id, String state, String agent, String vertical, String action_schema, String currency, long max_order_minor,
+                       long cap_minor, Long monthly_cap_minor, long spent_minor, List<String> counterparties, List<String> step_ups, long iat, long exp) {}
+
+    /** {@code more}: there are older ones than the {@value #LIST_MAX} given. */
+    public record HeldList(List<Held> mandates, boolean more) {}
+
+    /**
+     * Every mandate signed by one holder key, newest first, whichever app or agent registered it. The proof is a JWT that
+     * key signs now ({@code jwk} in its header, {@code aud} this service, {@code iat} within the clock skew): only the
+     * device that gave the mandates can list them, and no account or name is asked for or learnt.
+     */
+    public HeldList held(String proof) {
+        String thumb;
+        try {
+            Jws.Parsed p = Jws.parse(proof);
+            JsonNode jwk = p.header().path("jwk");
+            if (!LIST_TYP.equals(p.header().path("typ").asText())) throw new Problem(403, "proof: typ is not " + LIST_TYP);
+            Jws.verify(proof, Jwk.toKey(jwk));
+            if (!cfg.statusBase().equals(p.payload().path("aud").asText())) throw new Problem(403, "proof: aud is not " + cfg.statusBase());
+            if (!p.payload().path("iat").isIntegralNumber() || Math.abs(now.getAsLong() - p.payload().path("iat").asLong()) > cfg.skewSeconds())
+                throw new Problem(403, "proof: not made just now");
+            thumb = Jwk.thumbprint(jwk);
+        } catch (IllegalArgumentException e) {
+            throw new Problem(403, "proof: " + e.getMessage());
+        }
+        return db.tx(c -> {
+            List<Held> out = new ArrayList<>();
+            boolean more = false;
+            try (PreparedStatement p = c.prepareStatement("""
+                    SELECT id, state, jws, spent, exp FROM vc_mandate WHERE holder_thumb = ? ORDER BY created_at DESC, id DESC LIMIT ?""")) {
+                p.setString(1, thumb);
+                p.setInt(2, LIST_MAX + 1);
+                try (ResultSet r = p.executeQuery()) {
+                    while (r.next()) {
+                        if (out.size() == LIST_MAX) more = true;
+                        else out.add(held(r.getString(1), r.getString(2), Jws.parse(r.getString(3)).payload(), r.getLong(4), r.getLong(5)));
+                    }
+                }
+            }
+            return new HeldList(out, more);
+        });
+    }
+
+    private Held held(String id, String state, JsonNode m, long spent, long exp) {
+        JsonNode pc = m.path("policy_constraints");
+        List<String> to = new ArrayList<>(), steps = new ArrayList<>();
+        pc.path("allowed_counterparties").forEach(x -> to.add(x.asText()));
+        m.path("step_up_triggers").forEach(x -> steps.add(x.asText()));
+        return new Held(id, liveState(state, exp), m.path("principals").path("agent").path("workload").asText(), m.path("vertical").asText(),
+                m.path("action_schema").asText(), pc.path("currency").asText(), pc.path("max_order_minor").asLong(), pc.path("cap_minor").asLong(),
+                pc.has("monthly_cap_minor") ? pc.path("monthly_cap_minor").asLong() : null, spent, to, steps, m.path("iat").asLong(), exp);
+    }
+
+    private String liveState(String state, long exp) {
+        return state.equals("revoked") || now.getAsLong() <= exp ? state : "expired";
+    }
+
     public View revoke(String id, String eventJws, String deviceEat) {
         long t = now.getAsLong();
         JsonNode holder = db.tx(c -> {
@@ -488,9 +550,8 @@ public final class Mandates {
 
     private View view(Connection c, String id) throws SQLException {
         Row r = row(c, id);
-        String st = r.state.equals("revoked") || now.getAsLong() <= r.exp ? r.state : "expired";
         // holder_jkt: the RFC 7638 thumbprint of the human's key, so a facade can check a mandate is its customer's
-        return new View(id, st, r.statusIdx, r.spent, r.cap, r.esignTxn, r.currency, r.maxOrder, r.actionSchema, r.needsEsign, r.exp, r.holderThumb);
+        return new View(id, liveState(r.state, r.exp), r.statusIdx, r.spent, r.cap, r.esignTxn, r.currency, r.maxOrder, r.actionSchema, r.needsEsign, r.exp, r.holderThumb);
     }
 
     /** Spends a trusted-surface event's jti inside the caller's transaction; a second use is 403. */

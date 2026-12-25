@@ -52,6 +52,15 @@ pub fn sign_open_mandate(t: &dyn Tee, mandate: &Value) -> Result<(String, String
     Ok((jose::sign_es256(t, HUMAN, h, mandate)?, mandate_digest(mandate)?))
 }
 
+/// The proof the registry at `aud` lists this human's mandates for (ADR-039): made by the key that signed them, good for
+/// about a minute, and of a type nothing else accepts.
+pub fn mandate_list_proof(t: &dyn Tee, aud: &str, now: i64) -> Result<String, Error> {
+    let mut h = Map::new();
+    h.insert("typ".into(), "mandate-list+jwt".into());
+    h.insert("jwk".into(), human_jwk(t)?);
+    jose::sign_es256(t, HUMAN, h, &json!({"aud": aud, "iat": now}))
+}
+
 /// Signs a drafted TaskSpec (ADR-038 B7) with the human's key, `kid` = that key's RFC 7638 thumbprint: the bank's
 /// facade is the TaskSpec's buyer and submits it, but only this device signs, and the exchange verifies it under
 /// `<buyer>#<kid>`. `spec_jcs` (base64url) must be canonical JCS of a `difme.task.spec.v1` whose SHA-256 is `digest`,

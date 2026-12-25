@@ -60,9 +60,24 @@ final class Fluxnova {
         post("external-task/" + t.id() + "/failure", b, Duration.ofSeconds(15));
     }
 
+    /** Opens the dispute case that bank staff work (processes/cmmn/dispute-case.cmmn), once per key. */
+    void openDispute(String key, Map<String, String> variables) {
+        if (get("case-instance/count?caseDefinitionKey=dispute-case&businessKey=" + key).path("count").asLong() > 0) return;
+        ObjectNode b = JSON.createObjectNode().put("businessKey", key);
+        ObjectNode v = b.putObject("variables");
+        variables.forEach((k, val) -> v.putObject(k).put("value", val).put("type", "String"));
+        post("case-definition/key/dispute-case/create", b, Duration.ofSeconds(15));
+    }
+
+    private JsonNode get(String path) { return send(path, HttpRequest.newBuilder(base.resolve(path)).timeout(Duration.ofSeconds(15)).GET()); }
+
     private JsonNode post(String path, ObjectNode body, Duration timeout) {
         HttpRequest.Builder r = HttpRequest.newBuilder(base.resolve(path)).timeout(timeout).header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body.toString()));
+        return send(path, r);
+    }
+
+    private JsonNode send(String path, HttpRequest.Builder r) {
         if (auth != null) r.header("Authorization", auth);
         try {
             HttpResponse<String> resp = http.send(r.build(), HttpResponse.BodyHandlers.ofString());

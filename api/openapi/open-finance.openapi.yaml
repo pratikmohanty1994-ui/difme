@@ -7,8 +7,9 @@ info:
     tokens, `iss` in the answer) with rich authorization requests and grant management, and the resources behind it. The
     customer approves every grant on their trusted surface. Requests that change something carry an RFC 9421 signature over
     @method, @target-uri, authorization and content-digest; every answer to an agent is signed by the gateway. The payment
-    rail and the service register are simulated, and their answers say so (`simulated: true`). No message carries an
-    identity number.
+    rail is simulated, and its answers say so (`simulated: true`). Service requests are carried out in the bank's core
+    banking, except that no cheque clearing exists to present a stopped cheque (`simulated: true` on stop_cheque). No
+    message carries an identity number.
 servers:
 - url: https://openfinance.difme.local
 security:
@@ -546,13 +547,13 @@ paths:
               schema:
                 $ref: '#/components/schemas/Service'
         '202':
-          description: Waiting for the customer
+          description: Waiting for the customer (HELD), or accepted and not answered by the bank yet (ACCEPTED)
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Service'
         '422':
-          description: Refused; `limit` names the limit
+          description: Refused by the customer or the bank; `reason` is the bank's
           content:
             application/json:
               schema:
@@ -1014,7 +1015,20 @@ components:
           enum:
           - DONE
           - HELD
+          - ACCEPTED
           - REFUSED
+        result:
+          type: object
+          description: What the bank did; for open_deposit the new deposit
+          properties:
+            deposit_ref:
+              type: string
+            matures_on:
+              type: string
+              format: date
+        reason:
+          type: string
+          description: Why the bank refused
         hold_until:
           type: integer
           format: int64

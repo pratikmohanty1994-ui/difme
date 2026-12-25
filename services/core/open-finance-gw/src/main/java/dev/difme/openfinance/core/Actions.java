@@ -26,18 +26,24 @@ public final class Actions {
     static final Set<String> UNPROMPTED = Set.of("raise_dispute", "stop_cheque");
     static final Set<String> VERBS = Set.of("open_deposit", "close_deposit", "update_nominee", "raise_dispute", "stop_cheque", "update_contact");
 
+    /** Recorded at the bank, but no cheque clearing here would present the cheque. */
+    static final Set<String> SIMULATED = Set.of("stop_cheque");
+    private static final org.jboss.logging.Logger LOG = org.jboss.logging.Logger.getLogger(Actions.class);
+
     private final Store store;
     private final Grants grants;
     private final Schemas schemas;
     private final Ports.Accounts accounts;
+    private final Ports.Bank bank;
     private final A2AMandateRail rail;
     private final LongSupplier now;
 
-    public Actions(Store store, Grants grants, Schemas schemas, Ports.Accounts accounts, A2AMandateRail rail, LongSupplier now) {
+    public Actions(Store store, Grants grants, Schemas schemas, Ports.Accounts accounts, Ports.Bank bank, A2AMandateRail rail, LongSupplier now) {
         this.store = store;
         this.grants = grants;
         this.schemas = schemas;
         this.accounts = accounts;
+        this.bank = bank;
         this.rail = rail;
         this.now = now;
     }
@@ -188,7 +194,7 @@ public final class Actions {
 
     /**
      * Starts a service request. The customer signed the verb, not this request's particulars, so only an autonomous grant
-     * runs one unprompted, and only for a verb in {@link #UNPROMPTED}.
+     * runs one unprompted, and only for a verb in {@link #UNPROMPTED}. What may run goes to the bank at once.
      */
     public Done service(Store.Grant g, String key, String verb, JsonNode b) {
         needsWrite(g);
@@ -208,19 +214,49 @@ public final class Actions {
             Named n = name(c, g, key, named, null);
             if (n.fresh()) {
                 Store.run(c, "INSERT INTO of_service (id, grant_id, verb, body, state, hold_until, at) VALUES (?,?,?,?,?,CAST(? AS BIGINT),?)",
-                        n.ref(), g.id(), verb, b.toString(), run ? "DONE" : "HELD", run ? null : t + HOLD, t);
-                Store.audit(c, g, "agent", verb, n.ref(), run ? "DONE" : "HELD", t);
+                        n.ref(), g.id(), verb, b.toString(), run ? "ACCEPTED" : "HELD", run ? null : t + HOLD, t);
+                Store.audit(c, g, "agent", verb, n.ref(), run ? "ACCEPTED" : "HELD", t);
             }
             return Store.lockService(c, n.ref());
         });
-        return new Done(switch (state(s)) { case "DONE" -> 201; case "HELD" -> 202; default -> 422; }, view(s));
+        s = send(s);
+        return new Done(switch (state(s)) { case "DONE" -> 201; case "HELD", "ACCEPTED" -> 202; default -> 422; }, view(s));
     }
+
+    /**
+     * Takes an accepted request to the bank and keeps the answer. Without one it stays accepted and {@link #sendWaiting}
+     * asks again: the bank knows the request by its id. Ending the grant meanwhile doesn't call it back, since the bank may
+     * have begun, and what matters was confirmed by the customer for this request alone.
+     */
+    private Store.Service send(Store.Service s) {
+        if (!s.state().equals("ACCEPTED")) return s;
+        Ports.Answer a;
+        try {
+            a = bank.carryOut(store.grant(s.grantId()).account(), s.id(), s.verb(), s.body(), s.grantId(), s.confirmation());
+        } catch (Ports.Unavailable e) {
+            LOG.warnf("service request %s waits for the bank: %s", s.id(), e.getMessage());
+            return s;
+        }
+        String state = a.done() ? "DONE" : "REFUSED";
+        ObjectNode answer = Jwk.JSON.createObjectNode();
+        if (a.done()) answer.set("result", a.result()); else answer.put("reason", a.reason());
+        return store.db.tx(c -> {
+            if (Store.run(c, "UPDATE of_service SET state = ?, answer = ? WHERE id = ? AND state = 'ACCEPTED'", state, answer.toString(), s.id()) == 1)
+                Store.audit(c, Store.lockGrant(c, s.grantId()), "bank", s.verb(), s.id(), state, now.getAsLong());
+            return Store.lockService(c, s.id());
+        });
+    }
+
+    /** Asks the bank again for every request it has not answered (the sweep). */
+    public void sendWaiting() { store.accepted(50).forEach(this::send); }
 
     private String state(Store.Service s) { return s.state().equals("HELD") && now.getAsLong() >= s.holdUntil() ? "REFUSED" : s.state(); }
 
     private ObjectNode view(Store.Service s) {
-        ObjectNode o = Jwk.JSON.createObjectNode().put("service_id", s.id()).put("verb", s.verb()).put("state", state(s)).put("simulated", true);
+        ObjectNode o = Jwk.JSON.createObjectNode().put("service_id", s.id()).put("verb", s.verb()).put("state", state(s))
+                .put("simulated", SIMULATED.contains(s.verb()));
         if (state(s).equals("HELD")) o.put("hold_until", s.holdUntil());
+        if (s.answer() != null) o.setAll((ObjectNode) s.answer());
         return o;
     }
 
@@ -270,21 +306,21 @@ public final class Actions {
     /** The customer's answer. An approval needs their trusted surface; a refusal only their session, as it can do no harm. */
     public ObjectNode decide(String customer, String id, boolean approve, JsonNode holderJwk, String eventJws, String deviceEat) {
         Hold h = holds(customer).stream().filter(x -> x.id().equals(id)).findFirst().orElseThrow(() -> new Ports.Refused(404, "nothing is waiting under this id"));
-        if (approve) grants.confirm(h.action(), id, h.digest(), customer, holderJwk, eventJws, deviceEat);
+        String confirmation = approve ? grants.confirm(h.action(), id, h.digest(), customer, holderJwk, eventJws, deviceEat).jti() : null;
         long t = now.getAsLong();
         if (h.action().equals("instruct")) {
             A2AMandateRail.Instruction i = rail.decide(h.statement().path("mandate_id").asText(), id, approve);
             store.audit(h.grant(), "customer", approve ? "confirm_payment" : "decline_payment", id, outcome(i), t);
             return payment(i).body();
         }
-        return store.db.tx(c -> {
+        return view(send(store.db.tx(c -> {
             Store.Grant g = Store.lockGrant(c, h.grant().id());
             Store.Service s = Store.lockService(c, id);
             if (!g.live(t) || !state(s).equals("HELD")) throw new Ports.Refused(409, "no longer waiting");
-            Store.run(c, "UPDATE of_service SET state = ?, hold_until = NULL WHERE id = ?", approve ? "DONE" : "REFUSED", id);
-            Store.audit(c, g, "customer", approve ? "confirm_service" : "decline_service", id, approve ? "DONE" : "REFUSED", t);
-            return view(Store.lockService(c, id));
-        });
+            Store.run(c, "UPDATE of_service SET state = ?, hold_until = NULL, confirmation = ? WHERE id = ?", approve ? "ACCEPTED" : "REFUSED", confirmation, id);
+            Store.audit(c, g, "customer", approve ? "confirm_service" : "decline_service", id, approve ? "ACCEPTED" : "REFUSED", t);
+            return Store.lockService(c, id);
+        })));
     }
 
     public ObjectNode permissions(String customer) {

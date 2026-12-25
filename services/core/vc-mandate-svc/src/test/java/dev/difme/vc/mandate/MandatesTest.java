@@ -43,6 +43,42 @@ class MandatesTest extends MandateFixture {
         assertEquals(40_000L, mandates.get(o.path("mandate_id").asText()).spent_minor());
     }
 
+    String proof(TestKeys.Key k, String typ, String aud, long iat) {
+        ObjectNode h = M.createObjectNode().put("typ", typ);
+        h.set("jwk", k.jwk());
+        return Jws.sign(h, M.createObjectNode().put("aud", aud).put("iat", iat), k.signer());
+    }
+
+    @Test
+    void aHolderListsTheirOwnMandatesAndNobodyElses() {
+        String here = "https://vc.difme.local";
+        ObjectNode first = open(Mandates.uuid7(), 50_000, 100_000, false), second = open(Mandates.uuid7(), 10_000, 20_000, true);
+        register(first);
+        now.addAndGet(5);
+        register(second);
+        mandates.check(first.path("mandate_id").asText(), sign(closed(first, 40_000, "nonce-000000000001"), agent), null);
+        Mandates.HeldList l = mandates.held(proof(human, "mandate-list+jwt", here, now.get()));
+        assertEquals(List.of(second.path("mandate_id").asText(), first.path("mandate_id").asText()), l.mandates().stream().map(Mandates.Held::mandate_id).toList());
+        assertFalse(l.more());
+        Mandates.Held h = l.mandates().get(1);
+        assertEquals("registered", h.state());
+        assertEquals(40_000L, h.spent_minor());
+        assertEquals(100_000L, h.cap_minor());
+        assertEquals(first.path("principals").path("agent").path("workload").asText(), h.agent());
+        assertEquals(List.of("esign"), l.mandates().get(0).step_ups());
+        now.addAndGet(86_400);
+        assertEquals("expired", mandates.held(proof(human, "mandate-list+jwt", here, now.get())).mandates().get(1).state());
+        // the agent holds a key too, but gave nothing; and a proof works only here, now, and for this
+        assertTrue(mandates.held(proof(agent, "mandate-list+jwt", here, now.get())).mandates().isEmpty());
+        for (String bad : List.of(proof(human, "mandate-list+jwt", "https://evil.example", now.get()), proof(human, "mandate-list+jwt", here, now.get() - 61),
+                proof(human, "mandate-list+jwt", here, now.get() + 61), proof(human, "mandate+jwt", here, now.get()), sign(first, human), "x"))
+            assertEquals(403, assertThrows(Mandates.Problem.class, () -> mandates.held(bad)).status);
+        String[] p = proof(human, "mandate-list+jwt", here, now.get()).split("\\.");
+        ObjectNode stolen = M.createObjectNode().put("typ", "mandate-list+jwt").put("alg", "ES256");
+        stolen.set("jwk", agent.jwk());
+        assertThrows(Mandates.Problem.class, () -> mandates.held(dev.difme.vc.jose.B64.enc(stolen.toString()) + "." + p[1] + "." + p[2]));
+    }
+
     @Test
     void noCapOverflow() {
         ObjectNode o = open(Mandates.uuid7(), 50_000, 100_000, false);

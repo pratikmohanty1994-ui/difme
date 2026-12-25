@@ -51,6 +51,46 @@ paths:
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /internal/bank/service-requests/{id}:
+    put:
+      tags: [service-requests]
+      operationId: carryOutServiceRequest
+      summary: Carries out an agent's service request, once per id (ADR-040)
+      description: "For the open-finance gateway only: the edge has no route here and the mesh admits no other caller. The gateway has checked the grant; the bank refuses a verb that needs the customer's confirmation when none is named. The same id with the same request gives the same answer, so a lost answer is asked for again."
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: X-Difme-Account, in: header, required: true, schema: { type: string }, description: the customer the grant belongs to }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [verb, request, grant_id]
+              properties:
+                verb: { enum: [open_deposit, close_deposit, update_nominee, raise_dispute, stop_cheque, update_contact] }
+                request: { type: object, description: difme.service.<verb>.v1 }
+                grant_id: { type: string, format: uuid }
+                confirmation: { type: [string, "null"], description: id of the customer's confirmation; may be null for raise_dispute and stop_cheque only }
+      responses:
+        "200":
+          description: The bank's answer
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [request_id, verb, state]
+                properties:
+                  request_id: { type: string, format: uuid }
+                  verb: { type: string }
+                  state: { enum: [DONE, REFUSED] }
+                  result: { type: [object, "null"], properties: { deposit_ref: { type: string }, matures_on: { type: string, format: date } } }
+                  reason: { type: [string, "null"] }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /bank/v1/payees:
     get:
       tags: [payments]
@@ -423,12 +463,24 @@ components:
         active: { type: boolean }
         principal_minor: { type: integer }
         outstanding_minor: { type: integer }
+    Deposit:
+      type: object
+      required: [id, account_no, product, currency, active, amount_minor, matures_on]
+      properties:
+        id: { type: integer }
+        account_no: { type: string }
+        product: { type: string }
+        currency: { type: string }
+        active: { type: boolean }
+        amount_minor: { type: integer, format: int64 }
+        matures_on: { type: string, description: "ISO date" }
     Accounts:
       type: object
-      required: [savings, loans]
+      required: [savings, loans, deposits]
       properties:
         savings: { type: array, items: { $ref: "#/components/schemas/Savings" } }
         loans: { type: array, items: { $ref: "#/components/schemas/Loan" } }
+        deposits: { type: array, items: { $ref: "#/components/schemas/Deposit" }, description: open term deposits; their money is not in savings }
     Txn:
       type: object
       required: [id, date, type, amount_minor, running_balance_minor, description]

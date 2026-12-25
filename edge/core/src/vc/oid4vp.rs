@@ -1,14 +1,18 @@
 //! OpenID for Verifiable Presentations 1.0 (final, 9 July 2025): the wallet's side of a verifier's request.
 //!
-//! `openid4vp://` link → [`parse_request`] → [`select`] (which stored credential and which claims answer the DCQL
-//! query; shown to the human) → [`answer`] after the human approves (or [`decline`]) → `direct_post` to the Response
-//! URI. As the specification has it: only the Client Identifier Prefix `redirect_uri` is accepted here, whose requests
-//! are never signed and whose identifier is the Response URI (5.9.3); `response_type=vp_token`,
-//! `response_mode=direct_post`, `response_uri`, `nonce`, `state` (5.2, 8.2); a DCQL query (6) whose `dc+sd-jwt`
-//! credential queries name `meta.vct_values` and claims by `path`, with `claim_sets` tried in order; `vp_token` is a
-//! JSON object keyed by credential query id with one presentation each (8.1), and each Key Binding JWT's `aud` is the
-//! full Client Identifier and its `nonce` the request's (B.3.6). Signed requests (`request`, `request_uri`) and the
-//! other prefixes are refused with an explanation rather than half-supported.
+//! `openid4vp://` link → [`resolve`] (fetch the signed request and check it) → [`select`] (which stored credential and
+//! which claims answer the DCQL query; shown to the human) → [`answer`] after the human approves (or [`decline`]) →
+//! `direct_post` to the Response URI. As the specification has it: the Client Identifier Prefix is
+//! `decentralized_identifier` (5.9.3), whose requests are always signed; the link names `request_uri` (RFC 9101), which gives
+//! a JWT of `typ` `oauth-authz-req+jwt` (5) signed by the key its `kid` names in the verifier's DID document;
+//! `response_type=vp_token`, `response_mode=direct_post`, `response_uri`, `nonce`, `state` (5.2, 8.2); a DCQL query (6)
+//! whose `dc+sd-jwt` credential queries name `meta.vct_values` and claims by `path`, with `claim_sets` tried in order;
+//! `vp_token` is a JSON object keyed by credential query id with one presentation each (8.1), and each Key Binding JWT's
+//! `aud` is the full Client Identifier and its `nonce` the request's (B.3.6).
+//!
+//! This wallet's rules, stricter than the specification: a request nobody signed is refused (the `redirect_uri` prefix),
+//! as are the other prefixes; the DID is a `did:web` for a whole host, and the request and its answer stay on that host,
+//! so the name on the consent screen is the one that signed.
 //!
 //! DIFME's mapping, not the specification's: UIDAI's published Aadhaar SD-JWT has no `vct`; such a credential
 //! (header `typ` `vc+sd-jwt`, carrying `MaskedUID`) answers a query for `in.gov.uidai.aadhaar.1`, the docType UIDAI
@@ -17,14 +21,32 @@
 use crate::Error;
 use crate::tee::Tee;
 use crate::vc::jose::{self, vc};
-use crate::vc::oid4vci::{Http, Request, form, percent_decode};
+use crate::vc::oid4vci::{Http, Request, form, percent_decode, url_ok};
 use crate::vc::store::{Credential, Store};
 use serde_json::{Map, Value};
 
 pub const SCHEME: &str = "openid4vp://";
 pub const AADHAAR_VCT: &str = "in.gov.uidai.aadhaar.1";
 
-/// A verifier's authorization request, checked.
+/// The Client Identifier Prefix this wallet takes (5.9.3).
+const PREFIX: &str = "decentralized_identifier:";
+const REQUEST_TYP: &str = "oauth-authz-req+jwt";
+/// `aud` of a request to a wallet reached by its link (5.8).
+const WALLET_AUD: &str = "https://self-issued.me/v2";
+/// Clock difference allowed between the verifier and this device.
+const SKEW: i64 = 60;
+
+/// What an `openid4vp://` link says before anything is fetched: who claims to ask, and where the signed request is.
+#[derive(Clone, Debug, PartialEq)]
+struct RequestRef {
+    client_id: String,
+    did: String,
+    /// The verifier's own origin, from its did:web.
+    origin: String,
+    request_uri: String,
+}
+
+/// A verifier's authorization request, its signature checked.
 #[derive(Clone, Debug, PartialEq)]
 pub struct AuthRequest {
     pub client_id: String,
@@ -35,23 +57,38 @@ pub struct AuthRequest {
 }
 
 impl AuthRequest {
-    /// Who is asking, for the consent screen: the Response URI's host.
+    /// Who is asking, for the consent screen: the host whose DID signed the request (the Response URI is on it).
     pub fn verifier_host(&self) -> &str {
         let r = self.response_uri.split_once("://").map_or("", |(_, r)| r);
         r.split(['/', '?', '#']).next().unwrap_or("")
     }
 }
 
-fn url_ok(u: &str) -> bool {
-    u.starts_with("https://") || u.starts_with("http://127.0.0.1") || u.starts_with("http://localhost")
-}
-
 fn url_safe(v: &str) -> bool {
     !v.is_empty() && v.len() <= 256 && v.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.' | b'~'))
 }
 
-/// Parses and checks an `openid4vp://` link.
-pub fn parse_request(link: &str) -> Result<AuthRequest, Error> {
+/// The https origin a `did:web` stands for. Only a DID of a whole host (with an optional port), not of a path on it.
+fn did_web_origin(did: &str) -> Result<String, Error> {
+    let id = did.strip_prefix("did:web:").ok_or_else(|| vc("the verifier's DID must be a did:web"))?;
+    if id.contains(':') {
+        return Err(vc("a did:web with a path is not supported by this wallet"));
+    }
+    let authority = percent_decode(id)?;
+    let (host, port) = authority.split_once(':').map_or((authority.as_str(), None), |(h, p)| (h, Some(p)));
+    let host_ok = !host.is_empty() && host.len() <= 253 && host.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, b'.' | b'-'));
+    if !host_ok || port.is_some_and(|p| p.parse::<u16>().is_err()) {
+        return Err(vc("the verifier's did:web does not name a host"));
+    }
+    Ok(format!("https://{authority}"))
+}
+
+/// Whether `url` is a path on `origin` itself (`origin/…`).
+fn on_origin(url: &str, origin: &str) -> bool {
+    url.strip_prefix(origin).is_some_and(|r| r.starts_with('/'))
+}
+
+fn parse_link(link: &str) -> Result<RequestRef, Error> {
     let link = link.trim();
     let query = link
         .strip_prefix(SCHEME)
@@ -66,42 +103,111 @@ pub fn parse_request(link: &str) -> Result<AuthRequest, Error> {
         }
     }
     let get = |k: &str| p.get(k).and_then(Value::as_str).map(str::to_string);
-    if p.contains_key("request") || p.contains_key("request_uri") {
-        return Err(vc("signed requests (request / request_uri) are not supported by this wallet: only the redirect_uri client prefix"));
-    }
     let client_id = get("client_id").ok_or_else(|| vc("client_id is required"))?;
-    let rest = client_id
-        .strip_prefix("redirect_uri:")
-        .ok_or_else(|| vc(format!("unsupported client_id prefix: {}", client_id.split(':').next().unwrap_or(""))))?;
-    if get("response_type").as_deref() != Some("vp_token") {
+    if client_id.starts_with("redirect_uri:") {
+        return Err(vc("this request is not signed, so nobody can say who is asking"));
+    }
+    let did = client_id
+        .strip_prefix(PREFIX)
+        .ok_or_else(|| vc(format!("unsupported client_id prefix: {}", client_id.split(':').next().unwrap_or(""))))?
+        .to_string();
+    let origin = did_web_origin(&did)?;
+    let request_uri = get("request_uri").ok_or_else(|| vc("request_uri is required (the signed request)"))?;
+    if p.contains_key("request") {
+        return Err(vc("request must not be present with request_uri"));
+    }
+    if get("request_uri_method").is_some_and(|m| m != "get" && m != "post") {
+        return Err(vc("request_uri_method must be get or post"));
+    }
+    if !on_origin(&request_uri, &origin) {
+        return Err(vc("the request is not on the verifier's own host"));
+    }
+    // anything else in the link is not signed, so it is not used (RFC 9101 section 5)
+    Ok(RequestRef { client_id, did, origin, request_uri })
+}
+
+/// Fetches the request a link points at and checks it: signed by the key its DID names, for this wallet, still open.
+pub async fn resolve(http: &impl Http, link: &str, now: i64) -> Result<AuthRequest, Error> {
+    let r = parse_link(link)?;
+    let get = |url: String| http.send(Request { method: "GET", url, bearer: None, body: None });
+    let jwt = get(r.request_uri.clone()).await?;
+    if jwt.status != 200 {
+        return Err(vc(format!("the verifier has no such request (HTTP {}): it may have expired or been answered", jwt.status)));
+    }
+    let doc = get(format!("{}/.well-known/did.json", r.origin)).await?;
+    if doc.status != 200 {
+        return Err(vc(format!("the verifier's DID document: HTTP {}", doc.status)));
+    }
+    let doc: Value = serde_json::from_str(&doc.body).map_err(|_| vc("the verifier's DID document is not JSON"))?;
+    check(&r, jwt.body.trim(), &doc, now)
+}
+
+/// The public key `kid` names in the DID document, if the DID lists it for authentication.
+fn request_key<'a>(doc: &'a Value, did: &str, kid: &str) -> Result<&'a Value, Error> {
+    if doc.get("id").and_then(Value::as_str) != Some(did) {
+        return Err(vc("the DID document is another verifier's"));
+    }
+    let list = |k: &str| doc.get(k).and_then(Value::as_array).into_iter().flatten();
+    if !kid.strip_prefix(did).is_some_and(|f| f.starts_with('#')) || !list("authentication").any(|a| a.as_str() == Some(kid)) {
+        return Err(vc("the request is signed with a key that is not the verifier's"));
+    }
+    list("verificationMethod")
+        .find(|m| m.get("id").and_then(Value::as_str) == Some(kid) && m.get("controller").and_then(Value::as_str) == Some(did))
+        .and_then(|m| m.get("publicKeyJwk"))
+        .ok_or_else(|| vc("the verifier's DID document lacks the request's key"))
+}
+
+fn check(r: &RequestRef, jwt: &str, doc: &Value, now: i64) -> Result<AuthRequest, Error> {
+    let (header, _) = jose::parse_unverified(jwt)?;
+    if header.get("typ").and_then(Value::as_str) != Some(REQUEST_TYP) {
+        return Err(vc(format!("a signed request has typ {REQUEST_TYP}")));
+    }
+    if header.get("crit").is_some() {
+        return Err(vc("the request needs a header extension this wallet does not know"));
+    }
+    let kid = header.get("kid").and_then(Value::as_str).ok_or_else(|| vc("the request does not name its key"))?;
+    let (_, p) = jose::verify(jwt, request_key(doc, &r.did, kid)?)?;
+
+    let get = |k: &str| p.get(k).and_then(Value::as_str);
+    if get("client_id") != Some(r.client_id.as_str()) {
+        return Err(vc("the signed request names another client_id than the link"));
+    }
+    if get("aud") != Some(WALLET_AUD) {
+        return Err(vc("the request is not meant for a wallet (aud)"));
+    }
+    let time = |k: &str| p.get(k).and_then(Value::as_i64).ok_or_else(|| vc(format!("the request has no {k}")));
+    if time("exp")? <= now - SKEW {
+        return Err(vc("the request expired"));
+    }
+    if time("iat")? > now + SKEW {
+        return Err(vc("the request is dated in the future"));
+    }
+    if get("response_type") != Some("vp_token") {
         return Err(vc("response_type must be vp_token"));
     }
-    if get("response_mode").as_deref() != Some("direct_post") {
+    if get("response_mode") != Some("direct_post") {
         return Err(vc("response_mode must be direct_post"));
     }
-    if p.contains_key("redirect_uri") {
-        return Err(vc("redirect_uri must not be present with response_uri"));
+    for (k, why) in [
+        ("redirect_uri", "redirect_uri must not be present with response_uri"),
+        ("scope", "scope-based queries are not supported: send dcql_query"),
+        ("transaction_data", "transaction_data is not supported by this wallet"),
+    ] {
+        if p.get(k).is_some() {
+            return Err(vc(why));
+        }
     }
     let response_uri = get("response_uri").ok_or_else(|| vc("response_uri is required with direct_post"))?;
-    if response_uri != rest {
-        return Err(vc("with the redirect_uri prefix the client_id must be the response_uri"));
-    }
-    if !url_ok(&response_uri) {
-        return Err(vc("response_uri must be https"));
+    if !on_origin(response_uri, &r.origin) {
+        return Err(vc("the answer would not go to the verifier that signed the request"));
     }
     let nonce = get("nonce").filter(|n| url_safe(n)).ok_or_else(|| vc("nonce is required (URL-safe characters)"))?;
     let state = get("state").filter(|s| url_safe(s)).ok_or_else(|| vc("state is required (URL-safe characters)"))?;
-    if p.contains_key("scope") {
-        return Err(vc("scope-based queries are not supported: send dcql_query"));
-    }
-    let dcql: Value = serde_json::from_str(&get("dcql_query").ok_or_else(|| vc("dcql_query is required"))?).map_err(|_| vc("dcql_query is not JSON"))?;
+    let dcql = p.get("dcql_query").filter(|q| q.is_object()).ok_or_else(|| vc("dcql_query is required (a JSON object)"))?;
     if !dcql.get("credentials").and_then(Value::as_array).is_some_and(|a| !a.is_empty()) {
         return Err(vc("dcql_query.credentials must be a non-empty array"));
     }
-    if p.contains_key("transaction_data") {
-        return Err(vc("transaction_data is not supported by this wallet"));
-    }
-    Ok(AuthRequest { client_id, response_uri, nonce, state, dcql })
+    Ok(AuthRequest { client_id: r.client_id.clone(), response_uri: response_uri.into(), nonce: nonce.into(), state: state.into(), dcql: dcql.clone() })
 }
 
 /// The type a stored credential answers to (its `vct`, or the Aadhaar mapping above).
@@ -221,44 +327,149 @@ pub async fn decline(http: &impl Http, req: &AuthRequest) -> Result<Option<Strin
     post(http, req, decline_body(req)).await
 }
 
+/// A verifier for tests: its DID document and signed requests, made with a software key.
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+    use crate::tee::SoftwareTee;
+    use serde_json::json;
+
+    pub const DID: &str = "did:web:vc.difme.local";
+    pub const LINK: &str = "openid4vp://?client_id=decentralized_identifier%3Adid%3Aweb%3Avc.difme.local&request_uri=https%3A%2F%2Fvc.difme.local%2Foid4vp%2Frequest%2F1";
+    const KEY: &str = "verifier-request";
+
+    pub struct Signer(SoftwareTee);
+
+    impl Signer {
+        pub fn new() -> Self {
+            Self(SoftwareTee::from_seed("verifier", [9; 32]).unwrap())
+        }
+
+        pub fn did_document(&self) -> Value {
+            let kid = format!("{DID}#vp-request");
+            json!({"id": DID, "authentication": [kid], "verificationMethod": [
+                {"id": kid, "type": "JsonWebKey2020", "controller": DID, "publicKeyJwk": jose::ec_jwk(&self.0.holder_key(KEY).unwrap()).unwrap()}]})
+        }
+
+        pub fn claims(now: i64, query: Value) -> Value {
+            json!({"client_id": format!("{PREFIX}{DID}"), "aud": WALLET_AUD, "iat": now, "exp": now + 300, "response_type": "vp_token",
+                   "response_mode": "direct_post", "response_uri": "https://vc.difme.local/oid4vp/response/1", "nonce": "n0nce-n0nce-n0nce",
+                   "state": "st4te-st4te", "dcql_query": query})
+        }
+
+        pub fn sign(&self, header: Value, claims: &Value) -> String {
+            jose::sign_es256(&self.0, KEY, header.as_object().unwrap().clone(), claims).unwrap()
+        }
+
+        pub fn request(&self, claims: &Value) -> String {
+            self.sign(json!({"typ": REQUEST_TYP, "kid": format!("{DID}#vp-request")}), claims)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::testing::{DID, LINK, Signer};
     use super::*;
+    use serde_json::json;
 
-    fn link(extra: &str) -> String {
-        let q = r#"{"credentials":[{"id":"aadhaar","format":"dc+sd-jwt","meta":{"vct_values":["in.gov.uidai.aadhaar.1"]},"claims":[{"path":["AgeAbove18"]}]}]}"#;
-        format!(
-            "openid4vp://?client_id=redirect_uri%3Ahttps%3A%2F%2Fvc.difme.local%2Foid4vp%2Fresponse%2F1&response_type=vp_token&response_mode=direct_post&response_uri=https%3A%2F%2Fvc.difme.local%2Foid4vp%2Fresponse%2F1&nonce=n0nce-n0nce-n0nce&state=st4te{extra}&dcql_query={}",
-            form(&[("x", q)]).trim_start_matches("x=")
-        )
+    const NOW: i64 = 1_800_000_000;
+
+    fn query() -> Value {
+        json!({"credentials": [{"id": "aadhaar", "format": "dc+sd-jwt", "meta": {"vct_values": [AADHAAR_VCT]}, "claims": [{"path": ["AgeAbove18"]}]}]})
+    }
+
+    fn err<T: std::fmt::Debug>(r: Result<T, Error>, why: &str) {
+        let e = r.unwrap_err().to_string();
+        assert!(e.contains(why), "want {why:?}, got {e}");
     }
 
     #[test]
-    fn parses_a_redirect_uri_request() {
-        let r = parse_request(&link("")).unwrap();
-        assert_eq!(r.client_id, "redirect_uri:https://vc.difme.local/oid4vp/response/1");
-        assert_eq!(r.response_uri, "https://vc.difme.local/oid4vp/response/1");
-        assert_eq!(r.verifier_host(), "vc.difme.local");
-        assert_eq!(r.dcql["credentials"][0]["id"], "aadhaar");
+    fn a_request_signed_by_the_named_verifier_opens() {
+        let (v, r) = (Signer::new(), parse_link(LINK).unwrap());
+        let a = check(&r, &v.request(&Signer::claims(NOW, query())), &v.did_document(), NOW).unwrap();
+        assert_eq!(a.client_id, format!("decentralized_identifier:{DID}"));
+        assert_eq!(a.response_uri, "https://vc.difme.local/oid4vp/response/1");
+        assert_eq!(a.verifier_host(), "vc.difme.local");
+        assert_eq!(a.dcql["credentials"][0]["id"], "aadhaar");
     }
 
     #[test]
-    fn refuses_what_it_does_not_support() {
-        for (extra, why) in [
-            ("&request_uri=https%3A%2F%2Fv%2Fr", "signed"),
-            ("&redirect_uri=https%3A%2F%2Fv", "redirect_uri must not"),
-            ("&transaction_data=x", "transaction_data"),
-            ("&state=again", "more than once"),
+    fn links_that_name_no_signer_or_another_host_are_refused() {
+        err(parse_link("openid4vp://?client_id=redirect_uri%3Ahttps%3A%2F%2Fvc.difme.local%2Fr&response_type=vp_token"), "not signed");
+        err(parse_link(&LINK.replace("decentralized_identifier", "x509_san_dns")), "unsupported client_id prefix: x509_san_dns");
+        err(parse_link(&LINK.replace("&request_uri=https%3A%2F%2Fvc.difme", "&request_uri=https%3A%2F%2Fevil")), "own host");
+        err(parse_link(&LINK.replace("vc.difme.local%2Foid4vp", "vc.difme.local.evil.example%2Foid4vp")), "own host");
+        err(parse_link(&LINK.replace("vc.difme.local%2Foid4vp", "vc.difme.local%40evil.example%2Foid4vp")), "own host");
+        err(parse_link(&LINK.replace("https%3A%2F%2Fvc", "http%3A%2F%2Fvc")), "own host");
+        err(parse_link(&LINK.replace("did%3Aweb%3A", "did%3Akey%3A")), "did:web");
+        err(parse_link(&LINK.replace("vc.difme.local&", "vc.difme.local%3Ausers&")), "path");
+        err(parse_link(&LINK.replace("vc.difme.local&", "vc.difme.local%2540evil.example&")), "name a host");
+        err(parse_link(&format!("{LINK}&request=x")), "must not be present");
+        err(parse_link(&format!("{LINK}&client_id=x")), "more than once");
+        err(parse_link("openid4vp://?client_id=decentralized_identifier%3Adid%3Aweb%3Avc.difme.local"), "request_uri is required");
+        assert!(parse_link("https://wallet.example/?x=1").is_err());
+        assert_eq!(did_web_origin("did:web:localhost%3A8095").unwrap(), "https://localhost:8095");
+    }
+
+    #[test]
+    fn a_request_someone_else_signed_or_changed_is_refused() {
+        let (v, r, good) = (Signer::new(), parse_link(LINK).unwrap(), Signer::claims(NOW, query()));
+        let (doc, jwt) = (v.did_document(), v.request(&good));
+        // changed after signing
+        let mut parts: Vec<&str> = jwt.split('.').collect();
+        let mut other = good.clone();
+        other["nonce"] = json!("an-0ther-nonce");
+        let forged = jose::b64e(other.to_string().as_bytes());
+        parts[1] = &forged;
+        err(check(&r, &parts.join("."), &doc, NOW), "does not verify");
+        // no signature at all
+        let none = format!("{}.{}.", jose::b64e(json!({"typ": REQUEST_TYP, "kid": format!("{DID}#vp-request"), "alg": "none"}).to_string().as_bytes()), jose::b64e(good.to_string().as_bytes()));
+        err(check(&r, &none, &doc, NOW), "refused");
+        // a key that is not the DID's own, or not for authentication; another DID's document
+        err(check(&r, &v.sign(json!({"typ": REQUEST_TYP, "kid": "did:web:evil.example#k"}), &good), &doc, NOW), "not the verifier's");
+        let mut d = doc.clone();
+        d["authentication"] = json!([]);
+        err(check(&r, &jwt, &d, NOW), "not the verifier's");
+        d = doc.clone();
+        d["id"] = json!("did:web:evil.example");
+        err(check(&r, &jwt, &d, NOW), "another verifier");
+        // another kind of token by the same key is not a request
+        err(check(&r, &v.sign(json!({"typ": "statuslist+jwt", "kid": format!("{DID}#vp-request")}), &good), &doc, NOW), "typ");
+        err(check(&r, &v.sign(json!({"typ": REQUEST_TYP}), &good), &doc, NOW), "name its key");
+        err(check(&r, &v.sign(json!({"typ": REQUEST_TYP, "crit": ["x"], "kid": format!("{DID}#vp-request")}), &good), &doc, NOW), "extension");
+    }
+
+    #[test]
+    fn the_signed_request_itself_is_checked() {
+        let (v, r) = (Signer::new(), parse_link(LINK).unwrap());
+        for (k, x, why) in [
+            ("client_id", json!("decentralized_identifier:did:web:evil.example"), "another client_id"),
+            ("aud", json!("https://other.example"), "aud"),
+            ("exp", json!(NOW - SKEW), "expired"),
+            ("exp", Value::Null, "no exp"),
+            ("iat", json!(NOW + SKEW + 1), "future"),
+            ("response_type", json!("code"), "response_type"),
+            ("response_mode", json!("fragment"), "response_mode"),
+            ("response_uri", json!("https://evil.example/r"), "would not go to the verifier"),
+            ("redirect_uri", json!("https://vc.difme.local/x"), "redirect_uri must not"),
+            ("scope", json!("x"), "scope"),
+            ("transaction_data", json!(["x"]), "transaction_data"),
+            ("nonce", json!("a b"), "nonce"),
+            ("state", Value::Null, "state"),
+            ("dcql_query", json!("{}"), "dcql_query"),
+            ("dcql_query", json!({"credentials": []}), "non-empty"),
         ] {
-            let e = parse_request(&link(extra)).unwrap_err().to_string();
-            assert!(e.contains(why), "{extra}: {e}");
+            let mut c = Signer::claims(NOW, query());
+            c[k] = x;
+            err(check(&r, &v.request(&c), &v.did_document(), NOW), why);
         }
-        let other = link("").replace("client_id=redirect_uri%3A", "client_id=x509_san_dns%3A");
-        assert!(parse_request(&other).unwrap_err().to_string().contains("unsupported client_id prefix: x509_san_dns"));
-        let mismatch = link("").replace("response_uri=https%3A%2F%2Fvc.difme.local%2Foid4vp%2Fresponse%2F1", "response_uri=https%3A%2F%2Fevil.example%2Fr");
-        assert!(parse_request(&mismatch).unwrap_err().to_string().contains("must be the response_uri"));
-        let plain = link("").replace("https%3A%2F%2Fvc", "http%3A%2F%2Fvc");
-        assert!(parse_request(&plain).unwrap_err().to_string().contains("https"));
-        assert!(parse_request("https://wallet.example/?x=1").is_err());
+    }
+
+    #[test]
+    fn only_https_or_this_machine() {
+        assert!(url_ok("https://bank.example/x") && url_ok("http://127.0.0.1:8095/x") && url_ok("http://localhost/x"));
+        assert!(!url_ok("https://") && !url_ok("https://bank.example@evil.example/") && !url_ok("ftp://bank.example/"));
+        assert!(!url_ok("http://localhost.evil.example/x") && !url_ok("http://127.0.0.1.evil.example/") && !url_ok("http://localhost:80@evil.example/"));
     }
 }

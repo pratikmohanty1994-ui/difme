@@ -21,7 +21,7 @@ impl Loopback {
         let rest = url.strip_prefix("http://").ok_or_else(|| Error::Vc(format!("test transport is http only: {url}")))?;
         let (host, path) = rest.split_once('/').map(|(h, p)| (h, format!("/{p}"))).unwrap_or((rest, "/".into()));
         let mut s = std::net::TcpStream::connect(host)?;
-        let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nAccept: application/json\r\n");
+        let mut req = format!("{method} {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\nAccept: application/json, application/oauth-authz-req+jwt\r\n");
         for (k, v) in headers {
             req.push_str(&format!("{k}: {v}\r\n"));
         }
@@ -151,12 +151,13 @@ async fn wallet_against_the_platform() {
     assert_eq!(v["verified"], true);
     assert_eq!(v["claims"].as_object().unwrap().keys().collect::<Vec<_>>(), ["AgeAbove18"]);
 
-    // 3b. The same check through OpenID4VP 1.0 (ADR-039): the relying party's request link, the wallet's DCQL match
+    // 3b. The same check through OpenID4VP 1.0 (ADR-039): the relying party's signed request (fetched
+    //     by its link and checked under the platform's DID document), the wallet's DCQL match
     //     (the required claims only for age_check), direct_post to the Response URI, the result collected once.
     let r = http.call("POST", &format!("{}/v1/oid4vp/requests", http.0), &[idem()], Some(("application/json", json!({"purpose": "age_check"}).to_string()))).unwrap();
     assert_eq!(r.status, 201, "{}", r.body);
     let created: Value = serde_json::from_str(&r.body).unwrap();
-    let req = vc::oid4vp::parse_request(created["authorization_request"].as_str().unwrap()).unwrap();
+    let req = vc::oid4vp::resolve(&http, created["authorization_request"].as_str().unwrap(), now()).await.unwrap();
     assert_eq!(req.client_id, created["client_id"]);
     let picked = vc::oid4vp::select(&req, &store, now()).unwrap();
     assert_eq!(picked.len(), 1);
@@ -165,6 +166,7 @@ async fn wallet_against_the_platform() {
     let body = vc::oid4vp::answer(&tee, &store, &req, &picked, now()).unwrap();
     assert_eq!(vc::oid4vp::post(&http, &req, body.clone()).await.unwrap(), None, "cross-device: no redirect");
     assert!(vc::oid4vp::post(&http, &req, body).await.unwrap_err().to_string().contains("already been answered"));
+    assert!(vc::oid4vp::resolve(&http, created["authorization_request"].as_str().unwrap(), now()).await.is_err(), "an answered request is gone");
     let rid = created["request_id"].as_str().unwrap();
     let res: Value = serde_json::from_str(&http.call("GET", &format!("{}/v1/oid4vp/requests/{rid}", http.0), &[], None).unwrap().body).unwrap();
     assert_eq!(res["status"], "verified", "{res}");
@@ -197,4 +199,11 @@ async fn wallet_against_the_platform() {
                       Some(("application/json", json!({"jws": jws, "surface_event": {"event_jws": ev.event_jws, "device_eat": ev.device_eat}}).to_string()))).unwrap();
     assert_eq!(r.status, 403, "{}", r.body);
     assert!(r.body.contains("device EAT not affirming"), "refused before the EAT step: {}", r.body);
+
+    // 6. The registry lists this device's mandates by the core's own proof (none here: the one above was refused).
+    let held = |proof: String| http.call("POST", &format!("{}/v1/mandates/held", http.0), &[], Some(("application/json", json!({"proof": proof}).to_string()))).unwrap();
+    let r = held(surface::mandate_list_proof(&tee, ISSUER, now()).unwrap());
+    assert_eq!((r.status, r.body.as_str()), (200, r#"{"mandates":[],"more":false}"#));
+    assert_eq!(held(surface::mandate_list_proof(&tee, "https://elsewhere.example", now()).unwrap()).status, 403);
+    assert_eq!(held(surface::mandate_list_proof(&tee, ISSUER, now() - 120).unwrap()).status, 403);
 }

@@ -84,6 +84,18 @@ public final class Http {
         };
     }
 
+    /** The bank's side of service requests. Anything but an answer to the request itself is "not known yet". */
+    public Ports.Bank services(String base) {
+        return (account, id, verb, request, grant, confirmation) -> {
+            ObjectNode b = Jwk.JSON.createObjectNode().put("verb", verb).put("grant_id", grant).put("confirmation", confirmation);
+            b.set("request", request);
+            Reply r = call("PUT", base + "/internal/bank/service-requests/" + seg(id), b, "X-Difme-Account", account);
+            String state = r.body().path("state").asText();
+            if (r.status() != 200 || !state.equals("DONE") && !state.equals("REFUSED")) throw new Ports.Unavailable("bank answered HTTP " + r.status(), null);
+            return new Ports.Answer(state.equals("DONE"), r.body().path("result"), r.body().path("reason").asText(null));
+        };
+    }
+
     /** The A2A mandate rail: the labelled simulator (services/scheme-sim cmd/upi-sim). */
     public A2AMandateRail rail(String base) { return new Rail(base + "/a2a/v1/mandates"); }
 

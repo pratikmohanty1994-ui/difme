@@ -380,12 +380,13 @@ async fn send_as(base: &reqwest::Url, client: &reqwest::Client, method: &str, pa
     Ok(Reply { status, body: r.text().await.map_err(err)? })
 }
 
-/// Where the bank's verifier takes OpenID4VP answers (ADR-039); reached only by the wallet core, never by the page.
-const OID4VP_RESPONSE: &str = "/oid4vp/response/";
+/// Where the bank's verifier serves its signed OpenID4VP requests and takes the answers (ADR-039); reached only by the
+/// wallet core, never by the page.
+const OID4VP: [&str; 2] = ["/oid4vp/request/", "/oid4vp/response/"];
 
 /// The wallet core's OpenID4VCI / OpenID4VP transport: only the issuer's own host (DIFME_VC_ISSUER, default
 /// https://vc.difme.local, served by the edge gateway) under the same allow-list as `bank_call`, plus the verifier's
-/// response_uri there; any other host is refused.
+/// requests and answers there; any other host is refused.
 struct GatewayHttp {
     base: reqwest::Url,
     client: reqwest::Client,
@@ -395,9 +396,9 @@ struct GatewayHttp {
 impl GatewayHttp {
     fn path<'a>(&self, url: &'a str) -> Result<&'a str, difme_edge_core::Error> {
         let rest = url.strip_prefix(self.issuer.as_str()).filter(|r| r.starts_with('/'));
-        // the bank's verifier takes OpenID4VP answers at its response_uri (direct_post), on the same host
-        let answer = |p: &&str| p.starts_with(OID4VP_RESPONSE) && clean_path(p);
-        rest.and_then(|p| bank_path(p).ok().or(Some(p).filter(answer))).ok_or_else(|| difme_edge_core::Error::Vc(format!("the wallet reaches only the bank's issuer, not {url}")))
+        // the bank's verifier serves its request_uri and takes the answer at its response_uri, on the same host
+        let verifier = |p: &&str| OID4VP.iter().any(|o| p.starts_with(o)) && clean_path(p);
+        rest.and_then(|p| bank_path(p).ok().or(Some(p).filter(verifier))).ok_or_else(|| difme_edge_core::Error::Vc(format!("the wallet reaches only the bank's issuer, not {url}")))
     }
 }
 
@@ -409,7 +410,7 @@ impl Http for GatewayHttp {
             "GET" => self.client.get(url),
             _ => self.client.post(url),
         }
-        .header("accept", "application/json");
+        .header("accept", "application/json, application/oauth-authz-req+jwt");
         if let Some(t) = r.bearer {
             req = req.bearer_auth(t);
         }
@@ -549,14 +550,15 @@ fn done(redirect: Option<String>) -> PresentationDone {
     PresentationDone { response_code: redirect.as_deref().and_then(response_code), redirect }
 }
 
-/// Opens an `openid4vp://` request for the consent screen: who asks, and which credential and claims would answer.
-/// Nothing is sent to the verifier until the human answers or declines.
+/// Opens an `openid4vp://` request for the consent screen: who signed it, and which credential and claims would answer.
+/// The signed request is fetched and checked; nothing about the holder is sent until the human answers or declines.
 #[tauri::command]
-async fn presentation_open(core: State<'_, Core>, link: String) -> Result<difme_edge_core::PresentationView, String> {
+async fn presentation_open(core: State<'_, Core>, gw: State<'_, Gateway>, link: String) -> Result<difme_edge_core::PresentationView, String> {
     if link.len() > 8192 {
         return Err("request link too long".into());
     }
-    core.0.lock().await.open_presentation(&link).map_err(err)
+    let http = issuer_http(&gw)?;
+    core.0.lock().await.open_presentation(&http, &link).await.map_err(err)
 }
 
 /// A page a browser may be sent to after sharing: https, with a host and no credentials in the address.
@@ -646,6 +648,28 @@ struct SignedMandate {
 async fn mandate_sign(core: State<'_, Core>, mandate: serde_json::Value) -> Result<SignedMandate, String> {
     let (jws, digest) = core.0.lock().await.sign_mandate(&mandate).map_err(err)?;
     Ok(SignedMandate { jws, digest })
+}
+
+/// Every mandate this device's owner gave, also to agents outside the app, from the registry on the issuer's host
+/// (ADR-039). The core's proof goes there and nowhere else, so neither the page nor the bank's servers see it.
+#[tauri::command]
+async fn mandates_held(core: State<'_, Core>, gw: State<'_, Gateway>) -> Result<Reply, String> {
+    let http = issuer_http(&gw)?;
+    let proof = core.0.lock().await.mandate_list_proof(&http.issuer).map_err(err)?;
+    send(&http.base, &http.client, "POST", "/v1/mandates/held", Some(serde_json::json!({ "proof": proof }).to_string()), None).await
+}
+
+/// Stops one of them, with the human's confirmation from `surface_confirm`.
+#[tauri::command]
+async fn mandate_stop(gw: State<'_, Gateway>, mandate_id: String, event_jws: String, device_eat: String, idempotency_key: String) -> Result<Reply, String> {
+    let http = issuer_http(&gw)?;
+    let body = serde_json::json!({ "event_jws": event_jws, "device_eat": device_eat }).to_string();
+    send(&http.base, &http.client, "POST", &stop_path(&mandate_id)?, Some(body), Some(&idempotency_key)).await
+}
+
+fn stop_path(mandate_id: &str) -> Result<String, String> {
+    let id = mandate_id.len() == 36 && mandate_id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
+    if id { Ok(format!("/v1/mandates/{mandate_id}/revoke")) } else { Err("mandate id: a UUID is expected".into()) }
 }
 
 #[derive(Serialize)]
@@ -818,7 +842,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             wallet_status, link_phone, pay_offline, give_back, sync, attestation, open_app, exchange_call, bank_call, holder_identity, credentials_list,
-            credential_offer, credential_accept, credentials_poll, credential_delete, surface_confirm, mandate_sign, task_sign, permission_confirm, approval_launch_link, agent_return, wallet_launch_link, bank_sign_in, bank_logout,
+            credential_offer, credential_accept, credentials_poll, credential_delete, surface_confirm, mandate_sign, mandates_held, mandate_stop, task_sign, permission_confirm, approval_launch_link, agent_return, wallet_launch_link, bank_sign_in, bank_logout,
             presentation_open, presentation_answer, presentation_decline, offermate_sign_in, offermate_logout, offermate_session,
             offermate_call, offermate_open, page::open_store, page::read_offers, page::read_page
         ])
@@ -873,17 +897,25 @@ mod tests {
     }
 
     #[test]
-    fn the_wallet_core_reaches_the_verifier_response_uri_only_on_the_issuer() {
+    fn the_wallet_core_reaches_the_verifier_only_on_the_issuer() {
         let h = issuer_on("https://vc.difme.local/", reqwest::Client::new()).unwrap();
         assert_eq!(h.base.as_str(), "https://vc.difme.local/");
         assert!(issuer_on("http://vc.difme.local", reqwest::Client::new()).is_err());
         assert!(issuer_on("https://vc.difme.local/x", reqwest::Client::new()).is_err());
         assert!(issuer_on("http://127.0.0.1:8095", reqwest::Client::new()).is_ok());
         assert_eq!(h.path("https://vc.difme.local/oid4vp/response/0190a5e4-0000-7000-8000-000000000001").unwrap(), "/oid4vp/response/0190a5e4-0000-7000-8000-000000000001");
+        assert_eq!(h.path("https://vc.difme.local/oid4vp/request/0190a5e4-0000-7000-8000-000000000001").unwrap(), "/oid4vp/request/0190a5e4-0000-7000-8000-000000000001");
+        assert_eq!(h.path("https://vc.difme.local/.well-known/did.json").unwrap(), "/.well-known/did.json");
         assert_eq!(h.path("https://vc.difme.local/oid4vci/credential").unwrap(), "/oid4vci/credential");
         for bad in ["https://evil.example/oid4vp/response/1", "https://vc.difme.local/oid4vp/response/../admin", "https://vc.difme.local/oid4vp/requests/1", "https://vc.difme.local/v1/admin"] {
             assert!(h.path(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_mandate_is_stopped_by_its_id_only() {
+        assert_eq!(stop_path("0190a5e4-0000-7000-8000-000000000001").unwrap(), "/v1/mandates/0190a5e4-0000-7000-8000-000000000001/revoke");
+        assert!(stop_path("../open").is_err() && stop_path("0190a5e4-0000-7000-8000-00000000000?").is_err() && stop_path("").is_err());
     }
 
     #[test]

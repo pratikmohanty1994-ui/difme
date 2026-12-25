@@ -31,16 +31,16 @@ def call(method, url, body, timeout=30):
         return 0, {"raw": str(e)}
 
 
-def conformance(vc, check, customer, who, sim, tools, enclave, signed, keys, lender, lab, derives, digest, tag):
-    """The certifier plays the conformance suite on a class that acts; with AA_CONFORMANCE_OUT its artifact is kept for the verifier."""
-    import os
+def certified(vc, check, customer, who, sim, tools, enclave, node, signed, lender, lab, m, digest):
+    """The way to a certificate: the certifier plays the conformance suite on trial consents, the verifier node judges what the
+    enclave signed, and the enclave certifies on the node's receipt and on nothing else."""
     import aa_conformance as suite
-    m = {**derives, "class": f"actor-{tag}", "name": "Check actor", "side_effects": "internal_action", "tools": [{**derives["tools"][0], "names": ["rates.lookup", "review.open"]}]}
-    mh = digest(m)
-    signed(lender, "/aa/v1/agent-classes", manifest=m)
-    s, r = signed(lender, f"/aa/v1/agent-classes/{mh}/countersignature", manifest_hash=mh, live=True)
-    if not check("aa: conformance: an acting class is registered and countersigned", s == 200, f"{s} {r}"):
-        return
+    mh, what = digest(m), "acting" if m["side_effects"] == "internal_action" else "deriving"
+    s1, r1 = signed(lender, "/aa/v1/agent-classes", manifest=m)
+    s2, r2 = signed(lender, f"/aa/v1/agent-classes/{mh}/countersignature", manifest_hash=mh, live=True)
+    if not check(f"aa: conformance: the {what} class is registered under its hash and countersigned", (s1, s2) == (200, 200), (s1, r1, s2, r2)):
+        return False
+    path, word = f"/aa/v1/agent-classes/{mh}/certificate", {"manifest_hash": mh, "live": True, "suite": suite.SUITE, "level": m["side_effects"]}
     server, day = m["tools"][0]["server"], lambda back: time.strftime("%Y-%m-%d", time.gmtime(time.time() - back * 86400))
 
     def moody(mood):
@@ -68,14 +68,22 @@ def conformance(vc, check, customer, who, sim, tools, enclave, signed, keys, len
     try:
         key = next(k for k in call_get(f"{enclave}/aa/v1/keys")["keys"] if k["use"] == "sig")
         artifact = suite.play(suite.reference_agent, signed, lab, lender, m, mh, AUD, key, consent, revoke, moody)
-    except (RuntimeError, OSError, KeyError) as e:
-        check("aa: conformance: the suite is played on trial consents", False, repr(e))
-        return
-    last = [json.loads(vc.unb64u(c["chain"][-1].split(".")[1])) for c in artifact["chains"].values()]
-    check("aa: conformance: the suite is played on trial consents, every step in a signed chain", len(last) == 5 and all(p["seq"] > 1 for p in last), last)
-    if os.environ.get("AA_CONFORMANCE_OUT"):
-        with open(os.environ["AA_CONFORMANCE_OUT"], "w") as f:
-            json.dump(artifact, f)
+        last = [json.loads(vc.unb64u(c["chain"][-1].split(".")[1])) for c in artifact["chains"].values()]
+        check(f"aa: conformance: {what}: the suite is played on trial consents, every step in a signed chain", len(last) == (5 if what == "acting" else 4) and all(p["seq"] > 1 for p in last), last)
+        s, r = signed(lab, path, **word)
+        check(f"aa: conformance: {what}: the certifier's word alone certifies nothing", s == 422, f"{s} {r}")
+        c = artifact["chains"]
+        mixed = {**artifact, "chains": {**c, "work": c["narrowed"], "narrowed": c["work"]}}
+        verdict, why, evidence = suite.judge(node, mixed, vc.uuid7(), vc.jcs)
+        s, r = signed(lab, path, **word, evidence=evidence)
+        check(f"aa: conformance: {what}: receipts of another scenario are found out, and that receipt certifies nothing", verdict == "counterexample" and s == 422, f"{verdict} {why} {s} {r}")
+        verdict, why, evidence = suite.judge(node, artifact, vc.uuid7(), vc.jcs)
+        if not check(f"aa: conformance: {what}: the verifier node affirms it", verdict == "affirmed", f"{verdict} {why}"):
+            return False
+        s, r = signed(lab, path, **word, evidence=evidence)
+        return check(f"aa: conformance: {what}: certified on the node's receipt", s == 200 and r["certification"]["status"] == "certified", f"{s} {r}")
+    except Exception as e:   # the certifier's own part, the network or the node: the finding is that there is no certificate
+        return check(f"aa: conformance: {what}: played, judged and certified", False, repr(e))
 
 
 def call_get(url):
@@ -83,8 +91,8 @@ def call_get(url):
         return json.loads(r.read())
 
 
-def run(vc, check, customer, who, enclave, sim, tools="http://aa-sim.open-finance.svc:8080/mcp", front=None):
-    """vc: ci/vc-check.py; customer: get, post, confirm; who: the signed-in subject; front: sends a signed request to a path the
+def run(vc, check, customer, who, enclave, sim, node, tools="http://aa-sim.open-finance.svc:8080/mcp", front=None):
+    """vc: ci/vc-check.py; customer: get, post, confirm; who: the signed-in subject; node: the verifier node, host:port; front: sends a signed request to a path the
     way an institution does (the edge); without it they go to the enclave directly."""
     from cryptography.hazmat.primitives import hashes
     from cryptography.hazmat.primitives.asymmetric import padding, rsa
@@ -115,12 +123,9 @@ def run(vc, check, customer, who, enclave, sim, tools="http://aa-sim.open-financ
                 "data_scopes": ["deposit.balance", "deposit.transactions"], "vocabulary": "aa-processing/1", "kinds": ["income_summary", "affordability_band"], "side_effects": "derive_only",
                 "tools": [{"server": f"tools-{tag}", "image_digest": IMAGE, "names": ["rates.lookup"]}], "model": {"name": "none", "version": "1"}, "permitted_children": []}
     mh = digest(manifest)
-    s1, r1 = signed(lender, "/aa/v1/agent-classes", manifest=manifest)
-    s2, r2 = signed(lender, f"/aa/v1/agent-classes/{mh}/countersignature", manifest_hash=mh, live=True)
-    s3, r3 = signed(lab, f"/aa/v1/agent-classes/{mh}/certificate", manifest_hash=mh, live=True, suite="check/1", level="derive_only")
-    check("aa: the agent class is registered under its hash, countersigned and certified", (s1, s2, s3) == (200, 200, 200) and r3["certification"]["status"] == "certified", (s1, r1, s2, r2, s3, r3))
-
-    conformance(vc, check, customer, who, sim, tools, enclave, signed, keys, lender, lab, manifest, digest, tag)
+    acting = {**manifest, "class": f"actor-{tag}", "name": "Check actor", "side_effects": "internal_action", "tools": [{**manifest["tools"][0], "names": ["rates.lookup", "review.open"]}]}
+    if not all([certified(vc, check, customer, who, sim, tools, enclave, node, signed, lender, lab, m, digest) for m in (manifest, acting)]):
+        return
     day = lambda back: time.strftime("%Y-%m-%d", time.gmtime(time.time() - back * 86400))
     s, r = call("POST", f"{sim}/aa/v1/consent-requests", {
         "customer": who, "institution": lender, "institution_name": "Check Lender", "purpose": {"code": "103", "text": "To decide on a loan"}, "data_scopes": ["deposit.balance", "deposit.transactions"],

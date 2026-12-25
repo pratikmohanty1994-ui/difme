@@ -85,6 +85,23 @@ public class Fakes {
         };
     }
 
+    record Carried(String account, String verb, String grantId, String confirmation) {}
+
+    static volatile boolean bankDown;
+    static final Map<String, Carried> CARRIED = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** The bank: acts on an id once, opens every deposit as dep-1, and has no deposit to close. */
+    @Produces @Singleton
+    Ports.Bank bank() {
+        return (account, id, verb, request, grant, confirmation) -> {
+            if (bankDown) throw new Ports.Unavailable("down", null);
+            CARRIED.put(id, new Carried(account, verb, grant, confirmation));
+            if (verb.equals("close_deposit")) return new Ports.Answer(false, null, "no such deposit");
+            ObjectNode r = Jwk.JSON.createObjectNode();
+            return new Ports.Answer(true, verb.equals("open_deposit") ? r.put("deposit_ref", "dep-1") : r, null);
+        };
+    }
+
     @Produces @Singleton
     A2AMandateRail rail() {
         String real = System.getenv("A2A_RAIL_URL");

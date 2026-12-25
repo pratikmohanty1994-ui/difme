@@ -7,15 +7,28 @@ const props = defineProps<{ bank: BankApi; confirm?: Confirm; focus: string | nu
 const confirm = props.confirm ?? confirmOnSurface;
 const emit = defineEmits<{ close: [] }>();
 const list = ref<Mandate[]>([]);
+/** Given outside this app: another app on this phone, or an agent that registered it itself. */
+const outside = ref<Mandate[]>([]);
+const missing = ref<string[]>([]);
 const openId = ref<string | null>(props.focus);
 const toggles = ref<Disclosure[]>([]);
 const confirmRevoke = ref(false);
 const message = ref("");
 const error = ref("");
 
-const open = computed(() => list.value.find((m) => m.id === openId.value) ?? null);
+const open = computed(() => [...list.value, ...outside.value].find((m) => m.id === openId.value) ?? null);
 async function load() {
-  list.value = await props.bank.mandates();
+  const [here, there] = await Promise.allSettled([props.bank.mandates(), props.bank.outsideMandates()]);
+  if (here.status === "fulfilled") list.value = here.value;
+  if (there.status === "fulfilled") {
+    const live = (m: Mandate) => (m.state === "signed" ? 0 : 1);
+    outside.value = there.value.filter((m) => !list.value.some((l) => l.id === m.id)).sort((a, b) => live(a) - live(b));
+  }
+  // an unanswered question is said, never shown as "none"
+  missing.value = [
+    ...(here.status === "rejected" ? ["We couldn't check the mandates you gave in this app. Try again in a moment."] : []),
+    ...(there.status === "rejected" ? ["We couldn't check for mandates given outside this app. Try again in a moment."] : []),
+  ];
 }
 onMounted(load);
 watch(open, (m) => { toggles.value = m ? m.disclosures.map((d) => ({ ...d })) : []; confirmRevoke.value = false; }, { immediate: true });
@@ -100,7 +113,17 @@ const STATE: Record<Mandate["state"], string> = { proposed: "waiting for you", s
         <div class="muted">{{ m.agent.name }} · used {{ money(m.spent) }} of {{ money(m.bounds.cap) }}</div>
         <div class="bar"><span :style="{ width: `${pct(m)}%` }" /></div>
       </button>
-      <p v-if="!list.length" class="muted">No mandates yet. Ask DIFME to do something for you.</p>
+      <template v-if="outside.length">
+        <h2>Given outside this app</h2>
+        <p class="muted">Signed with this phone's key, in another app or for an agent that isn't DIFME's.</p>
+        <button v-for="m in outside" :key="m.id" type="button" class="card tap" :data-test="`outside-${m.vertical}`" @click="openId = m.id">
+          <div class="row"><strong>{{ m.title }}</strong><span class="badge" :class="{ ok: m.state === 'signed', bad: m.state === 'revoked' }">{{ STATE[m.state] }}</span></div>
+          <div class="muted">{{ m.agent.name }} · used {{ money(m.spent) }} of {{ money(m.bounds.cap) }}</div>
+          <div class="bar"><span :style="{ width: `${pct(m)}%` }" /></div>
+        </button>
+      </template>
+      <p v-for="t in missing" :key="t" role="alert" class="error">{{ t }}</p>
+      <p v-if="!list.length && !outside.length && !missing.length" class="muted">No mandates yet. Ask DIFME to do something for you.</p>
     </template>
   </section>
 </template>

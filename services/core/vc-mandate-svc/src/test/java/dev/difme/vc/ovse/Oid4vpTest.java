@@ -5,6 +5,8 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.fasterxml.jackson.databind.JsonNode;
 import dev.difme.vc.TestKeys;
 import dev.difme.vc.jose.Jwk;
+import dev.difme.vc.jose.Jws;
+import dev.difme.vc.jose.Signer;
 import dev.difme.vc.mandate.Mandates;
 import dev.difme.vc.sdjwt.SdJwt;
 import dev.difme.vc.store.Db;
@@ -23,9 +25,10 @@ import org.junit.jupiter.api.Test;
 
 /** OpenID4VP 1.0 request → wallet direct_post → relying party result, over the OVSE checks (ADR-039). */
 class Oid4vpTest {
+    static final String DID = "did:web:vc.difme.local";
     static int seq;
     final AtomicLong now = new AtomicLong(1_800_000_000L);
-    final TestKeys.Key uidai = TestKeys.es256(), platform = TestKeys.ps256(), holder = TestKeys.es256();
+    final TestKeys.Key uidai = TestKeys.es256(), platform = TestKeys.ps256(), holder = TestKeys.es256(), verifier = TestKeys.es256();
     Db db;
     Sandbox sandbox;
     Oid4vp vp;
@@ -37,13 +40,22 @@ class Oid4vpTest {
                 new Sandbox.Config("https://uidai-sandbox.difme.local", "https://uidai-sandbox.difme.local/uidai-sandbox"));
         Ovse ovse = new Ovse(db, new SandboxTrust(sandbox), OvseTest.localKeys(), platform.signer(), now::get,
                 new Ovse.Config("https://vc.difme.local/ovse", 60, 300));
-        vp = new Oid4vp(db, ovse, "https://vc.difme.local/", now::get);
+        vp = new Oid4vp(db, ovse, "https://vc.difme.local/", DID, requests(verifier), verifier.pair()::getPublic, now::get);
+    }
+
+    /** The request key as the security module gives it: named by its label. */
+    static Signer requests(TestKeys.Key k) {
+        return new Signer() {
+            public String alg() { return "ES256"; }
+            public String kid() { return "vp-request"; }
+            public byte[] sign(byte[] in) { return k.signer().sign(in); }
+        };
     }
 
     @AfterEach
     void tearDown() { db.close(); }
 
-    static Map<String, String> params(String link) {
+    static Map<String, String> link(String link) {
         assertTrue(link.startsWith("openid4vp://?"));
         Map<String, String> m = new LinkedHashMap<>();
         for (String kv : URI.create(link).getRawQuery().split("&")) {
@@ -51,6 +63,20 @@ class Oid4vpTest {
             m.put(kv.substring(0, i), URLDecoder.decode(kv.substring(i + 1), StandardCharsets.UTF_8));
         }
         return m;
+    }
+
+    /** What the wallet reads: the request behind the link, checked under the key the platform's DID document names. */
+    Map<String, String> params(String link) {
+        Map<String, String> l = link(link);
+        String uri = l.get("request_uri");
+        String jwt = vp.requestObject(uri.substring(uri.lastIndexOf('/') + 1));
+        JsonNode m = vp.didDocument().path("verificationMethod").get(0);
+        Jws.Parsed j = Jws.verify(jwt, Jwk.toKey(m.path("publicKeyJwk")));
+        assertEquals(m.path("id").asText(), j.header().path("kid").asText());
+        assertEquals(l.get("client_id"), j.payload().path("client_id").asText());
+        Map<String, String> out = new LinkedHashMap<>();
+        j.payload().fields().forEachRemaining(e -> out.put(e.getKey(), e.getValue().isTextual() ? e.getValue().asText() : e.getValue().toString()));
+        return out;
     }
 
     String credential() { return sandbox.issue("sbx-asha", "dc+sd-jwt", holder.jwk()).credential(); }
@@ -70,12 +96,17 @@ class Oid4vpTest {
         Oid4vp.Created c = vp.create("account_opening", null);
         Map<String, String> p = params(c.authorization_request());
         String ru = "https://vc.difme.local/oid4vp/response/" + c.request_id();
-        assertEquals("redirect_uri:" + ru, p.get("client_id"), "Client Identifier Prefix redirect_uri: the Response URI");
+        assertEquals("decentralized_identifier:" + DID, p.get("client_id"), "Client Identifier Prefix decentralized_identifier (5.9.3)");
+        assertEquals(p.get("client_id"), c.client_id());
+        assertEquals(Set.of("client_id", "request_uri"), link(c.authorization_request()).keySet(), "nothing unsigned in the link");
+        assertEquals("https://vc.difme.local/oid4vp/request/" + c.request_id(), link(c.authorization_request()).get("request_uri"));
+        assertEquals("https://self-issued.me/v2", p.get("aud"));
+        assertEquals(String.valueOf(now.get() + 300), p.get("exp"));
+        assertEquals("oauth-authz-req+jwt", Jws.parse(vp.requestObject(c.request_id())).header().path("typ").asText());
         assertEquals(ru, p.get("response_uri"));
         assertEquals("vp_token", p.get("response_type"));
         assertEquals("direct_post", p.get("response_mode"));
         assertFalse(p.containsKey("redirect_uri"), "redirect_uri must not be present with response_uri");
-        assertFalse(p.containsKey("request"), "redirect_uri: requests cannot be signed");
         assertTrue(p.get("nonce").matches("[A-Za-z0-9_-]{43}"));
         assertTrue(p.get("state").matches("[A-Za-z0-9_-]{43}"));
         JsonNode q = Jwk.JSON.readTree(p.get("dcql_query"));
@@ -88,6 +119,43 @@ class Oid4vpTest {
         assertEquals(2, cred.path("claim_sets").size());
         assertEquals(REQUIRED.size(), cred.path("claim_sets").get(1).size(), "the required claims alone as the fallback set");
         assertEquals(c.expires_at(), now.get() + 300);
+    }
+
+    @Test
+    void theDidDocumentPublishesOnlyTheRequestKey() {
+        JsonNode d = vp.didDocument();
+        assertEquals(DID, d.path("id").asText());
+        assertEquals(1, d.path("verificationMethod").size());
+        JsonNode m = d.path("verificationMethod").get(0);
+        assertEquals(DID + "#vp-request", m.path("id").asText());
+        assertEquals(DID, m.path("controller").asText());
+        assertEquals(m.path("id"), d.path("authentication").get(0));
+        assertEquals(verifier.jwk().path("x"), m.path("publicKeyJwk").path("x"));
+        assertFalse(m.path("publicKeyJwk").has("d"));
+    }
+
+    @Test
+    void aRequestIsServedOnlyWhileItCanBeAnswered() {
+        Oid4vp.Created c = vp.create("age_check", null);
+        assertEquals(vp.requestObject(c.request_id()), vp.requestObject(c.request_id()), "signed once");
+        vp.respond(c.request_id(), Map.of("error", "access_denied", "state", params(c.authorization_request()).get("state")));
+        assertEquals(404, assertThrows(Oid4vp.WalletError.class, () -> vp.requestObject(c.request_id())).status);
+        Oid4vp.Created late = vp.create("age_check", null);
+        now.addAndGet(301);
+        assertEquals(404, assertThrows(Oid4vp.WalletError.class, () -> vp.requestObject(late.request_id())).status);
+    }
+
+    @Test
+    void noRequestWithoutASignatureAndNoOtherHostsDid() {
+        Signer down = new Signer() {
+            public String alg() { return "ES256"; }
+            public String kid() { return "vp-request"; }
+            public byte[] sign(byte[] in) { throw new IllegalStateException("security module unreachable"); }
+        };
+        Oid4vp off = new Oid4vp(db, null, "https://vc.difme.local", DID, down, () -> null, now::get);
+        assertEquals(503, assertThrows(Mandates.Problem.class, () -> off.create("age_check", null)).status);
+        assertThrows(IllegalArgumentException.class, () -> new Oid4vp(db, null, "https://vc.difme.local", "did:web:bank.example", down, () -> null, now::get));
+        assertDoesNotThrow(() -> new Oid4vp(db, null, "http://localhost:8095", "did:web:localhost%3A8095", down, () -> null, now::get));
     }
 
     @Test

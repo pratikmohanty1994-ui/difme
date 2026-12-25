@@ -553,12 +553,14 @@ impl EdgeCore {
         vc::present(self.tee.as_ref(), &self.credentials, credential_id, claims, aud, nonce, wallet::now_ms() / 1000)
     }
 
-    /// Parses an `openid4vp://` request and matches it against the store; keeps it for [`Self::answer_presentation`].
-    /// A request the wallet cannot answer fails here, before the human is asked anything.
-    pub fn open_presentation(&mut self, link: &str) -> Result<PresentationView, Error> {
+    /// Fetches the signed request an `openid4vp://` link points at, checks who signed it and matches it against the
+    /// store; keeps it for [`Self::answer_presentation`]. A request the wallet cannot answer, or that its named verifier
+    /// did not sign, fails here, before the human is asked anything.
+    pub async fn open_presentation(&mut self, http: &impl vc::oid4vci::Http, link: &str) -> Result<PresentationView, Error> {
         self.presentation = None;
-        let req = vc::oid4vp::parse_request(link)?;
-        let picked = vc::oid4vp::select(&req, &self.credentials, wallet::now_ms() / 1000)?;
+        let now = wallet::now_ms() / 1000;
+        let req = vc::oid4vp::resolve(http, link, now).await?;
+        let picked = vc::oid4vp::select(&req, &self.credentials, now)?;
         let queries = picked
             .iter()
             .map(|s| {
@@ -617,6 +619,11 @@ impl EdgeCore {
         vc::surface::sign_open_mandate(self.tee.as_ref(), mandate)
     }
 
+    /// Proves to the mandate registry at `aud` that this device gave the mandates it asks for.
+    pub fn mandate_list_proof(&self, aud: &str) -> Result<String, Error> {
+        vc::surface::mandate_list_proof(self.tee.as_ref(), aud, wallet::now_ms() / 1000)
+    }
+
     /// Signs a drafted TaskSpec (its JCS bytes, base64url, and their digest) with the human key; returns the JWS and kid.
     pub fn sign_task_spec(&self, spec_jcs: &str, digest: &str) -> Result<(String, String), Error> {
         vc::surface::sign_task_spec(self.tee.as_ref(), spec_jcs, digest)
@@ -633,25 +640,27 @@ mod presentation_tests {
     use super::*;
     use std::sync::Mutex;
     use vc::oid4vci::{Http, Request, Response};
+    use vc::oid4vp::testing::{LINK, Signer};
 
+    /// Serves its DID document and one signed request, and keeps the answers posted to it.
     struct Verifier(Mutex<Vec<(String, String)>>);
 
     impl Http for Verifier {
         async fn send(&self, r: Request) -> Result<Response, Error> {
+            if r.method == "GET" {
+                let v = Signer::new();
+                let query = serde_json::json!({"credentials": [{"id": "bank", "format": "dc+sd-jwt",
+                    "meta": {"vct_values": ["https://vc.difme.local/vct/BankAccountVC"]}, "claims": [{"path": ["account_ref"]}]}]});
+                let body = match r.url.as_str() {
+                    "https://vc.difme.local/.well-known/did.json" => v.did_document().to_string(),
+                    "https://vc.difme.local/oid4vp/request/1" => v.request(&Signer::claims(wallet::now_ms() / 1000, query)),
+                    _ => return Ok(Response { status: 404, body: String::new() }),
+                };
+                return Ok(Response { status: 200, body });
+            }
             self.0.lock().unwrap().push((r.url.clone(), r.body.map(|(_, b)| b).unwrap_or_default()));
             Ok(Response { status: 200, body: r#"{"redirect_uri":"https://bank.difme.local/kyc/presented#response_code=abcdefghijklmnop"}"#.into() })
         }
-    }
-
-    fn link() -> String {
-        let q = r#"{"credentials":[{"id":"bank","format":"dc+sd-jwt","meta":{"vct_values":["https://vc.difme.local/vct/BankAccountVC"]},"claims":[{"path":["account_ref"]}]}]}"#;
-        let enc = |s: &str| s.bytes().map(|b| if b.is_ascii_alphanumeric() { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>();
-        format!(
-            "openid4vp://?client_id={}&response_type=vp_token&response_mode=direct_post&response_uri={}&nonce=n0nce-n0nce-n0nce&state=st4te-st4te&dcql_query={}",
-            enc("redirect_uri:https://vc.difme.local/oid4vp/response/1"),
-            enc("https://vc.difme.local/oid4vp/response/1"),
-            enc(q)
-        )
     }
 
     #[tokio::test]
@@ -664,11 +673,11 @@ mod presentation_tests {
                 claims: vec![vc::store::Claim { name: "account_ref".into(), value: "XXXXXX4821".into() }], issued_at: 1, expires_at: None, status: None, simulated: true,
             })
             .unwrap();
-        let view = edge.open_presentation(&link()).unwrap();
+        let v = Verifier(Mutex::new(vec![]));
+        let view = edge.open_presentation(&v, LINK).await.unwrap();
         assert_eq!(view.verifier, "vc.difme.local");
         assert_eq!(view.queries.len(), 1);
         assert_eq!((view.queries[0].kind.as_str(), view.queries[0].claims.clone(), view.queries[0].simulated), ("BankAccountVC", vec!["account_ref".to_string()], true));
-        let v = Verifier(Mutex::new(vec![]));
         let redirect = edge.decline_presentation(&v).await.unwrap();
         assert_eq!(redirect.as_deref(), Some("https://bank.difme.local/kyc/presented#response_code=abcdefghijklmnop"));
         {
@@ -677,9 +686,10 @@ mod presentation_tests {
             assert!(sent[0].1.contains("error=access_denied") && sent[0].1.contains("state=st4te-st4te"), "{}", sent[0].1);
         }
         assert!(edge.answer_presentation(&v).await.is_err(), "a request is used once");
+        assert!(edge.open_presentation(&v, &LINK.replace("request%2F1", "request%2F2")).await.is_err(), "no such request");
         // a failed open drops the request that was open before it
-        edge.open_presentation(&link()).unwrap();
-        assert!(edge.open_presentation("https://evil.example/").is_err());
+        edge.open_presentation(&v, LINK).await.unwrap();
+        assert!(edge.open_presentation(&v, "https://evil.example/").await.is_err());
         assert!(edge.decline_presentation(&v).await.is_err());
         assert_eq!(v.0.lock().unwrap().len(), 1);
     }

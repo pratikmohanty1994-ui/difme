@@ -17,6 +17,9 @@ export interface SavingsAccount {
   active: boolean;
 }
 
+/** A term deposit: money that is set aside, so it is shown apart from the savings. */
+export interface DepositAccount { id: number; accountNo: string; productName: string; amount: Minor; currency: string; maturesOn: string }
+
 export interface LoanAccount {
   id: number;
   accountNo: string;
@@ -117,12 +120,15 @@ export interface SurfaceEvent {
 export interface BankApi {
   profile(): Promise<{ name: string; clientId: number; kyc: string; simulated: boolean }>;
   savings(): Promise<SavingsAccount[]>;
+  deposits(): Promise<DepositAccount[]>;
   loans(): Promise<LoanAccount[]>;
   transactions(accountId: number): Promise<Txn[]>;
   beneficiaries(): Promise<Beneficiary[]>;
   transfer(fromAccountId: number, beneficiaryId: number, amount: Minor, note: string): Promise<Txn>;
   ask(intent: string): Promise<AskOutcome>;
   mandates(): Promise<Mandate[]>;
+  /** Mandates this device's owner gave outside the bank app (another app, or an agent's own registration), newest first. */
+  outsideMandates(): Promise<Mandate[]>;
   /** Only with a fresh trusted-surface event: an agent cannot sign (NoAutonomousESign). */
   signMandate(id: string, disclosures: Disclosure[], ev: SurfaceEvent): Promise<Mandate>;
   revokeMandate(id: string, ev: SurfaceEvent): Promise<Mandate>;
@@ -202,6 +208,14 @@ export function simulatedBank(today = "2026-12-06"): BankApi {
       expires: "2027-12-06", statusIdx: 3, esign: { txnId: "01938f2e-7c00-7000-8000-0000000000e1", inputHash: hex(12), esp: "mock" }, simulated: true,
     },
   ];
+  const outside: Mandate[] = [
+    {
+      id: "01938f2e-7c00-7000-8000-0000000000a2", title: "Shopping", vertical: "retail",
+      agent: { name: "shop-agent (partner.example)", workload: "spiffe://partner.example/ns/agents/sa/shop-agent" }, platform: "did:web:difme.local",
+      state: "signed", bounds: { currency: "INR", maxOrder: 200_000, cap: 500_000, counterparties: ["example-store"], extra: {} },
+      spent: 125_000, documents: [], disclosures: [], stepUps: [], expires: "2027-03-31", statusIdx: 4, simulated: true,
+    },
+  ];
   let nextTxn = 100;
   let nextIdx = 10;
   let nextId = 0xb0;
@@ -215,7 +229,7 @@ export function simulatedBank(today = "2026-12-06"): BankApi {
   }
   const uuid = () => `01938f2e-7c00-7000-8000-${(nextId++).toString(16).padStart(12, "0")}`;
   const find = (id: string) => {
-    const m = mandates.find((x) => x.id === id);
+    const m = [...mandates, ...outside].find((x) => x.id === id);
     if (!m) throw new Error("no such mandate");
     return m;
   };
@@ -247,6 +261,7 @@ export function simulatedBank(today = "2026-12-06"): BankApi {
   return {
     profile: async () => ({ name: "Priya S.", clientId: 1, kyc: "Aadhaar VC verified (masked)", simulated: true }),
     savings: async () => structuredClone(savings),
+    deposits: async () => [{ id: 501, accountNo: "000000501", productName: "DIFME term deposit", amount: 5_000_000, currency: "INR", maturesOn: "2027-06-30" }],
     loans: async () => structuredClone(loans),
     transactions: async (id) => structuredClone(txns.get(id) ?? []),
     beneficiaries: async () => structuredClone(beneficiaries),
@@ -286,6 +301,7 @@ export function simulatedBank(today = "2026-12-06"): BankApi {
       return { route: "none", reason: "DIFME can't do this itself, and it can't yet turn it into a request a verifier could check.", missing: ["what the finished result is", "how to check it is done"] };
     },
     mandates: async () => structuredClone(mandates),
+    outsideMandates: async () => structuredClone(outside),
     signMandate: async (id, disclosures, ev) => {
       const m = find(id);
       if (m.state !== "proposed") throw new Error(`this mandate is ${m.state}`);

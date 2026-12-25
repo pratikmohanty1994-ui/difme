@@ -23,6 +23,8 @@
     "allow-credential-delete",
     "allow-surface-confirm",
     "allow-mandate-sign",
+    "allow-mandates-held",
+    "allow-mandate-stop",
     "allow-task-sign",
     "allow-permission-confirm",
     "allow-approval-launch-link",

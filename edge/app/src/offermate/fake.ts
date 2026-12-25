@@ -1106,7 +1106,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       need();
       const requestId = id("kyc");
       kycRequests.add(requestId);
-      return { requestId, link: `openid4vp://?client_id=vc.difme.local&request_uri=https%3A%2F%2Fvc.difme.local%2Fv1%2Foid4vp%2Frequests%2F${requestId}` };
+      return { requestId, link: `openid4vp://?client_id=decentralized_identifier%3Adid%3Aweb%3Avc.difme.local&request_uri=https%3A%2F%2Fvc.difme.local%2Foid4vp%2Frequest%2F${requestId}` };
     },
     async kycResult(rid) {
       need();

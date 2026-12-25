@@ -11,6 +11,9 @@
    (only AgeAbove18 disclosed) -> verified with a PS256 consent receipt; more than the purpose uses is refused; the
    nonce is single use; after the sandbox revokes the credential a new presentation is refused; the consent is
    deleted with a signed deletion receipt.
+   The same over OpenID4VP 1.0 (ADR-039): the request's link names only its signer and address; the request verifies
+   (ES256) under the key in the platform's DID document; the answer is accepted, the claims are collected once, and
+   the answered request is no longer served.
 4. NoAutonomousESign: an agent workload's eSign call is refused (403), whatever it carries.
 5. No value shaped like an Aadhaar number in the service's log.
 6. With --register-device (kubectl on the cluster): a throwaway test device is registered with the attestation
@@ -45,7 +48,7 @@ import zlib
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
-from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
+from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature, encode_dss_signature
 
 AADHAAR = re.compile(r"(^|\D)[2-9]\d{3}[ -]?\d{4}[ -]?\d{4}(\D|$)")
 FAILS = []
@@ -117,6 +120,17 @@ def ps256_verify(jws, jwk):
     pub = rsa.RSAPublicNumbers(int.from_bytes(unb64u(jwk["e"]), "big"), int.from_bytes(unb64u(jwk["n"]), "big")).public_key()
     try:
         pub.verify(unb64u(s), f"{h}.{p}".encode(), padding.PSS(mgf=padding.MGF1(hashes.SHA256()), salt_length=32), hashes.SHA256())
+    except InvalidSignature:
+        return None
+    return json.loads(unb64u(h)), json.loads(unb64u(p))
+
+
+def es256_verify(jws, jwk):
+    h, p, s = jws.split(".")
+    n, sig = (int.from_bytes(unb64u(jwk[k]), "big") for k in "xy"), unb64u(s)
+    try:
+        ec.EllipticCurvePublicNumbers(*n, ec.SECP256R1()).public_key().verify(
+            encode_dss_signature(int.from_bytes(sig[:32], "big"), int.from_bytes(sig[32:], "big")), f"{h}.{p}".encode(), ec.ECDSA(hashes.SHA256()))
     except InvalidSignature:
         return None
     return json.loads(unb64u(h)), json.loads(unb64u(p))
@@ -206,6 +220,42 @@ def oid4vci(vc, issuer_jwk):
     step("revocation shows in /status/2", bit == 1, f"bit {bit}")
 
 
+def signed_request(vc, w, jwt, disclosure):
+    """A relying party's OpenID4VP request, as a wallet meets it: link, signed request, DID document, answer, result."""
+    st, t, _ = call("POST", vc + "/v1/oid4vp/requests", {"purpose": "age_check"}, {"Idempotency-Key": uuid7()})
+    made = js(t)
+    link = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(made.get("authorization_request", "")).query))
+    did = link.get("client_id", "").removeprefix("decentralized_identifier:")
+    base = "https://" + urllib.parse.unquote(did.removeprefix("did:web:"))
+    if not step("OpenID4VP: the link names a signer and nothing unsigned",
+                st == 201 and set(link) == {"client_id", "request_uri"} and did.startswith("did:web:") and link["request_uri"].startswith(base + "/"), f"{st} {t[:200]}"):
+        return
+    st, doc, _ = call("GET", vc + "/.well-known/did.json")
+    methods = {m["id"]: m for m in js(doc).get("verificationMethod", [])}
+    uri = link["request_uri"].replace(base, vc)
+    st2, req, h = call("GET", uri, headers={"Accept": "application/oauth-authz-req+jwt"})
+    kid = json.loads(unb64u(req.split(".")[0])).get("kid") if st2 == 200 else None
+    v = es256_verify(req, methods[kid]["publicKeyJwk"]) if kid in methods and kid in js(doc).get("authentication", []) else None
+    if not step("OpenID4VP: the request verifies under the platform's DID document",
+                st == 200 and js(doc).get("id") == did and v is not None and v[0].get("typ") == "oauth-authz-req+jwt" and v[1].get("client_id") == link["client_id"]
+                and v[1].get("response_uri", "").startswith(base + "/") and h.get("Content-Type", "").startswith("application/oauth-authz-req+jwt"),
+                f"did.json {st}, request {st2} {req[:160]}"):
+        return
+    r = v[1]
+    presented = f"{jwt}~{disclosure}~"
+    kb = w.sign({"typ": "kb+jwt", "alg": "ES256"}, {"iat": int(time.time()), "aud": r["client_id"], "nonce": r["nonce"],
+                                                    "sd_hash": b64u(hashlib.sha256(presented.encode()).digest())})
+    query = r["dcql_query"]["credentials"][0]["id"]
+    st, t, _ = call("POST", r["response_uri"].replace(base, vc), form={"vp_token": json.dumps({query: [presented + kb]}), "state": r["state"]})
+    st2, t2, _ = call("GET", f"{vc}/v1/oid4vp/requests/{made['request_id']}")
+    got = js(t2)
+    step("OpenID4VP: the answer verifies and the relying party has the claim", st == 200 and got.get("status") == "verified"
+         and list(got.get("result", {}).get("claims", {})) == ["AgeAbove18"], f"{st} {t[:120]}; {st2} {t2[:160]}")
+    st, _, _ = call("GET", uri)
+    st2, _, _ = call("GET", f"{vc}/v1/oid4vp/requests/{made['request_id']}")
+    step("OpenID4VP: an answered request is gone and its claims are given once", st == 404 and st2 == 410, f"{st} {st2}")
+
+
 def uidai_ovse(vc, verifier_id):
     w = Wallet()
     st, t, _ = call("POST", vc + "/uidai-sandbox/v1/credentials", {"resident": "sbx-asha", "format": "dc+sd-jwt", "holder_jwk": w.jwk},
@@ -234,6 +284,7 @@ def uidai_ovse(vc, verifier_id):
     if "ResidentName" in by_name:
         st3, _ = present(["AgeAbove18", "ResidentName"], "n-" + secrets.token_hex(12))
         step("more than the purpose uses is refused", st3 == 422, f"{st3}")
+    signed_request(vc, w, jwt, by_name["AgeAbove18"])
     st4, t4, _ = call("POST", f"{vc}/uidai-sandbox/v1/credentials/{issued['credential_id']}/status", {"status": "revoked"})
     st5, _ = present(["AgeAbove18"], "n-" + secrets.token_hex(12))
     step("after revocation the presentation is refused", st4 == 204 and st5 == 422, f"revoke {st4} {t4[:80]}, present {st5}")
@@ -405,6 +456,13 @@ def mandate_positive(vc, status_uri="https://vc.difme.local/status/1", platform=
             return
         st2, t2, _ = call("POST", f"{vc}/v1/mandates/open", body, {"Idempotency-Key": uuid7()})
         step("the same surface event is refused a second time", st2 in (403, 409), f"{st2} {t2[:120]}")
+        # the holder lists what they gave, whoever registered it (ADR-039); another key's owner sees nothing of it
+        def listed(w):
+            proof = w.sign({"alg": "ES256", "typ": "mandate-list+jwt", "jwk": w.jwk}, {"aud": status_uri.split("/status/")[0], "iat": int(time.time())})
+            st, t, _ = call("POST", f"{vc}/v1/mandates/held", {"proof": proof})
+            return st, [(x["mandate_id"], x["state"]) for x in js(t).get("mandates", [])]
+        mine, others = listed(human), listed(agent)
+        step("the holder lists the mandate; the agent's key lists none", mine == (200, [(mid, "registered")]) and others == (200, []), f"{mine} {others}")
         # eSign started by the human on the trusted surface (no agent identity on the call)
         ev, why = surface_event(vc, dev, human, "esign", mid, digest)
         st, t, _ = call("POST", f"{vc}/v1/mandates/{mid}/esign", ev or {}, {"Idempotency-Key": uuid7()})

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mandates-held"
+description = "Enables the mandates_held command without any pre-configured scope."
+commands.allow = ["mandates_held"]
+
+[[permission]]
+identifier = "deny-mandates-held"
+description = "Denies the mandates_held command without any pre-configured scope."
+commands.deny = ["mandates_held"]

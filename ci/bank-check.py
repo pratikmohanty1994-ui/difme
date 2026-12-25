@@ -101,9 +101,9 @@ def apply_checks(esvc):
     link = r.get("authorizationRequest", "") if isinstance(r, dict) else ""
     q = urllib.parse.parse_qs(urllib.parse.urlsplit(link).query)
     rid = r.get("requestId") if isinstance(r, dict) else None
-    check("apply: presentation request is an openid4vp:// link to the verifier's Response URI",
-          s == 201 and link.startswith("openid4vp://") and q.get("client_id", [""])[0] == "redirect_uri:" + q.get("response_uri", ["?"])[0]
-          and q.get("response_uri", [""])[0].startswith("https://vc.difme.local/oid4vp/response/") and "dcql_query" in q, f"{s} {str(r)[:200]}")
+    check("apply: presentation request is an openid4vp:// link to a request the verifier signed",
+          s == 201 and link.startswith("openid4vp://") and q.get("client_id", [""])[0] == "decentralized_identifier:did:web:vc.difme.local"
+          and q.get("request_uri", [""])[0].startswith("https://vc.difme.local/oid4vp/request/"), f"{s} {str(r)[:200]}")
     s2, r2 = call("POST", f"{k}/presentations", None, {**me, **key})
     check("apply: the same Idempotency-Key gives the same request", s2 == 201 and isinstance(r2, dict) and r2.get("requestId") == rid, f"{s2} {str(r2)[:120]}")
     form = {"holderName": "Check Applicant", "productCode": "difme-sb-basic", "path": "CAPPED_OTP_EKYC", "taxResidentIndiaOnly": True,

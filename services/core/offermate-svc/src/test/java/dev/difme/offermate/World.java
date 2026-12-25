@@ -744,8 +744,8 @@ public class World {
                 synchronized (World.this) {
                     String id = "0190d5b0-0000-7000-8000-" + String.format("%012d", ++kycSeq);
                     kycRequests.put(id, Jose.JSON.createObjectNode().put("status", "pending").put("purpose", purpose));
-                    return Jose.JSON.createObjectNode().put("request_id", id).put("client_id", "x509_san_dns:vc.difme.local")
-                            .put("authorization_request", "openid4vp://?client_id=x509_san_dns%3Avc.difme.local&request=" + id)
+                    return Jose.JSON.createObjectNode().put("request_id", id).put("client_id", "decentralized_identifier:did:web:vc.difme.local")
+                            .put("authorization_request", "openid4vp://?client_id=decentralized_identifier%3Adid%3Aweb%3Avc.difme.local&request_uri=https%3A%2F%2Fvc.difme.local%2Foid4vp%2Frequest%2F" + id)
                             .put("expires_at", now.get() / 1000 + 600);
                 }
             }

@@ -92,6 +92,7 @@ func allowed() []request {
 		{name: "customer's decision", host: "bank", method: "POST", uri: "/of/v1/customer/approvals/" + id + "/decision", headers: bearer,
 			json: `{"approve":true,"holder_jwk":{"kty":"EC","crv":"P-256","x":"` + random(32) + `","y":"` + random(32) + `"},"surface_event":{"event_jws":"` + jws + `","device_eat":"` + random(200) + `"}}`},
 		{name: "institution's signed request", host: "aa-enclave", method: "POST", uri: "/aa/v1/runs/" + id + "/actions", jose: jws},
+		{name: "signed request that spells file names", host: "aa-enclave", method: "POST", uri: "/aa/v1/runs/" + id + "/actions", jose: "eyJhbGciOiJFUzI1NiJ9.ENVab.nsRcd"},
 		{name: "the enclave's keys", host: "aa-enclave", method: "GET", uri: "/aa/v1/keys"},
 		{name: "MCP initialize", host: "commerce", method: "POST", uri: "/mcp", json: `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"x","version":"1"}}}`},
 		{name: "MCP search", host: "commerce", method: "POST", uri: "/mcp", headers: signed, json: tool("catalog_search", `{"query":"men's running shoes under 5000 or 6000","limit":5}`)},
@@ -128,6 +129,8 @@ func allowed() []request {
 			headers: map[string]string{"Cookie": "KEYCLOAK_IDENTITY=eyJ.NSRa; AUTH_SESSION_ID=a.NSRa; KC_RESTART=eyJ.NSRa"}},
 		{name: "bulk payment file", host: "ops", method: "POST", uri: "/api/process/v1/bulk/files?format=csv&name=march%20salaries.csv", headers: bearer,
 			file: strings.Repeat("REF-1; DROP,"+id+","+id+",100,INR,WEB\n<script>alert(1)</script>,' OR 1=1--\n", 2000)},
+		{name: "wallet lists the mandates it gave", host: "vc", method: "POST", uri: "/v1/mandates/held", json: `{"proof":"` + jws + `"}`},
+		{name: "wallet reads a verifier's request", host: "vc", method: "GET", uri: "/oid4vp/request/" + id, headers: map[string]string{"Accept": "application/json, application/oauth-authz-req+jwt"}},
 		{name: "wallet's presentation", host: "vc", method: "POST", uri: "/oid4vp/response/" + random(24), form: url.Values{"vp_token": {`{"id":["` + jws + "~" + random(80) + "~" + random(80) + "~" + jws + `"]}`}, "state": {random(16)}}},
 	}
 }

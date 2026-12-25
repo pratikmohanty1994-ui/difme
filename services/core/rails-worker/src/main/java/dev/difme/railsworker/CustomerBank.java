@@ -23,6 +23,7 @@ public final class CustomerBank {
         JsonNode client(long clientId);
         JsonNode clientAccounts(long clientId);
         JsonNode savings(long accountId, boolean transactions);
+        JsonNode deposit(long depositId);
         JsonNode payees(long clientId);
         long addPayee(long clientId, String label, String accountName, long limitMinor);
         long transfer(String idempotencyKey, Fineract.Account from, Fineract.Account to, long amountMinor, String note);
@@ -39,7 +40,9 @@ public final class CustomerBank {
                           long held_minor, long overdraft_headroom_minor, String as_of) {}
     public record Savings(long id, String account_no, String product, String currency, boolean active, Balance balance) {}
     public record Loan(long id, String account_no, String product, String currency, boolean active, long principal_minor, long outstanding_minor) {}
-    public record Accounts(List<Savings> savings, List<Loan> loans) {}
+    /** A term deposit; its money is not spendable, so it is never among the savings. */
+    public record Deposit(long id, String account_no, String product, String currency, boolean active, long amount_minor, String matures_on) {}
+    public record Accounts(List<Savings> savings, List<Loan> loans, List<Deposit> deposits) {}
     public record Txn(long id, String date, String type, long amount_minor, long running_balance_minor, String description) {}
     public record Payee(long id, String label, String account, long limit_minor) {}
     public record Transfer(long transfer_id, long from_account_id, long payee_id, long amount_minor) {}
@@ -79,8 +82,18 @@ public final class CustomerBank {
         JsonNode all = cbs.clientAccounts(a.clientId());
         List<Savings> savings = new ArrayList<>();
         List<Loan> loans = new ArrayList<>();
+        List<Deposit> deposits = new ArrayList<>();
         if (all != null) {
             for (JsonNode s : all.path("savingsAccounts")) {
+                if (deposit(s)) {
+                    boolean open = s.path("status").path("active").asBoolean(false) || s.path("status").path("matured").asBoolean(false);
+                    if (!open) continue;
+                    JsonNode d = cbs.deposit(s.path("id").asLong());
+                    deposits.add(new Deposit(s.path("id").asLong(), s.path("accountNo").asText(), s.path("productName").asText(),
+                            s.path("currency").path("code").asText("INR"), true, minor(d == null ? s.path("accountBalance") : d.path("depositAmount")),
+                            d == null ? "" : date(d.path("maturityDate"))));
+                    continue;
+                }
                 JsonNode detail = cbs.savings(s.path("id").asLong(), false);
                 savings.add(new Savings(s.path("id").asLong(), s.path("accountNo").asText(), s.path("productName").asText(),
                         s.path("currency").path("code").asText("INR"), s.path("status").path("active").asBoolean(false),
@@ -92,7 +105,7 @@ public final class CustomerBank {
                         minor(l.path("originalLoan")), minor(l.path("loanBalance"))));
             }
         }
-        return new Accounts(savings, loans);
+        return new Accounts(savings, loans, deposits);
     }
 
     public List<Txn> transactions(String account, long accountId) {
@@ -157,6 +170,7 @@ public final class CustomerBank {
         String n = note == null ? "" : note.strip();
         if (n.length() > 140 || n.chars().anyMatch(Character::isISOControl)) throw new Invalid("note: at most 140 printable characters");
         JsonNode from = own(me, fromAccountId);
+        if (deposit(from)) throw new NotFound("no such account");
         Payee p = payees(me.clientId()).stream().filter(x -> x.id() == payeeId).findFirst().orElseThrow(() -> new NotFound("no such payee"));
         if (amountMinor > p.limit_minor()) throw new Refused("above this payee's limit of " + p.limit_minor() + " minor units");
         Balance b = balance(cbs.savings(fromAccountId, false), clock.instant());
@@ -176,6 +190,9 @@ public final class CustomerBank {
         if (all != null) for (JsonNode s : all.path("savingsAccounts")) if (s.path("id").asLong() == accountId) return s;
         throw new NotFound("no such account");
     }
+
+    /** Fineract lists term deposits among a client's savings accounts; {@code depositType} tells them apart. */
+    static boolean deposit(JsonNode s) { return s.path("depositType").path("id").asInt(100) != 100; }
 
     /** Fineract's savings view to the canonical balance (ledger, available, held, overdraft headroom). */
     static Balance balance(JsonNode s, Instant now) {

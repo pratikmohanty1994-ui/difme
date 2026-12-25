@@ -15,6 +15,7 @@ describe("mobile bank app", () => {
     const w = app();
     await flushPromises();
     expect(w.get("[data-test=total]").text()).toContain("1,07,350.50");
+    expect(w.get("[data-test=deposit-501]").text()).toContain("matures 2027-06-30");   // apart: a deposit isn't spendable
     await w.get("[data-test=account-101]").trigger("click");
     await flushPromises();
     expect(w.get("[data-test=txns]").text()).toContain("Salary Account");
@@ -50,6 +51,25 @@ describe("mobile bank app", () => {
     await w.get("[data-test=kill-confirm]").trigger("click");
     await flushPromises();
     expect(w.get("[data-test=state]").text()).toBe("stopped");
+  });
+
+  it("shows a mandate given outside the app, stops it, and says when it could not look", async () => {
+    const w = app();
+    await w.get("[data-test=tab-mandates]").trigger("click");
+    await flushPromises();
+    expect(w.text()).toContain("Given outside this app");
+    await w.get("[data-test=outside-retail]").trigger("click");
+    expect(w.text()).toContain("shop-agent (partner.example)");
+    await w.get("[data-test=kill]").trigger("click");
+    await w.get("[data-test=kill-confirm]").trigger("click");
+    await flushPromises();
+    expect(w.get("[data-test=state]").text()).toBe("stopped");
+    const bank = { ...simulatedBank(), mandates: async () => [], outsideMandates: async () => { throw new Error("down"); } };
+    const v = mount(App, { props: { bank } });
+    await v.get("[data-test=tab-mandates]").trigger("click");
+    await flushPromises();
+    expect(v.get("[role=alert]").text()).toContain("outside this app");
+    expect(v.text()).not.toContain("No mandates yet");
   });
 
   it("drafts a request for the exchange and funds it", async () => {
@@ -104,7 +124,7 @@ describe("mobile bank app", () => {
     const w = app();
     await w.get("[data-test=tab-wallet]").trigger("click");
     await flushPromises();
-    await w.get("input[name=link]").setValue("openid4vp://?client_id=redirect_uri%3Ahttps%3A%2F%2Fvc.difme.local%2Foid4vp%2Fresponse%2F1&dcql_query=BankAccountVC");
+    await w.get("input[name=link]").setValue("openid4vp://?client_id=decentralized_identifier%3Adid%3Aweb%3Avc.difme.local&request_uri=https%3A%2F%2Fvc.difme.local%2Foid4vp%2Frequest%2F1&dcql_query=BankAccountVC");
     await w.get("form").trigger("submit");
     await flushPromises();
     const consent = w.get("[data-test=consent]");

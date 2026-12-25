@@ -19,8 +19,9 @@ import java.util.Set;
 
 /**
  * OpenID4VP 1.0 (ADR-039, tag oid4vp): relying parties inside DIFME create a request and collect its outcome
- * ({@code /v1/oid4vp/requests}, mesh-internal); holder wallets answer at the Response URI ({@code /oid4vp/response},
- * routed on vc.difme.local).
+ * ({@code /v1/oid4vp/requests}, mesh-internal); holder wallets fetch the signed request ({@code /oid4vp/request}), check
+ * it under the platform's DID document ({@code /.well-known/did.json}) and answer at the Response URI
+ * ({@code /oid4vp/response}), all routed on vc.difme.local.
  */
 @Path("/")
 @Produces(MediaType.APPLICATION_JSON)
@@ -44,6 +45,30 @@ public class Oid4vpResource {
     public Response result(@PathParam("id") String id, @QueryParam("response_code") String code) {
         if (!id.matches(OvseResource.ID)) return Problems.of(404, "unknown request");
         return MandateResource.handle(() -> Response.ok(oid4vp.result(id, code)).build());
+    }
+
+    /** The platform's did:web document: the key its presentation requests are signed with. */
+    @GET
+    @Path(".well-known/did.json")
+    public Response did() {
+        try {
+            return Response.ok(oid4vp.didDocument()).header("Cache-Control", "max-age=300").build();
+        } catch (IllegalStateException e) {
+            return Problems.of(503, "request key unavailable");
+        }
+    }
+
+    /** The signed request a link points at (OpenID4VP section 5, RFC 9101 request_uri). */
+    @GET
+    @Path("oid4vp/request/{id}")
+    @Produces({Oid4vp.REQUEST_MEDIA_TYPE, MediaType.APPLICATION_JSON})
+    public Response request(@PathParam("id") String id) {
+        if (!id.matches(OvseResource.ID)) return error(404, "invalid_request", "unknown request");
+        try {
+            return Response.ok(oid4vp.requestObject(id), Oid4vp.REQUEST_MEDIA_TYPE).header("Cache-Control", "no-store").build();
+        } catch (Oid4vp.WalletError e) {
+            return error(e.status, e.error, e.getMessage());
+        }
     }
 
     /** The wallet's direct_post (OpenID4VP 8.2): form-encoded, answered with JSON or an OAuth-style error. */
