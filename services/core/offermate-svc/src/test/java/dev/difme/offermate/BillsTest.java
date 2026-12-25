@@ -130,6 +130,44 @@ class BillsTest {
         assertEquals(1, world.bankPaid.size());
     }
 
+    private long told(Shopper s, String what) throws Exception {
+        return s.json(s.get("/notices"), 200).findValuesAsText("text").stream().filter(t -> t.contains(what)).count();
+    }
+
+    @Test
+    void aBillTheBillerRefusesWaitsForTheShopper() throws Exception {
+        Shopper s = new Shopper();
+        String id = added(s, "PW60001").path("id").asText();
+        world.billerRefuses = true;
+        JsonNode due = limited(s, id, 60_000).path("due");
+        assertEquals("DUE The biller didn't take it; the money goes back to your account", due.path("state").asText() + " " + due.path("reason").asText());
+        later(DAY + 1);
+        later(DAY + 1);
+        assertEquals(1, world.bankPaid.size(), "the money isn't sent out and back every day");
+        assertEquals(1, told(s, "didn't take this month's payment"));
+        assertTrue(only(s).path("due").path("reason").asText().startsWith("The biller didn't take it"));
+
+        world.billerRefuses = false;
+        assertEquals("PAID", s.json(s.post("/bills/" + id + "/pay", Map.of()), 200).path("due").path("state").asText());
+        assertEquals(2, world.bankPaid.size(), "another try is another payment");
+    }
+
+    @Test
+    void aBillRefusedLastMonthIsPaidThisMonth() throws Exception {
+        Shopper s = new Shopper();
+        String id = added(s, "PW60002").path("id").asText();
+        world.bankSays = "REFUSED";
+        assertEquals("Your bank didn't allow this payment", limited(s, id, 60_000).path("due").path("reason").asText());
+        later(DAY + 1);
+        assertEquals(1, told(s, "Your bank didn't allow"));
+        world.bankSays = "SETTLED";
+        later(DAY + 1);
+        assertEquals("DUE", only(s).path("due").path("state").asText(), "left to the shopper");
+        world.billPeriod = "2026-12";
+        later(DAY + 1);
+        assertEquals("PAID", only(s).path("due").path("state").asText());
+    }
+
     @Test
     void whatTheBankEndedIsEndedHere() throws Exception {
         Shopper s = new Shopper();

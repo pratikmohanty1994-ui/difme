@@ -84,6 +84,8 @@ class AesTest {
     @Test
     void rsaOaepKeyUnwrapForJwe() throws Exception {
         String[] kp = hsm.generateRsaEncryptionKey();
+        assertThrows(DifmeSecurityModule.NotForThisKey.class, () -> hsm.rsaOaepDecrypt(kp[0], new byte[256]), "not encrypted to it");
+        assertThrows(DifmeSecurityModule.NotForThisKey.class, () -> hsm.rsaOaepDecrypt(kp[0], new byte[300]), "too long");
         java.security.PublicKey pub = java.security.KeyFactory.getInstance("RSA")
                 .generatePublic(new java.security.spec.X509EncodedKeySpec(java.util.Base64.getDecoder().decode(kp[1])));
         javax.crypto.Cipher c = javax.crypto.Cipher.getInstance("RSA/ECB/OAEPPadding");

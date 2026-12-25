@@ -54,6 +54,10 @@ public final class Bills {
         public Paying paying;
         /** The month the shopper was told that the bill is above the limit. */
         public String told;
+        /** The bill the bank or the biller refused: the agent leaves it to the shopper, and says why. */
+        public String refused, refusedWhy;
+        /** Payments refused for that bill; each new try is a new payment. */
+        public int tries;
     }
 
     /** {@code verifier}, {@code refresh}: sealed. */
@@ -210,11 +214,11 @@ public final class Bills {
         return new Problem(404, "That approval isn't yours or has ended. Set the limit again.");
     }
 
-    /** Looks at the bill again and pays it when it is due and inside the limit. */
+    /** The shopper asks: looks at the bill again and pays it when it is due and inside the limit, also after a refusal. */
     public Bill pay(String sub, String id) {
         on();
         return held(sub, id, k -> {
-            carry(sub, id, k);
+            carry(sub, id, k, true);
             return view(id, k);
         });
     }
@@ -243,13 +247,16 @@ public final class Bills {
     public void carry(String sub, String id) {
         if (billing == null || bank == null) return;
         try {
-            pay(sub, id);
+            held(sub, id, k -> {
+                carry(sub, id, k, false);
+                return null;
+            });
         } catch (Problem e) {
             LOG.debugf("bill %s: %s", id, e.getMessage());                    // someone else holds it, or it was removed
         }
     }
 
-    private void carry(String sub, String id, Kept k) {
+    private void carry(String sub, String id, Kept k, boolean asked) {
         if (k.paying == null && !k.old.isEmpty()) {
             try {
                 endOld(sub, id, k);
@@ -257,7 +264,7 @@ public final class Bills {
                 LOG.warnf("bill %s: a replaced permission is not ended yet: %s", id, e.getMessage());
             }
         }
-        if (k.paying == null && !due(sub, id, k)) return;
+        if (k.paying == null && !due(sub, id, k, asked)) return;
         try {
             settle(sub, id, k);
         } catch (Ports.Refused e) {
@@ -273,10 +280,17 @@ public final class Bills {
     }
 
     /** Reads the bill; true when it is to be paid now. */
-    private boolean due(String sub, String id, Kept k) {
+    private boolean due(String sub, String id, Kept k, boolean asked) {
         fetch(k, new Biller(k.billerId, k.billerName, k.category, ""), open(sub, id, k.account));
         if ("ACTIVE".equals(k.permission) && (x.now() >= k.validUntilMs || k.payee != null && !k.payee.equals(k.grant.payee()))) k.permission = "ENDED";
         if (!"ACTIVE".equals(k.permission) || k.due == null || !"DUE".equals(k.due.state())) return false;
+        if (!k.billId.equals(k.refused)) {
+            k.refused = k.refusedWhy = null;
+            k.tries = 0;
+        } else if (!asked) {
+            k.due = k.due.because(k.refusedWhy);
+            return false;
+        }
         if (k.due.amountMinor() > k.limitMinor) {
             k.due = k.due.because("Above your monthly limit");
             if (!k.due.period().equals(k.told)) x.notify(sub, "Your " + k.billerName + " bill of " + Pricing.rupees(k.due.amountMinor()) + " is above your monthly limit, so your agents didn't pay it.");
@@ -291,7 +305,7 @@ public final class Bills {
     private void settle(String sub, String id, Kept k) {
         Paying p = k.paying;
         String mandate = p.grant().mandateId(), access = bank.session(open(sub, id, p.grant().refresh()));
-        String key = "bill-" + Jose.b64(Jose.sha256((mandate + "\n" + p.billId() + "\n" + p.amountMinor()).getBytes(StandardCharsets.UTF_8)));
+        String key = "bill-" + Jose.b64(Jose.sha256((mandate + "\n" + p.billId() + "\n" + p.amountMinor() + (k.tries == 0 ? "" : "\n" + k.tries)).getBytes(StandardCharsets.UTF_8)));
         JsonNode paid = bank.pay(access, key, Jose.JSON.createObjectNode().put("mandate_id", mandate).put("amount_minor", p.amountMinor())
                 .put("payee", p.grant().payee()).put("category", "bills"));
         switch (paid.path("state").asText()) {
@@ -301,8 +315,7 @@ public final class Bills {
                 return;
             }
             case "REFUSED" -> {
-                k.paying = null;
-                k.due = k.due.is("DUE", null, "Your bank didn't allow this payment");
+                refused(sub, k, "Your bank didn't allow this payment", "Your bank didn't allow the payment of your " + k.billerName + " bill. You can try again under Bills.");
                 return;
             }
             default -> throw new Ports.Unavailable("open-finance gateway: no outcome for a payment");
@@ -311,15 +324,31 @@ public final class Bills {
             read(k, billing.pay(p.billId(), mandate, paid.path("payment_id").asText()));
         } catch (Ports.Refused e) {                                            // the engine sends money it can't use back
             LOG.warnf("bill %s: not taken: %s", id, e.reason());
-            k.paying = null;
-            k.due = k.due.is("REFUSED", null, "The biller didn't take it; the money goes back to your account");
-            x.notify(sub, k.billerName + " didn't take this month's payment. The money goes back to your account.");
+            sentBack(sub, k);
             return;
         }
         if ("PAYING".equals(k.due.state())) return;
+        if (!"PAID".equals(k.due.state())) {
+            sentBack(sub, k);
+            return;
+        }
         k.paying = null;
-        x.notify(sub, "PAID".equals(k.due.state()) ? "Your agent paid your " + k.billerName + " bill of " + Pricing.rupees(p.amountMinor()) + " (simulated)."
-                : k.billerName + " refused this month's payment. The money goes back to your account.");
+        x.notify(sub, "Your agent paid your " + k.billerName + " bill of " + Pricing.rupees(p.amountMinor()) + " (simulated).");
+    }
+
+    private void sentBack(String sub, Kept k) {
+        refused(sub, k, "The biller didn't take it; the money goes back to your account",
+                k.billerName + " didn't take this month's payment. The money goes back to your account. You can try again under Bills.");
+    }
+
+    /** Told once; the agent doesn't move the money out and back every day. The shopper may ask for another try. */
+    private void refused(String sub, Kept k, String why, String notice) {
+        k.refused = k.paying.billId();
+        k.refusedWhy = why;
+        k.tries++;
+        k.paying = null;
+        k.due = k.due.is("DUE", null, why);
+        x.notify(sub, notice);
     }
 
     private void endOld(String sub, String id, Kept k) {

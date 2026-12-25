@@ -115,6 +115,11 @@ public class DifmeSecurityModule extends JCESecurityModule {
         return exportPIN(encryptPIN(pin, pan, true), zpk, FORMAT01);
     }
 
+    /** The caller's data is not encrypted to the key: nothing is wrong with this module. */
+    public static final class NotForThisKey extends SMException {
+        NotForThisKey() { super("not encrypted to this key"); }
+    }
+
     /** A weak PIN was refused. */
     public static final class WeakPin extends SMException {
         WeakPin() { super("weak PIN"); }
@@ -392,6 +397,8 @@ public class DifmeSecurityModule extends JCESecurityModule {
             c.init(javax.crypto.Cipher.DECRYPT_MODE, k, new javax.crypto.spec.OAEPParameterSpec("SHA-256", "MGF1",
                     java.security.spec.MGF1ParameterSpec.SHA256, javax.crypto.spec.PSource.PSpecified.DEFAULT));
             return c.doFinal(data);
+        } catch (javax.crypto.BadPaddingException | javax.crypto.IllegalBlockSizeException e) {   // one answer for every way it can be wrong
+            throw new NotForThisKey();
         } catch (java.security.GeneralSecurityException e) {
             throw new SMException("RSA-OAEP decryption failed");
         } finally {

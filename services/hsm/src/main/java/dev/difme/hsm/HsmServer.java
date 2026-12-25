@@ -556,6 +556,9 @@ public final class HsmServer {
         } catch (DifmeSecurityModule.WeakPin e) {
             status = 422;
             out.put("error", "weak PIN");
+        } catch (DifmeSecurityModule.NotForThisKey e) {
+            status = 422;
+            out.put("error", e.getMessage());
         } catch (Exception e) {
             status = 500;
             out.put("error", "security module error"); // no detail: may concern key material

@@ -121,6 +121,8 @@ public class World {
         railPaid.clear();
         billAmount = 45_000;
         billState = "DUE";
+        billerRefuses = false;
+        billUsed.clear();
         bankSays = "SETTLED";
         billPeriod = "2026-11";
         bankAsked.clear();
@@ -653,6 +655,9 @@ public class World {
     // ---- household bills: the commerce engine's tools and the bank ----
     public volatile boolean billsDown;
     public volatile long billAmount = 45_000;
+    public volatile boolean billerRefuses;
+    private final java.util.concurrent.atomic.AtomicInteger grants = new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.Set<String> billUsed = java.util.concurrent.ConcurrentHashMap.newKeySet();
     public volatile String billState = "DUE", bankSays = "SETTLED", billPeriod = "2026-11";
     /** What the bank was asked: state -> {payee, per_period_minor, …, verifier}. */
     public final Map<String, ObjectNode> bankAsked = new java.util.concurrent.ConcurrentHashMap<>();
@@ -712,7 +717,11 @@ public class World {
                 up();
                 ObjectNode p = bankPaid.values().stream().filter(x -> x.path("payment_id").asText().equals(payment)).findFirst().orElseThrow(() -> refused(422, "payment_not_for_bill"));
                 if (p.path("amount_minor").asLong() != billAmount) throw refused(422, "payment_returned");
-                billState = "PAID";
+                if (!billUsed.add(payment)) return bill(bill.substring(5, bill.length() - billPeriod.length()));   // repeated: what became of the bill
+                billState = billerRefuses ? "REFUSED" : "PAID";
+                ObjectNode r = bill(bill.substring(5, bill.length() - billPeriod.length()));
+                if (billerRefuses) billState = "DUE";                         // reading it again makes it due
+                if (billerRefuses) return r;
                 return bill(bill.substring(5, bill.length() - billPeriod.length())).put("receipt", "R-1");
             }
         };
@@ -739,7 +748,7 @@ public class World {
             @Override public Granted redeem(String code, String verifier) {
                 ObjectNode a = bankAsked.values().stream().filter(x -> code.equals(x.path("code").asText()) && verifier.equals(x.path("verifier").asText())).findFirst().orElseThrow(() -> refused(400, "invalid_grant"));
                 a.remove("code");
-                String id = "g" + (bankGrants.size() + 1);
+                String id = "g" + grants.incrementAndGet();          // never again: another test's bills are still kept
                 bankGrants.put("refresh-" + id, a.deepCopy().put("grant_id", id).put("mandate_id", "m-" + id));
                 return new Granted(id, "refresh-" + id, "refresh-" + id);
             }

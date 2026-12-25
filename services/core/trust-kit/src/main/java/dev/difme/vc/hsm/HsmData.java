@@ -29,7 +29,7 @@ public class HsmData {
 
     public byte[] decrypt(String key, byte[] ciphertext, byte[] aad) { return call("/v1/data/decrypt", key, "ciphertext", ciphertext, aad, "data"); }
 
-    /** RSA-OAEP-256 with a key made for decryption: the content key of a JWE encrypted to it. */
+    /** RSA-OAEP-256 with a key made for decryption: the content key of a JWE encrypted to it. IllegalArgumentException when it is not. */
     public byte[] unwrap(String key, byte[] wrapped) { return call("/v1/rsa/decrypt", key, "data", wrapped, null, "data"); }
 
     private byte[] call(String path, String key, String field, byte[] value, byte[] aad, String out) {
@@ -39,6 +39,7 @@ public class HsmData {
         try {
             HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(5))
                     .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body)).build(), HttpResponse.BodyHandlers.ofString());
+            if (r.statusCode() == 422) throw new IllegalArgumentException("not encrypted to " + key);
             if (r.statusCode() != 200) throw new IllegalStateException("security module " + r.statusCode() + " for " + key);
             Matcher m = FIELD.matcher(r.body());
             while (m.find()) if (m.group(1).equals(out)) return hex.parseHex(m.group(2));
