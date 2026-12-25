@@ -23,6 +23,7 @@ import (
 
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/acs"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/ca"
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/meter"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/ntadapter"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/scheme"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/server"
@@ -91,7 +92,8 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	go func() { log.Fatal(server.ServeISO(l, n)) }()
+	m := &meter.Meter{} // these listeners pass no waypoint, so nothing else counts what they answer (ADR-017)
+	go func() { log.Fatal(server.ServeISO(l, n, m)) }()
 	var handler http.Handler = server.Admin(n)
 	// Network tokenization service for Hyperswitch (ADR-024): /nts/* when configured. The JWE private key stays in
 	// the security module (key nts-jwe); Hyperswitch's public key (PEM) encrypts the responses.
@@ -132,7 +134,7 @@ func main() {
 		n.VIC = v
 		if addr := os.Getenv("THREEDS_LISTEN"); addr != "" { // the directory server's own way in: its answers carry a card number
 			go func() {
-				log.Fatal((&http.Server{Addr: addr, Handler: v.DirectoryHandler(), ReadHeaderTimeout: 5 * time.Second}).ListenAndServe())
+				log.Fatal((&http.Server{Addr: addr, Handler: m.HTTP("http-ds", v.DirectoryHandler()), ReadHeaderTimeout: 5 * time.Second}).ListenAndServe())
 			}()
 			log.Printf("vic: agents' tokens for the 3-D Secure directory server on %s", addr)
 		}
@@ -148,7 +150,7 @@ func main() {
 	if addr := os.Getenv("ISSUERS_LISTEN"); addr != "" { // issuers' own way in: a replaced card's tokens and agents' enrollments (ADR-024);
 		// open once the agents' role is there, or a card replaced at start-up would leave its enrollments behind
 		go func() {
-			log.Fatal((&http.Server{Addr: addr, Handler: server.Issuers(n), ReadHeaderTimeout: 5 * time.Second}).ListenAndServe())
+			log.Fatal((&http.Server{Addr: addr, Handler: m.HTTP("http-issuers", server.Issuers(n)), ReadHeaderTimeout: 5 * time.Second}).ListenAndServe())
 		}()
 		log.Printf("issuers' port on %s", addr)
 	}
@@ -181,7 +183,10 @@ func main() {
 		mux.Handle("/", handler)
 		handler = mux
 	}
-	srv := &http.Server{Addr: env("HTTP_LISTEN", ":8080"), Handler: handler, ReadHeaderTimeout: 5 * time.Second}
+	top := http.NewServeMux()
+	top.Handle("GET /metrics", m)
+	top.Handle("/", m.HTTP("http", handler))
+	srv := &http.Server{Addr: env("HTTP_LISTEN", ":8080"), Handler: top, ReadHeaderTimeout: 5 * time.Second}
 	log.Printf("scheme-sim: ISO 8583 on %s, admin on %s", l.Addr(), srv.Addr)
 	log.Fatal(srv.ListenAndServe())
 }

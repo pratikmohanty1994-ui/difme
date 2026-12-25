@@ -317,7 +317,13 @@ them yet), and the QUIC and edge-to-lakehouse latency panels (neither is measure
 A connector whose task dies is started again by the Kafka operator (a slow database once stopped the relay for good).
 Since 2026-12-25 the waypoints and the edge gateway are scraped too: requests, failures and times of every service behind
 them, in any language, with nothing in its code (`ServiceFailing`, `EdgeRouteFailing`). The hub's own counters, which it
-always published, are collected as well. Calls between two pods without a waypoint are not counted.
+always published, are collected as well.
+The card network and the acquirer passed no waypoint and were not counted. The directory server, the ISO adapter, the
+3DS Server and Hyperswitch now sit behind their entity's waypoint. The network's switch and the ACS can't: ISO 8583 is not
+HTTP, and ztunnel checks who calls their other ports, which a waypoint would hide. They count their own answers
+(`services/scheme-sim/internal/meter`: ISO 8583 by response code, HTTP by status, with times), for `ListenerFailing` and
+the same two dashboard panels. An issuer or network that can't decide (91, 96, no answer) is a failure; a decline is not.
+Still not counted: other calls between two pods without a waypoint, such as to the shop, Tazama or the databases.
 
 **Lifecycle:** 20 s graceful shutdown. Outbound HTTP clients have connect and read timeouts.
 

@@ -82,7 +82,7 @@ spec:
   replicas: 1                       # pending challenges live in this process (durable store: ADR-027 open item)
   selector: { matchLabels: { app: acs } }
   template:
-    metadata: { labels: { app: acs, difme/team: rails, business.metric: acs-3ds } }
+    metadata: { labels: { app: acs, difme/team: rails, business.metric: acs-3ds, difme/metrics: "true" } }   # /metrics: its ports pass no waypoint
     spec:
       serviceAccountName: acs
       securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }

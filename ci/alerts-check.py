@@ -22,8 +22,8 @@ EXPORTERS = {
     "istio_": "the waypoints (scrape.yaml)", "envoy_cluster_": "the edge gateway (scrape.yaml)",
     "node_cpu_hourly_cost": "OpenCost", "node_ram_hourly_cost": "OpenCost",
 }
-# sent only once the thing it counts has happened, so a healthy cluster may not hold them
-ON_EVENT = re.compile(r"difme_.*_total$|ft_|difme_saga_start|difme_settlement_write|difme_rehydration|difme_cache_get|flink_|istio_|envoy_")
+# sent only once the thing it counts has happened, or by a program that not every profile has: a healthy cluster may not hold them
+ON_EVENT = re.compile(r"difme_.*_total$|ft_|difme_saga_start|difme_settlement_write|difme_rehydration|difme_cache_get|difme_request_duration|difme_tls_edge_|flink_|istio_|envoy_")
 WORDS = set("sum by rate increase histogram_quantile max min avg count time clamp_min absent vector on ignoring group_left group_right or and unless".split())
 
 exprs = []
@@ -46,7 +46,7 @@ def queries(o):
 for f in ("business", "finops", "latency-budget"):
     exprs += [(f"dashboard {f}", q) for q in queries(json.load(open(f"observability/dashboards/{f}.json")))]
 
-code = subprocess.run(["git", "grep", "--untracked", "-hoE", r'"difme_[a-z_]+"', "--", "services/*.java", "analytics/*.java", ":!*/src/test/*"],
+code = subprocess.run(["git", "grep", "--untracked", "-hoE", r'"difme_[a-z_]+"', "--", "services/*.java", "analytics/*.java", "services/*.go", ":!*/src/test/*", ":!*_test.go"],
                       capture_output=True, text=True).stdout.replace('"', "").split()
 bad, used = [], set()
 for name, e in exprs:

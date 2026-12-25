@@ -13,13 +13,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/meter"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/scheme"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/tokens"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/wire"
 )
 
-// ServeISO accepts connections and answers framed messages until the listener closes.
-func ServeISO(l net.Listener, n *scheme.Network) error {
+// ServeISO accepts connections and answers framed messages until the listener closes; m counts them by response code.
+func ServeISO(l net.Listener, n *scheme.Network, m *meter.Meter) error {
 	for {
 		c, err := l.Accept()
 		if err != nil {
@@ -28,11 +29,11 @@ func ServeISO(l net.Listener, n *scheme.Network) error {
 			}
 			return err
 		}
-		go handleConn(c, n)
+		go handleConn(c, n, m)
 	}
 }
 
-func handleConn(c net.Conn, n *scheme.Network) {
+func handleConn(c net.Conn, n *scheme.Network, m *meter.Meter) {
 	defer c.Close()
 	for {
 		_ = c.SetReadDeadline(time.Now().Add(5 * time.Minute)) // idle links are dropped; echo tests keep them alive
@@ -43,10 +44,16 @@ func handleConn(c net.Conn, n *scheme.Network) {
 			}
 			return
 		}
+		start := time.Now()
 		resp, err := n.Handle(req)
 		if err != nil {
+			m.Observe("iso8583", "none", true, time.Since(start)) // no answer: the acquirer times out
 			log.Printf("iso: %v", err)
 			continue
+		}
+		code := strings.TrimSpace(wire.Get(resp, 39))
+		if code != "00" || wire.GetMTI(req) != "0800" { // echo tests are the link's health check, not requests
+			m.Observe("iso8583", code, code == "91" || code == "96", time.Since(start)) // issuer or network could not decide
 		}
 		if err := wire.Write(c, resp); err != nil {
 			return
