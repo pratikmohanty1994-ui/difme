@@ -1,14 +1,17 @@
 package dev.difme.core.cmd.api;
 
+import dev.difme.core.cmd.device.OfflineReserve;
 import dev.difme.core.cmd.device.PaymentDevices;
 import dev.difme.core.cmd.device.SignedIntent;
 import dev.difme.core.cmd.saga.AccountActivitiesImpl;
 import dev.difme.core.common.LedgerAccounts;
+import dev.difme.core.common.Uuid7;
 import dev.difme.core.common.process.ProvisioningInput;
 import io.smallrye.common.annotation.RunOnVirtualThread;
 import jakarta.inject.Inject;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.GET;
+import jakarta.ws.rs.HeaderParam;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.PathParam;
@@ -29,7 +32,16 @@ public class WalletDeviceResource {
 
     public record NewDevice(String device_id, String public_key) {}
 
+    public record SetAside(Long amount_minor) {}
+
+    /** @param offline_minor what this phone may spend offline is paid from here */
+    public record Device(String device_id, String registered_at, long offline_minor) {}
+
+    /** @param released_at when what is left in reserve goes back to the account; null when there is nothing */
+    public record Removed(String device_id, String registered_at, String removed_at, long offline_minor, String released_at) {}
+
     @Inject PaymentDevices devices;
+    @Inject OfflineReserve reserve;
     @Inject AccountActivitiesImpl accounts;
 
     @POST
@@ -55,7 +67,33 @@ public class WalletDeviceResource {
     @GET
     public Response list(@PathParam("customer") String customer) {
         UUID account = account(customer);
-        return account == null ? problem(400, "customer") : Response.ok(Map.of("devices", devices.of(account), "removed", devices.removed(account))).build();
+        if (account == null) return problem(400, "customer");
+        Map<String, OfflineReserve.Held> held = reserve.held(account);
+        return Response.ok(Map.of(
+                "devices", devices.of(account).stream().map(d -> new Device(d.device_id(), d.registered_at(), held(held, d.device_id()))).toList(),
+                "removed", devices.removed(account).stream().map(d -> new Removed(d.device_id(), d.registered_at(), d.removed_at(), held(held, d.device_id()),
+                        held(held, d.device_id()) == 0 || held.get(d.device_id()).released() == null ? null : held.get(d.device_id()).released().toString())).toList())).build();
+    }
+
+    /** Sets money aside for what the phone may spend offline. The phone gets the rights to it at its next sync. */
+    @POST @Path("/{device}/offline")
+    public Response setAside(@PathParam("customer") String customer, @PathParam("device") String device, @HeaderParam("Idempotency-Key") String key, SetAside s) {
+        if (!Uuid7.isValid(key)) return problem(422, "Idempotency-Key must be a UUIDv7");
+        UUID account = account(customer);
+        if (account == null || !DEVICE.matcher(device).matches()) return problem(404, "no such phone");
+        if (s == null || s.amount_minor() == null) return problem(400, "amount_minor");
+        String standing = devices.standing(account);
+        if (!"ACTIVE".equals(standing)) return problem(409, "the account is " + (standing == null ? "not open" : standing.toLowerCase(java.util.Locale.ROOT)));
+        try {
+            boolean done = reserve.setAside(UUID.fromString(key), account, device, s.amount_minor());
+            return Response.status(done ? 201 : 202).entity(Map.of("status", done ? "DONE" : "PENDING")).build();
+        } catch (OfflineReserve.Refused e) {
+            return problem(e.status, e.getMessage());
+        }
+    }
+
+    private static long held(Map<String, OfflineReserve.Held> all, String device) {
+        return all.containsKey(device) ? all.get(device).amount() : 0;
     }
 
     @DELETE @Path("/{device}")

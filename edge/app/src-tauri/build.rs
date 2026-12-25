@@ -5,7 +5,7 @@
 // (agent PSP consent pages only), read_page (one page of a named store, when the shopper asks), read_offers (a named bank's public offer page), open_store (a named store or link host, in the browser) and the device commands an approval needs (mandate_sign, surface_confirm, presentation_*).
 fn main() {
     let commands = &[
-        "wallet_status", "link_phone", "pay_offline", "sync", "attestation", "open_app", "exchange_call", "bank_call", "holder_identity",
+        "wallet_status", "link_phone", "pay_offline", "give_back", "sync", "attestation", "open_app", "exchange_call", "bank_call", "holder_identity",
         "credentials_list", "credential_offer", "credential_accept", "credentials_poll", "credential_delete",
         "surface_confirm", "mandate_sign", "task_sign", "permission_confirm", "approval_launch_link", "agent_return", "wallet_launch_link", "bank_sign_in", "bank_logout", "presentation_open",
         "presentation_answer", "presentation_decline", "offermate_sign_in", "offermate_logout", "offermate_session",

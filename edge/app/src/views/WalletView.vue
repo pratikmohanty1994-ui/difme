@@ -18,6 +18,10 @@ const busy = ref(false);
 const phones = ref<Phone[] | null>(null);
 const phonesError = ref("");
 const removing = ref("");
+const offline = ref("");
+/** Removed phones that still hold money for payments they signed before. */
+const leaving = ref<Phone[]>([]);
+const isLinked = computed(() => !!status.value && linked(status.value));
 const thisPhone = computed(() => phones.value?.find((p) => p.id === status.value?.deviceId));
 /** A phone that was removed keeps its wallet, and can be linked again. */
 const unlinked = computed(() => !!status.value && (!linked(status.value) || (phones.value !== null && !thisPhone.value)));
@@ -30,7 +34,9 @@ async function loadPhones() {
   if (!props.phones) return;
   phonesError.value = "";
   try {
-    phones.value = (await props.phones.list()).filter((p) => !p.removedAt);
+    const all = await props.phones.list();
+    phones.value = all.filter((p) => !p.removedAt);
+    leaving.value = all.filter((p) => p.removedAt && p.offlineMinor > 0);
   } catch (e) {
     phones.value = null;
     phonesError.value = e instanceof Error ? e.message : String(e);
@@ -56,6 +62,39 @@ function pay() {
     const p = await api.payOffline(payee.value, minor);
     payee.value = amount.value = "";
     return `Paid ${money(p.amountMinor, p.currency)} to ${p.payee} offline; it settles at the next sync.`;
+  });
+}
+
+const cur = () => status.value!.currency;
+function amountOf(text: string): number {
+  const minor = Math.round(Number(text) * 100);
+  if (!Number.isSafeInteger(minor) || minor <= 0) throw new Error("Enter an amount.");
+  return minor;
+}
+
+function setAside() {
+  return run(async () => {
+    const minor = amountOf(offline.value);
+    const done = await props.phones!.setAside(thisPhone.value!.id, minor);
+    offline.value = "";
+    if (!done) return `${money(minor, cur())} is being set aside. Sync a little later to use it.`;
+    const s = await api.sync().catch(() => null);
+    await loadPhones();
+    return s?.lastSync && !s.lastSync.lastError && !s.lastSync.catchUpError
+      ? `${money(minor, cur())} is set aside; this phone can pay it without a network.`
+      : `${money(minor, cur())} is set aside. This phone can pay it after its next sync.`;
+  });
+}
+
+function giveBack() {
+  return run(async () => {
+    const minor = amountOf(offline.value);
+    const s = await api.giveBack(minor);
+    offline.value = "";
+    await loadPhones();
+    return s.lastSync && !s.lastSync.lastError && !s.lastSync.catchUpError
+      ? `${money(minor, cur())} goes back to your account.`
+      : `This phone gave up ${money(minor, cur())}. It goes back to your account at the next sync.`;
   });
 }
 
@@ -118,9 +157,10 @@ onMounted(() => Promise.all([refresh(), loadPhones()]));
     <h1>Offline wallet</h1>
     <section v-if="status" aria-label="balance">
       <p>Balance <strong data-test="balance">{{ money(status.ledgerBalance, status.currency) }}</strong></p>
-      <p>Offline spending rights <strong data-test="rights">{{ money(status.rightsAvailable, status.currency) }}</strong></p>
+      <p>You can pay offline <strong data-test="rights">{{ money(status.rightsAvailable, status.currency) }}</strong></p>
       <p data-test="pending">{{ status.pendingCount }} payment(s) waiting for sync</p>
-      <p>The balance and the offline rights shown here are simulated.</p>
+      <p v-if="!isLinked">The balance and the offline rights shown here are simulated.</p>
+      <p v-else class="muted">As the bank last told this phone. What can be paid offline is not part of the balance.</p>
     </section>
 
     <section v-if="unlinked" aria-label="link this phone">
@@ -134,14 +174,29 @@ onMounted(() => Promise.all([refresh(), loadPhones()]));
       <p v-if="phonesError" class="error">{{ phonesError }}</p>
       <div v-for="p in phones ?? []" :key="p.id" class="card" data-test="phone">
         <div class="row"><span>{{ p.id }}<br /><span class="muted">Linked on {{ at(p.linkedAt) }}</span></span><span v-if="p.id === status?.deviceId" class="badge ok">This phone</span></div>
+        <p v-if="p.offlineMinor">Set aside for offline payments: {{ money(p.offlineMinor, status?.currency ?? "INR") }}</p>
         <template v-if="removing === p.id">
-          <p>Payments it has not sent yet will be refused.</p>
+          <p>What it pays from then on is refused. What is set aside for it goes back to your account after a waiting time, in which payments it made before may still arrive.</p>
           <button type="button" class="danger" data-test="phone-remove-confirm" :disabled="busy" @click="remove(p)">Remove this phone</button>
           <button type="button" class="link" @click="removing = ''">Keep it</button>
         </template>
         <button v-else type="button" class="link" data-test="phone-remove" @click="removing = p.id">Remove</button>
       </div>
     </section>
+
+    <section v-if="leaving.length" aria-label="removed phones">
+      <p v-for="p in leaving" :key="p.id" class="muted" data-test="phone-leaving">
+        {{ money(p.offlineMinor, status?.currency ?? "INR") }} is still set aside for {{ p.id }}, which was removed: payments it made before may still arrive.<template v-if="p.releasedAt"> It goes back to your account on {{ at(p.releasedAt) }}.</template>
+      </p>
+    </section>
+
+    <form v-if="isLinked && thisPhone && status?.hubConfigured" aria-label="set aside for offline payments" @submit.prevent="setAside">
+      <h2>Money for offline payments</h2>
+      <p>Set money of your account aside, and this phone can pay it without a network. What you don't need goes back when you say so.</p>
+      <label>Amount <input v-model="offline" name="offline-amount" inputmode="decimal" required /></label>
+      <button type="submit" data-test="set-aside" :disabled="busy">Set aside</button>
+      <button type="button" data-test="give-back" :disabled="busy || !status?.rightsAvailable" @click="giveBack">Give back</button>
+    </form>
 
     <form aria-label="pay offline" @submit.prevent="pay">
       <h2>Pay offline</h2>

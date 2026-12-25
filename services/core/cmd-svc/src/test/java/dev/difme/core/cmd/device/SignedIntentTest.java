@@ -61,21 +61,20 @@ class SignedIntentTest {
                 .setClientTimestampMs(CATCH_UP.path("atMs").asLong())
                 .setAutomergeChanges(ByteString.copyFrom(HexFormat.of().parseHex(CATCH_UP.path("changes").asText())))
                 .setSignature(ByteString.copyFrom(HexFormat.of().parseHex(CATCH_UP.path("signature").asText())));
-        CATCH_UP.path("positions").fields().forEachRemaining(p -> r.putPositions(Integer.parseInt(p.getKey()), p.getValue().asLong()));
+        r.setPosition(CATCH_UP.path("position").asLong()).setWalletHeads(ByteString.copyFrom(HexFormat.of().parseHex(CATCH_UP.path("heads").asText())));
         return r.build();
     }
 
     @Test
     void theAppsRequestForMissedEventsHoldsForThatRequestOnly() {
         RehydrateRequest r = catchUp();
-        assertTrue(r.getPositionsCount() > 2);
         assertTrue(SignedIntent.verify(KEY, r));
         for (RehydrateRequest changed : List.of(
                 r.toBuilder().setClientId("1b5e1f3a-9d2c-3c4d-8e5f-6a7b8c9d0e1f").build(),
                 r.toBuilder().setDeviceId("phone-other").build(),
                 r.toBuilder().setClientTimestampMs(r.getClientTimestampMs() + 1).build(),
-                r.toBuilder().putPositions(0, 1).build(),
-                r.toBuilder().removePositions(11).build(),
+                r.toBuilder().setPosition(r.getPosition() - 1).build(),
+                r.toBuilder().clearWalletHeads().build(),
                 r.toBuilder().clearAutomergeChanges().build(),
                 r.toBuilder().clearSignature().build()))
             assertFalse(SignedIntent.verify(KEY, changed), changed.toString());

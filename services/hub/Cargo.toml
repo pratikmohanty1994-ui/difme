@@ -35,10 +35,11 @@ tonic-prost-build = "0.14"
 protoc-bin-vendored = "3"
 
 # The local QUIC relay (scenario D) and the WASI plug-in sandbox (ADR-016) are crates in this workspace: one lock file, one target dir, one image.
-# default-members: a plain `cargo build/test` here (CI, the image build) covers all three.
+# default-members: a plain `cargo build/test` here (CI, the image build) covers all of them. `wallet` and `wallet-replica` are the
+# bank's side of the offline wallet (ADR-016): not used by the hub, they share its image; edge/core uses `wallet` too.
 [workspace]
-members = [".", "quic-relay", "wasi-host"]
-default-members = [".", "quic-relay", "wasi-host"]
+members = [".", "quic-relay", "wasi-host", "wallet", "wallet-replica"]
+default-members = [".", "quic-relay", "wasi-host", "wallet", "wallet-replica"]
 
 [profile.release]
 lto = "thin"

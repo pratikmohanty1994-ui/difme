@@ -22,16 +22,17 @@ public class PaymentRepository {
     @Transactional
     @ConsistencyProfile(Consistency.SERIALIZABLE)
     public PaymentEntity record(PaymentEvent event, String traceId) {
-        return record(event, traceId, null);
+        return record(event, traceId, null, null);
     }
 
     /**
      * @param dispatch how a newly initiated payment will be dispatched; set before the INSERT so it is written in the
      *     same statement. (Setting it after persist() made Hibernate issue a second, full-row UPDATE per payment.)
+     * @param fundedFrom the ledger account that pays, when that is not the debited one
      */
     @Transactional
     @ConsistencyProfile(Consistency.SERIALIZABLE)
-    public PaymentEntity record(PaymentEvent event, String traceId, String dispatch) {
+    public PaymentEntity record(PaymentEvent event, String traceId, String dispatch, java.util.UUID fundedFrom) {
         // A new payment's id is a fresh UUIDv7: looking it up first was one wasted SELECT per payment (measured).
         PaymentEntity p = event instanceof PaymentInitiated ? null : PaymentEntity.findById(event.paymentId());
         if (event instanceof PaymentInitiated e) {
@@ -48,6 +49,7 @@ public class PaymentRepository {
             p.createdAt = e.occurredAt();
             p.updatedAt = e.occurredAt();
             p.dispatch = dispatch;
+            p.sourceAccountId = fundedFrom;
             p.persist();
         } else if (p != null) {
             switch (event) {

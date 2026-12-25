@@ -98,7 +98,7 @@ public class PaymentProjectionConsumer {
             try {
                 if (!Inbox.claim(c, CONSUMER, eventId)) { c.rollback(); return null; }
                 PaymentView next = PaymentProjector.apply(load(c, event.paymentId()), event);
-                upsert(c, next);
+                upsert(c, next, event.idempotencyKey());
                 c.commit();
                 return next;
             } catch (Exception e) {
@@ -125,18 +125,20 @@ public class PaymentProjectionConsumer {
         }
     }
 
-    private void upsert(Connection c, PaymentView v) throws Exception {
+    private void upsert(Connection c, PaymentView v, UUID idempotencyKey) throws Exception {
         try (PreparedStatement ps = c.prepareStatement("""
                 INSERT INTO read.payment_view (payment_id, status, amount_minor, currency, channel, workflow_id,
-                                               debit_account_id, credit_account_id, version, updated_at)
-                VALUES (?::uuid, ?, ?, ?, ?, ?, ?::uuid, ?::uuid, ?, ?)
+                                               debit_account_id, credit_account_id, version, updated_at, idempotency_key)
+                VALUES (?::uuid, ?, ?, ?, ?, ?, ?::uuid, ?::uuid, ?, ?, ?)
                 ON CONFLICT (payment_id) DO UPDATE SET status = EXCLUDED.status, workflow_id = EXCLUDED.workflow_id,
-                    version = EXCLUDED.version, updated_at = EXCLUDED.updated_at
+                    version = EXCLUDED.version, updated_at = EXCLUDED.updated_at,
+                    idempotency_key = COALESCE(EXCLUDED.idempotency_key, payment_view.idempotency_key), projected_at = now()
                 """)) {
             ps.setString(1, v.paymentId); ps.setString(2, v.status); ps.setLong(3, v.amountMinor);
             ps.setString(4, v.currency); ps.setString(5, v.channel); ps.setString(6, v.workflowId);
             ps.setString(7, v.debitAccountId); ps.setString(8, v.creditAccountId); ps.setLong(9, v.version);
             ps.setString(10, v.updatedAt);
+            ps.setObject(11, idempotencyKey, java.sql.Types.OTHER);
             ps.executeUpdate();
         }
     }

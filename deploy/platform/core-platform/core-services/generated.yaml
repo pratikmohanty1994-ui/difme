@@ -67,6 +67,16 @@ spec:
         - name: yb-login
           mountPath: /run/yb
           readOnly: true
+      - name: wallet-replica
+        image: ghcr.io/pratikmohanty1994-ui/difme-quinn-hub:0.1.0
+        command:
+        - /usr/local/bin/wallet-replica
+        resources:
+          requests:
+            cpu: 5m
+            memory: 32Mi
+          limits:
+            memory: 96Mi
       volumes:
       - name: tmp
         emptyDir:

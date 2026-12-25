@@ -1358,13 +1358,13 @@ name = "difme-edge-core"
 version = "0.1.0"
 dependencies = [
  "aes-gcm",
- "automerge",
  "base64 0.22.1",
  "blake3",
  "core-foundation",
  "coset",
  "difme-attestation-verifier",
  "difme-quinn-hub",
+ "difme-wallet",
  "getrandom 0.3.4",
  "jni 0.21.1",
  "p256",
@@ -1410,6 +1410,16 @@ dependencies = [
  "tonic",
  "tonic-prost",
  "tonic-prost-build",
+]
+
+[[package]]
+name = "difme-wallet"
+version = "0.1.0"
+dependencies = [
+ "automerge",
+ "blake3",
+ "serde",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

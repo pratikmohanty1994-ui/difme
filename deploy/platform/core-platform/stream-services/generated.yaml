@@ -40,6 +40,12 @@ spec:
           value: 'true'
         - name: FLAGD_HOST
           value: flagd.core-platform.svc
+        - name: PGSERVICEFILE
+          value: /run/yb/pg_service.conf
+        - name: DB_URL
+          value: jdbc:postgresql://yb-tservers.database-tier.svc:5433/difme?service=yb
+        - name: DB_USER
+          value: ''
         readinessProbe:
           httpGet:
             path: /q/health/ready
@@ -53,16 +59,22 @@ spec:
         resources:
           requests:
             cpu: 50m
-            memory: 224Mi
+            memory: 160Mi
           limits:
-            memory: 224Mi
+            memory: 160Mi
         volumeMounts:
         - name: tmp
           mountPath: /tmp
+        - name: yb-login
+          mountPath: /run/yb
+          readOnly: true
       volumes:
       - name: tmp
         emptyDir:
           sizeLimit: 64Mi
+      - name: yb-login
+        secret:
+          secretName: yb-login-difme-reader
 ---
 apiVersion: v1
 kind: Service

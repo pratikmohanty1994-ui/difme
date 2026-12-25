@@ -17,7 +17,7 @@ class PaymentDeciderTest {
 
     private SubmitPayment cmd(UUID debit, UUID credit, Double score, boolean attested) {
         return new SubmitPayment(key, debit, credit, new Money(1000, "INR"), "MOBILE",
-                attested && score != null ? new SubmitPayment.EdgeScore("dev-1", score, "m1") : null, null);
+                attested && score != null ? new SubmitPayment.EdgeScore("dev-1", score, "m1") : null, null, null);
     }
 
     @Test

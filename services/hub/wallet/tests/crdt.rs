@@ -1,8 +1,6 @@
 //! Escrow CRDT on automerge: merge laws, the no-overspend invariant under partition, and status conflicts.
 
-use difme_edge_core::Error;
-use difme_edge_core::tee::{PaymentIntent, SoftwareTee, sign_intent};
-use difme_edge_core::wallet::{HUB, PaymentStatus, Wallet};
+use difme_wallet::{Error, HUB, PaymentStatus, Signed, Wallet};
 
 const LIMIT: i64 = 300_000;
 
@@ -11,10 +9,14 @@ fn genesis() -> Vec<u8> {
 }
 
 fn pay(w: &mut Wallet, payee: &str, amount: i64) -> Result<String, Error> {
-    let tee = SoftwareTee::from_seed(w.replica(), [7; 32]).unwrap();
-    let intent = PaymentIntent::new("w1", w.replica(), payee, amount, "INR");
-    let cose = sign_intent(&tee, &intent).unwrap();
-    w.record_payment(&intent, &cose).map(|_| intent.id)
+    let p = signed(w.replica(), payee, amount, "INR");
+    w.record_payment(p.clone(), b"signature").map(|_| p.id)
+}
+
+fn signed(payer: &str, payee: &str, amount_minor: i64, currency: &str) -> Signed {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let id = format!("pay-{:06}", N.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+    Signed { id, payer: payer.into(), payee: payee.into(), amount_minor, currency: currency.into(), created_ms: 1, digest: "00".into() }
 }
 
 #[test]
@@ -111,13 +113,10 @@ fn a_refused_payment_gives_its_rights_back_once() {
     let mut a = Wallet::open(&hub.save(), "a").unwrap();
     let id = pay(&mut a, "shop", 60_000).unwrap();
     hub.merge(&mut a).unwrap();
-    // both hear of it, apart from each other
-    let event = format!(r#"{{"idempotencyKey":"{id}","debitAccountId":"{}"}}"#, a.wallet_id());
-    for w in [&mut a, &mut hub] {
-        assert_eq!(w.take_event("dev.difme.payments.PaymentCompensated.v1", event.as_bytes()).unwrap(), Some(PaymentStatus::Refused));
-        assert_eq!(w.take_event("dev.difme.payments.PaymentCompensated.v1", event.as_bytes()).unwrap(), None);
-        assert_eq!(w.take_event("dev.difme.payments.PaymentInitiated.v1", event.as_bytes()).unwrap(), None, "an old event undoes nothing");
-    }
+    assert!(!hub.take_outcome(&id, PaymentStatus::Refused).unwrap(), "only the payer writes its payments");
+    assert!(a.take_outcome(&id, PaymentStatus::Refused).unwrap());
+    assert!(!a.take_outcome(&id, PaymentStatus::Refused).unwrap());
+    assert!(!a.take_outcome(&id, PaymentStatus::Accepted).unwrap(), "old news undoes nothing");
     hub.merge(&mut a).unwrap();
     a.merge(&mut hub).unwrap();
     for w in [&hub, &a] {
@@ -134,19 +133,23 @@ fn changes_go_out_in_parts_that_add_up() {
     let mut a = Wallet::open(&hub.save(), "a").unwrap();
     for _ in 0..4 { pay(&mut a, "shop", 1_000).unwrap(); }
     let mut mirror = Wallet::open(&genesis(), HUB).unwrap();
-    let (mut known, mut parts) = (Vec::new(), 0);
+    let mut parts = 0;
     loop {
-        let (part, now) = a.changes_after(&known, 600);
-        if part.is_empty() { break; }
+        let (part, all) = a.changes_after(&mirror.heads(), 600);
         mirror.apply(&part).unwrap();
-        (known, parts) = (now, parts + 1);
+        parts += 1;
+        if all { break; }
     }
     assert!(parts > 2, "{parts}");
     assert_eq!(mirror.heads(), a.heads());
     pay(&mut a, "shop", 1_000).unwrap();
-    mirror.apply(&a.changes_after(&known, 600).0).unwrap();
+    let theirs = mirror.heads();
+    mirror.apply(&a.changes_after(&theirs, 600).0).unwrap();
     assert_eq!(mirror.heads(), a.heads());
-    assert_eq!(a.changes_after(&["00".repeat(32)], usize::MAX).1.len(), 1, "unknown: all of it");
+    let unknown = ["00".repeat(32)];
+    let mut all = Wallet::open(&genesis(), HUB).unwrap();
+    all.apply(&a.changes_after(&unknown, usize::MAX).0).unwrap();
+    assert_eq!(all.heads(), a.heads(), "unknown heads: all of it");
 }
 
 #[test]
@@ -180,15 +183,12 @@ fn guards_on_who_writes_what() {
     let mut a = Wallet::open(&genesis(), "a").unwrap();
     assert!(a.set_ledger_balance(1).is_err(), "only the hub sets the balance");
     assert!(a.grant("b", 1).is_err(), "no rights to grant");
-    let tee = SoftwareTee::from_seed("b", [1; 32]).unwrap();
-    let foreign = PaymentIntent::new("w1", "b", "x", 1, "INR");
-    assert!(a.record_payment(&foreign, &sign_intent(&tee, &foreign).unwrap()).is_err(), "only own payments");
-    let usd = PaymentIntent::new("w1", "a", "x", 1, "USD");
-    assert!(a.record_payment(&usd, b"").is_err());
+    assert!(a.record_payment(signed("b", "x", 1, "INR"), b"").is_err(), "only own payments");
+    assert!(a.record_payment(signed("a", "x", 1, "USD"), b"").is_err());
 }
 
 #[test]
-fn sealed_storage_and_sync_protocol() {
+fn sync_protocol_and_deltas() {
     let mut hub = Wallet::open(&genesis(), HUB).unwrap();
     hub.grant("a", 50_000).unwrap();
     let mut a = Wallet::open(&genesis(), "a").unwrap();
@@ -205,11 +205,4 @@ fn sealed_storage_and_sync_protocol() {
     rehydrated.apply(&delta).unwrap();
     assert_eq!(rehydrated.payment(&id).unwrap().amount_minor, 5_000);
     assert_eq!(rehydrated.spent("a"), 5_000);
-
-    let mut blob = a.save_sealed();
-    let reopened = Wallet::open_sealed(&blob, "a").unwrap();
-    assert_eq!(reopened.offline_spent("a"), 5_000);
-    let n = blob.len();
-    blob[n - 3] ^= 0x40;
-    assert!(matches!(Wallet::open_sealed(&blob, "a"), Err(Error::Integrity(_))));
 }

@@ -17,8 +17,6 @@ import java.security.spec.ECParameterSpec;
 import java.security.spec.ECPoint;
 import java.security.spec.ECPublicKeySpec;
 import java.util.Arrays;
-import java.util.Map;
-import java.util.TreeMap;
 
 /**
  * What a phone signs when its owner pays, and when it asks for what it missed (edge/core tee.rs): a COSE_Sign1 (RFC 9052,
@@ -35,7 +33,7 @@ public final class SignedIntent {
         return verify(sec1, signed(r), r.getIntentSignature().toByteArray());
     }
 
-    /** Whether the holder of {@code sec1} asks for this account's missed events, from these positions, with these wallet changes. */
+    /** Whether the holder of {@code sec1} asks for this account's missed events, from this position, with these wallet changes. */
     public static boolean verify(byte[] sec1, RehydrateRequest r) {
         return verify(sec1, signed(r), r.getSignature().toByteArray());
     }
@@ -61,10 +59,9 @@ public final class SignedIntent {
     }
 
     private static byte[] signed(RehydrateRequest r) {
-        Cbor payload = new Cbor().head(5, 5).integer(1).text(r.getClientId()).integer(2).text(r.getDeviceId())
-                .integer(3).integer(r.getClientTimestampMs()).integer(4).head(5, r.getPositionsCount());
-        for (Map.Entry<Integer, Long> p : new TreeMap<>(r.getPositionsMap()).entrySet()) payload.integer(p.getKey()).integer(p.getValue());
-        payload.integer(5).bytes(sha256(r.getAutomergeChanges().toByteArray()));
+        Cbor payload = new Cbor().head(5, 6).integer(1).text(r.getClientId()).integer(2).text(r.getDeviceId())
+                .integer(3).integer(r.getClientTimestampMs()).integer(4).integer(r.getPosition())
+                .integer(5).bytes(sha256(r.getAutomergeChanges().toByteArray())).integer(6).bytes(sha256(r.getWalletHeads().toByteArray()));
         return sign1("application/vnd.difme.catch-up+cbor", payload);
     }
 

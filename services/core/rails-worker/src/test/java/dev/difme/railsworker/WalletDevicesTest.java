@@ -37,6 +37,26 @@ class WalletDevicesTest {
     }
 
     @Test
+    void moneyIsSetAsideForAPhone() {
+        String at = AT + "/phone-12345678/offline";
+        core.on("POST " + at, 202, "{\"status\":\"PENDING\"}");
+        assertEquals(202, bank.setAside("cust-a", "k", "phone-12345678", new BankResource.SetAside(5_000L)).getStatus());
+        assertEquals(List.of("POST " + at + " {\"amount_minor\":5000}"), core.calls);
+        core.on("POST " + at, 409, "{\"detail\":\"the account doesn't hold that much\"}");
+        var r = bank.setAside("cust-a", "k", "phone-12345678", new BankResource.SetAside(5_000L));
+        assertEquals(409, r.getStatus());
+        assertTrue(r.getEntity().toString().contains("doesn't hold that much"), r.getEntity().toString());
+        core.on("POST " + at, 422, "{}");
+        assertEquals(400, bank.setAside("cust-a", "k", "phone-12345678", new BankResource.SetAside(5_000L)).getStatus());
+        core.calls.clear();
+        assertEquals(400, bank.setAside("cust-a", null, "phone-12345678", new BankResource.SetAside(5_000L)).getStatus());
+        assertEquals(400, bank.setAside("cust-a", "k", "phone-12345678", new BankResource.SetAside(0L)).getStatus());
+        assertEquals(404, bank.setAside("cust-a", "k", "../x", new BankResource.SetAside(1L)).getStatus());
+        assertEquals(401, bank.setAside(null, "k", "phone-12345678", new BankResource.SetAside(1L)).getStatus());
+        assertTrue(core.calls.isEmpty(), core.calls.toString());
+    }
+
+    @Test
     void coresRefusalsAreTheCustomers() {
         for (int[] s : new int[][] {{400, 400}, {409, 409}, {500, 503}, {503, 503}}) {
             core.on("POST " + AT, s[0], "{}");

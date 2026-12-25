@@ -59,7 +59,8 @@ public class PaymentService {
         }
 
         PaymentEvent decided = PaymentDecider.decide(cmd, ctx);
-        Dispatcher.Mode mode = cmd.targetBank() != null || flags.useTemporalSaga(cmd.channel())
+        // a phone's payment is between two accounts of this bank and its money is set aside: one transfer, nothing to undo
+        Dispatcher.Mode mode = cmd.fundedFrom() == null && (cmd.targetBank() != null || flags.useTemporalSaga(cmd.channel()))
                 ? Dispatcher.Mode.SAGA : Dispatcher.Mode.DIRECT;
 
         Accepted accepted;
@@ -80,7 +81,7 @@ public class PaymentService {
         }
 
         Dispatcher.Job job = new Dispatcher.Job(decided.paymentId(), cmd.idempotencyKey(), cmd.debitAccountId(),
-                cmd.creditAccountId(), cmd.amount().amountMinor(), cmd.amount().currency(), cmd.targetBank(), mode, traceId);
+                cmd.creditAccountId(), cmd.amount().amountMinor(), cmd.amount().currency(), cmd.targetBank(), mode, traceId, cmd.fundedFrom());
         if (!async.submit(job)) dispatcher.dispatch(job);   // off the request path; inline only when the queue is full
         metrics.counter("difme_payments_total", "outcome", "accepted", "channel", cmd.channel()).increment();
         return new Outcome(decided.paymentId(), decided.paymentId().toString(), "ACCEPTED");
@@ -91,7 +92,7 @@ public class PaymentService {
         Optional<UUID> duplicate = idempotency.claim(cmd.idempotencyKey(), decided.paymentId(), nowMs);
         if (duplicate.isPresent()) return new Accepted(decided, duplicate.get());
         if (cmd.edge() != null) repository.edgeScored(decided, cmd.edge(), traceId);
-        repository.record(decided, traceId, decided instanceof PaymentEvent.PaymentInitiated ? mode.name() : null);
+        repository.record(decided, traceId, decided instanceof PaymentEvent.PaymentInitiated ? mode.name() : null, cmd.fundedFrom());
         return new Accepted(decided, null);
     }
 

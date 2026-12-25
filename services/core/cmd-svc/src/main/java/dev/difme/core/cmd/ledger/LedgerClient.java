@@ -1,11 +1,17 @@
 package dev.difme.core.cmd.ledger;
 
+import com.tigerbeetle.AccountBatch;
+import com.tigerbeetle.AccountFlags;
 import com.tigerbeetle.Client;
+import com.tigerbeetle.CreateAccountResult;
+import com.tigerbeetle.CreateAccountResultBatch;
 import com.tigerbeetle.CreateTransferResult;
 import com.tigerbeetle.CreateTransferResultBatch;
+import com.tigerbeetle.IdBatch;
 import com.tigerbeetle.TransferBatch;
 import com.tigerbeetle.TransferFlags;
 import com.tigerbeetle.UInt128;
+import dev.difme.core.cmd.device.OfflineReserve;
 import dev.difme.core.consistency.Consistency;
 import dev.difme.core.consistency.ConsistencyProfile;
 import io.quarkus.runtime.ShutdownEvent;
@@ -13,14 +19,17 @@ import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Observes;
 import java.util.UUID;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
+import org.eclipse.microprofile.faulttolerance.Timeout;
 
 /**
  * TigerBeetle double-entry ledger (PDF §8, STRICT). Transfer ids are derived from payment id + step, so a Temporal
  * retry re-submits the same id and TigerBeetle answers "exists" — idempotent by construction (TLA+ Ledger.tla).
  */
 @ApplicationScoped
-public class LedgerClient {
+public class LedgerClient implements OfflineReserve.Ledger {
     public static final int CODE_PAYMENT = 1;
+    /** A customer's own money, set aside for one of their phones. */
+    private static final int ACCOUNT_CODE_OFFLINE = 11;
 
     private final Client client;
     private final int ledger;
@@ -50,6 +59,39 @@ public class LedgerClient {
     @ConsistencyProfile(Consistency.STRICT)
     public String direct(UUID transferId, UUID debit, UUID credit, long amountMinor) {
         return submit(transferId, debit, credit, amountMinor, TransferFlags.NONE, null);
+    }
+
+    @Override
+    @Timeout(2000)
+    @ConsistencyProfile(Consistency.STRICT)
+    public void move(UUID transferId, UUID debit, UUID credit, long amountMinor) {
+        direct(transferId, debit, credit, amountMinor);
+    }
+
+    @Override
+    @Timeout(2000)
+    @ConsistencyProfile(Consistency.STRICT)
+    public void openReserve(UUID account) {
+        AccountBatch batch = new AccountBatch(1);
+        batch.add();
+        batch.setId(bytes(account));
+        batch.setLedger(ledger);
+        batch.setCode(ACCOUNT_CODE_OFFLINE);
+        batch.setFlags(AccountFlags.DEBITS_MUST_NOT_EXCEED_CREDITS);
+        CreateAccountResultBatch errors = client.createAccounts(batch);
+        while (errors.next()) {
+            if (errors.getResult() != CreateAccountResult.Exists) throw new IllegalStateException("ledger rejected account: " + errors.getResult().name());
+        }
+    }
+
+    @Override
+    @Timeout(2000)
+    @ConsistencyProfile(Consistency.STRICT)
+    public long available(UUID account) {
+        IdBatch ids = new IdBatch(1);
+        ids.add(bytes(account));
+        AccountBatch a = client.lookupAccounts(ids);
+        return a.next() ? a.getCreditsPosted().subtract(a.getDebitsPosted()).subtract(a.getDebitsPending()).longValueExact() : 0;
     }
 
     private String submit(UUID id, UUID debit, UUID credit, long amount, int flags, UUID pendingId) {

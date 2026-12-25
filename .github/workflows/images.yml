@@ -71,7 +71,7 @@ jobs:
         include:
           - { arch: amd64, runner: ubuntu-24.04 }
           - { arch: arm64, runner: ubuntu-24.04-arm }
-          # Native: light I/O-bound services (rehydration-svc: KEDA keeps 2 replicas; gRPC + Kafka + Redis are native-clean).
+          # Native: light I/O-bound services (rehydration-svc: KEDA keeps 2 replicas; gRPC + JDBC are native-clean).
           # JVM: process-gateway (Temporal SDK shaded Netty is not native-image clean), exchange-svc (Agrona off-heap rings).
           - { module: rehydration-svc,    native: true }
           - { module: consistency-router, native: true }

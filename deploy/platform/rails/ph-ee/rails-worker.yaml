@@ -92,6 +92,7 @@ spec:
         - operation: { methods: ["POST"], paths: ["/bank/v1/payees", "/bank/v1/transfers"] }
         - operation: { methods: ["GET", "POST"], paths: ["/bank/v1/wallet/devices"] }
         - operation: { methods: ["DELETE"], paths: ["/bank/v1/wallet/devices/{*}"] }
+        - operation: { methods: ["POST"], paths: ["/bank/v1/wallet/devices/{*}/offline"] }
         - operation: { methods: ["GET"], paths: ["/bank/v1/delegation/templates", "/bank/v1/delegation/limits", "/bank/v1/delegation/tasks/*"] }
         - operation: { methods: ["POST"], paths: ["/bank/v1/delegation/keys", "/bank/v1/delegation/intents", "/bank/v1/delegation/tasks",
                                                   "/bank/v1/delegation/tasks/{*}/award", "/bank/v1/delegation/tasks/{*}/fund", "/bank/v1/delegation/tasks/{*}/refund",

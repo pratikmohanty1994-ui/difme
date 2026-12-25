@@ -7,12 +7,12 @@ kind: ConfigMap
 metadata: { name: difme-services }
 data:
   services.yaml: |
-    - { name: quarkus-cmd-svc,     port: 8080, image: difme-cmd-svc,            team: payments,   metric: payment-processing, cpu: 100m, mem: 448Mi, rollout: true, db: difme }   # Argo Rollout (canary-gates) owns replicas
+    - { name: quarkus-cmd-svc,     port: 8080, image: difme-cmd-svc,            team: payments,   metric: payment-processing, cpu: 100m, mem: 448Mi, rollout: true, db: difme, wallets: true }   # Argo Rollout (canary-gates) owns replicas
     - { name: quarkus-qry-svc,     port: 8081, image: difme-qry-svc,            team: payments,   metric: account-query,      cpu: 50m,  mem: 256Mi, db: difme_reader }
     - { name: saga-orchestrator,   port: 8082, image: difme-saga-orchestrator,  team: payments,   metric: settlement-saga,    cpu: 50m,  mem: 320Mi, loans: true }   # loan origination workflows (ADR-025)
     - { name: consistency-router,  port: 8083, image: difme-consistency-router, team: platform,   metric: payment-processing, cpu: 10m,  mem: 48Mi }
     - { name: rate-limiter,        port: 8084, image: difme-rate-limiter,       team: platform,   metric: rate-limiting,      cpu: 20m,  mem: 64Mi }
-    - { name: rehydration-svc,     port: 8085, image: difme-rehydration-svc,    team: edge,       metric: offline-rehydration, cpu: 50m, mem: 224Mi, group: streaming }
+    - { name: rehydration-svc,     port: 8085, image: difme-rehydration-svc,    team: edge,       metric: offline-rehydration, cpu: 50m, mem: 160Mi, group: streaming, db: difme_reader }
     - { name: projection-svc,      port: 8086, image: difme-projection-svc,     team: payments,   metric: payment-processing, cpu: 20m,  mem: 96Mi,  group: streaming, autoscaled: true, db: difme }    # KEDA (keda-scalers)
     - { name: exchange-svc,        port: 8089, image: difme-exchange-svc,       team: exchange,   metric: exchange-matching,  cpu: 50m,  mem: 352Mi, evidence: true, store: true, db: difme, rails: true, fix: 9878, fixlog: 2Gi, engine: 3, taskevents: true, waypoint: true }   # ADR-020 (DiscountAI and later verticals); ADR-032: Aeron media driver + FIX gateway (+64Mi), FIX message archive (+32Mi); engine: members of the matching cluster (exchange-engine, 3: ADR-018); fixlog: FIX message log volume; taskevents: tasks.events.v1 (ADR-036); waypoint: the task market's caller identities (buyers, providers, the verifier) come from the waypoint's XFCC
     - { name: replay-engine,       port: 8087, image: difme-replay-engine,      team: compliance, metric: audit-replay,       cpu: 20m,  mem: 96Mi,  group: streaming, db: difme_reader }

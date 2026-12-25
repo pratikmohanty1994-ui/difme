@@ -121,7 +121,7 @@ paths:
       summary: The phones that may pay from the customer's wallet account
       parameters: [{ $ref: "#/components/parameters/Account" }]
       responses:
-        "200": { description: Phones, content: { application/json: { schema: { type: object, required: [devices, removed], properties: { devices: { type: array, items: { type: object, required: [device_id, registered_at], properties: { device_id: { type: string }, registered_at: { type: string, format: date-time } } } }, removed: { type: array, description: Phones removed in the last 90 days, items: { type: object, required: [device_id, registered_at, removed_at], properties: { device_id: { type: string }, registered_at: { type: string, format: date-time }, removed_at: { type: string, format: date-time } } } } } } } } }
+        "200": { description: Phones, content: { application/json: { schema: { type: object, required: [devices, removed], properties: { devices: { type: array, items: { type: object, required: [device_id, registered_at, offline_minor], properties: { device_id: { type: string }, registered_at: { type: string, format: date-time }, offline_minor: { type: integer, minimum: 0, description: Set aside for what this phone pays offline } } } }, removed: { type: array, description: Phones removed in the last 90 days, items: { type: object, required: [device_id, registered_at, removed_at, offline_minor], properties: { device_id: { type: string }, registered_at: { type: string, format: date-time }, removed_at: { type: string, format: date-time }, offline_minor: { type: integer, minimum: 0, description: Still set aside for payments it signed before }, released_at: { type: [string, "null"], format: date-time, description: When that goes back to the account } } } } } } } } }
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
@@ -148,6 +148,22 @@ paths:
         "204": { description: Removed }
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /bank/v1/wallet/devices/{id}/offline:
+    post:
+      tags: [payments]
+      operationId: setAsideForOffline
+      summary: Set money of the wallet account aside for what this phone pays offline
+      description: The phone may spend it after its next sync. Capped per phone and per account. The phone gives back what it doesn't need itself.
+      parameters: [{ $ref: "#/components/parameters/Account" }, { $ref: "#/components/parameters/IdempotencyKey" }, { name: id, in: path, required: true, schema: { type: string } }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [amount_minor], properties: { amount_minor: { type: integer, minimum: 1 } } } } } }
+      responses:
+        "201": { description: Set aside, content: { application/json: { schema: { type: object, required: [status], properties: { status: { type: string, enum: [DONE, PENDING] } } } } } }
+        "202": { description: Taken; the ledger is not reachable and it is done as soon as it is, content: { application/json: { schema: { type: object, required: [status], properties: { status: { type: string, enum: [DONE, PENDING] } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /bank/v1/delegation/limits:
     get:

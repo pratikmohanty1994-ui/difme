@@ -28,10 +28,10 @@ public class Dispatcher {
 
     /** Everything needed to (re)dispatch a payment, read from the committed row. */
     public record Job(UUID paymentId, UUID idempotencyKey, UUID debit, UUID credit, long amountMinor, String currency,
-                      String targetBank, Mode mode, String traceId) {
+                      String targetBank, Mode mode, String traceId, UUID fundedFrom) {
         static Job of(PaymentEntity p, String traceId) {
             return new Job(p.paymentId, p.idempotencyKey, p.debitAccountId, p.creditAccountId, p.amountMinor,
-                    p.currency, p.targetBank, Mode.valueOf(p.dispatch), traceId);
+                    p.currency, p.targetBank, Mode.valueOf(p.dispatch), traceId, p.sourceAccountId);
         }
     }
 
@@ -52,7 +52,7 @@ public class Dispatcher {
                 marker.mark(job.paymentId());   // batched; a lost mark only means an idempotent re-dispatch
             } else {
                 try {
-                    String tb = calls.directTransfer(job.paymentId(), job.debit(), job.credit(), job.amountMinor());
+                    String tb = calls.directTransfer(job.paymentId(), job.fundedFrom() == null ? job.debit() : job.fundedFrom(), job.credit(), job.amountMinor());
                     record(new PaymentEvent.PaymentCompleted(eventId(job, "done"), job.paymentId(), now(),
                             job.paymentId().toString(), tb, job.idempotencyKey(), job.debit(), job.credit()), job.traceId());
                     payments.ended(job.paymentId(), PaymentMetrics.End.COMPLETED, job.targetBank(), now());

@@ -58,7 +58,17 @@ pub enum Error {
     #[error("storage: {0}")]
     Io(#[from] std::io::Error),
     #[error("crdt: {0}")]
-    Crdt(#[from] automerge::AutomergeError),
+    Crdt(String),
+}
+
+impl From<difme_wallet::Error> for Error {
+    fn from(e: difme_wallet::Error) -> Self {
+        match e {
+            difme_wallet::Error::Wallet(why) => Error::Wallet(why),
+            difme_wallet::Error::InsufficientRights { needed, held } => Error::InsufficientRights { needed, held },
+            difme_wallet::Error::Crdt(e) => Error::Crdt(e.to_string()),
+        }
+    }
 }
 
 /// How the app opens the core.
@@ -70,8 +80,8 @@ pub struct EdgeConfig {
     /// Where the sealed wallet and key store live; `None` keeps everything in memory.
     pub data_dir: Option<PathBuf>,
     pub hub: Option<HubEndpoint>,
-    /// On first start, provision the wallet from a simulated hub replica (balance and an escrow grant). Stands in for
-    /// a server that holds the hub's side of the document, which does not exist yet (ADR-016).
+    /// On first start, before the phone is linked to an account: a demonstration wallet with a made-up balance and rights.
+    /// A linked phone gets both from the bank (ADR-016).
     pub simulated_provisioning: bool,
 }
 
@@ -98,6 +108,8 @@ pub const DEMO_GRANT: i64 = 200_000;
 #[serde(rename_all = "camelCase")]
 pub struct WalletStatus {
     pub wallet_id: String,
+    /// The wallet is an account's at the bank, not the demonstration one.
+    pub linked: bool,
     pub device_id: String,
     pub currency: String,
     pub ledger_balance: i64,
@@ -258,8 +270,8 @@ impl EdgeCore {
         let read = |name: &str| cfg.data_dir.as_ref().map(|d| d.join(name)).filter(|p| p.exists()).map(std::fs::read).transpose();
         let tee = key_store(cfg.data_dir.as_deref(), &device_name(&cfg)?, hardware::chip)?;
         let wallet = match read(WALLET_FILE)? {
-            Some(blob) => Wallet::open_sealed(&blob, tee.device_id())?,
-            None => Self::provision(&cfg, &cfg.wallet_id, tee.device_id())?,
+            Some(blob) => wallet::open_sealed(&blob, tee.device_id())?,
+            None => Self::demonstration(&cfg, tee.device_id())?,
         };
         let credentials = vc::store::Store::load(tee.as_ref(), cfg.data_dir.as_deref())?;
         // unreadable: read again from the start, which changes nothing that was already taken in
@@ -278,12 +290,16 @@ impl EdgeCore {
             hce: hce::HceSession::default(),
             cfg,
         };
+        let account = core.wallet.wallet_id();
+        if core.linked() && !core.wallet.is_reserved() && core.wallet.pending(core.tee.device_id()).is_empty() {
+            core.start_wallet(&account)?;   // from before the bank kept a replica: its balance and rights were made up
+        }
         core.persist()?;
         Ok(core)
     }
 
-    fn provision(cfg: &EdgeConfig, wallet_id: &str, device: &str) -> Result<Wallet, Error> {
-        let genesis = Wallet::genesis(wallet_id, &cfg.currency, DEMO_LIMIT);
+    fn demonstration(cfg: &EdgeConfig, device: &str) -> Result<Wallet, Error> {
+        let genesis = Wallet::genesis(&cfg.wallet_id, &cfg.currency, DEMO_LIMIT);
         let mut wallet = Wallet::open(&genesis, device)?;
         if cfg.simulated_provisioning {
             let mut hub = Wallet::open(&genesis, wallet::HUB)?;
@@ -294,8 +310,25 @@ impl EdgeCore {
         Ok(wallet)
     }
 
+    fn linked(&self) -> bool {
+        uuid::Uuid::parse_str(&self.wallet.wallet_id()).is_ok()
+    }
+
+    /// Sets this wallet aside and starts the account's: empty until the bank has answered.
+    fn start_wallet(&mut self, account: &str) -> Result<(), Error> {
+        let wallet = Wallet::open(&Wallet::genesis_reserved(account, &self.cfg.currency), self.tee.device_id())?;
+        if let Some(dir) = &self.cfg.data_dir {
+            std::fs::rename(dir.join(WALLET_FILE), dir.join(format!("{WALLET_FILE}.{}", self.wallet.wallet_id())))?;
+        }
+        self.wallet = wallet;
+        self.progress = Progress::default();
+        self.armed_intent = None;
+        self.last_sync = None;
+        self.persist()
+    }
+
     fn persist(&mut self) -> Result<(), Error> {
-        Self::store(self.cfg.data_dir.as_deref(), WALLET_FILE, &self.wallet.save_sealed())
+        Self::store(self.cfg.data_dir.as_deref(), WALLET_FILE, &wallet::seal(&mut self.wallet))
     }
 
     fn store(dir: Option<&Path>, name: &str, body: &[u8]) -> Result<(), Error> {
@@ -324,6 +357,7 @@ impl EdgeCore {
         payments.reverse();
         WalletStatus {
             wallet_id: self.wallet.wallet_id(),
+            linked: self.linked(),
             device_id: me.to_string(),
             currency: self.wallet.currency(),
             ledger_balance: self.wallet.ledger_balance(),
@@ -338,9 +372,16 @@ impl EdgeCore {
         }
     }
 
-    /// What the bank registers for this phone: its name and its public key (SEC1, hex).
-    pub fn registration(&self) -> (String, String) {
-        (self.tee.device_id().to_string(), integrity::hex(&self.tee.public_key_sec1()))
+    /// What the bank registers for this phone: its name and its public key (SEC1, hex). It pays nothing offline from here
+    /// to its next sync.
+    pub fn registration(&mut self) -> Result<(String, String), Error> {
+        self.not_current()?;
+        Ok((self.tee.device_id().to_string(), integrity::hex(&self.tee.public_key_sec1())))
+    }
+
+    fn not_current(&mut self) -> Result<(), Error> {
+        self.progress.current = false;
+        Self::store(self.cfg.data_dir.as_deref(), PROGRESS_FILE, &integrity::seal(&serde_json::to_vec(&self.progress).expect("progress to JSON")))
     }
 
     /// Opens the wallet of the account the bank registered this phone for. The one before it is set aside, unless it is
@@ -351,16 +392,19 @@ impl EdgeCore {
         if before == account {
             return Ok(());
         }
-        if uuid::Uuid::parse_str(&before).is_ok() && !self.wallet.pending(self.tee.device_id()).is_empty() {
+        if self.linked() && !self.wallet.pending(self.tee.device_id()).is_empty() {
             return Err(Error::Wallet("payments from the account before still wait: sync them first".into()));
         }
-        let wallet = Self::provision(&self.cfg, &account, self.tee.device_id())?;
-        if let Some(dir) = &self.cfg.data_dir {
-            std::fs::rename(dir.join(WALLET_FILE), dir.join(format!("{WALLET_FILE}.{before}")))?;
+        self.start_wallet(&account)
+    }
+
+    /// Gives up rights to spend offline. They are gone from this wallet at once; the bank puts the money behind them back
+    /// into the account when it hears of it, at the next sync.
+    pub fn give_back(&mut self, amount_minor: i64) -> Result<(), Error> {
+        if !self.linked() {
+            return Err(Error::Wallet("this phone is not linked to an account".into()));
         }
-        self.wallet = wallet;
-        self.armed_intent = None;
-        self.last_sync = None;
+        self.wallet.grant(wallet::HUB, amount_minor)?;
         self.persist()
     }
 
@@ -371,6 +415,9 @@ impl EdgeCore {
         let payee = payee.trim();
         if payee.is_empty() {
             return Err(Error::Wallet("payee is required".into()));
+        }
+        if self.linked() && !self.progress.current {
+            return Err(Error::Wallet("sync with the bank first: this phone has not heard what it may spend since it was linked".into()));
         }
         let input = RuleInput {
             amount_minor,
@@ -389,22 +436,26 @@ impl EdgeCore {
         self.wallet.payment(&intent.id).ok_or_else(|| Error::Wallet("payment vanished".into()))
     }
 
-    /// Submits pending payments to the hub, then takes in what the account missed (a linked phone only).
+    /// Submits pending payments to the hub. A linked phone also exchanges its wallet with the bank's replica: before, so
+    /// that the bank knows of every payment before its money moves, and after, to hear what became of them.
     pub async fn sync(&mut self) -> Result<SyncReport, Error> {
         let hub = self.cfg.hub.clone().ok_or_else(|| Error::Sync("no hub configured (set DIFME_HUB_ADDR and DIFME_HUB_CERT)".into()));
         let report = match hub {
             Ok(hub) => match sync::HubClient::connect(&hub).await {
                 Ok(client) => {
-                    let mut r = sync::sync_pending(&mut self.wallet, self.tee.as_ref(), &self.rules, self.fraud.as_ref(), &client).await;
-                    if uuid::Uuid::parse_str(&self.wallet.wallet_id()).is_ok() {
-                        let dir = self.cfg.data_dir.clone();
-                        let keep = |w: &mut Wallet, p: &Progress| {
-                            Self::store(dir.as_deref(), WALLET_FILE, &w.save_sealed())?;
-                            Self::store(dir.as_deref(), PROGRESS_FILE, &integrity::seal(&serde_json::to_vec(p).expect("progress to JSON")))
-                        };
-                        let caught = sync::catch_up(&mut self.wallet, self.tee.as_ref(), &mut self.progress, &client, &mut r, keep).await;
-                        r.catch_up_error = caught.err().map(|e| e.to_string());
+                    let mut heard = SyncReport::default();
+                    let mut caught = Ok(());
+                    let linked = self.linked();
+                    if linked {
+                        caught = self.catch_up(&client, &mut heard).await;
                     }
+                    // also when that failed: a phone that was removed may still deliver what it signed before
+                    let mut r = sync::sync_pending(&mut self.wallet, self.tee.as_ref(), &self.rules, self.fraud.as_ref(), &client).await;
+                    if linked && caught.is_ok() && r.attempted > 0 {
+                        caught = self.catch_up(&client, &mut heard).await;
+                    }
+                    r.refused_later = heard.refused_later;
+                    r.catch_up_error = caught.err().map(|e| e.to_string());
                     client.close().await;
                     r
                 }
@@ -415,6 +466,19 @@ impl EdgeCore {
         self.persist()?;
         self.last_sync = Some(report.clone());
         Ok(report)
+    }
+
+    async fn catch_up(&mut self, client: &sync::HubClient, report: &mut SyncReport) -> Result<(), Error> {
+        let dir = self.cfg.data_dir.clone();
+        let keep = |w: &mut Wallet, p: &Progress| {
+            Self::store(dir.as_deref(), WALLET_FILE, &wallet::seal(w))?;
+            Self::store(dir.as_deref(), PROGRESS_FILE, &integrity::seal(&serde_json::to_vec(p).expect("progress to JSON")))
+        };
+        let caught = sync::catch_up(&mut self.wallet, self.tee.as_ref(), &mut self.progress, client, report, keep).await;
+        if matches!(caught, Err(Error::DeviceUnknown)) {
+            self.not_current()?; // removed: what it would sign now is refused
+        }
+        caught
     }
 
     /// Produces fresh evidence and checks it locally.

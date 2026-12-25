@@ -13,6 +13,7 @@ public sealed interface PaymentEvent {
     UUID eventId();
     UUID paymentId();
     Instant occurredAt();
+    UUID idempotencyKey();
 
     record PaymentInitiated(UUID eventId, UUID paymentId, Instant occurredAt, UUID idempotencyKey,
                             UUID debitAccountId, UUID creditAccountId, Money amount, String channel,

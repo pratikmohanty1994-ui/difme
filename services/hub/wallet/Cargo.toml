@@ -1,0 +1,13 @@
+[package]
+name = "difme-wallet"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "The offline wallet document (ADR-016, specs/tla/CrdtMerge.tla and OfflineReserve.tla), used by the phone (edge/core) and by the bank's replica of it (wallet-replica)."
+
+[dependencies]
+automerge = "0.12"
+blake3 = "1"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"

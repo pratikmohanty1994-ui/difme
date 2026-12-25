@@ -1,6 +1,7 @@
 package dev.difme.core.cmd.api;
 
 import dev.difme.core.cmd.app.PaymentService;
+import dev.difme.core.cmd.device.OfflineReserve;
 import dev.difme.core.cmd.device.PaymentDevices;
 import dev.difme.core.cmd.domain.SubmitPayment;
 import dev.difme.core.common.Money;
@@ -15,7 +16,7 @@ import io.smallrye.mutiny.Uni;
 import jakarta.inject.Inject;
 import java.util.UUID;
 
-/** gRPC bridge target for the Quinn hub (PDF §5.2 / §7.1 step 2). */
+/** gRPC bridge target for the Quinn hub (PDF §5.2 / §7.1 step 2). What a phone pays comes out of its reserve (ADR-016). */
 @GrpcService
 public class PaymentGrpcService implements PaymentCommandService {
     @Inject PaymentService service;
@@ -57,6 +58,7 @@ public class PaymentGrpcService implements PaymentCommandService {
         return new SubmitPayment(UUID.fromString(r.getIdempotencyKey()), UUID.fromString(r.getDebitAccountId()),
                 UUID.fromString(r.getCreditAccountId()), new Money(r.getAmount().getAmountMinor(), r.getAmount().getCurrency()),
                 r.getChannel().name().replace("CHANNEL_", ""), edge(r),
-                r.getTargetBank().isEmpty() ? null : r.getTargetBank());
+                r.getTargetBank().isEmpty() ? null : r.getTargetBank(),
+                OfflineReserve.of(UUID.fromString(r.getDebitAccountId()), r.getDeviceId()));
     }
 }
