@@ -19,6 +19,8 @@ export interface Device {
   present(link: string): Promise<string[]>;
   /** Opens the agent PSP's consent page (card entry and passkey) in the system browser; "sample:" links are no-ops. */
   open(url: string): Promise<void>;
+  /** Opens the bank's question in the bank's own app, through the open-finance gateway's page. */
+  openBank(url: string): Promise<void>;
   /** Opens a store's page in the shopper's own browser, where they are signed in and the store counts the visit. */
   openStore(url: string): Promise<void>;
 }
@@ -52,6 +54,7 @@ export function teeDevice(call: typeof invoke = invoke): Device {
       return v.queries.flatMap((q) => q.claims);
     },
     open: (url) => ask("offermate_open", { url }),
+    openBank: (url) => call<void>("offermate_open", { url }).catch(() => { throw new ApiError(0, "Your bank's app couldn't be opened."); }),
     openStore: (url) => call<void>("open_store", { url }).catch(() => { throw new ApiError(0, "The store's page couldn't be opened."); }),
   };
 }
@@ -66,6 +69,7 @@ export function simulatedDevice(): Device {
     confirm: async (action, subject) => ({ action, subject, eventJws: "sample", deviceEat: "sample", simulated: true }),
     present: async () => ["AgeAbove18", "MaskedUID"],
     open: async () => undefined,
+    openBank: async () => undefined,
     openStore: async () => undefined,
   };
 }
@@ -81,6 +85,12 @@ export function noDevice(): Device {
     async open(url) {
       const u = new URL(url, window.location.href);
       if (u.origin !== window.location.origin || !u.pathname.startsWith("/consent/")) throw new ApiError(0, "That link can't be opened here.");
+      window.open(u.href, "_blank", "noopener,noreferrer");
+    },
+    // the bank confirms in its own app, so a browser may ask too: only the gateway beside this site (offermate. → openfinance.)
+    async openBank(url) {
+      const u = new URL(url), gateway = window.location.hostname.replace(/^offermate\./, "openfinance.");
+      if (u.protocol !== "https:" || u.host !== gateway || u.pathname !== "/of/oauth/authorize") throw new ApiError(0, "That link can't be opened here.");
       window.open(u.href, "_blank", "noopener,noreferrer");
     },
     async openStore(url) {

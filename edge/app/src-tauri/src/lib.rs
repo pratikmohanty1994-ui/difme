@@ -230,11 +230,13 @@ async fn bank_call(gw: State<'_, Gateway>, session: State<'_, BankSession>, meth
 ///   DIFME_OFFERMATE_API      https://offermate-api.difme.local
 ///   DIFME_OFFERMATE_IDP      https://id.difme.local/realms/offermate
 ///   DIFME_CONSENT_ORIGIN     https://agent-psp.difme.local
+///   DIFME_OPENFINANCE_ORIGIN https://openfinance.difme.local
 ///   DIFME_OFFERMATE_CA_PEM   trust only this CA (PEM; public), e.g. a development cluster's own CA
 struct OfferMate {
     api: reqwest::Url,
     idp: reqwest::Url,
     consent: reqwest::Url,
+    bank: reqwest::Url,
     client: reqwest::Client,
     session: Session,
 }
@@ -280,9 +282,10 @@ impl OfferMate {
         let api = gateway_url(&setting("DIFME_OFFERMATE_API", option_env!("DIFME_OFFERMATE_API"), "https://offermate-api.difme.local"))
             .map_err(|_| "DIFME_OFFERMATE_API must be https (http only to localhost)".to_string())?;
         let idp = idp_url_from("DIFME_OFFERMATE_IDP", Some(setting("DIFME_OFFERMATE_IDP", option_env!("DIFME_OFFERMATE_IDP"), "https://id.difme.local/realms/offermate/")), "")?;
-        let consent = consent_origin(&setting("DIFME_CONSENT_ORIGIN", option_env!("DIFME_CONSENT_ORIGIN"), "https://agent-psp.difme.local"))?;
+        let consent = page_origin("DIFME_CONSENT_ORIGIN", &setting("DIFME_CONSENT_ORIGIN", option_env!("DIFME_CONSENT_ORIGIN"), "https://agent-psp.difme.local"))?;
+        let bank = page_origin("DIFME_OPENFINANCE_ORIGIN", &setting("DIFME_OPENFINANCE_ORIGIN", option_env!("DIFME_OPENFINANCE_ORIGIN"), "https://openfinance.difme.local"))?;
         let client = offermate_client(&setting("DIFME_OFFERMATE_CA_PEM", option_env!("DIFME_OFFERMATE_CA_PEM"), ""))?;
-        Ok(OfferMate { api, idp, consent, client, session: Session::default() })
+        Ok(OfferMate { api, idp, consent, bank, client, session: Session::default() })
     }
 }
 
@@ -291,25 +294,28 @@ fn offermate_path(path: &str) -> Result<&str, String> {
     if clean_path(path) && path.starts_with("/v1/offermate/") { Ok(path) } else { Err(format!("not an OfferMate API path: {path}")) }
 }
 
-/// The agent PSP's public origin: the edge publishes only its /consent/ pages there (HTTPRoute agent-psp-consent). Its
-/// own origin, not the app's API host, because the PSP serves every agent and wallet; the passkey's relying party is
-/// difme.local, so any difme.local origin can use it.
-fn consent_origin(raw: &str) -> Result<reqwest::Url, String> {
-    let u = reqwest::Url::parse(raw.trim()).map_err(|e| format!("DIFME_CONSENT_ORIGIN: {e}"))?;
-    if u.scheme() == "https" { Ok(u) } else { Err("DIFME_CONSENT_ORIGIN must be https".into()) }
+/// The two public origins with pages the shopper approves on. The agent PSP's: the edge publishes only its /consent/ pages
+/// there (HTTPRoute agent-psp-consent); its own origin, not the app's API host, because the PSP serves every agent and
+/// wallet; the passkey's relying party is difme.local, so any difme.local origin can use it. And the open-finance gateway's,
+/// whose authorization page hands over to the bank's own app (ADR-040, ADR-043).
+fn page_origin(name: &str, raw: &str) -> Result<reqwest::Url, String> {
+    let u = reqwest::Url::parse(raw.trim()).map_err(|e| format!("{name}: {e}"))?;
+    if u.scheme() == "https" { Ok(u) } else { Err(format!("{name} must be https")) }
 }
 
 /// The only pages the OfferMate window may open in the system browser: the agent PSP's consent pages (card entry and
-/// passkey happen there, never in the app), on the PSP's https origin.
-fn consent_url(base: &reqwest::Url, url: &str) -> Result<reqwest::Url, String> {
+/// passkey happen there, never in the app), on the PSP's https origin, and the gateway's one authorization page.
+fn approval_url(consent: &reqwest::Url, bank: &reqwest::Url, url: &str) -> Result<reqwest::Url, String> {
     let u = reqwest::Url::parse(url).map_err(|_| "not a link".to_string())?;
-    let same_origin = u.scheme() == "https" && u.origin() == base.origin() && u.username().is_empty() && u.password().is_none();
-    if same_origin && clean_path(u.path()) && u.path().starts_with("/consent/") { Ok(u) } else { Err("not a consent page of this platform".into()) }
+    let on = |base: &reqwest::Url| u.scheme() == "https" && u.origin() == base.origin() && u.username().is_empty() && u.password().is_none();
+    let ok = (on(consent) && clean_path(u.path()) && u.path().starts_with("/consent/")) || (on(bank) && u.path() == "/of/oauth/authorize");
+    if ok { Ok(u) } else { Err("not an approval page of this platform".into()) }
 }
 
 #[tauri::command]
 async fn offermate_open(app: tauri::AppHandle, om: State<'_, OfferMateState>, url: String) -> Result<(), String> {
-    open_browser(&app, consent_url(&om.get()?.consent, &url)?.as_str())
+    let om = om.get()?;
+    open_browser(&app, approval_url(&om.consent, &om.bank, &url)?.as_str())
 }
 
 #[tauri::command]
@@ -913,14 +919,17 @@ mod tests {
     }
 
     #[test]
-    fn only_consent_pages_are_opened() {
-        let base = reqwest::Url::parse("https://agent-psp.difme.local").unwrap();
-        assert!(consent_url(&base, "https://agent-psp.difme.local/consent/mandate/mdt_1").is_ok());
+    fn only_approval_pages_are_opened() {
+        let (consent, bank) = (reqwest::Url::parse("https://agent-psp.difme.local").unwrap(), reqwest::Url::parse("https://openfinance.difme.local").unwrap());
+        for ok in ["https://agent-psp.difme.local/consent/mandate/mdt_1", "https://openfinance.difme.local/of/oauth/authorize?client_id=offermate&request_uri=urn%3Ax"] {
+            assert!(approval_url(&consent, &bank, ok).is_ok(), "{ok}");
+        }
         for bad in ["http://agent-psp.difme.local/consent/m", "https://evil.example/consent/m", "https://agent-psp.difme.local:8443/consent/m",
                     "https://u:p@agent-psp.difme.local/consent/m", "https://agent-psp.difme.local/admin/v1/x", "https://agent-psp.difme.local/consent/../v1/x",
-                    "https://offermate-api.difme.local/consent/mandate/mdt_1",
+                    "https://offermate-api.difme.local/consent/mandate/mdt_1", "https://openfinance.difme.local/consent/mandate/mdt_1",
+                    "https://openfinance.difme.local/of/v1/payments", "https://agent-psp.difme.local/of/oauth/authorize", "http://openfinance.difme.local/of/oauth/authorize",
                     "javascript:alert(1)", "file:///etc/passwd"] {
-            assert!(consent_url(&base, bad).is_err(), "{bad}");
+            assert!(approval_url(&consent, &bank, bad).is_err(), "{bad}");
         }
     }
 
@@ -932,10 +941,11 @@ mod tests {
         assert_eq!(om.idp.as_str(), "https://id.difme.local/realms/offermate/");
         assert_eq!(om.api.as_str(), "https://offermate-api.difme.local/");
         assert_eq!(om.consent.as_str(), "https://agent-psp.difme.local/");
+        assert_eq!(om.bank.as_str(), "https://openfinance.difme.local/");
         assert_eq!(setting("DIFME_TEST_UNSET_SETTING", Some("https://built.example"), "https://default.example"), "https://built.example");
         assert_eq!(setting("DIFME_TEST_UNSET_SETTING", Some(" "), "https://default.example"), "https://default.example");
         assert_eq!(setting("DIFME_TEST_UNSET_SETTING", None, "https://default.example"), "https://default.example");
-        assert!(consent_origin("http://agent-psp.difme.local").is_err());
+        assert!(page_origin("DIFME_CONSENT_ORIGIN", "http://agent-psp.difme.local").is_err());
         assert!(offermate_client("not a certificate").is_err());
         let ca = "-----BEGIN CERTIFICATE-----\nMIIBfDCCASGgAwIBAgIUBHGVVHbcDpHm6t7ElTTjrX8z5pAwCgYIKoZIzj0EAwIw\n-----END CERTIFICATE-----\n";
         assert!(offermate_client(ca).is_err(), "a truncated certificate is refused");

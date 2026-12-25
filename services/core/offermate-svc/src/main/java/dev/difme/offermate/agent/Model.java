@@ -309,4 +309,43 @@ public final class Model {
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record RuleCheck(boolean ok, List<String> problems, RuleOutcome outcome) {}
+
+    // ---- household bills (ADR-043) ---------------------------------------------------------------------------------
+
+    /** {@code available}: bills can be paid here now. {@code simulated}: no real biller or bank is behind it. */
+    public record Billers(boolean available, List<Biller> billers, List<Bill> bills, boolean simulated) {}
+
+    /** {@code accountFormat}: what an account number looks like there. */
+    public record Biller(String id, String name, String category, String accountFormat) {}
+
+    /**
+     * An account with a biller. {@code permission}: NONE, ASKED (the bank's app has the question), ACTIVE (the agent pays
+     * inside {@code limitMinor} a month until {@code validUntilMs}) or ENDED. {@code due}: this month's bill; null when
+     * nothing is due.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Bill(String id, String billerId, String billerName, String category, String account, String permission, Long limitMinor, Long validUntilMs, Due due,
+                       boolean simulated) {}
+
+    /** {@code period}: "2026-12". {@code state}: DUE, WAITING (the bank asks the shopper), PAYING, PAID or REFUSED (the money goes back). */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Due(String period, long amountMinor, String dueOn, String state, String receipt, String reason) {
+        Due is(String state, String receipt, String reason) {
+            return new Due(period, amountMinor, dueOn, state, receipt, reason);
+        }
+
+        Due because(String reason) {
+            return is(state, receipt, reason);
+        }
+    }
+
+    public record BillIn(String billerId, String account) {}
+
+    public record BillLimitIn(long monthlyMaxMinor) {}
+
+    /** The bank app's question, to open before {@code expiresAtMs}. */
+    public record BillApproval(String approvalUrl, long expiresAtMs) {}
+
+    /** What the bank's app sent the shopper back with: {@code code}, or none when they said no. */
+    public record BillReturnIn(String state, String code, String iss) {}
 }

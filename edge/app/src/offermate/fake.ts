@@ -5,7 +5,7 @@
 import {
   ApiError,
   type Address, type Allowance, type AgentStep, type Ask, type Bid, type CardRef, type Catalog, type Coupon, type CustomTable, type Deal, type Evidence,
-  type Mandate, type Notice, type Offer, type Order, type OrderState, type Partner, type Product, type Profile, type Referral, type Route, type Run,
+  type Bill, type Biller, type Mandate, type Notice, type Offer, type Order, type OrderState, type Partner, type Product, type Profile, type Referral, type Route, type Run,
   type Store, type SurfaceProof,
   type PartnerNotice, type PartnerPurchase,
 } from "./model";
@@ -40,6 +40,13 @@ export const OFFERS = (<Offer[]>[
   { id: "o16", store: "instamart", bank: "HDFC Bank", pct: 10, capMinor: r(125), minOrderMinor: r(699) },
   { id: "o17", store: "bigbasket", bank: "ICICI Bank", pct: 10, capMinor: r(150), minOrderMinor: r(999) },
 ]).map((x) => ({ ...x, example: true }));
+
+/** The simulated billers of the commerce engine (services/scheme-sim/internal/billsim). */
+const BILLERS: (Biller & { matches: RegExp })[] = [
+  { id: "sim-electricity", name: "Sample Electricity (simulated)", category: "electricity", accountFormat: "two letters and 8 digits, e.g. EL12345678", matches: /^[A-Z]{2}[0-9]{8}$/ },
+  { id: "sim-water", name: "Sample Water Board (simulated)", category: "water", accountFormat: "W and 7 digits, e.g. W1234567", matches: /^W[0-9]{7}$/ },
+  { id: "sim-broadband", name: "Sample Broadband (simulated)", category: "broadband", accountFormat: "BB- and 6 digits, e.g. BB-123456", matches: /^BB-[0-9]{6}$/ },
+];
 
 export const PRODUCTS = (<Product[]>[
   { id: "p1", name: "Smartphone, 256 GB", category: "Mobiles", store: "flipkart", listMinor: r(69999), kind: "phone", model: "phone-256", rating: 4.4, ratings: 18230 },
@@ -189,6 +196,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
   const approved = new Set<string>();
   const notices: Notice[] = [];
   const kycRequests = new Set<string>();
+  const bills: (Bill & { number: string; asked?: number })[] = [];
   const partner: Omit<Partner, "mandates" | "notice"> & { mandates: PartnerMandate[] } = {
     kyc: { verified: false, claims: [] }, tier: "COLD_START", verifiedDeliveries: 0, mandates: [], activity: [],
   };
@@ -683,6 +691,31 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     return m;
   };
 
+  // ── household bills ──────────────────────────────────────────────────────────────────────────────────────────────
+
+  const billView = ({ number: _, asked: __, ...b }: (typeof bills)[number]): Bill => copy(b);
+  const findBill = (bid: string) => {
+    const b = bills.find((x) => x.id === bid);
+    if (!b) throw new ApiError(404, "We couldn't find that bill.");
+    return b;
+  };
+  /** This month's bill for an account; the same however often it is read. */
+  const readBill = (b: (typeof bills)[number]) => {
+    const period = istDay(now()).slice(0, 7);
+    if (b.due?.period === period) return;
+    const h = [...`${b.number}/${period}`].reduce((x, c) => Math.imul(x ^ c.charCodeAt(0), 0x01000193) >>> 0, 0x811c9dc5);
+    if (b.number.endsWith("00")) delete b.due;
+    else b.due = { period, amountMinor: 100_00 + (h % 500_00), dueOn: `${period}-28`, state: "DUE" };
+  };
+  const payDue = (b: (typeof bills)[number]) => {
+    readBill(b);
+    if (b.permission === "ACTIVE" && b.validUntilMs! <= now()) b.permission = "ENDED";
+    if (b.permission !== "ACTIVE" || b.due?.state !== "DUE") return;
+    if (b.due.amountMinor > b.limitMinor!) { b.due.reason = "Above your monthly limit"; return; }
+    b.due = { period: b.due.period, amountMinor: b.due.amountMinor, dueOn: b.due.dueOn, state: "PAID", receipt: `SIM-${digest(b.number + b.due.period).slice(0, 8).toUpperCase()}` };
+    notify(`Your agent paid your ${b.billerName} bill of ${rupees(b.due.amountMinor)}.`);
+  };
+
   const demo: NonNullable<OfferMateApi["demo"]> = {
     cards: () => CARD_POOL.filter((c) => !cards.some((x) => x.last4 === c.last4)),
     async addCard(last4) {
@@ -695,7 +728,11 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       need();
       if (url === "sample:budget-card" && allowance?.budget) allowance.budget = { ...allowance.budget, cardStatus: "ACTIVE", approvalUrl: null };
       else if (url === "sample:card-mandate") partner.mandates.filter((m) => m.status === "AWAITING_CARD").forEach((m) => { approved.add(`mandate-${m.mandateId}`); m.createdAtMs = now() - STEP_MS; m.nextAwardAtMs = now() + AWARD_MS; });
-      else approved.add(url.replace("sample:order:", ""));
+      else if (url.startsWith("sample:bill:")) {
+        const b = findBill(url.slice(12));
+        if (b.asked) Object.assign(b, { permission: "ACTIVE", limitMinor: b.asked, validUntilMs: now() + 365 * DAY, asked: undefined });
+        payDue(b);
+      } else approved.add(url.replace("sample:order:", ""));
     },
     reset() { opts.storage?.removeItem(STORAGE_KEY); },
   };
@@ -732,6 +769,41 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
         .map((v) => ({ store: v.store, item: v.item, kind: "EARNED" as const, amountMinor: Math.floor(v.listMinor! * 0.03), atMs: v.atMs + 20_000 }));
       return { balanceMinor: entries.reduce((s, e) => s + e.amountMinor, 0), entries };
     },
+
+    async bills() {
+      need();
+      bills.forEach(payDue);
+      return { available: true, billers: BILLERS.map(({ matches: _, ...b }) => b), bills: bills.map(billView), simulated: true };
+    },
+    async addBill(billerId, account) {
+      need();
+      const b = BILLERS.find((x) => x.id === billerId), number = account.trim();
+      if (!b) throw new ApiError(404, "We couldn't find that biller.");
+      if (/\d{12}/.test(number.replaceAll("-", ""))) throw new ApiError(422, "That looks like an identity number. Enter the account number printed on your bill.");
+      if (!b.matches.test(number)) throw new ApiError(422, `${b.name} has no such account. Its numbers look like this: ${b.accountFormat}.`);
+      if (bills.some((x) => x.billerId === b.id && x.number === number)) throw new ApiError(409, "You already added this account.");
+      if (bills.length >= 8) throw new ApiError(409, "You can keep up to 8 accounts. Remove one first.");
+      const kept: (typeof bills)[number] = { id: id("bill"), billerId: b.id, billerName: b.name, category: b.category, account: `•••• ${number.slice(-4)}`, permission: "NONE", simulated: true, number };
+      readBill(kept);
+      bills.push(kept);
+      return billView(kept);
+    },
+    async limitBill(bid, monthlyMaxMinor) {
+      need();
+      const b = findBill(bid);
+      if (!b.due) throw new ApiError(409, "Nothing is due on this account yet. Set the limit when the first bill is in.");
+      if (monthlyMaxMinor < LIMITS.bill.min || monthlyMaxMinor > LIMITS.bill.max) throw new ApiError(422, "Choose a monthly limit from ₹100 to ₹1,00,000.");
+      b.asked = monthlyMaxMinor;
+      return { approvalUrl: `sample:bill:${bid}`, expiresAtMs: now() + 300_000 };
+    },
+    async finishBill() { need(); throw new ApiError(404, "That approval isn't yours or has ended. Set the limit again."); },
+    async payBill(bid) {
+      need();
+      const b = findBill(bid);
+      payDue(b);
+      return billView(b);
+    },
+    async removeBill(bid) { need(); bills.splice(bills.indexOf(findBill(bid)), 1); },
 
     async ask(a) {
       need();
@@ -1124,7 +1196,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
 
   // ── what the demo app remembers between starts ───────────────────────────────────────────────────────────────────
 
-  const lists = { addresses, cards, runs, orders, notices, visits };
+  const lists = { addresses, cards, runs, orders, notices, visits, bills };
   const save = () => {
     const kept = {
       v: 1, seq, auctionSeq, session, profile, allowance, partner, lists,
@@ -1139,7 +1211,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     if (k?.v === 1) {
       ({ seq, auctionSeq, session, profile, allowance } = k);
       Object.assign(partner, k.partner);
-      for (const [name, list] of Object.entries(lists)) (list as unknown[]).push(...k.lists[name]);
+      for (const [name, list] of Object.entries(lists)) (list as unknown[]).push(...(k.lists[name] ?? []));
       k.sets.approved.forEach((x: string) => approved.add(x));
       k.sets.inBudgetOrders.forEach((x: string) => inBudgetOrders.add(x));
       k.auctionsAt.forEach(([a, b]: [string, number]) => auctionsAt.set(a, b));

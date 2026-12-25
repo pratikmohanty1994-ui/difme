@@ -1,9 +1,9 @@
 <script setup lang="ts">
 // Account: profile, the agent's allowance, cards (at the agent PSP), addresses, this device, notifications, sign out.
 import { onMounted, ref } from "vue";
-import { Bell, ChevronRight, CreditCard, Fingerprint, Info, LogOut, MapPin, Plus, ShieldCheck, Trash2 } from "@lucide/vue";
+import { Bell, ChevronRight, ReceiptText, CreditCard, Fingerprint, Info, LogOut, MapPin, Plus, ShieldCheck, Trash2 } from "@lucide/vue";
 import { startCardEnrolment, useAction, useApp } from "../context";
-import type { Address, CardRef } from "../model";
+import type { Address, Billers, CardRef } from "../model";
 import { rupees } from "../money";
 import AddressForm from "../ui/AddressForm.vue";
 import LegalSheet from "./LegalSheet.vue";
@@ -14,10 +14,12 @@ const addresses = ref<Address[] | null>(null);
 const cards = ref<CardRef[] | null>(null);
 const adding = ref(false);
 const legal = ref(false);
+const bills = ref<Billers | null>(null);
 onMounted(async () => {
   const [a, c] = (await run(() => Promise.all([app.api.addresses(), app.api.cards()]))) ?? [null, null];
   addresses.value = a;
   cards.value = c;
+  bills.value = await app.api.bills().catch(() => null);
 });
 
 async function addCard() {
@@ -68,6 +70,12 @@ function added(a: Address) {
         <ShieldCheck :size="20" :class="app.allowance.value?.status === 'ACTIVE' ? 'u-good' : ''" />
         <span class="u-grow"><b>Your budget</b><br /><span class="om-small om-muted">{{
           app.allowance.value?.status === "ACTIVE" ? `${rupees(app.allowance.value.perOrderMaxMinor)} an order, ${rupees(app.allowance.value.monthlyMaxMinor)} a month` : "Not set: your agents can't buy yet" }}</span></span>
+        <ChevronRight :size="18" class="om-muted" />
+      </button>
+      <button v-if="bills && (bills.available || bills.bills.length)" type="button" class="om-strip mt-8" @click="app.openBills()">
+        <ReceiptText :size="20" />
+        <span class="u-grow"><b>Bills</b> <span v-if="bills.simulated" class="om-pill ml-4">Simulated</span><br /><span class="om-small om-muted">{{
+          bills.bills.length ? `${bills.bills.length} account${bills.bills.length > 1 ? "s" : ""}, ${bills.bills.filter((b) => b.permission === "ACTIVE").length} paid by your agents` : "Electricity, water and broadband, paid by your agents" }}</span></span>
         <ChevronRight :size="18" class="om-muted" />
       </button>
     </section>

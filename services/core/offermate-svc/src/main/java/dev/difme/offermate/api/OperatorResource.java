@@ -1,5 +1,6 @@
 package dev.difme.offermate.api;
 
+import dev.difme.offermate.agent.Bills;
 import dev.difme.offermate.agent.Catalogue;
 import dev.difme.offermate.agent.Problem;
 import dev.difme.offermate.agent.Referrals;
@@ -32,6 +33,7 @@ public class OperatorResource {
 
     @Inject Catalogue catalogue;
     @Inject Referrals referrals;
+    @Inject Bills bills;
     @jakarta.ws.rs.core.Context HttpHeaders headers;
 
     @GET
@@ -76,6 +78,16 @@ public class OperatorResource {
             var r = referrals.statement(network, csv == null ? "" : csv);
             LOG.infof("statement of %s loaded by %s: %d recorded, %d not ours, %d to look at", network, who, r.recorded(), r.notOurs(), r.problems().size());
             return r;
+        });
+    }
+
+    /** OfferMate as the open-finance gateway's operator registers it: its id, public key and return address (ADR-043). */
+    @GET
+    @Path("/bank-client")
+    public Response bankClient(@HeaderParam(OPERATOR) String operator) {
+        return Api.read(() -> {
+            operator(operator);
+            return bills.client();
         });
     }
 

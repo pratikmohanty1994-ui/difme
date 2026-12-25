@@ -233,4 +233,48 @@ public final class Ports {
         /** {status: running | placed | declined | challenge | refused | unknown, storeOrderId?}; {@link Refused} 404 when it has no such job (any more). */
         JsonNode outcome(String reference);
     }
+
+    /**
+     * Bills at the commerce engine (ADR-043); its billers are simulated. A tool that refuses throws {@link Refused} with the
+     * engine's {@code error} code and {@code message}.
+     */
+    public interface Billing {
+        /** [{biller_id, name, category, account_format}] */
+        JsonNode billers();
+
+        /** What an account owes this month: {bill_id, period, amount_minor, due_on, state, receipt?, payee}. */
+        JsonNode fetch(String biller, String account);
+
+        /** Pays the bill with a settled payment on the shopper's mandate; repeating it answers what became of the bill. */
+        JsonNode pay(String bill, String mandate, String payment);
+    }
+
+    /** The shopper's bank. They agree to a limit in the bank's own app; inside it the agent pays without asking again. */
+    public interface Bank {
+        /** {@code url}: where the shopper answers. */
+        record Asked(String url, long expiresAtMs) {}
+
+        record Granted(String grantId, String refresh, String access) {}
+
+        /** Whose answers come back with {@code iss}. */
+        String issuer();
+
+        /** How the gateway's operator registers this agent: {client_id, name, jwk, redirect_uris}. */
+        JsonNode client();
+
+        /** Asks for one payment permission (an authorization detail of type payment_initiation). */
+        Asked ask(ObjectNode payment, String state, String verifier);
+
+        Granted redeem(String code, String verifier);
+
+        /** An access token for a permission; {@link Refused} with {@code invalid_grant} once it has ended. */
+        String session(String refresh);
+
+        JsonNode mandates(String access);
+
+        /** {payment_id, state: SETTLED, HELD (the bank asks the shopper) or REFUSED, limit?}; the same key is the same payment. */
+        JsonNode pay(String access, String key, ObjectNode payment);
+
+        void end(String access, String grantId);
+    }
 }

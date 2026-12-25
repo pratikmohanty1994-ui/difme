@@ -19,7 +19,9 @@ Simulated market (profile offermate-sim, ADR-045/046/042; skipped without it): m
   - a shopper opens a tracked link, buys at the store and sees nothing paid until the network confirms it, then a share,
     and none after a return; a repeated report changes nothing, a forged one is refused, and a statement that disagrees is
     pointed out;
-  - the agent's browser buys at each kind of checkout, and stops where the store wants a sign-in or a one-time code.
+  - the agent's browser buys at each kind of checkout, and stops where the store wants a sign-in or a one-time code;
+  - household bills (ADR-043; skipped without profile openfinance): the shopper adds an account, agrees to a monthly limit
+    once as a customer of the bank, and the bill is paid; another shopper can neither see it nor bring the bank's answer.
 Web build (host offermate.difme.local, the edge's OIDC session):
   - without a session the edge starts the code flow at the realm (client offermate-web);
   - after sign-in the session is in HttpOnly, Secure cookies only (no token a script could read), the page carries the
@@ -28,8 +30,10 @@ Exit 1 on a failed check."""
 import base64
 import hashlib
 import html.parser
+import importlib.util
 import http.cookiejar
 import json
+import os
 import re
 import secrets
 import socket
@@ -238,7 +242,7 @@ def forward_clock(seconds):
     return local(CONTROL, "/v1/clock", {"add_s": seconds})[0] == 200
 
 
-def market(b, A):
+def market(b, A, B):
     """The simulated market as the shopper's app sees it, once an operator has loaded its stores."""
     doc = json.loads(local(CONTROL, "/v1/catalogue")[1])
     staff = Staff(open_edge(**{"id.difme.local:443": f"127.0.0.1:{EDGE}", "ops.difme.local:443": f"127.0.0.1:{EDGE}"}), "ops")
@@ -249,6 +253,10 @@ def market(b, A):
             stores(b, A)
             referral(b, A, ops)
             checkouts(doc)
+        if all(kubectl("-n", ns, "get", "deploy", d, "--ignore-not-found", "-o", "name") for ns, d in (("open-finance", "open-finance-gw"), ("commerce", "commerce-engine"))):
+            bills(b, A, B, ops)
+        else:
+            print("  offermate: household bills: skipped (profile openfinance is not deployed)")
     finally:
         staff.delete()
 
@@ -369,6 +377,73 @@ def checkouts(doc):
     check("sim: a one-time code is left to the person, and nothing is bought", (r["status"], r.get("needs")) == ("challenge", "one-time-code"), r)
 
 
+def bills(b, A, B, ops):
+    """One household bill, from the account to the receipt; the customer of the bank is ci/openfinance-check.py's."""
+    spec = importlib.util.spec_from_file_location("openfinance_check", os.path.join(os.path.dirname(os.path.abspath(__file__)), "openfinance-check.py"))
+    of = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(of)
+
+    def call(method, path, body=None, who=A):
+        s, _, r = b.send(method, url(API, "/v1/offermate/bills" + path), body, {**who, **({} if method == "GET" else {"Idempotency-Key": str(uuid.uuid4())})})
+        return s, json.loads(r) if r.strip() else {}
+
+    procs = [forward("rails", "svc/fineract", of.bank.FINERACT, 8080), forward("security", "svc/keycloak", of.bank.KEYCLOAK, 8080),
+             forward("open-finance", "deploy/open-finance-gw", of.GATEWAY, 8096), forward("vc", "svc/vc-mandate-svc", of.SURFACE, 8095)]
+    device = of.vc.Device()
+    try:
+        s, _, r = b.send("GET", url("ops.difme.local", "/v1/operator/offermate/bank-client"), headers=ops)
+        client = json.loads(r) if s == 200 else {}
+        cid = client.pop("client_id", "")
+        s, r = of.bank.call("PUT", f"http://127.0.0.1:{of.GATEWAY}/internal/clients/{cid}", client)
+        if not check("bills: the gateway's operator registers OfferMate, public key only", s == 200 and "d" not in client.get("jwk", {"d": 1}), f"{s} {r}"):
+            return
+        got = wait(lambda: (r := call("GET", ""))[1].get("available") and r[1]) or {}
+        if not check("bills: the billers are shown, as simulated", got.get("simulated") is True and any(x["id"] == "sim-water" for x in got.get("billers", [])), got):
+            return
+        s, _ = call("POST", "", {"billerId": "sim-water", "account": "1234-5678-9012"})
+        check("bills: a number that could be an identity number is refused", s == 422, s)
+        number = f"W{secrets.randbelow(90000) + 10000}11"
+        s, bill = call("POST", "", {"billerId": "sim-water", "account": number})
+        if not check("bills: this month's bill is read, the number masked", s == 201 and (bill.get("due") or {}).get("state") == "DUE" and number not in json.dumps(bill), f"{s} {bill}"):
+            return
+        s, asked = call("POST", f"/{bill['id']}/limit", {"monthlyMaxMinor": 60000})
+        q = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(asked.get("approvalUrl", "")).query))
+        if not check("bills: the limit is asked of the bank", s == 201 and "request_uri" in q, f"{s} {asked}"):
+            return
+        account = f"cust-omcheck-{int(time.time())}"
+        made, why = of.fineract_account(account)
+        token, no = of.bank_sign_in(b.ca, account)
+        if not check("bills: a customer of the bank", made and token and not no, f"{why} {no}") or not of.vc.register_device(device):
+            return
+        customer = of.Customer(of.Http(b), token, device, f"http://127.0.0.1:{of.SURFACE}")
+        s, shown = customer.post("/of/v1/customer/approvals", {"client_id": cid, "request_uri": q["request_uri"]})
+        st = shown.get("statement") or {}
+        s, r = customer.confirm(f"/of/v1/customer/approvals/{st.get('approval_id')}/decision", "grant", st.get("approval_id"), shown.get("digest"))
+        back = dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(r.get("redirect", "")).query))
+        if not check("bills: the customer agrees once, on their device", s == 200 and r.get("redirect", "").startswith(url(WEB, "/bills?")), f"{s} {r}"):
+            return
+        answer = {k: back.get(k) for k in ("state", "code", "iss")}
+        s, r = call("POST", "/return", answer, B)
+        check("bills: another shopper cannot bring the bank's answer (404)", s == 404, f"{s} {r}")
+        s, r = call("POST", "/return", answer)
+        check("bills: the limit stands and the bill is paid inside it", s == 200 and r.get("permission") == "ACTIVE" and (r.get("due") or {}).get("state") == "PAID" and r["due"].get("receipt"), f"{s} {r}")
+        s, r = call("POST", "/return", answer)
+        check("bills: the bank's answer counts once", s == 404, f"{s} {r}")
+        s, r = call("GET", "", who=B)
+        check("bills: another shopper sees nothing of it", s == 200 and r.get("bills") == [], r)
+        s, _ = call("DELETE", f"/{bill['id']}", who=B)
+        check("bills: nor can they remove it (404)", s == 404, s)
+        s, _ = call("DELETE", f"/{bill['id']}")
+        _, held = customer.get("/of/v1/customer/permissions")
+        check("bills: removing the account ends the permission at the bank", s == 204 and not any(p.get("status", p.get("state")) == "ACTIVE" for p in held.get("permissions", [])), f"{s} {held}")
+        log = kubectl("-n", "core-platform", "logs", "deploy/offermate-svc", "--tail=5000")
+        check("bills: the account number is not in offermate-svc's log", bool(log) and number not in log, "no log" if not log else "found")
+    finally:
+        of.vc.unregister_device()
+        for p in procs:
+            p.terminate()
+
+
 def main():
     procs = [forward("security", "svc/keycloak", KEYCLOAK, 8080)]
     esvc = kubectl("-n", "ingress-system", "get", "svc", "-l", "gateway.envoyproxy.io/owning-gateway-name=difme-edge", "-o", "name").split("\n")[0]
@@ -462,7 +537,7 @@ def main():
         check("the address line is not in offermate-svc's log", bool(logs) and line not in logs, "no log" if not logs else "found")
         if kubectl("-n", "core-platform", "get", "configmap", "offermate-sim", "--ignore-not-found", "-o", "name"):
             procs += [forward("sample-market", "deploy/sample-market", CONTROL, 8081), forward("core-platform", "deploy/checkout-browser", BROWSER, 8098)]
-            market(b, A)
+            market(b, A, B)
         else:
             print("  offermate: simulated market: skipped (profile offermate-sim is not deployed)")
         return 1 if fails else 0

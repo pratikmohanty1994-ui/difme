@@ -1,5 +1,7 @@
 package dev.difme.offermate.store;
 
+import dev.difme.offermate.agent.Bills;
+import dev.difme.offermate.jose.Jose;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -1047,6 +1049,128 @@ public final class Store {
                 r.next();
                 return r.getLong(1);
             }
+        }
+    }
+
+    // ---- household bills -------------------------------------------------------------------------------------------
+
+    public record KeptBill(String id, Bills.Kept doc) {}
+
+    public record DueBill(String customer, String id) {}
+
+    public enum Added { ADDED, SAME, FULL }
+
+    /** {@code same}: a digest that is equal for the same account of the same shopper. */
+    public Added addBill(String sub, String id, String same, Bills.Kept doc, int max, long nextAt) {
+        return db.tx(c -> {
+            if (count(c, "SELECT COUNT(*) FROM om_bill WHERE customer = ?", sub) >= max) return Added.FULL;
+            try (PreparedStatement p = c.prepareStatement("INSERT INTO om_bill (id, customer, same, doc, lease_until, next_at) VALUES (?,?,?,?,0,?)")) {
+                p.setString(1, id);
+                p.setString(2, sub);
+                p.setString(3, same);
+                p.setString(4, write(doc));
+                p.setLong(5, nextAt);
+                p.executeUpdate();
+                return Added.ADDED;
+            } catch (SQLException e) {
+                if (!Db.duplicate(e)) throw e;
+                c.rollback();
+                return Added.SAME;
+            }
+        });
+    }
+
+    public List<KeptBill> bills(String sub) {
+        return db.tx(c -> {
+            List<KeptBill> out = new ArrayList<>();
+            try (PreparedStatement p = c.prepareStatement("SELECT id, doc FROM om_bill WHERE customer = ? ORDER BY id")) {
+                p.setString(1, sub);
+                try (ResultSet r = p.executeQuery()) {
+                    while (r.next()) out.add(new KeptBill(r.getString(1), read(r.getString(2))));
+                }
+            }
+            return out;
+        });
+    }
+
+    public Optional<Bills.Kept> bill(String sub, String id) {
+        return bills(sub).stream().filter(b -> b.id().equals(id)).map(KeptBill::doc).findFirst();
+    }
+
+    /** The bill whose limit the bank was asked for under this state. */
+    public Optional<String> billAsked(String sub, String state) {
+        return db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("SELECT id FROM om_bill WHERE customer = ? AND asked = ?")) {
+                p.setString(1, sub);
+                p.setString(2, state);
+                try (ResultSet r = p.executeQuery()) {
+                    return r.next() ? Optional.of(r.getString(1)) : Optional.empty();
+                }
+            }
+        });
+    }
+
+    public void askedBill(String id, String state) {
+        db.tx(c -> update(c, "UPDATE om_bill SET asked = ? WHERE id = ?", state, id));
+    }
+
+    public void keepBill(String id, Bills.Kept doc) {
+        db.tx(c -> update(c, "UPDATE om_bill SET doc = ? WHERE id = ?", write(doc), id));
+    }
+
+    public void removeBill(String sub, String id) {
+        db.tx(c -> update(c, "DELETE FROM om_bill WHERE customer = ? AND id = ?", sub, id));
+    }
+
+    public List<DueBill> dueBills(long now, int limit) {
+        return db.tx(c -> {
+            List<DueBill> out = new ArrayList<>();
+            try (PreparedStatement p = c.prepareStatement("SELECT customer, id FROM om_bill WHERE next_at < ? AND lease_until < ? ORDER BY next_at LIMIT ?")) {
+                p.setLong(1, now);
+                p.setLong(2, now);
+                p.setInt(3, limit);
+                try (ResultSet r = p.executeQuery()) {
+                    while (r.next()) out.add(new DueBill(r.getString(1), r.getString(2)));
+                }
+            }
+            return out;
+        });
+    }
+
+    public boolean leaseBill(String id, long now) {
+        return db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("UPDATE om_bill SET lease_until = ? WHERE id = ? AND lease_until < ?")) {
+                p.setLong(1, now + LEASE_MS);
+                p.setString(2, id);
+                p.setLong(3, now);
+                return p.executeUpdate() == 1;
+            }
+        });
+    }
+
+    public void unleaseBill(String id, long next) {
+        db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("UPDATE om_bill SET lease_until = 0, next_at = ? WHERE id = ?")) {
+                p.setLong(1, next);
+                p.setString(2, id);
+                return p.executeUpdate();
+            }
+        });
+    }
+
+    private static String write(Bills.Kept doc) {
+        try {
+            return Jose.JSON.writeValueAsString(doc);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static Bills.Kept read(String doc) {
+        try {
+            return Jose.JSON.readValue(doc, Bills.Kept.class);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException("a stored bill is unreadable", e);
         }
     }
 }

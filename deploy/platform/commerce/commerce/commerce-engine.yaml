@@ -44,9 +44,21 @@ spec:
 ---
 apiVersion: v1
 kind: Service
-metadata: { name: commerce-engine }
+metadata: { name: commerce-engine, labels: { istio.io/use-waypoint: commerce-waypoint } }   # for callers inside the mesh; the edge goes to the pods
 spec: { selector: { app: commerce-engine }, ports: [{ name: http, port: 8080 }] }
 ---
+# OfferMate's agent uses the tools like any other agent, signed (bills, ADR-043); the sellers' and operators' paths are not its.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: commerce-engine-callers }
+spec:
+  targetRefs: [{ kind: Service, group: "", name: commerce-engine }]
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/core-platform/sa/offermate-svc"] } }]
+      to: [{ operation: { methods: ["POST"], paths: ["/mcp"] } }]
+---
+# ztunnel (L4): the edge proxies (Envoy Gateway routes to pod addresses, so no waypoint is on that path) and the waypoint.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata: { name: commerce-engine-pods }
@@ -54,7 +66,7 @@ spec:
   selector: { matchLabels: { app: commerce-engine } }
   action: ALLOW
   rules:
-    - from: [{ source: { namespaces: ["ingress-system"] } }]
+    - from: [{ source: { namespaces: ["ingress-system"] } }, { source: { principals: ["difme.local/ns/commerce/sa/commerce-waypoint"] } }]
       to: [{ operation: { ports: ["8080"] } }]
 ---
 # hsm-commerce: the entity's own security module (ADR-026/031). Its key is generated inside it on the first start,

@@ -168,6 +168,13 @@ public final class Db implements AutoCloseable {
           click VARCHAR(32) NOT NULL, kind VARCHAR(10) NOT NULL, amount_minor BIGINT NOT NULL, created_at BIGINT NOT NULL,
           PRIMARY KEY (network, order_ref, seq))""",
         "CREATE INDEX IF NOT EXISTS om_cashback_customer ON om_cashback (customer, created_at)",
+        // household bills (ADR-043): doc holds the account number and the bank's token sealed; same: a keyed digest of the
+        // account; asked: the digest of the state the bank's app brings back; next_at: when the agent looks again
+        """
+        CREATE TABLE IF NOT EXISTS om_bill (
+          id VARCHAR(36) PRIMARY KEY, customer VARCHAR(128) NOT NULL, same VARCHAR(43) NOT NULL, doc TEXT NOT NULL,
+          asked VARCHAR(43), lease_until BIGINT NOT NULL, next_at BIGINT NOT NULL, UNIQUE (customer, same))""",
+        "CREATE INDEX IF NOT EXISTS om_bill_next ON om_bill (next_at)",
     };
 
     /** Runs {@code tx} in one transaction: commits on return, rolls back on any exception. */

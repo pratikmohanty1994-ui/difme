@@ -489,7 +489,7 @@ fi
 if [ "$rc" -eq 0 ] && [[ "$P" == offermate || "$P" == offermate-sim ]] && kubectl -n core-platform get deploy offermate-svc >/dev/null 2>&1; then
   echo "== offermate"
   kubectl -n core-platform rollout status deploy/offermate-svc deploy/hsm-offermate deploy/spec-compiler deploy/offermate-web deploy/checkout-browser --timeout=300s 2>&1 | tail -5
-  timeout 900 python3 ci/offermate-check.py 2>&1 | cut -c1-300
+  timeout 1200 python3 ci/offermate-check.py 2>&1 | cut -c1-300
   [ "${PIPESTATUS[0]}" -eq 0 ] || { rc=1; echo "  offermate: FAILED (gating)"
     for d in offermate-svc spec-compiler hsm-offermate checkout-browser; do kubectl -n core-platform logs deploy/$d --tail=300 2>&1 | grep -E 'ERROR|WARN|Caused by' | tail -6 | sed "s/^/    $d: /" | cut -c1-300; done; }
 fi

@@ -29,7 +29,7 @@ function parts(t: ts.Type): ts.Type[] {
 }
 
 /** The app's name of each schema, where it differs; Ask, Holder.jwk and the like are checked by what is sent (below). */
-const NAMES: Record<string, string> = { AgentStep: "Step", SurfaceProof: "Proof", Mandate: "PartnerMandate" };
+const NAMES: Record<string, string> = { BillReturn: "BillReturnIn", AgentStep: "Step", SurfaceProof: "Proof", Mandate: "PartnerMandate" };
 const SKIP = new Set(["Holder"]);
 
 /** Every difference between a TypeScript type and a schema. */
@@ -116,6 +116,7 @@ describe("the app's limits", () => {
     expect(range("MandateIn", "maxPerOrderMinor")).toEqual([m.perOrderMin, m.perOrderMax]);
     expect(range("MandateIn", "minYieldPct")).toEqual([m.yieldMin, m.yieldMax]);
     expect(range("MandateIn", "validityDays")).toEqual([1, m.daysMax]);
+    expect(range("BillLimitIn", "monthlyMaxMinor")).toEqual([LIMITS.bill.min, LIMITS.bill.max]);
     expect(range("AskIn", "maxPayMinor")).toEqual([LIMITS.waitMin, LIMITS.priceMax]);
     expect(range("AskIn", "listMinor")).toEqual([LIMITS.waitMin, LIMITS.priceMax]);
   });

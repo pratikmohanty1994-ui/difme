@@ -522,6 +522,64 @@ export interface Notice {
   read: boolean;
 }
 
+/** Household bills (ADR-043). `available`: they can be paid here now; `simulated`: no real biller or bank is behind them. */
+export interface Billers {
+  available: boolean;
+  billers: Biller[];
+  bills: Bill[];
+  simulated: boolean;
+}
+
+export interface Biller {
+  id: string;
+  name: string;
+  category: string;
+  /** What an account number looks like there. */
+  accountFormat: string;
+}
+
+/** An account with a biller, and the monthly limit the shopper agreed to once in their bank's app. */
+export interface Bill {
+  id: string;
+  billerId: string;
+  billerName: string;
+  category: string;
+  /** Masked. */
+  account: string;
+  /** ASKED: the bank's app has the question; ACTIVE: agents pay each month inside the limit. */
+  permission: "NONE" | "ASKED" | "ACTIVE" | "ENDED";
+  limitMinor?: number;
+  validUntilMs?: number;
+  /** This month's bill; absent when nothing is due. */
+  due?: Due;
+  simulated: boolean;
+}
+
+export interface Due {
+  /** "2026-12" */
+  period: string;
+  amountMinor: number;
+  dueOn: string;
+  /** WAITING: the bank asks the shopper to confirm; REFUSED: the money goes back. */
+  state: "DUE" | "WAITING" | "PAYING" | "PAID" | "REFUSED";
+  receipt?: string;
+  /** Why it is not paid. */
+  reason?: string;
+}
+
+export interface BillApproval {
+  /** Opens the bank's app. */
+  approvalUrl: string;
+  expiresAtMs: number;
+}
+
+/** What the bank's app sent the shopper back with; no code when they said no. */
+export interface BillReturn {
+  state: string;
+  code?: string;
+  iss: string;
+}
+
 export class ApiError extends Error {
   constructor(readonly status: number, message: string, readonly problems: string[] = []) {
     super(message);

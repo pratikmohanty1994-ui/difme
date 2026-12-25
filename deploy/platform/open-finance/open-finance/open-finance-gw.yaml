@@ -55,6 +55,7 @@ spec:
   ports: [{ name: http, port: 8096 }]
 ---
 # The commerce engine asks whose an assistant's token is and for a basket's payment (ADR-043), and reaches nothing else.
+# OfferMate pays household bills as a registered agent does, inside what the customer granted it.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata: { name: open-finance-gw-callers }
@@ -66,6 +67,11 @@ spec:
       to:
         - operation: { methods: ["POST"], paths: ["/internal/assistant/session", "/internal/assistant/payments"] }
         - operation: { methods: ["GET"], paths: ["/internal/assistant/payments/*"] }
+    - from: [{ source: { principals: ["difme.local/ns/core-platform/sa/offermate-svc"] } }]
+      to:
+        - operation: { methods: ["POST"], paths: ["/of/oauth/par", "/of/oauth/token", "/of/v1/payments"] }
+        - operation: { methods: ["GET"], paths: ["/of/v1/mandates"] }
+        - operation: { methods: ["DELETE"], paths: ["/of/v1/grants/*"] }
 ---
 # ztunnel (L4): the edge proxies (Envoy Gateway routes to pod addresses, so no waypoint is on that path) and the waypoint.
 # Agents and assistants are registered (PUT /internal/clients/{id}, /internal/assistants/{id}) by an operator inside the

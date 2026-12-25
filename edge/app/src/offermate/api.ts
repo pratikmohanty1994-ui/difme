@@ -11,7 +11,7 @@ import {
   ApiError,
   type Address, type AddressIn, type Allowance, type AllowanceDraft, type AllowanceIn, type ApprovalDraft, type Ask, type CardEnrolment, type CardRef,
   type Catalog, type CustomTable, type Evidence, type KycRequest, type Mandate, type MandateIn, type Notice, type Order, type Partner, type PartnerPurchase, type DeclineReason,
-  type Cashback, type Profile, type Referral, type RuleCheck, type RuleOrder, type Run, type SurfaceProof,
+  type Bill, type BillApproval, type BillReturn, type Billers, type Cashback, type Profile, type Referral, type RuleCheck, type RuleOrder, type Run, type SurfaceProof,
 } from "./model";
 
 export type AuthKind = "shell" | "web" | "sample";
@@ -45,6 +45,17 @@ export interface OfferMateApi {
   refer(what: { productId: string } | { url: string }): Promise<{ url: string; tracked: boolean }>;
   referrals(): Promise<Referral[]>;
   cashback(): Promise<Cashback>;
+
+  /** Household bills: agents pay them inside a monthly limit the shopper agrees to once, in their bank's app. */
+  bills(): Promise<Billers>;
+  addBill(billerId: string, account: string): Promise<Bill>;
+  /** Asks the bank for the limit; the shopper answers on the page given back. */
+  limitBill(id: string, monthlyMaxMinor: number): Promise<BillApproval>;
+  /** The bank's answer, from the page it sent the shopper back to. */
+  finishBill(answer: BillReturn): Promise<Bill>;
+  payBill(id: string): Promise<Bill>;
+  /** Ends the permission at the bank too. */
+  removeBill(id: string): Promise<void>;
 
   /** The shopper's agent: understands the ask (front door), finds offers, checks own cards, proposes routes. */
   ask(a: Ask): Promise<Run>;
@@ -147,6 +158,12 @@ export function client(send: Send, auth: Auth): OfferMateApi {
     refer: (what) => call("POST", "/referrals", what),
     referrals: () => call("GET", "/referrals"),
     cashback: () => call("GET", "/cashback"),
+    bills: () => call("GET", "/bills"),
+    addBill: (billerId, account) => call("POST", "/bills", { billerId, account }),
+    limitBill: (id, monthlyMaxMinor) => call("POST", `/bills/${enc(id)}/limit`, { monthlyMaxMinor }),
+    finishBill: (answer) => call("POST", "/bills/return", answer),
+    payBill: (id) => call("POST", `/bills/${enc(id)}/pay`),
+    removeBill: (id) => call("DELETE", `/bills/${enc(id)}`),
     ask: (a) => call("POST", "/runs", a),
     stop: (id) => call("POST", `/runs/${enc(id)}/stop`, {}),
     run: (id) => call("GET", `/runs/${enc(id)}`),

@@ -110,6 +110,15 @@ public class World {
         auctionOpen = noAward = exchangeFindings = vcDown = paidOut = pspDown = storeDown = storeDeclines = pspAsksPurchaseApproval = partnerAgentDown = false;
         storePriceChange = 0;
         fulfilled = true;
+        billsDown = false;
+        billAmount = 45_000;
+        billState = "DUE";
+        bankSays = "SETTLED";
+        billPeriod = "2026-11";
+        bankAsked.clear();
+        bankGrants.clear();
+        bankPaid.clear();
+        billAccounts.clear();
         synchronized (this) {                                   // auction ids stay unique: intents are kept
             frontDoorIntents.clear();
             executions.clear();
@@ -630,6 +639,96 @@ public class World {
                 }
                 return r;
             }
+        };
+    }
+
+    // ---- household bills: the commerce engine's tools and the bank ----
+    public volatile boolean billsDown;
+    public volatile long billAmount = 45_000;
+    public volatile String billState = "DUE", bankSays = "SETTLED", billPeriod = "2026-11";
+    /** What the bank was asked: state -> {payee, per_period_minor, …, verifier}. */
+    public final Map<String, ObjectNode> bankAsked = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Permissions by refresh token: {grant_id, mandate_id, payee, limit}; and every payment by its idempotency key. */
+    public final Map<String, ObjectNode> bankGrants = new java.util.concurrent.ConcurrentHashMap<>();
+    public final Map<String, ObjectNode> bankPaid = new java.util.concurrent.ConcurrentHashMap<>();
+    public final List<String> billAccounts = java.util.Collections.synchronizedList(new ArrayList<>());
+
+    private ObjectNode bill(String account) {
+        return Jose.JSON.createObjectNode().put("bill_id", "bill_" + account.toLowerCase(java.util.Locale.ROOT) + billPeriod).put("biller_id", "sim-power").put("period", billPeriod).put("amount_minor", billAmount)
+                .put("due_on", billPeriod + "-28").put("state", billState).put("payee", "bill:" + account.toLowerCase(java.util.Locale.ROOT)).put("simulated", true);
+    }
+
+    private static Ports.Refused refused(int status, String error) {
+        return new Ports.Refused(status, Jose.JSON.createObjectNode().put("error", error));
+    }
+
+    @Produces
+    @Singleton
+    Ports.Billing billing() {
+        return new Ports.Billing() {
+            private void up() { if (billsDown) throw new Ports.Unavailable("commerce engine"); }
+
+            @Override public JsonNode billers() {
+                up();
+                ArrayNode l = Jose.JSON.createArrayNode();
+                l.addObject().put("biller_id", "sim-power").put("name", "Sample Power").put("category", "electricity").put("account_format", "PW and 5 digits");
+                return l;
+            }
+
+            @Override public JsonNode fetch(String biller, String account) {
+                up();
+                if (!account.startsWith("PW")) throw refused(422, "invalid_account");
+                if (account.endsWith("00")) throw refused(422, "nothing_due");
+                billAccounts.add(account);
+                return bill(account);
+            }
+
+            @Override public JsonNode pay(String bill, String mandate, String payment) {
+                up();
+                ObjectNode p = bankPaid.values().stream().filter(x -> x.path("payment_id").asText().equals(payment)).findFirst().orElseThrow(() -> refused(422, "payment_not_for_bill"));
+                if (p.path("amount_minor").asLong() != billAmount) throw refused(422, "payment_returned");
+                billState = "PAID";
+                return bill(bill.substring(5, bill.length() - billPeriod.length())).put("receipt", "R-1");
+            }
+        };
+    }
+
+    /** What the bank's app sends the shopper back with, once they agreed. */
+    public String approve(String state) {
+        String code = "code-for-" + state;
+        ObjectNode a = bankAsked.get(state);
+        a.put("code", code);
+        return code;
+    }
+
+    @Produces
+    @Singleton
+    Ports.Bank bank() {
+        return new Ports.Bank() {
+            @Override public String issuer() { return "https://bank.example"; }
+            @Override public JsonNode client() { return Jose.JSON.createObjectNode().put("client_id", "offermate"); }
+            @Override public Asked ask(ObjectNode payment, String state, String verifier) {
+                bankAsked.put(state, payment.deepCopy().put("verifier", verifier));
+                return new Asked("https://bank.example/of/oauth/authorize?client_id=offermate&request_uri=" + state, now.get() + 300_000);
+            }
+            @Override public Granted redeem(String code, String verifier) {
+                ObjectNode a = bankAsked.values().stream().filter(x -> code.equals(x.path("code").asText()) && verifier.equals(x.path("verifier").asText())).findFirst().orElseThrow(() -> refused(400, "invalid_grant"));
+                a.remove("code");
+                String id = "g" + (bankGrants.size() + 1);
+                bankGrants.put("refresh-" + id, a.deepCopy().put("grant_id", id).put("mandate_id", "m-" + id));
+                return new Granted(id, "refresh-" + id, "refresh-" + id);
+            }
+            @Override public String session(String refresh) {
+                if (!bankGrants.containsKey(refresh)) throw refused(400, "invalid_grant");
+                return refresh;
+            }
+            @Override public JsonNode mandates(String access) { return Jose.JSON.createArrayNode().add(bankGrants.get(access)); }
+            @Override public JsonNode pay(String access, String key, ObjectNode p) {
+                ObjectNode g = bankGrants.get(access);
+                if (p.path("amount_minor").asLong() > g.path("per_period_minor").asLong() || !p.path("payee").equals(g.path("payee"))) throw refused(422, "limit");
+                return bankPaid.computeIfAbsent(key, k -> p.deepCopy().put("payment_id", "p" + bankPaid.size())).put("state", bankSays);
+            }
+            @Override public void end(String access, String grantId) { bankGrants.remove(access); }
         };
     }
 
