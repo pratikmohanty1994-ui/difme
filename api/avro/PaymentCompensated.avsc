@@ -2,4 +2,7 @@
  {"name":"paymentId","type":{"type":"string","logicalType":"uuid"}},
  {"name":"workflowId","type":"string"},
  {"name":"failedStep","type":"string"},
- {"name":"reason","type":"string"}]}
+ {"name":"reason","type":"string"},
+ {"name":"idempotencyKey","type":["null",{"type":"string","logicalType":"uuid"}],"default":null},
+ {"name":"debitAccountId","type":["null",{"type":"string","logicalType":"uuid"}],"default":null},
+ {"name":"creditAccountId","type":["null",{"type":"string","logicalType":"uuid"}],"default":null}]}

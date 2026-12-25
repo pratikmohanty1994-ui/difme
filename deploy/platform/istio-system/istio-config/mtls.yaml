@@ -19,13 +19,14 @@ spec:
       to: [{ operation: { ports: ["8080"] } }]
     # The hub answers anyone on the internet: it gets the gRPC port alone, where a payment needs the signature of a phone its
     # account's owner registered. The HTTP port takes a caller's word for the account.
-    - from: [{ source: { principals: ["difme.local/ns/quinn-hub/sa/quinn-hub"] } }]
+    # rehydration-svc asks there whether a phone that wants to catch up is the account's own.
+    - from: [{ source: { principals: ["difme.local/ns/quinn-hub/sa/quinn-hub", "difme.local/ns/core-platform/sa/rehydration-svc"] } }]
       to: [{ operation: { ports: ["9000"] } }]
     # rails-worker: the bank's facade registers its signed-in customers' phones
     - from: [{ source: { principals: ["difme.local/ns/core-platform/sa/saga-orchestrator", "difme.local/ns/streaming/sa/bulk-runner", "difme.local/ns/rails/sa/rails-worker"] } }]
       to: [{ operation: { ports: ["8080"] } }]
 ---
-# Payment events per wallet: the service takes the wallet's id from the call, so only the hub, which knows the device, may ask.
+# Payment events per wallet, for phones: only the hub relays them, and the service has core check each phone's signature.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata: { name: rehydration-callers, namespace: core-platform }
@@ -34,7 +35,9 @@ spec:
   action: ALLOW
   rules:
     - from: [{ source: { principals: ["difme.local/ns/quinn-hub/sa/quinn-hub"] } }]
+      to: [{ operation: { ports: ["9000"] } }]
     - from: [{ source: { namespaces: [observability] } }]    # metrics
+      to: [{ operation: { ports: ["8085"] } }]
 ---
 # lakehouse is outside the mesh, but its pods that use database-tier/cache-tier join it at pod level for mTLS; they keep
 # accepting plaintext from the rest of lakehouse and from ingress (cluster-verify 2026-11-23).

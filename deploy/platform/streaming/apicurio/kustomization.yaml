@@ -6,13 +6,13 @@ configMapGenerator:
   - name: contracts
     files:
       - ../../../../api/asyncapi/difme.asyncapi.yaml
-      - ../../../../api/avro/CrdtDelta.avsc
       - ../../../../api/avro/EdgeFraudScore.avsc
       - ../../../../api/avro/FineractMessageV1.avsc
       - ../../../../api/avro/FraudAlert.avsc
       - ../../../../api/avro/PaymentCompensated.avsc
       - ../../../../api/avro/PaymentCompleted.avsc
       - ../../../../api/avro/PaymentInitiated.avsc
+      - ../../../../api/avro/PaymentRejected.avsc
       - ../../../../api/avro/SettlementReserved.avsc
       - ../../../../api/cloudevents/envelope.schema.json
       - ../../../../api/graphql/backoffice.graphql

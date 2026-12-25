@@ -2,7 +2,8 @@
 //! bidirectional stream: a 4-byte big-endian length, then a protobuf `SubmitPaymentRequest`. The hub forwards it to
 //! the core's `PaymentCommandService` over gRPC and answers on the same stream with the length-prefixed
 //! `SubmitPaymentResponse`. A stream that starts with an empty frame asks for an attestation challenge instead (see
-//! `attest`). Unidirectional streams carry device telemetry (see `telemetry`). Every outcome, telemetry
+//! `attest`); one that starts with two carries a phone's request for the events its account missed, relayed to
+//! rehydration-svc and answered with as many frames as there are (`handle_catch_up`). Unidirectional streams carry device telemetry (see `telemetry`). Every outcome, telemetry
 //! record and session change is published to the live dashboards (`dashboard`, server-sent events).
 //!
 //! Parts (README row 5.2): `session` (admission, per-device activity, in-flight coalescing by idempotency key),
@@ -23,7 +24,8 @@ pub mod proto {
 use bridge::{BridgeConfig, GrpcBridge};
 use dashboard::{DashboardRelay, TOPIC_PAYMENTS, TOPIC_SESSIONS, TOPIC_TELEMETRY};
 use proto::payment_command_service_client::PaymentCommandServiceClient;
-use proto::{DeviceChallengeRequest, SubmitPaymentRequest, SubmitPaymentResponse};
+use proto::rehydration_service_client::RehydrationServiceClient;
+use proto::{DeviceChallengeRequest, RehydrateRequest, SubmitPaymentRequest, SubmitPaymentResponse};
 use prost::Message;
 use session::{Claim, SessionConfig, SessionManager};
 use std::net::SocketAddr;
@@ -39,6 +41,10 @@ pub const RESET_POLICY_REFUSED: u32 = 2;
 /// Core takes no payments for this account from this device (its owner has not registered it at the bank, or has
 /// removed it): sending the payment again does not help. 3 is not used.
 pub const RESET_DEVICE_UNKNOWN: u32 = 4;
+/// The time in a phone's signed request is too far from core's.
+pub const RESET_CLOCK: u32 = 5;
+/// A phone's catch-up is over by then, or it asks again from where it got to.
+const CATCH_UP_DEADLINE: std::time::Duration = std::time::Duration::from_secs(20);
 
 pub const ALPN: &[u8] = b"difme/1";
 /// Largest frame accepted from a device; a payment request is a few hundred bytes.
@@ -53,6 +59,8 @@ pub struct Metrics {
     pub duplicate_total: AtomicU64,
     pub rejected_total: AtomicU64,
     pub errors_total: AtomicU64,
+    pub catch_ups_total: AtomicU64,
+    pub catch_ups_failed_total: AtomicU64,
 }
 
 impl Metrics {
@@ -64,13 +72,18 @@ impl Metrics {
              difme_hub_payments_total{{outcome=\"accepted\"}} {}\n\
              difme_hub_payments_total{{outcome=\"duplicate\"}} {}\n\
              difme_hub_payments_total{{outcome=\"rejected\"}} {}\n\
-             # TYPE difme_hub_errors_total counter\ndifme_hub_errors_total {}\n",
+             # TYPE difme_hub_errors_total counter\ndifme_hub_errors_total {}\n\
+             # TYPE difme_hub_catch_ups_total counter\n\
+             difme_hub_catch_ups_total{{outcome=\"answered\"}} {}\n\
+             difme_hub_catch_ups_total{{outcome=\"failed\"}} {}\n",
             self.connections_open.load(Relaxed),
             self.streams_total.load(Relaxed),
             self.accepted_total.load(Relaxed),
             self.duplicate_total.load(Relaxed),
             self.rejected_total.load(Relaxed),
-            self.errors_total.load(Relaxed)
+            self.errors_total.load(Relaxed),
+            self.catch_ups_total.load(Relaxed),
+            self.catch_ups_failed_total.load(Relaxed)
         )
     }
 }
@@ -85,6 +98,8 @@ pub struct HubOptions {
     pub telemetry_sink: Option<Arc<dyn TelemetrySink>>,
     /// The attestation verifier's gRPC endpoint. None: no payment counts as attested.
     pub attestation_url: Option<String>,
+    /// rehydration-svc's gRPC endpoint. None: phones can't catch up here.
+    pub rehydration_url: Option<String>,
     /// Dashboard events kept for reconnecting subscribers (0 = 256).
     pub dashboard_replay: usize,
     /// WASI plug-ins (ADR-016) that serve `check-payment`: each must allow a payment before it reaches core.
@@ -101,6 +116,7 @@ pub struct State {
     pub appraiser: attest::Appraiser,
     pub telemetry: TelemetryRelay,
     pub core: PaymentCommandServiceClient<Channel>,
+    pub rehydration: Option<RehydrationServiceClient<Channel>>,
     pub plugins: Vec<Arc<difme_wasi_host::Plugin>>,
     pub plugin_refusals: AtomicU64,
 }
@@ -118,6 +134,12 @@ impl State {
             .timeout(std::time::Duration::from_secs(5))
             .connect_lazy();
         let core = PaymentCommandServiceClient::new(channel);
+        let rehydration = match &opts.rehydration_url {
+            Some(url) => Some(RehydrationServiceClient::new(
+                Endpoint::from_shared(url.clone())?.connect_timeout(std::time::Duration::from_secs(2)).timeout(CATCH_UP_DEADLINE).connect_lazy(),
+            )),
+            None => None,
+        };
         Ok(Arc::new(State {
             metrics: Metrics::default(),
             dashboard: DashboardRelay::new(if opts.dashboard_replay == 0 { 256 } else { opts.dashboard_replay }),
@@ -126,6 +148,7 @@ impl State {
             appraiser: attest::Appraiser::new(opts.attestation_url.as_deref())?,
             telemetry: TelemetryRelay::new(opts.telemetry_sink, opts.telemetry),
             core,
+            rehydration,
             plugins: opts.plugins.into_iter().filter(|p| p.serves("check-payment")).collect(),
             plugin_refusals: AtomicU64::new(0),
         }))
@@ -312,7 +335,11 @@ type BoxError = Box<dyn std::error::Error + Send + Sync>;
 async fn handle_stream(mut send: quinn::SendStream, mut recv: quinn::RecvStream, state: &State, session: &session::Session) -> Result<(), BoxError> {
     let first = read_frame(&mut recv).await?;
     if first.is_empty() {
-        return handle_challenge(send, recv, state).await;
+        let second = read_frame(&mut recv).await?;
+        if second.is_empty() {
+            return handle_catch_up(send, recv, state).await;
+        }
+        return handle_challenge(send, &second, state).await;
     }
     let mut request = SubmitPaymentRequest::decode(first.as_slice())?;
     session.payments.fetch_add(1, Relaxed);
@@ -356,8 +383,8 @@ async fn handle_stream(mut send: quinn::SendStream, mut recv: quinn::RecvStream,
 
 /// Relays the verifier's nonce. Without one the stream is reset and the device sends evidence the verifier will not
 /// find fresh, so its payment counts as not attested.
-async fn handle_challenge(mut send: quinn::SendStream, mut recv: quinn::RecvStream, state: &State) -> Result<(), BoxError> {
-    let request = DeviceChallengeRequest::decode(read_frame(&mut recv).await?.as_slice())?;
+async fn handle_challenge(mut send: quinn::SendStream, request: &[u8], state: &State) -> Result<(), BoxError> {
+    let request = DeviceChallengeRequest::decode(request)?;
     match state.appraiser.challenge(&request.device_id).await {
         Ok(answer) => {
             write_frame(&mut send, &answer.encode_to_vec()).await?;
@@ -367,6 +394,38 @@ async fn handle_challenge(mut send: quinn::SendStream, mut recv: quinn::RecvStre
         Err(e) => {
             let _ = send.reset(quinn::VarInt::from_u32(RESET_CORE_UNAVAILABLE));
             Err(e.into())
+        }
+    }
+}
+
+/// Relays a phone's request for missed events. Nothing is checked here: rehydration-svc has core check the phone's
+/// signature against the phones its account's owner registered, so the hub can't read an account's events either.
+async fn handle_catch_up(mut send: quinn::SendStream, mut recv: quinn::RecvStream, state: &State) -> Result<(), BoxError> {
+    let request = RehydrateRequest::decode(read_frame(&mut recv).await?.as_slice())?;
+    let relay = async {
+        let mut client = state.rehydration.clone().ok_or_else(|| tonic::Status::unavailable("no rehydration service configured"))?;
+        let mut answers = client.rehydrate(tokio_stream::once(request)).await?.into_inner();
+        while let Some(answer) = answers.message().await? {
+            write_frame(&mut send, &answer.encode_to_vec()).await.map_err(|e| tonic::Status::aborted(e.to_string()))?;
+        }
+        Ok::<_, tonic::Status>(())
+    };
+    let outcome = tokio::time::timeout(CATCH_UP_DEADLINE, relay).await.unwrap_or_else(|_| Err(tonic::Status::deadline_exceeded("catch-up")));
+    match outcome {
+        Ok(()) => {
+            state.metrics.catch_ups_total.fetch_add(1, Relaxed);
+            send.finish()?;
+            Ok(())
+        }
+        Err(e) => {
+            state.metrics.catch_ups_failed_total.fetch_add(1, Relaxed);
+            let reset = match e.code() {
+                tonic::Code::PermissionDenied | tonic::Code::InvalidArgument => RESET_DEVICE_UNKNOWN,
+                tonic::Code::FailedPrecondition => RESET_CLOCK,
+                _ => RESET_CORE_UNAVAILABLE,
+            };
+            let _ = send.reset(quinn::VarInt::from_u32(reset));
+            Err(format!("catch-up: {:?} {}", e.code(), e.message()).into())
         }
     }
 }

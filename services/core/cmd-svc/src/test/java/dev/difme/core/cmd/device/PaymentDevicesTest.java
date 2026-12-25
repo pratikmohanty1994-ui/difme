@@ -62,6 +62,20 @@ class PaymentDevicesTest {
     }
 
     @Test
+    void onlyTheAccountsOwnPhoneMayCatchUp() {
+        var r = SignedIntentTest.catchUp();
+        assertNull(devices.registered(r, ACCOUNT));
+        devices.register(OTHER, r.getDeviceId(), SignedIntentTest.KEY);
+        assertNull(devices.registered(r, ACCOUNT), "registered, but for another account");
+        devices.register(ACCOUNT, r.getDeviceId(), SignedIntentTest.KEY);
+        assertTrue(Math.abs(devices.registered(r, ACCOUNT).toEpochMilli() - System.currentTimeMillis()) < 60_000);
+        assertNull(devices.registered(r.toBuilder().putPositions(0, 1).build(), ACCOUNT), "not what the phone signed");
+        devices.revoke(ACCOUNT, r.getDeviceId());
+        assertNull(devices.registered(r, ACCOUNT), "removed");
+        assertEquals(4, devices.metrics.counter("difme_device_catch_ups_refused_total").count());
+    }
+
+    @Test
     void aDatabaseThatDoesNotAnswerIsNoYes() {
         url = "jdbc:postgresql://127.0.0.1:1/none";
         assertThrows(IllegalStateException.class, () -> devices.refusal(SignedIntentTest.payment(), ACCOUNT));

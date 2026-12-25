@@ -19,10 +19,12 @@ public final class PaymentDecider {
     public static PaymentEvent decide(SubmitPayment cmd, CommandContext ctx) {
         UUID paymentId = ctx.newId(0);
         if (cmd.debitAccountId().equals(cmd.creditAccountId())) {
-            return new PaymentRejected(ctx.newId(1), paymentId, ctx.now(), "debit and credit account must differ");
+            return new PaymentRejected(ctx.newId(1), paymentId, ctx.now(), "debit and credit account must differ",
+                    cmd.idempotencyKey(), cmd.debitAccountId(), cmd.creditAccountId());
         }
         if (cmd.edge() != null && cmd.edge().score() > EDGE_SOFT_BLOCK) {
-            return new PaymentRejected(ctx.newId(1), paymentId, ctx.now(), "edge fraud score above threshold");
+            return new PaymentRejected(ctx.newId(1), paymentId, ctx.now(), "edge fraud score above threshold",
+                    cmd.idempotencyKey(), cmd.debitAccountId(), cmd.creditAccountId());
         }
         return new PaymentInitiated(ctx.newId(1), paymentId, ctx.now(), cmd.idempotencyKey(), cmd.debitAccountId(),
                 cmd.creditAccountId(), cmd.amount(), cmd.channel(), cmd.edge() == null ? null : cmd.edge().score(), cmd.targetBank());

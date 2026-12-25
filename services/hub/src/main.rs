@@ -38,6 +38,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             ..defaults
         },
         attestation_url: std::env::var("HUB_ATTESTATION_URL").ok().filter(|u| !u.is_empty()),
+        rehydration_url: std::env::var("HUB_GRPC_REHYDRATION").ok().filter(|u| !u.is_empty()),
         telemetry_sink: sink,
         plugins: load_plugins()?,
         ..HubOptions::default()

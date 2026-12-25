@@ -1,5 +1,6 @@
 package dev.difme.core.cmd.device;
 
+import dev.difme.grpc.payments.v1.RehydrateRequest;
 import dev.difme.grpc.payments.v1.SubmitPaymentRequest;
 import java.io.ByteArrayOutputStream;
 import java.math.BigInteger;
@@ -7,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.AlgorithmParameters;
 import java.security.GeneralSecurityException;
 import java.security.KeyFactory;
+import java.security.MessageDigest;
 import java.security.PublicKey;
 import java.security.Signature;
 import java.security.spec.ECFieldFp;
@@ -15,39 +17,69 @@ import java.security.spec.ECParameterSpec;
 import java.security.spec.ECPoint;
 import java.security.spec.ECPublicKeySpec;
 import java.util.Arrays;
+import java.util.Map;
+import java.util.TreeMap;
 
 /**
- * What a phone signs when its owner pays (edge/core tee.rs, sign_intent): a COSE_Sign1 (RFC 9052, ES256) over canonical
- * CBOR. The bytes are rebuilt here from the payment that is about to be made, never read from the caller, so the
- * signature can't be about anything else. Both sides are held to edge/core/tests/vectors/payment-intent.json.
+ * What a phone signs when its owner pays, and when it asks for what it missed (edge/core tee.rs): a COSE_Sign1 (RFC 9052,
+ * ES256) over canonical CBOR. The bytes are rebuilt here from the payment that is about to be made or the request being
+ * answered, never read from the caller, so the signature can't be about anything else. Both sides are held to the
+ * vectors in edge/core/tests/vectors.
  */
 public final class SignedIntent {
-    private static final String CONTENT_TYPE = "application/vnd.difme.payment-intent+cbor";
 
     private SignedIntent() {}
 
     /** Whether {@code r} carries the signature of the holder of {@code sec1} (P-256, uncompressed) over this very payment. */
     public static boolean verify(byte[] sec1, SubmitPaymentRequest r) {
-        byte[] signature = r.getIntentSignature().toByteArray();
+        return verify(sec1, signed(r), r.getIntentSignature().toByteArray());
+    }
+
+    /** Whether the holder of {@code sec1} asks for this account's missed events, from these positions, with these wallet changes. */
+    public static boolean verify(byte[] sec1, RehydrateRequest r) {
+        return verify(sec1, signed(r), r.getSignature().toByteArray());
+    }
+
+    private static boolean verify(byte[] sec1, byte[] signed, byte[] signature) {
         if (signature.length != 64) return false;
         try {
             Signature s = Signature.getInstance("SHA256withECDSAinP1363Format");
             s.initVerify(key(sec1));
-            s.update(signed(r));
+            s.update(signed);
             return s.verify(signature);
         } catch (GeneralSecurityException e) {
             return false;
         }
     }
 
-    /** RFC 9052 section 4.4: ["Signature1", protected header, no external data, payload]. */
-    static byte[] signed(SubmitPaymentRequest r) {
-        Cbor header = new Cbor().head(5, 2).integer(1).integer(-7).integer(3).text(CONTENT_TYPE);
+    private static byte[] signed(SubmitPaymentRequest r) {
         Cbor payload = new Cbor().head(5, 7).integer(1).text(r.getIdempotencyKey()).integer(2).text(r.getDebitAccountId())
                 .integer(3).text(r.getDeviceId()).integer(4).text(r.getCreditAccountId())
                 .integer(5).integer(r.getAmount().getAmountMinor()).integer(6).text(r.getAmount().getCurrency())
                 .integer(7).integer(r.getClientTimestampMs());
+        return sign1("application/vnd.difme.payment-intent+cbor", payload);
+    }
+
+    private static byte[] signed(RehydrateRequest r) {
+        Cbor payload = new Cbor().head(5, 5).integer(1).text(r.getClientId()).integer(2).text(r.getDeviceId())
+                .integer(3).integer(r.getClientTimestampMs()).integer(4).head(5, r.getPositionsCount());
+        for (Map.Entry<Integer, Long> p : new TreeMap<>(r.getPositionsMap()).entrySet()) payload.integer(p.getKey()).integer(p.getValue());
+        payload.integer(5).bytes(sha256(r.getAutomergeChanges().toByteArray()));
+        return sign1("application/vnd.difme.catch-up+cbor", payload);
+    }
+
+    /** RFC 9052 section 4.4: ["Signature1", protected header, no external data, payload]. */
+    private static byte[] sign1(String contentType, Cbor payload) {
+        Cbor header = new Cbor().head(5, 2).integer(1).integer(-7).integer(3).text(contentType);
         return new Cbor().head(4, 4).text("Signature1").bytes(header.done()).bytes(new byte[0]).bytes(payload.done()).done();
+    }
+
+    private static byte[] sha256(byte[] b) {
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(b);
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);   // every JDK has it
+        }
     }
 
     /** Whether these bytes are a point on P-256, uncompressed. */

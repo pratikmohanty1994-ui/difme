@@ -119,6 +119,21 @@ impl TelemetrySink for Collect {
 }
 
 #[tokio::test]
+async fn without_a_rehydration_service_a_phone_is_told_to_come_back() {
+    use prost::Message;
+    let (state, addr, cert) = hub(&start_core(Arc::new(FakeCore::default())).await, HubOptions::default()).await;
+    let conn = connect(addr, &cert).await;
+    let (mut send, mut recv) = conn.open_bi().await.unwrap();
+    let ask = difme_quinn_hub::proto::RehydrateRequest { client_id: "a".into(), ..Default::default() }.encode_to_vec();
+    for f in [&[][..], &[], &ask] {
+        difme_quinn_hub::write_frame(&mut send, f).await.unwrap();
+    }
+    let e = difme_quinn_hub::read_frame(&mut recv).await.unwrap_err().to_string();
+    assert!(e.contains("reset by peer: error 1"), "{e}");
+    assert!(state.render_metrics().contains("difme_hub_catch_ups_total{outcome=\"failed\"} 1"));
+}
+
+#[tokio::test]
 async fn telemetry_streams_reach_the_sink_with_their_session() {
     let sink = Arc::new(Collect(Mutex::new(vec![])));
     let opts = HubOptions {

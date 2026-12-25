@@ -8,9 +8,10 @@ use difme_edge_core::tee::{self, PaymentIntent, SoftwareTee, Tee};
 use difme_edge_core::wallet::{HUB, PaymentStatus, Wallet};
 use difme_edge_core::{EdgeConfig, EdgeCore};
 use difme_quinn_hub::proto::payment_command_service_server::{PaymentCommandService, PaymentCommandServiceServer};
-use difme_quinn_hub::proto::{SubmitPaymentRequest, SubmitPaymentResponse, submit_payment_response::Status};
+use difme_quinn_hub::proto::rehydration_service_server::{RehydrationService, RehydrationServiceServer};
+use difme_quinn_hub::proto::{RehydrateRequest, RehydrateResponse, SubmitPaymentRequest, SubmitPaymentResponse, submit_payment_response::Status};
 use prost::Message;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
 
@@ -71,12 +72,61 @@ async fn start_verifier(tee: &SoftwareTee, rule: &str) -> String {
 }
 
 async fn start_hub_with(core: Arc<FakeCore>, attestation_url: Option<String>) -> (HubEndpoint, Arc<difme_quinn_hub::State>) {
+    start_hub_of(core, difme_quinn_hub::HubOptions { attestation_url, ..Default::default() }).await
+}
+
+/// rehydration-svc as far as a phone can tell: two partitions of events, one event a page.
+#[derive(Default)]
+struct Missed {
+    events: Mutex<[Vec<(&'static str, String)>; 2]>,
+    asked: Mutex<Vec<RehydrateRequest>>,
+    refuse: Mutex<Option<tonic::Code>>,
+}
+
+struct Rehydration(Arc<Missed>);
+
+#[tonic::async_trait]
+impl RehydrationService for Rehydration {
+    type RehydrateStream = std::pin::Pin<Box<dyn tokio_stream::Stream<Item = Result<RehydrateResponse, tonic::Status>> + Send>>;
+
+    async fn rehydrate(&self, r: tonic::Request<tonic::Streaming<RehydrateRequest>>) -> Result<tonic::Response<Self::RehydrateStream>, tonic::Status> {
+        let r = r.into_inner().message().await?.unwrap();
+        self.0.asked.lock().unwrap().push(r.clone());
+        if let Some(code) = *self.0.refuse.lock().unwrap() {
+            return Err(tonic::Status::new(code, "refused"));
+        }
+        let events = self.0.events.lock().unwrap();
+        let mut next: HashMap<i32, i64> = (0..2).map(|p| (p, r.positions.get(&p).copied().unwrap_or(0))).collect();
+        let mut out = Vec::new();
+        for p in 0..2i32 {
+            let at = next[&p] as usize;
+            if let Some((kind, data)) = events[p as usize].get(at).filter(|_| out.is_empty()) {
+                out.push(Ok(RehydrateResponse { event_type: format!("dev.difme.payments.{kind}.v1"), cloudevent: data.clone().into_bytes(), partition: p, offset: at as i64, ..Default::default() }));
+                next.insert(p, at as i64 + 1);
+            }
+        }
+        let snapshot_complete = (0..2).all(|p| next[&p] as usize == events[p as usize].len());
+        out.push(Ok(RehydrateResponse { positions: next, snapshot_complete, ..Default::default() }));
+        Ok(tonic::Response::new(Box::pin(tokio_stream::iter(out))))
+    }
+}
+
+async fn start_rehydration(missed: Arc<Missed>) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(tonic::transport::Server::builder()
+        .add_service(RehydrationServiceServer::new(Rehydration(missed)))
+        .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)));
+    format!("http://{addr}")
+}
+
+async fn start_hub_of(core: Arc<FakeCore>, options: difme_quinn_hub::HubOptions) -> (HubEndpoint, Arc<difme_quinn_hub::State>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     tokio::spawn(tonic::transport::Server::builder()
         .add_service(PaymentCommandServiceServer::new(Core(core)))
         .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener)));
-    let state = difme_quinn_hub::State::with_options(&format!("http://{addr}"), difme_quinn_hub::HubOptions { attestation_url, ..Default::default() }).unwrap();
+    let state = difme_quinn_hub::State::with_options(&format!("http://{addr}"), options).unwrap();
     let server = difme_quinn_hub::bind_quic("127.0.0.1:0".parse().unwrap(), None).unwrap();
     let hub = HubEndpoint { addr: server.endpoint.local_addr().unwrap().to_string(), server_name: "localhost".into(), trusted_certs_der: vec![server.cert_der.clone()] };
     tokio::spawn(difme_quinn_hub::serve_quic(server.endpoint, state.clone()));
@@ -271,6 +321,72 @@ async fn edge_core_end_to_end_with_persistence() {
     assert_eq!(report.accepted, 1, "{report:?}");
     assert_eq!(edge.wallet().payment(&p.id).unwrap().status, PaymentStatus::Accepted);
     assert_eq!(edge.status().last_sync.unwrap().accepted, 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[tokio::test]
+async fn a_phone_hears_of_what_became_of_its_payments() {
+    const ACCOUNT: &str = "0b5e1f3a-9d2c-3c4d-8e5f-6a7b8c9d0e1f";
+    let missed = Arc::new(Missed::default());
+    let options = difme_quinn_hub::HubOptions { rehydration_url: Some(start_rehydration(missed.clone()).await), ..Default::default() };
+    let (hub, state) = start_hub_of(Arc::new(FakeCore::default()), options).await;
+    let dir = std::env::temp_dir().join(format!("difme-edge-missed-{}", uuid_like()));
+    let cfg = EdgeConfig { data_dir: Some(dir.clone()), hub: Some(hub), ..Default::default() };
+    let mut edge = EdgeCore::open(cfg.clone()).unwrap();
+    edge.sync().await.unwrap();
+    assert!(missed.asked.lock().unwrap().is_empty(), "a demonstration wallet has no account to ask for");
+    edge.link(ACCOUNT).unwrap();
+    let rights = edge.status().rights_available;
+    let [settles, refused, lost] = [10_000, 20_000, 5_013].map(|amount| edge.pay_offline("5f8b9c1d-2e3f-3a4b-9c5d-6e7f8a9b0c1d", amount).unwrap().id);
+    let event = |id: &str, from: &str| format!(r#"{{"idempotencyKey":"{id}","debitAccountId":"{from}"}}"#);
+
+    // nothing yet: the payments are taken, and the wallet's changes go up, all of them and once
+    let r = edge.sync().await.unwrap();
+    assert_eq!((r.accepted, r.rejected, r.refused_later, r.catch_up_error), (2, 1, 0, None));
+    let mut mirror = Wallet::open(&Wallet::genesis(ACCOUNT, "INR", difme_edge_core::DEMO_LIMIT), HUB).unwrap();
+    for a in missed.asked.lock().unwrap().iter() {
+        mirror.apply(&a.automerge_changes).unwrap();
+    }
+    assert_eq!(mirror.heads(), edge.wallet().heads());
+
+    // the ledger has decided since: one paid, one refused; the rest is not about this phone's payments
+    *missed.events.lock().unwrap() = [
+        vec![("PaymentInitiated", event(&refused, ACCOUNT)), ("PaymentRejected", event(&refused, "someone else")), ("PaymentRejected", event(&refused, ACCOUNT))],
+        vec![("PaymentCompleted", event(&settles, ACCOUNT)), ("PaymentCompleted", event("another phone's", ACCOUNT)), ("Unheard", "not json".into()), ("PaymentRejected", event(&lost, ACCOUNT))],
+    ];
+    missed.asked.lock().unwrap().clear();
+    let r = edge.sync().await.unwrap();
+    assert_eq!((r.refused_later, r.catch_up_error), (2, None));
+    let status = |edge: &mut EdgeCore, id: &str| edge.wallet().payment(id).unwrap().status;
+    assert_eq!([&settles, &refused, &lost].map(|id| status(&mut edge, id)), [PaymentStatus::Settled, PaymentStatus::Refused, PaymentStatus::Refused]);
+    assert_eq!(edge.status().rights_available, rights - 10_000, "what was not paid can be spent again");
+    {
+        let asked = missed.asked.lock().unwrap();
+        assert_eq!(asked[0].positions, HashMap::from([(0, 0), (1, 0)]));
+        assert_eq!(asked.last().unwrap().positions, HashMap::from([(0, 3), (1, 4)]), "confirmed once applied");
+    }
+
+    // positions and wallet are kept: after a restart nothing comes twice
+    drop(edge);
+    let mut edge = EdgeCore::open(cfg.clone()).unwrap();
+    missed.asked.lock().unwrap().clear();
+    assert_eq!(edge.sync().await.unwrap().refused_later, 0);
+    let asked = missed.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 1);
+    assert_eq!((asked[0].positions.clone(), asked[0].automerge_changes.len()), (HashMap::from([(0, 3), (1, 4)]), 0));
+    // a lost record of how far it got: everything again, to no effect
+    std::fs::write(dir.join("progress.sealed"), b"x").unwrap();
+    let mut edge = EdgeCore::open(cfg).unwrap();
+    assert_eq!(edge.sync().await.unwrap().refused_later, 0);
+    assert_eq!(edge.status().rights_available, rights - 10_000);
+
+    for (code, why) in [(tonic::Code::PermissionDenied, "does not know this phone"), (tonic::Code::FailedPrecondition, "clock"), (tonic::Code::Unavailable, "unavailable")] {
+        *missed.refuse.lock().unwrap() = Some(code);
+        let r = edge.sync().await.unwrap();
+        assert!(r.catch_up_error.unwrap().contains(why));
+        assert_eq!(r.last_error, None, "the payments are another matter");
+    }
+    assert_eq!(state.metrics.catch_ups_failed_total.load(Relaxed), 3);
     std::fs::remove_dir_all(dir).unwrap();
 }
 

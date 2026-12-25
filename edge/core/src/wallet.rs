@@ -18,6 +18,10 @@
 //!
 //! All replicas start from the same deterministic genesis change (fixed actor and timestamp), so the shared maps are
 //! one object everywhere instead of concurrent creations that would shadow each other.
+//!
+//! A payment the ledger refused after all counts as never spent: its amount is taken off its payer's `spent` when it is
+//! read. Nothing is written back, so hearing of the refusal twice returns the money once, and a replica that has not
+//! heard of it yet only sees fewer rights than there are.
 
 use crate::{Error, integrity};
 use automerge::transaction::{CommitOptions, Transactable};
@@ -35,6 +39,10 @@ pub enum PaymentStatus {
     Duplicate,
     RejectedFraud,
     RejectedRateLimit,
+    /// The ledger moved the money.
+    Settled,
+    /// Taken by core, then refused (no money, a closed account, a later check): nothing was paid.
+    Refused,
 }
 
 impl PaymentStatus {
@@ -45,15 +53,19 @@ impl PaymentStatus {
             Self::Duplicate => "DUPLICATE",
             Self::RejectedFraud => "REJECTED_FRAUD",
             Self::RejectedRateLimit => "REJECTED_RATE_LIMIT",
+            Self::Settled => "SETTLED",
+            Self::Refused => "REFUSED",
         }
     }
 
     pub fn parse(s: &str) -> Option<Self> {
-        [Self::Pending, Self::Accepted, Self::Duplicate, Self::RejectedFraud, Self::RejectedRateLimit].into_iter().find(|v| v.as_str() == s)
+        [Self::Pending, Self::Accepted, Self::Duplicate, Self::RejectedFraud, Self::RejectedRateLimit, Self::Settled, Self::Refused]
+            .into_iter()
+            .find(|v| v.as_str() == s)
     }
 
     /// Conflict resolution for concurrent status writes (e.g. the device and a hub mirror both record an outcome):
-    /// a settled outcome beats a rejection, which beats pending. Deterministic on every replica, unlike automerge's
+    /// how the payment ended (core tells one ending per payment) beats that it was taken, which beats a rejection, which beats pending. Deterministic on every replica, unlike automerge's
     /// arbitrary-but-consistent pick, and it never moves a settled payment back to pending.
     fn rank(self) -> u8 {
         match self {
@@ -62,6 +74,8 @@ impl PaymentStatus {
             Self::RejectedFraud => 2,
             Self::Duplicate => 3,
             Self::Accepted => 4,
+            Self::Settled => 5,
+            Self::Refused => 6,
         }
     }
 
@@ -213,13 +227,18 @@ impl Wallet {
                 }
             }
         }
-        alloc + incoming - outgoing - self.spent(replica)
+        alloc + incoming - outgoing - self.spent(replica) + self.refused(|payer| payer == replica)
     }
 
-    /// Sum of every replica's own spend entry (`TotalSpent` in the spec).
+    /// What `spent` counts for payments that were refused after all.
+    fn refused(&self, whose: impl Fn(&str) -> bool) -> i64 {
+        self.payments().iter().filter(|p| p.status == PaymentStatus::Refused && whose(&p.payer)).map(|p| p.amount_minor).sum()
+    }
+
+    /// Sum of every replica's own spend entry (`TotalSpent` in the spec), without what was refused.
     pub fn total_spent(&self) -> i64 {
         let Ok(spent) = self.map("spent") else { return 0 };
-        self.doc.keys(&spent).map(|k| self.counter(&spent, &k)).sum()
+        self.doc.keys(&spent).map(|k| self.counter(&spent, &k)).sum::<i64>() - self.refused(|_| true)
     }
 
     fn bump(&mut self, obj: &ObjId, key: &str, by: i64) -> Result<(), Error> {
@@ -291,6 +310,44 @@ impl Wallet {
         self.doc.put(&p, "status", status.as_str())?;
         commit(&mut self.doc, "status");
         Ok(())
+    }
+
+    /// Takes in one of the account's payment events (rehydration-svc). The new status when it changed one of this
+    /// wallet's payments; any other event, one that can't be read included, changes nothing.
+    pub fn take_event(&mut self, event_type: &str, data: &[u8]) -> Result<Option<PaymentStatus>, Error> {
+        let status = match event_type {
+            "dev.difme.payments.PaymentInitiated.v1" => PaymentStatus::Accepted,
+            "dev.difme.payments.PaymentCompleted.v1" => PaymentStatus::Settled,
+            "dev.difme.payments.PaymentCompensated.v1" | "dev.difme.payments.PaymentRejected.v1" => PaymentStatus::Refused,
+            _ => return Ok(None),
+        };
+        let event: serde_json::Value = serde_json::from_slice(data).unwrap_or_default();
+        if event["debitAccountId"].as_str() != Some(self.wallet_id().as_str()) {
+            return Ok(None);
+        }
+        match event["idempotencyKey"].as_str().and_then(|id| self.payment(id)) {
+            Some(p) if p.status.rank() < status.rank() => self.set_status(&p.id, status).map(|()| Some(status)),
+            _ => Ok(None),
+        }
+    }
+
+    /// The changes after `known` (hashes of changes, as this returns them) that fit in `max` bytes, and what is known
+    /// once they are taken. All of them when `known` is not of this document.
+    pub fn changes_after(&mut self, known: &[String], max: usize) -> (Vec<u8>, Vec<String>) {
+        let mut heads: Vec<ChangeHash> = known.iter().filter_map(|h| h.parse().ok()).collect();
+        if heads.iter().any(|h| self.doc.get_change_by_hash(h).is_none()) {
+            heads.clear();
+        }
+        let mut out = Vec::new();
+        for change in self.doc.get_changes(&heads.clone()) {
+            if !out.is_empty() && out.len() + change.raw_bytes().len() > max {
+                break;
+            }
+            out.extend_from_slice(change.raw_bytes());
+            heads.retain(|h| !change.deps().contains(h));
+            heads.push(change.hash());
+        }
+        (out, heads.iter().map(|h| h.to_string()).collect())
     }
 
     fn read_payment(&self, id: &str, p: &ObjId) -> Option<PaymentRecord> {

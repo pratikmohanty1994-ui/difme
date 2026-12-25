@@ -7,6 +7,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.protobuf.ByteString;
 import dev.difme.grpc.payments.v1.Money;
+import dev.difme.grpc.payments.v1.RehydrateRequest;
 import dev.difme.grpc.payments.v1.SubmitPaymentRequest;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -16,12 +17,12 @@ import org.junit.jupiter.api.Test;
 
 /** The phone's own signature (edge/core/tests/payment_intent.rs writes the vector) against core's reading of it. */
 class SignedIntentTest {
-    static final JsonNode VECTOR = vector();
+    static final JsonNode VECTOR = vector("payment-intent"), CATCH_UP = vector("catch-up");
     static final byte[] KEY = HexFormat.of().parseHex(VECTOR.path("publicKey").asText());
 
-    static JsonNode vector() {
+    static JsonNode vector(String name) {
         try {
-            return new ObjectMapper().readTree(Path.of("../../../edge/core/tests/vectors/payment-intent.json").toFile());
+            return new ObjectMapper().readTree(Path.of("../../../edge/core/tests/vectors/" + name + ".json").toFile());
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
@@ -52,6 +53,31 @@ class SignedIntentTest {
                 p.toBuilder().setClientTimestampMs(p.getClientTimestampMs() + 1).build(),
                 p.toBuilder().clearIntentSignature().build(),
                 p.toBuilder().setIntentSignature(ByteString.copyFrom(new byte[64])).build()))
+            assertFalse(SignedIntent.verify(KEY, changed), changed.toString());
+    }
+
+    static RehydrateRequest catchUp() {
+        RehydrateRequest.Builder r = RehydrateRequest.newBuilder().setClientId(CATCH_UP.path("accountId").asText()).setDeviceId(CATCH_UP.path("deviceId").asText())
+                .setClientTimestampMs(CATCH_UP.path("atMs").asLong())
+                .setAutomergeChanges(ByteString.copyFrom(HexFormat.of().parseHex(CATCH_UP.path("changes").asText())))
+                .setSignature(ByteString.copyFrom(HexFormat.of().parseHex(CATCH_UP.path("signature").asText())));
+        CATCH_UP.path("positions").fields().forEachRemaining(p -> r.putPositions(Integer.parseInt(p.getKey()), p.getValue().asLong()));
+        return r.build();
+    }
+
+    @Test
+    void theAppsRequestForMissedEventsHoldsForThatRequestOnly() {
+        RehydrateRequest r = catchUp();
+        assertTrue(r.getPositionsCount() > 2);
+        assertTrue(SignedIntent.verify(KEY, r));
+        for (RehydrateRequest changed : List.of(
+                r.toBuilder().setClientId("1b5e1f3a-9d2c-3c4d-8e5f-6a7b8c9d0e1f").build(),
+                r.toBuilder().setDeviceId("phone-other").build(),
+                r.toBuilder().setClientTimestampMs(r.getClientTimestampMs() + 1).build(),
+                r.toBuilder().putPositions(0, 1).build(),
+                r.toBuilder().removePositions(11).build(),
+                r.toBuilder().clearAutomergeChanges().build(),
+                r.toBuilder().clearSignature().build()))
             assertFalse(SignedIntent.verify(KEY, changed), changed.toString());
     }
 

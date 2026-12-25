@@ -105,6 +105,51 @@ fn merge_is_commutative_associative_and_idempotent() {
 }
 
 #[test]
+fn a_refused_payment_gives_its_rights_back_once() {
+    let mut hub = Wallet::open(&genesis(), HUB).unwrap();
+    hub.grant("a", 100_000).unwrap();
+    let mut a = Wallet::open(&hub.save(), "a").unwrap();
+    let id = pay(&mut a, "shop", 60_000).unwrap();
+    hub.merge(&mut a).unwrap();
+    // both hear of it, apart from each other
+    let event = format!(r#"{{"idempotencyKey":"{id}","debitAccountId":"{}"}}"#, a.wallet_id());
+    for w in [&mut a, &mut hub] {
+        assert_eq!(w.take_event("dev.difme.payments.PaymentCompensated.v1", event.as_bytes()).unwrap(), Some(PaymentStatus::Refused));
+        assert_eq!(w.take_event("dev.difme.payments.PaymentCompensated.v1", event.as_bytes()).unwrap(), None);
+        assert_eq!(w.take_event("dev.difme.payments.PaymentInitiated.v1", event.as_bytes()).unwrap(), None, "an old event undoes nothing");
+    }
+    hub.merge(&mut a).unwrap();
+    a.merge(&mut hub).unwrap();
+    for w in [&hub, &a] {
+        assert_eq!((w.rights("a"), w.total_spent()), (100_000, 0));
+    }
+    pay(&mut a, "shop", 100_000).unwrap();
+    assert!(matches!(pay(&mut a, "shop", 1), Err(Error::InsufficientRights { held: 0, .. })));
+}
+
+#[test]
+fn changes_go_out_in_parts_that_add_up() {
+    let mut hub = Wallet::open(&genesis(), HUB).unwrap();
+    hub.grant("a", 100_000).unwrap();
+    let mut a = Wallet::open(&hub.save(), "a").unwrap();
+    for _ in 0..4 { pay(&mut a, "shop", 1_000).unwrap(); }
+    let mut mirror = Wallet::open(&genesis(), HUB).unwrap();
+    let (mut known, mut parts) = (Vec::new(), 0);
+    loop {
+        let (part, now) = a.changes_after(&known, 600);
+        if part.is_empty() { break; }
+        mirror.apply(&part).unwrap();
+        (known, parts) = (now, parts + 1);
+    }
+    assert!(parts > 2, "{parts}");
+    assert_eq!(mirror.heads(), a.heads());
+    pay(&mut a, "shop", 1_000).unwrap();
+    mirror.apply(&a.changes_after(&known, 600).0).unwrap();
+    assert_eq!(mirror.heads(), a.heads());
+    assert_eq!(a.changes_after(&["00".repeat(32)], usize::MAX).1.len(), 1, "unknown: all of it");
+}
+
+#[test]
 fn concurrent_status_writes_conflict_and_resolve_deterministically() {
     let mut hub = Wallet::open(&genesis(), HUB).unwrap();
     hub.grant("a", 100_000).unwrap();

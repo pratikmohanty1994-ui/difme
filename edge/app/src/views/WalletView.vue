@@ -44,7 +44,10 @@ function sync() {
     const s = await api.sync();
     const r = s.lastSync;
     if (r?.lastError) throw new Error(`${r.retryLater} payment(s) still waiting: ${r.lastError}`);
-    return r ? `Synced: ${r.accepted + r.duplicate} accepted, ${r.rejected} refused.` : "Synced.";
+    if (!r) return "Synced.";
+    return `Synced: ${r.accepted + r.duplicate} accepted, ${r.rejected} refused.`
+      + (r.refusedLater ? ` ${r.refusedLater} payment(s) from before were refused by the bank and not paid.` : "")
+      + (r.catchUpError ? ` What became of earlier payments is not known yet: ${r.catchUpError}.` : "");
   });
 }
 
@@ -54,6 +57,8 @@ function link() {
     return "This phone may now pay from your account.";
   });
 }
+
+const ended: Record<string, string> = { SETTLED: "paid", REFUSED: "refused by the bank, not paid" };
 
 async function attest() {
   error.value = "";
@@ -121,7 +126,7 @@ onMounted(refresh);
     <section v-if="status?.payments.length" aria-label="payments">
       <h2>Payments</h2>
       <ul>
-        <li v-for="p in status.payments" :key="p.id">{{ p.payee }}: {{ money(p.amountMinor, p.currency) }} ({{ p.status }})</li>
+        <li v-for="p in status.payments" :key="p.id">{{ p.payee }}: {{ money(p.amountMinor, p.currency) }} ({{ ended[p.status] ?? p.status }})</li>
       </ul>
     </section>
   </section>

@@ -21,8 +21,9 @@ export interface WalletStatus {
   pendingCount: number;
   payments: Payment[];
   hubConfigured: boolean;
-  /** As edge/core SyncReport: what waits for the next sync is in retryLater, and why in lastError. */
-  lastSync: { attempted: number; accepted: number; duplicate: number; rejected: number; retryLater: number; lastError: string | null } | null;
+  /** As edge/core SyncReport: what waits for the next sync is in retryLater, and why in lastError; refusedLater counts
+   *  payments the bank had taken and then refused, catchUpError says why it could not be asked about them. */
+  lastSync: { attempted: number; accepted: number; duplicate: number; rejected: number; retryLater: number; lastError: string | null; refusedLater: number; catchUpError: string | null } | null;
   rule: string;
   fraudModel: string;
 }
