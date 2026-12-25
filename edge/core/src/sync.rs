@@ -313,9 +313,11 @@ pub async fn catch_up(
     if progress.account != account {
         *progress = Progress { account: account.clone(), ..Default::default() };
     }
+    // The bank's new document while it comes in, when it has started one: this phone's own changes go over once it is whole.
+    let mut new: Option<Wallet> = None;
     for _ in 0..MAX_PAGES {
-        let (changes, sent) = wallet.changes_after(&progress.heads, MAX_CHANGES);
-        let heads = crate::integrity::unhex(&wallet.heads().concat()).unwrap_or_default();
+        let (changes, sent) = if new.is_some() { (Vec::new(), true) } else { wallet.changes_after(&progress.heads, MAX_CHANGES) };
+        let heads = crate::integrity::unhex(&new.as_mut().unwrap_or(wallet).heads().concat()).unwrap_or_default();
         let at = now_ms();
         let answer = hub
             .missed(&RehydrateRequest {
@@ -329,15 +331,22 @@ pub async fn catch_up(
             })
             .await?;
         let theirs = answer.wallet.ok_or_else(|| Error::Sync("the answer has no wallet".into()))?;
-        wallet.apply(&theirs.changes)?;
+        if new.is_none() && wallet.starts_another(&theirs.changes) {
+            new = Some(Wallet::open(&theirs.changes, tee.device_id())?);
+        } else {
+            new.as_mut().unwrap_or(wallet).apply(&theirs.changes)?;
+        }
         for o in &answer.outcomes {
             if let Some(status) = outcome(&o.status) {
                 report.refused_later += (wallet.take_outcome(&o.idempotency_key, status)? && status == PaymentStatus::Refused) as u32;
             }
         }
+        if theirs.complete && let Some(whole) = new.take() {
+            wallet.adopt(whole)?;
+        }
         progress.position = answer.position;
         progress.heads = theirs.heads.chunks_exact(32).map(crate::integrity::hex).collect();
-        let done = answer.snapshot_complete && theirs.complete && sent && wallet.changes_after(&progress.heads, MAX_CHANGES).0.is_empty();
+        let done = answer.snapshot_complete && theirs.complete && new.is_none() && sent && wallet.changes_after(&progress.heads, MAX_CHANGES).0.is_empty();
         progress.current |= done;
         keep(wallet, progress)?;
         if done {

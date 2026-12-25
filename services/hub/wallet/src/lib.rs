@@ -24,7 +24,10 @@
 //!
 //! A payment that was refused counts as never spent: its amount is taken off its payer's `spent` when it is read. Nothing is written back, so hearing of the refusal twice returns the money once, and a replica that has not
 //! heard of it yet only sees fewer rights than there are.
+//!
+//! A document keeps every change ever made to it. Before it gets too large the bank starts it anew ([`fresh`]).
 
+pub mod fresh;
 pub mod replica;
 
 use automerge::transaction::{CommitOptions, Transactable};
@@ -108,6 +111,11 @@ impl PaymentStatus {
     /// Nothing was paid, and nothing will be: the amount may be spent again.
     pub fn is_refused(self) -> bool {
         matches!(self, Self::RejectedFraud | Self::RejectedRateLimit | Self::Refused)
+    }
+
+    /// Nothing can become of it any more. An accepted payment may still be refused by the ledger.
+    pub fn is_over(self) -> bool {
+        self == Self::Settled || self.is_refused()
     }
 
     pub fn is_final(self) -> bool {
@@ -275,9 +283,10 @@ impl Wallet {
         alloc + incoming - outgoing - self.spent(replica) + self.refused(|payer| payer == replica)
     }
 
-    /// What `spent` counts for payments that were refused.
+    /// What `spent` counts for payments that were refused, those that the document no longer lists included.
     fn refused(&self, whose: impl Fn(&str) -> bool) -> i64 {
-        self.payments().iter().filter(|p| p.status.is_refused() && whose(&p.payer)).map(|p| p.amount_minor).sum()
+        let listed: i64 = self.payments().iter().filter(|p| p.status.is_refused() && whose(&p.payer)).map(|p| p.amount_minor).sum();
+        listed + self.returned().iter().filter(|(payer, _)| whose(payer)).map(|(_, n)| n).sum::<i64>()
     }
 
     /// Sum of every replica's own spend entry (`TotalSpent` in the spec), without what was refused.
@@ -347,18 +356,34 @@ impl Wallet {
         let spent = self.map("spent")?;
         let replica = self.replica.clone();
         self.bump(&spent, &replica, intent.amount_minor)?;
-        let p = self.doc.put_object(&payments, intent.id.as_str(), ObjType::Map)?;
-        self.doc.put(&p, "payer", intent.payer.as_str())?;
-        self.doc.put(&p, "payee", intent.payee.as_str())?;
-        self.doc.put(&p, "amount", intent.amount_minor)?;
-        self.doc.put(&p, "currency", intent.currency.as_str())?;
-        self.doc.put(&p, "created_ms", intent.created_ms)?;
-        self.doc.put(&p, "status", PaymentStatus::Pending.as_str())?;
-        self.doc.put(&p, "intent_b3", intent.digest.as_str())?;
-        self.doc.put(&p, "intent_cose", ScalarValue::Bytes(intent_cose.to_vec()))?;
+        let p = self.put_payment(&payments, &PaymentRecord {
+            id: intent.id,
+            payer: intent.payer,
+            payee: intent.payee,
+            amount_minor: intent.amount_minor,
+            currency: intent.currency,
+            created_ms: intent.created_ms,
+            status: PaymentStatus::Pending,
+            intent_b3: intent.digest,
+            intent_cose: intent_cose.to_vec(),
+            status_conflict: false,
+        })?;
         self.doc.put(&p, "base_heads", base_heads.join(",").as_str())?;
         commit(&mut self.doc, "payment");
         Ok(())
+    }
+
+    fn put_payment(&mut self, payments: &ObjId, r: &PaymentRecord) -> Result<ObjId, Error> {
+        let p = self.doc.put_object(payments, r.id.as_str(), ObjType::Map)?;
+        self.doc.put(&p, "payer", r.payer.as_str())?;
+        self.doc.put(&p, "payee", r.payee.as_str())?;
+        self.doc.put(&p, "amount", r.amount_minor)?;
+        self.doc.put(&p, "currency", r.currency.as_str())?;
+        self.doc.put(&p, "created_ms", r.created_ms)?;
+        self.doc.put(&p, "status", r.status.as_str())?;
+        self.doc.put(&p, "intent_b3", r.intent_b3.as_str())?;
+        self.doc.put(&p, "intent_cose", ScalarValue::Bytes(r.intent_cose.clone()))?;
+        Ok(p)
     }
 
     pub fn set_status(&mut self, id: &str, status: PaymentStatus) -> Result<(), Error> {

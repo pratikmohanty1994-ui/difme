@@ -102,7 +102,7 @@ impl RehydrationService for Rehydration {
         let mut doc = self.0.doc.lock().unwrap();
         let a = replicate(&Request {
             wallet_id: &r.client_id, currency: "INR", doc: doc.as_deref(), device: &r.device_id, changes: &r.automerge_changes,
-            heads: &hex(&r.wallet_heads), grants: &self.0.grants.lock().unwrap(), balance: 900_000, max: 32 * 1024,
+            heads: &hex(&r.wallet_heads), grants: &self.0.grants.lock().unwrap(), balance: 900_000, max: 32 * 1024, renew_over: 1 << 20,
         }).map_err(|e| tonic::Status::invalid_argument(e.to_string()))?;
         *doc = Some(a.doc);
         let outcomes = self.0.outcomes.lock().unwrap();
@@ -339,6 +339,7 @@ async fn a_phone_hears_of_what_became_of_its_payments() {
     let options = difme_quinn_hub::HubOptions { rehydration_url: Some(start_rehydration(missed.clone()).await), ..Default::default() };
     let (hub, state) = start_hub_of(Arc::new(FakeCore::default()), options).await;
     let dir = std::env::temp_dir().join(format!("difme-edge-missed-{}", uuid_like()));
+    let hub_again = hub.clone();
     let cfg = EdgeConfig { data_dir: Some(dir.clone()), hub: Some(hub), ..Default::default() };
     let mut edge = EdgeCore::open(cfg.clone()).unwrap();
     edge.sync().await.unwrap();
@@ -391,6 +392,20 @@ async fn a_phone_hears_of_what_became_of_its_payments() {
     assert_eq!(edge.sync().await.unwrap().refused_later, 0);
     assert_eq!(edge.status().rights_available, 25_000);
 
+    // the bank starts the document anew: the phone takes it, with a payment that only the phone knows of
+    let unseen = edge.pay_offline(SHOP, 1_000).unwrap().id;
+    let new = bank().renewed(difme_edge_core::wallet::now_ms() + 1, 0).unwrap().save();
+    *missed.doc.lock().unwrap() = Some(new);
+    let r = edge.sync().await.unwrap();
+    assert_eq!((r.accepted, r.catch_up_error), (1, None));
+    assert_eq!(status(&mut edge, &unseen), PaymentStatus::Accepted);
+    assert_eq!((edge.wallet().payments().len(), edge.status().rights_available, bank().rights(&me)), (1, 24_000, 24_000));
+    assert_eq!(bank().heads(), edge.wallet().heads());
+    drop(edge);
+    let mut edge = EdgeCore::open(EdgeConfig { data_dir: Some(dir.clone()), hub: Some(hub_again), ..Default::default() }).unwrap();
+    assert_eq!(edge.sync().await.unwrap().catch_up_error, None);
+    assert_eq!((edge.wallet().payments().len(), edge.status().rights_available), (1, 24_000));
+
     // a phone the bank no longer answers still delivers what it signed
     let last = edge.pay_offline(SHOP, 1_000).unwrap().id;
     *missed.refuse.lock().unwrap() = Some(tonic::Code::PermissionDenied);
@@ -401,7 +416,7 @@ async fn a_phone_hears_of_what_became_of_its_payments() {
     edge.registration().unwrap();
     edge.link(ACCOUNT).unwrap();
     *missed.refuse.lock().unwrap() = None;
-    missed.grants.lock().unwrap().insert(me.clone(), 26_000);
+    missed.grants.lock().unwrap().insert(me.clone(), 27_000);
     assert!(edge.pay_offline(SHOP, 100).is_err());
     edge.sync().await.unwrap();
     assert_eq!(edge.status().rights_available, 0);

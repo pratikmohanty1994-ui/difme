@@ -9,6 +9,8 @@ use std::collections::BTreeMap;
 
 /// Changes per answer: with the rest of it, well under a hub frame (64 KiB).
 const MAX_CHANGES: usize = 32 * 1024;
+/// About two thousand payments. Core refuses a document of 8 MiB, and phones read it whole at every start.
+const RENEW_OVER: usize = 1 << 20;
 
 #[derive(Deserialize)]
 struct In {
@@ -38,7 +40,7 @@ async fn handle(Json(r): Json<In>) -> Result<Json<Out>, (StatusCode, String)> {
     let changes = bytes(&r.changes)?;
     let a = replicate(&Request {
         wallet_id: &r.wallet_id, currency: &r.currency, doc: doc.as_deref(), device: &r.device, changes: &changes,
-        heads: &r.heads, grants: &r.grants, balance: r.balance, max: MAX_CHANGES,
+        heads: &r.heads, grants: &r.grants, balance: r.balance, max: MAX_CHANGES, renew_over: RENEW_OVER,
     })
     .map_err(|e| (StatusCode::UNPROCESSABLE_ENTITY, e.to_string()))?;
     Ok(Json(Out { doc: STANDARD.encode(a.doc), changes: STANDARD.encode(a.changes), complete: a.complete, heads: a.heads, given_back: a.given_back }))

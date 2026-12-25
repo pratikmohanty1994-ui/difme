@@ -2,7 +2,7 @@
 //! and hands the phone what it lacks. A function of its inputs; core keeps the document and calls it under a lock on it,
 //! so the hub's entries have one writer.
 
-use crate::{Error, HUB, PaymentRecord, Wallet};
+use crate::{Error, HUB, PaymentRecord, Wallet, fresh, now_ms};
 use automerge::{ObjType, ROOT, ReadDoc, Value};
 use std::collections::BTreeMap;
 
@@ -23,6 +23,8 @@ pub struct Request<'a> {
     pub balance: i64,
     /// Bytes of changes to answer with, at most (one larger change goes alone).
     pub max: usize,
+    /// A document larger than this is started anew.
+    pub renew_over: usize,
 }
 
 pub struct Answer {
@@ -50,7 +52,12 @@ pub fn replicate(r: &Request<'_>) -> Result<Answer, Error> {
     if bank.wallet_id() != r.wallet_id || !bank.is_reserved() {
         return Err(Error::Wallet("not this account's wallet".into()));
     }
-    if !r.changes.is_empty() {
+    // A phone that still has the document from before this one was started gets this one whole. What it sent stays on the
+    // phone, which brings it over (Wallet::adopt).
+    let mut theirs: &[String] = r.heads;
+    if bank.is_another(r.changes, r.heads) {
+        theirs = &[];
+    } else if !r.changes.is_empty() {
         let before = Entries::of(&bank);
         bank.apply(r.changes)?;
         before.only_changed_by(r.device, &Entries::of(&bank))?;
@@ -61,9 +68,17 @@ pub fn replicate(r: &Request<'_>) -> Result<Answer, Error> {
     if bank.ledger_balance() != r.balance {
         bank.set_ledger_balance(r.balance)?;
     }
-    let (changes, complete) = bank.changes_after(r.heads, r.max);
+    let mut doc = bank.save();
+    if doc.len() > r.renew_over {
+        let mut new = bank.renewed(now_ms() - fresh::KEEP_MS, fresh::KEEP_COUNT)?;
+        let smaller = new.save();
+        if smaller.len() < doc.len() / 2 {   // else it is large for what it must keep, and starting anew each time gains nothing
+            (bank, doc, theirs) = (new, smaller, &[]);
+        }
+    }
+    let (changes, complete) = bank.changes_after(theirs, r.max);
     let given_back = r.grants.keys().map(|d| (d.clone(), bank.transferred(d, HUB))).collect();
-    Ok(Answer { doc: bank.save(), changes, complete, heads: bank.heads(), given_back })
+    Ok(Answer { doc, changes, complete, heads: bank.heads(), given_back })
 }
 
 /// Everything in the document that has one writer.
@@ -71,6 +86,7 @@ struct Entries {
     root: Vec<(String, String)>,
     spent: BTreeMap<String, i64>,
     xfer: BTreeMap<(String, String), i64>,
+    returned: BTreeMap<String, i64>,
     payments: BTreeMap<String, PaymentRecord>,
     ids: Vec<String>,
 }
@@ -103,6 +119,7 @@ impl Entries {
             }).collect(),
             spent: counters("spent"),
             xfer,
+            returned: w.returned(),
             payments: w.payments().into_iter().map(|p| (p.id.clone(), p)).collect(),
             ids: w.map("payments").map(|m| w.doc.keys(&m).collect()).unwrap_or_default(),
         }
@@ -110,7 +127,7 @@ impl Entries {
 
     fn only_changed_by(&self, device: &str, after: &Entries) -> Result<(), Error> {
         let refuse = |what: &str| Err(Error::Wallet(format!("the phone changed {what}")));
-        if self.root != after.root {
+        if self.root != after.root || self.returned != after.returned {
             return refuse("what only the bank writes");
         }
         let others = |m: &BTreeMap<String, i64>| -> Vec<(String, i64)> { m.iter().filter(|(k, _)| *k != device).map(|(k, v)| (k.clone(), *v)).collect() };

@@ -72,7 +72,7 @@ fn a_phone_keeps_its_own_name_and_opens_the_account_it_was_linked_to() {
     assert_eq!((s.ledger_balance, s.rights_available, s.linked), (0, 0, true));
     assert!(phone.pay_offline("someone", 5_000).is_err() && phone.give_back(1).is_err());
     let bank = replicate(&Request {
-        wallet_id: ACCOUNT, currency: "INR", doc: None, device: &name, changes: &[], heads: &[], grants: &[(name.clone(), 20_000)].into(), balance: 0, max: 1 << 15,
+        wallet_id: ACCOUNT, currency: "INR", doc: None, device: &name, changes: &[], heads: &[], grants: &[(name.clone(), 20_000)].into(), balance: 0, max: 1 << 15, renew_over: 1 << 20,
     }).unwrap();
     phone.wallet().apply(&bank.changes).unwrap();
     phone.give_back(1_000).unwrap();
