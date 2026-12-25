@@ -30,4 +30,4 @@ gflags:
     enable_automatic_tablet_splitting: true
     ysql_yb_enable_advisory_locks: true
     allowed_preview_flags_csv: ysql_yb_enable_advisory_locks
-tls: { enabled: false }   # Codespace: in-cluster encryption via the mesh; production overlay enables YB TLS
+tls: { enabled: false }   # between pods the network encrypts it (Cilium WireGuard, ../../kube-system/cilium)

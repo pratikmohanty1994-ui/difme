@@ -25,7 +25,6 @@ older phone takes. The engine is built for every 64-bit phone, without the faste
 Then, in order:
 - Cluster check `core,security,streaming,fraud,process,rails`, run 16 (2026-12-25, `0279f943`): passed. The informational checks found: linking a phone answers 503 (`cmd-svc`, cause open); a deposit above the OTP e-KYC limit does not freeze the account within 3 minutes (open); the bank answered U to a browser agent outside its credential. Three checks were wrong and are corrected: that one used a card without a mobile number, so no passcode could be sent; the aggregator's sum left out the partner's yield still held, and the 3DS app-channel check. Runs now keep `service-errors.txt`; the next run names the causes. Don't push to `main` while one runs.
 - ADR-016 and ADR-024: the push route on a cluster, then card notices in the bank app, the rest of 016.
-- Small: while watching a price, the card shows the partner's price instead of the lower own-card one (`RunThread.vue`).
 
 ## Where things stand (2026-12-13)
 - **OfferMate (ADR-042) is built and green in CI** (272f7bdf onward): front end, `offermate-svc`, partner side, edge
@@ -45,7 +44,7 @@ Then, in order:
    `difme.railsworker.delegation.enabled`): opening needs the device kid and the customer's own open mandate
    (`holder_jkt` == kid, 3431dc57); every call checks ownership through the exchange's task principal; option A
    (owner 2026-12-13): the fee ceiling is held on the customer's savings account (Fineract holdAmount, datatable
-   `difme_task_hold`) before funding, and a 60 s sweep settles ended tasks (COMPLETED: fee to the "DIFME task escrow"
+   `difme_task_hold`) before funding, and a 60 s sweep settles ended tasks (COMPLETED: fee to the task escrow
    account; REJECTED: slashed bond credited; EXPIRED: release only). Next, in order:
    Deployment b9a8ae14: datatable `difme_task_hold` and the hold/release grants; delegation on in rails-worker and its
    callers' policy; spec-compiler admits rails-worker; `TASKS_DELEGATING_BUYERS` in the ome overlay; exchange-svc's
