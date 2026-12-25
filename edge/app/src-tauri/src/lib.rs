@@ -21,6 +21,7 @@ use tokio::sync::Mutex;
 use session::Session;
 
 mod page;
+mod push;
 mod session;
 mod signin;
 
@@ -728,26 +729,70 @@ async fn sync(core: State<'_, Core>) -> Result<WalletStatus, String> {
     Ok(c.status())
 }
 
-/// Registers this phone at the bank for the signed-in customer, and opens the wallet of the account the bank names. All of
-/// it here: the page can neither name an account nor a key.
+/// What became of asking the bank to link this phone.
+#[derive(Serialize)]
+#[serde(tag = "state", rename_all = "UPPERCASE", rename_all_fields = "camelCase")]
+enum Linking {
+    Linked { status: Box<WalletStatus> },
+    /// A phone that is linked already has to approve it; both show this code. `free_at`: from then on it needs no phone's word.
+    Waiting { code: String, free_at: Option<String> },
+}
+
+const DEVICES: &str = "/bank/v1/wallet/devices";
+
+/// Registers this phone at the bank for the signed-in customer, and opens the wallet of the account the bank names. Asked
+/// again while it waits, it says whether another phone has approved it meanwhile. All of it here: the page can neither name
+/// an account nor a key.
 #[tauri::command]
-async fn link_phone(gw: State<'_, Gateway>, session: State<'_, BankSession>, core: State<'_, Core>) -> Result<WalletStatus, String> {
+async fn link_phone(app: tauri::AppHandle, gw: State<'_, Gateway>, session: State<'_, BankSession>, core: State<'_, Core>) -> Result<Linking, String> {
     let (base, client) = gw.0.as_ref().ok_or("no gateway configured (DIFME_GATEWAY)")?;
     let token = session.0.token(client, &idp_url()?, signin::BANK_CLIENT).await?;
     let (device, key) = core.0.lock().await.registration().map_err(err)?;
-    let body = serde_json::json!({ "device_id": device, "public_key": key }).to_string();
-    let r = send_as(base, client, "POST", "/bank/v1/wallet/devices", Some(body), None, token.as_deref()).await?;
-    let answer: serde_json::Value = serde_json::from_str(&r.body).unwrap_or_default();
-    if r.status == 401 {
-        return Err("sign in to your bank first".into());
+    let mut body = serde_json::json!({ "device_id": device, "public_key": key });
+    if app.state::<push::Push>().0.is_some() {
+        body["push_topic"] = push::topic(&app.path().app_data_dir().map_err(err)?).map_err(err)?.into();
     }
-    if r.status != 201 {
-        return Err(answer["message"].as_str().map_or_else(|| format!("the bank did not link this phone (HTTP {})", r.status), String::from));
+    let r = send_as(base, client, "POST", DEVICES, Some(body.to_string()), None, token.as_deref()).await?;
+    let answer: serde_json::Value = serde_json::from_str(&r.body).unwrap_or_default();
+    match r.status {
+        201 => {}
+        202 => {
+            let key = difme_edge_core::integrity::unhex(&key).map_err(err)?;
+            // made here from this phone's own key, so what it shows is about this phone whatever the answer says
+            let code = difme_edge_core::tee::link_code(answer["request_id"].as_str().unwrap_or_default(), &key);
+            return Ok(Linking::Waiting { code, free_at: answer["free_at"].as_str().map(String::from) });
+        }
+        401 => return Err("sign in to your bank first".into()),
+        s => return Err(answer["message"].as_str().map_or_else(|| format!("the bank did not link this phone (HTTP {s})"), String::from)),
     }
     let mut c = core.0.lock().await;
     c.link(answer["account_id"].as_str().unwrap_or_default()).map_err(err)?;
     let _ = c.sync().await; // what the phone may spend; without a network the status says that it has not synced
-    Ok(c.status())
+    Ok(Linking::Linked { status: Box::new(c.status()) })
+}
+
+/// This phone's yes or no to another one that asks to be linked, signed by its key over the phone and key the bank names
+/// now. The code is the one the human compared: a request that is no longer that one is not answered.
+#[tauri::command]
+async fn answer_phone(gw: State<'_, Gateway>, session: State<'_, BankSession>, core: State<'_, Core>, request: String, code: String, approve: bool) -> Result<(), String> {
+    let (base, client) = gw.0.as_ref().ok_or("no gateway configured (DIFME_GATEWAY)")?;
+    let token = session.0.token(client, &idp_url()?, signin::BANK_CLIENT).await?;
+    let r = send_as(base, client, "GET", DEVICES, None, None, token.as_deref()).await?;
+    let list: serde_json::Value = serde_json::from_str(&r.body).unwrap_or_default();
+    let asked = list["waiting"].as_array().and_then(|l| l.iter().find(|w| w["request_id"] == request.as_str())).ok_or("that request has ended")?;
+    let (device, key) = (asked["device_id"].as_str().unwrap_or_default(), asked["public_key"].as_str().and_then(|k| difme_edge_core::integrity::unhex(k).ok()).ok_or("the bank named no key")?);
+    if difme_edge_core::tee::link_code(&request, &key) != code {
+        return Err("the code has changed: compare it again".into());
+    }
+    let (by, signature) = core.0.lock().await.answer_phone(&request, device, &key, approve).map_err(err)?;
+    let body = serde_json::json!({ "by": by, "approve": approve, "signature": signature }).to_string();
+    let r = send_as(base, client, "POST", &format!("{DEVICES}/requests/{request}"), Some(body), None, token.as_deref()).await?;
+    match r.status {
+        204 => Ok(()),
+        404 => Err("that request has ended".into()),
+        403 => Err("this phone is not linked, so it can't answer".into()),
+        s => Err(format!("the bank did not take the answer (HTTP {s})")),
+    }
 }
 
 /// Gives up rights to spend offline, then tells the bank, which puts the money back into the account. Without a network the
@@ -783,6 +828,7 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_notification::init())
         .setup(|app| {
             // Standalone wallet (tauri.wallet.conf.json): offer links from the OS go to the "wallet" window
             use tauri::Emitter;
@@ -836,12 +882,19 @@ pub fn run() {
                 Err(_) => None,
             };
             app.manage(Gateway(gateway));
+            // the bank's push server: https, or http on loopback for development; none set, nothing listens
+            let push = Some(setting("DIFME_PUSH", option_env!("DIFME_PUSH"), "")).filter(|p| !p.is_empty()).map(|p| gateway_url(&p)).transpose()?;
+            let listens = push.is_some();
+            app.manage(push::Push(push));
+            if listens {
+                push::listen(app.handle(), app.path().app_data_dir()?);
+            }
             app.manage(BankSession(Session::default()));
             app.manage(OfferMateState(OfferMate::from_settings()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            wallet_status, link_phone, pay_offline, give_back, sync, attestation, open_app, exchange_call, bank_call, holder_identity, credentials_list,
+            wallet_status, link_phone, answer_phone, pay_offline, give_back, sync, attestation, open_app, exchange_call, bank_call, holder_identity, credentials_list,
             credential_offer, credential_accept, credentials_poll, credential_delete, surface_confirm, mandate_sign, mandates_held, mandate_stop, task_sign, permission_confirm, approval_launch_link, agent_return, wallet_launch_link, bank_sign_in, bank_logout,
             presentation_open, presentation_answer, presentation_decline, offermate_sign_in, offermate_logout, offermate_session,
             offermate_call, offermate_open, page::open_store, page::read_offers, page::read_page

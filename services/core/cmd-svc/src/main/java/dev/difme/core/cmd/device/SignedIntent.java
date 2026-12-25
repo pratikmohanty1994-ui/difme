@@ -38,6 +38,29 @@ public final class SignedIntent {
         return verify(sec1, signed(r), r.getSignature().toByteArray());
     }
 
+    /** Whether the holder of {@code sec1}, phone {@code by}, says yes or no to linking this very phone and key (ADR-016). */
+    public static boolean verify(byte[] sec1, java.util.UUID account, String by, java.util.UUID request, String device, byte[] key, boolean approve, byte[] signature) {
+        return verify(sec1, signed(account, by, request, device, key, approve), signature);
+    }
+
+    private static byte[] signed(java.util.UUID account, String by, java.util.UUID request, String device, byte[] key, boolean approve) {
+        Cbor payload = new Cbor().head(5, 6).integer(1).text(account.toString()).integer(2).text(by).integer(3).text(request.toString())
+                .integer(4).text(device).integer(5).bytes(key).integer(6).integer(approve ? 1 : 0);
+        return sign1("application/vnd.difme.phone-link+cbor", payload);
+    }
+
+    /** What a phone does; for the tests. */
+    static byte[] signed(java.security.PrivateKey own, java.util.UUID account, String by, java.util.UUID request, String device, byte[] key, boolean approve) {
+        try {
+            Signature s = Signature.getInstance("SHA256withECDSAinP1363Format");
+            s.initSign(own);
+            s.update(signed(account, by, request, device, key, approve));
+            return s.sign();
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     private static boolean verify(byte[] sec1, byte[] signed, byte[] signature) {
         if (signature.length != 64) return false;
         try {

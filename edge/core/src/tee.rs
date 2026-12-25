@@ -284,6 +284,28 @@ pub fn sign_catch_up(tee: &dyn Tee, account_id: &str, at_ms: i64, position: i64,
     intent_signature(&sign1(tee, payload, "application/vnd.difme.catch-up+cbor")?)
 }
 
+/// The code both phones show while one asks to be linked (cmd-svc PhoneLinks), so that a yes is to this phone.
+pub fn link_code(request_id: &str, public_key: &[u8]) -> String {
+    use sha2::Digest;
+    let h = sha2::Sha256::new().chain_update(request_id).chain_update(public_key).finalize();
+    format!("{:06}", (u32::from_be_bytes([h[0], h[1], h[2], h[3]]) & 0x7fff_ffff) % 1_000_000)
+}
+
+/// Signs this phone's yes or no to linking another one, named with its key (ADR-016).
+pub fn sign_phone_link(tee: &dyn Tee, account_id: &str, request_id: &str, device: &str, public_key: &[u8], approve: bool) -> Result<Vec<u8>, Error> {
+    let map = Cbor::Map(vec![
+        (Cbor::Integer(1.into()), Cbor::Text(account_id.into())),
+        (Cbor::Integer(2.into()), Cbor::Text(tee.device_id().into())),
+        (Cbor::Integer(3.into()), Cbor::Text(request_id.into())),
+        (Cbor::Integer(4.into()), Cbor::Text(device.into())),
+        (Cbor::Integer(5.into()), Cbor::Bytes(public_key.to_vec())),
+        (Cbor::Integer(6.into()), Cbor::Integer(i64::from(approve).into())),
+    ]);
+    let mut payload = Vec::new();
+    coset::cbor::into_writer(&map, &mut payload).expect("CBOR to a Vec");
+    intent_signature(&sign1(tee, payload, "application/vnd.difme.phone-link+cbor")?)
+}
+
 /// Inputs for one attestation token.
 #[derive(Clone, Debug, Default)]
 pub struct Evidence<'a> {

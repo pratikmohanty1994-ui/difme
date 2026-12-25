@@ -268,12 +268,24 @@ public class BankResource {
 
     // ---- the phones that may pay from the customer's wallet account (ADR-016) -------------------------------------------
 
-    public record NewDevice(String device_id, String public_key) {}
+    public record NewDevice(String device_id, String public_key, String push_topic) {}
+
+    public record Said(String by, Boolean approve, String signature) {}
 
     @POST @Path("/wallet/devices") @Consumes(MediaType.APPLICATION_JSON)
     public Response addDevice(@HeaderParam("X-Difme-Account") String account, NewDevice d) {
         if (d == null || d.device_id() == null || d.public_key() == null) return error(400, "invalid_request", "device_id and public_key are required");
-        return core(account, "POST", "", Delegation.JSON.createObjectNode().put("device_id", d.device_id()).put("public_key", d.public_key()).toString(), null);
+        var o = Delegation.JSON.createObjectNode().put("device_id", d.device_id()).put("public_key", d.public_key());
+        if (d.push_topic() != null) o.put("push_topic", d.push_topic());
+        return core(account, "POST", "", o.toString(), null);
+    }
+
+    /** A linked phone's signed yes or no to a further phone; core checks the signature. */
+    @POST @Path("/wallet/devices/requests/{id}") @Consumes(MediaType.APPLICATION_JSON)
+    public Response answerDevice(@HeaderParam("X-Difme-Account") String account, @PathParam("id") String id, Said s) {
+        if (!id.matches("[0-9a-f-]{36}")) return error(404, "not_found", "no such request");
+        if (s == null || s.by() == null || s.approve() == null || s.signature() == null) return error(400, "invalid_request", "by, approve and signature are required");
+        return core(account, "POST", "/requests/" + id, Delegation.JSON.createObjectNode().put("by", s.by()).put("approve", s.approve()).put("signature", s.signature()).toString(), null);
     }
 
     @GET @Path("/wallet/devices")
@@ -307,7 +319,8 @@ public class BankResource {
         return switch (r.status()) {
             case 400 -> error(400, "invalid_request", "not a phone's name and key");
             case 422 -> error(400, "invalid_request", "Idempotency-Key: a UUIDv7, a new one for each request");
-            case 404 -> error(404, "not_found", "no such phone");
+            case 403 -> error(403, "forbidden", "this phone may not answer that");
+            case 404 -> error(404, "not_found", path.startsWith("/requests/") ? "that request has ended" : "no such phone");
             case 409 -> error(409, "refused", key == null ? "your account can't take a phone now; ask the bank" : detail(r.body()));
             default -> error(503, "unavailable", "payments are unavailable; try again");
         };

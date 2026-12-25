@@ -1,0 +1,9 @@
+{
+  "accountId": "0b5e1f3a-9d2c-3c4d-8e5f-6a7b8c9d0e1f",
+  "code": "695352",
+  "deviceId": "phone-vector",
+  "newDeviceId": "phone-new",
+  "newPublicKey": "043adab15d66256bf15cd716035b3f041444e512fed1dd64d4ba75597d20e366f1546d2c90a83ebaba01595099e5f3ffbbd3384c7494de6759fdd5e65efae9cc67",
+  "requestId": "019b5f0c-7a10-7cc3-9f00-2a0d3f6b5e13",
+  "signature": "b5aebe43b37a2fb92aa7140f487ac51b88db7198b47eb8ffd909aa4cd5d5800870b46443ba5d7ba047a5b262c724d48af74b9e6cf4de429d6691bc71fc9bf934"
+}

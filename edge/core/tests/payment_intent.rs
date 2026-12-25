@@ -33,6 +33,13 @@ fn the_signature_is_the_one_core_checks() {
         "accountId": ACCOUNT, "deviceId": "phone-vector", "atMs": 1_766_620_800_123i64, "position": position, "heads": integrity::hex(&heads),
         "changes": integrity::hex(&changes), "signature": integrity::hex(&signature),
     })).unwrap() + "\n"));
+
+    let (other, request) = (SoftwareTee::from_seed("phone-new", [8; 32]).unwrap().public_key_sec1(), "019b5f0c-7a10-7cc3-9f00-2a0d3f6b5e13");
+    let signature = tee::sign_phone_link(&tee, ACCOUNT, request, "phone-new", &other, true).unwrap();
+    same("phone-link", &(serde_json::to_string_pretty(&serde_json::json!({
+        "accountId": ACCOUNT, "deviceId": "phone-vector", "requestId": request, "newDeviceId": "phone-new", "newPublicKey": integrity::hex(&other),
+        "code": tee::link_code(request, &other), "signature": integrity::hex(&signature),
+    })).unwrap() + "\n"));
 }
 
 fn same(name: &str, now: &str) {

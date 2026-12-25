@@ -59,6 +59,8 @@ public class PaymentRepository {
                 default -> { }
             }
             p.updatedAt = event.occurredAt();
+            // a phone's payment that core took and then didn't pay: its owner may think the shop has the money
+            if (p.sourceAccountId != null && ("REJECTED".equals(p.status) || "COMPENSATED".equals(p.status))) tellPhones(p.debitAccountId);
         }
         OutboxEntity o = new OutboxEntity();
         o.id = event.eventId();
@@ -71,6 +73,12 @@ public class PaymentRepository {
         o.persist();
         committed.fire(new PaymentCommitted(event));
         return p;
+    }
+
+    private static void tellPhones(java.util.UUID account) {
+        PaymentEntity.getEntityManager().createNativeQuery("INSERT INTO core.push_notice (id, topic, title, body) SELECT gen_random_uuid(), push_topic, "
+                + "'A payment was not made', 'A payment from one of your phones was refused, and the money stays yours. Open the bank app to see which.' "
+                + "FROM core.payment_device WHERE account_id = ?1 AND revoked_at IS NULL AND push_topic IS NOT NULL").setParameter(1, account).executeUpdate();
     }
 
     /** The attested device's score, for the fraud features (dbt device_geo): published on edge-scores.events.v1. */

@@ -61,17 +61,6 @@ public class PaymentDevices {
 
     public record Removed(String device_id, String registered_at, String removed_at) {}
 
-    /** Registers the phone, or its new key when it was registered before. */
-    public void register(UUID account, String device, byte[] publicKey) {
-        write("INSERT INTO core.payment_device (account_id, device_id, public_key) VALUES (?, ?, ?) ON CONFLICT (account_id, device_id) "
-                + "DO UPDATE SET public_key = excluded.public_key, registered_at = now(), revoked_at = NULL", account, device, publicKey);
-    }
-
-    /** @return false when the account has no such phone */
-    public boolean revoke(UUID account, String device) {
-        return write("UPDATE core.payment_device SET revoked_at = now() WHERE account_id = ? AND device_id = ? AND revoked_at IS NULL", account, device) == 1;
-    }
-
     public List<Device> of(UUID account) {
         return list("SELECT device_id, registered_at FROM core.payment_device WHERE account_id = ? AND revoked_at IS NULL ORDER BY registered_at",
                 r -> new Device(r.getString(1), r.getTimestamp(2).toInstant().toString()), account);
@@ -106,15 +95,6 @@ public class PaymentDevices {
             try (ResultSet r = q.executeQuery()) {
                 return r.next() ? r.getString(1) : null;
             }
-        } catch (SQLException e) {
-            throw new IllegalStateException(e);
-        }
-    }
-
-    private int write(String sql, Object... args) {
-        try (Connection c = db.getConnection(); PreparedStatement q = c.prepareStatement(sql)) {
-            for (int i = 0; i < args.length; i++) q.setObject(i + 1, args[i]);
-            return q.executeUpdate();
         } catch (SQLException e) {
             throw new IllegalStateException(e);
         }

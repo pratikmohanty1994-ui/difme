@@ -14,7 +14,18 @@ export interface Phone {
   releasedAt?: string;
 }
 
+/** A phone that asks to be linked. */
+export interface Asking {
+  request: string;
+  id: string;
+  /** Both phones show it. */
+  code: string;
+  askedAt: string;
+}
+
 export interface PhonesApi {
+  /** Those that wait for a linked phone's answer. */
+  asking(): Promise<Asking[]>;
   /** Those that may pay, then those removed in the last 90 days. */
   list(): Promise<Phone[]>;
   remove(id: string): Promise<void>;
@@ -28,6 +39,12 @@ export function gatewayPhones(call: BankCall): PhonesApi {
   /** A request whose answer never came: asked again it keeps its key, so the money moves once. */
   let open: { what: string; key: string } | null = null;
   return {
+    asking: async () => {
+      const r = await call("GET", PATH);
+      if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
+      return ((JSON.parse(r.body) as { waiting?: { request_id: string; device_id: string; code: string; asked_at: string }[] }).waiting ?? [])
+        .map((w) => ({ request: w.request_id, id: w.device_id, code: w.code, askedAt: w.asked_at }));
+    },
     list: async () => {
       const r = await call("GET", PATH);
       if (r.status !== 200) throw new Error(`Your linked phones can't be shown now (HTTP ${r.status}).`);

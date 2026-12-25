@@ -1,14 +1,15 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import App from "./App.vue";
 import WalletView from "./views/WalletView.vue";
-import { keepSynced, standIn } from "./api";
-import { gatewayPhones, markSeen, unseen, type Phone, type PhonesApi } from "./phones";
+import PhoneNotice from "./components/PhoneNotice.vue";
+import { keepSynced, standIn, type Linking } from "./api";
+import { gatewayPhones, markSeen, unseen, type Asking, type Phone, type PhonesApi } from "./phones";
 
 const ACCOUNT = "0b5e1f3a-9d2c-3c4d-8e5f-6a7b8c9d0e1f";
 const phone = (id: string, linkedAt = "2026-12-25T10:00:00Z"): Phone => ({ id, linkedAt, offlineMinor: 0 });
 function bank(list: Phone[]): PhonesApi {
-  return { list: async () => [...list], remove: async (id) => { list.splice(list.findIndex((p) => p.id === id), 1); }, setAside: async (id, n) => { list.find((p) => p.id === id)!.offlineMinor += n; return true; } };
+  return { asking: async () => [], list: async () => [...list], remove: async (id) => { list.splice(list.findIndex((p) => p.id === id), 1); }, setAside: async (id, n) => { list.find((p) => p.id === id)!.offlineMinor += n; return true; } };
 }
 beforeEach(() => localStorage.clear());
 
@@ -112,7 +113,7 @@ describe("the phones that may pay", () => {
   it("lists them in the wallet; removing takes a second tap and this phone can be linked again", async () => {
     const list = [phone("browser"), phone("phone-b")];
     const s = { ...(await standIn().status()), walletId: ACCOUNT };
-    const api = { ...standIn(), status: async () => s, link: async () => { list.push(phone("browser", "2026-12-26T10:00:00Z")); return s; } };
+    const api = { ...standIn(), status: async () => s, link: async () => { list.push(phone("browser", "2026-12-26T10:00:00Z")); return { state: "LINKED" as const, status: s }; } };
     const w = mount(WalletView, { props: { api, phones: bank(list) } });
     await flushPromises();
     expect(w.findAll("[data-test=phone]")[0].text()).toContain("This phone");
@@ -130,9 +131,59 @@ describe("the phones that may pay", () => {
     expect(unseen(list).map((p) => p.id)).toEqual(["phone-b"]);
   });
 
+  it("waits for a linked phone's word, showing the code, and hears the yes", async () => {
+    vi.useFakeTimers();
+    try {
+      const list = [phone("phone-b")], s = { ...(await standIn().status()) };
+      const says: Linking[] = [{ state: "WAITING", code: "123456", freeAt: null }, { state: "WAITING", code: "654321", freeAt: "2026-12-26T10:00:00Z" }, { state: "LINKED", status: s }];
+      const api = { ...standIn(), status: async () => s, link: async () => { const l = says.shift()!; if (l.state === "LINKED") { s.walletId = ACCOUNT; list.push(phone("browser")); } return l; } };
+      const w = mount(WalletView, { props: { api, phones: bank(list) } });
+      await flushPromises();
+      await w.get("[data-test=link]").trigger("click");
+      await flushPromises();
+      expect(w.get("[data-test=link-waits]").text()).toContain("123456");
+      expect(w.find("[data-test=link]").exists()).toBe(false);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(w.get("[data-test=link-waits]").text()).toMatch(/654321.*can be linked from/s);
+      expect(w.text()).toContain("declined");
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(w.find("[data-test=link-waits]").exists()).toBe(false);
+      expect(w.text()).toContain("Approved: this phone may now pay");
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(says).toHaveLength(0);
+      w.unmount();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("asks about another phone, answers with the code that was shown, and leaves this phone's own request alone", async () => {
+    let asking: Asking[] = [{ request: "r1", id: "phone-new", code: "123456", askedAt: "2026-12-25T10:00:00Z" }, { request: "r2", id: "browser", code: "1", askedAt: "2026-12-25T10:00:00Z" }];
+    const list = [phone("browser")], said: unknown[] = [];
+    let fails = true;
+    const wallet = { ...standIn(), answerPhone: async (...a: unknown[]) => {
+      if (fails) { fails = false; throw new Error("the bank did not take the answer"); }
+      said.push(a);
+      asking = [];
+      list.push(phone("phone-new"));
+    } };
+    markSeen(list[0]);
+    const w = mount(PhoneNotice, { props: { wallet, phones: { ...bank(list), asking: async () => asking } } });
+    await flushPromises();
+    expect(w.findAll("[data-test=phone-asks]")).toHaveLength(1);
+    expect(w.get("[data-test=phone-code]").text()).toBe("123456");
+    await w.get("[data-test=phone-approve]").trigger("click");
+    await flushPromises();
+    expect(w.get("[role=alert]").text()).toContain("did not take the answer");
+    await w.get("[data-test=phone-approve]").trigger("click");
+    await flushPromises();
+    expect(said).toEqual([["r1", "123456", true]]);
+    expect(w.text()).toBe("");
+  });
+
   it("says so when the bank can't list them, and offers no second link", async () => {
     const s = { ...(await standIn().status()), walletId: ACCOUNT };
-    const w = mount(WalletView, { props: { api: { ...standIn(), status: async () => s }, phones: { list: async () => { throw new Error("can't be shown now"); }, remove: async () => {}, setAside: async () => true } } });
+    const w = mount(WalletView, { props: { api: { ...standIn(), status: async () => s }, phones: { asking: async () => [], list: async () => { throw new Error("can't be shown now"); }, remove: async () => {}, setAside: async () => true } } });
     await flushPromises();
     expect(w.get("[aria-label='linked phones']").text()).toContain("can't be shown now");
     expect(w.find("[data-test=link]").exists()).toBe(false);

@@ -311,6 +311,17 @@ def main():
             check("phone: registered for A's wallet account, again without harm", s == s2 == 201 and acct and r2 == r, f"{s} {r} / {s2} {r2}")
             s, r = call("GET", d, headers=A)
             check("phone: A sees it", s == 200 and [x["device_id"] for x in (r or {}).get("devices", [])] == [phone["device_id"]], f"{s} {r}")
+            der = subprocess.run("openssl ecparam -name prime256v1 -genkey -noout | openssl ec -pubout -outform DER 2>/dev/null", shell=True, capture_output=True).stdout
+            other = {"device_id": f"phone-other-{run}", "public_key": der[-65:].hex()}
+            s, r = call("POST", d, other, A)
+            s2, r2 = call("POST", d, other, A)
+            req = r.get("request_id") if isinstance(r, dict) else None
+            check("phone: a second one waits for the first, asked again without harm", s == s2 == 202 and req and len(r.get("code", "")) == 6 and r2 == r, f"{s} {r} / {s2} {r2}")
+            s, r = call("GET", d, headers=A)
+            check("phone: the first sees it asking, not linked", s == 200 and [x["request_id"] for x in (r or {}).get("waiting", [])] == [req]
+                  and [x["device_id"] for x in r["devices"]] == [phone["device_id"]], f"{s} {r}")
+            s, r = call("POST", f"{d}/requests/{req}", {"by": phone["device_id"], "approve": True, "signature": "00" * 64}, A)
+            check("phone: a yes without the first phone's signature is refused", s == 403, f"{s} {r}")
             s, r = call("POST", d, {**phone, "public_key": "04" + "11" * 64}, A)
             check("phone: a key that is no key is 400", s == 400, f"{s} {r}")
             s, r = call("POST", f"{d}/{phone['device_id']}/offline", {"amount_minor": 100}, {**A, "Idempotency-Key": "not-a-uuid"})

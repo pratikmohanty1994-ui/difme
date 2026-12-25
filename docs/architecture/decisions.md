@@ -288,8 +288,14 @@ Kept on purpose:
   - **`crdt.deltas.v1` is gone.** Core merges in the same request, and the stored document keeps its whole history, so a topic would only be a second copy that nothing reads.
   - An unlinked phone stays a labelled demonstration with simulated amounts.
 - **The app syncs while it is open (2026-12-25):** when it starts, when the network is back and when it is looked at again.
+- **A further phone is linked by a linked one (owner, 2026-12-25: push, not OTP or biometrics).** The first phone rests on the bank sign-in. Any later one waits (HTTP 202) until a phone that is linked already says yes.
+  - The answer is signed by that phone's hardware key over the account, the request, the new phone, its key and the yes or no. Both phones work out the same six-digit code from the request and the new key, so the customer compares what will really be linked.
+  - A push is only a nudge: it names no account or amount, and nothing is decided from it. What waits is read from the bank, signed in.
+  - Removing every phone and linking one's own is no way round: after a removal, a new phone with no linked phone waits 24 hours, and phones removed in that time are told and may say no. At most 5 requests a day.
+  - A phone's payment that ends refused is told to the account's phones the same way.
+  - Payments, eSign and KYC keep their own checks.
 - **Remaining risks.** The time in a payment is the phone's own. Whoever can sign with a stolen phone after its removal can backdate a payment; the loss is limited to that phone's reserve and to the waiting time. A phone believes what the bank tells it about its balance. A wallet's document grows with its payments and one above about 12 MiB no longer syncs; nothing compacts it yet.
-- **Open.** The notice of a linked phone is in the app only; nothing is sent by mail, SMS or push. The phone has no fraud model yet, so it sends no score. Devices are not registered with the attestation verifier when they are linked. Nothing syncs while the app is closed. No cluster check sends a payment from a phone through the hub.
+- **Open.** The bank app shows a push while it is open, but no environment sends one yet: the push server has no edge route or publisher rules, so `PUSH_URL` is empty. An open app finds a waiting phone when it is looked at again. The phone has no fraud model yet, so it sends no score. Devices are not registered with the attestation verifier when they are linked. Nothing syncs while the app is closed. No cluster check sends a payment from a phone through the hub.
 
 ## ADR-017 — Error-handling and resilience standard (owner-approved 2026-11-18)
 **Distributed transactions:** Temporal sagas only, no separate LRA coordinator. Temporal provides LRA semantics (start, complete, compensate) with durability.

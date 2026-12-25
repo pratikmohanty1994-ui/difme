@@ -33,7 +33,7 @@ describe("wallet screen (offline pay)", () => {
   it("offers to link the phone until the wallet belongs to an account", async () => {
     const s = await standIn().status();
     let linked = false;
-    const api = { ...standIn(), status: async () => ({ ...s, walletId: linked ? "0b5e1f3a-9d2c-3c4d-8e5f-6a7b8c9d0e1f" : s.walletId }), link: async () => { linked = true; return s; } };
+    const api = { ...standIn(), status: async () => ({ ...s, walletId: linked ? "0b5e1f3a-9d2c-3c4d-8e5f-6a7b8c9d0e1f" : s.walletId }), link: async () => { linked = true; return { state: "LINKED" as const, status: s }; } };
     const w = mount(App, { props: { api } });
     await flushPromises();
     await w.get("[data-test=link]").trigger("click");

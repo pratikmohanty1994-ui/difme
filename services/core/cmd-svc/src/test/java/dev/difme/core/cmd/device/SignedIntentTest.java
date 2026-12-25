@@ -1,5 +1,6 @@
 package dev.difme.core.cmd.device;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -63,6 +64,23 @@ class SignedIntentTest {
                 .setSignature(ByteString.copyFrom(HexFormat.of().parseHex(CATCH_UP.path("signature").asText())));
         r.setPosition(CATCH_UP.path("position").asLong()).setWalletHeads(ByteString.copyFrom(HexFormat.of().parseHex(CATCH_UP.path("heads").asText())));
         return r.build();
+    }
+
+    @Test
+    void theAppsAnswerToAnotherPhoneHoldsForThatPhoneOnly() {
+        JsonNode v = vector("phone-link");
+        java.util.UUID account = java.util.UUID.fromString(v.path("accountId").asText()), request = java.util.UUID.fromString(v.path("requestId").asText()), other = java.util.UUID.randomUUID();
+        String by = v.path("deviceId").asText(), device = v.path("newDeviceId").asText();
+        byte[] key = HexFormat.of().parseHex(v.path("newPublicKey").asText()), signature = HexFormat.of().parseHex(v.path("signature").asText()), changed = key.clone();
+        changed[9] ^= 1;
+        assertTrue(SignedIntent.verify(KEY, account, by, request, device, key, true, signature));
+        assertFalse(SignedIntent.verify(KEY, other, by, request, device, key, true, signature));
+        assertFalse(SignedIntent.verify(KEY, account, "phone-other", request, device, key, true, signature));
+        assertFalse(SignedIntent.verify(KEY, account, by, other, device, key, true, signature));
+        assertFalse(SignedIntent.verify(KEY, account, by, request, "phone-other", key, true, signature));
+        assertFalse(SignedIntent.verify(KEY, account, by, request, device, changed, true, signature));
+        assertFalse(SignedIntent.verify(KEY, account, by, request, device, key, false, signature));
+        assertEquals(v.path("code").asText(), PhoneLinks.code(request, key), "both phones show the same digits");
     }
 
     @Test

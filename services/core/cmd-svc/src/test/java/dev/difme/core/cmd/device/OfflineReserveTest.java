@@ -81,7 +81,7 @@ class OfflineReserveTest {
             return new WalletReplicaClient.Answer(new byte[] {1}, new byte[0], true, List.of(), givenBack);
         };
         sql(PaymentDevicesTest.SCHEMA);
-        for (String d : List.of(A, B)) devices.register(ACCOUNT, d, SignedIntentTest.KEY);
+        for (String d : List.of(A, B)) PaymentDevicesTest.register(ACCOUNT, d);
     }
 
     private static void sql(String s) {
@@ -199,7 +199,7 @@ class OfflineReserveTest {
     @Test
     void aRemovedPhonesRestGoesBackWhenNothingCanArriveAnyMore() {
         reserve.setAside(key(), ACCOUNT, A, 3_000);
-        devices.revoke(ACCOUNT, A);
+        PaymentDevicesTest.revoke(ACCOUNT, A);
         assertEquals(404, refused(() -> reserve.setAside(key(), ACCOUNT, A, 10)));
         sql("UPDATE core.payment_device SET revoked_at = now() - interval '7 days 30 minutes' WHERE device_id = '" + A + "'");
         later();
@@ -222,7 +222,7 @@ class OfflineReserveTest {
         assertEquals(9_000, ledger.available(ACCOUNT));
 
         // linked again: starts from what is set aside from now on
-        devices.register(ACCOUNT, A, SignedIntentTest.KEY);
+        PaymentDevicesTest.register(ACCOUNT, A);
         reserve.setAside(key(), ACCOUNT, A, 400);
         later();
         assertEquals(400, held(A));

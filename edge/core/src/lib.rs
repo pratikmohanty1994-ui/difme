@@ -379,6 +379,15 @@ impl EdgeCore {
         Ok((self.tee.device_id().to_string(), integrity::hex(&self.tee.public_key_sec1())))
     }
 
+    /// This phone's signed answer to another one that asks to be linked to the same account: its name and the signature (hex).
+    pub fn answer_phone(&self, request_id: &str, device: &str, public_key: &[u8], approve: bool) -> Result<(String, String), Error> {
+        if !self.linked() {
+            return Err(Error::Wallet("this phone is not linked".into()));
+        }
+        let signature = tee::sign_phone_link(self.tee.as_ref(), &self.wallet.wallet_id(), request_id, device, public_key, approve)?;
+        Ok((self.tee.device_id().to_string(), integrity::hex(&signature)))
+    }
+
     fn not_current(&mut self) -> Result<(), Error> {
         self.progress.current = false;
         Self::store(self.cfg.data_dir.as_deref(), PROGRESS_FILE, &integrity::seal(&serde_json::to_vec(&self.progress).expect("progress to JSON")))

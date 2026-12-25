@@ -127,7 +127,7 @@ function openMandate(id: string) {
   </div>
   <div v-else class="app">
     <template v-if="tab === 'home'">
-      <PhoneNotice v-if="phones" :phones="phones" />
+      <PhoneNotice v-if="phones" :phones="phones" :wallet="wallet" />
       <HomeView :bank="bank" :credentials="credentials" @go="(t: Tab) => (tab = t)" />
       <button v-if="signOut" class="link" type="button" data-test="sign-out" @click="doSignOut">Sign out</button>
     </template>

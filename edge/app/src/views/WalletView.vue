@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { api as defaultApi, linked, money, ROLE_APPS, type Attestation, type RoleApp, type WalletApi, type WalletStatus } from "../api";
 import { at, markSeen, type Phone, type PhonesApi } from "../phones";
 
@@ -112,11 +112,42 @@ function sync() {
 
 function link() {
   return run(async () => {
-    await api.link();
-    await loadPhones();
-    if (thisPhone.value) markSeen(thisPhone.value);
-    return "This phone may now pay from your account.";
+    return (await asked()) ? "This phone may now pay from your account." : "";
   });
+}
+
+/** Asks again in the background. A bank that doesn't answer is asked at the next turn. */
+async function poll() {
+  if (busy.value) return;
+  try {
+    if (await asked()) message.value = "Approved: this phone may now pay from your account.";
+  } catch { /* the next turn */ }
+}
+
+/** Only this phone stops asking; the request ends by itself. */
+function stopWaiting() {
+  clearInterval(timer);
+  waiting.value = null;
+}
+
+/** This phone waits for the word of one that is linked already; asking again tells what became of it. */
+const waiting = ref<{ code: string; freeAt: string | null } | null>(null);
+let timer: ReturnType<typeof setInterval> | undefined;
+async function asked(): Promise<boolean> {
+  const before = waiting.value, l = await api.link();
+  clearInterval(timer);
+  if (l.state === "WAITING") {
+    waiting.value = { code: l.code, freeAt: l.freeAt };
+    // another code is another request: the first one was declined, or ended
+    if (before && before.code !== l.code) error.value = "Your other phone declined, or didn't answer in time. This phone asked again.";
+    timer = setInterval(() => void poll(), 10_000);
+    return false;
+  }
+  waiting.value = null;
+  await refresh();
+  await loadPhones();
+  if (thisPhone.value) markSeen(thisPhone.value);
+  return true;
 }
 
 function remove(p: Phone) {
@@ -150,6 +181,7 @@ async function openApp(name: RoleApp) {
 }
 
 onMounted(() => Promise.all([refresh(), loadPhones()]));
+onBeforeUnmount(() => clearInterval(timer));
 </script>
 
 <template>
@@ -166,7 +198,12 @@ onMounted(() => Promise.all([refresh(), loadPhones()]));
     <section v-if="unlinked" aria-label="link this phone">
       <p v-if="status && linked(status)">This phone may not pay from your account: it was removed. Link it to use it again.</p>
       <p v-else>This wallet is a demonstration until you link this phone to your bank account. Sign in to your bank first.</p>
-      <button type="button" data-test="link" :disabled="busy" @click="link">Link this phone</button>
+      <div v-if="waiting" data-test="link-waits" role="status">
+        <p>Open the bank app on a phone that is linked already and approve this one. Both must show this code: <strong>{{ waiting.code }}</strong></p>
+        <p v-if="waiting.freeAt" class="muted">No phone is linked now, and one was removed a short time ago. To protect your account this phone can be linked from {{ at(waiting.freeAt) }}.</p>
+        <button type="button" data-test="link-stop" @click="stopWaiting">Stop waiting</button>
+      </div>
+      <button v-else type="button" data-test="link" :disabled="busy" @click="link">Link this phone</button>
     </section>
 
     <section v-if="phones?.length || phonesError" aria-label="linked phones">

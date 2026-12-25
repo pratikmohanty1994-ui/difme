@@ -9,6 +9,7 @@
     "core:default",
     "allow-wallet-status",
     "allow-link-phone",
+    "allow-answer-phone",
     "allow-pay-offline",
     "allow-give-back",
     "allow-sync",

@@ -37,14 +37,19 @@ export interface Attestation {
   caveats: string[];
 }
 
+/** WAITING: a phone that is linked already has to approve this one; both show the code. freeAt: from then on it needs no phone's word. */
+export type Linking = { state: "LINKED"; status: WalletStatus } | { state: "WAITING"; code: string; freeAt: string | null };
+
 export interface WalletApi {
   status(): Promise<WalletStatus>;
   payOffline(payee: string, amountMinor: number): Promise<Payment>;
   sync(): Promise<WalletStatus>;
   /** Gives up rights to spend offline; the bank puts the money back into the account. */
   giveBack(amountMinor: number): Promise<WalletStatus>;
-  /** Registers this phone for the signed-in customer's account; until then the bank takes no payment from it. */
-  link(): Promise<WalletStatus>;
+  /** Asks the bank to let this phone pay from the signed-in customer's account. While it waits, asking again tells what became of it. */
+  link(): Promise<Linking>;
+  /** This phone's signed yes or no to another one; code: the one the human compared. */
+  answerPhone(request: string, code: string, approve: boolean): Promise<void>;
   attestation(): Promise<Attestation>;
   /** Opens an embedded DiscountAI role app in its own window (ADR-020). */
   openApp(name: RoleApp): Promise<void>;
@@ -63,6 +68,7 @@ const tauri: WalletApi = {
   sync: () => invoke("sync"),
   giveBack: (amountMinor) => invoke("give_back", { amountMinor }),
   link: () => invoke("link_phone"),
+  answerPhone: (request, code, approve) => invoke("answer_phone", { request, code, approve }),
   attestation: () => invoke("attestation"),
   openApp: (name) => invoke("open_app", { name }),
 };
@@ -94,6 +100,9 @@ export function standIn(): WalletApi {
     },
     link: async () => {
       throw new Error("a phone is linked in the DIFME wallet app");
+    },
+    answerPhone: async () => {
+      throw new Error("only a linked phone can answer");
     },
     attestation: async () => ({ deviceId: "browser", securityLevel: "none", eatProfile: "stand-in", ruleSha256: "", selfCheck: false, caveats: ["not running in the app: no key store"] }),
     openApp: async () => {

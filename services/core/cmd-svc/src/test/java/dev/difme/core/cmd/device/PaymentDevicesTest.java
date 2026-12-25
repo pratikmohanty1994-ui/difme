@@ -30,10 +30,28 @@ class PaymentDevicesTest {
 
     static String schema() {
         try {
-            return "CREATE SCHEMA IF NOT EXISTS core; DROP TABLE IF EXISTS core.payment_device, core.offline_move, core.wallet_replica, core.payment; "
+            return "CREATE SCHEMA IF NOT EXISTS core; DROP TABLE IF EXISTS core.payment_device, core.offline_move, core.wallet_replica, core.payment, core.phone_link, core.push_notice; "
                     + "CREATE TABLE core.payment (payment_id uuid PRIMARY KEY, status varchar(20) NOT NULL); "
-                    + Files.readString(Path.of("src/main/resources/db/migration/V7__payment_device.sql")) + Files.readString(Path.of("src/main/resources/db/migration/V8__offline_reserve.sql"));
+                    + Files.readString(Path.of("src/main/resources/db/migration/V7__payment_device.sql")) + Files.readString(Path.of("src/main/resources/db/migration/V8__offline_reserve.sql"))
+                    + Files.readString(Path.of("src/main/resources/db/migration/V10__phone_links.sql"));
         } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    static void register(UUID account, String device) {
+        write("INSERT INTO core.payment_device (account_id, device_id, public_key) VALUES (?, ?, ?) ON CONFLICT (account_id, device_id) DO UPDATE SET registered_at = now(), revoked_at = NULL",
+                account, device, SignedIntentTest.KEY);
+    }
+
+    static boolean revoke(UUID account, String device) {
+        return write("UPDATE core.payment_device SET revoked_at = now() WHERE account_id = ? AND device_id = ? AND revoked_at IS NULL", account, device) == 1;
+    }
+
+    static int write(String sql, Object... args) {
+        try (Connection c = DriverManager.getConnection(System.getenv("BULK_TEST_DB"))) {
+            return PhoneLinks.update(c, sql, args);
+        } catch (java.sql.SQLException e) {
             throw new IllegalStateException(e);
         }
     }
@@ -56,18 +74,18 @@ class PaymentDevicesTest {
         SubmitPaymentRequest p = SignedIntentTest.payment();
         String stranger = "not signed by a device registered for the account";
         assertEquals(stranger, devices.refusal(p, ACCOUNT), "nobody registered it");
-        devices.register(OTHER, p.getDeviceId(), SignedIntentTest.KEY);
+        PaymentDevicesTest.register(OTHER, p.getDeviceId());
         assertEquals(stranger, devices.refusal(p, ACCOUNT), "registered, but for another account");
 
-        devices.register(ACCOUNT, p.getDeviceId(), SignedIntentTest.KEY);
+        PaymentDevicesTest.register(ACCOUNT, p.getDeviceId());
         assertNull(devices.refusal(p, ACCOUNT));
         assertEquals(stranger, devices.refusal(p.toBuilder().clearIntentSignature().build(), ACCOUNT));
         assertEquals(stranger, devices.refusal(p.toBuilder().setDeviceId("").build(), ACCOUNT));
         assertEquals("a phone's payment names no bank", devices.refusal(p.toBuilder().setTargetBank("HDFC").build(), ACCOUNT));
         assertEquals(p.getDeviceId(), devices.of(ACCOUNT).getFirst().device_id());
 
-        assertTrue(devices.revoke(ACCOUNT, p.getDeviceId()));
-        assertFalse(devices.revoke(ACCOUNT, p.getDeviceId()));
+        assertTrue(PaymentDevicesTest.revoke(ACCOUNT, p.getDeviceId()));
+        assertFalse(PaymentDevicesTest.revoke(ACCOUNT, p.getDeviceId()));
         assertNull(devices.refusal(p, ACCOUNT), "removed, but signed before that");
         removedAt(Instant.ofEpochMilli(p.getClientTimestampMs() - 1));
         assertEquals(stranger, devices.refusal(p, ACCOUNT), "signed after it was removed");
@@ -77,7 +95,7 @@ class PaymentDevicesTest {
         assertTrue(devices.of(ACCOUNT).isEmpty());
         assertEquals(p.getDeviceId(), devices.removed(ACCOUNT).getFirst().device_id());
         assertTrue(devices.removed(OTHER).isEmpty());
-        devices.register(ACCOUNT, p.getDeviceId(), SignedIntentTest.KEY);
+        PaymentDevicesTest.register(ACCOUNT, p.getDeviceId());
         assertNull(devices.refusal(p, ACCOUNT), "registered again");
         assertTrue(devices.removed(ACCOUNT).isEmpty());
     }
@@ -96,12 +114,12 @@ class PaymentDevicesTest {
     void onlyTheAccountsOwnPhoneMayCatchUp() {
         var r = SignedIntentTest.catchUp();
         assertNull(devices.registered(r, ACCOUNT));
-        devices.register(OTHER, r.getDeviceId(), SignedIntentTest.KEY);
+        PaymentDevicesTest.register(OTHER, r.getDeviceId());
         assertNull(devices.registered(r, ACCOUNT), "registered, but for another account");
-        devices.register(ACCOUNT, r.getDeviceId(), SignedIntentTest.KEY);
+        PaymentDevicesTest.register(ACCOUNT, r.getDeviceId());
         assertTrue(Math.abs(devices.registered(r, ACCOUNT).toEpochMilli() - System.currentTimeMillis()) < 60_000);
         assertNull(devices.registered(r.toBuilder().setPosition(1).build(), ACCOUNT), "not what the phone signed");
-        devices.revoke(ACCOUNT, r.getDeviceId());
+        PaymentDevicesTest.revoke(ACCOUNT, r.getDeviceId());
         assertNull(devices.registered(r, ACCOUNT), "removed");
         assertEquals(4, devices.metrics.counter("difme_device_catch_ups_refused_total").count());
     }

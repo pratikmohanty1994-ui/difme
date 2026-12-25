@@ -161,18 +161,20 @@ paths:
       summary: The phones that may pay from the customer's wallet account
       parameters: [{ $ref: "#/components/parameters/Account" }]
       responses:
-        "200": { description: Phones, content: { application/json: { schema: { type: object, required: [devices, removed], properties: { devices: { type: array, items: { type: object, required: [device_id, registered_at, offline_minor], properties: { device_id: { type: string }, registered_at: { type: string, format: date-time }, offline_minor: { type: integer, minimum: 0, description: Set aside for what this phone pays offline } } } }, removed: { type: array, description: Phones removed in the last 90 days, items: { type: object, required: [device_id, registered_at, removed_at, offline_minor], properties: { device_id: { type: string }, registered_at: { type: string, format: date-time }, removed_at: { type: string, format: date-time }, offline_minor: { type: integer, minimum: 0, description: Still set aside for payments it signed before }, released_at: { type: [string, "null"], format: date-time, description: When that goes back to the account } } } } } } } } }
+        "200": { description: Phones, content: { application/json: { schema: { type: object, required: [devices, removed], properties: { devices: { type: array, items: { type: object, required: [device_id, registered_at, offline_minor], properties: { device_id: { type: string }, registered_at: { type: string, format: date-time }, offline_minor: { type: integer, minimum: 0, description: Set aside for what this phone pays offline } } } }, removed: { type: array, description: Phones removed in the last 90 days, items: { type: object, required: [device_id, registered_at, removed_at, offline_minor], properties: { device_id: { type: string }, registered_at: { type: string, format: date-time }, removed_at: { type: string, format: date-time }, offline_minor: { type: integer, minimum: 0, description: Still set aside for payments it signed before }, released_at: { type: [string, "null"], format: date-time, description: When that goes back to the account } } } }, waiting: { type: array, description: "Phones that ask to be linked; a linked phone answers", items: { type: object, required: [request_id, device_id, public_key, code, asked_at, expires_at], properties: { request_id: { type: string, format: uuid }, device_id: { type: string }, public_key: { type: string }, code: { type: string, pattern: "^[0-9]{6}$", description: Both phones show it }, asked_at: { type: string, format: date-time }, expires_at: { type: string, format: date-time } } } } } } } } }
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
     post:
       tags: [payments]
       operationId: addWalletDevice
-      summary: Register this phone; until then core takes no payment from it
+      summary: Ask to link this phone; until it is linked core takes no payment from it
+      description: The customer's first phone is linked at once. A further one waits until a linked phone approves it; asking again tells what became of it. After a removal that leaves no phone, a new one waits a day.
       parameters: [{ $ref: "#/components/parameters/Account" }]
-      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [device_id, public_key], properties: { device_id: { type: string, pattern: "^[A-Za-z0-9._-]{8,64}$" }, public_key: { type: string, pattern: "^04[0-9a-f]{128}$", description: "P-256 public key, SEC1 uncompressed, hex" } } } } } }
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [device_id, public_key], properties: { device_id: { type: string, pattern: "^[A-Za-z0-9._-]{8,64}$" }, public_key: { type: string, pattern: "^04[0-9a-f]{128}$", description: "P-256 public key, SEC1 uncompressed, hex" }, push_topic: { type: string, pattern: "^difme-[0-9a-f]{32}$", description: Where the bank pushes notices to this phone } } } } } }
       responses:
         "201": { description: Registered, content: { application/json: { schema: { type: object, required: [account_id], properties: { account_id: { type: string, format: uuid, description: The account the phone's payments name } } } } } }
+        "202": { description: Waits for a linked phone, content: { application/json: { schema: { type: object, required: [request_id, code], properties: { request_id: { type: string, format: uuid }, code: { type: string, pattern: "^[0-9]{6}$" }, free_at: { type: [string, "null"], format: date-time, description: From then on no phone has to approve it } } } } } }
         "400": { $ref: "#/components/responses/Error" }
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
@@ -187,6 +189,21 @@ paths:
       responses:
         "204": { description: Removed }
         "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /bank/v1/wallet/devices/requests/{id}:
+    post:
+      tags: [payments]
+      operationId: answerWalletDevice
+      summary: A linked phone's signed yes or no to another phone
+      description: The signature is that phone's hardware key's over the account, the request, the new phone and its key, and the answer. Without a valid one nothing changes.
+      parameters: [{ $ref: "#/components/parameters/Account" }, { name: id, in: path, required: true, schema: { type: string, format: uuid } }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [by, approve, signature], properties: { by: { type: string, description: The phone that answers }, approve: { type: boolean }, signature: { type: string, description: "COSE_Sign1, hex" } } } } } }
+      responses:
+        "204": { description: Answered }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
   /bank/v1/wallet/devices/{id}/offline:
