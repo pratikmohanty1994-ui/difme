@@ -213,7 +213,7 @@ def admin(method, path, body=None, token=None):
 
 def shopper(token, tag):
     email = f"offermate-check-{tag}-{uuid.uuid4().hex[:10]}@example.org"
-    password = "Ck-" + secrets.token_urlsafe(18)
+    password = "Ck1-" + secrets.token_urlsafe(18)
     s, r = admin("POST", "/admin/realms/offermate/users", {"username": email, "email": email, "firstName": "Check", "lastName": tag.title(),
                                                            "enabled": True, "emailVerified": True,
                                                            "credentials": [{"type": "password", "value": password, "temporary": False}]}, token)

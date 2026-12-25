@@ -47,7 +47,7 @@ def open_edge(**at):
 class Staff:
     def __init__(self, admin, group):
         self.admin, self.jar = admin, tempfile.mktemp(dir=TMP)
-        self.name, self.password = f"check-{uuid.uuid4().hex[:8]}", "Pw-" + secrets.token_urlsafe(18)
+        self.name, self.password = f"check-{uuid.uuid4().hex[:8]}", "Pw1-" + secrets.token_urlsafe(18)
         s, _, t = curl(f"{ID}/admin/realms/difme/users", token=admin, body={
             "username": self.name, "enabled": True, "email": f"{self.name}@difme.local", "emailVerified": True, "firstName": "Check",
             "lastName": "Staff", "groups": [group], "credentials": [{"type": "password", "value": self.password, "temporary": False}]})

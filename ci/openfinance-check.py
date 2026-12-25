@@ -233,7 +233,7 @@ def bank_sign_in(ca, account):
     form = urllib.parse.urlencode({"grant_type": "password", "client_id": "admin-cli", "username": "admin", "password": edge.secret("security", "keycloak", "admin-password")}).encode()
     with urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{edge.KEYCLOAK}/realms/master/protocol/openid-connect/token", data=form), timeout=20) as r:
         adm = json.loads(r.read())["access_token"]
-    user, password, back = f"of-check-{uuid.uuid4().hex[:10]}@example.org", "Ck-" + secrets.token_urlsafe(18), "http://127.0.0.1/openfinance-check"
+    user, password, back = f"of-check-{uuid.uuid4().hex[:10]}@example.org", "Ck1-" + secrets.token_urlsafe(18), "http://127.0.0.1/openfinance-check"
     s, r = edge.admin("POST", "/admin/realms/difme/users", {"username": user, "email": user, "firstName": "Check", "lastName": "Customer", "enabled": True, "emailVerified": True,
                                                             "groups": ["/customers"], "attributes": {"difme_account": [account]},
                                                             "credentials": [{"type": "password", "value": password, "temporary": False}]}, adm)
