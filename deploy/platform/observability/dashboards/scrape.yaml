@@ -19,6 +19,53 @@ spec:
         - { sourceLabels: [__meta_kubernetes_pod_label_app], targetLabel: service }   # what the alerts, dashboards and the canary gate go by
         - { sourceLabels: [__meta_kubernetes_namespace], targetLabel: namespace }
 ---
+# Requests, failures and times of every service behind a waypoint, whatever it is written in and with nothing in its code:
+# the waypoints (istio_*, by destination service) and the edge gateway (envoy_cluster_*, by route; OfferMate, the partners).
+# Calls that pass neither, such as a pod calling a Service without a waypoint, aren't counted.
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMPodScrape
+metadata: { name: waypoints }
+spec:
+  namespaceSelector: { any: true }
+  selector: { matchLabels: { gateway.istio.io/managed: istio.io-mesh-controller } }
+  podMetricsEndpoints:
+    - port: metrics
+      path: /stats/prometheus
+      interval: 30s
+      relabelConfigs:
+        - { sourceLabels: [__meta_kubernetes_pod_label_gateway_networking_k8s_io_gateway_name], targetLabel: service }
+        - { sourceLabels: [__meta_kubernetes_namespace], targetLabel: namespace }
+      metricRelabelConfigs: [{ sourceLabels: [__name__], regex: "istio_requests_total|istio_request_duration_milliseconds_.+", action: keep }]
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMPodScrape
+metadata: { name: edge-gateway }
+spec:
+  namespaceSelector: { any: true }
+  selector: { matchLabels: { app.kubernetes.io/name: envoy, app.kubernetes.io/component: proxy, app.kubernetes.io/managed-by: envoy-gateway } }
+  podMetricsEndpoints:
+    - port: metrics
+      path: /stats/prometheus
+      interval: 30s
+      relabelConfigs:
+        - { targetLabel: service, replacement: difme-edge }
+        - { sourceLabels: [__meta_kubernetes_namespace], targetLabel: namespace }
+      metricRelabelConfigs: [{ sourceLabels: [__name__], regex: "envoy_cluster_upstream_rq_xx|envoy_cluster_upstream_rq_time_.+|envoy_http_downstream_rq_xx", action: keep }]
+---
+# The QUIC hub's own counters (services/hub, difme_hub_*): its port 9100 is named "metrics".
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMPodScrape
+metadata: { name: quinn-hub }
+spec:
+  namespaceSelector: { matchNames: [quinn-hub] }
+  selector: { matchLabels: { app: quinn-hub } }
+  podMetricsEndpoints:
+    - port: metrics
+      interval: 30s
+      relabelConfigs:
+        - { sourceLabels: [__meta_kubernetes_pod_label_app], targetLabel: service }
+        - { sourceLabels: [__meta_kubernetes_namespace], targetLabel: namespace }
+---
 # Kafka's brokers, consumer lag (Kafka Exporter) and Kafka Connect: Strimzi names their metrics port tcp-prometheus.
 apiVersion: operator.victoriametrics.com/v1beta1
 kind: VMPodScrape

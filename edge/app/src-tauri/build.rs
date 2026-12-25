@@ -6,7 +6,7 @@
 fn main() {
     let commands = &[
         "wallet_status", "pay_offline", "sync", "attestation", "open_app", "exchange_call", "bank_call", "holder_identity",
-        "credentials_list", "credential_offer", "credential_accept", "credentials_poll", "credential_present", "credential_delete",
+        "credentials_list", "credential_offer", "credential_accept", "credentials_poll", "credential_delete",
         "surface_confirm", "mandate_sign", "task_sign", "permission_confirm", "approval_launch_link", "agent_return", "wallet_launch_link", "bank_sign_in", "bank_logout", "presentation_open",
         "presentation_answer", "presentation_decline", "offermate_sign_in", "offermate_logout", "offermate_session",
         "offermate_call", "offermate_open", "read_page", "read_offers", "open_store",

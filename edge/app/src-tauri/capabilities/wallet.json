@@ -12,7 +12,6 @@
     "allow-credential-offer",
     "allow-credential-accept",
     "allow-credentials-poll",
-    "allow-credential-present",
     "allow-credential-delete",
     "allow-wallet-launch-link",
     "allow-presentation-open",

@@ -78,6 +78,23 @@ spec:
           for: 2m
           labels: { severity: P1 }
           annotations: { summary: "Outbox relay stopped — events are being kept in core.outbox, not published" }
+    # what no service has to report about itself (scrape.yaml); below one request in 20 s a single failure says nothing
+    - name: requests
+      rules:
+        - alert: ServiceFailing
+          expr: >-
+            sum by (destination_service_namespace, destination_service_name) (rate(istio_requests_total{response_code=~"5.."}[5m]))
+            / (sum by (destination_service_namespace, destination_service_name) (rate(istio_requests_total[5m])) > 0.05) > 0.05
+          for: 5m
+          labels: { severity: P2 }
+          annotations: { summary: "{{ $labels.destination_service_name }} ({{ $labels.destination_service_namespace }}) fails {{ $value | humanizePercentage }} of its requests" }
+        - alert: EdgeRouteFailing
+          expr: >-
+            sum by (envoy_cluster_name) (rate(envoy_cluster_upstream_rq_xx{envoy_response_code_class="5"}[5m]))
+            / (sum by (envoy_cluster_name) (rate(envoy_cluster_upstream_rq_xx[5m])) > 0.05) > 0.05
+          for: 5m
+          labels: { severity: P2 }
+          annotations: { summary: "Customers and partners see failures on {{ $labels.envoy_cluster_name }}: {{ $value | humanizePercentage }}" }
     - name: collection            # an alert without data never fires: watch the watching
       rules:
         - alert: MetricsMissing

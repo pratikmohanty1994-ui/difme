@@ -518,12 +518,6 @@ async fn credentials_poll(core: State<'_, Core>, gw: State<'_, Gateway>) -> Resu
 }
 
 #[tauri::command]
-async fn credential_present(core: State<'_, Core>, id: String, claims: Vec<String>, aud: String, nonce: String) -> Result<String, String> {
-    let names: Vec<&str> = claims.iter().map(String::as_str).collect();
-    core.0.lock().await.present(&id, &names, &aud, &nonce).map_err(err)
-}
-
-#[tauri::command]
 async fn credential_delete(core: State<'_, Core>, id: String) -> Result<bool, String> {
     core.0.lock().await.delete_credential(&id).map_err(err)
 }
@@ -786,7 +780,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             wallet_status, pay_offline, sync, attestation, open_app, exchange_call, bank_call, holder_identity, credentials_list,
-            credential_offer, credential_accept, credentials_poll, credential_present, credential_delete, surface_confirm, mandate_sign, task_sign, permission_confirm, approval_launch_link, agent_return, wallet_launch_link, bank_sign_in, bank_logout,
+            credential_offer, credential_accept, credentials_poll, credential_delete, surface_confirm, mandate_sign, task_sign, permission_confirm, approval_launch_link, agent_return, wallet_launch_link, bank_sign_in, bank_logout,
             presentation_open, presentation_answer, presentation_decline, offermate_sign_in, offermate_logout, offermate_session,
             offermate_call, offermate_open, page::open_store, page::read_offers, page::read_page
         ])

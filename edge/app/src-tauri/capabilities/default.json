@@ -18,7 +18,6 @@
     "allow-credential-offer",
     "allow-credential-accept",
     "allow-credentials-poll",
-    "allow-credential-present",
     "allow-credential-delete",
     "allow-surface-confirm",
     "allow-mandate-sign",

@@ -19,10 +19,11 @@ EXPORTERS = {
     "flink_jobmanager_job_numRestarts": "Flink", "flink_taskmanager_job_task_operator_difme_dlq": "Flink, from the counter difme_dlq",
     "kafka_consumergroup_lag": "Kafka Exporter (kafka.yaml)", "kafka_connect_connector_tasks": "Kafka Connect (debezium/connect.yaml)",
     "kube_": "kube-state-metrics", "container_cpu_allocation": "OpenCost", "container_memory_allocation_bytes": "OpenCost",
+    "istio_": "the waypoints (scrape.yaml)", "envoy_cluster_": "the edge gateway (scrape.yaml)",
     "node_cpu_hourly_cost": "OpenCost", "node_ram_hourly_cost": "OpenCost",
 }
 # sent only once the thing it counts has happened, so a healthy cluster may not hold them
-ON_EVENT = re.compile(r"difme_.*_total$|ft_|difme_saga_start|difme_settlement_write|difme_rehydration|difme_cache_get|flink_")
+ON_EVENT = re.compile(r"difme_.*_total$|ft_|difme_saga_start|difme_settlement_write|difme_rehydration|difme_cache_get|flink_|istio_|envoy_")
 WORDS = set("sum by rate increase histogram_quantile max min avg count time clamp_min absent vector on ignoring group_left group_right or and unless".split())
 
 exprs = []
@@ -62,9 +63,10 @@ if len(sys.argv) == 3 and sys.argv[1] == "--live":
     for m in sorted(used - held):
         if ON_EVENT.match(m): print(f"  metrics: not seen yet, sent when it happens: {m}")
         else: bad.append(f"not collected: {m}")
-    q = urllib.parse.urlencode({"query": 'up{service="quarkus-cmd-svc"} == 1'})
-    with urllib.request.urlopen(sys.argv[2].rstrip("/") + "/api/v1/query?" + q, timeout=30) as r:
-        if not json.load(r)["data"]["result"]: bad.append("the payment service is not measured")
+    for service, what in (("quarkus-cmd-svc", "the payment service"), ("waypoint", "the core services' waypoint"), ("difme-edge", "the edge gateway"), ("quinn-hub", "the hub")):
+        q = urllib.parse.urlencode({"query": f'up{{service="{service}"}} == 1'})
+        with urllib.request.urlopen(sys.argv[2].rstrip("/") + "/api/v1/query?" + q, timeout=30) as r:
+            if not json.load(r)["data"]["result"]: bad.append(f"{what} is not measured")
 
 print("\n".join(f"  metrics: FAILED ({b})" for b in bad) or f"  metrics: ok ({len(used)} metrics read by {len(exprs)} alerts, panels and gates, each with a sender)")
 sys.exit(1 if bad else 0)

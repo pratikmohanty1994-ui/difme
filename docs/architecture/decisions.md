@@ -311,6 +311,9 @@ the service is measured, and `MetricsMissing` fires when it isn't. `ci/alerts-ch
 Dropped: the alert on schema breaks (CI and the registry refuse them), the one on fraud false positives (nobody labels
 them yet), and the QUIC and edge-to-lakehouse latency panels (neither is measured).
 A connector whose task dies is started again by the Kafka operator (a slow database once stopped the relay for good).
+Since 2026-12-25 the waypoints and the edge gateway are scraped too: requests, failures and times of every service behind
+them, in any language, with nothing in its code (`ServiceFailing`, `EdgeRouteFailing`). The hub's own counters, which it
+always published, are collected as well. Calls between two pods without a waypoint are not counted.
 
 **Lifecycle:** 20 s graceful shutdown. Outbound HTTP clients have connect and read timeouts.
 
@@ -2962,7 +2965,8 @@ native apps, and the app never sees the customer's password.
     `/.well-known/`, `/status/` and `/uidai-sandbox/`, with methods GET, POST, PUT and DELETE and an optional
     Idempotency-Key.
   - Wallet commands: `holder_identity`, `credentials_list`, `credential_offer`, `credential_accept`,
-    `credentials_poll`, `credential_present`, `credential_delete`, `surface_confirm` and `mandate_sign`. Only the
+    `credentials_poll`, `credential_delete`, `surface_confirm` and `mandate_sign` (`credential_present`, which shared
+    without asking, was removed on 2026-12-25: sharing goes through OpenID4VP's consent page). Only the
     wallet window is granted them; the role apps still get only `exchange_call`.
 - *Bank app:*
   - The Wallet tab has *Credentials* (list, details, add from a link with the code, deferred "on its way", remove)
