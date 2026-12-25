@@ -65,6 +65,7 @@ async function ask(text: string) {
 
 async function setBudget(perOrder: string, perMonth: string, minSave = "100") {
   await click("Set your budget");
+  await click("Fill it in myself", sheet());
   await type("#om-al-order", perOrder);
   await type("#om-al-month", perMonth);
   await type("#om-al-save", minSave);
@@ -265,9 +266,38 @@ describe("OfferMate", () => {
     expect(body().textContent).toContain("Ended");
   });
 
+  it("takes a budget in plain words, shows each limit with what was said, and signs the limits", async () => {
+    await start(sampleApi({ signedIn: { name: "Priya" } }));
+    await click("Set your budget");
+    const words = body().querySelector<HTMLTextAreaElement>("#om-al-words")!;
+    words.value = "Spend up to twenty thousand an order, 60k a month. Only from Amazon please";
+    words.dispatchEvent(new Event("input"));
+    await flushPromises();
+    await click("Show me my limits", sheet());
+    const row = (id: string) => sheet().querySelector(`[data-test=${id}]`)!.textContent!;
+    expect(row("om-al-order")).toMatch(/₹20,000.*You said “Spend up to 20000 an order”/s);
+    expect(row("om-al-month")).toMatch(/₹60,000.*You said “60k a month”/s);
+    expect(row("om-al-save")).toMatch(/₹100.*our suggestion/s);
+    expect(sheet().textContent).toContain("can't be limited to a store yet");
+    expect(sheet().textContent).toContain("Know Your Agent");
+    expect(button("Confirm my budget", sheet()).disabled).toBe(true); // no card or address yet
+    await click("Add an address", sheet());
+    await type("#om-aline", "12 Park Street");
+    await type("#om-acity", "Kolkata");
+    await type("#om-apin", "700016");
+    await type("#om-aphone", "9876543210");
+    await click("Save address", sheet());
+    await click("Add a card", sheet());
+    await say("Add this card");
+    await click("Confirm my budget", sheet());
+    await say("Use fingerprint");
+    expect(body().textContent).toContain("Budget ₹20,000");
+  });
+
   it("can't approve or sign in a browser without the app", async () => {
     await start(sampleApi({ signedIn: { name: "Priya" } }), noDevice());
     await click("Set your budget");
+    await click("Fill it in myself", sheet());
     expect(sheet().textContent).toContain("Set your budget in the OfferMate app on your phone");
     expect(button("Confirm my budget", sheet()).disabled).toBe(true);
   });

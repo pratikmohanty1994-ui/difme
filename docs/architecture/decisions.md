@@ -3620,6 +3620,17 @@ What public reports on shopping agents say, and what follows here:
 | Checkout inside a chat was withdrawn for lack of use and of merchants | The product is the saving, not the chat; stores need no integration on the exchange route |
 | Undo and easy returns matter to buyers | Stop before purchase; escrow and a 7-day dispute window after; a return is asked for in the app (decision 11) |
 
+**Amended 2026-12-25: a budget in plain words.** The owner: the intent page takes natural language and shows what it
+understood, limit by limit.
+- The shopper writes or dictates a sentence. The phone reads it with fixed rules (`intent.ts`); no model and no server sees it.
+- Next they see each limit on its own, with the words it came from, or that it is our suggestion. They sign those limits, never
+  the sentence.
+- It does not guess. An amount without "an order" or "a month", two different amounts for one limit, or a wish the mandate can't
+  hold (a store, a brand, a percentage, a date) is shown as a note. A budget can't be limited to a store yet.
+- The same page says what keeps the agents inside it, one line for each check that runs: the phone's signature, the card's passkey,
+  the network's two checks, the agent's registration (Know Your Agent) and the bank.
+- English, with a few Hindi amount words. The form stays for whoever prefers it.
+
 **Amended 2026-12-25: the agent's browser at more kinds of checkout (route 2).** An operator's card form for a store can now also
 name the guest choice and the field and button for a code. What only the person can do is left to them: where the
 page asks to sign in or for a one-time code, the browser stops before the order and answers `needs: sign-in` or
