@@ -390,9 +390,10 @@ class TaskMarketTest {
     @Test
     void aBondThatCannotBeHeldVoidsTheFeeHold() throws Exception {
         SimEscrow inner = escrow;
+        RuntimeException[] why = {new java.io.UncheckedIOException(new java.io.IOException("escrow away"))};
         EscrowPort failing = new EscrowPort() {
             public Hold hold(String id, String payer, long a) {
-                if (id.endsWith("-bond")) throw new IllegalStateException("provider has no funds");
+                if (id.contains("-bond") && why[0] != null) throw why[0];
                 return inner.hold(id, payer, a);
             }
             public Hold release(String h, String r, String p, long a) { return inner.release(h, r, p, a); }
@@ -403,11 +404,18 @@ class TaskMarketTest {
         TaskMarket m = market(failing);
         long before = total();
         TaskMarket.View v = awarded(m, 16, null);
+        assertThrows(java.io.UncheckedIOException.class, () -> m.fund(v.taskId(), FEE, v.specDigest(), P2), "an outage is not a refusal");
+        assertEquals(FEE, balance.get(BUYER));
+        why[0] = new IllegalStateException("provider has no funds");
         assertEquals(409, assertThrows(TaskMarket.Refused.class, () -> m.fund(v.taskId(), FEE, v.specDigest(), P2)).status);
         assertEquals(TaskMarket.State.OPEN, m.view(v.taskId()).state());
         assertEquals(FEE, balance.get(BUYER), "both legs or neither");
         assertEquals(0L, balance.getOrDefault("escrow", 0L));
         assertEquals(before, total());
+        why[0] = null;
+        m.fund(v.taskId(), FEE, v.specDigest(), P2);
+        assertEquals(0L, balance.get(BUYER), "funded for real, not by the hold that was refunded");
+        assertEquals(FEE + BOND, balance.get("escrow"));
     }
 
     @Test

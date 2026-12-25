@@ -129,7 +129,15 @@ public final class TaskMarket {
     public record Snapshot(String taskId, Map<String, Object> spec, String specDigest, long openedAtMs, long bidsCloseAtMs, State state,
                            List<Bid> bids, String awarded, String provider, String artifactDigest, String nonce, long paidMinor,
                            long refundedMinor, long slashedMinor, String receiptId, List<String> hookVetoes, String artifactUri,
-                           String challenge, String verificationId, Long changedAtMs) {}
+                           String challenge, String verificationId, Long changedAtMs, Integer fundings) {
+        /** The escrow holds that belong to the task now. */
+        public List<String> holds() { return List.of(TaskMarket.hold(taskId, "fee", fundings), TaskMarket.hold(taskId, "bond", fundings)); }
+    }
+
+    /** Each attempt to fund has holds of its own: one that was refunded holds nothing, however often it is asked for again. */
+    private static String hold(String task, String leg, Integer fundings) {
+        return "task-" + task + "-" + leg + (fundings == null || fundings == 0 ? "" : "-" + (fundings + 1));
+    }
 
     private static final class Task {
         final String id;
@@ -143,6 +151,8 @@ public final class TaskMarket {
         /** The verifier's challenge nonce (base64url) for the current run, and that run's verification id. */
         String challenge, verification;
         long paid, refunded, slashed, changedAtMs;
+        /** Attempts to fund that failed. */
+        int fundings;
         final List<String> vetoes = new ArrayList<>();
 
         @SuppressWarnings("unchecked")
@@ -163,9 +173,9 @@ public final class TaskMarket {
             this.bidsCloseAtMs = bidsCloseAtMs;
         }
 
-        String feeHold() { return "task-" + id + "-fee"; }
+        String feeHold() { return hold(id, "fee", fundings); }
 
-        String bondHold() { return "task-" + id + "-bond"; }
+        String bondHold() { return hold(id, "bond", fundings); }
     }
 
     private static final Logger LOG = Logger.getLogger(TaskMarket.class);
@@ -341,7 +351,15 @@ public final class TaskMarket {
                 if (t.bond > 0) escrow.hold(t.bondHold(), provider, t.bond);
             } catch (RuntimeException e) {
                 escrow.refund(t.feeHold());   // both legs or neither
-                throw new Refused(409, "the provider's bond could not be held: " + e.getMessage());
+                try {
+                    escrow.refund(t.bondHold());
+                } catch (IllegalArgumentException neverHeld) {
+                    // the usual case
+                }
+                t.fundings++;
+                save(t);
+                if (e instanceof IllegalStateException) throw new Refused(409, "the provider's bond could not be held: " + e.getMessage());
+                throw e;   // the escrow is away or broken: not the provider's doing
             }
             t.provider = provider;
             move(t, State.FUNDED, null, null);
@@ -571,6 +589,7 @@ public final class TaskMarket {
         t.slashed = s.slashedMinor();
         t.receiptId = s.receiptId();
         if (s.changedAtMs() != null) t.changedAtMs = s.changedAtMs();   // absent in tasks stored before 2026-12-24
+        if (s.fundings() != null) t.fundings = s.fundings();
         if (s.hookVetoes() != null) t.vetoes.addAll(s.hookVetoes());
         tasks.put(t.id, t);
         if (t.nonce != null) nonces.add(t.mandate + "|" + t.nonce);
@@ -602,7 +621,7 @@ public final class TaskMarket {
     private void save(Task t) {
         listener.saved(new Snapshot(t.id, t.spec, t.digest, t.openedAtMs, t.bidsCloseAtMs, t.state, List.copyOf(t.bids), t.awarded, t.provider,
                 t.artifact, t.nonce, t.paid, t.refunded, t.slashed, t.receiptId, List.copyOf(t.vetoes), t.artifactUri, t.challenge,
-                t.verification, t.changedAtMs));
+                t.verification, t.changedAtMs, t.fundings));
     }
 
     private View view(Task t) {

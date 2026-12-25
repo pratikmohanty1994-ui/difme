@@ -1908,9 +1908,9 @@ public class Exchange {
         tasks.listen(new dev.difme.exchange.svc.task.TaskMarket.Listener() {
             public void saved(dev.difme.exchange.svc.task.TaskMarket.Snapshot s) {
                 store.put("task", s.taskId(), s);
-                for (String leg : new String[] {"-fee", "-bond"}) {
+                for (String hold : s.holds()) {
                     try {
-                        store.put("escrow", "task-" + s.taskId() + leg, rails.escrow.get("task-" + s.taskId() + leg));
+                        store.put("escrow", hold, rails.escrow.get(hold));
                     } catch (RuntimeException absent) {
                         // not held (yet)
                     }
