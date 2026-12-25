@@ -1,0 +1,13 @@
+[package]
+name = "difme-phone-sim"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+description = "A phone for the cluster check: the edge core with its simulated TEE, driven by commands on standard input."
+
+[dependencies]
+difme-edge-core = { path = "../core" }
+serde_json = "1"
+tokio = { version = "1.54", features = ["rt", "macros", "net", "time", "io-std", "io-util"] }

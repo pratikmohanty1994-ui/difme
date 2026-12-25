@@ -1432,6 +1432,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "difme-phone-sim"
+version = "0.1.0"
+dependencies = [
+ "difme-edge-core",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "difme-quinn-hub"
 version = "0.1.0"
 dependencies = [

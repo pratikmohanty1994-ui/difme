@@ -27,6 +27,7 @@ GROUPS = [
     ("dbt", "dbt", r"^analytics/dbt/"),
     ("formio", "formio", r"^(vendor/formio/server/|deploy/images/formio/)"),
     ("hub", "quinn-hub", r"^(services/hub/|api/proto/|deploy/images/quinn-hub/)"),
+    ("phonesim", "phone-sim", r"^(edge/(core|phone-sim)/|edge/Cargo|services/hub/wallet/|api/proto/|deploy/images/phone-sim/)"),
     ("attestation", "attestation-verifier", r"^(services/attestation/|api/proto/|deploy/images/attestation-verifier/)"),
     ("verifier", "verifier", r"^(services/verifier/|api/proto/|deploy/images/verifier/)"),
     ("speccompiler", "spec-compiler", r"^(services/core/pom.xml|services/core/spec-compiler/|api/jsonschema/|verticals/|deploy/images/spec-compiler/)"),

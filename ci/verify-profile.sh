@@ -466,7 +466,7 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
 fi
 # quinn-hub (PDF §5.2, ADR-016, informational): the QUIC front door is up, the edge's UDP listener routes to it, it
 # answers health and metrics, and which WASI plug-ins it loaded (HUB_PLUGINS; none configured is reported, not hidden).
-# Not covered here: a QUIC round trip from outside (no QUIC client on the runner); tests/roundtrip.rs covers it in CI.
+# The phone of ci/phone-check.py is a pod: the way in from outside (the edge's UDP listener) is not covered.
 if [ "$rc" -eq 0 ] && [ "$P" = hub ] && kubectl -n quinn-hub get statefulset quinn-hub >/dev/null 2>&1; then
   echo "== quinn-hub"
   echo "  hub: ready $(kubectl -n quinn-hub get statefulset quinn-hub -o jsonpath='{.status.readyReplicas}/{.spec.replicas}' 2>/dev/null)"
@@ -479,6 +479,8 @@ if [ "$rc" -eq 0 ] && [ "$P" = hub ] && kubectl -n quinn-hub get statefulset qui
   echo "  hub: certificate: $(kubectl -n quinn-hub get secret quinn-hub-tls -o jsonpath='{.data.tls\.crt}' 2>/dev/null | base64 -d | openssl x509 -noout -subject -issuer -enddate 2>/dev/null | tr '\n' ' ')"
   pl=$(kubectl -n quinn-hub logs statefulset/quinn-hub --tail=500 2>/dev/null | grep -c "hub: plug-in ")
   echo "  hub: WASI plug-ins loaded: $pl ($([ -n "$(kubectl -n quinn-hub get statefulset quinn-hub -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="HUB_PLUGINS")].value}' 2>/dev/null)" ] && echo "HUB_PLUGINS set" || echo "HUB_PLUGINS not set"))"
+  # Counts: a phone pays without a network and syncs through the hub (ADR-016).
+  timeout 900 python3 ci/phone-check.py || rc=1
 fi
 # Credentials and mandates (ADR-034, gating): issuer key and status lists, OpenID4VCI issue → revoke → status bit,
 # UIDAI sandbox → OVSE (selective disclosure, single-use nonce, refused after revocation, consent deletion receipt),

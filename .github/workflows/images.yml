@@ -3,7 +3,7 @@ name: images
 on:
   push:
     branches: [main]
-    paths: ["services/**", "ml/fraud/**", "ml/feast/**", "verticals/**", "vendor/**", "backoffice/**", "pwa/**", "edge/app/**", "analytics/**", "processes/dmn/**", "deploy/images/**", "api/proto/**", "api/jsonschema/**", ".github/workflows/images.yml", ".github/workflows/_image.yml", ".github/workflows/_manifest.yml"]
+    paths: ["services/**", "ml/fraud/**", "ml/feast/**", "verticals/**", "vendor/**", "backoffice/**", "pwa/**", "edge/app/**", "edge/core/**", "edge/phone-sim/**", "edge/Cargo.*", "analytics/**", "processes/dmn/**", "deploy/images/**", "api/proto/**", "api/jsonschema/**", ".github/workflows/images.yml", ".github/workflows/_image.yml", ".github/workflows/_manifest.yml"]
   workflow_dispatch:
     inputs:
       # Build in waves rather than all ~40 jobs at once (see ci/image-changes.py for the group keys).
@@ -42,6 +42,7 @@ jobs:
       hsm: ${{ steps.d.outputs.hsm }}
       cardissuer: ${{ steps.d.outputs.cardissuer }}
       possim: ${{ steps.d.outputs.possim }}
+      phonesim: ${{ steps.d.outputs.phonesim }}
       fineract: ${{ steps.d.outputs.fineract }}
       hyperswitch: ${{ steps.d.outputs.hyperswitch }}
       debezium: ${{ steps.d.outputs.debezium }}
@@ -401,6 +402,14 @@ jobs:
     with:
       name: difme-card-issuer
       dockerfile: deploy/images/card-issuer/Dockerfile
+
+  phone-sim:
+    needs: changes
+    if: needs.changes.outputs.phonesim == 'true'
+    uses: ./.github/workflows/_image.yml
+    with:
+      name: difme-phone-sim
+      dockerfile: deploy/images/phone-sim/Dockerfile
 
   pos-sim:
     needs: changes
