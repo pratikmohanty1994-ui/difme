@@ -37,7 +37,7 @@ import org.jboss.logging.Logger;
  */
 public final class Delegation {
     private static final Logger LOG = Logger.getLogger(Delegation.class);
-    private static final ObjectMapper JSON = new ObjectMapper();
+    static final ObjectMapper JSON = new ObjectMapper();
     static final Pattern UUID7 = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}");
     static final Pattern THUMBPRINT = Pattern.compile("[A-Za-z0-9_-]{43}");
     private static final Set<String> INTENT_FIELDS = Set.of("intent_id", "open_mandate_id", "objective", "pack", "template", "params",

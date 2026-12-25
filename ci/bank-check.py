@@ -11,7 +11,8 @@ verified token):
   - B's account id under A's identity is 404 (ids of other customers are not revealed);
   - a payee: registered once (a second registration 422), then a transfer within its limit, the same Idempotency-Key
     answered from the first booking, a transfer above the limit 422, B moving money out of A's account 404;
-  - B sees the credit.
+  - B sees the credit;
+  - A registers a phone (ADR-016), sees it, removes it; a key that is no P-256 point is 400, B can't remove A's phone.
 And through the edge gateway: /bank/v1/me with a forged X-Difme-Account and no token is refused (401).
 The customer's own application (saga-orchestrator /v1/kyc/customer, route bank-app-apply), when saga-orchestrator is
 up: a presentation request is an openid4vp:// link for the verifier's Response URI (redirect_uri client prefix), the
@@ -256,6 +257,21 @@ def main():
         s, accb = call("GET", f"{b}/accounts", headers=B)
         lb = ((accb or {}).get("savings") or [{}])[0].get("balance", {}).get("ledger_minor") if isinstance(accb, dict) else None
         check("B sees the credit once", s == 200 and lb == 25000, f"{s} {accb}")
+
+        if kubectl("-n", "core-platform", "get", "svc", "quarkus-cmd-svc", "-o", "name"):
+            der = subprocess.run("openssl ecparam -name prime256v1 -genkey -noout | openssl ec -pubout -outform DER 2>/dev/null", shell=True, capture_output=True).stdout
+            phone, d = {"device_id": f"phone-check-{run}", "public_key": der[-65:].hex()}, f"{b}/wallet/devices"
+            s, r = call("POST", d, phone, A)
+            s2, r2 = call("POST", d, phone, A)
+            acct = r.get("account_id") if isinstance(r, dict) else None
+            check("phone: registered for A's wallet account, again without harm", s == s2 == 201 and acct and r2 == r, f"{s} {r} / {s2} {r2}")
+            s, r = call("GET", d, headers=A)
+            check("phone: A sees it", s == 200 and [x["device_id"] for x in (r or {}).get("devices", [])] == [phone["device_id"]], f"{s} {r}")
+            s, r = call("POST", d, {**phone, "public_key": "04" + "11" * 64}, A)
+            check("phone: a key that is no key is 400", s == 400, f"{s} {r}")
+            s, r = call("DELETE", f"{d}/{phone['device_id']}", headers=B)
+            s2, r2 = call("DELETE", f"{d}/{phone['device_id']}", headers=A)
+            check("phone: only A can remove it", s == 404 and s2 == 204, f"{s} {r} / {s2} {r2}")
 
         if esvc:
             out = subprocess.run(["curl", "-sk", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "10", "--resolve", f"bank.difme.local:{EDGE}:127.0.0.1",

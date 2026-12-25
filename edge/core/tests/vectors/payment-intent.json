@@ -1,0 +1,13 @@
+{
+  "intent": {
+    "amountMinor": 1234567,
+    "createdMs": 1766620800123,
+    "currency": "INR",
+    "id": "019b5f0c-7a10-7cc3-9f00-2a0d3f6b5e11",
+    "payee": "5f8b9c1d-2e3f-3a4b-9c5d-6e7f8a9b0c1d",
+    "payer": "phone-vector",
+    "walletId": "0b5e1f3a-9d2c-3c4d-8e5f-6a7b8c9d0e1f"
+  },
+  "publicKey": "041e18532fd4754c02f3041d9c75ceb33b83ffd81ac7ce4fe882ccb1c98bc5896ea46c311c4e2ff40dd96a3653e6e45445d32dfe486eced75c7a90c6a18881c0a3",
+  "signature": "eed817003e995c62a0b36c9b067ba6d3f01dcb7cca70e557b0f68bce6c73139372211b10ec81078f1cc2898b80c5405ef8715c8db0f403c8aad6d4708b4ce0c7"
+}

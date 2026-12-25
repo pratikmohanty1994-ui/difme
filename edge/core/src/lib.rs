@@ -51,6 +51,8 @@ pub enum Error {
     Sync(String),
     #[error("the hub's core is unavailable; the payment stays pending")]
     HubUnavailable,
+    #[error("the bank does not know this phone for this account: link it, then sync again")]
+    DeviceUnknown,
     #[error("storage: {0}")]
     Io(#[from] std::io::Error),
     #[error("crdt: {0}")]
@@ -187,6 +189,25 @@ const WALLET_FILE: &str = "wallet.am.sealed";
 const KEY_FILE: &str = "keystore.sealed";
 /// The names of the hardware keys and the wrapped sealing key (hardware.rs).
 const HARDWARE_FILE: &str = "keystore.hardware";
+/// This installation's name, made once: two phones of one customer must not share a name.
+const DEVICE_FILE: &str = "device.id";
+
+fn device_name(cfg: &EdgeConfig) -> Result<String, Error> {
+    let Some(dir) = &cfg.data_dir else { return Ok(cfg.device_id.clone()) };
+    if let Ok(name) = std::fs::read_to_string(dir.join(DEVICE_FILE)) {
+        return Ok(name);
+    }
+    // an installation from before names were made keeps the one its wallet was opened under
+    if dir.join(KEY_FILE).exists() || dir.join(HARDWARE_FILE).exists() {
+        return Ok(cfg.device_id.clone());
+    }
+    let mut id = [0u8; 16];
+    getrandom::fill(&mut id).map_err(|e| Error::Tee(format!("no OS randomness: {e}")))?;
+    let name = format!("phone-{}", integrity::hex(&id));
+    std::fs::create_dir_all(dir)?;
+    std::fs::write(dir.join(DEVICE_FILE), &name)?;
+    Ok(name)
+}
 
 /// The keys of this installation. A new one gets them in the phone's hardware where it can; one that began with the
 /// software store keeps it, because its credentials are bound to those keys.
@@ -231,10 +252,10 @@ fn key_store(dir: Option<&Path>, device_id: &str, chip: impl Fn() -> Option<Box<
 impl EdgeCore {
     pub fn open(cfg: EdgeConfig) -> Result<Self, Error> {
         let read = |name: &str| cfg.data_dir.as_ref().map(|d| d.join(name)).filter(|p| p.exists()).map(std::fs::read).transpose();
-        let tee = key_store(cfg.data_dir.as_deref(), &cfg.device_id, hardware::chip)?;
+        let tee = key_store(cfg.data_dir.as_deref(), &device_name(&cfg)?, hardware::chip)?;
         let wallet = match read(WALLET_FILE)? {
             Some(blob) => Wallet::open_sealed(&blob, tee.device_id())?,
-            None => Self::provision(&cfg, tee.device_id())?,
+            None => Self::provision(&cfg, &cfg.wallet_id, tee.device_id())?,
         };
         let credentials = vc::store::Store::load(tee.as_ref(), cfg.data_dir.as_deref())?;
         let mut core = EdgeCore {
@@ -254,8 +275,8 @@ impl EdgeCore {
         Ok(core)
     }
 
-    fn provision(cfg: &EdgeConfig, device: &str) -> Result<Wallet, Error> {
-        let genesis = Wallet::genesis(&cfg.wallet_id, &cfg.currency, DEMO_LIMIT);
+    fn provision(cfg: &EdgeConfig, wallet_id: &str, device: &str) -> Result<Wallet, Error> {
+        let genesis = Wallet::genesis(wallet_id, &cfg.currency, DEMO_LIMIT);
         let mut wallet = Wallet::open(&genesis, device)?;
         if cfg.simulated_provisioning {
             let mut hub = Wallet::open(&genesis, wallet::HUB)?;
@@ -306,6 +327,32 @@ impl EdgeCore {
             rule: self.rules.description().to_string(),
             fraud_model: self.fraud.name().to_string(),
         }
+    }
+
+    /// What the bank registers for this phone: its name and its public key (SEC1, hex).
+    pub fn registration(&self) -> (String, String) {
+        (self.tee.device_id().to_string(), integrity::hex(&self.tee.public_key_sec1()))
+    }
+
+    /// Opens the wallet of the account the bank registered this phone for. The one before it is set aside, unless it is
+    /// another account's and payments in it still wait: those would never be sent.
+    pub fn link(&mut self, account_id: &str) -> Result<(), Error> {
+        let account = uuid::Uuid::parse_str(account_id).map_err(|_| Error::Wallet("the bank answered with no account".into()))?.to_string();
+        let before = self.wallet.wallet_id();
+        if before == account {
+            return Ok(());
+        }
+        if uuid::Uuid::parse_str(&before).is_ok() && !self.wallet.pending(self.tee.device_id()).is_empty() {
+            return Err(Error::Wallet("payments from the account before still wait: sync them first".into()));
+        }
+        let wallet = Self::provision(&self.cfg, &account, self.tee.device_id())?;
+        if let Some(dir) = &self.cfg.data_dir {
+            std::fs::rename(dir.join(WALLET_FILE), dir.join(format!("{WALLET_FILE}.{before}")))?;
+        }
+        self.wallet = wallet;
+        self.armed_intent = None;
+        self.last_sync = None;
+        self.persist()
     }
 
     /// Pays offline: the sandboxed rule decides, the TEE signs the intent, the CRDT records it, the state is sealed
@@ -367,7 +414,7 @@ impl EdgeCore {
         } else {
             caveats.push("the key level is the phone's own word: its attestation certificates are not sent to a verifier".into());
         }
-        caveats.push("hub does not relay verifier challenges yet: evidence uses an intent-bound nonce and takes the server-side check".into());
+        caveats.push("checked on this phone only: at a sync the verifier's nonce is used, and only its answer counts".into());
         Ok(AttestationStatus {
             device_id: self.tee.device_id().to_string(),
             security_level: self.tee.security_level().as_str(),

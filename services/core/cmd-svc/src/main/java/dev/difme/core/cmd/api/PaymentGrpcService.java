@@ -1,6 +1,7 @@
 package dev.difme.core.cmd.api;
 
 import dev.difme.core.cmd.app.PaymentService;
+import dev.difme.core.cmd.device.PaymentDevices;
 import dev.difme.core.cmd.domain.SubmitPayment;
 import dev.difme.core.common.Money;
 import dev.difme.core.common.Uuid7;
@@ -18,6 +19,7 @@ import java.util.UUID;
 @GrpcService
 public class PaymentGrpcService implements PaymentCommandService {
     @Inject PaymentService service;
+    @Inject PaymentDevices devices;
 
     /** The verdict is the hub's (it had the verifier appraise the evidence); a score no model made is no score. */
     static SubmitPayment.EdgeScore edge(SubmitPaymentRequest r) {
@@ -34,6 +36,8 @@ public class PaymentGrpcService implements PaymentCommandService {
         } catch (IllegalArgumentException e) {   // a key that is no UUIDv7, an account that is no UUID, an amount or currency that can't be
             return Uni.createFrom().failure(Status.INVALID_ARGUMENT.withDescription(e.getMessage()).asRuntimeException());
         }
+        String refusal = devices.refusal(r, cmd.debitAccountId());
+        if (refusal != null) return Uni.createFrom().failure(Status.PERMISSION_DENIED.withDescription(refusal).asRuntimeException());
         PaymentService.Outcome o = service.submit(cmd, r.getTraceId());
         SubmitPaymentResponse.Status status = switch (o.status()) {
             case "DUPLICATE" -> SubmitPaymentResponse.Status.STATUS_DUPLICATE;

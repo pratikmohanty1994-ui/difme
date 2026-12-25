@@ -84,7 +84,20 @@ pub struct SessionView {
 }
 
 /// The shared outcome of one in-flight payment: the encoded `SubmitPaymentResponse`, or the error text.
-pub type Outcome = Result<Vec<u8>, String>;
+pub type Outcome = Result<Vec<u8>, Refusal>;
+
+/// Why a payment got no answer: the reset code its device sees, and the reason for the log.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    pub reset: u32,
+    pub why: String,
+}
+
+impl Refusal {
+    pub fn new(reset: u32, why: impl Into<String>) -> Self {
+        Refusal { reset, why: why.into() }
+    }
+}
 
 #[derive(Default)]
 struct Inner {
@@ -150,7 +163,7 @@ impl Drop for LeaderClaim {
     /// A leader that goes away without an answer (task cancelled) releases its followers with an error; they reset
     /// their streams and the devices retry.
     fn drop(&mut self) {
-        self.finish(Err("abandoned".into()));
+        self.finish(Err(Refusal::new(crate::RESET_CORE_UNAVAILABLE, "abandoned")));
     }
 }
 
@@ -240,8 +253,8 @@ impl SessionManager {
 /// Waits for a leader's outcome.
 pub async fn wait(mut rx: watch::Receiver<Option<Outcome>>) -> Outcome {
     match rx.wait_for(|o| o.is_some()).await {
-        Ok(o) => o.clone().unwrap_or_else(|| Err("abandoned".into())),
-        Err(_) => Err("abandoned".into()),
+        Ok(o) => o.clone().unwrap_or_else(|| Err(Refusal::new(crate::RESET_CORE_UNAVAILABLE, "abandoned"))),
+        Err(_) => Err(Refusal::new(crate::RESET_CORE_UNAVAILABLE, "abandoned")),
     }
 }
 
@@ -298,7 +311,7 @@ mod tests {
         let leader = m.claim("k");
         let Claim::Follower(f) = m.claim("k") else { panic!() };
         drop(leader);
-        assert_eq!(wait(f).await, Err("abandoned".into()));
+        assert_eq!(wait(f).await, Err(Refusal::new(crate::RESET_CORE_UNAVAILABLE, "abandoned")));
         assert_eq!(m.in_flight(), 0);
         assert!(matches!(m.claim(""), Claim::Leader(_)) && matches!(m.claim(""), Claim::Leader(_)), "empty keys never coalesce");
     }

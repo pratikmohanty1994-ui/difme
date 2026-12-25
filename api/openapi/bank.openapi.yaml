@@ -114,6 +114,41 @@ paths:
         "404": { $ref: "#/components/responses/Error" }
         "422": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }
+  /bank/v1/wallet/devices:
+    get:
+      tags: [payments]
+      operationId: walletDevices
+      summary: The phones that may pay from the customer's wallet account
+      parameters: [{ $ref: "#/components/parameters/Account" }]
+      responses:
+        "200": { description: Phones, content: { application/json: { schema: { type: object, required: [devices], properties: { devices: { type: array, items: { type: object, required: [device_id, registered_at], properties: { device_id: { type: string }, registered_at: { type: string, format: date-time } } } } } } } } }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [payments]
+      operationId: addWalletDevice
+      summary: Register this phone; until then core takes no payment from it
+      parameters: [{ $ref: "#/components/parameters/Account" }]
+      requestBody: { required: true, content: { application/json: { schema: { type: object, required: [device_id, public_key], properties: { device_id: { type: string, pattern: "^[A-Za-z0-9._-]{8,64}$" }, public_key: { type: string, pattern: "^04[0-9a-f]{128}$", description: "P-256 public key, SEC1 uncompressed, hex" } } } } } }
+      responses:
+        "201": { description: Registered, content: { application/json: { schema: { type: object, required: [account_id], properties: { account_id: { type: string, format: uuid, description: The account the phone's payments name } } } } } }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+  /bank/v1/wallet/devices/{id}:
+    delete:
+      tags: [payments]
+      operationId: removeWalletDevice
+      summary: Stop a phone (lost, sold); its payments are refused from now on
+      parameters: [{ $ref: "#/components/parameters/Account" }, { name: id, in: path, required: true, schema: { type: string } }]
+      responses:
+        "204": { description: Removed }
+        "401": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
   /bank/v1/delegation/limits:
     get:
       tags: [delegation]

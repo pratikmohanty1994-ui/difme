@@ -31,6 +31,8 @@ public class BankResource {
     @ConfigProperty(name = "difme.railsworker.bank.client-secret") java.util.Optional<String> clientSecret;
     @ConfigProperty(name = "difme.railsworker.bank.max-payee-limit-minor", defaultValue = "10000000") long maxPayeeLimit;
 
+    @ConfigProperty(name = "difme.railsworker.core-url", defaultValue = "http://quarkus-cmd-svc.core-platform.svc:8080") String coreUrl;
+
     // ADR-038 B7: the bank app's delegation to the task exchange (Delegation); on only where the ome profile runs
     @ConfigProperty(name = "difme.railsworker.delegation.enabled", defaultValue = "false") boolean delegationEnabled;
     @ConfigProperty(name = "difme.railsworker.delegation.spec-compiler-url", defaultValue = "http://spec-compiler.core-platform.svc:8096") String specCompilerUrl;
@@ -54,6 +56,7 @@ public class BankResource {
     private volatile CustomerBank bank;
     private volatile Fineract cbs;
     private volatile Delegation delegation;
+    private volatile Delegation.Platform mesh = new MeshPlatform();
     private java.util.concurrent.ScheduledExecutorService sweeper;
 
     /** For tests: a facade over a given CBS. */
@@ -61,6 +64,9 @@ public class BankResource {
 
     /** For tests: a delegation over given ports. */
     void use(Delegation d) { this.delegation = d; }
+
+    /** For tests: core over a given port. */
+    void use(Delegation.Platform p) { this.mesh = p; }
 
     private CustomerBank bank() {
         CustomerBank b = bank;
@@ -84,7 +90,6 @@ public class BankResource {
             if (delegation == null && bank() != null && cbs != null && workerClientId.filter(c -> !c.isBlank()).isPresent()) {
                 Fineract worker = new Fineract(fineractUrl.orElseThrow(), Fineract.clientCredentials(tokenUrl.orElseThrow(),
                         workerClientId.orElseThrow(), workerClientSecret.orElseThrow()), "default");
-                Delegation.Platform mesh = new MeshPlatform();
                 var signer = new dev.difme.vc.hsm.HsmSigner(hsmUrl, agentKey, "ES256");
                 TaskLimits limits = new TaskLimits(cbs, mesh, new TaskLimits.Config(mandatesUrl, agentWorkload, platformDid, statusUri, statusSize),
                         new TaskLimits.AgentKey(signer, signer::publicKey), Clock.systemUTC());
@@ -234,6 +239,42 @@ public class BankResource {
         } catch (IllegalStateException e) {
             return error(503, "unavailable", "core banking is unavailable; try again");
         }
+    }
+
+    // ---- the phones that may pay from the customer's wallet account (ADR-016) -------------------------------------------
+
+    public record NewDevice(String device_id, String public_key) {}
+
+    @POST @Path("/wallet/devices") @Consumes(MediaType.APPLICATION_JSON)
+    public Response addDevice(@HeaderParam("X-Difme-Account") String account, NewDevice d) {
+        if (d == null || d.device_id() == null || d.public_key() == null) return error(400, "invalid_request", "device_id and public_key are required");
+        return core(account, "POST", "", Delegation.JSON.createObjectNode().put("device_id", d.device_id()).put("public_key", d.public_key()).toString());
+    }
+
+    @GET @Path("/wallet/devices")
+    public Response devices(@HeaderParam("X-Difme-Account") String account) {
+        return core(account, "GET", "", null);
+    }
+
+    @jakarta.ws.rs.DELETE @Path("/wallet/devices/{id}")
+    public Response removeDevice(@HeaderParam("X-Difme-Account") String account, @PathParam("id") String id) {
+        if (!id.matches("[A-Za-z0-9._-]{8,64}")) return error(404, "not_found", "no such phone");
+        return core(account, "DELETE", "/" + id, null);
+    }
+
+    /** Core's answer about the signed-in customer's phones; the customer comes from the gateway, never from the body. */
+    private Response core(String account, String method, String path, String body) {
+        Response me = run(account, b -> b.self(account));
+        if (me.getStatus() != 200) return me;
+        Delegation.Reply r = mesh.call(method, coreUrl + "/internal/wallets/" + account + "/devices" + path, body, null);
+        if (r.status() == 204) return Response.noContent().build();
+        if (r.status() / 100 == 2) return Response.status(r.status()).entity(r.body()).build();
+        return switch (r.status()) {
+            case 400 -> error(400, "invalid_request", "not a phone's name and key");
+            case 404 -> error(404, "not_found", "no such phone");
+            case 409 -> error(409, "refused", "your account can't take a phone now; ask the bank");
+            default -> error(503, "unavailable", "payments are unavailable; try again");
+        };
     }
 
     @GET @Path("/me")

@@ -36,6 +36,9 @@ use tonic::transport::{Channel, Endpoint};
 pub const RESET_CORE_UNAVAILABLE: u32 = 1;
 /// A payment plug-in (ADR-016) refused the payment, or could not decide (trap, deadline, bad answer): fail closed.
 pub const RESET_POLICY_REFUSED: u32 = 2;
+/// Core takes no payments for this account from this device (its owner has not registered it at the bank, or has
+/// removed it): sending the payment again does not help. 3 is not used.
+pub const RESET_DEVICE_UNKNOWN: u32 = 4;
 
 pub const ALPN: &[u8] = b"difme/1";
 /// Largest frame accepted from a device; a payment request is a few hundred bytes.
@@ -319,7 +322,7 @@ async fn handle_stream(mut send: quinn::SendStream, mut recv: quinn::RecvStream,
         Claim::Leader(claim) => {
             if let Err(why) = check_plugins(state, &request).await {
                 state.plugin_refusals.fetch_add(1, Relaxed);
-                claim.complete(Err(why.clone()));
+                claim.complete(Err(session::Refusal::new(RESET_POLICY_REFUSED, why.clone())));
                 let _ = send.reset(quinn::VarInt::from_u32(RESET_POLICY_REFUSED));
                 return Err(why.into());
             }
@@ -329,7 +332,10 @@ async fn handle_stream(mut send: quinn::SendStream, mut recv: quinn::RecvStream,
                     record(state, &r);
                     Ok(r.encode_to_vec())
                 }
-                Err(e) => Err(e.to_string()),
+                Err(e) => {
+                    let unknown = matches!(&e, bridge::BridgeError::Core(s) if s.code() == tonic::Code::PermissionDenied);
+                    Err(session::Refusal::new(if unknown { RESET_DEVICE_UNKNOWN } else { RESET_CORE_UNAVAILABLE }, e.to_string()))
+                }
             };
             claim.complete(outcome.clone());
             outcome
@@ -342,8 +348,8 @@ async fn handle_stream(mut send: quinn::SendStream, mut recv: quinn::RecvStream,
             Ok(())
         }
         Err(e) => {
-            let _ = send.reset(quinn::VarInt::from_u32(RESET_CORE_UNAVAILABLE));
-            Err(e.into())
+            let _ = send.reset(quinn::VarInt::from_u32(e.reset));
+            Err(e.why.into())
         }
     }
 }

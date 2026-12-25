@@ -38,6 +38,10 @@ message SubmitPaymentRequest {
   string rule_sha256 = 14;        // the rule component that approved the payment, as claimed in the token
   string score_model = 15;        // the on-device model behind edge_fraud_score; empty: none ran, the score means nothing
   bool attested = 16;             // the attestation verifier's verdict. Set by the hub, whatever the device sent
+  // The device's ES256 signature (r || s) over the payment: a COSE_Sign1 whose payload is the canonical CBOR map
+  // {1: idempotency_key, 2: debit_account_id, 3: device_id, 4: credit_account_id, 5: amount_minor, 6: currency,
+  // 7: client_timestamp_ms}. Core rebuilds those bytes and takes the payment only if the key is registered for the account.
+  bytes intent_signature = 17;
 }
 
 // Device to hub only (QUIC, ALPN difme/1): a bidirectional stream that starts with an empty frame carries a

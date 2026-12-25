@@ -30,6 +30,27 @@ describe("wallet screen (offline pay)", () => {
     expect(w.get("[data-test=rights]").text()).toContain("2,000.00");
   });
 
+  it("offers to link the phone until the wallet belongs to an account", async () => {
+    const s = await standIn().status();
+    let linked = false;
+    const api = { ...standIn(), status: async () => ({ ...s, walletId: linked ? "0b5e1f3a-9d2c-3c4d-8e5f-6a7b8c9d0e1f" : s.walletId }), link: async () => { linked = true; return s; } };
+    const w = mount(App, { props: { api } });
+    await flushPromises();
+    await w.get("[data-test=link]").trigger("click");
+    await flushPromises();
+    expect(w.get("[role=status]").text()).toContain("may now pay");
+    expect(w.find("[data-test=link]").exists()).toBe(false);
+  });
+
+  it("says what a sync left waiting, and why", async () => {
+    const s = { ...(await standIn().status()), hubConfigured: true, lastSync: { attempted: 2, accepted: 1, duplicate: 0, rejected: 0, retryLater: 1, lastError: "the bank does not know this phone" } };
+    const w = mount(App, { props: { api: { ...standIn(), status: async () => s, sync: async () => s } } });
+    await flushPromises();
+    await w.findAll("button").find((b) => b.text().includes("Sync"))!.trigger("click");
+    await flushPromises();
+    expect(w.get("[role=alert]").text()).toBe("1 payment(s) still waiting: the bank does not know this phone");
+  });
+
   it("shows the attestation result", async () => {
     const w = mount(App, { props: { api: standIn() } });
     await flushPromises();

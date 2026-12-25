@@ -50,12 +50,22 @@ public class AccountActivitiesImpl implements AccountActivities {
 
     @Override
     public String createLedgerAccount(ProvisioningInput in, long dailyLimitMinor) {
+        return open(in, com.tigerbeetle.AccountFlags.NONE);
+    }
+
+    /** A customer's wallet account: the ledger itself refuses to let it pay more than it holds. */
+    public String openWallet(ProvisioningInput in) {
+        return open(in, com.tigerbeetle.AccountFlags.DEBITS_MUST_NOT_EXCEED_CREDITS);
+    }
+
+    private String open(ProvisioningInput in, int flags) {
         UUID id = dev.difme.core.common.LedgerAccounts.idOf(in.businessKey());
         AccountBatch batch = new AccountBatch(1);
         batch.add();
         batch.setId(UInt128.asBytes(id.getLeastSignificantBits(), id.getMostSignificantBits()));
         batch.setLedger(ledger);
         batch.setCode(ACCOUNT_CODE_CUSTOMER);
+        batch.setFlags(flags);
         CreateAccountResultBatch errors = client.createAccounts(batch);
         while (errors.next()) {
             CreateAccountResult r = errors.getResult();

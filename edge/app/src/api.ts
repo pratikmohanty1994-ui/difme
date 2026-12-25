@@ -21,7 +21,8 @@ export interface WalletStatus {
   pendingCount: number;
   payments: Payment[];
   hubConfigured: boolean;
-  lastSync: { submitted: number; accepted: number; failed: number } | null;
+  /** As edge/core SyncReport: what waits for the next sync is in retryLater, and why in lastError. */
+  lastSync: { attempted: number; accepted: number; duplicate: number; rejected: number; retryLater: number; lastError: string | null } | null;
   rule: string;
   fraudModel: string;
 }
@@ -39,6 +40,8 @@ export interface WalletApi {
   status(): Promise<WalletStatus>;
   payOffline(payee: string, amountMinor: number): Promise<Payment>;
   sync(): Promise<WalletStatus>;
+  /** Registers this phone for the signed-in customer's account; until then the bank takes no payment from it. */
+  link(): Promise<WalletStatus>;
   attestation(): Promise<Attestation>;
   /** Opens an embedded DiscountAI role app in its own window (ADR-020). */
   openApp(name: RoleApp): Promise<void>;
@@ -55,6 +58,7 @@ const tauri: WalletApi = {
   status: () => invoke("wallet_status"),
   payOffline: (payee, amountMinor) => invoke("pay_offline", { payee, amountMinor }),
   sync: () => invoke("sync"),
+  link: () => invoke("link_phone"),
   attestation: () => invoke("attestation"),
   openApp: (name) => invoke("open_app", { name }),
 };
@@ -81,12 +85,18 @@ export function standIn(): WalletApi {
     sync: async () => {
       throw new Error("no hub configured (stand-in)");
     },
+    link: async () => {
+      throw new Error("a phone is linked in the DIFME wallet app");
+    },
     attestation: async () => ({ deviceId: "browser", securityLevel: "none", eatProfile: "stand-in", ruleSha256: "", selfCheck: false, caveats: ["not running in the app: no key store"] }),
     openApp: async () => {
       throw new Error("the shopping apps open inside the DIFME wallet app");
     },
   };
 }
+
+/** A wallet belongs to an account once the bank has named one (a UUID); before that it only shows how it works. */
+export const linked = (s: WalletStatus): boolean => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(s.walletId);
 
 export const api: WalletApi = isTauri() ? tauri : standIn();
 

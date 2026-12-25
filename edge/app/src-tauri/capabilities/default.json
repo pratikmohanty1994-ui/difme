@@ -8,6 +8,7 @@
   "permissions": [
     "core:default",
     "allow-wallet-status",
+    "allow-link-phone",
     "allow-pay-offline",
     "allow-sync",
     "allow-attestation",

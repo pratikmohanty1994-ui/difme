@@ -8,8 +8,8 @@ spec:
         - { matchLabels: { "k8s:io.kubernetes.pod.namespace": quinn-hub } }
         - { matchLabels: { "k8s:io.kubernetes.pod.namespace": ingress-system } }
         - { matchLabels: { app: saga-orchestrator } }
-        - { matchLabels: { app: rehydration-svc } }
         - { matchLabels: { app: bulk-runner, "k8s:io.kubernetes.pod.namespace": streaming } }   # released bulk files (ADR-011)
+        - { matchLabels: { app: rails-worker, "k8s:io.kubernetes.pod.namespace": rails } }       # customers' phones (ADR-016)
       toPorts: [{ ports: [{ port: "8080" }, { port: "9000" }] }]
   egress:
     - toEndpoints:

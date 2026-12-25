@@ -29,6 +29,8 @@ pub const ALPN: &[u8] = b"difme/1";
 pub const MAX_FRAME: usize = 64 * 1024;
 /// Hub reset code: the core was unavailable.
 pub const RESET_CORE_UNAVAILABLE: u32 = 1;
+/// Hub reset code: core takes no payments for this account from this device.
+pub const RESET_DEVICE_UNKNOWN: u32 = 4;
 
 /// Where the hub is (host:port, looked up at each connect: the phone may start offline) and the certificate or CA to
 /// trust for it, and nothing else.
@@ -125,6 +127,9 @@ impl HubClient {
             Err(quinn::ReadExactError::ReadError(quinn::ReadError::Reset(code))) if code.into_inner() == RESET_CORE_UNAVAILABLE as u64 => {
                 return Err(Error::HubUnavailable);
             }
+            Err(quinn::ReadExactError::ReadError(quinn::ReadError::Reset(code))) if code.into_inner() == RESET_DEVICE_UNKNOWN as u64 => {
+                return Err(Error::DeviceUnknown);
+            }
             Err(e) => return Err(Error::Sync(e.to_string())),
         }
         let n = u32::from_be_bytes(len) as usize;
@@ -193,6 +198,7 @@ pub fn build_request(
         rule_sha256: rules.sha256().into(),
         score_model: if fraud.ran() { fraud.name().into() } else { String::new() },
         attested: false, // the hub's to say
+        intent_signature: tee::intent_signature(&p.intent_cose)?,
     })
 }
 

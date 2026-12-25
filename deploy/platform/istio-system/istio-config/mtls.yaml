@@ -17,7 +17,13 @@ spec:
       to: [{ operation: { ports: ["8080"] } }]
     - from: [{ source: { namespaces: [observability] } }]    # metrics
       to: [{ operation: { ports: ["8080"] } }]
-    - from: [{ source: { principals: ["difme.local/ns/quinn-hub/sa/quinn-hub", "difme.local/ns/core-platform/sa/saga-orchestrator", "difme.local/ns/core-platform/sa/rehydration-svc", "difme.local/ns/streaming/sa/bulk-runner"] } }]
+    # The hub answers anyone on the internet: it gets the gRPC port alone, where a payment needs the signature of a phone its
+    # account's owner registered. The HTTP port takes a caller's word for the account.
+    - from: [{ source: { principals: ["difme.local/ns/quinn-hub/sa/quinn-hub"] } }]
+      to: [{ operation: { ports: ["9000"] } }]
+    # rails-worker: the bank's facade registers its signed-in customers' phones
+    - from: [{ source: { principals: ["difme.local/ns/core-platform/sa/saga-orchestrator", "difme.local/ns/streaming/sa/bulk-runner", "difme.local/ns/rails/sa/rails-worker"] } }]
+      to: [{ operation: { ports: ["8080"] } }]
 ---
 # Payment events per wallet: the service takes the wallet's id from the call, so only the hub, which knows the device, may ask.
 apiVersion: security.istio.io/v1

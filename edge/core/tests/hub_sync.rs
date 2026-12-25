@@ -21,6 +21,7 @@ struct FakeCore {
     seen: Mutex<HashSet<String>>,
     requests: Mutex<Vec<SubmitPaymentRequest>>,
     down: std::sync::atomic::AtomicBool,
+    stranger: std::sync::atomic::AtomicBool,
 }
 
 struct Core(Arc<FakeCore>);
@@ -31,6 +32,9 @@ impl PaymentCommandService for Core {
         let this = &self.0;
         if this.down.load(Relaxed) {
             return Err(tonic::Status::unavailable("core down"));
+        }
+        if this.stranger.load(Relaxed) {
+            return Err(tonic::Status::permission_denied("not signed by a device registered for the account"));
         }
         let r = req.into_inner();
         this.requests.lock().unwrap().push(r.clone());
@@ -219,7 +223,15 @@ async fn core_outage_keeps_payments_pending_until_the_next_sync() {
     assert!(report.last_error.unwrap().contains("unavailable"));
     assert_eq!(w.payment(&id).unwrap().status, PaymentStatus::Pending);
 
+    // a phone its owner has not registered is told so, and the payment waits for that
     core.down.store(false, Relaxed);
+    core.stranger.store(true, Relaxed);
+    let report = sync::sync_pending(&mut w, &tee, &rules, &NoModel, &client).await;
+    assert_eq!((report.attempted, report.retry_later), (1, 1), "{report:?}");
+    assert!(report.last_error.unwrap().contains("does not know this phone"));
+    assert_eq!(w.payment(&id).unwrap().status, PaymentStatus::Pending);
+
+    core.stranger.store(false, Relaxed);
     let report = sync::sync_pending(&mut w, &tee, &rules, &NoModel, &client).await;
     assert_eq!(report.accepted, 1, "{report:?}");
     assert_eq!(w.payment(&id).unwrap().status, PaymentStatus::Accepted);

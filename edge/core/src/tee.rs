@@ -262,6 +262,11 @@ pub fn sign_intent(tee: &dyn Tee, intent: &PaymentIntent) -> Result<Vec<u8>, Err
     sign1(tee, intent.canonical(), "application/vnd.difme.payment-intent+cbor")
 }
 
+/// The signature alone of a signed intent: core rebuilds what it covers from the payment itself.
+pub fn intent_signature(cose: &[u8]) -> Result<Vec<u8>, Error> {
+    Ok(CoseSign1::from_tagged_slice(cose).map_err(|e| Error::Tee(format!("signed intent: {e:?}")))?.signature)
+}
+
 /// Inputs for one attestation token.
 #[derive(Clone, Debug, Default)]
 pub struct Evidence<'a> {

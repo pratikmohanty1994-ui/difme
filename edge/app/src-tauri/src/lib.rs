@@ -698,6 +698,27 @@ async fn sync(core: State<'_, Core>) -> Result<WalletStatus, String> {
     Ok(c.status())
 }
 
+/// Registers this phone at the bank for the signed-in customer, and opens the wallet of the account the bank names. All of
+/// it here: the page can neither name an account nor a key.
+#[tauri::command]
+async fn link_phone(gw: State<'_, Gateway>, session: State<'_, BankSession>, core: State<'_, Core>) -> Result<WalletStatus, String> {
+    let (base, client) = gw.0.as_ref().ok_or("no gateway configured (DIFME_GATEWAY)")?;
+    let token = session.0.token(client, &idp_url()?, signin::BANK_CLIENT).await?;
+    let (device, key) = core.0.lock().await.registration();
+    let body = serde_json::json!({ "device_id": device, "public_key": key }).to_string();
+    let r = send_as(base, client, "POST", "/bank/v1/wallet/devices", Some(body), None, token.as_deref()).await?;
+    let answer: serde_json::Value = serde_json::from_str(&r.body).unwrap_or_default();
+    if r.status == 401 {
+        return Err("sign in to your bank first".into());
+    }
+    if r.status != 201 {
+        return Err(answer["message"].as_str().map_or_else(|| format!("the bank did not link this phone (HTTP {})", r.status), String::from));
+    }
+    let mut c = core.0.lock().await;
+    c.link(answer["account_id"].as_str().unwrap_or_default()).map_err(err)?;
+    Ok(c.status())
+}
+
 #[tauri::command]
 async fn attestation(core: State<'_, Core>) -> Result<AttestationStatus, String> {
     core.0.lock().await.attestation().map_err(err)
@@ -779,7 +800,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            wallet_status, pay_offline, sync, attestation, open_app, exchange_call, bank_call, holder_identity, credentials_list,
+            wallet_status, link_phone, pay_offline, sync, attestation, open_app, exchange_call, bank_call, holder_identity, credentials_list,
             credential_offer, credential_accept, credentials_poll, credential_delete, surface_confirm, mandate_sign, task_sign, permission_confirm, approval_launch_link, agent_return, wallet_launch_link, bank_sign_in, bank_logout,
             presentation_open, presentation_answer, presentation_decline, offermate_sign_in, offermate_logout, offermate_session,
             offermate_call, offermate_open, page::open_store, page::read_offers, page::read_page

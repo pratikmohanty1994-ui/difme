@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
-import { api as defaultApi, money, ROLE_APPS, type Attestation, type RoleApp, type WalletApi, type WalletStatus } from "../api";
+import { api as defaultApi, linked, money, ROLE_APPS, type Attestation, type RoleApp, type WalletApi, type WalletStatus } from "../api";
 
 const props = defineProps<{ api?: WalletApi }>();
 const api = props.api ?? defaultApi;
@@ -43,7 +43,15 @@ function sync() {
   return run(async () => {
     const s = await api.sync();
     const r = s.lastSync;
-    return r ? `Synced: ${r.accepted} accepted, ${r.failed} failed.` : "Synced.";
+    if (r?.lastError) throw new Error(`${r.retryLater} payment(s) still waiting: ${r.lastError}`);
+    return r ? `Synced: ${r.accepted + r.duplicate} accepted, ${r.rejected} refused.` : "Synced.";
+  });
+}
+
+function link() {
+  return run(async () => {
+    await api.link();
+    return "This phone may now pay from your account.";
   });
 }
 
@@ -75,6 +83,12 @@ onMounted(refresh);
       <p>Balance <strong data-test="balance">{{ money(status.ledgerBalance, status.currency) }}</strong></p>
       <p>Offline spending rights <strong data-test="rights">{{ money(status.rightsAvailable, status.currency) }}</strong></p>
       <p data-test="pending">{{ status.pendingCount }} payment(s) waiting for sync</p>
+      <p>The balance and the offline rights shown here are simulated.</p>
+    </section>
+
+    <section v-if="status && !linked(status)" aria-label="link this phone">
+      <p>This wallet is a demonstration until you link this phone to your bank account. Sign in to your bank first.</p>
+      <button type="button" data-test="link" :disabled="busy" @click="link">Link this phone</button>
     </section>
 
     <form aria-label="pay offline" @submit.prevent="pay">
