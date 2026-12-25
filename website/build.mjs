@@ -96,7 +96,7 @@ const service = (s, i) => `<article class="service" id="service-${i}"${i ? " hid
 
 const questions = (list) => list.map((x) => `<details><summary>${t(x.q)}</summary><p>${t(x.a)}</p></details>`).join("\n");
 
-const LIMITS = [["Per order", "₹15,000"], ["Per month", "₹75,000"], ["Buys only if it saves", "₹100"], ["Only from", "Amazon, Flipkart, Croma"], ["Rated at least", "4 out of 5"], ["Pays with", "Your card •• 4417"], ["Sends to", "Home, Kolkata"], ["Valid for", "90 days"]];
+const LIMITS = [["Per order", "₹15,000"], ["Per month", "₹75,000"], ["Buys only if it saves", "₹100"], ["Only from", "3 shops you picked"], ["Rated at least", "4 out of 5"], ["Pays with", "Your card •• 4417"], ["Sends to", "Home, Kolkata"], ["Valid for", "90 days"]];
 const mandate = `<figure class="mandate" aria-label="An example budget">
 <figcaption>Your budget for ${agent}</figcaption>
 <dl>${LIMITS.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>
