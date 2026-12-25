@@ -1,0 +1,2 @@
+resources: [entity.yaml, card-bureau.yaml]
+namespace: card-bureau

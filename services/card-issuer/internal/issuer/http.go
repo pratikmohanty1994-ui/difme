@@ -168,6 +168,30 @@ func Handler(i *Issuer) http.Handler {
 		ids, err := i.PersoDue(r.Context())
 		reply(w, 200, map[string][]string{"cardIds": ids}, err)
 	})
+	// the card bureau: its next file, and its word on each card of it (bureau.go)
+	mux.HandleFunc("POST /v1/perso/orders", func(w http.ResponseWriter, r *http.Request) {
+		var q struct {
+			Max int `json:"max"`
+		}
+		if !decode(w, r, &q) {
+			return
+		}
+		o, err := i.OrderCards(r.Context(), q.Max)
+		w.Header().Set("cache-control", "no-store")
+		reply(w, 200, o, err)
+	})
+	mux.HandleFunc("PUT /v1/perso/cards/{id}", func(w http.ResponseWriter, r *http.Request) {
+		var q struct{ Order, State, Reason string }
+		if !decode(w, r, &q) {
+			return
+		}
+		d, err := i.ReportCard(r.Context(), r.PathValue("id"), q.Order, q.State, q.Reason)
+		reply(w, 200, d, err)
+	})
+	mux.HandleFunc("GET /v1/cards/undelivered", func(w http.ResponseWriter, r *http.Request) {
+		cards, err := i.Undelivered(r.Context())
+		reply(w, 200, map[string][]UndeliveredCard{"cards": cards}, err)
+	})
 	mux.HandleFunc("POST /v1/perso", func(w http.ResponseWriter, r *http.Request) {
 		var q struct {
 			CardIDs []string `json:"cardIds"`

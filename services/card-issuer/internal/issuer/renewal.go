@@ -23,7 +23,7 @@ import (
 //     card needs a PIN (GeneratePIN / SetPIN). The old card stays valid until the grace date or the new card's first
 //     use, then is REPLACED. A credit line's open authorisations count on both cards, statements move to the new one.
 //   - RunRenewals renews every active card DefaultLeadDays before it expires. A new or renewed card is BureauDue until a
-//     bureau file with it has been made (perso.go).
+//     bureau file with it has been made (perso.go); its Delivery then says how far it got (bureau.go).
 //   - Tokens the network issued for the old PAN (cards on file, agents' cards) move to the new one: SyncTokens asks the
 //     network until it has done so, and tells it a kept PAN's new expiry. A lost card's too: the thief has the plastic, not the merchants' tokens.
 //   - The cardholder is told (notice.go): NoticeDue until a message went out.
@@ -109,7 +109,7 @@ func (i *Issuer) Renew(ctx context.Context, id string, r RenewRequest) (Renewed,
 			c.PrevExpiry, c.PrevValidUntil, c.Expiry, c.FirstUsedAt = c.Expiry, &until, expiry, nil
 			c.TokensDue = c.TokensDue || i.mover(c.Network) != nil // the network learns the new expiry
 		}
-		c.BureauDue, c.NoticeDue = plastic(c.Network), i.noticeDue(c)
+		c.BureauDue, c.Delivery, c.NoticeDue = plastic(c.Network), nil, i.noticeDue(c)
 		if err := i.store.PutCard(ctx, c); err != nil {
 			return Renewed{}, err
 		}

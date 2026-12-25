@@ -165,8 +165,14 @@ func (s *PGStore) ExpiringCards(ctx context.Context, from, to string) ([]string,
 	return s.ids(ctx, `SELECT id FROM cards WHERE `+liveCard+` AND doc->>'expiry' BETWEEN $1 AND $2 ORDER BY (doc->>'createdAt')::timestamptz, id`, from, to)
 }
 
-func (s *PGStore) BureauDue(ctx context.Context, limit int) ([]string, error) {
-	return s.ids(ctx, `SELECT id FROM cards WHERE `+liveCard+` AND (doc->>'bureauDue')::boolean ORDER BY (doc->>'createdAt')::timestamptz, id LIMIT $1`, limit)
+func (s *PGStore) BureauDue(ctx context.Context, t time.Time, limit int) ([]string, error) {
+	return s.ids(ctx, `SELECT id FROM cards WHERE `+liveCard+` AND ((doc->>'bureauDue')::boolean
+OR (doc->'delivery'->>'state' = 'ORDERED' AND (doc->'delivery'->>'at')::timestamptz < $1)) ORDER BY (doc->>'createdAt')::timestamptz, id LIMIT $2`, t, limit)
+}
+
+func (s *PGStore) Undelivered(ctx context.Context, t time.Time, limit int) ([]string, error) {
+	return s.ids(ctx, `SELECT id FROM cards WHERE `+liveCard+` AND (doc->'delivery'->>'state' IN ('RETURNED', 'REJECTED')
+OR (doc->'delivery'->>'state' = 'MADE' AND (doc->'delivery'->>'at')::timestamptz < $1)) ORDER BY (doc->'delivery'->>'at')::timestamptz, id LIMIT $2`, t, limit)
 }
 
 func (s *PGStore) TokensDue(ctx context.Context) ([]string, error) {

@@ -395,11 +395,15 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
       kubectl -n merchant port-forward svc/pos-sim 18286:8080 >/dev/null 2>&1 & cp3=$!
       possim="--pos-sim http://127.0.0.1:18286"
     fi
+    if kubectl -n card-bureau get deploy bureau-sim >/dev/null 2>&1; then
+      kubectl -n card-bureau port-forward deploy/bureau-sim 18287:8080 >/dev/null 2>&1 & cp4=$!
+      possim="$possim --bureau http://127.0.0.1:18287"
+    fi
     sleep 4
-    timeout 300 python3 ci/card-present-check.py --card-issuer http://127.0.0.1:18321 --acquirer http://127.0.0.1:18285 $possim --fund-from-cluster \
+    timeout 480 python3 ci/card-present-check.py --card-issuer http://127.0.0.1:18321 --acquirer http://127.0.0.1:18285 $possim --fund-from-cluster \
       --issuer-logs "kubectl -n rails logs deploy/card-issuer --since=10m" 2>&1 | cut -c1-400
     kubectl -n acquirer logs deploy/iso-adapter --tail=50 2>/dev/null | grep -E "zone PIN key" | sed 's/^/  card-present: /' | cut -c1-200
-    kill ${cp3:-} 2>/dev/null
+    kill ${cp3:-} ${cp4:-} 2>/dev/null
     kubectl -n rails logs deploy/hsm --tail=400 2>/dev/null | grep -E "key (imk-dcvv|zpk) " | sed 's/^/  card-present: /' | cut -c1-200
     kubectl -n card-network logs deploy/hsm-network --tail=400 2>/dev/null | grep -E "key (zpk-acq|zpk-iss|cvk|zmk-iss)|imported" | tail -6 | sed 's/^/  network: /' | cut -c1-200
     kubectl -n card-network logs deploy/scheme-sim --tail=400 2>/dev/null | grep -iE "issuer key" | tail -3 | sed 's/^/  network: /' | cut -c1-200

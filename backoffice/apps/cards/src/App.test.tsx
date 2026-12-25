@@ -26,6 +26,8 @@ beforeEach(() => {
     const method = init?.method ?? "GET";
     calls.push({ url, method, body: init?.body as string | undefined });
     const ok = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { "Content-Type": "application/json" } });
+    if (url === "/v1/cards/undelivered") return ok({ cards: [{ id: "card-7", maskedPan: CARD.maskedPan, holder: CARD.holder,
+      delivery: { order: "ord-1", state: "RETURNED", reason: "addressee unknown", at: "2026-12-24T10:00:00Z" } }] });
     if (url === "/v1/cards/card-7" && method === "GET") return ok(card);
     if (url === "/v1/cards/card-7/open-to-buy") return ok({ openToBuyMinor: 4_200_000 });
     if (url === "/v1/cards/card-7/status") { card.status = JSON.parse(init!.body as string).status; return ok(card); }
@@ -125,6 +127,16 @@ describe("Card operations remote", () => {
     expect(JSON.parse(calls.find((c) => c.url.endsWith("/card-7/controls"))!.body!)).toEqual({
       dailyMinor: 100_000, channels: { contactless: { perTxnMinor: 5_050 }, online: { off: true } }, blockedMccs: ["7995", "5812-5814"] });
     await until(() => host.querySelector<HTMLInputElement>("input[aria-label='Online on']")!.checked === false);
+  });
+
+  it("lists the cards that came back, and opens one", async () => {
+    Object.assign(card, { delivery: { order: "ord-1", state: "POSTED", at: "2026-12-24T10:00:00Z" } });
+    root = createRoot(host);
+    await act(() => root!.render(<App />));
+    await until(() => host.textContent!.includes("Came back undelivered, 24 Dec 2026: addressee unknown"));
+    await click(byText("button", "card-7"));
+    await until(() => host.textContent!.includes("Posted, 24 Dec 2026"));
+    expect(host.textContent).not.toContain("Cards not delivered");
   });
 
   it("replaces a lost card only after a second click, and leads to the new one", async () => {

@@ -69,6 +69,7 @@ type Card struct {
 	ValidUntil     *time.Time `json:"validUntil,omitempty"`
 	FirstUsedAt    *time.Time `json:"firstUsedAt,omitempty"`
 	BureauDue      bool       `json:"bureauDue,omitempty"` // the card has yet to be made (perso.go)
+	Delivery       *Delivery  `json:"delivery,omitempty"`  // since the bureau got it (bureau.go)
 	// TokensDue: the network hasn't yet moved the replaced card's tokens (at merchants, with agents) to this one, or
 	// doesn't know its new expiry yet.
 	TokensDue bool `json:"tokensDue,omitempty"`

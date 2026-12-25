@@ -711,6 +711,22 @@ kept with the card (`noticeDue`) until it went out, and a card replaced twice be
 with a network token no longer counts as the new card's first use: it ended the old card's validity while the
 cardholder was still waiting for the new one in the post.
 
+**The card bureau (built 2026-12-25, simulated):** nobody took the file the issuer makes, so its list only grew and an
+undelivered card was unknown to everybody. `bureau-sim` (`deploy/platform/card-bureau`, an entity of its own with its own
+security module) stands in for the bureau. **No card is made or sent**; the file, its checks and the reports are real.
+- *Taking work:* `POST /v1/perso/orders` answers with the next file, for the cards that are due and no others. The bureau can't
+  name cards, so it can't ask for a number it has no business with. Naming cards (`POST /v1/perso`) stays with operators.
+- *Checking:* length, digest, count, every field, check digit, issuer, expiry; then its module opens each card's keys under
+  the transport key, which the issuer's module exports to the bureau module's key only. One bad card is refused by itself.
+  Numbers and codes are not logged and not kept.
+- *Reporting:* made, posted, returned or rejected, under the order the card was in (`PUT /v1/perso/cards/{id}`). Word of an
+  older order is refused, since the card is being made again. A card whose order stays unanswered for a day is due again.
+- *Operators* see cards that came back, could not be made, or were made and not posted for a day ("Cards not delivered",
+  `GET /v1/cards/undelivered`, masked). Replacing or blocking the card takes it off.
+- *Not modelled:* postal addresses (the issuer holds none), and activation: a new card works before it arrives.
+- The security module's RSA key export now gives out transport keys only. It would also have wrapped the issuer's CVK for a
+  caller allowed to fetch the bureau key.
+
 ## ADR-025 — Lending: Fineract as LMS, loan origination on DIFME's process stack (owner 2026-11-22)
 **Survey (2026-11-22; licence files, size, activity and code checked, not READMEs):**
 

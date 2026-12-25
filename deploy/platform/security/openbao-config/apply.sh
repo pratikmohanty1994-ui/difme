@@ -33,6 +33,8 @@ apply 'sys/policies/acl/hsm-network-bootstrap' '{"policy":"path \"kbs/difme/hsm-
 apply 'auth/kubernetes/role/hsm-network-bootstrap' '{"audience":"vault","bound_service_account_names":["hsm-network"],"bound_service_account_namespaces":["card-network"],"token_policies":["hsm-network-bootstrap"],"token_ttl":"5m"}'
 apply 'sys/policies/acl/hsm-network-b-bootstrap' '{"policy":"path \"kbs/difme/hsm-network-b/*\" { capabilities = [\"create\"] }"}'
 apply 'auth/kubernetes/role/hsm-network-b-bootstrap' '{"audience":"vault","bound_service_account_names":["hsm-network-b"],"bound_service_account_namespaces":["card-network-b"],"token_policies":["hsm-network-b-bootstrap"],"token_ttl":"5m"}'
+apply 'sys/policies/acl/hsm-bureau-bootstrap' '{"policy":"path \"kbs/difme/hsm-bureau/*\" { capabilities = [\"create\"] }"}'
+apply 'auth/kubernetes/role/hsm-bureau-bootstrap' '{"audience":"vault","bound_service_account_names":["hsm-bureau"],"bound_service_account_namespaces":["card-bureau"],"token_policies":["hsm-bureau-bootstrap"],"token_ttl":"5m"}'
 apply 'sys/policies/acl/hsm-vc-bootstrap' '{"policy":"path \"kbs/difme/hsm-vc/*\" { capabilities = [\"create\"] }"}'
 apply 'auth/kubernetes/role/hsm-vc-bootstrap' '{"audience":"vault","bound_service_account_names":["hsm-vc"],"bound_service_account_namespaces":["vc"],"token_policies":["hsm-vc-bootstrap"],"token_ttl":"5m"}'
 apply 'sys/policies/acl/hsm-verifier-bootstrap' '{"policy":"path \"kbs/difme/hsm-verifier/*\" { capabilities = [\"create\"] }"}'

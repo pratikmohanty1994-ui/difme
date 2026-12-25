@@ -57,6 +57,7 @@ def main():
     a.add_argument("--acquirer", required=True)
     a.add_argument("--issuer-logs", required=True)
     a.add_argument("--pos-sim")
+    a.add_argument("--bureau", help="bureau-sim: the replaced card is made, posted and comes back")
     a.add_argument("--fund-from-cluster", action="store_true",
                    help="open and fund a Fineract savings account for the pos-sim card (kubectl: Fineract and Keycloak)")
     o = a.parse_args()
@@ -103,8 +104,10 @@ def main():
     new = r.get("card", {}).get("id")
     back, _ = call("PUT", f"{ci}/v1/cards/{cid}/status", {"status": "ACTIVE"})
     _, due = call("GET", f"{ci}/v1/perso/due")
-    ok = st == 201 and new and not {"pan", "cvv2"} & (set(r) | set(r["card"])) and back == 400 and new in due.get("cardIds", [])
-    print(f"  card-present: lost card replaced: {st}, reopening the old one {back}, new card on the bureau's list {new in due.get('cardIds', [])}")
+    _, c = call("GET", f"{ci}/v1/cards/{new}")
+    to_make = new in due.get("cardIds", []) or bool(c.get("delivery"))  # or the bureau has just taken it
+    ok = st == 201 and new and not {"pan", "cvv2"} & (set(r) | set(r["card"])) and back == 400 and to_make
+    print(f"  card-present: lost card replaced: {st}, reopening the old one {back}, new card on the bureau's list or with it {to_make}")
     if not ok:
         fails.append("reissue of a lost card")
     # the card's tokens at merchants and with agents move to the new one (the issuer asks the network every 15 s), and the
@@ -121,6 +124,8 @@ def main():
     if not c.get("id") or c.get("noticeDue"):
         fails.append("cardholder not told about a replaced card")
 
+    if o.bureau:
+        fails += post(ci, o.bureau.rstrip("/"), new)
     if o.pos_sim:
         account = own_account(100000) if o.fund_from_cluster else 1
         fails += genuine(ci, o.pos_sim.rstrip("/"), account) if account else ["no funded account for the pos-sim card"]
@@ -199,6 +204,39 @@ def own_account(minor):
     finally:
         for p in pf:
             p.terminate()
+
+
+def post(ci, bureau, cid):
+    """The simulated card bureau makes and posts the new card; it comes back, operators see it, and a replacement takes it off their list."""
+    fails = []
+
+    def state(want, tries=30):
+        for _ in range(tries):
+            _, c = call("GET", f"{ci}/v1/cards/{cid}")
+            if (c.get("delivery") or {}).get("state") in (want, "REJECTED"):
+                break
+            time.sleep(5)
+        return c.get("delivery") or {}
+
+    def listed():
+        _, u = call("GET", f"{ci}/v1/cards/undelivered")
+        return next((x for x in u.get("cards", []) if x["id"] == cid), None)
+
+    def check(ok, what, seen):
+        print(f"  card-present: bureau: {'ok' if ok else 'FAILED'}: {what}" + ("" if ok else f": {seen}"))
+        if not ok:
+            fails.append(f"bureau: {what}")
+
+    d = state("POSTED")
+    check(d.get("state") == "POSTED", "the card was made and posted", d)
+    if fails:
+        return fails
+    st, r = call("POST", f"{bureau}/v1/returns", {"cardId": cid, "reason": "addressee unknown"})
+    seen = listed()
+    check(st == 200 and seen and seen["delivery"]["state"] == "RETURNED" and "pan" not in seen, "it came back, and operators see it", (st, r, seen))
+    st, r = call("POST", f"{ci}/v1/cards/{cid}/reissue", {"reason": "REPLACEMENT"})
+    check(st == 201 and not listed(), "replaced: off the list", (st, r))
+    return fails
 
 
 def genuine(ci, pos, account):

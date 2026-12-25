@@ -7,7 +7,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { hasGroup } from "@difme/auth";
 import { Badge, Button, Card, DataTable } from "@difme/ui";
-import { cards, CHANNELS, formatMinor, parseCardId, PUT_DATA_TAGS, REASONS, SCRIPTS, type AgentControls, type CardControls, type CardView, type Channel, type Reason } from "./api";
+import { cards, CHANNELS, DELIVERY, formatMinor, parseCardId, PUT_DATA_TAGS, REASONS, SCRIPTS, type AgentControls, type CardControls, type CardView, type Channel, type Delivery, type Reason } from "./api";
 
 export const retryTransient = (n: number, e: unknown) => n < 1 && !((e as { status?: number }).status! >= 400 && (e as { status?: number }).status! < 500);
 
@@ -41,6 +41,29 @@ function Lookup({ onOpen }: { onOpen: (id: string) => void }) {
 
 function Row({ k, children }: { k: string; children: ReactNode }) {
   return <><dt className="text-muted">{k}</dt><dd>{children}</dd></>;
+}
+
+const day = (iso: string) => new Date(iso).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+
+function Where({ d }: { d: Delivery }) {
+  return <>{DELIVERY[d.state]}, {day(d.at)}{d.reason && `: ${d.reason}`}</>;
+}
+
+/** Cards their holders won't get unless somebody does something: replace the card, or close it. */
+function UndeliveredCards({ onOpen }: { onOpen: (id: string) => void }) {
+  const q = useQuery({ queryKey: ["undelivered"], queryFn: cards.undelivered });
+  return (
+    <Card title="Cards not delivered">
+      <Loadable q={q}>{(d) => (
+        <DataTable rows={d.cards} rowKey={(r) => r.id} empty="Every card made has gone out, and none came back" columns={[
+          { key: "id", label: "Card", render: (r) => <Button onClick={() => onOpen(r.id)}>{r.id}</Button> },
+          { key: "maskedPan", label: "Number" },
+          { key: "holder", label: "Holder" },
+          { key: "delivery", label: "What happened", render: (r) => <Where d={r.delivery} /> },
+        ]} />
+      )}</Loadable>
+    </Card>
+  );
 }
 
 function useAction<A, R = unknown>(id: string, fn: (a: A) => Promise<R>) {
@@ -221,7 +244,7 @@ function Detail({ id, onOpen }: { id: string; onOpen: (id: string) => void }) {
             <Row k="Holder">{c.holder}</Row>
             <Row k="Product">{c.product}</Row>
             <Row k="Expiry (YYMM)">{c.expiry}{c.prevExpiry && ` (the card in use: ${c.prevExpiry})`}</Row>
-            {c.bureauDue && <Row k="Card">Waiting to be made</Row>}
+            {c.bureauDue ? <Row k="Card">Waiting to be made</Row> : c.delivery && <Row k="Card"><Where d={c.delivery} /></Row>}
             <Row k="Status"><Status c={c} canWrite={canWrite} /></Row>
             <Row k="Account">{c.account}</Row>
             {c.limitMinor ? <Row k="Credit limit">{formatMinor(c.limitMinor)}</Row> : null}
@@ -247,7 +270,7 @@ export function CardOps() {
       <h1 className="text-lg font-semibold">Card operations</h1>
       <p className="text-xs text-muted">Cards are looked up by card id; PANs are never entered or shown here.</p>
       <Lookup onOpen={setId} />
-      {id && <Detail key={id} id={id} onOpen={setId} />}
+      {id ? <Detail key={id} id={id} onOpen={setId} /> : <UndeliveredCards onOpen={setId} />}
     </div>
   );
 }

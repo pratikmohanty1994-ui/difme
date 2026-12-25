@@ -1,6 +1,6 @@
 // Card operations against card-issuer (services/card-issuer/internal/issuer/http.go), ADR-024. The gateway exposes only
 // these card-issuer paths to the back-office (routes.yaml, back-office-cards; writes need the card-ops / ops groups):
-// card detail, open-to-buy, status, card and agent controls, issuer scripts, statements, reissue (answered with the masked card). PINs, dCVV2, perso and authorisations
+// card detail, undelivered cards, open-to-buy, status, card and agent controls, issuer scripts, statements, reissue (answered with the masked card). PINs, dCVV2, perso and authorisations
 // are never reachable from here. Cards are looked up by card id only, never by PAN; the PAN is shown masked.
 import { api } from "@difme/auth";
 
@@ -13,9 +13,15 @@ export interface CardControls {
   perTxnMinor?: number; dailyMinor?: number; channels?: Partial<Record<Channel, { off?: boolean; perTxnMinor?: number }>>; blockedMccs?: string[];
 }
 export interface ScriptOutcome { id: string; command: string; result: "PERFORMED" | "FAILED" | "NOT_PERFORMED"; at: string }
+/** Where a card is between the issuer and its holder, by the card bureau's word. */
+export interface Delivery { order: string; state: "ORDERED" | "MADE" | "POSTED" | "RETURNED" | "REJECTED"; reason?: string; at: string }
+export interface Undelivered { id: string; maskedPan: string; holder: string; delivery: Delivery }
+export const DELIVERY: Record<Delivery["state"], string> = {
+  ORDERED: "With the bureau", MADE: "Made, not posted yet", POSTED: "Posted", RETURNED: "Came back undelivered", REJECTED: "The bureau could not make it",
+};
 export interface CardView {
   id: string; maskedPan: string; expiry: string; product: string; account: number; limitMinor?: number; status: string; holder: string;
-  channels?: string[]; agentControls?: AgentControls; controls?: CardControls; createdAt: string; replacedBy?: string; replaces?: string; bureauDue?: boolean; prevExpiry?: string; lastAtc?: number;
+  channels?: string[]; agentControls?: AgentControls; controls?: CardControls; createdAt: string; replacedBy?: string; replaces?: string; bureauDue?: boolean; delivery?: Delivery; prevExpiry?: string; lastAtc?: number;
   pendingScripts?: string[]; sentScripts?: Record<string, string>; scriptLog?: ScriptOutcome[];
 }
 
@@ -46,6 +52,7 @@ const json = (method: string, body: unknown): RequestInit => ({ method, body: JS
 
 export const cards = {
   get: (c: string) => api<CardView>(`${BASE}/${id(c)}`),
+  undelivered: () => api<{ cards: Undelivered[] }>(`${BASE}/undelivered`),
   openToBuy: (c: string) => api<{ openToBuyMinor: number }>(`${BASE}/${id(c)}/open-to-buy`),
   setStatus: (c: string, status: "ACTIVE" | "BLOCKED") => api<CardView>(`${BASE}/${id(c)}/status`, json("PUT", { status })),
   queueScript: (c: string, r: { command: string; tag?: string; value?: string }) => api<CardView>(`${BASE}/${id(c)}/scripts`, json("POST", r)),

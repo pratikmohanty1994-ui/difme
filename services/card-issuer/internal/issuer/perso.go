@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"net/http"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // Personalisation file for the card bureau (DIFME-PERSO/1, format in services/hsm PersoFile.java): the security
@@ -32,54 +34,50 @@ func ParseIssuerCert(s string) (*IssuerCert, error) {
 	return &IssuerCert{CAIndex: p[0], Cert: p[1], Remainder: p[2], Exponent: p[3]}, nil
 }
 
-// Perso returns the bureau file for the given cards (active cards only, at most 500).
+// Perso returns the bureau file for the given cards (active cards only, at most 500): for operators, who may name a card
+// already made. The bureau itself gets the cards that are due (OrderCards).
 func (i *Issuer) Perso(ctx context.Context, ids []string) (string, error) {
+	o, err := i.order(ctx, ids)
+	return o.File, err
+}
+
+// persoFile makes the file, and says which expiry (YYMM) each card has in it.
+func (i *Issuer) persoFile(ctx context.Context, ids []string) (string, map[string]string, error) {
 	if i.PersoIssuerCert == nil {
-		return "", fmt.Errorf("%w: issuer certificate not configured (CARD_PERSO_ISSUER_CERT)", ErrInvalid)
+		return "", nil, fmt.Errorf("%w: issuer certificate not configured (CARD_PERSO_ISSUER_CERT)", ErrInvalid)
 	}
-	if len(ids) == 0 || len(ids) > 500 {
-		return "", fmt.Errorf("%w: cardIds: 1 to 500", ErrInvalid)
+	if len(ids) == 0 || len(ids) > maxOrder {
+		return "", nil, fmt.Errorf("%w: cardIds: 1 to %d", ErrInvalid, maxOrder)
 	}
-	cards := make([]string, 0, len(ids))
+	cards, expiry := make([]string, 0, len(ids)), make(map[string]string, len(ids))
 	for _, id := range ids {
 		c, err := i.store.Card(ctx, id)
 		if err != nil {
-			return "", err
+			return "", nil, err
 		}
 		if c.Status != "ACTIVE" {
-			return "", fmt.Errorf("%w: card %s is %s", ErrInvalid, id, c.Status)
+			return "", nil, fmt.Errorf("%w: card %s is %s", ErrInvalid, id, c.Status)
 		}
 		if !plastic(c.Network) {
-			return "", fmt.Errorf("%w: card %s is digital only: network %s has no chip profile", ErrInvalid, id, c.Network)
+			return "", nil, fmt.Errorf("%w: card %s is digital only: network %s has no chip profile", ErrInvalid, id, c.Network)
 		}
 		cards = append(cards, c.PAN+":00:"+c.Expiry)
+		expiry[id] = c.Expiry
 	}
 	f, err := i.hsm.PersoBatch(ctx, i.BIN, cards, *i.PersoIssuerCert)
 	i.Audit(ctx, "perso_file", "cards", fmt.Sprint(len(ids)), "outcome", map[bool]string{true: "made", false: "failed"}[err == nil])
-	if err != nil {
-		return "", err
-	}
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	for _, id := range ids {
-		if c, err := i.store.Card(ctx, id); err != nil {
-			return "", err
-		} else if c.BureauDue {
-			c.BureauDue = false
-			if err := i.store.PutCard(ctx, c); err != nil {
-				return "", err
-			}
-		}
-	}
-	return f, nil
+	return f, expiry, err
 }
 
-// PersoDue lists the cards the bureau has yet to make, at most one file's worth. A file that got lost is made again by
-// naming its cards.
-func (i *Issuer) PersoDue(ctx context.Context) ([]string, error) { return i.store.BureauDue(ctx, 500) }
+// PersoDue lists the cards the bureau has yet to make, at most one file's worth.
+func (i *Issuer) PersoDue(ctx context.Context) ([]string, error) {
+	return i.store.BureauDue(ctx, i.now().Add(-bureauSilence), maxOrder)
+}
 
 func (h *HSMClient) PersoBatch(ctx context.Context, bin string, cards []string, ic IssuerCert) (string, error) {
-	v, err := h.call(ctx, "/v1/perso/batch", map[string]string{"issuer": bin, "cards": strings.Join(cards, ";"), "caIndex": ic.CAIndex,
+	slow := *h // an RSA key per card
+	slow.HTTP = &http.Client{Timeout: time.Minute, Transport: h.HTTP.Transport}
+	v, err := slow.call(ctx, "/v1/perso/batch", map[string]string{"issuer": bin, "cards": strings.Join(cards, ";"), "caIndex": ic.CAIndex,
 		"issuerCert": ic.Cert, "issuerRemainder": ic.Remainder, "issuerExponent": ic.Exponent}, "file")
 	if err != nil {
 		return "", err

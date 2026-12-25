@@ -1,0 +1,111 @@
+# The card bureau (ADR-024), SIMULATED: it takes card-issuer's personalisation files, checks them, "makes" and "posts" the
+# cards and reports each step (services/scheme-sim cmd/bureau-sim). No card is made. A card comes back in the post when
+# POST /v1/returns says so: by port-forward only, no workload may call it.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: bureau-sim }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: bureau-sim, labels: { app: bureau-sim } }
+spec:
+  replicas: 1                       # the cards in hand live in this process; the issuer sends an unanswered order again
+  selector: { matchLabels: { app: bureau-sim } }
+  template:
+    metadata: { labels: { app: bureau-sim, difme/team: rails, business.metric: card-bureau-sim } }
+    spec:
+      serviceAccountName: bureau-sim
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: bureau-sim
+          image: ghcr.io/pratikmohanty1994-ui/difme-scheme-sim:0.1.0
+          command: [/usr/local/bin/bureau-sim]
+          env:
+            - { name: ISSUER_URL, value: "http://card-issuer.rails.svc:8080" }
+            - { name: ISSUER_HSM_URL, value: "http://hsm.rails.svc:8700" }   # the transport key, RSA-OAEP to the bureau's module
+            - { name: HSM_URL, value: "http://hsm-bureau.card-bureau.svc:8700" }
+          ports: [{ name: http, containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 10 }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 5m, memory: 16Mi }, limits: { memory: 64Mi } }
+---
+# No Service and no caller: an ALLOW policy without rules lets nobody in (kubelet probes are allowed by ztunnel itself).
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: bureau-sim-callers }
+spec:
+  selector: { matchLabels: { app: bureau-sim } }
+  action: ALLOW
+---
+# The bureau's security module (ADR-031: one per entity): it receives the transport key and opens the cards' keys with it.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: hsm-bureau }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: hsm-bureau, labels: { app: hsm-bureau } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: hsm-bureau } }
+  template:
+    metadata: { labels: { app: hsm-bureau, difme/team: rails, business.metric: security-module } }
+    spec:
+      serviceAccountName: hsm-bureau
+      securityContext: { runAsNonRoot: true, runAsUser: 185, runAsGroup: 185, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: hsm
+          image: ghcr.io/pratikmohanty1994-ui/difme-hsm:0.1.0
+          env:
+            - { name: HSM_KBS_URL, value: "http://trustee-kbs.security.svc:8080" }
+            - { name: HSM_KBS_PREFIX, value: "difme/hsm-bureau" }
+            - { name: HSM_TEE_SVN, value: "19" }         # emulated TEE: this instance's measurement registered in Trustee (dev)
+            - { name: HSM_TMPFS, value: /run/hsm }
+            - { name: HSM_BOOTSTRAP_OPENBAO, value: "http://openbao.security.svc:8200" }
+            - { name: HSM_BOOTSTRAP_ROLE, value: "hsm-bureau-bootstrap" }
+            - { name: HSM_BOOTSTRAP_KEYS, value: "kex-rsa=RSA-ENC" }
+            - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70 -XX:+DisableAttachMechanism -XX:-CreateCoredumpOnCrash" }
+          ports: [{ name: http, containerPort: 8700 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8700 }, periodSeconds: 10 }
+          volumeMounts:
+            - { name: run, mountPath: /run/hsm }
+            - { name: tmp, mountPath: /tmp }
+            - { name: openbao-token, mountPath: /var/run/secrets/openbao, readOnly: true }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 5m, memory: 96Mi }, limits: { memory: 192Mi } }
+      volumes:
+        - { name: run, emptyDir: { medium: Memory, sizeLimit: 1Mi } }   # LMK never on disk
+        - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 16Mi } }
+        - name: openbao-token   # used only on the first start (create-only role hsm-bureau-bootstrap)
+          projected: { sources: [{ serviceAccountToken: { audience: vault, expirationSeconds: 600, path: token } }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: hsm-bureau, labels: { istio.io/use-waypoint: card-bureau-waypoint } }
+spec:
+  selector: { app: hsm-bureau }
+  ports: [{ name: http, port: 8700 }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: hsm-bureau-callers }
+spec:
+  targetRefs: [{ kind: Service, group: "", name: hsm-bureau }]
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/card-bureau/sa/bureau-sim"] } }]
+      to:
+        - operation: { methods: ["POST"], paths: ["/v1/card/check", "/v1/keys/import"] }
+        - operation: { methods: ["GET"], paths: ["/v1/certs/kex-rsa"] }
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: hsm-bureau-pods }
+spec:
+  selector: { matchLabels: { app: hsm-bureau } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/card-bureau/sa/card-bureau-waypoint"] } }]
+      to: [{ operation: { ports: ["8700"] } }]

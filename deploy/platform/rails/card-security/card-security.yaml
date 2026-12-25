@@ -209,8 +209,9 @@ spec:
     - from: [{ source: { principals: ["difme.local/ns/rails/sa/acs", "difme.local/ns/rails/sa/card-issuer"] } }]
       to: [{ operation: { notPaths: ["/v1/ilp/*", "/v1/ca/*", "/v1/vic/*", "/v1/agent-psp/*", "/v1/partner-agent/*"] } }]
     # the agent PSP, the partner agents and both banks' Mojaloop connectors have their own security modules (hsm-entities.yaml)
-    # key exchange to other entities' modules (HSM_EXPORTABLE): pos-sim fetches the bureau KEK for the card device
-    - from: [{ source: { principals: ["difme.local/ns/merchant/sa/pos-sim"] } }]
+    # key exchange to other entities' modules (HSM_EXPORTABLE): the bureau KEK, for the card bureau's module and, by
+    # pos-sim, for the card device
+    - from: [{ source: { principals: ["difme.local/ns/merchant/sa/pos-sim", "difme.local/ns/card-bureau/sa/bureau-sim"] } }]
       to: [{ operation: { methods: ["POST"], paths: ["/v1/keys/export"] } }]
 ---
 # ztunnel on the security module's pods (L4): only the waypoint may reach the API port, so the path rules above can't be
@@ -287,6 +288,11 @@ spec:
     - from: [{ source: { principals: ["difme.local/ns/card-network/sa/scheme-sim"] } }]
     - from: [{ source: { principals: ["difme.local/ns/card-network-b/sa/scheme-sim"] } }]
       to: [{ operation: { methods: ["POST"], paths: ["/v1/authorisations", "/v1/authorisations/*"] } }]
+    # the card bureau: its next file (the cards due, never cards it names) and its word on each
+    - from: [{ source: { principals: ["difme.local/ns/card-bureau/sa/bureau-sim"] } }]
+      to:
+        - operation: { methods: ["POST"], paths: ["/v1/perso/orders"] }
+        - operation: { methods: ["PUT"], paths: ["/v1/perso/cards/*"] }
     # key exchange (/v1/keys/*, ADR-031) is the first network's only
     - from: [{ source: { principals: ["difme.local/ns/rails/sa/acs"] } }]
       to: [{ operation: { notPaths: ["/v1/keys/*"] } }]
@@ -312,7 +318,7 @@ spec:
 ---
 # ADR-031 rule 4 for what is left in rails (the issuer bank: card-issuer, ACS, its security modules, Fineract, PH-EE,
 # ntfy): only the namespaces that call into it may open connections, as for every entity namespace
-# (deploy/platform/card-network/card-network/entity.yaml). Callers: agent-psp (ntfy), card-network (card-issuer, ACS), card-network-b (card-issuer),
+# (deploy/platform/card-network/card-network/entity.yaml). Callers: agent-psp (ntfy), card-network (card-issuer, ACS), card-network-b (card-issuer), card-bureau (card-issuer, issuer hsm),
 # core-platform (PH-EE channel, Fineract), merchant (issuer hsm), mojaloop (the DFSP
 # connector), open-finance (balances and transactions a customer shared with an agent, ADR-040), mf (mf-sim's A2A settlement through the PH-EE channel, ADR-035), ingress-system (the back-office card route).
 apiVersion: cilium.io/v2
@@ -324,4 +330,4 @@ spec:
     - fromEndpoints:
         - matchExpressions:
             - { key: "k8s:io.cilium.k8s.namespace.labels.difme/workload-type", operator: Exists }
-            - { key: "k8s:io.kubernetes.pod.namespace", operator: NotIn, values: [rails, agent-psp, card-network, card-network-b, core-platform, merchant, mf, mojaloop, ingress-system, open-finance, observability, istio-system] }
+            - { key: "k8s:io.kubernetes.pod.namespace", operator: NotIn, values: [rails, agent-psp, card-bureau, card-network, card-network-b, core-platform, merchant, mf, mojaloop, ingress-system, open-finance, observability, istio-system] }
