@@ -27,21 +27,22 @@ metadata: { name: tasks.events.v1, labels: { strimzi.io/cluster: difme } }
 spec: { partitions: 6, replicas: 1, config: { retention.ms: "-1", cleanup.policy: delete } }
 ---
 # ── Retry ladder + dead-letter queue (ADR-017). Consumers create none of these themselves. ─────────────────────
+# A retry keeps its record's partition number, so a retry topic has as many partitions as the source (ci/topics-check.py).
 # Retry topics are short-lived (records come back within seconds); the DLQ keeps 30 days for inspection and replay.
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
 metadata: { name: projection-svc.payments.retry-1000, labels: { strimzi.io/cluster: difme } }
-spec: { topicName: projection-svc.payments.retry_1000, partitions: 3, replicas: 1, config: { retention.ms: "86400000" } }
+spec: { topicName: projection-svc.payments.retry_1000, partitions: 12, replicas: 1, config: { retention.ms: "86400000" } }
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
 metadata: { name: projection-svc.payments.retry-10000, labels: { strimzi.io/cluster: difme } }
-spec: { topicName: projection-svc.payments.retry_10000, partitions: 3, replicas: 1, config: { retention.ms: "86400000" } }
+spec: { topicName: projection-svc.payments.retry_10000, partitions: 12, replicas: 1, config: { retention.ms: "86400000" } }
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic
 metadata: { name: projection-svc.payments.retry-60000, labels: { strimzi.io/cluster: difme } }
-spec: { topicName: projection-svc.payments.retry_60000, partitions: 3, replicas: 1, config: { retention.ms: "86400000" } }
+spec: { topicName: projection-svc.payments.retry_60000, partitions: 12, replicas: 1, config: { retention.ms: "86400000" } }
 ---
 apiVersion: kafka.strimzi.io/v1
 kind: KafkaTopic

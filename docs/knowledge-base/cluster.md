@@ -279,6 +279,15 @@
 - **Checked:** old and fixed native binaries on the same six events, through PostgreSQL, Debezium in Kafka Connect and Kafka: 0 stored and 6 set aside before; stored and none set aside after.
 - **Rule:** a native service that calls `readValue` or `writeValueAsString` on a type no REST endpoint uses must register that type.
 
+### A released bulk file took the database down (cluster run 25, 2026-12-25)
+
+- **Seen:** 300 payments released; about a minute later every service lost its database connections, `yb-tserver-0` had restarted twice, and the release had not finished. In earlier runs it never restarted.
+- **Likely cause:** the container's 2 Gi memory limit. It used 1.25 Gi at rest. The payments' events made `projection-svc` scale to three pods, each allowed 50 connections and 1,024 records at a time (the defaults). The run's report did not keep the reason of the restart, so this is from a reproduction, not from the cluster itself.
+- **Measured** on YugabyteDB 2.25.1 in a memory cgroup, with payment-like transactions: 50 busy connections take 1.6 GB, about 32 MB each. At 2 Gi, 120 connections got database processes killed.
+- **Fix:** 8 connections and 8 records at a time per `projection-svc` pod, 4 connections for `replay-engine`; the limit is 4 Gi, 40% of it for the tablet server itself (`memoryLimitHardPercentage`). A failed run's report now has `restarts.txt`: why each container restarted, and its last log lines.
+- **Found next to it:** a retry keeps its record's partition number, but the retry topics had 3 partitions and `payments.events.v1` has 12, so a retry from partition 3 to 11 could not be written. They have 12 now; `ci/topics-check.py` compares them.
+- **Rule:** every service that connects to the database sets its pool's size.
+
 ### A bulk file checked within half a minute of its accounts was rejected whole (cluster run 24, 2026-12-25)
 - **Symptom:** `ci/bulk-check.py`: `valid: 0, rejected: 303`; the same check had passed on earlier, slower runs.
 - **Cause:** the bulk runner's lookups are follower reads, up to 30 s old (`yb_follower_read_staleness_ms`). The accounts were opened about 28 s before the check ended, so the runner did not see them. A reference paid in that window would have been missed the same way.

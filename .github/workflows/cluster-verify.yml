@@ -132,6 +132,10 @@ jobs:
           kubectl get pods -A --no-headers 2>/dev/null | awk '{split($3, r, "/")} $4!="Completed" && ($4!="Running" || r[1]!=r[2]) {print $1, $2}' | while read -r ns pod; do
             { echo "== $ns/$pod"; kubectl -n "$ns" get pod "$pod" -o jsonpath='{range .status.containerStatuses[*]}{.name} ready={.ready} restarts={.restartCount} now={.state} before={.lastState}{"\n"}{end}'; kubectl -n "$ns" describe pod "$pod" | sed -n '/^Events:/,$p'; kubectl -n "$ns" logs "$pod" --all-containers --tail=60 2>&1; kubectl -n "$ns" logs "$pod" --all-containers --previous --tail=60 2>&1; } >> /tmp/out/failing-pods.txt
           done
+          # why a container restarted although its pod runs again (run 25: the database, in the middle of a check)
+          kubectl get pods -A -o json 2>/dev/null | jq -r '.items[] | .metadata as $m | .status.containerStatuses[]? | select(.restartCount > 0 and .lastState.terminated) | [$m.namespace, $m.name, .name, .restartCount, .lastState.terminated.reason, .lastState.terminated.exitCode, .lastState.terminated.startedAt, .lastState.terminated.finishedAt] | @tsv' | while IFS=$'\t' read -r ns pod c n why code from to; do
+            { echo "== $ns/$pod $c: $n restarts, the last after $why/$code, ran $from to $to"; kubectl -n "$ns" logs "$pod" -c "$c" --previous --tail=30 2>&1 | cut -c1-300; } >> /tmp/out/restarts.txt
+          done
           # what the platform's own services logged as errors, for a check that failed although every pod ran (run 16)
           kubectl get pods -A --no-headers -o custom-columns=N:.metadata.namespace,P:.metadata.name,I:.spec.containers[*].image 2>/dev/null | awk '/\/difme-/ {print $1, $2}' | while read -r ns pod; do
             e=$(kubectl -n "$ns" logs "$pod" --all-containers --tail=20000 2>/dev/null | grep -E '(^|[^A-Za-z])ERROR|Caused by|Exception|"status":"U"|status=U ' | cut -c1-700 | tail -40)
