@@ -66,13 +66,16 @@ jobs:
           sed -i "s#targetRevision: main\$#targetRevision: ${GITHUB_REF_NAME}#" deploy/argocd/apps/*.yaml
           grep -c "targetRevision: ${GITHUB_REF_NAME}" deploy/argocd/apps/*.yaml | awk -F: '{s+=$2} END {print s " app sources now track '"${GITHUB_REF_NAME}"'"}'
       - name: Free the edge's ports
-        # The cluster's load balancer publishes 80 and 443. A runner once came with 443 taken (run 51595501755) and the
-        # cluster could not start: stop the runner image's own web servers, and name whatever still holds a port.
+        # The cluster's load balancer publishes 443. A runner once came with it taken (run 51595501755) and the cluster could
+        # not start: stop the runner image's own web servers. Since 2026-12-25 some runners have GitHub's own proxy on
+        # 127.0.0.2:443 (run 51845860922): it stays, and this cluster publishes on 127.0.0.1 only. Name whatever still holds that.
         run: |
-          sudo ss -Hltnp '( sport = :80 or sport = :443 )'
+          sudo ss -Hltnp '( sport = :443 )'
           sudo systemctl stop apache2 nginx 2>/dev/null || true
-          held=$(sudo ss -Hltnp '( sport = :80 or sport = :443 )')
-          if [ -n "$held" ]; then echo "::error::ports 80/443 are taken on this runner: $held"; exit 1; fi
+          sed -i 's/- port: 443:443$/- port: 127.0.0.1:443:443/' deploy/bootstrap/k3d.yaml
+          grep -q '127.0.0.1:443:443' deploy/bootstrap/k3d.yaml
+          held=$(sudo ss -Hltnp '( sport = :443 )' | awk '$4 ~ /^(0\.0\.0\.0|127\.0\.0\.1|\*|\[::\]):443$/')
+          if [ -n "$held" ]; then echo "::error::port 443 is taken on this runner: $held"; exit 1; fi
       - name: Cluster (k3d + Cilium + Argo CD + base profile + dev secrets)
         run: make cluster
       - name: Base profile healthy
