@@ -107,6 +107,11 @@ snap("budget")
 back()                                   # Back closes the sheet, not the app
 find("Your AI agents")
 snap("agents")
+tap("Speak to OfferMate")                # the phone's own ear is in this build, and asks before its download
+find("Download 57 MB")
+snap("voice")
+back()
+find("Your AI agents")
 tap("Stores")
 snap("stores")
 tap("Flipkart")

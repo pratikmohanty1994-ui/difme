@@ -94,6 +94,15 @@ describe("talking to the app", () => {
     expect(button("Speak to OfferMate")).toBeUndefined();
   });
 
+  it("asks again when the phone's side is still starting", async () => {
+    const e = hears("");
+    let asked = 0;
+    await start({ ...e, status: () => (asked++ ? e.status() : Promise.reject("state not managed")) });
+    expect(button("Speak to OfferMate")).toBeUndefined();
+    await new Promise((r) => setTimeout(r, 650));
+    expect(button("Speak to OfferMate")).toBeDefined();
+  });
+
   it("asks before its one download, then listens", async () => {
     const e = hears("pay the electricity bill", false);
     await start(e);

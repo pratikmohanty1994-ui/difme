@@ -176,8 +176,18 @@ async function enter() {
   poll = setInterval(loadNotices, 5000);
 }
 
+/** Whether to show the microphone. The phone's own side may still be starting, so an unanswered question is asked again. */
+async function canHear() {
+  for (let i = 0, e = ear(); e && i < 20 && !gone; i++) {
+    const s = await e.status().catch(() => null);
+    if (s) { hears.value = s.can; return; }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+}
+let gone = false;
+
 onMounted(async () => {
-  void ear()?.status().then((s) => { hears.value = s.can; }, () => undefined);
+  void canHear();
   const answer = bankAnswer();
   if (await api.auth.session().catch(() => false)) await enter();
   else phase.value = "welcome";
@@ -241,6 +251,7 @@ async function loadCatalog() {
 watch(() => [live.feed, live.tracked, live.emi], () => { if (catalog.value) void loadCatalog(); });
 watch([tab, page], async () => { if (phase.value === "app") banks.value = (await api.cards().catch(() => [])).map((c) => c.bank); }, { immediate: true });
 onBeforeUnmount(() => {
+  gone = true;
   clearInterval(poll);
   clearTimeout(toastTimer);
 });

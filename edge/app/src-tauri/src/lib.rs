@@ -830,6 +830,8 @@ pub fn run() {
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
+        // before the window opens: its page asks for this at once, on Android before the setup below has run
+        .manage(voice::Voice::default())
         .setup(|app| {
             // Standalone wallet (tauri.wallet.conf.json): offer links from the OS go to the "wallet" window
             use tauri::Emitter;
@@ -892,7 +894,6 @@ pub fn run() {
             }
             app.manage(BankSession(Session::default()));
             app.manage(OfferMateState(OfferMate::from_settings()));
-            app.manage(voice::Voice::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
