@@ -571,7 +571,7 @@ public final class Orders {
     /** The amount on the bill as its form takes it, in rupees: the price before any code. */
     private static String rupeesPlain(OrderItem p, Split s) {
         long bill = s.listMinor() + (p.coupon() == null ? 0 : p.coupon().offMinor());
-        return java.math.BigDecimal.valueOf(bill, 2).stripTrailingZeros().toPlainString();
+        return java.math.BigDecimal.valueOf(bill, 2).setScale(bill % 100 == 0 ? 0 : 2).toPlainString();   // 640 or 640.50, as people write it
     }
 
     /** The browser gives up well before this; what it or the network hasn't said by then never happened. */

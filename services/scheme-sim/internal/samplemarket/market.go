@@ -198,6 +198,7 @@ func (m *Market) Handler() http.Handler {
 	for _, s := range stores {
 		sites[s.host()] = m.storeSite(s)
 	}
+	sites[desk.host()] = m.deskSite()
 	for _, b := range banks {
 		sites[b.host()] = m.bankSite(b)
 	}
@@ -273,6 +274,8 @@ func (m *Market) Catalogue() map[string]any {
 			ps = append(ps, d)
 		}
 	}
+	at, sold := m.deskCatalogue()
+	ss, ps = append(ss, at), append(ps, sold...)
 	for _, b := range banks {
 		is = append(is, map[string]any{"bin": b.BIN, "bank": b.Name})
 	}

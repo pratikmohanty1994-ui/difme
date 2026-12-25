@@ -203,7 +203,23 @@ class ConciergeTest {
         orders.carry(oid);
         JsonNode job = world.browserJobs.get(oid);
         assertEquals("AB-1234567", job.path("account").asText(), String.valueOf(s.json(s.get("/orders/" + oid), 200)));
-        assertEquals("64000.5", job.path("amount").asText(), "the bill's amount in rupees; the total to pay is checked on its own");
+        assertEquals("64000.50", job.path("amount").asText(), "the bill's amount in rupees; the total to pay is checked on its own");
+    }
+
+    /** What ci/offermate-check.py asks on a cluster, of the same simulated desk (services/scheme-sim/internal/samplemarket). */
+    @Test
+    void theSimulatedDeskIsAskedForSeatsAndBillsWithoutABudget() throws Exception {
+        put(Jose.JSON.readTree(java.nio.file.Files.readString(java.nio.file.Path.of("../../scheme-sim/internal/samplemarket/testdata/catalogue.json"))), 200);
+        Shopper s = new Shopper();
+        JsonNode bus = s.json(s.post("/runs", Map.of("productId", "juniper-bus", "date", day(2), "people", 2)), 201).path("product");
+        assertEquals(90_000, bus.path("listMinor").asLong());
+        assertEquals(day(2), bus.path("booking").path("date").asText());
+        JsonNode bill = s.json(s.post("/runs", Map.of("productId", "juniper-power", "account", "CK-0a1b2c3d", "amountMinor", 345_650)), 201);
+        assertEquals("2c3d", bill.path("product").path("bill").path("ending").asText());
+        assertFalse(bill.toString().contains("CK-0a1b2c3d"));
+        for (Map<String, Object> bad : java.util.List.<Map<String, Object>>of(Map.of("productId", "juniper-bus", "date", day(2), "people", 10), Map.of("productId", "juniper-power", "account", "CK-0a1b2c3d"),
+                Map.of("productId", "juniper-power", "account", "234567890124", "amountMinor", 345_650), Map.of("productId", "juniper-plan", "account", "98765")))
+            s.post("/runs", bad).then().statusCode(422);
     }
 
     @Test

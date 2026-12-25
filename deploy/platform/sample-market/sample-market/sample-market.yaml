@@ -53,6 +53,11 @@ spec: { selector: { app: sample-market }, ports: [{ name: http, port: 8080 }] }
 ---
 apiVersion: v1
 kind: Service
+metadata: { name: juniper-sim }
+spec: { selector: { app: sample-market }, ports: [{ name: http, port: 8080 }] }
+---
+apiVersion: v1
+kind: Service
 metadata: { name: north-bank-sim }
 spec: { selector: { app: sample-market }, ports: [{ name: http, port: 8080 }] }
 ---

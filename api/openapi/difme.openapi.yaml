@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: DIFME Public API
-  version: 5.0.0
+  version: 6.0.0
   description: |
     External REST surface behind Kong (PDF §5.10). Every mutating call requires an `Idempotency-Key`
     header that must be a UUIDv7 (PDF §9); replays within 24h return the original response.
@@ -40,13 +40,6 @@ paths:
       responses:
         "202": { description: Accepted, content: { application/json: { schema: { $ref: "#/components/schemas/PaymentAccepted" } } } }
         "409": { $ref: "#/components/responses/IdempotencyConflict" }
-  /v1/accounts/{accountId}:
-    get:
-      operationId: getAccount
-      security: [{ oauth2: [accounts:read] }]
-      parameters: [{ name: accountId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }]
-      responses:
-        "200": { description: "Account projection (eventual, follower read)", content: { application/json: { schema: { $ref: "#/components/schemas/Account" } } } }
   /v1/accounts/{accountId}/balance:
     get:
       operationId: getBalance
@@ -968,13 +961,6 @@ components:
         status: { type: string, enum: [ACCEPTED, DEBITED, SETTLEMENT_RESERVED, NOTIFIED, CREDITED, COMPLETED, COMPENSATED, REJECTED] }
         amount: { $ref: "#/components/schemas/Money" }
         createdAt: { type: string, format: date-time }
-    Account:
-      type: object
-      properties:
-        accountId: { $ref: "#/components/schemas/Uuid7" }
-        holderName: { type: string }
-        kycStatus: { type: string, enum: [PENDING, VERIFIED, REJECTED] }
-        region: { type: string }
     Balance:
       type: object
       properties:

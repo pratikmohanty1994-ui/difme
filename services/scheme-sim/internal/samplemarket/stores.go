@@ -326,19 +326,24 @@ var (
 
 // wrong is what the form lacks, as a store would say it; the values are looked at and not kept.
 func wrong(f url.Values) string {
-	exp := f.Get("exp")
-	if exp == "" {
-		exp = f.Get("exp_month") + "/" + f.Get("exp_year")
-	}
 	switch {
 	case strings.TrimSpace(f.Get("name")+f.Get("first")) == "" || strings.TrimSpace(f.Get("line")) == "" || strings.TrimSpace(f.Get("city")) == "" || !pinCode.MatchString(f.Get("pin")):
 		return "The address isn't complete."
 	case f.Has("state") && f.Get("state") == "":
 		return "Choose a state."
-	case !luhn(strings.ReplaceAll(f.Get("number"), " ", "")) || !expiry.MatchString(exp) || !cvc.MatchString(f.Get("cvc")):
+	case !cardOK(f):
 		return "Payment failed: check the card."
 	}
 	return ""
+}
+
+// cardOK looks at a card's form only.
+func cardOK(f url.Values) bool {
+	exp := f.Get("exp")
+	if exp == "" {
+		exp = f.Get("exp_month") + "/" + f.Get("exp_year")
+	}
+	return luhn(strings.ReplaceAll(f.Get("number"), " ", "")) && expiry.MatchString(exp) && cvc.MatchString(f.Get("cvc"))
 }
 
 func luhn(n string) bool {

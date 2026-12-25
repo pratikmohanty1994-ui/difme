@@ -3,8 +3,8 @@
 # and verifier (core/tests/vc_wallet.rs) runs in core-services, where vc-mandate-svc is up.
 name: edge
 on:
-  push: { branches: [main, "wip-*"], paths: ["edge/**", "api/openapi/offermate.openapi.yaml", "services/attestation/**", "services/hub/**", ".github/workflows/edge.yml"] }
-  pull_request: { paths: ["edge/**", "api/openapi/offermate.openapi.yaml", "services/attestation/**", "services/hub/**"] }
+  push: { branches: [main, "wip-*"], paths: ["edge/**", "ml/edge/**", "api/openapi/offermate.openapi.yaml", "services/attestation/**", "services/hub/**", ".github/workflows/edge.yml"] }
+  pull_request: { paths: ["edge/**", "ml/edge/**", "api/openapi/offermate.openapi.yaml", "services/attestation/**", "services/hub/**"] }
 permissions: { contents: read }
 jobs:
   app:
@@ -15,6 +15,11 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: "22", cache: npm, cache-dependency-path: edge/app/package-lock.json }
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.13" }
+      - name: The offline-payment score is what its script makes
+        working-directory: .
+        run: pip install -q numpy==2.5.3 && python3 ml/edge/train.py --check
       - run: npm ci
       - run: npm test
       - run: npm run typecheck

@@ -22,6 +22,7 @@ spec:
     - harbour-sim.difme.local
     - cedar-sim.difme.local
     - quartz-sim.difme.local
+    - juniper-sim.difme.local
     - north-bank-sim.difme.local
     - south-bank-sim.difme.local
     - west-bank-sim.difme.local

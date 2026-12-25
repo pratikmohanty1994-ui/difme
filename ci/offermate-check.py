@@ -20,6 +20,9 @@ Simulated market (profile offermate-sim, ADR-045/046/042; skipped without it): m
     and none after a return; a repeated report changes nothing, a forged one is refused, and a statement that disagrees is
     pointed out;
   - the agent's browser buys at each kind of checkout, and stops where the store wants a sign-in or a one-time code;
+  - bookings, recharges and bills (ADR-047): the shopper's agent works out the whole price of a coach for two and of a bill,
+    refuses what can't be booked and a number that could be an identity number, and shows an account by its last four
+    characters; the agent's browser books and pays at the simulated desk, at exactly the approved total;
   - household bills (ADR-043; skipped without profile openfinance): the shopper adds an account, agrees to a monthly limit
     once as a customer of the bank, and the bill is paid; another shopper can neither see it nor bring the bank's answer.
 Web build (host offermate.difme.local, the edge's OIDC session):
@@ -28,6 +31,7 @@ Web build (host offermate.difme.local, the edge's OIDC session):
     strict CSP with Trusted Types, and the API on the same origin answers as the same shopper.
 Exit 1 on a failed check."""
 import base64
+import datetime
 import hashlib
 import html.parser
 import importlib.util
@@ -253,6 +257,7 @@ def market(b, A, B):
             stores(b, A)
             referral(b, A, ops)
             checkouts(doc)
+            desk(b, A, doc)
         if all(kubectl("-n", ns, "get", "deploy", d, "--ignore-not-found", "-o", "name") for ns, d in (("open-finance", "open-finance-gw"), ("commerce", "commerce-engine"))):
             bills(b, A, B, ops)
         else:
@@ -356,19 +361,60 @@ def referral(b, A, ops):
         check("sim: a late repeat of the confirmation doesn't bring it back", edge(second["query"]) == 200 and share().get("balanceMinor") == -owed, share())
 
 
+def desk(b, A, doc):
+    """Bookings, recharges and bills (ADR-047) at the simulated desk: asked in the app, then bought in the agent's browser."""
+    ist = datetime.timezone(datetime.timedelta(hours=5, minutes=30))
+    day = str((datetime.datetime.now(ist) + datetime.timedelta(days=2)).date())
+    yesterday = str((datetime.datetime.now(ist) - datetime.timedelta(days=1)).date())
+    number = "CK-" + secrets.token_hex(4)
+
+    def ask(**q):
+        s, _, r = b.send("POST", url(API, "/v1/offermate/runs"), q, {**A, "Idempotency-Key": str(uuid.uuid4())})
+        return s, r
+
+    s, r = ask(productId="juniper-bus", date=day, people=2)
+    got = json.loads(r).get("product", {}) if s == 201 else {}
+    check("sim: a coach for two is asked for at its whole price", got.get("listMinor") == 90000 and got.get("booking", {}).get("date") == day, f"{s} {r}")
+    refused = [ask(productId="juniper-bus")[0], ask(productId="juniper-bus", date=yesterday, people=1)[0], ask(productId="juniper-bus", date=day, people=10)[0]]
+    check("sim: no day, a day gone by and ten people are refused", refused == [422] * 3, refused)
+    s, r = ask(productId="juniper-power", account=number, amountMinor=345650)
+    got = json.loads(r).get("product", {}) if s == 201 else {}
+    check("sim: a bill is asked for at its own amount, its number by the end only",
+          got.get("listMinor") == 345650 and got.get("bill", {}).get("ending") == number[-4:] and number not in r, f"{s} {got}")
+    refused = [ask(productId="juniper-power", account=number)[0], ask(productId="juniper-power", account="234567890124", amountMinor=345650)[0],
+               ask(productId="juniper-plan", account="98765")[0]]
+    check("sim: no amount, a number that could be an identity number and a short one are refused", refused == [422] * 3, refused)
+    log = kubectl("-n", "core-platform", "logs", "deploy/offermate-svc", "--tail=-1") or ""
+    check("sim: the consumer number is not in offermate-svc's log", bool(log) and number not in log, "no log" if not log else "found")
+
+    recipe = next(s["cardForm"] for s in doc["stores"] if s["id"] == "juniper")
+    for what, total, job in (("a coach is booked", 90000, {"product": "juniper-bus", "date": day, "people": 2}),
+                             ("a recharge is paid", 85900, {"product": "juniper-plan", "account": "9876543210"}),
+                             ("a bill is paid", 345650, {"product": "juniper-power", "account": number, "amount": "3456.50"})):
+        r = browse(recipe, total + 100, job)
+        check(f"sim: {what}: not at another total than the approved one", r["status"] == "refused" and f"total {total}," in r.get("reason", ""), r)
+        r = browse(recipe, total, job)
+        check(f"sim: {what} at exactly the approved total", r["status"] == "placed" and r.get("storeOrderId", "").startswith("JNP-"), r)
+
+
+def browse(recipe, total, job):
+    """One purchase by the agent's browser, with a test card number the sites only look at."""
+    ref = "check-" + uuid.uuid4().hex
+    s, r = local(BROWSER, "/v1/checkouts", {
+        "reference": ref, "recipe": recipe, "totalMinor": total, **job,
+        "shipTo": {"name": "Check Alpha", "line": "Flat 1, Check Residency", "city": "Bengaluru", "pincode": "560001", "phone": "9876543210"},
+        "card": {"name": "Check Alpha", "number": "4111111111111111", "expMonth": "12", "expYear": "2030", "code": "123"}})
+    if s != 202:
+        return {"status": f"{s} {r}"}
+    return wait(lambda: (o := json.loads(local(BROWSER, f"/v1/checkouts/{ref}")[1])).get("status") != "running" and o, 100) or {"status": "running"}
+
+
 def checkouts(doc):
-    """The agent's browser (ADR-042, decision 16) at each kind of checkout, with a test card number the stores only look at."""
+    """The agent's browser (ADR-042, decision 16) at each kind of checkout."""
     recipes = {s["id"]: s["cardForm"] for s in doc["stores"]}
 
     def buy(store, product, total, coupon=None):
-        ref = "check-" + uuid.uuid4().hex
-        s, r = local(BROWSER, "/v1/checkouts", {
-            "reference": ref, "recipe": recipes[store], "product": product, "coupon": coupon, "bin": "437551", "totalMinor": total,
-            "shipTo": {"name": "Check Alpha", "line": "Flat 1, Check Residency", "city": "Bengaluru", "pincode": "560001", "phone": "9876543210"},
-            "card": {"name": "Check Alpha", "number": "4111111111111111", "expMonth": "12", "expYear": "2030", "code": "123"}})
-        if s != 202:
-            return {"status": f"{s} {r}"}
-        return wait(lambda: (o := json.loads(local(BROWSER, f"/v1/checkouts/{ref}")[1])).get("status") != "running" and o, 100) or {"status": "running"}
+        return browse(recipes[store], total, {"product": product, "coupon": coupon, "bin": "437551"})
 
     for store, product, coupon, how in (("maple", "maple-kettle", "MAPLE100", "guest"), ("harbour", "harbour-watch", "DOCK10", "discount code")):
         r = buy(store, product, 1, coupon)
