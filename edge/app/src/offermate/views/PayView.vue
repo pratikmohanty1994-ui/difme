@@ -19,11 +19,19 @@ const emit = defineEmits<{ back: [] }>();
 const app = useApp();
 const { busy, error, run } = useAction();
 const cards = ref<CardRef[]>([]);
-onMounted(async () => { cards.value = await app.api.cards().catch(() => []); });
+onMounted(async () => {
+  cards.value = await app.api.cards().catch(() => []);
+  home.value = (await app.api.addresses().catch(() => []))[0]?.phone ?? "";
+  account.value ||= usual(sort.value);
+});
 const banks = computed(() => cards.value.map((c) => c.bank));
 const sort = ref(props.sort);
-const account = ref("");
-const amount = ref("");
+/** The number and amount to start from: the phone's own for a recharge, the demo's person for the rest. */
+const home = ref("");
+const usual = (k: BillSort) => app.api.demo?.me?.accounts[k] ?? (k === "mobile" ? home.value : "");
+const usualBill = () => (app.api.demo?.me ? (app.api.demo.me.billMinor / 100).toLocaleString("en-IN") : "");
+const account = ref(usual(props.sort));
+const amount = ref(usualBill());
 const amountMinor = computed(() => parseRupees(amount.value) ?? undefined);
 const all = computed<Plan[]>(() => (app.catalog.value ? plans(app.catalog.value, banks.value, sort.value, amountMinor.value) : []));
 const terms = computed(() => all.value[0]?.ways[0].product.bill);
@@ -31,7 +39,7 @@ const open = ref<string | null>(null);
 const shown = computed(() => all.value.find((p) => p.key === open.value));
 const picked = ref("");
 const way = computed(() => shown.value?.ways.find((w) => w.product.id === picked.value) ?? shown.value?.ways[0]);
-watch(sort, () => { account.value = amount.value = ""; error.value = ""; });
+watch(sort, (k) => { account.value = usual(k); amount.value = usualBill(); error.value = ""; });
 const wrong = computed(() => (terms.value ? accountProblem(terms.value, account.value) ?? amountProblem(terms.value, terms.value.open ? amountMinor.value : undefined) : null));
 const name = (p: Plan) => p.ways[0].product.name;
 const site = computed(() => app.catalog.value?.stores.find((s) => s.id === way.value?.product.store));
@@ -55,7 +63,7 @@ function pay() {
 <template>
   <main class="om-page">
     <button class="om-back" type="button" @click="emit('back')"><ChevronLeft :size="20" />Back</button>
-    <header class="mt-8 mb-12"><h1 class="om-h1 u-f26 m-0">Recharges and bills</h1><span class="om-small om-muted">Same bill, less to pay: your agents find the offer</span></header>
+    <header class="mt-8 mb-12"><h1 class="om-h1 u-f26 m-0">Recharges and bills</h1></header>
     <div class="om-scroll-x inset" role="group" aria-label="What to pay"><button v-for="s in BILL_SORTS" :key="s.id" type="button" class="om-chip" :aria-pressed="sort === s.id" @click="sort = s.id">{{ s.name }}</button></div>
 
     <section v-if="terms" class="om-card mt-4" aria-label="Your account">

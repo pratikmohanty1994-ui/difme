@@ -80,12 +80,13 @@ function details(b: Best) {
         <div class="om-row u-top">
           <ProductArt :kind="g.best.product.kind" small />
           <div class="u-grow u-min0">
-            <button type="button" class="om-link ink" @click="details(g.best)">{{ g.best.product.name }}</button><span v-if="g.best.product.example" class="om-pill ml-4">Example</span>
+            <button type="button" class="om-link ink" @click="details(g.best)">{{ g.best.product.name }}</button>
             <div class="om-row gap-6 om-small om-muted mt-2 u-wrap"><StoreMark :store="g.best.product.store" class="xs" />{{ storeName(g.best.product.store) }}
-              <template v-if="g.best.product.rating"><Star :size="13" class="u-none" />{{ g.best.product.rating }} from {{ people(g.best.product.ratings ?? 0) }}</template></div>
+              <span v-if="g.best.product.rating" class="om-row gap-4 om-num"><Star :size="13" class="u-star" />{{ g.best.product.rating }} from {{ people(g.best.product.ratings ?? 0) }}</span></div>
           </div>
           <div class="u-right"><b class="om-num">{{ rupees(g.best.payMinor) }}</b><br /><span v-if="g.best.saveMinor" class="om-small om-muted om-num"><s>{{ rupees(g.best.product.listMinor) }}</s></span><span v-if="delivery(g.best)" class="om-small om-muted"><br />{{ delivery(g.best) }}</span></div>
         </div>
+        <span v-if="g.best.product.example" class="om-pill mt-8">Example</span>
         <div v-for="t in parts(g.best)" :key="t" class="om-row gap-6 om-small mt-8"><Tag :size="14" class="u-brand" />{{ t }}</div>
         <p v-if="g.best.product.rating && (g.best.product.ratings ?? 0) < 50" class="om-hint mt-8 mb-0">Very few people rated this, so the rating says little.</p>
         <p v-if="g.best.how === 'none' && g.best.coupon" class="om-hint mt-8 mb-0">Buying it yourself with this code is cheapest. {{ storeName(g.best.product.store) }} doesn't take it together with a bank offer.</p>

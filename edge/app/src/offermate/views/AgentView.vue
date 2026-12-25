@@ -2,7 +2,7 @@
 // The agents' tab. At rest it is the shopper's start page: ask, today's best prices, the stores, requests under way.
 // A request opens as a chat: what was asked, what the agents found, the ways to buy, and what they do about it.
 import { type Component, computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { ArrowUp, ArrowRight, BadgeCheck, Bell, ChevronLeft, ChevronRight, Link2, Luggage, Mic, PiggyBank, Pill, Receipt, ShieldCheck, ShoppingBag, ShoppingBasket, Smartphone, Wallet } from "@lucide/vue";
+import { ArrowUp, ArrowRight, BadgeCheck, Bell, ChartNoAxesColumn, ChevronLeft, ChevronRight, Link2, Luggage, Mic, PiggyBank, Pill, Receipt, Scale, ShieldCheck, ShoppingBag, ShoppingBasket, Smartphone, Wallet } from "@lucide/vue";
 import { AGENTS } from "../agents";
 import { areaOf } from "../areas";
 import { compare } from "../best";
@@ -68,13 +68,13 @@ function minutesOf(kind: "grocery" | "medicine") {
   aisle.value = kind;
   void nextTick(() => document.getElementById("om-minutes")?.scrollIntoView({ behavior: "smooth" }));
 }
-const TILES: { name: string; icon: Component; open: () => void }[] = [
-  { name: "Shopping", icon: ShoppingBag, open: () => app.go("stores") },
-  { name: "Groceries", icon: ShoppingBasket, open: () => minutesOf("grocery") },
-  { name: "Medicines", icon: Pill, open: () => minutesOf("medicine") },
-  ...KINDS.filter((k) => k.id !== "trip").map((k) => ({ name: k.name, icon: k.icon, open: () => app.openBooking({ sort: k.id }) })),
-  { name: "Recharges", icon: Smartphone, open: () => app.openPay("mobile") },
-  { name: "Bills", icon: Receipt, open: () => app.openPay("electricity") },
+const TILES: { name: string; icon: Component; tone: string; open: () => void }[] = [
+  { name: "Shopping", icon: ShoppingBag, tone: "shop1", open: () => app.go("stores") },
+  { name: "Groceries", icon: ShoppingBasket, tone: "shop1", open: () => minutesOf("grocery") },
+  { name: "Medicines", icon: Pill, tone: "shop1", open: () => minutesOf("medicine") },
+  ...KINDS.filter((k) => k.id !== "trip").map((k) => ({ name: k.name, icon: k.icon, tone: k.id === "movie" || k.id === "dining" ? "out1" : "trip1", open: () => app.openBooking({ sort: k.id }) })),
+  { name: "Recharges", icon: Smartphone, tone: "bill1", open: () => app.openPay("mobile") },
+  { name: "Bills", icon: Receipt, tone: "bill1", open: () => app.openPay("electricity") },
 ];
 const SUGGEST = ["Fly to Goa on Saturday for 2", "Dinner tonight for 2", "Recharge my mobile", "Noise-cancelling headphones", "Smartphone, 256 GB", "Running shoes", "Smart TV"];
 
@@ -248,10 +248,8 @@ const PILL: Record<Run["state"], [string, string]> = {
   <main class="om-page" :class="{ chat: current }">
     <header v-if="current" class="om-top"><button class="om-back" type="button" @click="close"><ChevronLeft :size="20" />Your agents</button></header>
     <header v-else class="om-top">
-      <div>
-        <div class="hello">{{ greeting() }}{{ first ? `, ${first}` : "" }}</div>
-        <h1 class="name m-0">Your AI agents</h1>
-      </div>
+      <span class="om-row"><button type="button" class="om-avatar" aria-label="Your account" @click="app.go('account')">{{ (first || "?").charAt(0) }}</button>
+        <h1 class="om-h3">{{ greeting() }}{{ first ? `, ${first}` : "" }}</h1></span>
       <button class="om-icon-btn" type="button" :aria-label="app.unread.value ? `Notifications, ${app.unread.value} new` : 'Notifications'" @click="app.openNotices()">
         <Bell :size="20" /><span v-if="app.unread.value" class="dot" />
       </button>
@@ -262,10 +260,30 @@ const PILL: Record<Run["state"], [string, string]> = {
                @watch="(bestMinor) => (watching = { run: current!, bestMinor })" />
     <p v-if="error" class="om-error mt-12" role="alert">{{ error }}</p>
 
-    <form class="om-composer" :class="current ? 'docked' : 'om-card'" @submit.prevent="submit">
-      <label for="om-ask" :class="current ? 'om-sr' : 'om-eyebrow'">What can we get for you?</label>
-      <div class="om-row gap-8">
-        <input id="om-ask" v-model="text" class="om-input u-grow u-min0" :placeholder="current ? 'Ask for something else' : 'A product, a trip or a link'" maxlength="300" autocomplete="off" enterkeyhint="send" />
+    <section v-if="!current" class="om-hero om-spend mb-12" aria-label="Your budget">
+      <template v-if="allowance">
+        <div class="label">Left to spend this month</div>
+        <div class="big mt-2">{{ rupees(allowance.monthlyMaxMinor - allowance.spentMinor) }}</div>
+        <div class="label mt-4">Budget {{ rupees(allowance.perOrderMaxMinor) }} an order</div>
+        <button v-if="allowance.budget?.cardStatus === 'WAITING'" type="button" class="om-btn on-dark small mt-16" @click="app.openAllowance()">Approve it with your card</button>
+      </template>
+      <template v-else>
+        <div class="big u-f28">{{ paused ? "Your budget is paused" : "Your agents are ready to shop" }}</div>
+        <div class="label mt-6">{{ paused ? "Resume it to let your agents buy" : "Set your budget once. They buy inside it." }}</div>
+        <button type="button" class="om-btn on-dark small mt-16" @click="app.openAllowance()">{{ paused ? "Resume" : "Set your budget" }}</button>
+      </template>
+      <div class="om-acts" role="group" aria-label="Quick actions">
+        <button type="button" @click="comparing = { text }"><span><Scale :size="20" /></span>Compare</button>
+        <button type="button" @click="app.openBooking({ sort: 'trip' })"><span><Luggage :size="20" /></span>Plan a trip</button>
+        <button type="button" @click="app.openReports('own')"><span><ChartNoAxesColumn :size="20" /></span>Savings</button>
+        <button type="button" @click="app.openAllowance()"><span><ShieldCheck :size="20" /></span>Limits</button>
+      </div>
+    </section>
+
+    <form class="om-composer" :class="{ docked: current }" @submit.prevent="submit">
+      <label for="om-ask" class="om-sr">What can we get for you?</label>
+      <div class="om-ask">
+        <input id="om-ask" v-model="text" class="om-input u-grow u-min0" :placeholder="current ? 'Ask for something else' : 'What can we get you?'" maxlength="300" autocomplete="off" enterkeyhint="send" />
         <button v-if="app.hears.value && !text" class="om-send alt" type="button" aria-label="Speak to OfferMate" @click="app.openVoice()"><Mic :size="22" /></button>
         <button v-else class="om-send" type="submit" aria-label="Ask your agent" :disabled="!canSend"><ArrowUp :size="22" /></button>
       </div>
@@ -285,22 +303,12 @@ const PILL: Record<Run["state"], [string, string]> = {
         <p v-if="pageNote" class="om-hint m-0" role="status">{{ pageNote }}</p>
       </template>
       <p v-else-if="badLink" class="om-hint m-0">We don't know that store yet. Paste a link from one of the stores below.</p>
-      <div v-else-if="!current" class="om-scroll-x inset pb-0">
-        <button type="button" class="om-chip" @click="comparing = { text }">Compare prices</button>
+      <div v-else-if="!current" class="om-scroll-x pb-0">
         <button v-for="s in SUGGEST" :key="s" type="button" class="om-chip" @click="text = s; submit()">{{ s }}</button>
       </div>
     </form>
 
     <template v-if="!current">
-      <button class="om-strip mt-12" :class="{ warn: !allowance }" type="button" @click="app.openAllowance()">
-        <ShieldCheck :size="22" :class="allowance ? 'u-good' : ''" />
-        <span class="u-grow u-min0">
-          <template v-if="allowance"><b>Budget {{ rupees(allowance.perOrderMaxMinor) }}</b> an order<br /><span class="om-small om-muted">{{ allowance.budget?.cardStatus === "WAITING" ? "Approve it with your card to let your agents buy" : `${rupees(allowance.monthlyMaxMinor - allowance.spentMinor)} left this month` }}</span></template>
-          <template v-else-if="paused"><b>Your budget is paused</b><br /><span class="om-small">Resume it to let your agents buy</span></template>
-          <template v-else><b>Set your budget</b><br /><span class="om-small">Once. Then your agents buy without asking each time</span></template>
-        </span>
-        <ChevronRight :size="18" />
-      </button>
 
       <section v-if="live.length" class="om-section" aria-label="Under way">
         <h2 class="om-h3 mb-12">Under way</h2>
@@ -318,17 +326,15 @@ const PILL: Record<Run["state"], [string, string]> = {
       </section>
 
       <section class="om-section om-card" aria-label="Concierge">
-        <h2 class="om-h3">One concierge for everything you pay for</h2>
-        <p class="om-hint mt-4 mb-14">Pick one, or just say it above. Every coupon and card offer is counted.</p>
+        <h2 class="om-h3 mb-16">Everything you pay for</h2>
         <div class="om-tiles">
-          <button v-for="t in TILES" :key="t.name" type="button" class="om-tile" @click="t.open()"><span class="om-mark lg book"><component :is="t.icon" :size="24" /></span>{{ t.name }}</button>
+          <button v-for="t in TILES" :key="t.name" type="button" class="om-tile" @click="t.open()"><span class="om-mark lg" :class="t.tone"><component :is="t.icon" :size="24" /></span>{{ t.name }}</button>
         </div>
-        <button type="button" class="om-strip mt-16" @click="app.openBooking({ sort: 'trip' })"><Luggage :size="22" class="u-brand" /><span class="u-grow"><b>Plan a whole trip</b><br /><span class="om-small om-muted">Travel, hotel, dinner and cabs in one go, inside your budget</span></span><ChevronRight :size="18" /></button>
       </section>
 
       <section class="om-section om-dual" aria-label="Two ways to gain">
-        <button type="button" class="save" @click="app.openReports('own')"><PiggyBank :size="22" /><b>Save on what you buy</b><span>Your agents find the lowest price and pay it for you</span><i>See your savings<ArrowRight :size="14" /></i></button>
-        <button type="button" class="earn" @click="app.go('partner')"><Wallet :size="22" /><b>Earn on what others buy</b><span>Your card's unused offers save someone money. You get a share</span><i>Start earning<ArrowRight :size="14" /></i></button>
+        <button type="button" class="save" @click="app.openReports('own')"><PiggyBank :size="22" /><b>Save on what you buy</b><span>The lowest price, found and paid</span><i>See your savings<ArrowRight :size="14" /></i></button>
+        <button type="button" class="earn" @click="app.go('partner')"><Wallet :size="22" /><b>Earn on what others buy</b><span>Your card's offers help others. You get a share</span><i>Start earning<ArrowRight :size="14" /></i></button>
       </section>
 
       <section v-if="deals.length" class="om-section" :aria-label="app.catalog.value?.sample ? 'Try it with an example' : 'Best prices today'">
@@ -346,7 +352,7 @@ const PILL: Record<Run["state"], [string, string]> = {
 
       <section class="om-section om-card" aria-label="Shop in the real store">
         <h2 class="om-h3">Shop in the real store</h2>
-        <p class="om-hint mt-4 mb-14">Your agents follow along and show what they can save.</p>
+        <p class="om-hint mt-2 mb-14">Your agents follow along</p>
         <div class="om-tiles"><button v-for="s in shopping" :key="s.id" type="button" class="om-tile" @click="app.openStore(s.id)"><StoreMark :store="s.id" size="lg" />{{ s.name }}</button></div>
       </section>
 

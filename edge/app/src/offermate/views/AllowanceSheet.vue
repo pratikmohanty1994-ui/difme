@@ -3,14 +3,15 @@
 // the TEE), and a standing card mandate approved once with the card's passkey. It says how much per order and per
 // month, the least a purchase must save, the card, the address and until when. Inside it the agent buys without asking
 // again, each purchase checked against it as a closed mandate; anything outside it waits for the shopper.
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
-import { CreditCard, Fingerprint, Plus, ShieldCheck, Sparkles } from "@lucide/vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { ChevronDown, ChevronRight, CreditCard, Fingerprint, MapPin, Mic, Plus, Sparkles } from "@lucide/vue";
 import { startCardEnrolment, useAction, useApp } from "../context";
 import type { Address, BudgetRules, CardRef } from "../model";
 import { parseRupees, rupees } from "../money";
 import { LIMITS } from "../limits";
 import { readIntent, type Intent } from "../intent";
 import { day, kinds, often, problems, stars, total } from "../budgetRules";
+import Amount from "../ui/Amount.vue";
 import Sheet from "../ui/Sheet.vue";
 import AddressForm from "../ui/AddressForm.vue";
 import Protection from "./Protection.vue";
@@ -25,7 +26,7 @@ const { busy, error, run } = useAction();
 const current = computed(() => (app.allowance.value && ["ACTIVE", "PAUSED"].includes(app.allowance.value.status) ? app.allowance.value : null));
 /** Opened to set or change it; once signed, the sheet shows what is left to do with the card. */
 const editing = ref(true);
-const perOrder = ref(current.value ? String(current.value.perOrderMaxMinor / 100) : "15,000");
+const perOrder = ref(current.value ? String(current.value.perOrderMaxMinor / 100) : "25,000");
 const perMonth = ref(current.value ? String(current.value.monthlyMaxMinor / 100) : "75,000");
 const days = ref(90);
 const DAYS = [30, 90, 180];
@@ -38,8 +39,8 @@ const addressId = ref(current.value?.budget?.addressId);
 const cardRef = ref(current.value?.budget?.cardRef);
 const adding = ref(false);
 
-/** In their own words first, then each limit to check; or the form. All three end in the same mandate. */
-const step = ref<"say" | "check" | "form">("say");
+/** Opens with limits already chosen, each one tap from changing; or their own words, or the whole form. All end in the same mandate. */
+const step = ref<"say" | "check" | "form">("check");
 const words = ref("");
 const heard = ref<Intent | null>(null);
 const EXAMPLE = "Up to 25,000 an order and 75,000 a month, for the next 3 months. Only from Amazon and Flipkart, rated 4 or more, at most twice a week. Only buy if I save at least 500.";
@@ -63,22 +64,26 @@ function pick(h: Intent) {
   if (h.cardRef) cardRef.value = h.cardRef.value;
   if (h.addressId) addressId.value = h.addressId.value;
 }
+watch(step, () => nextTick(() => document.querySelector(".om-sheet")?.scrollTo?.(0, 0)));
 /** Opens the form at one limit. */
 async function change(id: string) {
   step.value = "form";
   await nextTick();
+  await nextTick(); // after the sheet went back to its top
   document.getElementById(id)?.focus();
 }
 const endsAt = computed(() => Date.now() + days.value * 86_400_000);
 const ends = computed(() => day(endsAt.value));
 const amount = (minor: number | null) => (minor === null ? "Not set" : rupees(minor));
 const limits = computed(() => [
-  { id: "om-al-order", label: "One order, at most", value: amount(perOrderMinor.value), said: heard.value?.perOrderMinor?.said },
-  { id: "om-al-month", label: "One month, at most", value: amount(perMonthMinor.value), said: heard.value?.perMonthMinor?.said },
   { id: "om-al-save", label: "Buys only if you save", value: `${amount(minSaveMinor.value)} or more`, said: heard.value?.minSaveMinor?.said },
   { id: "om-al-days", label: "Ends on", value: `${ends.value}, in ${days.value} days`, said: heard.value?.days?.said },
-  ...also(rules.value, heard.value),
 ]);
+const more = computed(() => also(rules.value, heard.value));
+const said = (v?: { said: string }) => (v ? `You said “${v.said}”` : undefined);
+/** Round amounts to step through, up to the most the service takes. */
+const STEPS = [1, 2, 5, 10, 15, 25, 50, 75, 100, 150, 200, 300, 500].map((k) => k * 100_000).filter((v) => v >= LIMITS.allowance.perOrderMin && v <= LIMITS.allowance.max);
+const setOrder = (v: number) => { perOrder.value = show(v); if ((perMonthMinor.value ?? 0) < v) perMonth.value = show(v); };
 /** The limits a budget may have too; one that isn't set is shown as that. */
 function also(r: BudgetRules, h: Intent | null) {
   const row = (id: string, label: string, value: string | undefined, none: string, said?: { said: string }) => ({ id, label, value: value ?? none, said: value === undefined ? undefined : said?.said, open: value === undefined });
@@ -180,8 +185,8 @@ async function approveOnCard() {
 
 <template>
   <Sheet label="Your budget" @close="emit('close')">
-    <div class="om-row mb-6"><span class="om-mark u-bg-brand"><ShieldCheck :size="20" /></span><h2 class="om-h2">Your budget</h2></div>
-    <p v-if="step !== 'check' || !editing" class="om-hint mb-16">Set it once. Your agents then buy what you ask for inside these limits, without asking again for each order. You can turn it off at any time.</p>
+    <h2 class="om-h2 mb-4">Your budget</h2>
+    <p v-if="step !== 'check' || !editing" class="om-hint mb-16">Your agents buy inside these limits without asking again. Turn it off any time.</p>
 
     <div v-if="current && !editing" class="om-card tint">
       <div class="om-kv"><span>Per order</span><b>{{ rupees(current.perOrderMaxMinor) }}</b></div>
@@ -205,46 +210,47 @@ async function approveOnCard() {
     <form v-else-if="step === 'say'" @submit.prevent="understand">
       <div class="om-field">
         <label for="om-al-words">Say it in your own words</label>
-        <textarea id="om-al-words" v-model="words" class="om-input area" rows="4" maxlength="500" :placeholder="EXAMPLE" />
+        <textarea id="om-al-words" v-model="words" class="om-input area" rows="6" maxlength="500" :placeholder="EXAMPLE" />
       </div>
       <button v-if="!words" class="om-chip mb-12" type="button" @click="words = EXAMPLE">Use this example</button>
       <p class="om-hint">Next you see each limit on its own. Your agents are bound by those, not by the sentence. Your words stay on this phone.</p>
       <button class="om-btn" type="submit" :disabled="!words.trim() || cards === null || addresses === null"><Sparkles :size="18" />Show me my limits</button>
-      <button class="om-btn ghost mt-4" type="button" @click="step = 'form'">Fill it in myself</button>
-      <button v-if="current" class="om-btn ghost mt-4" type="button" @click="emit('close')">Keep the current one</button>
+      <button class="om-btn ghost mt-4" type="button" @click="step = 'check'">Back to my limits</button>
       <p v-if="error" class="om-error" role="alert">{{ error }}</p>
     </form>
 
     <div v-else-if="step === 'check'">
-      <p class="om-hint mb-12">This is what we understood. Check each limit: you sign these.</p>
+      <p class="om-hint mb-8">{{ heard ? "This is what we understood. Check each limit: you sign these." : "We chose a safe start. Change anything, then confirm." }}</p>
       <div v-if="heard?.notes.length" class="om-sample" role="alert"><p v-for="n in heard.notes" :key="n" class="m-0">{{ n }}</p></div>
-      <div class="om-card om-list pt-4 pb-4 mb-12" aria-label="Your limits">
-        <div v-for="l in limits" :key="l.id" class="om-li" :data-test="l.id">
-          <span class="grow"><span class="sub">{{ l.label }}</span><br /><b>{{ l.value }}</b><br />
-            <span class="om-small" :class="l.said ? 'u-good' : 'om-muted'">{{ l.said ? `You said “${l.said}”` : "open" in l ? (l.open ? "You set no limit here" : "You chose this") : "You didn't say, so this is our suggestion" }}</span></span>
-          <button type="button" class="om-link" :aria-label="`Change: ${l.label}`" @click="change(l.id)">Change</button>
-        </div>
-        <div class="om-li">
-          <span class="grow"><span class="sub">Pays with</span><br /><b>{{ chosenCard ? `${chosenCard.bank} · ${chosenCard.network} •• ${chosenCard.last4}` : "No card yet" }}</b></span>
-          <button v-if="chosenCard" type="button" class="om-link" aria-label="Change: Pays with" @click="change('om-al-card')">Change</button>
-          <button v-else type="button" class="om-btn small alt fit" :disabled="busy" @click="addCard">Add a card</button>
-        </div>
-        <div class="om-li">
-          <span class="grow"><span class="sub">Delivers to</span><br /><b>{{ chosenAddress ? `${chosenAddress.label}, ${chosenAddress.line}, ${chosenAddress.city}` : "No address yet" }}</b></span>
-          <button v-if="chosenAddress" type="button" class="om-link" aria-label="Change: Delivers to" @click="change('om-al-address')">Change</button>
-          <button v-else-if="!adding" type="button" class="om-btn small alt fit" @click="adding = true">Add an address</button>
-        </div>
-        <AddressForm v-if="adding" class="mt-12" @saved="saved" @cancel="adding = false" />
-        <div v-for="[label, value] in FIXED" :key="label" class="om-li"><span class="grow"><span class="sub">{{ label }}</span><br /><b>{{ value }}</b></span></div>
-        <div v-if="perMonthMinor" class="om-li"><span class="grow"><span class="sub">All orders until it ends, at most</span><br /><b>{{ rupees(total(perMonthMinor, days)) }}</b></span></div>
+      <div class="om-list" aria-label="Your limits">
+        <Amount data-test="om-al-order" label="One order, at most" :value="perOrderMinor" :steps="STEPS" :said="said(heard?.perOrderMinor)" @set="setOrder" @type="change('om-al-order')" />
+        <Amount data-test="om-al-month" label="One month, at most" :value="perMonthMinor" :steps="STEPS.filter((v) => v >= (perOrderMinor ?? 0))" :said="said(heard?.perMonthMinor)" @set="(v) => (perMonth = show(v))" @type="change('om-al-month')" />
+        <button v-if="chosenCard" type="button" class="om-li" aria-label="Change: Pays with" @click="change('om-al-card')"><span class="om-mark u-cardart"><CreditCard :size="18" /></span><span class="grow"><span class="sub">Pays with</span><br /><b>{{ chosenCard.bank }} · {{ chosenCard.network }} •• {{ chosenCard.last4 }}</b></span><ChevronRight :size="18" class="om-muted" /></button>
+        <div v-else class="om-li"><span class="om-mark u-soft"><CreditCard :size="18" /></span><span class="grow"><span class="sub">Pays with</span><br /><b>No card yet</b></span><button type="button" class="om-btn small alt fit" :disabled="busy" @click="addCard">Add a card</button></div>
+        <button v-if="chosenAddress" type="button" class="om-li" aria-label="Change: Delivers to" @click="change('om-al-address')"><span class="om-mark u-soft"><MapPin :size="18" /></span><span class="grow"><span class="sub">Delivers to</span><br /><b>{{ chosenAddress.label }}, {{ chosenAddress.line }}, {{ chosenAddress.city }}</b></span><ChevronRight :size="18" class="om-muted" /></button>
+        <div v-else-if="!adding" class="om-li"><span class="om-mark u-soft"><MapPin :size="18" /></span><span class="grow"><span class="sub">Delivers to</span><br /><b>No address yet</b></span><button type="button" class="om-btn small alt fit" @click="adding = true">Add an address</button></div>
+        <AddressForm v-if="adding" class="pt-16" @saved="saved" @cancel="adding = false" />
+        <button v-for="l in limits" :key="l.id" type="button" class="om-li" :data-test="l.id" :aria-label="`Change: ${l.label}`" @click="change(l.id)"><span class="grow"><span class="sub">{{ l.label }}</span><br /><b>{{ l.value }}</b><template v-if="heard"><br /><span class="om-small" :class="l.said ? 'u-good' : 'om-muted'">{{ said(l.said ? { said: l.said } : undefined) ?? "You didn't say, so this is our suggestion" }}</span></template></span><ChevronRight :size="18" class="om-muted" /></button>
+        <details class="om-more" :open="more.some((l) => l.said)">
+          <summary><span>More limits<br /><span class="om-small om-muted u-normal">{{ more.some((l) => !l.open) ? `${more.filter((l) => !l.open).length} set` : "Stores, products, ratings, how often" }}</span></span><ChevronDown :size="18" /></summary>
+          <div class="om-list">
+            <button v-for="l in more" :key="l.id" type="button" class="om-li" :data-test="l.id" :aria-label="`Change: ${l.label}`" @click="change(l.id)"><span class="grow"><span class="sub">{{ l.label }}</span><br /><b>{{ l.value }}</b><template v-if="heard"><br /><span class="om-small" :class="l.said ? 'u-good' : 'om-muted'">{{ l.said ? `You said “${l.said}”` : l.open ? "You set no limit here" : "You chose this" }}</span></template></span><ChevronRight :size="18" class="om-muted" /></button>
+            <div v-for="[label, value] in FIXED" :key="label" class="om-li"><span class="grow"><span class="sub">{{ label }}</span><br /><b>{{ value }}</b></span></div>
+            <div v-if="perMonthMinor" class="om-li"><span class="grow"><span class="sub">All orders until it ends, at most</span><br /><b>{{ rupees(total(perMonthMinor, days)) }}</b></span></div>
+          </div>
+          <NetworkFields class="mb-12" v-bind="shown" />
+        </details>
+        <details class="om-more"><summary><span>What keeps your agents inside it</span><ChevronDown :size="18" /></summary><Protection :sample="app.catalog.value?.sample" /></details>
       </div>
-      <NetworkFields class="mb-12" v-bind="shown" />
-      <p v-if="wrong" class="om-error" role="alert">{{ wrong }}</p>
-      <Protection :sample="app.catalog.value?.sample" />
-      <p v-if="error" class="om-error" role="alert">{{ error }}</p>
-      <p v-if="app.device.kind === 'none'" class="om-sample">Set your budget in the OfferMate app on your phone: only your phone can confirm it.</p>
-      <button class="om-btn mt-16" type="button" :disabled="!ok || busy" @click="sign"><Fingerprint :size="20" />Confirm my budget</button>
-      <button class="om-btn ghost mt-4" type="button" @click="step = 'say'">Say it again</button>
+      <button type="button" class="om-strip u-soft mt-8" @click="step = 'say'"><Mic :size="20" /><b class="u-grow">{{ heard ? "Say it again" : "Say it in your own words" }}</b><ChevronRight :size="18" /></button>
+      <button class="om-btn ghost mt-4" type="button" @click="step = 'form'">Edit all limits</button>
+      <button v-if="current" class="om-btn ghost" type="button" @click="emit('close')">Keep the current one</button>
+      <div class="om-actions">
+        <p v-if="wrong" class="om-error" role="alert">{{ wrong }}</p>
+        <p v-if="error" class="om-error" role="alert">{{ error }}</p>
+        <p v-if="app.device.kind === 'none'" class="om-sample">Set your budget in the OfferMate app on your phone: only your phone can confirm it.</p>
+        <button class="om-btn" type="button" :disabled="!ok || busy" @click="sign"><Fingerprint :size="20" />Confirm my budget</button>
+      </div>
     </div>
 
     <div v-else>
@@ -298,11 +304,11 @@ async function approveOnCard() {
         <li>Your bank may still ask you to approve a payment, more often above ₹15,000.</li>
         <li>You get a notice of every purchase, and can turn this off at any time.</li>
       </ul>
-      <p v-if="error" class="om-error" role="alert">{{ error }}</p>
-      <p v-if="app.device.kind === 'none'" class="om-sample">Set your budget in the OfferMate app on your phone: only your phone can confirm it.</p>
-      <button class="om-btn" type="button" :disabled="!ok || busy" @click="sign"><Fingerprint :size="20" />Confirm my budget</button>
-      <button class="om-btn ghost mt-4" type="button" @click="step = 'say'">Say it in my own words</button>
-      <button v-if="current" class="om-btn ghost mt-4" type="button" @click="emit('close')">Keep the current one</button>
+      <div class="om-actions">
+        <p v-if="error" class="om-error" role="alert">{{ error }}</p>
+        <p v-if="app.device.kind === 'none'" class="om-sample">Set your budget in the OfferMate app on your phone: only your phone can confirm it.</p>
+        <button class="om-btn" type="button" :disabled="!ok || busy" @click="sign"><Fingerprint :size="20" />Confirm my budget</button>
+      </div>
     </div>
     <Protection v-if="current && !editing" class="mt-12" :sample="app.catalog.value?.sample" />
   </Sheet>

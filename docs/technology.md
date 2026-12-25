@@ -43,7 +43,7 @@ copied-in system reuses DIFME's own database, cache, broker and secrets store is
 | Form.io renderer (formio.js 5.7) | MIT | Dynamic forms in the bank app and back office | `vendor/formio/js`, `forms/` |
 | Quill, ACE | BSD-3-Clause | Rich-text and code fields in forms (CKEditor is not used); served by the back office itself, not a CDN | `backoffice/packages/formio-assets` |
 | Form.io server 4.11 | OSL-3.0 | Form definitions and submissions | `vendor/formio/server` |
-| Inter, Playfair Display, Lucide icons | OFL-1.1 / ISC | OfferMate typefaces and icons, self-hosted | `edge/app/` |
+| Inter, Lucide icons | OFL-1.1 / ISC | OfferMate typefaces and icons, self-hosted | `edge/app/` |
 
 ## Ingress, mesh and identity
 

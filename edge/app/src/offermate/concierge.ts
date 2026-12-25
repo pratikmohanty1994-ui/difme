@@ -12,7 +12,7 @@ export const KINDS: { id: Kind; name: string; icon: Component; title: string }[]
   { id: "bus", name: "Buses", icon: Bus, title: "Buses" },
   { id: "stay", name: "Hotels", icon: BedDouble, title: "Hotels" },
   { id: "movie", name: "Movies", icon: Clapperboard, title: "Movies" },
-  { id: "dining", name: "Dining", icon: UtensilsCrossed, title: "Tables for tonight" },
+  { id: "dining", name: "Dining", icon: UtensilsCrossed, title: "Book a table" },
   { id: "ride", name: "Cabs", icon: Car, title: "Cabs and autos" },
   { id: "trip", name: "Plan a trip", icon: Luggage, title: "Plan a trip" },
 ];

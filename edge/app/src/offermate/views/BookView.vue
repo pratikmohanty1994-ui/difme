@@ -2,7 +2,7 @@
 // The concierge: flights, trains, buses, hotels, movies, tables and cabs, each compared across the sites that sell it with
 // every coupon and card offer counted (ADR-047). Picking one opens it; booking goes through the agents like any purchase.
 import { computed, onMounted, reactive, ref } from "vue";
-import { ArrowRight, ArrowUpDown, ChevronLeft, Minus, Plus, SearchX, Star } from "@lucide/vue";
+import { ArrowLeftRight, ChevronDown, ChevronLeft, Minus, Plus, SearchX, Star } from "@lucide/vue";
 import { arrives, MAX_NIGHTS, MAX_PEOPLE, noPartner, takes, type Wish } from "../bookings";
 import { choices, cities, kindOfBooking, KINDS, travels, type Choice, type Kind, type Order } from "../concierge";
 import { useApp } from "../context";
@@ -11,6 +11,8 @@ import { landed } from "../best";
 import type { CardRef } from "../model";
 import { bankCard, rupees } from "../money";
 import { storeName } from "../stores";
+import DayStrip from "../ui/DayStrip.vue";
+import PickSheet from "../ui/PickSheet.vue";
 import ProductArt from "../ui/ProductArt.vue";
 import StoreMark from "../ui/StoreMark.vue";
 import BookSheet from "./BookSheet.vue";
@@ -26,8 +28,7 @@ const banks = computed(() => cards.value.map((c) => c.bank));
 const now = Date.now();
 const today = istDay(now);
 const dayAt = (n: number) => istDay(now + n * DAY_MS);
-const toSaturday = (6 - new Date(`${today}T00:00:00Z`).getUTCDay() + 7) % 7;
-const DAYS: [string, string][] = [["Today", today], ["Tomorrow", dayAt(1)], ...(toSaturday > 1 ? [["Saturday", dayAt(toSaturday)] as [string, string]] : [])];
+const choosing = ref<"from" | "to" | null>(null);
 const kind = ref<Kind>(props.wish.sort);
 const all = computed(() => cities(app.catalog.value));
 const first = all.value[0] ?? "", second = all.value[1] ?? "";
@@ -51,50 +52,45 @@ function pick(which: "from" | "to", city: string) {
   if (travels(kind.value) && city === want[which === "from" ? "to" : "from"]) swap();
   else want[which] = city;
 }
-const value = (e: Event) => (e.target as HTMLSelectElement).value;
 const says = (w: Choice["ways"][number]) => (w.how === "own" ? `with your ${bankCard(w.offer!.bank)}` : w.how === "partner" ? `with a partner's ${bankCard(w.offer!.bank)}` : w.coupon ? `with code ${w.coupon.code}` : "no offer needed");
 </script>
 
 <template>
   <main class="om-page">
     <button class="om-back" type="button" @click="emit('back')"><ChevronLeft :size="20" />Back</button>
-    <header class="mt-8 mb-12"><h1 class="om-h1 u-f26 m-0">{{ title }}</h1><span class="om-small om-muted">Compared across the sites, with every card offer counted</span></header>
+    <header class="mt-8 mb-12"><h1 class="om-h1 u-f26 m-0">{{ title }}</h1></header>
     <div class="om-scroll-x inset" role="group" aria-label="What to book">
       <button v-for="k in KINDS" :key="k.id" type="button" class="om-chip om-row gap-6" :aria-pressed="kind === k.id" @click="kind = k.id"><component :is="k.icon" :size="16" />{{ k.name }}</button>
     </div>
 
     <section class="om-card mt-4" aria-label="When and where">
       <div v-if="travels(kind)" class="om-legs">
-        <div class="om-field mb-0"><label for="om-bk-from">From</label><select id="om-bk-from" class="om-input" :value="want.from" @change="pick('from', value($event))"><option v-for="c in all" :key="c">{{ c }}</option></select></div>
-        <button type="button" class="om-icon-btn" aria-label="Swap" @click="swap"><ArrowUpDown :size="18" /></button>
-        <div class="om-field mb-0"><label for="om-bk-to">To</label><select id="om-bk-to" class="om-input" :value="want.to" @change="pick('to', value($event))"><option v-for="c in all" :key="c">{{ c }}</option></select></div>
+        <button type="button" class="om-place" @click="choosing = 'from'"><span>From</span><b>{{ want.from }}</b></button>
+        <button type="button" class="om-icon-btn u-soft" aria-label="Swap" @click="swap"><ArrowLeftRight :size="18" /></button>
+        <button type="button" class="om-place" @click="choosing = 'to'"><span>To</span><b>{{ want.to }}</b></button>
       </div>
-      <div v-else class="om-field mb-0"><label for="om-bk-city">City</label><select id="om-bk-city" class="om-input" :value="want.to" @change="pick('to', value($event))"><option v-for="c in all" :key="c">{{ c }}</option></select></div>
-      <div class="om-row gap-8 mt-14 u-wrap">
-        <button v-for="[name, d] in DAYS" :key="d" type="button" class="om-chip" :aria-pressed="want.date === d" @click="want.date = d">{{ name }}</button>
-      </div>
-      <div class="om-grid2 mt-14">
-        <div class="om-field mb-0"><label for="om-bk-date">Day</label><input id="om-bk-date" v-model="want.date" class="om-input" type="date" :min="today" :max="dayAt(330)" /></div>
-        <div class="om-field mb-0"><span class="om-label">People</span>
-          <div class="om-count-in" role="group" aria-label="People"><button type="button" aria-label="Fewer people" :disabled="want.people <= 1" @click="want.people--"><Minus :size="16" /></button><b>{{ want.people }}</b><button type="button" aria-label="More people" :disabled="want.people >= MAX_PEOPLE" @click="want.people++"><Plus :size="16" /></button></div></div>
-        <div v-if="kind === 'stay' || kind === 'trip'" class="om-field mb-0"><span class="om-label">Nights</span>
-          <div class="om-count-in" role="group" aria-label="Nights"><button type="button" aria-label="Fewer nights" :disabled="want.nights <= 1" @click="want.nights--"><Minus :size="16" /></button><b>{{ want.nights }}</b><button type="button" aria-label="More nights" :disabled="want.nights >= MAX_NIGHTS" @click="want.nights++"><Plus :size="16" /></button></div></div>
-      </div>
+      <button v-else type="button" class="om-place u-wfull" @click="choosing = 'to'"><span>City</span><b class="om-row between">{{ want.to }}<ChevronDown :size="20" class="om-muted" /></b></button>
+      <DayStrip v-model="want.date" class="mt-12" :first="today" :last="dayAt(330)" />
+      <div class="om-row between mt-8"><span>People</span>
+        <div class="om-count-in" role="group" aria-label="People"><button type="button" aria-label="Fewer people" :disabled="want.people <= 1" @click="want.people--"><Minus :size="16" /></button><b class="px-14 om-num">{{ want.people }}</b><button type="button" aria-label="More people" :disabled="want.people >= MAX_PEOPLE" @click="want.people++"><Plus :size="16" /></button></div></div>
+      <div v-if="kind === 'stay' || kind === 'trip'" class="om-row between mt-8"><span>Nights</span>
+        <div class="om-count-in" role="group" aria-label="Nights"><button type="button" aria-label="Fewer nights" :disabled="want.nights <= 1" @click="want.nights--"><Minus :size="16" /></button><b class="px-14 om-num">{{ want.nights }}</b><button type="button" aria-label="More nights" :disabled="want.nights >= MAX_NIGHTS" @click="want.nights++"><Plus :size="16" /></button></div></div>
     </section>
+    <PickSheet v-if="choosing" :title="choosing === 'from' ? 'From' : travels(kind) ? 'To' : 'City'" :options="all" :picked="want[choosing]" @pick="(c) => { pick(choosing!, c); choosing = null; }" @close="choosing = null" />
 
     <TripPlan v-if="kind === 'trip'" :want="want" :cards="cards" />
     <template v-else>
       <div class="om-row gap-8 mt-16 mb-12" role="group" aria-label="Sort"><button v-for="[id, name] in BY" :key="id" type="button" class="om-chip" :aria-pressed="by === id" @click="by = id">{{ name }}</button></div>
       <div v-if="results.length" class="om-stack">
         <button v-for="r in results" :key="r.key" type="button" class="om-card tap om-trip" @click="open = r.key">
-          <span class="om-row gap-12">
-            <ProductArt :kind="r.ways[0].product.kind" small />
+          <span v-if="r.ways[0].product.booking!.from" class="om-hop"><b class="om-num">{{ r.ways[0].product.booking!.time }}</b><span>{{ takes(r.ways[0].product.booking!.minutes!) }}</span><b class="om-num">{{ arrives(r.ways[0].product.booking!) }}</b></span>
+          <span class="om-row gap-12" :class="{ 'mt-6': r.ways[0].product.booking!.from }">
+            <ProductArt v-if="!r.ways[0].product.booking!.from" :kind="r.ways[0].product.kind" small />
             <span class="u-grow u-min0">
-              <span v-if="r.ways[0].product.booking!.from" class="om-row gap-8"><b class="u-f18 om-num">{{ r.ways[0].product.booking!.time }}</b><ArrowRight :size="15" class="om-muted" /><b class="u-f18 om-num">{{ arrives(r.ways[0].product.booking!) }}</b><span class="om-small om-muted">{{ takes(r.ways[0].product.booking!.minutes!) }}</span></span>
-              <b v-else>{{ app.catalog.value!.products.find((p) => p.id === r.ways[0].product.id)?.name }}</b>
-              <br v-if="!r.ways[0].product.booking!.from" /><span class="om-small om-muted"><template v-if="kind === 'movie' || kind === 'dining' || kind === 'ride'">{{ r.ways[0].product.booking!.time }} · </template>{{ r.ways[0].product.booking!.detail }}</span>
+              <template v-if="!r.ways[0].product.booking!.from"><b>{{ app.catalog.value!.products.find((p) => p.id === r.ways[0].product.id)?.name }}</b><br /></template>
+              <span class="om-small om-muted"><template v-if="kind === 'movie' || kind === 'dining' || kind === 'ride'">{{ r.ways[0].product.booking!.time }} · </template>{{ r.ways[0].product.booking!.detail }}</span>
             </span>
-            <span v-if="r.ways[0].product.rating" class="om-row gap-4 om-small"><Star :size="13" class="u-star" />{{ r.ways[0].product.rating }}</span>
+            <span v-if="r.ways[0].product.rating" class="om-row gap-4 om-small om-num"><Star :size="13" class="u-star" />{{ r.ways[0].product.rating }}</span>
           </span>
           <span class="om-row between mt-12 foot">
             <span class="om-row gap-6 om-small u-min0"><StoreMark :store="r.ways[0].product.store" class="xs" /><span class="u-min0"><b>{{ storeName(r.ways[0].product.store) }}</b><template v-if="r.ways.length > 1">, best of {{ r.ways.length }} sites</template><br /><span class="om-muted">{{ says(r.ways[0]) }}</span></span></span>

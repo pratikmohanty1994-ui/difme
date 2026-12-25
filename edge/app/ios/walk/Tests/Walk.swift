@@ -67,17 +67,17 @@ final class Walk: XCTestCase {
             tap("Continue with mobile")
             _ = app.webViews.textFields.firstMatch.waitForExistence(timeout: 8)
         }
-        write("9876543210", in: "Mobile number")
+        write("9876543210", in: "Mobile number")   // over what the demo filled in
         snap("phone")
-        tap("Send code")
-        write("123456", in: "6-digit code")
-        tap("Verify and continue")
-        write("Asha Rao", in: "Your name")
+        tap("Continue")
+        find("6-digit code")
+        tap("Continue")
+        find("Your name")
         tap("Get started")
         find("Your budget")
         snap("budget")
         tap("Close")
-        find("Your AI agents")
+        find("ready to shop")
         snap("agents")
         tap("Stores")
         snap("stores")
@@ -96,7 +96,7 @@ final class Walk: XCTestCase {
         // closed and opened again, it is still signed in
         app.terminate()
         app.launch()
-        find("Your AI agents", seconds: 60)
+        find("ready to shop", seconds: 60)
         sleep(2)   // the text can be found before its first frame is drawn
         snap("opened-again")
     }

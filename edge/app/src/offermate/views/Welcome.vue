@@ -2,21 +2,22 @@
 // Sign-in. In the app and on the web the identity provider runs it (system browser + PKCE, or the edge's login): the
 // mobile number and the one-time code are entered there, never here. The sample asks for them on this screen.
 import { computed, nextTick, ref } from "vue";
-import { ArrowRight, BadgeCheck, ChevronLeft, Lock, ShieldCheck, Sparkles } from "@lucide/vue";
-import type { Auth } from "../api";
+import { ArrowRight, BadgeCheck, ChevronLeft, ShieldCheck, Sparkles } from "@lucide/vue";
+import type { Auth, DemoPerson } from "../api";
 import { AREAS } from "../areas";
 import { useAction } from "../context";
 import { useLayer } from "../layers";
 import LegalSheet from "./LegalSheet.vue";
 
-const props = defineProps<{ auth: Auth }>();
+const props = defineProps<{ auth: Auth; me?: DemoPerson }>();
 const emit = defineEmits<{ "signed-in": [] }>();
 
 const step = ref<"intro" | "phone" | "code">("intro");
-const phone = ref("");
+const me = props.auth.kind === "sample" ? props.me : undefined;
+const phone = ref(me?.phone ?? "");
 const back = () => { step.value = step.value === "code" ? "phone" : "intro"; };
 useLayer(back, () => step.value !== "intro");
-const code = ref("");
+const code = ref(me?.code ?? "");
 const legal = ref(false);
 const { busy, error, run } = useAction();
 const codeInput = ref<HTMLInputElement | null>(null);
@@ -41,7 +42,7 @@ async function sendCode() {
   error.value = "";
   step.value = "code";
   await nextTick();
-  codeInput.value?.focus();
+  if (!code.value) codeInput.value?.focus();
 }
 
 async function verify() {
@@ -58,7 +59,7 @@ function digitsOnly(v: string, n: number) {
 </script>
 
 <template>
-  <main class="om-welcome">
+  <main class="om-welcome" :class="{ dark: step === 'intro' }">
     <div class="om-row between">
       <span class="om-brandmark"><span class="logo"><Sparkles :size="18" /></span>OfferMate</span>
       <button v-if="step !== 'intro'" class="om-back" type="button" @click="back">
@@ -75,24 +76,21 @@ function digitsOnly(v: string, n: number) {
         </div>
       </div>
       <h1 class="om-h1">Save on what you buy. Earn on what others buy.</h1>
-      <p class="om-lead">Your personal superagent for everything you pay for. You ask and set the limits. It finds the best offer and pays inside them.</p>
+      <p class="om-lead">Your personal superagent. You set the limits. It finds the best offer and pays inside them.</p>
       <ul class="om-everything" aria-label="What it covers"><li v-for="a in AREAS" :key="a.id"><component :is="a.icon" :size="15" />{{ a.name }}</li></ul>
-      <div class="om-stack mb-24">
-        <div class="om-trust"><ShieldCheck :size="18" /> Your money stays in escrow until delivery and the 7-day dispute window</div>
-        <div class="om-trust"><Lock :size="18" /> We never ask for card numbers or your Aadhaar</div>
-      </div>
       <p v-if="error" class="om-error" role="alert">{{ error }}</p>
-      <button class="om-btn" type="button" :disabled="busy" @click="start">
+      <button class="om-btn on-dark" type="button" :disabled="busy" @click="start">
         Continue with mobile number <ArrowRight :size="18" />
       </button>
-      <p class="om-small om-muted u-center mt-14 mb-0">{{ auth.kind === "sample" ? "Demo: live bank offers, example orders, no money moves" : "A Kaveq DIFME Solutions service · Buy it for Me" }}</p>
-      <button class="om-btn ghost small" type="button" @click="legal = true">Terms, privacy and help</button>
+      <div class="om-trust u-jcenter mt-14"><ShieldCheck :size="16" />Your money is held until delivery</div>
+      <p class="om-small om-muted u-center mt-8 mb-0">{{ auth.kind === "sample" ? "Demo: live bank offers, example orders, no money moves" : "A Kaveq DIFME Solutions service · Buy it for Me" }}</p>
+      <button class="om-link u-center" type="button" @click="legal = true">Terms, privacy and help</button>
       <LegalSheet v-if="legal" @close="legal = false" />
     </template>
 
-    <form v-else-if="step === 'phone'" class="om-page bare pt-40 pb-0" @submit.prevent="sendCode">
+    <form v-else-if="step === 'phone'" class="om-ask-one" @submit.prevent="sendCode">
       <h1 class="om-h1">What's your number?</h1>
-      <p class="om-lead">{{ auth.kind === "sample" ? "Demo: any number works, like 98765 43210. It stays on this phone." : "We'll send a 6-digit code to sign you in." }}</p>
+      <p class="om-lead">{{ auth.kind === "sample" ? "Filled in for the demo. Change it if you like: it stays on this phone." : "We'll send a 6-digit code to sign you in." }}</p>
       <div class="om-field">
         <label for="om-phone">Mobile number</label>
         <div class="om-prefix">
@@ -102,19 +100,21 @@ function digitsOnly(v: string, n: number) {
         </div>
       </div>
       <p v-if="error" class="om-error" role="alert">{{ error }}</p>
-      <button class="om-btn" type="submit" :disabled="!phoneOk">Send code</button>
+      <span class="u-grow" />
+      <button class="om-btn" type="submit" :disabled="!phoneOk">Continue</button>
     </form>
 
-    <form v-else class="om-page bare pt-40 pb-0" @submit.prevent="verify">
+    <form v-else class="om-ask-one" @submit.prevent="verify">
       <h1 class="om-h1">Enter the code</h1>
-      <p class="om-lead">{{ auth.kind === "sample" ? "Demo: no code is sent. Any 6 digits work." : `Sent to +91 ${phone.slice(0, 5)} ${phone.slice(5)}.` }}</p>
+      <p class="om-lead">{{ auth.kind === "sample" ? "Filled in for the demo: no code is sent." : `Sent to +91 ${phone.slice(0, 5)} ${phone.slice(5)}.` }}</p>
       <div class="om-field">
         <label for="om-code">6-digit code</label>
         <input id="om-code" ref="codeInput" class="om-input code" inputmode="numeric" autocomplete="one-time-code" maxlength="6"
           :value="code" @input="code = digitsOnly(($event.target as HTMLInputElement).value, 6)" />
       </div>
       <p v-if="error" class="om-error" role="alert">{{ error }}</p>
-      <button class="om-btn" type="submit" :disabled="code.length !== 6 || busy">Verify and continue</button>
+      <span class="u-grow" />
+      <button class="om-btn" type="submit" :disabled="code.length !== 6 || busy">Continue</button>
     </form>
   </main>
 </template>

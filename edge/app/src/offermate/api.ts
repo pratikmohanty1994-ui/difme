@@ -11,7 +11,7 @@ import {
   ApiError,
   type Address, type AddressIn, type Allowance, AllowanceRecord, type AllowanceDraft, type AllowanceIn, type ApprovalDraft, type Ask, type CardEnrolment, type CardRef,
   type Catalog, type CustomTable, type Evidence, type KycRequest, type Mandate, type MandateIn, type Notice, type Order, type Partner, type PartnerPurchase, type DeclineReason,
-  type Bill, type BillApproval, type BillReturn, type Billers, type Cashback, type Profile, type Referral, type RuleCheck, type RuleOrder, type Run, type SurfaceProof,
+  type Bill, type BillApproval, type BillSort, type BillReturn, type Billers, type Cashback, type Profile, type Referral, type RuleCheck, type RuleOrder, type Run, type SurfaceProof,
 } from "./model";
 
 export type AuthKind = "shell" | "web" | "sample";
@@ -25,9 +25,24 @@ export interface Auth {
   signOut(): Promise<void>;
 }
 
+/** Made-up details the demo app starts with. */
+export interface DemoPerson {
+  name: string;
+  phone: string;
+  code: string;
+  upi: string;
+  address: Omit<AddressIn, "name" | "phone">;
+  /** The number to pay for, of each kind; the phone's own for a recharge. */
+  accounts: Record<BillSort, string>;
+  /** What is printed on the electricity, gas or water bill. */
+  billMinor: number;
+}
+
 export interface OfferMateApi {
   /** The built-in demo only: what the card company's and the phone's own screens do elsewhere (demo.ts). */
   demo?: {
+    /** The person the demo app is filled in for, so nobody has to type; every field can be changed. */
+    me?: DemoPerson;
     /** Sample cards not added yet. */
     cards(): Omit<CardRef, "ref">[];
     addCard(last4: string): Promise<void>;
@@ -273,7 +288,7 @@ export function webApi(base = ""): OfferMateApi {
 export async function defaultApi(): Promise<OfferMateApi> {
   if (isTauri() && import.meta.env.VITE_OFFERMATE !== "demo") return shellApi();
   if (import.meta.env.VITE_OFFERMATE === "web") return webApi();
-  const { sampleApi } = await import("./fake");
+  const { SAMPLE_PERSON, sampleApi } = await import("./fake");
   await startLive();
-  return sampleApi({ storage: window.localStorage, choiceMs: 15_000, interactive: true, live: { products: trackedProducts, offers: liveOffers, emi: () => live.emi } });
+  return sampleApi({ storage: window.localStorage, me: SAMPLE_PERSON, choiceMs: 15_000, interactive: true, live: { products: trackedProducts, offers: liveOffers, emi: () => live.emi } });
 }

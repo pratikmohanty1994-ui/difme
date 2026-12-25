@@ -167,7 +167,7 @@ async function openProof() {
         <p class="om-small om-muted mt-8 mb-0">{{ booking.detail }}</p>
         <hr />
         <div class="om-grid3"><div class="om-stat"><span class="k">Day</span><b>{{ dayText(booking.date) }}</b></div><div class="om-stat"><span class="k">{{ booking.nights ? "Stay" : "For" }}</span><b>{{ booking.nights ? nightsText(booking.nights) : peopleText(booking.people) }}</b></div><div class="om-stat"><span class="k">Name</span><b>{{ order.deliverTo.name }}</b></div></div>
-        <div class="om-kv mt-12"><span>Booking number</span><b class="om-mono">{{ order.storeOrderId ?? "On its way" }}</b></div>
+        <div class="om-kv mt-12"><span>Booking number</span><b :class="{ 'om-mono': order.storeOrderId }">{{ order.storeOrderId ?? "On its way" }}</b></div>
         <p v-if="booking.refund" class="om-hint mt-4 mb-0">{{ booking.refund }}.{{ exchange ? " A partner's booking can't be changed." : ` To change it, use ${storeName(order.product.store)}.` }}</p>
       </section>
       <section v-if="bill && order.storeOrderId" class="om-ticket mt-12" aria-label="Your receipt">

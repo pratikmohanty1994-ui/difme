@@ -4135,3 +4135,22 @@ The first five are auctions or quotes between programs, as ours is. The last two
 4. Areas where outside companies quote (bookings, rent, checks) keep their 1 to 5 seconds. Tasks keep their minute.
 
 **What it costs.** Each area holds 4,096 open auctions at a time, so it can start about 8,000 a second, a tenth of before.
+
+## ADR-050 — OfferMate asks for taps, not typing (owner 2026-12-25)
+
+The owner found the Android app looking like a school project: boxes out of line, web form fields, and a demo that made
+people type an address and a number. We looked at how leading money apps lay out their screens. Tested at the larger text many
+phones use, our tiles and buttons ran out of their cards.
+
+**Decision.**
+
+1. **Everything starts chosen.** The budget opens as finished limits (₹25,000 an order, ₹75,000 a month, 90 days), with the card
+   and address picked; one tap raises, lowers or changes each. Days, cities, people and spending caps are tapped, not typed.
+2. **The demo is filled in** for a made-up person, from the phone number to a bill. In the real app a second address starts from
+   the first, and a recharge from the phone number on it.
+3. **Consent is never pre-chosen.** Signing a budget, the card's passkey, sharing an ID and accepting the partner's notice still
+   take the person's own tap.
+4. **One look:** one typeface, white cards on soft grey, black pill actions, orange for accents, the money left on top.
+   Explanations sit behind a tap.
+5. **It holds at larger text.** No row may run out of its card at 125 % on a 360-pixel phone; the emulator walk also takes a
+   picture at 130 %.

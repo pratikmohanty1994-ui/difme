@@ -37,11 +37,11 @@ const text = (e: Event) => (e.target as HTMLInputElement).value;
 <template>
   <div>
     <p id="om-al-stores" class="om-label mt-12 mb-6" tabindex="-1">Only from these stores <span class="om-muted">(none chosen: any store)</span></p>
-    <div class="om-wrap" role="group" aria-label="Only from these stores">
+    <div class="om-shelf" role="group" aria-label="Only from these stores">
       <button v-for="s in catalog?.stores ?? []" :key="s.id" type="button" class="om-chip" :aria-pressed="!!rules.stores?.includes(s.id)" @click="flip('stores', s.id)">{{ s.name }}</button>
     </div>
     <p id="om-al-categories" class="om-label mt-12 mb-6" tabindex="-1">Only these kinds of product <span class="om-muted">(none chosen: any)</span></p>
-    <div class="om-wrap" role="group" aria-label="Only these kinds of product">
+    <div class="om-shelf" role="group" aria-label="Only these kinds of product">
       <button v-for="k in categories" :key="k" type="button" class="om-chip" :aria-pressed="!!rules.categories?.includes(k)" @click="flip('categories', k)">{{ k }}</button>
     </div>
     <div class="om-field mt-12">

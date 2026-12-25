@@ -22,7 +22,7 @@ import { accountProblem, amountProblem, billed, NO_WAIT } from "./bills";
 import { BOOKABLE, BOOKING_COUPONS, BOOKING_OFFERS, HEALTH_GOODS, PAYABLES, QUICK_GOODS } from "./demoBookings";
 import { LIMITS } from "./limits";
 import { STORES, storeName } from "./stores";
-import type { Auth, OfferMateApi } from "./api";
+import type { Auth, DemoPerson, OfferMateApi } from "./api";
 
 const r = (rupees: number) => rupees * 100;
 
@@ -159,7 +159,17 @@ const OTHER_PACKS: [RegExp, string][] = [
   [/\b(insurance|policy)\b/i, "Insurance"],
 ];
 
+/** Who the demo app is filled in for. Nothing here belongs to anyone. */
+export const SAMPLE_PERSON: DemoPerson = {
+  name: "Asha Verma", phone: "9876543210", code: "482913", upi: "asha@samplebank",
+  address: { label: "Home", line: "12, Example Street", city: "Mumbai", pincode: "400001" },
+  accounts: { mobile: "9876543210", dth: "1029384756", broadband: "BB-120417", electricity: "EL12345678", gas: "7004512", water: "W1050931" },
+  billMinor: r(1840),
+};
+
 export interface SampleOptions {
+  /** Fills the demo in for this person: a home address and a card from the first sign-in, and every form. */
+  me?: DemoPerson;
   now?: () => number;
   /** Start signed in as this person (tests). */
   signedIn?: Partial<Profile>;
@@ -231,6 +241,8 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       if (!code || !/^\d{6}$/.test(code)) throw new ApiError(422, "Enter the 6-digit code.");
       session = true;
       profile = { ...profile, phoneMasked: `+91 ${phone.slice(0, 2)}•••••${phone.slice(-3)}` };
+      if (opts.me && !addresses.length) addresses.push({ ...opts.me.address, name: opts.me.name, phone, id: id("a"), isDefault: true });
+      if (opts.me && !cards.length) cards.push({ ...CARD_POOL.find((c) => c.bank === "SBI Card")!, ref: id("card") });
     },
     signOut: async () => { session = false; },
   };
@@ -837,6 +849,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
   };
 
   const demo: NonNullable<OfferMateApi["demo"]> = {
+    me: opts.me,
     cards: () => CARD_POOL.filter((c) => !cards.some((x) => x.last4 === c.last4)),
     async addCard(last4) {
       need();

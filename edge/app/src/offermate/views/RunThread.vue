@@ -44,6 +44,9 @@ const toAdd = computed(() => {
   const p = partner.value;
   return p && !props.cards.some((c) => c.bank === p.offer.bank) && due(props.run.product!) - p.discountMinor < Math.min(Infinity, ...own.value.map((r) => r.payAtMostMinor)) ? { bank: p.offer.bank, payMinor: due(props.run.product!) - p.discountMinor, saveMinor: p.discountMinor } : null;
 });
+/** The one the agents recommend first. */
+const ranked = computed(() => [...own.value, ...(partner.value ? [partner.value] : [])].sort((x, y) => Number(y.id === props.run.recommended) - Number(x.id === props.run.recommended)));
+const act = (rt: Route) => (rt.kind === "own-card" ? `${props.run.product!.booking ? "Book" : props.run.product!.bill ? "Pay" : "Buy"} with it` : "Get offers");
 const bestMinor = computed(() => Math.min(...props.run.routes.map((r) => r.payAtMostMinor)));
 const storeMinor = computed(() => due(props.run.product!) + (props.run.product!.coupon?.offMinor ?? 0));
 const shown = computed(() => chosen.value ?? props.run.routes.find((r) => r.id === props.run.recommended));
@@ -108,32 +111,27 @@ const said = computed(() => {
 
       <template v-if="run.state === 'CHOOSE'">
         <div v-if="seconds !== null" class="om-count" role="status">
-          <span><b>{{ run.product.booking ? "Booking" : run.product.bill ? "Paying" : "Buying" }} with {{ pickedName }} in {{ seconds }}s</b><br /><span class="om-small">Inside your budget. Pick another way to change it.</span></span>
+          <span><b>{{ run.product.booking ? "Booking" : run.product.bill ? "Paying" : "Buying" }} with {{ pickedName }} in {{ seconds }}s</b><br /><span class="om-small">Inside your budget</span></span>
           <button type="button" class="om-btn small alt" :disabled="busy" @click="emit('stop')">Stop</button>
         </div>
         <div class="om-ways">
-          <div v-for="rt in own" :key="rt.id" class="om-way" :class="{ best: rt.id === run.recommended }">
-            <span class="ic"><CreditCard :size="17" /></span><b>Use my card</b>
-            <span class="t">{{ rt.card?.bank }} •• {{ rt.card?.last4 }}. Saves {{ rupees(rt.discountMinor) }}.</span>
-            <b class="p">{{ rupees(rt.payAtMostMinor) }}</b>
-            <button type="button" class="om-btn small" :disabled="busy" @click="emit('choose', rt.id)">{{ run.product.booking ? "Book" : run.product.bill ? "Pay" : "Buy" }} with it</button>
-          </div>
-          <div v-if="partner" class="om-way" :class="{ best: partner.id === run.recommended }">
-            <span class="ic"><Users :size="17" /></span><b>Buying partner's card</b>
-            <span class="t">Someone with the {{ bankCard(partner.offer.bank) }} {{ run.product.booking ? "books it in your name" : run.product.bill ? "pays it for you" : "buys it for you" }}. You pay at most:</span>
-            <b class="p">{{ rupees(partner.payAtMostMinor) }}</b>
-            <button type="button" class="om-btn small" :disabled="busy" @click="emit('choose', partner.id)">Get offers</button>
+          <div v-for="rt in ranked" :key="rt.id" class="om-way" :class="{ best: rt.id === run.recommended }">
+            <span class="ic"><CreditCard v-if="rt.kind === 'own-card'" :size="19" /><Users v-else :size="19" /></span>
+            <span class="u-min0"><b>{{ rt.kind === "own-card" ? "Use my card" : "Buying partner's card" }}</b>
+              <span v-if="rt.kind === 'own-card'" class="t">{{ rt.card?.bank }} •• {{ rt.card?.last4 }}, saves {{ rupees(rt.discountMinor) }}</span>
+              <span v-else class="t">{{ rt.offer.bank }}, you pay at most this</span></span>
+            <span class="side"><b class="p om-num">{{ rupees(rt.payAtMostMinor) }}</b><button v-if="rt.id !== run.recommended" type="button" class="om-btn small alt" :disabled="busy" @click="emit('choose', rt.id)">{{ act(rt) }}</button></span>
+            <button v-if="rt.id === run.recommended" type="button" class="om-btn" :disabled="busy" @click="emit('choose', rt.id)">{{ act(rt) }}</button>
           </div>
           <div v-if="toAdd" class="om-way">
-            <span class="ic"><Plus :size="17" /></span><b>I have this card</b>
-            <span class="t">Add your {{ bankCard(toAdd.bank) }} and save {{ rupees(toAdd.saveMinor) }}.</span>
-            <b class="p">{{ rupees(toAdd.payMinor) }}</b>
-            <button type="button" class="om-btn small alt" :disabled="busy" @click="emit('add-card', toAdd.bank)">Add card</button>
+            <span class="ic"><Plus :size="19" /></span>
+            <span class="u-min0"><b>I have this card</b><span class="t">{{ toAdd.bank }}, saves {{ rupees(toAdd.saveMinor) }}</span></span>
+            <span class="side"><b class="p om-num">{{ rupees(toAdd.payMinor) }}</b><button type="button" class="om-btn small alt" :disabled="busy" @click="emit('add-card', toAdd.bank)">Add card</button></span>
           </div>
           <div v-if="!run.product.bill" class="om-way">
-            <span class="ic"><BellRing :size="17" /></span><b>Watch the price</b>
-            <span class="t">Name your price. We buy it or tell you when it gets there.</span>
-            <button type="button" class="om-btn small alt end" :disabled="busy || !!run.product.url" @click="emit('watch', bestMinor)">Set my price</button>
+            <span class="ic"><BellRing :size="19" /></span>
+            <span class="u-min0"><b>Watch the price</b><span class="t">We buy at your price</span></span>
+            <span class="side"><button type="button" class="om-btn small alt" :disabled="busy || !!run.product.url" @click="emit('watch', bestMinor)">Set my price</button></span>
           </div>
         </div>
         <div v-if="!run.product.booking && !run.product.bill" class="om-row gap-8 mt-14 u-wrap">

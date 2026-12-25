@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import OfferMateApp from "../OfferMateApp.vue";
-import { AUCTION_MS, sampleApi as sample } from "../fake";
+import { AUCTION_MS, SAMPLE_PERSON, sampleApi as sample } from "../fake";
 import { checked } from "./contract";
 import { noDevice, simulatedDevice, type Device } from "../device";
 import { LIMITS } from "../limits";
@@ -65,7 +65,7 @@ async function ask(text: string) {
 
 async function setBudget(perOrder: string, perMonth: string, minSave = "100") {
   await click("Set your budget");
-  await click("Fill it in myself", sheet());
+  await click("Edit all limits", sheet());
   await type("#om-al-order", perOrder);
   await type("#om-al-month", perMonth);
   await type("#om-al-save", minSave);
@@ -90,9 +90,9 @@ describe("OfferMate", () => {
     await click("Continue with mobile number");
     await type("#om-phone", "98765abc43210");
     expect((body().querySelector("#om-phone") as HTMLInputElement).value).toBe("9876543210");
-    await click("Send code");
+    await click("Continue");
     await type("#om-code", "123456");
-    await click("Verify and continue");
+    await click("Continue");
     expect(body().textContent).toContain("Welcome to OfferMate");
     await type("#om-name", "Priya Sharma");
     await click("Get started");
@@ -100,6 +100,28 @@ describe("OfferMate", () => {
     await closeSheet();
     expect(body().textContent).toContain("Four AI agents work for you");
     expect(body().querySelector("nav.om-tabs [aria-current=page]")?.textContent).toContain("Agents");
+  });
+
+  it("goes from the first screen to a purchase without a word typed", async () => {
+    const api = await start(sampleApi({ me: SAMPLE_PERSON, choiceMs: 15_000 }));
+    for (const next of ["Continue with mobile number", "Continue", "Continue", "Get started"]) await click(next);
+    expect(sheet().textContent).toMatch(/₹25,000.*₹75,000.*SBI Card · Visa •• 7742.*Home, 12, Example Street, Mumbai/s);
+    await click("Confirm my budget", sheet());
+    await say("Use fingerprint");
+    await say("Approve with passkey");
+    await tab("Account");
+    await click("Add", body().querySelector('[aria-label="Addresses"]')!);
+    await click("Save address"); // a second address starts from the first
+    expect((await api.addresses()).map((a) => [a.label, a.city])).toEqual([["Home", "Mumbai"], ["Work", "Mumbai"]]);
+    await tab("Agents");
+    await click("Recharges");
+    expect((body().querySelector("#om-pay-account") as HTMLInputElement).value).toBe(SAMPLE_PERSON.phone);
+    await tab("Agents");
+    await click("Noise-cancelling headphones", body().querySelector(".om-composer")!);
+    await click("Get offers"); // the best of the four ways, already picked out
+    await wait(AUCTION_MS + 700);
+    await flushPromises();
+    expect(await api.orders()).toHaveLength(1);
   });
 
   it("approves a budget once; then the agent runs the auction and buys by itself", async () => {
@@ -169,7 +191,7 @@ describe("OfferMate", () => {
     let t = Date.now();
     const api = sampleApi({ now: () => t, signedIn: { name: "Priya Sharma" } });
     await start(api);
-    await click("Compare prices");
+    await click("Compare");
     expect(sheet().textContent).toContain("it never changes this order");
     const before = [...sheet().querySelectorAll("article b")].map((b) => b.textContent);
     await click("Buy it at Flipkart", sheet());
@@ -254,7 +276,7 @@ describe("OfferMate", () => {
   it("shows both sides, saving and earning, and every area on the first screen", async () => {
     await start(sampleApi({ signedIn: { name: "Priya" } }));
     const page = body().textContent!;
-    for (const t of ["Save on what you buy", "Earn on what others buy", "Medicines", "Flights", "Trains", "Hotels", "Movies", "Dining", "Cabs", "Recharges", "Bills", "Plan a whole trip"]) expect(page).toContain(t);
+    for (const t of ["Save on what you buy", "Earn on what others buy", "Medicines", "Flights", "Trains", "Hotels", "Movies", "Dining", "Cabs", "Recharges", "Bills", "Plan a trip"]) expect(page).toContain(t);
     await click("Earn on what others buy");
     expect(body().textContent).toContain("Earn from what people already pay for");
   });
@@ -307,6 +329,7 @@ describe("OfferMate", () => {
   it("takes a budget in plain words, shows each limit with what was said, and signs the limits", async () => {
     await start(sampleApi({ signedIn: { name: "Priya" } }));
     await click("Set your budget");
+    await click("Say it in your own words", sheet());
     const words = body().querySelector<HTMLTextAreaElement>("#om-al-words")!;
     words.value = "Spend up to twenty thousand an order, 60k a month. Only from Amazon, rated 4 or more, once a month";
     words.dispatchEvent(new Event("input"));
@@ -364,7 +387,7 @@ describe("OfferMate", () => {
     await start(api);
     await setBudget("70,000", "2,00,000");
     await say("Approve with passkey");
-    await click("Budget ₹70,000");
+    await click("Limits");
     await flushPromises();
     const own = () => body().querySelector("[data-test=own-mandate]")?.textContent ?? body().textContent!;
     expect(own()).toMatch(/Active.*₹2,00,000/s);
@@ -397,7 +420,7 @@ describe("OfferMate", () => {
   it("can't approve or sign in a browser without the app", async () => {
     await start(sampleApi({ signedIn: { name: "Priya" } }), noDevice());
     await click("Set your budget");
-    await click("Fill it in myself", sheet());
+    await click("Edit all limits", sheet());
     expect(sheet().textContent).toContain("Set your budget in the OfferMate app on your phone");
     expect(button("Confirm my budget", sheet()).disabled).toBe(true);
   });

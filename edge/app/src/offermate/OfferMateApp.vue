@@ -280,7 +280,7 @@ const TABS: { id: Tab; label: string; icon: unknown }[] = [
 <template>
   <div class="om-app">
     <div v-if="phase === 'loading'" class="om-splash" aria-busy="true" aria-label="Opening OfferMate"><span class="om-logo"><Sparkles :size="34" /></span></div>
-    <Welcome v-else-if="phase === 'welcome'" :auth="api.auth" @signed-in="enter" />
+    <Welcome v-else-if="phase === 'welcome'" :auth="api.auth" :me="api.demo?.me" @signed-in="enter" />
     <Onboard v-else-if="phase === 'onboard'" @done="onboarded" />
     <template v-else>
       <OrderDetail v-if="page?.kind === 'order'" :id="page.id" :key="page.id" @back="back" />

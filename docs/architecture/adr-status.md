@@ -70,6 +70,7 @@ ADR-002's three regions (`regions-verify` run 51511396539 passed. With one of th
 | 047 | Decided and built 2026-12-25: bookings, trip plans, recharges and bills, health goods, partner areas held by the exchange's own rules, reports. Tested in the service, the exchange rules, the agent's browser and the app. Open: agreements with sites and ONDC membership (outside the code); a cluster check of bookings and bills | `ConciergeTest`, `CustomRulesTest`, `concierge.test.ts` |
 | 048 | Decided and built 2026-12-25: speech turned into words on the phone (whisper.cpp, feature `voice`), a fixed list of steps that never approves, what was heard shown first. Tested on synthetic speech and in the app's tests. Open: real voices, noise and slow phones; speaking back; iPhone |
 | 049 | Decided and built 2026-12-25: partners get 500 ms to bid instead of 50, in line with exchange price auctions, ad auctions and quote networks; operators may set 100 to 1,000 ms. Unit tests pass. Open: a cluster run with the new window |
+| 050 | Decided and built 2026-12-25: OfferMate's screens redone so that everything starts chosen and the demo needs no typing; one typeface and one set of controls; checked at larger text. Open: real phones and real users |
 
 Done 2026-12-05: ADR-018 SBE codecs on the matching path; ADR-020 back-office Exchange screens (REST lookups plus a live
 WebSocket blotter, `OpsStream`) — audit was already in the compliance remote (`AuditExplorer`).

@@ -32,7 +32,7 @@ onMounted(() => {
 onBeforeUnmount(() => clearInterval(timer));
 
 const sending = ref(false);
-const upi = ref("");
+const upi = ref(app.api.demo?.me?.upi ?? "");
 const amount = ref("");
 const minor = computed(() => parseRupees(amount.value));
 const fits = computed(() => !!cashback.value && minor.value !== null && minor.value >= cashback.value.minWithdrawMinor && minor.value <= cashback.value.balanceMinor);

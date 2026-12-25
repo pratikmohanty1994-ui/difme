@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // A delivery address. Field rules match the service's; the service's answer is what counts.
-import { reactive } from "vue";
+import { onMounted, reactive } from "vue";
 import { useAction, useApp } from "../context";
 import type { Address, AddressIn } from "../model";
 
@@ -8,6 +8,15 @@ const emit = defineEmits<{ saved: [a: Address]; cancel: [] }>();
 const app = useApp();
 const { busy, error, run } = useAction();
 const a = reactive<AddressIn>({ label: "Home", name: app.profile.value?.name ?? "", line: "", city: "", pincode: "", phone: "" });
+// the number and the town are most often the same as last time
+onMounted(async () => {
+  const last = (await app.api.addresses().catch(() => [])).at(-1), me = app.api.demo?.me;
+  if (last) a.label = last.label === "Home" ? "Work" : "Home";
+  a.phone ||= last?.phone ?? me?.phone ?? "";
+  a.city ||= last?.city ?? me?.address.city ?? "";
+  a.pincode ||= last?.pincode ?? me?.address.pincode ?? "";
+  if (me) a.line ||= last ? "4th floor, 8 Sample Park" : me.address.line;
+});
 
 async function save() {
   const saved = await run(() => app.api.addAddress({ ...a, phone: a.phone.replace(/\D/g, "").slice(-10) }));
@@ -27,7 +36,7 @@ async function save() {
       <div class="om-field"><label for="om-apin">PIN code</label><input id="om-apin" v-model="a.pincode" class="om-input om-num" inputmode="numeric" autocomplete="postal-code" maxlength="6" /></div>
     </div>
     <div class="om-field"><label for="om-aphone">Mobile for the courier</label><input id="om-aphone" v-model="a.phone" class="om-input om-num" inputmode="tel" autocomplete="tel-national" maxlength="14" /></div>
-    <p class="om-hint mt-n4 mb-14">Only the cardholder placing your order sees this address, and only while they place it.</p>
+    <p class="om-hint mt-n4 mb-14">Only whoever places your order sees this, and only while they place it.</p>
     <p v-if="error" class="om-error" role="alert">{{ error }}</p>
     <div class="om-grid2">
       <button class="om-btn alt" type="button" @click="emit('cancel')">Cancel</button>

@@ -89,7 +89,7 @@ const STATUS: Record<Mandate["status"], [string, string]> = {
 <template>
   <main class="om-page">
     <header class="om-top">
-      <div><div class="hello">Your card's offers, working for others</div><h1 class="name m-0">Earn</h1></div>
+      <div><h1 class="name m-0">Earn</h1></div>
       <span v-if="partner?.kyc.verified" class="om-pill good"><BadgeCheck :size="14" />Verified</span>
     </header>
     <p v-if="error" class="om-error" role="alert">{{ error }}</p>
@@ -100,11 +100,11 @@ const STATUS: Record<Mandate["status"], [string, string]> = {
       <div class="om-hero mb-16">
         <div class="label">Buying Partner AI</div>
         <div class="big u-f28 mt-6">Your card has offers you never use. Earn from them.</div>
-        <p class="u-dim om-small mt-8 mb-0">Someone without your bank's card wants its discount. Your agent pays with your card, they save, and you get your money back plus a share of the discount.</p>
+        <p class="u-dim om-small mt-8 mb-0">Your agent pays for someone with your card. You get it all back, plus a share of the discount.</p>
       </div>
       <section class="om-card mb-12" aria-label="What you can earn from">
         <h2 class="om-h3 mb-12">Earn from what people already pay for</h2>
-        <div class="om-tiles"><span v-for="a in AREAS" :key="a.id" class="om-tile"><span class="om-mark lg book"><component :is="a.icon" :size="22" /></span>{{ a.name }}</span></div>
+        <div class="om-tiles"><span v-for="a in AREAS" :key="a.id" class="om-tile"><span class="om-mark lg shop1"><component :is="a.icon" :size="22" /></span>{{ a.name }}</span></div>
         <p class="om-hint mt-14 mb-0">You choose the areas, the most you'd spend and the least you'd earn. Train tickets are left out: railway rules don't allow it.</p>
       </section>
       <div class="om-card">

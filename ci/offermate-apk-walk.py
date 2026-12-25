@@ -96,24 +96,35 @@ sh("am", "start", "-W", "-n", f"{PKG}/.MainActivity")
 find("Continue with mobile", 120)
 snap("welcome")
 tap("Continue with mobile")
-write("9876543210")
+find("9876543210")                       # every field is filled in: nothing is typed on the way in
 snap("phone")
-tap("Send code")
-write("123456")
-tap("Verify and continue")
-write("Asha Rao")
+tap("Continue", cls="Button")
+find("482913")
+tap("Continue", cls="Button")
+find("Asha Verma")
 tap("Get started")
 find("Your budget")
 snap("budget")
 
 back()                                   # Back closes the sheet, not the app
-find("Your AI agents")
+find("ready to shop")
 snap("agents")
 tap("Speak to OfferMate")                # before any other native call: the app's first answer must arrive by itself
 find("Download 57 MB")
 snap("voice")
 back()
-find("Your AI agents")
+find("ready to shop")
+tap("Set your budget")
+tap("Confirm my budget")
+tap("Use fingerprint")
+tap("Approve with passkey")
+find("Left to spend")
+snap("budget-on")
+sh("settings", "put", "system", "font_scale", "1.3")    # the larger text many people use: for looking at
+time.sleep(4)
+snap("larger-text")
+sh("settings", "put", "system", "font_scale", "1.0")
+time.sleep(4)
 tap("Stores")
 snap("stores")
 tap("Check again")                       # the app's native side reads the banks' pages; whether they answer is not ours
@@ -158,10 +169,10 @@ else:
     print("::warning::no product was read at the store: see the screenshots")
     touch(.07, .084, 3)                  # our Close
 for _ in range(4):
-    if says("Your AI agents"):
+    if says("Left to spend"):
         break
     back()
-find("Your AI agents")
+find("Left to spend")
 
 # a link shared from another app
 sh("am start -W -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "
@@ -182,7 +193,7 @@ snap("back-again")
 sh("am", "force-stop", PKG)
 sh("am", "start", "-W", "-n", f"{PKG}/.MainActivity")
 for _ in range(60):
-    if says("Your AI agents") or says("Continue with mobile"):
+    if says("Left to spend") or says("Continue with mobile"):
         break
     crashed()
     time.sleep(1)

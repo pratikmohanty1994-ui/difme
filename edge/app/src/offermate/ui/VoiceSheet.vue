@@ -127,7 +127,7 @@ function go(c: Command) {
         <p v-if="command" class="om-voice-does" aria-live="polite">{{ saying(command) }}</p>
         <p v-else class="om-small om-muted">I didn't get that. Change the words, or try again.</p>
         <button v-if="command?.do === 'ask'" class="om-btn" type="button" @click="go(command)"><Search :size="18" />Find it</button>
-        <button v-else-if="command && !['help', 'yours'].includes(command.do)" class="om-btn alt" type="button" @click="go(command)">Go</button>
+        <button v-else-if="command && !['help', 'yours'].includes(command.do)" class="om-btn" type="button" @click="go(command)">Go</button>
       </template>
       <ul v-if="step !== 'heard' || command?.do === 'help'" class="om-voice-say" aria-label="Things you can say"><li v-for="s in SAY" :key="s">“{{ s }}”</li></ul>
       <p class="om-hint">Approving, paying and codes always need your finger. <button class="om-link" type="button" @click="settings = true">Language and download</button></p>

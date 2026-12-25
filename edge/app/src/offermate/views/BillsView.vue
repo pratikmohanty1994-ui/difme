@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // Bills: the accounts the shopper added, this month's bill of each, and the one monthly limit per account that they agree to
 // in their bank's app. Inside it their agents pay every month without asking again; above it the bill is left to them.
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ChevronLeft, Droplets, Plus, ReceiptText, Trash2, Wifi, Zap } from "@lucide/vue";
 import { useAction, useApp } from "../context";
 import { LIMITS } from "../limits";
@@ -35,6 +35,9 @@ onBeforeUnmount(() => {
 });
 
 const biller = computed(() => data.value?.billers.find((b) => b.id === billerId.value));
+/** The demo's own account at the biller picked. */
+const usual = () => { const me = app.api.demo?.me, b = biller.value; return (me && b && me.accounts[b.category as keyof typeof me.accounts]) || ""; };
+watch(billerId, () => { account.value = usual(); });
 const minor = computed(() => parseRupees(limit.value));
 const fits = computed(() => minor.value !== null && minor.value >= LIMITS.bill.min && minor.value <= LIMITS.bill.max);
 const ICONS: Record<string, unknown> = { electricity: Zap, water: Droplets, broadband: Wifi };
@@ -43,7 +46,7 @@ const PILL = { DUE: ["Due", "warn"], WAITING: ["Confirm in your bank's app", "wa
 
 function startAdding() {
   billerId.value = data.value?.billers[0]?.id ?? "";
-  account.value = "";
+  account.value = usual();
   adding.value = true;
 }
 async function add() {
@@ -93,7 +96,7 @@ async function remove() {
       <div v-if="data.bills.length" class="om-stack">
         <article v-for="b in data.bills" :key="b.id" class="om-card" :aria-label="b.billerName">
           <div class="om-row">
-            <span class="om-mark"><component :is="ICONS[b.category] ?? ReceiptText" :size="18" /></span>
+            <span class="om-mark bill1"><component :is="ICONS[b.category] ?? ReceiptText" :size="18" /></span>
             <div class="u-grow u-min0"><b>{{ b.billerName }}</b><br /><span class="om-small om-muted">{{ b.account }}</span></div>
             <button class="om-icon-btn" type="button" :aria-label="`Remove ${b.billerName} ${b.account}`" @click="removing = b"><Trash2 :size="16" /></button>
           </div>
