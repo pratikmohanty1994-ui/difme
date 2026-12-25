@@ -1,0 +1,131 @@
+[
+[
+"k0",
+"kabir",
+0.75,
+"Five thousand off! But only on a card I don't have!",
+[
+7
+]
+],
+[
+"h0",
+"n",
+0.55,
+"Good evening. I hear there's a discount.",
+[
+7,
+11
+]
+],
+[
+"k1",
+"kabir",
+0.65,
+"Who are you?",
+[
+7
+]
+],
+[
+"h1",
+"n",
+0.6,
+"OfferMate. Your personal superagent.",
+[
+7,
+11,
+23
+]
+],
+[
+"h2",
+"n",
+0.6,
+"Go-ah. An excellent choice.",
+[
+7,
+11
+]
+],
+[
+"h3",
+"n",
+0.6,
+"But first, the coupons. Expired. Expired. Ah, vintage. And this one... works.",
+[
+7,
+11
+]
+],
+[
+"h4",
+"n",
+0.6,
+"Four ways, to pay less. Your card. A partner's card. Another card of yours. Or... we wait. I am very patient.",
+[
+7,
+11,
+23
+]
+],
+[
+"h5",
+"n",
+0.65,
+"Dinner? Booked. Cab? Outside. Groceries? On the way. Bills? Paid. All before your coffee gets cold.",
+[
+7,
+11,
+23
+]
+],
+[
+"h6",
+"n",
+0.6,
+"You, of course, remain the boss. You set the limits. You approve, with your fingerprint. The card network checks my every move. And your card number? Even I can't see it.",
+[
+7
+]
+],
+[
+"h7",
+"n",
+0.6,
+"And that card you never use? I'll find it a job.",
+[
+7
+]
+],
+[
+"h8",
+"n",
+0.65,
+"OfferMate. You save. You earn. I do the running.",
+[
+7,
+11,
+23
+]
+],
+[
+"a1",
+"asha",
+0.65,
+"Can it do the dishes?",
+[
+7
+]
+],
+[
+"h9",
+"n",
+0.55,
+"Even I have limits.",
+[
+7,
+11
+]
+]
+]

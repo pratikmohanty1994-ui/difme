@@ -1,0 +1,3 @@
+import {createServer} from 'http';import {readFile} from 'fs/promises';import {extname,normalize,join} from 'path';
+const T={'.html':'text/html','.js':'text/javascript','.css':'text/css','.json':'application/json','.png':'image/png','.woff2':'font/woff2'},D=new URL('.',import.meta.url).pathname;
+createServer(async(q,r)=>{const p=normalize(decodeURIComponent(q.url.split('?')[0]));try{const f=p.startsWith('/@fs/home/user/difme/edge/app/node_modules/@fontsource')?p.slice(4):join(D,p);r.writeHead(200,{'content-type':T[extname(f)]??'application/octet-stream'});r.end(await readFile(f))}catch{r.writeHead(404);r.end()}}).listen(5211,'127.0.0.1');

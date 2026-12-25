@@ -14,6 +14,11 @@ one of them talks to it. In order: `say.py` (voices, from `lines.json`), `cues.p
 from the app's own speech engine), `srv.mjs` with `render.cjs` (`scene.js`, drawn with three.js), then `mux.sh`, which adds `sound.py` and
 the recorded film. Beside them it needs three.js, the reference voices and `fonts.css`.
 
+`docs/film/journey/` makes the current film: 57 seconds, one superagent in a dinner jacket who takes two customers through every use.
+It replaces the long one, whose narrator said "offer-mote". In order: `say.py` (voices, from `lines.json`), `pick.py` (measures the vowel
+in the name, so that "mate" stays "mate"; the choice goes in `pick.json`), `cues.py` (times), `cap.cjs` (the real app's screens),
+`srv.mjs` with `render.cjs` (`journey.js`, on the characters of `lib.js`), then `mux.sh` (`score.py`, an original score).
+
 Voice (ADR-048) is in the Android build. Still to measure on real phones: how well it hears real voices and noise, and how long an
 older phone takes. The engine is built for every 64-bit phone, without the faster instructions newer ones have.
 
