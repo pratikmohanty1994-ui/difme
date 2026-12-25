@@ -24,8 +24,8 @@ import java.util.function.Consumer;
 /**
  * The KYC route's side effects (ADR-035):
  * <ul>
- *   <li>CKYCR — <b>simulated</b>: the registry's API is not public, so a lookup answers deterministically from the
- *       customer digest (about two in three are "found").</li>
+ *   <li>PAN, mobile number and central KYC registry: {@link OutsideChecks} (<b>simulated</b>), asked with what
+ *       {@link IdentityFile} keeps in the core.</li>
  *   <li>The account in Fineract: client and savings account with external id {@code kyc-<application>}, approved and
  *       active; a freeze is Fineract's savings-account {@code block} command, a release {@code unblock}.</li>
  *   <li>The BankAccountVC: the deferred offer in vc-mandate-svc marked ready with the account's claims.</li>
@@ -41,6 +41,7 @@ public final class KycActivitiesImpl implements KycActivities {
     private static final org.jboss.logging.Logger LOG = org.jboss.logging.Logger.getLogger(KycActivitiesImpl.class);
 
     private final FineractBook.Api fineract;
+    private final IdentityFile identities;
     private final String vcUrl;
     private final String productName;
     private final Consumer<Map<String, Object>> publish;
@@ -61,9 +62,109 @@ public final class KycActivitiesImpl implements KycActivities {
 
     public KycActivitiesImpl(FineractBook.Api fineract, String vcUrl, String productName, Consumer<Map<String, Object>> publish) {
         this.fineract = fineract;
+        this.identities = new IdentityFile(fineract);
         this.vcUrl = vcUrl;
         this.productName = productName;
         this.publish = publish;
+    }
+
+    private OutsideChecks outside;
+
+    /** The outside parties to ask; without them every check fails, and none is taken as passed. */
+    public KycActivitiesImpl asking(OutsideChecks o) {
+        this.outside = o;
+        return this;
+    }
+
+    private interface Asked<T> { T of(OutsideChecks o) throws IOException, InterruptedException; }
+
+    private <T> T ask(String what, Asked<T> q) {
+        if (outside == null) throw new IllegalStateException(what + ": no outside party is configured");
+        try {
+            return q.of(outside);
+        } catch (IOException e) {
+            throw new IllegalStateException(what + ": " + e.getMessage(), e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Override
+    public NumberProof numberProof(String applicationId, String text) {
+        OutsideChecks.Proof p = ask("number", o -> o.proof(identities.read(applicationId).mobile(), text));
+        return new NumberProof(p.state(), p.sim(), p.simChangedAt());
+    }
+
+    @Override
+    public String numberSim(String applicationId) {
+        return ask("number", o -> o.sim(identities.read(applicationId).mobile()));
+    }
+
+    @Override
+    public PanCheck panCheck(KycApplication app) {
+        OutsideChecks.Pan p = ask("PAN", o -> o.pan(identities.read(app.applicationId()), app.verifiedName()));
+        if (!java.util.Set.of("ACTIVE", "INACTIVE", "NOT_FOUND").contains(p.status())) throw new IllegalStateException("PAN: an unknown answer");
+        return new PanCheck(p.status(), p.nameMatches(), p.dateOfBirthMatches());
+    }
+
+    /** What an entry says differently from what the customer showed. */
+    static java.util.List<String> differs(OutsideChecks.Entry e, String name, String dateOfBirth) {
+        java.util.List<String> d = new java.util.ArrayList<>();
+        if (!KycPolicy.namesMatch(name, e.name())) d.add("name");
+        if (!dateOfBirth.equals(e.dateOfBirth())) d.add("date of birth");
+        return d;
+    }
+
+    @Override
+    public Registry registryLookup(KycApplication app) {
+        return ask("KYC registry", o -> {
+            IdentityFile.Identity who = identities.read(app.applicationId());
+            OutsideChecks.Entry e = o.find(who, app.verifiedName(), "kyc-" + app.applicationId());
+            return e == null ? new Registry(false, false, java.util.List.of()) : new Registry(true, "OTP".equals(e.basis()), differs(e, app.verifiedName(), who.dateOfBirth()));
+        });
+    }
+
+    @Override
+    public void registryFile(KycApplication app, boolean fullKyc) {
+        ask("KYC registry", o -> o.file(identities.read(app.applicationId()), app.verifiedName(), "kyc-" + app.applicationId(), fullKyc));
+    }
+
+    @Override
+    public int registryUpdates() {
+        return ask("KYC registry", o -> {
+            int n = 0;
+            for (OutsideChecks.Update u : o.updates()) {
+                if (!u.customer().startsWith("kyc-")) continue;
+                String id = u.customer().substring(4);
+                JsonNode client = find("clients/external-id/" + u.customer());
+                java.util.List<String> d;
+                if (client == null) d = java.util.List.of();   // no customer of this core any more
+                else {
+                    // the core holds the name the customer applied under, which matched the verified one
+                    d = differs(o.download(u.reference(), u.customer()), client.path("lastname").asText(), identities.read(id).dateOfBirth());
+                    Map<String, Object> e = new java.util.LinkedHashMap<>();
+                    e.put("application_id", id);
+                    e.put("step", "ckycr_update");
+                    e.put("outcome", d.isEmpty() ? "completed" : "requested");   // requested: a person compares the two
+                    if (!d.isEmpty()) e.put("reason", "another institution changed the registry's " + String.join(" and ", d));
+                    e.put("ckycr", "found");
+                    e.put("at", java.time.Instant.now().toString());
+                    publish.accept(e);
+                }
+                o.seen(u);   // last: told again the next day if the event was not published
+                n++;
+            }
+            return n;
+        });
+    }
+
+    @Override
+    public void forgetIdentity(String applicationId) {
+        ask("identity file", o -> {
+            identities.erase(applicationId);
+            return null;
+        });
     }
 
     @Override
@@ -130,8 +231,10 @@ public final class KycActivitiesImpl implements KycActivities {
             if (a != null) return a.path("id").asText();
             JsonNode client = find("clients/external-id/" + ext);
             long clientId;
-            if (client != null) clientId = client.path("id").asLong();
-            else {
+            if (client != null) {
+                clientId = client.path("id").asLong();   // made with the applicant's identity file, pending until now
+                if (!client.path("active").asBoolean()) fineract.call("POST", "clients/" + clientId + "?command=activate", dated().put("activationDate", today()));
+            } else {
                 ObjectNode c = dated().put("officeId", 1).put("legalFormId", 1).put("externalId", ext).put("active", true)
                         .put("activationDate", today()).put("submittedOnDate", today()).put("firstname", "DIFME")
                         .put("lastname", app.holderName() == null || app.holderName().isBlank() ? "Customer" : app.holderName());

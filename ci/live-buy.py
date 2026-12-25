@@ -31,7 +31,8 @@ def main():
                 break
             except OSError:
                 time.sleep(0.2)
-        live_buy()
+        bought = live_buy()
+        aggregator(*bought)
         clob()
         fail_path()
     finally:
@@ -47,9 +48,9 @@ def live_buy():
     before the standing bids are in); a failure at or after execute is reported at once. Exit 1 when it fails."""
     for attempt in (1, 2):
         try:
-            run(attempt)
+            bought = run(attempt)
             print("  live buy: ok" + (" (on the retry)" if attempt == 2 else ""))
-            return True
+            return bought
         except BeforeExecute as ex:
             print(f"  live buy attempt {attempt}: {ex}")
             if attempt == 2:
@@ -125,6 +126,7 @@ def run(attempt):
         if not p:
             raise RuntimeError(f"not paid out: {order_row(aid).get('cardHold')}")
         step(f"dispute window closed: of the {p['capturedMinor']} captured, paid principal {p['principalMinor']} to the partner and fee {p['feeMinor']}")
+        return m["mandateId"], aid
     except (BeforeExecute, RuntimeError):
         raise
     except (KeyError, TypeError, ValueError) as ex:
@@ -137,6 +139,68 @@ def run(attempt):
                 call("POST", f"/fr01-buy/mandates/{m['mandateId']}/status", {"status": "REVOKED"})
             except Exception:  # noqa: BLE001 - best effort; the check's verdict is above
                 pass
+
+
+def aggregator(mandate, auction):
+    """ADR-042: the purchase's money went through the escrow at the (simulated) payment aggregator: the partner's deposit
+    and the buyer's money in, principal and fee out, all in its settlement report. Then the report says another amount for
+    one of them: the exchange must notice, and be satisfied once the report is right again. Exit 1 when it fails."""
+    if subprocess.run(["kubectl", "-n", "rails", "get", "deploy", "pa-sim"], capture_output=True).returncode != 0:
+        return
+    sim, metrics = "http://127.0.0.1:18497", "http://127.0.0.1:18498/q/metrics"
+    procs = [subprocess.Popen(["kubectl", "-n", ns, "port-forward", what, ports], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+             for ns, what, ports in (("rails", "svc/pa-sim", "18497:8080"), ("core-platform", "deploy/exchange-svc", "18498:8089"))]
+
+    def sim_call(method, path, body=None):
+        q = urllib.request.Request(sim + path, method=method, data=None if body is None else json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(q, timeout=10) as r:
+            return json.load(r)
+
+    def until(what, seen, seconds):
+        end, last = time.time() + seconds, None
+        while time.time() < end:
+            try:
+                last = seen()
+                if last[0]:
+                    return last[1]
+            except OSError as ex:   # the port-forward is not up yet
+                last = ex
+            time.sleep(3)
+        raise RuntimeError(f"{what}: {last}")
+
+    def mismatches(want):
+        with urllib.request.urlopen(metrics, timeout=10) as r:
+            n = [float(x.split()[-1]) for x in r.read().decode().splitlines() if x.startswith("difme_exchange_aggregator_mismatches")]
+        return n and want(n[0]), n and n[0]
+
+    want = {f"hold-deposit-{mandate}", f"hold-auction-{auction}", f"rel-auction-{auction}-principal", f"rel-auction-{auction}-fee"}
+
+    def report():
+        lines = {}
+        for back in (86400, 0):   # the purchase may straddle midnight UTC
+            r = sim_call("GET", "/v1/settlement-reports/" + time.strftime("%Y-%m-%d", time.gmtime(time.time() - back)))
+            lines |= {e["id"]: e for e in r["entries"]}
+        return want <= set(lines), lines
+
+    one = f"rel-auction-{auction}-fee"
+    try:
+        lines = until("not in the settlement report", report, 60)
+        if lines[one]["amount_minor"] + lines[f"rel-auction-{auction}-principal"]["amount_minor"] != lines[f"hold-auction-{auction}"]["amount_minor"]:
+            raise RuntimeError(f"paid out is not what was collected: {[lines[i] for i in sorted(want)]}")
+        before = until("no comparison", lambda: mismatches(lambda n: True), 30)
+        sim_call("PUT", f"/test/v1/reported/{one}", {"amount_minor": lines[one]["amount_minor"] + 1})
+        until("a wrong amount in the report went unnoticed", lambda: mismatches(lambda n: n > before), 150)
+        sim_call("PUT", f"/test/v1/reported/{one}", {})
+        until("the corrected report still counts as a mismatch", lambda: mismatches(lambda n: n <= before), 150)
+        if before:
+            raise RuntimeError(f"{before:.0f} movements differ from the aggregator's report (exchange-svc's log names them)")
+        print("  aggregator: ok (deposit and purchase in its settlement report; a wrong amount noticed, then settled)")
+    except Exception as ex:  # noqa: BLE001
+        print(f"  aggregator: FAILED - {ex}")
+        sys.exit(1)
+    finally:
+        for p in procs:
+            p.terminate()
 
 
 def clob():

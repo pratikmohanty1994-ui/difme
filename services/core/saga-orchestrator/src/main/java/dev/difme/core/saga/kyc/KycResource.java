@@ -34,7 +34,11 @@ public class KycResource {
     @Inject dev.difme.core.saga.WorkerSetup temporal;
 
     public record Start(String applicationId, String customerRef, String path, Boolean vcipOffered, String accountName, String offerId, String holderName,
-                        String verifiedName, String loginSubject, String openMandateId, String closedMandate, Boolean otpDeclaration) {}
+                        String verifiedName, String loginSubject, String openMandateId, String closedMandate, Boolean otpDeclaration,
+                        String pan, String dateOfBirth, String mobile) {
+        @Override
+        public String toString() { return "Start[" + applicationId + "]"; }   // never the PAN, the birthday or the number
+    }
 
     public record Vcip(boolean approved, String note, String identityObtainedOn) {}
 
@@ -43,7 +47,7 @@ public class KycResource {
     public record Address(String method) {}
 
     /** One application as the officer's list shows it; {@code waitingFor}: vcip, review, address, or empty. */
-    public record Item(String applicationId, String path, String status, String holderName, String startedAt, boolean esigned, String waitingFor) {}
+    public record Item(String applicationId, String path, String status, String holderName, String startedAt, boolean esigned, String waitingFor, String reason) {}
 
     /** {@code more}: there are open applications beyond the newest {@link #LIST}; they open by their id. */
     public record Items(java.util.List<Item> items, boolean more) {}
@@ -87,6 +91,12 @@ public class KycResource {
                 throw new WebApplicationException(n[0] + ": required, up to 80 characters, no digits", 400);
         if (s.loginSubject() != null && !s.loginSubject().matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"))
             throw new WebApplicationException("loginSubject: the applicant's sign-in id (a UUID)", 400);
+        IdentityFile.Identity who;
+        try {
+            who = IdentityFile.checked(s.pan(), s.dateOfBirth(), s.mobile());
+        } catch (IllegalArgumentException e) {
+            throw new WebApplicationException(e.getMessage(), 400);
+        }
         // an agent's opening (ADR-035 §1): both or neither; the content is checked by vc-mandate-svc in the workflow
         if ((s.openMandateId() == null) != (s.closedMandate() == null)) throw new WebApplicationException("openMandateId and closedMandate go together", 400);
         if (s.openMandateId() != null && (!s.openMandateId().matches("[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
@@ -94,6 +104,11 @@ public class KycResource {
             throw new WebApplicationException("openMandateId: a UUIDv7; closedMandate: a compact JWS", 400);
         KycApplication app = new KycApplication(s.applicationId(), s.customerRef(), s.path(), Boolean.TRUE.equals(s.vcipOffered()),
                 s.accountName(), s.offerId(), s.holderName(), s.verifiedName(), s.loginSubject(), s.openMandateId(), s.closedMandate(), null, s.otpDeclaration());
+        try {
+            if (!temporal.identities().keep(s.applicationId(), s.holderName(), who)) throw new WebApplicationException("this application was made with other details", 409);
+        } catch (IllegalStateException e) {
+            throw new WebApplicationException("the core did not keep the application; try again", 503);
+        }
         KycOnboardingWorkflow wf = client().newWorkflowStub(KycOnboardingWorkflow.class, WorkflowOptions.newBuilder()
                 .setTaskQueue(KycOnboardingWorkflow.TASK_QUEUE).setWorkflowId("kyc-" + s.applicationId()).build());
         try {
@@ -133,7 +148,7 @@ public class KycResource {
                     KycOnboardingWorkflow.State s = wf.state();
                     String waits = waitingFor(s);
                     if (!waits.isEmpty()) out.add(new Item(wid.substring("kyc-".length()), s.path(), s.status(), wf.application().holderName(),
-                            x.getStartTime().toString(), s.esigned(), waits));
+                            x.getStartTime().toString(), s.esigned(), waits, s.reason()));
                 } catch (WorkflowServiceException e) {
                     // ended, or not answering now: it is left out, and opens by its id
                 }
@@ -174,7 +189,7 @@ public class KycResource {
         return signal(id, w -> w.vcip(new KycOnboardingWorkflow.Vcip(officer, v.approved(), note, v.identityObtainedOn())));
     }
 
-    /** A fraud analyst's decision on an opening the screen alerted on. */
+    /** An officer's decision on an opening that waits for one: a fraud alert, another name at the PAN authority, or a registry entry that differs. */
     @POST
     @Path("/{id}/review")
     @Consumes(MediaType.APPLICATION_JSON)

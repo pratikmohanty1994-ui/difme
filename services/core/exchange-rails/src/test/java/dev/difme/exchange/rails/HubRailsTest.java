@@ -165,11 +165,53 @@ class HubRailsTest {
         FakeHub hub2 = new FakeHub();
         after.useHub(hub2, Map.of(), m -> {});
         after.cbsMirror().journalTo((m, st) -> journal.put(m.id(), st));
-        after.cbsMirror().resume(List.of(new dev.difme.exchange.rails.hub.HubMirror.Move("rel-auction-9-principal", "escrow", "partner-1", 500, "x")));
+        after.cbsMirror().resume(List.of(new dev.difme.exchange.rails.hub.HubMirror.Move("rel-auction-9-principal", "auction-9", "escrow", "partner-1", 500, "x")));
         assertTrue(after.cbsMirror().drain(5_000));
         assertEquals(List.of("transfer rel-auction-9-principal escrow>partner-1 500"), hub2.calls);
         assertEquals("BOOKED", journal.get("rel-auction-9-principal"));
         after.cbsMirror().close();
+    }
+
+    /** A bank whose customer's task ends slashed: what it put up for the fee comes back, and the bond reaches its account. */
+    @Test
+    void aPartyWithASettlementAccountPaysFromItAndIsPaidOnIt() {
+        SimRails rails = new SimRails();
+        FakeHub hub = new FakeHub();
+        String bank = "spiffe://difme.local/ns/rails/sa/rails-worker", provider = "spiffe://agents.difme.local/ns/web/sa/Shop_Bot";
+        rails.useHub(hub, Map.of(), Map.of(bank, "bank-tasks-settlement"), m -> {});
+        rails.escrow.hold("task-1-fee", bank, 900);
+        rails.escrow.hold("task-1-bond", provider, 100);
+        rails.escrow.refund("task-1-fee");
+        rails.escrow.release("task-1-bond", "slash", bank, 100);
+        rails.escrow.hold("task-2-fee", bank, 900);
+        rails.escrow.release("task-2-fee", "metered", provider, 600);
+        assertTrue(rails.cbsMirror().drain(5_000));
+        assertTrue(rails.settled("rel-task-1-bond-slash"));
+        String agent = hub.calls.getLast().replaceAll(".*>(\\S+) 600", "$1");
+        assertTrue(agent.matches("agent-shop-bot-[0-9a-f]{16}"), agent);
+        assertEquals(List.of("transfer hold-task-1-fee bank-tasks-settlement>escrow 900", "deposit hold-task-1-bond escrow 100",
+                "transfer ref-task-1-fee-all escrow>bank-tasks-settlement 900", "transfer rel-task-1-bond-slash escrow>bank-tasks-settlement 100",
+                "transfer hold-task-2-fee bank-tasks-settlement>escrow 900", "transfer rel-task-2-fee-metered escrow>" + agent + " 600"), hub.calls);
+        rails.cbsMirror().close();
+    }
+
+    @Test
+    void everyBookIsToldAndAMovementOneOfThemRefusedIsNotSettled() {
+        SimRails rails = new SimRails();
+        rails.useHub(new FakeHub(), Map.of(), m -> {});
+        var told = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        rails.useAggregator(m -> {
+            told.add(m.id() + " " + m.hold() + " " + m.from() + ">" + m.to());
+            return new PaymentHub.Outcome(m.id().startsWith("rel-") ? "REJECTED" : "DONE", "");
+        }, m -> {});
+        rails.escrow.hold("deposit-3", "partner-7", 500);
+        rails.escrow.release("deposit-3", "slash-9", "buyer-9", 200);
+        assertTrue(rails.aggregator().drain(5_000) && rails.cbsMirror().drain(5_000));
+        assertEquals(List.of("hold-deposit-3 deposit-3 partner-7>escrow", "rel-deposit-3-slash-9 deposit-3 escrow>buyer-9"), told);
+        assertTrue(rails.settled("hold-deposit-3"));
+        assertTrue(!rails.settled("rel-deposit-3-slash-9"));
+        rails.aggregator().close();
+        rails.cbsMirror().close();
     }
 
     @Test

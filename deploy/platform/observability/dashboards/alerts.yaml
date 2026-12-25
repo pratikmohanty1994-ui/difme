@@ -124,6 +124,19 @@ spec:
           for: 1m
           labels: { severity: P1 }
           annotations: { summary: "Database passwords are not being changed; services lose new connections one hour after the last change" }
+    # the escrow's money at the payment aggregator against our own ledger (ADR-042); the exchange's log names each movement
+    - name: escrow-aggregator
+      rules:
+        - alert: EscrowMismatch
+          expr: max(difme_exchange_aggregator_mismatches) > 0
+          for: 2m
+          labels: { severity: P1 }
+          annotations: { summary: "{{ $value }} escrow movements differ between our ledger and the aggregator's settlement report" }
+        - alert: EscrowNotCompared
+          expr: max(difme_exchange_aggregator_compared_seconds_ago) > 1800
+          for: 1m
+          labels: { severity: P2 }
+          annotations: { summary: "The aggregator's settlement report has not been read for half an hour; a mismatch would not show" }
     - name: finops
       rules:
         # what each pod has reserved, at OpenCost's prices

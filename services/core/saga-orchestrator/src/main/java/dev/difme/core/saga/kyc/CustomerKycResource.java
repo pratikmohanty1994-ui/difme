@@ -39,7 +39,7 @@ public class CustomerKycResource {
     public record Submit(String requestId, String responseCode, JsonNode form) {}
 
     private CustomerApplications apps() {
-        return new CustomerApplications(vcUrl, redirect);
+        return new CustomerApplications(vcUrl, redirect, temporal.identities());
     }
 
     private static Response refused(CustomerApplications.Refused e) {
@@ -109,8 +109,34 @@ public class CustomerKycResource {
     public Response get(@HeaderParam("X-Difme-Investor") String subject, @PathParam("id") String id) {
         return own(subject, id, wf -> {
             KycOnboardingWorkflow.State st = wf.state();
-            return Response.ok(Map.of("applicationId", id, "status", st.status(), "path", st.path(), "reason", st.reason(),
-                    "esigned", st.esigned(), "toSign", toSign(st))).build();
+            Map<String, Object> v = new java.util.LinkedHashMap<>(Map.of("applicationId", id, "status", st.status(), "path", st.path(), "reason", st.reason(),
+                    "esigned", st.esigned(), "toSign", toSign(st)));
+            if (st.message() != null) v.put("message", st.message());   // for the phone to send, from the SIM of the number given
+            return Response.ok(v).build();
+        });
+    }
+
+    /**
+     * The simulated phone network: the SIM of the applicant's number sends the message, as their phone would. With a real
+     * network behind {@link OutsideChecks} there is nothing to simulate, and this only looks for the message at once.
+     */
+    @POST
+    @Path("/applications/{id}/message")
+    public Response message(@HeaderParam("X-Difme-Investor") String subject, @PathParam("id") String id) {
+        return own(subject, id, wf -> {
+            KycOnboardingWorkflow.Message m = wf.state().message();
+            if (m == null) throw new CustomerApplications.Refused(409, "this application waits for no message");
+            boolean simulated = temporal.outside() instanceof OutsideChecks.Simulated;
+            try {
+                if (simulated) temporal.outside().send(temporal.identities().read(id).mobile(), m.text());
+            } catch (java.io.IOException | RuntimeException e) {
+                throw new CustomerApplications.Refused(503, "the phone network is not reachable; try again");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new CustomerApplications.Refused(503, "interrupted");
+            }
+            wf.messageSent();
+            return Response.accepted(Map.of("simulated", simulated)).build();
         });
     }
 

@@ -62,6 +62,8 @@ acquirer
 card-security
 fineract
 hyperswitch
+kyc-sim
+pa-sim
 ph-ee
 mojaloop-switch
 exchange-rails

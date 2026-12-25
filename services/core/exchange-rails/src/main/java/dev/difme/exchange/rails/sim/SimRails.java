@@ -39,7 +39,7 @@ public final class SimRails {
     }
 
     private volatile MerchantCheckoutPort cardCheckout = checkout;
-    private volatile HubMirror mirror;
+    private volatile HubMirror mirror, aggregator;
     private volatile dev.difme.exchange.rails.AgentCredentials agentCredentials = credentials;
     private PaymentHub hub;
     private Map<Long, PaymentHub.CardOnFile> partnerCards;
@@ -59,14 +59,38 @@ public final class SimRails {
     /** Escrow bookings on the core banking system, or null with the simulator only. */
     public HubMirror cbsMirror() { return mirror; }
 
+    /** Escrow movements at the payment aggregator, or null without one. */
+    public HubMirror aggregator() { return aggregator; }
+
+    /** The payment aggregator that keeps the escrow's money (ADR-042): told of every movement from now on. */
+    public synchronized void useAggregator(HubMirror.Books books, Consumer<String> log) {
+        if (aggregator != null) aggregator.close();
+        aggregator = new HubMirror("aggregator", books, log);
+        tell();
+    }
+
+    private void tell() {
+        escrow.mirrorTo(java.util.stream.Stream.of(aggregator, mirror).filter(java.util.Objects::nonNull).toArray(SimEscrow.Mirror[]::new));
+    }
+
+    /** Whether every set of books outside the exchange holds an escrow movement ("rel-<hold>-<release>", …). */
+    public boolean settled(String moveId) {
+        return (mirror == null || mirror.settled(moveId)) && (aggregator == null || aggregator.settled(moveId));
+    }
+
     /**
      * Switches card payments to the real rails through the payment hub and books every escrow movement on the core
      * banking system. Agent credentials and the escrow ledger stay here.
      */
     public synchronized void useHub(PaymentHub hub, Map<Long, PaymentHub.CardOnFile> partnerCards, Consumer<String> log) {
+        useHub(hub, partnerCards, Map.of(), log);
+    }
+
+    /** {@code partyAccounts}: see {@link HubMirror#HubMirror(PaymentHub, Map, Consumer)}. */
+    public synchronized void useHub(PaymentHub hub, Map<Long, PaymentHub.CardOnFile> partnerCards, Map<String, String> partyAccounts, Consumer<String> log) {
         if (mirror != null) mirror.close();
-        mirror = new HubMirror(hub, log);
-        escrow.mirrorTo(mirror);
+        mirror = new HubMirror(hub, partyAccounts, log);
+        tell();
         this.hub = hub;
         this.partnerCards = partnerCards;
         cardCheckout = new HubCheckout(agentCredentials, hub, partnerCards);

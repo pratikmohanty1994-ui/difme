@@ -21,9 +21,17 @@ describe("open an account (ADR-035 §1)", () => {
     await w.get("input[name=holderName]").setValue("Priya Sharma");
     await w.get("select[name=productCode]").setValue("difme-sb-basic");
     await w.get("input[name=path][value=CAPPED_OTP_EKYC]").setValue(true);
+    await w.get("input[name=pan]").setValue("ABCPS1201K");
+    await w.get("input[name=dateOfBirth]").setValue("1990-01-31");
+    await w.get("input[name=mobile]").setValue("9876543210");
     for (const k of ["taxResidentIndiaOnly", "acceptCharges", "acceptTerms", "consentKyc"]) await w.get(`input[name=${k}]`).setValue(true);
     await w.get("[data-test=formio]").trigger("submit");
     await flushPromises();
+    expect(w.get("[data-test=message]").text()).toContain("simulated");
+    expect(w.find("[data-test=read-documents]").exists()).toBe(false);
+    await w.get("[data-test=send-message]").trigger("click");
+    await flushPromises();
+    expect(w.find("[data-test=message]").exists()).toBe(false);
     expect(w.get("[data-test=application]").text()).toContain("CAPPED");
     await w.get("[data-test=read-documents]").trigger("click");
     await flushPromises();

@@ -37,7 +37,10 @@ public interface KycOnboardingWorkflow {
     /** What the workflow holds now. */
     record State(String path, String status, String accountId, String ckycr, boolean esigned, boolean vcipDone,
                  long balanceMinor, long creditsThisYearMinor, String financialYear, long upgradeDueEpochMs, String reason,
-                 String screening, boolean addressConfirmed) {}
+                 String screening, boolean addressConfirmed, Message message) {}
+
+    /** The message the applicant's phone is to send, and to whom, to prove their number. */
+    record Message(String to, String text) {}
 
     @WorkflowMethod
     State run(KycApplication app);
@@ -63,6 +66,10 @@ public interface KycOnboardingWorkflow {
     /** A deposit reached the account in the core: the limits of a capped account are checked now, not at the next daily check. */
     @SignalMethod
     void ledgerChanged();
+
+    /** The applicant says their phone sent the message: it is looked for now, not at the next look. */
+    @SignalMethod
+    void messageSent();
 
     @QueryMethod
     State state();

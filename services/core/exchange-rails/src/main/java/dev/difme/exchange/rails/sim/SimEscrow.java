@@ -13,16 +13,11 @@ public final class SimEscrow implements EscrowPort {
         void refund(String holdId, String refundId, String payer, long amountMinor);
     }
 
-    private static final Mirror NONE = new Mirror() {
-        public void hold(String h, String p, long a) {}
-        public void release(String h, String r, String p, long a) {}
-        public void refund(String h, String r, String p, long a) {}
-    };
-
     private final Map<String, Hold> holds = Bounded.map();
-    private volatile Mirror mirror = NONE;
+    private volatile java.util.List<Mirror> mirrors = java.util.List.of();
 
-    public void mirrorTo(Mirror m) { mirror = m == null ? NONE : m; }
+    /** Everybody who is told from now on. */
+    public void mirrorTo(Mirror... all) { mirrors = java.util.List.of(all); }
     private final Set<String> releases = java.util.Collections.newSetFromMap(Bounded.map());
 
     @Override
@@ -37,7 +32,7 @@ public final class SimEscrow implements EscrowPort {
         }
         Hold h = new Hold(holdId, payer, amountMinor, 0, 0, State.HELD);
         holds.put(holdId, h);
-        mirror.hold(holdId, payer, amountMinor);
+        mirrors.forEach(m -> m.hold(holdId, payer, amountMinor));
         return h;
     }
 
@@ -62,7 +57,7 @@ public final class SimEscrow implements EscrowPort {
         if (h.state() != State.PENDING_CAPTURE) return h;
         Hold n = new Hold(holdId, h.payer(), h.heldMinor(), 0, h.refundedMinor(), State.HELD);
         holds.put(holdId, n);
-        mirror.hold(holdId, h.payer(), h.remainingMinor());   // the captured amount (what refunds before capture left)
+        mirrors.forEach(m -> m.hold(holdId, h.payer(), h.remainingMinor()));   // the captured amount (what refunds before capture left)
         return n;
     }
 
@@ -79,7 +74,7 @@ public final class SimEscrow implements EscrowPort {
         Hold n = new Hold(holdId, h.payer(), h.heldMinor(), released, h.refundedMinor(),
                 released + h.refundedMinor() == h.heldMinor() ? State.SETTLED : State.PARTLY_RELEASED);   // a partial refund counts
         holds.put(holdId, n);
-        mirror.release(holdId, releaseId, payee, amountMinor);
+        mirrors.forEach(m -> m.release(holdId, releaseId, payee, amountMinor));
         return n;
     }
 
@@ -89,7 +84,7 @@ public final class SimEscrow implements EscrowPort {
         if (h.remainingMinor() == 0) return h;
         Hold n = new Hold(holdId, h.payer(), h.heldMinor(), h.releasedMinor(), h.refundedMinor() + h.remainingMinor(), State.REFUNDED);
         holds.put(holdId, n);
-        if (h.state() != State.PENDING_CAPTURE) mirror.refund(holdId, "all", h.payer(), h.remainingMinor());
+        if (h.state() != State.PENDING_CAPTURE) mirrors.forEach(m -> m.refund(holdId, "all", h.payer(), h.remainingMinor()));
         return n;
     }
 
@@ -106,7 +101,7 @@ public final class SimEscrow implements EscrowPort {
         Hold n = new Hold(holdId, h.payer(), h.heldMinor(), h.releasedMinor(), refunded,
                 done ? (h.releasedMinor() == 0 ? State.REFUNDED : State.SETTLED) : h.state());
         holds.put(holdId, n);
-        if (h.state() != State.PENDING_CAPTURE) mirror.refund(holdId, refundId, h.payer(), amountMinor);   // before capture: captured less
+        if (h.state() != State.PENDING_CAPTURE) mirrors.forEach(m -> m.refund(holdId, refundId, h.payer(), amountMinor));   // before capture: captured less
         return n;
     }
 

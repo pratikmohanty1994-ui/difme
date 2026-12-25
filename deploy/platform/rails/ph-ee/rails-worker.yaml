@@ -46,7 +46,8 @@ spec:
             - { name: BANK_FINERACT_CLIENT_ID, valueFrom: { secretKeyRef: { name: customer-bank-oauth, key: client-id, optional: true } } }
             - { name: BANK_FINERACT_CLIENT_SECRET, valueFrom: { secretKeyRef: { name: customer-bank-oauth, key: client-secret, optional: true } } }
             # ADR-038 B7: the bank app's delegation to the task exchange (/bank/v1/delegation): the customer's device signs,
-            # the fee is held on their own savings account; a 60 s sweep settles ended tasks into "DIFME task escrow".
+            # the fee is held on their own savings account; a 60 s sweep settles ended tasks through the
+            # bank's account with the exchange (bank-tasks-settlement, also in ConfigMap exchange-rails).
             # Each funding is a closed mandate under the limit the customer signed on the phone (vc-mandate-svc), signed
             # by the bank's agent key in its own security module (hsm-difmefsp, key bank-agent).
             - { name: DIFME_RAILSWORKER_DELEGATION_ENABLED, value: "true" }

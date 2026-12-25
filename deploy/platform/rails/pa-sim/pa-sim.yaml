@@ -1,0 +1,52 @@
+# The licensed payment aggregator that keeps the exchange's escrow, simulated (ADR-042, services/scheme-sim cmd/pa-sim):
+# it collects partners' deposits and buyers' money, pays out and refunds, and reports each day's settlement. Every answer
+# says "simulated": true, no money moves, and the messages are DIFME's own. Its books are a file on the volume, so a
+# restart forgets no movement. Only the exchange may ask.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: pa-sim }
+automountServiceAccountToken: false
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: pa-sim-books }
+spec: { accessModes: [ReadWriteOnce], resources: { requests: { storage: 64Mi } } }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: pa-sim, labels: { app: pa-sim } }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }   # one writer of the books
+  selector: { matchLabels: { app: pa-sim } }
+  template:
+    metadata: { labels: { app: pa-sim, difme/team: rails, business.metric: escrow-aggregator } }
+    spec:
+      serviceAccountName: pa-sim
+      securityContext: { runAsNonRoot: true, fsGroup: 65532, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: pa-sim
+          image: ghcr.io/pratikmohanty1994-ui/difme-scheme-sim:0.1.0
+          command: [/usr/local/bin/pa-sim]
+          env: [{ name: BOOKS, value: /books/movements.jsonl }]
+          ports: [{ name: http, containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 10 }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          volumeMounts: [{ name: books, mountPath: /books }]
+          resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { memory: 64Mi } }
+      volumes: [{ name: books, persistentVolumeClaim: { claimName: pa-sim-books } }]
+---
+apiVersion: v1
+kind: Service
+metadata: { name: pa-sim }
+spec: { selector: { app: pa-sim }, ports: [{ name: http, port: 8080 }] }
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: pa-sim-pods }
+spec:
+  selector: { matchLabels: { app: pa-sim } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/core-platform/sa/exchange-svc"] } }]
+      to: [{ operation: { ports: ["8080"] } }]

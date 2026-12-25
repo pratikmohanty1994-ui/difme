@@ -111,10 +111,11 @@ public final class TaskMarket {
     public record Transition(String taskId, State from, State to, String buyer, String provider, long paidMinor, long slashedMinor,
                              String receiptId, String hookVeto, long atMs) {}
 
-    /** {@code provider} is the awarded one from the award on, and {@code feeMinor} the fee it bid (null before the award). */
+    /** {@code provider} is the awarded one from the award on, and {@code feeMinor} the fee it bid (null before the award).
+     * {@code slashPaidOut}: whether the slashed bond has reached the buyer's account; null when nothing was slashed. */
     @JsonNaming(PropertyNamingStrategies.SnakeCaseStrategy.class)
     public record View(String taskId, State state, String specDigest, String provider, Long feeMinor, long maxFeeMinor, long collateralBondMinor,
-                       long paidMinor, long refundedMinor, long slashedMinor, long expiresAt, String receiptId, List<String> hookVetoes) {}
+                       long paidMinor, long refundedMinor, long slashedMinor, Boolean slashPaidOut, long expiresAt, String receiptId, List<String> hookVetoes) {}
 
     /**
      * A task as one party sees it listed: {@code bids} is how many were committed, {@code bid} the party's own (or null).
@@ -184,6 +185,7 @@ public final class TaskMarket {
     private volatile Listener listener = Listener.NONE;
     private volatile Integrity.Port integrity = Integrity.Port.NONE;
     private volatile String marketDomain;
+    private volatile java.util.function.Predicate<String> settled = move -> true;
 
     /**
      * @param keys        registered keys by name; the buyer's under its SPIFFE ID
@@ -201,6 +203,9 @@ public final class TaskMarket {
         this.clock = clock;
         this.bidWindowMs = bidWindowMs;
     }
+
+    /** Tells whether an escrow movement is in the books of those who keep the money (they are written after the decision). */
+    public void settledBy(java.util.function.Predicate<String> books) { this.settled = books; }
 
     public void listen(Listener l) { this.listener = l == null ? Listener.NONE : l; }
 
@@ -602,7 +607,8 @@ public final class TaskMarket {
 
     private View view(Task t) {
         synchronized (t) {
-            return new View(t.id, t.state, t.digest, t.awarded, t.awarded == null ? null : agreedFee(t), t.maxFee, t.bond, t.paid, t.refunded, t.slashed, t.expiresAt, t.receiptId,
+            return new View(t.id, t.state, t.digest, t.awarded, t.awarded == null ? null : agreedFee(t), t.maxFee, t.bond, t.paid, t.refunded, t.slashed,
+                    t.slashed > 0 ? settled.test("rel-" + t.bondHold() + "-slash") : null, t.expiresAt, t.receiptId,
                     List.copyOf(t.vetoes));
         }
     }

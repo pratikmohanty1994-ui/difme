@@ -29,6 +29,7 @@ class CustomerApplicationsTest {
              "claims":{"ResidentName":"Priya Sharma","MaskedUID":"XXXXXXXX1234"},"subject_digest":"sd_ABCDEFGHIJKLMNOPQRSTUVWXYZ012345678","simulated":true}}"""
             .formatted(REQ);
     CustomerApplications apps;
+    final FakeCore core = new FakeCore();
 
     @BeforeEach
     void setUp() throws Exception {
@@ -46,7 +47,7 @@ class CustomerApplicationsTest {
             x.close();
         });
         server.start();
-        apps = new CustomerApplications("http://127.0.0.1:" + server.getAddress().getPort(), "https://bank.difme.local/kyc/presented");
+        apps = new CustomerApplications("http://127.0.0.1:" + server.getAddress().getPort(), "https://bank.difme.local/kyc/presented", new IdentityFile(core));
     }
 
     @AfterEach
@@ -55,7 +56,8 @@ class CustomerApplicationsTest {
     static ObjectNode form() {
         return CustomerApplications.JSON.createObjectNode().put("holderName", "Priya Sharma").put("productCode", "difme-sb-plus")
                 .put("path", "CAPPED_OTP_EKYC").put("taxResidentIndiaOnly", true).put("acceptTerms", true).put("acceptCharges", true)
-                .put("consentKyc", true).put("otpDeclaration", true).put("submit", true);
+                .put("consentKyc", true).put("otpDeclaration", true).put("submit", true)
+                .put("pan", "ABCPS1201K").put("dateOfBirth", "1990-01-31").put("mobile", "9876543210");
     }
 
     String submit(ObjectNode f) {
@@ -83,6 +85,9 @@ class CustomerApplicationsTest {
         assertEquals("difme-sb-plus", a.productCode());
         assertEquals("CAPPED_OTP_EKYC", a.path());
         assertTrue(seen.get(0).startsWith("GET /v1/oid4vp/requests/" + REQ + "?response_code=" + CODE), seen.get(0));
+        assertEquals("[{\"locale\":\"en\",\"pan\":\"ABCPS1201K\",\"date_of_birth\":\"1990-01-31\",\"mobile\":\"9876543210\"}]", core.rows.values().toString(),
+                "the core keeps the applicant's file");
+        assertTrue(!a.toString().contains("ABCPS1201K") && !a.toString().contains("9876543210"), "the workflow does not");
     }
 
     @Test
@@ -113,7 +118,20 @@ class CustomerApplicationsTest {
     }
 
     @Test
+    void thePresentationIsNotUsedUpWhileTheCoreIsDown() {
+        core.down = true;
+        assertEquals(503, assertThrows(CustomerApplications.Refused.class, () -> submit(form())).status);
+        assertTrue(seen.isEmpty() && started.isEmpty());
+    }
+
+    @Test
     void theFormIsCheckedFieldByField() {
+        for (String[] bad : new String[][] {{"pan", "ABCCS1201K"}, {"pan", "ABCPS1201"}, {"dateOfBirth", "31-01-1990"}, {"dateOfBirth", "2015-01-31"}, {"mobile", "919876543210"},
+                {"mobile", "1234567890"}, {"mobile", ""}}) {
+            var e = assertThrows(CustomerApplications.Refused.class, () -> submit(form().put(bad[0], bad[1])));
+            assertEquals(400, e.status, bad[0]);
+            assertTrue(bad[1].isEmpty() || !e.getMessage().contains(bad[1]), "a refusal repeats no value");
+        }
         assertEquals(400, assertThrows(CustomerApplications.Refused.class, () -> submit(form().put("aadhaar", "x"))).status);
         assertEquals(400, assertThrows(CustomerApplications.Refused.class, () -> submit(form().put("holderName", "1234 5678 9012"))).status);
         assertEquals(400, assertThrows(CustomerApplications.Refused.class, () -> submit(form().put("productCode", "other-bank"))).status);

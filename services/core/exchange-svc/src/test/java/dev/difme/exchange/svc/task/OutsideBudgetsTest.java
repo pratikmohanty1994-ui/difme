@@ -29,7 +29,7 @@ class OutsideBudgetsTest {
         long[] used = {0, 900, 900, 600, 0, 0};
         for (TaskMarket.State s : TaskMarket.State.values()) {
             assertEquals(used[s.ordinal()], OutsideBudgets.used(new TaskMarket.View("t", s, "d", "p", 600L, 900, 100,
-                    s == TaskMarket.State.COMPLETED ? 600 : 0, 0, 0, 0, null, List.of())), s.toString());
+                    s == TaskMarket.State.COMPLETED ? 600 : 0, 0, 0, null, 0, null, List.of())), s.toString());
         }
     }
 

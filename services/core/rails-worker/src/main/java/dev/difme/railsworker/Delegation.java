@@ -304,7 +304,8 @@ public final class Delegation {
 
     /**
      * Settles one hold once its task has ended. COMPLETED: release, then the paid fee from the customer's account to the
-     * task escrow account. REJECTED (a counterexample): release, and the slashed bond to the customer. EXPIRED: release.
+     * bank's account for tasks. REJECTED (a counterexample): release, and the slashed bond to the customer once the
+     * exchange has paid it into that account, never out of what other tasks left there. EXPIRED: release.
      * Work that was not paid for gives its amount back to the customer's limit. PAYING marks a hold released whose
      * transfer may not have happened; every step is idempotent by task.
      */
@@ -335,6 +336,7 @@ public final class Delegation {
         long office = ledger.client(clientId).path("officeId").asLong(1);
         Fineract.Account customer = new Fineract.Account(accountOf(row), clientId, office, "", 0);
         long paid = t.path("paid_minor").asLong(0), slashed = t.path("slashed_minor").asLong(0);
+        if ("REJECTED".equals(s) && slashed > 0 && !t.path("slash_paid_out").asBoolean(false)) return false;   // PAYING: the next sweep
         if ("COMPLETED".equals(s) && paid > 0) ledger.transfer("task-" + taskId + "-fee", customer, escrow.get(), paid, "Task " + taskId + ": provider fee");
         if ("REJECTED".equals(s) && slashed > 0) ledger.transfer("task-" + taskId + "-bond", escrow.get(), customer, slashed, "Task " + taskId + ": provider's bond");
         if (!"COMPLETED".equals(s)) limits.release(mandateOf(taskId), taskId, rowId, "REJECTED".equals(s) ? "payment_reversed" : "order_cancelled");

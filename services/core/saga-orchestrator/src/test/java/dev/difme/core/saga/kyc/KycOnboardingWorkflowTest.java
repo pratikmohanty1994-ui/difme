@@ -26,6 +26,19 @@ class KycOnboardingWorkflowTest {
     /** The fraud screen's verdict by application id (NO_ALERT otherwise). */
     private final Map<String, String> verdicts = new java.util.concurrent.ConcurrentHashMap<>();
 
+    /** The outside parties: what each says, by application id (all is well otherwise). */
+    private final Map<String, KycActivities.PanCheck> pans = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, List<String>> registry = new java.util.concurrent.ConcurrentHashMap<>();
+    private volatile KycActivities.NumberProof proof = new KycActivities.NumberProof("RECEIVED", "simA", 0);
+    private volatile String simNow = "simA";
+    private volatile boolean outsideDown;
+    private final List<String> filed = new CopyOnWriteArrayList<>(), forgotten = new CopyOnWriteArrayList<>();
+
+    private <T> T up(T v) {
+        if (outsideDown) throw new IllegalStateException("HTTP 503");
+        return v;
+    }
+
     /** What the core says the account holds when it is to be closed. */
     private volatile long balance;
     /** The core's books of a capped account, and how often they were read. */
@@ -35,9 +48,16 @@ class KycOnboardingWorkflowTest {
     @BeforeEach
     void setUp() {
         env = TestWorkflowEnvironment.newInstance();
-        env.newWorker(KycOnboardingWorkflow.TASK_QUEUE).registerWorkflowImplementationTypes(KycOnboardingWorkflowImpl.class);
+        env.newWorker(KycOnboardingWorkflow.TASK_QUEUE).registerWorkflowImplementationTypes(KycOnboardingWorkflowImpl.class, KycRegistryWorkflow.Impl.class);
         env.newWorker(KycActivities.TASK_QUEUE).registerActivitiesImplementations(new KycActivities() {
             public String ckycrLookup(String ref) { return "CKYC-SIM-1"; }
+            public KycActivities.NumberProof numberProof(String id, String text) { return up(proof); }
+            public String numberSim(String id) { return up(simNow); }
+            public KycActivities.PanCheck panCheck(KycApplication a) { return up(pans.getOrDefault(a.applicationId(), new KycActivities.PanCheck("ACTIVE", true, true))); }
+            public KycActivities.Registry registryLookup(KycApplication a) { return up(new KycActivities.Registry(true, a.applicationId().startsWith("otp"), registry.getOrDefault(a.applicationId(), List.of()))); }
+            public void registryFile(KycApplication a, boolean full) { up(filed.add(a.applicationId() + ":" + full)); }
+            public int registryUpdates() { return up(3); }
+            public void forgetIdentity(String id) { forgotten.add(id); }
             public String screen(KycApplication a) { return verdicts.getOrDefault(a.applicationId(), "NO_ALERT"); }
             public String openAccount(KycApplication a, boolean capped) { log.add("open:" + capped); return "1234567"; }
             public void freeze(String id, String why) { log.add("freeze:" + why); }
@@ -77,6 +97,138 @@ class KycOnboardingWorkflowTest {
         return WorkflowClient.execute(wf::state).join();
     }
 
+    /** The events of an opening that passes every check, and what follows. */
+    private static List<String> gatesThen(String... rest) {
+        List<String> l = new java.util.ArrayList<>(List.of("name_match:completed", "number_check:requested", "number_check:completed", "pan_check:completed",
+                "ckycr_lookup:completed", "fraud_screen:completed"));
+        l.addAll(List.of(rest));
+        return l;
+    }
+
+    private static KycOnboardingWorkflow.State end(KycOnboardingWorkflow wf) {
+        return io.temporal.client.WorkflowStub.fromTyped(wf).getResult(KycOnboardingWorkflow.State.class);
+    }
+
+    @Test
+    void thePhoneProvesTheNumberFromItsOwnSim() {
+        proof = new KycActivities.NumberProof("WAITING", "simA", 0);
+        KycOnboardingWorkflow wf = start("num1", "CAPPED_OTP_EKYC", false);
+        env.sleep(Duration.ofMinutes(1));
+        assertEquals("AWAITING_NUMBER", wf.state().status());
+        assertEquals(new KycOnboardingWorkflow.Message(KycPolicy.SMS_TO, KycPolicy.numberText("num1")), wf.state().message());
+        proof = new KycActivities.NumberProof("OTHER_NUMBER", "simA", 0);
+        wf.messageSent();
+        env.sleep(Duration.ofMinutes(1));
+        assertTrue(wf.state().reason().contains("another number"), wf.state().reason());
+        assertTrue(log.isEmpty());
+        proof = new KycActivities.NumberProof("RECEIVED", "simA", 0);
+        wf.messageSent();
+        env.sleep(Duration.ofMinutes(1));
+        assertEquals("CAPPED", wf.state().status());
+        assertNull(wf.state().message());
+        assertEquals("", wf.state().reason());
+
+        proof = new KycActivities.NumberProof("WAITING", "simA", 0);
+        KycOnboardingWorkflow.State late = end(start("num2", "CAPPED_OTP_EKYC", false));
+        assertEquals("REJECTED", late.status());
+        assertNull(late.message());
+        assertEquals(List.of("num2"), forgotten);
+    }
+
+    @Test
+    void aFreshSimIsRefused() {
+        proof = new KycActivities.NumberProof("RECEIVED", "simB", env.currentTimeMillis() - Duration.ofHours(1).toMillis());
+        KycOnboardingWorkflow.State s = end(start("sim1", "FULL_KYC_VCIP", false));
+        assertEquals("REJECTED", s.status());
+        assertTrue(s.reason().contains("SIM"), s.reason());
+        assertTrue(log.isEmpty());
+        assertEquals(List.of("sim1"), forgotten);
+    }
+
+    @Test
+    void aSimChangedBeforeTheAccountOpensAsksForEverythingAgain() {
+        KycOnboardingWorkflow wf = start("sim2", "FULL_KYC_VCIP", false);
+        env.sleep(Duration.ofMinutes(1));
+        simNow = "simB";
+        wf.esign(DIGEST);
+        wf.vcip(new KycOnboardingWorkflow.Vcip("asha", true, ""));
+        env.sleep(Duration.ofMinutes(1));
+        assertEquals("AWAITING_VCIP", wf.state().status());
+        assertFalse(wf.state().esigned() || wf.state().vcipDone());
+        assertTrue(log.isEmpty(), "nothing opened");
+        wf.esign(DIGEST);
+        wf.vcip(new KycOnboardingWorkflow.Vcip("asha", true, ""));
+        KycOnboardingWorkflow.State s = end(wf);
+        assertEquals(List.of("ACTIVE", ""), List.of(s.status(), s.reason()));
+        assertTrue(types().contains("number_check:failed"));
+    }
+
+    @Test
+    void theIssuersWordOnThePanDecides() {
+        pans.put("pan1", new KycActivities.PanCheck("NOT_FOUND", false, false));
+        pans.put("pan2", new KycActivities.PanCheck("INACTIVE", true, true));
+        pans.put("pan3", new KycActivities.PanCheck("ACTIVE", true, false));
+        for (String id : List.of("pan1", "pan2", "pan3")) assertEquals("REJECTED", end(start(id, "CAPPED_OTP_EKYC", false)).status(), id);
+        assertEquals(List.of("pan1", "pan2", "pan3"), forgotten);
+        pans.put("pan4", new KycActivities.PanCheck("ACTIVE", false, true));
+        KycOnboardingWorkflow wf = start("pan4", "CAPPED_OTP_EKYC", false);
+        env.sleep(Duration.ofMinutes(1));
+        assertEquals("AWAITING_REVIEW", wf.state().status());
+        assertTrue(wf.state().reason().contains("another name"));
+        assertTrue(log.isEmpty());
+        wf.review(new KycOnboardingWorkflow.Review("asha", true, "married name"));
+        env.sleep(Duration.ofMinutes(1));
+        assertEquals("CAPPED", wf.state().status());
+    }
+
+    @Test
+    void aPersonOpensOneOtpAccountAtAllBanksTogether() {
+        KycOnboardingWorkflow.State s = end(start("otp1", "CAPPED_OTP_EKYC", false));
+        assertEquals("REJECTED", s.status());
+        assertTrue(s.reason().contains("video call"), s.reason());
+        KycOnboardingWorkflow full = start("otp2", "FULL_KYC_VCIP", false);
+        env.sleep(Duration.ofMinutes(1));
+        assertEquals("AWAITING_VCIP", full.state().status());
+    }
+
+    @Test
+    void eachDifferenceHasItsOwnReview() {
+        registry.put("reg1", List.of("name", "date of birth"));
+        verdicts.put("reg1", "ALERT");
+        KycOnboardingWorkflow wf = start("reg1", "CAPPED_OTP_EKYC", false);
+        env.sleep(Duration.ofMinutes(1));
+        assertEquals("the KYC registry has another name and date of birth", wf.state().reason());
+        wf.review(new KycOnboardingWorkflow.Review("asha", true, ""));
+        env.sleep(Duration.ofMinutes(1));
+        assertEquals("AWAITING_REVIEW", wf.state().status(), "the first decision does not clear the fraud alert");
+        wf.review(new KycOnboardingWorkflow.Review("asha", false, ""));
+        assertEquals("REJECTED", end(wf).status());
+        assertTrue(log.isEmpty());
+    }
+
+    @Test
+    void noAnswerIsNeverAPass() {
+        outsideDown = true;
+        KycOnboardingWorkflow wf = start("down1", "CAPPED_OTP_EKYC", false);
+        env.sleep(Duration.ofDays(1));
+        assertEquals("AWAITING_NUMBER", wf.state().status());
+        outsideDown = false;
+        env.sleep(Duration.ofMinutes(20));
+        assertEquals("CAPPED", wf.state().status(), "asked again until it answered");
+
+        outsideDown = true;
+        KycOnboardingWorkflow.State s = end(start("down2", "CAPPED_OTP_EKYC", false));
+        assertEquals("REJECTED", s.status());
+        assertTrue(types().contains("outside_checks:failed"));
+        assertEquals(List.of("open:true"), log);
+    }
+
+    @Test
+    void theRegistrysUpdatesAreRead() {
+        assertEquals(3, env.getWorkflowClient().newWorkflowStub(KycRegistryWorkflow.class,
+                WorkflowOptions.newBuilder().setTaskQueue(KycOnboardingWorkflow.TASK_QUEUE).setWorkflowId(KycRegistryWorkflow.ID).build()).run());
+    }
+
     private List<String> types() { return events.stream().map(e -> e.get("step") + ":" + e.get("outcome")).toList(); }
 
     @Test
@@ -95,7 +247,9 @@ class KycOnboardingWorkflowTest {
         assertEquals("FULL_KYC_VCIP", ready.get(0).get("kyc_path"));
         assertEquals("XXXXXX4567", ready.get(0).get("account_ref"));
         assertFalse(ready.get(0).containsKey("balance_cap_minor"));
-        assertEquals(List.of("name_match:completed", "fraud_screen:completed", "vcip:requested", "vcip:completed"), types());
+        assertEquals(gatesThen("vcip:requested", "vcip:completed", "ckycr_filing:completed"), types());
+        assertEquals(List.of("full1:true"), filed);
+        assertTrue(forgotten.isEmpty());
     }
 
     @Test
@@ -136,7 +290,9 @@ class KycOnboardingWorkflowTest {
         assertEquals("ACTIVE", s.status());
         assertEquals("FULL_KYC_VCIP", s.path());
         assertEquals(List.of("open:true", "freeze:credits this financial year would exceed the OTP e-KYC limit", "release"), log);
-        assertEquals(List.of("name_match:completed", "fraud_screen:completed", "otp:completed", "upgrade_deadline:requested", "cap_breach:failed", "upgrade_deadline:completed"), types());
+        assertEquals(gatesThen("otp:completed", "upgrade_deadline:requested", "cap_breach:failed", "upgrade_deadline:completed", "ckycr_filing:completed", "ckycr_filing:completed"),
+                types());
+        assertEquals(List.of("cap1:false", "cap1:true"), filed, "flagged as OTP e-KYC, then as fully checked");
     }
 
     @Test
@@ -160,7 +316,7 @@ class KycOnboardingWorkflowTest {
         wf.esign(DIGEST);
         wf.vcip(new KycOnboardingWorkflow.Vcip("asha", true, ""));
         assertEquals("ACTIVE", io.temporal.client.WorkflowStub.fromTyped(wf).getResult(KycOnboardingWorkflow.State.class).status());
-        Map<String, Object> last = events.getLast();
+        Map<String, Object> last = events.stream().filter(e -> "upgrade_deadline".equals(e.get("step"))).reduce((a, b) -> b).orElseThrow();
         assertEquals(List.of("upgrade_deadline", "asha", DIGEST), List.of(last.get("step"), last.get("officer"), last.get("document_digest")),
                 "the event says who decided and what was signed");
     }
@@ -173,7 +329,7 @@ class KycOnboardingWorkflowTest {
         env.sleep(Duration.ofDays(2));
         assertEquals("CLOSED", io.temporal.client.WorkflowStub.fromTyped(wf).getResult(KycOnboardingWorkflow.State.class).status());
         assertEquals(List.of("open:true", "close"), log);
-        assertEquals(List.of("upgrade_deadline:expired", "account_closure:completed"), types().subList(types().size() - 2, types().size()));
+        assertEquals(List.of("upgrade_deadline:expired", "account_closure:completed", "ckycr_filing:completed"), types().subList(types().size() - 3, types().size()));
     }
 
     @Test
@@ -337,7 +493,8 @@ class KycOnboardingWorkflowTest {
         env.sleep(Duration.ofMinutes(1));
         assertEquals("CAPPED", wf.state().status());
         assertEquals(List.of("mandate:agent1", "open:true"), log);
-        assertEquals(List.of("mandate_check:completed", "name_match:completed", "fraud_screen:completed"), types().subList(0, 3));
+        assertEquals("mandate_check:completed", types().getFirst());
+        assertEquals(gatesThen(), types().subList(1, 1 + gatesThen().size()));
     }
 
     @Test

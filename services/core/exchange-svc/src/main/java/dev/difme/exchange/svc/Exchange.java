@@ -289,6 +289,12 @@ public class Exchange {
     // Real rails (owner 2026-11-21): card payments and escrow bookings through the payment hub. Off (simulator) unless
     // a hub URL is set. Partner cards: "partnerNode:PAN:MMYY", comma-separated (test cards on the scheme simulator).
     @ConfigProperty(name = "difme.exchange.hub.partner-cards") java.util.Optional<List<String>> hubPartnerCards;
+    /** Parties with a settlement account on the core banking system, "identity=account": the bank for its customers' tasks. */
+    @ConfigProperty(name = "difme.exchange.hub.party-accounts") java.util.Optional<List<String>> hubPartyAccounts;
+    // ADR-042: the payment aggregator that keeps the escrow's money, a simulator until one is contracted; none when unset
+    @ConfigProperty(name = "difme.exchange.aggregator.url") java.util.Optional<String> aggregatorUrl;
+    @ConfigProperty(name = "difme.exchange.aggregator.reconcile-seconds", defaultValue = "300") long aggregatorReconcileSeconds;
+    private volatile AggregatorEscrow aggregator;
     // D3: escrow movements through Mifos PH-EE (PhEePaymentHub) instead of the hub when the channel URL is set; card
     // payments stay on the hub. Channel calls carry a Keycloak token (client difme-exchange); status from Fluxnova history.
     @ConfigProperty(name = "difme.exchange.phee.channel-url") java.util.Optional<String> pheeChannelUrl;
@@ -629,6 +635,7 @@ public class Exchange {
         // ADR-033 L2: once every pack is known, ask the cluster for the mandates and settings in its log (newest each;
         // the closes it resends with them are for auctions this process does not have, and are dropped)
         if (clusterEgressAgent != null) clusterEgressAgent.requestCatchUp(0);
+        connectAggregator();
         connectRails();   // after restore(): restored holds were booked when they were made, not again now
         clob.reopen();
     }
@@ -1385,6 +1392,8 @@ public class Exchange {
         if (m == null) return 0;
         Deposits.Deposit d = m.status().get() == MandateStatus.ACTIVE ? deposits.take(mandateId, m.nodeRef(), m.terms().depositMinor())
                 : deposits.get(mandateId);
+        AggregatorEscrow a = aggregator;
+        if (a != null && a.uncollected(Deposits.holdId(mandateId))) return 0;   // the partner's bank refused it: nothing to answer with
         return d == null ? 0 : d.leftMinor();
     }
 
@@ -1858,6 +1867,7 @@ public class Exchange {
         if (!taskVerifierEnabled) LOG.warn("tasks: no verifier node configured; every receipt is refused (difme.tasks.verifier.enabled)");
         tasks = new dev.difme.exchange.svc.task.TaskMarket(rails.escrow, partyKeys::get, receiptCheck,
                 hooks, rep, System::currentTimeMillis, taskBidWindowMs);
+        tasks.settledBy(rails::settled);
         taskIntegrityTms.filter(u -> !u.isBlank()).ifPresentOrElse(
                 u -> tasks.watchAwards(new dev.difme.exchange.svc.task.TazamaIntegrity(u, java.time.InstantSource.system()), taskIntegrityDomain),
                 () -> LOG.info("tasks: no Tazama TMS configured; awards are not scored for agent integrity (difme.tasks.integrity.tms-url)"));
@@ -2727,6 +2737,61 @@ public class Exchange {
         return cards;
     }
 
+    /** "identity=account" entries; a malformed one fails the start. */
+    static Map<String, String> partyAccounts(List<String> entries) {
+        Map<String, String> accounts = new LinkedHashMap<>();
+        for (String e : entries) {
+            String[] f = e.strip().split("=");
+            if (f.length != 2 || f[0].isBlank() || !f[1].matches("[a-z0-9][a-z0-9-]{0,47}"))
+                throw new IllegalStateException("difme.exchange.hub.party-accounts: expected identity=account, got " + e);
+            accounts.put(f[0], f[1]);
+        }
+        return accounts;
+    }
+
+    /** The escrow's money at the payment aggregator, and the comparison of its settlement reports with our ledger. */
+    private void connectAggregator() {
+        String url = aggregatorUrl.filter(u -> !u.isBlank()).orElse(null);
+        if (url == null) return;
+        AggregatorEscrow a = new AggregatorEscrow(url, java.time.Clock.systemUTC(), new AggregatorEscrow.Journal() {
+            public void line(AggregatorEscrow.Line l) { store.put("pamove", l.id(), l); }
+
+            public void mismatch(AggregatorEscrow.Mismatch m) { store.put("pamismatch", m.id(), m); }
+        }, m -> LOG.warn(m));
+        try {
+            List<AggregatorEscrow.Line> lines = new ArrayList<>();
+            List<AggregatorEscrow.Mismatch> mismatches = new ArrayList<>();
+            for (var n : store.load("pamove")) lines.add(StateStore.JSON.treeToValue(n, AggregatorEscrow.Line.class));
+            for (var n : store.load("pamismatch")) mismatches.add(StateStore.JSON.treeToValue(n, AggregatorEscrow.Mismatch.class));
+            boolean first = lines.isEmpty();
+            a.restore(lines, mismatches);
+            aggregator = a;
+            rails.useAggregator(a, m -> LOG.warn(m));
+            rails.aggregator().journalTo(a::record);
+            rails.aggregator().refusedBefore(a.refused());
+            rails.aggregator().resume(a.unsent());
+            // holds from before there was an aggregator: what is left of each is collected now
+            if (first) for (EscrowPort.Hold h : rails.escrow.all())
+                if (h.state() != EscrowPort.State.PENDING_CAPTURE && h.remainingMinor() > 0) rails.aggregator().hold(h.holdId(), h.payer(), h.remainingMinor());
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException("stored aggregator movements are unreadable: " + e.getMessage(), e);
+        }
+        metrics.gauge("difme_exchange_aggregator_pending", rails, r -> r.aggregator().pending());
+        metrics.gauge("difme_exchange_aggregator_mismatches", a, x -> x.mismatches().size());
+        metrics.gauge("difme_exchange_aggregator_compared_seconds_ago", a, AggregatorEscrow::comparedSecondsAgo);
+        var ticker = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(
+                t -> Thread.ofPlatform().daemon().name("aggregator-reconciliation").unstarted(t));
+        ticker.scheduleWithFixedDelay(() -> {
+            try {
+                a.reconcile();
+            } catch (RuntimeException e) {
+                LOG.warnf("aggregator reconciliation: %s", e.getMessage());
+            }
+        }, aggregatorReconcileSeconds, aggregatorReconcileSeconds, java.util.concurrent.TimeUnit.SECONDS);
+        beforeStop(ticker::shutdownNow);
+        LOG.info("escrow: money at the payment aggregator, simulated (" + url + ")");
+    }
+
     private void connectRails() {
         // Real rails = Mifos PH-EE (D3; the interim Temporal payment hub was retired): escrow movements as on-us transfers,
         // card payments through DifmeCardCheckout (rails-worker -> Hyperswitch, Tazama), accounts opened through
@@ -2739,7 +2804,7 @@ public class Exchange {
                 () -> basic, pheeSettlementAccount, java.time.Duration.ofSeconds(20), true).openAccounts(true);
         LOG.info("rails: Mifos PH-EE (" + pheeChannelUrl.get() + "): escrow as on-us transfers, card payments through DifmeCardCheckout, "
                 + "accounts through DifmeOpenAccount");
-        rails.useHub(hub, cards, m -> LOG.warn(m));
+        rails.useHub(hub, cards, partyAccounts(hubPartyAccounts.orElse(List.of())), m -> LOG.warn(m));
         // ADR-031: each buying partner's own agent gets the purchase credential from its agent PSP; OME holds no agent key
         if (partnerAgentUrl.filter(u -> !u.isBlank()).isPresent()) {
             rails.useAgentPsp(new dev.difme.exchange.rails.PartnerAgentCredential(partnerAgentUrl.get(), "DIFME marketplace", "HYPERSWITCH", rails.credentials));
@@ -2747,20 +2812,23 @@ public class Exchange {
         }
         // Journal every CBS booking in the durable state; those still PENDING from before a restart go out again.
         List<dev.difme.exchange.rails.hub.HubMirror.Move> pending = new ArrayList<>();
+        List<String> refused = new ArrayList<>();
         for (var n : store.load("cbsmove")) {
+            if ("REFUSED".equals(n.path("state").asText())) refused.add(n.path("id").asText());
             if ("PENDING".equals(n.path("state").asText())) {
-                pending.add(new dev.difme.exchange.rails.hub.HubMirror.Move(n.path("id").asText(),
+                pending.add(new dev.difme.exchange.rails.hub.HubMirror.Move(n.path("id").asText(), n.path("hold").asText(null),
                         n.path("from").isNull() || n.path("from").isMissingNode() ? null : n.path("from").asText(),
                         n.path("to").asText(), n.path("amountMinor").asLong(), n.path("note").asText()));
             }
         }
         rails.cbsMirror().journalTo((m, state) -> {
             Map<String, Object> rec = new LinkedHashMap<>();
-            rec.put("id", m.id()); rec.put("from", m.from()); rec.put("to", m.to());
+            rec.put("id", m.id()); rec.put("hold", m.hold()); rec.put("from", m.from()); rec.put("to", m.to());
             rec.put("amountMinor", m.amountMinor()); rec.put("note", m.note()); rec.put("state", state);
             store.put("cbsmove", m.id(), rec);
         });
         if (!pending.isEmpty()) LOG.infof("rails: %d escrow bookings pending from before the restart, sending again", pending.size());
+        rails.cbsMirror().refusedBefore(refused);
         rails.cbsMirror().resume(pending);
         metrics.gauge("difme_exchange_cbs_pending", rails, r -> r.cbsMirror() == null ? 0 : r.cbsMirror().pending());
         metrics.gauge("difme_exchange_cbs_refused", rails, r -> r.cbsMirror() == null ? 0 : r.cbsMirror().refused());
@@ -2786,9 +2854,10 @@ public class Exchange {
                 LOG.warnf("shutdown step failed: %s", e.toString());
             }
         }
-        if (rails.cbsMirror() != null) {
-            rails.cbsMirror().drain(5_000);
-            rails.cbsMirror().close();
+        for (var books : new dev.difme.exchange.rails.hub.HubMirror[] {rails.aggregator(), rails.cbsMirror()}) {
+            if (books == null) continue;
+            books.drain(5_000);
+            books.close();
         }
         runners.forEach(AgentRunner::close);
         if (cluster != null) cluster.close();

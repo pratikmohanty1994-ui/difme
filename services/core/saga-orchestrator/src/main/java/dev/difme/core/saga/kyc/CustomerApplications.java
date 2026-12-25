@@ -30,6 +30,8 @@ import java.util.Set;
  *       digest, never anything the form says. The sign-in is the edge's {@code X-Difme-Investor} (the token subject).
  *       Then the KYC workflow starts with the product the customer chose from the catalogue.</li>
  * </ol>
+ * The PAN, the date of birth and the mobile number the form asks for go into the bank's core ({@link IdentityFile}) and
+ * nowhere else; the workflow has them checked by their application id.
  * The form is checked field by field: unknown fields are refused (nothing extra is collected) and no value may look like
  * an Aadhaar number.
  */
@@ -38,7 +40,8 @@ public final class CustomerApplications {
     static final String UUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
     /** The routes a customer may choose themselves; the extra-checks route (NON_F2F_EDD) is started by bank staff. */
     static final Set<String> PATHS = Set.of("CAPPED_OTP_EKYC", "FULL_KYC_VCIP");
-    static final Set<String> FIELDS = Set.of("holderName", "productCode", "path", "taxResidentIndiaOnly", "acceptTerms", "acceptCharges", "consentKyc", "otpDeclaration", "submit");
+    static final Set<String> FIELDS = Set.of("holderName", "productCode", "path", "taxResidentIndiaOnly", "acceptTerms", "acceptCharges", "consentKyc", "otpDeclaration", "submit",
+            "pan", "dateOfBirth", "mobile");
 
     /** A refusal with its HTTP status. */
     public static final class Refused extends RuntimeException {
@@ -57,11 +60,13 @@ public final class CustomerApplications {
 
     private final String vcUrl;
     private final String redirectUri;
+    private final IdentityFile identities;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
 
-    public CustomerApplications(String vcUrl, String redirectUri) {
+    public CustomerApplications(String vcUrl, String redirectUri, IdentityFile identities) {
         this.vcUrl = vcUrl;
         this.redirectUri = redirectUri;
+        this.identities = identities;
     }
 
     static void subject(String subject) {
@@ -107,7 +112,7 @@ public final class CustomerApplications {
     }
 
     /** The form, checked: returns the customer's choices. */
-    record Form(String holderName, String productCode, String path, boolean otpDeclaration) {}
+    record Form(String holderName, String productCode, String path, boolean otpDeclaration, IdentityFile.Identity identity) {}
 
     static Form form(JsonNode f) {
         if (f == null || !f.isObject()) throw new Refused(400, "form: an object");
@@ -130,7 +135,11 @@ public final class CustomerApplications {
         if ("CAPPED_OTP_EKYC".equals(path) && !otp) throw new Refused(400, "otpDeclaration: required for OTP e-KYC");
         // FATCA/CRS self-declaration: tax residency outside India is handled at a branch (simulated: not modelled here)
         if (!f.path("taxResidentIndiaOnly").asBoolean(false)) throw new Refused(422, "tax residency outside India: please apply at a branch");
-        return new Form(name, code, path, otp);
+        try {
+            return new Form(name, code, path, otp, IdentityFile.checked(f.path("pan").asText(""), f.path("dateOfBirth").asText(""), f.path("mobile").asText("")));
+        } catch (IllegalArgumentException e) {
+            throw new Refused(400, e.getMessage());
+        }
     }
 
     /** What the eSign service answered: signed, sent (its provider has not finished) or failed, with the provider's code. */
@@ -185,6 +194,11 @@ public final class CustomerApplications {
         if (requestId == null || !requestId.matches(UUID)) throw new Refused(400, "requestId: the presentation request id");
         if (responseCode == null || !responseCode.matches("[A-Za-z0-9_-]{16,128}")) throw new Refused(400, "responseCode: from the wallet's redirect");
         Form form = form(formData);
+        try {
+            identities.has("c-" + requestId);   // the presentation is used up below: not while the core can't keep the file
+        } catch (IllegalStateException e) {
+            throw new Refused(503, "the bank's core is not reachable; try again");
+        }
         JsonNode r;
         try {
             HttpResponse<String> res = http.send(HttpRequest.newBuilder(URI.create(vcUrl + "/v1/oid4vp/requests/" + requestId + "?response_code="
@@ -216,6 +230,11 @@ public final class CustomerApplications {
             KycPolicy.checkRef(ref);
         } catch (IllegalArgumentException e) {
             throw new Refused(503, "the verifier's subject digest is not usable");
+        }
+        try {
+            if (!identities.keep(applicationId, form.holderName(), form.identity())) throw new Refused(409, "this application was made with other details");
+        } catch (IllegalStateException e) {
+            throw new Refused(503, "the bank's core did not keep the application; share your identity again");
         }
         starter.start(app);
         return applicationId;

@@ -361,6 +361,7 @@ components:
         paid_minor: { type: integer, minimum: 0 }
         refunded_minor: { type: integer, minimum: 0 }
         slashed_minor: { type: integer, minimum: 0 }
+        slash_paid_out: { type: [boolean, "null"], description: "whether the slashed bond has reached the buyer's account; null when nothing was slashed" }
         expires_at: { type: integer }
         receipt_id: { $ref: "#/components/schemas/Uuid7" }
         hook_vetoes: { type: array, items: { type: string } }

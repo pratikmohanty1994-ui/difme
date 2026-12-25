@@ -33,7 +33,7 @@ class DelegationTest {
     static final String X = "http://exchange", M = "http://mandates", S = "http://spec";
     static final String TASK = "01938f2a-7c00-7abc-8def-0123456789ab", MANDATE = "01938f2a-7c00-7abc-9def-0123456789ab";
     static final String KEY = "01938f2a-7c00-7abc-adef-0123456789ab", KID = "a".repeat(43);
-    static final Fineract.Account ESCROW = new Fineract.Account(500, 50, 1, "DIFME task escrow", 0);
+    static final Fineract.Account ESCROW = new Fineract.Account(500, 50, 1, "bank-tasks-settlement", 0);
 
     /** The task holds datatable and the money movements, in memory. */
     static final class FakeLedger implements Delegation.Ledger {
@@ -158,8 +158,10 @@ class DelegationTest {
 
     static int status(Runnable r) { return assertThrows(Delegation.Failed.class, r::run).status; }
 
-    void task(String state, long paid, long slashed) {
-        platform.on("GET " + X + "/v1/tasks/" + TASK, 200, "{\"task_id\":\"" + TASK + "\",\"state\":\"" + state + "\",\"paid_minor\":" + paid + ",\"slashed_minor\":" + slashed + "}");
+    void task(String state, long paid, long slashed) { task(state, paid, slashed, slashed > 0 ? true : null); }
+
+    void task(String state, long paid, long slashed, Boolean paidOut) {
+        platform.on("GET " + X + "/v1/tasks/" + TASK, 200, "{\"task_id\":\"" + TASK + "\",\"state\":\"" + state + "\",\"paid_minor\":" + paid + ",\"slashed_minor\":" + slashed + ",\"slash_paid_out\":" + paidOut + "}");
     }
 
     @Test
@@ -353,6 +355,10 @@ class DelegationTest {
     void aRejectedTaskCreditsTheSlashedBond() {
         ledger.addTaskHold(1, TASK, 11, 77, 300);
         ledger.rows.get(1L).put("state", "PAYING");                                                       // released before a crash
+        task("REJECTED", 0, 40, false);                                                                   // the exchange has not paid it into our account
+        assertEquals(0, d.sweep());
+        assertTrue(ledger.log.isEmpty());
+        assertEquals("PAYING", ledger.rows.get(1L).path("state").asText());
         task("REJECTED", 0, 40);
         assertEquals(1, d.sweep());
         assertEquals(List.of("transfer task-" + TASK + "-bond 500->11 40"), ledger.log);

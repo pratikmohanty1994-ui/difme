@@ -121,18 +121,18 @@ components:
       traits: [{ $ref: "#/components/messageTraits/cloudEvent" }]
       payload:
         type: object
-        required: [application_id, path, step, outcome]
+        required: [application_id, step, outcome]
         properties:
           application_id: { type: string }
-          path: { type: string, enum: [FULL_KYC_VCIP, CAPPED_OTP_EKYC, NON_F2F_EDD], description: the route now (a capped account upgraded by V-CIP reads FULL_KYC_VCIP) }
-          step: { type: string, enum: [name_match, fraud_screen, esign, vcip, otp, address_confirmation, upgrade_deadline, cap_breach, first_credit, sign_in_link, mandate_check, account_closure] }
+          path: { type: string, enum: [FULL_KYC_VCIP, CAPPED_OTP_EKYC, NON_F2F_EDD], description: "the route now (a capped account upgraded by V-CIP reads FULL_KYC_VCIP); absent on ckycr_update, which concerns a customer and no route" }
+          step: { type: string, enum: [name_match, fraud_screen, esign, vcip, otp, address_confirmation, upgrade_deadline, cap_breach, first_credit, sign_in_link, mandate_check, account_closure, number_check, pan_check, ckycr_lookup, ckycr_filing, ckycr_update, outside_checks, identity_erased] }
           outcome: { type: string, enum: [requested, completed, failed, expired] }
           subject_digest: { type: string, description: salted digest; never an Aadhaar number }
-          status: { type: string, enum: [STARTED, AWAITING_REVIEW, AWAITING_VCIP, CAPPED, AWAITING_FIRST_CREDIT, FROZEN, ACTIVE, REJECTED, CLOSING, CLOSED] }
+          status: { type: string, enum: [STARTED, AWAITING_NUMBER, AWAITING_REVIEW, AWAITING_VCIP, CAPPED, AWAITING_FIRST_CREDIT, FROZEN, ACTIVE, REJECTED, CLOSING, CLOSED] }
           account_id: { type: string }
           reason: { type: string }
           risk: { type: string, enum: [STANDARD, HIGH] }
-          ckycr: { type: string, enum: [found, absent], description: simulated CKYCR lookup }
+          ckycr: { type: string, enum: [found, absent], description: whether the central KYC registry (simulated) has an entry of the person }
           fraud_screen: { type: string, enum: [NO_ALERT, ALERT, INTERDICT, UNKNOWN], description: "Tazama's verdict on the opening (UNKNOWN: no FRM reachable)" }
           officer: { type: string, description: "the signed-in officer whose decision this is (video call, fraud alert, address)" }
           document_digest: { type: string, description: "SHA-256 (base64url) of the documents the customer signed" }

@@ -1,15 +1,15 @@
 <script lang="ts">
   // ADR-035: the account openings that wait for a bank officer, and the officer's decision on each: the video call
-  // (V-CIP), a fraud alert, or an address. The bank records who decided from the sign-in; nothing here says it.
+  // (V-CIP), a review (a fraud alert, or details that differ at the PAN authority or the KYC registry), or an address. The bank records who decided from the sign-in; nothing here says it.
   import { api } from "@difme/auth";
 
   type Waits = "vcip" | "review" | "address" | "";
-  type Item = { applicationId: string; path: string; status: string; holderName: string; startedAt: string; esigned: boolean; waitingFor: Waits };
+  type Item = { applicationId: string; path: string; status: string; holderName: string; startedAt: string; esigned: boolean; waitingFor: Waits; reason?: string };
   type State = { path: string; status: string; esigned: boolean; vcipDone: boolean; addressConfirmed: boolean; reason: string; risk?: string };
 
   const BASE = "/v1/kyc/applications";
   const ROUTES: Record<string, string> = { FULL_KYC_VCIP: "Full KYC by video", CAPPED_OTP_EKYC: "OTP e-KYC, with limits", NON_F2F_EDD: "At a distance, high risk" };
-  const WAITS: Record<string, string> = { vcip: "Video call", review: "Fraud alert", address: "Address" };
+  const WAITS: Record<string, string> = { vcip: "Video call", review: "Review", address: "Address" };
   const METHODS: Record<string, string> = { officer_visit: "An officer's visit", address_verification_letter: "A verification letter came back", delivery: "A delivery was received" };
 
   let items = $state<Item[]>([]);
@@ -109,7 +109,7 @@
         <dt class="text-muted">Route</dt><dd>{ROUTES[app.path] ?? app.path}</dd>
         <dt class="text-muted">Status</dt><dd>{app.status}</dd>
         <dt class="text-muted">Documents</dt><dd>{app.esigned ? "Signed by the customer" : "Not signed yet: the customer signs them in the bank app"}</dd>
-        {#if app.reason}<dt class="text-muted">Reason</dt><dd>{app.reason}</dd>{/if}
+        {#if app.reason || waits === "review"}<dt class="text-muted">Reason</dt><dd>{app.reason || "The fraud screen raised an alert"}</dd>{/if}
       </dl>
       {#if waits === "vcip" || waits === "review"}
         <label class="flex flex-col text-sm"><span class="text-muted">Note (needed to refuse; no identity numbers)</span>
@@ -124,7 +124,7 @@
         </div>
       {:else if waits === "review"}
         <div class="flex gap-2">
-          <button class={BUTTON} disabled={busy} onclick={() => decide("review", { cleared: true, note }, "Fraud alert cleared")}>Clear the alert</button>
+          <button class={BUTTON} disabled={busy} onclick={() => decide("review", { cleared: true, note }, "Review cleared")}>Clear the application</button>
           <button class={BUTTON} disabled={busy || !note.trim()} onclick={() => decide("review", { cleared: false, note }, "Application refused")}>Refuse the application</button>
         </div>
       {:else if waits === "address"}

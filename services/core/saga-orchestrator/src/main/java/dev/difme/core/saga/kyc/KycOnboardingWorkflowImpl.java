@@ -5,7 +5,10 @@ import dev.difme.core.common.process.KycApplication;
 import dev.difme.core.common.process.KycOnboardingWorkflow;
 import io.temporal.activity.ActivityOptions;
 import io.temporal.common.RetryOptions;
+import io.temporal.failure.ActivityFailure;
 import io.temporal.failure.ApplicationFailure;
+import io.temporal.workflow.Async;
+import io.temporal.workflow.Promise;
 import io.temporal.workflow.Workflow;
 import java.time.Duration;
 import java.time.Instant;
@@ -25,20 +28,42 @@ import java.util.Map;
  *       confirmed the customer's address.</li>
  * </ul>
  * Before any route: when the customer's agent prepared the opening, its closed mandate must pass vc-mandate-svc's check
- * (the product inside the customer's AccountOpenMandate bounds and in the bank's catalogue); the name on the application must match the verified identity's name, and the opening is screened on
- * Tazama (an alert waits for a fraud analyst's review; an interdiction refuses it).
+ * (the product inside the customer's AccountOpenMandate bounds and in the bank's catalogue); the name on the application must
+ * match the verified identity's name; the applicant's phone proves its number by a message its SIM sends (a SIM changed in the
+ * last days is refused); the PAN is checked where it was issued (unknown, inactive or another date of birth: refused); the
+ * central KYC registry is searched and the person's entry read (a second OTP e-KYC account is refused); and the opening is screened on Tazama (an interdiction
+ * refuses it). Another name at the PAN authority, a registry entry that differs and a fraud alert each wait for an
+ * officer's review. An outside party that doesn't answer is asked again for a week, and never taken as a yes. The number
+ * must still be on the same SIM when the account becomes usable; if it isn't, what was confirmed before is asked again.
+ * The customer is then filed in the registry. A refused applicant's identity file is erased.
  * Every change publishes kyc.stepup.v1. No Aadhaar number enters the workflow: the customer is a salted digest.
  */
 public class KycOnboardingWorkflowImpl implements KycOnboardingWorkflow {
     static final Duration LEDGER_CHECK = Duration.ofDays(1);
-    private static final java.util.Set<String> DECIDED = java.util.Set.of("vcip", "fraud_screen", "address_confirmation", "upgrade_deadline");
+    private static final java.util.Set<String> DECIDED = java.util.Set.of("vcip", "fraud_screen", "pan_check", "ckycr_lookup", "address_confirmation", "upgrade_deadline");
 
     private final KycActivities acts = Workflow.newActivityStub(KycActivities.class, ActivityOptions.newBuilder()
             .setTaskQueue(KycActivities.TASK_QUEUE).setStartToCloseTimeout(Duration.ofSeconds(30))
             .setRetryOptions(RetryOptions.newBuilder().setInitialInterval(Duration.ofSeconds(1)).setBackoffCoefficient(2.0)
                     .setMaximumInterval(Duration.ofMinutes(5)).setMaximumAttempts(20).build()).build());
 
+    /** The outside parties: asked for as long as an applicant can be kept waiting; {@code patient}, until they answer. */
+    private final KycActivities outside = outside(ActivityOptions.newBuilder().setScheduleToCloseTimeout(Duration.ofDays(7)));
+    private final KycActivities patient = outside(ActivityOptions.newBuilder());
+
+    private static KycActivities outside(ActivityOptions.Builder o) {
+        return Workflow.newActivityStub(KycActivities.class, o.setTaskQueue(KycActivities.TASK_QUEUE).setStartToCloseTimeout(Duration.ofSeconds(60))
+                .setRetryOptions(RetryOptions.newBuilder().setInitialInterval(Duration.ofSeconds(2)).setBackoffCoefficient(2.0)
+                        .setMaximumInterval(Duration.ofMinutes(10)).build()).build());
+    }
+
     private KycApplication app;
+    /** Whether this opening asks the outside parties; histories started before 2026-12-25 replay without them. */
+    private boolean checked;
+    /** The SIM that proved the applicant's number, whether they say its message is sent, and the filing still under way. */
+    private String sim = "";
+    private boolean sent, messageDue;
+    private Promise<Void> filing;
     private String path = "", status = "STARTED", accountId = "", ckycr = "", reason = "", fy = "";
     private boolean esigned, vcipDone, vcipRefused, firstCredit, addressConfirmed;
     private String screening = "";
@@ -63,15 +88,137 @@ public class KycOnboardingWorkflowImpl implements KycOnboardingWorkflow {
         }
         path = p.name();
         fy = KycPolicy.financialYear(Workflow.currentTimeMillis());
-        ckycr = acts.ckycrLookup(a.customerRef());
+        checked = Workflow.getVersion("kyc-outside-checks", Workflow.DEFAULT_VERSION, 1) >= 1;
+        if (!checked) ckycr = acts.ckycrLookup(a.customerRef());
         // gates added after the first release; histories started before them replay without them
-        if (Workflow.getVersion("kyc-gates", Workflow.DEFAULT_VERSION, 1) >= 1 && !gates()) return state();
+        if (Workflow.getVersion("kyc-gates", Workflow.DEFAULT_VERSION, 1) >= 1 && !gates()) return ended();
         switch (p) {
             case FULL_KYC_VCIP -> full();
             case CAPPED_OTP_EKYC -> capped();
             case NON_F2F_EDD -> edd();
         }
+        return ended();
+    }
+
+    /** The end of the route: a refused applicant is forgotten, and a customer's filing is seen through. */
+    private State ended() {
+        if (checked && "REJECTED".equals(status)) {
+            try {
+                outside.forgetIdentity(app.applicationId());
+            } catch (ActivityFailure e) {
+                emit("identity_erased", "failed");
+            }
+        }
+        filed();
         return state();
+    }
+
+    private boolean refuse(String step, String outcome, String why) {
+        status = "REJECTED";
+        reason = why;
+        emit(step, outcome);
+        return false;
+    }
+
+    /** An officer decides whether the opening goes on; false: it is refused. */
+    private boolean review(String step, String why, String refused, String late) {
+        status = "AWAITING_REVIEW";
+        reason = why;
+        reviewCleared = null;
+        emit(step, "requested");
+        boolean decided = Workflow.await(KycPolicy.VCIP_WINDOW, () -> reviewCleared != null);
+        if (!decided || !reviewCleared) return refuse(step, decided ? "failed" : "expired", decided ? refused : late);
+        status = "STARTED";
+        reason = "";
+        emit(step, "completed");
+        return true;
+    }
+
+    /** The applicant's own phone sends a message, and the phone network says which number it came from. */
+    private boolean number() {
+        String text = KycPolicy.numberText(app.applicationId());
+        long until = Workflow.currentTimeMillis() + KycPolicy.NUMBER_WINDOW.toMillis();
+        status = "AWAITING_NUMBER";
+        messageDue = true;
+        emit("number_check", "requested");
+        KycActivities.NumberProof p;
+        while (true) {
+            sent = false;
+            p = outside.numberProof(app.applicationId(), text);
+            if ("RECEIVED".equals(p.state())) break;
+            reason = "OTHER_NUMBER".equals(p.state()) ? "the message came from another number; send it from the SIM of the number you gave" : "";
+            if (Workflow.currentTimeMillis() >= until) {
+                messageDue = false;
+                return refuse("number_check", "expired", "the mobile number was not proved in time");
+            }
+            boolean early = until - Workflow.currentTimeMillis() > KycPolicy.NUMBER_WINDOW.minus(KycPolicy.NUMBER_LATER).toMillis();
+            Workflow.await(early ? KycPolicy.NUMBER_SOON : KycPolicy.NUMBER_LATER, () -> sent);
+        }
+        messageDue = false;
+        reason = "";
+        if (p.simChangedAt() > Workflow.currentTimeMillis() - KycPolicy.SIM_SETTLED.toMillis())
+            return refuse("number_check", "failed", "the SIM of this number was changed in the last days; apply again later");
+        sim = p.sim();
+        status = "STARTED";
+        emit("number_check", "completed");
+        return true;
+    }
+
+    private boolean pan() {
+        KycActivities.PanCheck c = outside.panCheck(app);
+        if ("NOT_FOUND".equals(c.status())) return refuse("pan_check", "failed", "the PAN is not known to the authority that issues them");
+        if ("INACTIVE".equals(c.status())) return refuse("pan_check", "failed", "the PAN is not active");
+        if (!c.dateOfBirthMatches()) return refuse("pan_check", "failed", "the date of birth is not the one the PAN was issued with");
+        if (!c.nameMatches()) return review("pan_check", "the PAN was issued under another name", "the officer did not accept the PAN's other name",
+                "the PAN's other name was not reviewed in time");
+        emit("pan_check", "completed");
+        return true;
+    }
+
+    private boolean registry() {
+        KycActivities.Registry r = outside.registryLookup(app);
+        ckycr = r.found() ? "found" : "";
+        // one such account per person at all banks together, so its limits are the person's limits (para 25(8))
+        if (r.otp() && KycPolicy.path(app.path()) == KycPolicy.Path.CAPPED_OTP_EKYC)
+            return refuse("ckycr_lookup", "failed", "the KYC registry shows an account opened by OTP e-KYC already; apply with a video call instead");
+        if (!r.differs().isEmpty()) return review("ckycr_lookup", "the KYC registry has another " + String.join(" and ", r.differs()),
+                "the officer did not accept the KYC registry's entry", "the KYC registry's entry was not reviewed in time");
+        emit("ckycr_lookup", "completed");
+        return true;
+    }
+
+    /**
+     * Whether the number is still on the SIM that proved it. If not, what was confirmed before the change (signature,
+     * video call, address) does not count any more; confirmed again, it counts for the new SIM.
+     */
+    private boolean sameSim() {
+        if (!checked) return true;
+        String now = patient.numberSim(app.applicationId());
+        if (now.equals(sim)) return true;
+        sim = now;
+        esigned = vcipDone = addressConfirmed = false;
+        signedDigest = "";
+        reason = "the SIM of the customer's number was changed: what was confirmed before is asked again";
+        emit("number_check", "failed");
+        return false;
+    }
+
+    /** Files the customer in the registry, beside the route: the account doesn't wait for it. */
+    private void file(boolean full) {
+        if (!checked) return;
+        filed();
+        filing = Async.procedure(outside::registryFile, app, full);
+    }
+
+    private void filed() {
+        if (filing == null) return;
+        try {
+            filing.get();
+            emit("ckycr_filing", "completed");
+        } catch (ActivityFailure e) {
+            emit("ckycr_filing", "failed");
+        }
+        filing = null;
     }
 
     /**
@@ -97,6 +244,14 @@ public class KycOnboardingWorkflowImpl implements KycOnboardingWorkflow {
             return false;
         }
         emit("name_match", "completed");
+        if (checked) {
+            try {
+                if (!number() || !pan() || !registry()) return false;
+            } catch (ActivityFailure e) {
+                messageDue = false;
+                return refuse("outside_checks", "failed", "an outside check could not be completed");
+            }
+        }
         screening = acts.screen(app);
         switch (screening) {
             case "INTERDICT" -> {
@@ -106,17 +261,7 @@ public class KycOnboardingWorkflowImpl implements KycOnboardingWorkflow {
                 return false;
             }
             case "ALERT" -> {
-                status = "AWAITING_REVIEW";
-                emit("fraud_screen", "requested");
-                boolean decided = Workflow.await(KycPolicy.VCIP_WINDOW, () -> reviewCleared != null);
-                if (!decided || !reviewCleared) {
-                    status = "REJECTED";
-                    reason = decided ? "the fraud analyst did not clear the opening" : "the fraud alert was not reviewed in time";
-                    emit("fraud_screen", decided ? "failed" : "expired");
-                    return false;
-                }
-                status = "STARTED";
-                emit("fraud_screen", "completed");
+                return review("fraud_screen", "", "the fraud analyst did not clear the opening", "the fraud alert was not reviewed in time");
             }
             default -> emit("fraud_screen", "completed"); // NO_ALERT, or UNKNOWN (recorded in the event)
         }
@@ -126,17 +271,20 @@ public class KycOnboardingWorkflowImpl implements KycOnboardingWorkflow {
     private void full() {
         status = "AWAITING_VCIP";
         emit("vcip", "requested");
-        boolean done = Workflow.await(KycPolicy.VCIP_WINDOW, () -> vcipRefused || esigned && vcipDone);
-        if (!done || vcipRefused) {
-            status = "REJECTED";
-            reason = done ? "V-CIP officer did not approve" : "V-CIP and eSign not completed in time";
-            emit("vcip", done ? "failed" : "expired");
-            return;
-        }
+        long until = Workflow.currentTimeMillis() + KycPolicy.VCIP_WINDOW.toMillis();
+        do {
+            boolean done = Workflow.await(Duration.ofMillis(Math.max(1, until - Workflow.currentTimeMillis())), () -> vcipRefused || esigned && vcipDone);
+            if (!done || vcipRefused) {
+                refuse("vcip", done ? "failed" : "expired", done ? "V-CIP officer did not approve" : "V-CIP and eSign not completed in time");
+                return;
+            }
+        } while (!sameSim());
+        reason = "";
         accountId = acts.openAccount(app, false);
         status = "ACTIVE";
         ready(null);
         emit("vcip", "completed");
+        file(true);
     }
 
     private void capped() {
@@ -146,6 +294,7 @@ public class KycOnboardingWorkflowImpl implements KycOnboardingWorkflow {
         ready(Instant.ofEpochMilli(upgradeDue).atZone(KycPolicy.ZONE).toLocalDate().toString());
         emit("otp", "completed");
         emit("upgrade_deadline", "requested");
+        file(false);
         // the limits are checked against the core's own books, daily and after each deposit; older histories only had
         // the credits reported to them
         boolean books = Workflow.getVersion("kyc-ledger-check", Workflow.DEFAULT_VERSION, 1) >= 1;
@@ -164,11 +313,13 @@ public class KycOnboardingWorkflowImpl implements KycOnboardingWorkflow {
                 continue;
             }
             if (upgraded()) {
+                if (!sameSim()) continue;
                 acts.release(accountId);
                 path = KycPolicy.Path.FULL_KYC_VCIP.name();
                 status = "ACTIVE";
                 reason = "";
                 emit("upgrade_deadline", "completed");
+                file(true);
                 return;
             }
             // histories started before the closing rule was read in the text only froze at the end of the year
@@ -224,12 +375,15 @@ public class KycOnboardingWorkflowImpl implements KycOnboardingWorkflow {
         emit("first_credit", "requested");
         boolean needsAddress = Workflow.getVersion("kyc-edd-address", Workflow.DEFAULT_VERSION, 1) >= 1;
         if (needsAddress) emit("address_confirmation", "requested");
-        Workflow.await(() -> firstCredit && (!needsAddress || addressConfirmed));
+        do Workflow.await(() -> firstCredit && (!needsAddress || addressConfirmed));
+        while (!sameSim());
+        reason = "";
         if (needsAddress) emit("address_confirmation", "completed");
         acts.release(accountId);
         status = "ACTIVE";
         ready(null);
         emit("first_credit", "completed");
+        file(true);
     }
 
     private boolean upgraded() {
@@ -304,6 +458,9 @@ public class KycOnboardingWorkflowImpl implements KycOnboardingWorkflow {
     }
 
     @Override
+    public void messageSent() { sent = true; }
+
+    @Override
     public void address(Address a) {
         if (a == null || a.officerId() == null || a.officerId().isBlank() || !KycPolicy.ADDRESS_METHODS.contains(a.method())) return;
         if (!KycPolicy.Path.NON_F2F_EDD.name().equals(path)) return;
@@ -371,6 +528,6 @@ public class KycOnboardingWorkflowImpl implements KycOnboardingWorkflow {
     @Override
     public State state() {
         return new State(path, status, accountId, ckycr.isEmpty() ? "" : "found", esigned, vcipDone, balance, credits, fy, upgradeDue, reason, screening,
-                addressConfirmed);
+                addressConfirmed, messageDue ? new Message(KycPolicy.SMS_TO, KycPolicy.numberText(app.applicationId())) : null);
     }
 }
