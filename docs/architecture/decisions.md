@@ -1718,7 +1718,16 @@ over HTTP/JSON (`POST /v1/exchange/auctions/{id}/bids`). Owner: buying partners 
    envoy-gateway-system. Tests: `TlsEdgeTest` (TLS 1.3 round trip through to a stand-in acceptor; TLS 1.2, another
    server name and another pinned certificate refused; key/certificate mismatch refused; no key endpoint). The cluster
    check moved to the security profile (`fix-check.py --tls-ca` with the pinned certificate; informational until its
-   first pass). Open: certificate renewal before its 365 days (a new key generation, as the LMK rotation does).
+   first pass).
+   **Certificate renewal (2026-12-25).** 30 days before the certificate expires the module generates the next key pair,
+   issues its certificate and stores both create-only as the next generation (`key-g2`, `cert-g2`, …), as the LMK
+   rotation does; the key is made and used inside the module only. Both certificates are published together, with the
+   moment of the change (`X-Next-Certificate-From`), and new handshakes get the next one 7 days before the old one
+   expires, so partners have 23 days to pin it. No restart and no session is closed: TLS looks at the certificate in the
+   handshake only. Two instances, or a renewal cut short, end up with one certificate. Partners had no way to fetch the
+   certificate from outside; it is now at `https://fix.difme.local/v1/tls-edge/certificate` (route
+   `fix-edge-certificate`, that path only). A renewal that keeps failing raises `FixEdgeCertificateNotRenewed` at 25 days.
+   Tests: `TlsEdgeTest` (an open session goes on through the change).
    Tests: `QuoteCodecTest`; `FixGatewayTest` (a real Artio initiator over TCP: wrong password refused, QuoteRequest with
    A, another partner's mandate refused, quote accepted, second quote refused, WON at close, resting bids again after
    logout); `ci/fix-check.py` (stdlib FIX client) passed against the production jar and runs in cluster-verify's core
