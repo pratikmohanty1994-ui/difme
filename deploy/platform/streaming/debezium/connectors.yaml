@@ -17,6 +17,10 @@ spec:
     publication.autocreate.mode: disabled   # publications come from Flyway V4 (table owner)
     publication.name: dbz_core_outbox
     slot.name: core_outbox
+    # No first snapshot: YugabyteDB counts a slot's changes from 1, but a snapshot is filed under the server's own log position
+    # (0/1000118), so every later change looks old and is dropped while the connector says RUNNING (reproduced 2026-12-25 on
+    # 2.25.1). Changes made before the slot existed are not sent: switch the feed on before the first payment.
+    snapshot.mode: no_data
     topic.prefix: difme
     table.include.list: core.outbox
     transforms: outbox
@@ -60,6 +64,7 @@ spec:
     publication.autocreate.mode: disabled
     publication.name: dbz_settlements
     slot.name: settlements_cdc
+    snapshot.mode: no_data   # as above
     topic.prefix: settlements
     table.include.list: settlement.reservation,settlement.instruction
     transforms: route

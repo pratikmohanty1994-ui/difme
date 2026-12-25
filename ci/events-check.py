@@ -60,8 +60,11 @@ def main():
         time.sleep(3)
     print(f"  events: FAILED (payment {payment} is not on the read side after {WAIT} s) {said}")
     print(kubectl("-n", "streaming", "get", "kafkaconnectors").stdout)
-    log = kubectl("-n", "streaming", "logs", "debezium-connect-0", "--tail=400").stdout
+    log = kubectl("-n", "streaming", "logs", "debezium-connect-0", "--tail=4000").stdout
     print("\n".join(line[:300] for line in log.splitlines() if "Caused by" in line or " ERROR " in line)[-1500:])
+    # where the feed started reading, and whether the write side itself keeps restarting (cluster run 21: both at once)
+    print("\n".join(line[:260] for line in log.splitlines() if "replication stream from LSN" in line or "First LSN" in line)[-800:])
+    print(kubectl("-n", "core-platform", "get", "pods").stdout)
     sys.exit(1)
 
 

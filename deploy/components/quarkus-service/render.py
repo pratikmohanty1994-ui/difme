@@ -36,6 +36,10 @@ def manifests(s: dict) -> list[dict]:
         "livenessProbe": {"httpGet": {"path": "/q/health/live", "port": s["port"]}, "initialDelaySeconds": 30},
         "resources": {"requests": {"cpu": s["cpu"], "memory": s["mem"]}, "limits": {"memory": s["mem"]}},
     }
+    # TigerBeetle's client needs io_uring, which the default sandbox refuses: the default plus those three calls, a file on every
+    # node (deploy/bootstrap/seccomp). On the container, so it wins over the pod's default from policies/kyverno/mutate-defaults.yaml.
+    if s.get("ledger"):
+        container["securityContext"] = {"seccompProfile": {"type": "Localhost", "localhostProfile": "difme/ledger-client.json"}}
     # Evidence custody (decided 2026-11-20): with the security profile, the operator seal is signed by OpenBao transit
     # and the notary witnesses. The settings arrive in an optional ConfigMap that only the security profile creates
     # (deploy/platform/core-platform/exchange-evidence); without it the service keeps local dev keys. The projected

@@ -63,6 +63,10 @@ spec:
             memory: 448Mi
           limits:
             memory: 448Mi
+        securityContext:
+          seccompProfile:
+            type: Localhost
+            localhostProfile: difme/ledger-client.json
         volumeMounts:
         - name: tmp
           mountPath: /tmp
@@ -170,6 +174,10 @@ spec:
             memory: 256Mi
           limits:
             memory: 256Mi
+        securityContext:
+          seccompProfile:
+            type: Localhost
+            localhostProfile: difme/ledger-client.json
         volumeMounts:
         - name: tmp
           mountPath: /tmp

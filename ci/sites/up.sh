@@ -64,6 +64,7 @@ docker exec router sh -c 'sed -i "s/^bgpd=no/bgpd=yes/" /etc/frr/daemons; echo "
 log "clusters"
 create() { k3d cluster create "$1" --network "site-$1" --image "$K3S" --servers 1 --agents 0 --no-lb \
   --k3s-arg "--flannel-backend=none@server:*" --k3s-arg "--disable-network-policy@server:*" --k3s-arg "--disable=traefik@server:*" \
+  --volume "$PWD/deploy/bootstrap/seccomp:/var/lib/kubelet/seccomp/difme@server:*" \
   --k3s-arg "--disable=metrics-server@server:*" "${@:2}" --kubeconfig-update-default --kubeconfig-switch-context=false; }
 create onprem --k3s-arg "--disable=servicelb@server:*"
 create cloud

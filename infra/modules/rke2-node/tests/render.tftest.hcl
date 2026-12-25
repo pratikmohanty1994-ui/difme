@@ -43,6 +43,10 @@ run "agent" {
     condition     = !strcontains(output.user_data, "profile: cis") && !strcontains(output.user_data, "tls-san") && strcontains(output.user_data, "INSTALL_RKE2_TYPE=agent")
     error_message = "agents only join"
   }
+  assert {
+    condition     = strcontains(output.user_data, "/var/lib/kubelet/seccomp/difme/ledger-client.json")
+    error_message = "every node needs the ledger client's sandbox profile"
+  }
 }
 
 run "bad_role" {

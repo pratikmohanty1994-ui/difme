@@ -257,3 +257,11 @@
 - **Evidence:** node listing showed only `/etc/cni/net.d/05-cilium.conflist`; `/var/lib/rancher/k3s/agent/etc/cni/net.d` empty.
 - **Causes:** (1) `global.platform: k3d` points istio-cni at the k3s CNI dirs, but with flannel disabled Cilium writes to the defaults; (2) Cilium's default `cni.exclusive: true` removes other plugins' entries from its conflist, so istio-cni's chained plugin kept disappearing.
 - **Fix:** chart-default CNI dirs for istio-cni; Cilium `cni: { exclusive: false }`.
+
+### The write side died on its first ledger call, and the change feed read nothing (cluster run 21, 2026-12-25)
+- **Symptom:** `quarkus-cmd-svc` in CrashLoopBackOff with `io_uring is not available`; a payment never reached the read side while both Debezium connectors were Ready.
+- **Cause 1:** with the security profile, Kyverno gives every new pod in `core-platform` the runtime's default seccomp profile. It refuses io_uring, the only way TigerBeetle's client does I/O, and the client ends the whole JVM.
+- **Fix 1:** `deploy/bootstrap/seccomp/ledger-client.json`, the default profile plus the three io_uring calls, for `cmd-svc` and `qry-svc` only (`ledger: true` in `services.yaml`). It is a file on every node: `make cluster` and `ci/sites/up.sh` mount it, `infra/modules/rke2-node` writes it. A node without it doesn't start these two services. A cluster made before this needs `make destroy && make cluster`.
+- **Cause 2:** after its first snapshot, Debezium stores the server's log position (`0/1000118`). YugabyteDB counts a slot's changes from 1, so every later change was dropped, without an error.
+- **Fix 2:** `snapshot.mode: no_data` for both connectors. YugabyteDB 2.25.1 can't give Debezium an exported snapshot: the flag for it makes Debezium's `CREATE_REPLICATION_SLOT` fail.
+- **On a feed that already ran with a snapshot:** delete the connector's stored offset as well, or it keeps the wrong position.

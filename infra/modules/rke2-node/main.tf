@@ -59,6 +59,10 @@ output "user_data" {
       - path: /etc/rancher/rke2/config.yaml
         permissions: "0600"
         content: ${jsonencode(local.config)}
+      # the sandbox of the services that talk to the ledger (deploy/bootstrap/seccomp)
+      - path: /var/lib/kubelet/seccomp/difme/ledger-client.json
+        encoding: gz+b64
+        content: ${base64gzip(file("${path.module}/../../../deploy/bootstrap/seccomp/ledger-client.json"))}
     runcmd:
       - curl -sfL https://get.rke2.io | INSTALL_RKE2_VERSION=${var.rke2_version} INSTALL_RKE2_TYPE=${var.role} sh -
       - systemctl enable --now rke2-${var.role}.service
