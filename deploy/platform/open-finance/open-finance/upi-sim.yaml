@@ -22,7 +22,7 @@ spec:
         - name: upi-sim
           image: ghcr.io/pratikmohanty1994-ui/difme-scheme-sim:0.1.0
           command: [/usr/local/bin/upi-sim]
-          ports: [{ name: http, containerPort: 8080 }]
+          ports: [{ name: http, containerPort: 8080 }, { name: http-cashback, containerPort: 8081 }]
           readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 10 }
           securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
           resources: { requests: { cpu: 10m, memory: 24Mi }, limits: { memory: 64Mi } }
@@ -30,7 +30,7 @@ spec:
 apiVersion: v1
 kind: Service
 metadata: { name: upi-sim }
-spec: { selector: { app: upi-sim }, ports: [{ name: http, port: 8080 }] }
+spec: { selector: { app: upi-sim }, ports: [{ name: http, port: 8080 }, { name: http-cashback, port: 8081 }] }
 ---
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
@@ -41,3 +41,6 @@ spec:
   rules:
     - from: [{ source: { principals: ["difme.local/ns/open-finance/sa/open-finance-gw", "difme.local/ns/commerce/sa/commerce-engine"] } }]
       to: [{ operation: { ports: ["8080"] } }]
+    # OfferMate pays its shoppers' cashback (ADR-046): a port that pays from its own account and does nothing else
+    - from: [{ source: { principals: ["difme.local/ns/core-platform/sa/offermate-svc"] } }]
+      to: [{ operation: { ports: ["8081"] } }]

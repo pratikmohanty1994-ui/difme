@@ -78,11 +78,6 @@ public final class Referrals {
         return trackedLink(a.link(), page, click);
     }
 
-    /** The shopper's share of the commissions their purchases brought, from the ledger. */
-    public Store.Cashback cashback(String sub) {
-        return store.cashback(sub, 50);
-    }
-
     /** The shopper's visits to stores, with what the stores reported. */
     public List<Store.Referral> list(String sub) {
         return store.referrals(sub, 50);

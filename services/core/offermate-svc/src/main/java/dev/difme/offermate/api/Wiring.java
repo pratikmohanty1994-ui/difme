@@ -2,6 +2,7 @@ package dev.difme.offermate.api;
 
 import dev.difme.offermate.agent.Allowances;
 import dev.difme.offermate.agent.Bills;
+import dev.difme.offermate.agent.Cashbacks;
 import dev.difme.offermate.agent.Catalogue;
 import dev.difme.offermate.agent.Context;
 import dev.difme.offermate.agent.Orders;
@@ -61,6 +62,8 @@ public class Wiring {
     @ConfigProperty(name = "difme.offermate.postback-keys") Optional<String> postbackKeys;
     @ConfigProperty(name = "difme.offermate.postback-networks") Optional<String> postbackNetworks;
     @ConfigProperty(name = "difme.offermate.offers-url") Optional<String> offersUrl;
+    @ConfigProperty(name = "difme.offermate.cashback.payout-url") Optional<String> payoutUrl;
+    @ConfigProperty(name = "difme.offermate.cashback.year-max-minor") long cashbackYearMax;
     @ConfigProperty(name = "difme.offermate.bills.engine-url") Optional<String> billsUrl;
     @ConfigProperty(name = "difme.offermate.bills.bank-url") Optional<String> bankUrl;
     @ConfigProperty(name = "difme.offermate.bills.bank-issuer") String bankIssuer;
@@ -217,6 +220,13 @@ public class Wiring {
     @Singleton
     Referrals referrals(Store store, Catalogue catalogue, LongSupplier clock) {
         return new Referrals(store, catalogue, new Networks(postbackKeys.orElse(""), postbackNetworks.orElse("")), clock);
+    }
+
+    @Produces
+    @Singleton
+    Cashbacks cashbacks(Context x, Instance<Ports.Payouts> rail) {
+        String url = payoutUrl.orElse("").strip();
+        return new Cashbacks(x, rail.isResolvable() ? rail.get() : url.isEmpty() ? null : Clients.payouts(url), cashbackYearMax);
     }
 
     /** Bills need both the engine and the bank; without either they are off. */

@@ -168,6 +168,14 @@ public final class Db implements AutoCloseable {
           click VARCHAR(32) NOT NULL, kind VARCHAR(10) NOT NULL, amount_minor BIGINT NOT NULL, created_at BIGINT NOT NULL,
           PRIMARY KEY (network, order_ref, seq))""",
         "CREATE INDEX IF NOT EXISTS om_cashback_customer ON om_cashback (customer, created_at)",
+        // cashback paid out: payee is the UPI ID, sealed; open_for is the customer while the withdrawal is on its way and
+        // null after, so a shopper has one at a time
+        """
+        CREATE TABLE IF NOT EXISTS om_withdrawal (
+          id VARCHAR(36) PRIMARY KEY, customer VARCHAR(128) NOT NULL, open_for VARCHAR(128) UNIQUE, payee TEXT NOT NULL, masked VARCHAR(48) NOT NULL,
+          amount_minor BIGINT NOT NULL, state VARCHAR(8) NOT NULL, created_at BIGINT NOT NULL, next_at BIGINT NOT NULL)""",
+        "CREATE INDEX IF NOT EXISTS om_withdrawal_customer ON om_withdrawal (customer, created_at)",
+        "CREATE INDEX IF NOT EXISTS om_withdrawal_next ON om_withdrawal (state, next_at)",
         // household bills (ADR-043): doc holds the account number and the bank's token sealed; same: a keyed digest of the
         // account; asked: the digest of the state the bank's app brings back; next_at: when the agent looks again
         """

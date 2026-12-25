@@ -1,6 +1,7 @@
 package dev.difme.offermate.api;
 
 import dev.difme.offermate.agent.Bills;
+import dev.difme.offermate.agent.Cashbacks;
 import dev.difme.offermate.agent.Context;
 import dev.difme.offermate.agent.LiveOffers;
 import dev.difme.offermate.agent.Orders;
@@ -31,6 +32,7 @@ public class Worker {
     @Inject Orders orders;
     @Inject Runs runs;
     @Inject Bills bills;
+    @Inject Cashbacks cashbacks;
     @Inject Ports.OfferFeed feed;
     @Inject LiveOffers live;
     private final ExecutorService now = Executors.newVirtualThreadPerTaskExecutor();
@@ -58,6 +60,13 @@ public class Worker {
                 bills.carry(b.customer(), b.id());
             } catch (RuntimeException e) {
                 LOG.warnf("bill %s: carried on at the next pass: %s", b.id(), e.getMessage());
+            }
+        }
+        for (String id : x.store().dueWithdrawals(x.now(), BATCH)) {
+            try {
+                cashbacks.carry(id);
+            } catch (RuntimeException e) {
+                LOG.errorf(e, "cashback %s: carried on at a later pass", id);
             }
         }
     }

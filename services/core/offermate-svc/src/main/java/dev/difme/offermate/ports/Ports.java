@@ -238,6 +238,11 @@ public final class Ports {
      * Bills at the commerce engine (ADR-043); its billers are simulated. A tool that refuses throws {@link Refused} with the
      * engine's {@code error} code and {@code message}.
      */
+    public interface Payouts {
+        /** Sends money from the operator's cashback account; repeating an id pays nothing twice. Refused with 400 or 422: it was not paid. */
+        void pay(String id, String upiId, long amountMinor);
+    }
+
     public interface Billing {
         /** [{biller_id, name, category, account_format}] */
         JsonNode billers();

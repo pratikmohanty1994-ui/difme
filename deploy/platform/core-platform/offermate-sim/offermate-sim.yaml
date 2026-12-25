@@ -11,6 +11,7 @@ data:
   # deployed and its operator registered OfferMate at the gateway; until then the app doesn't show them
   OFFERMATE_BILLS_ENGINE_URL: "http://commerce-engine.commerce.svc:8080"
   OFFERMATE_BANK_URL: "http://open-finance-gw.open-finance.svc:8096"
+  OFFERMATE_PAYOUT_URL: "http://upi-sim.open-finance.svc:8081"   # cashback, from its own account at the simulated rail (ADR-046)
 ---
 # How the simulated affiliate network words its reports; its key is in Secret offermate-svc (affiliate-postback-keys).
 apiVersion: v1

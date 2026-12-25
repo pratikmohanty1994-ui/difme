@@ -114,12 +114,29 @@ paths:
       operationId: getCashback
       description: >-
         The shopper's share of the commissions stores paid for their purchases (ADR-046), newest entry first. An entry is
-        written only when the store has confirmed the order, and another takes it back when the order is returned. It is a
-        record: no payout exists yet.
+        written only when the store has confirmed the order, and another takes it back when the order is returned. The
+        balance is all entries less what was withdrawn; it is below zero when an order went back after its cashback was paid.
       parameters: [{ $ref: "#/components/parameters/Customer" }]
       responses:
         "200": { description: "The balance and its newest entries", content: { application/json: { schema: { $ref: "#/components/schemas/Cashback" } } } }
         "401": { $ref: "#/components/responses/Problem" }
+
+  /v1/offermate/cashback/withdrawals:
+    post:
+      tags: [profile]
+      operationId: withdrawCashback
+      description: >-
+        Sends cashback to the shopper's own UPI ID (ADR-046). Simulated: no real money moves. The amount leaves the balance
+        at once; when the payment is refused it comes back. One withdrawal at a time, up to a yearly most the operator sets.
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/WithdrawIn" } } } }
+      responses:
+        "201": { description: "The balance after it; the newest withdrawal is first", content: { application/json: { schema: { $ref: "#/components/schemas/Cashback" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
 
   /v1/offermate/bills:
     get:
@@ -864,6 +881,26 @@ paths:
         "404": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
 
+  /v1/operator/offermate/cashback:
+    get:
+      tags: [operator]
+      operationId: getCashbackTotals
+      description: "All shoppers' cashback together (ADR-046): what they can still withdraw, what is on its way and what was paid."
+      parameters: [{ $ref: "#/components/parameters/Operator" }]
+      responses:
+        "200":
+          description: The totals
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [owedMinor, payingMinor, paidMinor]
+                properties:
+                  owedMinor: { type: integer, format: int64, description: Below zero when returned orders were already paid for }
+                  payingMinor: { $ref: "#/components/schemas/Minor" }
+                  paidMinor: { $ref: "#/components/schemas/Minor" }
+        "401": { $ref: "#/components/responses/Problem" }
+
   /v1/operator/offermate/bank-client:
     get:
       tags: [operator]
@@ -1054,9 +1091,13 @@ components:
         atMs: { type: integer, format: int64 }
     Cashback:
       type: object
-      required: [balanceMinor, entries]
+      required: [balanceMinor, entries, canWithdraw, minWithdrawMinor, withdrawals, simulated]
       properties:
-        balanceMinor: { $ref: "#/components/schemas/Minor" }
+        balanceMinor: { type: integer, format: int64, description: Below zero when an order went back after its cashback was paid }
+        canWithdraw: { type: boolean, description: "It can be paid out here, the balance is large enough and nothing is on its way" }
+        minWithdrawMinor: { $ref: "#/components/schemas/Minor" }
+        withdrawals: { type: array, maxItems: 10, items: { $ref: "#/components/schemas/Withdrawal" } }
+        simulated: { type: boolean, description: No real money moves }
         entries:
           type: array
           maxItems: 50
@@ -1069,6 +1110,22 @@ components:
               kind: { enum: [EARNED, ADJUSTED, REVERSED] }
               amountMinor: { type: integer, format: int64, description: "Negative when it takes back" }
               atMs: { type: integer, format: int64 }
+    Withdrawal:
+      type: object
+      required: [id, amountMinor, to, state, atMs]
+      properties:
+        id: { type: string }
+        amountMinor: { $ref: "#/components/schemas/Minor" }
+        to: { type: string, description: "The UPI ID, masked" }
+        state: { enum: [PAYING, PAID, REFUSED], description: "REFUSED: the money is back in the balance" }
+        atMs: { type: integer, format: int64 }
+    WithdrawIn:
+      type: object
+      additionalProperties: false
+      required: [upiId, amountMinor]
+      properties:
+        upiId: { type: string, minLength: 5, maxLength: 100, description: "The shopper's own, like name@bank" }
+        amountMinor: { type: integer, format: int64, minimum: 1000 }
     Billers:
       type: object
       required: [available, billers, bills, simulated]

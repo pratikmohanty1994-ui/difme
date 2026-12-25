@@ -39,6 +39,28 @@ func read(w http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 
+func payout(pay func(Payout) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, q *http.Request) {
+		var p Payout
+		if !read(w, q, &p) {
+			return
+		}
+		if err := pay(p); err != nil {
+			problem(w, err)
+			return
+		}
+		reply(w, http.StatusOK, p)
+	}
+}
+
+// CashbackHandler serves OfferMate on a port of its own (mesh policy): it pays from the commissions account and can do
+// nothing else here.
+func (r *Rail) CashbackHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /cashback/v1/payouts", payout(r.PayCashback))
+	return mux
+}
+
 // Handler serves the rail. Only the open-finance gateway reaches it (mesh policy): it checks the grant, the owner and the
 // customer's trusted-surface confirmation before any call that writes.
 func (r *Rail) Handler() http.Handler {
@@ -115,17 +137,7 @@ func (r *Rail) Handler() http.Handler {
 		}
 		reply(w, http.StatusOK, i)
 	})
-	mux.HandleFunc("POST /a2a/v1/payouts", func(w http.ResponseWriter, q *http.Request) {
-		var p Payout
-		if !read(w, q, &p) {
-			return
-		}
-		if err := r.Pay(p); err != nil {
-			problem(w, err)
-			return
-		}
-		reply(w, http.StatusOK, p)
-	})
+	mux.HandleFunc("POST /a2a/v1/payouts", payout(r.Pay))
 	mux.HandleFunc("POST /a2a/v1/mandates/{id}/instructions/{iid}/decision", func(w http.ResponseWriter, q *http.Request) {
 		var d struct {
 			Approve *bool `json:"approve"`

@@ -3973,7 +3973,16 @@ agreement that ends between an approval and the payment.
     its own words, and a monthly statement, which can be made to disagree. `ci/offermate-check.py` follows one purchase from the
     visit to the return, with a forged and a repeated report; not yet run on a cluster.
 
-**Open.** Cashback is a balance only: paying it out needs a bank transfer, tax rules and the programme's consent. No real network or store has been connected: each needs the operator's account, its link format and its key. A
+12. **Cashback is paid out, on the simulated rail** (`Cashbacks`, `OFFERMATE_PAYOUT_URL`, off by default). The shopper gives their own
+    UPI ID, which is kept sealed and shown masked; one that could be an identity number is refused. The withdrawal is written
+    down, and off the balance, before the rail is asked, and its id is the rail's idempotency key: a payment whose answer is lost
+    is asked for again and paid once. Only the rail's own refusal gives the money back. One is on its way at a time, from ₹10,
+    and at most ₹20,000 from 1 April to 31 March (`OFFERMATE_CASHBACK_YEAR_MAX_MINOR`) until the operator's tax adviser has said how
+    larger amounts are treated. An order returned after its cashback was paid leaves the balance below zero, and later cashback
+    makes up for it first. OfferMate reaches one port of the rail, which pays from OfferMate's own account and does nothing else.
+    `GET /v1/operator/offermate/cashback` gives the operator what is owed, on its way and paid.
+
+**Open.** Paying real cashback needs a payout partner behind the same port, tax advice and the programme's consent. No real network or store has been connected: each needs the operator's account, its link format and its key. A
 network that signs in another way than decision 7 needs a small addition. Where a network can neither sign nor send a header,
 its key is in the URL and so in the access logs. If the store's own app opens instead of the browser, tracking depends on
 the store.

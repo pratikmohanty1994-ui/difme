@@ -191,13 +191,22 @@ describe("OfferMate", () => {
     await api.refer({ productId: p.id });
     t += 10_000;
     expect(await api.referrals()).toMatchObject([{ state: "PENDING" }]);
-    expect(await api.cashback()).toEqual({ balanceMinor: 0, entries: [] });
+    expect(await api.cashback()).toMatchObject({ balanceMinor: 0, entries: [], canWithdraw: false });
     t += 15_000;
     expect(await api.cashback()).toMatchObject({ balanceMinor: Math.floor(p.listMinor * 0.03), entries: [{ kind: "EARNED" }] });
     await start(api);
     await click("Orders");
     await flushPromises();
     expect(body().textContent).toContain("Your share of what stores pay us");
+    const all = Math.floor(p.listMinor * 0.03);
+    await expect(api.withdraw("1234-5678-9012@bank", all)).rejects.toMatchObject({ status: 422 });
+    await expect(api.withdraw("priya@okbank", all + 1)).rejects.toMatchObject({ status: 409 });
+    await click("Withdraw");
+    await type("#om-upi", "priya@okbank");
+    await click("Send to my UPI ID");
+    await flushPromises();
+    expect(body().textContent).toContain("to pr••••@okbank");
+    expect(await api.cashback()).toMatchObject({ balanceMinor: 0, canWithdraw: false, withdrawals: [{ amountMinor: all, state: "PAID" }] });
   });
 
   it("says when a request is for something not served yet", async () => {

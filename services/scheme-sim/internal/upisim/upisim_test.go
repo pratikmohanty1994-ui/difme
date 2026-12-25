@@ -369,3 +369,45 @@ func TestRefundsOnceAndNeverMoreThanWasPaid(t *testing.T) {
 		t.Errorf("payer got %d back", got)
 	}
 }
+
+func TestCashbackLeavesItsOwnAccountOnce(t *testing.T) {
+	r, _ := rail(clear)
+	r.accounts[escrow] = 500_00
+	p := Payout{ID: "cashback-1", Payee: "priya@okbank", Currency: "INR", AmountMinor: 40_00}
+	for range 2 {
+		if err := r.PayCashback(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := r.Pay(p); err != nil { // the engine's payout of the same id is another payment
+		t.Fatal(err)
+	}
+	if r.balance(commissions) != 100_000_00-40_00 || r.accounts[escrow] != 460_00 || r.balance(p.Payee) != 100_000_00+80_00 {
+		t.Errorf("accounts: %v", r.accounts)
+	}
+	other := p
+	other.AmountMinor++
+	if err := r.PayCashback(other); !errors.Is(err, ErrConflict) {
+		t.Errorf("another payment under the same id: %v", err)
+	}
+	for _, to := range []string{escrow, commissions, "basket:1"} {
+		if err := r.PayCashback(Payout{ID: "cashback-2", Payee: to, Currency: "INR", AmountMinor: 1}); err == nil {
+			t.Errorf("paid to %s", to)
+		}
+	}
+	if err := r.PayCashback(Payout{ID: "cashback-3", Payee: "priya@okbank", Currency: "INR", AmountMinor: 100_000_00}); err == nil {
+		t.Error("paid more than the account holds")
+	}
+}
+
+func TestTheCashbackPortDoesNothingElse(t *testing.T) {
+	r, _ := rail(clear)
+	h := r.CashbackHandler()
+	for path, want := range map[string]int{"/cashback/v1/payouts": http.StatusOK, "/a2a/v1/payouts": http.StatusNotFound, "/a2a/v1/mandates": http.StatusNotFound} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("POST", path, strings.NewReader(`{"payout_id":"cashback-1","payee":"priya@okbank","currency":"INR","amount_minor":100}`)))
+		if w.Code != want {
+			t.Errorf("%s: %d, want %d", path, w.Code, want)
+		}
+	}
+}

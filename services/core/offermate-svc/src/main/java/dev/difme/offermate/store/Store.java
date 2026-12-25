@@ -1,6 +1,10 @@
 package dev.difme.offermate.store;
 
 import dev.difme.offermate.agent.Bills;
+import dev.difme.offermate.agent.Model.Cashback;
+import dev.difme.offermate.agent.Model.CashbackEntry;
+import dev.difme.offermate.agent.Model.Withdrawal;
+import dev.difme.offermate.agent.Problem;
 import dev.difme.offermate.jose.Jose;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -708,12 +712,7 @@ public final class Store {
                 v.network(), v.orderRef(), entries + 1, customer, v.click(), given == 0 ? "EARNED" : due == 0 ? "REVERSED" : "ADJUSTED", due - given, now);
     }
 
-    /** One entry of the ledger; {@code amountMinor} is negative when it takes back. */
-    public record CashbackEntry(String store, String item, String kind, long amountMinor, long atMs) {}
-
-    /** {@code balanceMinor}: all entries together, also those older than the ones listed. */
-    public record Cashback(long balanceMinor, List<CashbackEntry> entries) {}
-
+    /** The balance and the newest entries and withdrawals; what may be withdrawn is for {@link dev.difme.offermate.agent.Cashbacks} to say. */
     public Cashback cashback(String sub, int limit) {
         return db.tx(c -> {
             List<CashbackEntry> out = new ArrayList<>();
@@ -725,7 +724,112 @@ public final class Store {
                     while (r.next()) out.add(new CashbackEntry(r.getString(1), r.getString(2), r.getString(3), r.getLong(4), r.getLong(5)));
                 }
             }
-            return new Cashback(count(c, "SELECT COALESCE(SUM(amount_minor), 0) FROM om_cashback WHERE customer = ?", sub), out);
+            List<Withdrawal> sent = new ArrayList<>();
+            try (PreparedStatement p = c.prepareStatement("SELECT id, amount_minor, masked, state, created_at FROM om_withdrawal WHERE customer = ? ORDER BY created_at DESC, id DESC LIMIT 10")) {
+                p.setString(1, sub);
+                try (ResultSet r = p.executeQuery()) {
+                    while (r.next()) sent.add(new Withdrawal(r.getString(1), r.getLong(2), r.getString(3), r.getString(4), r.getLong(5)));
+                }
+            }
+            return new Cashback(balance(c, sub), out, false, 0, sent, true);
+        });
+    }
+
+    private static long balance(Connection c, String sub) throws SQLException {
+        return count(c, "SELECT COALESCE(SUM(amount_minor), 0) FROM om_cashback WHERE customer = ?", sub)
+                - count(c, "SELECT COALESCE(SUM(amount_minor), 0) FROM om_withdrawal WHERE customer = ? AND state <> 'REFUSED'", sub);
+    }
+
+    /**
+     * Writes a withdrawal down, which takes it off the balance. It is written first and the balance looked at after: a
+     * shopper has one open at a time ({@code open_for}), so of two requests at once the second sees the first.
+     */
+    public void addWithdrawal(String id, String sub, byte[] payee, String masked, long amount, long now, long yearStart, long yearMax) {
+        db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("INSERT INTO om_withdrawal (id, customer, open_for, payee, masked, amount_minor, state, created_at, next_at) VALUES (?,?,?,?,?,?,'PAYING',?,?)")) {
+                p.setString(1, id);
+                p.setString(2, sub);
+                p.setString(3, sub);
+                p.setString(4, java.util.Base64.getEncoder().encodeToString(payee));
+                p.setString(5, masked);
+                p.setLong(6, amount);
+                p.setLong(7, now);
+                p.setLong(8, now);
+                p.executeUpdate();
+            } catch (SQLException e) {
+                if (!Db.duplicate(e)) throw e;
+                throw new Problem(409, "Your last withdrawal is still on its way.");
+            }
+            if (balance(c, sub) < 0) throw new Problem(409, "Your cashback is less than that now.");
+            try (PreparedStatement p = c.prepareStatement("SELECT COALESCE(SUM(amount_minor), 0) FROM om_withdrawal WHERE customer = ? AND state <> 'REFUSED' AND created_at >= ?")) {
+                p.setString(1, sub);
+                p.setLong(2, yearStart);
+                try (ResultSet r = p.executeQuery()) {
+                    r.next();
+                    if (r.getLong(1) > yearMax) throw new Problem(409, "That is more than can be paid out to you by 31 March.");
+                }
+            }
+            return null;
+        });
+    }
+
+    public record Waiting(String customer, byte[] payee, String masked, long amountMinor) {}
+
+    /** The withdrawal to send now, kept from other replicas until {@code again} has passed; none when it is answered. */
+    public Optional<Waiting> claimWithdrawal(String id, long now, long again) {
+        return db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("UPDATE om_withdrawal SET next_at = ? WHERE id = ? AND state = 'PAYING' AND next_at <= ?")) {
+                p.setLong(1, now + again);
+                p.setString(2, id);
+                p.setLong(3, now);
+                if (p.executeUpdate() == 0) return Optional.empty();
+            }
+            try (PreparedStatement p = c.prepareStatement("SELECT customer, payee, masked, amount_minor FROM om_withdrawal WHERE id = ?")) {
+                p.setString(1, id);
+                try (ResultSet r = p.executeQuery()) {
+                    r.next();
+                    return Optional.of(new Waiting(r.getString(1), java.util.Base64.getDecoder().decode(r.getString(2)), r.getString(3), r.getLong(4)));
+                }
+            }
+        });
+    }
+
+    /** False when another replica recorded the answer first. */
+    public boolean settleWithdrawal(String id, boolean paid) {
+        return db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("UPDATE om_withdrawal SET state = ?, open_for = NULL WHERE id = ? AND state = 'PAYING'")) {
+                p.setString(1, paid ? "PAID" : "REFUSED");
+                p.setString(2, id);
+                return p.executeUpdate() == 1;
+            }
+        });
+    }
+
+    public List<String> dueWithdrawals(long now, int limit) {
+        return db.tx(c -> {
+            List<String> out = new ArrayList<>();
+            try (PreparedStatement p = c.prepareStatement("SELECT id FROM om_withdrawal WHERE state = 'PAYING' AND next_at <= ? ORDER BY next_at LIMIT ?")) {
+                p.setLong(1, now);
+                p.setInt(2, limit);
+                try (ResultSet r = p.executeQuery()) {
+                    while (r.next()) out.add(r.getString(1));
+                }
+            }
+            return out;
+        });
+    }
+
+    /** For the operator: what shoppers can still withdraw, all balances together, what is on its way and what was paid. */
+    public record CashbackTotals(long owedMinor, long payingMinor, long paidMinor) {}
+
+    public CashbackTotals cashbackTotals() {
+        return db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("SELECT (SELECT COALESCE(SUM(amount_minor), 0) FROM om_cashback),"
+                    + " COALESCE(SUM(CASE WHEN state = 'PAYING' THEN amount_minor ELSE 0 END), 0), COALESCE(SUM(CASE WHEN state = 'PAID' THEN amount_minor ELSE 0 END), 0) FROM om_withdrawal");
+                 ResultSet r = p.executeQuery()) {
+                r.next();
+                return new CashbackTotals(r.getLong(1) - r.getLong(2) - r.getLong(3), r.getLong(2), r.getLong(3));
+            }
         });
     }
 

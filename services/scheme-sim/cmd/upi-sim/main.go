@@ -51,6 +51,10 @@ func main() {
 			rail.Sweep()
 		}
 	}()
+	go func() {
+		s := &http.Server{Addr: env("CASHBACK_LISTEN", ":8081"), Handler: rail.CashbackHandler(), ReadHeaderTimeout: 5 * time.Second}
+		log.Fatal(s.ListenAndServe())
+	}()
 	mux := http.NewServeMux()
 	mux.Handle("/", rail.Handler())
 	mux.Handle("/bills/v1/", billsim.New().Handler())

@@ -111,6 +111,9 @@ public class World {
         storePriceChange = 0;
         fulfilled = true;
         billsDown = false;
+        railDown = lostAnswer = false;
+        railSays = 0;
+        railPaid.clear();
         billAmount = 45_000;
         billState = "DUE";
         bankSays = "SETTLED";
@@ -660,6 +663,23 @@ public class World {
 
     private static Ports.Refused refused(int status, String error) {
         return new Ports.Refused(status, Jose.JSON.createObjectNode().put("error", error));
+    }
+
+    /** The payment rail: up, down (it may have paid: {@code lostAnswer}), or answering with this status. */
+    public volatile boolean railDown, lostAnswer;
+    public volatile int railSays;
+    public final Map<String, String> railPaid = new java.util.concurrent.ConcurrentHashMap<>();
+
+    @Produces
+    @Singleton
+    Ports.Payouts payouts() {
+        return (id, upi, amount) -> {
+            if (railDown) throw new Ports.Unavailable("payment rail");
+            if (railSays != 0) throw refused(railSays, "no");
+            String before = railPaid.putIfAbsent(id, upi + " " + amount);
+            if (before != null && !before.equals(upi + " " + amount)) throw refused(409, "conflict");
+            if (lostAnswer) throw new Ports.Unavailable("payment rail: timeout");
+        };
     }
 
     @Produces

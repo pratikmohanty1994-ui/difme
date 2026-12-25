@@ -5,7 +5,7 @@
 import {
   ApiError,
   type Address, type Allowance, type AgentStep, type Ask, type Bid, type CardRef, type Catalog, type Coupon, type CustomTable, type Deal, type Evidence,
-  type Bill, type Biller, type Mandate, type Notice, type Offer, type Order, type OrderState, type Partner, type Product, type Profile, type Referral, type Route, type Run,
+  type Bill, type Biller, type Cashback, type Mandate, type Notice, type Offer, type Order, type OrderState, type Partner, type Product, type Profile, type Referral, type Route, type Run,
   type Store, type SurfaceProof,
   type PartnerNotice, type PartnerPurchase,
 } from "./model";
@@ -276,6 +276,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
   const waiting = new Map<string, { category: string; since: number }>();
   const PRICE_FALLS_AFTER_MS = 6_000;
 
+  const withdrawals: Cashback["withdrawals"] = [];
   const visits: (Omit<Referral, "state"> & { listMinor?: number })[] = [];
   /** The sample store reports an order after a few seconds, and confirms it a little later where it gives cashback. */
   const PAYS_BACK = new Set(STORES.filter((s) => s.cashback).map((s) => s.id));
@@ -767,7 +768,19 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       need();
       const entries = visits.filter((v) => v.listMinor && visitState(v) === "CONFIRMED")
         .map((v) => ({ store: v.store, item: v.item, kind: "EARNED" as const, amountMinor: Math.floor(v.listMinor! * 0.03), atMs: v.atMs + 20_000 }));
-      return { balanceMinor: entries.reduce((s, e) => s + e.amountMinor, 0), entries };
+      const balanceMinor = entries.reduce((s, e) => s + e.amountMinor, 0) - withdrawals.reduce((s, w) => s + w.amountMinor, 0);
+      return { balanceMinor, entries, canWithdraw: balanceMinor >= LIMITS.withdrawMin, minWithdrawMinor: LIMITS.withdrawMin, withdrawals: copy(withdrawals.slice(0, 10)), simulated: true };
+    },
+    async withdraw(upiId, amountMinor) {
+      const { balanceMinor } = await this.cashback(), upi = upiId.trim().toLowerCase();
+      if (/\d{12}/.test(upi.replace(/[._-]/g, ""))) throw new ApiError(422, "That looks like an identity number. Enter your UPI ID.");
+      if (!/^[a-z0-9][a-z0-9._-]{1,63}@[a-z][a-z0-9]{1,31}$/.test(upi)) throw new ApiError(422, "Enter your UPI ID, like name@bank.");
+      if (amountMinor < LIMITS.withdrawMin) throw new ApiError(422, `You can withdraw from ${rupees(LIMITS.withdrawMin)}.`);
+      if (amountMinor > balanceMinor) throw new ApiError(409, "Your cashback is less than that now.");
+      const to = `${upi.slice(0, 2)}••••${upi.slice(upi.indexOf("@"))}`;
+      withdrawals.unshift({ id: id("wd"), amountMinor, to, state: "PAID", atMs: now() });
+      notify(`Your cashback of ${rupees(amountMinor)} was sent to ${to} (simulated).`);
+      return this.cashback();
     },
 
     async bills() {
@@ -1196,7 +1209,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
 
   // ── what the demo app remembers between starts ───────────────────────────────────────────────────────────────────
 
-  const lists = { addresses, cards, runs, orders, notices, visits, bills };
+  const lists = { addresses, cards, runs, orders, notices, visits, bills, withdrawals };
   const save = () => {
     const kept = {
       v: 1, seq, auctionSeq, session, profile, allowance, partner, lists,

@@ -344,10 +344,16 @@ def referral(b, A, ops):
     check("sim: the network's statement agrees", s == 200 and good["recorded"] >= 1 and not any(p.get("order") == order for p in good["problems"]), f"{s} {good}")
     s, odd = statement(f"?order={order}&contradict={order}")
     check("sim: a statement that disagrees is pointed out, and changes nothing", s == 200 and any(p.get("order") == order for p in odd["problems"]) and share() == earned, f"{s} {odd}")
+    pay = lambda upi, amount: b.send("POST", url(API, "/v1/offermate/cashback/withdrawals"), {"upiId": upi, "amountMinor": amount}, {**A, "Idempotency-Key": str(uuid.uuid4())})
+    owed = earned.get("balanceMinor", 0)
+    check("sim: more than the balance isn't paid out", pay("check@samplebank", owed + 1)[0] == 409 and share() == earned, share())
+    s, _, r = pay("check@samplebank", owed)
+    sent = wait(lambda: (w := share().get("withdrawals")) and w[0]["state"] != "PAYING" and share())
+    check("sim: cashback is paid to the shopper's UPI ID", s == 201 and sent and sent["balanceMinor"] == 0 and sent["withdrawals"][0]["state"] == "PAID", f"{s} {r} {sent}")
     W.send("POST", at(f"/orders/{order}/return"), form={})
-    check("sim: after a return the share is taken back", bool(told(3)) and share().get("balanceMinor") == 0, share())
+    check("sim: after a return the share is taken back, below zero as it was paid", bool(told(3)) and share().get("balanceMinor") == -owed, share())
     if second:
-        check("sim: a late repeat of the confirmation doesn't bring it back", edge(second["query"]) == 200 and share().get("balanceMinor") == 0, share())
+        check("sim: a late repeat of the confirmation doesn't bring it back", edge(second["query"]) == 200 and share().get("balanceMinor") == -owed, share())
 
 
 def checkouts(doc):

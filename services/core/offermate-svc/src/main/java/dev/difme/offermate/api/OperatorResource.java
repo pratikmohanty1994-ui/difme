@@ -1,6 +1,7 @@
 package dev.difme.offermate.api;
 
 import dev.difme.offermate.agent.Bills;
+import dev.difme.offermate.agent.Cashbacks;
 import dev.difme.offermate.agent.Catalogue;
 import dev.difme.offermate.agent.Problem;
 import dev.difme.offermate.agent.Referrals;
@@ -34,6 +35,7 @@ public class OperatorResource {
     @Inject Catalogue catalogue;
     @Inject Referrals referrals;
     @Inject Bills bills;
+    @Inject Cashbacks cashbacks;
     @jakarta.ws.rs.core.Context HttpHeaders headers;
 
     @GET
@@ -65,6 +67,16 @@ public class OperatorResource {
         return Api.read(() -> {
             operator(operator);
             return referrals.totals();
+        });
+    }
+
+    /** What shoppers are owed in cashback, what is on its way and what was paid (ADR-046). */
+    @GET
+    @Path("/cashback")
+    public Response cashback(@HeaderParam(OPERATOR) String operator) {
+        return Api.read(() -> {
+            operator(operator);
+            return cashbacks.totals();
         });
     }
 

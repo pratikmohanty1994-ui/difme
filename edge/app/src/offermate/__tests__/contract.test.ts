@@ -117,6 +117,7 @@ describe("the app's limits", () => {
     expect(range("MandateIn", "minYieldPct")).toEqual([m.yieldMin, m.yieldMax]);
     expect(range("MandateIn", "validityDays")).toEqual([1, m.daysMax]);
     expect(range("BillLimitIn", "monthlyMaxMinor")).toEqual([LIMITS.bill.min, LIMITS.bill.max]);
+    expect(range("WithdrawIn", "amountMinor")[0]).toBe(LIMITS.withdrawMin);
     expect(range("AskIn", "maxPayMinor")).toEqual([LIMITS.waitMin, LIMITS.priceMax]);
     expect(range("AskIn", "listMinor")).toEqual([LIMITS.waitMin, LIMITS.priceMax]);
   });

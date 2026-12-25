@@ -3,7 +3,8 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { ChevronRight, Package } from "@lucide/vue";
 import { ago, useAction, useApp } from "../context";
-import { rupees, savesOn } from "../money";
+import { parseRupees, rupees, savesOn } from "../money";
+import Sheet from "../ui/Sheet.vue";
 import { ACTIVE, type Cashback, type Order, type Referral } from "../model";
 import { label, TONE, progress } from "../status";
 import StoreMark from "../ui/StoreMark.vue";
@@ -11,6 +12,7 @@ import ProductArt from "../ui/ProductArt.vue";
 
 const app = useApp();
 const { error, run } = useAction();
+const paying = useAction();
 const orders = ref<Order[] | null>(null);
 const visits = ref<Referral[]>([]);
 const cashback = ref<Cashback | null>(null);
@@ -28,6 +30,25 @@ onMounted(() => {
   timer = setInterval(load, 4000);
 });
 onBeforeUnmount(() => clearInterval(timer));
+
+const sending = ref(false);
+const upi = ref("");
+const amount = ref("");
+const minor = computed(() => parseRupees(amount.value));
+const fits = computed(() => !!cashback.value && minor.value !== null && minor.value >= cashback.value.minWithdrawMinor && minor.value <= cashback.value.balanceMinor);
+const SENT = { PAYING: "On its way", PAID: "Sent", REFUSED: "Not sent: back in your balance" } as const;
+function startSending() {
+  paying.error.value = "";
+  amount.value = (cashback.value!.balanceMinor / 100).toLocaleString("en-IN");
+  sending.value = true;
+}
+async function send() {
+  const c = await paying.run(() => app.api.withdraw(upi.value.trim(), minor.value!));
+  if (!c) return;
+  cashback.value = c;
+  sending.value = false;
+  if (c.withdrawals[0]) app.toast(`${SENT[c.withdrawals[0].state]}.`);
+}
 
 const VISIT = { OPENED: "Opened", PENDING: "Order reported", CONFIRMED: "Order confirmed", REJECTED: "Cancelled or returned" } as const;
 const ENTRY = { EARNED: "Added", ADJUSTED: "Changed by the store", REVERSED: "Taken back: returned" } as const;
@@ -88,7 +109,24 @@ const saved = computed(() => (orders.value ?? []).filter((o) => o.state === "SET
           <span class="om-muted u-none">{{ ENTRY[e.kind] }} · {{ e.amountMinor < 0 ? "−" : "+" }}{{ rupees(Math.abs(e.amountMinor)) }}</span>
         </div>
       </div>
-      <p class="om-hint">Your share of what stores pay us, added once a store confirms your order and taken back if you return it. You can't withdraw it yet.</p>
+      <p class="om-hint">Your share of what stores pay us, added once a store confirms your order and taken back if you return it. If you return it after withdrawing, later cashback makes up for it.</p>
+      <button v-if="cashback.canWithdraw" class="om-btn alt" type="button" @click="startSending">Withdraw</button>
+      <div v-if="cashback.withdrawals.length" class="om-card flat om-list mt-12" aria-label="Withdrawals">
+        <div v-for="w in cashback.withdrawals" :key="w.id" class="om-row between gap-8 om-small">
+          <span class="u-ellipsis">{{ rupees(w.amountMinor) }} to {{ w.to }}</span><span class="om-muted u-none">{{ SENT[w.state] }}</span>
+        </div>
+      </div>
+      <p v-if="cashback.simulated && (cashback.canWithdraw || cashback.withdrawals.length)" class="om-hint">Simulated: no real money moves.</p>
     </section>
+
+    <Sheet v-if="sending && cashback" label="Withdraw cashback" @close="sending = false">
+      <h2 class="om-h2 mb-6">Withdraw cashback</h2>
+      <p class="om-hint mb-16">It goes to your own UPI ID, which is kept locked. Simulated: no real money moves.</p>
+      <div class="om-field"><label for="om-upi">Your UPI ID</label><input id="om-upi" v-model="upi" class="om-input" inputmode="email" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="100" placeholder="name@bank" /></div>
+      <div class="om-field"><label for="om-cashback-amount">Amount (₹)</label><input id="om-cashback-amount" v-model="amount" class="om-input" inputmode="decimal" autocomplete="off" /></div>
+      <p v-if="!fits" class="om-hint">Choose from {{ rupees(cashback.minWithdrawMinor) }} to {{ rupees(cashback.balanceMinor) }}.</p>
+      <p v-if="paying.error.value" class="om-error" role="alert">{{ paying.error.value }}</p>
+      <button class="om-btn mt-8" type="button" :disabled="paying.busy.value || !fits || !upi.trim()" @click="send">Send to my UPI ID</button>
+    </Sheet>
   </main>
 </template>

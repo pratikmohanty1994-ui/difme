@@ -456,31 +456,41 @@ func (r *Rail) Refund(mandateID, id, refundID string, amount int64) (Instruction
 	return *i, nil
 }
 
+// commissions is a shopping app's own account (OfferMate, ADR-046): what affiliate networks paid it, and what it pays its
+// shoppers' cashback from. It opens with the balance every account does.
+const commissions = "commissions"
+
 // Pay sends a payout from the escrow, once per id. It never sends more than the escrow holds.
-func (r *Rail) Pay(p Payout) error {
+func (r *Rail) Pay(p Payout) error { return r.pay(escrow, p) }
+
+// PayCashback sends a payout from the commissions account, under the same rules.
+func (r *Rail) PayCashback(p Payout) error { return r.pay(commissions, p) }
+
+func (r *Rail) pay(from string, p Payout) error {
 	if !idRe.MatchString(p.ID) || !ccyRe.MatchString(p.Currency) || p.AmountMinor <= 0 {
 		return Invalid("payout_id: 8 to 64 of A-Z a-z 0-9 _ -; currency: ISO 4217; amount_minor: positive")
 	}
 	if err := ref("payee", p.Payee); err != nil {
 		return err
 	}
-	if account(p.Payee) == escrow {
-		return Invalid("payee: a payout leaves the escrow")
+	if to := account(p.Payee); to == escrow || to == commissions {
+		return Invalid("payee: a payout goes to someone else")
 	}
+	key := from + "/" + p.ID
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if had, ok := r.payouts[p.ID]; ok {
+	if had, ok := r.payouts[key]; ok {
 		if had != p {
 			return ErrConflict
 		}
 		return nil
 	}
-	if p.AmountMinor > r.accounts[escrow] {
-		return Invalid("amount_minor: more than the escrow holds")
+	if p.AmountMinor > r.balance(from) {
+		return Invalid("amount_minor: more than the account holds")
 	}
-	r.accounts[escrow] -= p.AmountMinor
+	r.accounts[from] -= p.AmountMinor
 	r.accounts[p.Payee] = r.balance(p.Payee) + p.AmountMinor
-	r.payouts[p.ID] = p
+	r.payouts[key] = p
 	return nil
 }
 

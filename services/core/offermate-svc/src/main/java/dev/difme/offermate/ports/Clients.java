@@ -326,6 +326,15 @@ public final class Clients {
         };
     }
 
+    /** The simulated rail's way out of the operator's cashback account (services/scheme-sim upi-sim). */
+    public static Ports.Payouts payouts(String base) {
+        Service s = new Service(base, "payment rail");
+        return (id, upiId, amount) -> {
+            JsonNode r = s.call("POST", "/cashback/v1/payouts", Jose.JSON.createObjectNode().put("payout_id", id).put("payee", upiId).put("currency", "INR").put("amount_minor", amount), null, FAST, 200);
+            if (!id.equals(r.path("payout_id").asText())) throw new Ports.Unavailable("payment rail: not an answer to this payment");
+        };
+    }
+
     /** Signs a request with the agent's web key. */
     private static Signer signer(Ports.Keys keys) {
         SecureRandom random = new SecureRandom();

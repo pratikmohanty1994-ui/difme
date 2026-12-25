@@ -45,6 +45,8 @@ export interface OfferMateApi {
   refer(what: { productId: string } | { url: string }): Promise<{ url: string; tracked: boolean }>;
   referrals(): Promise<Referral[]>;
   cashback(): Promise<Cashback>;
+  /** Sends cashback to the shopper's own UPI ID. */
+  withdraw(upiId: string, amountMinor: number): Promise<Cashback>;
 
   /** Household bills: agents pay them inside a monthly limit the shopper agrees to once, in their bank's app. */
   bills(): Promise<Billers>;
@@ -158,6 +160,7 @@ export function client(send: Send, auth: Auth): OfferMateApi {
     refer: (what) => call("POST", "/referrals", what),
     referrals: () => call("GET", "/referrals"),
     cashback: () => call("GET", "/cashback"),
+    withdraw: (upiId, amountMinor) => call("POST", "/cashback/withdrawals", { upiId, amountMinor }),
     bills: () => call("GET", "/bills"),
     addBill: (billerId, account) => call("POST", "/bills", { billerId, account }),
     limitBill: (id, monthlyMaxMinor) => call("POST", `/bills/${enc(id)}/limit`, { monthlyMaxMinor }),

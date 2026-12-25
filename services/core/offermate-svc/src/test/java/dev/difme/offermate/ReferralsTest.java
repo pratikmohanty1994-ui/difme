@@ -27,6 +27,8 @@ class ReferralsTest {
 
     @Inject World world;
     @Inject Orders orders;
+    @Inject dev.difme.offermate.agent.Cashbacks cashbacks;
+    @Inject dev.difme.offermate.store.Store store;
     private String before;
 
     @BeforeEach
@@ -299,6 +301,102 @@ class ReferralsTest {
         ObjectNode c = (ObjectNode) Jose.JSON.readTree(before);
         ((ObjectNode) c.path("stores").path(0)).putObject("affiliate").put("network", "testnet").put("publisherId", "p").put("link", "?a={click}").put("agentOrders", false).put("cashbackPct", 101);
         put(c.toString()).then().statusCode(422);
+    }
+
+    /** A shopper whose store confirmed an order; answers its click and order number. */
+    private String[] earned(Shopper s, String commission) throws Exception {
+        terms(false, 100);
+        String click = visit(s), o = "WD-" + click.substring(0, 8);
+        report(click, o, "approved", "50000", commission).then().statusCode(200);
+        return new String[] {click, o};
+    }
+
+    private static io.restassured.response.Response withdraw(Shopper s, String upi, long amount) {
+        return s.post("/cashback/withdrawals", Map.of("upiId", upi, "amountMinor", amount));
+    }
+
+    private void later() {
+        world.now.addAndGet(61_000);
+        for (String id : store.dueWithdrawals(world.now.get(), 50)) cashbacks.carry(id);
+    }
+
+    @Test
+    void cashbackIsPaidOnceToTheShoppersOwnAccount() throws Exception {
+        Shopper s = new Shopper(), stranger = new Shopper();
+        String[] sale = earned(s, "100");
+        JsonNode r = s.json(s.get("/cashback"), 200);
+        assertTrue(r.path("canWithdraw").asBoolean() && r.path("simulated").asBoolean() && r.path("minWithdrawMinor").asLong() == 1_000, r.toString());
+        assertFalse(s.json(stranger.get("/cashback"), 200).path("canWithdraw").asBoolean());
+        for (String bad : new String[] {"", "priya", "@okbank", "a b@okbank", "1234.5678.9012@okbank", "priya@okbank.com"}) withdraw(s, bad, 4_000).then().statusCode(422);
+        withdraw(s, "priya@okbank", 999).then().statusCode(422);
+        withdraw(s, "priya@okbank", 10_001).then().statusCode(409);
+        withdraw(stranger, "priya@okbank", 1_000).then().statusCode(409);
+        assertTrue(world.railPaid.isEmpty(), "nothing was asked of the rail");
+
+        r = s.json(withdraw(s, " Priya@okbank ", 4_000), 201);
+        assertEquals(6_000, r.path("balanceMinor").asLong(), r.toString());
+        JsonNode w = r.path("withdrawals").path(0);
+        assertEquals("PAID pr••••@okbank 4000", w.path("state").asText() + " " + w.path("to").asText() + " " + w.path("amountMinor").asLong());
+        assertEquals(Map.of(w.path("id").asText(), "priya@okbank 4000"), world.railPaid);
+        assertTrue(s.json(s.get("/notices"), 200).toString().contains("was sent to pr••••@okbank (simulated)"));
+        assertFalse(s.json(s.get("/cashback"), 200).toString().contains("priya@"));
+
+        // the order goes back after its cashback was paid: what comes next makes up for it first
+        report(sale[0], sale[1], "rejected", "0", "0").then().statusCode(200);
+        r = s.json(s.get("/cashback"), 200);
+        assertEquals("-4000 false", r.path("balanceMinor").asLong() + " " + r.path("canWithdraw").asBoolean());
+        earned(s, "50");
+        assertEquals(1_000, s.json(s.get("/cashback"), 200).path("balanceMinor").asLong());
+    }
+
+    @Test
+    void anUnansweredPayoutIsAskedAgainAndOnlyARefusalGivesTheMoneyBack() throws Exception {
+        Shopper s = new Shopper();
+        earned(s, "100");
+        world.lostAnswer = true;                                                               // it paid, and the answer was lost
+        JsonNode r = s.json(withdraw(s, "priya@okbank", 4_000), 201);
+        assertEquals("PAYING 6000 false", r.path("withdrawals").path(0).path("state").asText() + " " + r.path("balanceMinor").asLong() + " " + r.path("canWithdraw").asBoolean());
+        withdraw(s, "other@okbank", 1_000).then().statusCode(409);
+        world.lostAnswer = false;
+        for (int status : new int[] {401, 403, 404, 409, 429}) {                               // none of these says it wasn't paid
+            world.railSays = status;
+            later();
+            assertEquals("PAYING", s.json(s.get("/cashback"), 200).path("withdrawals").path(0).path("state").asText(), "HTTP " + status);
+        }
+        world.railSays = 0;
+        later();
+        assertEquals("PAID", s.json(s.get("/cashback"), 200).path("withdrawals").path(0).path("state").asText());
+        assertEquals(1, world.railPaid.size(), "paid once");
+
+        world.railSays = 422;
+        r = s.json(withdraw(s, "closed@okbank", 6_000), 201);
+        assertEquals("REFUSED 6000 true", r.path("withdrawals").path(0).path("state").asText() + " " + r.path("balanceMinor").asLong() + " " + r.path("canWithdraw").asBoolean());
+        JsonNode t = operator("/cashback");
+        assertTrue(t.path("owedMinor").asLong() >= 6_000 && t.path("paidMinor").asLong() >= 4_000 && t.path("payingMinor").asLong() == 0, t.toString());
+    }
+
+    @Test
+    void requestsAtOnceNeverTakeMoreThanTheBalance() throws Exception {
+        Shopper s = new Shopper();
+        earned(s, "100");
+        try (var pool = java.util.concurrent.Executors.newFixedThreadPool(8)) {
+            var all = new java.util.ArrayList<java.util.concurrent.Future<Integer>>();
+            for (int i = 0; i < 16; i++) all.add(pool.submit(() -> withdraw(s, "priya@okbank", 3_000).statusCode()));
+            for (var f : all) assertTrue(java.util.Set.of(201, 409).contains(f.get()), "HTTP " + f.get());
+        }
+        long left = s.json(s.get("/cashback"), 200).path("balanceMinor").asLong();
+        assertTrue(left >= 0 && left < 10_000 && 10_000 - left == 3_000L * world.railPaid.size(), left + " " + world.railPaid);
+    }
+
+    @Test
+    void aYearHasAMost() throws Exception {
+        Shopper s = new Shopper();
+        earned(s, "25000");
+        withdraw(s, "priya@okbank", 2_000_001).then().statusCode(409);
+        withdraw(s, "priya@okbank", 2_000_000).then().statusCode(201);
+        withdraw(s, "priya@okbank", 1_000).then().statusCode(409);
+        world.now.addAndGet(366 * 86_400_000L);
+        withdraw(s, "priya@okbank", 1_000).then().statusCode(201);
     }
 
     @Test

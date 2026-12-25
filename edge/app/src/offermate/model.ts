@@ -38,6 +38,12 @@ export interface Referral {
 export interface Cashback {
   balanceMinor: number;
   entries: { store: StoreId; item: string; kind: "EARNED" | "ADJUSTED" | "REVERSED"; amountMinor: number; atMs: number }[];
+  /** It can be paid out here, the balance is large enough and nothing is on its way. */
+  canWithdraw: boolean;
+  minWithdrawMinor: number;
+  /** to: the UPI ID, masked. REFUSED: the money is back in the balance. */
+  withdrawals: { id: string; amountMinor: number; to: string; state: "PAYING" | "PAID" | "REFUSED"; atMs: number }[];
+  simulated: boolean;
 }
 
 /** A card offer a store runs with a bank: pct off, at most capMinor, on orders of at least minOrderMinor. */

@@ -339,6 +339,17 @@ public final class Model {
         }
     }
 
+    /** One entry of the cashback ledger; {@code amountMinor} is negative when it takes back. */
+    public record CashbackEntry(String store, String item, String kind, long amountMinor, long atMs) {}
+
+    /** {@code to}: the UPI ID, masked. {@code state}: PAYING, PAID, or REFUSED (the money is back in the balance). */
+    public record Withdrawal(String id, long amountMinor, String to, String state, long atMs) {}
+
+    /** {@code balanceMinor}: all entries, less what was withdrawn; the lists hold the newest only. */
+    public record Cashback(long balanceMinor, List<CashbackEntry> entries, boolean canWithdraw, long minWithdrawMinor, List<Withdrawal> withdrawals, boolean simulated) {}
+
+    public record WithdrawIn(String upiId, long amountMinor) {}
+
     public record BillIn(String billerId, String account) {}
 
     public record BillLimitIn(long monthlyMaxMinor) {}

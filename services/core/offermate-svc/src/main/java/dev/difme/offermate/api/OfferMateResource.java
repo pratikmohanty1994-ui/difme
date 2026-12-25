@@ -2,6 +2,7 @@ package dev.difme.offermate.api;
 
 import dev.difme.offermate.agent.Allowances;
 import dev.difme.offermate.agent.Bills;
+import dev.difme.offermate.agent.Cashbacks;
 import dev.difme.offermate.agent.Catalogue;
 import dev.difme.offermate.agent.Context;
 import dev.difme.offermate.agent.Model;
@@ -54,6 +55,7 @@ public class OfferMateResource {
     @Inject Purchases purchases;
     @Inject Referrals referrals;
     @Inject Bills bills;
+    @Inject Cashbacks cashbacks;
 
     record NameIn(String name) {}
 
@@ -112,7 +114,14 @@ public class OfferMateResource {
     @GET
     @Path("/cashback")
     public Response cashback(@BeanParam Api.Who who) {
-        return Api.read(() -> referrals.cashback(who.sub()));
+        return Api.read(() -> cashbacks.view(who.sub()));
+    }
+
+    /** Sends cashback to the shopper's own UPI ID. */
+    @POST
+    @Path("/cashback/withdrawals")
+    public Response withdraw(@BeanParam Api.Who who, String raw) {
+        return write(who, "cashback-withdraw", raw, 201, () -> cashbacks.withdraw(who.sub(), Api.body(raw, Model.WithdrawIn.class)));
     }
 
     // ---- household bills -------------------------------------------------------------------------------------------
