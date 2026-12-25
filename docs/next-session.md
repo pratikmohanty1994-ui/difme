@@ -1,6 +1,17 @@
 # Next session: start here (updated 2026-12-25)
 
-## First: the OfferMate film, second cut (owner said yes, 2026-12-25)
+## First: the shopper's budget must carry every agreed parameter (owner, 2026-12-25)
+
+ADR-030, "The mandate (one model, every vocabulary)", is the agreed list. OfferMate's budget has: most per order, per month, least saving, end
+date, card, address. Missing: **merchants** (allowed, preferred), **categories**, **goods and their conditions** (kind of product, quantity, ratings),
+**least per order**, **recurrence** (so many purchases a day, week or month), and the **purchase type** in words.
+
+Each one, end to end, or it isn't shown: `intent.ts` reads it with the words it came from; the confirmation page and form show it; it is in the signed
+`policy_constraints` (`difme.mandate.open.v1`); `offermate-svc` picks only offers inside it; `vc-mandate-svc` `check` refuses a purchase
+outside it; the card mandate at agent-psp carries it and the consent page shows it. Today `check` compares caps, date, address and counterparty only
+(the exchange or own card, not the shop). Then the demo, ADR-042, the website's FAQ ("can't be limited to certain shops") and the film.
+
+## Then: the OfferMate film, second cut (owner said yes, 2026-12-25)
 
 Add screens to the demo app (`edge/app/src/offermate`, `fake.ts`), then record again with `docs/film/` (voice, stage, recorder, mix).
 Paths in those scripts are the old scratch folder's; the voice model (Kokoro, Apache-2.0) must be downloaded again. Four new parts, 60 to 75 s:
