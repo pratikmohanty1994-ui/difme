@@ -58,6 +58,9 @@ func (fakeHSM) CVV2(_ context.Context, pan, exp string) (string, error) { return
 func (fakeHSM) VerifyCVV2(_ context.Context, _, _, c string) (bool, error) {
 	return c == "123", nil
 }
+func (fakeHSM) VerifyCAVV(_ context.Context, _ string, v CAVV) (bool, error) {
+	return v.CAVV == "675", nil
+}
 func (fakeHSM) DCVV2(context.Context, string) (string, error) { return "777", nil }
 func (fakeHSM) VerifyDCVV2(_ context.Context, _, c string) (bool, error) {
 	return c == "777", nil

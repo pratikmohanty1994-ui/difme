@@ -46,6 +46,7 @@ func main() {
 			log.Fatalf("TOKEN_BIN, AGENT_TOKEN_BIN: %v", err)
 		}
 	}
+	n.IssuerChecksCAVV = os.Getenv("ISSUER_CHECKS_CAVV") == "true" // no zone key shared with the issuer (the second network)
 	if u := os.Getenv("HSM_URL"); u != "" {
 		n.HSM = threeds.NewHSMClient(u)        // 3-D Secure CAVV verification (ADR-027)
 		n.Tokens.HSM = threeds.NewHSMClient(u) // network token cryptograms as TAVV (ADR-024/026)

@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"github.com/moov-io/iso8583"
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/threeds"
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/threeds/threedstest"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/wire"
 )
 
@@ -65,6 +67,41 @@ func msg(t *testing.T, mti, pan string, amount int64, extra map[int]string) *iso
 		}
 	}
 	return m
+}
+
+// The second network has no copy of the issuer's key (ADR-018): the issuer checks its own CAVVs, the network its attempts.
+func TestIssuerChecksItsOwnCAVVs(t *testing.T) {
+	ctx, own, issuers := context.Background(), threedstest.New(), &threedstest.HSM{Key: "1123456789ABCDEFFEDCBA9876543210"}
+	is := &fakeIssuer{code: Approved}
+	n := New()
+	n.HSM, n.Issuer, n.IssuerChecksCAVV = own, is, true
+	pay := func(pan string, h threeds.HSM, result int) (string, string) {
+		t.Helper()
+		v, _, err := threeds.Build(ctx, h, pan, result, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return n.authorise(msg(t, "0100", pan, 1000, map[int]string{48: "CAVV:" + v}), "0100").ResponseCode, v
+	}
+	const pan = "9356900000000028"
+	code, v := pay(pan, issuers, threeds.ResultChallenge)
+	want, _ := threeds.Decode(v)
+	if code != Approved || len(is.got) != 1 || is.got[0].CAVV == nil || *is.got[0].CAVV != (CAVVParts{want.CVV, want.UPN(), "1", "00"}) {
+		t.Fatalf("%s %+v", code, is.got)
+	}
+	if again := n.authorise(msg(t, "0100", pan, 1000, map[int]string{48: "CAVV:" + v}), "0100"); again.ResponseCode != DoNotHonour || len(is.got) != 1 {
+		t.Errorf("a CAVV pays once: %s", again.ResponseCode)
+	}
+	if code, _ := pay(pan, own, threeds.ResultAttempt); code != Approved || is.got[1].CAVV != nil {
+		t.Errorf("the network's own attempt: %s", code)
+	}
+	if code, _ := pay(pan, issuers, threeds.ResultAttempt); code != DoNotHonour || len(is.got) != 2 {
+		t.Errorf("an attempt nobody here made: %s", code)
+	}
+	n.PutCard(Card{PAN: "9356900000000010", Expiry: "3012", LimitMinor: 5000})
+	if code, _ := pay("9356900000000010", issuers, threeds.ResultChallenge); code != DoNotHonour {
+		t.Errorf("a CAVV nobody can check: %s", code)
+	}
 }
 
 func TestIssuerHostDecidesForItsCards(t *testing.T) {

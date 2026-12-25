@@ -40,6 +40,12 @@ func TestCardsOnAnotherNetwork(t *testing.T) {
 			if x, _ := i.Authorise(ctx, AuthRequest{PAN: b.PANFull, AmountMinor: 100, CVV2: b.CVV2}); x.Code != Approved {
 				t.Fatalf("payment: %+v", x)
 			}
+			for cavv, want := range map[CAVV]string{{CAVV: "675", UPN: "1234", AuthRC: "1", SFARC: "01"}: Approved, {CAVV: "674", UPN: "1234", AuthRC: "1", SFARC: "01"}: DoNotHonour,
+				{CAVV: "675", UPN: "1234", AuthRC: "7", SFARC: "00"}: DoNotHonour} {
+				if x, _ := i.Authorise(ctx, AuthRequest{PAN: b.PANFull, AmountMinor: 100, CAVV: &cavv}); x.Code != want {
+					t.Errorf("3-D Secure %+v: %s, want %s", cavv, x.Code, want)
+				}
+			}
 			if _, err := i.Renew(ctx, a.ID, RenewRequest{Reason: LostStolen}); err != nil {
 				t.Fatal(err)
 			}

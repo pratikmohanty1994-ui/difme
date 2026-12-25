@@ -75,6 +75,7 @@ type AReq struct {
 	DeviceChannel        string `json:"deviceChannel"`   // 01 app, 02 browser, 03 3RI
 	ThreeDSServerTransID string `json:"threeDSServerTransID"`
 	DSTransID            string `json:"dsTransID"`
+	DSURL                string `json:"dsURL,omitempty"` // where the directory server that asked takes the results
 	SDKTransID           string `json:"sdkTransID,omitempty"`
 	AcctNumber           string `json:"acctNumber"`
 	CardExpiryDate       string `json:"cardExpiryDate"`
@@ -206,6 +207,7 @@ type RReq struct {
 	AuthenticationType   string   `json:"authenticationType"`             // 02 dynamic (OTP, FIDO assertion), 03 OOB, 04 decoupled
 	AuthenticationMethod []string `json:"authenticationMethod,omitempty"` // 2.3.1: 13 WebAuthn, 14 SPC (fido.go)
 	ChallengeCancel      string   `json:"challengeCancel,omitempty"`
+	DS                   string   `json:"-"` // the AReq's dsURL
 }
 
 // EMV 3DS transStatusReason codes used here.
@@ -904,7 +906,7 @@ func (a *ACS) finishLocked(ctx context.Context, ch *ChallengeState, status, reas
 	delete(a.apps, ch.ACSTransID)
 	rr := RReq{MessageType: "RReq", MessageVersion: ch.Version, MessageCategory: ch.AReq.MessageCategory, ThreeDSServerTransID: ch.AReq.ThreeDSServerTransID,
 		DSTransID: ch.AReq.DSTransID, ACSTransID: ch.ACSTransID, TransStatus: status, TransStatusReason: reason,
-		InteractionCounter: fmt.Sprintf("%02d", ch.Attempts), AuthenticationType: authType, ChallengeCancel: cancel}
+		InteractionCounter: fmt.Sprintf("%02d", ch.Attempts), AuthenticationType: authType, ChallengeCancel: cancel, DS: ch.AReq.DSURL}
 	if ch.FIDO != nil && ch.FIDO.Used != "" && ch.Version == "2.3.1" {
 		rr.AuthenticationMethod = []string{ch.FIDO.Used}
 	}

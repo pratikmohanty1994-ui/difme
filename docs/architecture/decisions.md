@@ -517,13 +517,17 @@ counts as declined, and the agent must cancel whatever it could not confirm in t
     credential. An agent is registered at every network; one that is away gets its registration or suspension before that
     agent's next mandate or credential there. Events are accepted only when signed by the network the mandate belongs to.
   - **Refusals:** a credential of one network presented at the other answers 14; the first network's directory server gives
-    no authentication for the other's cards.
+    no authentication for the other's cards, which go to their own.
   - **Issuing:** card-issuer issues on it (`"network": "b"`) digital-only cards: no chip, no PIN, nothing for the card
     bureau. So no zone key is exchanged, and the issuer's CVV2 key never leaves the issuer. Its own security module
     (`hsm-network-b`, emulated TEE) holds two keys: one for token cryptograms, one that signs credentials and events.
   - **Failover** is a choice of card, not of network: a card belongs to one network, so when that one cannot reach the bank
     the payment is declined (91) and the agent pays under the mandate for the holder's other card.
-  - Not on it: 3-D Secure, token provisioning for Hyperswitch, chip cards. Check: `ci/second-network-check.py`.
+  - **3-D Secure (2026-12-25):** the network has its own directory server. The 3DS Server picks the one of the card's network;
+    the bank's ACS serves both and answers only addresses it was set up with. This network holds no copy of the bank's key, so
+    the bank checks the proofs its ACS made, and the network only the stand-in ones of its own directory server. An app on the
+    phone gets the ACS's certificate from the first network's authority for both.
+  - Not on it: token provisioning for Hyperswitch, and chip cards, because its cards are digital only by design. Check: `ci/second-network-check.py`.
   - Found on the way and fixed: a hold paid with a token on one of the simulator's own test cards kept its amount after it was
     captured in part or voided, and the simulator's issuer outage switch did nothing for cards of an issuer host.
 

@@ -134,6 +134,7 @@ type Ledger interface {
 type HSM interface {
 	CVV2(ctx context.Context, pan, expiry string) (string, error)
 	VerifyCVV2(ctx context.Context, pan, expiry, cvv2 string) (bool, error)
+	VerifyCAVV(ctx context.Context, pan string, v CAVV) (bool, error)
 	DCVV2(ctx context.Context, pan string) (string, error)
 	VerifyDCVV2(ctx context.Context, pan, code string) (bool, error)
 	// PINFromApp translates an ISO 9564 format 4 block (app, AES key) to format 0 under the issuer's ZPK.
@@ -407,6 +408,14 @@ func (i *Issuer) agentRefusal(c Card, r AuthRequest) (why, day string) {
 	return "", day
 }
 
+// CAVV is the cryptographic part of a 3-D Secure proof of the issuer's own ACS and what it was made over.
+type CAVV struct {
+	CAVV   string `json:"cavv"`
+	UPN    string `json:"upn"`
+	AuthRC string `json:"authrc"` // 1 challenge passed, 2 frictionless; the network checks its own attempts (7) itself
+	SFARC  string `json:"sfarc"`
+}
+
 // AuthRequest is the switch's authorisation request to the issuer.
 type AuthRequest struct {
 	PAN         string `json:"pan"`
@@ -416,6 +425,7 @@ type AuthRequest struct {
 	Merchant    string `json:"merchant"`
 	MCC         string `json:"mcc,omitempty"`      // merchant category (field 18)
 	CVV2        string `json:"cvv2,omitempty"`     // static or dynamic (dCVV2)
+	CAVV        *CAVV  `json:"cavv,omitempty"`     // 3-D Secure, from a network that has no copy of the issuer's key
 	PINBlock    string `json:"pinBlock,omitempty"` // ISO 9564 format 0 under the issuer ZPK (already translated by the network)
 	// Card present (ADR-026): POS entry mode (field 22), chip data with the ARQC (field 55, hex) and track 2 or the
 	// chip's track 2 equivalent (field 35).
@@ -574,6 +584,18 @@ func (i *Issuer) authoriseOne(ctx context.Context, r AuthRequest, chOut **online
 		}
 		if err != nil {
 			return sysErr("card security code", err)
+		}
+		if !ok {
+			return decline(DoNotHonour)
+		}
+	}
+	if v := r.CAVV; v != nil {
+		if v.AuthRC != "1" && v.AuthRC != "2" {
+			return decline(DoNotHonour)
+		}
+		ok, err := i.hsm.VerifyCAVV(ctx, c.PAN, *v)
+		if err != nil {
+			return sysErr("3-D Secure", err)
 		}
 		if !ok {
 			return decline(DoNotHonour)

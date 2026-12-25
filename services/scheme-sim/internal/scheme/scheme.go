@@ -127,6 +127,9 @@ type Network struct {
 	// Issuer is the issuer host for cards the network does not hold itself (card-issuer, ADR-024): it decides,
 	// holds the funds and clears; nil means only the simulator's own test cards exist.
 	Issuer Issuer
+	// IssuerChecksCAVV: the network has no copy of the issuer's key, so the issuer checks the CAVVs its ACS made; the
+	// network checks only the attempts CAVVs of its own directory server.
+	IssuerChecksCAVV bool
 	// HSM verifies 3-D Secure CAVVs (ADR-027); nil means CAVV payments cannot be verified and are declined (91).
 	HSM threeds.HSM
 	// PIN translates PIN blocks (field 52) from the acquirer's zone key to the issuer's (pin.go); nil: forwarded as
@@ -333,8 +336,12 @@ func (n *Network) authorise(req *iso8583.Message, mti string) *Txn {
 	// lock (a network call); replay is checked under it.
 	var cavv *threeds.CAVV
 	var cavvErr error
+	var forIssuer *CAVVParts
 	if f48 := wire.Get(req, 48); strings.HasPrefix(f48, "CAVV:") && !tokens.IsToken(pan) {
-		if n.HSM == nil {
+		c, err := threeds.Decode(strings.TrimPrefix(f48, "CAVV:"))
+		if n.IssuerChecksCAVV && err == nil && c.Result != threeds.ResultAttempt {
+			cavv, forIssuer = &c, &CAVVParts{CAVV: c.CVV, UPN: c.UPN(), AuthRC: c.AuthRC(), SFARC: c.SFARC()}
+		} else if n.HSM == nil {
 			cavvErr = errNoHSM
 		} else {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -400,9 +407,12 @@ func (n *Network) authorise(req *iso8583.Message, mti string) *Txn {
 	t.card = pan
 	down := len(pan) >= 6 && n.down[pan[:6]]
 	c, ok := n.cards[pan]
+	if ok && forIssuer != nil {
+		cavvErr = threeds.ErrCryptogram // the simulator's own test card: no issuer to ask
+	}
 	if !ok && !down && n.Issuer != nil && tokenErr == nil && reauthCode == "" && cavvErr == nil && stan != "" && pan != "" && aerr == nil && amount > 0 &&
 		!(cavv != nil && n.atns[pan+"|"+strconv.FormatUint(uint64(cavv.ATN), 10)]) {
-		return n.viaIssuer(t, key, req, mti, pan, amount, cavv)
+		return n.viaIssuer(t, key, req, mti, pan, amount, cavv, forIssuer)
 	}
 	switch {
 	case stan == "" || pan == "" || aerr != nil:
@@ -460,9 +470,9 @@ func (n *Network) authorise(req *iso8583.Message, mti string) *Txn {
 var errNoHSM = errors.New("no security module for CAVV")
 
 // viaIssuer asks the issuer host for the decision (caller holds n.mu). 0200 purchases are cleared at once.
-func (n *Network) viaIssuer(t *Txn, key string, req *iso8583.Message, mti, pan string, amount int64, cavv *threeds.CAVV) *Txn {
+func (n *Network) viaIssuer(t *Txn, key string, req *iso8583.Message, mti, pan string, amount int64, cavv *threeds.CAVV, forIssuer *CAVVParts) *Txn {
 	ir := IssuerRequest{PAN: pan, Expiry: wire.Get(req, 14), AmountMinor: amount, Currency: wire.Get(req, 49), Merchant: wire.Get(req, 42),
-		MCC: wire.Get(req, 18)}
+		MCC: wire.Get(req, 18), CAVV: forIssuer}
 	if tokens.IsToken(t.pan) {
 		ir.NetworkToken = true
 		ir.Expiry = "" // field 14 is the token's expiry, not the card's: the network checked the token, the issuer checks the card

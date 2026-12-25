@@ -106,6 +106,7 @@ spec:
             # port-forwards acs.difme.local:18310); production: https://acs.<bank domain>
             - { name: ACS_CHALLENGE_URL, value: "http://acs.difme.local:18310/3ds/challenge" }
             - { name: ACS_DS_URL, value: "http://ds.card-network.svc:8091/3ds/rreq" }   # RReqs through the directory server
+            - { name: ACS_OTHER_DS_URLS, value: "http://ds.card-network-b.svc:8091/3ds/rreq" }   # and the second network's (ADR-018)
             # card passkeys (WebAuthn / SPC): relying party difme.local, created on the ACS's enrolment page
             - { name: ACS_FIDO_RP_ID, value: difme.local }
             - { name: ACS_FIDO_RP_NAME, value: "DIFME card security" }
@@ -128,7 +129,7 @@ spec:
   selector: { app: acs }
   ports: [{ name: http, port: 8090 }, { name: http-ds, port: 8094 }]
 ---
-# Port 8094 believes what an AReq says about an agent's mandate: only the card scheme's directory server may call it
+# Port 8094 believes what an AReq says about an agent's mandate: only the card networks' directory servers may call it
 # (ADR-042, decision 16). Port and identity are L4, so ztunnel enforces it at the pod: no waypoint, and no way round by pod IP.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
@@ -137,7 +138,7 @@ spec:
   selector: { matchLabels: { app: acs } }
   action: DENY
   rules:
-    - from: [{ source: { notPrincipals: ["difme.local/ns/card-network/sa/ds"] } }]
+    - from: [{ source: { notPrincipals: ["difme.local/ns/card-network/sa/ds", "difme.local/ns/card-network-b/sa/ds"] } }]
       to: [{ operation: { ports: ["8094"] } }]
 ---
 # Mailpit v1.24.1 (MIT): catches the ACS's passcode emails and email-to-SMS messages in development, with a web inbox

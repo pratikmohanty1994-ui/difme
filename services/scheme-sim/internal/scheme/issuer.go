@@ -10,16 +10,25 @@ import (
 	"time"
 )
 
+// CAVVParts are what an issuer checks a CAVV's cryptogram with: its digits and what it was made over.
+type CAVVParts struct {
+	CAVV   string `json:"cavv"`
+	UPN    string `json:"upn"`
+	AuthRC string `json:"authrc"`
+	SFARC  string `json:"sfarc"`
+}
+
 // IssuerRequest is the network's authorisation request to an issuer host.
 type IssuerRequest struct {
-	PAN         string `json:"pan"`
-	Expiry      string `json:"expiry,omitempty"`
-	AmountMinor int64  `json:"amountMinor"`
-	Currency    string `json:"currency"`
-	Merchant    string `json:"merchant"`
-	MCC         string `json:"mcc,omitempty"` // merchant category (field 18), for the card's controls
-	CVV2        string `json:"cvv2,omitempty"`
-	PINBlock    string `json:"pinBlock,omitempty"` // under the issuer's ZPK (translated by the network, pin.go)
+	PAN         string     `json:"pan"`
+	Expiry      string     `json:"expiry,omitempty"`
+	AmountMinor int64      `json:"amountMinor"`
+	Currency    string     `json:"currency"`
+	Merchant    string     `json:"merchant"`
+	MCC         string     `json:"mcc,omitempty"` // merchant category (field 18), for the card's controls
+	CVV2        string     `json:"cvv2,omitempty"`
+	CAVV        *CAVVParts `json:"cavv,omitempty"`     // for the issuer to check (Network.IssuerChecksCAVV)
+	PINBlock    string     `json:"pinBlock,omitempty"` // under the issuer's ZPK (translated by the network, pin.go)
 	// Card present (ADR-026): POS entry mode (field 22), chip data with the ARQC (field 55, hex), track 2 or the
 	// chip's track 2 equivalent (field 35).
 	EntryMode string `json:"entryMode,omitempty"`

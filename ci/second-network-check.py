@@ -4,12 +4,13 @@
 A cardholder has a card of each network at the same bank and lets one agent pay with both, each approved with that
 network's passkey. The agent's credential of the second network is charged through Hyperswitch like any other: the acquirer
 sends it to its own network, which must show it and the first must not. A hold is captured in part, another released. A
-credential of one network presented at the other is refused (14). With the bank unreachable from the second network its card
+credential of one network presented at the other is refused (14). The bank's 3-D Secure proof for a card of the second network
+pays with it once (--threeds, --acquirer). With the bank unreachable from the second network its card
 is declined, and the agent pays with the other card.
 
   second-network-check.py --psp http://agent-psp.difme.local:18300 --api http://127.0.0.1:18300 --admin <token>
       --host agent-psp.difme.local=127.0.0.1 --card-issuer http://127.0.0.1:18322 --hyperswitch http://127.0.0.1:18302
-      --hs-admin <key> --network-a http://127.0.0.1:18288 --iso-a 127.0.0.1:18583 --network-b ... --iso-b ...
+      --threeds http://127.0.0.1:18311 --acquirer http://127.0.0.1:18285 --hs-admin <key> --network-a http://127.0.0.1:18288 --iso-a 127.0.0.1:18583 --network-b ... --iso-b ...
 
 Exit 1 when a step fails.
 """
@@ -19,6 +20,7 @@ import os
 import random
 import socket
 import struct
+import subprocess
 import sys
 import time
 import uuid
@@ -81,6 +83,8 @@ def main():
     a = argparse.ArgumentParser()
     for name in ("psp", "api", "admin", "card-issuer", "hyperswitch", "hs-admin", "network-a", "iso-a", "network-b", "iso-b"):
         a.add_argument("--" + name, required=True)
+    a.add_argument("--threeds")
+    a.add_argument("--acquirer")
     a.add_argument("--host", action="append", default=[])
     a.add_argument("--merchant-account", default="difme_marketplace")
     o = a.parse_args()
@@ -122,6 +126,23 @@ def main():
         br.open(m["consentUrl"].replace("https://agent-psp.difme.local", o.psp))
         _, now = call("GET", f"{api}/v1/mandates/{m['mandateId']}", headers=key)
         return now if check(now.get("status") == "ACTIVE", "approved with the passkey", now) else None
+
+    def three_ds():
+        """A small purchase is authenticated without a challenge; its proof then pays, once."""
+        issued = psp_check.bank_card(o.card_issuer.rstrip("/"), "ch-" + uuid.uuid4().hex[:8], "b")
+        if not check(bool(issued), "3-D Secure: a card for it", issued):
+            return
+        pan, expiry = issued[0], str(issued[2])[-2:] + f"{int(issued[1]):02d}"
+        code, r = call("POST", f"{o.threeds.rstrip('/')}/3dss/v1/authenticate", {"acctNumber": pan, "cardExpiryDate": expiry, "amountMinor": 10000, "merchantName": "DIFME marketplace"})
+        if r.get("transStatus") == "C" and subprocess.run(["kubectl", "-n", "fraud", "get", "svc", "tazama-tms"], capture_output=True).returncode:
+            return print("  second network: 3-D Secure: challenged, as always without the fraud profile; its proof not checked")
+        if not check(code == 200 and r.get("transStatus") == "Y" and bool(r.get("authenticationValue")), "3-D Secure: the bank's ACS answers through its directory server", r):
+            return
+        seen = []
+        for terminal in ("WEB00001", "WEB00002"):
+            _, p = call("POST", f"{o.acquirer.rstrip('/')}/v1/authorize", {"pan": pan, "expiry": expiry, "amountMinor": 10000, "merchantId": "HYPERSWITCH", "terminalId": terminal, "cavv": r["authenticationValue"]})
+            seen.append(p.get("responseCode"))
+        check(seen == ["00", "05"], "3-D Secure: its proof pays once", seen)
 
     def credential(m):
         code, c = call("POST", f"{api}/v1/mandates/{m['mandateId']}/credentials", {**MERCHANT, "amount": "10.00", "channel": "api"}, key)
@@ -169,6 +190,9 @@ def main():
             c = credential(m)
             answer = present(at, c["token"], c["tokenExpirationYear"][-2:] + c["tokenExpirationMonth"], c["cryptogram"])
             check(answer == "14", f"the other network's credential is refused at the {where}", answer)
+
+        if o.threeds and o.acquirer:
+            three_ds()
 
         check(bank_reachable(False) == 200, "the bank is cut off from the second network")
         p = charge(credential(mb))

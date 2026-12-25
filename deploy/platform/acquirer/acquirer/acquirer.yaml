@@ -64,6 +64,7 @@ spec:
           command: [/usr/local/bin/threeds-server]
           env:
             - { name: THREEDS_DS_URL, value: "http://ds.card-network.svc:8091/3ds/areq" }
+            - { name: THREEDS_OTHER_DS, value: "network-b=http://ds.card-network-b.svc:8091/3ds/areq=935690,935698,935699" }   # ADR-018
             - { name: THREEDS_SELF_URL, value: "http://threeds-server.acquirer.svc:8080" }
             - { name: THREEDS_PUBLIC_URL, value: "http://3ds.difme.local:18311" }
           ports: [{ name: http, containerPort: 8080 }]

@@ -15,6 +15,7 @@ import (
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/ds"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/threeds"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/threeds/threedstest"
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/threedsserver"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/tokens"
 )
 
@@ -49,7 +50,9 @@ func (o *otpBox) Send(_ context.Context, _ string, _ acs.Card, _, otp string) er
 
 type noOOB struct{}
 
-func (noOOB) Notify(context.Context, acs.Card, string, string, string, int64, string) error { return nil }
+func (noOOB) Notify(context.Context, acs.Card, string, string, string, int64, string) error {
+	return nil
+}
 
 // threeDSServer receives RReqs (its threeDSServerURL) and answers RRes.
 type threeDSServer struct {
@@ -346,4 +349,74 @@ func TestAgentMandateInPlaceOfAChallenge(t *testing.T) {
 	if ares := ask(newAgentNet(t, acs.NoAlert, true, "http://127.0.0.1:1"), token, false); s(ares, "transStatus") == "Y" {
 		t.Fatalf("network unreachable: %v", ares)
 	}
+}
+
+// Two card networks, one issuer: each card's authentication goes through its own network's directory server, there and back.
+func TestEachNetworksOwnDirectory(t *testing.T) {
+	var names [2]string
+	var urls [2]string
+	var handlers [2]http.Handler
+	asked := map[string]int{}
+	var mu sync.Mutex
+	for i, name := range []string{"DS-A", "DS-B"} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			asked[name+r.URL.Path]++
+			mu.Unlock()
+			handlers[i].ServeHTTP(w, r)
+		}))
+		t.Cleanup(srv.Close)
+		names[i], urls[i] = name, srv.URL
+	}
+	hsm, otp := threedstest.New(), &otpBox{}
+	second := "9356900000000028"
+	a := acs.New(acs.Config{FrictionlessLimitMinor: 500_000, ChallengeURL: "http://acs/3ds/challenge", PayerKey: []byte("test-key-0123456789")}, bothCards{second}, frm{acs.Alert}, hsm, otp,
+		noOOB{}, acs.NewDSClient(urls[0]+"/3ds/rreq", urls[1]+"/3ds/rreq"))
+	acsSrv := httptest.NewServer(a.DirectoryHandler())
+	t.Cleanup(acsSrv.Close)
+	for i, prefix := range []string{"437551", "935690"} {
+		handlers[i] = ds.New(ds.Config{Ranges: []ds.Range{{Prefix: prefix, ACSURL: acsSrv.URL + "/3ds/areq"}}, HSM: hsm, Reference: names[i], URL: urls[i] + "/3ds/rreq"}).Handler()
+	}
+	var merchant *threedsserver.Server
+	self := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { merchant.Handler().ServeHTTP(w, r) }))
+	t.Cleanup(self.Close)
+	others, err := threedsserver.ParseDirectories("b=" + urls[1] + "/3ds/areq=935690,935698")
+	if err != nil {
+		t.Fatal(err)
+	}
+	merchant = threedsserver.New(threedsserver.Config{DSURL: urls[0] + "/3ds/areq", Others: others, SelfURL: self.URL, PublicURL: "http://3ds.example"})
+	for i, card := range []string{pan, second} {
+		v, err := merchant.Authenticate(threedsserver.Request{AcctNumber: card, CardExpiryDate: time.Now().AddDate(2, 0, 0).Format("0601"), AmountMinor: 1000, MerchantName: "Shop"})
+		if err != nil || v["transStatus"] != "C" {
+			t.Fatalf("%v %v", err, v)
+		}
+		id := v["threeDSServerTransID"].(string)
+		if cres, err := a.Challenge(context.Background(), acs.CReq{MessageType: "CReq", MessageVersion: "2.3.1", ThreeDSServerTransID: id, ACSTransID: v["acsTransID"].(string), ChallengeDataEntry: otp.last}); err != nil || cres.TransStatus != "Y" {
+			t.Fatalf("%v %+v", err, cres)
+		}
+		r, err := http.Get(self.URL + "/3dss/v1/results/" + id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var res map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&res)
+		r.Body.Close()
+		if res["transStatus"] != "Y" || res["eci"] != "05" || asked[names[i]+"/3ds/areq"] != 1 || asked[names[i]+"/3ds/rreq"] != 1 {
+			t.Errorf("%s: %v %v", names[i], res, asked)
+		}
+	}
+	for _, bad := range []string{"b", "b=ftp://x=935690", "b=http://x=93", "b=http://x="} {
+		if _, err := threedsserver.ParseDirectories(bad); err == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}
+
+type bothCards struct{ second string }
+
+func (b bothCards) Card(ctx context.Context, p string) (acs.Card, bool, error) {
+	if p == b.second {
+		p = pan
+	}
+	return cards{}.Card(ctx, p)
 }

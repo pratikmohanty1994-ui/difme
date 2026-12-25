@@ -1,6 +1,7 @@
 # ADR-031 rule 4: the second card network (ADR-018), its own entity: its own waypoint (L7 caller rules) and a network-level
 # fence under the mesh rules, as for the first one (deploy/platform/card-network/card-network/entity.yaml). Callers: acquirer
-# (iso-adapter), agent-psp (cards, mandates, credentials), rails (card-issuer: a replaced card's tokens).
+# (iso-adapter, the 3DS Server), agent-psp (cards, mandates, credentials), rails (card-issuer: a replaced card's tokens; the
+# ACS: 3-D Secure results).
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata: { name: card-network-b-waypoint, labels: { istio.io/waypoint-for: service } }

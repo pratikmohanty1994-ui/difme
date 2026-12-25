@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/smtp"
 	"os"
+	"slices"
 	"strings"
 	"time"
 )
@@ -66,20 +67,26 @@ func (c *CMSClient) Card(ctx context.Context, pan string) (Card, bool, error) {
 
 // DSClient posts RReqs to the directory server (which relays them to the 3DS Server).
 type DSClient struct {
-	URL  string
-	HTTP *http.Client
+	URL    string
+	Others []string
+	HTTP   *http.Client
 }
 
-func NewDSClient(url string) *DSClient {
-	return &DSClient{URL: url, HTTP: &http.Client{Timeout: 3 * time.Second}}
+// NewDSClient sends results to url, or to the one of others that the AReq named: each card network has its own.
+func NewDSClient(url string, others ...string) *DSClient {
+	return &DSClient{URL: url, Others: others, HTTP: &http.Client{Timeout: 3 * time.Second}}
 }
 
 func (d *DSClient) Send(ctx context.Context, rr RReq) error {
 	if d.URL == "" {
 		return nil
 	}
+	url := d.URL
+	if slices.Contains(d.Others, rr.DS) { // never an address only the message knows
+		url = rr.DS
+	}
 	b, _ := json.Marshal(rr)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.URL, bytes.NewReader(b))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(b))
 	if err != nil {
 		return err
 	}

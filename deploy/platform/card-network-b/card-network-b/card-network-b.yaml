@@ -1,9 +1,9 @@
 # DIFME Test Network B (ADR-018): a second, SIMULATED card network, so that routing, agents' credentials, holds and one
 # network failing are exercised across two. It is no real network and copies none: the same simulator as the first one
 # (services/scheme-sim) with its own card and token ranges, taken from ISO/IEC 7812's range for national use, its own security
-# module and keys, and a range of its own for agents' tokens, which is DIFME's design. Left out here: 3-D Secure (no
-# directory server), Hyperswitch's token service, a certificate authority, chip cards and PINs; its cards are digital only,
-# so no zone key is exchanged with anyone.
+# module and keys, and a range of its own for agents' tokens, which is DIFME's design. Left out here: Hyperswitch's
+# token service, a certificate authority, chip cards and PINs; its cards are digital only, so no zone key is exchanged with
+# anyone, and the issuer checks the 3-D Secure proofs its ACS made for them.
 apiVersion: v1
 kind: ServiceAccount
 metadata: { name: scheme-sim }
@@ -31,6 +31,8 @@ spec:
             - { name: SCHEME_CA_KEY, value: "-" }
             - { name: HSM_URL, value: "http://hsm-network-b.card-network-b.svc:8700" }   # its own module: token cryptograms, signed credentials
             - { name: ISSUER_URL, value: "http://card-issuer.rails.svc:8080" }   # issuer host for card-issuer's cards on this network
+            - { name: ISSUER_CHECKS_CAVV, value: "true" }        # no copy of the issuer's key here
+            - { name: THREEDS_LISTEN, value: ":8092" }   # this network's directory server's own way in: agents' tokens in 3-D Secure (ADR-042)
             # agents' credentials, as on the first network: passkeys for relying party difme.local on the agent PSP's pages
             - { name: VIC_RP_ID, value: difme.local }
             - { name: VIC_ORIGINS, value: "https://agent-psp.difme.local,http://agent-psp.difme.local:18300" }
@@ -41,7 +43,7 @@ spec:
             - { name: ISSUERS_LISTEN, value: ":8093" }   # issuers' own way in: a replaced card's tokens move to the new one
             - name: SEED_CARDS
               value: '[{"pan":"9356900000000010","expiry":"3012","limitMinor":5000000,"holder":"test card of network B"}]'
-          ports: [{ name: iso, containerPort: 8583 }, { name: http, containerPort: 8080 }, { name: http-issuers, containerPort: 8093 }]
+          ports: [{ name: iso, containerPort: 8583 }, { name: http, containerPort: 8080 }, { name: http-ds, containerPort: 8092 }, { name: http-issuers, containerPort: 8093 }]
           readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 10 }
           securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
           resources: { requests: { cpu: 5m, memory: 16Mi }, limits: { memory: 64Mi } }
@@ -51,7 +53,7 @@ kind: Service
 metadata: { name: scheme-sim }
 spec:
   selector: { app: scheme-sim }
-  ports: [{ name: iso, port: 8583 }, { name: http, port: 8080 }, { name: http-issuers, port: 8093 }]
+  ports: [{ name: iso, port: 8583 }, { name: http, port: 8080 }, { name: http-ds, port: 8092 }, { name: http-issuers, port: 8093 }]
 ---
 # By port and identity (L4), so ztunnel enforces it at the pod: only the acquirer sends payments, only the agent PSP uses
 # the agents' API, only the issuer says which card a token charges. 8080 also serves /metrics to observability.
@@ -68,6 +70,50 @@ spec:
       to: [{ operation: { ports: ["8080"] } }]
     - from: [{ source: { principals: ["difme.local/ns/rails/sa/card-issuer"] } }]
       to: [{ operation: { ports: ["8093"] } }]
+    - from: [{ source: { principals: ["difme.local/ns/card-network-b/sa/ds"] } }]   # answers with card numbers
+      to: [{ operation: { ports: ["8092"] } }]
+---
+# This network's directory server (ADR-027, cmd/ds), as on the first one: its cards' 3-D Secure goes to the issuer's ACS and
+# back through here, and it stands in with an attempts proof made with this network's own key when that ACS is away.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: ds }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: ds, labels: { app: ds } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: ds } }
+  template:
+    metadata: { labels: { app: ds, difme/team: rails, business.metric: 3ds-directory } }
+    spec:
+      serviceAccountName: ds
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: ds
+          image: ghcr.io/pratikmohanty1994-ui/difme-scheme-sim:0.1.0
+          command: [/usr/local/bin/ds]
+          env:
+            - { name: DS_ADDR, value: ":8091" }
+            - { name: DS_REFERENCE_NUMBER, value: "DIFME-DS-SIM-B" }
+            - { name: DS_CARD_RANGES, value: '[{"prefix":"935690","acsURL":"http://acs.rails.svc:8094/3ds/areq"}]' }
+            - { name: DS_TOKENS_URL, value: "http://scheme-sim.card-network-b.svc:8092/3ds/tokens" }
+            - { name: DS_NOT_OURS, value: "437551" }   # the first network's cards: no answer in its name
+            - { name: DS_URL, value: "http://ds.card-network-b.svc:8091/3ds/rreq" }
+            - { name: HSM_URL, value: "http://hsm-network-b.card-network-b.svc:8700" }   # attempts CAVVs (stand-in)
+          ports: [{ name: http, containerPort: 8091 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8091 }, periodSeconds: 10 }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 5m, memory: 16Mi }, limits: { memory: 64Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: ds, labels: { istio.io/use-waypoint: card-network-b-waypoint } }   # measured there (ADR-017)
+spec:
+  selector: { app: ds }
+  ports: [{ name: http, port: 8091 }]
 ---
 # The network's security module (ADR-031: one per entity): the key that signs agents' credentials and events (vic-sign) and
 # the one its token cryptograms are made with (cvk, its own: no issuer's key is ever here).
@@ -131,6 +177,8 @@ spec:
       to:
         - operation: { methods: ["POST"], paths: ["/v1/cavv", "/v1/cavv/verify", "/v1/vic/sign"] }
         - operation: { methods: ["GET"], paths: ["/v1/certs/vic-sign"] }
+    - from: [{ source: { principals: ["difme.local/ns/card-network-b/sa/ds"] } }]
+      to: [{ operation: { methods: ["POST"], paths: ["/v1/cavv"] } }]
 ---
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy

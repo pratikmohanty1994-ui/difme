@@ -55,6 +55,11 @@ func (h *HSMClient) VerifyCVV2(ctx context.Context, pan, expiry, cvv2 string) (b
 	return v == "true", err
 }
 
+func (h *HSMClient) VerifyCAVV(ctx context.Context, pan string, v CAVV) (bool, error) {
+	ok, err := h.call(ctx, "/v1/cavv/verify", map[string]string{"pan": pan, "cavv": v.CAVV, "upn": v.UPN, "authrc": v.AuthRC, "sfarc": v.SFARC}, "valid")
+	return ok == "true", err
+}
+
 func (h *HSMClient) DCVV2(ctx context.Context, pan string) (string, error) {
 	return h.call(ctx, "/v1/dcvv2", map[string]string{"pan": pan}, "code")
 }

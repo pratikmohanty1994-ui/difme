@@ -7,6 +7,7 @@
 //	HSM_URL             security module (services/hsm)
 //	TAZAMA_TMS_URL, TAZAMA_ADMIN_URL, TAZAMA_BUDGET_MS   FRM; without them every authentication is challenged
 //	ACS_DS_URL          directory server results endpoint for RReqs (empty: not sent)
+//	ACS_OTHER_DS_URLS   comma-separated: the same of other card networks' directory servers, used when their AReq names it
 //	ACS_CHALLENGE_URL   acsURL given in ARes for challenges
 //	ACS_FRICTIONLESS_LIMIT_MINOR   frictionless ceiling (default 500000 = INR 5,000)
 //	ACS_ACCEPT_AGENT_MANDATES  "true": a purchase inside a mandate the cardholder approved with a passkey is authenticated
@@ -141,7 +142,7 @@ func main() {
 	}
 	a := acs.New(cfg,
 		acs.NewCMSClient(env("ACS_CMS_URL", "http://127.0.0.1:8080")), frm, threeds.NewHSMClient(env("HSM_URL", "http://127.0.0.1:8700")),
-		otp, oob, acs.NewDSClient(os.Getenv("ACS_DS_URL")))
+		otp, oob, acs.NewDSClient(os.Getenv("ACS_DS_URL"), list("ACS_OTHER_DS_URLS")...))
 	if n, err := a.Recover(context.Background()); err != nil {
 		log.Fatalf("challenge store: %v", err)
 	} else if n > 0 {

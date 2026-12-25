@@ -349,12 +349,15 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
     if kubectl -n card-network-b get deploy scheme-sim >/dev/null 2>&1; then
       kubectl -n card-network port-forward svc/scheme-sim 18583:8583 >/dev/null 2>&1 & isoa=$!
       kubectl -n card-network-b port-forward svc/scheme-sim 18289:8080 18584:8583 >/dev/null 2>&1 & netb=$!
+      kubectl -n acquirer port-forward svc/threeds-server 18311:8080 >/dev/null 2>&1 & tdsb=$!
+      kubectl -n acquirer port-forward svc/iso-adapter 18285:8080 >/dev/null 2>&1 & isob=$!
       sleep 3
       timeout 300 python3 ci/second-network-check.py --card-issuer http://127.0.0.1:18322 --psp http://agent-psp.difme.local:18300 --api http://127.0.0.1:18300 --admin "$adm" \
         --host agent-psp.difme.local=127.0.0.1 --hyperswitch http://127.0.0.1:18302 --hs-admin "$hsadm" --network-a http://127.0.0.1:18288 --iso-a 127.0.0.1:18583 \
-        --network-b http://127.0.0.1:18289 --iso-b 127.0.0.1:18584 2>&1 | cut -c1-400
+        --network-b http://127.0.0.1:18289 --iso-b 127.0.0.1:18584 \
+        --threeds http://127.0.0.1:18311 --acquirer http://127.0.0.1:18285 2>&1 | cut -c1-400
       [ "${PIPESTATUS[0]}" = 0 ] || rc=1
-      kill $isoa $netb 2>/dev/null
+      kill $isoa $netb $tdsb $isob 2>/dev/null
     fi
     # ADR-043: the shop page's tools for a browser's agent (localhost: browsers offer them on secure pages only)
     timeout 90 node ci/browser/shop-tools.mjs http://localhost:18312 2>&1 | cut -c1-300

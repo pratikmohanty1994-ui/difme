@@ -32,10 +32,51 @@ import (
 )
 
 type Config struct {
-	DSURL     string // directory server AReq endpoint, e.g. http://ds.card-network.svc:8091/3ds/areq
-	SelfURL   string // this server as the DS reaches it (threeDSServerURL: RReqs), e.g. http://threeds-server.acquirer.svc:8080
-	PublicURL string // this server as the cardholder's browser reaches it (notificationURL, checkout page)
+	DSURL     string      // directory server AReq endpoint, e.g. http://ds.card-network.svc:8091/3ds/areq
+	Others    []Directory // other networks' directory servers, each with its card and token ranges; everything else goes to DSURL
+	SelfURL   string      // this server as the DS reaches it (threeDSServerURL: RReqs), e.g. http://threeds-server.acquirer.svc:8080
+	PublicURL string      // this server as the cardholder's browser reaches it (notificationURL, checkout page)
 	Now       func() time.Time
+}
+
+// Directory is the directory server of one card network.
+type Directory struct {
+	Name, URL string
+	Prefixes  []string
+}
+
+// ParseDirectories reads "name=url=prefix,prefix;…".
+func ParseDirectories(v string) ([]Directory, error) {
+	var out []Directory
+	for _, e := range strings.Split(v, ";") {
+		if e = strings.TrimSpace(e); e == "" {
+			continue
+		}
+		p := strings.Split(e, "=")
+		if len(p) != 3 || p[0] == "" || !strings.HasPrefix(p[1], "http") {
+			return nil, fmt.Errorf("directory server %q: name=url=prefix,prefix", e)
+		}
+		d := Directory{Name: p[0], URL: p[1], Prefixes: strings.Split(p[2], ",")}
+		for _, x := range d.Prefixes {
+			if len(x) < 6 || strings.Trim(x, "0123456789") != "" {
+				return nil, fmt.Errorf("directory server %s: prefix %q: at least 6 digits", d.Name, x)
+			}
+		}
+		out = append(out, d)
+	}
+	return out, nil
+}
+
+// directory is where a card's AReq goes: its network's directory server, for only that network's CAVV can pay with it.
+func (s *Server) directory(card string) string {
+	for _, d := range s.cfg.Others {
+		for _, p := range d.Prefixes {
+			if strings.HasPrefix(card, p) {
+				return d.URL
+			}
+		}
+	}
+	return s.cfg.DSURL
 }
 
 type txn struct {
@@ -140,7 +181,7 @@ func (s *Server) Authenticate(q Request) (map[string]any, error) {
 		}
 	}
 	b, _ := json.Marshal(areq)
-	r, err := s.http.Post(s.cfg.DSURL, "application/json", bytes.NewReader(b))
+	r, err := s.http.Post(s.directory(q.AcctNumber), "application/json", bytes.NewReader(b))
 	if err != nil {
 		return nil, fmt.Errorf("directory server: %w", err)
 	}
@@ -206,7 +247,7 @@ func (s *Server) SPCAssertion(id string, assertion json.RawMessage) (map[string]
 			"threeDSReqPriorAuthTimestamp": t.Created.UTC().Format("200601021504")}
 	}
 	b, _ := json.Marshal(areq)
-	r, err := s.http.Post(s.cfg.DSURL, "application/json", bytes.NewReader(b))
+	r, err := s.http.Post(s.directory(t.req.AcctNumber), "application/json", bytes.NewReader(b))
 	if err != nil {
 		return nil, fmt.Errorf("directory server: %w", err)
 	}
