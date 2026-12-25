@@ -12,6 +12,8 @@ import PermissionsView from "./views/PermissionsView.vue";
 import { simulatedConsents, type ConsentsApi } from "./consents";
 import { approvalLinks, simulatedPermissions, type ApprovalLinks, type PermissionsApi } from "./permissions";
 import WalletView from "./views/WalletView.vue";
+import PhoneNotice from "./components/PhoneNotice.vue";
+import type { PhonesApi } from "./phones";
 import CredentialsView from "./views/CredentialsView.vue";
 import InvestView from "./views/InvestView.vue";
 import ApplyView from "./views/ApplyView.vue";
@@ -23,7 +25,7 @@ import type { Confirm } from "./trusted";
 /** signIn: given when the app talks to the real bank. The shell opens the identity provider in the system browser
  * (authorization code + PKCE) and keeps the token; the page never sees a password or a token. sessionEnded: how the app
  * learns that the bank no longer knows the sign-in; it then asks for a new one. */
-const props = defineProps<{ bank?: BankApi; wallet?: WalletApi; credentials?: CredentialApi; confirm?: Confirm; invest?: InvestApi; apply?: ApplyApi; signIn?: () => Promise<unknown>; signOut?: () => Promise<unknown>; sessionEnded?: (tell: () => void) => void; delegation?: Delegation; permissions?: PermissionsApi; consents?: ConsentsApi; approvals?: ApprovalLinks }>();
+const props = defineProps<{ bank?: BankApi; wallet?: WalletApi; credentials?: CredentialApi; confirm?: Confirm; invest?: InvestApi; apply?: ApplyApi; signIn?: () => Promise<unknown>; signOut?: () => Promise<unknown>; sessionEnded?: (tell: () => void) => void; delegation?: Delegation; permissions?: PermissionsApi; consents?: ConsentsApi; approvals?: ApprovalLinks; phones?: PhonesApi }>();
 const bank = props.bank ?? simulatedBank();
 const wallet = props.wallet ?? walletDefault;
 const credentials = props.credentials ?? credentialsDefault;
@@ -123,6 +125,7 @@ function openMandate(id: string) {
   </div>
   <div v-else class="app">
     <template v-if="tab === 'home'">
+      <PhoneNotice v-if="phones" :phones="phones" />
       <HomeView :bank="bank" :credentials="credentials" @go="(t: Tab) => (tab = t)" />
       <button v-if="signOut" class="link" type="button" data-test="sign-out" @click="doSignOut">Sign out</button>
     </template>
@@ -146,7 +149,7 @@ function openMandate(id: string) {
         <button type="button" role="tab" data-test="wallet-cash" :aria-selected="walletPart === 'cash'" @click="walletPart = 'cash'">Offline pay</button>
       </div>
       <CredentialsView v-if="walletPart === 'credentials'" :api="credentials" :link="walletLink" />
-      <WalletView v-else :api="wallet" />
+      <WalletView v-else :api="wallet" :phones="phones" />
     </template>
   </div>
   <footer v-if="signedIn" class="tabs">

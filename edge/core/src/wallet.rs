@@ -432,8 +432,8 @@ impl Wallet {
         Ok(())
     }
 
-    /// Runs the automerge sync protocol between two replicas until both have everything. This is the exchange the
-    /// proposed hub extension (`difme-sync/1`, see edge/README.md) carries; in-process here for tests and the demo.
+    /// Runs the automerge sync protocol between two replicas until both have everything. In-process only: for
+    /// tests and the simulated provisioning. To the server go plain changes (`changes_after`).
     pub fn sync_with(&mut self, other: &mut Wallet) -> Result<usize, Error> {
         use automerge::sync::{State, SyncDoc};
         let (mut sa, mut sb) = (State::new(), State::new());

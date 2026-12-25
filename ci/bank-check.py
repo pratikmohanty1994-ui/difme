@@ -272,6 +272,9 @@ def main():
             s, r = call("DELETE", f"{d}/{phone['device_id']}", headers=B)
             s2, r2 = call("DELETE", f"{d}/{phone['device_id']}", headers=A)
             check("phone: only A can remove it", s == 404 and s2 == 204, f"{s} {r} / {s2} {r2}")
+            s, r = call("GET", d, headers=A)
+            check("phone: A still sees that it was linked", s == 200 and (r or {}).get("devices") == []
+                  and phone["device_id"] in [x["device_id"] for x in (r or {}).get("removed", [])], f"{s} {r}")
 
         if esvc:
             out = subprocess.run(["curl", "-sk", "-o", "/dev/null", "-w", "%{http_code}", "--max-time", "10", "--resolve", f"bank.difme.local:{EDGE}:127.0.0.1",

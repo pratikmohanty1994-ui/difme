@@ -50,6 +50,8 @@ public class PaymentDevices {
 
     public record Device(String device_id, String registered_at) {}
 
+    public record Removed(String device_id, String registered_at, String removed_at) {}
+
     /** Registers the phone, or its new key when it was registered before. */
     public void register(UUID account, String device, byte[] publicKey) {
         write("INSERT INTO core.payment_device (account_id, device_id, public_key) VALUES (?, ?, ?) ON CONFLICT (account_id, device_id) "
@@ -62,12 +64,24 @@ public class PaymentDevices {
     }
 
     public List<Device> of(UUID account) {
-        try (Connection c = db.getConnection();
-             PreparedStatement q = c.prepareStatement("SELECT device_id, registered_at FROM core.payment_device WHERE account_id = ? AND revoked_at IS NULL ORDER BY registered_at")) {
+        return list("SELECT device_id, registered_at FROM core.payment_device WHERE account_id = ? AND revoked_at IS NULL ORDER BY registered_at", account,
+                r -> new Device(r.getString(1), r.getTimestamp(2).toInstant().toString()));
+    }
+
+    /** The phones removed in the last 90 days: one that was linked, paid and was removed again must not go unseen. */
+    public List<Removed> removed(UUID account) {
+        return list("SELECT device_id, registered_at, revoked_at FROM core.payment_device WHERE account_id = ? AND revoked_at > now() - interval '90 days' ORDER BY revoked_at", account,
+                r -> new Removed(r.getString(1), r.getTimestamp(2).toInstant().toString(), r.getTimestamp(3).toInstant().toString()));
+    }
+
+    private interface Row<T> { T read(ResultSet r) throws SQLException; }
+
+    private <T> List<T> list(String sql, UUID account, Row<T> row) {
+        try (Connection c = db.getConnection(); PreparedStatement q = c.prepareStatement(sql)) {
             q.setObject(1, account);
-            List<Device> out = new ArrayList<>();
+            List<T> out = new ArrayList<>();
             try (ResultSet r = q.executeQuery()) {
-                while (r.next()) out.add(new Device(r.getString(1), r.getTimestamp(2).toInstant().toString()));
+                while (r.next()) out.add(row.read(r));
             }
             return out;
         } catch (SQLException e) {

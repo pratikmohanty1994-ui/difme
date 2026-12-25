@@ -55,7 +55,7 @@ public class WalletDeviceResource {
     @GET
     public Response list(@PathParam("customer") String customer) {
         UUID account = account(customer);
-        return account == null ? problem(400, "customer") : Response.ok(Map.of("devices", devices.of(account))).build();
+        return account == null ? problem(400, "customer") : Response.ok(Map.of("devices", devices.of(account), "removed", devices.removed(account))).build();
     }
 
     @DELETE @Path("/{device}")

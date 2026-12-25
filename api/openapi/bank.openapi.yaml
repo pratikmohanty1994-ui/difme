@@ -121,7 +121,7 @@ paths:
       summary: The phones that may pay from the customer's wallet account
       parameters: [{ $ref: "#/components/parameters/Account" }]
       responses:
-        "200": { description: Phones, content: { application/json: { schema: { type: object, required: [devices], properties: { devices: { type: array, items: { type: object, required: [device_id, registered_at], properties: { device_id: { type: string }, registered_at: { type: string, format: date-time } } } } } } } } }
+        "200": { description: Phones, content: { application/json: { schema: { type: object, required: [devices, removed], properties: { devices: { type: array, items: { type: object, required: [device_id, registered_at], properties: { device_id: { type: string }, registered_at: { type: string, format: date-time } } } }, removed: { type: array, description: Phones removed in the last 90 days, items: { type: object, required: [device_id, registered_at, removed_at], properties: { device_id: { type: string }, registered_at: { type: string, format: date-time }, removed_at: { type: string, format: date-time } } } } } } } } }
         "401": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
         "503": { $ref: "#/components/responses/Error" }

@@ -57,8 +57,11 @@ class PaymentDevicesTest {
         assertFalse(devices.revoke(ACCOUNT, p.getDeviceId()));
         assertEquals(stranger, devices.refusal(p, ACCOUNT), "removed");
         assertTrue(devices.of(ACCOUNT).isEmpty());
+        assertEquals(p.getDeviceId(), devices.removed(ACCOUNT).getFirst().device_id());
+        assertTrue(devices.removed(OTHER).isEmpty());
         devices.register(ACCOUNT, p.getDeviceId(), SignedIntentTest.KEY);
         assertNull(devices.refusal(p, ACCOUNT), "registered again");
+        assertTrue(devices.removed(ACCOUNT).isEmpty());
     }
 
     @Test

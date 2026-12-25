@@ -9,7 +9,7 @@
 //! (`crdt_delta`) and the on-device fraud score.
 //!
 //! Then it asks for the account's payment events it has not seen ([`catch_up`]; a stream that starts with two empty
-//! frames, relayed to rehydration-svc). Grants and the balance do not come down yet (edge/README.md).
+//! frames, relayed to rehydration-svc). Grants and the balance do not come down yet (ADR-016).
 
 use crate::rules::RuleEngine;
 use crate::tee::{self, Evidence, Tee};

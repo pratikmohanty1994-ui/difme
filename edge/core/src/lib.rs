@@ -71,7 +71,7 @@ pub struct EdgeConfig {
     pub data_dir: Option<PathBuf>,
     pub hub: Option<HubEndpoint>,
     /// On first start, provision the wallet from a simulated hub replica (balance and an escrow grant). Stands in for
-    /// the hub's state-sync extension, which does not exist yet (edge/README.md).
+    /// a server that holds the hub's side of the document, which does not exist yet (ADR-016).
     pub simulated_provisioning: bool,
 }
 

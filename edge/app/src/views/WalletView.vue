@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { api as defaultApi, linked, money, ROLE_APPS, type Attestation, type RoleApp, type WalletApi, type WalletStatus } from "../api";
+import { at, markSeen, type Phone, type PhonesApi } from "../phones";
 
-const props = defineProps<{ api?: WalletApi }>();
+const props = defineProps<{ api?: WalletApi; phones?: PhonesApi }>();
 const api = props.api ?? defaultApi;
 
 const status = ref<WalletStatus | null>(null);
@@ -13,8 +14,27 @@ const message = ref("");
 const error = ref("");
 const busy = ref(false);
 
+/** Null until the bank has said which phones may pay. */
+const phones = ref<Phone[] | null>(null);
+const phonesError = ref("");
+const removing = ref("");
+const thisPhone = computed(() => phones.value?.find((p) => p.id === status.value?.deviceId));
+/** A phone that was removed keeps its wallet, and can be linked again. */
+const unlinked = computed(() => !!status.value && (!linked(status.value) || (phones.value !== null && !thisPhone.value)));
+
 async function refresh() {
   status.value = await api.status();
+}
+
+async function loadPhones() {
+  if (!props.phones) return;
+  phonesError.value = "";
+  try {
+    phones.value = (await props.phones.list()).filter((p) => !p.removedAt);
+  } catch (e) {
+    phones.value = null;
+    phonesError.value = e instanceof Error ? e.message : String(e);
+  }
 }
 
 async function run(action: () => Promise<string>) {
@@ -54,7 +74,19 @@ function sync() {
 function link() {
   return run(async () => {
     await api.link();
+    await loadPhones();
+    if (thisPhone.value) markSeen(thisPhone.value);
     return "This phone may now pay from your account.";
+  });
+}
+
+function remove(p: Phone) {
+  return run(async () => {
+    await props.phones!.remove(p.id);
+    markSeen(p);
+    removing.value = "";
+    await loadPhones();
+    return `${p.id} can no longer pay from your account.`;
   });
 }
 
@@ -78,7 +110,7 @@ async function openApp(name: RoleApp) {
   }
 }
 
-onMounted(refresh);
+onMounted(() => Promise.all([refresh(), loadPhones()]));
 </script>
 
 <template>
@@ -91,9 +123,24 @@ onMounted(refresh);
       <p>The balance and the offline rights shown here are simulated.</p>
     </section>
 
-    <section v-if="status && !linked(status)" aria-label="link this phone">
-      <p>This wallet is a demonstration until you link this phone to your bank account. Sign in to your bank first.</p>
+    <section v-if="unlinked" aria-label="link this phone">
+      <p v-if="status && linked(status)">This phone may not pay from your account: it was removed. Link it to use it again.</p>
+      <p v-else>This wallet is a demonstration until you link this phone to your bank account. Sign in to your bank first.</p>
       <button type="button" data-test="link" :disabled="busy" @click="link">Link this phone</button>
+    </section>
+
+    <section v-if="phones?.length || phonesError" aria-label="linked phones">
+      <h2>Phones that can pay from your account</h2>
+      <p v-if="phonesError" class="error">{{ phonesError }}</p>
+      <div v-for="p in phones ?? []" :key="p.id" class="card" data-test="phone">
+        <div class="row"><span>{{ p.id }}<br /><span class="muted">Linked on {{ at(p.linkedAt) }}</span></span><span v-if="p.id === status?.deviceId" class="badge ok">This phone</span></div>
+        <template v-if="removing === p.id">
+          <p>Payments it has not sent yet will be refused.</p>
+          <button type="button" class="danger" data-test="phone-remove-confirm" :disabled="busy" @click="remove(p)">Remove this phone</button>
+          <button type="button" class="link" @click="removing = ''">Keep it</button>
+        </template>
+        <button v-else type="button" class="link" data-test="phone-remove" @click="removing = p.id">Remove</button>
+      </div>
     </section>
 
     <form aria-label="pay offline" @submit.prevent="pay">
