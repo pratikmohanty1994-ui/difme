@@ -38,8 +38,10 @@ def screen():
 
 
 def snap(name):
+    """The screen as it is, and the phone's log so far."""
     global step
     step += 1
+    (OUT / "logcat.txt").write_bytes(adb("logcat", "-d", check=False))
     (OUT / f"{step:02d}-{name}.png").write_bytes(adb("exec-out", "screencap", "-p"))
 
 
@@ -107,13 +109,18 @@ snap("budget")
 back()                                   # Back closes the sheet, not the app
 find("Your AI agents")
 snap("agents")
+tap("Stores")
+snap("stores")
+tap("Check again")                       # the app's native side reads the banks' pages; whether they answer is not ours
+time.sleep(8)
+snap("offers-again")
+tap("Agents")
 tap("Speak to OfferMate")                # the phone's own ear is in this build, and asks before its download
 find("Download 57 MB")
 snap("voice")
 back()
 find("Your AI agents")
 tap("Stores")
-snap("stores")
 tap("Flipkart")
 snap("store")
 tap("Shop on Flipkart")
