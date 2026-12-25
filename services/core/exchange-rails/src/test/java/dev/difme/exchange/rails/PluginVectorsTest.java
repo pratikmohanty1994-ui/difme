@@ -30,7 +30,7 @@ class PluginVectorsTest {
     // FR-01 parameters (verticals/fr01-buy/vertical.yaml), checked against the component's embedded pack.json below
     static final Weights W = new Weights(0.6, 0.25, 0.15);
     static final Map<String, Weights> FLOW = Map.of("A", new Weights(0.5, 0.4, 0.1), "B", new Weights(0.6, 0.3, 0.1), "C", new Weights(0.7, 0.3, 0.0));
-    static final long LMAX = 50_000, MIN_COLLATERAL = 50_000, REF = 5_000_000;
+    static final long LMAX = 500_000, MIN_COLLATERAL = 50_000, REF = 5_000_000;
     static final double ALPHA = 0.2, GAMMA = 1.8, ALPHA_BASE = 0.1;
     static final int BACKUPS = 2, GF_BPS = 1000;
     static final Failover.SlashingBps BPS = new Failover.SlashingBps(200, 50);
@@ -39,7 +39,7 @@ class PluginVectorsTest {
     void packMatchesTheseParameters() throws Exception {
         String p = Files.readString(PLUGIN.resolve("pack.json")).replaceAll("\\s", "");
         for (String s : List.of("\"backups\":2", "\"alpha\":0.2", "\"gammaRev\":1.8", "\"minMinor\":50000", "\"guaranteeFundBps\":1000",
-                "\"latencyMaxMicros\":50000", "\"alphaBase\":0.1", "\"referenceMinor\":5000000", "\"iso51Bps\":200", "\"otherDeclineBps\":50",
+                "\"latencyMaxMicros\":500000,", "\"alphaBase\":0.1", "\"referenceMinor\":5000000", "\"iso51Bps\":200", "\"otherDeclineBps\":50",
                 "\"A\":{\"latency\":0.1,\"price\":0.5,\"reputation\":0.4}", "\"B\":{\"latency\":0.1,\"price\":0.6,\"reputation\":0.3}",
                 "\"C\":{\"latency\":0.0,\"price\":0.7,\"reputation\":0.3}", "\"weights\":{\"latency\":0.15,\"price\":0.6,\"reputation\":0.25}")) {
             assertTrue(p.contains(s), "pack.json lacks " + s);
@@ -61,7 +61,7 @@ class PluginVectorsTest {
                 // repeats provoke the tie-breaks: equal scores, then equal asks
                 long ask = t % 5 == 0 && i > 0 ? b.ask(0) : max / 2 + r.nextInt((int) max);
                 double rep = t % 5 == 0 && i > 0 ? 90.0 : Math.round(r.nextDouble() * 10_000) / 100.0;
-                long lat = t % 5 == 0 && i > 0 ? 10_000 : r.nextInt(80_000);
+                long lat = t % 5 == 0 && i > 0 ? 10_000 : r.nextInt(800_000);
                 b.add(100 + i, ask, rep, lat);
                 bids.add("{\"node\":" + (100 + i) + ",\"askMinor\":" + ask + ",\"reputation\":" + rep + ",\"latencyMicros\":" + lat + "}");
             }
