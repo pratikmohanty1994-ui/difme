@@ -7,7 +7,7 @@ never charged). Then:
    Chromium (WebAuthn, virtual authenticator; payment extension for SPC). A purchase above the frictionless limit is
    challenged; on the merchant's checkout page the ACS's challenge (iframe) is answered with the passkey (SPC, or
    WebAuthn), the ACS sends the RReq through the DS and the 3DS Server reports Y with a CAVV.
-2. Out-of-band: a card with the app channel; the ACS pushes the challenge (ntfy topic difme-card-<BIN><last4>), the
+2. Out-of-band: a card with the app channel; the ACS pushes the challenge (ntfy, on the card's random topic from card-issuer), the
    "app" reads it and approves (POST /3ds/oob/{acsTransID}), the cardholder continues in the browser: Y.
 3. Frictionless: a small purchase on the passkey card: Y in the ARes (no challenge).
 4. 3RI (merchant-initiated, deviceChannel 03): a card verification (non-payment) on the passkey card; the ACS answers
@@ -94,10 +94,10 @@ def main():
         code, c = call("POST", f"{o.card_issuer.rstrip('/')}/v1/cards", {"product": "DEBIT", "account": 1, "holder": holder,
                                                                         "channels": channels, "email": holder + "@difme.local",
                                                                         "mobile": "+919800000027"})
-        return (c.get("panFull") or c.get("pan"), c.get("expiry")) if code in (200, 201) else (None, f"HTTP {code} {c}")
+        return (c.get("panFull") or c.get("pan"), c.get("expiry"), c.get("id")) if code in (200, 201) else (None, f"HTTP {code} {c}", None)
 
-    pan_a, exp_a = card("3ds-passkey", ["email"])
-    pan_b, exp_b = card("3ds-app", ["app"])
+    pan_a, exp_a, _ = card("3ds-passkey", ["email"])
+    pan_b, exp_b, id_b = card("3ds-app", ["app"])
     print(f"  3ds: cards issued: passkey card ...{str(pan_a)[-4:]} ({exp_a}), app card ...{str(pan_b)[-4:]} ({exp_b})")
     if not pan_a or not pan_b:
         print("  3ds: FAILED (informational): no cards")
@@ -163,7 +163,9 @@ def main():
         code, ar = auth(pan_b, exp_b, 600000)
         print(f"  3ds: app card INR 6000.00 -> ARes {ar.get('transStatus')} {'' if code == 200 else ar}")
         if ar.get("transStatus") == "C" and o.ntfy:
-            topic = f"difme-card-{pan_b[:6]}{pan_b[-4:]}"
+            # as the cardholder's app gets it; the topic itself is not printed: whoever has it can listen
+            _, t = call("GET", f"{o.card_issuer.rstrip('/')}/v1/cards/{id_b}/push-topic")
+            topic = t.get("topic") or "none"
             msg = None
             for _ in range(10):
                 msg = ntfy_message(o.ntfy, topic, since)
@@ -171,7 +173,11 @@ def main():
                     break
                 time.sleep(1)
             body = json.loads(msg.get("message", "{}")) if msg else {}
-            print(f"  3ds: push (ntfy {topic}) -> {'\"' + msg.get('title', '') + '\"' if msg else 'NONE'} acsTransID {body.get('acsTransID')}")
+            guessed = ntfy_message(o.ntfy, f"difme-card-{pan_b[:6]}{pan_b[-4:]}", since)
+            if guessed or pan_b[-4:] in topic:
+                print("  3ds: FAILED: the push topic can be guessed from the card number")
+                fails.append("push topic")
+            print(f"  3ds: push (ntfy, the card's topic) -> {'\"' + msg.get('title', '') + '\"' if msg else 'NONE'} acsTransID {body.get('acsTransID')}")
             r = br.do(op="open", url=ar["checkoutUrl"])
             if body.get("acsTransID"):
                 code, ok = call("POST", f"{o.acs.rstrip('/')}/3ds/oob/{body['acsTransID']}", {"approved": True}, iss)

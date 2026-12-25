@@ -59,7 +59,8 @@ func (c *CMSClient) Card(ctx context.Context, pan string) (Card, bool, error) {
 		Channels *[]string `json:"channels"`
 		Email    *string   `json:"email"`
 		Mobile   *string   `json:"mobile"`
-	}{&card.Expiry, &card.Status, &card.Holder, &card.Channels, &card.Email, &card.Mobile})
+		Topic    *string   `json:"pushTopic"`
+	}{&card.Expiry, &card.Status, &card.Holder, &card.Channels, &card.Email, &card.Mobile, &card.PushTopic})
 	return card, err == nil, err
 }
 
@@ -136,7 +137,7 @@ func (s SMTPSender) Send(_ context.Context, pan string, card Card, channel, otp 
 // LogOOB is the development app-push channel: it logs the request; approve it with POST /3ds/oob/{acsTransID}.
 type LogOOB struct{}
 
-func (LogOOB) Notify(_ context.Context, pan, acsTransID, merchant string, amountMinor int64, currency string) error {
+func (LogOOB) Notify(_ context.Context, _ Card, pan, acsTransID, merchant string, amountMinor int64, currency string) error {
 	slog.Warn("3ds DEV app push (never in production)", "card", mask(pan), "acsTransID", acsTransID, "merchant", merchant, "amount", amountMinor, "currency", currency)
 	return nil
 }

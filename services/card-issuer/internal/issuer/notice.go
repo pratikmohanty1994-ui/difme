@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/smtp"
 	"net/textproto"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -15,7 +16,8 @@ import (
 // Notice is what a cardholder is told about a renewed or replaced card, and where. It names cards by their last four
 // digits only.
 type Notice struct {
-	Topic         string // the push topic their app already listens to: that of the card they hold (as the ACS uses it)
+	Card          string // its id, for the log
+	Topic         string // the push topic their app listens to (topic.go); never logged
 	Email, Mobile string
 	Title, Text   string
 }
@@ -33,8 +35,8 @@ func (i *Issuer) noticeDue(c Card) string {
 }
 
 // notice words the message about card c; held is the card they know of, c itself when the PAN is kept.
-func notice(c, held Card, tokens bool) Notice {
-	n := Notice{Topic: "difme-card-" + held.PAN[:6] + last4(held.PAN), Email: c.Email, Mobile: c.Mobile, Title: "Your new DIFME card"}
+func notice(c, held Card, topic string, tokens bool) Notice {
+	n := Notice{Card: c.ID, Topic: topic, Email: c.Email, Mobile: c.Mobile, Title: "Your new DIFME card"}
 	validTo := c.Expiry[2:] + "/" + c.Expiry[:2]
 	var s []string
 	say := func(format string, a ...any) { s = append(s, fmt.Sprintf(format, a...)) }
@@ -98,7 +100,11 @@ func (i *Issuer) sendNotice(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if err := i.Notify(ctx, notice(c, held, i.MoveTokens != nil)); err != nil {
+	topic, err := i.PushTopic(ctx, held.ID)
+	if err != nil {
+		return err
+	}
+	if err := i.Notify(ctx, notice(c, held, topic, i.mover(c.Network) != nil)); err != nil {
 		return err
 	}
 	i.mu.Lock()
@@ -135,7 +141,7 @@ func (d Channels) Notify(ctx context.Context, n Notice) error {
 		err := smtp.SendMail(d.SMTPAddr, nil, d.From, []string{to}, []byte(msg))
 		var refused *textproto.Error
 		if errors.As(err, &refused) && refused.Code >= 500 {
-			slog.Warn("card notice: address refused by the mail relay", "topic", n.Topic, "code", refused.Code)
+			slog.Warn("card notice: address refused by the mail relay", "card", n.Card, "code", refused.Code)
 		} else if err != nil {
 			return fmt.Errorf("mail: %w", err)
 		} else {
@@ -144,13 +150,13 @@ func (d Channels) Notify(ctx context.Context, n Notice) error {
 	}
 	if d.NtfyURL == "" {
 		if !mailed {
-			slog.Warn("card notice: no address and no push, the cardholder is not told", "topic", n.Topic)
+			slog.Warn("card notice: no address and no push, the cardholder is not told", "card", n.Card)
 		}
 		return nil
 	}
 	err := d.push(ctx, n)
 	if err != nil && mailed {
-		slog.Warn("card notice: mailed, not pushed", "topic", n.Topic, "err", err)
+		slog.Warn("card notice: mailed, not pushed", "card", n.Card, "err", err)
 		return nil
 	}
 	return err
@@ -164,6 +170,10 @@ func (d Channels) push(ctx context.Context, n Notice) error {
 	req.Header.Set("Title", n.Title)
 	req.Header.Set("Tags", "credit_card")
 	r, err := pushHTTP.Do(req)
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		err = ue.Err // without the URL: the topic is in it
+	}
 	if err != nil {
 		return fmt.Errorf("push: %w", err)
 	}

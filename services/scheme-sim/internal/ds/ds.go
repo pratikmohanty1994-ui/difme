@@ -59,6 +59,7 @@ func ParseRanges(b []byte) ([]Range, error) {
 
 type Config struct {
 	Ranges    []Range
+	NotOurs   []string     // card and token prefixes of other networks: answered U, never stood in for
 	HSM       threeds.HSM  // security module: attempts CAVVs for stand-in
 	Reference string       // dsReferenceNumber
 	URL       string       // dsURL: where ACSs post RReqs
@@ -143,6 +144,11 @@ func (d *DS) AReq(ctx context.Context, q map[string]any) (map[string]any, int, e
 		slog.Warn("ds: token service", "dsTransID", dsID, "err", err)
 	}
 	pan = str(q, "acctNumber")
+	if slices.ContainsFunc(d.cfg.NotOurs, func(p string) bool { return strings.HasPrefix(pan, p) }) {
+		// no stand-in: its attempts CAVV would be one the card's own network can't check
+		return map[string]any{"messageType": "ARes", "messageVersion": str(q, "messageVersion"), "threeDSServerTransID": str(q, "threeDSServerTransID"),
+			"dsTransID": dsID, "dsReferenceNumber": d.cfg.Reference, "acsTransID": newID(), "transStatus": "U", "transStatusReason": "08"}, http.StatusOK, nil // 08: no card record
+	}
 	d.remember(dsID, str(q, "threeDSServerURL"))
 
 	acsURL := d.Route(pan)

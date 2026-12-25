@@ -25,6 +25,7 @@ spec:
           command: [/usr/local/bin/agent-psp]
           env:
             - { name: SCHEME_URL, value: "http://scheme-sim.card-network.svc:8080" }
+            - { name: OTHER_NETWORKS, value: "DIFME Test Network B=http://scheme-sim.card-network-b.svc:8080=935690" }   # simulated (ADR-018)
             - { name: HSM_URL, value: "http://hsm-agentpsp.agent-psp.svc:8700" }   # its own security module (ADR-031)
             - { name: PSP_TRID, value: "40010000002" }
             # where cardholders open the consent pages: the edge publishes /consent/ on this origin (HTTPRoute
@@ -49,7 +50,7 @@ spec:
 # Callers (ADR-031 rule 4): through the mesh only the agents DIFME hosts (partner-agent) reach the agent PSP; its own
 # ShopBot (shop-agent) runs in this pod and calls it on localhost; cardholders' browsers come through the edge (here a
 # port-forward, which does not pass through ztunnel). An agent run by another entity reaches it through the edge. The
-# card network reaches only POST /network/events (its signed commerce events, ADR-030 step 3); DIFME shop only its
+# card networks reach only POST /network/events (its signed commerce events, ADR-030 step 3); DIFME shop only its
 # order events for the UCP payment handler dev.difme.agentpay.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
@@ -60,7 +61,7 @@ spec:
   rules:
     - from: [{ source: { principals: ["difme.local/ns/partner-agent/sa/partner-agent"] } }]
       to: [{ operation: { notPaths: ["/network/events", "/ucp/handlers/dev.difme.agentpay/order-events"] } }]
-    - from: [{ source: { principals: ["difme.local/ns/card-network/sa/scheme-sim"] } }]
+    - from: [{ source: { principals: ["difme.local/ns/card-network/sa/scheme-sim", "difme.local/ns/card-network-b/sa/scheme-sim"] } }]
       to: [{ operation: { methods: ["POST"], paths: ["/network/events"] } }]
     # OfferMate (ADR-042): its shoppers' cards (the hosted enrolment page), the shoppers' own agent (registration,
     # mandates the shopper approves on the consent page, approvals, credentials for a store's checkout or the exchange's

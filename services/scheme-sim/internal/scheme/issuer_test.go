@@ -102,6 +102,12 @@ func TestIssuerHostDecidesForItsCards(t *testing.T) {
 	if r, _ := n.Handle(msg(t, "0100", pan, 99999, nil)); wire.Get(r, 39) != "51" {
 		t.Fatalf("issuer decline code: %s", wire.Get(r, 39))
 	}
+	is.code = Approved
+	n.SetIssuerDown(pan[:6], true) // the outage switch works for an issuer host's cards too
+	if r, _ := n.Handle(msg(t, "0100", pan, 100, nil)); wire.Get(r, 39) != IssuerDown {
+		t.Fatalf("issuer switched off: %s", wire.Get(r, 39))
+	}
+	n.SetIssuerDown(pan[:6], false)
 	is.down = true
 	if r, _ := n.Handle(msg(t, "0100", pan, 100, nil)); wire.Get(r, 39) != IssuerDown {
 		t.Fatalf("issuer down: %s", wire.Get(r, 39))

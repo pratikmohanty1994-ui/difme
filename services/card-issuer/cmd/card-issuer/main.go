@@ -4,6 +4,7 @@
 //	FINERACT_PAYMENT_TYPE (Fineract payment type id for card withdrawals),
 //	CARD_RENEWAL_NEW_PAN (products renewed with a new PAN, e.g. "CREDIT,DEBIT"; default keep the PAN), CARD_RENEWAL_GRACE_DAYS (45),
 //	NETWORK_ISSUERS_URL (the network's port for issuers: a replaced card's tokens move to the new one; without it they don't),
+//	OTHER_NETWORKS (further card networks cards can be issued on, "name=BIN=url;…": url is their port for issuers),
 //	NTFY_URL (push to the card's topic) and CARD_SMTP_ADDR, CARD_SMTP_FROM, CARD_SMS_DOMAIN (mail, email-to-SMS): tell cardholders about new cards,
 //	CARD_RENEWAL_LEAD_DAYS (45: cards are renewed that long before they expire; 0 turns the job off),
 //	CARD_PERSO_ISSUER_CERT (scheme CA's issuer certificate for bureau files, "8F:90:92:9F32" hex; public data),
@@ -102,8 +103,15 @@ func main() {
 			}
 		}
 	}()
+	others, err := issuer.ParseNetworks(os.Getenv("OTHER_NETWORKS"))
+	if err != nil {
+		log.Fatalf("OTHER_NETWORKS: %v", err)
+	}
+	i.Networks = others
 	if u := os.Getenv("NETWORK_ISSUERS_URL"); u != "" {
 		i.MoveTokens = issuer.NetworkTokens(u)
+	}
+	if i.MoveTokens != nil || len(others) > 0 {
 		go func() {
 			for ; ; time.Sleep(15 * time.Second) {
 				if err := i.SyncTokens(context.Background()); err != nil {

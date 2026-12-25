@@ -263,6 +263,8 @@ public final class HsmServer {
                 String label = in.get("key");
                 if (label == null || !exportable.contains(label)) throw new IllegalArgumentException("key not exportable");
                 if (in.get("publicKey") == null || in.get("publicKey").isBlank()) throw new IllegalArgumentException("publicKey missing");
+                // transport keys only: another entity gets working keys (CVK, ZPK) under one, by export-under-zmk
+                if (!in.getOrDefault("type", SMAdapter.TYPE_ZMK).equals(SMAdapter.TYPE_ZMK)) throw new IllegalArgumentException("type: ZMK");
                 SecureDESKey k = keys.des(label, in.getOrDefault("type", SMAdapter.TYPE_ZMK));
                 out.put("wrapped", ISOUtil.hexString(hsm.difme().exportDesKey(k, java.util.Base64.getDecoder().decode(in.get("publicKey")))));
                 out.put("kcv", ISOUtil.hexString(k.getKeyCheckValue()));
@@ -335,6 +337,16 @@ public final class HsmServer {
                 var c = hsm.difme().importCard(key(in, "kek", "perso-kek", SMAdapter.TYPE_ZMK), in.get("mkAc"), in.get("mkSmi"), in.get("mkSmc"), in.get("iccKey"));
                 cards.put(d(in, "pan") + "/" + in.getOrDefault("psn", "00"), c);
                 out.put("kcvAc", ISOUtil.hexString(c.ac().getKeyCheckValue()));
+            }
+            // the card bureau: the record's keys open under the transport key; nothing is kept
+            case "/v1/card/check" -> {
+                SecureDESKey kek = key(in, "kek", "perso-kek", SMAdapter.TYPE_ZMK);
+                try {
+                    hsm.difme().importCard(kek, in.get("mkAc"), in.get("mkSmi"), in.get("mkSmc"), in.get("iccKey"));
+                } catch (SMException | NullPointerException e) { // the caller's record, not this module's trouble
+                    throw new IllegalArgumentException("the record's keys do not open under the transport key");
+                }
+                out.put("kekKcv", hsm.checkValue(kek));
             }
             case "/v1/card/ac" -> {
                 SecurityModule.Cvn cvn = SecurityModule.Cvn.valueOf(in.getOrDefault("cvn", ""));

@@ -473,6 +473,26 @@ partner's own agent that took the order and didn't answer) nobody else may buy: 
 and the same call later finds the first attempt, because a purchase has one payment id per order and partner. A partner's own
 agent outside DIFME gets two minutes from the first sending, always under the same `Idempotency-Key`; after that its order
 counts as declined, and the agent must cancel whatever it could not confirm in time.
+- **Amendment (built 2026-12-25): the second card network.** The product scope asks for agents' credentials on two card
+  networks; only one was simulated, so nothing had ever been routed, refused or failed over between two. "DIFME Test
+  Network B" is a second instance of the same simulator (`deploy/platform/card-network-b`), an entity of its own under
+  ADR-031. **It is simulated and is no real network's behaviour**: its name, its ranges (from ISO/IEC 7812's range for
+  national use, which no international network issues from) and the range that marks an agent's token are DIFME's own.
+  - **Routing:** the acquirer's ISO adapter picks the network by the card's or token's range (`OTHER_NETWORKS`), and sends
+    captures, voids and refunds to the network that authorised. It stays ready while any network answers.
+  - **Agents' credentials:** the agent PSP enrols a card at its own network, and takes that network's passkey, mandate and
+    credential. An agent is registered at every network; one that is away gets its registration or suspension before that
+    agent's next mandate or credential there. Events are accepted only when signed by the network the mandate belongs to.
+  - **Refusals:** a credential of one network presented at the other answers 14; the first network's directory server gives
+    no authentication for the other's cards.
+  - **Issuing:** card-issuer issues on it (`"network": "b"`) digital-only cards: no chip, no PIN, nothing for the card
+    bureau. So no zone key is exchanged, and the issuer's CVV2 key never leaves the issuer. Its own security module
+    (`hsm-network-b`, emulated TEE) holds two keys: one for token cryptograms, one that signs credentials and events.
+  - **Failover** is a choice of card, not of network: a card belongs to one network, so when that one cannot reach the bank
+    the payment is declined (91) and the agent pays under the mandate for the holder's other card.
+  - Not on it: 3-D Secure, token provisioning for Hyperswitch, chip cards. Check: `ci/second-network-check.py`.
+  - Found on the way and fixed: a hold paid with a token on one of the simulator's own test cards kept its amount after it was
+    captured in part or voided, and the simulator's issuer outage switch did nothing for cards of an issuer host.
 
 ## ADR-019 — Temporal persists on the shared platform Postgres (owner-approved 2026-11-18)
 - **Why:** Temporal's visibility schema creates multi-column GIN indexes. YugabyteDB's `ybgin` doesn't support them (found live), and Temporal doesn't officially support YugabyteDB.
@@ -698,6 +718,31 @@ push topic of the card they hold (`NTFY_URL`, `CARD_SMTP_ADDR`). The message nam
 kept with the card (`noticeDue`) until it went out, and a card replaced twice before that gives one message. A payment
 with a network token no longer counts as the new card's first use: it ended the old card's validity while the
 cardholder was still waiting for the new one in the post.
+
+**The card bureau (built 2026-12-25, simulated):** nobody took the file the issuer makes, so its list only grew and an
+undelivered card was unknown to everybody. `bureau-sim` (`deploy/platform/card-bureau`, an entity of its own with its own
+security module) stands in for the bureau. **No card is made or sent**; the file, its checks and the reports are real.
+- *Taking work:* `POST /v1/perso/orders` answers with the next file, for the cards that are due and no others. The bureau can't
+  name cards, so it can't ask for a number it has no business with. Naming cards (`POST /v1/perso`) stays with operators.
+- *Checking:* length, digest, count, every field, check digit, issuer, expiry; then its module opens each card's keys under
+  the transport key, which the issuer's module exports to the bureau module's key only. One bad card is refused by itself.
+  Numbers and codes are not logged and not kept.
+- *Reporting:* made, posted, returned or rejected, under the order the card was in (`PUT /v1/perso/cards/{id}`). Word of an
+  older order is refused, since the card is being made again. A card whose order stays unanswered for a day is due again.
+- *Operators* see cards that came back, could not be made, or were made and not posted for a day ("Cards not delivered",
+  `GET /v1/cards/undelivered`, masked). Replacing or blocking the card takes it off.
+- *Not modelled:* postal addresses (the issuer holds none), and activation: a new card works before it arrives.
+- The security module's RSA key export now gives out transport keys only. It would also have wrapped the issuer's CVK for a
+  caller allowed to fetch the bureau key.
+
+**Push topics (changed 2026-12-25):** a card's push topic was `difme-card-` with the BIN and last four digits, which are on
+every receipt, and the push server lets anyone who knows a topic listen: a stranger could read what the cardholder buys, and
+where. The topic is now a random name (130 bits) that card-issuer draws with the card and stores with it. It is no key, so
+nothing new is kept in a Secret, and no derivation has to be shared. The ACS gets it with the card it looks up by number; the
+cardholder's app gets it from `GET /v1/cards/{id}/push-topic`, which the back-office route and the mesh keep from operators; no
+log names it. Older cards get theirs at first use. A replacement keeps the topic, so the app goes on listening where it does.
+When the push can't be delivered the ACS now says so (ARes U) instead of waiting for an answer nobody was asked for. *Not
+done:* accounts and access rules on the push server; no DIFME app listens to card topics yet, only the checks do.
 
 ## ADR-025 — Lending: Fineract as LMS, loan origination on DIFME's process stack (owner 2026-11-22)
 **Survey (2026-11-22; licence files, size, activity and code checked, not READMEs):**
@@ -1139,7 +1184,7 @@ through the DS, the RReq, the challenge framed on the merchant's checkout page w
 merchant-initiated SPC with AReq #2, and fallback to the ACS's own challenge when the browser has no SPC); the **directory
 server** deployed (card range 437551 → ACS, RReqs relayed); card passkeys on the cluster (relying party difme.local) with
 an **issuer enrolment link and page** (`POST /3ds/fido/enrolment-links`, the cardholder creates the passkey in their
-browser); **out-of-band push** through a self-hosted ntfy server (topic difme-card-<BIN><last4>; the app answers
+browser); **out-of-band push** through a self-hosted ntfy server (the card's topic, random since 2026-12-25, ADR-024; the app answers
 `POST /3ds/oob/{acsTransID}`). Verified locally in real Chromium (CDP virtual authenticator): enrolment, the ACS's
 passkey challenge (Y, CAVV, method 13), merchant SPC → fallback → passkey (Y), out-of-band push → approve → Y.
 Chromium on Linux has no SPC payment method (Windows, macOS, Android, ChromeOS only): there the ACS page and the

@@ -93,6 +93,15 @@ class CardSideTest {
                 HttpResponse.BodyHandlers.ofString());
         assertTrue(refused.statusCode() >= 400, "only listed keys leave the module");
 
+        refused = HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create(issuer + "/v1/keys/export"))
+                .POST(HttpRequest.BodyPublishers.ofString(HsmServer.toJson(Map.of("key", "perso-kek", "type", SMAdapter.TYPE_CVK, "publicKey", cardPublicKey())))).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertTrue(refused.statusCode() >= 400 && refused.body().contains("type: ZMK"), "transport keys only: " + refused.body());
+        refused = HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create(card + "/v1/card/check"))
+                .POST(HttpRequest.BodyPublishers.ofString(HsmServer.toJson(Map.of("mkAc", "B0000", "mkSmi", "x", "mkSmc", "x", "iccKey", "x")))).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(400, refused.statusCode(), "a record that is no key block: " + refused.body());
+
         // 2. personalisation file from the issuer module; the card loads its record
         EmvPerso.Certificate ic = EmvPerso.issuerCertificate(caPriv, issuerPub, "437551", HEX.parseHex("1231"), HEX.parseHex("000001"));
         String file = new String(Base64.getDecoder().decode(post(issuer, "/v1/perso/batch", "issuer", "437551", "cards", "4375510000000001:00:3012;5413330089020011:00:3012",
@@ -103,6 +112,7 @@ class CardSideTest {
         for (String[] t : new String[][] {{"4375510000000001", "VISA_10"}, {"4375510000000001", "VISA_18"}, {"5413330089020011", "MASTERCARD_16"}}) {
             PersoFile.Record r = recs.get(t[0].startsWith("4") ? 1 : 2);
             String pan = r.get("PAN"), cvn = t[1];
+            assertEquals(hdr.get("KEK_KCV"), post(card, "/v1/card/check", "mkAc", r.get("MK_AC"), "mkSmi", r.get("MK_SMI"), "mkSmc", r.get("MK_SMC"), "iccKey", r.get("ICC_KEY")).get("kekKcv"));
             post(card, "/v1/card/load", "pan", pan, "psn", "00", "mkAc", r.get("MK_AC"), "mkSmi", r.get("MK_SMI"), "mkSmc", r.get("MK_SMC"), "iccKey", r.get("ICC_KEY"));
 
             // 3. GENERATE AC on the card; the issuer verifies it and answers with an ARPC the card accepts

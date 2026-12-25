@@ -25,8 +25,17 @@ import (
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/threeds"
 )
 
-// Token number range: separate from card BINs, so a token can never be mistaken for a card number.
-const TokenBIN = "489537"
+// Token number ranges: separate from card BINs, so a token can never be mistaken for a card number.
+//
+// The second simulated network (ADR-018) numbers its cards and tokens from ISO/IEC 7812's range for national use (major
+// industry 9, country 356), which no real card network issues from. That it gives agents' tokens a range of their own is
+// DIFME's design for telling them apart, not any real network's.
+const (
+	TokenBIN       = "489537"
+	SecondCardBIN  = "935690"
+	SecondAgentBIN = "935698"
+	SecondTokenBIN = "935699"
+)
 
 var (
 	ErrUnknown      = errors.New("unknown token")
@@ -47,19 +56,46 @@ type Token struct {
 }
 
 type Vault struct {
-	HSM    threeds.HSM // TAVV via the security module; nil: HMAC cryptograms (tests)
+	HSM threeds.HSM // TAVV via the security module; nil: HMAC cryptograms (tests)
+	// BIN is the range tokens are numbered from, AgentBIN that of agents' tokens (the same unless the network marks them).
+	BIN, AgentBIN string
+
 	mu     sync.Mutex
 	tokens map[string]*Token
 	atns   map[string]bool // token|ATN of accepted TAVVs
 }
 
-func New() *Vault { return &Vault{tokens: map[string]*Token{}, atns: map[string]bool{}} }
+func New() *Vault {
+	return &Vault{BIN: TokenBIN, AgentBIN: TokenBIN, tokens: map[string]*Token{}, atns: map[string]bool{}}
+}
 
-// IsToken reports whether a number is in the token range.
-func IsToken(n string) bool { return strings.HasPrefix(n, TokenBIN) }
+// SetRanges numbers the vault's tokens from other ranges than the default; they must be ones IsToken knows.
+func (v *Vault) SetRanges(bin, agentBIN string) error {
+	for _, b := range []string{bin, agentBIN} {
+		if len(b) != 6 || !IsToken(b) {
+			return fmt.Errorf("%q is not a token range", b)
+		}
+	}
+	v.BIN, v.AgentBIN = bin, agentBIN
+	return nil
+}
+
+// IsToken reports whether a number is in a token range of either network.
+func IsToken(n string) bool {
+	return strings.HasPrefix(n, TokenBIN) || strings.HasPrefix(n, SecondTokenBIN) || strings.HasPrefix(n, SecondAgentBIN)
+}
 
 // Provision issues a new token for a card number, bound to one requestor.
 func (v *Vault) Provision(pan, requestor string) (*Token, error) {
+	return v.provision(v.BIN, pan, requestor)
+}
+
+// ProvisionAgent is Provision for a requestor whose tokens AI agents pay with.
+func (v *Vault) ProvisionAgent(pan, requestor string) (*Token, error) {
+	return v.provision(v.AgentBIN, pan, requestor)
+}
+
+func (v *Vault) provision(bin, pan, requestor string) (*Token, error) {
 	if len(pan) < 13 || requestor == "" || IsToken(pan) {
 		return nil, errors.New("a card number and a requestor are required")
 	}
@@ -70,7 +106,7 @@ func (v *Vault) Provision(pan, requestor string) (*Token, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	for {
-		n := luhnComplete(TokenBIN + randomDigits(len(pan)-len(TokenBIN)-1))
+		n := luhnComplete(bin + randomDigits(len(pan)-len(bin)-1))
 		if _, taken := v.tokens[n]; !taken {
 			t := &Token{Number: n, PAN: pan, Requestor: requestor, Status: "ACTIVE", key: key}
 			v.tokens[n] = t

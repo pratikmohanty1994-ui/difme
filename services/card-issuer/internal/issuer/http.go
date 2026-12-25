@@ -10,7 +10,7 @@ import (
 
 // Handler: the issuer's API.
 //
-//	POST /v1/cards                       issue (returns PAN and CVV2 once)
+//	POST /v1/cards                       issue (returns PAN and CVV2 once); "network": one of the other card networks (networks.go)
 //	GET  /v1/cards/{id}                  card (masked)
 //	POST /v1/cards/{id}/renew            {"reason":"RENEWAL|REPLACEMENT|LOST_STOLEN","graceDays":45}: new card / expiry, PAN and CVV2 once
 //	POST /v1/cards/{id}/reissue          the same for an operator: the card masked, no PAN, no CVV2
@@ -66,11 +66,25 @@ func Handler(i *Issuer) http.Handler {
 		var c Card
 		var err error
 		if len(id) >= 12 && isDigits(id) { // the ACS looks cards up by PAN
-			c, err = i.CardByPAN(r.Context(), id)
+			if c, err = i.CardByPAN(r.Context(), id); err == nil {
+				var topic string
+				topic, err = i.PushTopic(r.Context(), c.ID)
+				reply(w, 200, struct {
+					Card
+					PushTopic string `json:"pushTopic"`
+				}{c, topic}, err)
+				return
+			}
 		} else {
 			c, err = i.Card(r.Context(), id)
 		}
 		reply(w, 200, c, err)
+	})
+	// for the cardholder's app: where to listen
+	mux.HandleFunc("GET /v1/cards/{id}/push-topic", func(w http.ResponseWriter, r *http.Request) {
+		topic, err := i.PushTopic(r.Context(), r.PathValue("id"))
+		w.Header().Set("cache-control", "no-store")
+		reply(w, 200, map[string]string{"topic": topic}, err)
 	})
 	mux.HandleFunc("POST /v1/cards/{id}/renew", func(w http.ResponseWriter, r *http.Request) {
 		var q RenewRequest
@@ -167,6 +181,30 @@ func Handler(i *Issuer) http.Handler {
 	mux.HandleFunc("GET /v1/perso/due", func(w http.ResponseWriter, r *http.Request) {
 		ids, err := i.PersoDue(r.Context())
 		reply(w, 200, map[string][]string{"cardIds": ids}, err)
+	})
+	// the card bureau: its next file, and its word on each card of it (bureau.go)
+	mux.HandleFunc("POST /v1/perso/orders", func(w http.ResponseWriter, r *http.Request) {
+		var q struct {
+			Max int `json:"max"`
+		}
+		if !decode(w, r, &q) {
+			return
+		}
+		o, err := i.OrderCards(r.Context(), q.Max)
+		w.Header().Set("cache-control", "no-store")
+		reply(w, 200, o, err)
+	})
+	mux.HandleFunc("PUT /v1/perso/cards/{id}", func(w http.ResponseWriter, r *http.Request) {
+		var q struct{ Order, State, Reason string }
+		if !decode(w, r, &q) {
+			return
+		}
+		d, err := i.ReportCard(r.Context(), r.PathValue("id"), q.Order, q.State, q.Reason)
+		reply(w, 200, d, err)
+	})
+	mux.HandleFunc("GET /v1/cards/undelivered", func(w http.ResponseWriter, r *http.Request) {
+		cards, err := i.Undelivered(r.Context())
+		reply(w, 200, map[string][]UndeliveredCard{"cards": cards}, err)
 	})
 	mux.HandleFunc("POST /v1/perso", func(w http.ResponseWriter, r *http.Request) {
 		var q struct {

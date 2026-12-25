@@ -2,6 +2,7 @@
 // mandates with a payment passkey; registered agents get one network credential per purchase.
 //
 //	SCHEME_URL        the network's VIC/VTS API (scheme simulator), e.g. http://scheme-sim.card-network.svc:8080
+//	OTHER_NETWORKS    further card networks and their cards' ranges: "name=url=prefix,prefix;…"
 //	PSP_TRID          token requestor id (default 40010000002)
 //	PSP_PUBLIC_URL    where cardholders open the consent pages (default https://agent-psp.difme.local)
 //	PSP_ADMIN_TOKEN   registers agents (POST /v1/agents)
@@ -42,6 +43,10 @@ func main() {
 		TRID: env("PSP_TRID", "40010000002"), AppID: env("PSP_APP_ID", "difme-agent-psp"), PublicURL: env("PSP_PUBLIC_URL", "https://agent-psp.difme.local"),
 		AdminToken: os.Getenv("PSP_ADMIN_TOKEN"), Keys: keys, AllowUnsignedCredentials: os.Getenv("PSP_ALLOW_UNSIGNED_CREDENTIALS") == "true",
 		EventsURL: os.Getenv("PSP_EVENTS_URL"), RBIEMandate: os.Getenv("PSP_RBI_EMANDATE") == "true"}
+	var err error
+	if cfg.OtherNetworks, err = agentpsp.ParseNetworks(os.Getenv("OTHER_NETWORKS")); err != nil {
+		log.Fatalf("OTHER_NETWORKS: %v", err)
+	}
 	if n := os.Getenv("NTFY_URL"); n != "" {
 		cfg.Notify = agentpsp.Ntfy(strings.TrimSuffix(n, "/"), &http.Client{Timeout: 5 * time.Second})
 		log.Printf("agent-psp: cardholder push through ntfy (%s)", n)

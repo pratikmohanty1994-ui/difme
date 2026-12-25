@@ -107,6 +107,7 @@ spec:
             - { name: DS_CARD_RANGES, value: '[{"prefix":"437551","acsURL":"http://acs.rails.svc:8094/3ds/areq"}]' }
             # an agent's token in an AReq: the card behind it, and whether the cardholder's mandate covers the purchase
             - { name: DS_TOKENS_URL, value: "http://scheme-sim.card-network.svc:8092/3ds/tokens" }
+            - { name: DS_NOT_OURS, value: "935690,935698,935699" }   # the second network's cards and tokens (ADR-018): no answer in its name
             - { name: DS_URL, value: "http://ds.card-network.svc:8091/3ds/rreq" }
             - { name: HSM_URL, value: "http://hsm-network.card-network.svc:8700" }   # attempts CAVVs (stand-in), with the network's CVK copy (ADR-031)
           ports: [{ name: http, containerPort: 8091 }]

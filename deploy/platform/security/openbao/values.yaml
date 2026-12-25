@@ -269,6 +269,40 @@ server:
               token_ttl = "5m"
             }
           }
+          # ADR-018: the second network's own security module (hsm-network-b): creates difme/hsm-network-b/* once, nothing else.
+          request "hsm-network-b-bootstrap-policy" {
+            operation = "update"
+            path = "sys/policies/acl/hsm-network-b-bootstrap"
+            data = { policy = "path \"kbs/difme/hsm-network-b/*\" { capabilities = [\"create\"] }" }
+          }
+          request "hsm-network-b-bootstrap-role" {
+            operation = "update"
+            path = "auth/kubernetes/role/hsm-network-b-bootstrap"
+            data = {
+              bound_service_account_names = ["hsm-network-b"]
+              bound_service_account_namespaces = ["card-network-b"]
+              audience = "vault"
+              token_policies = ["hsm-network-b-bootstrap"]
+              token_ttl = "5m"
+            }
+          }
+          # ADR-024: the card bureau's own security module (hsm-bureau): creates difme/hsm-bureau/* once, nothing else.
+          request "hsm-bureau-bootstrap-policy" {
+            operation = "update"
+            path = "sys/policies/acl/hsm-bureau-bootstrap"
+            data = { policy = "path \"kbs/difme/hsm-bureau/*\" { capabilities = [\"create\"] }" }
+          }
+          request "hsm-bureau-bootstrap-role" {
+            operation = "update"
+            path = "auth/kubernetes/role/hsm-bureau-bootstrap"
+            data = {
+              bound_service_account_names = ["hsm-bureau"]
+              bound_service_account_namespaces = ["card-bureau"]
+              audience = "vault"
+              token_policies = ["hsm-bureau-bootstrap"]
+              token_ttl = "5m"
+            }
+          }
           # ADR-034: the credentials entity's own security module (hsm-vc): creates difme/hsm-vc/* once, nothing else.
           request "hsm-vc-bootstrap-policy" {
             operation = "update"

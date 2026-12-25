@@ -216,6 +216,12 @@ func TestRenewalJobAndBureauList(t *testing.T) {
 			if _, err := i.Perso(ctx, []string{due, blocked, later}); err != nil {
 				t.Fatal(err)
 			}
+			for _, id := range []string{due, blocked, later} {
+				c, _ := i.Card(ctx, id)
+				if _, err := i.ReportCard(ctx, id, c.Delivery.Order, Made, ""); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if ids, err := i.PersoDue(ctx); err != nil || len(ids) != 0 {
 				t.Fatalf("after the file: %v %v", ids, err)
 			}

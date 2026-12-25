@@ -5,6 +5,8 @@ partner-agent
 agent-psp
 payee-bank
 card-network
+card-network-b
+card-bureau
 merchant
 acquirer
 card-security

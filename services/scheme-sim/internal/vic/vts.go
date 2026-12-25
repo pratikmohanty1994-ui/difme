@@ -164,7 +164,7 @@ func (s *Service) ProvisionToken(enrollmentID, requestor, consumerID string) (*p
 	if n >= MaxTokensPerConsumer {
 		return nil, &Error{HTTP: 400, Reason: "INVALID_ARGUMENT", Message: fmt.Sprintf("consumer already holds %d tokens", MaxTokensPerConsumer), Code: "DECLINED", Category: "LIMIT_ERROR", DetailCode: "TOKEN_LIMIT_EXCEEDED"}
 	}
-	t, err := s.vault.Provision(card.PAN, requestor)
+	t, err := s.vault.ProvisionAgent(card.PAN, requestor)
 	if err != nil {
 		return nil, invalid(err.Error())
 	}

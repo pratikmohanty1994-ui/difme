@@ -1,7 +1,7 @@
 # ADR-031 rule 4: the agent PSP (agents' credential provider) and its security module, its own entity. Its own waypoint (L7 caller rules) and a network-level fence under the mesh rules: only the
 # namespaces that call this entity (and the mesh, metrics) may open connections into it. The Kyverno default-deny
 # already limits ingress to DIFME namespaces; this denies every other DIFME namespace too (deny wins over the default's
-# allow in Cilium). card-network: the network pushes its commerce events (ADR-030 step 3) to POST /network/events
+# allow in Cilium). card-network, card-network-b: the networks push their commerce events (ADR-030 step 3) to POST /network/events
 # only (the AuthorizationPolicy in agent-psp.yaml limits it to that path); merchant: DIFME shop's order events for the
 # UCP payment handler dev.difme.agentpay. ADR-042: core-platform for OfferMate (offermate-svc: card enrolment, its
 # shoppers' agent and mandates) and ingress-system for the cardholders' consent pages (both limited to their paths in
@@ -22,4 +22,4 @@ spec:
     - fromEndpoints:
         - matchExpressions:
             - { key: "k8s:io.cilium.k8s.namespace.labels.difme/workload-type", operator: Exists }
-            - { key: "k8s:io.kubernetes.pod.namespace", operator: NotIn, values: [agent-psp, partner-agent, card-network, merchant, core-platform, ingress-system, observability, istio-system] }
+            - { key: "k8s:io.kubernetes.pod.namespace", operator: NotIn, values: [agent-psp, partner-agent, card-network, card-network-b, merchant, core-platform, ingress-system, observability, istio-system] }

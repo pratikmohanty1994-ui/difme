@@ -23,7 +23,7 @@ import (
 //     card needs a PIN (GeneratePIN / SetPIN). The old card stays valid until the grace date or the new card's first
 //     use, then is REPLACED. A credit line's open authorisations count on both cards, statements move to the new one.
 //   - RunRenewals renews every active card DefaultLeadDays before it expires. A new or renewed card is BureauDue until a
-//     bureau file with it has been made (perso.go).
+//     bureau file with it has been made (perso.go); its Delivery then says how far it got (bureau.go).
 //   - Tokens the network issued for the old PAN (cards on file, agents' cards) move to the new one: SyncTokens asks the
 //     network until it has done so, and tells it a kept PAN's new expiry. A lost card's too: the thief has the plastic, not the merchants' tokens.
 //   - The cardholder is told (notice.go): NoticeDue until a message went out.
@@ -107,21 +107,25 @@ func (i *Issuer) Renew(ctx context.Context, id string, r RenewRequest) (Renewed,
 		}
 		if expiry != c.Expiry { // else a card made this month got damaged: the same card is made again
 			c.PrevExpiry, c.PrevValidUntil, c.Expiry, c.FirstUsedAt = c.Expiry, &until, expiry, nil
-			c.TokensDue = c.TokensDue || i.MoveTokens != nil // the network learns the new expiry
+			c.TokensDue = c.TokensDue || i.mover(c.Network) != nil // the network learns the new expiry
 		}
-		c.BureauDue, c.NoticeDue = true, i.noticeDue(c)
+		c.BureauDue, c.Delivery, c.NoticeDue = plastic(c.Network), nil, i.noticeDue(c)
 		if err := i.store.PutCard(ctx, c); err != nil {
 			return Renewed{}, err
 		}
 		return Renewed{Issued: Issued{Card: c, PANFull: c.PAN, CVV2: cvv2}, SamePAN: true}, nil
 	}
-	pan := i.drawPAN(ctx)
+	if c.PushTopic == "" {
+		c.PushTopic = newTopic()
+	}
+	pan := i.drawPAN(ctx, c.Network)
 	cvv2, err := i.hsm.CVV2(ctx, pan, expiry)
 	if err != nil {
 		return Renewed{}, fmt.Errorf("security module: %w", err)
 	}
 	n := Card{ID: "card-" + randomDigits(12), PAN: pan, MaskedPAN: Mask(pan), Expiry: expiry, Product: c.Product, Account: c.Account,
-		LimitMinor: c.LimitMinor, Status: "ACTIVE", Holder: c.Holder, Channels: c.Channels, Email: c.Email, Mobile: c.Mobile, CreatedAt: i.now(), Replaces: c.ID, BureauDue: true, TokensDue: i.MoveTokens != nil, NoticeDue: i.noticeDue(c),
+		LimitMinor: c.LimitMinor, Status: "ACTIVE", Holder: c.Holder, Channels: c.Channels, Email: c.Email, Mobile: c.Mobile, CreatedAt: i.now(), Replaces: c.ID,
+		Network: c.Network, BureauDue: plastic(c.Network), TokensDue: i.mover(c.Network) != nil, NoticeDue: i.noticeDue(c), PushTopic: c.PushTopic,
 		// the cardholder's limits, and what is already spent of them today, go on with the new card
 		Agent: c.Agent, AgentDay: c.AgentDay, AgentDayMinor: c.AgentDayMinor, Controls: c.Controls, Day: c.Day, DayMinor: c.DayMinor}
 	if err := i.store.PutCard(ctx, n); err != nil {
@@ -174,19 +178,23 @@ func (i *Issuer) RunRenewals(ctx context.Context, leadDays int) (renewed, failed
 	return renewed, failed, nil
 }
 
-// SyncTokens tells the network about the replaced and renewed cards it doesn't know yet, oldest card first.
+// SyncTokens tells the networks about the replaced and renewed cards they don't know yet, oldest card first. A network
+// that can't be told now doesn't hold up another one's cards.
 func (i *Issuer) SyncTokens(ctx context.Context) error {
-	if i.MoveTokens == nil {
-		return nil
-	}
 	ids, err := i.store.TokensDue(ctx)
 	if err != nil {
 		return err
 	}
+	var errs []error
+	failed := map[string]bool{}
 	for _, id := range ids {
 		n, err := i.store.Card(ctx, id)
 		if err != nil {
 			return err
+		}
+		move := i.mover(n.Network)
+		if move == nil || failed[n.Network] {
+			continue // in order: a later replacement of the same card waits for the earlier one
 		}
 		from := n.PAN
 		if n.Replaces != "" { // moved already, and only the expiry is new since: asking twice is fine
@@ -196,14 +204,16 @@ func (i *Issuer) SyncTokens(ctx context.Context) error {
 			}
 			from = old.PAN
 		}
-		if err := i.MoveTokens(ctx, from, n.PAN, n.Expiry); err != nil {
-			return fmt.Errorf("card %s: %w", id, err) // in order: a later replacement of the same card waits for this one
+		if err := move(ctx, from, n.PAN, n.Expiry); err != nil {
+			failed[n.Network] = true
+			errs = append(errs, fmt.Errorf("card %s: %w", id, err))
+			continue
 		}
 		if err := i.tokensMoved(ctx, id, n.Expiry); err != nil {
 			return err
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func (i *Issuer) tokensMoved(ctx context.Context, id, expiry string) error {

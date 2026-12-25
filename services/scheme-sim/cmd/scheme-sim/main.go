@@ -1,5 +1,6 @@
 // scheme-sim: the simulated card network (ISO 8583 over TCP on :8583) with its admin API (HTTP on :8080).
-// Optional SEED_CARDS: a JSON list of test cards to load at start.
+// Optional SEED_CARDS: a JSON list of test cards to load at start. NETWORK_NAME names the network in its log; TOKEN_BIN and
+// AGENT_TOKEN_BIN number its tokens, and those of AI agents, from other ranges (the second network, ADR-018).
 package main
 
 import (
@@ -40,6 +41,11 @@ func env(k, d string) string {
 
 func main() {
 	n := scheme.New()
+	if b := os.Getenv("TOKEN_BIN"); b != "" {
+		if err := n.Tokens.SetRanges(b, env("AGENT_TOKEN_BIN", b)); err != nil {
+			log.Fatalf("TOKEN_BIN, AGENT_TOKEN_BIN: %v", err)
+		}
+	}
 	if u := os.Getenv("HSM_URL"); u != "" {
 		n.HSM = threeds.NewHSMClient(u)        // 3-D Secure CAVV verification (ADR-027)
 		n.Tokens.HSM = threeds.NewHSMClient(u) // network token cryptograms as TAVV (ADR-024/026)
@@ -187,7 +193,7 @@ func main() {
 	top.Handle("GET /metrics", m)
 	top.Handle("/", m.HTTP("http", handler))
 	srv := &http.Server{Addr: env("HTTP_LISTEN", ":8080"), Handler: top, ReadHeaderTimeout: 5 * time.Second}
-	log.Printf("scheme-sim: ISO 8583 on %s, admin on %s", l.Addr(), srv.Addr)
+	log.Printf("%s: ISO 8583 on %s, admin on %s", env("NETWORK_NAME", "scheme-sim"), l.Addr(), srv.Addr)
 	log.Fatal(srv.ListenAndServe())
 }
 

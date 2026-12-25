@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -98,7 +99,6 @@ func TestCardholdersAreToldAboutNewCards(t *testing.T) {
 				got = append(got, n)
 				return nil
 			}
-			topic := func(pan string) string { return "difme-card-437551" + pan[12:] }
 			send := func() {
 				t.Helper()
 				for range 2 { // once each
@@ -108,6 +108,10 @@ func TestCardholdersAreToldAboutNewCards(t *testing.T) {
 				}
 			}
 			a, _ := i.Issue(ctx, IssueRequest{Product: Debit, Account: 1, Holder: "p", Email: "p@example.com"})
+			topic, err := i.PushTopic(ctx, a.ID)
+			if err != nil || !regexp.MustCompile(`^difme-card-[A-Z2-7]{26}$`).MatchString(topic) {
+				t.Fatalf("%v", err)
+			}
 			b, err := i.Renew(ctx, a.ID, RenewRequest{Reason: LostStolen})
 			if err != nil {
 				t.Fatal(err)
@@ -117,7 +121,7 @@ func TestCardholdersAreToldAboutNewCards(t *testing.T) {
 			}
 			away = false
 			send()
-			if len(got) != 1 || got[0].Topic != topic(a.PANFull) || got[0].Email != "p@example.com" {
+			if len(got) != 1 || got[0].Topic != topic || got[0].Email != "p@example.com" {
 				t.Fatalf("lost card: %+v", got)
 			}
 			for _, w := range []string{"ending " + a.PANFull[12:], "ending " + b.PANFull[12:], "old card is closed", "Choose a PIN", "Shops and agents"} {
@@ -134,7 +138,7 @@ func TestCardholdersAreToldAboutNewCards(t *testing.T) {
 				t.Fatal(err)
 			}
 			send()
-			if len(got) != 1 || got[0].Topic != topic(b.PANFull) || !strings.Contains(got[0].Text, "number and PIN stay") ||
+			if len(got) != 1 || got[0].Topic != topic || !strings.Contains(got[0].Text, "number and PIN stay") ||
 				!strings.Contains(got[0].Text, "works until") || strings.Contains(got[0].Text, a.PANFull[12:]) {
 				t.Fatalf("renewal: %+v", got)
 			}
@@ -146,7 +150,7 @@ func TestCardholdersAreToldAboutNewCards(t *testing.T) {
 				t.Fatal(err)
 			}
 			send()
-			if len(got) != 1 || !strings.Contains(got[0].Text, "one ending "+d.PANFull[12:]) || got[0].Topic != topic(b.PANFull) ||
+			if len(got) != 1 || !strings.Contains(got[0].Text, "one ending "+d.PANFull[12:]) || got[0].Topic != topic ||
 				!strings.Contains(got[0].Text, "card ending "+b.PANFull[12:]) {
 				t.Fatalf("twice: %+v", got)
 			}
@@ -212,9 +216,9 @@ func TestChannels(t *testing.T) {
 	good, mails := relay(t, "250 ok")
 	full, _ := relay(t, "452 later")
 	refuses, _ := relay(t, "550 no such user")
-	n := Notice{Topic: "difme-card-4375510007", Email: "p@example.com", Mobile: "+910000000000", Title: "Your new DIFME card", Text: "hello"}
+	n := Notice{Card: "card-1", Topic: "difme-card-SECRET", Email: "p@example.com", Mobile: "+910000000000", Title: "Your new DIFME card", Text: "hello"}
 	d := Channels{NtfyURL: push.URL, SMTPAddr: good, From: "cards@difme.local", SMSDomain: "sms.difme.local"}
-	if err := d.Notify(ctx, n); err != nil || !slices.Equal(pushes, []string{"/difme-card-4375510007 Your new DIFME card hello"}) {
+	if err := d.Notify(ctx, n); err != nil || !slices.Equal(pushes, []string{"/difme-card-SECRET Your new DIFME card hello"}) {
 		t.Fatalf("%v %v", err, pushes)
 	}
 	if m := <-mails; !strings.Contains(m, "RCPT TO:<p@example.com>") || !strings.Contains(m, "hello") {

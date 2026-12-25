@@ -1,0 +1,143 @@
+# DIFME Test Network B (ADR-018): a second, SIMULATED card network, so that routing, agents' credentials, holds and one
+# network failing are exercised across two. It is no real network and copies none: the same simulator as the first one
+# (services/scheme-sim) with its own card and token ranges, taken from ISO/IEC 7812's range for national use, its own security
+# module and keys, and a range of its own for agents' tokens, which is DIFME's design. Left out here: 3-D Secure (no
+# directory server), Hyperswitch's token service, a certificate authority, chip cards and PINs; its cards are digital only,
+# so no zone key is exchanged with anyone.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: scheme-sim }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: scheme-sim, labels: { app: scheme-sim } }
+spec:
+  replicas: 1                       # the card ledger lives in this process
+  selector: { matchLabels: { app: scheme-sim } }
+  template:
+    metadata: { labels: { app: scheme-sim, difme/team: rails, business.metric: card-network-sim, difme/metrics: "true" } }   # /metrics: its ports pass no waypoint
+    spec:
+      serviceAccountName: scheme-sim
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: scheme-sim
+          image: ghcr.io/pratikmohanty1994-ui/difme-scheme-sim:0.1.0
+          command: [/usr/local/bin/scheme-sim]
+          env:
+            - { name: NETWORK_NAME, value: "DIFME Test Network B (simulated)" }
+            - { name: TOKEN_BIN, value: "935699" }         # its tokens at merchants
+            - { name: AGENT_TOKEN_BIN, value: "935698" }   # its tokens for AI agents
+            - { name: SCHEME_CA_KEY, value: "-" }
+            - { name: HSM_URL, value: "http://hsm-network-b.card-network-b.svc:8700" }   # its own module: token cryptograms, signed credentials
+            - { name: ISSUER_URL, value: "http://card-issuer.rails.svc:8080" }   # issuer host for card-issuer's cards on this network
+            # agents' credentials, as on the first network: passkeys for relying party difme.local on the agent PSP's pages
+            - { name: VIC_RP_ID, value: difme.local }
+            - { name: VIC_ORIGINS, value: "https://agent-psp.difme.local,http://agent-psp.difme.local:18300" }
+            - { name: VIC_ECHO_OTP, value: "true" }
+            - { name: TAZAMA_TMS_URL, value: "http://tazama-tms.fraud.svc:3000" }
+            - { name: TAZAMA_ADMIN_URL, value: "http://tazama-admin-service.fraud.svc:3100" }
+            - { name: TAZAMA_BUDGET_MS, value: "8000" }
+            - { name: ISSUERS_LISTEN, value: ":8093" }   # issuers' own way in: a replaced card's tokens move to the new one
+            - name: SEED_CARDS
+              value: '[{"pan":"9356900000000010","expiry":"3012","limitMinor":5000000,"holder":"test card of network B"}]'
+          ports: [{ name: iso, containerPort: 8583 }, { name: http, containerPort: 8080 }, { name: http-issuers, containerPort: 8093 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 10 }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 5m, memory: 16Mi }, limits: { memory: 64Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: scheme-sim }
+spec:
+  selector: { app: scheme-sim }
+  ports: [{ name: iso, port: 8583 }, { name: http, port: 8080 }, { name: http-issuers, port: 8093 }]
+---
+# By port and identity (L4), so ztunnel enforces it at the pod: only the acquirer sends payments, only the agent PSP uses
+# the agents' API, only the issuer says which card a token charges. 8080 also serves /metrics to observability.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: scheme-sim-callers }
+spec:
+  selector: { matchLabels: { app: scheme-sim } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/acquirer/sa/iso-adapter"] } }]
+      to: [{ operation: { ports: ["8583"] } }]
+    - from: [{ source: { principals: ["difme.local/ns/agent-psp/sa/agent-psp"] } }, { source: { namespaces: ["observability"] } }]
+      to: [{ operation: { ports: ["8080"] } }]
+    - from: [{ source: { principals: ["difme.local/ns/rails/sa/card-issuer"] } }]
+      to: [{ operation: { ports: ["8093"] } }]
+---
+# The network's security module (ADR-031: one per entity): the key that signs agents' credentials and events (vic-sign) and
+# the one its token cryptograms are made with (cvk, its own: no issuer's key is ever here).
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: hsm-network-b }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: hsm-network-b, labels: { app: hsm-network-b } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: hsm-network-b } }
+  template:
+    metadata: { labels: { app: hsm-network-b, difme/team: rails, business.metric: security-module } }
+    spec:
+      serviceAccountName: hsm-network-b
+      securityContext: { runAsNonRoot: true, runAsUser: 185, runAsGroup: 185, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: hsm
+          image: ghcr.io/pratikmohanty1994-ui/difme-hsm:0.1.0
+          env:
+            - { name: HSM_KBS_URL, value: "http://trustee-kbs.security.svc:8080" }
+            - { name: HSM_KBS_PREFIX, value: "difme/hsm-network-b" }
+            - { name: HSM_TEE_SVN, value: "18" }         # emulated TEE: this instance's measurement registered in Trustee (dev)
+            - { name: HSM_TMPFS, value: /run/hsm }
+            - { name: HSM_BOOTSTRAP_OPENBAO, value: "http://openbao.security.svc:8200" }
+            - { name: HSM_BOOTSTRAP_ROLE, value: "hsm-network-b-bootstrap" }
+            - { name: HSM_BOOTSTRAP_KEYS, value: "vic-sign=RSA;cvk=CVK" }
+            - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=70 -XX:+DisableAttachMechanism -XX:-CreateCoredumpOnCrash" }
+          ports: [{ name: http, containerPort: 8700 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8700 }, periodSeconds: 10 }
+          volumeMounts:
+            - { name: run, mountPath: /run/hsm }
+            - { name: tmp, mountPath: /tmp }
+            - { name: openbao-token, mountPath: /var/run/secrets/openbao, readOnly: true }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 5m, memory: 96Mi }, limits: { memory: 192Mi } }
+      volumes:
+        - { name: run, emptyDir: { medium: Memory, sizeLimit: 1Mi } }   # LMK never on disk
+        - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 16Mi } }
+        - name: openbao-token   # used only on the first start (create-only role hsm-network-b-bootstrap)
+          projected: { sources: [{ serviceAccountToken: { audience: vault, expirationSeconds: 600, path: token } }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: hsm-network-b, labels: { istio.io/use-waypoint: card-network-b-waypoint } }
+spec:
+  selector: { app: hsm-network-b }
+  ports: [{ name: http, port: 8700 }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: hsm-network-b-callers }
+spec:
+  targetRefs: [{ kind: Service, group: "", name: hsm-network-b }]
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/card-network-b/sa/scheme-sim"] } }]
+      to:
+        - operation: { methods: ["POST"], paths: ["/v1/cavv", "/v1/cavv/verify", "/v1/vic/sign"] }
+        - operation: { methods: ["GET"], paths: ["/v1/certs/vic-sign"] }
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: hsm-network-b-pods }
+spec:
+  selector: { matchLabels: { app: hsm-network-b } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/card-network-b/sa/card-network-b-waypoint"] } }]
+      to: [{ operation: { ports: ["8700"] } }]

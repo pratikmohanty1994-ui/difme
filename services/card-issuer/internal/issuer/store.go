@@ -22,8 +22,10 @@ type Store interface {
 	CreditCards(ctx context.Context) ([]string, error)
 	// ExpiringCards: active cards, not replaced, with an expiry (YYMM) in [from, to].
 	ExpiringCards(ctx context.Context, from, to string) ([]string, error)
-	// BureauDue: active cards the bureau has yet to make, oldest first.
-	BureauDue(ctx context.Context, limit int) ([]string, error)
+	// BureauDue: active cards the bureau has yet to make, or has been silent about since it got them before t, oldest first.
+	BureauDue(ctx context.Context, t time.Time, limit int) ([]string, error)
+	// Undelivered: active cards that came back, could not be made, or were made before t and not posted, longest first.
+	Undelivered(ctx context.Context, t time.Time, limit int) ([]string, error)
 	// TokensDue: cards, replaced again or not, whose predecessor's tokens have yet to be moved, oldest first.
 	TokensDue(ctx context.Context) ([]string, error)
 	// NoticesDue: cards whose cardholder has yet to be told about them, oldest first.
@@ -133,8 +135,16 @@ func (m *MemStore) ExpiringCards(_ context.Context, from, to string) ([]string, 
 	return m.where(func(c Card) bool { return live(c) && c.Expiry >= from && c.Expiry <= to }), nil
 }
 
-func (m *MemStore) BureauDue(_ context.Context, limit int) ([]string, error) {
-	ids := m.where(func(c Card) bool { return live(c) && c.BureauDue })
+func (m *MemStore) BureauDue(_ context.Context, t time.Time, limit int) ([]string, error) {
+	ids := m.where(func(c Card) bool { return live(c) && (c.BureauDue || c.silent(Ordered, t)) })
+	return ids[:min(limit, len(ids))], nil
+}
+
+func (m *MemStore) Undelivered(_ context.Context, t time.Time, limit int) ([]string, error) {
+	ids := m.where(func(c Card) bool { return live(c) && c.undelivered(t) })
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	slices.SortStableFunc(ids, func(a, b string) int { return m.cards[a].Delivery.At.Compare(m.cards[b].Delivery.At) })
 	return ids[:min(limit, len(ids))], nil
 }
 

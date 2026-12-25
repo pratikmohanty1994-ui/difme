@@ -37,6 +37,7 @@ type Card struct {
 	MaskedPAN  string   `json:"maskedPan"`
 	Expiry     string   `json:"expiry"` // YYMM
 	Product    string   `json:"product"`
+	Network    string   `json:"network,omitempty"`    // the card network it is on (networks.go); "": the default one
 	Account    int64    `json:"account"`              // Fineract savings account (debit) or loan (credit)
 	LimitMinor int64    `json:"limitMinor,omitempty"` // credit line
 	Status     string   `json:"status"`               // ACTIVE, BLOCKED, RESTRICTED
@@ -68,6 +69,7 @@ type Card struct {
 	ValidUntil     *time.Time `json:"validUntil,omitempty"`
 	FirstUsedAt    *time.Time `json:"firstUsedAt,omitempty"`
 	BureauDue      bool       `json:"bureauDue,omitempty"` // the card has yet to be made (perso.go)
+	Delivery       *Delivery  `json:"delivery,omitempty"`  // since the bureau got it (bureau.go)
 	// TokensDue: the network hasn't yet moved the replaced card's tokens (at merchants, with agents) to this one, or
 	// doesn't know its new expiry yet.
 	TokensDue bool `json:"tokensDue,omitempty"`
@@ -85,6 +87,8 @@ type Card struct {
 	// ChipPINBlock: the cardholder's current PIN under the issuer ZPK, kept until a PIN CHANGE script has set it as
 	// the chip's offline PIN (opaque here: only the security module can read it).
 	ChipPINBlock string `json:"-"`
+	// PushTopic: the cardholder's app listens here (topic.go). Not in answers about the card: whoever has it can listen too.
+	PushTopic string `json:"-"`
 }
 
 // Auth is an open or finished authorisation.
@@ -181,6 +185,8 @@ type Issuer struct {
 	// MoveTokens asks the network to point a replaced card's tokens and agents' enrollments at its successor, valid to
 	// expiry (YYMM); oldPAN = newPAN: the card has a new expiry. nil: no network. Asking twice is fine.
 	MoveTokens func(ctx context.Context, oldPAN, newPAN, expiry string) error
+	// Networks are the card networks cards can be issued on besides the default one (BIN, MoveTokens), by name.
+	Networks map[string]CardNetwork
 	// Notify tells the cardholder about a renewed or replaced card (notice.go); nil: nobody is told.
 	Notify func(ctx context.Context, n Notice) error
 	// GraceDays the old card stays valid after renewal (0: DefaultGraceDays).
@@ -207,6 +213,7 @@ type IssueRequest struct {
 	Channels   []string `json:"channels"`
 	Email      string   `json:"email,omitempty"`
 	Mobile     string   `json:"mobile,omitempty"`
+	Network    string   `json:"network,omitempty"` // one of Issuer.Networks; "": the default network
 }
 
 // Issued is returned once at issuance: the full PAN and CVV2 go to the card bureau / the app's secure display, never
@@ -224,31 +231,39 @@ func (i *Issuer) Issue(ctx context.Context, r IssueRequest) (Issued, error) {
 	if (r.Email != "" && !strings.Contains(r.Email, "@")) || (r.Mobile != "" && !e164(r.Mobile)) {
 		return Issued{}, fmt.Errorf("%w: email must be an email address, mobile an E.164 number (+ and digits)", ErrInvalid)
 	}
-	pan := i.newPAN(ctx)
+	if _, ok := i.Networks[r.Network]; r.Network != "" && !ok {
+		return Issued{}, fmt.Errorf("%w: no card network %q", ErrInvalid, r.Network)
+	}
+	pan := i.newPAN(ctx, r.Network)
 	expiry := i.newExpiry()
 	cvv2, err := i.hsm.CVV2(ctx, pan, expiry)
 	if err != nil {
 		return Issued{}, fmt.Errorf("security module: %w", err)
 	}
 	c := Card{ID: "card-" + randomDigits(12), PAN: pan, MaskedPAN: Mask(pan), Expiry: expiry, Product: r.Product, Account: r.Account,
-		LimitMinor: r.LimitMinor, Status: "ACTIVE", Holder: r.Holder, Channels: r.Channels, Email: r.Email, Mobile: r.Mobile, CreatedAt: i.now(), BureauDue: true}
+		LimitMinor: r.LimitMinor, Status: "ACTIVE", Holder: r.Holder, Channels: r.Channels, Email: r.Email, Mobile: r.Mobile, CreatedAt: i.now(),
+		Network: r.Network, BureauDue: plastic(r.Network), PushTopic: newTopic()}
 	if err := i.store.PutCard(ctx, c); err != nil {
 		return Issued{}, err
 	}
 	return Issued{Card: c, PANFull: pan, CVV2: cvv2}, nil
 }
 
-// newPAN draws an unused PAN in the issuer's BIN (Luhn check digit).
-func (i *Issuer) newPAN(ctx context.Context) string {
+// newPAN draws an unused PAN in the issuer's BIN on a network (Luhn check digit).
+func (i *Issuer) newPAN(ctx context.Context, network string) string {
 	i.mu.Lock()
 	defer i.mu.Unlock()
-	return i.drawPAN(ctx)
+	return i.drawPAN(ctx, network)
 }
 
 // drawPAN is newPAN for a caller that holds i.mu.
-func (i *Issuer) drawPAN(ctx context.Context) string {
+func (i *Issuer) drawPAN(ctx context.Context, network string) string {
+	bin := i.BIN
+	if n, ok := i.Networks[network]; ok {
+		bin = n.BIN
+	}
 	for {
-		pan := luhn(i.BIN + randomDigits(15-len(i.BIN)))
+		pan := luhn(bin + randomDigits(15-len(bin)))
 		if _, err := i.store.CardByPAN(ctx, pan); errors.Is(err, ErrNotFound) {
 			return pan
 		}
