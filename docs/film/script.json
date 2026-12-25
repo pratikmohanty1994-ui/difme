@@ -7,7 +7,8 @@
    "You've seen it a hundred times. The price drops by thousands... but only with the right bank's card.",
    "So you pay full price. Or you lose your evening, hunting for coupons that never work.",
    "What if someone did all of that for you? Someone who never gets tired, and never goes over your budget?",
-   "Meet OfferMate. AI agents shop. You save."
+   "Meet OfferMate. Your personal superagent. You ask, and you set the limits. It does all the heavy lifting.",
+   "It finds the best offer, on everything you pay for. You save, on what you buy. And you earn, on what others buy."
   ]
  ],
  [
@@ -27,7 +28,8 @@
   [
    "Now, the most important part. You stay in charge. Just say it, in your own words.",
    "OfferMate turns your words into clear limits, and shows you what it understood, one by one.",
-   "The most for one order. The most in a month. The least you want to save. And the day it all ends.",
+   "The most for one order, and in a month. What you must save, and the day it ends. How well rated, how often. Even which stores.",
+   "Every limit is shown with the name that Visa and Mastercard give it, and who checks it. Nothing is hidden from you.",
    "If it isn't sure, it says so. It never guesses. And you can change anything.",
    "Pick your card. The card company keeps the number. OfferMate only sees the last four digits.",
    "Say where it should be delivered. Only the person placing your order sees your address, and only while they place it."
@@ -56,6 +58,15 @@
   ]
  ],
  [
+  "areas",
+  "Your superagent",
+  "Everything you pay for",
+  [
+   "One superagent, for everything you pay for. Shopping. Flights, trains, and hotels. Movies, dinner, and the cab home. Recharges, and bills.",
+   "Groceries in minutes. Medicines, too. It searches them all, and brings you the best offer on each."
+  ]
+ ],
+ [
   "breach",
   "Put it to the test",
   "What if an agent goes too far?",
@@ -69,7 +80,7 @@
   "Step 4",
   "Just ask",
   [
-   "Now, let's go shopping. Simply ask. A smartwatch, with GPS.",
+   "Now, let's put it to work. Simply ask. A smartwatch, with GPS.",
    "In moments, your agents check the stores, apply the coupons, and compare the bank offers.",
    "Then they show you the best price, and four ways to get it."
   ]
@@ -97,6 +108,16 @@
   ]
  ],
  [
+  "browser",
+  "No connection? No problem",
+  "It shops where you shop",
+  [
+   "But most stores have no connection for AI agents. So what happens there?",
+   "Your agent opens the store's own checkout, just like you would. It fills in your address, and a card number made for this order only.",
+   "And it pays only if the total is exactly what you agreed."
+  ]
+ ],
+ [
   "partner",
   "The magic",
   "Any bank's offer. Even without the card.",
@@ -108,6 +129,15 @@
   ]
  ],
  [
+  "coupon",
+  "Coupons",
+  "No more codes that never work",
+  [
+   "And the coupons? Your agent went through every code it knows for the store.",
+   "One needs a much bigger order. One is only for fashion. One doesn't go with a bank offer. So it kept the one that truly costs you less."
+  ]
+ ],
+ [
   "order",
   "Step 5",
   "See every step, and every rupee",
@@ -116,6 +146,44 @@
    "The coupon. The bank offer. What the partner earns. Our fee. Nothing is hidden.",
    "And your money is only held. The partner is paid after your order arrives, and the return window closes.",
    "Delivered. And if it isn't right, you can send it back."
+  ]
+ ],
+ [
+  "travel",
+  "Travel",
+  "A whole trip, in one go",
+  [
+   "Dreaming of a weekend away? Tell it where, and when. The flight, the hotel, dinner, and the cabs, all planned together.",
+   "Every part is compared across the sites, with your card offers already counted. Even the total is right there.",
+   "Take this flight. It's the same four ways to pay. One tap, and your agent books it.",
+   "And there is your ticket, in your name. Only train tickets you book yourself, because the railway asks for your own account."
+  ]
+ ],
+ [
+  "recharge",
+  "Every day",
+  "Recharges and bills, for less",
+  [
+   "And the everyday things? A full year of mobile recharge. The very same plan, for less.",
+   "A bill has one price, so there is nothing to wait for. You get three ways to pay, and the best one is marked for you."
+  ]
+ ],
+ [
+  "bills",
+  "Every month",
+  "Bills that look after themselves",
+  [
+   "Even your bills. Agree to a monthly limit once, and your agents pay them on time."
+  ]
+ ],
+ [
+  "turn",
+  "When it needs you",
+  "Your codes stay yours",
+  [
+   "Sometimes, a store wants you, and only you. This one asks for a one-time code.",
+   "So your agent stops. It never reads your codes, and it never types them. Nothing is charged, and your budget gets the money back.",
+   "One tap, and you finish it yourself."
   ]
  ],
  [
@@ -141,44 +209,51 @@
   "Cashback",
   "Your share, in your hands",
   [
-   "Remember those shoes, bought at the store? The store paid us, so we share it with you.",
-   "Send your cashback to your own UPI, whenever you like."
-  ]
- ],
- [
-  "bills",
-  "Every month",
-  "Bills that look after themselves",
-  [
-   "Even your bills. Agree to a monthly limit once, and your agents pay them on time."
+   "Remember those shoes, bought at the store? How does the store know that we sent you? Our link carries a random number. Never your name.",
+   "The store sends that number back with your order. First it sees the order. Then, after the return period, it confirms it.",
+   "The store paid us, so we share it with you. Send your cashback to your own UPI, whenever you like."
   ]
  ],
  [
   "earn",
-  "Earn",
-  "Your card can work for you, too",
+  "The other side",
+  "Your card can earn for you, too",
   [
-   "And if your bank's terms allow it, your own card can earn.",
-   "Share only that you're an adult, and a masked ID. Set your limits.",
-   "Then your agent buys for others with your card, and you earn on every order it wins."
+   "Now, the other side. Your card has offers that you never use. If your bank's terms allow it, they can earn for you.",
+   "Share only that you're an adult, and a masked ID.",
+   "Then choose where you want to earn. Shopping. Travel. Dinners. Bills. All of it, or just one.",
+   "Set your limits, and your agent does the rest. Someone else saves, and you earn a share on every order it wins.",
+   "And if a store asks for the cardholder, the partner buys it on their own phone. Nobody ever shares a code."
+  ]
+ ],
+ [
+  "report",
+  "Reports",
+  "What you spent, saved and earned",
+  [
+   "See what you spent, and what you saved, day by day.",
+   "And here is an example of a month of earning, from a card that used to sit idle."
   ]
  ],
  [
   "control",
   "Always yours",
-  "Change your mind any time",
+  "Every mandate, in one place",
   [
-   "And if you ever change your mind, you can turn it all off, right here. You are always in control."
+   "Everything you ever allowed is in one place. What your agents may buy for you. And, kept apart, what they may buy for others.",
+   "Pause it, and nothing can be bought until you say so.",
+   "See when you signed it, when you paused it, and everything that was bought.",
+   "And end it, whenever you like. You are always in control."
   ]
  ],
  [
   "end",
   "OfferMate",
-  "AI agents shop. You save.",
+  "Save on what you buy. Earn on what others buy.",
   [
    "No more missed offers. No more wasted evenings.",
-   "Just the best price, on the things that matter to you.",
-   "OfferMate. AI agents shop. You save."
+   "Just the best price, on everything that matters to you.",
+   "OfferMate. Your personal superagent. Save on what you buy. Earn on what others buy."
   ]
  ]
 ]
