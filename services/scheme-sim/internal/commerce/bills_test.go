@@ -16,11 +16,14 @@ import (
 // lossy loses answers of the network: before it hears of the payment, or after.
 type lossy struct {
 	BillNetwork
+	mu            sync.Mutex
 	before, after int
 	calls         int
 }
 
 func (l *lossy) Pay(ctx context.Context, id, ref, period string, amount int64) (string, error) {
+	l.mu.Lock() // held over the call too: the engine may pay one bill from several replicas at once
+	defer l.mu.Unlock()
 	l.calls++
 	if l.before > 0 {
 		l.before--
