@@ -17,6 +17,7 @@ public final class VcSchema {
           max_depth INT NOT NULL, needs_esign BOOLEAN NOT NULL, state VARCHAR(12) NOT NULL, status_list INT NOT NULL,
           status_idx INT NOT NULL, exp BIGINT NOT NULL, created_at BIGINT NOT NULL, esign_txn VARCHAR(36),
           CONSTRAINT vc_mandate_status UNIQUE (status_list, status_idx))""",
+        "CREATE INDEX IF NOT EXISTS vc_mandate_holder ON vc_mandate (holder_thumb, created_at)",
         """
         CREATE TABLE IF NOT EXISTS vc_spend_month (
           mandate_id VARCHAR(36) NOT NULL, period CHAR(7) NOT NULL, spent BIGINT NOT NULL, PRIMARY KEY (mandate_id, period))""",

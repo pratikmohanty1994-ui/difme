@@ -199,4 +199,11 @@ async fn wallet_against_the_platform() {
                       Some(("application/json", json!({"jws": jws, "surface_event": {"event_jws": ev.event_jws, "device_eat": ev.device_eat}}).to_string()))).unwrap();
     assert_eq!(r.status, 403, "{}", r.body);
     assert!(r.body.contains("device EAT not affirming"), "refused before the EAT step: {}", r.body);
+
+    // 6. The registry lists this device's mandates by the core's own proof (none here: the one above was refused).
+    let held = |proof: String| http.call("POST", &format!("{}/v1/mandates/held", http.0), &[], Some(("application/json", json!({"proof": proof}).to_string()))).unwrap();
+    let r = held(surface::mandate_list_proof(&tee, ISSUER, now()).unwrap());
+    assert_eq!((r.status, r.body.as_str()), (200, r#"{"mandates":[],"more":false}"#));
+    assert_eq!(held(surface::mandate_list_proof(&tee, "https://elsewhere.example", now()).unwrap()).status, 403);
+    assert_eq!(held(surface::mandate_list_proof(&tee, ISSUER, now() - 120).unwrap()).status, 403);
 }

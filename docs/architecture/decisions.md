@@ -2933,7 +2933,7 @@ native apps, and the app never sees the customer's password.
   verifier's page (OpenID4VP 8.2, https only).
 - *The real mandate.* In gateway mode the Mandates screen showed a sample mandate. It shows the customer's limit for tasks
   (ADR-038), the one mandate this app lets them give, and stops it. Mandates given elsewhere (an outside agent's
-  registration at vc-mandate-svc) are not listed: there is no list by holder.
+  registration at vc-mandate-svc) are listed since 2026-12-25 (below).
 - *A transfer that got no answer* is asked about again under the same idempotency key. Tapping again used to send a new
   transfer.
 
@@ -3054,6 +3054,22 @@ could tell who had made a request: the consent screen showed the host the answer
   a key not listed for authentication, another token type by the same key, each signed parameter. `ci/vc-check.py`
   verifies a request as an independent wallet does and answers it; with `vc_wallet` it was run against the service on
   PostgreSQL with the development security module.
+
+**Mandates given outside the app (built 2026-12-25).** The Mandates screen used to show only the limit the customer set
+in the bank app, so an agent with a mandate from elsewhere (another app on the phone, or its own registration at
+vc-mandate-svc) could not be seen there, or stopped.
+- *Registry.* `POST /v1/mandates/held` lists every mandate one holder key signed, newest first (at most 100, and it says
+  when there are more), with the agent, the bounds, what is spent and the live state. The caller proves the key: a JWT of
+  its own type (`mandate-list+jwt`) with the public key in its header, this service as `aud`, and `iat` within a minute.
+  No account or name is asked for, so the registry learns nothing it did not have, and nobody can list by guessing. It
+  is routed with the other wallet calls on `vc.difme.local`.
+- *App.* The core signs the proof and the shell sends it to the issuer's host itself (`mandates_held`, `mandate_stop`;
+  bank window only), so the bank's servers do not learn what its customer agreed elsewhere. The screen lists these under
+  "Given outside this app" and stops one with the same confirmation as any mandate. If the registry or the bank cannot be
+  reached the screen says that it could not look; it used to show nothing.
+- *Limit.* A holder key belongs to one device. A mandate signed on another phone is listed and stopped on that phone.
+- *Checked.* `MandatesTest`, `gateway.test.ts`, `App.test.ts`; `vc_wallet` against the running service. `ci/vc-check.py`
+  lists a registered mandate when it runs on the cluster with a test device.
 
 **OpenID4VP screens in the bank app (built 2026-12-11).**
 - *Core (`EdgeCore`).* `open_presentation` parses the request and runs `select`, and keeps the request. A request the

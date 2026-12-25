@@ -389,6 +389,21 @@ paths:
         "200": { description: The transaction after the response, content: { application/json: { schema: { $ref: "#/components/schemas/ESignView" } } } }
         "400": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
+  /v1/mandates/held:
+    post:
+      tags: [mandates]
+      operationId: listHeldMandates
+      security: []
+      summary: The caller's own mandates, whoever registered them (ADR-039)
+      description: "The proof is a JWT signed now by the holder key that signed the mandates (header: typ mandate-list+jwt and the public jwk; claims: aud, this service's base URL, and iat, at most a minute off). Newest first, at most 100. Changes nothing, so it takes no Idempotency-Key."
+      parameters: [{ $ref: "#/components/parameters/OptionalIdempotencyKey" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [proof], properties: { proof: { type: string, maxLength: 4096 } } } } }
+      responses:
+        "200": { description: Mandates, content: { application/json: { schema: { $ref: "#/components/schemas/HeldMandates" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
   /v1/mandates/{mandateId}/revoke:
     post:
       tags: [mandates]
@@ -798,6 +813,31 @@ components:
         status: { enum: [pending, answered, verified, failed, declined, expired] }
         error: { type: string }
         result: { $ref: "#/components/schemas/OvseResult" }
+    HeldMandates:
+      type: object
+      required: [mandates, more]
+      properties:
+        more: { type: boolean, description: there are older mandates than these }
+        mandates:
+          type: array
+          items:
+            type: object
+            required: [mandate_id, state, agent, vertical, action_schema, currency, max_order_minor, cap_minor, spent_minor, counterparties, step_ups, iat, exp]
+            properties:
+              mandate_id: { $ref: "#/components/schemas/Uuid7" }
+              state: { enum: [registered, signed, revoked, expired] }
+              agent: { type: string, description: the agent's workload identity as the mandate names it }
+              vertical: { type: string }
+              action_schema: { type: string }
+              currency: { type: string }
+              max_order_minor: { type: integer, format: int64 }
+              cap_minor: { type: integer, format: int64 }
+              monthly_cap_minor: { type: [integer, "null"], format: int64 }
+              spent_minor: { type: integer, format: int64 }
+              counterparties: { type: array, items: { type: string } }
+              step_ups: { type: array, items: { type: string } }
+              iat: { type: integer, format: int64 }
+              exp: { type: integer, format: int64 }
     DidDocument:
       type: object
       required: [id, verificationMethod, authentication]

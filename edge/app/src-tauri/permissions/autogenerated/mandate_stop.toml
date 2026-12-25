@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mandate-stop"
+description = "Enables the mandate_stop command without any pre-configured scope."
+commands.allow = ["mandate_stop"]
+
+[[permission]]
+identifier = "deny-mandate-stop"
+description = "Denies the mandate_stop command without any pre-configured scope."
+commands.deny = ["mandate_stop"]

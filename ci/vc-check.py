@@ -456,6 +456,13 @@ def mandate_positive(vc, status_uri="https://vc.difme.local/status/1", platform=
             return
         st2, t2, _ = call("POST", f"{vc}/v1/mandates/open", body, {"Idempotency-Key": uuid7()})
         step("the same surface event is refused a second time", st2 in (403, 409), f"{st2} {t2[:120]}")
+        # the holder lists what they gave, whoever registered it (ADR-039); another key's owner sees nothing of it
+        def listed(w):
+            proof = w.sign({"alg": "ES256", "typ": "mandate-list+jwt", "jwk": w.jwk}, {"aud": status_uri.split("/status/")[0], "iat": int(time.time())})
+            st, t, _ = call("POST", f"{vc}/v1/mandates/held", {"proof": proof})
+            return st, [(x["mandate_id"], x["state"]) for x in js(t).get("mandates", [])]
+        mine, others = listed(human), listed(agent)
+        step("the holder lists the mandate; the agent's key lists none", mine == (200, [(mid, "registered")]) and others == (200, []), f"{mine} {others}")
         # eSign started by the human on the trusted surface (no agent identity on the call)
         ev, why = surface_event(vc, dev, human, "esign", mid, digest)
         st, t, _ = call("POST", f"{vc}/v1/mandates/{mid}/esign", ev or {}, {"Idempotency-Key": uuid7()})

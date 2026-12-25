@@ -537,6 +537,11 @@ impl EdgeCore {
         vc::surface::sign_open_mandate(self.tee.as_ref(), mandate)
     }
 
+    /// Proves to the mandate registry at `aud` that this device gave the mandates it asks for.
+    pub fn mandate_list_proof(&self, aud: &str) -> Result<String, Error> {
+        vc::surface::mandate_list_proof(self.tee.as_ref(), aud, wallet::now_ms() / 1000)
+    }
+
     /// Signs a drafted TaskSpec (its JCS bytes, base64url, and their digest) with the human key; returns the JWS and kid.
     pub fn sign_task_spec(&self, spec_jcs: &str, digest: &str) -> Result<(String, String), Error> {
         vc::surface::sign_task_spec(self.tee.as_ref(), spec_jcs, digest)

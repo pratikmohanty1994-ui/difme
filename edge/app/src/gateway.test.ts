@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { simulatedBank } from "./bank";
-import { fromBankTxn, gatewayBank } from "./gateway";
+import { fromBankTxn, gatewayBank, type Held, type MandateRegistry } from "./gateway";
 import { kycStanding, type Credential } from "./credentials";
 import type { BankCall } from "./invest";
 
 const BANK = "/bank/v1";
+const empty: MandateRegistry = { held: async () => ({ status: 200, body: '{"mandates":[],"more":false}' }), stop: async () => ({ status: 404, body: "" }) };
 
 function facade(): { call: BankCall; posts: { path: string; body: unknown; key?: string }[] } {
   const posts: { path: string; body: unknown; key?: string }[] = [];
@@ -69,7 +70,7 @@ describe("bank through the gateway (accounts facade)", () => {
     const b = gatewayBank(async (m, p, body, k) => {
       if (m === "POST") { posts.push([p, body, k]); limit = null; }
       return { status: 200, body: JSON.stringify({ limit }) };
-    }, simulatedBank());
+    }, simulatedBank(), undefined, empty);
     const [m] = await b.mandates();
     expect(m).toMatchObject({ id: "m-1", state: "signed", spent: 20, bounds: { maxOrder: 100, cap: 500 }, simulated: false });
     const ev = { action: "revoke-mandate" as const, subject: "m-1", at: 1, signature: "j", eventJws: "e", deviceEat: "d", simulated: false };
@@ -77,6 +78,27 @@ describe("bank through the gateway (accounts facade)", () => {
     expect(posts).toEqual([[`${BANK}/delegation/limits/m-1/revoke`, { event_jws: "e", device_eat: "d" }, "stop-m-1"]]);
     expect(await b.mandates()).toEqual([]);
     await expect(b.revokeMandate("m-1", ev)).rejects.toThrow("already ended");
+  });
+
+  it("lists what this phone gave outside the app, and stops it at the registry", async () => {
+    const h: Held = { mandate_id: "m-2", state: "registered", agent: "spiffe://partner.example/ns/agents/sa/shop-agent", vertical: "retail-buy", action_schema: "a", currency: "INR",
+      max_order_minor: 100, cap_minor: 500, spent_minor: 40, counterparties: ["example-store"], step_ups: ["esign"], iat: 1, exp: 4_000_000_000 };
+    const stopped: unknown[] = [];
+    const given: MandateRegistry = {
+      held: async () => ({ status: 200, body: JSON.stringify({ mandates: [h, { ...h, mandate_id: "m-3", state: "expired" }], more: false }) }),
+      stop: async (...a) => { stopped.push(a); h.state = "revoked"; return { status: 200, body: "{}" }; },
+    };
+    const b = gatewayBank(async () => ({ status: 503, body: "{}" }), simulatedBank(), undefined, given);   // no limit service here
+    const [m] = await b.outsideMandates();
+    expect(m).toMatchObject({ id: "m-2", title: "Retail buy", state: "signed", spent: 40, agent: { name: "shop-agent (partner.example)" }, bounds: { extra: { only_with: "example-store" } }, simulated: false });
+    const ev = { action: "revoke-mandate" as const, subject: "m-2", at: 1, signature: "j", eventJws: "e", deviceEat: "d", simulated: false };
+    expect((await b.revokeMandate("m-2", ev)).state).toBe("revoked");
+    expect(stopped).toEqual([["m-2", "e", "d"]]);
+    await expect(b.revokeMandate("m-2", ev)).rejects.toThrow("already ended");
+    await expect(b.revokeMandate("m-3", ev)).rejects.toThrow("already ended");
+    expect(stopped).toHaveLength(1);
+    const down = gatewayBank(async () => ({ status: 200, body: '{"limit":null}' }), simulatedBank(), undefined, { ...given, held: async () => ({ status: 502, body: "" }) });
+    await expect(down.outsideMandates()).rejects.toThrow("HTTP 502");
   });
 
   it("maps transactions", () => {

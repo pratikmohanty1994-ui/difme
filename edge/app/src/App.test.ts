@@ -52,6 +52,25 @@ describe("mobile bank app", () => {
     expect(w.get("[data-test=state]").text()).toBe("stopped");
   });
 
+  it("shows a mandate given outside the app, stops it, and says when it could not look", async () => {
+    const w = app();
+    await w.get("[data-test=tab-mandates]").trigger("click");
+    await flushPromises();
+    expect(w.text()).toContain("Given outside this app");
+    await w.get("[data-test=outside-retail]").trigger("click");
+    expect(w.text()).toContain("shop-agent (partner.example)");
+    await w.get("[data-test=kill]").trigger("click");
+    await w.get("[data-test=kill-confirm]").trigger("click");
+    await flushPromises();
+    expect(w.get("[data-test=state]").text()).toBe("stopped");
+    const bank = { ...simulatedBank(), mandates: async () => [], outsideMandates: async () => { throw new Error("down"); } };
+    const v = mount(App, { props: { bank } });
+    await v.get("[data-test=tab-mandates]").trigger("click");
+    await flushPromises();
+    expect(v.get("[role=alert]").text()).toContain("outside this app");
+    expect(v.text()).not.toContain("No mandates yet");
+  });
+
   it("drafts a request for the exchange and funds it", async () => {
     const w = app();
     await flushPromises();

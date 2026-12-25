@@ -47,6 +47,13 @@ public class MandateResource {
         }));
     }
 
+    /** The caller's own mandates, by a proof their holder key signs now (ADR-039): also those given to outside agents. */
+    @POST
+    @Path("/held")
+    public Response held(String body) {
+        return handle(() -> Response.ok(mandates.held(text(body(body), "proof"))).header("Cache-Control", "no-store").build());
+    }
+
     @GET
     @Path("/{id}")
     public Response get(@PathParam("id") String id) {

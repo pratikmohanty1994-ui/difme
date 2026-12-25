@@ -644,6 +644,28 @@ async fn mandate_sign(core: State<'_, Core>, mandate: serde_json::Value) -> Resu
     Ok(SignedMandate { jws, digest })
 }
 
+/// Every mandate this device's owner gave, also to agents outside the app, from the registry on the issuer's host
+/// (ADR-039). The core's proof goes there and nowhere else, so neither the page nor the bank's servers see it.
+#[tauri::command]
+async fn mandates_held(core: State<'_, Core>, gw: State<'_, Gateway>) -> Result<Reply, String> {
+    let http = issuer_http(&gw)?;
+    let proof = core.0.lock().await.mandate_list_proof(&http.issuer).map_err(err)?;
+    send(&http.base, &http.client, "POST", "/v1/mandates/held", Some(serde_json::json!({ "proof": proof }).to_string()), None).await
+}
+
+/// Stops one of them, with the human's confirmation from `surface_confirm`.
+#[tauri::command]
+async fn mandate_stop(gw: State<'_, Gateway>, mandate_id: String, event_jws: String, device_eat: String, idempotency_key: String) -> Result<Reply, String> {
+    let http = issuer_http(&gw)?;
+    let body = serde_json::json!({ "event_jws": event_jws, "device_eat": device_eat }).to_string();
+    send(&http.base, &http.client, "POST", &stop_path(&mandate_id)?, Some(body), Some(&idempotency_key)).await
+}
+
+fn stop_path(mandate_id: &str) -> Result<String, String> {
+    let id = mandate_id.len() == 36 && mandate_id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
+    if id { Ok(format!("/v1/mandates/{mandate_id}/revoke")) } else { Err("mandate id: a UUID is expected".into()) }
+}
+
 #[derive(Serialize)]
 struct SignedTask {
     jws: String,
@@ -803,7 +825,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             wallet_status, link_phone, pay_offline, sync, attestation, open_app, exchange_call, bank_call, holder_identity, credentials_list,
-            credential_offer, credential_accept, credentials_poll, credential_delete, surface_confirm, mandate_sign, task_sign, permission_confirm, approval_launch_link, agent_return, wallet_launch_link, bank_sign_in, bank_logout,
+            credential_offer, credential_accept, credentials_poll, credential_delete, surface_confirm, mandate_sign, mandates_held, mandate_stop, task_sign, permission_confirm, approval_launch_link, agent_return, wallet_launch_link, bank_sign_in, bank_logout,
             presentation_open, presentation_answer, presentation_decline, offermate_sign_in, offermate_logout, offermate_session,
             offermate_call, offermate_open, page::open_store, page::read_offers, page::read_page
         ])
@@ -871,6 +893,12 @@ mod tests {
         for bad in ["https://evil.example/oid4vp/response/1", "https://vc.difme.local/oid4vp/response/../admin", "https://vc.difme.local/oid4vp/requests/1", "https://vc.difme.local/v1/admin"] {
             assert!(h.path(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_mandate_is_stopped_by_its_id_only() {
+        assert_eq!(stop_path("0190a5e4-0000-7000-8000-000000000001").unwrap(), "/v1/mandates/0190a5e4-0000-7000-8000-000000000001/revoke");
+        assert!(stop_path("../open").is_err() && stop_path("0190a5e4-0000-7000-8000-00000000000?").is_err() && stop_path("").is_err());
     }
 
     #[test]

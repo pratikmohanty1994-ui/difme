@@ -69,7 +69,7 @@ spec:
     - from: [{ source: { namespaces: ["ingress-system"] } }]
       to:
         - operation: { methods: ["GET", "POST"], paths: ["/oid4vci/*", "/uidai-sandbox/v1/credentials", "/uidai-sandbox/v1/credentials/*"] }
-        - operation: { methods: ["POST"], paths: ["/v1/mandates/open", "/v1/mandates/{*}/revoke", "/v1/mandates/{*}/esign", "/v1/surface/challenges", "/oid4vp/response/*"] }   # ADR-039: OpenID4VP Response URI
+        - operation: { methods: ["POST"], paths: ["/v1/mandates/open", "/v1/mandates/held", "/v1/mandates/{*}/revoke", "/v1/mandates/{*}/esign", "/v1/surface/challenges", "/oid4vp/response/*"] }   # ADR-039: OpenID4VP Response URI
         - operation: { methods: ["GET"], paths: ["/v1/mandates/*"] }
     # OfferMate (ADR-042) and the bank app's facade (ADR-038) register and revoke their customers' open mandates for them:
     # each request carries the customer's own TEE-signed surface event and device EAT, which vc-mandate-svc checks
