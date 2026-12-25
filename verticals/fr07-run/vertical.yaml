@@ -7,7 +7,7 @@ status: live
 domain: compute
 weights: { price: 0.30, reputation: 0.30, latency: 0.40 }
 collateral: { alpha: 0.1, gamma_rev: 1.0, min_minor: 50000 }   # D_min: owner to confirm
-auction: { mode: sbba, window_ms: 50, latency_max_ms: 60000, backups: 2 }
+auction: { mode: sbba, window_ms: 500, latency_max_ms: 60000, backups: 2 }
 price_basis:
   ask: compute price
   max_acceptable: requester's maximum price

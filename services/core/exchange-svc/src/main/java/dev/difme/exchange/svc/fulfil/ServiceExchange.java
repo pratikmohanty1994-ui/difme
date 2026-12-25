@@ -93,7 +93,7 @@ public final class ServiceExchange {
         this(packs, escrow, providers, keys, clock, 0);
     }
 
-    /** @param windowOverrideMs every pack's quote window when > 0 (tests: HTTP round trips on a cold JVM exceed 50 ms) */
+    /** @param windowOverrideMs every pack's quote window when > 0 (tests: HTTP round trips on a cold JVM exceed the window) */
     public ServiceExchange(List<VerticalPack> packs, EscrowPort escrow, ProviderPort providers, Function<String, PublicKey> keys, LongSupplier clock,
                            long windowOverrideMs) {
         this.windowOverrideMs = windowOverrideMs;

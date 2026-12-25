@@ -63,7 +63,7 @@ public class BidAdmission {
 
     /**
      * Checks a resting bid before its auction's window opens, so that only the publish spends the window: the first rules
-     * a fresh process evaluates take longer than the 50 ms there are. Null when the bid is refused.
+     * a fresh process evaluates can take longer than the window. Null when the bid is refused.
      */
     public Ready ready(long auctionId, Bid b) {
         long t0 = System.nanoTime();

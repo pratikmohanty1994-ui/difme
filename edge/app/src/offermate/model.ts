@@ -1,6 +1,6 @@
 // OfferMate's contract with offermate-svc (/v1/offermate/, ADR-042): the consumer face of DiscountAI, the FR-01
 // "Buy It For Me" exchange. A shopper's agent finds the deal and, when the best offer needs a card the shopper does
-// not hold, opens an intent on the exchange; buying partners' agents bid in the 50 ms batch auction and the winner
+// not hold, opens an intent on the exchange; buying partners' agents bid in the half-second batch auction and the winner
 // buys with its own card and ships to the shopper. Money is in paise (integers) everywhere but the screen.
 //
 // Settlement identity (verticals/fr01-buy/vertical.yaml): A = P − d·P (the partner's card pays the store),

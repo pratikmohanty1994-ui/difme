@@ -19,8 +19,8 @@ collateral:                        # FR-14: D_req = max(D_min, V · α · γ · 
   mandate_deposit_bps: 500         # v4.1: security deposit = 5 % of the mandate budget, held in escrow
 auction:
   mode: sbba
-  window_ms: 50                    # SBBA batch window
-  latency_max_ms: 50               # L_max
+  window_ms: 500                   # SBBA batch window (ADR-049)
+  latency_max_ms: 500              # L_max
   backups: 2                       # hot backups for silent failover
   min_risk_score: 850              # L3 pre-broadcast gate
   quote_timeout_s: 30

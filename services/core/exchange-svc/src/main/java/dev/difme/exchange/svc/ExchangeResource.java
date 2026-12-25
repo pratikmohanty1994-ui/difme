@@ -275,7 +275,7 @@ public class ExchangeResource {
     }
 
     /**
-     * Standing mandates are resting orders (decided 2026-11-20): the 50 ms batch window is too short for a person or a
+     * Standing mandates are resting orders (decided 2026-11-20): the half-second batch window is too short for a person or a
      * polling app, so when an intent opens the exchange bids for every standing mandate of the vertical, asking the
      * mandate's yield floor (minYieldPct of A). Each bid goes through the same investor_eligibility rules and mandate
      * records as an external bid; ineligible mandates simply don't bid. Remote partners bid over FIX (ADR-032); there is no REST bid path, since nothing inside the window is HTTP.

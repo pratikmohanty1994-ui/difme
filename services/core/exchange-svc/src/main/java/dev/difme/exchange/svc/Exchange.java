@@ -185,7 +185,7 @@ public class Exchange {
     @ConfigProperty(name = "difme.exchange.cluster.egress-endpoint", defaultValue = "localhost:0") String clusterEgress;
     /** cluster: an auction still open this long after its close time was lost by the engine (ADR-018, {@link LostOpens}). */
     @ConfigProperty(name = "difme.exchange.cluster.lost-after-ms", defaultValue = "60000") long clusterLostAfterMs;
-    /** Overrides every pack's auction window when > 0 (tests: HTTP round trips on a cold JVM exceed 50 ms). */
+    /** Overrides every pack's auction window when > 0 (tests: HTTP round trips on a cold JVM exceed the window). */
     @ConfigProperty(name = "difme.exchange.window-override-ms", defaultValue = "0") long windowOverrideMs;
     /** ADR-036 TaskSpec market: how long sealed commitments are taken after a task opens. */
     @ConfigProperty(name = "difme.tasks.bid-window-ms", defaultValue = "60000") long taskBidWindowMs;
@@ -335,7 +335,7 @@ public class Exchange {
             List<String> p = new ArrayList<>();
             for (double w : new double[] {priceWeight, reputationWeight, latencyWeight}) if (!Weights.inRange(w)) { p.add("Each weight must be between 0 and 1."); break; }
             if (!Weights.sumToOne(priceWeight, reputationWeight, latencyWeight)) p.add("The three weights must add up to 1.");
-            if (windowMs < 5 || windowMs > 1000) p.add("The batch window must be 5–1000 ms.");
+            if (windowMs < 100 || windowMs > 1000) p.add("The batch window must be 100–1000 ms.");
             if (latencyMaxMs < 1 || latencyMaxMs > 1000) p.add("The latency cap must be 1–1000 ms.");
             if (backups < 0 || backups > 5) p.add("Hot backups must be 0–5.");
             if (minRiskScore < 0 || minRiskScore > 1000) p.add("The minimum risk score must be 0–1000.");

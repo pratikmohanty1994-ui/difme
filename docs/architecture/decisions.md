@@ -388,7 +388,7 @@ The cluster run of both parts of `ci/dlq-check.py` passed on 2026-12-24 (run 516
 Source documents: DIFME PRD/FRD v1.0 and DiscountAI E2E Architecture v4.1. The financial platform built so far is the substrate.
 - **Order of work:** platform items first (section B: hub, edge app, ML), then the DiscountAI vertical slice (FR-01).
 - **External rails:** a port (interface) per rail, with an open-source simulator behind it. Covered rails: card-network agentic credentials (two networks), network tokenization services, RBI-licensed PA escrow, merchant PSP checkout (UCP/ACP), UPI. ISO 8583 0100/0110 runs through the card-scheme simulator (ADR-022). Real providers plug in later without changes elsewhere.
-- **Matching engine** (SBBA auction, CLOB, 50 ms window, < 5 ms p99): Java 25 with Aeron + SBE + Agrona (zero-GC hot path). Aeron Cluster provides a Raft-replicated, deterministic order book. This replaces the documents' Rust choice, because Aeron's first-class clients are Java and C.
+- **Matching engine** (SBBA auction, CLOB, 50 ms window (500 ms since ADR-049), < 5 ms p99): Java 25 with Aeron + SBE + Agrona (zero-GC hot path). Aeron Cluster provides a Raft-replicated, deterministic order book. This replaces the documents' Rust choice, because Aeron's first-class clients are Java and C.
 - **Licence swaps** (hard rule, see ADR-009): the documents name CockroachDB (source-available since 2024), DragonflyDB (BSL 1.1) and Redpanda (BSL). They map to **YugabyteDB**, **Valkey** and **Apache Kafka**, all already in the platform.
 - **Amendment (owner-approved 2026-12-05): the escrow leg is a pre-authorisation on the buyer's card.** Until now the
   escrow "hold" was only a booking, and the buying partner was paid its principal at execution. Now:
@@ -4104,3 +4104,34 @@ speech; real voices, street noise and slower phones are still to be measured. iP
 with a phone event, so the answer to "can this phone listen?" could wait for the next native call and the microphone stayed
 hidden. After each turn of the loop that took in no message of ours, a helper thread now sends one (`nudge` in
 `edge/app/src-tauri/src/lib.rs`, Android only). The emulator walk opens the voice sheet right after sign-in to hold this.
+
+## ADR-049 — Partners get half a second to bid (owner 2026-12-25)
+
+The sealed-bid auction for a purchase was open for 50 ms, a number from the product document. The owner asked what is
+realistic. A bid has to cross the internet, be priced by the partner's agent and come back. In 50 ms only a program next to
+the exchange manages that, so partners' own agents would lose to the bids the exchange places for them.
+
+**What others give.**
+
+| Who has to answer | Time | Source |
+|---|---|---|
+| Options price auctions (US exchanges) | 100 ms to 1 s | exchange rules filed with the SEC |
+| Auctions for retail share orders (SEC proposal, 2022) | 100 to 300 ms | SEC fact sheet, release 34-96495 |
+| Periodic share auctions in Europe | up to 100 ms, random end | Cboe Europe |
+| Advertising auctions | 80 ms to 1 s, network time included | Google Authorized Buyers |
+| Digital-asset quote networks, over the internet | 250 to 500 ms | published maker rules |
+| Cab drivers, who are people | 10 to 20 s (Uber); 22 to 60 s a batch in Namma Yatri's test settings | their own pages and code |
+| ONDC ride messages | 30 s in the examples; 120 s where drivers bid | TRV10 2.1.0 draft |
+
+The first five are auctions or quotes between programs, as ours is. The last two wait for a person.
+
+**Decision.**
+
+1. **The window is 500 ms** for "Buy it for me" and "Run it for me". The buyer doesn't notice it, and an agent anywhere in India
+   has time for the network and its own pricing. An operator can set 100 to 1,000 ms; less isn't accepted any more.
+2. **Speed is scored over the same 500 ms**, so a partner a few milliseconds nearer gains next to nothing.
+3. **No person is asked inside the window.** Partners approve a budget beforehand and their agent bids within it. Asking people to
+   accept each order, as cab apps do, would be a separate round of 15 to 30 seconds; it isn't built.
+4. Areas where outside companies quote (bookings, rent, checks) keep their 1 to 5 seconds. Tasks keep their minute.
+
+**What it costs.** Each area holds 4,096 open auctions at a time, so it can start about 8,000 a second, a tenth of before.

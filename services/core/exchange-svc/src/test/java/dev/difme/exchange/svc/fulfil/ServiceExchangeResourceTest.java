@@ -14,7 +14,7 @@ import org.junit.jupiter.api.Test;
 @QuarkusTest
 @io.quarkus.test.junit.TestProfile(ServiceExchangeResourceTest.LongWindow.class)
 class ServiceExchangeResourceTest {
-    /** The packs' 50 ms quote window is shorter than two HTTP round trips on a busy test JVM. */
+    /** The packs' 500 ms quote window can be shorter than two HTTP round trips on a busy test JVM. */
     public static class LongWindow implements io.quarkus.test.junit.QuarkusTestProfile {
         @Override
         public Map<String, String> getConfigOverrides() {

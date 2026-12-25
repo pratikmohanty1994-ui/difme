@@ -1065,7 +1065,7 @@ class ExchangeResourceTest {
             var bad = new java.util.HashMap<>(defaults); bad.put("priceWeight", 0.9); bad.put("windowMs", 1);
             given().contentType(ContentType.JSON).body(body.apply(bad)).put("/v1/exchange/fr01-buy/settings").then().statusCode(422)
                     .body("problems", hasItem("The three weights must add up to 1."))
-                    .body("problems", hasItem("The batch window must be 5–1000 ms."));
+                    .body("problems", hasItem("The batch window must be 100–1000 ms."));
             // almost 1 is refused as the engine would refuse it, before anything is stored (a fuzzing run, 2026-12-24: 500)
             var near = new java.util.HashMap<>(defaults); near.put("priceWeight", 0.6); near.put("reputationWeight", 0.39999); near.put("latencyWeight", 0.0);
             given().contentType(ContentType.JSON).body(body.apply(near)).put("/v1/exchange/fr01-buy/settings").then().statusCode(422)

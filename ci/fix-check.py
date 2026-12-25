@@ -6,7 +6,7 @@ QuoteRequest (35=R) when an intent opens, quotes (35=S) and must get QuoteStatus
 at close, the outcome (297=7 with 5120 = 1 won / 2 backup / 3 lost). A wrong password must be refused at logon, and
 OME must not have placed a resting bid for the partner while it was logged on.
 
-The vertical's batch window is 50 ms; a port-forward round trip doesn't fit in it, so the check widens it to 1000 ms
+The vertical's batch window is 500 ms; a slow port-forward round trip may not fit in it, so the check widens it to 1000 ms
 through the operator settings API for its own auction and puts the old settings back at the end.
 
 usage: fix-check.py --exchange http://127.0.0.1:18389 --fix 127.0.0.1:19878 [--tls-ca ca.crt --sni fix.difme.local]

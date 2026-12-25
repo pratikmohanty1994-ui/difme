@@ -4,8 +4,8 @@ me" path: a request, two providers' quotes, the award to the best, execute (budg
 TEE quote refused, the full proof accepted (the winner paid, the rest refunded), the provider's standing, an
 eligibility rule's refusal, an unknown pack.
 
-The packs' quote window is 50 ms, so both quotes are sent at once, straight after the request opens; when one lands
-after the window (a busy runner), the whole request is retried with a new one (up to 30 times; the count is printed).
+The packs' quote window is 500 ms, so both quotes are sent at once, straight after the request opens; when one lands
+after the window (a busy runner), the whole request is retried with a new one (up to 5 times; the count is printed).
 
 One line per step; exit 1 on the first failure. Reaches exchange-svc through `kubectl port-forward`.
 """
@@ -19,7 +19,7 @@ import time
 
 PORT = 18492
 BASE = "/v1/exchange/services"
-TRIES = 30
+TRIES = 5
 H, R, M = "a" * 64, "b" * 64, "c" * 96   # job hash, result hash, enclave measurement (hex, as the schema asks)
 BUDGET, BEST, NEXT = 50_000, 40_000, 45_000
 
@@ -102,7 +102,7 @@ def main():
                 if rid is not None:
                     break
             else:
-                raise Failed(f"a quote missed the 50 ms window {TRIES} times")
+                raise Failed(f"a quote missed the 500 ms window {TRIES} times")
         print(f"  request {rid}: two quotes inside the window (attempt {attempt})")
         closes = expect(200, "GET", f"/requests/{rid}")["closesAtMs"]
         time.sleep(max(0.0, closes / 1000 - time.time() + 0.05))

@@ -166,7 +166,7 @@ paths:
                     priceWeight: { type: number, minimum: 0, maximum: 1 }
                     reputationWeight: { type: number, minimum: 0, maximum: 1 }
                     latencyWeight: { type: number, minimum: 0, maximum: 1 }
-                    windowMs: { type: integer, minimum: 5, maximum: 1000 }
+                    windowMs: { type: integer, minimum: 100, maximum: 1000 }
                     latencyMaxMs: { type: integer, minimum: 1, maximum: 1000 }
                     backups: { type: integer, minimum: 0, maximum: 5 }
                     minRiskScore: { type: integer, minimum: 0, maximum: 1000 }

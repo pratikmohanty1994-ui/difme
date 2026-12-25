@@ -160,7 +160,7 @@ const said = computed(() => {
 
     <section v-else-if="run.state === 'APPROVE' && chosen" class="om-card" aria-label="The deal">
       <template v-if="award && run.deal">
-        <div class="om-row between mb-6"><h3 class="om-h3">Who made the best offer</h3><span class="om-pill good">Decided in 50 ms</span></div>
+        <div class="om-row between mb-6"><h3 class="om-h3">Who made the best offer</h3><span class="om-pill good">Decided in half a second</span></div>
         <div class="om-list">
           <div v-for="(b, i) in run.deal.bids" :key="b.nodeRef" class="om-li">
             <span class="om-mark" :class="i === 0 ? 'partner' : 'u-soft'"><Users :size="17" /></span>

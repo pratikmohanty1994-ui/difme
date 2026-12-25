@@ -114,10 +114,10 @@ const CARD_POOL: Omit<CardRef, "ref">[] = [
 
 /** Other buying partners at the sample exchange: reputation, how fast they answer, and how hard they bid. */
 const PARTNERS = [
-  { nodeRef: 12, reputation: 0.97, latencyMs: 9, askShare: 0.7, tier: "ESTABLISHED" as const },
-  { nodeRef: 31, reputation: 0.91, latencyMs: 14, askShare: 0.62, tier: "ESTABLISHED" as const },
-  { nodeRef: 7, reputation: 0.88, latencyMs: 6, askShare: 0.78, tier: "ESTABLISHED" as const },
-  { nodeRef: 44, reputation: 0.5, latencyMs: 21, askShare: 0.55, tier: "COLD_START" as const },
+  { nodeRef: 12, reputation: 0.97, latencyMs: 90, askShare: 0.7, tier: "ESTABLISHED" as const },
+  { nodeRef: 31, reputation: 0.91, latencyMs: 140, askShare: 0.62, tier: "ESTABLISHED" as const },
+  { nodeRef: 7, reputation: 0.88, latencyMs: 60, askShare: 0.78, tier: "ESTABLISHED" as const },
+  { nodeRef: 44, reputation: 0.5, latencyMs: 210, askShare: 0.55, tier: "COLD_START" as const },
 ];
 
 /** fr01-buy's numbers (verticals/fr01-buy/vertical.yaml). */
@@ -581,14 +581,14 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     run.state = "CHOOSE";
   }
 
-  /** The 50 ms batch auction at the sample exchange: partners holding the offer's card bid a yield. */
+  /** The half-second batch auction at the sample exchange: partners holding the offer's card bid a yield. */
   function auction(run: Run, rt: Route): Deal {
     const bids: Bid[] = PARTNERS.map((pt) => {
       const ask = Math.max(100, Math.round((rt.maxYieldMinor * pt.askShare) / 100) * 100);
-      const score = WEIGHTS.price * (1 - ask / rt.maxYieldMinor) + WEIGHTS.reputation * pt.reputation + WEIGHTS.latency * (1 - pt.latencyMs / 50);
+      const score = WEIGHTS.price * (1 - ask / rt.maxYieldMinor) + WEIGHTS.reputation * pt.reputation + WEIGHTS.latency * (1 - pt.latencyMs / 500);
       return { nodeRef: pt.nodeRef, askMinor: ask, score: Math.round(score * 1000) / 1000, tier: pt.tier };
     }).filter((b) => b.askMinor <= rt.maxYieldMinor).sort((a, b) => b.score - a.score);
-    const closedAtMs = auctionsAt.get(run.id)! + 50;
+    const closedAtMs = auctionsAt.get(run.id)! + 500;
     if (!bids.length) return { auctionId: ++auctionSeq, closedAtMs, bids, award: null };
     const split = splitOf(due(run.product!), rt.discountMinor, bids[0].askMinor, rt.feeMinor);
     return { auctionId: ++auctionSeq, closedAtMs, bids, award: { winner: bids[0], split, collateralMinor: Math.ceil((split.aMinor * DEPOSIT_BPS) / 10_000 / 100) * 100 } };
@@ -608,7 +608,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     const s = deal.award.split;
     run.steps.push(step("Exchange", `${deal.bids.length} partners made an offer, partner #${deal.award.winner.nodeRef} won`,
       `Chosen on price, track record and speed. You pay ${rupees(s.bMinor)} and save ${rupees(s.buyerSavesMinor)}.`,
-      [["Decided in", "50 ms"], ["Partner's deposit at stake", rupees(deal.award.collateralMinor)]], true, deal.closedAtMs));
+      [["Decided in", "half a second"], ["Partner's deposit at stake", rupees(deal.award.collateralMinor)]], true, deal.closedAtMs));
     run.state = "APPROVE";
     buyInBudget(run);
   }

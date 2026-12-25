@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * record, keyed by kind and id, in one table. Writes never block the caller: {@link #put} only records the newest value
  * in memory, and one background writer upserts the pending records in batches, so a record changed ten times between
  * two flushes is written once. A crash loses at most the last flush interval; {@link #close} flushes everything.
- * Open auctions (≈50 ms) are not stored.
+ * Open auctions (half a second) are not stored.
  *
  * <p><b>Journal-first (ADR-033, 2026-12-06), the mode a deployment with a trade journal runs:</b> no write-behind.
  * {@link #put} appends the record to exchange-svc's trade journal (an Aeron Archive recording on the pod's volume) before

@@ -10,7 +10,7 @@ import org.agrona.concurrent.ringbuffer.RingBuffer;
 
 /**
  * Single-writer sealed-bid auction engine (single-writer principle: only this agent's thread touches auction state,
- * so the hot path needs no locks or volatile writes). Auctions open with a window (PRD: 50 ms); bids stream in
+ * so the hot path needs no locks or volatile writes). Auctions open with a window (500 ms, ADR-049); bids stream in
  * through the intake ring; when a window closes the kernel's {@link BidBook} scores and ranks the bids (FR-17) and the
  * result goes to the {@link ResultSink} on this thread.
  *

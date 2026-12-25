@@ -140,7 +140,7 @@ The exchange matches buyers' intents with buying partners and service providers.
 
 - **Kernel** (`exchange-kernel`): one pipeline for all nine verticals (ADR-020). The steps are intent, eligibility,
   ranking, collateral, a two-phase escrow hold, the rail, the fulfilment proof, the split release and reputation.
-  It covers sealed-bid auctions (SBBA, 50 ms window), request-for-quotes and a central limit order book.
+  It covers sealed-bid auctions (SBBA, 500 ms window), request-for-quotes and a central limit order book.
   - Each step appends to hash-linked, signed evidence chains.
   - The notary witnesses the chain heads.
 - **Matching engine** (`exchange-matching`): Aeron Cluster with Raft replication and a deterministic log, SBE codecs,
