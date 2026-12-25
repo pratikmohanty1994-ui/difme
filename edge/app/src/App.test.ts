@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import App from "./App.vue";
 import { simulatedBank } from "./bank";
+import { watchSession } from "./gateway";
 import { standIn } from "./api";
 import { simulatedCredentials } from "./credentials";
 import { simulatedInvest } from "./invest";
@@ -185,6 +186,25 @@ describe("invest, KYC and sign-in", () => {
     await flushPromises();
     expect(w.find("[data-test=tab-home]").exists()).toBe(true);
     expect(tries).toBe(2);
+  });
+
+  it("signs out at once, and asks for sign-in again when the bank has ended the session", async () => {
+    let out = 0;
+    const session = watchSession(async () => ({ status: 401, body: "{}" }));
+    const w = mount(App, { props: { bank: simulatedBank(), wallet: standIn(), credentials: simulatedCredentials(), confirm: simulatedConfirm, signIn: async () => {}, sessionEnded: session.ended,
+      signOut: () => { out++; return new Promise(() => {}); } } });   // the identity provider never answers
+    const signIn = async () => { await w.get("[data-test=sign-in]").trigger("click"); await flushPromises(); };
+    await signIn();
+    await w.get("[data-test=sign-out]").trigger("click");
+    expect(out).toBe(1);
+    expect(w.text()).not.toContain("Salary");
+    expect(w.find("[role=alert]").exists()).toBe(false);
+    await signIn();
+    await session.call("GET", "/bank/v1/me");
+    await flushPromises();
+    expect(w.get("[role=alert]").text()).toContain("sign-in has ended");
+    await signIn();
+    expect(w.find("[data-test=total]").exists()).toBe(true);
   });
 });
 

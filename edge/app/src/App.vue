@@ -21,8 +21,9 @@ import { simulatedApply, type ApplyApi } from "./apply";
 import type { Confirm } from "./trusted";
 
 /** signIn: given when the app talks to the real bank. The shell opens the identity provider in the system browser
- * (authorization code + PKCE) and keeps the token; the page never sees a password or a token. */
-const props = defineProps<{ bank?: BankApi; wallet?: WalletApi; credentials?: CredentialApi; confirm?: Confirm; invest?: InvestApi; apply?: ApplyApi; signIn?: () => Promise<unknown>; delegation?: Delegation; permissions?: PermissionsApi; consents?: ConsentsApi; approvals?: ApprovalLinks }>();
+ * (authorization code + PKCE) and keeps the token; the page never sees a password or a token. sessionEnded: how the app
+ * learns that the bank no longer knows the sign-in; it then asks for a new one. */
+const props = defineProps<{ bank?: BankApi; wallet?: WalletApi; credentials?: CredentialApi; confirm?: Confirm; invest?: InvestApi; apply?: ApplyApi; signIn?: () => Promise<unknown>; signOut?: () => Promise<unknown>; sessionEnded?: (tell: () => void) => void; delegation?: Delegation; permissions?: PermissionsApi; consents?: ConsentsApi; approvals?: ApprovalLinks }>();
 const bank = props.bank ?? simulatedBank();
 const wallet = props.wallet ?? walletDefault;
 const credentials = props.credentials ?? credentialsDefault;
@@ -49,6 +50,23 @@ async function doSignIn() {
   } finally {
     signingIn.value = false;
   }
+}
+
+// expired: back to the sign-in page; an agent's request still waiting is shown again after it
+props.sessionEnded?.(() => {
+  if (signedIn.value) signInError.value = "Your sign-in has ended. Sign in again to go on.";
+  signedIn.value = false;
+});
+
+/** The customer leaves: the page forgets first, whatever the network does. The next person starts at Home. */
+async function doSignOut() {
+  signedIn.value = false;
+  signInError.value = "";
+  approval.value = focusMandate.value = null;
+  walletLink.value = undefined;
+  mandatePart.value = "mandates";
+  tab.value = "home";
+  await props.signOut!();
 }
 
 /** A credential offer from a bank flow (folio, SIP mandate): the wallet takes it with the code the customer types. */
@@ -104,7 +122,10 @@ function openMandate(id: string) {
     </section>
   </div>
   <div v-else class="app">
-    <HomeView v-if="tab === 'home'" :bank="bank" :credentials="credentials" @go="(t: Tab) => (tab = t)" />
+    <template v-if="tab === 'home'">
+      <HomeView :bank="bank" :credentials="credentials" @go="(t: Tab) => (tab = t)" />
+      <button v-if="signOut" class="link" type="button" data-test="sign-out" @click="doSignOut">Sign out</button>
+    </template>
     <InvestView v-else-if="tab === 'invest'" :invest="invest" @back="tab = 'home'" @offer="takeOffer" />
     <ApplyView v-else-if="tab === 'apply'" :apply="apply" :credentials="credentials" @back="tab = 'home'" />
     <PayView v-else-if="tab === 'pay'" :bank="bank" />

@@ -25,7 +25,21 @@ export const deviceSigner: DeviceSigner = {
 
 /** Authorization code + PKCE in the system browser (src-tauri signin.rs); resolves once the shell holds a token. */
 export const bankSignIn = () => invoke<{ signedIn: boolean; expiresIn: number }>("bank_sign_in");
+/** Forgets the tokens in the shell, then ends the session at the identity provider. */
 export const bankLogout = () => invoke<void>("bank_logout");
+
+/** The same calls, telling `ended` when the bank no longer knows the sign-in (expired, or ended elsewhere). */
+export function watchSession(call: BankCall): { call: BankCall; ended: (tell: () => void) => void } {
+  let tell = () => {};
+  return {
+    call: async (...a) => {
+      const r = await call(...a);
+      if (r.status === 401) tell();
+      return r;
+    },
+    ended: (t) => { tell = t; },
+  };
+}
 
 async function get<T>(call: BankCall, path: string): Promise<T> {
   const r = await call("GET", path);
