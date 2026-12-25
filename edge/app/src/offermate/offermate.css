@@ -250,7 +250,7 @@ button.om-li { cursor: pointer; }
 /* welcome */
 .om-welcome { min-height: 100dvh; display: flex; flex-direction: column; padding: calc(20px + var(--om-safe-top)) 24px calc(16px + var(--om-safe-bottom)); }
 .om-welcome.dark { color: #fff; background: radial-gradient(110% 60% at 100% 0%, #8a3108 0%, rgba(138, 49, 8, 0) 65%), radial-gradient(90% 50% at 0% 30%, #0c4f3c 0%, rgba(12, 79, 60, 0) 70%), #0b0b0e; }
-.om-welcome.dark .om-h1 { font-size: 33px; }
+.om-welcome.dark .om-h1 { font-size: 33px; text-wrap: balance; }
 .om-welcome.dark .om-lead { margin-bottom: 18px; }
 .om-welcome.dark :is(.om-lead, .om-muted, .om-trust, .om-link) { color: rgba(255, 255, 255, 0.74); }
 .om-welcome.dark .om-trust svg { color: #6fd9b0; }
