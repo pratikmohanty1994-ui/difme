@@ -3510,12 +3510,36 @@ parallel quotes and placements, exact fee return, payouts by six sweeps at once,
 that sums to zero. Deployed by the profile `openfinance` (ADR-040, deployment); not yet run against a live Hyperswitch or
 on a cluster, and `ci/openfinance-check.py` pays from the account only: a card credential needs a cardholder's passkey.
 
-**Open.** Payments under the platform's own key (the demo shop, card checkout) still carry no merchant name, so there the
-network checks a credential's amount and use but not its merchant. Assistants register through an operator; client
+**Every seller has its own name at the network** (2026-12-25). The demo shop has its own merchant account (`difme_shop`)
+and, like the marketplace's card checkout, holds only its own acquirer key: its name, bound to the acquirer's key. No
+payment goes out under the platform's unnamed key, except the cluster checks' own probes. Local tests only, not yet run on a cluster.
+
+**The shop's page has tools for a browser's agent** (WebMCP, a W3C community group draft, read 2026-12-25; our own
+script, no library). `find_products`, `view_checkout` and `fill_delivery` are registered with the draft's
+`window.toolManager`, or with `document.modelContext`, an earlier draft that Chromium has behind a flag. No tool pays or
+touches a card field: a person presses Pay, or an agent pays inside its approved budget at the signed UCP endpoint. The
+page can't be framed and runs only the shop's own script. Browsers offer the interface only on secure pages (https or
+localhost), so the demo's plain-http address shows no tools. Checked in Chromium 159 through its own API and a stand-in
+for `window.toolManager` (`ci/browser/shop-tools.mjs`); no browser we have implements the current draft yet.
+
+**Bills** (2026-12-25, simulated billers). `biller_list`, `bill_fetch`, `bill_pay` and `bill_status` pay a biller from the
+customer's account over the simulated rail. The billers (`internal/billsim`, served by `upi-sim`) are DIFME's own: every
+answer says `simulated: true` and none of it is NPCI's or Bharat Connect's behaviour. The payee is the same every month for
+one agent and one account with a biller, so the customer approves one monthly limit and the rail holds the agent to it;
+the engine takes exactly the bill's amount. The payment is claimed before the biller is asked, under an id that follows
+from it: a lost answer is asked again, and a refused, wrong or second payment goes back. The biller's money leaves the
+escrow after its receipt. The account number is passed on and not kept, and one with 12 digits in a row is refused.
+Tested locally with PostgreSQL and the race detector; `ci/openfinance-check.py` has the steps for a cluster, not yet run.
+
+**Open.** The network compares the name only for a credential that carries no merchant id. The shop's and the
+marketplace's credentials carry the platform's id (`HYPERSWITCH`), which is the same for both, so between those two the name
+is recorded with each payment but does not yet stop a credential of one at the other. Assistants register through an operator; client
 metadata documents are not taken, because the gateway would have to fetch an address that a stranger names. An assistant on the
 customer's computer may listen on 127.0.0.1, `[::1]` or localhost, on any port (RFC 8252), but the bank app must be on that same computer: an approval on
 the phone can't return to it.
-WebMCP on sellers' pages. Bill payments. Real payouts need a licensed payment aggregator, whose escrow rules
+The engine's sellers have no pages of their own here, so only the shop's page has browser tools. Bills are for agents that sign their requests: an
+assistant's session makes one payment per payee, and a bill's payee is paid every month. Real billers need a licence and a member of the bill
+payment network. Real payouts need a licensed payment aggregator, whose escrow rules
 (settlement times, who may hold the money) then decide instead of our 7 days.
 
 ## ADR-044 — A website any company can put its name on (owner 2026-12-24)

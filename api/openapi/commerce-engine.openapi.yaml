@@ -4,7 +4,7 @@ info:
   version: 0.3.0
   description: >-
     Many sellers, one basket, one customer approval (ADR-043). Agents use the MCP endpoint; the tools and their schemas
-    are what `tools/list` answers. Sellers push a catalogue feed and work their orders. Amounts are minor units.
+    are what `tools/list` answers; the bill tools pay simulated billers. Sellers push a catalogue feed and work their orders. Amounts are minor units.
   contact: { name: DIFME, url: "https://github.com/pratikmohanty1994-ui/difme" }
   license: { name: Apache-2.0, identifier: Apache-2.0 }
 servers: [{ url: "http://commerce.difme.local", description: Development cluster }]

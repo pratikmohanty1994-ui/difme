@@ -1,7 +1,7 @@
 # The payer bank's rail for agent-initiated account-to-account mandates, simulated (ADR-040 C3): every answer says
 # "simulated": true and nothing here is NPCI's behaviour. Mandates live in this process and end with it. Without a fraud
 # system named (TAZAMA_TMS_URL, TAZAMA_ADMIN_URL) only an instruction identical to its signed intent settles at once and
-# everything else waits for the customer.
+# everything else waits for the customer. It also serves the commerce engine's simulated billers (ADR-043, /bills/v1).
 apiVersion: v1
 kind: ServiceAccount
 metadata: { name: upi-sim }

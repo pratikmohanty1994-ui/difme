@@ -42,7 +42,8 @@ spec: { selector: { app: pos-sim }, ports: [{ name: http, port: 8080 }] }
 ---
 # "DIFME shop" (ADR-030 steps 5-6, services/scheme-sim cmd/shop): a demo merchant for agents: UCP checkout, MPP
 # (HTTP 402) and a card form; every agent request signed (RFC 9421 / Web Bot Auth, keys from the scheme's agent
-# registry); charges through Hyperswitch (merchant account difme_marketplace, its own API key made with the admin key).
+# registry); charges through Hyperswitch as merchant account difme_shop, which it opens itself with its own key at the
+# acquirer: the card network sees each payment under the name "DIFME shop" (ADR-043).
 apiVersion: v1
 kind: ServiceAccount
 metadata: { name: shop }
@@ -67,6 +68,8 @@ spec:
             - { name: SHOP_PUBLIC_URL, value: "http://shop.difme.local:18312" }
             - { name: HYPERSWITCH_URL, value: "http://hyperswitch.acquirer.svc:8080" }
             - { name: HYPERSWITCH_ADMIN_KEY, valueFrom: { secretKeyRef: { name: shop, key: hyperswitch-admin-key } } }
+            - { name: HYPERSWITCH_MERCHANT, value: difme_shop }
+            - { name: SHOP_SELLER_KEY, valueFrom: { secretKeyRef: { name: shop, key: seller-key } } }
             - { name: AGENT_KEY_DIRECTORY, value: "http://scheme-sim.card-network.svc:8080/.well-known/http-message-signatures-directory" }
             - { name: SHOP_THREEDS_URL, value: "http://threeds-server.acquirer.svc:8080" }   # the card form asks the card's bank before it charges
             - { name: SHOP_HSM_URL, value: "http://hsm-possim.merchant.svc:8700" }   # shop-mle: MPP credentials arrive encrypted to it

@@ -306,6 +306,10 @@ func TestEachSellerIsKnownToTheNetworkByName(t *testing.T) {
 	if code, p := pay(books); code != 400 || p["error"].(map[string]any)["code"] != "05" {
 		t.Errorf("another seller used it: %d %v", code, p)
 	}
+	// deploy/bootstrap/dev-secrets.sh (seller_key) makes the same keys: the shop's and the marketplace's Secrets hold them
+	if k := acquirer.SubMerchantKey("platform", "DIFME shop"); k != "RElGTUUgc2hvcA.d07f31cd48d29ef593a8b3d11808ade1a5ff726d8fdab61d09399ade17825aa4" {
+		t.Errorf("not the key the bootstrap script makes: %s", k)
+	}
 	name, _, _ := strings.Cut(shoes, ".")
 	_, mac, _ := strings.Cut(books, ".")
 	for _, forged := range []string{name + "." + mac, name, name + ".", "." + mac, "", acquirer.SubMerchantKey("guess", "Shoes & Co.")} {

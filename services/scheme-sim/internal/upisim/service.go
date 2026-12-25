@@ -41,17 +41,17 @@ type Rail struct {
 	payouts  map[string]Payout
 }
 
-// escrow holds what customers paid to the payees made for one basket ("basket:<id>"): those are virtual accounts over it.
+// escrow holds what customers paid to the commerce engine's payees, for a basket ("basket:<id>") or a bill ("bill:<ref>"): those are virtual accounts over it.
 const escrow = "escrow"
 
 func account(payee string) string {
-	if strings.HasPrefix(payee, "basket:") {
+	if strings.HasPrefix(payee, "basket:") || strings.HasPrefix(payee, "bill:") {
 		return escrow
 	}
 	return payee
 }
 
-// Payout is money the commerce engine owes a seller, sent from the escrow.
+// Payout is money the commerce engine owes a seller or a biller, sent from the escrow.
 type Payout struct {
 	ID          string `json:"payout_id"`
 	Payee       string `json:"payee"`

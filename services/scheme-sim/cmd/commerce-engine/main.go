@@ -6,6 +6,7 @@
 //	HYPERSWITCH_ADMIN_KEY    makes sellers' merchant accounts and this process's API keys
 //	ACQUIRER_API_KEY         the connector credential at the acquirer; HYPERSWITCH_CONNECTOR its connector_name
 //	A2A_RAIL_URL             the account-to-account rail (upi-sim, simulated); "" offers cards only
+//	BILLERS_URL              the simulated billers (upi-sim serves them too); "" offers no bills. Needs A2A_RAIL_URL
 //	ASSISTANT_GATEWAY_URL    the open-finance gateway, where customers sign in for assistants that cannot sign requests; ""
 //	                         takes signed requests only. ASSISTANT_ISSUER its address for them, MCP_RESOURCE this /mcp's
 //	HSM_URL                  security module whose key ace-address seals delivery addresses
@@ -53,6 +54,9 @@ func main() {
 			AcquirerKey: must("ACQUIRER_API_KEY"), Connector: must("HYPERSWITCH_CONNECTOR"), HTTP: c}}
 	if u := os.Getenv("A2A_RAIL_URL"); u != "" {
 		cfg.Rail = &commerce.A2A{URL: u, HTTP: c}
+	}
+	if u := os.Getenv("BILLERS_URL"); u != "" {
+		cfg.Bills = &commerce.SimulatedBillers{URL: u, HTTP: c}
 	}
 	var in commerce.SignIn
 	if u := os.Getenv("ASSISTANT_GATEWAY_URL"); u != "" {
