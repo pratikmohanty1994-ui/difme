@@ -109,18 +109,16 @@ snap("budget")
 back()                                   # Back closes the sheet, not the app
 find("Your AI agents")
 snap("agents")
-tap("Stores")
-snap("stores")
-tap("Check again")                       # the app's native side reads the banks' pages; whether they answer is not ours
-time.sleep(8)
-snap("offers-again")
-tap("Agents")
-tap("Speak to OfferMate")                # the phone's own ear is in this build, and asks before its download
+tap("Speak to OfferMate")                # before any other native call: the app's first answer must arrive by itself
 find("Download 57 MB")
 snap("voice")
 back()
 find("Your AI agents")
 tap("Stores")
+snap("stores")
+tap("Check again")                       # the app's native side reads the banks' pages; whether they answer is not ours
+time.sleep(8)
+snap("offers-again")
 tap("Flipkart")
 snap("store")
 tap("Shop on Flipkart")

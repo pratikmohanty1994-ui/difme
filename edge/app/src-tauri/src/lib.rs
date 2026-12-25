@@ -830,8 +830,9 @@ pub fn run() {
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
-        // before the window opens: its page asks for this at once, on Android before the setup below has run
+        // before the window opens: its page asks for these at once, on Android before the setup below has run
         .manage(voice::Voice::default())
+        .manage(OfferMateState(OfferMate::from_settings()))
         .setup(|app| {
             // Standalone wallet (tauri.wallet.conf.json): offer links from the OS go to the "wallet" window
             use tauri::Emitter;
@@ -893,7 +894,6 @@ pub fn run() {
                 push::listen(app.handle(), app.path().app_data_dir()?);
             }
             app.manage(BankSession(Session::default()));
-            app.manage(OfferMateState(OfferMate::from_settings()));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -903,8 +903,37 @@ pub fn run() {
             offermate_call, offermate_open, page::open_store, page::read_offers, page::read_page,
             voice::voice_status, voice::voice_fetch, voice::voice_forget, voice::voice_ready, voice::voice_hear
         ])
-        .run(tauri::generate_context!())
-        .expect("DIFME wallet failed to start");
+        .build(tauri::generate_context!())
+        .expect("DIFME wallet failed to start")
+        .run(
+            #[cfg(target_os = "android")]
+            nudge(),
+            #[cfg(not(target_os = "android"))]
+            |_, _| {},
+        );
+}
+
+/// Android's event loop (tao 0.35) loses a wake-up that comes together with one of the phone's own events, such as a resize
+/// while the app starts: what was sent then, a command's answer to the page, waits until something else is sent. So after
+/// every turn of the loop that did not take in our own message, one is sent; the turn that takes it in takes in all others.
+#[cfg(target_os = "android")]
+fn nudge() -> impl FnMut(&tauri::AppHandle, tauri::RunEvent) + 'static {
+    use std::sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc};
+    let arrived = Arc::new(AtomicBool::new(false));
+    let (ask, asked) = mpsc::sync_channel::<tauri::AppHandle>(1);
+    let mark = arrived.clone();
+    // from another thread: on the loop's own, the message would run at once and wake nothing
+    std::thread::spawn(move || {
+        for app in asked {
+            let mark = mark.clone();
+            let _ = app.run_on_main_thread(move || mark.store(true, Ordering::Release));
+        }
+    });
+    move |app, event| {
+        if matches!(event, tauri::RunEvent::MainEventsCleared) && !arrived.swap(false, Ordering::AcqRel) {
+            let _ = ask.try_send(app.clone()); // full: one is already on its way
+        }
+    }
 }
 
 #[cfg(test)]
