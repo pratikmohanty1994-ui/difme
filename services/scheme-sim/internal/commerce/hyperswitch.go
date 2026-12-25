@@ -81,6 +81,12 @@ func exists(o map[string]any) bool {
 
 // Onboard makes the seller's merchant account and connector, or finds them.
 func (h *Hyperswitch) Onboard(ctx context.Context, merchant, name string) error {
+	return h.Open(ctx, merchant, name, acquirer.SubMerchantKey(h.AcquirerKey, name), false)
+}
+
+// Open makes a merchant account whose payments go to the acquirer under connectorKey, which stands for that name
+// (acquirer.SubMerchantKey), or finds it. cards: it has a card form besides agents' network tokens.
+func (h *Hyperswitch) Open(ctx context.Context, merchant, name, connectorKey string, cards bool) error {
 	// a merchant that does not exist answers 401 here, not 404 (ADR-030's runs): create it unless it was found
 	code, _, _, err := h.admin(ctx, "GET", "/accounts/"+merchant, nil)
 	if err != nil {
@@ -112,10 +118,13 @@ func (h *Hyperswitch) Onboard(ctx context.Context, merchant, name string) error 
 			return nil
 		}
 	}
+	methods := []any{enabled("network_token", "network_token")}
+	if cards {
+		methods = append(methods, enabled("card", "credit", "debit"))
+	}
 	body := map[string]any{"connector_type": "payment_processor", "connector_name": h.Connector, "test_mode": true, "disabled": false,
-		"connector_account_details": map[string]any{"auth_type": "HeaderKey", "api_key": acquirer.SubMerchantKey(h.AcquirerKey, name)},
-		"payment_methods_enabled": []any{map[string]any{"payment_method": "network_token", "payment_method_types": []any{map[string]any{
-			"payment_method_type": "network_token", "minimum_amount": 1, "maximum_amount": maxPrice, "recurring_enabled": false, "installment_payment_enabled": false}}}}}
+		"connector_account_details": map[string]any{"auth_type": "HeaderKey", "api_key": connectorKey},
+		"payment_methods_enabled":   methods}
 	code, o, _, err := h.admin(ctx, "POST", path, body)
 	if err == nil && code == 401 {
 		code, o, _, err = h.call(ctx, "POST", path, body, "api-key", key)
@@ -127,6 +136,15 @@ func (h *Hyperswitch) Onboard(ctx context.Context, merchant, name string) error 
 		return fmt.Errorf("hyperswitch: connector of %s: HTTP %d %s", merchant, code, why(o))
 	}
 	return nil
+}
+
+// enabled is one payment method a connector takes, with its kinds.
+func enabled(method string, kinds ...string) map[string]any {
+	var l []any
+	for _, k := range kinds {
+		l = append(l, map[string]any{"payment_method_type": k, "minimum_amount": 1, "maximum_amount": maxPrice, "recurring_enabled": false, "installment_payment_enabled": false})
+	}
+	return map[string]any{"payment_method": method, "payment_method_types": l}
 }
 
 func (h *Hyperswitch) key(ctx context.Context, merchant string) (string, error) {

@@ -80,7 +80,7 @@ def run(adm):
         code, m = call("POST", "accounts", {"merchant_id": MERCHANT, "merchant_name": "DIFME marketplace",
                                             "return_url": "https://difme.local/return"}, admin)
         print(f"  network tokens: merchant {MERCHANT} created -> HTTP {code} {'' if code == 200 else str(m)[:160]}")
-        acq = base64.b64decode(kubectl("-n", "acquirer", "get", "secret", "hyperswitch", "-o", "jsonpath={.data.acquirer-api-key}") or b"").decode()
+        acq = base64.b64decode(kubectl("-n", "rails", "get", "secret", "rails-worker-psp", "-o", "jsonpath={.data.acquirer-api-key}") or b"").decode()
         types = [{"payment_method_type": t, "minimum_amount": 1, "maximum_amount": 1_000_000_000,
                   "recurring_enabled": True, "installment_payment_enabled": False} for t in ("credit", "debit")]
         mca = {"connector_type": "payment_processor", "connector_name": "stripe_test", "test_mode": True, "disabled": False,

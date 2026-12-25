@@ -27,13 +27,14 @@ import (
 type fakePSP struct {
 	mu       sync.Mutex
 	accounts map[string]bool
+	opened   map[string]map[string]any // merchant -> the connector made for it
 	pay      map[string]map[string]any // merchant/payment
 	refunds  map[string]int64
 	failNext map[string]int // path suffix -> how often it answers 500 before doing anything
 }
 
 func newPSP() *fakePSP {
-	return &fakePSP{accounts: map[string]bool{}, pay: map[string]map[string]any{}, refunds: map[string]int64{}, failNext: map[string]int{}}
+	return &fakePSP{accounts: map[string]bool{}, opened: map[string]map[string]any{}, pay: map[string]map[string]any{}, refunds: map[string]int64{}, failNext: map[string]int{}}
 }
 
 func (f *fakePSP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -63,8 +64,13 @@ func (f *fakePSP) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case p[0] == "api_keys":
 		reply(w, 200, map[string]any{"api_key": "key-" + p[1]})
 	case p[0] == "account" && r.Method == "GET":
-		reply(w, 200, []any{})
+		l := []any{}
+		if c := f.opened[p[1]]; c != nil {
+			l = append(l, c)
+		}
+		reply(w, 200, l)
 	case p[0] == "account":
+		f.opened[p[1]] = b
 		reply(w, 200, map[string]any{})
 	case !f.accounts[m]:
 		bad(401, "no such merchant")

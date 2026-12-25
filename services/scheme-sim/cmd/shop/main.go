@@ -5,6 +5,10 @@
 //	SHOP_NAME                merchant name agents' mandates name (default "DIFME shop")
 //	HYPERSWITCH_URL          the merchant's PSP (default http://hyperswitch.acquirer.svc:8080)
 //	HYPERSWITCH_ADMIN_KEY    makes the shop's API key once; HYPERSWITCH_MERCHANT (default difme_marketplace)
+//	SHOP_SELLER_KEY          the shop's own key at the acquirer, bound to SHOP_NAME (acquirer.SubMerchantKey): the shop opens
+//	                         HYPERSWITCH_MERCHANT with it, and the card network sees its payments under that name. Empty: the
+//	                         account must be there already
+//	HYPERSWITCH_CONNECTOR    its connector_name (default stripe_test)
 //	AGENT_KEY_DIRECTORY      the card network's agent registry (default http://scheme-sim.card-network.svc:8080/.well-known/http-message-signatures-directory)
 //	SHOP_REQUIRE_AGENT_SIGNATURE  "false" lets unsigned agents use UCP/MPP (default true)
 //	SHOP_HSM_URL             the merchant's security module: MPP credentials arrive encrypted to its key shop-mle (the MPP
@@ -19,6 +23,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -26,10 +31,25 @@ import (
 	"os"
 	"time"
 
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/commerce"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/ntadapter"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/shop"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/webbotauth"
 )
+
+func psp(c *http.Client) *shop.Hyperswitch {
+	h := &shop.Hyperswitch{URL: env("HYPERSWITCH_URL", "http://hyperswitch.acquirer.svc:8080"), AdminKey: os.Getenv("HYPERSWITCH_ADMIN_KEY"),
+		Merchant: env("HYPERSWITCH_MERCHANT", "difme_marketplace"), HTTP: c}
+	if key := os.Getenv("SHOP_SELLER_KEY"); key != "" {
+		a := &commerce.Hyperswitch{URL: h.URL, AdminKey: h.AdminKey, Connector: env("HYPERSWITCH_CONNECTOR", "stripe_test"), HTTP: c}
+		h.Open = func() error {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			defer cancel()
+			return a.Open(ctx, h.Merchant, env("SHOP_NAME", "DIFME shop"), key, true)
+		}
+	}
+	return h
+}
 
 func env(k, d string) string {
 	if v := os.Getenv(k); v != "" {
@@ -43,7 +63,7 @@ func main() {
 	items, offers, coupons := catalogue()
 	dir := &webbotauth.Directory{URL: env("AGENT_KEY_DIRECTORY", "http://scheme-sim.card-network.svc:8080/.well-known/http-message-signatures-directory"), HTTP: c}
 	s := shop.New(shop.Config{PublicURL: env("SHOP_PUBLIC_URL", "http://shop.difme.local:18312"), Name: env("SHOP_NAME", "DIFME shop"),
-		PSP:      &shop.Hyperswitch{URL: env("HYPERSWITCH_URL", "http://hyperswitch.acquirer.svc:8080"), AdminKey: os.Getenv("HYPERSWITCH_ADMIN_KEY"), Merchant: env("HYPERSWITCH_MERCHANT", "difme_marketplace"), HTTP: c},
+		PSP:      psp(c),
 		Verifier: &webbotauth.Verifier{Keys: dir.Key}, RequireAgentSignature: os.Getenv("SHOP_REQUIRE_AGENT_SIGNATURE") != "false", MPPKey: mppKey(c),
 		AgentPayURL: agentPay(), HTTP: c, ThreeDS: threeDS(c), Items: items, Offers: offers, Coupons: coupons})
 	srv := &http.Server{Addr: env("HTTP_LISTEN", ":8080"), Handler: s.Handler(), ReadHeaderTimeout: 5 * time.Second}

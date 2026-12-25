@@ -3503,8 +3503,13 @@ parallel quotes and placements, exact fee return, payouts by six sweeps at once,
 that sums to zero. Deployed by the profile `openfinance` (ADR-040, deployment); not yet run against a live Hyperswitch or
 on a cluster, and `ci/openfinance-check.py` pays from the account only: a card credential needs a cardholder's passkey.
 
-**Open.** Payments under the platform's own key (the demo shop, card checkout) still carry no merchant name, so there the
-network checks a credential's amount and use but not its merchant. Assistants register through an operator; client
+**Every seller has its own name at the network** (2026-12-25). The demo shop has its own merchant account (`difme_shop`)
+and, like the marketplace's card checkout, holds only its own acquirer key: its name, bound to the acquirer's key. No
+payment goes out under the platform's unnamed key, except the cluster checks' own probes. Local tests only, not yet run on a cluster.
+
+**Open.** The network compares the name only for a credential that carries no merchant id. The shop's and the
+marketplace's credentials carry the platform's id (`HYPERSWITCH`), which is the same for both, so between those two the name
+is recorded with each payment but does not yet stop a credential of one at the other. Assistants register through an operator; client
 metadata documents are not taken, because the gateway would have to fetch an address that a stranger names. An assistant on the
 customer's computer may listen on 127.0.0.1, `[::1]` or localhost, on any port (RFC 8252), but the bank app must be on that same computer: an approval on
 the phone can't return to it.

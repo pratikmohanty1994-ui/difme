@@ -81,11 +81,16 @@ unset NTS_PRIV
 # acquirer/hyperswitch (Hyperswitch is the acquirer's PSP, ADR-031) so both sides always hold the same values (also when that Secret already existed)
 hs() { kubectl -n acquirer get secret hyperswitch -o jsonpath="{.data.$1}" | base64 -d; }
 secret card-network  nts api-key="$(hs nts-api-key)" public-key="$(hs nts-public-key)"
-# the shop (a merchant, its own namespace): the key it creates its merchant account and API key with at Hyperswitch
-secret merchant      shop hyperswitch-admin-key="$(hs admin-api-key)"
+# A seller's own key at the acquirer: its name, bound to the acquirer's key without revealing it (acquirer.SubMerchantKey,
+# ADR-043). The card network sees each payment under that name.
+seller_key() { hs acquirer-api-key | python3 -c 'import base64, hashlib, hmac, sys
+name, key = sys.argv[1].encode(), sys.stdin.buffer.read()
+print(base64.urlsafe_b64encode(name).decode().rstrip("=") + "." + hmac.new(key, b"sub-merchant:" + name, hashlib.sha256).hexdigest())' "$1"; }
+# the shop (a merchant, its own namespace): the key it creates its merchant account and API key with at Hyperswitch, and its own at the acquirer
+secret merchant      shop hyperswitch-admin-key="$(hs admin-api-key)" seller-key="$(seller_key 'DIFME shop')"
 # the issuer bank's rails-worker (card checkout through the acquirer's PSP): the admin key it creates merchants with and
-# the acquirer key its connector setup uses
-secret rails         rails-worker-psp admin-api-key="$(hs admin-api-key)" acquirer-api-key="$(hs acquirer-api-key)"
+# the marketplace's own key at the acquirer, which its connector setup uses
+secret rails         rails-worker-psp admin-api-key="$(hs admin-api-key)" acquirer-api-key="$(seller_key 'DIFME marketplace')"
 # the commerce engine (ADR-043): it opens each seller's merchant account at the acquirer's PSP and its connector
 secret commerce      commerce-engine hyperswitch-admin-key="$(hs admin-api-key)" acquirer-api-key="$(hs acquirer-api-key)"
 # the acquirer's ISO adapter (its own namespace): the API key Hyperswitch's connector calls it with

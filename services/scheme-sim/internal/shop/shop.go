@@ -751,6 +751,7 @@ type Credential struct {
 // Hyperswitch charges for the shop under merchant account Merchant (its own API key, made once with the admin key).
 type Hyperswitch struct {
 	URL, AdminKey, Merchant string
+	Open                    func() error // makes the shop's own account, or finds it; nil: Merchant is there already
 	HTTP                    *http.Client
 	mu                      sync.Mutex
 	key                     string
@@ -778,6 +779,11 @@ func (h *Hyperswitch) apiKey() (string, error) {
 	defer h.mu.Unlock()
 	if h.key != "" {
 		return h.key, nil
+	}
+	if h.Open != nil {
+		if err := h.Open(); err != nil {
+			return "", err
+		}
 	}
 	code, out, err := h.call("POST", "/api_keys/"+h.Merchant, map[string]any{"name": "difme-shop", "expiration": "never"}, map[string]string{"Authorization": "admin-api-key=" + h.AdminKey})
 	if err != nil {
