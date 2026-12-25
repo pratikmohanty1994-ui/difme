@@ -6,6 +6,8 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"html/template"
 	"io"
 	"log/slog"
@@ -147,30 +149,42 @@ document.getElementById('approve').onclick=async()=>{try{
 }catch(e){st.textContent='Not created: '+e.message;st.dataset.done='error'}};
 </script></body></html>`))
 
-// NtfyOOB is the out-of-band challenge as a real push (ADR-027): the ACS publishes to the cardholder's topic on a
-// self-hosted ntfy server (difme-card-<BIN><last4>); the cardholder's app (ntfy / UnifiedPush, or the DIFME app)
-// shows it and answers POST /3ds/oob/{acsTransID}. The message carries the merchant, amount and acsTransID, never the
-// card number.
+// NtfyOOB is the out-of-band challenge as a real push (ADR-027): the ACS publishes to the card's topic (the
+// issuer's random name for it, Card.PushTopic) on a self-hosted ntfy server; the cardholder's app (ntfy / UnifiedPush,
+// or the DIFME app) shows it and answers POST /3ds/oob/{acsTransID}. The message carries the merchant, amount and acsTransID, never the
+// card number, and the log never the topic.
 type NtfyOOB struct {
 	URL  string
 	HTTP *http.Client
 }
 
-// OOBTopic is the card's push topic.
-func OOBTopic(pan string) string { return "difme-card-" + pan[:6] + pan[len(pan)-4:] }
-
-func (n NtfyOOB) Notify(ctx context.Context, pan, acsTransID, merchant string, amountMinor int64, currency string) error {
+func (n NtfyOOB) Notify(ctx context.Context, card Card, pan, acsTransID, merchant string, amountMinor int64, currency string) error {
+	if card.PushTopic == "" {
+		slog.Error("3ds: out-of-band push: the issuer gave no topic for the card", "acsTransID", acsTransID)
+		return errors.New("no push topic")
+	}
 	msg, _ := json.Marshal(map[string]any{"acsTransID": acsTransID, "merchant": merchant, "amountMinor": amountMinor, "currency": currency,
 		"card": "•••• " + last4(pan)})
-	req, _ := http.NewRequestWithContext(ctx, "POST", strings.TrimSuffix(n.URL, "/")+"/"+OOBTopic(pan), bytes.NewReader(msg))
+	req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimSuffix(n.URL, "/")+"/"+url.PathEscape(card.PushTopic), bytes.NewReader(msg))
+	if err != nil {
+		return errors.New("push server address")
+	}
 	req.Header.Set("Title", "Confirm your purchase at "+merchant)
 	req.Header.Set("Tags", "lock")
 	req.Header.Set("Priority", "high")
 	r, err := n.HTTP.Do(req)
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		err = ue.Err // without the URL: the topic is in it
+	}
 	if err != nil {
+		slog.Error("3ds: out-of-band push", "acsTransID", acsTransID, "err", err)
 		return err
 	}
 	r.Body.Close()
-	slog.Info("3ds: out-of-band push", "topic", OOBTopic(pan), "acsTransID", acsTransID, "status", r.StatusCode)
+	slog.Info("3ds: out-of-band push", "acsTransID", acsTransID, "status", r.StatusCode)
+	if r.StatusCode/100 != 2 {
+		return fmt.Errorf("push: HTTP %d", r.StatusCode)
+	}
 	return nil
 }

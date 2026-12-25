@@ -135,7 +135,7 @@ func main() {
 		log.Printf("passcodes by email / email-to-SMS through %s", addr)
 	}
 	var oob acs.OOBNotifier = acs.LogOOB{}
-	if n := os.Getenv("NTFY_URL"); n != "" { // out-of-band challenges as a real push (ntfy topic difme-card-<BIN><last4>)
+	if n := os.Getenv("NTFY_URL"); n != "" { // out-of-band challenges as a real push (ntfy, the card's topic from card-issuer)
 		oob = acs.NtfyOOB{URL: n, HTTP: &http.Client{Timeout: 5 * time.Second}}
 		log.Printf("out-of-band challenges pushed through ntfy (%s)", n)
 	}

@@ -66,11 +66,25 @@ func Handler(i *Issuer) http.Handler {
 		var c Card
 		var err error
 		if len(id) >= 12 && isDigits(id) { // the ACS looks cards up by PAN
-			c, err = i.CardByPAN(r.Context(), id)
+			if c, err = i.CardByPAN(r.Context(), id); err == nil {
+				var topic string
+				topic, err = i.PushTopic(r.Context(), c.ID)
+				reply(w, 200, struct {
+					Card
+					PushTopic string `json:"pushTopic"`
+				}{c, topic}, err)
+				return
+			}
 		} else {
 			c, err = i.Card(r.Context(), id)
 		}
 		reply(w, 200, c, err)
+	})
+	// for the cardholder's app: where to listen
+	mux.HandleFunc("GET /v1/cards/{id}/push-topic", func(w http.ResponseWriter, r *http.Request) {
+		topic, err := i.PushTopic(r.Context(), r.PathValue("id"))
+		w.Header().Set("cache-control", "no-store")
+		reply(w, 200, map[string]string{"topic": topic}, err)
 	})
 	mux.HandleFunc("POST /v1/cards/{id}/renew", func(w http.ResponseWriter, r *http.Request) {
 		var q RenewRequest

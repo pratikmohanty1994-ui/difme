@@ -115,6 +115,9 @@ func (i *Issuer) Renew(ctx context.Context, id string, r RenewRequest) (Renewed,
 		}
 		return Renewed{Issued: Issued{Card: c, PANFull: c.PAN, CVV2: cvv2}, SamePAN: true}, nil
 	}
+	if c.PushTopic == "" {
+		c.PushTopic = newTopic()
+	}
 	pan := i.drawPAN(ctx, c.Network)
 	cvv2, err := i.hsm.CVV2(ctx, pan, expiry)
 	if err != nil {
@@ -122,7 +125,7 @@ func (i *Issuer) Renew(ctx context.Context, id string, r RenewRequest) (Renewed,
 	}
 	n := Card{ID: "card-" + randomDigits(12), PAN: pan, MaskedPAN: Mask(pan), Expiry: expiry, Product: c.Product, Account: c.Account,
 		LimitMinor: c.LimitMinor, Status: "ACTIVE", Holder: c.Holder, Channels: c.Channels, Email: c.Email, Mobile: c.Mobile, CreatedAt: i.now(), Replaces: c.ID,
-		Network: c.Network, BureauDue: plastic(c.Network), TokensDue: i.mover(c.Network) != nil, NoticeDue: i.noticeDue(c),
+		Network: c.Network, BureauDue: plastic(c.Network), TokensDue: i.mover(c.Network) != nil, NoticeDue: i.noticeDue(c), PushTopic: c.PushTopic,
 		// the cardholder's limits, and what is already spent of them today, go on with the new card
 		Agent: c.Agent, AgentDay: c.AgentDay, AgentDayMinor: c.AgentDayMinor, Controls: c.Controls, Day: c.Day, DayMinor: c.DayMinor}
 	if err := i.store.PutCard(ctx, n); err != nil {

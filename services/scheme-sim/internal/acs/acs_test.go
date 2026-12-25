@@ -55,7 +55,7 @@ func (o *otpBox) Send(_ context.Context, _ string, _ acs.Card, channel, otp stri
 
 type oobBox struct{ pushed []string }
 
-func (o *oobBox) Notify(_ context.Context, _, acsTransID, _ string, _ int64, _ string) error {
+func (o *oobBox) Notify(_ context.Context, _ acs.Card, _, acsTransID, _ string, _ int64, _ string) error {
 	o.pushed = append(o.pushed, acsTransID)
 	return nil
 }

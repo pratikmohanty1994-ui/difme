@@ -39,6 +39,8 @@ type Card struct {
 	Channels []string // enrolled authentication channels: sms, email, app
 	Email    string   // passcode destination for channel email
 	Mobile   string   // passcode destination for channel sms (E.164)
+	// PushTopic is where the cardholder's app listens, from the issuer: whoever knows it can listen too, so it is never logged
+	PushTopic string
 }
 
 // Cards is card management (CMS).
@@ -54,7 +56,7 @@ type OTPSender interface {
 // OOBNotifier asks the cardholder's DIFME app to approve the authentication (push; the app answers through
 // ACS.OOBResult after biometric/device authentication).
 type OOBNotifier interface {
-	Notify(ctx context.Context, pan, acsTransID, merchant string, amountMinor int64, currency string) error
+	Notify(ctx context.Context, card Card, pan, acsTransID, merchant string, amountMinor int64, currency string) error
 }
 
 // Results sends the RReq to the directory server.
@@ -517,7 +519,7 @@ func (a *ACS) Authenticate(ctx context.Context, q AReq) (ARes, error) {
 			maxMin = 10
 		}
 		ch.Step, ch.Expires = "decoupled", a.cfg.Now().Add(time.Duration(maxMin)*time.Minute)
-		if err := a.oob.Notify(ctx, q.AcctNumber, ch.ACSTransID, q.MerchantName, amount, currencyAlpha(q.PurchaseCurrency)); err != nil {
+		if err := a.oob.Notify(ctx, c, q.AcctNumber, ch.ACSTransID, q.MerchantName, amount, currencyAlpha(q.PurchaseCurrency)); err != nil {
 			return no("U", ReasonSecurity)
 		}
 		res.TransStatus, res.ACSDecConInd, res.AuthenticationType = "D", "Y", AuthDecoupled
@@ -541,7 +543,7 @@ func (a *ACS) Authenticate(ctx context.Context, q AReq) (ARes, error) {
 		}
 	case hasApp:
 		ch.Step = "oob"
-		if err := a.oob.Notify(ctx, q.AcctNumber, ch.ACSTransID, q.MerchantName, amount, currencyAlpha(q.PurchaseCurrency)); err != nil {
+		if err := a.oob.Notify(ctx, c, q.AcctNumber, ch.ACSTransID, q.MerchantName, amount, currencyAlpha(q.PurchaseCurrency)); err != nil {
 			return no("U", ReasonSecurity)
 		}
 		res.TransStatus, res.AuthenticationType = "C", AuthOOB

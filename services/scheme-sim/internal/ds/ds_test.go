@@ -49,7 +49,7 @@ func (o *otpBox) Send(_ context.Context, _ string, _ acs.Card, _, otp string) er
 
 type noOOB struct{}
 
-func (noOOB) Notify(context.Context, string, string, string, int64, string) error { return nil }
+func (noOOB) Notify(context.Context, acs.Card, string, string, string, int64, string) error { return nil }
 
 // threeDSServer receives RReqs (its threeDSServerURL) and answers RRes.
 type threeDSServer struct {

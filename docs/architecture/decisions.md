@@ -727,6 +727,15 @@ security module) stands in for the bureau. **No card is made or sent**; the file
 - The security module's RSA key export now gives out transport keys only. It would also have wrapped the issuer's CVK for a
   caller allowed to fetch the bureau key.
 
+**Push topics (changed 2026-12-25):** a card's push topic was `difme-card-` with the BIN and last four digits, which are on
+every receipt, and the push server lets anyone who knows a topic listen: a stranger could read what the cardholder buys, and
+where. The topic is now a random name (130 bits) that card-issuer draws with the card and stores with it. It is no key, so
+nothing new is kept in a Secret, and no derivation has to be shared. The ACS gets it with the card it looks up by number; the
+cardholder's app gets it from `GET /v1/cards/{id}/push-topic`, which the back-office route and the mesh keep from operators; no
+log names it. Older cards get theirs at first use. A replacement keeps the topic, so the app goes on listening where it does.
+When the push can't be delivered the ACS now says so (ARes U) instead of waiting for an answer nobody was asked for. *Not
+done:* accounts and access rules on the push server; no DIFME app listens to card topics yet, only the checks do.
+
 ## ADR-025 — Lending: Fineract as LMS, loan origination on DIFME's process stack (owner 2026-11-22)
 **Survey (2026-11-22; licence files, size, activity and code checked, not READMEs):**
 
@@ -1167,7 +1176,7 @@ through the DS, the RReq, the challenge framed on the merchant's checkout page w
 merchant-initiated SPC with AReq #2, and fallback to the ACS's own challenge when the browser has no SPC); the **directory
 server** deployed (card range 437551 → ACS, RReqs relayed); card passkeys on the cluster (relying party difme.local) with
 an **issuer enrolment link and page** (`POST /3ds/fido/enrolment-links`, the cardholder creates the passkey in their
-browser); **out-of-band push** through a self-hosted ntfy server (topic difme-card-<BIN><last4>; the app answers
+browser); **out-of-band push** through a self-hosted ntfy server (the card's topic, random since 2026-12-25, ADR-024; the app answers
 `POST /3ds/oob/{acsTransID}`). Verified locally in real Chromium (CDP virtual authenticator): enrolment, the ACS's
 passkey challenge (Y, CAVV, method 13), merchant SPC → fallback → passkey (Y), out-of-band push → approve → Y.
 Chromium on Linux has no SPC payment method (Windows, macOS, Android, ChromeOS only): there the ACS page and the

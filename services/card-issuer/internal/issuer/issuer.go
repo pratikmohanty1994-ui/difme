@@ -87,6 +87,8 @@ type Card struct {
 	// ChipPINBlock: the cardholder's current PIN under the issuer ZPK, kept until a PIN CHANGE script has set it as
 	// the chip's offline PIN (opaque here: only the security module can read it).
 	ChipPINBlock string `json:"-"`
+	// PushTopic: the cardholder's app listens here (topic.go). Not in answers about the card: whoever has it can listen too.
+	PushTopic string `json:"-"`
 }
 
 // Auth is an open or finished authorisation.
@@ -240,7 +242,7 @@ func (i *Issuer) Issue(ctx context.Context, r IssueRequest) (Issued, error) {
 	}
 	c := Card{ID: "card-" + randomDigits(12), PAN: pan, MaskedPAN: Mask(pan), Expiry: expiry, Product: r.Product, Account: r.Account,
 		LimitMinor: r.LimitMinor, Status: "ACTIVE", Holder: r.Holder, Channels: r.Channels, Email: r.Email, Mobile: r.Mobile, CreatedAt: i.now(),
-		Network: r.Network, BureauDue: plastic(r.Network)}
+		Network: r.Network, BureauDue: plastic(r.Network), PushTopic: newTopic()}
 	if err := i.store.PutCard(ctx, c); err != nil {
 		return Issued{}, err
 	}
