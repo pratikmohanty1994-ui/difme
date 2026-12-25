@@ -13,7 +13,7 @@ import java.util.function.BiConsumer;
 /**
  * YugabyteDB YSQL (PostgreSQL wire). Static data: one streamed scan from follower replicas. Live data: every query
  * takes a whole batch of keys via {@code = ANY(?)} on a read-only session, also from follower replicas; nothing is
- * queried per record.
+ * queried per record. What the replicas return may be 30 s old: {@link BulkRunner#waitMs} keeps that from being older than the file.
  */
 public class JdbcReferenceStore implements ReferenceStore {
     private final String url, user, password;

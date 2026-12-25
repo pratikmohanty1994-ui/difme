@@ -111,6 +111,20 @@ public final class BulkRunner {
         }
     }
 
+    /**
+     * The lookups may read a state up to {@code yb_follower_read_staleness_ms} old. Validation starts once that state is no
+     * older than the upload: an account opened before it is known, a reference paid before it is refused. The database's own
+     * clock on both sides, and a second for the clocks of its nodes. PostgreSQL has no such setting and no wait.
+     */
+    static long waitMs(Connection db, UUID file) throws SQLException {
+        try (PreparedStatement s = db.prepareStatement("""
+                SELECT ceil(g.setting::numeric + 1000 - extract(epoch FROM now() - f.uploaded_at) * 1000)::bigint
+                FROM pg_settings g, bulk_ref.file f WHERE g.name = 'yb_follower_read_staleness_ms' AND f.file_id = ?""")) {
+            s.setObject(1, file);
+            try (ResultSet r = s.executeQuery()) { return r.next() ? Math.max(0, r.getLong(1)) : 0; }
+        }
+    }
+
     private void validate(Claim c) throws Exception {
         Path dir = Files.createDirectories(work.resolve(c.id().toString()));
         Path input = dir.resolve("input");
@@ -122,6 +136,12 @@ public final class BulkRunner {
             try (InputStream in = Files.newInputStream(input)) { ExcelToCsv.convert(in, csv, 0); }
             input = csv;
             format = "csv";
+        }
+        long wait;
+        try (Connection db = connect()) { wait = waitMs(db, c.id()); }
+        if (wait > 0) {
+            System.out.printf("file %s: %d ms until the lookups see its upload%n", c.id(), wait);
+            Thread.sleep(wait);
         }
         Path out = dir.resolve("out-" + c.attempts());
         int parallelism = Integer.parseInt(env("PARALLELISM", "2"));

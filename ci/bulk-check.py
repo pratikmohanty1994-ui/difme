@@ -36,10 +36,12 @@ def sql(statement):
     return r.stdout.strip()
 
 
-def until(who, fid, wanted, seconds):
-    end = time.time() + seconds
+def until(person, fid, wanted, seconds):
+    """Signs in for itself, and again when the token's five minutes are over."""
+    end, token = time.time() + seconds, person.console_token()
     while time.time() < end:
-        s, _, t = curl(f"{API}/{fid}", token=who)
+        s, _, t = curl(f"{API}/{fid}", token=token)
+        if s == 401: token = person.console_token()
         f = json.loads(t) if s == 200 else {"status": s, "error": t}
         if f["status"] in wanted: return f
         time.sleep(4)
@@ -81,19 +83,20 @@ try:
         fid = json.loads(t)["fileId"]
         s, _, t = curl(upload, token=first, file=path)
         check("the same file once", s == 409, f"{s} {t}")
-        f = until(first, fid, ("VALIDATED", "FAILED"), 300)
-        check("checked by a runner pod", f["status"] == "VALIDATED" and (f["valid"], f["rejected"]) == (300, 3) and json.loads(f["totals"]) == {"INR": total}, f)
+        f = until(people[0], fid, ("VALIDATED", "FAILED"), 300)
+        checked = check("checked by a runner pod", f["status"] == "VALIDATED" and (f["valid"], f["rejected"]) == (300, 3) and json.loads(f["totals"]) == {"INR": total}, f)
         s, _, t = curl(f"{API}/{fid}/errors", token=first)
+        if not checked: print(t[:1000])
         check("the rejected records, as text", s == 200 and "duplicate external_ref" in t and "'=1+" in t, t)
         check("nothing paid before release", sql(f"SELECT count(*) FROM bulk_ref.processed_ref WHERE file_id = '{fid}'") == "0")
         s, _, t = curl(f"{API}/{fid}/decision", token=first, body={"decision": "RELEASE"})
         check("not released by who uploaded it", s == 403, f"{s} {t}")
         s, _, t = curl(f"{API}/{fid}/decision", token=second, body={"decision": "RELEASE"})
-        check("released by a second person", s == 200, f"{s} {t}")
-        f = until(first, fid, ("DONE", "FAILED"), 420)
-        check("every record accepted for payment", f["status"] == "DONE" and (f["accepted"], f["refused"]) == (300, 0), f)
-        paid = sql(f"SELECT count(*), count(DISTINCT p.payment_id), sum(p.amount_minor) FROM bulk_ref.processed_ref r JOIN core.payment p USING (payment_id) WHERE r.file_id = '{fid}'")
-        check("each one payment, of the right amount", paid == f"300|300|{total}", paid)
+        if check("released by a second person", s == 200, f"{s} {t}"):
+            f = until(people[0], fid, ("DONE", "FAILED"), 420)
+            check("every record accepted for payment", f["status"] == "DONE" and (f["accepted"], f["refused"]) == (300, 0), f)
+            paid = sql(f"SELECT count(*), count(DISTINCT p.payment_id), sum(p.amount_minor) FROM bulk_ref.processed_ref r JOIN core.payment p USING (payment_id) WHERE r.file_id = '{fid}'")
+            check("each one payment, of the right amount", paid == f"300|300|{total}", paid)
 finally:
     for p in people: p.delete()
 sys.exit(failed)

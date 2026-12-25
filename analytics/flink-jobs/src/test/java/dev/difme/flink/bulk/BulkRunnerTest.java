@@ -157,6 +157,18 @@ class BulkRunnerTest {
     }
 
     @Test
+    void onlyALaggingDatabaseIsWaitedFor() throws Exception {
+        UUID id = upload(HEADER, "csv", "5");
+        boolean lagging = one("SELECT 1 FROM pg_settings WHERE name = 'yb_follower_read_staleness_ms'") != null;
+        try (Connection c = DriverManager.getConnection(DB)) {
+            long now = BulkRunner.waitMs(c, id);
+            assertTrue(lagging ? now > 25_000 && now <= 31_000 : now == 0, now + " ms");
+            sql("UPDATE bulk_ref.file SET uploaded_at = now() - interval '2 minutes' WHERE file_id = '" + id + "'");
+            assertEquals(0, BulkRunner.waitMs(c, id));
+        }
+    }
+
+    @Test
     void aFileWithoutRecordsFails() throws Exception {
         UUID id = upload(HEADER, "csv", "4");
         assertFalse(run());

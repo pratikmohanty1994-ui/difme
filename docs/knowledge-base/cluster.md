@@ -278,3 +278,9 @@
 - **Fix:** `@RegisterForReflection` on `PaymentEvent` (also for `replay-engine`), and an error line for every event set aside.
 - **Checked:** old and fixed native binaries on the same six events, through PostgreSQL, Debezium in Kafka Connect and Kafka: 0 stored and 6 set aside before; stored and none set aside after.
 - **Rule:** a native service that calls `readValue` or `writeValueAsString` on a type no REST endpoint uses must register that type.
+
+### A bulk file checked within half a minute of its accounts was rejected whole (cluster run 24, 2026-12-25)
+- **Symptom:** `ci/bulk-check.py`: `valid: 0, rejected: 303`; the same check had passed on earlier, slower runs.
+- **Cause:** the bulk runner's lookups are follower reads, up to 30 s old (`yb_follower_read_staleness_ms`). The accounts were opened about 28 s before the check ended, so the runner did not see them. A reference paid in that window would have been missed the same way.
+- **Fix:** `BulkRunner` starts the check once what it can read is no older than the upload (at most 31 s after it, by the database's clock). PostgreSQL has no such setting and no wait.
+- **Checked:** `BulkRunnerTest` on YugabyteDB 2.25.1: 0 of 450 records valid before, all 450 after. The check signs in again when its token ends, and prints why records were rejected.
