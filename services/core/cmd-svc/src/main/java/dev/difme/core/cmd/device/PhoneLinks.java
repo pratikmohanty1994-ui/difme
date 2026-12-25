@@ -51,21 +51,22 @@ public class PhoneLinks {
 
     private record Phone(String id, byte[] key, Instant revoked) {}
 
-    private record Link(UUID id, String device, byte[] key, String topic, Instant asked) {}
+    private record Link(UUID id, String device, byte[] key, String topic, Instant asked, String held) {}
 
     /**
      * Links the phone or asks for it. The same phone asks the same again until it is linked, so this is also how it
      * hears of the answer.
      *
      * @param topic the push topic the phone listens to, null when it has none
+     * @param held where the phone proved that its key is ({@link KeyProof}), null when it did not
      */
-    public Asked ask(UUID account, String device, byte[] key, String topic) {
+    public Asked ask(UUID account, String device, byte[] key, String topic, String held) {
         return tx(c -> {
             Instant now = now(c);
             List<Phone> phones = phones(c, account);
             Phone same = phones.stream().filter(p -> p.revoked() == null && p.id().equals(device) && Arrays.equals(p.key(), key)).findFirst().orElse(null);
             if (same != null) {
-                update(c, "UPDATE core.payment_device SET push_topic = ? WHERE account_id = ? AND device_id = ?", topic, account, device);
+                update(c, "UPDATE core.payment_device SET push_topic = ?, key_held = coalesce(?, key_held) WHERE account_id = ? AND device_id = ?", topic, held, account, device);
                 return new Asked(true, null, null, null);
             }
             Link link = waiting(c, account, now).stream().filter(l -> l.device().equals(device) && Arrays.equals(l.key(), key)).findFirst().orElse(null);
@@ -73,15 +74,15 @@ public class PhoneLinks {
             Instant last = phones.stream().map(Phone::revoked).filter(java.util.Objects::nonNull).max(Instant::compareTo).orElse(null);
             Instant free = active ? null : last == null ? now : last.plus(afterRemoval);
             if (free != null && !free.isAfter(now)) {
-                link(c, account, device, key, topic);
+                link(c, account, device, key, topic, held);
                 if (link != null) update(c, "UPDATE core.phone_link SET state = 'LINKED' WHERE id = ?", link.id());
                 return new Asked(true, null, null, null);
             }
             if (link == null) {
                 if (!query(c, "SELECT 1 FROM core.phone_link WHERE account_id = ? AND asked_at > now() - interval '1 day'", r -> 1, account).stream().skip(A_DAY - 1L).toList().isEmpty())
                     throw new Refused("too many phones asked today; try again tomorrow or call the bank");
-                link = new Link(newId(now), device, key, topic, now);
-                update(c, "INSERT INTO core.phone_link (id, account_id, device_id, public_key, push_topic) VALUES (?, ?, ?, ?, ?)", link.id(), account, device, key, topic);
+                link = new Link(newId(now), device, key, topic, now, held);
+                update(c, "INSERT INTO core.phone_link (id, account_id, device_id, public_key, push_topic, key_held) VALUES (?, ?, ?, ?, ?, ?)", link.id(), account, device, key, topic, held);
                 notice(c, account, now.minus(afterRemoval), "Another phone wants to pay from your account",
                         "Open the bank app to approve or decline it. If you didn't ask for this, decline and call the bank.");
             }
@@ -105,7 +106,7 @@ public class PhoneLinks {
             if (l == null) return Answer.GONE;
             if (!SignedIntent.verify(p.key(), account, by, request, l.device(), l.key(), approve, signature)) return Answer.NOT_YOURS;
             update(c, "UPDATE core.phone_link SET state = ?, decided_by = ? WHERE id = ?", approve ? "LINKED" : "DECLINED", by, request);
-            if (approve) link(c, account, l.device(), l.key(), l.topic());
+            if (approve) link(c, account, l.device(), l.key(), l.topic(), l.held());
             return Answer.DONE;
         });
     }
@@ -119,11 +120,11 @@ public class PhoneLinks {
         });
     }
 
-    private static void link(Connection c, UUID account, String device, byte[] key, String topic) throws SQLException {
+    private static void link(Connection c, UUID account, String device, byte[] key, String topic, String held) throws SQLException {
         // the others hear of it; this phone knows
         notice(c, account, null, "A phone was linked to your account", "It can pay from your account now. If that wasn't you, remove it in the bank app and call the bank.");
-        update(c, "INSERT INTO core.payment_device (account_id, device_id, public_key, push_topic) VALUES (?, ?, ?, ?) ON CONFLICT (account_id, device_id) "
-                + "DO UPDATE SET public_key = excluded.public_key, push_topic = excluded.push_topic, registered_at = now(), revoked_at = NULL", account, device, key, topic);
+        update(c, "INSERT INTO core.payment_device (account_id, device_id, public_key, push_topic, key_held) VALUES (?, ?, ?, ?, ?) ON CONFLICT (account_id, device_id) "
+                + "DO UPDATE SET public_key = excluded.public_key, push_topic = excluded.push_topic, key_held = excluded.key_held, registered_at = now(), revoked_at = NULL", account, device, key, topic, held);
     }
 
     /** Tells the account's phones; those removed after {@code since} as well, unless it is null. */
@@ -146,8 +147,8 @@ public class PhoneLinks {
     }
 
     private List<Link> waiting(Connection c, UUID account, Instant now) throws SQLException {
-        return query(c, "SELECT id, device_id, public_key, push_topic, asked_at FROM core.phone_link WHERE account_id = ? AND state = 'WAITING' ORDER BY asked_at",
-                r -> new Link(r.getObject(1, UUID.class), r.getString(2), r.getBytes(3), r.getString(4), r.getTimestamp(5).toInstant()), account)
+        return query(c, "SELECT id, device_id, public_key, push_topic, asked_at, key_held FROM core.phone_link WHERE account_id = ? AND state = 'WAITING' ORDER BY asked_at",
+                r -> new Link(r.getObject(1, UUID.class), r.getString(2), r.getBytes(3), r.getString(4), r.getTimestamp(5).toInstant(), r.getString(6)), account)
                 .stream().filter(l -> l.asked().plus(askFor).isAfter(now)).toList();
     }
 

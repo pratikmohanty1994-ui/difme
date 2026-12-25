@@ -57,13 +57,13 @@ public class PaymentDevices {
 
     private record Key(byte[] sec1, Instant registeredAt, Instant revokedAt) {}
 
-    public record Device(String device_id, String registered_at) {}
+    public record Device(String device_id, String registered_at, String key_held) {}
 
     public record Removed(String device_id, String registered_at, String removed_at) {}
 
     public List<Device> of(UUID account) {
-        return list("SELECT device_id, registered_at FROM core.payment_device WHERE account_id = ? AND revoked_at IS NULL ORDER BY registered_at",
-                r -> new Device(r.getString(1), r.getTimestamp(2).toInstant().toString()), account);
+        return list("SELECT device_id, registered_at, key_held FROM core.payment_device WHERE account_id = ? AND revoked_at IS NULL ORDER BY registered_at",
+                r -> new Device(r.getString(1), r.getTimestamp(2).toInstant().toString(), r.getString(3)), account);
     }
 
     /** The phones removed in the last 90 days: one that was linked, paid and was removed again must not go unseen. */

@@ -297,6 +297,23 @@ Kept on purpose:
 - **Remaining risks.** The time in a payment is the phone's own. Whoever can sign with a stolen phone after its removal can backdate a payment; the loss is limited to that phone's reserve and to the waiting time. A phone believes what the bank tells it about its balance. A wallet's document grows with its payments and one above about 12 MiB no longer syncs; nothing compacts it yet.
 - **Open.** The bank app shows a push while it is open (an app that is closed finds a waiting phone when it is opened). The push server is open to phones since 2026-12-25: at the edge a phone can only read, on `push.difme.local`, and only its own topic of 128 random bits; only the agent PSP, the ACS, card-issuer and `cmd-svc` can publish. That has not run on a cluster yet. The phone has no fraud model yet, so it sends no score. Devices are not registered with the attestation verifier when they are linked. Nothing syncs while the app is closed. No cluster check sends a payment from a phone through the hub.
 
+**A phone shows that its key is in its chip (built 2026-12-25):**
+
+- An Android chip that makes a key signs a statement about it, whose certificates end at a root of Google's (Android Key
+  Attestation, a public scheme). The app has the phone's key made that way and sends the certificates when the phone is linked.
+- `cmd-svc` (`KeyProof`) believes them when the statement is about the key that is being linked and this phone's name; the key
+  was made in the chip and only signs; the phone is locked and runs its maker's system; DIFME's app, signed by its own key,
+  asked for it; no other certificate in the chain makes such a statement (a chip key can sign a certificate its owner made
+  up); and none is on Google's list of leaked chips. Google's certificates for a chip live for weeks and a phone may be linked
+  much later, so they must have been valid when the key was made.
+- What was shown (`STRONGBOX`, `TEE`, or nothing) is kept with the phone and listed in `GET /bank/v1/wallet/devices`.
+- `PHONES_KEY_PROOF=record`, the default, links a phone without a proof too: emulators and iPhones have none. `require` links
+  only phones with one, and starts only when the app's package, its signer and the list of leaked chips are set. A bank in
+  production sets it. The list has to be reachable or mirrored; when it can't be read for 7 days no phone is linked.
+- Checked against chains of real phones that Google publishes for this, a locked and an unlocked one. *Not done:* the same for
+  iPhones (Apple's App Attest); a run on a real phone. A phone that was offline when the app first started may have a key
+  without a proof, and under `require` the app must then be installed anew.
+
 ## ADR-017 — Error-handling and resilience standard (owner-approved 2026-11-18)
 **Distributed transactions:** Temporal sagas only, no separate LRA coordinator. Temporal provides LRA semantics (start, complete, compensate) with durability.
 - Forward steps retry a bounded number of times with backoff.

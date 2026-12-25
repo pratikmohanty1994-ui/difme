@@ -22,7 +22,7 @@ class WalletDevicesTest {
     @Test
     void aCustomersPhoneIsRegisteredForTheirOwnAccount() {
         core.on("POST " + AT, 201, "{\"account_id\":\"x\"}");
-        var phone = new BankResource.NewDevice("phone-12345678", "04ab", null);
+        var phone = new BankResource.NewDevice("phone-12345678", "04ab", null, null);
         var r = bank.addDevice("cust-a", phone);
         assertEquals(201, r.getStatus());
         assertEquals("{\"account_id\":\"x\"}", r.getEntity());
@@ -31,7 +31,7 @@ class WalletDevicesTest {
         assertEquals(401, bank.addDevice(null, phone).getStatus());
         assertEquals(404, bank.addDevice("nobody", phone).getStatus());
         assertEquals(404, bank.addDevice("../cust-a", phone).getStatus());
-        assertEquals(400, bank.addDevice("cust-a", new BankResource.NewDevice("phone-12345678", null, null)).getStatus());
+        assertEquals(400, bank.addDevice("cust-a", new BankResource.NewDevice("phone-12345678", null, null, null)).getStatus());
         assertEquals(404, bank.removeDevice("cust-a", "../../cust-b/devices/x").getStatus());
         assertTrue(core.calls.isEmpty(), core.calls.toString());
     }
@@ -39,8 +39,8 @@ class WalletDevicesTest {
     @Test
     void aFurtherPhoneWaitsForAnAnswer() {
         core.on("POST " + AT, 202, "{\"code\":\"123456\"}");
-        assertEquals(202, bank.addDevice("cust-a", new BankResource.NewDevice("phone-12345678", "04ab", "difme-1")).getStatus());
-        assertTrue(core.calls.getFirst().endsWith("\"push_topic\":\"difme-1\"}"), core.calls.toString());
+        assertEquals(202, bank.addDevice("cust-a", new BankResource.NewDevice("phone-12345678", "04ab", "difme-1", java.util.List.of("3082", "3083"))).getStatus());
+        assertTrue(core.calls.getFirst().endsWith("\"push_topic\":\"difme-1\",\"key_proof\":[\"3082\",\"3083\"]}"), core.calls.toString());
         String id = "019b5f0c-7a10-7cc3-9f00-2a0d3f6b5e13", at = AT + "/requests/" + id;
         var yes = new BankResource.Said("phone-12345678", true, "ab");
         for (int[] s : new int[][] {{204, 204}, {403, 403}, {404, 404}, {500, 503}}) {
@@ -79,7 +79,7 @@ class WalletDevicesTest {
     void coresRefusalsAreTheCustomers() {
         for (int[] s : new int[][] {{400, 400}, {409, 409}, {500, 503}, {503, 503}}) {
             core.on("POST " + AT, s[0], "{}");
-            assertEquals(s[1], bank.addDevice("cust-a", new BankResource.NewDevice("phone-12345678", "04ab", null)).getStatus());
+            assertEquals(s[1], bank.addDevice("cust-a", new BankResource.NewDevice("phone-12345678", "04ab", null, null)).getStatus());
         }
         core.on("DELETE " + AT + "/phone-12345678", 204, "");
         assertEquals(204, bank.removeDevice("cust-a", "phone-12345678").getStatus());

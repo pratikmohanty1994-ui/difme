@@ -86,7 +86,7 @@ class PhoneLinksTest {
         }
     }
 
-    private Asked ask(Phone p) { return links.ask(ACCOUNT, p.id(), p.key(), p.topic()); }
+    private Asked ask(Phone p) { return links.ask(ACCOUNT, p.id(), p.key(), p.topic(), p.id().contains("second") ? "TEE" : null); }
 
     private static List<String> rows(String sql) {
         try (Connection c = DriverManager.getConnection(System.getenv("BULK_TEST_DB"))) {
@@ -130,6 +130,8 @@ class PhoneLinksTest {
         assertEquals(List.of(first.id(), second.id()), linked());
         assertEquals(List.of(first.topic() + " A phone was linked to your account"), told());
         assertTrue(ask(second).linked(), "how it hears of the yes");
+        assertEquals(List.of(first.id() + " unproven", second.id() + " TEE"),
+                rows("SELECT device_id || ' ' || coalesce(key_held, 'unproven') FROM core.payment_device ORDER BY device_id"), "what each showed about its key");
         assertEquals(Answer.GONE, links.answer(ACCOUNT, r, first.id(), false, first.says(r, second, false)));
         assertTrue(links.waiting(ACCOUNT).isEmpty());
 

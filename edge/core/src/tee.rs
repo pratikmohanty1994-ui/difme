@@ -64,6 +64,10 @@ pub trait Tee: Send + Sync {
     fn security_level(&self) -> SecurityLevel;
     /// SEC1 uncompressed P-256 public key: what the verifier registers per device.
     fn public_key_sec1(&self) -> Vec<u8>;
+    /// The chip's certificates about that key, the key's own first (DER). None: nothing shows where the key is.
+    fn key_proof(&self) -> Vec<Vec<u8>> {
+        Vec::new()
+    }
     /// ECDSA P-256 / SHA-256 signature, raw `r || s` (64 bytes), as COSE ES256 requires.
     fn sign(&self, message: &[u8]) -> Result<Vec<u8>, Error>;
     /// The holder key named `alias` (made inside the store on first use): its SEC1 uncompressed P-256 public key.

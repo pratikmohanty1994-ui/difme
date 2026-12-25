@@ -33,7 +33,7 @@ class PaymentDevicesTest {
             return "CREATE SCHEMA IF NOT EXISTS core; DROP TABLE IF EXISTS core.payment_device, core.offline_move, core.wallet_replica, core.payment, core.phone_link, core.push_notice; "
                     + "CREATE TABLE core.payment (payment_id uuid PRIMARY KEY, status varchar(20) NOT NULL); "
                     + Files.readString(Path.of("src/main/resources/db/migration/V7__payment_device.sql")) + Files.readString(Path.of("src/main/resources/db/migration/V8__offline_reserve.sql"))
-                    + Files.readString(Path.of("src/main/resources/db/migration/V10__phone_links.sql"));
+                    + Files.readString(Path.of("src/main/resources/db/migration/V10__phone_links.sql")) + Files.readString(Path.of("src/main/resources/db/migration/V11__key_proof.sql"));
         } catch (java.io.IOException e) {
             throw new IllegalStateException(e);
         }

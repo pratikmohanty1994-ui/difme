@@ -270,7 +270,7 @@ public class BankResource {
 
     // ---- the phones that may pay from the customer's wallet account (ADR-016) -------------------------------------------
 
-    public record NewDevice(String device_id, String public_key, String push_topic) {}
+    public record NewDevice(String device_id, String public_key, String push_topic, java.util.List<String> key_proof) {}
 
     public record Said(String by, Boolean approve, String signature) {}
 
@@ -279,6 +279,7 @@ public class BankResource {
         if (d == null || d.device_id() == null || d.public_key() == null) return error(400, "invalid_request", "device_id and public_key are required");
         var o = Delegation.JSON.createObjectNode().put("device_id", d.device_id()).put("public_key", d.public_key());
         if (d.push_topic() != null) o.put("push_topic", d.push_topic());
+        if (d.key_proof() != null) o.set("key_proof", Delegation.JSON.valueToTree(d.key_proof()));
         return core(account, "POST", "", o.toString(), null);
     }
 

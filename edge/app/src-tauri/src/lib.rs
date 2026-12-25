@@ -755,8 +755,15 @@ const DEVICES: &str = "/bank/v1/wallet/devices";
 async fn link_phone(app: tauri::AppHandle, gw: State<'_, Gateway>, session: State<'_, BankSession>, core: State<'_, Core>) -> Result<Linking, String> {
     let (base, client) = gw.0.as_ref().ok_or("no gateway configured (DIFME_GATEWAY)")?;
     let token = session.0.token(client, &idp_url()?, signin::BANK_CLIENT).await?;
-    let (device, key) = core.0.lock().await.registration().map_err(err)?;
+    let (device, key, proof) = {
+        let mut c = core.0.lock().await;
+        let (device, key) = c.registration().map_err(err)?;
+        (device, key, c.key_proof())
+    };
     let mut body = serde_json::json!({ "device_id": device, "public_key": key });
+    if !proof.is_empty() {
+        body["key_proof"] = proof.into();
+    }
     if app.state::<push::Push>().0.is_some() {
         body["push_topic"] = push::topic(&app.path().app_data_dir().map_err(err)?).map_err(err)?.into();
     }

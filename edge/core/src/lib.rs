@@ -379,6 +379,11 @@ impl EdgeCore {
         Ok((self.tee.device_id().to_string(), integrity::hex(&self.tee.public_key_sec1())))
     }
 
+    /// What the phone's chip says about that key, for the bank to check (certificates, hex); empty where it says nothing.
+    pub fn key_proof(&self) -> Vec<String> {
+        self.tee.key_proof().iter().map(|c| integrity::hex(c)).collect()
+    }
+
     /// This phone's signed answer to another one that asks to be linked to the same account: its name and the signature (hex).
     pub fn answer_phone(&self, request_id: &str, device: &str, public_key: &[u8], approve: bool) -> Result<(String, String), Error> {
         if !self.linked() {

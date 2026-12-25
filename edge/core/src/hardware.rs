@@ -14,10 +14,15 @@ use std::sync::Mutex;
 pub trait KeyChip: Send + Sync {
     /// Whether the key is there. An error says that the store did not answer, not that the key is gone.
     fn has(&self, name: &str) -> Result<bool, Error>;
-    /// Makes a P-256 signing key.
-    fn make_signing(&self, name: &str) -> Result<(), Error>;
+    /// Makes a P-256 signing key. With a `challenge` the chip states what it knows about the key ([`KeyChip::proof`]).
+    fn make_signing(&self, name: &str, challenge: Option<&[u8]>) -> Result<(), Error>;
     /// Makes the key that wraps the sealing key.
     fn make_wrapping(&self, name: &str) -> Result<(), Error>;
+    /// The certificates the chip gave the key when it made it for a `challenge`, the key's own first (DER). Empty where
+    /// there are none.
+    fn proof(&self, _name: &str) -> Result<Vec<Vec<u8>>, Error> {
+        Ok(Vec::new())
+    }
     /// SEC1 uncompressed.
     fn public(&self, name: &str) -> Result<Vec<u8>, Error>;
     /// ECDSA P-256 / SHA-256, DER.
@@ -63,7 +68,7 @@ impl HardwareTee {
     /// installation left in the store are never taken for ours.
     pub fn create(chip: Box<dyn KeyChip>, device_id: &str) -> Result<(Self, Vec<u8>), Error> {
         let prefix: String = random::<{ PREFIX / 2 }>()?.iter().map(|b| format!("{b:02x}")).collect();
-        chip.make_signing(&name(&prefix, "device"))?;
+        chip.make_signing(&name(&prefix, "device"), Some(&challenge(device_id)))?;
         chip.make_wrapping(&name(&prefix, "seal"))?;
         let wrapped = chip.wrap(&name(&prefix, "seal"), &random::<32>()?)?;
         let file = [MAGIC, prefix.as_bytes(), &wrapped].concat();
@@ -100,7 +105,7 @@ impl HardwareTee {
         let n = name(&self.prefix, &format!("holder.{alias}"));
         let _one = self.making.lock().unwrap_or_else(|e| e.into_inner()); // making a key twice would replace it
         if !self.chip.has(&n)? {
-            self.chip.make_signing(&n)?;
+            self.chip.make_signing(&n, None)?;
         }
         Ok(n)
     }
@@ -109,6 +114,12 @@ impl HardwareTee {
         let der = self.chip.sign(name, message)?;
         Ok(Signature::from_der(&der).map_err(|_| Error::Tee("the key store gave no ECDSA signature".into()))?.to_vec())
     }
+}
+
+/// What the chip puts into its statement about the phone's key, so that the statement is about this phone at the bank.
+fn challenge(device_id: &str) -> [u8; 32] {
+    use sha2::Digest as _;
+    sha2::Sha256::digest(format!("difme-phone-key/1\n{device_id}")).into()
 }
 
 fn name(prefix: &str, key: &str) -> String {
@@ -126,6 +137,10 @@ impl Tee for HardwareTee {
 
     fn public_key_sec1(&self) -> Vec<u8> {
         self.public.clone()
+    }
+
+    fn key_proof(&self) -> Vec<Vec<u8>> {
+        self.chip.proof(&name(&self.prefix, "device")).unwrap_or_default()
     }
 
     fn sign(&self, message: &[u8]) -> Result<Vec<u8>, Error> {
@@ -252,13 +267,17 @@ pub mod android {
         env.convert_byte_array(JByteArray::from(o))
     }
 
-    fn signing(env: &mut JNIEnv, name: &str, strongbox: bool) -> J<()> {
+    fn signing(env: &mut JNIEnv, name: &str, strongbox: bool, challenge: Option<&[u8]>) -> J<()> {
         let g = instance(env, "java/security/KeyPairGenerator", "EC", STORE)?;
         let b = builder(env, name, SIGN)?;
         let curve = env.new_string("secp256r1")?;
         let curve = env.new_object("java/security/spec/ECGenParameterSpec", "(Ljava/lang/String;)V", &[(&curve).into()])?;
         env.call_method(&b, "setAlgorithmParameterSpec", format!("({SPEC})L{BUILDER};"), &[(&curve).into()])?;
         set_one(env, &b, "setDigests", "SHA-256")?;
+        if let Some(c) = challenge {
+            let c = env.byte_array_from_slice(c)?;
+            env.call_method(&b, "setAttestationChallenge", format!("([B)L{BUILDER};"), &[(&c).into()])?;
+        }
         if strongbox {
             env.call_method(&b, "setIsStrongBoxBacked", format!("(Z)L{BUILDER};"), &[true.into()])?;
         }
@@ -277,12 +296,36 @@ pub mod android {
             })
         }
 
-        fn make_signing(&self, name: &str) -> Result<(), Error> {
-            // StrongBox from Android 9, where the phone has one; else the TEE
-            if self.java(sdk)? >= 28 && self.java(|env| signing(env, name, true)).is_ok() {
-                return Ok(());
+        fn make_signing(&self, name: &str, challenge: Option<&[u8]>) -> Result<(), Error> {
+            // StrongBox from Android 9, where the phone has one; else the TEE. A key without a proof only where the
+            // phone gives none at all: some need the network for it, and some old ones never could
+            let strongbox = self.java(sdk)? >= 28;
+            for challenge in challenge.map(Some).into_iter().chain([None]) {
+                if strongbox && self.java(|env| signing(env, name, true, challenge)).is_ok() || self.java(|env| signing(env, name, false, challenge)).is_ok() {
+                    return Ok(());
+                }
             }
-            self.java(|env| signing(env, name, false))
+            self.java(|env| signing(env, name, false, None))
+        }
+
+        fn proof(&self, name: &str) -> Result<Vec<Vec<u8>>, Error> {
+            self.java(|env| {
+                let ks = store(env)?;
+                let n = env.new_string(name)?;
+                let l = env.call_method(&ks, "getCertificateChain", "(Ljava/lang/String;)[Ljava/security/cert/Certificate;", &[(&n).into()])?.l()?;
+                if l.is_null() {
+                    return Ok(Vec::new());
+                }
+                let l = jni::objects::JObjectArray::from(l);
+                let mut out = Vec::new();
+                for i in 0..env.get_array_length(&l)? {
+                    let c = env.get_object_array_element(&l, i)?;
+                    let e = env.call_method(&c, "getEncoded", "()[B", &[])?.l()?;
+                    out.push(bytes(env, e)?);
+                }
+                // one certificate alone is the store's own label for the key and proves nothing
+                Ok(if out.len() > 1 { out } else { Vec::new() })
+            })
         }
 
         fn make_wrapping(&self, name: &str) -> Result<(), Error> {
@@ -428,7 +471,7 @@ mod ios {
             Ok(find(name)?.is_some())
         }
 
-        fn make_signing(&self, name: &str) -> Result<(), Error> {
+        fn make_signing(&self, name: &str, _challenge: Option<&[u8]>) -> Result<(), Error> {
             let access = SecAccessControl::create_with_protection(Some(ProtectionMode::AccessibleAfterFirstUnlockThisDeviceOnly), kSecAccessControlPrivateKeyUsage).map_err(failed)?;
             // SAFETY: these are constants of the Security framework
             let k = |r: CFStringRef| unsafe { CFString::wrap_under_get_rule(r) };
@@ -452,7 +495,7 @@ mod ios {
         }
 
         fn make_wrapping(&self, name: &str) -> Result<(), Error> {
-            self.make_signing(name) // the Enclave's P-256 keys agree on keys too, which is what wraps
+            self.make_signing(name, None) // the Enclave's P-256 keys agree on keys too, which is what wraps
         }
 
         fn public(&self, name: &str) -> Result<Vec<u8>, Error> {
@@ -490,6 +533,7 @@ pub(crate) mod tests {
     pub struct FakeChip {
         pub keys: Arc<Mutex<HashMap<String, SigningKey>>>,
         pub down: Arc<Mutex<bool>>,
+        proofs: Arc<Mutex<HashMap<String, Vec<u8>>>>,
     }
 
     impl FakeChip {
@@ -511,15 +555,18 @@ pub(crate) mod tests {
             }
             Ok(self.keys.lock().unwrap().contains_key(name))
         }
-        fn make_signing(&self, name: &str) -> Result<(), Error> {
+        fn make_signing(&self, name: &str, challenge: Option<&[u8]>) -> Result<(), Error> {
             if *self.down.lock().unwrap() {
                 return Err(Error::Tee("locked".into()));
             }
             assert!(self.keys.lock().unwrap().insert(name.into(), SigningKey::from_slice(&random::<32>()?).unwrap()).is_none(), "{name} replaced");
+            if let Some(c) = challenge {
+                self.proofs.lock().unwrap().insert(name.into(), c.to_vec());
+            }
             Ok(())
         }
         fn make_wrapping(&self, name: &str) -> Result<(), Error> {
-            self.make_signing(name)
+            self.make_signing(name, None)
         }
         fn public(&self, name: &str) -> Result<Vec<u8>, Error> {
             Ok(self.key(name)?.verifying_key().to_encoded_point(false).as_bytes().to_vec())
@@ -533,6 +580,9 @@ pub(crate) mod tests {
         }
         fn unwrap(&self, name: &str, wrapped: &[u8]) -> Result<Vec<u8>, Error> {
             self.aes(name)?.decrypt(&[0; 12].into(), wrapped).map_err(|_| Error::Tee("wrapped by another key".into()))
+        }
+        fn proof(&self, name: &str) -> Result<Vec<Vec<u8>>, Error> {
+            Ok(self.proofs.lock().unwrap().get(name).cloned().into_iter().collect())
         }
         fn level(&self, _: &str) -> Result<SecurityLevel, Error> {
             Ok(SecurityLevel::StrongBox)
@@ -549,6 +599,8 @@ pub(crate) mod tests {
         let chip = FakeChip::default();
         let (a, file) = HardwareTee::create(Box::new(chip.clone()), "d").unwrap();
         assert!(verifies(&a.public_key_sec1(), b"m", &a.sign(b"m").unwrap()));
+        // the chip speaks about the phone's own key alone, and names this phone: the bank works out the same (KeyProofTest)
+        assert_eq!(a.key_proof().iter().map(|c| crate::integrity::hex(c)).collect::<Vec<_>>(), ["7f00bc193f6576c75db55fb985f5d40444c9139e4b2c3355c80d7b375986f560"]);
         let holder = a.holder_key("human").unwrap();
         assert!(verifies(&holder, b"m", &a.holder_sign("human", b"m").unwrap()));
         assert_ne!(holder, a.public_key_sec1());
