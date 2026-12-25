@@ -116,6 +116,10 @@ ${mandate}</div></section>
 <div class="out"><h3>Outside it</h3><p>${agent} stops and asks.</p><ul><li>A phone at ₹32,000</li><li>A saving of only ₹40</li><li>A different address or card</li></ul><p class="then">Nothing happens until you say yes.</p></div>
 </div></section>
 
+<section class="wrap rule"><h2>Four ways to buy, side by side</h2>
+<p class="lead">${agent} checks the coupons and card offers it can read, then shows what each way costs. Pick one, or leave it to take the best one inside your budget.</p>
+<ul class="plain"><li><b>Use my card.</b> Your own card has the offer, so it pays.</li><li><b>Buying partner's card.</b> Someone who holds the right card buys it for you.</li><li><b>I have this card.</b> Add the card that has the offer and save more.</li><li><b>Watch the price.</b> Name your price. ${agent} buys when it gets there.</li></ul></section>
+
 <section class="band" id="savings"><div class="wrap split">
 <div><h2>See what you'd save</h2><p>Move the price and the card offer. You always keep at least half of the discount. The rest pays the partner who buys it and our fee.</p>
 <div class="field"><label for="price">Shop price</label><output id="price-out" for="price">₹10,000</output><input id="price" type="range" min="2000" max="100000" step="500" value="10000"></div>
@@ -132,6 +136,10 @@ ${mandate}</div></section>
 <div class="picker"><div class="chips" role="group" aria-label="Choose a job">${services.map((s, i) => `<button type="button" aria-pressed="${!i}" data-service="${i}">${t(s.name)}</button>`).join("")}</div>
 <div class="shown" aria-live="polite">${services.map(service).join("\n")}</div></div></section>
 
+<section class="wrap rule"><h2>Why an agent can't go past your limits</h2>
+<ul class="plain"><li><b>Your phone signs them.</b> If anyone changes even one rupee, the signature no longer matches and nothing is bought.</li><li><b>Your card's passkey approves them.</b> Only you can do that.</li><li><b>The card network checks twice.</b> It compares the purchase with what you approved, then checks the one-time credential again when the payment is made.</li><li><b>Agents have to be known.</b> Each is registered with its own key, much like KYC for people. One that isn't registered can't pay.</li><li><b>Your bank can still say no.</b> It is told that an agent is paying.</li></ul>
+<p class="note">The card network in this preview is a simulator. These checks work with a real one only once that network has approved the company.</p><p><a href="how-it-works.html#limits">See it step by step</a></p></section>
+
 <section class="wrap sides"><div class="side"><h2>I want to pay less</h2><p>Ask for any product. ${agent} compares your own cards with what buying partners offer and takes the cheaper way inside your budget.</p><a href="how-it-works.html">Follow one order</a></div>
 <div class="side alt"><h2>I have cards with good offers</h2><p>Set your limits once. Your own agent bids and buys for shoppers, and you earn on every completed order.</p><a href="partners.html">What to know first</a></div></section>
 
@@ -141,14 +149,14 @@ ${mandate}</div></section>
 <section class="wrap page"><h1>One order, start to finish</h1>
 <p class="lead">You take part once, at the start. Each later step is checked by a part of the system that cannot skip it.</p>
 <ol class="journey">
-<li><h2>You approve a budget</h2><p>Your phone signs it with a key that never leaves the phone, and your card approves it with your passkey. It names the limits, the card and one delivery address.</p></li>
+<li id="limits"><h2>You approve a budget</h2><p>Say it in your own words, such as "up to 15,000 an order, 75,000 a month, for 3 months". The app shows each limit it understood, and says so when something is unclear. You can change any of them. Then your phone signs it with a key that never leaves the phone, and your card approves it with your passkey. It names the limits, the card and one delivery address.</p></li>
 <li><h2>You ask</h2><p>In words, with a link from a shop, or from the catalogue. ${agent} finds the product and every card offer on it.</p></li>
 <li><h2>The cheaper way wins</h2><p>If your own card has the offer, ${agent} pays with that. If not, partners who hold the right card bid for 50 milliseconds. Price, record and speed decide.</p></li>
 <li><h2>The budget is checked</h2><p>A separate service compares this purchase with what you signed: amount, total, end date, address. Outside it, the purchase stops and comes to you.</p></li>
-<li><h2>It is bought</h2><p>Your card is held. The partner's agent buys with the partner's own card, and only that partner gets your address. If their card is declined, the next partner takes over.</p></li>
+<li><h2>It is bought</h2><p>${agent} pays through the shop's agent connection where there is one, or at shops the company has set up, in a browser of its own. With a buying partner, your card is held. The partner's agent buys with the partner's own card, and only that partner gets your address. If their card is declined, the next partner takes over.</p></li>
 <li><h2>It arrives, then people are paid</h2><p>The proof of delivery is checked. After a 7-day dispute window, escrow pays the partner. If you return the item in time, the money comes back to you.</p></li>
 </ol>
-<h2>What stays with you</h2><ul class="plain"><li>Agents never sign legal documents or pass identity checks for you.</li><li>You can turn the budget off at any time.</li><li>Every order keeps a record that shows if anyone changed it.</li></ul>
+<h2>What stays with you</h2><ul class="plain"><li>If a shop asks you to sign in or for a one-time code, ${agent} stops before the order and tells you. It never reads the code.</li><li>Agents never sign legal documents or pass identity checks for you.</li><li>You can turn the budget off at any time.</li><li>Every order keeps a record that shows if anyone changed it.</li></ul>
 <p class="actions">${tryIt()}</p></section>`],
 
   "partners.html": [`Buying partners | ${brand.company}`, "Set your limits once. Your agent buys for shoppers with your card, and you earn on completed orders.", `
