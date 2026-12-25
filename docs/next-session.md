@@ -14,7 +14,6 @@ Paths in those scripts are the old scratch folder's; the voice model (Kokoro, Ap
 Simulated parts stay labelled on screen. Don't commit the film or the app builds.
 
 Then, in order:
-- Send the owner the Android demo build with the plain-words budget (workflow `offermate-apk`, newest run on `main`, if its emulator job passed).
 - Cluster check `core,security,streaming,fraud,process,rails`: not started; needs a finished `images` run on `main`. Don't push to `main` while it runs.
 - ADR-016: open the push server (publisher rules, a read-only edge route for `/difme-<32 hex>/json`, `PUSH_URL` for `cmd-svc`); then ADR-024.
 - Small: while watching a price, the card shows the partner's price instead of the lower own-card one (`RunThread.vue`).
