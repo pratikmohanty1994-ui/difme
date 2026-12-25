@@ -49,6 +49,24 @@ class CloseAccountTest {
         assertEquals(List.of("GET savingsaccounts/7", "POST savingsaccounts/7?command=block"), calls);
     }
 
+    /** The core answers 403 both to a repeated block and to a user who may not block at all: only the first is a success. */
+    @Test
+    void aRefusedFreezeCountsOnlyWhenTheAccountIsFrozen() {
+        for (boolean blocked : new boolean[] {true, false}) {
+            var core = new KycActivitiesImpl((method, path, body) -> {
+                if (method.equals("POST")) throw new IOException("POST " + path + ": HTTP 403");
+                return new ObjectMapper().readTree("{\"subStatus\":{\"block\":" + blocked + "}}");
+            }, "http://vc.invalid", "p", e -> {});
+            if (blocked) {
+                core.freeze("7", "limit");
+                assertThrows(IllegalStateException.class, () -> core.release("7"));
+            } else {
+                core.release("7");
+                assertThrows(IllegalStateException.class, () -> core.freeze("7", "limit"));
+            }
+        }
+    }
+
     @Test
     void aClosedOneIsLeftAlone() {
         assertTrue(core("{\"status\":{\"closed\":true}}").close("7", "why"));

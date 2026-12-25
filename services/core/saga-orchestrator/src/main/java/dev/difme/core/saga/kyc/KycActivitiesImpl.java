@@ -219,14 +219,29 @@ public final class KycActivitiesImpl implements KycActivities {
         }
     }
 
+    private boolean blocked(String accountId) {
+        try {
+            JsonNode b = fineract.call("GET", "savingsaccounts/" + accountId, null).path("subStatus").path("block");
+            if (!b.isBoolean()) throw new IllegalStateException("the core doesn't say whether account " + accountId + " is blocked");
+            return b.asBoolean();
+        } catch (IOException e) {
+            throw new IllegalStateException("account state: " + e.getMessage(), e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
     private void command(String accountId, String cmd, String reason) {
         try {
             ObjectNode b = JSON.createObjectNode();
             if (reason != null) b.put("reasonForBlock", reason);
             fineract.call("POST", "savingsaccounts/" + accountId + "?command=" + cmd, b);
         } catch (IOException e) {
-            // blocking a blocked account (or unblocking an open one) is refused with 403: already in that state
-            if (!e.getMessage().contains("HTTP 403")) throw new IllegalStateException(cmd + ": " + e.getMessage(), e);
+            // Blocking a blocked account (or unblocking an open one) is refused with 403, and so is a command this user may not
+            // give: only the account itself says whether it is in that state already.
+            if (!e.getMessage().contains("HTTP 403") || blocked(accountId) != "block".equals(cmd))
+                throw new IllegalStateException(cmd + ": " + e.getMessage(), e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(e);
