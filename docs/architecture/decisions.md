@@ -1704,6 +1704,8 @@ counted as "bought", and the address was forgotten when the exchange restarted.
   minutes, then the next partner buys.
 - **If the operator key can't sign**, nothing is sent and the partner is not blamed.
 - **https only**, except where the simulated parties are.
+- **A partner's side in Go.** `services/scheme-sim/internal/purchaseorder` checks orders and signs answers; it and the
+  exchange are tested on one signed vector. `cmd/own-agent` is a simulated partner's agent for `ci/own-agent-check.py`; it pays no shop.
 - **Kept and shared.** The registration survives a restart and reaches the exchange's other replicas; the newest one counts.
 
 ## ADR-031 — Every module is an entity: DIFME is the universe, each part can be run by someone else (owner 2026-12-04)

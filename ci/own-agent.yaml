@@ -1,0 +1,45 @@
+# A simulated buying partner that runs its own agent (services/scheme-sim cmd/own-agent). It is no part of the platform: the
+# cluster check creates it, buys through it (ci/own-agent-check.py) and removes it.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: own-agent, namespace: partner-agent }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: own-agent, namespace: partner-agent, labels: { app: own-agent } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: own-agent } }
+  template:
+    metadata: { labels: { app: own-agent, difme/team: rails, business.metric: agent-payments } }
+    spec:
+      serviceAccountName: own-agent
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: own-agent
+          image: ghcr.io/pratikmohanty1994-ui/difme-scheme-sim:0.1.0
+          command: [/usr/local/bin/own-agent]
+          env: [{ name: PUBLIC_URL, value: "http://own-agent.partner-agent.svc:8080" }]
+          ports: [{ name: http, containerPort: 8080 }, { name: admin, containerPort: 8081 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 3 }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 5m, memory: 16Mi }, limits: { memory: 48Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: own-agent, namespace: partner-agent }
+spec:
+  selector: { app: own-agent }
+  ports: [{ name: http, port: 8080 }]
+---
+# the exchange, and only its orders' port; the partner's own side is reached by port-forward
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: own-agent-callers, namespace: partner-agent }
+spec:
+  selector: { matchLabels: { app: own-agent } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/core-platform/sa/exchange-svc"] } }]
+      to: [{ operation: { ports: ["8080"] } }]

@@ -243,7 +243,7 @@ paths:
     put:
       operationId: registerPartnerAgent
       summary: Operator - a buying partner runs its own agent; the purchase orders it wins go there
-      description: "The exchange POSTs each order to `<url>/v1/purchases`. Both sides sign with Ed25519 (RFC 9421, digests RFC 9530). The order: signature `order`, tag difme-purchase-order, over @method, @target-uri, content-digest and idempotency-key, by the operator key at /v1/exchange/keys. The answer {responseCode, reference}: tag difme-purchase-answer, over (\"@status\" \"content-digest\" \"content-digest\";req \"idempotency-key\";req), keyid the RFC 7638 thumbprint of publicKey. An answer that does not verify counts as none: the order is asked for again for two minutes, then it is a decline, and the agent must cancel what it could not confirm by then."
+      description: "The exchange POSTs each order to `<url>/v1/purchases`. Both sides sign with Ed25519 (RFC 9421, digests RFC 9530). The order: signature `order`, tag difme-purchase-order, over @method, @target-uri, content-digest and idempotency-key, by the exchange's key (`exchange-svc` in /v1/exchange/keys). The answer {responseCode, reference}: tag difme-purchase-answer, over (\"@status\" \"content-digest\" \"content-digest\";req \"idempotency-key\";req), keyid the RFC 7638 thumbprint of publicKey. An answer that does not verify counts as none: the order is asked for again for two minutes, then it is a decline, and the agent must cancel what it could not confirm by then."
       security: [{ oauth2: [exchange:admin] }]
       requestBody:
         required: true

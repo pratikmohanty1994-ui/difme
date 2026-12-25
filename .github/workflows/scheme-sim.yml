@@ -1,8 +1,8 @@
 # Card-scheme simulator and ISO 8583 adapter: vet and race-tested end to end over a real TCP link.
 name: scheme-sim
 on:
-  push: { branches: [main, "wip-*"], paths: ["services/scheme-sim/**", "vendor/moov-iso8583/**", ".github/workflows/scheme-sim.yml"] }
-  pull_request: { paths: ["services/scheme-sim/**", "vendor/moov-iso8583/**"] }
+  push: { branches: [main, "wip-*"], paths: ["services/scheme-sim/**", "services/core/exchange-rails/src/test/resources/purchase-order.properties", "vendor/moov-iso8583/**", ".github/workflows/scheme-sim.yml"] }
+  pull_request: { paths: ["services/scheme-sim/**", "services/core/exchange-rails/src/test/resources/purchase-order.properties", "vendor/moov-iso8583/**"] }
 permissions: { contents: read }
 jobs:
   test:

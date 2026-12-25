@@ -71,6 +71,33 @@ class HttpPartnerAgentsTest {
         ex.getResponseHeaders().add("Signature", "answer=:" + Base64.getEncoder().encodeToString(ed25519(with, base.getBytes(StandardCharsets.UTF_8))) + ":");
     }
 
+    static KeyPair pair(int seed) throws Exception {
+        KeyPairGenerator g = KeyPairGenerator.getInstance("Ed25519");
+        g.initialize(java.security.spec.NamedParameterSpec.ED25519, new java.security.SecureRandom() {   // its 32 bytes become the private key
+            @Override public void nextBytes(byte[] b) { java.util.Arrays.fill(b, (byte) seed); }
+        });
+        return g.generateKeyPair();
+    }
+
+    /** The same order and answer as a partner's side is tested on (services/scheme-sim/internal/purchaseorder). */
+    @Test
+    void agreesWithThePartnersSideOnOneVector() throws Exception {
+        var v = new java.util.Properties();
+        try (var in = getClass().getResourceAsStream("/purchase-order.properties")) { v.load(in); }
+        KeyPair exchange = pair(1), agent = pair(2);
+        byte[] order = v.getProperty("order").getBytes(StandardCharsets.UTF_8), answer = v.getProperty("answer").getBytes(StandardCharsets.UTF_8);
+        String key = v.getProperty("order.Idempotency-Key");
+        var headers = SignedOrders.order(URI.create(v.getProperty("url")), order, key, 1_800_000_000L, new HttpPartnerAgents.OrderSigner() {
+            public PublicKey publicKey() { return exchange.getPublic(); }
+
+            public byte[] sign(byte[] message) { return ed25519(exchange, message); }
+        });
+        assertEquals(4, headers.size());
+        headers.forEach((name, value) -> assertEquals(v.getProperty("order." + name), value, name));
+        assertNull(SignedOrders.wrong(200, n -> v.getProperty("answer." + n), answer, order, key, agent.getPublic()));
+        assertNotNull(SignedOrders.wrong(200, n -> v.getProperty("answer." + n), answer, order, key, exchange.getPublic()));
+    }
+
     /** Only the agent's own answer to this very order counts; anything else is no answer, never "bought" and not yet a decline. */
     @Test
     void anAnswerTheAgentDidNotSignIsNoAnswer() throws Exception {
