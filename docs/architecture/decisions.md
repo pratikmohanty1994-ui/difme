@@ -3032,7 +3032,7 @@ native apps, and the app never sees the customer's password.
 - Hardware keys: built 2026-12-24 (ADR-042, "Open"); a verifier does not see their attestation certificates yet.
 
 **Signed OpenID4VP requests (built 2026-12-25; replaces the unsigned request and the `redirect_uri` prefix above).**
-Read first: sections 5, 5.8, 5.9.3 and 5.10 of the same specification, and RFC 9101 for `request_uri`. Until now nobody
+Read first: sections 5, 5.8 and 5.9.3 of the same specification, and RFC 9101 for `request_uri`. Until now nobody
 could tell who had made a request: the consent screen showed the host the answer would go to, and that was all.
 - *Verifier.* The Client Identifier is `decentralized_identifier:did:web:vc.difme.local`, the DID mandates already name
   as the platform. The link carries `client_id` and `request_uri` only. `GET /oid4vp/request/{id}` gives a JWT
@@ -3208,9 +3208,8 @@ in the brief (028) is taken, so this is ADR-040.
 
    TLC: 2.6M distinct states, no error; all five mutants are caught.
 
-**Open.** The cluster runs. C1 to C5 are built, as the next paragraphs and `adr-status.md` say. A service request stops at
-the gateway: the grant, the wait for the customer and the audit are real, but no bank system opens the deposit or changes
-the nominee. Every answer carries `simulated: true`, and the app says so (2026-12-24).
+**Open.** The cluster runs. C1 to C5 are built, as the next paragraphs and `adr-status.md` say. Service requests
+have a bank side since 2026-12-25 (last paragraph of this ADR).
 
 **C5, the permissions screen (2026-12-24).** The bank app's Mandates tab has "Connected apps": what an agent asks for in
 plain words, payments and service requests that wait for the customer, what is left under each permission, what happened,
@@ -3265,6 +3264,25 @@ and two tools. Contract: `api/openapi/aa-confidential.openapi.yaml` and the `dif
   classes, runs and retained copies. Registering a party, consents and the banks' data have no route there. The firewall
   takes a body of type `application/jose` on that host only, and only if it is made of token characters. Not yet run on a
   cluster.
+
+**Service requests at the bank, as built (2026-12-25).** The gateway keeps what it had: the grant, the customer's yes and the
+audit. A request that passed goes to the bank (`PUT /internal/bank/service-requests/{id}` at rails-worker, which only the
+gateway may call and the edge does not route), and its answer is the request's outcome.
+- *States.* `HELD` (waits for the customer), `ACCEPTED` (allowed, no answer from the bank yet; HTTP 202), `DONE`, `REFUSED`
+  with a reason. Every 30 seconds the gateway asks again about what is `ACCEPTED`. The bank carries a request id out once: it
+  writes the request down in core banking first and goes on from there when asked again.
+- *The bank checks for itself* the verb's schema, that the account, deposit or transaction is this customer's, and that a verb
+  other than `raise_dispute` and `stop_cheque` names the customer's confirmation.
+- *What each does.* `open_deposit`: a term deposit in Fineract, paid from the customer's account. `close_deposit`: paid back to
+  it, early with the product's penalty. `update_contact`: the client's mobile number or email. `raise_dispute`: a case for the
+  bank's staff (`dispute-case`), once per request. `update_nominee` and `stop_cheque`: the record itself, because Fineract has
+  neither a nominee nor a cheque book.
+- *Shown to the customer.* The bank app lists deposits apart from the savings and says what the bank answered to a yes. Only
+  `stop_cheque` still says `simulated: true`: no cheque clearing exists here that would present the cheque.
+- *Limits.* Ending a permission does not call back a request that is already `ACCEPTED`. The app does not show the nominee.
+  The deposit's rate is made up. rails-worker keeps requests of one customer apart in memory, so it stays at one replica.
+- *Checked:* tests of both services against stand-ins for each other and for core banking; request shapes compared with
+  Fineract 1.16.1's source. `ci/openfinance-check.py` has the steps for a cluster; not yet run on one.
 
 ## ADR-042 — OfferMate: the consumer face of the FR-01 exchange (owner 2026-12-12)
 ADR-041 is reserved for Workstream D (Hyperswitch patch 0005).

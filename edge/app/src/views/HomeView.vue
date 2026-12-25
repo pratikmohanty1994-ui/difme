@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from "vue";
-import { money, type BankApi, type LoanAccount, type SavingsAccount, type Txn } from "../bank";
+import { money, type BankApi, type DepositAccount, type LoanAccount, type SavingsAccount, type Txn } from "../bank";
 import { kycStanding, type CredentialApi, type KycStanding } from "../credentials";
 
 const props = defineProps<{ bank: BankApi; credentials?: CredentialApi }>();
@@ -8,6 +8,7 @@ const emit = defineEmits<{ go: [tab: "pay" | "ask" | "mandates" | "invest" | "ap
 const kyc = ref<KycStanding | null>(null);
 const profile = ref<{ name: string; kyc: string; simulated: boolean } | null>(null);
 const savings = ref<SavingsAccount[]>([]);
+const deposits = ref<DepositAccount[]>([]);
 const loans = ref<LoanAccount[]>([]);
 const open = ref<SavingsAccount | null>(null);
 const txns = ref<Txn[]>([]);
@@ -16,7 +17,7 @@ const notice = ref("");
 
 onMounted(async () => {
   try {
-    [profile.value, savings.value, loans.value] = await Promise.all([props.bank.profile(), props.bank.savings(), props.bank.loans()]);
+    [profile.value, savings.value, deposits.value, loans.value] = await Promise.all([props.bank.profile(), props.bank.savings(), props.bank.deposits(), props.bank.loans()]);
   } catch (e) {
     // a signed-in applicant without an account yet (the facade's 404) can still open one from here
     notice.value = e instanceof Error ? e.message : String(e);
@@ -83,6 +84,13 @@ const signed = (t: Txn) => (t.type === "deposit" || t.type === "transfer-in" ? "
         <span>{{ a.productName }}<br /><span class="muted">{{ a.accountNo }}</span></span>
         <span class="num">{{ money(a.balance, a.currency) }}</span>
       </button>
+      <template v-if="deposits.length">
+        <h2>Deposits</h2>
+        <div v-for="d in deposits" :key="d.id" class="card row" :data-test="`deposit-${d.id}`">
+          <span>{{ d.productName }}<br /><span class="muted">{{ d.accountNo }} · matures {{ d.maturesOn }}</span></span>
+          <span class="num">{{ money(d.amount, d.currency) }}</span>
+        </div>
+      </template>
       <h2>Loans</h2>
       <div v-for="l in loans" :key="l.id" class="card">
         <div class="row"><span>{{ l.productName }}</span><span class="num">{{ money(l.outstanding, l.currency) }}</span></div>

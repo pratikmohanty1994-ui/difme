@@ -92,6 +92,7 @@ func allowed() []request {
 		{name: "customer's decision", host: "bank", method: "POST", uri: "/of/v1/customer/approvals/" + id + "/decision", headers: bearer,
 			json: `{"approve":true,"holder_jwk":{"kty":"EC","crv":"P-256","x":"` + random(32) + `","y":"` + random(32) + `"},"surface_event":{"event_jws":"` + jws + `","device_eat":"` + random(200) + `"}}`},
 		{name: "institution's signed request", host: "aa-enclave", method: "POST", uri: "/aa/v1/runs/" + id + "/actions", jose: jws},
+		{name: "signed request that spells file names", host: "aa-enclave", method: "POST", uri: "/aa/v1/runs/" + id + "/actions", jose: "eyJhbGciOiJFUzI1NiJ9.ENVab.nsRcd"},
 		{name: "the enclave's keys", host: "aa-enclave", method: "GET", uri: "/aa/v1/keys"},
 		{name: "MCP initialize", host: "commerce", method: "POST", uri: "/mcp", json: `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"x","version":"1"}}}`},
 		{name: "MCP search", host: "commerce", method: "POST", uri: "/mcp", headers: signed, json: tool("catalog_search", `{"query":"men's running shoes under 5000 or 6000","limit":5}`)},

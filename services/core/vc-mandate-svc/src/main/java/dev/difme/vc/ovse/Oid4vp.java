@@ -31,7 +31,7 @@ import java.util.function.Supplier;
  *
  * <p>As the specification has it (sections cited): Client Identifier Prefix {@code decentralized_identifier} (5.9.3)
  * with the platform's own {@code did:web}, so every request is signed: the link carries only {@code client_id} and
- * {@code request_uri}, and the wallet fetches a JWT with {@code typ} {@code oauth-authz-req+jwt} (5, 5.10) whose
+ * {@code request_uri}, and the wallet fetches a JWT with {@code typ} {@code oauth-authz-req+jwt} (section 5, RFC 9101) whose
  * {@code kid} names a key in the platform's DID document ({@code /.well-known/did.json}). That key is made in the
  * security module and never leaves it. Inside the request: {@code aud} {@code https://self-issued.me/v2} (5.8);
  * {@code response_type=vp_token} and {@code response_mode=direct_post} with {@code response_uri} (8.2); a fresh
@@ -174,7 +174,7 @@ public final class Oid4vp {
         return new Created(id, clientId(), "openid4vp://?" + q("client_id", clientId()) + "&" + q("request_uri", requestUri(id)), t + TTL_SECONDS);
     }
 
-    /** The signed request behind {@code request_uri} (5.10), while it can still be answered. */
+    /** The signed request behind {@code request_uri} (RFC 9101), while it can still be answered. */
     public String requestObject(String id) {
         long t = now.getAsLong();
         String jwt = db.tx(c -> {

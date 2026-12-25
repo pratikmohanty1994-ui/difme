@@ -62,6 +62,12 @@ class CustomerBankTest {
             return o;
         }
 
+        public JsonNode deposit(long id) {
+            ObjectNode o = JSON.createObjectNode().put("id", id).put("depositAmount", 2500.0);
+            o.putArray("maturityDate").add(2027).add(12).add(4);
+            return o;
+        }
+
         public JsonNode savings(long accountId, boolean txns) {
             ObjectNode o = JSON.createObjectNode().put("id", accountId).put("accountNo", "0000" + accountId).put("savingsAmountOnHold", 10.0);
             o.putObject("currency").put("code", "INR");

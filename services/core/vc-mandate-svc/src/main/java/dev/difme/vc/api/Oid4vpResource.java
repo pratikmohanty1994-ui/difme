@@ -58,7 +58,7 @@ public class Oid4vpResource {
         }
     }
 
-    /** The signed request a link points at (OpenID4VP 5.10, request_uri). */
+    /** The signed request a link points at (OpenID4VP section 5, RFC 9101 request_uri). */
     @GET
     @Path("oid4vp/request/{id}")
     @Produces({Oid4vp.REQUEST_MEDIA_TYPE, MediaType.APPLICATION_JSON})

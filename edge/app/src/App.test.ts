@@ -15,6 +15,7 @@ describe("mobile bank app", () => {
     const w = app();
     await flushPromises();
     expect(w.get("[data-test=total]").text()).toContain("1,07,350.50");
+    expect(w.get("[data-test=deposit-501]").text()).toContain("matures 2027-06-30");   // apart: a deposit isn't spendable
     await w.get("[data-test=account-101]").trigger("click");
     await flushPromises();
     expect(w.get("[data-test=txns]").text()).toContain("Salary Account");

@@ -52,7 +52,7 @@ public final class Store {
 
     public record Token(String kind, String grantId, int version, String jkt, long exp) {}
 
-    public record Service(String id, String grantId, String verb, JsonNode body, String state, Long holdUntil, long at) {}
+    public record Service(String id, String grantId, String verb, JsonNode body, String state, Long holdUntil, long at, String confirmation, JsonNode answer) {}
 
     public record Audit(String grantId, String actor, String action, String subject, String outcome, long at) {}
 
@@ -179,12 +179,12 @@ public final class Store {
 
     // ---- services ----
 
-    private static final String SVC = "SELECT id, grant_id, verb, body, state, hold_until, at FROM of_service ";
+    private static final String SVC = "SELECT id, grant_id, verb, body, state, hold_until, at, confirmation, answer FROM of_service ";
 
     private static Service service(ResultSet r) throws SQLException {
         long h = r.getLong(6);
         Long hold = r.wasNull() ? null : h;
-        return new Service(r.getString(1), r.getString(2), r.getString(3), json(r.getString(4)), r.getString(5), hold, r.getLong(7));
+        return new Service(r.getString(1), r.getString(2), r.getString(3), json(r.getString(4)), r.getString(5), hold, r.getLong(7), r.getString(8), json(r.getString(9)));
     }
 
     static Service lockService(Connection c, String id) throws SQLException { return one(c, Store::service, SVC + "WHERE id = ? FOR UPDATE", id); }
@@ -192,6 +192,11 @@ public final class Store {
     public Service service(String id) { return db.tx(c -> one(c, Store::service, SVC + "WHERE id = ?", id)); }
 
     public List<Service> services(String grantId) { return db.tx(c -> all(c, Store::service, SVC + "WHERE grant_id = ? ORDER BY id", grantId)); }
+
+    /** What the bank has yet to answer, oldest first. */
+    public List<Service> accepted(int limit) {
+        return db.tx(c -> all(c, Store::service, SVC + "WHERE state = 'ACCEPTED' ORDER BY at, id LIMIT " + limit));
+    }
 
     // ---- audit ----
 

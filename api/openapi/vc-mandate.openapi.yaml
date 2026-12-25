@@ -475,7 +475,7 @@ paths:
       tags: [oid4vp]
       operationId: getPresentationRequestObject
       security: []
-      summary: The signed request (OpenID4VP 5.10, request_uri) for the holder's wallet
+      summary: The signed request (OpenID4VP section 5, RFC 9101 request_uri) for the holder's wallet
       description: "A JWT with typ oauth-authz-req+jwt, ES256, whose kid names a key in /.well-known/did.json. Claims: client_id, aud (https://self-issued.me/v2), iat, exp, response_type=vp_token, response_mode=direct_post, response_uri, nonce, state, dcql_query, client_metadata. Served while the request can still be answered."
       parameters: [{ name: requestId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }]
       responses:

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import App from "./App.vue";
 import { standIn } from "./api";
-import { gatewayPermissions, parseLink, plain, simulatedPermissions, type PermissionsApi } from "./permissions";
+import { gatewayPermissions, outcome, parseLink, plain, simulatedPermissions, type PermissionsApi } from "./permissions";
 
 const LINK = "dev.difme.bank:/permissions/approve?client_id=trip&request_uri=urn%3Aietf%3Aparams%3Aoauth%3Arequest_uri%3Ax.y";
 const app = (permissions: PermissionsApi, link: string | null = null, more = {}) =>
@@ -83,6 +83,15 @@ describe("connected apps", () => {
     const w = app({ ...simulatedPermissions(), open: api.open }, LINK);
     await flushPromises();
     expect(w.get("[role=alert]").text()).toContain("has expired");
+  });
+
+  it("says what came of a yes to a service request, not only that it was sent", () => {
+    const h = { kind: "service", hold_id: "h", grant_id: "g", client_id: "c", client_name: "C", expires_at: 1, verb: "open_deposit", request: {} } as const;
+    expect(outcome(h, true, { state: "DONE", simulated: false })).toBe("Confirmed. The bank has done it.");
+    expect(outcome(h, true, { state: "REFUSED", reason: "not enough money" })).toContain("didn't do it: not enough money");
+    expect(outcome(h, true, { state: "ACCEPTED" })).toContain("hasn't answered yet");
+    expect(outcome({ ...h, verb: "stop_cheque" }, true, { state: "DONE", simulated: true })).toContain("nothing acts on it");
+    expect(outcome(h, false, { state: "REFUSED" })).toBe("Declined. Nothing was done.");
   });
 
   it("never promises fewer prompts than the gateway gives", () => {

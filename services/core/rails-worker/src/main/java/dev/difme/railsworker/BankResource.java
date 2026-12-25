@@ -53,6 +53,11 @@ public class BankResource {
     @ConfigProperty(name = "difme.railsworker.fineract.client-id") java.util.Optional<String> workerClientId;
     @ConfigProperty(name = "difme.railsworker.fineract.client-secret") java.util.Optional<String> workerClientSecret;
 
+    // where bank staff work a dispute an agent raised (ServiceRequests)
+    @ConfigProperty(name = "difme.railsworker.fluxnova.url") String fluxnovaUrl;
+    @ConfigProperty(name = "difme.railsworker.fluxnova.basic") java.util.Optional<String> fluxnovaBasic;
+
+    private volatile ServiceRequests services;
     private volatile CustomerBank bank;
     private volatile Fineract cbs;
     private volatile Delegation delegation;
@@ -61,6 +66,9 @@ public class BankResource {
 
     /** For tests: a facade over a given CBS. */
     void use(CustomerBank b) { this.bank = b; }
+
+    /** For tests: service requests over given ports. */
+    void use(ServiceRequests s) { this.services = s; }
 
     /** For tests: a delegation over given ports. */
     void use(Delegation d) { this.delegation = d; }
@@ -80,6 +88,19 @@ public class BankResource {
                 bank = new CustomerBank(cbs, maxPayeeLimit, Clock.systemUTC());
             }
             return bank;
+        }
+    }
+
+    /** The bank's side of agents' service requests; asked for only once {@link #bank()} is there. */
+    ServiceRequests services() {
+        ServiceRequests s = services;
+        if (s != null) return s;
+        synchronized (this) {
+            if (services == null) {
+                Fluxnova staff = new Fluxnova(fluxnovaUrl, fluxnovaBasic.orElse(null), "rails-worker-bank");
+                services = new ServiceRequests(bank, cbs, cbs, staff::openDispute, Clock.systemUTC());
+            }
+            return services;
         }
     }
 
@@ -316,7 +337,7 @@ public class BankResource {
         return Long.parseLong(s);
     }
 
-    private Response run(String account, java.util.function.Function<CustomerBank, Object> f) {
+    Response run(String account, java.util.function.Function<CustomerBank, Object> f) {
         if (account == null || account.isBlank()) return error(401, "unauthenticated", "sign in through the bank app");
         CustomerBank b = bank();
         if (b == null) return error(503, "unavailable", "core banking is not configured");

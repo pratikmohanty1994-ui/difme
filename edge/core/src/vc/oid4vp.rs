@@ -3,7 +3,7 @@
 //! `openid4vp://` link → [`resolve`] (fetch the signed request and check it) → [`select`] (which stored credential and
 //! which claims answer the DCQL query; shown to the human) → [`answer`] after the human approves (or [`decline`]) →
 //! `direct_post` to the Response URI. As the specification has it: the Client Identifier Prefix is
-//! `decentralized_identifier` (5.9.3), whose requests are always signed; the link names `request_uri` (5.10), which gives
+//! `decentralized_identifier` (5.9.3), whose requests are always signed; the link names `request_uri` (RFC 9101), which gives
 //! a JWT of `typ` `oauth-authz-req+jwt` (5) signed by the key its `kid` names in the verifier's DID document;
 //! `response_type=vp_token`, `response_mode=direct_post`, `response_uri`, `nonce`, `state` (5.2, 8.2); a DCQL query (6)
 //! whose `dc+sd-jwt` credential queries name `meta.vct_values` and claims by `path`, with `claim_sets` tried in order;

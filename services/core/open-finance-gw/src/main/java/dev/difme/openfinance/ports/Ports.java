@@ -23,6 +23,16 @@ public final class Ports {
         JsonNode transactions(String account, String accountRef);
     }
 
+    /** The bank's side of a service request (rails-worker, ServiceRequests): it acts on one id once, however often it is asked. */
+    @FunctionalInterface
+    public interface Bank {
+        /** {@code confirmation}: the customer's surface event, null when the grant let the agent ask alone. Unavailable: ask again. */
+        Answer carryOut(String account, String id, String verb, JsonNode request, String grantId, String confirmation);
+    }
+
+    /** {@code result} when done, {@code reason} when not. */
+    public record Answer(boolean done, JsonNode result, String reason) {}
+
     /** The other side said no, for a reason the caller may see. */
     public static final class Refused extends RuntimeException {
         public final int status;

@@ -62,6 +62,7 @@ async function get<T>(call: BankCall, path: string): Promise<T> {
 interface Balance { account_ref: string; currency: string; ledger_minor: number; available_spendable_minor: number; held_minor: number; overdraft_headroom_minor: number; as_of: string }
 interface BSavings { id: number; account_no: string; product: string; currency: string; active: boolean; balance: Balance }
 interface BLoan { id: number; account_no: string; product: string; currency: string; active: boolean; principal_minor: number; outstanding_minor: number }
+interface BDeposit { id: number; account_no: string; product: string; currency: string; active: boolean; amount_minor: number; matures_on: string }
 interface BTxn { id: number; date: string; type: Txn["type"]; amount_minor: number; running_balance_minor: number; description: string }
 interface BPayee { id: number; label: string; account: string; limit_minor: number }
 
@@ -117,7 +118,7 @@ export function fromHeld(h: Held): Mandate {
 }
 
 export function gatewayBank(call: BankCall, delegation: BankApi, today = () => new Date().toISOString().slice(0, 10), given: MandateRegistry = registry): BankApi {
-  const accounts = () => get<{ savings: BSavings[]; loans: BLoan[] }>(call, `${BANK}/accounts`);
+  const accounts = () => get<{ savings: BSavings[]; loans: BLoan[]; deposits: BDeposit[] }>(call, `${BANK}/accounts`);
   const unanswered = new Map<string, string>();
   const limit = async () => (await get<{ limit: Limit | null }>(call, `${BANK}/delegation/limits`)).limit;
   const held = async () => {
@@ -152,6 +153,7 @@ export function gatewayBank(call: BankCall, delegation: BankApi, today = () => n
       return { name: me.display_name, clientId: me.client_id, kyc: "", simulated: false };
     },
     savings: async () => (await accounts()).savings.map(fromBankSavings),
+    deposits: async () => (await accounts()).deposits.map((d) => ({ id: d.id, accountNo: d.account_no, productName: d.product, amount: d.amount_minor, currency: d.currency, maturesOn: d.matures_on })),
     loans: async () => (await accounts()).loans.map(fromBankLoan),
     transactions: async (id) => (await get<BTxn[]>(call, `${BANK}/accounts/${id}/transactions`)).map(fromBankTxn),
     beneficiaries: async () =>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
 import { money } from "../bank";
-import { day, plain, verb, type AuditEntry, type GrantStatement, type HoldStatement, type Permission, type PermissionsApi } from "../permissions";
+import { day, outcome, plain, verb, type AuditEntry, type GrantStatement, type HoldStatement, type Permission, type PermissionsApi } from "../permissions";
 
 /** link: an agent's request the app was opened with. */
 const props = defineProps<{ api: PermissionsApi; link: string | null }>();
@@ -32,13 +32,12 @@ async function load() {
   loaded.value = true;
 }
 /** One thing at a time: a second tap while the first is on its way does nothing. */
-async function act(fn: () => Promise<void>, done = "") {
+async function act(fn: () => Promise<string | void>, done = "") {
   if (busy.value) return;
   busy.value = true;
   error.value = message.value = "";
   try {
-    await fn();
-    message.value = done;
+    message.value = (await fn()) || done;
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e);
   } finally {
@@ -65,7 +64,11 @@ function decide(s: GrantStatement, yes: boolean) {
     await load();
   }, yes ? `${s.client_name} has access. You can end it here at any time.` : `${s.client_name} got nothing.`);
 }
-const answer = (h: HoldStatement, yes: boolean) => act(async () => { await props.api.answer(h, yes); await load(); }, yes ? (h.kind === "service" ? "Confirmed. This is a simulation: nothing changes at the bank." : "Confirmed.") : "Declined. Nothing was done.");
+const answer = (h: HoldStatement, yes: boolean) => act(async () => {
+  const said = outcome(h, yes, await props.api.answer(h, yes));
+  await load();
+  return said;
+});
 const end = (p: Permission) => act(async () => { await props.api.revoke(p.grant_id); ending.value = false; await load(); }, `Ended. ${p.client_name} can't use your account any more.`);
 function show(id: string | null) {
   openId.value = id;
@@ -90,7 +93,6 @@ function show(id: string | null) {
         <ul class="plain"><li v-for="l in plain(d).lines" :key="l">{{ l }}</li></ul>
         <p v-if="plain(d).asks">{{ plain(d).asks }}</p>
         <span v-if="plain(d).money" class="badge">simulated payment rail</span>
-        <span v-else-if="d.type === 'service_initiation'" class="badge">simulated: the bank does not act on these yet</span>
       </div>
       <button class="primary" type="button" data-test="request-yes" :disabled="busy" @click="decide(request, true)">Allow {{ request.client_name }}</button>
       <button type="button" data-test="request-no" :disabled="busy" @click="decide(request, false)">Don't allow</button>
@@ -123,7 +125,7 @@ function show(id: string | null) {
       </template>
       <template v-if="history.length">
         <h2>What happened</h2>
-        <div class="card"><ul class="plain"><li v-for="(a, i) in history" :key="i">{{ a.actor === "agent" ? open.client_name : "You" }}: {{ words(a.action) }} <span class="muted">({{ words(a.outcome) }}, {{ when(a.at) }})</span></li></ul></div>
+        <div class="card"><ul class="plain"><li v-for="(a, i) in history" :key="i">{{ a.actor === "agent" ? open.client_name : a.actor === "bank" ? "The bank" : "You" }}: {{ words(a.action) }} <span class="muted">({{ words(a.outcome) }}, {{ when(a.at) }})</span></li></ul></div>
       </template>
     </template>
 
@@ -138,7 +140,7 @@ function show(id: string | null) {
             <p>To {{ h.payee }}, for {{ words(h.category) }}.</p>
           </template>
           <template v-else>
-            <strong>{{ h.client_name }} asks the bank to {{ verb(h.verb) }}</strong> <span class="badge">simulated</span>
+            <strong>{{ h.client_name }} asks the bank to {{ verb(h.verb) }}</strong>
             <dl class="kv"><template v-for="(v, k) in h.request" :key="k"><dt>{{ words(String(k)) }}</dt><dd>{{ typeof v === "object" ? JSON.stringify(v) : v }}</dd></template></dl>
           </template>
           <p class="muted">Answer by {{ when(h.expires_at) }}, or it lapses.</p>

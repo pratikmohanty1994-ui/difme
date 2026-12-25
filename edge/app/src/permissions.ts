@@ -35,6 +35,9 @@ export interface Permission {
 }
 export interface AuditEntry { grant_id: string; actor: string; action: string; subject: string | null; outcome: string; at: number }
 
+/** What came of a yes. `simulated`: for a service request, that nothing acts on what the bank recorded. */
+export interface Outcome { state: string; reason?: string; simulated?: boolean }
+
 export interface PermissionsApi {
   readonly simulated: boolean;
   /** Opens an agent's request from its link; from then on only this customer can answer it. */
@@ -42,7 +45,8 @@ export interface PermissionsApi {
   /** Answers it; the customer's browser then goes back to the agent. */
   decide(s: GrantStatement, approve: boolean): Promise<void>;
   holds(): Promise<HoldStatement[]>;
-  answer(s: HoldStatement, approve: boolean): Promise<void>;
+  /** Answers it, and says what came of it. */
+  answer(s: HoldStatement, approve: boolean): Promise<Outcome>;
   permissions(): Promise<Permission[]>;
   revoke(grantId: string): Promise<void>;
   audit(): Promise<AuditEntry[]>;
@@ -57,6 +61,14 @@ const VERB: Record<string, string> = {
 /** The gateway runs only these without asking, and only for an autonomous permission (Actions.UNPROMPTED). */
 const UNPROMPTED = new Set(["raise_dispute", "stop_cheque"]);
 const words = (s: string) => s.replace(/_/g, " ");
+/** What came of the customer's answer: a yes is not yet the bank's doing it. */
+export function outcome(h: HoldStatement, yes: boolean, o: Outcome): string {
+  if (!yes) return "Declined. Nothing was done.";
+  if (h.kind === "payment") return "Confirmed.";
+  if (o.state === "ACCEPTED") return "Confirmed. The bank hasn't answered yet; it is asked again until it does.";
+  if (o.state === "REFUSED") return `Confirmed, but the bank didn't do it${o.reason ? `: ${o.reason}` : ""}.`;
+  return o.simulated ? "Confirmed. The bank recorded it. In this simulation nothing acts on it." : "Confirmed. The bank has done it.";
+}
 export const verb = (v: string) => VERB[v] ?? words(v);
 export const day = (epochS: number) => new Date(epochS * 1000).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
 
@@ -137,7 +149,7 @@ export function gatewayPermissions(call: BankCall, core: typeof invoke = invoke)
       await core("agent_return", { url: r.redirect });
     },
     holds: async () => (await send<{ holds: { statement: HoldStatement }[] }>("GET", "/holds")).holds.map((h) => h.statement),
-    answer: async (s, approve) => { await send("POST", `/holds/${id(s.hold_id)}/decision`, await answer(s, approve)); },
+    answer: async (s, approve) => send<Outcome>("POST", `/holds/${id(s.hold_id)}/decision`, await answer(s, approve)),
     permissions: async () => (await send<{ permissions: Permission[] }>("GET", "/permissions")).permissions,
     revoke: async (g) => { await send("POST", `/grants/${id(g)}/revoke`, {}); },
     audit: async () => (await send<{ entries: AuditEntry[] }>("GET", "/audit")).entries,
@@ -177,7 +189,7 @@ export function simulatedPermissions(now = () => Math.floor(Date.now() / 1000)):
       if (approve) given = [{ grant_id: "g-3", client_id: s.client_id, client_name: s.client_name, level: s.level, state: "ACTIVE", created_at: now(), expires_at: now() + 90 * DAY, authorization_details: s.authorization_details }, ...given];
     },
     holds: async () => waiting,
-    answer: async (s, approve) => { waiting = waiting.filter((h) => h.hold_id !== s.hold_id); say(s.grant_id, approve ? "confirm_payment" : "decline_payment", s.hold_id, approve ? "SETTLED" : "DECLINED"); },
+    answer: async (s, approve) => { waiting = waiting.filter((h) => h.hold_id !== s.hold_id); say(s.grant_id, approve ? "confirm_payment" : "decline_payment", s.hold_id, approve ? "SETTLED" : "DECLINED"); return { state: approve ? "SETTLED" : "DECLINED" }; },
     permissions: async () => given,
     revoke: async (g) => {
       given = given.map((p) => (p.grant_id === g ? { ...p, state: "REVOKED", mandates: undefined } : p));

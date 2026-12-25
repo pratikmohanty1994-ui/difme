@@ -17,6 +17,9 @@ export interface SavingsAccount {
   active: boolean;
 }
 
+/** A term deposit: money that is set aside, so it is shown apart from the savings. */
+export interface DepositAccount { id: number; accountNo: string; productName: string; amount: Minor; currency: string; maturesOn: string }
+
 export interface LoanAccount {
   id: number;
   accountNo: string;
@@ -117,6 +120,7 @@ export interface SurfaceEvent {
 export interface BankApi {
   profile(): Promise<{ name: string; clientId: number; kyc: string; simulated: boolean }>;
   savings(): Promise<SavingsAccount[]>;
+  deposits(): Promise<DepositAccount[]>;
   loans(): Promise<LoanAccount[]>;
   transactions(accountId: number): Promise<Txn[]>;
   beneficiaries(): Promise<Beneficiary[]>;
@@ -257,6 +261,7 @@ export function simulatedBank(today = "2026-12-06"): BankApi {
   return {
     profile: async () => ({ name: "Priya S.", clientId: 1, kyc: "Aadhaar VC verified (masked)", simulated: true }),
     savings: async () => structuredClone(savings),
+    deposits: async () => [{ id: 501, accountNo: "000000501", productName: "DIFME term deposit", amount: 5_000_000, currency: "INR", maturesOn: "2027-06-30" }],
     loans: async () => structuredClone(loans),
     transactions: async (id) => structuredClone(txns.get(id) ?? []),
     beneficiaries: async () => structuredClone(beneficiaries),

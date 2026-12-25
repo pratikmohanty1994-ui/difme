@@ -70,6 +70,9 @@ public class Wiring {
     Ports.Accounts accounts() { return http.bank(bankUrl); }
 
     @Produces @Singleton @DefaultBean
+    Ports.Bank services() { return http.services(bankUrl); }
+
+    @Produces @Singleton @DefaultBean
     A2AMandateRail rail() { return http.rail(railUrl); }
 
     @Produces @Singleton @DefaultBean
@@ -87,15 +90,16 @@ public class Wiring {
     }
 
     @Produces @Singleton
-    Actions actions(Store store, Grants grants, Ports.Accounts accounts, A2AMandateRail rail) {
-        return new Actions(store, grants, new Schemas(), accounts, rail, Wiring::now);
+    Actions actions(Store store, Grants grants, Ports.Accounts accounts, Ports.Bank bank, A2AMandateRail rail) {
+        return new Actions(store, grants, new Schemas(), accounts, bank, rail, Wiring::now);
     }
 
-    void start(@Observes StartupEvent e, Store store, Grants grants) {
+    void start(@Observes StartupEvent e, Store store, Grants grants, Actions actions) {
         sweeper.scheduleWithFixedDelay(() -> {
             try {
                 store.sweep(now());
                 grants.endOnRail();
+                actions.sendWaiting();
             } catch (RuntimeException x) {
                 Logger.getLogger(Wiring.class).warnf("sweep: %s", x.getMessage());
             }

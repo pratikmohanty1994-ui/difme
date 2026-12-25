@@ -12,7 +12,8 @@ function facade(): { call: BankCall; posts: { path: string; body: unknown; key?:
   const balance = { account_ref: "000000011", currency: "INR", ledger_minor: 160_050, available_spendable_minor: 150_050, held_minor: 10_000, overdraft_headroom_minor: 0, as_of: "2026-12-11T00:00:00Z" };
   const routes: Record<string, unknown> = {
     [`${BANK}/me`]: { client_id: 7, display_name: "Priya S", account: "cust-priya" },
-    [`${BANK}/accounts`]: { savings: [{ id: 11, account_no: "000000011", product: "DIFME Savings (KYC)", currency: "INR", active: true, balance }], loans: [] },
+    [`${BANK}/accounts`]: { savings: [{ id: 11, account_no: "000000011", product: "DIFME Savings (KYC)", currency: "INR", active: true, balance }], loans: [],
+      deposits: [{ id: 12, account_no: "000000012", product: "DIFME term deposit", currency: "INR", active: true, amount_minor: 50_000, matures_on: "2027-12-25" }] },
     [`${BANK}/payees`]: { payees: [{ id: 3, label: "Ravi", account: "cust-ravi", limit_minor: 1_000_000 }] },
   };
   return {
@@ -34,6 +35,7 @@ describe("bank through the gateway (accounts facade)", () => {
     const b = gatewayBank(f.call, simulatedBank(), () => "2026-12-11");
     expect(await b.profile()).toMatchObject({ name: "Priya S", clientId: 7, simulated: false });
     expect((await b.savings())[0].balance).toBe(150_050);                 // what can be spent, not the ledger
+    expect(await b.deposits()).toEqual([{ id: 12, accountNo: "000000012", productName: "DIFME term deposit", amount: 50_000, currency: "INR", maturesOn: "2027-12-25" }]);
     expect((await b.beneficiaries())[0]).toMatchObject({ id: 3, name: "Ravi", transferLimit: 1_000_000 });
     const t = await b.transfer(11, 3, 50_000, "lunch");
     expect(t).toMatchObject({ id: 99, amount: 50_000, description: "To Ravi: lunch" });
