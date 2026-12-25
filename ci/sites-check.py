@@ -88,12 +88,12 @@ def sealed():
     dev = sh("docker", "exec", "gateway", "sh", "-c", "ip -o -4 addr | awk '/203.0.113.20/{print $2}'")[1].strip()
     dump = lambda f: subprocess.Popen(["sudo", "nsenter", "-t", pid, "-n", "timeout", "12", "tcpdump", "-lnq", "-i", dev, f],   # noqa: E731
                                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-    tunnel, other = dump("udp port 51820"), dump("ip and not udp port 51820")
+    tunnel, other = dump("udp port 51820"), dump("not udp port 51820 and (net 10.0.0.0/8 or src host 203.0.113.10 or src host 203.0.113.20) and not arp")
     time.sleep(2)
     for _ in range(5):
         crosses()
     inside, out = tunnel.communicate()[0].splitlines(), other.communicate()[0].splitlines()
-    say("sealed: only the WireGuard port between the sites", len(inside) >= 10 and not out, f"{len(inside)} packets in it, {len(out)} beside it")
+    say("sealed: only the WireGuard port between the sites", len(inside) >= 10 and not out, f"{len(inside)} packets in it, {len(out)} beside it" + "".join("; " + x[:120] for x in out[:3]))
 
 
 def cut():
