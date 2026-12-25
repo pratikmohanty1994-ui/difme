@@ -35,10 +35,13 @@ public class PaymentSweeper {
                concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
     void sweep() {
         Instant cutoff = Instant.now().minus(staleAfter);
-        List<PaymentEntity> stuck = QuarkusTransaction.requiringNew().call(() ->
-                PaymentEntity.<PaymentEntity>find(
-                        "status = 'ACCEPTED' and dispatch is not null and dispatchedAt is null and updatedAt < ?1 order by updatedAt",
-                        cutoff).page(0, batch).list());
+        List<PaymentEntity> stuck = QuarkusTransaction.requiringNew().call(() -> {
+            // a serializable transaction that may write locks what it reads, here the payments being made: this one only looks
+            PaymentEntity.getEntityManager().createNativeQuery("SET TRANSACTION READ ONLY").executeUpdate();
+            return PaymentEntity.<PaymentEntity>find(
+                    "status = 'ACCEPTED' and dispatch is not null and dispatchedAt is null and updatedAt < ?1 order by updatedAt",
+                    cutoff).page(0, batch).list();
+        });
         backlog.set(stuck.size());
         for (PaymentEntity p : stuck) {
             boolean done = dispatcher.dispatch(Dispatcher.Job.of(p, null));

@@ -37,8 +37,14 @@ public class PushNotices {
         try (Connection c = db.getConnection()) {
             PhoneLinks.update(c, "DELETE FROM core.push_notice WHERE created_at < now() - interval '12 hours'");
             if (base.isEmpty()) return;
-            List<Notice> due = PhoneLinks.query(c, "SELECT id, topic, title, body FROM core.push_notice ORDER BY created_at LIMIT 50",
-                    r -> new Notice(r.getObject(1, UUID.class), r.getString(2), r.getString(3), r.getString(4)));
+            List<Notice> due;
+            c.setReadOnly(true);       // only looks: otherwise the rows it reads are locked against new notices
+            try {
+                due = PhoneLinks.query(c, "SELECT id, topic, title, body FROM core.push_notice ORDER BY created_at LIMIT 50",
+                        r -> new Notice(r.getObject(1, UUID.class), r.getString(2), r.getString(3), r.getString(4)));
+            } finally {
+                c.setReadOnly(false);
+            }
             for (Notice n : due) {
                 int status = push(base, n);
                 if (status == 0 || status == 429 || status >= 500) return;       // the server is away: all of them wait

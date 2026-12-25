@@ -256,9 +256,15 @@ public class OfflineReserve {
         });
     }
 
+    /** Only looks: read-only, because a serializable statement that may write locks the rows it reads. */
     private <T> T read(Work<T> work) {
         try (Connection c = db.getConnection()) {
-            return work.with(c);
+            c.setReadOnly(true);
+            try {
+                return work.with(c);
+            } finally {
+                c.setReadOnly(false);
+            }
         } catch (SQLException e) {
             throw new IllegalStateException(e);
         }

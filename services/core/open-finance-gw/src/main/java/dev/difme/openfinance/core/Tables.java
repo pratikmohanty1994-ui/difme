@@ -8,7 +8,7 @@ public final class Tables {
         "CREATE TABLE IF NOT EXISTS of_client (id VARCHAR(64) PRIMARY KEY, name VARCHAR(80) NOT NULL, jwk TEXT NOT NULL, redirects TEXT NOT NULL, created_at BIGINT NOT NULL)",
         // an assistant's budget (Grants.ASSISTANT); null for an agent with a key
         "ALTER TABLE of_client ADD COLUMN IF NOT EXISTS budget TEXT",
-        "CREATE TABLE IF NOT EXISTS of_spent (kind VARCHAR(16) NOT NULL, id VARCHAR(160) NOT NULL, exp BIGINT NOT NULL, PRIMARY KEY (kind, id))",
+        "CREATE TABLE IF NOT EXISTS of_spent (kind VARCHAR(16) NOT NULL, id VARCHAR(160) NOT NULL, exp BIGINT NOT NULL, PRIMARY KEY (id, kind))",
         "CREATE INDEX IF NOT EXISTS of_spent_exp ON of_spent (exp)",
         // the customer's holder key: the first one that confirms something is the customer's from then on
         "CREATE TABLE IF NOT EXISTS of_customer (customer VARCHAR(64) PRIMARY KEY, holder_jkt VARCHAR(43) NOT NULL, at BIGINT NOT NULL)",

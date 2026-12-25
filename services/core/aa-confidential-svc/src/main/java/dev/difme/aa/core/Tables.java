@@ -6,7 +6,7 @@ public final class Tables {
 
     public static final String[] DDL = {
         "CREATE TABLE IF NOT EXISTS aa_party (id VARCHAR(48) PRIMARY KEY, role VARCHAR(12) NOT NULL, name VARCHAR(80) NOT NULL, jwk TEXT NOT NULL, enc_jwk TEXT)",
-        "CREATE TABLE IF NOT EXISTS aa_spent (party VARCHAR(48) NOT NULL, jti VARCHAR(64) NOT NULL, exp BIGINT NOT NULL, PRIMARY KEY (party, jti))",
+        "CREATE TABLE IF NOT EXISTS aa_spent (party VARCHAR(48) NOT NULL, jti VARCHAR(64) NOT NULL, exp BIGINT NOT NULL, PRIMARY KEY (jti, party))",
         "CREATE INDEX IF NOT EXISTS aa_spent_exp ON aa_spent (exp)",
         "CREATE TABLE IF NOT EXISTS aa_server (id VARCHAR(48) PRIMARY KEY, url VARCHAR(300) NOT NULL, image_digest VARCHAR(71) NOT NULL, tools TEXT NOT NULL)",
         "CREATE TABLE IF NOT EXISTS aa_class (hash VARCHAR(43) PRIMARY KEY, class VARCHAR(48) NOT NULL, operator VARCHAR(48) NOT NULL, manifest TEXT NOT NULL, jws TEXT NOT NULL, at BIGINT NOT NULL)",

@@ -279,10 +279,20 @@
 - **Checked:** old and fixed native binaries on the same six events, through PostgreSQL, Debezium in Kafka Connect and Kafka: 0 stored and 6 set aside before; stored and none set aside after.
 - **Rule:** a native service that calls `readValue` or `writeValueAsString` on a type no REST endpoint uses must register that type.
 
+### The read side locked itself out after a bulk file (cluster run 27, 2026-12-25)
+
+- **Seen:** the bulk file was released and paid. Then `projection-svc` restarted again and again, `yb-tserver-0` stopped once, `exchange-svc` did not come back within 3 minutes, and rails did not converge. Half an hour later the tablet server had 1,025 request threads, used two CPUs, and answered 6,900 `ProbeTransactionDeadlock` calls a second.
+- **Cause:** YugabyteDB hashes only the first column of a key. The inbox's key was `(consumer, event_id)`, and `INSERT … ON CONFLICT` looks for the row under the hashed part, so every event of a service waited for every other one, at any isolation level. It needs two writers, which `projection-svc` always has.
+- **Measured** on YugabyteDB 2.25.1, inserts a second with 1, 2 and 3 writers: 705, 23, 0. With `event_id` first: over 2,000 with 24. Two `projection-svc` processes with Kafka: before, 3 of 600 events in 96 s; now, 6,000 of 6,000 in 15 s.
+- **Fix:** `V13__keys_for_yugabyte.sql` puts `event_id` first; `of_spent` and `aa_spent` had the same fault. `ordered=key` works a payment's events one after the other. A record may wait 5 minutes, not 1, before the pod counts as unhealthy.
+- **Found next to it:** an index on a time is hashed too, so the jobs that look for what is older than a moment read whole tables, and as serializable transactions they locked what they read. The indexes are `ASC` now, and those reads are read-only.
+- **Not known:** why the tablet server stopped. Its last lines show the deadlock probes and the end of a stack trace, not the reason.
+- **Rule:** on YugabyteDB, the first column of a key that `ON CONFLICT` uses has many values. An index for "older than" says `ASC`.
+
 ### A released bulk file took the database down (cluster run 25, 2026-12-25)
 
 - **Seen:** 300 payments released; about a minute later every service lost its database connections, `yb-tserver-0` had restarted twice, and the release had not finished. In earlier runs it never restarted.
-- **Likely cause:** the container's 2 Gi memory limit. It used 1.25 Gi at rest. The payments' events made `projection-svc` scale to three pods, each allowed 50 connections and 1,024 records at a time (the defaults). The run's report did not keep the reason of the restart, so this is from a reproduction, not from the cluster itself.
+- **Likely cause:** the container's 2 Gi memory limit; the lock-out described above, found two runs later, was probably what kept so many connections busy. It used 1.25 Gi at rest. The payments' events made `projection-svc` scale to three pods, each allowed 50 connections and 1,024 records at a time (the defaults). The run's report did not keep the reason of the restart, so this is from a reproduction, not from the cluster itself.
 - **Measured** on YugabyteDB 2.25.1 in a memory cgroup, with payment-like transactions: 50 busy connections take 1.6 GB, about 32 MB each. At 2 Gi, 120 connections got database processes killed.
 - **Fix:** 8 connections and 8 records at a time per `projection-svc` pod, 4 connections for `replay-engine`; the limit is 4 Gi, 40% of it for the tablet server itself (`memoryLimitHardPercentage`). A failed run's report now has `restarts.txt`: why each container restarted, and its last log lines.
 - **Found next to it:** a retry keeps its record's partition number, but the retry topics had 3 partitions and `payments.events.v1` has 12, so a retry from partition 3 to 11 could not be written. They have 12 now; `ci/topics-check.py` compares them.
