@@ -21,6 +21,7 @@ class Oid4vpFormTest {
     void refusesMalformedAndRepeatedInput() {
         assertThrows(IllegalArgumentException.class, () -> Oid4vpResource.form("state=%ZZ"));
         assertThrows(IllegalArgumentException.class, () -> Oid4vpResource.form("state=a&state=b"));
+        assertThrows(IllegalArgumentException.class, () -> Oid4vpResource.form("state=a%00"), "the database can't hold it");
         assertDoesNotThrow(() -> Oid4vpResource.form("=&=%F1%BE%91%80%C2%8DyS%C3%A0A"), "the body Schemathesis sent");
     }
 }

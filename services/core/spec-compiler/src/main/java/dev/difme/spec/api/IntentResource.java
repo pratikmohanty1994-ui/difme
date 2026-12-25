@@ -79,6 +79,8 @@ public class IntentResource {
             return problem(503, "the route could not be decided: " + e.getMessage());
         } catch (Intents.Conflict e) {
             return problem(409, e.getMessage());
+        } catch (dev.difme.spec.store.Db.BadText e) {
+            return problem(400, e.getMessage());
         } catch (Exception e) {
             LOG.error("intent failed", e);
             return problem(500, "internal error");
@@ -92,6 +94,8 @@ public class IntentResource {
             return Response.ok(Map.of("intent_id", id, "rounds", door.history(id))).build();
         } catch (FrontDoor.Refused e) {
             return problem(e.status, e.getMessage());
+        } catch (dev.difme.spec.store.Db.BadText e) {
+            return problem(400, e.getMessage());
         }
     }
 

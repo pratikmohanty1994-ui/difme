@@ -82,6 +82,7 @@ public final class Db implements AutoCloseable {
             return r;
         } catch (SQLException e) {
             healthy = rollback(c);
+            if ("22021".equals(e.getSQLState())) throw new BadText(e);
             throw new IllegalStateException("database: " + e.getMessage(), e);
         } catch (RuntimeException e) {
             healthy = rollback(c);
@@ -91,6 +92,11 @@ public final class Db implements AutoCloseable {
             else try { c.close(); } catch (SQLException ignored) { }
             slots.release();
         }
+    }
+
+    /** SQLSTATE 22021: PostgreSQL's text can't hold NUL. It came from the caller, and sending it again won't help: a 400. */
+    public static final class BadText extends IllegalArgumentException {
+        public BadText(SQLException e) { super("a text holds a character that can't be stored", e); }
     }
 
     private static boolean rollback(Connection c) {

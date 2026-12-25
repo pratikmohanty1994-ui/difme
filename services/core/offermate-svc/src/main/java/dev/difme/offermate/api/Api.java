@@ -140,6 +140,7 @@ final class Api {
             LOG.warnf("downstream refused: HTTP %d %s", r.status, r.reason());
             return problem(503, "Part of DIFME didn't accept the agent's request. Please try again in a moment.", List.of());
         }
+        if (e instanceof dev.difme.offermate.store.Db.BadText) return problem(400, "That text holds a character we can't keep.", List.of());
         LOG.error("request failed", e);
         return problem(500, "Something went wrong on our side. Please try again.", List.of());
     }

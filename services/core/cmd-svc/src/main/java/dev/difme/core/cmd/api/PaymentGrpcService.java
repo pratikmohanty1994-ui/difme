@@ -28,13 +28,10 @@ public class PaymentGrpcService implements PaymentCommandService {
     @Override
     @RunOnVirtualThread
     public Uni<SubmitPaymentResponse> submitPayment(SubmitPaymentRequest r) {
-        if (!Uuid7.isValid(r.getIdempotencyKey())) {
-            return Uni.createFrom().failure(Status.INVALID_ARGUMENT.withDescription("idempotency_key must be UUIDv7").asRuntimeException());
-        }
         SubmitPayment cmd;
         try {
             cmd = command(r);
-        } catch (IllegalArgumentException e) {   // an account that is no UUID, an amount or currency that can't be
+        } catch (IllegalArgumentException e) {   // a key that is no UUIDv7, an account that is no UUID, an amount or currency that can't be
             return Uni.createFrom().failure(Status.INVALID_ARGUMENT.withDescription(e.getMessage()).asRuntimeException());
         }
         PaymentService.Outcome o = service.submit(cmd, r.getTraceId());
@@ -50,7 +47,9 @@ public class PaymentGrpcService implements PaymentCommandService {
         return Uni.createFrom().item(b.build());
     }
 
+    /** @throws IllegalArgumentException saying what is wrong with the request */
     static SubmitPayment command(SubmitPaymentRequest r) {
+        if (!Uuid7.isValid(r.getIdempotencyKey())) throw new IllegalArgumentException("idempotency_key must be UUIDv7");
         return new SubmitPayment(UUID.fromString(r.getIdempotencyKey()), UUID.fromString(r.getDebitAccountId()),
                 UUID.fromString(r.getCreditAccountId()), new Money(r.getAmount().getAmountMinor(), r.getAmount().getCurrency()),
                 r.getChannel().name().replace("CHANNEL_", ""), edge(r),

@@ -52,6 +52,8 @@ final class Web {
             return problem(409, e.getMessage());
         } catch (A2AMandateRail.Invalid e) {
             return problem(422, e.getMessage());
+        } catch (dev.difme.vc.store.Db.BadText e) {
+            return problem(400, e.getMessage());
         } catch (Ports.Unavailable | A2AMandateRail.Unavailable | IllegalStateException e) {
             Logger.getLogger(Web.class).warnf(e, "unavailable");
             return problem(503, "temporarily unavailable; repeat the request with the same Idempotency-Key");

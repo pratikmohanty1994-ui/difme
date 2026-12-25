@@ -29,10 +29,13 @@ public final class Form {
     }
 
     private static String decode(String s) {
+        String v;
         try {
-            return URLDecoder.decode(s, StandardCharsets.UTF_8);
+            v = URLDecoder.decode(s, StandardCharsets.UTF_8);
         } catch (IllegalArgumentException e) {
             throw new IllegalArgumentException("malformed form encoding");
         }
+        if (v.indexOf(0) >= 0) throw new IllegalArgumentException("NUL is not a character of any parameter");   // nor of PostgreSQL's text
+        return v;
     }
 }

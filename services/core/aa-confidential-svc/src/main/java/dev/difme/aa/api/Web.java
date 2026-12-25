@@ -28,6 +28,8 @@ final class Web {
             return answer(200, "application/json", s.get());
         } catch (Refused e) {
             return problem(e.status, e.getMessage(), e.receipt);
+        } catch (dev.difme.vc.store.Db.BadText e) {
+            return problem(400, e.getMessage(), null);
         } catch (Ports.Unavailable | IllegalStateException e) {
             Logger.getLogger(Web.class).warnf(e, "unavailable");
             return problem(503, "temporarily unavailable; sign a new request and send it again", null);

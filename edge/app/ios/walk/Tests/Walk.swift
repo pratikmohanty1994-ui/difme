@@ -33,11 +33,21 @@ final class Walk: XCTestCase {
         b.tap()
     }
 
-    private func write(_ text: String) {
-        let field = app.webViews.textFields.firstMatch
-        XCTAssertTrue(field.waitForExistence(timeout: 30), "no field to write in")
-        field.tap()
-        field.typeText(text)
+    private func write(_ text: String, in label: String, _ line: UInt = #line) {
+        let field = app.webViews.textFields.matching(NSPredicate(format: "label CONTAINS[c] %@", label)).firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 30), "no field to write in: \(label)", line: line)
+        // a slow simulator can lose the tap, and then the text goes nowhere: look, and do it again as a person would
+        // (an empty field gives its placeholder as its value)
+        for _ in 1...4 where field.value as? String != text {
+            field.tap()
+            sleep(1)
+            if let left = field.value as? String, !left.isEmpty, left != field.placeholderValue {
+                field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: left.count))
+            }
+            field.typeText(text)
+            sleep(1)
+        }
+        XCTAssertEqual(field.value as? String, text, "the text did not arrive in: \(label)", line: line)
         // the keyboard can cover the button that comes next: put it away, as a person would
         let done = app.toolbars.buttons["Done"].firstMatch
         if done.exists {
@@ -57,12 +67,12 @@ final class Walk: XCTestCase {
             tap("Continue with mobile")
             _ = app.webViews.textFields.firstMatch.waitForExistence(timeout: 8)
         }
-        write("9876543210")
+        write("9876543210", in: "Mobile number")
         snap("phone")
         tap("Send code")
-        write("123456")
+        write("123456", in: "6-digit code")
         tap("Verify and continue")
-        write("Asha Rao")
+        write("Asha Rao", in: "Your name")
         tap("Get started")
         find("Your budget")
         snap("budget")
