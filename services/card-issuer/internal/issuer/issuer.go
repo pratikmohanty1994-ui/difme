@@ -67,6 +67,9 @@ type Card struct {
 	ReplacedBy     string     `json:"replacedBy,omitempty"`
 	ValidUntil     *time.Time `json:"validUntil,omitempty"`
 	FirstUsedAt    *time.Time `json:"firstUsedAt,omitempty"`
+	BureauDue      bool       `json:"bureauDue,omitempty"` // the card has yet to be made (perso.go)
+	// TokensDue: the network hasn't yet moved the replaced card's tokens (at merchants, with agents) to this one.
+	TokensDue bool `json:"tokensDue,omitempty"`
 	// LastATC is the highest application transaction counter (tag 9F36) cleared for this chip card: a cryptogram
 	// with the same or a lower ATC is a replay and is not posted.
 	LastATC int `json:"lastAtc,omitempty"`
@@ -172,6 +175,8 @@ type Issuer struct {
 	reveal *limiter
 	// NewPANOnRenewal: products whose renewal / replacement gets a new PAN (default: keep the PAN).
 	NewPANOnRenewal map[string]bool
+	// MoveTokens asks the network to point a replaced card's tokens at its successor; nil: no network. Asking twice is fine.
+	MoveTokens func(ctx context.Context, oldPAN, newPAN string) error
 	// GraceDays the old card stays valid after renewal (0: DefaultGraceDays).
 	GraceDays int
 	// PersoIssuerCert: the scheme CA's issuer public key certificate for bureau files (perso.go).
@@ -220,7 +225,7 @@ func (i *Issuer) Issue(ctx context.Context, r IssueRequest) (Issued, error) {
 		return Issued{}, fmt.Errorf("security module: %w", err)
 	}
 	c := Card{ID: "card-" + randomDigits(12), PAN: pan, MaskedPAN: Mask(pan), Expiry: expiry, Product: r.Product, Account: r.Account,
-		LimitMinor: r.LimitMinor, Status: "ACTIVE", Holder: r.Holder, Channels: r.Channels, Email: r.Email, Mobile: r.Mobile, CreatedAt: i.now()}
+		LimitMinor: r.LimitMinor, Status: "ACTIVE", Holder: r.Holder, Channels: r.Channels, Email: r.Email, Mobile: r.Mobile, CreatedAt: i.now(), BureauDue: true}
 	if err := i.store.PutCard(ctx, c); err != nil {
 		return Issued{}, err
 	}
@@ -231,6 +236,11 @@ func (i *Issuer) Issue(ctx context.Context, r IssueRequest) (Issued, error) {
 func (i *Issuer) newPAN(ctx context.Context) string {
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	return i.drawPAN(ctx)
+}
+
+// drawPAN is newPAN for a caller that holds i.mu.
+func (i *Issuer) drawPAN(ctx context.Context) string {
 	for {
 		pan := luhn(i.BIN + randomDigits(15-len(i.BIN)))
 		if _, err := i.store.CardByPAN(ctx, pan); errors.Is(err, ErrNotFound) {
@@ -252,9 +262,14 @@ func (i *Issuer) SetStatus(ctx context.Context, id, status string) (Card, error)
 	if status != "ACTIVE" && status != "BLOCKED" && status != "RESTRICTED" { // REPLACED is set by renewal only
 		return Card{}, fmt.Errorf("%w: status ACTIVE|BLOCKED|RESTRICTED", ErrInvalid)
 	}
+	i.mu.Lock() // a payment at the same moment writes the same record: a block must not get lost
+	defer i.mu.Unlock()
 	c, err := i.store.Card(ctx, id)
 	if err != nil {
 		return Card{}, err
+	}
+	if status == "ACTIVE" && c.Status != "ACTIVE" && c.ReplacedBy != "" {
+		return Card{}, fmt.Errorf("%w: replaced by %s: a lost or retired card stays closed", ErrInvalid, c.ReplacedBy)
 	}
 	c.Status = status
 	return c, i.store.PutCard(ctx, c)
@@ -262,6 +277,8 @@ func (i *Issuer) SetStatus(ctx context.Context, id, status string) (Card, error)
 
 // SetPIN stores the PVV of a PIN chosen in the app (ISO 9564 format 4 block under the app's AES PIN key).
 func (i *Issuer) SetPIN(ctx context.Context, id, iso4Hex string) error {
+	i.mu.Lock()
+	defer i.mu.Unlock()
 	c, err := i.store.Card(ctx, id)
 	if err != nil {
 		return err
@@ -286,6 +303,8 @@ func (i *Issuer) SetPIN(ctx context.Context, id, iso4Hex string) error {
 // format 4 block under the security module's PIN key, for one one-time reveal to the app (RevealPIN). Nothing that
 // carries the PIN is returned here.
 func (i *Issuer) GeneratePIN(ctx context.Context, id string) error {
+	i.mu.Lock()
+	defer i.mu.Unlock()
 	c, err := i.store.Card(ctx, id)
 	if err != nil {
 		return err
@@ -545,6 +564,9 @@ func (i *Issuer) authoriseOne(ctx context.Context, r AuthRequest, chOut **online
 	defer i.mu.Unlock()
 	if c, err = i.store.Card(ctx, c.ID); err != nil { // the controls and the daily spend as of now, under the lock
 		return sysErr("card", err)
+	}
+	if c.Status != "ACTIVE" { // blocked while this payment was being checked
+		return decline(DoNotHonour)
 	}
 	why, day := i.agentRefusal(c, r)
 	if code, why := c.Controls.refusal(r, spentOn(day, c.Day, c.DayMinor)); code != "" {

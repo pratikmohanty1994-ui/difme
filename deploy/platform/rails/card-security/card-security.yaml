@@ -250,6 +250,7 @@ spec:
             - { name: HSM_URL, value: "http://hsm.rails.svc:8700" }
             - { name: CARD_PERSO_EMV_CA, value: "true" }
             - { name: NETWORK_HSM_URL, value: "http://hsm-network.card-network.svc:8700" }   # the scheme's EMV CA certifies the issuer key there (ADR-031)
+            - { name: NETWORK_ISSUERS_URL, value: "http://scheme-sim.card-network.svc:8093" }   # a replaced card's tokens move to the new one
             - { name: CARD_VAULT_URL, value: "http://hsm-issuervault.rails.svc:8700" }   # the issuer's own card vault (ADR-024)   # issuer key certified by the scheme EMV CA at start (bureau files)
             - { name: FINERACT_URL, value: "http://fineract.rails.svc:8080/fineract-provider" }
             - { name: FINERACT_TOKEN_URL, value: "http://keycloak.security.svc:8080/realms/difme/protocol/openid-connect/token" }
@@ -290,7 +291,7 @@ spec:
       to:
         - operation: { methods: ["GET"], paths: ["/v1/cards/*"], notPaths: ["*/dcvv2"] }
         - operation: { methods: ["PUT"], paths: ["/v1/cards/{*}/status", "/v1/cards/{*}/controls", "/v1/cards/{*}/agent-controls"] }
-        - operation: { methods: ["POST"], paths: ["/v1/cards/{*}/scripts", "/v1/cards/{*}/statements"] }
+        - operation: { methods: ["POST"], paths: ["/v1/cards/{*}/scripts", "/v1/cards/{*}/statements", "/v1/cards/{*}/reissue"] }
 ---
 # ztunnel on card-issuer's pods (L4): only the waypoint may reach the API port, so the path rules above can't be bypassed
 apiVersion: security.istio.io/v1

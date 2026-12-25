@@ -31,6 +31,10 @@ beforeEach(() => {
     if (url === "/v1/cards/card-7/status") { card.status = JSON.parse(init!.body as string).status; return ok(card); }
     if (url === "/v1/cards/card-7/scripts") { card.pendingScripts.push(JSON.parse(init!.body as string).command); return ok(card); }
     if (url === "/v1/cards/card-7/agent-controls") { card.agentControls = JSON.parse(init!.body as string); return ok(card); }
+    if (url === "/v1/cards/card-7/reissue") {
+      Object.assign(card, { status: "BLOCKED", replacedBy: "card-8" });
+      return ok({ card: { ...CARD, id: "card-8", maskedPan: "437551******0002", replaces: "card-7" }, samePan: false, pinRequired: true });
+    }
     if (url === "/v1/cards/card-7/controls") return ok({ ...card, controls: JSON.parse(init!.body as string) });
     return new Response(JSON.stringify({ error: "not found" }), { status: 404 });
   }));
@@ -121,6 +125,26 @@ describe("Card operations remote", () => {
     expect(JSON.parse(calls.find((c) => c.url.endsWith("/card-7/controls"))!.body!)).toEqual({
       dailyMinor: 100_000, channels: { contactless: { perTxnMinor: 5_050 }, online: { off: true } }, blockedMccs: ["7995", "5812-5814"] });
     await until(() => host.querySelector<HTMLInputElement>("input[aria-label='Online on']")!.checked === false);
+  });
+
+  it("replaces a lost card only after a second click, and leads to the new one", async () => {
+    session.setState({ groups: ["card-ops"] });
+    await open("card-7");
+    await until(() => !!byText("button", "Replace"));
+    await set("select[aria-label='Reason']", "LOST_STOLEN");
+    await click(byText("button", "Replace"));
+    expect(calls.some((c) => c.url.endsWith("/reissue"))).toBe(false);
+    await click(byText("button", "Yes, replace"));
+    await until(() => host.textContent!.includes("Replaced by") && host.textContent!.includes("sets its PIN in the app"));
+    expect(JSON.parse(calls.find((c) => c.url.endsWith("/reissue"))!.body!)).toEqual({ reason: "LOST_STOLEN" });
+    await click(byText("button", "card-8"));
+    await until(() => calls.some((c) => c.url === "/v1/cards/card-8"));
+  });
+
+  it("offers no replacement to a reader", async () => {
+    await open("card-7");
+    await until(() => host.textContent!.includes("437551******0001"));
+    expect(byText("button", "Replace")).toBeUndefined();
   });
 
   it("shows an unknown card as not found", async () => {

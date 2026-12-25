@@ -1,10 +1,15 @@
 package issuer
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"strings"
+	"time"
 )
 
 // Card renewal and reissue (card management).
@@ -17,6 +22,10 @@ import (
 //     kept), CVV2 and dCVV2 follow the new PAN; the PIN cannot carry over (the PVV is bound to the PAN), so the new
 //     card needs a PIN (GeneratePIN / SetPIN). The old card stays valid until the grace date or the new card's first
 //     use, then is REPLACED. A credit line's open authorisations count on both cards, statements move to the new one.
+//   - RunRenewals renews every active card DefaultLeadDays before it expires. A new or renewed card is BureauDue until a
+//     bureau file with it has been made (perso.go).
+//   - Tokens the network issued for the old PAN (cards on file, agents' cards) move to the new one: SyncTokens asks the
+//     network until it has done so. A lost card's too: the thief has the plastic, not the merchants' tokens.
 //   - Both cards are found by PAN (scheme-sim routes the BIN's cards to card-issuer; the ACS looks them up here).
 
 // Renewal reasons.
@@ -28,6 +37,12 @@ const (
 
 // DefaultGraceDays: how long the old card (or the old expiry) stays usable after a renewal or replacement.
 const DefaultGraceDays = 45
+
+// DefaultLeadDays: how long before its expiry a card is renewed, so that the new one arrives in time.
+const DefaultLeadDays = 45
+
+// lateDays: a card that expired this recently is still renewed (the job may have been down); an older one is left alone.
+const lateDays = 60
 
 // RenewRequest asks for a renewed or reissued card.
 type RenewRequest struct {
@@ -57,6 +72,8 @@ func (i *Issuer) Renew(ctx context.Context, id string, r RenewRequest) (Renewed,
 	if grace == 0 {
 		grace = DefaultGraceDays
 	}
+	i.mu.Lock() // a payment at the same moment writes the same record
+	defer i.mu.Unlock()
 	c, err := i.store.Card(ctx, id)
 	if err != nil {
 		return Renewed{}, err
@@ -68,32 +85,41 @@ func (i *Issuer) Renew(ctx context.Context, id string, r RenewRequest) (Renewed,
 		return Renewed{}, fmt.Errorf("%w: blocked card: only LOST_STOLEN reissue", ErrInvalid)
 	}
 	until := i.now().AddDate(0, 0, grace)
+	if end, err := time.Parse("0601", c.Expiry); err == nil && r.Reason == Renewal {
+		// a renewal never shortens the card in the customer's hand: it ends with its month at the earliest
+		if end = end.AddDate(0, 1, 0).Add(-time.Second); end.After(until) {
+			until = end
+		}
+	}
 	expiry := i.newExpiry()
 	newPAN := r.Reason == LostStolen || i.NewPANOnRenewal[c.Product]
 	defer func() {
 		i.Audit(ctx, "card_renewal", "card", c.ID, "pan", c.MaskedPAN, "reason", r.Reason, "newPan", fmt.Sprint(newPAN))
 	}()
 	if !newPAN {
-		if expiry == c.Expiry {
+		if expiry == c.Expiry && r.Reason == Renewal {
 			return Renewed{}, fmt.Errorf("%w: the card already has the renewal expiry %s", ErrInvalid, expiry)
 		}
 		cvv2, err := i.hsm.CVV2(ctx, c.PAN, expiry)
 		if err != nil {
 			return Renewed{}, fmt.Errorf("security module: %w", err)
 		}
-		c.PrevExpiry, c.PrevValidUntil, c.Expiry, c.FirstUsedAt = c.Expiry, &until, expiry, nil
+		if expiry != c.Expiry { // else a card made this month got damaged: the same card is made again
+			c.PrevExpiry, c.PrevValidUntil, c.Expiry, c.FirstUsedAt = c.Expiry, &until, expiry, nil
+		}
+		c.BureauDue = true
 		if err := i.store.PutCard(ctx, c); err != nil {
 			return Renewed{}, err
 		}
 		return Renewed{Issued: Issued{Card: c, PANFull: c.PAN, CVV2: cvv2}, SamePAN: true}, nil
 	}
-	pan := i.newPAN(ctx)
+	pan := i.drawPAN(ctx)
 	cvv2, err := i.hsm.CVV2(ctx, pan, expiry)
 	if err != nil {
 		return Renewed{}, fmt.Errorf("security module: %w", err)
 	}
 	n := Card{ID: "card-" + randomDigits(12), PAN: pan, MaskedPAN: Mask(pan), Expiry: expiry, Product: c.Product, Account: c.Account,
-		LimitMinor: c.LimitMinor, Status: "ACTIVE", Holder: c.Holder, Channels: c.Channels, Email: c.Email, Mobile: c.Mobile, CreatedAt: i.now(), Replaces: c.ID,
+		LimitMinor: c.LimitMinor, Status: "ACTIVE", Holder: c.Holder, Channels: c.Channels, Email: c.Email, Mobile: c.Mobile, CreatedAt: i.now(), Replaces: c.ID, BureauDue: true, TokensDue: i.MoveTokens != nil,
 		// the cardholder's limits, and what is already spent of them today, go on with the new card
 		Agent: c.Agent, AgentDay: c.AgentDay, AgentDayMinor: c.AgentDayMinor, Controls: c.Controls, Day: c.Day, DayMinor: c.DayMinor}
 	if err := i.store.PutCard(ctx, n); err != nil {
@@ -109,7 +135,7 @@ func (i *Issuer) Renew(ctx context.Context, id string, r RenewRequest) (Renewed,
 			return Renewed{}, err
 		}
 	}
-	c.ReplacedBy = n.ID
+	c.ReplacedBy, c.BureauDue = n.ID, false
 	if r.Reason == LostStolen {
 		c.Status = "BLOCKED"
 	} else {
@@ -119,6 +145,92 @@ func (i *Issuer) Renew(ctx context.Context, id string, r RenewRequest) (Renewed,
 		return Renewed{}, err
 	}
 	return Renewed{Issued: Issued{Card: n, PANFull: pan, CVV2: cvv2}, PINRequired: true}, nil
+}
+
+// Reissued is what an operator sees of a renewed or reissued card: no PAN and no CVV2.
+type Reissued struct {
+	Card        Card `json:"card"`
+	SamePAN     bool `json:"samePan"`
+	PINRequired bool `json:"pinRequired"`
+}
+
+// RunRenewals is the daily job: it renews the active cards that expire within leadDays. One card that fails does not
+// hold up the others; it is tried again the next day.
+func (i *Issuer) RunRenewals(ctx context.Context, leadDays int) (renewed, failed int, err error) {
+	ids, err := i.store.ExpiringCards(ctx, i.now().AddDate(0, 0, -lateDays).Format("0601"), i.now().AddDate(0, 0, leadDays).Format("0601"))
+	if err != nil {
+		return 0, 0, err
+	}
+	for _, id := range ids {
+		if _, err := i.Renew(ctx, id, RenewRequest{Reason: Renewal}); err != nil {
+			slog.Error("renewal", "card", id, "err", err)
+			failed++
+		} else {
+			renewed++
+		}
+	}
+	return renewed, failed, nil
+}
+
+// SyncTokens moves the tokens of replaced cards that the network hasn't moved yet, oldest replacement first.
+func (i *Issuer) SyncTokens(ctx context.Context) error {
+	if i.MoveTokens == nil {
+		return nil
+	}
+	ids, err := i.store.TokensDue(ctx)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		n, err := i.store.Card(ctx, id)
+		if err != nil {
+			return err
+		}
+		old, err := i.store.Card(ctx, n.Replaces)
+		if err != nil {
+			return err
+		}
+		if err := i.MoveTokens(ctx, old.PAN, n.PAN); err != nil {
+			return fmt.Errorf("card %s: %w", id, err) // in order: a later replacement of the same card waits for this one
+		}
+		if err := i.tokensMoved(ctx, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (i *Issuer) tokensMoved(ctx context.Context, id string) error {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	c, err := i.store.Card(ctx, id)
+	if err != nil {
+		return err
+	}
+	c.TokensDue = false
+	return i.store.PutCard(ctx, c)
+}
+
+// NetworkTokens is MoveTokens over the network's port for issuers (scheme-sim ISSUERS_LISTEN).
+func NetworkTokens(url string) func(ctx context.Context, oldPAN, newPAN string) error {
+	client := &http.Client{Timeout: 5 * time.Second}
+	return func(ctx context.Context, oldPAN, newPAN string) error {
+		body, _ := json.Marshal(map[string]string{"oldPan": oldPAN, "newPan": newPAN})
+		req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(url, "/")+"/issuers/tokens/move", bytes.NewReader(body))
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Content-Type", "application/json")
+		res, err := client.Do(req)
+		if err != nil {
+			return err
+		}
+		defer res.Body.Close()
+		if res.StatusCode != 200 {
+			return fmt.Errorf("the network answered HTTP %d", res.StatusCode)
+		}
+		return nil
+	}
 }
 
 // firstUse records a card's first approved use and ends the grace of what it replaced: the card it replaces becomes

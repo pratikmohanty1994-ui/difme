@@ -98,6 +98,24 @@ def main():
     if st != 400:
         fails.append("unknown script accepted")
 
+    # a lost card is replaced: the operator's answer holds no PAN or CVV2, the old card stays closed, the new one is to be made
+    st, r = call("POST", f"{ci}/v1/cards/{cid}/reissue", {"reason": "LOST_STOLEN"})
+    new = r.get("card", {}).get("id")
+    back, _ = call("PUT", f"{ci}/v1/cards/{cid}/status", {"status": "ACTIVE"})
+    _, due = call("GET", f"{ci}/v1/perso/due")
+    ok = st == 201 and new and not {"pan", "cvv2"} & (set(r) | set(r["card"])) and back == 400 and new in due.get("cardIds", [])
+    print(f"  card-present: lost card replaced: {st}, reopening the old one {back}, new card on the bureau's list {new in due.get('cardIds', [])}")
+    if not ok:
+        fails.append("reissue of a lost card")
+    for _ in range(12):   # the card's tokens at merchants move to the new one (the issuer asks the network every 15 s)
+        _, c = call("GET", f"{ci}/v1/cards/{new}")
+        if c.get("id") and not c.get("tokensDue"):
+            break
+        time.sleep(5)
+    print(f"  card-present: tokens of the replaced card moved: {bool(c.get('id')) and not c.get('tokensDue')}")
+    if not c.get("id") or c.get("tokensDue"):
+        fails.append("tokens of a replaced card not moved")
+
     if o.pos_sim:
         account = own_account(100000) if o.fund_from_cluster else 1
         fails += genuine(ci, o.pos_sim.rstrip("/"), account) if account else ["no funded account for the pos-sim card"]

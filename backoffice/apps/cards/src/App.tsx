@@ -1,13 +1,13 @@
 // Card operations in the back-office (ADR-024): look a card up by id, see its state (masked PAN only), block or
 // unblock it, queue EMV issuer scripts (delivered in the next online authorisation's tag 72, results from tag 9F5B),
-// set agent payment controls, check open-to-buy and close a credit card's billing cycle. Changes need the card-ops
+// set agent payment controls, replace a lost, damaged or expiring card, check open-to-buy and close a credit card's billing cycle. Changes need the card-ops
 // or ops group (the gateway enforces it too).
 import "./styles.css";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { hasGroup } from "@difme/auth";
 import { Badge, Button, Card, DataTable } from "@difme/ui";
-import { cards, CHANNELS, formatMinor, parseCardId, PUT_DATA_TAGS, SCRIPTS, type AgentControls, type CardControls, type CardView, type Channel } from "./api";
+import { cards, CHANNELS, formatMinor, parseCardId, PUT_DATA_TAGS, REASONS, SCRIPTS, type AgentControls, type CardControls, type CardView, type Channel, type Reason } from "./api";
 
 export const retryTransient = (n: number, e: unknown) => n < 1 && !((e as { status?: number }).status! >= 400 && (e as { status?: number }).status! < 500);
 
@@ -43,7 +43,7 @@ function Row({ k, children }: { k: string; children: ReactNode }) {
   return <><dt className="text-muted">{k}</dt><dd>{children}</dd></>;
 }
 
-function useAction<A>(id: string, fn: (a: A) => Promise<unknown>) {
+function useAction<A, R = unknown>(id: string, fn: (a: A) => Promise<R>) {
   const qc = useQueryClient();
   return useMutation({ mutationFn: fn, onSuccess: () => qc.invalidateQueries({ queryKey: ["card", id] }) });
 }
@@ -167,6 +167,35 @@ function Agent({ c, canWrite }: { c: CardView; canWrite: boolean }) {
   );
 }
 
+function Reissue({ c, onOpen }: { c: CardView; onOpen: (id: string) => void }) {
+  const [reason, setReason] = useState<Reason>("REPLACEMENT");
+  const [sure, setSure] = useState(false);
+  const m = useAction(c.id, (r: Reason) => cards.reissue(c.id, r));
+  const next = m.data?.card;
+  if (c.replacedBy && !next) return null;
+  return (
+    <Card title="Replace the card">
+      {next ? (
+        <p className="text-sm" role="status">
+          {m.data!.samePan ? "The card will be made again with the same number." : <>New card <Button onClick={() => onOpen(next.id)}>{next.id}</Button> ({next.maskedPan}).</>}
+          {m.data!.pinRequired && " The customer sets its PIN in the app."}
+        </p>
+      ) : (
+        <form className="flex flex-wrap items-end gap-2" onSubmit={(e: FormEvent) => { e.preventDefault(); if (sure) m.mutate(reason); else setSure(true); }}>
+          <label className="flex flex-col text-sm">Reason
+            <select aria-label="Reason" className={FIELD} value={reason} disabled={m.isPending} onChange={(e) => { setReason(e.target.value as Reason); setSure(false); }}>
+              {Object.entries(REASONS).filter(([k]) => c.status !== "BLOCKED" || k === "LOST_STOLEN" || k === reason).map(([k, r]) => <option key={k} value={k}>{r.label}</option>)}
+            </select>
+          </label>
+          <Button type="submit" disabled={m.isPending}>{sure ? `Yes, replace ${c.maskedPan}` : "Replace"}</Button>
+          <p className="basis-full text-sm text-muted">{REASONS[reason].note}</p>
+          {m.error && <span className="text-danger text-sm" role="alert">{errorText(m.error)}</span>}
+        </form>
+      )}
+    </Card>
+  );
+}
+
 function Statements({ c, canWrite }: { c: CardView; canWrite: boolean }) {
   const m = useAction(c.id, () => cards.closeCycle(c.id, 30));
   if (c.product !== "CREDIT") return null;
@@ -179,7 +208,7 @@ function Statements({ c, canWrite }: { c: CardView; canWrite: boolean }) {
   );
 }
 
-function Detail({ id }: { id: string }) {
+function Detail({ id, onOpen }: { id: string; onOpen: (id: string) => void }) {
   const q = useQuery({ queryKey: ["card", id], queryFn: () => cards.get(id) });
   const otb = useQuery({ queryKey: ["card", id, "otb"], queryFn: () => cards.openToBuy(id), enabled: !!q.data });
   const canWrite = hasGroup("card-ops") || hasGroup("ops");
@@ -191,19 +220,21 @@ function Detail({ id }: { id: string }) {
             <Row k="PAN">{c.maskedPan}</Row>
             <Row k="Holder">{c.holder}</Row>
             <Row k="Product">{c.product}</Row>
-            <Row k="Expiry (YYMM)">{c.expiry}</Row>
+            <Row k="Expiry (YYMM)">{c.expiry}{c.prevExpiry && ` (the card in use: ${c.prevExpiry})`}</Row>
+            {c.bureauDue && <Row k="Card">Waiting to be made</Row>}
             <Row k="Status"><Status c={c} canWrite={canWrite} /></Row>
             <Row k="Account">{c.account}</Row>
             {c.limitMinor ? <Row k="Credit limit">{formatMinor(c.limitMinor)}</Row> : null}
             <Row k="Open to buy">{otb.data ? formatMinor(otb.data.openToBuyMinor) : otb.error ? errorText(otb.error) : "…"}</Row>
             <Row k="Last chip ATC">{c.lastAtc ?? "—"}</Row>
-            {c.replacedBy && <Row k="Replaced by">{c.replacedBy}</Row>}
+            {c.replacedBy && <Row k="Replaced by"><Button onClick={() => onOpen(c.replacedBy!)}>{c.replacedBy}</Button></Row>}
           </dl>
         </Card>
         <Scripts c={c} canWrite={canWrite} />
         <Controls key={`c${JSON.stringify(c.controls ?? null)}`} c={c} canWrite={canWrite} />
         <Agent key={JSON.stringify(c.agentControls ?? null)} c={c} canWrite={canWrite} />
         <Statements c={c} canWrite={canWrite} />
+        {canWrite && <Reissue c={c} onOpen={onOpen} />}
       </div>
     )}</Loadable>
   );
@@ -216,7 +247,7 @@ export function CardOps() {
       <h1 className="text-lg font-semibold">Card operations</h1>
       <p className="text-xs text-muted">Cards are looked up by card id; PANs are never entered or shown here.</p>
       <Lookup onOpen={setId} />
-      {id && <Detail id={id} />}
+      {id && <Detail key={id} id={id} onOpen={setId} />}
     </div>
   );
 }

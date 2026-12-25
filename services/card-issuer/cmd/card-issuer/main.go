@@ -3,6 +3,8 @@
 //	DATABASE_URL (Postgres; without it cards live in memory), ADDR (":8080"), BIN ("437551"), HSM_URL, FINERACT_URL (…/fineract-provider), FINERACT_TENANT ("default"),
 //	FINERACT_PAYMENT_TYPE (Fineract payment type id for card withdrawals),
 //	CARD_RENEWAL_NEW_PAN (products renewed with a new PAN, e.g. "CREDIT,DEBIT"; default keep the PAN), CARD_RENEWAL_GRACE_DAYS (45),
+//	NETWORK_ISSUERS_URL (the network's port for issuers: a replaced card's tokens move to the new one; without it they don't),
+//	CARD_RENEWAL_LEAD_DAYS (45: cards are renewed that long before they expire; 0 turns the job off),
 //	CARD_PERSO_ISSUER_CERT (scheme CA's issuer certificate for bureau files, "8F:90:92:9F32" hex; public data),
 //	FINERACT_TOKEN_URL + FINERACT_CLIENT_ID + FINERACT_CLIENT_SECRET (Keycloak, cluster) or FINERACT_USER + FINERACT_PASSWORD (local)
 package main
@@ -99,6 +101,29 @@ func main() {
 			}
 		}
 	}()
+	if u := os.Getenv("NETWORK_ISSUERS_URL"); u != "" {
+		i.MoveTokens = issuer.NetworkTokens(u)
+		go func() {
+			for ; ; time.Sleep(15 * time.Second) {
+				if err := i.SyncTokens(context.Background()); err != nil {
+					log.Printf("tokens of replaced cards: %v", err)
+				}
+			}
+		}()
+	}
+	if lead, err := strconv.Atoi(env("CARD_RENEWAL_LEAD_DAYS", strconv.Itoa(issuer.DefaultLeadDays))); err != nil || lead < 0 {
+		log.Fatalf("CARD_RENEWAL_LEAD_DAYS: a number of days, 0 for off")
+	} else if lead > 0 {
+		go func() { // cards about to expire get their successor (ADR-024)
+			for ; ; time.Sleep(24 * time.Hour) {
+				if n, failed, err := i.RunRenewals(context.Background(), lead); err != nil {
+					log.Printf("renewals: %v", err)
+				} else if n+failed > 0 {
+					log.Printf("renewals: %d renewed, %d failed", n, failed)
+				}
+			}
+		}()
+	}
 	if d, err := time.ParseDuration(os.Getenv("CARD_PREAUTH_VALIDITY")); err == nil && d > 0 {
 		i.PreAuthValidity = d
 	}

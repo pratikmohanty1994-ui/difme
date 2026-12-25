@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/scheme"
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/tokens"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/wire"
 )
 
@@ -144,6 +145,27 @@ func Admin(n *scheme.Network) http.Handler {
 		writeJSON(w, 200, map[string]any{"transactions": n.Transactions(limit)})
 	})
 	return mux
+}
+
+// Issuers is the network's port for issuers: POST /issuers/tokens/move {"oldPan","newPan"} points a replaced card's tokens at
+// its successor (ADR-024). Who may call it is the mesh's to enforce: it decides which card a token charges.
+func Issuers(n *scheme.Network) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /issuers/tokens/move", func(w http.ResponseWriter, r *http.Request) {
+		var b struct{ OldPAN, NewPAN string }
+		if json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&b) != nil || !isCard(b.OldPAN) || !isCard(b.NewPAN) || b.OldPAN[:6] != b.NewPAN[:6] {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "oldPan and newPan, cards of one issuer, are required"})
+			return
+		}
+		moved := n.Tokens.ReplaceCard(b.OldPAN, b.NewPAN)
+		log.Printf("tokens: %d moved from %s to %s", moved, scheme.Mask(b.OldPAN), scheme.Mask(b.NewPAN))
+		writeJSON(w, http.StatusOK, map[string]int{"moved": moved})
+	})
+	return mux
+}
+
+func isCard(s string) bool {
+	return len(s) >= 13 && len(s) <= 19 && strings.Trim(s, "0123456789") == "" && !tokens.IsToken(s)
 }
 
 func masked(c scheme.Card) scheme.Card {

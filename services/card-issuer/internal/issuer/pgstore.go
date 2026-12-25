@@ -156,12 +156,30 @@ func (s *PGStore) LastStatement(ctx context.Context, cardID string) (Statement, 
 }
 
 func (s *PGStore) CreditCards(ctx context.Context) ([]string, error) {
-	rows, err := s.db.Query(ctx, `SELECT id FROM cards WHERE doc->>'product' = 'CREDIT'`)
+	return s.ids(ctx, `SELECT id FROM cards WHERE doc->>'product' = 'CREDIT'`)
+}
+
+const liveCard = `doc->>'status' = 'ACTIVE' AND doc->>'replacedBy' IS NULL`
+
+func (s *PGStore) ExpiringCards(ctx context.Context, from, to string) ([]string, error) {
+	return s.ids(ctx, `SELECT id FROM cards WHERE `+liveCard+` AND doc->>'expiry' BETWEEN $1 AND $2 ORDER BY (doc->>'createdAt')::timestamptz, id`, from, to)
+}
+
+func (s *PGStore) BureauDue(ctx context.Context, limit int) ([]string, error) {
+	return s.ids(ctx, `SELECT id FROM cards WHERE `+liveCard+` AND (doc->>'bureauDue')::boolean ORDER BY (doc->>'createdAt')::timestamptz, id LIMIT $1`, limit)
+}
+
+func (s *PGStore) TokensDue(ctx context.Context) ([]string, error) {
+	return s.ids(ctx, `SELECT id FROM cards WHERE (doc->>'tokensDue')::boolean ORDER BY (doc->>'createdAt')::timestamptz, id`)
+}
+
+func (s *PGStore) ids(ctx context.Context, query string, args ...any) ([]string, error) {
+	rows, err := s.db.Query(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var out []string
+	out := []string{}
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {

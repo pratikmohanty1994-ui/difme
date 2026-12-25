@@ -654,6 +654,14 @@ cash machine) off or limits it, and blocks merchant categories; the network pass
 a limit answer 61, the rest 62. A reissued card keeps the controls, the agent controls included, and the day's spend;
 before, a card replaced after a loss came back without the holder's agent limits. Back-office: "Card controls".
 
+**Renewal and replacement (built 2026-12-25):** the issuer renews every active card 45 days before it expires
+(`CARD_RENEWAL_LEAD_DAYS`) and lists the cards the bureau has yet to make. Operators replace a lost, damaged or expiring
+card on the card screen; the answer (`POST /v1/cards/{id}/reissue`) holds neither the card number nor the CVV2. Part 2's promise
+that a replaced card's tokens follow it had code that nothing called: the issuer now tells the network, on a port only it
+may use, and repeats it until done, so cards on file and agents' cards keep working. A blocked card needs no call: the
+issuer declines it, by number or by token. A lost card can't be opened again once replaced, and a block can no longer be
+overwritten by a payment at the same moment.
+
 ## ADR-025 — Lending: Fineract as LMS, loan origination on DIFME's process stack (owner 2026-11-22)
 **Survey (2026-11-22; licence files, size, activity and code checked, not READMEs):**
 

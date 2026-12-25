@@ -1,7 +1,9 @@
 package issuer
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"sync"
 	"time"
 )
@@ -18,6 +20,12 @@ type Store interface {
 	PutStatement(ctx context.Context, s Statement) error
 	LastStatement(ctx context.Context, cardID string) (Statement, error)
 	CreditCards(ctx context.Context) ([]string, error)
+	// ExpiringCards: active cards, not replaced, with an expiry (YYMM) in [from, to].
+	ExpiringCards(ctx context.Context, from, to string) ([]string, error)
+	// BureauDue: active cards the bureau has yet to make, oldest first.
+	BureauDue(ctx context.Context, limit int) ([]string, error)
+	// TokensDue: cards, replaced again or not, whose predecessor's tokens have yet to be moved, oldest first.
+	TokensDue(ctx context.Context) ([]string, error)
 	// LapsedPreAuths: held pre-authorisations whose validity ended before t.
 	LapsedPreAuths(ctx context.Context, t time.Time) ([]Auth, error)
 }
@@ -117,6 +125,37 @@ func (m *MemStore) CreditCards(_ context.Context) ([]string, error) {
 		}
 	}
 	return out, nil
+}
+
+func (m *MemStore) ExpiringCards(_ context.Context, from, to string) ([]string, error) {
+	return m.where(func(c Card) bool { return live(c) && c.Expiry >= from && c.Expiry <= to }), nil
+}
+
+func (m *MemStore) BureauDue(_ context.Context, limit int) ([]string, error) {
+	ids := m.where(func(c Card) bool { return live(c) && c.BureauDue })
+	return ids[:min(limit, len(ids))], nil
+}
+
+func (m *MemStore) TokensDue(context.Context) ([]string, error) {
+	return m.where(func(c Card) bool { return c.TokensDue }), nil
+}
+
+func live(c Card) bool { return c.Status == "ACTIVE" && c.ReplacedBy == "" }
+
+// where: the cards that match, oldest first.
+func (m *MemStore) where(match func(Card) bool) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ids := []string{}
+	for id, c := range m.cards {
+		if match(c) {
+			ids = append(ids, id)
+		}
+	}
+	slices.SortFunc(ids, func(a, b string) int {
+		return cmp.Or(m.cards[a].CreatedAt.Compare(m.cards[b].CreatedAt), cmp.Compare(a, b))
+	})
+	return ids
 }
 
 func (m *MemStore) LapsedPreAuths(_ context.Context, t time.Time) ([]Auth, error) {

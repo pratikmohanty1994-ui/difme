@@ -345,7 +345,8 @@ spec:
   to: [{ group: "", kind: Service, name: keycloak }]
 ---
 # Card operations (ADR-024): only these card-issuer paths, card ids only (a PAN-like path segment never matches), and only
-# for the card-ops / ops groups. PINs, dCVV2, perso, renewals and authorisations are not reachable from the back-office.
+# for the card-ops / ops groups. PINs, dCVV2, perso, authorisations and the renewal that returns
+# a PAN and CVV2 are not reachable from the back-office; /reissue answers with the masked card.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata: { name: back-office-cards, namespace: ingress-system }
@@ -356,7 +357,7 @@ spec:
     - matches:
         - { path: { type: RegularExpression, value: "^/v1/cards/[A-Za-z0-9_-]*[A-Za-z_-][A-Za-z0-9_-]*(/open-to-buy)?$" }, method: GET }
         - { path: { type: RegularExpression, value: "^/v1/cards/[A-Za-z0-9_-]*[A-Za-z_-][A-Za-z0-9_-]*/(status|controls|agent-controls)$" }, method: PUT }
-        - { path: { type: RegularExpression, value: "^/v1/cards/[A-Za-z0-9_-]*[A-Za-z_-][A-Za-z0-9_-]*/(scripts|statements)$" }, method: POST }
+        - { path: { type: RegularExpression, value: "^/v1/cards/[A-Za-z0-9_-]*[A-Za-z_-][A-Za-z0-9_-]*/(scripts|statements|reissue)$" }, method: POST }
       backendRefs: [{ name: card-issuer, namespace: rails, port: 8080 }]
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1

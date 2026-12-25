@@ -51,6 +51,12 @@ func main() {
 		n.PIN = pt
 		n.Keys = scheme.NewHSMZoneKeys(u, os.Getenv("ZONE_ZMK"), pt.From) // dynamic key exchange with acquirers (ADR-031)
 	}
+	if addr := os.Getenv("ISSUERS_LISTEN"); addr != "" { // issuers' own way in: a replaced card's tokens (ADR-024)
+		go func() {
+			log.Fatal((&http.Server{Addr: addr, Handler: server.Issuers(n), ReadHeaderTimeout: 5 * time.Second}).ListenAndServe())
+		}()
+		log.Printf("issuers' port on %s", addr)
+	}
 	if u := os.Getenv("ISSUER_URL"); u != "" {
 		ic := scheme.NewIssuerClient(u)
 		n.Issuer = ic // card-issuer is the issuer host for its cards (ADR-024)

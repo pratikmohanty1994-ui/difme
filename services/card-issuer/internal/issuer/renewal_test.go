@@ -3,7 +3,14 @@ package issuer
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http/httptest"
+	"os"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -184,5 +191,158 @@ func TestReissueLostStolenAndGraceDate(t *testing.T) {
 	_, _ = i.SetStatus(ctx, r2.ID, "BLOCKED")
 	if _, err := i.Renew(ctx, r2.ID, RenewRequest{Reason: Renewal}); err == nil {
 		t.Error("renewal of a blocked card")
+	}
+}
+
+// The daily job on both stores (PostgreSQL where CARD_ISSUER_TEST_DB is set): what is due is renewed once, what the bureau
+// has to make is listed until a file with it was made.
+func TestRenewalJobAndBureauList(t *testing.T) {
+	start := time.Date(2026, 1, 10, 10, 0, 0, 0, time.UTC)
+	for name, st := range testStores(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			i := New("437551", newLedger(), expiryHSM{}, st)
+			i.PersoIssuerCert = &IssuerCert{}
+			at := func(tm time.Time) { i.now = func() time.Time { return tm } }
+			issue := func(tm time.Time) string {
+				at(tm)
+				c, err := i.Issue(ctx, IssueRequest{Product: Debit, Account: 1, Holder: "p"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return c.ID
+			}
+			due, blocked, later := issue(start), issue(start.Add(time.Hour)), issue(start.AddDate(0, 4, 0))
+			if _, err := i.Perso(ctx, []string{due, blocked, later}); err != nil {
+				t.Fatal(err)
+			}
+			if ids, err := i.PersoDue(ctx); err != nil || len(ids) != 0 {
+				t.Fatalf("after the file: %v %v", ids, err)
+			}
+			_, _ = i.SetStatus(ctx, blocked, "BLOCKED")
+
+			at(start.AddDate(4, 10, 0)) // 10 November; the first card ends with January
+			if n, failed, err := i.RunRenewals(ctx, DefaultLeadDays); n != 0 || failed != 0 || err != nil {
+				t.Fatalf("too early: %d %d %v", n, failed, err)
+			}
+			run := start.AddDate(4, 11, 10) // 20 December
+			at(run)
+			for want := 1; want >= 0; want-- { // the second run finds nothing left to do
+				if n, failed, err := i.RunRenewals(ctx, DefaultLeadDays); n != want || failed != 0 || err != nil {
+					t.Fatalf("renewed %d (want %d), failed %d, %v", n, want, failed, err)
+				}
+			}
+			c, _ := i.Card(ctx, due)
+			if c.PrevExpiry != "3101" || c.Expiry != "3512" || c.PrevValidUntil.Before(time.Date(2031, 1, 31, 23, 0, 0, 0, time.UTC)) {
+				t.Fatalf("renewed card: %+v", c)
+			}
+			if ids, err := i.PersoDue(ctx); err != nil || len(ids) != 1 || ids[0] != due {
+				t.Fatalf("bureau list: %v %v", ids, err)
+			}
+			at(start.AddDate(6, 0, 0)) // expired long ago: left alone
+			if n, _, _ := i.RunRenewals(ctx, DefaultLeadDays); n != 0 {
+				t.Fatalf("renewed %d long expired cards", n)
+			}
+		})
+	}
+}
+
+func testStores(t *testing.T) map[string]Store {
+	stores := map[string]Store{"memory": NewMemStore()}
+	if dsn := os.Getenv("CARD_ISSUER_TEST_DB"); dsn != "" {
+		pg, err := NewPGStore(context.Background(), dsn, plainVault{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pg.db.Exec(context.Background(), "TRUNCATE cards, authorisations, statements"); err != nil {
+			t.Fatal(err)
+		}
+		stores["postgres"] = pg
+	}
+	return stores
+}
+
+type plainVault struct{}
+
+func (plainVault) Index(_ context.Context, pan string) (string, error)   { return "i" + pan, nil }
+func (plainVault) Seal(_ context.Context, _, pan string) (string, error) { return "s" + pan, nil }
+func (plainVault) Open(_ context.Context, _, s string) (string, error)   { return s[1:], nil }
+
+func TestALostCardStaysClosedAndADamagedNewOneIsMadeAgain(t *testing.T) {
+	now := time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC)
+	i, _, _ := renewSetup(t, now)
+	ctx := context.Background()
+	lost, _ := i.Issue(ctx, IssueRequest{Product: Debit, Account: 1, Holder: "p"})
+	w := httptest.NewRecorder()
+	Handler(i).ServeHTTP(w, httptest.NewRequest("POST", "/v1/cards/"+lost.ID+"/reissue", strings.NewReader(`{"reason":"LOST_STOLEN"}`)))
+	var r Reissued
+	if err := json.Unmarshal(w.Body.Bytes(), &r); err != nil || w.Code != 201 || r.SamePAN || !r.PINRequired || r.Card.Replaces != lost.ID {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	n, _ := i.Card(ctx, r.Card.ID)
+	if b := w.Body.String(); strings.Contains(b, n.PAN) || strings.Contains(b, "cvv2") || strings.Contains(b, `"pan"`) {
+		t.Fatalf("an operator sees card data: %s", b)
+	}
+	if _, err := i.SetStatus(ctx, lost.ID, "ACTIVE"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("a lost card opened again: %v", err)
+	}
+	// damaged in its first month: the same card once more, both copies' data equal
+	again, err := i.Renew(ctx, n.ID, RenewRequest{Reason: Replacement})
+	if err != nil || !again.SamePAN || again.Expiry != n.Expiry || again.PrevExpiry != "" || !again.BureauDue {
+		t.Fatalf("%v %+v", err, again.Card)
+	}
+}
+
+// The network is away at first: tokens move once it is back, a card replaced twice in the right order.
+func TestTokensFollowAReplacedCard(t *testing.T) {
+	for name, st := range testStores(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx := context.Background()
+			i := New("437551", newLedger(), expiryHSM{}, st)
+			away := true
+			var moves []string
+			i.MoveTokens = func(_ context.Context, from, to string) error {
+				if away {
+					return errors.New("away")
+				}
+				moves = append(moves, from+">"+to)
+				return nil
+			}
+			a, _ := i.Issue(ctx, IssueRequest{Product: Debit, Account: 1, Holder: "p"})
+			b, _ := i.Renew(ctx, a.ID, RenewRequest{Reason: LostStolen})
+			c, err := i.Renew(ctx, b.ID, RenewRequest{Reason: LostStolen})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if i.SyncTokens(ctx) == nil {
+				t.Fatal("no error while the network is away")
+			}
+			away = false
+			for range 2 { // the second time there is nothing left to do
+				if err := i.SyncTokens(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if want := []string{a.PANFull + ">" + b.PANFull, b.PANFull + ">" + c.PANFull}; !slices.Equal(moves, want) {
+				t.Fatalf("moves %v, want %v", moves, want)
+			}
+		})
+	}
+}
+
+// A block and payments at the same moment write the same record: the block must win.
+func TestABlockIsNotLostToAPayment(t *testing.T) {
+	i, _, _ := renewSetup(t, time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC))
+	ctx := context.Background()
+	c, _ := i.Issue(ctx, IssueRequest{Product: Debit, Account: 1, Holder: "p"})
+	_, _ = i.SetControls(ctx, c.ID, &Controls{DailyMinor: 1 << 40})
+	var wg sync.WaitGroup
+	for range 50 {
+		wg.Go(func() { _, _ = i.Authorise(ctx, AuthRequest{PAN: c.PANFull, AmountMinor: 1, CVV2: c.CVV2}) })
+	}
+	wg.Go(func() { _, _ = i.SetStatus(ctx, c.ID, "BLOCKED") })
+	wg.Wait()
+	if got, _ := i.Card(ctx, c.ID); got.Status != "BLOCKED" {
+		t.Fatalf("status %s", got.Status)
 	}
 }

@@ -13,6 +13,7 @@ import (
 //	POST /v1/cards                       issue (returns PAN and CVV2 once)
 //	GET  /v1/cards/{id}                  card (masked)
 //	POST /v1/cards/{id}/renew            {"reason":"RENEWAL|REPLACEMENT|LOST_STOLEN","graceDays":45}: new card / expiry, PAN and CVV2 once
+//	POST /v1/cards/{id}/reissue          the same for an operator: the card masked, no PAN, no CVV2
 //	PUT  /v1/cards/{id}/status           {"status":"BLOCKED"}
 //	POST /v1/cards/{id}/scripts          {"command":"APPLICATION_BLOCK|APPLICATION_UNBLOCK|PIN_UNBLOCK|PUT_DATA","tag":"9F14","value":"05"}: issuer script for the chip's next online use (PIN CHANGE follows a PIN set/generate); results come back in tag 9F5B
 //	PUT  /v1/cards/{id}/agent-controls   {"off":false,"attendedOnly":true,"perTxnMinor":…,"dailyMinor":…,"merchants":[…]} (null clears)
@@ -25,6 +26,7 @@ import (
 //	GET  /v1/cards/{pan}  (card management lookup for the ACS: expiry, status, channels; the path segment is a PAN)
 //	POST /v1/cards/{id}/statements       close the billing cycle (credit): {"cycleDays":30}
 //	POST /v1/cards/{id}/statements/latest/grace  at the due date: waive the interest when paid in full
+//	GET  /v1/perso/due                   {"cardIds":[…]}: cards the bureau has yet to make
 //	POST /v1/perso                       {"cardIds":[…]}: DIFME-PERSO/1 file for the card bureau (text/plain)
 //	POST /v1/authorisations              the switch's issuer authorisation (card present: entryMode, icc, track2; the
 //	                                     answer's icc is field 55 of the response: ARPC, issuer scripts)
@@ -78,6 +80,14 @@ func Handler(i *Issuer) http.Handler {
 		c, err := i.Renew(r.Context(), r.PathValue("id"), q)
 		w.Header().Set("cache-control", "no-store")
 		reply(w, 201, c, err)
+	})
+	mux.HandleFunc("POST /v1/cards/{id}/reissue", func(w http.ResponseWriter, r *http.Request) {
+		var q RenewRequest
+		if !decode(w, r, &q) {
+			return
+		}
+		c, err := i.Renew(r.Context(), r.PathValue("id"), q)
+		reply(w, 201, Reissued{Card: c.Card, SamePAN: c.SamePAN, PINRequired: c.PINRequired}, err)
 	})
 	mux.HandleFunc("PUT /v1/cards/{id}/agent-controls", func(w http.ResponseWriter, r *http.Request) {
 		var q *AgentControls
@@ -153,6 +163,10 @@ func Handler(i *Issuer) http.Handler {
 	mux.HandleFunc("POST /v1/cards/{id}/statements/latest/grace", func(w http.ResponseWriter, r *http.Request) {
 		st, err := i.SettleGrace(r.Context(), r.PathValue("id"))
 		reply(w, 200, st, err)
+	})
+	mux.HandleFunc("GET /v1/perso/due", func(w http.ResponseWriter, r *http.Request) {
+		ids, err := i.PersoDue(r.Context())
+		reply(w, 200, map[string][]string{"cardIds": ids}, err)
 	})
 	mux.HandleFunc("POST /v1/perso", func(w http.ResponseWriter, r *http.Request) {
 		var q struct {

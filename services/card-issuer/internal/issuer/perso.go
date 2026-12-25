@@ -53,8 +53,27 @@ func (i *Issuer) Perso(ctx context.Context, ids []string) (string, error) {
 	}
 	f, err := i.hsm.PersoBatch(ctx, i.BIN, cards, *i.PersoIssuerCert)
 	i.Audit(ctx, "perso_file", "cards", fmt.Sprint(len(ids)), "outcome", map[bool]string{true: "made", false: "failed"}[err == nil])
-	return f, err
+	if err != nil {
+		return "", err
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	for _, id := range ids {
+		if c, err := i.store.Card(ctx, id); err != nil {
+			return "", err
+		} else if c.BureauDue {
+			c.BureauDue = false
+			if err := i.store.PutCard(ctx, c); err != nil {
+				return "", err
+			}
+		}
+	}
+	return f, nil
 }
+
+// PersoDue lists the cards the bureau has yet to make, at most one file's worth. A file that got lost is made again by
+// naming its cards.
+func (i *Issuer) PersoDue(ctx context.Context) ([]string, error) { return i.store.BureauDue(ctx, 500) }
 
 func (h *HSMClient) PersoBatch(ctx context.Context, bin string, cards []string, ic IssuerCert) (string, error) {
 	v, err := h.call(ctx, "/v1/perso/batch", map[string]string{"issuer": bin, "cards": strings.Join(cards, ";"), "caIndex": ic.CAIndex,
