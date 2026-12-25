@@ -4099,3 +4099,8 @@ beyond the OSI ones is needed.
 
 **Open.** The app doesn't speak back: the good open voices we found bring in a GPL library. Tested so far on clear synthetic
 speech; real voices, street noise and slower phones are still to be measured. iPhone builds don't have it yet.
+
+**Android wake-up (2026-12-25).** The window library's Android event loop (tao 0.35) loses a wake-up that arrives together
+with a phone event, so the answer to "can this phone listen?" could wait for the next native call and the microphone stayed
+hidden. After each turn of the loop that took in no message of ours, a helper thread now sends one (`nudge` in
+`edge/app/src-tauri/src/lib.rs`, Android only). The emulator walk opens the voice sheet right after sign-in to hold this.

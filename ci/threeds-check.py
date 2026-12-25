@@ -219,7 +219,7 @@ def app_channel_high_value(o, card):
     """Step 5: returns the failures."""
     import base64
     import tempfile
-    pan, exp = card("3ds-highvalue", ["sms", "email"])
+    pan, exp, _ = card("3ds-highvalue", ["sms", "email"])
     if not pan:
         print(f"  3ds: app channel: no card ({exp})")
         return ["app channel (no card)"]

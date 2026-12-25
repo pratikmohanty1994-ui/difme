@@ -131,6 +131,11 @@ jobs:
           kubectl get pods -A --no-headers 2>/dev/null | awk '$4!="Running" && $4!="Completed" {print $1, $2}' | while read -r ns pod; do
             { echo "== $ns/$pod"; kubectl -n "$ns" describe pod "$pod" | sed -n '/^Events:/,$p'; kubectl -n "$ns" logs "$pod" --all-containers --tail=60 2>&1; kubectl -n "$ns" logs "$pod" --all-containers --previous --tail=60 2>&1; } >> /tmp/out/failing-pods.txt
           done
+          # what the platform's own services logged as errors, for a check that failed although every pod ran (run 16)
+          kubectl get pods -A --no-headers -o custom-columns=N:.metadata.namespace,P:.metadata.name,I:.spec.containers[*].image 2>/dev/null | awk '/\/difme-/ {print $1, $2}' | while read -r ns pod; do
+            e=$(kubectl -n "$ns" logs "$pod" --all-containers --tail=20000 2>/dev/null | grep -E '(^|[^A-Za-z])ERROR|Caused by|Exception|"status":"U"|status=U ' | cut -c1-700 | tail -40)
+            [ -n "$e" ] && printf '== %s/%s\n%s\n' "$ns" "$pod" "$e" >> /tmp/out/service-errors.txt
+          done
           exit 0
       - uses: actions/upload-artifact@v4
         if: always()

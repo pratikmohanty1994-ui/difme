@@ -126,7 +126,7 @@ def run(attempt):
         if not p:
             raise RuntimeError(f"not paid out: {order_row(aid).get('cardHold')}")
         step(f"dispute window closed: of the {p['capturedMinor']} captured, paid principal {p['principalMinor']} to the partner and fee {p['feeMinor']}")
-        return m["mandateId"], aid
+        return m["mandateId"], aid, s["yield"]
     except (BeforeExecute, RuntimeError):
         raise
     except (KeyError, TypeError, ValueError) as ex:
@@ -141,10 +141,11 @@ def run(attempt):
                 pass
 
 
-def aggregator(mandate, auction):
+def aggregator(mandate, auction, held):
     """ADR-042: the purchase's money went through the escrow at the (simulated) payment aggregator: the partner's deposit
     and the buyer's money in, principal and fee out, all in its settlement report. Then the report says another amount for
-    one of them: the exchange must notice, and be satisfied once the report is right again. Exit 1 when it fails."""
+    one of them: the exchange must notice, and be satisfied once the report is right again. Exit 1 when it fails.
+    held: the partner's yield, which stays in escrow until the return window ends (ADR-018)."""
     if subprocess.run(["kubectl", "-n", "rails", "get", "deploy", "pa-sim"], capture_output=True).returncode != 0:
         return
     sim, metrics = "http://127.0.0.1:18497", "http://127.0.0.1:18498/q/metrics"
@@ -185,8 +186,8 @@ def aggregator(mandate, auction):
     one = f"rel-auction-{auction}-fee"
     try:
         lines = until("not in the settlement report", report, 60)
-        if lines[one]["amount_minor"] + lines[f"rel-auction-{auction}-principal"]["amount_minor"] != lines[f"hold-auction-{auction}"]["amount_minor"]:
-            raise RuntimeError(f"paid out is not what was collected: {[lines[i] for i in sorted(want)]}")
+        if lines[one]["amount_minor"] + lines[f"rel-auction-{auction}-principal"]["amount_minor"] + held != lines[f"hold-auction-{auction}"]["amount_minor"]:
+            raise RuntimeError(f"paid out and {held} held is not what was collected: {[lines[i] for i in sorted(want)]}")
         before = until("no comparison", lambda: mismatches(lambda n: True), 30)
         sim_call("PUT", f"/test/v1/reported/{one}", {"amount_minor": lines[one]["amount_minor"] + 1})
         until("a wrong amount in the report went unnoticed", lambda: mismatches(lambda n: n > before), 150)
