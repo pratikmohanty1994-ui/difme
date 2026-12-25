@@ -26,6 +26,8 @@ type Store interface {
 	BureauDue(ctx context.Context, limit int) ([]string, error)
 	// TokensDue: cards, replaced again or not, whose predecessor's tokens have yet to be moved, oldest first.
 	TokensDue(ctx context.Context) ([]string, error)
+	// NoticesDue: cards whose cardholder has yet to be told about them, oldest first.
+	NoticesDue(ctx context.Context) ([]string, error)
 	// LapsedPreAuths: held pre-authorisations whose validity ended before t.
 	LapsedPreAuths(ctx context.Context, t time.Time) ([]Auth, error)
 }
@@ -138,6 +140,10 @@ func (m *MemStore) BureauDue(_ context.Context, limit int) ([]string, error) {
 
 func (m *MemStore) TokensDue(context.Context) ([]string, error) {
 	return m.where(func(c Card) bool { return c.TokensDue }), nil
+}
+
+func (m *MemStore) NoticesDue(context.Context) ([]string, error) {
+	return m.where(func(c Card) bool { return c.NoticeDue != "" }), nil
 }
 
 func live(c Card) bool { return c.Status == "ACTIVE" && c.ReplacedBy == "" }

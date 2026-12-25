@@ -152,16 +152,31 @@ func Admin(n *scheme.Network) http.Handler {
 func Issuers(n *scheme.Network) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /issuers/tokens/move", func(w http.ResponseWriter, r *http.Request) {
-		var b struct{ OldPAN, NewPAN string }
-		if json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&b) != nil || !isCard(b.OldPAN) || !isCard(b.NewPAN) || b.OldPAN[:6] != b.NewPAN[:6] {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "oldPan and newPan, cards of one issuer, are required"})
+		var b struct{ OldPAN, NewPAN, Expiry string }
+		if json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&b) != nil || !isCard(b.OldPAN) || !isCard(b.NewPAN) || b.OldPAN[:6] != b.NewPAN[:6] ||
+			(b.Expiry != "" && !isExpiry(b.Expiry)) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "oldPan and newPan, cards of one issuer, are required; expiry is YYMM"})
 			return
 		}
-		moved := n.Tokens.ReplaceCard(b.OldPAN, b.NewPAN)
+		moved := 0
+		if b.OldPAN != b.NewPAN { // the same card with a new expiry: its tokens stay where they are
+			moved = n.Tokens.ReplaceCard(b.OldPAN, b.NewPAN)
+		}
+		enrolled := 0
+		if v, ok := n.VIC.(interface {
+			ReplaceCard(oldPAN, newPAN, expiry string) int
+		}); ok {
+			enrolled = v.ReplaceCard(b.OldPAN, b.NewPAN, b.Expiry) // cards agents pay with (ADR-030)
+		}
 		log.Printf("tokens: %d moved from %s to %s", moved, scheme.Mask(b.OldPAN), scheme.Mask(b.NewPAN))
-		writeJSON(w, http.StatusOK, map[string]int{"moved": moved})
+		writeJSON(w, http.StatusOK, map[string]int{"moved": moved, "enrollments": enrolled})
 	})
 	return mux
+}
+
+func isExpiry(s string) bool { // YYMM
+	_, err := time.Parse("0601", s)
+	return err == nil && len(s) == 4
 }
 
 func isCard(s string) bool {

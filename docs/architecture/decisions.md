@@ -669,6 +669,15 @@ may use, and repeats it until done, so cards on file and agents' cards keep work
 issuer declines it, by number or by token. A lost card can't be opened again once replaced, and a block can no longer be
 overwritten by a payment at the same moment.
 
+**What follows a new card (built 2026-12-25):** the issuer also tells the network a kept number's new expiry. Agents'
+card enrollments (ADR-030) move with the tokens, so 3-D Secure asks the issuer about the card that exists now; the token,
+passkey, mandates and payment account reference stay, and a credential given out before still authenticates with the
+expiry it carries. The cardholder is told where the ACS already reaches them: mail, or SMS through the gateway, and the
+push topic of the card they hold (`NTFY_URL`, `CARD_SMTP_ADDR`). The message names cards by their last four digits, is
+kept with the card (`noticeDue`) until it went out, and a card replaced twice before that gives one message. A payment
+with a network token no longer counts as the new card's first use: it ended the old card's validity while the
+cardholder was still waiting for the new one in the post.
+
 ## ADR-025 — Lending: Fineract as LMS, loan origination on DIFME's process stack (owner 2026-11-22)
 **Survey (2026-11-22; licence files, size, activity and code checked, not READMEs):**
 

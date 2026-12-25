@@ -301,7 +301,7 @@ func TestTokensFollowAReplacedCard(t *testing.T) {
 			i := New("437551", newLedger(), expiryHSM{}, st)
 			away := true
 			var moves []string
-			i.MoveTokens = func(_ context.Context, from, to string) error {
+			i.MoveTokens = func(_ context.Context, from, to, _ string) error {
 				if away {
 					return errors.New("away")
 				}

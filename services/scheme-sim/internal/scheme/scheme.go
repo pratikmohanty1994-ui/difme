@@ -461,6 +461,7 @@ func (n *Network) viaIssuer(t *Txn, key string, req *iso8583.Message, mti, pan s
 	ir := IssuerRequest{PAN: pan, Expiry: wire.Get(req, 14), AmountMinor: amount, Currency: wire.Get(req, 49), Merchant: wire.Get(req, 42),
 		MCC: wire.Get(req, 18)}
 	if tokens.IsToken(t.pan) {
+		ir.NetworkToken = true
 		ir.Expiry = "" // field 14 is the token's expiry, not the card's: the network checked the token, the issuer checks the card
 	}
 	if a := t.agent; a != nil { // agent-initiated (ADR-030): the issuer sees who asked and on what authority

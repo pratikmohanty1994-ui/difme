@@ -68,8 +68,11 @@ type Card struct {
 	ValidUntil     *time.Time `json:"validUntil,omitempty"`
 	FirstUsedAt    *time.Time `json:"firstUsedAt,omitempty"`
 	BureauDue      bool       `json:"bureauDue,omitempty"` // the card has yet to be made (perso.go)
-	// TokensDue: the network hasn't yet moved the replaced card's tokens (at merchants, with agents) to this one.
+	// TokensDue: the network hasn't yet moved the replaced card's tokens (at merchants, with agents) to this one, or
+	// doesn't know its new expiry yet.
 	TokensDue bool `json:"tokensDue,omitempty"`
+	// NoticeDue: the cardholder hasn't been told yet about this new card (notice.go); the id of the card they know of.
+	NoticeDue string `json:"noticeDue,omitempty"`
 	// LastATC is the highest application transaction counter (tag 9F36) cleared for this chip card: a cryptogram
 	// with the same or a lower ATC is a replay and is not posted.
 	LastATC int `json:"lastAtc,omitempty"`
@@ -175,8 +178,11 @@ type Issuer struct {
 	reveal *limiter
 	// NewPANOnRenewal: products whose renewal / replacement gets a new PAN (default: keep the PAN).
 	NewPANOnRenewal map[string]bool
-	// MoveTokens asks the network to point a replaced card's tokens at its successor; nil: no network. Asking twice is fine.
-	MoveTokens func(ctx context.Context, oldPAN, newPAN string) error
+	// MoveTokens asks the network to point a replaced card's tokens and agents' enrollments at its successor, valid to
+	// expiry (YYMM); oldPAN = newPAN: the card has a new expiry. nil: no network. Asking twice is fine.
+	MoveTokens func(ctx context.Context, oldPAN, newPAN, expiry string) error
+	// Notify tells the cardholder about a renewed or replaced card (notice.go); nil: nobody is told.
+	Notify func(ctx context.Context, n Notice) error
 	// GraceDays the old card stays valid after renewal (0: DefaultGraceDays).
 	GraceDays int
 	// PersoIssuerCert: the scheme CA's issuer public key certificate for bureau files (perso.go).
@@ -406,6 +412,8 @@ type AuthRequest struct {
 	InstructionID      string `json:"agentInstructionId,omitempty"`
 	// PreAuth: a pre-authorisation (field 25 = 06): held until completed, reversed or lapsed (preauth.go)
 	PreAuth bool `json:"preAuth,omitempty"`
+	// NetworkToken: the network says a token of the card paid (at a merchant, by an agent), not the card itself
+	NetworkToken bool `json:"networkToken,omitempty"`
 }
 
 // AgentContext is what the network told the issuer about an agent purchase, kept on the authorisation for servicing
@@ -620,7 +628,9 @@ func (i *Issuer) authoriseOne(ctx context.Context, r AuthRequest, chOut **online
 			slog.ErrorContext(ctx, "daily spend not recorded", "card", c.ID, "err", err)
 		}
 	}
-	if c.FirstUsedAt == nil || (newUsed && c.PrevExpiry != "") {
+	// a token pays with the new card from the day it is made, long before it is in the cardholder's hand: only the card
+	// itself in use ends the validity of the one it replaces
+	if !r.NetworkToken && (c.FirstUsedAt == nil || (newUsed && c.PrevExpiry != "")) {
 		i.firstUse(ctx, c.ID, newUsed)
 	}
 	return a, nil

@@ -96,3 +96,43 @@ func TestThreeDSecureOnAnAgentsToken(t *testing.T) {
 		t.Fatalf("%d %v %+v", r.StatusCode, err, ans)
 	}
 }
+
+// The bank replaces the card behind an agent's token: the consumer's token, passkey, instruction and payment account
+// reference stay, the issuer is asked about the new card, and what they are shown is the new card.
+func TestAnAgentsTokenFollowsAReplacedCard(t *testing.T) {
+	const old, next = "4375510000000015", "4375510000000023"
+	w := newWorld(t)
+	tok, a := w.enrolled(old, "cons-1")
+	code, first := w.instruction(tok, a, map[string]any{"declineThreshold": map[string]string{"amount": "500.00", "currencyCode": "INR"},
+		"effectiveUntilTime": epoch(w.now.Add(6 * 24 * time.Hour))}, txn("t1", "DIFME shop", "40.00"))
+	if code != 200 {
+		t.Fatalf("instruction: %d %v", code, first)
+	}
+	token, crypto := cred(first)
+	par := first["payload"].(map[string]any)["paymentAccountReference"]
+	for range 2 { // asking again changes nothing
+		if n := w.svc.ReplaceCard(old, next, "3511"); n != 1 {
+			t.Fatalf("%d enrollments", n)
+		}
+	}
+	if n := w.svc.ReplaceCard("4375510000000999", "4375510000000007", "3511"); n != 0 {
+		t.Fatalf("somebody else's card: %d enrollments", n)
+	}
+	// the credential given out before still carries the old expiry; one given out from now on the new
+	for _, exp := range []string{"3012", "3511"} {
+		r, err := w.svc.Authentication(vic.AuthenticationQuery{Token: token, Expiry: exp, MerchantName: "DIFME shop", MerchantID: "HYPERSWITCH",
+			AmountMinor: 4000, Currency: "356", TransID: "3ds-" + exp})
+		if err != nil || r.PAN != next || r.Expiry != "3511" {
+			t.Fatalf("expiry %s: %v, card ...%s valid to %s", exp, err, r.PAN[max(0, len(r.PAN)-4):], r.Expiry)
+		}
+	}
+	if _, err := w.svc.Authorize(token, crypto, "DIFME shop", "HYPERSWITCH", 4000); err != nil {
+		t.Fatalf("the charge: %v", err)
+	}
+	out := w.ok("POST", "/vacp/v2/instructions/"+first["instructionId"].(string)+"/credentials", map[string]any{"client": w.client("credential-request"),
+		"tokenId": w.tok, "transactionData": txn("t2", "DIFME shop", "40.00"), "clientReferenceId": "ref-t2"})
+	pl := out["payload"].(map[string]any)
+	if tk, _ := cred(out); tk != token || pl["paymentAccountReference"] != par || pl["panLastFour"] != "0023" || pl["token"].(map[string]any)["tokenExpirationYear"] != "2035" {
+		t.Fatalf("the next credential: %v (PAR was %v)", pl, par)
+	}
+}

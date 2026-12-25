@@ -107,14 +107,19 @@ def main():
     print(f"  card-present: lost card replaced: {st}, reopening the old one {back}, new card on the bureau's list {new in due.get('cardIds', [])}")
     if not ok:
         fails.append("reissue of a lost card")
-    for _ in range(12):   # the card's tokens at merchants move to the new one (the issuer asks the network every 15 s)
+    # the card's tokens at merchants and with agents move to the new one (the issuer asks the network every 15 s), and the
+    # cardholder is told (every minute; noticeDue goes once the push server took the message)
+    for _ in range(18):
         _, c = call("GET", f"{ci}/v1/cards/{new}")
-        if c.get("id") and not c.get("tokensDue"):
+        if c.get("id") and not c.get("tokensDue") and not c.get("noticeDue"):
             break
         time.sleep(5)
     print(f"  card-present: tokens of the replaced card moved: {bool(c.get('id')) and not c.get('tokensDue')}")
     if not c.get("id") or c.get("tokensDue"):
         fails.append("tokens of a replaced card not moved")
+    print(f"  card-present: the cardholder was told about the new card: {bool(c.get('id')) and not c.get('noticeDue')}")
+    if not c.get("id") or c.get("noticeDue"):
+        fails.append("cardholder not told about a replaced card")
 
     if o.pos_sim:
         account = own_account(100000) if o.fund_from_cluster else 1

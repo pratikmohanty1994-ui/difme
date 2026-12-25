@@ -173,6 +173,10 @@ func (s *PGStore) TokensDue(ctx context.Context) ([]string, error) {
 	return s.ids(ctx, `SELECT id FROM cards WHERE (doc->>'tokensDue')::boolean ORDER BY (doc->>'createdAt')::timestamptz, id`)
 }
 
+func (s *PGStore) NoticesDue(ctx context.Context) ([]string, error) {
+	return s.ids(ctx, `SELECT id FROM cards WHERE doc->>'noticeDue' IS NOT NULL ORDER BY (doc->>'createdAt')::timestamptz, id`)
+}
+
 func (s *PGStore) ids(ctx context.Context, query string, args ...any) ([]string, error) {
 	rows, err := s.db.Query(ctx, query, args...)
 	if err != nil {

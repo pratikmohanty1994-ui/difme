@@ -1024,6 +1024,9 @@ func (p *PSP) requestCredential(m *Mandate, q CredentialRequest) (*Credential, e
 	cr.Last4, _ = payload["panLastFour"].(string)
 	p.mu.Lock()
 	p.creds[cr.Ref] = cr
+	if c := p.cards[m.CardRef]; c != nil && len(cr.Last4) == 4 {
+		c.Last4 = cr.Last4 // the bank may have replaced the card: the network says which one pays now
+	}
 	p.mand[mandateID].coversNext = false
 	if p.mand[mandateID].Status == "STEP_UP_REQUIRED" {
 		p.mand[mandateID].Status = "ACTIVE"
