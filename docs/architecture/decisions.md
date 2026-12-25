@@ -4180,7 +4180,8 @@ The first five are auctions or quotes between programs, as ours is. The last two
 
 **Decision.**
 
-1. **The window is 500 ms** for "Buy it for me" and "Run it for me". The buyer doesn't notice it, and an agent anywhere in India
+1. **The window is 500 ms** for "Buy it for me" and "Run it for me". The settings take 100 to 1,000 ms; less was
+   allowed before, so the API is version 5.0.0. The buyer doesn't notice it, and an agent anywhere in India
    has time for the network and its own pricing. An operator can set 100 to 1,000 ms; less isn't accepted any more.
 2. **Speed is scored over the same 500 ms**, so a partner a few milliseconds nearer gains next to nothing.
 3. **No person is asked inside the window.** Partners approve a budget beforehand and their agent bids within it. Asking people to
