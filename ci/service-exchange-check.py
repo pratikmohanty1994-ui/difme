@@ -5,20 +5,21 @@ TEE quote refused, the full proof accepted (the winner paid, the rest refunded),
 eligibility rule's refusal, an unknown pack.
 
 The packs' quote window is 50 ms, so both quotes are sent at once, straight after the request opens; when one lands
-after the window (a busy runner), the whole request is retried with a new one (up to 5 times; the count is printed).
+after the window (a busy runner), the whole request is retried with a new one (up to 30 times; the count is printed).
 
 One line per step; exit 1 on the first failure. Reaches exchange-svc through `kubectl port-forward`.
 """
 import concurrent.futures
+import http.client
 import json
 import subprocess
 import sys
+import threading
 import time
-import urllib.error
-import urllib.request
 
 PORT = 18492
-BASE = f"http://127.0.0.1:{PORT}/v1/exchange/services"
+BASE = "/v1/exchange/services"
+TRIES = 30
 H, R, M = "a" * 64, "b" * 64, "c" * 96   # job hash, result hash, enclave measurement (hex, as the schema asks)
 BUDGET, BEST, NEXT = 50_000, 40_000, 45_000
 
@@ -27,20 +28,27 @@ class Failed(Exception):
     pass
 
 
+lines = threading.local()
+
+
 def call(method, path, body=None, timeout=15):
+    """Each thread keeps its connection, as a provider does: opening one through the port-forward can outlast the window."""
     data = json.dumps(body).encode() if body is not None else (b"" if method == "POST" else None)
-    req = urllib.request.Request(BASE + path, data=data, method=method,
-                                 headers={"Content-Type": "application/json", "Accept": "application/json"})
+    c = getattr(lines, "c", None)
+    if c is None:
+        c = lines.c = http.client.HTTPConnection("127.0.0.1", PORT, timeout=timeout)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            text = r.read().decode()
-            return r.status, (json.loads(text) if text.strip() else {})
-    except urllib.error.HTTPError as e:
-        text = e.read().decode()
-        try:
-            return e.code, json.loads(text)
-        except ValueError:
-            return e.code, {"error": text[:300]}
+        c.request(method, BASE + path, data, {"Content-Type": "application/json", "Accept": "application/json"})
+        r = c.getresponse()
+        status, text = r.status, r.read().decode()
+    except (OSError, http.client.HTTPException) as e:
+        c.close()
+        lines.c = None
+        raise OSError(f"{method} {path}: {e!r}") from e
+    try:
+        return status, (json.loads(text) if text.strip() else {})
+    except ValueError:
+        return status, {"error": text[:300]}
 
 
 def expect(status, method, path, body=None):
@@ -85,13 +93,16 @@ def main():
         packs = expect(200, "GET", "")["packs"]
         if "fr07-run" not in packs:
             raise Failed(f"fr07-run not served: {packs}")
+        both = threading.Barrier(2)
         with concurrent.futures.ThreadPoolExecutor(2) as pool:
-            for attempt in range(1, 6):
+            for f in [pool.submit(lambda: (both.wait(10), call("GET", ""))) for _ in range(2)]:
+                f.result()   # one open connection for each provider
+            for attempt in range(1, TRIES + 1):
                 rid = quoted(pool)
                 if rid is not None:
                     break
             else:
-                raise Failed("a quote missed the 50 ms window five times")
+                raise Failed(f"a quote missed the 50 ms window {TRIES} times")
         print(f"  request {rid}: two quotes inside the window (attempt {attempt})")
         closes = expect(200, "GET", f"/requests/{rid}")["closesAtMs"]
         time.sleep(max(0.0, closes / 1000 - time.time() + 0.05))
