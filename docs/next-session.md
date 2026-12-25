@@ -18,7 +18,7 @@ Voice (ADR-048) is in the Android build. Still to measure on real phones: how we
 older phone takes. The engine is built for every 64-bit phone, without the faster instructions newer ones have.
 
 Then, in order:
-- Cluster check `core,security,streaming,fraud,process,rails`, run 16 (2026-12-25, `0279f943`): passed. The informational checks found: linking a phone answers 503 (`cmd-svc`, cause open); a deposit above the OTP e-KYC limit does not freeze the account within 3 minutes (open); the bank answers U instead of asking the cardholder when a browser agent leaves its credential (open). Two checks were wrong and are corrected: the aggregator's sum left out the partner's yield still held, and the 3DS app-channel check. Runs now keep `service-errors.txt`; the next run names the causes. Don't push to `main` while one runs.
+- Cluster check `core,security,streaming,fraud,process,rails`, run 16 (2026-12-25, `0279f943`): passed. The informational checks found: linking a phone answers 503 (`cmd-svc`, cause open); a deposit above the OTP e-KYC limit does not freeze the account within 3 minutes (open); the bank answered U to a browser agent outside its credential. Three checks were wrong and are corrected: that one used a card without a mobile number, so no passcode could be sent; the aggregator's sum left out the partner's yield still held, and the 3DS app-channel check. Runs now keep `service-errors.txt`; the next run names the causes. Don't push to `main` while one runs.
 - ADR-016 and ADR-024: the push route on a cluster, then card notices in the bank app, the rest of 016.
 - Small: while watching a price, the card shows the partner's price instead of the lower own-card one (`RunThread.vue`).
 

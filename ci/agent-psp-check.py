@@ -87,7 +87,8 @@ def bank_card(issuer, holder, network=""):
     cp = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(cp)
     account = cp.own_account(500000)
-    code, c = call("POST", f"{issuer}/v1/cards", {"product": "DEBIT", "account": account, "holder": holder, "network": network}) if account else (0, {})
+    code, c = call("POST", f"{issuer}/v1/cards", {"product": "DEBIT", "account": account, "holder": holder, "network": network,
+                                                    "mobile": "+919800000027"}) if account else (0, {})
     pan, exp = c.get("panFull") or c.get("pan"), c.get("expiry") or ""
     print(f"  agent-psp: card issued by the bank -> HTTP {code} ...{str(pan)[-4:]} ({exp})")
     return (pan, exp[2:], "20" + exp[:2]) if code in (200, 201) and pan and len(exp) == 4 else None
