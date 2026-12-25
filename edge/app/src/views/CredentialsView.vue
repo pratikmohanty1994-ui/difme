@@ -119,7 +119,8 @@ defineExpose({ take, back });
       </div>
       <p class="muted">Issued by {{ open()!.issuer }} on {{ date(open()!.issuedAt) }}<span v-if="open()!.expiresAt">, valid until {{ date(open()!.expiresAt!) }}</span>.
         You choose which of these to share each time; the rest stay on this device.</p>
-      <p class="muted">Bound to a key made for this credential in your phone's secure hardware: a copy of it elsewhere is useless.</p>
+      <p v-if="open()!.simulated" class="muted">A sample: a real one is bound to a key in your phone's secure hardware, so that a copy of it elsewhere is useless.</p>
+      <p v-else class="muted">Bound to a key made for this credential in your phone's secure hardware: a copy of it elsewhere is useless.</p>
       <button v-if="!confirmDelete" class="danger" type="button" data-test="remove" @click="confirmDelete = true">Remove from this device</button>
       <div v-else class="card">
         <p>Remove it? The bank can issue it again; nothing is cancelled with the bank.</p>
