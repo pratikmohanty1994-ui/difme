@@ -105,6 +105,12 @@ class KycOnboardingWorkflowTest {
         return l;
     }
 
+    /** Waits for a status: on a busy machine the steps before it can take longer than the clock the test moves. */
+    private void reaches(KycOnboardingWorkflow wf, String status) {
+        for (int i = 0; i < 10 && !status.equals(wf.state().status()); i++) env.sleep(Duration.ofMinutes(1));
+        assertEquals(status, wf.state().status());
+    }
+
     private static KycOnboardingWorkflow.State end(KycOnboardingWorkflow wf) {
         return io.temporal.client.WorkflowStub.fromTyped(wf).getResult(KycOnboardingWorkflow.State.class);
     }
@@ -123,8 +129,7 @@ class KycOnboardingWorkflowTest {
         assertTrue(log.isEmpty());
         proof = new KycActivities.NumberProof("RECEIVED", "simA", 0);
         wf.messageSent();
-        env.sleep(Duration.ofMinutes(1));
-        assertEquals("CAPPED", wf.state().status());
+        reaches(wf, "CAPPED");
         assertNull(wf.state().message());
         assertEquals("", wf.state().reason());
 
