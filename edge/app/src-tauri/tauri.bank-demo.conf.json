@@ -1,0 +1,8 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "DIFME Bank Demo",
+  "identifier": "dev.difme.edge.demo",
+  "plugins": {
+    "deep-link": { "mobile": [{ "scheme": ["dev.difme.edge.demo"], "appLink": false }] }
+  }
+}

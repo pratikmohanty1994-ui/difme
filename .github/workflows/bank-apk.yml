@@ -1,0 +1,97 @@
+# The bank's app for Android (ADR-016): the Tauri edge shell with the bank page (src-tauri/tauri.bank.conf.json) and the job
+# that syncs while the app is closed (android/bank). Built for arm64 and signed with a test key made in the run and
+# discarded with it: installable for testing only. Release signing stays with the owner.
+#
+# A push builds the demo: a simulated bank, labelled as such, over the phone's real offline wallet; it installs beside the real
+# app. The real app gets its addresses from the build, because an Android app has no environment; it trusts only the CA given.
+name: bank-apk
+on:
+  push:
+    branches: [main, "claude/**"]
+    paths: ["edge/app/src-tauri/**", "edge/app/src/*", "edge/app/src/views/**", "edge/app/src/components/**", "edge/app/index.html", "edge/app/android/bank/**", "edge/app/scripts/*android.mjs", "edge/app/package-lock.json", "edge/core/**", "edge/Cargo.lock", "ci/*apk*walk.py", ".github/workflows/bank-apk.yml"]
+  workflow_dispatch:
+    inputs:
+      demo:    { description: "Demo with a simulated bank (no server)", default: true, type: boolean }
+      gateway: { description: "Bank gateway (https)", default: "https://bank.difme.local", type: string }
+      idp:     { description: "Sign-in realm (https)", default: "https://id.difme.local/realms/difme", type: string }
+      push:    { description: "Push server (https)", default: "https://push.difme.local", type: string }
+      hub:     { description: "Payment hub (host:port)", default: "hub.difme.local:4443", type: string }
+      ca_b64:  { description: "Base64 of the CA's public certificate (PEM); needed for the real app", default: "", type: string }
+permissions: { contents: read, actions: read }
+concurrency: { group: "bank-apk-${{ github.ref }}", cancel-in-progress: true }
+jobs:
+  apk:
+    name: Bank APK (arm64, test-signed)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults: { run: { working-directory: edge/app } }
+    env:
+      DEMO: ${{ github.event_name == 'push' || inputs.demo }}
+      DIFME_PAGE: main
+      GATEWAY: ${{ inputs.gateway }}
+      IDP: ${{ inputs.idp }}
+      PUSH: ${{ inputs.push }}
+      HUB: ${{ inputs.hub }}
+      CA_B64: ${{ inputs.ca_b64 }}
+      CARGO_PROFILE_RELEASE_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: "17" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22", cache: npm, cache-dependency-path: edge/app/package-lock.json }
+      - name: Demo, or the real app's addresses and its CA
+        run: |
+          set -euo pipefail
+          if [ "$DEMO" = true ]; then
+            echo "CONFIG=--config src-tauri/tauri.bank.conf.json --config src-tauri/tauri.bank-demo.conf.json" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          for v in "$GATEWAY" "$IDP" "$PUSH"; do
+            [[ "$v" =~ ^https://[a-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._/-]*)?$ ]] || { echo "not an https URL: $v"; exit 1; }
+          done
+          [[ "$HUB" =~ ^[a-z0-9.-]+:[0-9]+$ ]] || { echo "not host:port: $HUB"; exit 1; }
+          echo "$CA_B64" | base64 -d > "$RUNNER_TEMP/ca.pem"
+          openssl x509 -in "$RUNNER_TEMP/ca.pem" -noout -subject -enddate   # refuses anything that is not a certificate
+          if grep -q "PRIVATE KEY" "$RUNNER_TEMP/ca.pem"; then echo "a private key is not a CA certificate"; exit 1; fi
+          { echo "CONFIG=--config src-tauri/tauri.bank.conf.json"; echo "VITE_DIFME_BANK=gateway"
+            echo "DIFME_GATEWAY=$GATEWAY"; echo "DIFME_IDP=$IDP"; echo "DIFME_PUSH=$PUSH"; echo "DIFME_HUB_ADDR=$HUB"
+            for name in DIFME_CA_PEM DIFME_HUB_CERT; do echo "$name<<CA_PEM_END"; cat "$RUNNER_TEMP/ca.pem"; echo "CA_PEM_END"; done; } >> "$GITHUB_ENV"
+      - run: npm ci
+      # The hosted runner has the Android SDK and NDK (ANDROID_HOME, ANDROID_NDK_LATEST_HOME).
+      - name: Android project
+        run: |
+          echo "NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> "$GITHUB_ENV"
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          rustup target add aarch64-linux-android
+          npx tauri android init --ci --skip-targets-install $CONFIG
+          npm run -s android:bank   # our activity, the sync job, icon and manifest
+      - name: Build (arm64)
+        run: npx tauri android build --ci --apk --target aarch64 $CONFIG
+      # A key made here and gone with the runner: the APK installs for testing and proves nothing about its origin.
+      - name: Sign with a throwaway test key
+        run: |
+          set -euo pipefail
+          bt="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
+          apk=$(find src-tauri/gen/android/app/build/outputs/apk -name '*-release-unsigned.apk' | head -1)
+          [ -n "$apk" ] || { echo "no release APK"; exit 1; }
+          export KS_PASS="$(openssl rand -hex 24)"
+          ks="$RUNNER_TEMP/test-signing.p12"
+          keytool -genkeypair -storetype PKCS12 -keystore "$ks" -storepass:env KS_PASS -alias test -keyalg EC -groupname secp256r1 \
+            -sigalg SHA256withECDSA -validity 30 -dname "CN=DIFME Bank test build (not for release)"
+          # 16 KB pages for native libraries (Android 15+); older build-tools only know 4 KB page alignment
+          "$bt/zipalign" -P 16 -f 4 "$apk" "$RUNNER_TEMP/aligned.apk" || "$bt/zipalign" -p -f 4 "$apk" "$RUNNER_TEMP/aligned.apk"
+          "$bt/apksigner" sign --ks "$ks" --ks-pass env:KS_PASS --out "$RUNNER_TEMP/bank-test.apk" "$RUNNER_TEMP/aligned.apk"
+          shred -u "$ks"
+          "$bt/apksigner" verify --print-certs "$RUNNER_TEMP/bank-test.apk" | head -3
+          "$bt/aapt2" dump badging "$RUNNER_TEMP/bank-test.apk" | grep -E "^package:|^sdkVersion|^targetSdkVersion|uses-permission" | head -8
+          sha256sum "$RUNNER_TEMP/bank-test.apk"
+      - uses: actions/upload-artifact@v4
+        with: { name: bank-test-apk, path: "${{ runner.temp }}/bank-test.apk", retention-days: 14, if-no-files-found: error }
+
+  walk:
+    name: Demo APK on an emulator
+    needs: apk
+    if: ${{ github.event_name == 'push' || inputs.demo }}
+    uses: ./.github/workflows/offermate-apk-walk.yml
+    with: { app: bank }

@@ -19,6 +19,7 @@
     "dev:offermate": "vite --open /offermate.html",
     "offers:offermate": "node scripts/bank-offers.mjs",
     "android:offermate": "node scripts/offermate-android.mjs",
+    "android:bank": "node scripts/bank-android.mjs",
     "ios:offermate": "node scripts/offermate-ios.mjs"
   },
   "dependencies": {

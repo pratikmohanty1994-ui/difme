@@ -104,6 +104,13 @@ function takeApproval(link: string | null) {
 }
 let stopSync: (() => void) | undefined;
 onMounted(async () => {
+  // Android's Back (android/bank): to Home first, then it leaves the app
+  (window as unknown as { difmeBack?: () => boolean }).difmeBack = () => {
+    if (!signedIn.value || tab.value === "home") return false;
+    tab.value = "home";
+    focusMandate.value = null;
+    return true;
+  };
   stopSync = keepSynced(wallet);
   stop = await approvals.watch(takeApproval);
   takeApproval(await approvals.initial());

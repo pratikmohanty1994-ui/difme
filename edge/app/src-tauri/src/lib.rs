@@ -20,6 +20,7 @@ use tauri::{Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tokio::sync::Mutex;
 use session::Session;
 
+mod background;
 mod page;
 mod push;
 mod session;
@@ -99,7 +100,7 @@ struct BankSession(Session);
 
 /// The bank's identity provider realm (DIFME_IDP, default https://id.difme.local/realms/difme): https, or http to loopback.
 fn idp_url() -> Result<reqwest::Url, String> {
-    idp_url_from("DIFME_IDP", std::env::var("DIFME_IDP").ok(), "https://id.difme.local/realms/difme/")
+    idp_url_from("DIFME_IDP", Some(setting("DIFME_IDP", option_env!("DIFME_IDP"), "https://id.difme.local/realms/difme/")), "")
 }
 
 /// A realm URL (ending in '/') from setting `name`, or `default`.
@@ -261,23 +262,47 @@ fn setting(name: &str, built: Option<&'static str>, default: &str) -> String {
     std::env::var(name).ok().filter(|v| set(v)).or_else(|| built.filter(|v| set(v)).map(str::to_string)).unwrap_or_else(|| default.to_string())
 }
 
-/// The HTTP client: trusts only `ca_pem` when one is given. Without one, desktop uses the platform's verifier; Android
-/// needs one, because the platform verifier there must be wired to the app's Java side, which this app does not do.
-fn offermate_client(ca_pem: &str) -> Result<reqwest::Client, String> {
-    let builder = reqwest::Client::builder().timeout(Duration::from_secs(8));
-    let builder = if ca_pem.trim().is_empty() {
+/// An HTTP client: trusts only the certificates (PEM) of setting `name` when it has any. Without them, desktop uses the
+/// platform's verifier; Android needs them, because the platform verifier there must be wired to the app's Java side,
+/// which this app does not do.
+fn http_client(name: &str, ca_pem: &str) -> Result<reqwest::ClientBuilder, String> {
+    let builder = reqwest::Client::builder();
+    if ca_pem.trim().is_empty() {
         if cfg!(target_os = "android") {
-            return Err("no trust anchor: build the app with DIFME_OFFERMATE_CA_PEM".into());
+            return Err(format!("no trust anchor: build the app with {name}"));
         }
-        builder
-    } else {
-        let roots = reqwest::Certificate::from_pem_bundle(ca_pem.as_bytes()).map_err(|e| format!("DIFME_OFFERMATE_CA_PEM: {e}"))?;
-        if roots.is_empty() {
-            return Err("DIFME_OFFERMATE_CA_PEM holds no certificate".into());
-        }
-        builder.tls_certs_only(roots)
-    };
-    builder.build().map_err(err)
+        return Ok(builder);
+    }
+    let roots = reqwest::Certificate::from_pem_bundle(ca_pem.as_bytes()).map_err(|e| format!("{name}: {e}"))?;
+    if roots.is_empty() {
+        return Err(format!("{name} holds no certificate"));
+    }
+    Ok(builder.tls_certs_only(roots))
+}
+
+/// OfferMate's own client.
+fn offermate_client(ca_pem: &str) -> Result<reqwest::Client, String> {
+    http_client("DIFME_OFFERMATE_CA_PEM", ca_pem)?.timeout(Duration::from_secs(8)).build().map_err(err)
+}
+
+/// The client for the bank's hosts (gateway, sign-in, push): DIFME_CA_PEM, e.g. a development cluster's own CA.
+fn bank_client() -> Result<reqwest::ClientBuilder, String> {
+    http_client("DIFME_CA_PEM", &setting("DIFME_CA_PEM", option_env!("DIFME_CA_PEM"), ""))
+}
+
+/// The bank's push server (DIFME_PUSH): https, or http on loopback for development; none set, nothing listens.
+fn push_server() -> Result<Option<reqwest::Url>, String> {
+    Some(setting("DIFME_PUSH", option_env!("DIFME_PUSH"), "")).filter(|p| !p.is_empty()).map(|p| gateway_url(&p)).transpose()
+}
+
+/// The core over the app's own folder, with the bank's hub when the app has one.
+fn core_config(dir: std::path::PathBuf) -> Result<EdgeConfig, String> {
+    let hub = difme_edge_core::sync::HubEndpoint::from_settings(
+        &setting("DIFME_HUB_ADDR", option_env!("DIFME_HUB_ADDR"), ""),
+        &setting("DIFME_HUB_CERT", option_env!("DIFME_HUB_CERT"), ""),
+    )
+    .map_err(err)?;
+    Ok(EdgeConfig { data_dir: Some(dir), hub, ..EdgeConfig::default() })
 }
 
 impl OfferMate {
@@ -743,6 +768,9 @@ enum Linking {
 /// Notices about these cards are shown on this phone (ADR-024); the bank named their topics to the signed-in customer.
 #[tauri::command]
 fn hear_cards(app: tauri::AppHandle, push: State<'_, push::Push>, topics: Vec<String>) -> Result<(), String> {
+    if !topics.is_empty() {
+        push::ask_to_show(&app);
+    }
     push::hear_cards(&push, &app.path().app_data_dir().map_err(err)?, topics).map_err(err)
 }
 
@@ -753,6 +781,7 @@ const DEVICES: &str = "/bank/v1/wallet/devices";
 /// an account nor a key.
 #[tauri::command]
 async fn link_phone(app: tauri::AppHandle, gw: State<'_, Gateway>, session: State<'_, BankSession>, core: State<'_, Core>) -> Result<Linking, String> {
+    push::ask_to_show(&app); // the bank tells every phone of each new one
     let (base, client) = gw.0.as_ref().ok_or("no gateway configured (DIFME_GATEWAY)")?;
     let token = session.0.token(client, &idp_url()?, signin::BANK_CLIENT).await?;
     let (device, key, proof) = {
@@ -886,22 +915,13 @@ pub fn run() {
                     let _ = handle.emit_to("main", "approval-link", link);
                 }
             });
-            let hub = difme_edge_core::sync::HubEndpoint::from_settings(
-                &setting("DIFME_HUB_ADDR", option_env!("DIFME_HUB_ADDR"), ""),
-                &setting("DIFME_HUB_CERT", option_env!("DIFME_HUB_CERT"), ""),
-            )?;
-            let cfg = EdgeConfig { data_dir: Some(app.path().app_data_dir()?), hub, ..EdgeConfig::default() };
-            app.manage(Core(Mutex::new(EdgeCore::open(cfg).map_err(|e| e.to_string())?)));
-            let gateway = match std::env::var("DIFME_GATEWAY") {
-                Ok(raw) => {
-                    let client = reqwest::Client::builder().timeout(Duration::from_secs(8)).build().map_err(err)?;
-                    Some((gateway_url(&raw)?, client))
-                }
-                Err(_) => None,
+            background::open(app.handle(), core_config(app.path().app_data_dir()?)?)?;
+            let gateway = match setting("DIFME_GATEWAY", option_env!("DIFME_GATEWAY"), "") {
+                raw if raw.is_empty() => None,
+                raw => Some((gateway_url(&raw)?, bank_client()?.timeout(Duration::from_secs(8)).build().map_err(err)?)),
             };
             app.manage(Gateway(gateway));
-            // the bank's push server: https, or http on loopback for development; none set, nothing listens
-            let push = Some(setting("DIFME_PUSH", option_env!("DIFME_PUSH"), "")).filter(|p| !p.is_empty()).map(|p| gateway_url(&p)).transpose()?;
+            let push = push_server()?;
             let listens = push.is_some();
             app.manage(push::Push(push, Default::default()));
             if listens {

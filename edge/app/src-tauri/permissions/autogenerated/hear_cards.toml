@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-hear-cards"
+description = "Enables the hear_cards command without any pre-configured scope."
+commands.allow = ["hear_cards"]
+
+[[permission]]
+identifier = "deny-hear-cards"
+description = "Denies the hear_cards command without any pre-configured scope."
+commands.deny = ["hear_cards"]

@@ -1,12 +1,16 @@
 # The OfferMate demo APK on an Android emulator (its x86_64 image runs arm64 apps): starts, signs in, opens a store inside
 # the app, Back, a link shared from another app (ci/offermate-apk-walk.py). The screenshots are kept with the run.
-# offermate-apk.yml calls it for the APK it built; by hand it takes the run whose APK to walk, so nothing is built again.
+# The bank's demo app is walked the same way (ci/bank-apk-walk.py), and its sync while closed is run.
+# offermate-apk.yml and bank-apk.yml call it for the APK they built; by hand it takes the run whose APK to walk, so nothing is built again.
 name: offermate-apk-walk
 on:
   workflow_call:
+    inputs:
+      app: { description: "offermate or bank", default: offermate, type: string }
   workflow_dispatch:
     inputs:
-      run_id: { description: "Run of offermate-apk whose APK to walk", required: true, type: string }
+      app:    { description: "offermate or bank", default: offermate, type: choice, options: [offermate, bank] }
+      run_id: { description: "Run of offermate-apk or bank-apk whose APK to walk", required: true, type: string }
 permissions: { contents: read, actions: read }
 jobs:
   walk:
@@ -14,12 +18,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
+      APP: ${{ inputs.app }}
       ANDROID_AVD_HOME: ${{ github.workspace }}/avd   # avdmanager and the emulator otherwise look in different places
     steps:
       - uses: actions/checkout@v4
         with: { sparse-checkout: ci }
       - uses: actions/download-artifact@v4
-        with: { name: offermate-test-apk, path: apk, run-id: "${{ inputs.run_id || github.run_id }}", github-token: "${{ github.token }}" }
+        with: { name: "${{ inputs.app }}-test-apk", path: apk, run-id: "${{ inputs.run_id || github.run_id }}", github-token: "${{ github.token }}" }
       - name: Emulator
         run: |
           set -euo pipefail
@@ -40,7 +45,7 @@ jobs:
       - name: Walk through the app
         run: |
           export PATH="$ANDROID_HOME/platform-tools:$PATH"
-          python3 ci/offermate-apk-walk.py apk/offermate-test.apk shots
+          python3 "ci/$APP-apk-walk.py" "apk/$APP-test.apk" shots
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: offermate-apk-screens, path: shots, retention-days: 14, overwrite: true }
+        with: { name: "${{ inputs.app }}-apk-screens", path: shots, retention-days: 14, overwrite: true }

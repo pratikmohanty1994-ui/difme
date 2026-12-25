@@ -17,6 +17,8 @@ const CARDS_FILE: &str = "push.cards";
 const MOST_CARDS: usize = 20;
 /// ntfy sends a sign of life every 45 seconds.
 const SILENCE: Duration = Duration::from_secs(100);
+/// The latest ones; more at once would bury each other.
+const MOST_WAITING: usize = 10;
 const LONGEST_LINE: usize = 16 * 1024;
 
 /// The push server, when one is set; and a sign that there is something else to listen to.
@@ -113,6 +115,20 @@ fn notices(buffer: &mut Vec<u8>, piece: &[u8]) -> Vec<Notice> {
         .collect()
 }
 
+/// Asks once whether the app may show notices (Android 13 and later), when there is something to hear of.
+pub fn ask_to_show(app: &tauri::AppHandle) {
+    use tauri_plugin_notification::PermissionState;
+    if app.try_state::<Push>().is_none_or(|p| p.0.is_none()) {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if matches!(app.notification().permission_state(), Ok(PermissionState::Prompt | PermissionState::PromptWithRationale)) {
+            let _ = app.notification().request_permission();
+        }
+    });
+}
+
 /// Listens for as long as the app runs, and shows each notice once.
 pub fn listen(app: &tauri::AppHandle, dir: PathBuf) {
     let app = app.clone();
@@ -121,7 +137,7 @@ pub fn listen(app: &tauri::AppHandle, dir: PathBuf) {
         let mut wait = Duration::from_secs(2);
         loop {
             let heard = tokio::select! {
-                heard = hear(&app, &dir) => heard.unwrap_or(false), // the URL in an error has the topics in it
+                heard = hear(&app, &dir) => heard.unwrap_or(false),
                 () = push.1.notified() => continue,  // other cards
             };
             wait = if heard { Duration::from_secs(2) } else { (wait * 2).min(Duration::from_secs(300)) };
@@ -133,15 +149,45 @@ pub fn listen(app: &tauri::AppHandle, dir: PathBuf) {
     });
 }
 
-async fn hear(app: &tauri::AppHandle, dir: &Path) -> Result<bool, String> {
-    let Some(base) = app.state::<Push>().0.clone() else { return Ok(false) };
-    let shown = last(dir);
+/// Asks for every notice since the last one shown; `poll`: what is there already, then the end.
+async fn ask(base: &reqwest::Url, dir: &Path, shown: Option<&(u64, String)>, poll: bool) -> Result<reqwest::Response, String> {
     let mut topics = vec![topic(dir).map_err(|e| e.to_string())?];
     topics.extend(cards(dir));
     let mut url = base.join(&format!("{}/json", topics.join(","))).map_err(|e| e.to_string())?;
-    url.query_pairs_mut().append_pair("since", &shown.as_ref().map_or("12h".into(), |(time, _)| time.to_string()));
-    let client = reqwest::Client::builder().connect_timeout(Duration::from_secs(10)).read_timeout(SILENCE).build().map_err(|e| e.to_string())?;
-    let mut r = client.get(url).send().await.map_err(|_| "no push server")?.error_for_status().map_err(|_| "refused")?;
+    if poll {
+        url.query_pairs_mut().append_pair("poll", "1");
+    }
+    url.query_pairs_mut().append_pair("since", &shown.map_or("12h".into(), |(time, _)| time.to_string()));
+    let client = crate::bank_client()?.connect_timeout(Duration::from_secs(10)).read_timeout(if poll { Duration::from_secs(10) } else { SILENCE }).build().map_err(|e| e.to_string())?;
+    // the URL in an error of the client has the topics in it
+    client.get(url).send().await.map_err(|_| "no push server")?.error_for_status().map_err(|_| "refused".into())
+}
+
+fn showed(dir: &Path, n: &Notice) {
+    let _ = std::fs::write(dir.join(LAST_FILE), format!("{} {}", n.time, n.id));
+}
+
+/// The notices that came while the app was closed, each once, for the job that shows them.
+pub async fn waiting(base: &reqwest::Url, dir: &Path) -> Result<Vec<Notice>, String> {
+    let shown = last(dir);
+    let mut r = ask(base, dir, shown.as_ref(), true).await?;
+    let (mut buffer, mut found) = (Vec::new(), Vec::new());
+    while let Some(piece) = r.chunk().await.map_err(|_| "cut off")? {
+        found.extend(notices(&mut buffer, &piece).into_iter().filter(|n| shown.as_ref().is_none_or(|(_, id)| *id != n.id)));
+        if found.len() > MOST_WAITING {
+            found.drain(..found.len() - MOST_WAITING);
+        }
+    }
+    if let Some(n) = found.last() {
+        showed(dir, n);
+    }
+    Ok(found)
+}
+
+async fn hear(app: &tauri::AppHandle, dir: &Path) -> Result<bool, String> {
+    let Some(base) = app.state::<Push>().0.clone() else { return Ok(false) };
+    let shown = last(dir);
+    let mut r = ask(&base, dir, shown.as_ref(), false).await?;
     let mut buffer = Vec::new();
     while let Ok(Some(piece)) = r.chunk().await {
         for n in notices(&mut buffer, &piece) {
@@ -150,7 +196,7 @@ async fn hear(app: &tauri::AppHandle, dir: &Path) -> Result<bool, String> {
             }
             let _ = app.notification().builder().title(&n.title).body(&n.message).show();
             let _ = app.emit_to("main", "push", &n);
-            let _ = std::fs::write(dir.join(LAST_FILE), format!("{} {}", n.time, n.id));
+            showed(dir, &n);
         }
     }
     Ok(true)

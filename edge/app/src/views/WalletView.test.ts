@@ -16,7 +16,7 @@ describe("wallet screen (offline pay)", () => {
     expect(w.get("[role=status]").text()).toContain("Chai stall");
     expect(w.get("[data-test=rights]").text()).toContain("1,849.50");
     expect(w.get("[data-test=pending]").text()).toContain("1 payment");
-    expect(w.text()).toContain("PENDING");
+    expect(w.get("[aria-label=payments]").text()).toContain("waiting for the bank");
   });
 
   it("refuses a payment above the offline rights", async () => {
@@ -62,7 +62,7 @@ describe("wallet screen (offline pay)", () => {
     await flushPromises();
     expect(w.get("[role=status]").text()).toBe("Synced: 0 accepted, 0 refused. 1 payment(s) from before were refused by the bank and not paid. What became of earlier payments is not known yet: the hub's core is unavailable.");
     expect(w.get("[aria-label=payments]").text()).toContain("refused by the bank, not paid");
-    expect(w.get("[aria-label=payments]").text()).toContain("(paid)");
+    expect(w.get("[aria-label=payments]").text()).toContain("paid");
   });
 
   it("shows the attestation result", async () => {

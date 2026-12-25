@@ -2,6 +2,7 @@
   --bg: #f4f6f8; --surface: #ffffff; --text: #14202b; --muted: #5b6b7a; --line: #dde3e9;
   --brand: #0b6e4f; --brand-ink: #ffffff; --accent: #e8f3ee; --warn: #9a5b00; --warn-bg: #fff4e0;
   --danger: #b3261e; --danger-bg: #fdecea; --trusted: #102a43; --trusted-ink: #f0f4f8; --radius: 14px;
+  --safe-top: env(safe-area-inset-top, 0px); --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -17,7 +18,7 @@
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-.app { max-width: 480px; margin: 0 auto; min-height: 100vh; padding: 0 16px 88px; }
+.app { max-width: 480px; margin: 0 auto; min-height: 100vh; padding: var(--safe-top) 16px calc(88px + var(--safe-bottom)); }
 .topbar { display: flex; align-items: center; justify-content: space-between; padding: 14px 0 6px; }
 .topbar h1 { font-size: 1.15rem; margin: 0; }
 h1 { font-size: 1.3rem; margin: 12px 0; }
@@ -48,7 +49,7 @@ ul.plain li:last-child { border-bottom: 0; }
 .hash { font-family: ui-monospace, monospace; font-size: .75rem; color: var(--muted); word-break: break-all; }
 .error { color: var(--danger); }
 [role="status"] { color: var(--brand); }
-.tabs { position: fixed; bottom: 0; left: 0; right: 0; background: var(--surface); border-top: 1px solid var(--line); display: flex; justify-content: center; padding-bottom: env(safe-area-inset-bottom); }
+.tabs { position: fixed; bottom: 0; left: 0; right: 0; background: var(--surface); border-top: 1px solid var(--line); display: flex; justify-content: center; padding-bottom: var(--safe-bottom); }
 .tabs nav { display: grid; grid-template-columns: repeat(5, 1fr); width: 100%; max-width: 480px; }
 .tabs button { border: 0; border-radius: 0; background: none; padding: 10px 2px 12px; font-size: .75rem; color: var(--muted); display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .tabs button[aria-current="page"] { color: var(--brand); font-weight: 700; }

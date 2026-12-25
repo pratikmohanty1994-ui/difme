@@ -8,8 +8,11 @@ const api = props.api ?? defaultApi;
 
 const status = ref<WalletStatus | null>(null);
 const attestation = ref<Attestation | null>(null);
+// the demonstration wallet has a first payment filled in; a linked phone never has
 const payee = ref("");
 const amount = ref("");
+/** Those apps open in windows of their own, which a phone doesn't have. */
+const onPhone = "DifmeShell" in window;
 const message = ref("");
 const error = ref("");
 const busy = ref(false);
@@ -25,6 +28,9 @@ const isLinked = computed(() => !!status.value && linked(status.value));
 const thisPhone = computed(() => phones.value?.find((p) => p.id === status.value?.deviceId));
 /** A phone that was removed keeps its wallet, and can be linked again. */
 const unlinked = computed(() => !!status.value && (!linked(status.value) || (phones.value !== null && !thisPhone.value)));
+
+/** The last three this phone paid. */
+const before = computed(() => [...new Set((status.value?.payments ?? []).map((p) => p.payee))].slice(-3).reverse());
 
 async function refresh() {
   status.value = await api.status();
@@ -160,7 +166,7 @@ function remove(p: Phone) {
   });
 }
 
-const ended: Record<string, string> = { SETTLED: "paid", REFUSED: "refused by the bank, not paid" };
+const ended: Record<string, string> = { PENDING: "waiting for the bank", SETTLED: "paid", REFUSED: "refused by the bank, not paid" };
 
 async function attest() {
   error.value = "";
@@ -180,7 +186,10 @@ async function openApp(name: RoleApp) {
   }
 }
 
-onMounted(() => Promise.all([refresh(), loadPhones()]));
+onMounted(async () => {
+  await Promise.all([refresh(), loadPhones()]);
+  if (!isLinked.value && !status.value?.payments.length && !payee.value) [payee.value, amount.value] = ["Corner tea stall", "50"];
+});
 onBeforeUnmount(() => clearInterval(timer));
 </script>
 
@@ -188,14 +197,35 @@ onBeforeUnmount(() => clearInterval(timer));
   <section class="view">
     <h1>Offline wallet</h1>
     <section v-if="status" aria-label="balance">
-      <p>Balance <strong data-test="balance">{{ money(status.ledgerBalance, status.currency) }}</strong></p>
-      <p>You can pay offline <strong data-test="rights">{{ money(status.rightsAvailable, status.currency) }}</strong></p>
-      <p data-test="pending">{{ status.pendingCount }} payment(s) waiting for sync</p>
-      <p v-if="!isLinked">The balance and the offline rights shown here are simulated.</p>
-      <p v-else class="muted">As the bank last told this phone. What can be paid offline is not part of the balance.</p>
+      <div class="card">
+        <span class="muted">You can pay without a network</span>
+        <div class="row"><strong class="big" data-test="rights">{{ money(status.rightsAvailable, status.currency) }}</strong><span v-if="!isLinked" class="badge">simulated</span></div>
+        <div class="row muted"><span>Balance</span><span class="num" data-test="balance">{{ money(status.ledgerBalance, status.currency) }}</span></div>
+        <p data-test="pending" class="muted" style="margin: 8px 0 0">{{ status.pendingCount }} {{ status.pendingCount === 1 ? "payment" : "payments" }} waiting to reach the bank</p>
+      </div>
+      <p v-if="isLinked" class="muted">As the bank last told this phone. What can be paid offline is not part of the balance.</p>
     </section>
 
-    <section v-if="unlinked" aria-label="link this phone">
+    <p v-if="message" role="status">{{ message }}</p>
+    <p v-if="error" role="alert" class="error">{{ error }}</p>
+
+    <form class="card" aria-label="pay offline" @submit.prevent="pay">
+      <h2 style="margin-top: 0">Pay offline</h2>
+      <label>To <input v-model="payee" name="payee" required /></label>
+      <div v-if="before.length" class="chips" aria-label="paid before"><button v-for="b in before" :key="b" type="button" @click="payee = b">{{ b }}</button></div>
+      <label>Amount (₹) <input v-model="amount" name="amount" inputmode="decimal" required /></label>
+      <div class="chips" aria-label="amounts"><button v-for="a in [50, 100, 200, 500]" :key="a" type="button" @click="amount = String(a)">₹{{ a }}</button></div>
+      <button type="submit" class="primary" :disabled="busy">Pay</button>
+    </form>
+
+    <section v-if="status?.payments.length" aria-label="payments">
+      <h2>Payments</h2>
+      <div class="card"><ul class="plain">
+        <li v-for="p in status.payments" :key="p.id" class="row"><span>{{ p.payee }}<br /><span class="muted">{{ ended[p.status] ?? p.status }}</span></span><span class="num">{{ money(p.amountMinor, p.currency) }}</span></li>
+      </ul></div>
+    </section>
+
+    <section v-if="unlinked" class="card" aria-label="link this phone">
       <p v-if="status && linked(status)">This phone may not pay from your account: it was removed. Link it to use it again.</p>
       <p v-else>This wallet is a demonstration until you link this phone to your bank account. Sign in to your bank first.</p>
       <div v-if="waiting" data-test="link-waits" role="status">
@@ -203,7 +233,7 @@ onBeforeUnmount(() => clearInterval(timer));
         <p v-if="waiting.freeAt" class="muted">No phone is linked now, and one was removed a short time ago. To protect your account this phone can be linked from {{ at(waiting.freeAt) }}.</p>
         <button type="button" data-test="link-stop" @click="stopWaiting">Stop waiting</button>
       </div>
-      <button v-else type="button" data-test="link" :disabled="busy" @click="link">Link this phone</button>
+      <button v-else type="button" class="primary" data-test="link" :disabled="busy" @click="link">Link this phone</button>
     </section>
 
     <section v-if="phones?.length || phonesError" aria-label="linked phones">
@@ -235,38 +265,21 @@ onBeforeUnmount(() => clearInterval(timer));
       <button type="button" data-test="give-back" :disabled="busy || !status?.rightsAvailable" @click="giveBack">Give back</button>
     </form>
 
-    <form aria-label="pay offline" @submit.prevent="pay">
-      <h2>Pay offline</h2>
-      <label>Payee <input v-model="payee" name="payee" required /></label>
-      <label>Amount <input v-model="amount" name="amount" inputmode="decimal" required /></label>
-      <button type="submit" :disabled="busy">Pay</button>
-    </form>
+    <div class="stack">
+      <button v-if="status?.hubConfigured" type="button" :disabled="busy" @click="sync">Sync with the bank now</button>
+      <button type="button" @click="attest">Check this phone's attestation</button>
+    </div>
 
-    <p>
-      <button type="button" :disabled="busy || !status?.hubConfigured" @click="sync">Sync with the hub</button>
-      <button type="button" @click="attest">Check device attestation</button>
-    </p>
-
-    <section aria-label="shopping apps">
+    <section v-if="!onPhone" aria-label="shopping apps">
       <h2>Shop and earn</h2>
       <button v-for="a in ROLE_APPS" :key="a.name" type="button" :data-test="`open-${a.name}`" @click="openApp(a.name)">{{ a.title }}</button>
     </section>
 
-    <p v-if="message" role="status">{{ message }}</p>
-    <p v-if="error" role="alert" class="error">{{ error }}</p>
-
-    <section v-if="attestation" aria-label="attestation">
-      <h2>Device attestation</h2>
+    <section v-if="attestation" class="card" aria-label="attestation">
+      <h2 style="margin-top: 0">This phone</h2>
       <p>Key store: {{ attestation.securityLevel }}, token profile {{ attestation.eatProfile }}</p>
       <p data-test="selfcheck">Self-check {{ attestation.selfCheck ? "passed" : "not passed" }}</p>
       <ul><li v-for="c in attestation.caveats" :key="c">{{ c }}</li></ul>
-    </section>
-
-    <section v-if="status?.payments.length" aria-label="payments">
-      <h2>Payments</h2>
-      <ul>
-        <li v-for="p in status.payments" :key="p.id">{{ p.payee }}: {{ money(p.amountMinor, p.currency) }} ({{ ended[p.status] ?? p.status }})</li>
-      </ul>
     </section>
   </section>
 </template>

@@ -8,6 +8,7 @@
   "permissions": [
     "core:default",
     "allow-wallet-status",
+    "allow-hear-cards",
     "allow-link-phone",
     "allow-answer-phone",
     "allow-pay-offline",

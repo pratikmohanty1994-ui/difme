@@ -31,6 +31,10 @@ tauri-plugin-notification = "2"
 # whisper.cpp (MIT), built from source with the app: only OfferMate's builds ask for it (ADR-048)
 whisper-rs = { version = "0.16", default-features = false, optional = true }
 
+# the job Android runs while the bank's app is closed (background.rs)
+[target.'cfg(target_os = "android")'.dependencies]
+jni = { version = "0.21", default-features = false }
+
 [features]
 voice = ["dep:whisper-rs"]
 
