@@ -92,7 +92,8 @@ def sealed():
     time.sleep(2)
     for _ in range(5):
         crosses()
-    inside, out = tunnel.communicate()[0].splitlines(), other.communicate()[0].splitlines()
+    # tcpdump ends its output with an empty line when it is stopped
+    inside, out = ([x for x in d.communicate()[0].splitlines() if x.strip()] for d in (tunnel, other))
     say("sealed: only the WireGuard port between the sites", len(inside) >= 10 and not out, f"{len(inside)} packets in it, {len(out)} beside it" + "".join("; " + x[:120] for x in out[:3]))
 
 
