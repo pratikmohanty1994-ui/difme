@@ -5,7 +5,7 @@ import type { Store } from "./model";
 export const STORES: Store[] = [
   { id: "amazon", name: "Amazon", hosts: ["amazon.in", "amzn.in"], agentPays: true },
   { id: "flipkart", name: "Flipkart", hosts: ["flipkart.com", "fkrt.it"], agentPays: true, earns: true },
-  { id: "myntra", name: "Myntra", hosts: ["myntra.com"], agentPays: true, earns: true },
+  { id: "myntra", name: "Myntra", hosts: ["myntra.com"], agentPays: true, earns: true, cashback: true },
   { id: "meesho", name: "Meesho", hosts: ["meesho.com"], agentPays: true },
   { id: "nykaa", name: "Nykaa", hosts: ["nykaa.com"], agentPays: true },
   { id: "croma", name: "Croma", hosts: ["croma.com"], agentPays: true },

@@ -125,7 +125,7 @@ const store = computed(() => app.catalog.value?.stores.find((s) => s.id === way.
     <section class="om-section">
       <button class="om-btn alt" type="button" :disabled="busy" @click="run(() => visit(app, { product: way.product }))"><ExternalLink :size="17" />Buy it myself at {{ storeName(way.product.store) }}, {{ rupees(alone(way, app.catalog.value!, banks)) }}</button>
       <p v-if="error" class="om-error mt-12" role="alert">{{ error }}</p>
-      <p v-if="store?.earns" class="om-hint">{{ store.name }} may pay OfferMate a commission if you buy there yourself. You pay the same, and it never changes what we show first.</p>
+      <p v-if="store?.earns" class="om-hint">{{ store.name }} may pay OfferMate a commission if you buy there yourself. You pay the same, and it never changes what we show first.{{ store.cashback ? " You get part of it as cashback once the store confirms your order." : "" }}</p>
       <button v-if="way.product.url" type="button" class="om-btn ghost mt-8" @click="drop">Stop following this price</button>
     </section>
     <PayBar :label="way.how === 'partner' ? 'You pay at most' : 'You pay'" :pay-minor="landed(way)" :save-minor="way.saveMinor" @buy="buy" />

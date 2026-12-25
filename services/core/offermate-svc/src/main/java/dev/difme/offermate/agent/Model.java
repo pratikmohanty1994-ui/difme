@@ -31,21 +31,31 @@ public final class Model {
 
     /**
      * How the agent's browser buys at a store, written and tested by the operator. {@code cart}: the checkout page of a
-     * product, with {product} and, where the store takes them, {coupon} and {bin} (the card's first six digits, for the
-     * bank's offer). {@code hosts}: further hosts the page needs, such as its payment frame's; the browser reaches no
+     * product, with {product} and, where the store takes them, {coupon}, {bin} (the card's first six digits, for the
+     * bank's offer) and {click} (the affiliate click id, when the agreement covers the agent's orders). {@code hosts}: further hosts the page needs, such as its payment frame's; the browser reaches no
      * other. CSS selectors: {@code total} (the amount to pay), {@code pay} (the button), {@code done} (the order number),
-     * {@code failed} and {@code bank} (the bank wants its cardholder). {@code merchantId}: the store's id at its acquirer,
+     * {@code failed} and {@code bank} (the bank wants its cardholder); {@code guest}, the choice to go on without an
+     * account, when the store asks first; {@code codeField} and {@code codeApply}, where the discount code is typed when
+     * the cart page doesn't take it. {@code merchantId}: the store's id at its acquirer,
      * when the network matches by it rather than by name. Operator only: a shopper sees that the store has one.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record CardForm(String cart, List<String> hosts, String total, String pay, String done, String failed, String bank, String merchantId) {}
+    public record CardForm(String cart, List<String> hosts, String total, String pay, String done, String failed, String bank, String merchantId,
+                           String guest, String codeField, String codeApply) {}
 
     /**
      * The operator's agreement to be paid for purchases it sends to a store: the network that reports them, the
      * operator's id there, its tracked link ({@link Referrals#trackedLink}), and whether the agreement also covers orders
-     * the agent places itself. Operator only: the shopper's catalogue says {@code earns} instead.
+     * the agent places itself, and ({@code exchangeOrders}) orders a buying partner places for the shopper.
+     * {@code cashbackPct}: the share of a confirmed commission the shopper gets; null or 0 where the store's programme
+     * doesn't allow it. Operator only: the shopper's catalogue says {@code earns} and {@code cashback} instead.
      */
-    public record Affiliate(String network, String publisherId, String link, boolean agentOrders) {}
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Affiliate(String network, String publisherId, String link, boolean agentOrders, Boolean exchangeOrders, Integer cashbackPct) {
+        int cashback() {
+            return cashbackPct == null ? 0 : cashbackPct;
+        }
+    }
 
     /**
      * A card offer a store runs with a bank: pct off, at most capMinor (pct 0: capMinor off flat), on orders of at least
@@ -299,4 +309,43 @@ public final class Model {
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record RuleCheck(boolean ok, List<String> problems, RuleOutcome outcome) {}
+
+    // ---- household bills (ADR-043) ---------------------------------------------------------------------------------
+
+    /** {@code available}: bills can be paid here now. {@code simulated}: no real biller or bank is behind it. */
+    public record Billers(boolean available, List<Biller> billers, List<Bill> bills, boolean simulated) {}
+
+    /** {@code accountFormat}: what an account number looks like there. */
+    public record Biller(String id, String name, String category, String accountFormat) {}
+
+    /**
+     * An account with a biller. {@code permission}: NONE, ASKED (the bank's app has the question), ACTIVE (the agent pays
+     * inside {@code limitMinor} a month until {@code validUntilMs}) or ENDED. {@code due}: this month's bill; null when
+     * nothing is due.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Bill(String id, String billerId, String billerName, String category, String account, String permission, Long limitMinor, Long validUntilMs, Due due,
+                       boolean simulated) {}
+
+    /** {@code period}: "2026-12". {@code state}: DUE, WAITING (the bank asks the shopper), PAYING, PAID or REFUSED (the money goes back). */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Due(String period, long amountMinor, String dueOn, String state, String receipt, String reason) {
+        Due is(String state, String receipt, String reason) {
+            return new Due(period, amountMinor, dueOn, state, receipt, reason);
+        }
+
+        Due because(String reason) {
+            return is(state, receipt, reason);
+        }
+    }
+
+    public record BillIn(String billerId, String account) {}
+
+    public record BillLimitIn(long monthlyMaxMinor) {}
+
+    /** The bank app's question, to open before {@code expiresAtMs}. */
+    public record BillApproval(String approvalUrl, long expiresAtMs) {}
+
+    /** What the bank's app sent the shopper back with: {@code code}, or none when they said no. */
+    public record BillReturnIn(String state, String code, String iss) {}
 }

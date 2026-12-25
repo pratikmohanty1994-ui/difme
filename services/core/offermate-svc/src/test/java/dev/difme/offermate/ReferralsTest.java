@@ -61,6 +61,29 @@ class ReferralsTest {
                 .queryParam("sale", sale).queryParam("commission", commission).get("/v1/referrals/testnet/postback");
     }
 
+    private void terms(boolean exchangeOrders, int cashbackPct) throws Exception {
+        ObjectNode c = (ObjectNode) Jose.JSON.readTree(before);
+        for (JsonNode s : c.path("stores")) if ("flipkart".equals(s.path("id").asText()))
+            ((ObjectNode) s).putObject("affiliate").put("network", "testnet").put("publisherId", "pub-77").put("link", "https://go.testnet.example/d?sub={click}&to={url}")
+                    .put("agentOrders", false).put("exchangeOrders", exchangeOrders).put("cashbackPct", cashbackPct);
+        put(c.toString()).then().statusCode(200);
+    }
+
+    /** "balance: kind amount, …", newest first. */
+    private static String cashback(Shopper s) throws Exception {
+        JsonNode r = s.json(s.get("/cashback"), 200);
+        java.util.List<String> e = new java.util.ArrayList<>();
+        for (JsonNode x : r.path("entries")) e.add(x.path("kind").asText() + " " + x.path("amountMinor").asLong());
+        return r.path("balanceMinor").asLong() + ": " + String.join(", ", e);
+    }
+
+    /** What the operator sees confirmed at testnet: sales and commission. */
+    private static long[] confirmed() throws Exception {
+        for (JsonNode t : operator("/referrals")) if ("CONFIRMED".equals(t.path("state").asText()) && "testnet".equals(t.path("network").asText()))
+            return new long[] {t.path("saleMinor").asLong(), t.path("commissionMinor").asLong()};
+        return new long[2];
+    }
+
     private String visit(Shopper s) throws Exception {
         String url = s.json(s.post("/referrals", Map.of("productId", "p1")), 201).path("url").asText();
         return url.replaceAll(".*[?&]sub=([0-9a-f]{32}).*", "$1");
@@ -107,6 +130,7 @@ class ReferralsTest {
         Shopper s = new Shopper();
         String click = visit(s), other = visit(s);
         String o = "OD-" + click.substring(0, 8);
+        long[] earlier = confirmed();                                                         // the other tests' orders
         given().queryParam("click", click).queryParam("order", o).queryParam("status", "pending").queryParam("sale", "10").queryParam("commission", "1")
                 .get("/v1/referrals/testnet/postback").then().statusCode(401);
         given().queryParam("key", KEY).queryParam("click", click).get("/v1/referrals/other/postback").then().statusCode(401);
@@ -129,9 +153,9 @@ class ReferralsTest {
         report(other, o, "approved", "1499.50", "74").then().statusCode(404);                 // the order is another visit's
         assertEquals("CONFIRMED", report(click, o, "approved", "1499.50", "74.975").jsonPath().getString("state"));
         assertEquals("CONFIRMED", report(click, o, "pending", "1", "1").jsonPath().getString("state"), "a late repeat doesn't undo it");
-        JsonNode total = null;
-        for (JsonNode t : operator("/referrals")) if ("CONFIRMED".equals(t.path("state").asText())) total = t;
-        assertTrue(total != null && total.path("saleMinor").asLong() == 149_950 && total.path("commissionMinor").asLong() == 7_498, String.valueOf(total));
+        long[] total = confirmed();
+        assertEquals(149_950, total[0] - earlier[0]);
+        assertEquals(7_498, total[1] - earlier[1]);
         assertEquals("REJECTED", report(click, o, "cancelled", "1499.50", "0").jsonPath().getString("state"));
         assertEquals("REJECTED", report(click, o, "approved", "1499.50", "74").jsonPath().getString("state"), "rejected is final");
         now.accept("REJECTED");
@@ -240,6 +264,68 @@ class ReferralsTest {
             assertFalse(said.toString().contains(s.sub));
             assertEquals(0, s.json(s.get("/referrals"), 200).size(), "it is in the shopper's orders already");
             assertEquals("PENDING", report(said.path("click_id").asText(), "ord-" + oid, "pending", "4499.10", "90").jsonPath().getString("state"));
+        }
+    }
+
+    @Test
+    void cashbackComesFromAConfirmedCommissionOnlyAndGoesBackWithTheReturn() throws Exception {
+        terms(false, 60);
+        Shopper s = new Shopper(), stranger = new Shopper();
+        JsonNode shown = s.json(s.get("/catalog"), 200);
+        assertTrue(shown.toString().contains("\"cashback\":true") && !shown.toString().contains("cashbackPct"), "the share is the operator's to know");
+        String click = visit(s), o = "CB-" + click.substring(0, 8), o2 = o + "-2";
+        terms(false, 0);                                                                       // it ends for later visits, not for this one
+        assertEquals("0: ", cashback(s));
+        report(click, o, "pending", "1499.50", "74.99").then().statusCode(200);
+        assertEquals("0: ", cashback(s), "nothing before the store confirms");
+        for (int i = 0; i < 2; i++) report(click, o, "approved", "1499.50", "74.99").then().statusCode(200);
+        assertEquals("4499: EARNED 4499", cashback(s), "rounded down, and once");
+        report(click, o, "approved", "999.50", "49.99").then().statusCode(200);              // part of it came back
+        assertEquals("2999: ADJUSTED -1500, EARNED 4499", cashback(s));
+        report(click, o2, "approved", "100", "10").then().statusCode(200);
+        report(click, o, "rejected", "0", "0").then().statusCode(200);
+        report(click, o, "approved", "1499.50", "74.99").then().statusCode(200);             // rejected is final
+        JsonNode r = s.json(s.get("/cashback"), 200);
+        assertEquals(600, r.path("balanceMinor").asLong(), r.toString());
+        assertEquals(1, r.findValues("kind").stream().filter(k -> k.asText().equals("REVERSED")).count());
+        assertEquals("0: ", cashback(stranger));
+        long operators = 0;
+        for (JsonNode t : operator("/referrals")) if ("CONFIRMED".equals(t.path("state").asText())) operators += t.path("cashbackMinor").asLong();
+        assertTrue(operators >= 600, "the operator sees what it owes");
+
+        String later = visit(s);
+        report(later, "CB-" + later.substring(0, 8), "approved", "100", "10").then().statusCode(200);
+        assertEquals(600, s.json(s.get("/cashback"), 200).path("balanceMinor").asLong(), "no share was agreed for that visit");
+        ObjectNode c = (ObjectNode) Jose.JSON.readTree(before);
+        ((ObjectNode) c.path("stores").path(0)).putObject("affiliate").put("network", "testnet").put("publisherId", "p").put("link", "?a={click}").put("agentOrders", false).put("cashbackPct", 101);
+        put(c.toString()).then().statusCode(422);
+    }
+
+    @Test
+    void aPartnersPurchaseCarriesTheTrackedPageOnlyWhenTheAgreementCoversIt() throws Exception {
+        for (boolean covered : new boolean[] {false, true}) {
+            world.reset();
+            terms(covered, 50);
+            Shopper s = new Shopper();
+            String allowance = s.allowance(10_000_000, 20_000_000), home = s.address();
+            JsonNode run = s.json(s.post("/runs", Map.of("productId", "p1")), 201);
+            String id = run.path("id").asText();
+            s.json(s.post("/runs/" + id + "/choice", Map.of("routeId", run.path("recommended").asText())), 200);
+            s.json(s.get("/runs/" + id), 200);
+            JsonNode draft = s.json(s.post("/runs/" + id + "/approval/draft", Map.of("addressId", home)), 201);
+            String oid = s.json(s.post("/runs/" + id + "/approval", Map.of("proof", Shopper.proof("approve", allowance, draft.path("digest").asText()))), 200).path("id").asText();
+            orders.carry(oid);
+            JsonNode placed = s.json(s.get("/orders/" + oid), 200), item = world.executions.get(placed.path("auctionId").asLong()).path("items").path(0);
+            assertEquals("PLACED", placed.path("state").asText());
+            assertEquals("p1", item.path("id").asText());
+            if (!covered) {
+                assertFalse(item.has("url"));
+                continue;
+            }
+            String url = item.path("url").asText(), click = url.replaceAll(".*[?&]sub=([0-9a-f]{32}).*", "$1");
+            assertTrue(url.startsWith("https://go.testnet.example/d?sub=") && click.length() == 32, url);
+            report(click, "PX-" + click.substring(0, 8), "approved", "1000", "50").then().statusCode(200);
+            assertEquals("2500: EARNED 2500", cashback(s));
         }
     }
 }

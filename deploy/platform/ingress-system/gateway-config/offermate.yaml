@@ -57,6 +57,7 @@ spec:
     - matches:
         - { path: { type: Exact, value: /v1/operator/offermate/catalog }, method: GET }
         - { path: { type: Exact, value: /v1/operator/offermate/catalog }, method: PUT }
+        - { path: { type: Exact, value: /v1/operator/offermate/bank-client }, method: GET }   # its registration at the open-finance gateway
         - { path: { type: Exact, value: /v1/operator/offermate/referrals }, method: GET }
         - { path: { type: RegularExpression, value: "^/v1/operator/offermate/referrals/[a-z0-9-]{1,40}/statement$" }, method: POST }
       backendRefs: [{ name: offermate-svc, namespace: core-platform, port: 8097 }]

@@ -1,0 +1,4 @@
+# What OfferMate meets outside DIFME, simulated (ADR-045, ADR-046; profile offermate-sim). Its add-on in core-platform,
+# offermate-sim, points OfferMate at it.
+namespace: sample-market
+resources: [entity.yaml, sample-market.yaml]

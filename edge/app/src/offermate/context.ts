@@ -29,6 +29,7 @@ export interface AppContext {
   look(p: PageSeen): Promise<void>;
   openProduct(id: string): void;
   openStore(id: StoreId): void;
+  openBills(): void;
   /** The request open as a chat in the Agents tab. */
   runId: Ref<string | null>;
   /** The demo's fingerprint, card and wallet screens. */

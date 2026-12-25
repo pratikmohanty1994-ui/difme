@@ -11,6 +11,7 @@ scenarios:
   scenario-a-onprem:
     description: "A: one on-premises cluster (RKE2 CIS on bare metal or VMs, deploy/fleet/rke2-config.yaml), all components, MetalLB in BGP mode, DNS through the site's RFC 2136 server."
     profiles: all
+    exclude: [sample-market, offermate-sim]   # simulated shops never belong on a site
     values:
       cilium: [cilium-full-ebpf.yaml]
       external-dns: [external-dns-rfc2136.yaml]
@@ -19,7 +20,7 @@ scenarios:
   scenario-b-cloud:
     description: "B: one cluster on cloud VMs (infra/ OpenTofu, RKE2), all components; the cloud's load balancer instead of MetalLB."
     profiles: all
-    exclude: [metallb, metallb-config]
+    exclude: [metallb, metallb-config, sample-market, offermate-sim]
     values:
       cilium: [cilium-full-ebpf.yaml]
       external-dns: [external-dns-rfc2136.yaml]

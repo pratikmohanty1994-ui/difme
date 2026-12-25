@@ -31,7 +31,7 @@ spec:
       containers:
         - name: offermate-svc
           image: ghcr.io/pratikmohanty1994-ui/difme-offermate-svc:0.1.0
-          envFrom: [{ configMapRef: { name: offermate-svc } }]
+          envFrom: [{ configMapRef: { name: offermate-svc } }, { configMapRef: { name: offermate-sim, optional: true } }]   # the later one wins (profile offermate-sim)
           env:
             - { name: QUARKUS_OTEL_SDK_DISABLED, value: "true" }
             - { name: PGSERVICEFILE, value: /run/yb/pg_service.conf }   # read again for every new connection (ADR-001)
@@ -55,7 +55,7 @@ spec:
 ---
 apiVersion: v1
 kind: Service
-metadata: { name: offermate-svc }
+metadata: { name: offermate-svc, labels: { istio.io/use-waypoint: waypoint } }   # for callers inside the mesh; the edge goes to the pods
 spec:
   selector: { app: offermate-svc }
   ports: [{ name: http, port: 8097 }]
@@ -70,8 +70,20 @@ spec:
   selector: { matchLabels: { app: offermate-svc } }
   action: ALLOW
   rules:
-    - from: [{ source: { namespaces: ["ingress-system"] } }]
+    - from: [{ source: { namespaces: ["ingress-system"] } }, { source: { principals: ["difme.local/ns/core-platform/sa/waypoint"] } }]
       to: [{ operation: { ports: ["8097"] } }]
+---
+# Inside the mesh only the simulated affiliate network calls it (profile offermate-sim), and only to report orders, as real
+# ones do through the edge: its reports carry its signature.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: offermate-svc-callers }
+spec:
+  targetRefs: [{ kind: Service, group: "", name: offermate-svc }]
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/sample-market/sa/sample-market"] } }]
+      to: [{ operation: { methods: ["GET"], paths: ["/v1/referrals/sample-affiliate/postback"] } }]
 ---
 # OfferMate's own security module (ADR-026/031 pattern): keys generated inside it on the first start, stored create-only
 # under difme/hsm-offermate and released only to this module's attested measurement (svn 14).

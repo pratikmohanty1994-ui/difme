@@ -31,6 +31,8 @@ describe("the device", () => {
     expect(await simulatedDevice().confirm("approve", "run-1")).toMatchObject({ simulated: true });
     await expect(noDevice().holder()).rejects.toBeInstanceOf(ApiError);
     await expect(noDevice().confirm("approve", "run-1")).rejects.toMatchObject({ message: "Approve this in the OfferMate app on your phone." });
+    for (const url of ["https://evil.example/of/oauth/authorize?x", "http://openfinance.difme.local/of/oauth/authorize", "https://openfinance.difme.local/other"])
+      await expect(noDevice().openBank(url)).rejects.toBeInstanceOf(ApiError);
     await expect(noDevice().open("https://evil.example/consent/x")).rejects.toBeInstanceOf(ApiError);
   });
 });

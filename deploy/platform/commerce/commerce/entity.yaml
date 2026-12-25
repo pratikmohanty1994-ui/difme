@@ -1,5 +1,5 @@
-# ADR-043: the agentic commerce engine and its security module, its own entity. Only the edge (agents and sellers), the
-# mesh and metrics connect to it.
+# ADR-043: the agentic commerce engine and its security module, its own entity. Only the edge (agents and sellers),
+# OfferMate (core-platform: household bills), the mesh and metrics connect to it.
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata: { name: commerce-waypoint, labels: { istio.io/waypoint-for: service } }
@@ -16,7 +16,7 @@ spec:
     - fromEndpoints:
         - matchExpressions:
             - { key: "k8s:io.cilium.k8s.namespace.labels.difme/workload-type", operator: Exists }
-            - { key: "k8s:io.kubernetes.pod.namespace", operator: NotIn, values: [commerce, ingress-system, observability, istio-system] }
+            - { key: "k8s:io.kubernetes.pod.namespace", operator: NotIn, values: [commerce, ingress-system, core-platform, observability, istio-system] }
 ---
 # commerce.difme.local: agents (/mcp; anything that touches a basket is signed by a registered agent, or carries the token a
 # customer gave an assistant) and sellers

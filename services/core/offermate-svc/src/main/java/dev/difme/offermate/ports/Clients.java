@@ -47,10 +47,13 @@ public final class Clients {
 
         /** {@code sign}: headers that sign the request, from its method, URI and body bytes (none: unsigned). */
         JsonNode call(String method, String path, JsonNode body, String idempotencyKey, Signer sign, Duration timeout, int... ok) {
+            return send(method, path, body == null ? null : body.toString().getBytes(StandardCharsets.UTF_8), "application/json", idempotencyKey, sign, timeout, ok);
+        }
+
+        JsonNode send(String method, String path, byte[] bytes, String type, String idempotencyKey, Signer sign, Duration timeout, int... ok) {
             URI uri = URI.create(base + path);
-            byte[] bytes = body == null ? null : body.toString().getBytes(StandardCharsets.UTF_8);
             HttpRequest.Builder b = HttpRequest.newBuilder(uri).timeout(timeout).header("Accept", "application/json");
-            if (body != null) b.header("Content-Type", "application/json");
+            if (bytes != null) b.header("Content-Type", type);
             if (idempotencyKey != null) b.header("Idempotency-Key", idempotencyKey);
             if (bearer != null) b.header("Authorization", "Bearer " + bearer);
             if (sign != null) sign.headers(method, uri, bytes).forEach(b::header);
@@ -283,6 +286,43 @@ public final class Clients {
         return new Ports.Browser() {
             @Override public void start(ObjectNode job) { s.call("POST", "/v1/checkouts", job, null, FAST, 202); }
             @Override public JsonNode outcome(String reference) { return s.call("GET", "/v1/checkouts/" + reference, null, null, FAST, 200); }
+        };
+    }
+
+    /**
+     * The commerce engine's bill tools (MCP over HTTP), each call signed with the agent's web key. {@code identify} files
+     * that key in the network's directory, where the engine looks it up.
+     */
+    public static Ports.Billing billing(String base, Ports.Keys keys, Runnable identify) {
+        Service engine = new Service(base, "commerce engine");
+        Signer sign = signer(keys);
+        return new Ports.Billing() {
+            private JsonNode tool(String name, ObjectNode args) {
+                ObjectNode call = Jose.JSON.createObjectNode().put("jsonrpc", "2.0").put("id", 1).put("method", "tools/call");
+                call.putObject("params").put("name", name).set("arguments", args);
+                JsonNode r;
+                try {
+                    r = engine.call("POST", "/mcp", call, null, sign, FAST, 200);
+                } catch (Ports.Refused e) {
+                    if (e.status != 401) throw e;
+                    identify.run();
+                    r = engine.call("POST", "/mcp", call, null, sign, FAST, 200);
+                }
+                JsonNode result = r.path("result"), answer = result.path("structuredContent");
+                if (!answer.isObject() || "unavailable".equals(answer.path("error").asText())) throw new Ports.Unavailable("commerce engine: no answer to " + name);
+                if (result.path("isError").asBoolean()) throw new Ports.Refused(422, answer);
+                return answer;
+            }
+
+            @Override public JsonNode billers() { return tool("biller_list", Jose.JSON.createObjectNode()).path("billers"); }
+            @Override public JsonNode fetch(String biller, String account) {
+                return tool("bill_fetch", Jose.JSON.createObjectNode().put("biller_id", biller).put("account", account));
+            }
+            @Override public JsonNode pay(String bill, String mandate, String payment) {
+                ObjectNode a = Jose.JSON.createObjectNode().put("bill_id", bill);
+                a.putObject("payment").put("method", "account").put("mandate_id", mandate).put("payment_id", payment);
+                return tool("bill_pay", a);
+            }
         };
     }
 

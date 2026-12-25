@@ -1,6 +1,6 @@
 # ADR-040: the open-finance entity (the gateway agents reach a customer's bank through, its own security module and the
 # simulated account-to-account rail). Its own waypoint (path rules on the security module) and a network fence: only the
-# edge (agents, institutions, and the customer's bank app), the commerce engine (the rail and assistants' payments, ADR-043), the mesh and metrics connect.
+# edge (agents, institutions, and the customer's bank app), the commerce engine (the rail and assistants' payments, ADR-043), OfferMate (core-platform: household bills), the mesh and metrics connect.
 apiVersion: gateway.networking.k8s.io/v1
 kind: Gateway
 metadata: { name: open-finance-waypoint, labels: { istio.io/waypoint-for: service } }
@@ -17,7 +17,7 @@ spec:
     - fromEndpoints:
         - matchExpressions:
             - { key: "k8s:io.cilium.k8s.namespace.labels.difme/workload-type", operator: Exists }
-            - { key: "k8s:io.kubernetes.pod.namespace", operator: NotIn, values: [open-finance, ingress-system, commerce, observability, istio-system] }
+            - { key: "k8s:io.kubernetes.pod.namespace", operator: NotIn, values: [open-finance, ingress-system, commerce, core-platform, observability, istio-system] }
 ---
 # Agents: openfinance.difme.local, which is also the OAuth issuer. Listed path by path: the customer's side
 # (/of/v1/customer) and agent registration (/internal) have no route here. Requests carry their own proof (private_key_jwt

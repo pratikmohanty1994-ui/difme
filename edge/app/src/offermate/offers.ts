@@ -92,7 +92,7 @@ const storeIn = (text: string, stores: Store[]) => stores.find((s) => (ALIAS[s.i
 const clean = (t: string) => t.replace(/\s+/g, " ").trim().slice(0, 300);
 
 type Found = Omit<Offer, "id" | "bank" | "source"> & { url: string };
-interface Source {
+export interface Source {
   bank: string;
   url: string;
   read(html: string, stores: Store[], page: (path: string) => Promise<string>): Promise<Found[]>;
@@ -101,7 +101,7 @@ interface Source {
 const links = (html: string, pattern: RegExp) => [...new Set([...html.matchAll(/href="([^"]+)"/g)].map((m) => decode(m[1])).filter((l) => pattern.test(l)))];
 
 /** Pages with one offer each: which links to follow, and where the offer's words are on such a page. */
-const linked = (pattern: RegExp, from: RegExp, to: RegExp, more: (text: string[], at: number) => Partial<Offer> = () => ({})): Source["read"] => async (html, stores, page) => {
+export const linked = (pattern: RegExp, from: RegExp, to: RegExp, more: (text: string[], at: number) => Partial<Offer> = () => ({})): Source["read"] => async (html, stores, page) => {
   const out: Found[] = [];
   for (const path of links(html, pattern).filter((l) => storeIn(l.replace(/[-/]/g, " "), stores)).slice(0, MAX_DETAILS)) {
     const text = lines(await page(path)), start = text.findIndex((l) => from.test(l));
@@ -118,6 +118,19 @@ function until(text: string[], near: number): number | undefined {
   const at = text.map((l, i) => (/valid (?:till|until)|expir(?:y|es)|offer ends/i.test(l) ? i : -1)).filter((i) => i >= 0).sort((a, b) => Math.abs(a - near) - Math.abs(b - near))[0];
   return at === undefined ? undefined : dateIn(text.slice(at, at + 3).join(" "));
 }
+
+/** One page with a heading for each store (h3), in sections (h2) whose title may name the card they are for. */
+export const headed = (needs: (section: string) => string | undefined = () => undefined): Source["read"] => async (html, stores) => {
+  const out: Found[] = [];
+  let only: string | undefined;
+  for (const part of html.split(/(?=<h[23]\b)/i)) {
+    const [title = "", ...rest] = lines(part);
+    if (/^<h2/i.test(part)) only = needs(title);
+    const store = /^<h3/i.test(part) && storeIn(title, stores), words = clean(rest.join(" ").split(/T&Cs/i)[0]), t = store && terms(words);
+    if (store && t) out.push({ store: store.id, ...t, ...(only && { needs: only }), text: words, untilMs: until(rest, 0), url: "" });
+  }
+  return out;
+};
 
 const n = (s: string) => (/^(?:rs\.?\s*)?[\d,]+$/i.test(s) ? Number(s.replace(/[^\d]/g, "")) * 100 : NaN);
 
@@ -180,17 +193,10 @@ export const SOURCES: Source[] = [
     const expiry = text.findIndex((l, i) => i > at && /^expiry date/i.test(l)), code = text.slice(expiry + 1, expiry + 4).find((l) => /^[A-Z][A-Z0-9]{4,14}$/.test(l));
     return code ? { code } : {};
   }) },
-  { bank: "HSBC", url: "https://www.hsbc.bank.in/credit-cards/offers/", async read(html, stores) {
-    const out: Found[] = [];
-    let card = "";
-    for (const part of html.split(/(?=<h[23]\b)/i)) {
-      const [title = "", ...rest] = lines(part);
-      if (/^<h2/i.test(part)) card = /hsbc ([\w ]+?) credit cards? offers/i.exec(title)?.[1] ?? "";
-      const store = /^<h3/i.test(part) && storeIn(title, stores), words = clean(rest.join(" ").split(/T&Cs/i)[0]), t = store && terms(words);
-      if (store && t) out.push({ store: store.id, ...t, ...(card && { needs: `Only for the HSBC ${card} card` }), text: words, untilMs: until(rest, 0), url: "" });
-    }
-    return out;
-  } },
+  { bank: "HSBC", url: "https://www.hsbc.bank.in/credit-cards/offers/", read: headed((title) => {
+    const card = /hsbc ([\w ]+?) credit cards? offers/i.exec(title)?.[1];
+    return card && `Only for the HSBC ${card} card`;
+  }) },
 ];
 export const BANKS = SOURCES.map((s) => s.bank);
 
@@ -212,7 +218,8 @@ export async function collect(read: Read, stores: Store[], last: Feed | null, no
     feed.offers.push(...found);
     feed.sources.push({ bank: s.bank, url: s.url, offers: found.length, ...(error && { error }) });
   }));
-  feed.sources.sort((a, b) => BANKS.indexOf(a.bank) - BANKS.indexOf(b.bank));
+  const order = sources.map((s) => s.bank);
+  feed.sources.sort((a, b) => order.indexOf(a.bank) - order.indexOf(b.bank));
   return feed;
 }
 

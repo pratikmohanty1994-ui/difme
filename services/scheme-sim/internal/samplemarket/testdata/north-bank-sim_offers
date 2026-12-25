@@ -1,0 +1,4 @@
+<!doctype html><html lang="en-IN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sample Bank North</title><style>body{font:16px system-ui,sans-serif;margin:16px auto;max-width:460px;padding:0 12px}input,select,button{font:inherit;padding:8px;width:100%;margin:4px 0 10px;box-sizing:border-box}
+.sim{background:#fff3cd;padding:6px 10px;border-radius:6px;font-size:14px}</style></head><body><p class="sim">Simulated: nothing here is real, charged or sent.</p>
+<h1>Sample Bank North: card offers</h1><ul><li><a href="/offers/maple-sample-store-1">10% off at Maple Sample Store</a></li><li><a href="/offers/harbour-sample-store-2">15% off at Harbour Sample Store</a></li><li><a href="/offers/quartz-sample-store-3">40% off at Quartz Sample Store</a></li></ul></body></html>

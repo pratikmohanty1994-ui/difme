@@ -39,6 +39,10 @@ export function demoDevice(device: Device, api: OfferMateApi, ask: Ask): Device 
       await need({ title: "Your card company's page", detail: "Approve this with your card's passkey. Only you can do this, never your agents.", yes: "Approve with passkey" });
       await api.demo?.approve(url);
     },
+    async openBank(url) {
+      await need({ title: "Your bank's app", detail: "Your bank shows the monthly limit and asks for your fingerprint. This one is simulated: no real bank, biller or money.", yes: "Allow this limit" });
+      await api.demo?.approve(url);
+    },
   };
 }
 

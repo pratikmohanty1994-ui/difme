@@ -6,6 +6,8 @@ import OfferMateApp from "../OfferMateApp.vue";
 import { AUCTION_MS, sampleApi as sample } from "../fake";
 import { checked } from "./contract";
 import { noDevice, simulatedDevice, type Device } from "../device";
+import { LIMITS } from "../limits";
+import { ApiError } from "../model";
 
 /** The sample service, with every request and answer held to the contract. */
 const sampleApi: typeof sample = (o) => checked(sample(o));
@@ -182,6 +184,22 @@ describe("OfferMate", () => {
     expect(body().textContent).toContain("Order reported");
   });
 
+  it("shows cashback only once the store has confirmed the order", async () => {
+    let t = Date.now();
+    const api = sampleApi({ now: () => t, signedIn: { name: "Priya Sharma" } });
+    const c = await api.catalog(), pays = c.stores.find((s) => s.cashback)!, p = c.products.find((x) => x.store === pays.id)!;
+    await api.refer({ productId: p.id });
+    t += 10_000;
+    expect(await api.referrals()).toMatchObject([{ state: "PENDING" }]);
+    expect(await api.cashback()).toEqual({ balanceMinor: 0, entries: [] });
+    t += 15_000;
+    expect(await api.cashback()).toMatchObject({ balanceMinor: Math.floor(p.listMinor * 0.03), entries: [{ kind: "EARNED" }] });
+    await start(api);
+    await click("Orders");
+    await flushPromises();
+    expect(body().textContent).toContain("Your share of what stores pay us");
+  });
+
   it("says when a request is for something not served yet", async () => {
     await start(sampleApi({ signedIn: { name: "Priya" } }));
     await setBudget("25,000", "75,000");
@@ -281,5 +299,62 @@ describe("OfferMate", () => {
     expect(sheet().textContent).toContain("the grievance contact are not set yet");
     await click("Log out");
     expect(body().textContent).toContain("AI agents shop. You save.");
+  });
+});
+
+describe("bills", () => {
+  const AT = Date.UTC(2026, 11, 5, 6);
+  async function openBills(api = sampleApi({ signedIn: { name: "Asha Rao" }, now: () => clock })) {
+    await start(api);
+    await tab("Account");
+    await click("Bills");
+    return api;
+  }
+  let clock = AT;
+
+  it("are paid every month inside a limit agreed once", async () => {
+    clock = AT;
+    const api = await openBills();
+    expect(body().textContent).toContain("Simulated: these billers");
+    await click("Add a bill");
+    await type("#om-account", "1234-5678-9012");
+    await click("See the bill", sheet());
+    expect(sheet().textContent).toContain("looks like an identity number");
+    await type("#om-account", "EL12345678");
+    await click("See the bill", sheet());
+    expect(sheet().textContent).toContain("Your monthly limit");
+    await type("#om-limit", "600");
+    await click("Continue in your bank's app");
+    await say("Allow this limit");
+    const [b] = (await api.bills()).bills;
+    expect(b).toMatchObject({ permission: "ACTIVE", limitMinor: 60000, account: "•••• 5678", due: { period: "2026-12", state: "PAID" } });
+    expect(body().querySelector("article")!.textContent).toContain("Your agents pay up to ₹600 a month");
+    clock = Date.UTC(2027, 0, 5, 6);
+    expect((await api.bills()).bills[0].due).toMatchObject({ period: "2027-01", state: "PAID" });
+    expect((await api.notices()).filter((n) => n.text.includes("Sample Electricity (simulated)"))).toHaveLength(2);
+    button("", body().querySelector("article")!).click();
+    await flushPromises();
+    await click("Remove", sheet());
+    expect((await api.bills()).bills).toEqual([]);
+  });
+
+  it("above the limit are left to the shopper", async () => {
+    clock = AT;
+    const api = await openBills();
+    const b = await api.addBill("sim-water", "W1234567");
+    await api.limitBill(b.id, LIMITS.bill.min);
+    await api.demo!.approve(`sample:bill:${b.id}`);
+    expect((await api.payBill(b.id)).due).toMatchObject({ state: "DUE", reason: "Above your monthly limit" });
+  });
+
+  it("on the web, hand the bank's answer over once and take it out of the address", async () => {
+    window.history.replaceState(null, "", "/bills?code=one-time-code&state=st&iss=https%3A%2F%2Fopenfinance.difme.local");
+    const api = sample({ signedIn: { name: "Asha Rao" } }), sent: unknown[] = [];
+    const web = { ...api, auth: { ...api.auth, kind: "web" as const }, finishBill: async (a: unknown) => { sent.push(a); throw new ApiError(404, "That approval isn't yours or has ended. Set the limit again."); } };
+    await start(web as typeof api);
+    expect(sent).toEqual([{ state: "st", iss: "https://openfinance.difme.local", code: "one-time-code" }]);
+    expect(window.location.pathname + window.location.search).toBe("/");
+    expect(body().textContent).toContain("isn't yours or has ended");
+    expect(body().querySelector("h1")!.textContent).toBe("Bills");
   });
 });

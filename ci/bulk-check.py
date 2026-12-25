@@ -5,7 +5,7 @@ and curl.
 
 usage: bulk-check.py --edge 127.0.0.1:<port>   (the edge's https port, forwarded)
 """
-import argparse, base64, hashlib, json, re, secrets, subprocess, sys, time, urllib.parse
+import argparse, base64, json, re, secrets, subprocess, sys, time, urllib.parse
 from edge_staff import ID, TMP, Staff, curl, open_edge
 
 ap = argparse.ArgumentParser()
@@ -36,21 +36,6 @@ def sql(statement):
     return r.stdout.strip()
 
 
-def token(person):
-    """The back office's own sign-in: authorization code with PKCE."""
-    b64 = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=").decode()
-    verifier = b64(secrets.token_bytes(32))
-    q = urllib.parse.urlencode({"client_id": "backoffice", "response_type": "code", "scope": "openid", "redirect_uri": OPS + "/", "state": "s",
-                                "code_challenge": b64(hashlib.sha256(verifier.encode()).digest()), "code_challenge_method": "S256"})
-    s, back, t = person.sign_in_at(f"{ID}/realms/difme/protocol/openid-connect/auth?{q}", follow=False)
-    code = urllib.parse.parse_qs(urllib.parse.urlsplit(back).query).get("code")
-    if not code: raise SystemExit(f"  bulk file: FAILED (sign-in: {s} {back[:100]} {t[:160]})")
-    s, _, t = curl(f"{ID}/realms/difme/protocol/openid-connect/token", form={
-        "grant_type": "authorization_code", "client_id": "backoffice", "code": code[0], "redirect_uri": OPS + "/", "code_verifier": verifier})
-    if s != 200: raise SystemExit(f"  bulk file: FAILED (token: {s} {t[:200]})")
-    return json.loads(t)["access_token"]
-
-
 def until(who, fid, wanted, seconds):
     end = time.time() + seconds
     while time.time() < end:
@@ -77,7 +62,7 @@ admin = open_edge(**{"id.difme.local:443": args.edge, "ops.difme.local:443": arg
 people = []
 try:
     for group in ("settlements", "ops", "collections", "customers"): people.append(Staff(admin, group))
-    first, second, other, customer = (token(p) for p in people)
+    first, second, other, customer = (p.console_token() for p in people)
     # customers sign in to the same realm as staff: a valid token alone must open nothing of the bank's own (ADR-015)
     account = f"https://api.difme.local/v1/accounts/{a}"
     for what in (f"{OPS}/api/settlements/positions", f"{OPS}/api/audit?limit=1", f"{OPS}/api/exchange/orders", f"{OPS}/api/analytics/fraud-daily?days=1",

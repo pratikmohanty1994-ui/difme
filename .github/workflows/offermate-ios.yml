@@ -13,6 +13,7 @@ on:
       api:     { description: "OfferMate API (https)", default: "https://offermate-api.difme.local", type: string }
       idp:     { description: "Sign-in realm (https)", default: "https://id.difme.local/realms/offermate", type: string }
       consent: { description: "Agent PSP consent origin (https)", default: "https://agent-psp.difme.local", type: string }
+      openfinance: { description: "Open-finance gateway origin (https), whose page opens the bank's app", default: "https://openfinance.difme.local", type: string }
       terms:   { description: "Published terms and privacy policy (https)", default: "", type: string }
       grievance: { description: "Grievance officer: name and email", default: "", type: string }
 permissions: { contents: read }
@@ -35,6 +36,7 @@ jobs:
       DIFME_OFFERMATE_API: ${{ inputs.api || 'https://offermate-api.difme.local' }}
       DIFME_OFFERMATE_IDP: ${{ inputs.idp || 'https://id.difme.local/realms/offermate' }}
       DIFME_CONSENT_ORIGIN: ${{ inputs.consent || 'https://agent-psp.difme.local' }}
+      DIFME_OPENFINANCE_ORIGIN: ${{ inputs.openfinance || 'https://openfinance.difme.local' }}
       VITE_OFFERMATE_TERMS_URL: ${{ inputs.terms }}
       VITE_OFFERMATE_GRIEVANCE: ${{ inputs.grievance }}
       CARGO_PROFILE_RELEASE_DEBUG: "0"
@@ -44,7 +46,7 @@ jobs:
         with: { node-version: "22", cache: npm, cache-dependency-path: edge/app/package-lock.json }
       - name: Inputs are https
         run: |
-          for v in "$DIFME_OFFERMATE_API" "$DIFME_OFFERMATE_IDP" "$DIFME_CONSENT_ORIGIN"; do
+          for v in "$DIFME_OFFERMATE_API" "$DIFME_OFFERMATE_IDP" "$DIFME_CONSENT_ORIGIN" "$DIFME_OPENFINANCE_ORIGIN"; do
             [[ "$v" =~ ^https://[a-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._/-]*)?$ ]] || { echo "not an https URL: $v"; exit 1; }
           done
       - run: npm ci

@@ -1,0 +1,130 @@
+# services/scheme-sim/cmd/sample-market: one process answers for every simulated store, bank and the affiliate network, by
+# host name. Its control port (8081: the clock, the network's postbacks and statement, the operator's catalogue) is in no
+# Service: an operator reaches it with a port-forward.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: sample-market }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: sample-market, labels: { app: sample-market } }
+spec:
+  replicas: 1   # orders and visits are in memory: after a restart the market starts anew
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: sample-market } }
+  template:
+    metadata: { labels: { app: sample-market, difme/team: exchange, business.metric: exchange-matching } }
+    spec:
+      serviceAccountName: sample-market
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: sample-market
+          image: ghcr.io/pratikmohanty1994-ui/difme-scheme-sim:0.1.0
+          command: [/usr/local/bin/sample-market]
+          env:
+            - { name: POSTBACK_URL, value: "http://offermate-svc.core-platform.svc:8097/v1/referrals/sample-affiliate/postback" }
+            # the network's signing key at OfferMate: an API secret made for this installation
+            - { name: POSTBACK_KEY, valueFrom: { secretKeyRef: { name: sample-market, key: postback-key } } }
+          ports: [{ name: http, containerPort: 8080 }, { name: control, containerPort: 8081 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 10 }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 5m, memory: 16Mi }, limits: { memory: 64Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: maple-sim }
+spec: { selector: { app: sample-market }, ports: [{ name: http, port: 8080 }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: harbour-sim }
+spec: { selector: { app: sample-market }, ports: [{ name: http, port: 8080 }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: cedar-sim }
+spec: { selector: { app: sample-market }, ports: [{ name: http, port: 8080 }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: quartz-sim }
+spec: { selector: { app: sample-market }, ports: [{ name: http, port: 8080 }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: north-bank-sim }
+spec: { selector: { app: sample-market }, ports: [{ name: http, port: 8080 }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: south-bank-sim }
+spec: { selector: { app: sample-market }, ports: [{ name: http, port: 8080 }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: west-bank-sim }
+spec: { selector: { app: sample-market }, ports: [{ name: http, port: 8080 }] }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: affiliate-sim }
+spec: { selector: { app: sample-market }, ports: [{ name: http, port: 8080 }] }
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: sample-market-pods }
+spec:
+  selector: { matchLabels: { app: sample-market } }
+  action: ALLOW
+  rules:
+    - from:
+        - source: { namespaces: ["ingress-system"] }
+        - source: { principals: ["difme.local/ns/core-platform/sa/checkout-browser", "difme.local/ns/sample-market/sa/offer-feed"] }
+      to: [{ operation: { ports: ["8080"] } }]
+---
+# The offer feed (ADR-045) reading the simulated banks and stores instead of real ones: the same program and rules.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: offer-feed }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: offer-feed, labels: { app: offer-feed } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: offer-feed } }
+  template:
+    metadata: { labels: { app: offer-feed, difme/team: exchange, business.metric: exchange-matching } }
+    spec:
+      serviceAccountName: offer-feed
+      securityContext: { runAsNonRoot: true, runAsUser: 65532, runAsGroup: 65532, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: offer-feed
+          image: ghcr.io/pratikmohanty1994-ui/difme-offer-feed:0.1.0
+          env:
+            - { name: OFFER_SAMPLES, value: "http://{host}.sample-market.svc:8080" }
+            - { name: OFFER_EVERY_S, value: "30" }
+          ports: [{ name: http, containerPort: 8096 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8096 }, periodSeconds: 10 }
+          livenessProbe: { httpGet: { path: /healthz, port: 8096 }, periodSeconds: 30 }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 5m, memory: 64Mi }, limits: { memory: 160Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: offer-feed }
+spec:
+  selector: { app: offer-feed }
+  ports: [{ name: http, port: 8096 }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: offer-feed-callers }
+spec:
+  selector: { matchLabels: { app: offer-feed } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/core-platform/sa/offermate-svc"] } }]
+      to: [{ operation: { ports: ["8096"] } }]

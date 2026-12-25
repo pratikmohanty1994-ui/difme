@@ -104,10 +104,11 @@ public final class Orders {
         o.deliverTo = new DeliverTo(to.name(), to.city(), to.pincode());
         o.createdAtMs = x.now();
         event(o, "HELD", proof != null ? "You approved it on your phone." : "Inside the budget you approved, so your agent went ahead.");
+        String tracked = own ? null : asciiPage(referrals.partnerLink(sub, o.id, r.product, d.productId));
         Work w = new Work(r.id, d.allowanceId, o.id, jws, proof == null ? null : proof.eventJws(), proof == null ? null : proof.deviceEat(), p.addressId(), p.cardRef(), r.product.store(),
                 o.split.bMinor(), false, d.productId,
                 standingCardMandate, null, standingCardMandate != null, own ? referrals.attribution(sub, o.id, r.product) : null, null,
-                d.productId == null ? asciiPage(r.product.url()) : null, null);
+                tracked != null ? tracked : d.productId == null ? asciiPage(r.product.url()) : null, null);
         try {
             x.store().insertOrder(sub, o.id, x.json(o), w.write(), o.state, x.now());
         } catch (RuntimeException e) {
@@ -585,6 +586,7 @@ public final class Orders {
         Work paying = w.withCardForm(c.path("credentialRef").asText(), x.now());
         ObjectNode job = Jose.JSON.createObjectNode().put("reference", o.id).put("product", w.productId()).put("bin", card.bin()).put("totalMinor", w.amountMinor());
         if (o.product.coupon() != null) job.put("coupon", o.product.coupon().code());
+        if (w.attribution() != null) job.put("click", w.attribution().get("click_id"));
         job.set("recipe", Jose.JSON.valueToTree(st.cardForm()));
         job.putObject("shipTo").put("name", to.name()).put("line", to.line()).put("city", to.city()).put("pincode", to.pincode()).put("phone", to.phone());
         job.putObject("card").put("name", to.name()).put("number", c.path("token").asText()).put("expMonth", c.path("tokenExpirationMonth").asText())
@@ -632,9 +634,13 @@ public final class Orders {
         }
         cancelCardMandate(w);
         fail(row, o, w, switch (status) {
-            case "refused" -> sentence(store) + "'s checkout didn't show the " + Pricing.rupees(w.amountMinor()) + " you approved, so your agent didn't pay.";
+            case "refused" -> "sign-in".equals(r.path("needs").asText()) ? sentence(store) + " sells to signed-in customers only, and your agent never signs in for you. Nothing was bought; you can buy it there yourself."
+                    : "one-time-code".equals(r.path("needs").asText()) ? sentence(store) + " asks for a one-time code first, which is only for you to type. Nothing was bought; you can buy it there yourself."
+                    : sentence(store) + "'s checkout didn't show the " + Pricing.rupees(w.amountMinor()) + " you approved, so your agent didn't pay.";
             case "declined" -> "Your card declined the payment at " + store + ", so nothing was bought.";
-            case "challenge" -> "Your bank wanted to check with you in person, which your agent can't do for you. Nothing was charged; you can buy it at " + store + " yourself.";
+            case "challenge" -> r != null && "one-time-code".equals(r.path("needs").asText())
+                    ? sentence(store) + " asked for a one-time code, which is only for you to type: your agent never reads or enters one. Nothing was charged; you can buy it there yourself."
+                    : "Your bank wanted to check with you in person, which your agent can't do for you. Nothing was charged; you can buy it at " + store + " yourself.";
             default -> sentence(store) + " didn't take the payment, so nothing was bought.";
         });
     }
@@ -740,7 +746,7 @@ public final class Orders {
         if (w.productId() != null || w.productUrl() != null) {  // and the code its price counts on, or the store asks for more
             ObjectNode item = body.putArray("items").addObject().put("quantity", 1);
             if (w.productId() != null) item.put("id", w.productId());
-            else item.put("url", w.productUrl());
+            if (w.productUrl() != null) item.put("url", w.productUrl());
             if (o.product.coupon() != null) body.putArray("discountCodes").add(o.product.coupon().code());
         }
         if (x.catalogue().store(o.product.store()).filter(s -> Boolean.TRUE.equals(s.phoneCheckout())).isPresent()) body.put("inPerson", true);

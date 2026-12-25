@@ -1,6 +1,7 @@
 package dev.difme.offermate.api;
 
 import dev.difme.offermate.agent.Allowances;
+import dev.difme.offermate.agent.Bills;
 import dev.difme.offermate.agent.Catalogue;
 import dev.difme.offermate.agent.Context;
 import dev.difme.offermate.agent.Model;
@@ -52,6 +53,7 @@ public class OfferMateResource {
     @Inject Partners partners;
     @Inject Purchases purchases;
     @Inject Referrals referrals;
+    @Inject Bills bills;
 
     record NameIn(String name) {}
 
@@ -105,6 +107,54 @@ public class OfferMateResource {
     @Path("/referrals")
     public Response referrals(@BeanParam Api.Who who) {
         return Api.read(() -> referrals.list(who.sub()));
+    }
+
+    @GET
+    @Path("/cashback")
+    public Response cashback(@BeanParam Api.Who who) {
+        return Api.read(() -> referrals.cashback(who.sub()));
+    }
+
+    // ---- household bills -------------------------------------------------------------------------------------------
+
+    @GET
+    @Path("/bills")
+    public Response bills(@BeanParam Api.Who who) {
+        return Api.read(() -> bills.list(who.sub()));
+    }
+
+    @POST
+    @Path("/bills")
+    public Response addBill(@BeanParam Api.Who who, String raw) {
+        return write(who, "bill", raw, 201, () -> bills.add(who.sub(), Api.body(raw, Model.BillIn.class)));
+    }
+
+    /** The bank's app sent the shopper back; the page they land on hands its answer over here. */
+    @POST
+    @Path("/bills/return")
+    public Response billReturn(@BeanParam Api.Who who, String raw) {
+        return write(who, "bill-return", raw, 200, () -> bills.back(who.sub(), Api.body(raw, Model.BillReturnIn.class)));
+    }
+
+    @POST
+    @Path("/bills/{id}/limit")
+    public Response billLimit(@BeanParam Api.Who who, @PathParam("id") String id, String raw) {
+        return write(who, "bill-limit:" + id, raw, 201, () -> bills.limit(who.sub(), id, Api.body(raw, Model.BillLimitIn.class)));
+    }
+
+    @POST
+    @Path("/bills/{id}/pay")
+    public Response payBill(@BeanParam Api.Who who, @PathParam("id") String id, String raw) {
+        return write(who, "bill-pay:" + id, raw, 200, () -> bills.pay(who.sub(), id));
+    }
+
+    @DELETE
+    @Path("/bills/{id}")
+    public Response removeBill(@BeanParam Api.Who who, @PathParam("id") String id) {
+        return write(who, "bill-remove:" + id, "", 204, () -> {
+            bills.remove(who.sub(), id);
+            return null;
+        });
     }
 
     // ---- the agent -----------------------------------------------------------------------------------------------

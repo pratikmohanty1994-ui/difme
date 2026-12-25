@@ -1,6 +1,7 @@
 package dev.difme.offermate.api;
 
 import dev.difme.offermate.agent.Allowances;
+import dev.difme.offermate.agent.Bills;
 import dev.difme.offermate.agent.Catalogue;
 import dev.difme.offermate.agent.Context;
 import dev.difme.offermate.agent.Orders;
@@ -12,12 +13,14 @@ import dev.difme.offermate.agent.People;
 import dev.difme.offermate.agent.Referrals;
 import dev.difme.offermate.agent.Runs;
 import dev.difme.offermate.ports.Clients;
+import dev.difme.offermate.ports.OpenFinance;
 import dev.difme.offermate.ports.Ports;
 import dev.difme.offermate.store.Db;
 import dev.difme.offermate.store.Store;
 import io.quarkus.arc.DefaultBean;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.inject.Disposes;
+import jakarta.enterprise.inject.Instance;
 import jakarta.enterprise.inject.Produces;
 import jakarta.inject.Singleton;
 import java.sql.SQLException;
@@ -58,6 +61,11 @@ public class Wiring {
     @ConfigProperty(name = "difme.offermate.postback-keys") Optional<String> postbackKeys;
     @ConfigProperty(name = "difme.offermate.postback-networks") Optional<String> postbackNetworks;
     @ConfigProperty(name = "difme.offermate.offers-url") Optional<String> offersUrl;
+    @ConfigProperty(name = "difme.offermate.bills.engine-url") Optional<String> billsUrl;
+    @ConfigProperty(name = "difme.offermate.bills.bank-url") Optional<String> bankUrl;
+    @ConfigProperty(name = "difme.offermate.bills.bank-issuer") String bankIssuer;
+    @ConfigProperty(name = "difme.offermate.bills.client-id") String bankClient;
+    @ConfigProperty(name = "difme.offermate.bills.return-uri") String bankReturn;
     @ConfigProperty(name = "difme.offermate.dev-cluster") boolean devCluster;
 
     @Produces
@@ -209,6 +217,16 @@ public class Wiring {
     @Singleton
     Referrals referrals(Store store, Catalogue catalogue, LongSupplier clock) {
         return new Referrals(store, catalogue, new Networks(postbackKeys.orElse(""), postbackNetworks.orElse("")), clock);
+    }
+
+    /** Bills need both the engine and the bank; without either they are off. */
+    @Produces
+    @Singleton
+    Bills bills(Context x, Instance<Ports.Billing> billing, Instance<Ports.Bank> bank, Ports.Stores stores, Ports.Keys keys, LongSupplier clock) {
+        String engine = billsUrl.orElse("").strip(), gateway = bankUrl.orElse("").strip();
+        if (billing.isResolvable() && bank.isResolvable()) return new Bills(x, billing.get(), bank.get());
+        if (engine.isEmpty() || gateway.isEmpty()) return new Bills(x, null, null);
+        return new Bills(x, Clients.billing(engine, keys, stores::identify), new OpenFinance(gateway, bankIssuer, bankClient, bankReturn, keys, clock));
     }
 
     @Produces

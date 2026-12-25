@@ -15,7 +15,7 @@ import { kindOf, live, pageKey, track, type PageSeen } from "./live";
 import { pageOffers } from "./offers";
 import { rupees } from "./money";
 import { connectShell } from "./shell";
-import { ApiError, type Allowance, type Ask, type Catalog, type Notice, type Profile } from "./model";
+import { ApiError, type Allowance, type BillReturn, type Ask, type Catalog, type Notice, type Profile } from "./model";
 import Welcome from "./views/Welcome.vue";
 import Onboard from "./views/Onboard.vue";
 import AgentView from "./views/AgentView.vue";
@@ -25,6 +25,7 @@ import ProductView from "./views/ProductView.vue";
 import OrdersView from "./views/OrdersView.vue";
 import PartnerView from "./views/PartnerView.vue";
 import AccountView from "./views/AccountView.vue";
+import BillsView from "./views/BillsView.vue";
 import OrderDetail from "./views/OrderDetail.vue";
 import AllowanceSheet from "./views/AllowanceSheet.vue";
 import PromptSheet from "./ui/PromptSheet.vue";
@@ -40,7 +41,7 @@ const allowance = ref<Allowance | null | undefined>(undefined);
 const tab = ref<Tab>("agent");
 const incoming = shallowRef<Ask | null>(null);
 /** Pages opened on top of a tab, in order; Back returns through them. */
-const pages = ref<{ kind: "order" | "product" | "store"; id: string }[]>([]);
+const pages = ref<{ kind: "order" | "product" | "store" | "bills"; id: string }[]>([]);
 const page = computed(() => pages.value[pages.value.length - 1]);
 const runId = ref<string | null>(null);
 const prompting = shallowRef<{ prompt: Prompt; done(picked: string | null): void } | null>(null);
@@ -55,7 +56,7 @@ let poll: ReturnType<typeof setInterval> | undefined;
 const prompt: AppContext["prompt"] = (p) => new Promise((done) => {
   prompting.value = { prompt: p, done(picked) { prompting.value = null; done(picked); } };
 });
-const open = (kind: "order" | "product" | "store", id: string) => { pages.value = [...pages.value, { kind, id }]; };
+const open = (kind: "order" | "product" | "store" | "bills", id: string) => { pages.value = [...pages.value, { kind, id }]; };
 const back = () => { pages.value = pages.value.slice(0, -1); };
 // Android's Back: the page on top, then the first tab, then out of the app
 useLayer(() => (pages.value.length ? back() : ctx.go("agent")), () => phase.value === "app" && (pages.value.length > 0 || tab.value !== "agent"));
@@ -83,6 +84,7 @@ const ctx: AppContext = {
   },
   openProduct(id) { open("product", id); },
   openStore(id) { open("store", id); },
+  openBills() { open("bills", ""); },
   openAllowance() { showAllowance.value = true; },
   openOrder(id) { open("order", id); },
   openNotices() { showNotices.value = true; },
@@ -140,9 +142,26 @@ async function enter() {
 }
 
 onMounted(async () => {
+  const answer = bankAnswer();
   if (await api.auth.session().catch(() => false)) await enter();
   else phase.value = "welcome";
+  if (!answer || !profile.value) return;
+  try {
+    const b = await api.finishBill(answer);
+    ctx.toast(b.permission === "ACTIVE" ? "Your limit is set. You can go back to the OfferMate app." : "You said no, so nothing changed.");
+  } catch (e) {
+    ctx.toast(e instanceof ApiError ? e.message : "That didn't work. Set the limit again.");
+  }
+  if (phase.value === "app") ctx.openBills();
 });
+
+/** The bank's app sends the shopper back to this site's /bills page (ADR-043). Its one-time code leaves the address at once. */
+function bankAnswer(): BillReturn | null {
+  if (api.auth.kind !== "web" || window.location.pathname !== "/bills") return null;
+  const q = new URLSearchParams(window.location.search), state = q.get("state"), iss = q.get("iss"), code = q.get("code");
+  window.history.replaceState(null, "", "/");
+  return state && iss ? { state, iss, ...(code && { code }) } : null;
+}
 
 /** What another app shared: the store link in it goes to the agents, who ask for the price if the page doesn't say. */
 const shared = ref("");
@@ -219,6 +238,7 @@ const TABS: { id: Tab; label: string; icon: unknown }[] = [
     <template v-else>
       <OrderDetail v-if="page?.kind === 'order'" :id="page.id" :key="page.id" @back="back" />
       <ProductView v-else-if="page?.kind === 'product'" :id="page.id" :key="page.id" @back="back" />
+      <BillsView v-else-if="page?.kind === 'bills'" @back="back" />
       <StoreView v-else-if="page?.kind === 'store'" :id="page.id" :key="page.id" @back="back" />
       <template v-else>
         <AgentView v-if="tab === 'agent'" :incoming="incoming" :shared="shared" @taken="incoming = null; shared = ''" />

@@ -18,8 +18,9 @@ import java.util.regex.Pattern;
  * Purchases OfferMate sends to a store that pays for them (ADR-046). Each visit gets a random click id, which says
  * nothing about the shopper. It travels in the store's tracked link when the shopper buys there, or in the UCP
  * checkout's {@code attribution} when the agent buys (only where the operator's agreement with the store allows it).
- * The store's affiliate network reports orders for that id. A report only changes what is recorded here: no money moves
- * on it, and the operator settles against the network's own statement.
+ * The store's affiliate network reports orders for that id. A report only changes what is recorded here, the shopper's
+ * share of a confirmed commission among it ({@link Store#reportConversion}): no money moves on it, and the operator
+ * settles against the network's own statement.
  */
 public final class Referrals {
     public static final int MAX_AMOUNT_RUPEES = 10_000_000;
@@ -52,16 +53,34 @@ public final class Referrals {
         Affiliate a = page.store().affiliate();
         if (a == null) return new Opened(page.url(), false);
         String click = newClick();
-        store.addReferral(click, sub, page.store().id(), a.network(), page.name(), null, clock.getAsLong());
+        store.addReferral(click, sub, page.store().id(), a.network(), page.name(), null, a.cashback(), clock.getAsLong());
         return new Opened(trackedLink(a.link(), page.url(), click), true);
     }
 
     /** What the agent's own checkout for this order tells the store, or null when the agreement doesn't cover it. */
     public Map<String, String> attribution(String customer, String orderId, Model.Item item) {
-        Affiliate a = catalogue.get().stores().stream().filter(s -> s.id().equals(item.store())).findFirst().map(Model.Store::affiliate).orElse(null);
+        Affiliate a = catalogue.store(item.store()).map(Model.Store::affiliate).orElse(null);
         if (a == null || !a.agentOrders()) return null;
-        String click = store.addReferral(newClick(), customer, item.store(), a.network(), item.name(), orderId, clock.getAsLong());
+        String click = store.addReferral(newClick(), customer, item.store(), a.network(), item.name(), orderId, a.cashback(), clock.getAsLong());
         return Map.of("source", "offermate", "medium", "affiliate", "affiliate_network", a.network(), "publisher_id", a.publisherId(), "click_id", click);
+    }
+
+    /**
+     * The tracked page a buying partner opens (or their agent is given) for this order, or null when the agreement doesn't
+     * cover purchases a partner makes. The partner learns nothing new: the click id names the order to nobody but us.
+     */
+    public String partnerLink(String customer, String orderId, Model.Item item, String productId) {
+        Affiliate a = catalogue.store(item.store()).map(Model.Store::affiliate).orElse(null);
+        if (a == null || !Boolean.TRUE.equals(a.exchangeOrders())) return null;
+        String page = productId != null ? catalogue.page(productId).url() : item.url();
+        if (page == null) return null;
+        String click = store.addReferral(newClick(), customer, item.store(), a.network(), item.name(), orderId, a.cashback(), clock.getAsLong());
+        return trackedLink(a.link(), page, click);
+    }
+
+    /** The shopper's share of the commissions their purchases brought, from the ledger. */
+    public Store.Cashback cashback(String sub) {
+        return store.cashback(sub, 50);
     }
 
     /** The shopper's visits to stores, with what the stores reported. */

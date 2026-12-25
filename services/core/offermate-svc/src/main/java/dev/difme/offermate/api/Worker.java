@@ -1,5 +1,6 @@
 package dev.difme.offermate.api;
 
+import dev.difme.offermate.agent.Bills;
 import dev.difme.offermate.agent.Context;
 import dev.difme.offermate.agent.LiveOffers;
 import dev.difme.offermate.agent.Orders;
@@ -17,7 +18,7 @@ import java.util.concurrent.Executors;
 import org.jboss.logging.Logger;
 
 /**
- * Carries on the runs an agent works by itself (inside a budget, or waiting for a price; the shopper need not be
+ * Pays the household bills the shopper set a limit for, and carries on the runs an agent works by itself (inside a budget, or waiting for a price; the shopper need not be
  * looking), and approved orders: reserves them against the allowance, has the exchange buy them, gives reservations back. An approval hands its order over at once; every pass also picks up any order left due (a restart, a
  * downstream that was down). Each order is leased, so replicas never work the same one at once.
  */
@@ -29,6 +30,7 @@ public class Worker {
     @Inject Context x;
     @Inject Orders orders;
     @Inject Runs runs;
+    @Inject Bills bills;
     @Inject Ports.OfferFeed feed;
     @Inject LiveOffers live;
     private final ExecutorService now = Executors.newVirtualThreadPerTaskExecutor();
@@ -51,6 +53,13 @@ public class Worker {
             }
         }
         for (String id : x.store().dueOrders(x.now(), BATCH)) carry(id);
+        for (Store.DueBill b : x.store().dueBills(x.now(), BATCH)) {
+            try {
+                bills.carry(b.customer(), b.id());
+            } catch (RuntimeException e) {
+                LOG.warnf("bill %s: carried on at the next pass: %s", b.id(), e.getMessage());
+            }
+        }
     }
 
     /** The banks' live offers; when the feed can't be read, those known stay until they end or are too old. */

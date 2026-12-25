@@ -1,5 +1,7 @@
 package dev.difme.offermate.store;
 
+import dev.difme.offermate.agent.Bills;
+import dev.difme.offermate.jose.Jose;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -607,9 +609,9 @@ public final class Store {
     // ---- referrals (ADR-046) ---------------------------------------------------------------------------------------
 
     /** Keeps a visit and returns its click id; an agent's order that has one already keeps it. */
-    public String addReferral(String click, String sub, String store, String network, String item, String orderId, long now) {
+    public String addReferral(String click, String sub, String store, String network, String item, String orderId, int cashbackPct, long now) {
         return db.tx(c -> {
-            try (PreparedStatement p = c.prepareStatement("INSERT INTO om_referral (click, customer, store, network, item, order_id, created_at) VALUES (?,?,?,?,?,?,?)")) {
+            try (PreparedStatement p = c.prepareStatement("INSERT INTO om_referral (click, customer, store, network, item, order_id, created_at, cashback_pct) VALUES (?,?,?,?,?,?,?,?)")) {
                 p.setString(1, click);
                 p.setString(2, sub);
                 p.setString(3, store);
@@ -617,6 +619,7 @@ public final class Store {
                 p.setString(5, item.length() > 80 ? item.substring(0, 80) : item);
                 p.setString(6, orderId);
                 p.setLong(7, now);
+                p.setInt(8, cashbackPct);
                 p.executeUpdate();
                 return click;
             } catch (SQLException e) {
@@ -638,7 +641,7 @@ public final class Store {
     /**
      * Records a network's report and returns the order's state now; empty when the click isn't one sent to this network, or
      * the order was reported for another click. Pending becomes confirmed or rejected, confirmed may still be rejected
-     * (a late return), rejected is final.
+     * (a late return), rejected is final. The shopper's cashback follows in the same transaction.
      */
     public Optional<String> reportConversion(Conversion v, long now) {
         return db.tx(c -> {
@@ -653,6 +656,7 @@ public final class Store {
                 p.setLong(6, v.commissionMinor());
                 p.setLong(7, now);
                 p.executeUpdate();
+                settleCashback(c, v, now);
                 return Optional.of(v.state());
             } catch (SQLException e) {
                 if (!Db.duplicate(e)) throw e;
@@ -661,6 +665,7 @@ public final class Store {
             update(c, "UPDATE om_conversion SET state = ?, sale_minor = ?, commission_minor = ?, updated_at = ? WHERE network = ? AND order_ref = ? AND click = ?"
                     + " AND (state = 'PENDING' OR state = 'CONFIRMED' AND ? <> 'PENDING')",
                     v.state(), v.saleMinor(), v.commissionMinor(), now, v.network(), v.orderRef(), v.click(), v.state());
+            settleCashback(c, v, now);
             try (PreparedStatement p = c.prepareStatement("SELECT state FROM om_conversion WHERE network = ? AND order_ref = ? AND click = ?")) {
                 p.setString(1, v.network());
                 p.setString(2, v.orderRef());
@@ -669,6 +674,58 @@ public final class Store {
                     return r.next() ? Optional.of(r.getString(1)) : Optional.empty();
                 }
             }
+        });
+    }
+
+    /** Writes the entry that brings an order's cashback to what its recorded state gives; none when it is there already. */
+    private static void settleCashback(Connection c, Conversion v, long now) throws SQLException {
+        String customer;
+        long due;
+        try (PreparedStatement p = c.prepareStatement("SELECT v.state, v.commission_minor, r.cashback_pct, r.customer FROM om_conversion v"
+                + " JOIN om_referral r ON r.click = v.click WHERE v.network = ? AND v.order_ref = ? AND v.click = ? FOR UPDATE")) {
+            p.setString(1, v.network());
+            p.setString(2, v.orderRef());
+            p.setString(3, v.click());
+            try (ResultSet r = p.executeQuery()) {
+                if (!r.next()) return;
+                due = "CONFIRMED".equals(r.getString(1)) ? r.getLong(2) * r.getInt(3) / 100 : 0;
+                customer = r.getString(4);
+            }
+        }
+        long given;
+        int entries;
+        try (PreparedStatement p = c.prepareStatement("SELECT COUNT(*), COALESCE(SUM(amount_minor), 0) FROM om_cashback WHERE network = ? AND order_ref = ?")) {
+            p.setString(1, v.network());
+            p.setString(2, v.orderRef());
+            try (ResultSet r = p.executeQuery()) {
+                r.next();
+                entries = r.getInt(1);
+                given = r.getLong(2);
+            }
+        }
+        if (due == given) return;
+        update(c, "INSERT INTO om_cashback (network, order_ref, seq, customer, click, kind, amount_minor, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                v.network(), v.orderRef(), entries + 1, customer, v.click(), given == 0 ? "EARNED" : due == 0 ? "REVERSED" : "ADJUSTED", due - given, now);
+    }
+
+    /** One entry of the ledger; {@code amountMinor} is negative when it takes back. */
+    public record CashbackEntry(String store, String item, String kind, long amountMinor, long atMs) {}
+
+    /** {@code balanceMinor}: all entries together, also those older than the ones listed. */
+    public record Cashback(long balanceMinor, List<CashbackEntry> entries) {}
+
+    public Cashback cashback(String sub, int limit) {
+        return db.tx(c -> {
+            List<CashbackEntry> out = new ArrayList<>();
+            try (PreparedStatement p = c.prepareStatement("SELECT r.store, r.item, b.kind, b.amount_minor, b.created_at FROM om_cashback b"
+                    + " JOIN om_referral r ON r.click = b.click WHERE b.customer = ? ORDER BY b.created_at DESC, b.order_ref, b.seq DESC LIMIT ?")) {
+                p.setString(1, sub);
+                p.setInt(2, limit);
+                try (ResultSet r = p.executeQuery()) {
+                    while (r.next()) out.add(new CashbackEntry(r.getString(1), r.getString(2), r.getString(3), r.getLong(4), r.getLong(5)));
+                }
+            }
+            return new Cashback(count(c, "SELECT COALESCE(SUM(amount_minor), 0) FROM om_cashback WHERE customer = ?", sub), out);
         });
     }
 
@@ -691,16 +748,17 @@ public final class Store {
         });
     }
 
-    /** Per store and state, for the operator: orders, their value and the commission. OPENED counts visits. */
-    public record ReferralTotal(String store, String network, String state, long count, long saleMinor, long commissionMinor) {}
+    /** Per store and state, for the operator: orders, their value, the commission and the shoppers' share. OPENED counts visits. */
+    public record ReferralTotal(String store, String network, String state, long count, long saleMinor, long commissionMinor, long cashbackMinor) {}
 
     public List<ReferralTotal> referralTotals() {
         return db.tx(c -> {
             List<ReferralTotal> out = new ArrayList<>();
-            try (PreparedStatement p = c.prepareStatement("SELECT store, network, 'OPENED', COUNT(*), 0, 0 FROM om_referral GROUP BY store, network"
-                    + " UNION ALL SELECT r.store, r.network, v.state, COUNT(*), SUM(v.sale_minor), SUM(v.commission_minor) FROM om_conversion v"
+            try (PreparedStatement p = c.prepareStatement("SELECT store, network, 'OPENED', COUNT(*), 0, 0, 0 FROM om_referral GROUP BY store, network"
+                    + " UNION ALL SELECT r.store, r.network, v.state, COUNT(*), SUM(v.sale_minor), SUM(v.commission_minor),"
+                    + " SUM(COALESCE((SELECT SUM(b.amount_minor) FROM om_cashback b WHERE b.network = v.network AND b.order_ref = v.order_ref), 0)) FROM om_conversion v"
                     + " JOIN om_referral r ON r.click = v.click GROUP BY r.store, r.network, v.state ORDER BY 1, 2, 3"); ResultSet r = p.executeQuery()) {
-                while (r.next()) out.add(new ReferralTotal(r.getString(1), r.getString(2), r.getString(3), r.getLong(4), r.getLong(5), r.getLong(6)));
+                while (r.next()) out.add(new ReferralTotal(r.getString(1), r.getString(2), r.getString(3), r.getLong(4), r.getLong(5), r.getLong(6), r.getLong(7)));
             }
             return out;
         });
@@ -991,6 +1049,128 @@ public final class Store {
                 r.next();
                 return r.getLong(1);
             }
+        }
+    }
+
+    // ---- household bills -------------------------------------------------------------------------------------------
+
+    public record KeptBill(String id, Bills.Kept doc) {}
+
+    public record DueBill(String customer, String id) {}
+
+    public enum Added { ADDED, SAME, FULL }
+
+    /** {@code same}: a digest that is equal for the same account of the same shopper. */
+    public Added addBill(String sub, String id, String same, Bills.Kept doc, int max, long nextAt) {
+        return db.tx(c -> {
+            if (count(c, "SELECT COUNT(*) FROM om_bill WHERE customer = ?", sub) >= max) return Added.FULL;
+            try (PreparedStatement p = c.prepareStatement("INSERT INTO om_bill (id, customer, same, doc, lease_until, next_at) VALUES (?,?,?,?,0,?)")) {
+                p.setString(1, id);
+                p.setString(2, sub);
+                p.setString(3, same);
+                p.setString(4, write(doc));
+                p.setLong(5, nextAt);
+                p.executeUpdate();
+                return Added.ADDED;
+            } catch (SQLException e) {
+                if (!Db.duplicate(e)) throw e;
+                c.rollback();
+                return Added.SAME;
+            }
+        });
+    }
+
+    public List<KeptBill> bills(String sub) {
+        return db.tx(c -> {
+            List<KeptBill> out = new ArrayList<>();
+            try (PreparedStatement p = c.prepareStatement("SELECT id, doc FROM om_bill WHERE customer = ? ORDER BY id")) {
+                p.setString(1, sub);
+                try (ResultSet r = p.executeQuery()) {
+                    while (r.next()) out.add(new KeptBill(r.getString(1), read(r.getString(2))));
+                }
+            }
+            return out;
+        });
+    }
+
+    public Optional<Bills.Kept> bill(String sub, String id) {
+        return bills(sub).stream().filter(b -> b.id().equals(id)).map(KeptBill::doc).findFirst();
+    }
+
+    /** The bill whose limit the bank was asked for under this state. */
+    public Optional<String> billAsked(String sub, String state) {
+        return db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("SELECT id FROM om_bill WHERE customer = ? AND asked = ?")) {
+                p.setString(1, sub);
+                p.setString(2, state);
+                try (ResultSet r = p.executeQuery()) {
+                    return r.next() ? Optional.of(r.getString(1)) : Optional.empty();
+                }
+            }
+        });
+    }
+
+    public void askedBill(String id, String state) {
+        db.tx(c -> update(c, "UPDATE om_bill SET asked = ? WHERE id = ?", state, id));
+    }
+
+    public void keepBill(String id, Bills.Kept doc) {
+        db.tx(c -> update(c, "UPDATE om_bill SET doc = ? WHERE id = ?", write(doc), id));
+    }
+
+    public void removeBill(String sub, String id) {
+        db.tx(c -> update(c, "DELETE FROM om_bill WHERE customer = ? AND id = ?", sub, id));
+    }
+
+    public List<DueBill> dueBills(long now, int limit) {
+        return db.tx(c -> {
+            List<DueBill> out = new ArrayList<>();
+            try (PreparedStatement p = c.prepareStatement("SELECT customer, id FROM om_bill WHERE next_at < ? AND lease_until < ? ORDER BY next_at LIMIT ?")) {
+                p.setLong(1, now);
+                p.setLong(2, now);
+                p.setInt(3, limit);
+                try (ResultSet r = p.executeQuery()) {
+                    while (r.next()) out.add(new DueBill(r.getString(1), r.getString(2)));
+                }
+            }
+            return out;
+        });
+    }
+
+    public boolean leaseBill(String id, long now) {
+        return db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("UPDATE om_bill SET lease_until = ? WHERE id = ? AND lease_until < ?")) {
+                p.setLong(1, now + LEASE_MS);
+                p.setString(2, id);
+                p.setLong(3, now);
+                return p.executeUpdate() == 1;
+            }
+        });
+    }
+
+    public void unleaseBill(String id, long next) {
+        db.tx(c -> {
+            try (PreparedStatement p = c.prepareStatement("UPDATE om_bill SET lease_until = 0, next_at = ? WHERE id = ?")) {
+                p.setLong(1, next);
+                p.setString(2, id);
+                return p.executeUpdate();
+            }
+        });
+    }
+
+    private static String write(Bills.Kept doc) {
+        try {
+            return Jose.JSON.writeValueAsString(doc);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static Bills.Kept read(String doc) {
+        try {
+            return Jose.JSON.readValue(doc, Bills.Kept.class);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException("a stored bill is unreadable", e);
         }
     }
 }

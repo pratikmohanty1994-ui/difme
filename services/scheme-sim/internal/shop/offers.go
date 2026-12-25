@@ -84,6 +84,16 @@ func (s *session) price(cfg Config) {
 	}
 }
 
+// Price is what one item costs with a discount code and a card of bin: the total, and what each takes off.
+func Price(it Item, code, bin string, offers []Offer, coupons []Coupon) (total, couponOff, offerOff int64) {
+	s := &session{Lines: []line{{Item: it, Quantity: 1}}, CardBIN: bin}
+	if code != "" {
+		s.Codes = []string{code}
+	}
+	s.price(Config{Offers: offers, Coupons: coupons})
+	return s.total(), s.couponOff(), s.offerOff()
+}
+
 func validCodes(codes []string) bool {
 	return len(codes) <= 5 && !slices.ContainsFunc(codes, func(c string) bool { return c == "" || len(c) > 64 })
 }

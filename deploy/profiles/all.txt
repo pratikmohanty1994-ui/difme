@@ -73,6 +73,8 @@ verifier
 exchange-verifier
 spec-compiler
 offermate
+sample-market
+offermate-sim
 open-finance
 commerce
 tazama

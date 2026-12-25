@@ -38,6 +38,7 @@ tags:
   - { name: orders, description: "Purchases, from approval to settlement" }
   - { name: account, description: "Addresses, cards and notices" }
   - { name: partner, description: "The buying partner's agent (Investor AI): KYC from the wallet, the mandate and its card mandate, earnings" }
+  - { name: bills, description: Household bills paid inside a monthly limit }
   - { name: operator, description: The operator's catalogue }
 paths:
   /v1/offermate/me:
@@ -106,6 +107,111 @@ paths:
       responses:
         "200": { description: "The visits", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Referral" } } } } }
         "401": { $ref: "#/components/responses/Problem" }
+
+  /v1/offermate/cashback:
+    get:
+      tags: [profile]
+      operationId: getCashback
+      description: >-
+        The shopper's share of the commissions stores paid for their purchases (ADR-046), newest entry first. An entry is
+        written only when the store has confirmed the order, and another takes it back when the order is returned. It is a
+        record: no payout exists yet.
+      parameters: [{ $ref: "#/components/parameters/Customer" }]
+      responses:
+        "200": { description: "The balance and its newest entries", content: { application/json: { schema: { $ref: "#/components/schemas/Cashback" } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+
+  /v1/offermate/bills:
+    get:
+      tags: [bills]
+      operationId: listBills
+      description: >-
+        The billers bills can be paid at, and the shopper's accounts with them (ADR-043). Billers and payments are
+        simulated; available is false where they are not switched on.
+      parameters: [{ $ref: "#/components/parameters/Customer" }]
+      responses:
+        "200": { description: "Billers and accounts", content: { application/json: { schema: { $ref: "#/components/schemas/Billers" } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [bills]
+      operationId: addBill
+      description: >-
+        Adds an account with a biller and reads this month's bill. Nothing is paid. The number is passed to the biller
+        and kept sealed; one that could be an identity number is refused.
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/BillIn" } } } }
+      responses:
+        "201": { description: "The account", content: { application/json: { schema: { $ref: "#/components/schemas/Bill" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/bills/return:
+    post:
+      tags: [bills]
+      operationId: returnBillApproval
+      description: >-
+        The bank's app sent the shopper back to the web app with its answer; the page hands it over here. Only the
+        shopper who asked can bring it, once. Without a code they said no. This month's bill is paid at once if it fits.
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/BillReturnIn" } } } }
+      responses:
+        "200": { description: "The account, with its limit", content: { application/json: { schema: { $ref: "#/components/schemas/Bill" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/bills/{billId}/limit:
+    post:
+      tags: [bills]
+      operationId: askBillLimit
+      description: >-
+        Asks the shopper's bank to let the agent pay this account up to a monthly limit, one payment a month, for a year.
+        The shopper agrees once, in the bank's own app at approvalUrl; later bills inside the limit need no approval.
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/BillId" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/BillLimitIn" } } } }
+      responses:
+        "201": { description: "The bank's question", content: { application/json: { schema: { $ref: "#/components/schemas/BillApproval" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/bills/{billId}/pay:
+    post:
+      tags: [bills]
+      operationId: payBill
+      description: >-
+        Looks at the bill again and pays it when it is due and inside the limit; the agent does the same every day.
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/BillId" }]
+      responses:
+        "200": { description: "The account", content: { application/json: { schema: { $ref: "#/components/schemas/Bill" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/offermate/bills/{billId}:
+    delete:
+      tags: [bills]
+      operationId: removeBill
+      description: >-
+        Ends the permission at the bank, then forgets the account.
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/BillId" }]
+      responses:
+        "204": { description: Removed }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
 
   /v1/offermate/runs:
     post:
@@ -713,7 +819,7 @@ paths:
                 type: array
                 items:
                   type: object
-                  required: [store, network, state, count, saleMinor, commissionMinor]
+                  required: [store, network, state, count, saleMinor, commissionMinor, cashbackMinor]
                   properties:
                     store: { type: string }
                     network: { type: string }
@@ -721,6 +827,7 @@ paths:
                     count: { type: integer, format: int64 }
                     saleMinor: { $ref: "#/components/schemas/Minor" }
                     commissionMinor: { $ref: "#/components/schemas/Minor" }
+                    cashbackMinor: { $ref: "#/components/schemas/Minor" }
         "401": { $ref: "#/components/responses/Problem" }
 
   /v1/operator/offermate/referrals/{network}/statement:
@@ -756,6 +863,29 @@ paths:
         "403": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
+
+  /v1/operator/offermate/bank-client:
+    get:
+      tags: [operator]
+      operationId: getBankClient
+      description: "OfferMate as the open-finance gateway's operator registers it (ADR-043): its id, name, public key and return address."
+      parameters: [{ $ref: "#/components/parameters/Operator" }]
+      responses:
+        "200":
+          description: The registration
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [client_id, name, jwk, redirect_uris]
+                properties:
+                  client_id: { type: string }
+                  name: { type: string }
+                  jwk: { type: object, description: The public key }
+                  redirect_uris: { type: array, items: { type: string } }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
 
   /v1/referrals/{network}/postback:
     get:
@@ -801,6 +931,7 @@ components:
     RunId: { name: runId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }
     OrderId: { name: orderId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }
     MandateId: { name: mandateId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }
+    BillId: { name: billId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }
     AddressId: { name: addressId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }
   responses:
     Problem:
@@ -838,15 +969,19 @@ components:
           description: "Operator's catalogue only, never with ucp: how the agent's browser buys on the store's own card form (ADR-042, decision 16). total, pay, done, failed and bank are CSS selectors"
           required: [cart, total, pay, done, failed]
           properties:
-            cart: { type: string, maxLength: 500, description: "The checkout page of a product, with {product} and, where the store takes them, {coupon} and {bin} (the card's first six digits)" }
+            cart: { type: string, maxLength: 500, description: "The checkout page of a product, with {product} and, where the store takes them, {coupon}, {bin} (the card's first six digits) and {click} (the affiliate click id)" }
             hosts: { type: array, maxItems: 10, items: { type: string }, description: Further hosts the page needs; the browser reaches no other }
             total: { type: string, maxLength: 200, description: The amount to pay; it must equal what was approved }
             pay: { type: string, maxLength: 200, description: "The button, pressed at most once" }
             done: { type: string, maxLength: 200, description: The order number after paying }
             failed: { type: string, maxLength: 200, description: The payment failed }
             bank: { type: string, maxLength: 200, description: The bank asks for its cardholder }
+            guest: { type: string, maxLength: 200, description: "The choice to go on without an account, when the store asks first" }
+            codeField: { type: string, maxLength: 200, description: "Where the discount code is typed, when the cart page doesn't take it; with codeApply" }
+            codeApply: { type: string, maxLength: 200, description: The button that applies the code }
             merchantId: { type: string, pattern: "^[A-Za-z0-9-]{1,24}$", description: "The store's id at its acquirer, when the network doesn't match it by name" }
         earns: { type: boolean, description: "Shopper's catalogue: the store may pay OfferMate for sales it sends (ADR-046)" }
+        cashback: { type: boolean, description: "Shopper's catalogue: the shopper gets a share of that once the store confirms the order" }
         affiliate:
           type: object
           description: "Operator's catalogue only: the agreement to be paid for sales sent to the store"
@@ -856,6 +991,8 @@ components:
             publisherId: { type: string, pattern: "^[A-Za-z0-9-]{1,24}$" }
             link: { type: string, maxLength: 300, description: "The network's https deep link with {url} and {click}, or ?name=value&… with {click} to add to the product's page" }
             agentOrders: { type: boolean, description: The agreement also covers orders the agent places itself }
+            exchangeOrders: { type: boolean, description: "The agreement also covers orders a buying partner places for the shopper; they then get the tracked page" }
+            cashbackPct: { type: integer, format: int32, minimum: 0, maximum: 100, description: "The shopper's share of a confirmed commission, where the store's programme allows it" }
     Offer:
       type: object
       required: [id, store, bank, pct, capMinor, minOrderMinor]
@@ -915,6 +1052,91 @@ components:
         item: { type: string }
         state: { enum: [OPENED, PENDING, CONFIRMED, REJECTED], description: "OPENED until the store reports an order" }
         atMs: { type: integer, format: int64 }
+    Cashback:
+      type: object
+      required: [balanceMinor, entries]
+      properties:
+        balanceMinor: { $ref: "#/components/schemas/Minor" }
+        entries:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            required: [store, item, kind, amountMinor, atMs]
+            properties:
+              store: { type: string }
+              item: { type: string }
+              kind: { enum: [EARNED, ADJUSTED, REVERSED] }
+              amountMinor: { type: integer, format: int64, description: "Negative when it takes back" }
+              atMs: { type: integer, format: int64 }
+    Billers:
+      type: object
+      required: [available, billers, bills, simulated]
+      properties:
+        available: { type: boolean, description: Bills can be paid here now }
+        billers: { type: array, maxItems: 50, items: { $ref: "#/components/schemas/Biller" } }
+        bills: { type: array, maxItems: 8, items: { $ref: "#/components/schemas/Bill" } }
+        simulated: { type: boolean, description: No real biller or bank is behind it }
+    Biller:
+      type: object
+      required: [id, name, category, accountFormat]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        category: { type: string }
+        accountFormat: { type: string, description: What an account number looks like there }
+    Bill:
+      type: object
+      required: [id, billerId, billerName, category, account, permission, simulated]
+      properties:
+        id: { $ref: "#/components/schemas/Uuid7" }
+        billerId: { type: string }
+        billerName: { type: string }
+        category: { type: string }
+        account: { type: string, description: "The account number, masked" }
+        permission: { enum: [NONE, ASKED, ACTIVE, ENDED], description: "ASKED: the bank's app has the question" }
+        limitMinor: { type: integer, format: int64, minimum: 0, description: "Paise a month, while ACTIVE" }
+        validUntilMs: { type: integer, format: int64 }
+        due: { $ref: "#/components/schemas/Due" }
+        simulated: { type: boolean }
+    Due:
+      type: object
+      description: This month's bill; absent when nothing is due
+      required: [period, amountMinor, dueOn, state]
+      properties:
+        period: { type: string, description: "2026-12" }
+        amountMinor: { $ref: "#/components/schemas/Minor" }
+        dueOn: { type: string, description: "2026-12-28" }
+        state: { enum: [DUE, WAITING, PAYING, PAID, REFUSED], description: "WAITING: the bank asks the shopper to confirm; REFUSED: the money goes back" }
+        receipt: { type: string }
+        reason: { type: string, description: "Why it is not paid, for the shopper" }
+    BillIn:
+      type: object
+      additionalProperties: false
+      required: [billerId, account]
+      properties:
+        billerId: { type: string, maxLength: 64 }
+        account: { type: string, maxLength: 40, description: "4 to 30 letters, digits or hyphens; never an identity number" }
+    BillLimitIn:
+      type: object
+      additionalProperties: false
+      required: [monthlyMaxMinor]
+      properties:
+        monthlyMaxMinor: { type: integer, format: int64, minimum: 10000, maximum: 10000000 }
+    BillApproval:
+      type: object
+      required: [approvalUrl, expiresAtMs]
+      properties:
+        approvalUrl: { type: string, description: "Opens the bank's app" }
+        expiresAtMs: { type: integer, format: int64 }
+    BillReturnIn:
+      type: object
+      additionalProperties: false
+      required: [state, iss]
+      properties:
+        state: { type: string, maxLength: 100 }
+        code: { type: string, maxLength: 512 }
+        iss: { type: string, maxLength: 200 }
     Catalog:
       type: object
       required: [stores, offers, products]

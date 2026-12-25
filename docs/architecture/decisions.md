@@ -3548,6 +3548,14 @@ What public reports on shopping agents say, and what follows here:
 | Checkout inside a chat was withdrawn for lack of use and of merchants | The product is the saving, not the chat; stores need no integration on the exchange route |
 | Undo and easy returns matter to buyers | Stop before purchase; escrow and a 7-day dispute window after; a return is asked for in the app (decision 11) |
 
+**Amended 2026-12-25: the agent's browser at more kinds of checkout (route 2).** An operator's card form for a store can now also
+name the guest choice and the field and button for a code. What only the person can do is left to them: where the
+page asks to sign in or for a one-time code, the browser stops before the order and answers `needs: sign-in` or
+`one-time-code`. It neither reads nor fills such a field, and the app tells the shopper why their agent didn't buy.
+Tried against four simulated shops (ADR-045 amendment 2026-12-25): guest checkout; a field for a code, a split name and a list of
+states; a sign-in wall; a one-time code. The shops check only a card number's form and charge nothing, so what a real payment
+page does with the browser isn't covered. `ci/offermate-check.py` buys at each on a cluster; not yet run.
+
 **Open, stated rather than hidden.**
 - A hold on a credential cannot be re-authorised by the exchange, which keeps no credential: that matters only for a partner
   whose store presents later than it authorises.
@@ -3680,6 +3688,25 @@ from it: a lost answer is asked again, and a refused, wrong or second payment go
 escrow after its receipt. The account number is passed on and not kept, and one with 12 digits in a row is refused.
 Tested locally with PostgreSQL and the race detector; `ci/openfinance-check.py` has the steps for a cluster, not yet run.
 
+**Bills in OfferMate** (2026-12-25, simulated billers and rail, labelled so on the screen). The shopper names a biller and their
+account with it, sees this month's bill and sets a monthly limit. They agree to it once, in their bank's app; from then on the agent
+pays each month's bill for a year.
+- *One permission per account,* because a permission on the rail names one payee: one payment a month, never above the limit. A
+  bill above it isn't paid and the shopper is told. A new limit replaces the permission, and removing the account ends it at the bank.
+- *`offermate-svc` is an ordinary client of the open-finance gateway* (ADR-040): the gateway's operator registers its public key
+  (`GET /v1/operator/offermate/bank-client` tells it), requests are pushed, signed and DPoP-bound with the key in
+  `hsm-offermate`. It can neither approve a limit nor answer the bank for the shopper.
+- *Only who asked can finish.* The bank's app returns to `offermate.difme.local/bills`, where the shopper is signed in. The
+  answer counts once and only for the shopper whose request it was, so nobody can be sent a link that makes them pay another
+  person's bills.
+- *Paid once.* What is about to be paid is written down before any money moves, and the bank's idempotency key follows from it.
+  The account number and the bank's refresh token are kept sealed; a number with 12 digits in a row is refused.
+- *Off by default.* Profile `offermate-sim` names the two services; the app shows bills once profile `openfinance` is there too.
+
+Checked: the service's own tests, and one run of its client against the real gateway's classes in a test (request, approval,
+payment, repeat, end). `ci/offermate-check.py` has the cluster step; not yet run. The simulated bank app must be
+on a device that can open the web page it returns to.
+
 **Open.** The network compares the name only for a credential that carries no merchant id. The shop's and the
 marketplace's credentials carry the platform's id (`HYPERSWITCH`), which is the same for both, so between those two the name
 is recorded with each payment but does not yet stop a credential of one at the other. Assistants register through an operator; client
@@ -3776,6 +3803,28 @@ in the demo. Where these differ from the decisions above, these apply.
     - A coupon that can't be used with a card offer is shown in the comparison but not bought with: every way the agent buys
       rests on a card offer. Coupons on a shopper's own link aren't applied, as nobody has confirmed them.
 
+**Amended 2026-12-25: simulated stores and banks; stores' own feeds.** Profile `offermate-sim` (namespace `sample-market`, one small
+binary) serves made-up stores and banks, each labelled simulated, so that offers and prices can be tried where they change:
+
+| Simulated | How it publishes |
+|---|---|
+| Maple Sample Store | a JSON product feed, and structured data in its pages; guest checkout |
+| Harbour Sample Store | CSV feeds of products and codes; a checkout with a field for a code |
+| Cedar Sample Store | plain pages, and a `robots.txt` that refuses; a sign-in wall |
+| Quartz Sample Store | a JSON feed; its checkout asks for a one-time code |
+| Sample Bank North, South, West | offers on linked pages; on one plain page; behind a `robots.txt` that refuses |
+
+- Prices change every hour of the market's clock, which an operator inside the cluster can move (its control port has no Service).
+- *Decision 11 changes:* the backend's reader now also reads products and codes, but only from a feed a store publishes for that
+  purpose, never from its product pages. A feed's price and codes win over the operator's catalogue while they are fresh. A
+  `robots.txt` that refuses is obeyed.
+- The reader takes either live banks (`OFFER_BANKS`) or the simulated market (`OFFER_SAMPLES`) and refuses to start with
+  both. Outside the simulator the live sources stay the default, as they were.
+- An operator loads the simulated stores: the catalogue at the control port (`GET /v1/catalogue`) goes to
+  `PUT /v1/operator/offermate/catalog`. The profile is not part of the overlays for real sites.
+
+Checked by reading the running simulator with the built feed; `ci/offermate-check.py` has the cluster steps, not yet run.
+
 **Why not scrape stores from a server.** Large stores forbid it in their terms and block it. Courts have looked at who is
 accessing the store: public reports on a 2026 US case say an appeals court lifted an order against a shopping agent
 because the user directed it. That is one case, in another country, and not finished; decision 5 stays on the careful side
@@ -3838,8 +3887,22 @@ agreement that ends between an approval and the payment.
 8. **The operator can load a network's statement** (CSV, `POST /v1/operator/offermate/referrals/{network}/statement`): for
    networks that send no reports, and to find what a report missed. It lists the lines that don't agree. No money moves.
 
-**Open.** No real network or store has been connected: each needs the operator's account, its link format and its key. A
+**Amended 2026-12-25: cashback, partners' purchases, a simulated network.**
+9. **The shopper's share** (`cashbackPct` in the operator's agreement with a store; none by default, as some programmes forbid it). It
+   comes only from a commission the network has confirmed, in a ledger of its own (`om_cashback`), written in the same
+   transaction as the report: `EARNED` on confirmation, `REVERSED` when the order is returned, `ADJUSTED` when the commission
+   changes. Entries are only added. The share is fixed when the visit starts. The app shows the balance and its entries;
+   before the confirmation it shows none.
+10. **Purchases on the exchange route can be attributed** (`exchangeOrders`, off by default), which replaces the last sentence under
+    "Terms that matter": only where the operator's agreement covers an order that another person places. The partner opens the
+    tracked page; the click id names the order to nobody but us.
+11. **A simulated network** in profile `offermate-sim` (ADR-045, amendment 2026-12-25): it gives tracked links, records the
+    click, learns of the order from the simulated store and sends signed reports (tracked, validated, declined after a return) in
+    its own words, and a monthly statement, which can be made to disagree. `ci/offermate-check.py` follows one purchase from the
+    visit to the return, with a forged and a repeated report; not yet run on a cluster.
+
+**Open.** Cashback is a balance only: paying it out needs a bank transfer, tax rules and the programme's consent. No real network or store has been connected: each needs the operator's account, its link format and its key. A
 network that signs in another way than decision 7 needs a small addition. Where a network can neither sign nor send a header,
 its key is in the URL and so in the access logs. If the store's own app opens instead of the browser, tracking depends on
-the store. Sharing commission with shoppers (cashback) is not built: it needs the programme's consent, payouts and tax rules.
+the store.
 Consumer-protection wording for the disclosure needs a lawyer's look.

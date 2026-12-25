@@ -4,7 +4,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { ChevronRight, Package } from "@lucide/vue";
 import { ago, useAction, useApp } from "../context";
 import { rupees, savesOn } from "../money";
-import { ACTIVE, type Order, type Referral } from "../model";
+import { ACTIVE, type Cashback, type Order, type Referral } from "../model";
 import { label, TONE, progress } from "../status";
 import StoreMark from "../ui/StoreMark.vue";
 import ProductArt from "../ui/ProductArt.vue";
@@ -13,6 +13,7 @@ const app = useApp();
 const { error, run } = useAction();
 const orders = ref<Order[] | null>(null);
 const visits = ref<Referral[]>([]);
+const cashback = ref<Cashback | null>(null);
 const view = ref<"active" | "past">("active");
 let timer: ReturnType<typeof setInterval> | undefined;
 
@@ -20,6 +21,7 @@ async function load() {
   const o = await run(() => app.api.orders());
   if (o) orders.value = o;
   visits.value = await app.api.referrals().catch(() => visits.value);
+  cashback.value = await app.api.cashback().catch(() => cashback.value);
 }
 onMounted(() => {
   void load();
@@ -28,6 +30,7 @@ onMounted(() => {
 onBeforeUnmount(() => clearInterval(timer));
 
 const VISIT = { OPENED: "Opened", PENDING: "Order reported", CONFIRMED: "Order confirmed", REJECTED: "Cancelled or returned" } as const;
+const ENTRY = { EARNED: "Added", ADJUSTED: "Changed by the store", REVERSED: "Taken back: returned" } as const;
 const shown = computed(() => (orders.value ?? []).filter((o) => ACTIVE.has(o.state) === (view.value === "active")));
 const saved = computed(() => (orders.value ?? []).filter((o) => o.state === "SETTLED").reduce((s, o) => s + savesOn(o.split, o.product), 0));
 </script>
@@ -76,6 +79,16 @@ const saved = computed(() => (orders.value ?? []).filter((o) => o.state === "SET
         </div>
       </div>
       <p class="om-hint">The store tells us about orders from these visits. Delivery, returns and refunds are with the store.</p>
+    </section>
+    <section v-if="cashback?.entries.length" class="mt-14" aria-label="Cashback">
+      <div class="om-row between mb-12"><h2 class="om-h3 m-0">Cashback</h2><span class="om-pill good">{{ rupees(cashback.balanceMinor) }}</span></div>
+      <div class="om-card flat om-list">
+        <div v-for="(e, i) in cashback.entries" :key="i" class="om-row between gap-8 om-small">
+          <span class="om-row gap-6 u-min0"><StoreMark :store="e.store" class="xs" /><span class="u-ellipsis">{{ e.item }}</span></span>
+          <span class="om-muted u-none">{{ ENTRY[e.kind] }} · {{ e.amountMinor < 0 ? "−" : "+" }}{{ rupees(Math.abs(e.amountMinor)) }}</span>
+        </div>
+      </div>
+      <p class="om-hint">Your share of what stores pay us, added once a store confirms your order and taken back if you return it. You can't withdraw it yet.</p>
     </section>
   </main>
 </template>
