@@ -18,6 +18,8 @@ and a connector at the live Hyperswitch.
     address, no other seller's; one order is cancelled before dispatch and its money goes back;
   - the customer ends the grant in the bank app: the agent's next call is refused;
   - the delivery address is in no log;
+  - certifying agents (ci/aa_conformance.py): two classes go through the conformance suite on trial consents, the verifier
+    node judges the enclave's receipts, and the enclave certifies on the node's receipt only;
   - shared data (ci/aa_flow.py): a lender's agent works on it inside the confidential runtime, every step receipted, and
     stops when the customer ends the consent; the figures are in no log;
   - the task market's door (ci/market_flow.py): one agent offers a task, another bids on it, over MCP and A2A.
@@ -48,7 +50,7 @@ def load(name):
 
 edge, bank, vc, aa, market = (load(n) for n in ("offermate-check", "bank-check", "vc-check", "aa_flow", "market_flow"))
 b64u = vc.b64u
-GATEWAY, ENGINE, NETWORK, SURFACE, ENCLAVE, AGGREGATOR = 18701, 18702, 18703, 18704, 18705, 18706
+GATEWAY, ENGINE, NETWORK, SURFACE, ENCLAVE, AGGREGATOR, VERIFIER = 18701, 18702, 18703, 18704, 18705, 18706, 18707
 OF, SHOP, BANK, LENDERS = "openfinance.difme.local", "commerce.difme.local", "bank.difme.local", "aa-enclave.difme.local"
 ISSUER, BACK = "https://" + OF, "https://agent.example/cb"
 fails = []
@@ -453,7 +455,8 @@ def main():
     procs = [edge.forward(*f) for f in [("ingress-system", esvc, edge.EDGE, 443), ("security", "svc/keycloak", edge.KEYCLOAK, 8080), ("rails", "svc/fineract", bank.FINERACT, 8080),
                                         ("security", "svc/keycloak", bank.KEYCLOAK, 8080), ("open-finance", "deploy/open-finance-gw", GATEWAY, 8096),
                                         ("commerce", "deploy/commerce-engine", ENGINE, 8081), ("card-network", "svc/scheme-sim", NETWORK, 8080), ("vc", "svc/vc-mandate-svc", SURFACE, 8095),
-                                        ("open-finance", "deploy/aa-confidential-svc", ENCLAVE, 8098), ("open-finance", "deploy/aa-sim", AGGREGATOR, 8080)]]
+                                        ("open-finance", "deploy/aa-confidential-svc", ENCLAVE, 8098), ("open-finance", "deploy/aa-sim", AGGREGATOR, 8080),
+                                        ("verifier", "deploy/verifier", VERIFIER, 8443)]]
     line = f"Flat {secrets.randbelow(900) + 100}, 3rd Cross & Check Rd, {secrets.token_hex(4)}"
     device = vc.Device()
     try:
@@ -487,7 +490,7 @@ def main():
               out[:3] == [404] * 3 and out[3] in (400, 401), out)
         s2, _ = http.send("GET", BANK, "/aa/v1/customer/consents", headers={"X-Difme-Investor": edge.claims(token)["sub"]})
         check("aa: edge: no route to the enclave, and a named customer without a token is 401", (s, s2) == (404, 401), (s, s2))
-        aa.run(vc, check, customer, edge.claims(token)["sub"], f"http://127.0.0.1:{ENCLAVE}", f"http://127.0.0.1:{AGGREGATOR}",
+        aa.run(vc, check, customer, edge.claims(token)["sub"], f"http://127.0.0.1:{ENCLAVE}", f"http://127.0.0.1:{AGGREGATOR}", f"127.0.0.1:{VERIFIER}",
                front=lambda path, jws: http.send("POST", LENDERS, path, jws, {"Content-Type": "application/jose"}))
         market.run(check, bank.call, http, f"http://127.0.0.1:{NETWORK}")
         for d in ("aa-confidential-svc", "aa-sim"):

@@ -56,7 +56,7 @@ def render():
         d = OUT / name
         up = "/".join([".."] * (len(pathlib.Path(name).parts) + 2))  # from the overlay dir to the repo root
         profiles = s.get("profiles", [])
-        chosen = [c["name"] for c in catalog if profiles == "all" or c["profile"] in profiles]
+        chosen = [c["name"] for c in catalog if profiles == "all" or {c["profile"], *c.get("also", [])} & set(profiles)]
         chosen += [n for n in s.get("include", []) if n not in chosen]
         chosen = [n for n in chosen if n not in s.get("exclude", [])]
         for n in chosen:

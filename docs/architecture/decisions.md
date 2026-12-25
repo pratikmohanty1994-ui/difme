@@ -3220,7 +3220,7 @@ bank's window has that command. A no, or ending a permission, needs only the sig
 
 **Deployment, profile `openfinance` (2026-12-24).** Two entities with their own namespace, waypoint, fence and security
 module: `open-finance` (gateway, `hsm-openfinance` svn 15, the simulated rail) and `commerce` (ADR-043, `hsm-commerce` svn
-16). Agents reach the gateway at `openfinance.difme.local`, path by path: the customer's side and agent registration have
+16). The profile also brings the verifier node of ADR-037, which judges the conformance suite below. Agents reach the gateway at `openfinance.difme.local`, path by path: the customer's side and agent registration have
 no route there. The customer's side is on `bank.difme.local` behind the bank app's sign-in. `ci/openfinance-check.py` walks
 both services as one story (an agent reads a balance, buys at two sellers, the customer pays from their account and then
 ends the grant). It passed locally with the real gateway, engine, rail, key directory and security module; the bank,
@@ -3248,7 +3248,7 @@ and two tools. Contract: `api/openapi/aa-confidential.openapi.yaml` and the `dif
   (the device check was a stand-in); the contract fuzzed. Not yet run on a cluster.
 - *Limits.* The enclave is simulated, and receipts say so (`simulated_tee`). The agent's own reasoning runs outside it and gets
   derived outputs only, never the data; a model inside the enclave, bound by its weights, is not built. The certificate is
-  taken from the certifier's word unless the enclave knows a verifier (next point).
+  taken from the certifier's word only where the enclave knows no verifier (next point); as deployed it knows one.
 - *Conformance through the verifier (2026-12-24).* Suite `aa-conformance/1`, Tier 3 kernel `conformance-aa` in
   `services/verifier`. The certifier names *trial* consents of its own made-up customers, on which a class may work before
   it is certified. It changes the world around the agent: all allowed, a narrower scope, the consent ended during the run,
@@ -3259,7 +3259,14 @@ and two tools. Contract: `api/openapi/aa-confidential.openapi.yaml` and the `dif
   certifier's own trials; withdrawal ends the trials too. The enclave checks the receipt's signature; the node's EAT is
   appraised by the exchange when the task settles. The suite sees what an agent asks for, not what it says to its
   operator. `ci/aa_conformance.py` plays the scenarios on any agent given as a function; its reference agent passed on a
-  real enclave, security module and PostgreSQL, judged by the kernel. Open: a cluster run with both profiles.
+  real enclave, security module and PostgreSQL, judged by the kernel.
+- *Conformance as part of the profile (2026-12-25).* The profile `openfinance` deploys the verifier node and sets
+  `VERIFIER_HSM_URL`, so no class is certified there without the node's receipt. `ci/aa_flow.py`, part of
+  `ci/openfinance-check.py`, takes a deriving and an acting class through the suite: the certifier's word alone is
+  refused, mixed-up receipt chains are judged a counterexample, the real ones are affirmed and then certified. It passed
+  locally with the real enclave, node and security modules (the device check was a stand-in). The check asks the node
+  directly through a port-forward; the mesh lets only the exchange ask it, so a certifier in production goes through a
+  task on the market. Open: a cluster run.
 - *Institutions at the edge (2026-12-24).* `aa-enclave.difme.local`, the audience their requests are signed for: keys, agent
   classes, runs and retained copies. Registering a party, consents and the banks' data have no route there. The firewall
   takes a body of type `application/jose` on that host only, and only if it is made of token characters. Not yet run on a

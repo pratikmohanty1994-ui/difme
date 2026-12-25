@@ -107,7 +107,7 @@ components:
   - { name: mf-sim,            ns: mf,              kind: path, profile: vc, wave: 2, pdf: "ADR-035" }   # simulated MF parties; A2A settlement through PH-EE (rails), credentials through vc
 
   # ── Task market and verification (profile: ome; ADR-036/037/038) ─────────────
-  - { name: verifier,          ns: verifier,        kind: path, profile: ome, wave: 1, pdf: "ADR-037" }   # verifier node + its own security module hsm-verifier (needs core + security)
+  - { name: verifier,          ns: verifier,        kind: path, profile: ome, also: [openfinance], wave: 1, pdf: "ADR-037" }   # verifier node + its own security module hsm-verifier (needs core + security); open finance certifies agent classes on its receipts
   - { name: exchange-verifier, ns: core-platform,   kind: path, profile: ome, wave: 2, pdf: "ADR-037" }   # exchange → verifier node link (ConfigMap) and restart
 
   # ── OfferMate, the consumer face of the FR-01 exchange (profile: offermate; owner 2026-12-12, ADR-042) ──
