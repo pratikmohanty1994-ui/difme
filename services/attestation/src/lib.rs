@@ -2,7 +2,8 @@
 //! answers with an EAT (RFC 8392 CWT in a COSE_Sign1, ES256) that carries that nonce, and `Verify` appraises it:
 //!
 //! * `freshness`         the nonce was issued to this device, is unexpired, and is used once;
-//! * `signature`         the COSE_Sign1 verifies with the device's registered P-256 key and its EAT nonce claim matches;
+//! * `signature`         the COSE_Sign1 verifies with the device's P-256 key (the one on file, else the one that came with
+//!                       the evidence, which core compares with the phone's linked key) and its EAT nonce claim matches;
 //! * `binary_hash`       the Wasm module hash signed in the EAT is the reported one and on the approved list (from SLSA
 //!                       provenance);
 //! * `revoked_platform`  the device is not on the revocation list.
@@ -106,7 +107,8 @@ impl Verifier {
     }
 
     fn signature_ok(&self, sign1: &CoseSign1, r: &VerifyRequest) -> bool {
-        let Some(key) = self.policy.read().unwrap().device_keys.get(&r.device_id).copied() else { return false };
+        let on_file = self.policy.read().unwrap().device_keys.get(&r.device_id).copied();
+        let Some(key) = on_file.or_else(|| VerifyingKey::from_sec1_bytes(&r.device_key).ok()) else { return false };
         let sig_ok = sign1
             .verify_signature(b"", |sig, data| {
                 let s = Signature::from_slice(sig).map_err(|_| ())?;

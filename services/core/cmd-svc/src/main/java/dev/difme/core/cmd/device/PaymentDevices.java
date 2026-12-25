@@ -47,6 +47,12 @@ public class PaymentDevices {
         return why;
     }
 
+    /** The key (SEC1) the phone was linked with, or null. */
+    public byte[] linkedKey(UUID account, String device) {
+        Key key = key(account, device);
+        return key == null ? null : key.sec1();
+    }
+
     /** When the phone that signed this request was registered for the account, or null when none did. */
     public Instant registered(RehydrateRequest r, UUID account) {
         Key key = r.getSignature().isEmpty() ? null : key(account, r.getDeviceId());

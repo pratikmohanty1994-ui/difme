@@ -15,9 +15,11 @@ class PaymentDeciderTest {
     private final CommandContext ctx = new CommandContext(now, 42L, "00-abc-def-01");
     private final UUID a = Uuid7.derived(now, 1), b = Uuid7.derived(now, 2), key = Uuid7.derived(now, 3);
 
+    private boolean trusted = true;
+
     private SubmitPayment cmd(UUID debit, UUID credit, Double score, boolean attested) {
         return new SubmitPayment(key, debit, credit, new Money(1000, "INR"), "MOBILE",
-                attested && score != null ? new SubmitPayment.EdgeScore("dev-1", score, "m1") : null, null, null);
+                attested && score != null ? new SubmitPayment.EdgeScore("dev-1", score, "m1", trusted) : null, null, null);
     }
 
     @Test
@@ -38,6 +40,14 @@ class PaymentDeciderTest {
     @Test
     void attestedHighEdgeScoreIsSoftBlocked() {
         assertInstanceOf(PaymentEvent.PaymentRejected.class, PaymentDecider.decide(cmd(a, b, 0.9, true), ctx));
+    }
+
+    /** The model learned from simulated payments: its word stops nobody's payment, and the fraud checks still hear it. */
+    @Test
+    void aModelTheBankDoesNotTrustOnlyInforms() {
+        trusted = false;
+        var taken = assertInstanceOf(PaymentEvent.PaymentInitiated.class, PaymentDecider.decide(cmd(a, b, 0.99, true), ctx));
+        assertEquals(0.99, taken.edgeFraudScore());
     }
 
     @Test

@@ -58,6 +58,9 @@ message SubmitPaymentRequest {
   // {1: idempotency_key, 2: debit_account_id, 3: device_id, 4: credit_account_id, 5: amount_minor, 6: currency,
   // 7: client_timestamp_ms}. Core rebuilds those bytes and takes the payment only if the key is registered for the account.
   bytes intent_signature = 17;
+  // The key that signed attestation_token (SEC1). The verifier appraises the evidence with it; core counts the verdict only
+  // if it is the key the phone was linked with.
+  bytes device_key = 18;
 }
 
 // Device to hub only (QUIC, ALPN difme/1): a bidirectional stream that starts with an empty frame carries a

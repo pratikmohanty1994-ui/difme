@@ -27,7 +27,8 @@ scheme is registered by the installed bundle (deb/AppImage .desktop entry); `tau
 Still to add for the phone: the Kotlin side of NFC and background sync.
 - A `HostApduService` that hands each APDU to the core's `hce_apdu` (the Rust responder exists, `core/src/hce.rs`).
 - A WorkManager job that calls `sync` when the device is online.
-- ONNX scoring on the device: the core has the interface (`core/src/ml.rs`); no model is shipped yet.
+- The score of an offline payment (`core/src/ml.rs`) comes from a model learned on simulated payments
+  (`ml/edge/train.py`), and its name says so. It only informs the bank until there is one from real payments.
 
 Standalone wallet on Android (ADR-039; not built here):
 - Initialise with the wallet config: `npx tauri android init --config src-tauri/tauri.wallet.conf.json`, so the package

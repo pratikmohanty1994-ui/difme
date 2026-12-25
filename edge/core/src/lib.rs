@@ -8,7 +8,7 @@
 //! * [`rules`]     the Wasmtime WASI Preview 2 host running the sandboxed offline-limit rule;
 //! * [`sync`]      the QUIC client for services/hub's `difme/1` protocol;
 //! * [`hce`]       the APDU responder behind Host Card Emulation (simulated NFC off-device);
-//! * [`ml`]        the on-device fraud-model seam (no ONNX model exists in ml/ yet);
+//! * [`ml`]        how unlike the customer an offline payment is (trained by ml/edge/train.py);
 //! * [`vc`]        the holder wallet: sealed credential store, OpenID4VCI client, SD-JWT+KB presentations and
 //!                 trusted-surface events (ADR-034, ADR-039).
 
@@ -283,7 +283,7 @@ impl EdgeCore {
             wallet,
             tee,
             rules: RuleEngine::offline_limit()?,
-            fraud: Box::new(ml::NoModel),
+            fraud: Box::new(ml::OfflineRisk::shipped()),
             last_sync: None,
             progress,
             armed_intent: None,

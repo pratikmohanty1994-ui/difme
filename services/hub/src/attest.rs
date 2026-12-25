@@ -70,6 +70,7 @@ impl Appraiser {
                 nonce: r.attestation_nonce.clone(),
                 fraud_score: r.edge_fraud_score,
                 wasm_module_sha256: r.rule_sha256.clone(),
+                device_key: r.device_key.clone(),
             })
             .await;
         let (counter, trusted) = match answer {

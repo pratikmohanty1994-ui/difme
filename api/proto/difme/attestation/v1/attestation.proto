@@ -20,6 +20,9 @@ message VerifyRequest {
   bytes nonce = 3;
   double fraud_score = 4;
   string wasm_module_sha256 = 5;
+  // SEC1 P-256 key the device says is its own, for a device whose key is not on file here. `trusted` then means: whoever
+  // holds this key made the evidence. Whose key it is, is for the relying party (core: the key the phone was linked with).
+  bytes device_key = 6;
 }
 
 message VerifyResponse {

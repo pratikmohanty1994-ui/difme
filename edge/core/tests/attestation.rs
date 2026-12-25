@@ -24,7 +24,7 @@ fn eat_from_the_software_tee_is_trusted_by_the_verifier() {
 
     let (nonce, _) = v.challenge("dev-emu-1", NOW);
     let token = tee::attest(&tee, &Evidence { nonce: &nonce, rule_sha256: rule.sha256(), intent_b3: Some(&intent.digest_hex()) }).unwrap();
-    let r = v.verify(&VerifyRequest { device_id: "dev-emu-1".into(), eat_token: token.clone(), nonce: nonce.clone(), fraud_score: 0.0, wasm_module_sha256: rule.sha256().into() }, NOW + 1);
+    let r = v.verify(&VerifyRequest { device_id: "dev-emu-1".into(), eat_token: token.clone(), nonce: nonce.clone(), fraud_score: 0.0, wasm_module_sha256: rule.sha256().into(), device_key: Vec::new() }, NOW + 1);
     assert!(r.trusted, "{:?}", r.failed_checks);
     assert!(!r.fallback_server_check);
 
@@ -45,7 +45,7 @@ fn the_verifier_rejects_what_it_should() {
     let rule = RuleEngine::offline_limit().unwrap();
     let v = verifier(&tee, rule.sha256());
     let req = |token: Vec<u8>, nonce: &[u8], wasm: &str| VerifyRequest {
-        device_id: "dev-emu-2".into(), eat_token: token, nonce: nonce.to_vec(), fraud_score: 0.0, wasm_module_sha256: wasm.into(),
+        device_id: "dev-emu-2".into(), eat_token: token, nonce: nonce.to_vec(), fraud_score: 0.0, wasm_module_sha256: wasm.into(), device_key: Vec::new()
     };
 
     // A different key (e.g. a cloned app on another device) fails the signature check.

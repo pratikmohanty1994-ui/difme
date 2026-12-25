@@ -11,7 +11,7 @@ import java.util.UUID;
  * Semgrep (policies/semgrep/purity.yaml) blocks merges that break this.
  */
 public final class PaymentDecider {
-    /** PDF §7.4 L0: edge score > 0.85 → soft block + server review; unattested scores are not trusted. */
+    /** PDF §7.4 L0: edge score > 0.85 from a model the bank trusts → soft block + server review; unattested scores are not trusted. */
     public static final double EDGE_SOFT_BLOCK = 0.85;
 
     private PaymentDecider() {}
@@ -22,7 +22,7 @@ public final class PaymentDecider {
             return new PaymentRejected(ctx.newId(1), paymentId, ctx.now(), "debit and credit account must differ",
                     cmd.idempotencyKey(), cmd.debitAccountId(), cmd.creditAccountId());
         }
-        if (cmd.edge() != null && cmd.edge().score() > EDGE_SOFT_BLOCK) {
+        if (cmd.edge() != null && cmd.edge().mayRefuse() && cmd.edge().score() > EDGE_SOFT_BLOCK) {
             return new PaymentRejected(ctx.newId(1), paymentId, ctx.now(), "edge fraud score above threshold",
                     cmd.idempotencyKey(), cmd.debitAccountId(), cmd.creditAccountId());
         }

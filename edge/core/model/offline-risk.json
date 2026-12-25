@@ -1,0 +1,62 @@
+{
+ "name": "offline-risk-0.1-simulated",
+ "simulated": true,
+ "features": [
+  "times_usual_log2",
+  "payments_last_hour",
+  "new_payee",
+  "reserve_used"
+ ],
+ "bias": -11.7716,
+ "weights": [
+  1.4912,
+  1.9252,
+  1.4395,
+  13.5258
+ ],
+ "tested": {
+  "payments": 6266,
+  "thefts": 820,
+  "auc": 0.999,
+  "caught_above_0.85": 0.902,
+  "honest_above_0.85": 0.0018
+ },
+ "examples": [
+  {
+   "inputs": [
+    0.0,
+    0.0,
+    0.0,
+    0.03
+   ],
+   "score": 1.2e-05
+  },
+  {
+   "inputs": [
+    0.5,
+    1.0,
+    1.0,
+    0.2
+   ],
+   "score": 0.006991
+  },
+  {
+   "inputs": [
+    4.5,
+    0.0,
+    1.0,
+    0.9
+   ],
+   "score": 0.999807
+  },
+  {
+   "inputs": [
+    3.0,
+    4.0,
+    0.0,
+    1.0
+   ],
+   "score": 0.999999
+  }
+ ]
+}

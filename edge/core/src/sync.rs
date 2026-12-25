@@ -210,7 +210,7 @@ pub fn build_request(
     let p = wallet.payment(id).ok_or_else(|| Error::Wallet(format!("no payment {id}")))?;
     let nonce = nonce.unwrap_or_else(|| crate::integrity::unhex(&p.intent_b3).unwrap_or_default());
     let token = tee::attest(tee, &Evidence { nonce: &nonce, rule_sha256: rules.sha256(), intent_b3: Some(&p.intent_b3) })?;
-    let score = fraud.score(&crate::ml::Features { amount_minor: p.amount_minor, offline_spent: wallet.offline_spent(&p.payer), created_ms: p.created_ms });
+    let score = fraud.score(&crate::ml::Features::of(wallet, &p));
     Ok(SubmitPaymentRequest {
         idempotency_key: p.id.clone(),
         trace_id: random_trace_id(),
@@ -229,6 +229,7 @@ pub fn build_request(
         score_model: if fraud.ran() { fraud.name().into() } else { String::new() },
         attested: false, // the hub's to say
         intent_signature: tee::intent_signature(&p.intent_cose)?,
+        device_key: tee.public_key_sec1(),
     })
 }
 

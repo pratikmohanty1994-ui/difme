@@ -9,6 +9,7 @@ import java.util.UUID;
  */
 public record SubmitPayment(UUID idempotencyKey, UUID debitAccountId, UUID creditAccountId, Money amount,
                             String channel, EdgeScore edge, String targetBank, UUID fundedFrom) {
-    /** A score (0..1, higher = riskier) computed on an attested device by a named model. */
-    public record EdgeScore(String deviceId, double score, String model) {}
+    /** A score (0..1, higher = riskier) computed on an attested device by a named model.
+     *  mayRefuse: the bank trusts the model enough to refuse a payment for it; any other score only informs. */
+    public record EdgeScore(String deviceId, double score, String model, boolean mayRefuse) {}
 }

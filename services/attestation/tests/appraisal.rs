@@ -47,7 +47,21 @@ fn verifier() -> Verifier {
 }
 
 fn req(device: &str, token: Vec<u8>, nonce: &[u8], wasm: &str, fraud: f64) -> VerifyRequest {
-    VerifyRequest { device_id: device.into(), eat_token: token, nonce: nonce.to_vec(), fraud_score: fraud, wasm_module_sha256: wasm.into() }
+    VerifyRequest { device_id: device.into(), eat_token: token, nonce: nonce.to_vec(), fraud_score: fraud, wasm_module_sha256: wasm.into(), device_key: Vec::new() }
+}
+
+#[test]
+fn a_phone_not_on_file_brings_its_key() {
+    let v = verifier();
+    let ask = |device: &str, signer: u8, shown: u8| {
+        let (n, _) = v.challenge(device, NOW);
+        let mut r = req(device, eat(&key(signer), &n), &n, WASM, 0.0);
+        r.device_key = key(shown).verifying_key().to_encoded_point(false).as_bytes().to_vec();
+        v.verify(&r, NOW).failed_checks
+    };
+    assert!(ask("phone-9", 9, 9).is_empty());
+    assert_eq!(ask("phone-9", 9, 8), ["signature"]);
+    assert_eq!(ask("dev-1", 9, 9), ["signature"], "the key on file goes first");
 }
 
 #[test]
