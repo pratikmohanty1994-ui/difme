@@ -38,6 +38,21 @@ public final class KycPolicy {
     /** The video call is at most this many working days after the identity data was obtained (para 27(2)(viii) and (ix)). */
     public static final int IDENTITY_WORKING_DAYS = 3;
 
+    /** How long the applicant has to prove their mobile number (DIFME's), and how often the message is looked for: often in the first minutes. */
+    public static final Duration NUMBER_WINDOW = Duration.ofDays(1), NUMBER_SOON = Duration.ofSeconds(30), NUMBER_LATER = Duration.ofMinutes(10);
+    /** A number whose SIM is younger than this can't open an account: a new SIM is how a number is stolen (DIFME's). */
+    public static final Duration SIM_SETTLED = Duration.ofDays(3);
+    /** Where the applicant's phone sends the message that proves its number (simulated). */
+    public static final String SMS_TO = "DIFMEBANK";
+
+    /** That message: no secret, since only the number it comes from proves anything. */
+    public static String numberText(String applicationId) {
+        byte[] h = KycActivitiesImpl.sha256("kyc-number:" + applicationId);
+        StringBuilder s = new StringBuilder("DIFME KYC ");
+        for (int i = 0; i < 12; i++) s.append((char) ('A' + (h[i] & 0xff) % 26));
+        return s.toString();
+    }
+
     public static final ZoneId ZONE = ZoneId.of("Asia/Kolkata");
     /** Simulated bank IFSC for the demo bank. */
     public static final String IFSC = "DIFM0000001";

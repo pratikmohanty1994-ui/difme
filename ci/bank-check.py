@@ -34,7 +34,7 @@ import urllib.parse
 import urllib.request
 import uuid
 
-FINERACT, KEYCLOAK, BANK, EDGE, SAGA = 18491, 18492, 18493, 18494, 18495
+FINERACT, KEYCLOAK, BANK, EDGE, SAGA, KYC = 18491, 18492, 18493, 18494, 18495, 18496
 
 
 def kubectl(*args):
@@ -107,7 +107,7 @@ def apply_checks(esvc):
     s2, r2 = call("POST", f"{k}/presentations", None, {**me, **key})
     check("apply: the same Idempotency-Key gives the same request", s2 == 201 and isinstance(r2, dict) and r2.get("requestId") == rid, f"{s2} {str(r2)[:120]}")
     form = {"holderName": "Check Applicant", "productCode": "difme-sb-basic", "path": "CAPPED_OTP_EKYC", "taxResidentIndiaOnly": True,
-            "acceptCharges": True, "acceptTerms": True, "consentKyc": True, "otpDeclaration": True}
+            "acceptCharges": True, "acceptTerms": True, "consentKyc": True, "otpDeclaration": True, "pan": "ABCPS1201K", "dateOfBirth": "1990-01-31", "mobile": "9876543210"}
     s, r = call("POST", f"{k}/applications", {"requestId": rid, "responseCode": "not-the-right-code-0000", "form": form}, me)
     check("apply: an unanswered request or a wrong response code starts nothing", s in (403, 409, 422), f"{s} {r}")
     s, r = call("POST", f"{k}/applications", {"requestId": rid, "responseCode": "not-the-right-code-0000", "form": {**form, "holderName": "x 2345 6789 0123"}}, me)
@@ -140,6 +140,16 @@ def until(what, seconds):
         time.sleep(3)
 
 
+def person(last, mobile):
+    """A made-up person; the PAN's last two digits choose what the simulated authorities say (services/scheme-sim internal/kycsim)."""
+    a = lambda: chr(65 + uuid.uuid4().int % 26)
+    return {"pan": f"{a()}{a()}{a()}P{a()}{uuid.uuid4().int % 90 + 10}{last}{a()}", "dateOfBirth": "1990-01-31", "mobile": mobile}
+
+
+def sms(number, text):
+    return call("POST", f"http://127.0.0.1:{KYC}/numbers/v1/messages", {"number": number, "text": text})
+
+
 def officer_checks(f, auth, dated, today, payment_type):
     k = f"http://127.0.0.1:{SAGA}/v1/kyc/applications"
     asha = staff("asha", "kyc-officers")
@@ -149,25 +159,56 @@ def officer_checks(f, auth, dated, today, payment_type):
     run, common = str(int(time.time())), {"holderName": "Check Applicant", "verifiedName": "Check Applicant"}
     video, capped = f"chk-v-{run}", f"chk-c-{run}"
     s, r = post("", {"applicationId": video, "customerRef": f"sd_check_video_{run}", "path": "FULL_KYC_VCIP", **common})
+    check("checks: an application without PAN, date of birth and number is refused", s == 400, f"{s} {r}")
+    s, r = post("", {"applicationId": video, "customerRef": f"sd_check_video_{run}", "path": "FULL_KYC_VCIP", **common, **person("97", "9876500001")})
     check("officer: a video application starts", s in (200, 202), f"{s} {r}")
     state = lambda i: (call("GET", f"{k}/{i}", headers=asha)[1] or {})
     status = lambda i: state(i).get("status") if isinstance(state(i), dict) else None
     listed = lambda: [x for x in (call("GET", k, headers=asha)[1] or {}).get("items", []) if x["applicationId"] == video]
+
+    def prove(i, number):
+        m = until(lambda: state(i).get("message"), 60) or {}
+        return m and sms(number, m["text"])[0] == 202
+
+    other = until(lambda: state(video).get("message"), 60) or {"text": "DIFME KYC NONE"}
+    sms("9876500009", other["text"])
+    check("checks: a message from another number proves nothing", status(video) == "AWAITING_NUMBER", state(video))
+    check("checks: the number's own SIM proves it", prove(video, "9876500001") and until(lambda: status(video) != "AWAITING_NUMBER", 90), state(video))
     row = until(listed, 60)
+    check("checks: another name at the PAN authority waits for an officer", row and row[0]["waitingFor"] == "review" and "another name" in row[0]["reason"], row or state(video))
+    for last, number, why, word in (("98", "9876500002", "an inactive PAN", "not active"), ("01", "9876500099", "a SIM changed an hour ago", "SIM")):
+        i = f"chk-{last}-{run}"
+        post("", {"applicationId": i, "customerRef": f"sd_check_refuse_{run}", "path": "FULL_KYC_VCIP", **common, **person(last, number)})
+        prove(i, number)
+        refused = until(lambda: status(i) == "REJECTED", 90)
+        check(f"checks: {why} is refused", refused and word in state(i).get("reason", ""), state(i))
+        gone = until(lambda: call("GET", f"{f}/clients/external-id/kyc-{i}", headers=auth)[0] == 404, 60)
+        check(f"checks: {why}: the applicant's file is erased", gone)
     check("officer: it waits in the list", row and row[0]["waitingFor"] in ("vcip", "review"), row or state(video))
     s, r = post(f"/{video}/esign", {"documentDigest": "A" * 43})
     check("officer: staff cannot record a signature", s in (404, 405), f"{s} {r}")
     if row:
         s, r = post(f"/{video}/{row[0]['waitingFor']}", {"approved" if row[0]["waitingFor"] == "vcip" else "cleared": False, "note": "bank-check"})
         check("officer: refused under their own name", s == 202 and until(lambda: not listed(), 30), f"{s} {r}")
-    s, r = post("", {"applicationId": capped, "customerRef": f"sd_check_capped_{run}", "path": "CAPPED_OTP_EKYC", "otpDeclaration": True, **common})
-    ok = s in (200, 202) and until(lambda: status(capped) in ("CAPPED", "AWAITING_REVIEW"), 90)
+    who = person("03", "9876500003")
+    s, r = post("", {"applicationId": capped, "customerRef": f"sd_check_capped_{run}", "path": "CAPPED_OTP_EKYC", "otpDeclaration": True, **common, **who})
+    ok = s in (200, 202) and prove(capped, "9876500003") and until(lambda: status(capped) not in ("STARTED", "AWAITING_NUMBER"), 90) and until(lambda: status(capped) in ("CAPPED", "AWAITING_REVIEW"), 90)
     if ok and status(capped) == "AWAITING_REVIEW":
         post(f"/{capped}/review", {"cleared": True, "note": "bank-check"})
         ok = until(lambda: status(capped) == "CAPPED", 90)
     check("limits: an OTP e-KYC account opens", ok, f"{s} {r} {state(capped)}")
     if not ok:
         return
+    k2 = f"http://127.0.0.1:{KYC}/registry/v1"
+
+    def filed():
+        _, e = call("POST", f"{k2}/searches", {"pan": who["pan"], "name": common["holderName"], "dateOfBirth": who["dateOfBirth"]})
+        return e.get("found") and call("POST", f"{k2}/downloads", {"reference": e["reference"], "consent": "bank-check"})[1].get("basis") == "OTP"
+    check("checks: the customer is filed in the registry with the OTP e-KYC flag", until(filed, 60))
+    again = f"chk-2-{run}"
+    post("", {"applicationId": again, "customerRef": f"sd_check_again_{run}", "path": "CAPPED_OTP_EKYC", "otpDeclaration": True, **common, **who})
+    prove(again, "9876500003")
+    check("checks: a second OTP e-KYC account is refused", until(lambda: status(again) == "REJECTED", 90), state(again))
     s, d = call("POST", f"{f}/savingsaccounts/{state(capped).get('accountId')}/transactions?command=deposit",
                 {**dated, "transactionDate": today, "transactionAmount": "100001", "paymentTypeId": payment_type, "note": "bank-check"}, auth)
     frozen = s == 200 and until(lambda: status(capped) == "FROZEN", 180)   # Fineract sends its events once a minute
@@ -183,6 +224,7 @@ def main():
     saga = kubectl("-n", "core-platform", "get", "svc", "saga-orchestrator", "-o", "name")
     if saga:
         procs.append(forward("core-platform", "svc/saga-orchestrator", SAGA, 8082))
+        procs.append(forward("rails", "svc/kyc-sim", KYC, 8080))
     try:
         if saga and kubectl("-n", "vc", "get", "deploy", "vc-mandate-svc", "-o", "name"):
             apply_checks(esvc)
@@ -291,7 +333,7 @@ if __name__ == "__main__":
     if any(not n.startswith("apply") for n in fails):
         # the Fineract setup job says what it granted the facade's role, or why Fineract refused
         for line in kubectl("-n", "rails", "logs", "job/fineract-service-users", "--tail=300").splitlines():
-            if "Customer bank" in line or "customer-bank" in line or "difme_payee" in line:
+            if "Customer bank" in line or "customer-bank" in line or "difme_payee" in line or "KYC account" in line or "difme_kyc" in line:
                 print(f"    setup job: {line[:400]}")
     if fails:
         print("  bank: FAILED: " + ", ".join(fails))

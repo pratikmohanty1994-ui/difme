@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: DIFME Public API
-  version: 3.1.0
+  version: 4.0.0
   description: |
     External REST surface behind Kong (PDF §5.10). Every mutating call requires an `Idempotency-Key`
     header that must be a UUIDv7 (PDF §9); replays within 24h return the original response.
@@ -602,6 +602,7 @@ paths:
                         startedAt: { type: string, format: date-time }
                         esigned: { type: boolean }
                         waitingFor: { type: string, enum: [vcip, review, address] }
+                        reason: { type: string, description: why it waits (empty for a fraud alert) }
         "403": { description: Not an officer }
     post:
       operationId: startKycApplication
@@ -614,8 +615,11 @@ paths:
           application/json:
             schema:
               type: object
-              required: [applicationId, customerRef, path, holderName, verifiedName]
+              required: [applicationId, customerRef, path, holderName, verifiedName, pan, dateOfBirth, mobile]
               properties:
+                pan: { type: string, pattern: "^[A-Z]{3}P[A-Z][0-9]{4}[A-Z]$", description: "a person's PAN, checked where it was issued (simulated); kept in the core only" }
+                dateOfBirth: { type: string, format: date, description: adults only }
+                mobile: { type: string, pattern: "^[6-9][0-9]{9}$", description: "ten digits; the phone proves it by a message from its SIM (simulated)" }
                 applicationId: { type: string, pattern: "^[A-Za-z0-9_-]{4,64}$" }
                 customerRef: { type: string, pattern: "^[A-Za-z0-9_-]{8,64}$", description: salted digest of the person; an Aadhaar-like value is refused }
                 path: { type: string, enum: [FULL_KYC_VCIP, CAPPED_OTP_EKYC, NON_F2F_EDD] }
@@ -652,7 +656,7 @@ paths:
   /v1/kyc/applications/{applicationId}/review:
     post:
       operationId: recordKycFraudReview
-      summary: A fraud analyst clears or refuses an opening the fraud screen alerted on
+      summary: "An officer clears or refuses an opening that waits for a decision: a fraud alert, another name at the PAN authority, or a KYC registry entry that differs"
       security: [{ oauth2: [kyc:write] }]
       parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/KycApplicationId" }]
       requestBody: { required: true, content: { application/json: { schema: { type: object, required: [cleared], properties: { cleared: { type: boolean }, note: { type: string, maxLength: 500 } } } } } }
@@ -704,8 +708,11 @@ paths:
                 form:
                   type: object
                   additionalProperties: false
-                  required: [holderName, productCode, path, taxResidentIndiaOnly, acceptTerms, acceptCharges, consentKyc]
+                  required: [holderName, productCode, path, taxResidentIndiaOnly, acceptTerms, acceptCharges, consentKyc, pan, dateOfBirth, mobile]
                   properties:
+                    pan: { type: string, pattern: "^[A-Z]{3}P[A-Z][0-9]{4}[A-Z]$", description: "a person's PAN, checked where it was issued (simulated); kept in the core only" }
+                    dateOfBirth: { type: string, format: date, description: adults only }
+                    mobile: { type: string, pattern: "^[6-9][0-9]{9}$", description: "ten digits; the phone proves it by a message from its SIM (simulated)" }
                     holderName: { type: string, maxLength: 80 }
                     productCode: { type: string }
                     path: { type: string, enum: [CAPPED_OTP_EKYC, FULL_KYC_VCIP] }
@@ -729,8 +736,19 @@ paths:
       security: [{ oauth2: [] }]
       parameters: [{ $ref: "#/components/parameters/KycApplicationId" }]
       responses:
-        "200": { description: The application, content: { application/json: { schema: { type: object, properties: { applicationId: { type: string }, status: { type: string }, path: { type: string }, reason: { type: string }, esigned: { type: boolean }, toSign: { type: boolean, description: "the documents wait for the applicant's signature" } } } } } }
+        "200": { description: The application, content: { application/json: { schema: { type: object, properties: { applicationId: { type: string }, status: { type: string }, path: { type: string }, reason: { type: string }, esigned: { type: boolean }, toSign: { type: boolean, description: "the documents wait for the applicant's signature" }, message: { $ref: "#/components/schemas/KycMessage" } } } } } }
         "404": { description: No such application of this applicant }
+  /v1/kyc/customer/applications/{applicationId}/message:
+    post:
+      operationId: sendCustomerKycMessage
+      summary: "ADR-035: the simulated phone network sends the applicant's message from the SIM of the number they gave; the application looks for it at once"
+      security: [{ oauth2: [] }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/KycApplicationId" }]
+      responses:
+        "202": { description: Sent, content: { application/json: { schema: { type: object, properties: { simulated: { type: boolean } } } } } }
+        "404": { description: No such application of this applicant }
+        "409": { description: This application waits for no message }
+        "503": { description: The phone network is not reachable }
   /v1/kyc/customer/applications/{applicationId}/documents:
     get:
       operationId: getCustomerKycDocuments
@@ -795,11 +813,18 @@ components:
       required: true
       schema: { type: integer, format: int64, maximum: 9007199254740991 }
   schemas:
+    KycMessage:
+      type: object
+      nullable: true
+      description: "while the application waits for it (AWAITING_NUMBER): the message the applicant's phone sends from the SIM of the number given"
+      properties:
+        to: { type: string }
+        text: { type: string }
     KycState:
       type: object
       properties:
         path: { type: string }
-        status: { type: string, enum: [STARTED, AWAITING_REVIEW, AWAITING_VCIP, CAPPED, AWAITING_FIRST_CREDIT, FROZEN, ACTIVE, REJECTED, CLOSING, CLOSED] }
+        status: { type: string, enum: [STARTED, AWAITING_NUMBER, AWAITING_REVIEW, AWAITING_VCIP, CAPPED, AWAITING_FIRST_CREDIT, FROZEN, ACTIVE, REJECTED, CLOSING, CLOSED] }
         accountId: { type: string }
         ckycr: { type: string }
         esigned: { type: boolean }
@@ -811,6 +836,7 @@ components:
         screening: { type: string, description: "the fraud screen's verdict (NO_ALERT, ALERT, INTERDICT, UNKNOWN), empty before it ran" }
         addressConfirmed: { type: boolean }
         reason: { type: string }
+        message: { $ref: "#/components/schemas/KycMessage" }
     ServiceRequest:
       type: object
       required: [requester, budgetMinor, currency, spec]

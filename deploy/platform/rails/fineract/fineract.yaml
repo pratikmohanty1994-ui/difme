@@ -187,6 +187,18 @@ spec:
                 READ_CLIENT CREATE_CLIENT ACTIVATE_CLIENT READ_SAVINGSACCOUNT CREATE_SAVINGSACCOUNT APPROVE_SAVINGSACCOUNT ACTIVATE_SAVINGSACCOUNT \
                 READ_SAVINGSPRODUCT CREATE_SAVINGSPRODUCT READ_OFFICE)
               grant "$kyc" "KYC account opening" BLOCK_SAVINGSACCOUNT UNBLOCK_SAVINGSACCOUNT CLOSE_SAVINGSACCOUNT
+              # an applicant's PAN, date of birth and mobile number stay in the core, one row per client (ADR-035); a refused
+              # applicant's row and pending client are deleted
+              if ! has_table difme_kyc_identity; then
+                out=$(curl -s -w ' HTTP %{http_code}' -X POST -H "Authorization: Bearer $TOKEN" -H 'Fineract-Platform-TenantId: default' \
+                  -H 'Content-Type: application/json' "$FINERACT/api/v1/datatables" -d '{"datatableName":"difme_kyc_identity","apptableName":"m_client",
+              "entitySubType":"Person","multiRow":false,"columns":[
+              {"name":"pan","type":"String","length":10,"mandatory":true},{"name":"date_of_birth","type":"String","length":10,"mandatory":true},
+              {"name":"mobile","type":"String","length":10,"mandatory":true}]}')
+                case "$out" in *"HTTP 200") echo "datatable difme_kyc_identity created";; *) echo "datatable difme_kyc_identity refused: ${out:0:400}";; esac
+              fi
+              grant "$kyc" "KYC account opening" READ_difme_kyc_identity CREATE_difme_kyc_identity DELETE_difme_kyc_identity
+              grant "$kyc" "KYC account opening" DELETE_CLIENT
               user account-opening "$kyc"
               # customer-bank (rails-worker /bank/v1, the bank app's accounts facade; Fineract 1.16.1 has no self-service
               # API): reads the signed-in customer's client, savings and loans, keeps their payees in a multi-row client

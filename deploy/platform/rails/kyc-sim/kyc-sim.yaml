@@ -1,0 +1,43 @@
+# The outside parties an account opening asks, simulated (ADR-035, services/scheme-sim cmd/kyc-sim): the authority that
+# issues PANs, the phone network, and the central KYC registry. Every answer says "simulated": true and the messages are
+# DIFME's own, no authority's. SIM changes and filed entries live in this process and end with it. Only the KYC workflow
+# (saga-orchestrator) may ask.
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: kyc-sim }
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: kyc-sim, labels: { app: kyc-sim } }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: kyc-sim } }
+  template:
+    metadata: { labels: { app: kyc-sim, difme/team: rails, business.metric: kyc-outside-checks } }
+    spec:
+      serviceAccountName: kyc-sim
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: kyc-sim
+          image: ghcr.io/pratikmohanty1994-ui/difme-scheme-sim:0.1.0
+          command: [/usr/local/bin/kyc-sim]
+          ports: [{ name: http, containerPort: 8080 }]
+          readinessProbe: { httpGet: { path: /healthz, port: 8080 }, periodSeconds: 10 }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
+          resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { memory: 64Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: kyc-sim }
+spec: { selector: { app: kyc-sim }, ports: [{ name: http, port: 8080 }] }
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: kyc-sim-pods }
+spec:
+  selector: { matchLabels: { app: kyc-sim } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/core-platform/sa/saga-orchestrator"] } }]
+      to: [{ operation: { ports: ["8080"] } }]

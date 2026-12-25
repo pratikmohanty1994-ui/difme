@@ -37,7 +37,7 @@ class KycResourceTest {
     }
 
     static KycOnboardingWorkflow.State state(String status, boolean esigned, boolean vcipDone, boolean address) {
-        return new KycOnboardingWorkflow.State("", status, "", "", esigned, vcipDone, 0, 0, "", 0, "", "", address);
+        return new KycOnboardingWorkflow.State("", status, "", "", esigned, vcipDone, 0, 0, "", 0, "", "", address, null);
     }
 
     @Test

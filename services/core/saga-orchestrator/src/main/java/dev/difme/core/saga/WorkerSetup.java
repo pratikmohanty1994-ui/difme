@@ -21,6 +21,20 @@ public class WorkerSetup {
     private dev.difme.core.saga.lending.LoanEventsConsumer loanEvents;
     private volatile WorkflowClient client;
     private volatile LoanActivitiesImpl accounts;
+    /** The PAN authority, the phone network and the KYC registry (ADR-035): the simulator, until a bank puts its own here. */
+    private final dev.difme.core.saga.kyc.OutsideChecks outside = new dev.difme.core.saga.kyc.OutsideChecks.Simulated(
+            System.getenv().getOrDefault("KYC_SIM_URL", "http://kyc-sim.rails.svc:8080"));
+
+    public dev.difme.core.saga.kyc.OutsideChecks outside() { return outside; }
+
+    /** The applicants' files in the core, with the account-opening sign-in. */
+    public dev.difme.core.saga.kyc.IdentityFile identities() {
+        return new dev.difme.core.saga.kyc.IdentityFile((method, path, body) -> {
+            LoanActivitiesImpl core = accounts;
+            if (core == null) throw new java.io.IOException("not connected");
+            return core.call(method, path, body);
+        });
+    }
 
     /** The Temporal client (null until started): the lending resource queries and signals through it. */
     public WorkflowClient client() { return client; }
@@ -89,7 +103,7 @@ public class WorkerSetup {
                 loans::call, env.getOrDefault("LOAN_CURRENCY", "INR")));   // also the co-lending pay-out (Settlement) and Refresh
         // KYC routes (ADR-035): account opening with V-CIP / OTP e-KYC caps / non-face-to-face EDD
         factory.newWorker(dev.difme.core.common.process.KycOnboardingWorkflow.TASK_QUEUE)
-                .registerWorkflowImplementationTypes(dev.difme.core.saga.kyc.KycOnboardingWorkflowImpl.class);
+                .registerWorkflowImplementationTypes(dev.difme.core.saga.kyc.KycOnboardingWorkflowImpl.class, dev.difme.core.saga.kyc.KycRegistryWorkflow.Impl.class);
         // ADR-037 Tier 4 (schema and saga only): the saga runs; its activities fail visibly until they are wired
         factory.newWorker(dev.difme.core.common.process.PhysicalVerificationWorkflow.TASK_QUEUE)
                 .registerWorkflowImplementationTypes(dev.difme.core.saga.verification.PhysicalVerificationWorkflowImpl.class);
@@ -104,6 +118,7 @@ public class WorkerSetup {
         factory.newWorker(dev.difme.core.common.process.KycActivities.TASK_QUEUE).registerActivitiesImplementations(
                 new dev.difme.core.saga.kyc.KycActivitiesImpl(accounts::call, env.getOrDefault("VC_MANDATE_URL", "http://vc-mandate-svc.vc.svc:8095"),
                         env.getOrDefault("KYC_SAVINGS_PRODUCT", "DIFME Savings (KYC)"), stepUps)
+                        .asking(outside)
                         // the opening is screened on Tazama like a loan application (a zero-value pain.001 from the applicant)
                         .screenedBy(app -> loans.screen(new dev.difme.core.common.process.LoanApplication(null, "kyc-" + app.applicationId(),
                                 app.customerRef(), 0, 0, 0, "account-opening")))
@@ -119,6 +134,13 @@ public class WorkerSetup {
             loanEvents = new dev.difme.core.saga.lending.LoanEventsConsumer(kafka, env.getOrDefault("LOAN_EVENTS_TOPIC", "fineract.loan-events.v1"), this::client,
                     account -> deposited(accounts, client, account));
             Thread.ofPlatform().daemon().name("loan-events").start(loanEvents);
+        }
+        try { // the registry's updates, daily; one schedule per namespace
+            WorkflowClient.start(client.newWorkflowStub(dev.difme.core.saga.kyc.KycRegistryWorkflow.class, io.temporal.client.WorkflowOptions.newBuilder()
+                    .setTaskQueue(dev.difme.core.common.process.KycOnboardingWorkflow.TASK_QUEUE).setWorkflowId(dev.difme.core.saga.kyc.KycRegistryWorkflow.ID)
+                    .setCronSchedule(env.getOrDefault("KYC_REGISTRY_CRON", dev.difme.core.saga.kyc.KycRegistryWorkflow.CRON)).build())::run);
+        } catch (io.temporal.client.WorkflowExecutionAlreadyStarted e) {
+            // already scheduled
         }
         if (Boolean.parseBoolean(env.getOrDefault("LENDING_PORTFOLIO_RUN", "true"))) {
             try { // one run per namespace: an existing one is left alone

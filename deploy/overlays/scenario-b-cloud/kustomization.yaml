@@ -76,6 +76,7 @@ resources:
 - ../../../deploy/argocd/apps/card-security.yaml
 - ../../../deploy/argocd/apps/fineract.yaml
 - ../../../deploy/argocd/apps/hyperswitch.yaml
+- ../../../deploy/argocd/apps/kyc-sim.yaml
 - ../../../deploy/argocd/apps/ph-ee.yaml
 - ../../../deploy/argocd/apps/mojaloop-switch.yaml
 - ../../../deploy/argocd/apps/exchange-rails.yaml

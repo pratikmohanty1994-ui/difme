@@ -2348,6 +2348,7 @@ figures were right; five rules around them were not kept, and are now:
 - *Not modelled:* term loans on such accounts (25(5)); the limits across several accounts of one person, since each
   application opens one account; the flag for OTP accounts in a real CKYCR upload (25(8)); PAN verification at the issuing
   authority and the lock to the mobile number used at opening (44(2) and (4)). A bank going live needs all of them.
+  *(All but the term loans are built against simulators since 2026-12-25; see "The outside checks" below.)*
 
 **Officers, the customer's signature, and the limits (built 2026-12-24).** Reading the code against this ADR found four
 claims that were not true: the officer had no screen and nothing listed who was waiting; the officer's name was whatever
@@ -2442,6 +2443,31 @@ bounds allow and that the bank actually offers.
   - the bank app's Apply screen (`ApplyView.vue`, "Open an account" on Home).
 - *Open.* The wallet's own OpenID4VP consent screen in the bank app is A6 (ADR-039). Until then the bank app answers
   from the simulation.
+
+**The outside checks, simulated (built 2026-12-25).** Account opening now asks the three outside parties a live bank asks:
+the authority that issues PANs, the phone network, and the central KYC registry. DIFME has only a simulator of them
+(`kyc-sim`, `services/scheme-sim/internal/kycsim`): every answer says `simulated: true`, and its messages are DIFME's own,
+not any authority's API. A bank puts its connections behind the port `OutsideChecks`. This replaces the made-up CKYCR
+answer of 2026-12-11.
+- *Order.* Name match, mobile number, PAN, registry, fraud screen, then the route. The gates are behind the Temporal
+  version `kyc-outside-checks`, so openings that already run finish as they began.
+- *Mobile number (44(4)).* The applicant's phone sends a message the bank chose, and the network says which SIM sent it. A
+  message from another number proves nothing; no message in a day, or a SIM changed in the last three days (DIFME's
+  figure), refuses the opening. The SIM is compared again when the account becomes usable. If it changed, the signature,
+  the video call and the address confirmation are asked for again. There is no way to change the number of an account.
+- *PAN (44(2)).* Unknown, inactive, or issued with another date of birth: refused. Another name: an officer decides.
+- *Registry.* Searched and read with the consent the form takes. An entry that differs in name or date of birth goes to an
+  officer. One that shows an OTP e-KYC account refuses a second one, which keeps the limits per person and not per account
+  (25(8)). After opening, the customer is filed, flagged as OTP e-KYC until fully verified. Once a day
+  (`kyc-registry-updates`) the entries another institution changed are read; a difference is reported on `kyc.stepup.v1`.
+- *No answer is never a yes.* A party that is down is asked again for a week, then the opening is refused with that reason.
+- *Where the details live.* PAN, date of birth and number go into the core (Fineract datatable `difme_kyc_identity` on the
+  pending client) and nowhere else: the workflow, its events and the logs carry the application id. A refused applicant's
+  row and client are deleted.
+- *Contract.* `pan`, `dateOfBirth` and `mobile` are required to start an application, so the API is version 4.0.0.
+- *Checks.* `KycOnboardingWorkflowTest`, `OutsideChecksTest`, the simulator's tests, and `ci/bank-check.py` on the cluster.
+- *Still not modelled:* the ceiling on term loans to OTP e-KYC customers (25(5)). The rule names and paragraph numbers are
+  those read on 2026-12-24; the real interfaces of the three parties were not available to check against.
 
 ## ADR-036 — TaskSpec market and an independent verification clearinghouse (owner 2026-12-06)
 **Context.** The exchange (ADR-018/020/032) already matches, holds escrow, takes collateral, slashes and learns

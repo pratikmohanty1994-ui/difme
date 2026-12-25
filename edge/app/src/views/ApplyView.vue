@@ -73,6 +73,17 @@ const refresh = () => run(async () => {
   status.value = await props.apply.status(id);
 });
 
+const prove = () => run(async () => {
+  const id = status.value!.applicationId;
+  await props.apply.sendMessage(id);
+  // the bank looks for the message, then checks the PAN and the KYC registry: a few seconds
+  for (let i = 0; i < 5; i++) {
+    status.value = await props.apply.status(id);
+    if (!["AWAITING_NUMBER", "STARTED"].includes(status.value.status)) return;
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+});
+
 const documents = ref<Documents | null>(null);
 /** The transaction of a signature the eSign provider has not finished. */
 const pending = ref("");
@@ -108,7 +119,9 @@ const sign = () => run(async () => {
       <div class="card" data-test="application">
         <div class="muted">Application {{ status.applicationId }}{{ status.simulated ? " (simulated)" : "" }}</div>
         <div class="big">{{ status.status }}</div>
-        <p v-if="status.status === 'AWAITING_VCIP'">A bank officer will call you for video KYC.</p>
+        <p v-if="status.message" data-test="message">Prove your mobile number: this phone sends “{{ status.message.text }}” to {{ status.message.to }} from the SIM of the number you gave. In this demo the phone network is simulated and no message leaves your phone.</p>
+        <p v-else-if="status.status === 'AWAITING_REVIEW'">A bank officer is looking at your application.</p>
+        <p v-else-if="status.status === 'AWAITING_VCIP'">A bank officer will call you for video KYC.</p>
         <p v-else-if="status.status === 'CAPPED'">Your account is open with limits until you complete video KYC within a year. Sign the account documents to ask for the call.</p>
         <p v-if="status.reason" class="error">{{ status.reason }}</p>
         <p v-if="pending" data-test="signing">Your signature is on its way. Refresh in a moment.</p>
@@ -120,6 +133,7 @@ const sign = () => run(async () => {
         <button type="button" :disabled="busy" @click="documents = null">Not now</button>
       </div>
       <button v-else-if="status.toSign && !pending" type="button" class="primary" data-test="read-documents" :disabled="busy" @click="read">Read and sign the account documents</button>
+      <button v-if="status.message" type="button" class="primary" data-test="send-message" :disabled="busy" @click="prove">Send the message (simulated)</button>
       <button type="button" :disabled="busy" @click="refresh">Refresh</button>
     </template>
     <p v-if="error" class="error" role="alert">{{ error }}</p>
