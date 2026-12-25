@@ -453,7 +453,7 @@ impl Http for GatewayHttp {
 
 fn issuer_http(gw: &Gateway) -> Result<GatewayHttp, String> {
     let (_, client) = gw.0.as_ref().ok_or("no gateway configured (DIFME_GATEWAY)")?;
-    let issuer = std::env::var("DIFME_VC_ISSUER").unwrap_or_else(|_| "https://vc.difme.local".into());
+    let issuer = setting("DIFME_VC_ISSUER", option_env!("DIFME_VC_ISSUER"), "https://vc.difme.local");
     issuer_on(&issuer, client.clone())
 }
 

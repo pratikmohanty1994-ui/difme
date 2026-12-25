@@ -1,15 +1,15 @@
 # The OfferMate demo APK on an Android emulator (its x86_64 image runs arm64 apps): starts, signs in, opens a store inside
 # the app, Back, a link shared from another app (ci/offermate-apk-walk.py). The screenshots are kept with the run.
-# The bank's demo app is walked the same way (ci/bank-apk-walk.py), and its sync while closed is run.
+# The bank's demo app is walked the same way (ci/bank-apk-walk.py), and its sync while closed is run; so is the wallet's demo (ci/wallet-apk-walk.py).
 # offermate-apk.yml and bank-apk.yml call it for the APK they built; by hand it takes the run whose APK to walk, so nothing is built again.
 name: offermate-apk-walk
 on:
   workflow_call:
     inputs:
-      app: { description: "offermate or bank", default: offermate, type: string }
+      app: { description: "offermate, bank or wallet", default: offermate, type: string }
   workflow_dispatch:
     inputs:
-      app:    { description: "offermate or bank", default: offermate, type: choice, options: [offermate, bank] }
+      app:    { description: "offermate, bank or wallet", default: offermate, type: choice, options: [offermate, bank, wallet] }
       run_id: { description: "Run of offermate-apk or bank-apk whose APK to walk", required: true, type: string }
 permissions: { contents: read, actions: read }
 jobs:

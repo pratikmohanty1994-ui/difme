@@ -11,6 +11,7 @@ import { gatewayPermissions } from "./permissions";
 import { gatewayConsents } from "./consents";
 import { gatewayPhones } from "./phones";
 import { gatewayCards } from "./cards";
+import { insets } from "./shell";
 
 // VITE_DIFME_BANK=gateway: inside the app, talk to the real bank through the shell after the customer signs in.
 // Otherwise (default, browser, tests) the simulation answers and says so.
@@ -24,13 +25,5 @@ const props = live
     }
   : {};
 
-// Android's shell (android/bank/MainActivity.kt) says how much of the page the status and navigation bars cover.
-const shell = window as unknown as { DifmeShell?: { insets(): string }; difmeInsets?: (top: number, bottom: number) => void };
-shell.difmeInsets = (top, bottom) => {
-  document.documentElement.style.setProperty("--safe-top", `${top}px`);
-  document.documentElement.style.setProperty("--safe-bottom", `${bottom}px`);
-};
-const [top, bottom] = (shell.DifmeShell?.insets() ?? "").split(",").map(Number);
-if (top !== undefined && bottom !== undefined) shell.difmeInsets(top, bottom);
-
+insets();
 createApp(App, props).mount("#app");

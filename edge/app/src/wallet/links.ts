@@ -30,9 +30,17 @@ export function queryLinks(search = typeof location === "undefined" ? "" : locat
 
 export const links: LinkSource = isTauri() ? tauri : queryLinks();
 
-/** A QR code's text from an image, where the web view can read barcodes (BarcodeDetector); null otherwise. */
+/** The demo app's examples: what a bank, a fund house or a shop would send by link or QR code. */
+export const DEMO = {
+  code: "123456",
+  tries: [
+    { title: "A broker asks for your bank account", text: "You see what is asked, and only that is shared", link: "openid4vp://?client_id=demo&vct=BankAccountVC" },
+    { title: "Your fund house sends a folio credential", text: "Added with the code it texted you", link: "openid-credential-offer://?credential_offer_uri=https%3A%2F%2Fvc.difme.local%2Foid4vci%2Foffers%2Ffolio-1" },
+  ],
+};
+
+/** This wallet's link in a QR code on an image; null when there is none. */
 export interface QrReader {
-  available(): boolean;
   read(image: Blob): Promise<string | null>;
 }
 
@@ -40,10 +48,28 @@ interface Detector { detect(source: ImageBitmapSource): Promise<{ rawValue: stri
 type DetectorCtor = new (o: { formats: string[] }) => Detector;
 
 export const qr: QrReader = {
-  available: () => typeof globalThis !== "undefined" && "BarcodeDetector" in globalThis && typeof createImageBitmap === "function",
   read: async (image) => {
-    const Ctor = (globalThis as unknown as { BarcodeDetector: DetectorCtor }).BarcodeDetector;
-    const codes = await new Ctor({ formats: ["qr_code"] }).detect(await createImageBitmap(image));
-    return codes.map((c) => c.rawValue).find((v) => LINK.test(v)) ?? null;
+    const photo = await createImageBitmap(image);
+    // the web view's own reader where there is one; Android's web view has none
+    const Ctor = (globalThis as unknown as { BarcodeDetector?: DetectorCtor }).BarcodeDetector;
+    if (Ctor) {
+      const codes = await new Ctor({ formats: ["qr_code"] }).detect(photo).catch(() => []);
+      const link = codes.map((c) => c.rawValue).find((v) => LINK.test(v));
+      if (link) return link;
+    }
+    const { default: jsQR } = await import("jsqr");
+    // a camera's full photo is slow to search and noisy: smaller first
+    for (const side of [800, 1600]) {
+      const scale = Math.min(1, side / Math.max(photo.width, photo.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(photo.width * scale));
+      canvas.height = Math.max(1, Math.round(photo.height * scale));
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      if (!ctx) return null;
+      ctx.drawImage(photo, 0, 0, canvas.width, canvas.height);
+      const code = jsQR(ctx.getImageData(0, 0, canvas.width, canvas.height).data, canvas.width, canvas.height);
+      if (code && LINK.test(code.data)) return code.data;
+    }
+    return null;
   },
 };

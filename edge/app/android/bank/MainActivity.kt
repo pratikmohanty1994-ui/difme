@@ -1,4 +1,5 @@
-// The bank app's Android shell (ADR-016), put into the generated Tauri project by scripts/bank-android.mjs. It gives the
+// The bank app's Android shell (ADR-016), put into the generated Tauri project by scripts/bank-android.mjs, and without the
+// sync the standalone wallet's (ADR-039, scripts/wallet-android.mjs). It gives the
 // page Back and the size of the system bars and keyboard, keeps other apps from seeing the screen, and plans the sync that
 // runs while the app is closed.
 package __PACKAGE__
@@ -39,7 +40,7 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
-    // no screenshots, recordings or previews of somebody's bank account; the demo has nobody's
+    // no screenshots, recordings or previews of somebody's account or credentials; the demo has nobody's
     if (__SECURE__) window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
     ViewCompat.setOnApplyWindowInsetsListener(findViewById(android.R.id.content)) { view, all ->
       val bars = all.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())

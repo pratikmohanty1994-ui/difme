@@ -3,8 +3,8 @@ import { onMounted, ref, watch } from "vue";
 import { claimLabel, claimValue, credentials as defaultApi, kindLabel, type Credential, type CredentialApi, type Offer, type PresentationRequest } from "../credentials";
 import PresentationConsent from "../components/PresentationConsent.vue";
 
-/** link: an offer link handed in from outside (the standalone wallet's deep link or QR code): resolved at once. */
-const props = defineProps<{ api?: CredentialApi; link?: string }>();
+/** link: an offer link handed in from outside: resolved at once. code: the demo's transaction code, filled in. */
+const props = defineProps<{ api?: CredentialApi; link?: string; code?: string }>();
 const api = props.api ?? defaultApi;
 
 const held = ref<Credential[]>([]);
@@ -40,7 +40,10 @@ async function run(fn: () => Promise<string>) {
 
 const resolve = () => run(async () => {
   if (link.value.trim().startsWith("openid4vp://")) asked.value = await api.openRequest(link.value.trim());
-  else offer.value = await api.offer(link.value);
+  else {
+    offer.value = await api.offer(link.value);
+    code.value = props.code ?? "";
+  }
   return "";
 });
 
@@ -79,14 +82,26 @@ const date = (s: number) => new Date(s * 1000).toISOString().slice(0, 10);
 const open = () => held.value.find((c) => c.id === openId.value) ?? null;
 
 onMounted(refresh);
-watch(() => props.link, (l) => {
-  if (!l) return;
+/** A link from a deep link, a QR code or the bank's own flow. */
+function take(l: string) {
   // a request on the screen is never swapped for another under the holder's finger
   if (asked.value) { error.value = "Answer this request first, then open the new link again."; return; }
   link.value = l;
   openId.value = null;
-  resolve();
-}, { immediate: true });
+  offer.value = null;
+  void resolve();
+}
+watch(() => props.link, (l) => { if (l) take(l); }, { immediate: true });
+
+/** Back on the phone: out of an open credential or an offer. A request is answered with its own buttons. */
+function back(): boolean {
+  if (asked.value) return true;
+  if (!openId.value && !offer.value) return false;
+  openId.value = offer.value = null;
+  confirmDelete.value = false;
+  return true;
+}
+defineExpose({ take, back });
 </script>
 
 <template>
@@ -116,7 +131,7 @@ watch(() => props.link, (l) => {
     <template v-else>
       <div class="topbar"><h1>Credentials</h1></div>
       <p v-if="!held.length" class="muted" data-test="empty">No credentials yet. When the bank opens an account or you sign a mandate, it sends you a link to add the credential here.</p>
-      <button v-for="c in held" :key="c.id" class="card tap" type="button" :data-test="`cred-${c.kind}`" @click="openId = c.id">
+      <button v-for="c in held" :key="c.id" class="card tap" type="button" :data-test="`cred-${c.kind}`" @click="openId = c.id; message = error = ''">
         <div class="row"><strong>{{ kindLabel(c.kind) }}</strong><span v-if="c.simulated" class="badge">simulated</span></div>
         <div class="muted">{{ c.claims.length }} details · issued {{ date(c.issuedAt) }}</div>
       </button>
@@ -127,8 +142,12 @@ watch(() => props.link, (l) => {
       <PresentationConsent v-if="asked" :request="asked" :busy="busy" @approve="share(true)" @decline="share(false)" />
       <form v-else-if="!offer" aria-label="add a credential" @submit.prevent="resolve">
         <h2>Add a credential or answer a request</h2>
-        <label>Link from your bank <input v-model="link" name="link" placeholder="openid-credential-offer://… or openid4vp://…" autocomplete="off" required /></label>
-        <button type="submit" :disabled="busy">Continue</button>
+        <slot />
+        <details class="paste">
+          <summary>Paste a link instead</summary>
+          <label>Paste a link <input v-model="link" name="link" placeholder="openid-credential-offer://… or openid4vp://…" autocomplete="off" required /></label>
+          <button type="submit" :disabled="busy">Continue</button>
+        </details>
       </form>
       <form v-else class="trusted" aria-label="accept the credential" data-test="offer" @submit.prevent="accept">
         <p><strong>{{ offer.names.join(", ") }}</strong></p>

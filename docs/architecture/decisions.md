@@ -3107,7 +3107,11 @@ owner: the wallet is embedded in the mobile app but also ships as a standalone A
   - Invest: mutual fund orders, folios and SIPs. Their credential offers are handed to the wallet screen with the
     link filled in.
   - A KYC card read from the `BankAccountVC`.
-- *Open.* ~~OpenID4VP requests~~ (screens built 2026-12-11, below); the Android builds; and routing the delegation
+- *The standalone wallet on Android (2026-12-25).* `bank-apk.yml` (`app: wallet`) builds it with the bank app's activity,
+  without the sync (`scripts/wallet-android.mjs`); its addresses come from the build. QR codes are read in the page from a
+  photo (jsQR), because Android's web view has no reader. The demo build holds a simulated bank account and says so; an
+  emulator walk (`ci/wallet-apk-walk.py`) answers a request and takes an offer, both also as links from another app.
+- *Open.* ~~OpenID4VP requests~~ (screens built 2026-12-11, below); ~~the Android builds~~ (above); and routing the delegation
   flows (Ask, Mandates) for customers through the gateway (Ask's exchange route and its limit: built, ADR-038). In
   gateway mode the Mandates screen and the in-house route still answer from the simulation:
   the platform registers and revokes open mandates (`/v1/mandates/open`, `/revoke`, signed in the core), but a

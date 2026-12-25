@@ -82,7 +82,7 @@ export function kindLabel(kind: string): string {
 const LABELS: Record<string, string> = {
   account_ref: "Account", ifsc: "IFSC", kyc_path: "KYC route", kyc_status: "KYC status", amc: "Fund house", rta: "Registrar",
   ResidentName: "Name", DateOfBirth: "Date of birth", Gender: "Gender", Address: "Address", MaskedUID: "Masked UID", AgeAbove18: "Over 18",
-  sip_ref: "SIP", folio_ref: "Folio", scheme_code: "Scheme", amount_minor: "Amount (paise)", debit_day: "Debit day",
+  sip_ref: "SIP", folio_ref: "Folio", scheme_code: "Scheme", amount_minor: "Amount", kyc_upgrade_due: "Full KYC due by", debit_day: "Debit day",
 };
 
 /** KYC routes as people read them (ADR-035). */
@@ -100,12 +100,14 @@ export function claimLabel(name: string): string {
 export function claimValue(v: unknown, name = ""): string {
   if (v === null || v === undefined) return "";
   if (name === "kyc_path" && typeof v === "string" && KYC[v]) return KYC[v];
-  if (typeof v === "string" || typeof v === "number" || typeof v === "boolean") return String(v);
+  if (name.endsWith("_minor") && /^\d+$/.test(String(v))) return (Number(v) / 100).toLocaleString("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: Number(v) % 100 ? 2 : 0 });
+  if (typeof v === "boolean") return v ? "Yes" : "No";
+  if (typeof v === "string" || typeof v === "number") return String(v);
   return JSON.stringify(v);
 }
 
 /** Browser simulation: offers resolve to a fixed issuer, the code is 123456, a link containing "deferred" waits for one poll. */
-export function simulatedCredentials(now = () => Date.now()): CredentialApi {
+export function simulatedCredentials(now = () => Date.now(), kept?: Storage): CredentialApi {
   const held: Credential[] = [];
   let pending: { id: string; kind: string } | null = null;
   let waiting = 0;
@@ -119,6 +121,20 @@ export function simulatedCredentials(now = () => Date.now()): CredentialApi {
       : [{ name: "folio_ref", value: "SIM-FOLIO-1" }, { name: "amc", value: "amc-sim" }],
     issuedAt: Math.floor(now() / 1000), expiresAt: Math.floor(now() / 1000) + 365 * 86400, status: { uri: "https://vc.difme.local/status/2", idx: n }, simulated: true,
   });
+  // the demo app: what it holds is still there the next time, and it starts with a bank account
+  const KEPT = "demo-credentials";
+  const keep = () => kept?.setItem(KEPT, JSON.stringify({ held, pending, n }));
+  if (kept) {
+    try {
+      const was = JSON.parse(kept.getItem(KEPT) ?? "") as { held: Credential[]; pending: typeof pending; n: number };
+      held.push(...was.held);
+      ({ pending, n } = was);
+    } catch {
+      held.length = n = 0;
+      held.push(make("BankAccountVC"));
+      keep();
+    }
+  }
   return {
     list: async () => ({ credentials: structuredClone(held), pending: pending ? 1 : 0 }),
     openRequest: async (link) => {
@@ -156,10 +172,12 @@ export function simulatedCredentials(now = () => Date.now()): CredentialApi {
       if (o.deferred) {
         pending = { id: `tx-${++n}`, kind: o.kind };
         waiting = 1;
+        keep();
         return [{ result: "Deferred", transactionId: pending.id, configurationId: o.kind }];
       }
       const c = make(o.kind);
       held.push(c);
+      keep();
       return [{ result: "Issued", credential: structuredClone(c) }];
     },
     poll: async () => {
@@ -168,11 +186,13 @@ export function simulatedCredentials(now = () => Date.now()): CredentialApi {
       const c = make(pending.kind);
       pending = null;
       held.push(c);
+      keep();
       return [{ result: "Issued", credential: structuredClone(c) }];
     },
     remove: async (id) => {
       const i = held.findIndex((c) => c.id === id);
       if (i >= 0) held.splice(i, 1);
+      keep();
       return i >= 0;
     },
   };

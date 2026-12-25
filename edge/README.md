@@ -11,36 +11,31 @@ spending rights and syncs with the QUIC hub (services/hub) when connected.
 | `app/` | Vue 3 UI: balance and offline rights, pay offline, sync, the phones that may pay from the account (list, remove, a notice of each new one), device attestation (`src/api.ts` calls the core; outside Tauri a stand-in with the same rules answers), and buttons that open the embedded ShopBot and Buying Partner apps (ADR-020; `scripts/embed-pwas.sh` builds them from `pwa/discountai` into `dist/shopbot`, `dist/investor`) | `npm test` (vitest), `npm run typecheck` |
 | `app/src-tauri/` | Tauri 2 shell: the core behind the wallet commands (`wallet_status`, `link_phone`, `pay_offline`, `give_back`, `sync`, `attestation`), the credential commands (`credentials_list`, `credential_offer`, `credential_accept`, `credentials_poll`, `credential_delete`, `holder_identity`), OpenID4VP (`presentation_open`, then `presentation_answer` or `presentation_decline` after the consent screen), the human's confirmations (`surface_confirm`, `mandate_sign`) `bank_sign_in` / `bank_logout` (the customer's sign-in at `DIFME_IDP`, default `https://id.difme.local/realms/difme`, public client `difme-bank-app`: authorization code with PKCE S256 in the system browser and a loopback redirect, RFC 8252; the shell keeps the access token and never returns it to the page) and `bank_call` (an allow-list of bank API paths through `DIFME_GATEWAY`, sent with the customer's token when signed in; the wallet core's issuer and verifier calls go to the issuer's own origin `DIFME_VC_ISSUER`, default `https://vc.difme.local`, under the same allow-list), state in the app's data directory, strict IPC-only CSP. `open_app` opens a role app in its own window; those windows are granted only `exchange_call` (`capabilities/role-apps.json`), which forwards `/v1/exchange/` requests to the gateway in `DIFME_GATEWAY` (https, or http to loopback) | `cargo test -p difme-edge-app` |
 
-| `app/wallet.html`, `app/src/wallet/` | The standalone holder wallet (ADR-039): the bank app's wallet code (core holder key, sealed credential store, OpenID4VCI) with only the credential screens; as its own app (identifier `dev.difme.wallet`) it keeps its own key and store. Offers arrive as an `openid-credential-offer://` deep link (Tauri's deep-link plugin; the shell keeps the launch link for `wallet_launch_link` and sends later ones to the `wallet` window as `credential-offer-link`; any other scheme is dropped), as a QR code (read with the web view's `BarcodeDetector` where it has one; otherwise the page says so and takes a pasted link), or pasted. Its window gets only the credential commands (`capabilities/wallet.json`): no bank calls, payments, mandate signatures or role apps. Outside the app, `wallet.html?offer=<link>` stands in for the deep link | `npm test` (`src/wallet/WalletApp.test.ts`); `cargo test -p difme-edge-app` (only offer links come in) |
+| `app/wallet.html`, `app/src/wallet/` | The standalone holder wallet (ADR-039): the bank app's wallet code (core holder key, sealed credential store, OpenID4VCI) with only the credential screens; as its own app (identifier `dev.difme.wallet`) it keeps its own key and store. Offers arrive as an `openid-credential-offer://` deep link (Tauri's deep-link plugin; the shell keeps the launch link for `wallet_launch_link` and sends later ones to the `wallet` window as `credential-offer-link`; any other scheme is dropped), as a photo of a QR code (read by the web view where it can, otherwise by jsQR in the page), or pasted. Its window gets only the credential commands (`capabilities/wallet.json`): no bank calls, payments, mandate signatures or role apps. Outside the app, `wallet.html?offer=<link>` stands in for the deep link | `npm test` (`src/wallet/WalletApp.test.ts`); `cargo test -p difme-edge-app` (only offer links come in) |
 
 Run on desktop: `cd app && npm ci && npx tauri dev` (needs WebKitGTK 4.1 on Linux). The standalone wallet:
 `npm run tauri:wallet` (dev) or `npm run build:wallet` (`src-tauri/tauri.wallet.conf.json`: product "DIFME Wallet",
 identifier `dev.difme.wallet`, the `wallet` window on `wallet.html`, the `openid-credential-offer` scheme). On Linux the
 scheme is registered by the installed bundle (deb/AppImage .desktop entry); `tauri dev` also tries to register it.
 
-## Android (not built here: no Android SDK/NDK in this environment)
+## Android
+
+The workflows build and sign test APKs and walk them on an emulator: `bank-apk` (the bank's app, and the standalone wallet
+with `app: wallet`) and `offermate-apk`. On your own machine:
 
 1. Install Android Studio's SDK and NDK; set `ANDROID_HOME` and `NDK_HOME`.
-2. `cd app && npx tauri android init`, which generates `src-tauri/gen/android` (not committed).
-3. Then run `npx tauri android dev` (emulator) or `npx tauri android build`.
+2. `cd app && npx tauri android init --config src-tauri/tauri.bank.conf.json` (or `tauri.wallet.conf.json`), which generates
+   `src-tauri/gen/android` (not committed), then `npm run android:bank` (or `android:wallet`): our activity, icon and manifest.
+3. `npx tauri android build --apk --config src-tauri/tauri.bank.conf.json` (or the wallet's).
 
-Still to add for the phone: the Kotlin side of NFC and background sync.
-- A `HostApduService` that hands each APDU to the core's `hce_apdu` (the Rust responder exists, `core/src/hce.rs`).
-- A WorkManager job that calls `sync` when the device is online.
-- The score of an offline payment (`core/src/ml.rs`) comes from a model learned on simulated payments
-  (`ml/edge/train.py`), and its name says so. It only informs the bank until there is one from real payments.
-
-Standalone wallet on Android (ADR-039; not built here):
-- Initialise with the wallet config: `npx tauri android init --config src-tauri/tauri.wallet.conf.json`, so the package
-  is `dev.difme.wallet` and the window loads `wallet.html`.
-- Offer and request links: the desktop scheme list does not reach Android. Add an intent filter for the custom scheme to the
-  generated `MainActivity` in `AndroidManifest.xml` (`<action android:name="android.intent.action.VIEW"/>`, categories
-  `DEFAULT` and `BROWSABLE`, `<data android:scheme="openid-credential-offer"/>` and a second filter for `openid4vp`). The deep-link plugin then delivers the
-  link to `on_open_url`, as on desktop. Do not add an `autoVerify` App Link: the scheme is not an https domain.
-- QR codes: Android's WebView has no `BarcodeDetector`, so the page falls back to pasted links. A camera scan needs
-  Tauri's barcode-scanner plugin (mobile only) wired to the same `LINK` check in `src/wallet/links.ts`.
-- Keys: the core uses Android Keystore by itself (`core/src/hardware.rs`); the app's `JNI_OnLoad` gives it the virtual
-  machine.
+- An Android app has no environment: the real apps take their addresses (`DIFME_GATEWAY`, `DIFME_IDP`, `DIFME_VC_ISSUER`, ...)
+  from the build. The wallet needs `DIFME_GATEWAY` and `DIFME_VC_ISSUER`.
+- `openid-credential-offer://` and `openid4vp://` links open the wallet (the scheme list in its config). They are no https
+  domains, so no App Link is verified for them.
+- Keys: the core uses Android Keystore by itself (`core/src/hardware.rs`); the app's `JNI_OnLoad` gives it the virtual machine.
+- The score of an offline payment (`core/src/ml.rs`) comes from a model learned on simulated payments (`ml/edge/train.py`),
+  and its name says so. It only informs the bank until there is one from real payments.
+- Still to add for the phone: a `HostApduService` that hands each NFC APDU to the core's `hce_apdu` (`core/src/hce.rs`).
 
 OfferMate on iPhone: the workflow `offermate-ios` shows the steps (macOS with Xcode only). To put it on a phone, set your
 own team (`APPLE_DEVELOPMENT_TEAM`) and leave out `--no-sign`.
