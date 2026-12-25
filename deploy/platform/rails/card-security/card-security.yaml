@@ -302,7 +302,7 @@ spec:
     # the bank app's cards (rails-worker /bank/v1/cards), only those on the signed-in customer's accounts
     - from: [{ source: { principals: ["difme.local/ns/rails/sa/rails-worker"] } }]
       to:
-        - operation: { methods: ["GET"], paths: ["/v1/accounts/{*}/cards"] }
+        - operation: { methods: ["GET"], paths: ["/v1/accounts/{*}/cards", "/v1/loans/{*}/cards"] }
         - operation: { methods: ["POST"], paths: ["/v1/cards/{*}/activate"] }
         - operation: { methods: ["PUT"], paths: ["/v1/cards/{*}/status"] }
     # the back-office through the edge gateway (route back-office-cards; JWT and groups checked there): these operations only

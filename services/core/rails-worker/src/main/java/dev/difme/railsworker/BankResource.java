@@ -332,9 +332,9 @@ public class BankResource {
         };
     }
 
-    // ---- the customer's debit cards (ADR-024) ------------------------------------------------------------------------
+    // ---- the customer's cards (ADR-024) ------------------------------------------------------------------------------
 
-    /** The cards on the customer's own accounts, with where their notices are pushed. Card numbers never come here. */
+    /** The cards on the customer's own accounts and credit lines, with where their notices are pushed. Card numbers never come here. */
     @GET @Path("/cards")
     public Response cards(@HeaderParam("X-Difme-Account") String account) {
         return cardsOf(account, cards -> Response.ok(Delegation.JSON.createObjectNode().set("cards", cards).toString()).header("cache-control", "no-store").build());
@@ -369,15 +369,28 @@ public class BankResource {
         Response own = run(account, b -> b.accounts(account));
         if (own.getStatus() != 200) return own;
         var cards = Delegation.JSON.createArrayNode();
-        for (CustomerBank.Savings s : ((CustomerBank.Accounts) own.getEntity()).savings()) {
-            Delegation.Reply r = mesh.call("GET", issuerUrl + "/v1/accounts/" + s.id() + "/cards", null, null);
+        var accounts = (CustomerBank.Accounts) own.getEntity();
+        // a credit card is on a loan; loans and savings accounts are numbered apart, so the issuer is asked for each by its kind
+        var from = new java.util.LinkedHashMap<String, Long>();
+        for (CustomerBank.Loan l : accounts.loans()) from.put("/v1/loans/" + l.id() + "/cards", l.id());
+        for (CustomerBank.Savings s : accounts.savings()) from.put("/v1/accounts/" + s.id() + "/cards", s.id());
+        for (var a : from.entrySet()) {
+            Delegation.Reply r = mesh.call("GET", issuerUrl + a.getKey(), null, null);
             try {
                 if (r.status() != 200) return issuerAway("GET", r);
-                for (com.fasterxml.jackson.databind.JsonNode c : Delegation.JSON.readTree(r.body()).path("cards"))
-                    cards.addObject().put("id", c.path("id").asText()).put("account_id", s.id()).put("last4", c.path("last4").asText())
+                for (com.fasterxml.jackson.databind.JsonNode c : Delegation.JSON.readTree(r.body()).path("cards")) {
+                    var card = cards.addObject().put("product", a.getKey().startsWith("/v1/loans/") ? "CREDIT" : "DEBIT")
+                            .put("id", c.path("id").asText()).put("account_id", a.getValue()).put("last4", c.path("last4").asText())
                             .put("expiry", c.path("expiry").asText()).put("status", c.path("status").asText()).put("delivery", c.path("delivery").asText(""))
                             .put("activation_due", c.path("activationDue").asBoolean()).put("replaced", c.path("replaced").asBoolean())
                             .put("push_topic", c.path("pushTopic").asText());
+                    var line = c.path("credit");
+                    if (!line.isObject()) continue;
+                    var credit = card.putObject("credit").put("limit_minor", line.path("limitMinor").asLong()).put("left_minor", line.path("openToBuyMinor").asLong());
+                    var bill = line.path("bill");
+                    if (bill.isObject()) credit.putObject("bill").put("amount_minor", bill.path("amountMinor").asLong())
+                            .put("minimum_due_minor", bill.path("minimumDueMinor").asLong()).put("due_on", bill.path("dueDate").asText());
+                }
             } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
                 return issuerAway("GET", r);
             }

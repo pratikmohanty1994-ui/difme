@@ -168,11 +168,43 @@ type CustomerCard struct {
 	ActivationDue bool   `json:"activationDue"`
 	Replaced      bool   `json:"replaced"` // it works until ValidUntil or until its successor is used
 	PushTopic     string `json:"pushTopic"`
+	// Of a credit card, when the ledger could be asked.
+	Credit *CustomerCredit `json:"credit,omitempty"`
 }
 
-// CardsOf lists the cards on a deposit account that its holder still has to do with, newest first.
-func (i *Issuer) CardsOf(ctx context.Context, account int64) ([]CustomerCard, error) {
-	ids, err := i.store.DebitCards(ctx, account)
+// CustomerCredit is a credit card's line and the bill that is open on it.
+type CustomerCredit struct {
+	LimitMinor     int64 `json:"limitMinor"`
+	OpenToBuyMinor int64 `json:"openToBuyMinor"`
+	Bill           *Bill `json:"bill,omitempty"`
+}
+
+// Bill is the last statement until its due date is over.
+type Bill struct {
+	AmountMinor     int64  `json:"amountMinor"`
+	MinimumDueMinor int64  `json:"minimumDueMinor"`
+	DueDate         string `json:"dueDate"` // YYYY-MM-DD
+}
+
+// credited is what a credit card's holder is shown of its account. The card itself is shown without it, for a lost one has to
+// be stopped whether or not the ledger answers.
+func (i *Issuer) credited(ctx context.Context, c Card) *CustomerCredit {
+	open, err := i.openToBuy(ctx, c)
+	if err != nil {
+		slog.Warn("credit line not known", "card", c.ID, "err", err)
+		return nil
+	}
+	v := &CustomerCredit{LimitMinor: c.LimitMinor, OpenToBuyMinor: max(open, 0)}
+	s, err := i.store.LastStatement(ctx, c.ID)
+	if err == nil && s.ClosingMinor > 0 && s.Grace == "" && i.now().Before(s.DueDate) {
+		v.Bill = &Bill{AmountMinor: s.ClosingMinor, MinimumDueMinor: s.MinimumDueMinor, DueDate: s.DueDate.Format(time.DateOnly)}
+	}
+	return v
+}
+
+// CardsOf lists the cards on a deposit account (Debit) or a loan (Credit) that its holder still has to do with, newest first.
+func (i *Issuer) CardsOf(ctx context.Context, product string, account int64) ([]CustomerCard, error) {
+	ids, err := i.store.CardsOn(ctx, product, account)
 	if err != nil {
 		return nil, err
 	}
@@ -193,6 +225,9 @@ func (i *Issuer) CardsOf(ctx context.Context, account int64) ([]CustomerCard, er
 			ActivationDue: c.ActivationDue != nil, Replaced: c.ReplacedBy != "", PushTopic: topic}
 		if c.Delivery != nil {
 			v.Delivery = c.Delivery.State
+		}
+		if c.Product == Credit {
+			v.Credit = i.credited(ctx, c)
 		}
 		out = append(out, v)
 	}

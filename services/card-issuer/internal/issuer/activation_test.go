@@ -64,7 +64,7 @@ func TestACardInThePostPaysForNothing(t *testing.T) {
 			if got := pay(AuthRequest{NetworkToken: true}); got != Approved {
 				t.Errorf("token: %s", got)
 			}
-			if l, err := i.CardsOf(ctx, 1); err != nil || len(l) != 1 || !l[0].ActivationDue || l[0].Delivery != Posted || l[0].PushTopic == "" || l[0].Last4 != c.PANFull[12:] {
+			if l, err := i.CardsOf(ctx, Debit, 1); err != nil || len(l) != 1 || !l[0].ActivationDue || l[0].Delivery != Posted || l[0].PushTopic == "" || l[0].Last4 != c.PANFull[12:] {
 				t.Errorf("%+v %v", l, err)
 			}
 			for range 2 {
@@ -203,5 +203,39 @@ func TestAVirtualCardIsNeverPosted(t *testing.T) {
 	}
 	if _, err := i.Perso(ctx, []string{c.ID}); !errors.Is(err, ErrInvalid) {
 		t.Fatal(err)
+	}
+}
+
+// A credit card is on a loan, whose number may also be somebody's deposit account.
+func TestCardsOnALoan(t *testing.T) {
+	for name, st := range testStores(t) {
+		t.Run(name, func(t *testing.T) {
+			ctx, l := context.Background(), newLedger()
+			i := New("437551", l, fakeHSM{}, st)
+			i.now = func() time.Time { return time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC) }
+			credit, err := i.Issue(ctx, IssueRequest{Product: Credit, Account: 7, Holder: "p", LimitMinor: 100_000})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := i.Issue(ctx, IssueRequest{Product: Debit, Account: 7, Holder: "q"}); err != nil {
+				t.Fatal(err)
+			}
+			l.outstanding[7] = 30_000
+			if err := st.PutStatement(ctx, Statement{CardID: credit.ID, PeriodEnd: i.now().AddDate(0, 0, -5), ClosingMinor: 25_000, MinimumDueMinor: 10_000, DueDate: i.now().AddDate(0, 0, 15)}); err != nil {
+				t.Fatal(err)
+			}
+			got, err := i.CardsOf(ctx, Credit, 7)
+			if err != nil || len(got) != 1 || got[0].ID != credit.ID || got[0].Credit == nil || got[0].Credit.LimitMinor != 100_000 || got[0].Credit.OpenToBuyMinor != 70_000 ||
+				got[0].Credit.Bill == nil || *got[0].Credit.Bill != (Bill{25_000, 10_000, "2027-01-09"}) {
+				t.Fatalf("%v %+v", err, got)
+			}
+			if d, err := i.CardsOf(ctx, Debit, 7); err != nil || len(d) != 1 || d[0].ID == credit.ID || d[0].Credit != nil {
+				t.Errorf("%v %+v", err, d)
+			}
+			i.now = func() time.Time { return time.Date(2027, 1, 10, 0, 0, 0, 0, time.UTC) }
+			if got, _ := i.CardsOf(ctx, Credit, 7); len(got) != 1 || got[0].Credit.Bill != nil {
+				t.Errorf("a bill whose time is over: %+v", got)
+			}
+		})
 	}
 }

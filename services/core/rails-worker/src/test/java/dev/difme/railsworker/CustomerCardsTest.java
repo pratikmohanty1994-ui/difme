@@ -23,6 +23,10 @@ class CustomerCardsTest {
             issuer.on("GET http://issuer/v1/accounts/" + s.id() + "/cards", 200, """
                     {"cards":[{"id":"card-%d","last4":"4242","expiry":"3112","status":"ACTIVE","delivery":"POSTED","activationDue":true,"replaced":false,
                     "pushTopic":"difme-card-ABC","pan":"4375510000004242"}]}""".formatted(s.id()));
+        for (var l : accounts.accounts("cust-a").loans())
+            issuer.on("GET http://issuer/v1/loans/" + l.id() + "/cards", 200, """
+                    {"cards":[{"id":"credit-1","last4":"7777","expiry":"3112","status":"ACTIVE","activationDue":false,"replaced":false,"pushTopic":"difme-card-DEF",
+                    "credit":{"limitMinor":100000,"openToBuyMinor":70000,"bill":{"amountMinor":25000,"minimumDueMinor":10000,"dueDate":"2027-01-09"}}}]}""");
     }
 
     @Test
@@ -32,6 +36,8 @@ class CustomerCardsTest {
         assertEquals(200, r.getStatus());
         String body = r.getEntity().toString();
         assertTrue(body.contains("\"id\":\"card-" + id + "\",\"account_id\":" + id) && body.contains("\"activation_due\":true") && body.contains("difme-card-ABC"), body);
+        assertTrue(body.contains("\"product\":\"CREDIT\",\"id\":\"credit-1\",\"account_id\":301") && body.contains(
+                "\"credit\":{\"limit_minor\":100000,\"left_minor\":70000,\"bill\":{\"amount_minor\":25000,\"minimum_due_minor\":10000,\"due_on\":\"2027-01-09\"}}"), body);
         assertFalse(body.contains("4375510000004242"), body);
         assertEquals(401, bank.cards(null).getStatus());
         assertEquals(404, bank.cards("nobody").getStatus());
@@ -47,6 +53,10 @@ class CustomerCardsTest {
             assertEquals(s[1], bank.activateCard("cust-a", id).getStatus());
         }
         issuer.on("PUT " + at + "/status", 200, "{}");
+        issuer.on("PUT http://issuer/v1/cards/credit-1/status", 200, "{}");
+        assertEquals(204, bank.blockCard("cust-a", "credit-1").getStatus());
+        for (var other : accounts.accounts("cust-b").savings()) issuer.on("GET http://issuer/v1/accounts/" + other.id() + "/cards", 200, "{\"cards\":[]}");
+        assertEquals(404, bank.blockCard("cust-b", "credit-1").getStatus());
         assertEquals(204, bank.blockCard("cust-a", id).getStatus());
         assertEquals("PUT " + at + "/status {\"status\":\"BLOCKED\"}", issuer.calls.getLast());
         issuer.calls.clear();

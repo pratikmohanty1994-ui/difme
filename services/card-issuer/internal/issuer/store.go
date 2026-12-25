@@ -34,8 +34,9 @@ type Store interface {
 	ActivationsDue(ctx context.Context, t time.Time) ([]string, error)
 	// ActivationsToSay: cards whose holder has yet to be told about their activation, oldest first.
 	ActivationsToSay(ctx context.Context) ([]string, error)
-	// DebitCards: the cards on a deposit account, oldest first.
-	DebitCards(ctx context.Context, account int64) ([]string, error)
+	// CardsOn: the cards of a product on an account, oldest first. Deposit accounts (debit) and loans (credit) are numbered
+	// apart, so a number alone does not say whose card it is.
+	CardsOn(ctx context.Context, product string, account int64) ([]string, error)
 	// LapsedPreAuths: held pre-authorisations whose validity ended before t.
 	LapsedPreAuths(ctx context.Context, t time.Time) ([]Auth, error)
 }
@@ -170,8 +171,8 @@ func (m *MemStore) ActivationsToSay(context.Context) ([]string, error) {
 	return m.where(func(c Card) bool { return c.ActivationSay != "" }), nil
 }
 
-func (m *MemStore) DebitCards(_ context.Context, account int64) ([]string, error) {
-	return m.where(func(c Card) bool { return c.Product == Debit && c.Account == account }), nil
+func (m *MemStore) CardsOn(_ context.Context, product string, account int64) ([]string, error) {
+	return m.where(func(c Card) bool { return c.Product == product && c.Account == account }), nil
 }
 
 func live(c Card) bool { return c.Status == "ACTIVE" && c.ReplacedBy == "" }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from "vue";
+import { money } from "../bank";
 import type { BankCard, CardsApi } from "../cards";
 import { onPush } from "../push";
 
@@ -38,6 +39,8 @@ const what = (c: BankCard) =>
   : c.replaced ? "Works until you use your new card"
   : `Valid to ${c.validTo}`;
 
+const day = (d: string) => new Date(`${d}T00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+
 let stop: (() => void) | undefined;
 onMounted(() => { void load(); stop = onPush(() => void load()); });
 onBeforeUnmount(() => stop?.());
@@ -49,7 +52,9 @@ onBeforeUnmount(() => stop?.());
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <div v-for="c in cards" :key="c.id" class="card" :data-test="c.id">
       <div class="row">
-        <span>Debit card •• {{ c.last4 }}<br /><span class="muted">{{ what(c) }}</span></span>
+        <span>{{ c.credit ? "Credit" : "Debit" }} card •• {{ c.last4 }}<br /><span class="muted">{{ what(c) }}</span>
+          <template v-if="c.line && c.status !== 'BLOCKED'"><br />{{ money(c.line.left) }} left of {{ money(c.line.limit) }}</template>
+          <template v-if="c.line?.bill"><br />Last bill {{ money(c.line.bill.amount) }}, at least {{ money(c.line.bill.minimum) }} by {{ day(c.line.bill.due) }}</template></span>
         <button v-if="c.status === 'ACTIVE' && losing !== c.id" class="link" type="button" :disabled="busy === c.id" @click="losing = c.id">Lost it</button>
       </div>
       <button v-if="c.activationDue && c.status === 'ACTIVE' && losing !== c.id" class="primary" type="button" :disabled="busy === c.id" @click="act(c.id, () => api.activate(c.id))">I have it: activate</button>

@@ -192,8 +192,8 @@ func (s *PGStore) ActivationsToSay(ctx context.Context) ([]string, error) {
 	return s.ids(ctx, `SELECT id FROM cards WHERE doc->>'activationSay' IS NOT NULL ORDER BY (doc->>'createdAt')::timestamptz, id`)
 }
 
-func (s *PGStore) DebitCards(ctx context.Context, account int64) ([]string, error) {
-	return s.ids(ctx, `SELECT id FROM cards WHERE doc->>'product' = 'DEBIT' AND (doc->>'account')::bigint = $1 ORDER BY (doc->>'createdAt')::timestamptz, id`, account)
+func (s *PGStore) CardsOn(ctx context.Context, product string, account int64) ([]string, error) {
+	return s.ids(ctx, `SELECT id FROM cards WHERE doc->>'product' = $1 AND (doc->>'account')::bigint = $2 ORDER BY (doc->>'createdAt')::timestamptz, id`, product, account)
 }
 
 func (s *PGStore) ids(ctx context.Context, query string, args ...any) ([]string, error) {

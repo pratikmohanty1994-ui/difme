@@ -790,9 +790,10 @@ publish and read there: ADR-016 (2026-12-25). The bank's app listens there too (
 - A card not activated for 30 days is asked about once more. A credit card not activated 10 days after that is closed, as RBI's
   card directions ask (30 days, then 7 working days). It is not closed when there was no address to ask at.
 - **Virtual cards** (`virtual` when issued): a number in the app, no plastic, nothing to activate, now or when renewed.
-- **The bank's app** shows the cards on the customer's own savings accounts (`/bank/v1/cards`, rails-worker), activates one and
+- **The bank's app** shows the cards on the customer's own savings accounts and credit lines (`/bank/v1/cards`, rails-worker), activates one and
   stops a lost one; only staff can open it again. The full number never gets there. The app listens on its cards' topics while it
-  runs and forgets them when the customer signs out. *Not done:* credit cards there.
+  runs and forgets them when the customer signs out. A credit card also shows what is left of its limit and, until it is due, its last
+  bill; when the ledger does not answer the card is shown without them, so that a lost one can still be stopped.
 
 ## ADR-025 — Lending: Fineract as LMS, loan origination on DIFME's process stack (owner 2026-11-22)
 **Survey (2026-11-22; licence files, size, activity and code checked, not READMEs):**
