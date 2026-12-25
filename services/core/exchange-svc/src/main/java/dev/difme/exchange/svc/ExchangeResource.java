@@ -353,19 +353,34 @@ public class ExchangeResource {
         return attributes(packId);
     }
 
-    /** The operator's order list (newest first) with totals. Optional ?pack=, ?state=, ?limit= (1..500, default 100). */
-    /** A buying partner runs its own agent (open loop): OME sends it the purchase orders it wins. DELETE: back inside DIFME. */
-    @jakarta.ws.rs.PUT
+    /**
+     * A buying partner runs its own agent (open loop): OME sends it the purchase orders it wins, and takes only answers
+     * signed with this key. Plain http only where the simulated parties are.
+     */
+    @PUT
     @Path("/partners/{partnerId}/agent")
     public Response partnerAgent(@PathParam("partnerId") long partnerId, PartnerAgent a) {
         try {
-            exchange.registerPartnerAgent(partnerId, a == null || a.url() == null || a.url().isBlank() ? null : java.net.URI.create(a.url()));
-        } catch (IllegalArgumentException e) {
-            return Response.status(400).entity(Map.of("error", "url must be an http(s) URL")).build();
+            if (a == null || a.url() == null || a.publicKey() == null) throw new IllegalArgumentException("url and publicKey are required");
+            java.net.URI url = java.net.URI.create(a.url().strip());
+            if (!simParties && !"https".equals(url.getScheme())) throw new IllegalArgumentException("https URL required");
+            exchange.registerPartnerAgent(partnerId, url, java.security.KeyFactory.getInstance("Ed25519")
+                    .generatePublic(new java.security.spec.X509EncodedKeySpec(Base64.getDecoder().decode(a.publicKey()))));
+            return Response.ok(Map.of("partnerId", partnerId, "agent", url.toString())).build();
+        } catch (java.security.GeneralSecurityException | IllegalArgumentException e) {
+            return Response.status(400).entity(Map.of("error", "url must be an https URL without sign-in, query or fragment, publicKey an Ed25519 X.509 key (base64)")).build();
         }
-        return Response.ok(Map.of("partnerId", partnerId, "agent", a == null || a.url() == null || a.url().isBlank() ? "inside DIFME" : a.url())).build();
     }
 
+    /** The partner's purchases go back to the agents inside DIFME. */
+    @jakarta.ws.rs.DELETE
+    @Path("/partners/{partnerId}/agent")
+    public Response noPartnerAgent(@PathParam("partnerId") long partnerId) {
+        exchange.registerPartnerAgent(partnerId, null, null);
+        return Response.noContent().build();
+    }
+
+    /** The operator's order list (newest first) with totals. Optional ?pack=, ?state=, ?limit= (1..500, default 100). */
     @GET
     @Path("/orders")
     public Response orders(@jakarta.ws.rs.QueryParam("pack") String packId, @jakarta.ws.rs.QueryParam("state") String state,
@@ -627,8 +642,8 @@ public class ExchangeResource {
         @Override public String toString() { return "BuyerCard[****]"; }
     }
 
-    /** A buying partner's own agent (open loop): OME sends it the purchase orders it wins. */
-    public record PartnerAgent(String url) {}
+    /** A buying partner's own agent (open loop): where it runs, and the Ed25519 key it signs its answers with (X.509, base64). */
+    public record PartnerAgent(String url, String publicKey) {}
 
     public record Party(String name, String publicKey) {}
 

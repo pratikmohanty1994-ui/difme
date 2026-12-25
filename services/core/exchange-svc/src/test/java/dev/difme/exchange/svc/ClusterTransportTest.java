@@ -169,6 +169,20 @@ class ClusterTransportTest {
             }
             given().get("/v1/exchange/fr01-buy/mandates/" + id).then().statusCode(200)
                     .body("budgetLeftMinor", equalTo(1_234_000)).body("awards", equalTo(2));
+
+            // a partner's own agent, registered at another replica: known here, and an older record does not undo it
+            String key = java.util.Base64.getEncoder().encodeToString(java.security.KeyPairGenerator.getInstance("Ed25519").generateKeyPair().getPublic().getEncoded());
+            for (var a : java.util.List.of(new Exchange.PartnerAgentRecord(778, "https://agent.example", key, 2_000), new Exchange.PartnerAgentRecord(778, null, null, 1_000),
+                    new Exchange.PartnerAgentRecord(779, "https://last.example", key, 1))) {
+                String env = JSON.writeValueAsString(new Exchange.StateEnvelope("another-replica", StateStore.JSON.valueToTree(a)));
+                while (!intake.state(Exchange.STATE_PARTNER_AGENT, "partneragent-" + a.partnerId(), env)) {
+                    if (System.currentTimeMillis() > deadline) throw new AssertionError("state record refused");
+                    Thread.sleep(10);
+                }
+            }
+            while (exchange.partnerAgentUrl(779) == null && System.currentTimeMillis() < deadline) Thread.sleep(20);
+            org.junit.jupiter.api.Assertions.assertEquals("https://last.example", exchange.partnerAgentUrl(779));
+            org.junit.jupiter.api.Assertions.assertEquals("https://agent.example", exchange.partnerAgentUrl(778));
         }
         given().contentType(ContentType.JSON).body("{\"status\":\"REVOKED\"}").post("/v1/exchange/fr01-buy/mandates/" + id + "/status")
                 .then().statusCode(200);

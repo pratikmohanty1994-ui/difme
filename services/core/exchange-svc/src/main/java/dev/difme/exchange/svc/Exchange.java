@@ -112,7 +112,20 @@ public class Exchange {
     private final SimRails rails = new SimRails();
     /** The buying partners' agents (consumer domain): inside DIFME by default, a partner's own URL once registered. */
     private final dev.difme.exchange.rails.partner.HttpPartnerAgents partnerAgents =
-            new dev.difme.exchange.rails.partner.HttpPartnerAgents(new dev.difme.exchange.rails.partner.InDifmePartnerAgents(rails));
+            new dev.difme.exchange.rails.partner.HttpPartnerAgents(new dev.difme.exchange.rails.partner.InDifmePartnerAgents(rails),
+                    () -> new dev.difme.exchange.rails.partner.HttpPartnerAgents.OrderSigner() {
+                        public PublicKey publicKey() { return operator.publicKey(); }
+
+                        public byte[] sign(byte[] message) throws java.io.IOException {
+                            try {
+                                return operator.sign(message);
+                            } catch (java.io.IOException e) {
+                                throw e;
+                            } catch (Exception e) {
+                                throw new java.io.IOException("the operator key did not sign", e);
+                            }
+                        }
+                    });
     private final AtomicLong stan = new AtomicLong();
     private Map<Long, Execution> executions;
 
@@ -312,6 +325,11 @@ public class Exchange {
                          int nodeRef, int awards, long yieldEarnedMinor, MandateStatus status, Map<String, Long> yieldByDay) {}
     record ChainRecord(long auctionId, String id, EvidenceChain.Kind kind, List<EvidenceChain.Artifact> artifacts, EvidenceChain.Seal seal) {}
     record KeyRecord(String name, String x509) {}
+
+    /** A partner's own agent; url null: the agents inside DIFME again. */
+    record PartnerAgentRecord(long partnerId, String url, String x509, long atMs) {}
+
+    private final Map<Long, PartnerAgentRecord> ownAgents = new ConcurrentHashMap<>();
 
     /** A buyer's intent resting in a book, with what its award needs; order only, once it is over. */
     record BookIntent(ClobDesk.Order order, Terms terms, Context context, ChainRecord chain) {}
@@ -761,6 +779,7 @@ public class Exchange {
                 partyKeys.put(k.name(), java.security.KeyFactory.getInstance("Ed25519")
                         .generatePublic(new java.security.spec.X509EncodedKeySpec(java.util.Base64.getDecoder().decode(k.x509()))));
             }
+            for (var n : store.load("partneragent")) applyPartnerAgent(json.treeToValue(n, PartnerAgentRecord.class));
             for (var n : store.load("principalkey")) {
                 PrincipalKeyRecord k = json.treeToValue(n, PrincipalKeyRecord.class);
                 partyKeys.put(k.name(), java.security.KeyFactory.getInstance("EC")
@@ -848,8 +867,8 @@ public class Exchange {
         mandateIds.accumulateAndGet(m.id(), Math::max);
     }
 
-    // ADR-033 L2: mandates and settings as state records in the matching cluster's log (cluster transport only)
-    static final int STATE_MANDATE = 1, STATE_SETTINGS = 2;
+    // ADR-033 L2: mandates, settings and partners' own agents as state records in the matching cluster's log (cluster transport only)
+    static final int STATE_MANDATE = 1, STATE_SETTINGS = 2, STATE_PARTNER_AGENT = 3;
     private ClusterEgress clusterEgressAgent;
     /** This process's writer id: its own records coming back from the log are already applied. */
     private final String origin = java.util.UUID.randomUUID().toString();
@@ -898,6 +917,7 @@ public class Exchange {
                     if (cur != null && cur.version() >= r.version()) return;
                     settings.put(r.pack(), new PackSettings(r.settings(), r.version(), r.log() == null ? List.of() : r.log()));
                 }
+                case STATE_PARTNER_AGENT -> applyPartnerAgent(StateStore.JSON.treeToValue(env.record(), PartnerAgentRecord.class));
                 default -> { return; }
             }
             stateApplied.incrementAndGet();
@@ -1613,11 +1633,40 @@ public class Exchange {
         return rails;
     }
 
-    /** A partner's own agent (open loop) at this URL; null url hands the partner back to the agents inside DIFME. */
-    public void registerPartnerAgent(long partnerId, java.net.URI url) {
-        if (url == null) partnerAgents.unregister(partnerId);
-        else partnerAgents.register(partnerId, url);
+    /** A partner's own agent (open loop) at this URL, signing with this key; null url hands the partner back to the agents inside DIFME. */
+    public void registerPartnerAgent(long partnerId, java.net.URI url, PublicKey key) {
+        PartnerAgentRecord now = ownAgents.get(partnerId);
+        PartnerAgentRecord r = new PartnerAgentRecord(partnerId, url == null ? null : url.toString(),
+                url == null || key == null ? null : java.util.Base64.getEncoder().encodeToString(key.getEncoded()),
+                Math.max(System.currentTimeMillis(), now == null ? 0 : now.atMs() + 1));
+        applyPartnerAgent(r);
+        store.put("partneragent", partnerId, r);
+        publishState(STATE_PARTNER_AGENT, "partneragent-" + partnerId, r);
         LOG.infof("partner %d: buying agent %s", partnerId, url == null ? "inside DIFME" : url);
+    }
+
+    /** A partner's own agent as registered here, kept from before a restart, or registered at another replica: the newest counts. */
+    private synchronized void applyPartnerAgent(PartnerAgentRecord r) {
+        PartnerAgentRecord now = ownAgents.get(r.partnerId());
+        if (now != null && now.atMs() >= r.atMs()) return;
+        if (r.url() == null) {
+            partnerAgents.unregister(r.partnerId());
+        } else {
+            if (r.x509() == null) throw new IllegalArgumentException("Ed25519 key required");
+            try {
+                partnerAgents.register(r.partnerId(), java.net.URI.create(r.url()), java.security.KeyFactory.getInstance("Ed25519")
+                        .generatePublic(new java.security.spec.X509EncodedKeySpec(java.util.Base64.getDecoder().decode(r.x509()))));
+            } catch (GeneralSecurityException e) {
+                throw new IllegalArgumentException("Ed25519 key required", e);
+            }
+        }
+        ownAgents.put(r.partnerId(), r);
+    }
+
+    /** Where the partner's own agent runs; null: the agents inside DIFME buy. */
+    String partnerAgentUrl(long partnerId) {
+        PartnerAgentRecord r = ownAgents.get(partnerId);
+        return r == null ? null : r.url();
     }
 
     public Execution execute(long auctionId, String merchantId) { return execute(auctionId, merchantId, null, null, null); }

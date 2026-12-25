@@ -5,55 +5,81 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.security.PublicKey;
 import java.time.Duration;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Buying partners' agents outside DIFME (open loop): a partner registers its agent's URL and OME POSTs each purchase
- * order to {@code <url>/v1/purchases}; partners without a URL are served by the fallback (the agents inside DIFME).
+ * Buying partners' agents outside DIFME (open loop): a partner registers its agent's URL and public key, and OME POSTs each
+ * purchase order to {@code <url>/v1/purchases}; both sides sign ({@link SignedOrders}); partners without a URL are served by the fallback (the agents inside DIFME).
  *
  * <p>Request: {@code {instruction, auctionId, partnerId, merchantId, amountMinor, currency, shipTo{recipient,
  * addressLine[], city, region, postalCode, country, phone}, items[{id, url, quantity}], discountCodes[]}} with {@code Idempotency-Key: <instruction>-<partner>}, so a
  * retried order is not bought twice. Answer: {@code {responseCode, reference}} ("00" bought). An agent that can't be
- * connected to, or any non-2xx answer, is a decline ("91", issuer or switch inoperative), which the failover passes to the
- * next partner. An order that was sent but not answered may have been bought: it is asked for again with the same key, and
+ * connected to, or any signed non-2xx answer, is a decline ("91", issuer or switch inoperative), which the failover passes to the
+ * next partner. An order that was sent but not answered, or whose answer the agent did not sign, may have been bought: it is asked for again with the same key, and
  * is a decline only {@link #PATIENCE_MS} after it was first sent. The agent must cancel what it could not confirm by then.
  */
 public final class HttpPartnerAgents implements PartnerAgentPort {
     static final long PATIENCE_MS = 120_000;
 
-    private final Map<Long, URI> agents = new ConcurrentHashMap<>();
+    /** The exchange's operator key, which signs the orders. */
+    public interface OrderSigner {
+        PublicKey publicKey();
+
+        byte[] sign(byte[] message) throws java.io.IOException;
+    }
+
+    private record Agent(URI url, PublicKey key) {}
+
+    private final Map<Long, Agent> agents = new ConcurrentHashMap<>();
     /** Idempotency key -> when an order without an answer was first sent. */
     private final Map<String, Long> unanswered = new ConcurrentHashMap<>();
     private final PartnerAgentPort fallback;
+    private final Supplier<OrderSigner> signer;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
 
-    public HttpPartnerAgents(PartnerAgentPort fallback) { this.fallback = fallback; }
+    public HttpPartnerAgents(PartnerAgentPort fallback, Supplier<OrderSigner> signer) {
+        this.fallback = fallback;
+        this.signer = signer;
+    }
 
-    /** The partner's agent runs at this URL (http or https) from now on. */
-    public void register(long partnerId, URI url) {
+    /** The partner's agent runs at this URL (http or https) from now on and signs with this Ed25519 key. */
+    public void register(long partnerId, URI url, PublicKey key) {
+        if (key == null || !"EdDSA".equals(key.getAlgorithm()) || key.getEncoded().length != 44) throw new IllegalArgumentException("Ed25519 key required");
+        if (url.getHost() == null || url.getRawUserInfo() != null || url.getRawQuery() != null || url.getRawFragment() != null) throw new IllegalArgumentException("a plain URL required");
         if (!"https".equals(url.getScheme()) && !"http".equals(url.getScheme())) throw new IllegalArgumentException("http(s) URL required");
-        agents.put(partnerId, URI.create(url.toString().replaceAll("/+$", "")));
+        agents.put(partnerId, new Agent(URI.create(url.toString().replaceAll("/+$", "")), key));
     }
 
     public void unregister(long partnerId) { agents.remove(partnerId); }
 
     @Override
     public PurchaseResult buy(PurchaseOrder o, long nowMs) {
-        URI base = agents.get(o.partnerId());
-        if (base == null) return fallback.buy(o, nowMs);
+        Agent agent = agents.get(o.partnerId());
+        if (agent == null) return fallback.buy(o, nowMs);
         String key = o.instruction() + "-" + o.partnerId();
+        byte[] body = json(o).getBytes(StandardCharsets.UTF_8);
+        HttpRequest.Builder q = HttpRequest.newBuilder(URI.create(agent.url() + "/v1/purchases")).timeout(Duration.ofSeconds(30))
+                .header("content-type", "application/json").POST(HttpRequest.BodyPublishers.ofByteArray(body));
         try {
-            HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create(base + "/v1/purchases")).timeout(Duration.ofSeconds(30))
-                    .header("content-type", "application/json").header("Idempotency-Key", key)
-                    .POST(HttpRequest.BodyPublishers.ofString(json(o))).build(), HttpResponse.BodyHandlers.ofString());
+            SignedOrders.order(URI.create(agent.url() + "/v1/purchases"), body, key, System.currentTimeMillis() / 1000, signer.get()).forEach(q::header);
+        } catch (java.io.IOException e) {     // our own trouble, not the partner's: not sent, and no decline of theirs
+            throw new PaymentHub.Unfinished("order " + key + " could not be signed yet", e);
+        }
+        try {
+            HttpResponse<byte[]> a = http.send(q.build(), HttpResponse.BodyHandlers.ofByteArray());
+            String wrong = SignedOrders.wrong(a.statusCode(), n -> a.headers().firstValue(n).orElse(null), a.body(), body, key, agent.key());
+            if (wrong != null) return noAnswer(key, nowMs, new java.io.IOException("HTTP " + a.statusCode() + " that is not the agent's answer: " + wrong));
             unanswered.remove(key);
-            if (r.statusCode() / 100 != 2) return new PurchaseResult("91", "partner agent HTTP " + r.statusCode());
-            String rc = field(r.body(), "responseCode");
-            return new PurchaseResult(rc == null ? "91" : rc, field(r.body(), "reference"));
+            if (a.statusCode() / 100 != 2) return new PurchaseResult("91", "partner agent HTTP " + a.statusCode());
+            String text = new String(a.body(), StandardCharsets.UTF_8), rc = field(text, "responseCode");
+            return new PurchaseResult(rc == null ? "91" : rc, field(text, "reference"));
         } catch (java.net.ConnectException | java.net.http.HttpConnectTimeoutException e) {
             if (!unanswered.containsKey(key)) return new PurchaseResult("91", "partner agent unreachable: " + e.getMessage());   // it never got the order
             return noAnswer(key, nowMs, e);

@@ -503,23 +503,49 @@ class ExchangeResourceTest {
                 .body("artifacts.type", hasItem("fulfillment"));
     }
 
+    /** A partner's agent signs its answer to one order (RFC 9421; the contract is in api/openapi). */
+    private static void signAnswer(com.sun.net.httpserver.HttpExchange ex, byte[] answer, java.security.KeyPair pair) {
+        try {
+            var b64 = java.util.Base64.getUrlEncoder().withoutPadding();
+            byte[] spki = pair.getPublic().getEncoded();
+            String keyId = b64.encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(
+                    ("{\"crv\":\"Ed25519\",\"kty\":\"OKP\",\"x\":\"" + b64.encodeToString(java.util.Arrays.copyOfRange(spki, 12, 44)) + "\"}").getBytes()));
+            String digest = dev.difme.exchange.rails.agent.AgentSignatures.contentDigest(answer);
+            String params = "(\"@status\" \"content-digest\" \"content-digest\";req \"idempotency-key\";req);keyid=\"" + keyId + "\";tag=\"difme-purchase-answer\"";
+            var s = java.security.Signature.getInstance("Ed25519");
+            s.initSign(pair.getPrivate());
+            s.update(("\"@status\": 200\n\"content-digest\": " + digest + "\n\"content-digest\";req: " + ex.getRequestHeaders().getFirst("Content-Digest")
+                    + "\n\"idempotency-key\";req: " + ex.getRequestHeaders().getFirst("Idempotency-Key") + "\n\"@signature-params\": " + params).getBytes());
+            ex.getResponseHeaders().add("Content-Digest", digest);
+            ex.getResponseHeaders().add("Signature-Input", "a=" + params);
+            ex.getResponseHeaders().add("Signature", "a=:" + java.util.Base64.getEncoder().encodeToString(s.sign()) + ":");
+        } catch (java.security.GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     /** An order the winner's agent took but didn't answer: 503 and nobody else buys; asked again, the same order's answer counts. */
     @Test
     void anUnansweredPurchaseIsAskedForAgain() throws Exception {
         java.util.List<String> keys = new java.util.concurrent.CopyOnWriteArrayList<>();
+        var pair = java.security.KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
         var agent = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
         agent.createContext("/v1/purchases", ex -> {
             ex.getRequestBody().readAllBytes();
             keys.add(ex.getRequestHeaders().getFirst("Idempotency-Key"));
             if (keys.size() > 1) {
                 byte[] out = "{\"responseCode\":\"00\",\"reference\":\"ord_2\"}".getBytes();
+                signAnswer(ex, out, pair);
                 ex.sendResponseHeaders(200, out.length);
                 ex.getResponseBody().write(out);
             }
             ex.close();
         });
         agent.start();
-        exchange.registerPartnerAgent(64, java.net.URI.create("http://127.0.0.1:" + agent.getAddress().getPort()));
+        String url = "http://127.0.0.1:" + agent.getAddress().getPort(), key = java.util.Base64.getEncoder().encodeToString(pair.getPublic().getEncoded());
+        given().contentType(ContentType.JSON).body(java.util.Map.of("url", url)).put("/v1/exchange/partners/64/agent").then().statusCode(400);
+        given().contentType(ContentType.JSON).body(java.util.Map.of("url", url + "?x", "publicKey", key)).put("/v1/exchange/partners/64/agent").then().statusCode(400);
+        given().contentType(ContentType.JSON).body(java.util.Map.of("url", url, "publicKey", key)).put("/v1/exchange/partners/64/agent").then().statusCode(200);
         try {
             long id = given().contentType(ContentType.JSON).body(intent(900, 9_500_000))
                     .post("/v1/exchange/fr01-buy/intents").then().statusCode(202).extract().jsonPath().getLong("auctionId");
@@ -537,7 +563,7 @@ class ExchangeResourceTest {
             org.junit.jupiter.api.Assertions.assertEquals(2, keys.size());
             org.junit.jupiter.api.Assertions.assertEquals(keys.get(0), keys.get(1));
         } finally {
-            exchange.registerPartnerAgent(64, null);
+            given().delete("/v1/exchange/partners/64/agent").then().statusCode(204);
             agent.stop(0);
         }
     }
