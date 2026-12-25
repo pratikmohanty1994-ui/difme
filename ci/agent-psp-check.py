@@ -16,6 +16,7 @@ Informational: prints each step and "agent-psp: ok" or FAILED; exit 0 unless the
 """
 import argparse
 import base64
+import importlib.util
 import json
 import os
 import subprocess
@@ -76,8 +77,20 @@ def check_sd_jwt(tok):
     disclosed = {json.loads(b64d(d))[1]: json.loads(b64d(d))[2] for d in disc if d}
     import hashlib
     digests = {base64.urlsafe_b64encode(hashlib.sha256(d.encode()).digest()).decode().rstrip("=") for d in disc if d}
-    ok = hdr.get("alg") == "PS256" and set(claims.get("_sd", [])) == digests and "merchants" in disclosed and len(b64d(s)) >= 256
+    ok = hdr.get("alg") == "ES256" and set(claims.get("_sd", [])) == digests and "merchants" in disclosed and len(b64d(s)) == 64
     return ok, hdr, claims, disclosed
+
+
+def bank_card(issuer, holder):
+    """A debit card of card-issuer on a savings account with INR 5,000: (number, month, year), or None."""
+    spec = importlib.util.spec_from_file_location("card_present_check", os.path.join(HERE, "card-present-check.py"))
+    cp = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cp)
+    account = cp.own_account(500000)
+    code, c = call("POST", f"{issuer}/v1/cards", {"product": "DEBIT", "account": account, "holder": holder}) if account else (0, {})
+    pan, exp = c.get("panFull") or c.get("pan"), c.get("expiry") or ""
+    print(f"  agent-psp: card issued by the bank -> HTTP {code} ...{str(pan)[-4:]} ({exp})")
+    return (pan, exp[2:], "20" + exp[:2]) if code in (200, 201) and pan and len(exp) == 4 else None
 
 
 def main():
@@ -91,6 +104,8 @@ def main():
     a.add_argument("--hs-admin")
     a.add_argument("--merchant-account", default="difme_marketplace")
     a.add_argument("--pan", default="4375510000000015")
+    a.add_argument("--card-issuer", help="card-issuer as this script reaches it: the cardholder gets a funded card of that bank. "
+                                         "The scheme's own test card (--pan) has no bank behind it that could answer 3-D Secure")
     a.add_argument("--shop-agent", help="command (prefix) that runs shop-agent; -psp-key, -agent and -mandate are appended")
     a.add_argument("--shop-browser", help="DIFME shop as the browser reaches it (card form), e.g. http://shop.difme.local:18312")
     a.add_argument("--scheme-api", help="the card network as this script reaches it (the browser agent registers its key)")
@@ -108,7 +123,14 @@ def main():
     key = {"Authorization": "Bearer " + ag["apiKey"]}
     print(f"  agent-psp: agent {ag['agentId']} registered (API key issued once)")
     ch = "ch-" + uuid.uuid4().hex[:8]
-    code, card = call("POST", f"{api}/v1/cardholders/{ch}/cards", {"pan": o.pan, "expMonth": "12", "expYear": "2030"})
+    pan, month, year = o.pan, "12", "2030"
+    if o.card_issuer:
+        issued = bank_card(o.card_issuer.rstrip("/"), ch)
+        if issued:
+            pan, month, year = issued
+        else:
+            fails.append("no card from the issuer")
+    code, card = call("POST", f"{api}/v1/cardholders/{ch}/cards", {"pan": pan, "expMonth": month, "expYear": year})
     print(f"  agent-psp: card enrolled for {ch} -> HTTP {code} {card.get('status')} ...{card.get('last4')}")
     if code != 201:
         print(f"  agent-psp: FAILED (informational): {card}")
@@ -295,7 +317,11 @@ def _partner_buy(o, api, psp, br, fails, made):
     ranked = [t.get("nodeRef") for t in res.get("top", [])]
     print(f"  partner buy: ShopBot's intent -> auction {aid} awarded to node {win} (ranked {ranked})")
     ship = {"recipient": "DIFME shopper", "addressLine": ["Plot 42", "Gachibowli"], "city": "Hyderabad", "region": "TS", "postalCode": "500032", "country": "IN"}
-    code, e = call("POST", f"{ex}/auctions/{aid}/execute", {"merchantId": "m-smoke", "shipTo": ship})
+    for _ in range(12):   # 503: a payment has not finished yet; the same call finds it
+        code, e = call("POST", f"{ex}/auctions/{aid}/execute", {"merchantId": "m-smoke", "shipTo": ship})
+        if code not in (0, 503):
+            break
+        time.sleep(5)
     _, after = call("GET", f"{pa}/v1/partners/{node}/mandate")
     print(f"  partner buy: execute with the shopper's address -> HTTP {code} fulfilled {e.get('fulfilled')} bought by {e.get('boughtBy')}; "
           f"partner {node}'s agent mandate spent {after.get('spent')} of {after.get('limit')}")

@@ -35,6 +35,7 @@ class PhEePaymentHubTest {
     private final List<String> payers = new CopyOnWriteArrayList<>();
     private volatile String chargeResult = "succeeded", refundResult = "succeeded";
     private PhEePaymentHub flowHub;
+    private volatile String flowState = "COMPLETED";
 
     @BeforeEach
     void start() throws Exception {
@@ -90,7 +91,7 @@ class PhEePaymentHubTest {
         });
         server.createContext("/engine-rest/history/process-instance", x -> {
             String path = x.getRequestURI().getPath();
-            if (path.contains("/process-instance/ci-")) { reply(x, "{\"state\":\"COMPLETED\"}"); return; }
+            if (path.contains("/process-instance/ci-")) { reply(x, "{\"state\":\"" + flowState + "\"}"); return; }
             String q = URLDecoder.decode(x.getRequestURI().getRawQuery(), StandardCharsets.UTF_8);
             if (q.contains("processInstanceBusinessKey=")) {
                 String bk = q.replaceAll(".*processInstanceBusinessKey=([^&]*).*", "$1");
@@ -130,6 +131,21 @@ class PhEePaymentHubTest {
     @AfterEach
     void stop() { server.stop(0); }
 
+    /** A card flow that outlasts the wait is not declined; asked for again, the same instance answers. */
+    @Test
+    void anUnfinishedCardFlowIsNotAnAnswer() {
+        var card = new PaymentHub.CardOnFile("4375510000000001", "12", "2030", "123", "1");
+        org.junit.jupiter.api.Assertions.assertNull(flowHub.cardPayment("auc9-p1", "shop-1", 700));
+        flowState = "ACTIVE";
+        org.junit.jupiter.api.Assertions.assertThrows(PaymentHub.Unfinished.class, () -> flowHub.payCard("auc9-p1", "shop-1", 700, card));
+        org.junit.jupiter.api.Assertions.assertThrows(PaymentHub.Unfinished.class, () -> flowHub.cardPayment("auc9-p1", "shop-1", 700));
+        flowState = "COMPLETED";
+        assertEquals("SETTLED", flowHub.cardPayment("auc9-p1", "shop-1", 700).status());
+        assertEquals("SETTLED", flowHub.cardPayment("auc9-p1", "shop-1", 700).status());
+        assertEquals(1, flowStarts.stream().filter(f -> f.contains("auc9-p1")).count());
+        assertEquals(1, started.stream().filter(f -> f.startsWith("auc9-p1:settle ")).count());
+    }
+
     /** A Visa hold authorised again: its own flow and business key, with the first authorisation's id for the network. */
     @Test
     void reauthorisationNamesTheFirstAuthorisation() {
@@ -167,7 +183,7 @@ class PhEePaymentHubTest {
     @Test
     void anUnfinishedTransferIsRetriedLater() {
         endEventForNext = "";
-        assertThrows(IllegalStateException.class, () -> hub.transfer("rel-slow", "escrow", "p", 1_00, "x"));
+        assertThrows(PaymentHub.Unfinished.class, () -> hub.transfer("rel-slow", "escrow", "p", 1_00, "x"));
         instances.put("rel-slow", "done");   // finishes meanwhile: the retry reports it without a second start
         assertEquals("DONE", hub.transfer("rel-slow", "escrow", "p", 1_00, "x").status());
         assertEquals(1, started.size());

@@ -2,6 +2,7 @@ package dev.difme.exchange.rails.partner;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+import dev.difme.exchange.rails.PaymentHub;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -50,7 +51,21 @@ class HttpPartnerAgentsTest {
         } finally {
             srv.stop(0);
         }
-        // an agent that does not answer: a decline the failover passes on
+        // an agent that took the order and gave no answer may have bought: asked again, a decline only when its time is over
+        HttpServer mute = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        mute.createContext("/v1/purchases", ex -> { ex.getRequestBody().readAllBytes(); ex.close(); });
+        mute.start();
+        try {
+            HttpPartnerAgents agents = new HttpPartnerAgents((o, now) -> fail("not inside"));
+            agents.register(7, URI.create("http://127.0.0.1:" + mute.getAddress().getPort()));
+            var order = new PartnerAgentPort.PurchaseOrder(new UUID(2, 0), 2, 7, "M", 100, "INR", null, null);
+            assertThrows(PaymentHub.Unfinished.class, () -> agents.buy(order, 1_000));
+            assertThrows(PaymentHub.Unfinished.class, () -> agents.buy(order, 1_000 + HttpPartnerAgents.PATIENCE_MS - 1));
+            assertEquals("91", agents.buy(order, 1_000 + HttpPartnerAgents.PATIENCE_MS).responseCode());
+        } finally {
+            mute.stop(0);
+        }
+        // an agent that can't be reached: a decline the failover passes on
         HttpPartnerAgents gone = new HttpPartnerAgents((o, now) -> fail("not inside"));
         gone.register(7, URI.create("http://127.0.0.1:1"));
         assertEquals("91", gone.buy(new PartnerAgentPort.PurchaseOrder(new UUID(1, 0), 1, 7, "M", 100, "INR", null, null), 0).responseCode());

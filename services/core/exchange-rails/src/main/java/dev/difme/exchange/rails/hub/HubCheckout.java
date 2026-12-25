@@ -6,6 +6,9 @@ import dev.difme.exchange.rails.PaymentHub;
 import dev.difme.exchange.rails.AgentCredentials;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -24,6 +27,8 @@ public final class HubCheckout implements MerchantCheckoutPort {
     private final Map<Long, PaymentHub.CardOnFile> cards;
     private final Map<String, Response> byStan = new ConcurrentHashMap<>();
     private final Map<String, Paid> paid = new ConcurrentHashMap<>();
+    /** Tokens spent on a charge whose outcome isn't known: the same token may ask for the same charge again. */
+    private final Set<String> undecided = ConcurrentHashMap.newKeySet();
 
     public HubCheckout(AgentCredentials credentials, PaymentHub hub, Map<Long, PaymentHub.CardOnFile> cards) {
         this.credentials = credentials;
@@ -48,29 +53,56 @@ public final class HubCheckout implements MerchantCheckoutPort {
         // charges the partner's card on file
         PaymentHub.CardOnFile card = credentials.networkCard(a.token()).orElse(cards.getOrDefault(instruction.partnerId(), cards.get(ANY_PARTNER)));
         if (card == null) return new Response(a.stan(), "14", null, null);        // no card on file for this partner
-        if (!credentials.redeem(a.token(), a.merchantId(), a.amountMinor(), nowMs)) {
+        if (!undecided.contains(a.token()) && !credentials.redeem(a.token(), a.merchantId(), a.amountMinor(), nowMs)) {
             return new Response(a.stan(), Iso8583.DO_NOT_HONOUR, null, null);
         }
-        String paymentId = "auc" + instruction.mandateId().getMostSignificantBits() + "-p" + instruction.partnerId() + "-" + a.stan();
+        String paymentId = paymentId(instruction.mandateId(), instruction.partnerId());
         String merchant = merchantName(a.merchantId());
         PaymentHub.Outcome o;
+        undecided.add(a.token());
         try {
             o = hub.payCard(paymentId, merchant, a.amountMinor(), card);
         } catch (RuntimeException e) {
-            return new Response(a.stan(), "91", null, null);                       // rails unreachable: issuer unavailable
+            // Not a decline: the charge may be on its way. "91" here once let the next partner buy the same thing too.
+            throw unfinished(paymentId, e);
         }
+        undecided.remove(a.token());
+        return answer(a.stan(), paymentId, merchant, a.amountMinor(), o);
+    }
+
+    /** One purchase per order and partner, whatever the number of times it is asked for. */
+    private static String paymentId(UUID instruction, long partnerId) {
+        return "auc" + instruction.getMostSignificantBits() + "-p" + partnerId;
+    }
+
+    private static PaymentHub.Unfinished unfinished(String paymentId, RuntimeException e) {
+        return e instanceof PaymentHub.Unfinished u ? u : new PaymentHub.Unfinished("card payment " + paymentId + ": not known yet (" + e.getMessage() + ")", e);
+    }
+
+    @Override
+    public Optional<Response> earlier(UUID instruction, long partnerId, String merchantId, long amountMinor) {
+        String paymentId = paymentId(instruction, partnerId), merchant = merchantName(merchantId);
+        try {
+            PaymentHub.Outcome o = hub.cardPayment(paymentId, merchant, amountMinor);
+            return o == null ? Optional.empty() : Optional.of(answer(null, paymentId, merchant, amountMinor, o));
+        } catch (RuntimeException e) {
+            throw unfinished(paymentId, e);
+        }
+    }
+
+    private Response answer(String stan, String paymentId, String merchant, long amountMinor, PaymentHub.Outcome o) {
         switch (o.status()) {
             case "SETTLED" -> {
-                paid.put(paymentId, new Paid(paymentId, merchant, a.amountMinor()));
-                return new Response(a.stan(), Iso8583.APPROVED, approvalCode(paymentId), paymentId);
+                paid.put(paymentId, new Paid(paymentId, merchant, amountMinor));
+                return new Response(stan, Iso8583.APPROVED, approvalCode(paymentId), paymentId);
             }
             case "DECLINED" -> {
                 String d = o.detail() == null ? "" : o.detail();
                 String code = d.length() >= 2 && Character.isDigit(d.charAt(0)) && Character.isDigit(d.charAt(1)) ? d.substring(0, 2) : "05";
-                return new Response(a.stan(), code, null, null);
+                return new Response(stan, code, null, null);
             }
             default -> {
-                return new Response(a.stan(), "96", null, null);                   // charged but not settled (refunded): system error
+                return new Response(stan, "96", null, null);                   // charged but not settled (refunded): system error
             }
         }
     }

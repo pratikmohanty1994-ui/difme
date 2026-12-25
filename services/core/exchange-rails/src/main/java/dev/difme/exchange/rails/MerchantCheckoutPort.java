@@ -10,7 +10,16 @@ public interface MerchantCheckoutPort {
         public boolean approved() { return Iso8583.APPROVED.equals(responseCode); }
     }
 
+    /** Throws {@link PaymentHub.Unfinished} when it isn't known yet whether the purchase went through. */
     Response authorize(Authorization request, long nowMs);
+
+    /**
+     * The answer to a purchase this partner already attempted for this instruction, so that asking again never buys twice;
+     * empty when there was none. Throws {@link PaymentHub.Unfinished} while it is not known.
+     */
+    default java.util.Optional<Response> earlier(java.util.UUID instruction, long partnerId, String merchantId, long amountMinor) {
+        return java.util.Optional.empty();
+    }
 
     /**
      * True when an approval is also the merchant's presentment of the partner's card (a sale: authorisation and

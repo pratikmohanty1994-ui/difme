@@ -289,6 +289,7 @@ paths:
         "400": { $ref: "#/components/responses/ExchangeError" }
         "404": { description: Unknown auction }
         "409": { $ref: "#/components/responses/ExchangeError" }
+        "503": { $ref: "#/components/responses/PaymentUnfinished" }
   /v1/exchange/auctions/{auctionId}/purchases:
     post:
       operationId: answerPurchase
@@ -312,6 +313,7 @@ paths:
         "400": { $ref: "#/components/responses/ExchangeError" }
         "404": { description: Unknown auction }
         "409": { $ref: "#/components/responses/ExchangeError" }
+        "503": { $ref: "#/components/responses/PaymentUnfinished" }
   /v1/exchange/parties:
     post:
       operationId: registerParty
@@ -380,6 +382,7 @@ paths:
       responses:
         "200": { description: Executed or failed, content: { application/json: { schema: { $ref: "#/components/schemas/ServiceRequestView" } } } }
         "404": { $ref: "#/components/responses/ExchangeError" }
+        "503": { $ref: "#/components/responses/PaymentUnfinished" }
   /v1/exchange/services/requests/{requestId}/attestations:
     post:
       operationId: fulfilServiceRequest
@@ -1203,6 +1206,7 @@ components:
       description: RFC 9457 problem details
       properties: { type: { type: string }, title: { type: string }, status: { type: integer }, detail: { type: string }, traceId: { type: string } }
   responses:
+    PaymentUnfinished: { description: "A payment has not finished yet: nothing was decided. The same call again finds it (Retry-After, in seconds)", headers: { Retry-After: { schema: { type: integer } } }, content: { application/json: { schema: { type: object, properties: { error: { type: string } } } } } }
     ExchangeError: { description: "Error ({error}) or rule findings ({findings})", content: { application/json: { schema: { type: object, properties: { error: { type: string }, findings: { type: array, items: { $ref: "#/components/schemas/Finding" } } } } } } }
     Problem: { description: Error, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
     IdempotencyConflict: { description: Same Idempotency-Key reused with a different body, content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }

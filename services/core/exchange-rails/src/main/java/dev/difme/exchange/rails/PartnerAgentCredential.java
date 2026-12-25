@@ -48,10 +48,10 @@ public final class PartnerAgentCredential implements AgentCredentials {
             // the partner has no agent here, or its agent no approved autonomous mandate yet: the simulator
             if (r.statusCode() == 404 || (r.statusCode() == 409 && "no_mandate".equals(code))) return fallback.issue(in, nowMs);
             if (r.statusCode() != 200)  // partner controls (daily_cap, agent_total_limit, agent_paused, agent_revoked), the mandate, the network
-                throw new IllegalStateException("partner agent HTTP " + r.statusCode() + " " + Optional.ofNullable(code).orElse("") + ": " + r.body());
+                throw new Refused(r.statusCode() >= 500 ? Iso8583.ISSUER_UNAVAILABLE : Iso8583.DO_NOT_HONOUR, "partner agent HTTP " + r.statusCode() + " " + Optional.ofNullable(code).orElse("") + ": " + r.body());
             String token = field(r.body(), "token"), cryptogram = field(r.body(), "cryptogram");
             String mm = field(r.body(), "tokenExpirationMonth"), yyyy = field(r.body(), "tokenExpirationYear"), eci = field(r.body(), "eci");
-            if (token == null || cryptogram == null || mm == null || yyyy == null) throw new IllegalStateException("partner agent: incomplete credential");
+            if (token == null || cryptogram == null || mm == null || yyyy == null) throw new Refused(Iso8583.SYSTEM_MALFUNCTION, "partner agent: incomplete credential");
             // the checkout passes the credential as a card reference the rails worker charges as a network token
             String ref = "nt:" + token + ":" + mm + yyyy.substring(2) + ":" + (eci == null ? "07" : eci) + ":" + cryptogram;
             Token t = new Token(token, cryptogram, in, nowMs + 15 * 60_000L);

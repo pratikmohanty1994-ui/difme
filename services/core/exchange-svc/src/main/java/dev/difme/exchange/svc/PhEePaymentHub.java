@@ -111,7 +111,7 @@ final class PhEePaymentHub implements PaymentHub {
                 known = outcome(id);
             }
         }
-        if (known == null) throw new IllegalStateException("PH-EE transfer " + id + " not finished yet");   // retried later
+        if (known == null) throw new Unfinished("PH-EE transfer " + id + " not finished yet");   // retried later
         return known;
     }
 
@@ -124,7 +124,18 @@ final class PhEePaymentHub implements PaymentHub {
         vars.put("currency", "INR"); vars.put("cardRef", card.ref());
         vars.put("payer", "*".equals(card.ref()) ? "partner-default" : "partner-" + card.ref());   // Tazama's payer id, never the card
         vars.put("description", "DIFME card payment " + paymentId);
-        Map<String, String> r = runFlow(CHECKOUT, paymentId, vars);
+        return settle(paymentId, merchant, amountMinor, runFlow(CHECKOUT, paymentId, vars));
+    }
+
+    @Override
+    public Outcome cardPayment(String paymentId, String merchant, long amountMinor) {
+        if (!cardFlows) return cards.cardPayment(paymentId, merchant, amountMinor);
+        String id = instance(CHECKOUT, paymentId);
+        return id == null ? null : settle(paymentId, merchant, amountMinor, awaitFlow(CHECKOUT, paymentId, id));
+    }
+
+    /** The outcome of a finished charge, its money on the merchant's account (each step once per payment). */
+    private Outcome settle(String paymentId, String merchant, long amountMinor, Map<String, String> r) {
         String charge = r.getOrDefault("chargeStatus", "");
         // Tazama decides in real time (ADR-022/023, owner 2026-11-30/12-06): an alert, an interdiction or no verdict
         // (failing closed) voids the authorisation in the flow and comes back declined (59); nothing waits for a review.
@@ -205,14 +216,17 @@ final class PhEePaymentHub implements PaymentHub {
     /** Runs a card flow once per business key (a retry finds the earlier instance) and returns its final variables. */
     Map<String, String> runFlow(String definition, String businessKey, Map<String, Object> vars) {
         String id = instance(definition, businessKey);
-        if (id == null) id = startFlow(definition, businessKey, vars);
+        return awaitFlow(definition, businessKey, id == null ? startFlow(definition, businessKey, vars) : id);
+    }
+
+    private Map<String, String> awaitFlow(String definition, String businessKey, String id) {
         long until = System.nanoTime() + wait.toNanos();
         while (true) {
             JsonNode p = get("history/process-instance/" + enc(id));
             String state = p == null ? "" : p.path("state").asText();
             if ("COMPLETED".equals(state)) break;
             if (state.contains("TERMINATED")) throw new IllegalStateException(definition + " " + businessKey + " " + state);
-            if (System.nanoTime() > until) throw new IllegalStateException(definition + " " + businessKey + " not finished yet");
+            if (System.nanoTime() > until) throw new Unfinished(definition + " " + businessKey + " not finished yet");
             sleep(250);
         }
         Map<String, String> out = new LinkedHashMap<>();

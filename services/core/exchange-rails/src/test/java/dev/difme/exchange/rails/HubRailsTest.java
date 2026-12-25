@@ -1,5 +1,7 @@
 package dev.difme.exchange.rails;
 
+import dev.difme.exchange.rails.partner.InDifmePartnerAgents;
+import dev.difme.exchange.rails.partner.PartnerAgentPort;
 import static org.junit.jupiter.api.Assertions.*;
 
 import dev.difme.exchange.rails.hub.HubCheckout;
@@ -15,7 +17,7 @@ import org.junit.jupiter.api.Test;
 class HubRailsTest {
     static final PaymentHub.CardOnFile CARD = new PaymentHub.CardOnFile("4375510000000001", "12", "2030", "123");
 
-    static final class FakeHub implements PaymentHub {
+    static class FakeHub implements PaymentHub {
         final List<String> calls = new CopyOnWriteArrayList<>();
         volatile Outcome cardAnswer = new Outcome("SETTLED", "merchant credited");
         final AtomicInteger outages = new AtomicInteger();
@@ -41,12 +43,12 @@ class HubRailsTest {
         rails.useHub(hub, Map.of(42L, CARD), m -> {});
         var r = buy(rails, 42, "000001", 800_000);
         assertTrue(r.approved());
-        assertEquals("auc77-p42-000001", r.rrn());
-        assertEquals(List.of("pay auc77-p42-000001 shop-1 800000 4375510000000001"), hub.calls);
+        assertEquals("auc77-p42", r.rrn());
+        assertEquals(List.of("pay auc77-p42 shop-1 800000 4375510000000001"), hub.calls);
         assertSame(r, rails.cardCheckout().authorize(new MerchantCheckoutPort.Authorization("000001", "spent", "Shop-1", 800_000, "INR"), 1_000));
         assertEquals(1, hub.calls.size());     // duplicate STAN: the first answer, no second charge
         rails.cardCheckout().reverse(r.rrn());
-        assertEquals("refund rev-auc77-p42-000001 auc77-p42-000001 800000", hub.calls.get(1));
+        assertEquals("refund rev-auc77-p42 auc77-p42 800000", hub.calls.get(1));
     }
 
     @Test
@@ -60,9 +62,58 @@ class HubRailsTest {
         assertEquals("05", buy(rails, 42, "000003", 1).responseCode());
         hub.cardAnswer = new PaymentHub.Outcome("REFUNDED", "merchant credit failed; card refunded");
         assertEquals("96", buy(rails, 42, "000004", 1).responseCode());
-        hub.outages.set(1);
-        assertEquals("91", buy(rails, 42, "000005", 1).responseCode());   // hub unreachable: issuer unavailable
         assertEquals("14", buy(rails, 99, "000006", 1).responseCode());   // no card on file for partner 99
+    }
+
+    private static PartnerAgentPort.PurchaseResult order(SimRails rails, long auction, long partner, PartnerAgentPort agents) {
+        return agents.buy(new PartnerAgentPort.PurchaseOrder(new UUID(auction, 0), auction, partner, "Shop-1", 100, "INR", null, null), 1_000);
+    }
+
+    /** A charge that has not finished is no decline: the next partner must not buy the same thing while it may go through. */
+    @Test
+    void aChargeStillOnItsWayIsAskedForAgainNotPassedToTheNextPartner() {
+        SimRails rails = new SimRails();
+        Map<String, PaymentHub.Outcome> flows = new java.util.concurrent.ConcurrentHashMap<>();
+        FakeHub hub = new FakeHub() {
+            @Override public Outcome payCard(String id, String m, long a, CardOnFile c) {
+                super.payCard(id, m, a, c);
+                flows.put(id, new Outcome("RUNNING", ""));
+                throw new Unfinished(id + " not finished yet");
+            }
+            @Override public Outcome cardPayment(String id, String m, long a) {
+                Outcome o = flows.get(id);
+                if (o != null && o.status().equals("RUNNING")) throw new Unfinished(id + " not finished yet");
+                return o;
+            }
+        };
+        rails.useHub(hub, Map.of(HubCheckout.ANY_PARTNER, CARD), m -> {});
+        var agents = new InDifmePartnerAgents(rails);
+        java.util.function.Supplier<Failover.Result> execute = () -> Failover.run(List.of(new Failover.Candidate(42, 1), new Failover.Candidate(43, 1)), 100,
+                new Failover.SlashingBps(200, 50), partner -> order(rails, 5, partner, agents).responseCode());
+        assertThrows(PaymentHub.Unfinished.class, execute::get);
+        assertThrows(PaymentHub.Unfinished.class, execute::get);
+        assertEquals(List.of("pay auc5-p42 shop-1 100 4375510000000001"), hub.calls);     // one partner, one charge
+        flows.put("auc5-p42", new PaymentHub.Outcome("SETTLED", "merchant credited"));
+        assertEquals(42, execute.get().winner());
+        assertEquals(1, hub.calls.size());
+        // the same after a restart of the exchange, which remembers nothing itself
+        SimRails fresh = new SimRails();
+        fresh.useHub(hub, Map.of(HubCheckout.ANY_PARTNER, CARD), m -> {});
+        assertTrue(order(fresh, 5, 42, new InDifmePartnerAgents(fresh)).bought());
+        assertEquals(1, hub.calls.size());
+    }
+
+    /** The hub was away before it took the charge: the partner's single-use credential still pays for the same order. */
+    @Test
+    void anUnreachableHubIsAskedAgainWithTheSameCredential() {
+        SimRails rails = new SimRails();
+        FakeHub hub = new FakeHub();
+        rails.useHub(hub, Map.of(42L, CARD), m -> {});
+        var agents = new InDifmePartnerAgents(rails);
+        hub.outages.set(1);
+        assertThrows(PaymentHub.Unfinished.class, () -> order(rails, 6, 42, agents));
+        assertTrue(order(rails, 6, 42, agents).bought());
+        assertEquals(List.of("pay auc6-p42 shop-1 100 4375510000000001"), hub.calls);
     }
 
     @Test
@@ -73,7 +124,7 @@ class HubRailsTest {
         rails.useHub(hub, Map.of(42L, CARD, HubCheckout.ANY_PARTNER, other), m -> {});
         assertTrue(buy(rails, 1_000_002, "000007", 100).approved());   // a standing mandate's partner node
         assertTrue(buy(rails, 42, "000008", 100).approved());
-        assertEquals(List.of("pay auc7-p1000002-000007 shop-1 100 4375510000000019", "pay auc8-p42-000008 shop-1 100 4375510000000001"), hub.calls);
+        assertEquals(List.of("pay auc7-p1000002 shop-1 100 4375510000000019", "pay auc8-p42 shop-1 100 4375510000000001"), hub.calls);
     }
 
     @Test

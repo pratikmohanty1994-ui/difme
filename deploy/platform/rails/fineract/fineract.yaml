@@ -93,6 +93,7 @@ spec: { selector: { app: fineract }, ports: [{ name: http, port: 8080 }] }
 # Keycloak as client fineract-admin, whose token says fineract_user=mifos (Fineract's admin user).
 #   ph-ee-ams: role "Payment hub" (interoperation API, savings and client reads; the permission list is in the script)
 #   rails-worker: role "Account opening" (open clients/savings accounts, interop identifiers; no money movement)
+#   account-opening: role "KYC account opening" (open, freeze, release, close customers' savings accounts; no money movement)
 #   customer-bank: role "Customer bank" (a customer's own accounts, payees, transfers to them; datatable difme_payee)
 apiVersion: batch/v1
 kind: Job
@@ -180,6 +181,13 @@ spec:
                 READ_CLIENT CREATE_CLIENT ACTIVATE_CLIENT READ_SAVINGSACCOUNT CREATE_SAVINGSACCOUNT APPROVE_SAVINGSACCOUNT ACTIVATE_SAVINGSACCOUNT \
                 READ_SAVINGSPRODUCT CREATE_SAVINGSPRODUCT READ_INTERID CREATE_INTERID READ_OFFICE)
               user rails-worker "$opener"
+              # account-opening (saga-orchestrator, ADR-035): the KYC routes open an account, freeze it when a limit is passed,
+              # release it once the customer is fully verified and close it when they never are. No money movement.
+              kyc=$(role "KYC account opening" "DIFME KYC routes: open, freeze, release and close customers' savings accounts" \
+                READ_CLIENT CREATE_CLIENT ACTIVATE_CLIENT READ_SAVINGSACCOUNT CREATE_SAVINGSACCOUNT APPROVE_SAVINGSACCOUNT ACTIVATE_SAVINGSACCOUNT \
+                READ_SAVINGSPRODUCT CREATE_SAVINGSPRODUCT READ_OFFICE)
+              grant "$kyc" "KYC account opening" BLOCK_SAVINGSACCOUNT UNBLOCK_SAVINGSACCOUNT CLOSE_SAVINGSACCOUNT
+              user account-opening "$kyc"
               # customer-bank (rails-worker /bank/v1, the bank app's accounts facade; Fineract 1.16.1 has no self-service
               # API): reads the signed-in customer's client, savings and loans, keeps their payees in a multi-row client
               # datatable, and transfers to a registered payee. The datatable is made here (admin), so the facade

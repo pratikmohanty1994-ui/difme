@@ -20,6 +20,7 @@ public class WorkerSetup {
     private WorkerFactory factory;
     private dev.difme.core.saga.lending.LoanEventsConsumer loanEvents;
     private volatile WorkflowClient client;
+    private volatile LoanActivitiesImpl accounts;
 
     /** The Temporal client (null until started): the lending resource queries and signals through it. */
     public WorkflowClient client() { return client; }
@@ -29,6 +30,18 @@ public class WorkerSetup {
 
     /** Fineract, as the loan activities call it (null until started): the lending resource restructures through it. */
     public dev.difme.core.saga.lending.FineractBook.Api fineract() { return fineract; }
+
+    /**
+     * As {@link #loanSetting}, with the sign-in of the client that opens accounts (Secret account-opening-oauth). Never the
+     * lending one instead: without its own, the calls fail and say so.
+     */
+    static String accountSetting(String name) {
+        return switch (name) {
+            case "FINERACT_CLIENT_ID" -> loanSetting("ACCOUNTS_CLIENT_ID");
+            case "FINERACT_CLIENT_SECRET" -> loanSetting("ACCOUNTS_CLIENT_SECRET");
+            default -> loanSetting(name);
+        };
+    }
 
     /** Mounted loan-origination ConfigMap and Secret (optional volumes the kubelet fills in once the rails profile ships them). */
     static final java.nio.file.Path[] LOAN_SETTINGS = { java.nio.file.Path.of("/etc/difme/loan-origination/config"),
@@ -86,8 +99,10 @@ public class WorkerSetup {
         java.util.function.Consumer<java.util.Map<String, Object>> stepUps = kafkaBootstrap == null || kafkaBootstrap.isBlank()
                 ? dev.difme.core.saga.kyc.KycActivitiesImpl::log
                 : new dev.difme.core.saga.kyc.StepUpPublisher(kafkaBootstrap, env.getOrDefault("KYC_STEPUP_TOPIC", "kyc.stepup.v1"));
+        // its own user in Fineract: the lending one may not open, freeze or close customers' accounts
+        accounts = new LoanActivitiesImpl(WorkerSetup::accountSetting, 0);
         factory.newWorker(dev.difme.core.common.process.KycActivities.TASK_QUEUE).registerActivitiesImplementations(
-                new dev.difme.core.saga.kyc.KycActivitiesImpl(loans::call, env.getOrDefault("VC_MANDATE_URL", "http://vc-mandate-svc.vc.svc:8095"),
+                new dev.difme.core.saga.kyc.KycActivitiesImpl(accounts::call, env.getOrDefault("VC_MANDATE_URL", "http://vc-mandate-svc.vc.svc:8095"),
                         env.getOrDefault("KYC_SAVINGS_PRODUCT", "DIFME Savings (KYC)"), stepUps)
                         // the opening is screened on Tazama like a loan application (a zero-value pain.001 from the applicant)
                         .screenedBy(app -> loans.screen(new dev.difme.core.common.process.LoanApplication(null, "kyc-" + app.applicationId(),
@@ -102,7 +117,7 @@ public class WorkerSetup {
         String kafka = env.get("KAFKA_BOOTSTRAP");
         if (kafka != null && !kafka.isBlank()) {
             loanEvents = new dev.difme.core.saga.lending.LoanEventsConsumer(kafka, env.getOrDefault("LOAN_EVENTS_TOPIC", "fineract.loan-events.v1"), this::client,
-                    account -> deposited(loans, client, account));
+                    account -> deposited(accounts, client, account));
             Thread.ofPlatform().daemon().name("loan-events").start(loanEvents);
         }
         if (Boolean.parseBoolean(env.getOrDefault("LENDING_PORTFOLIO_RUN", "true"))) {

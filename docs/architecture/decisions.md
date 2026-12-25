@@ -453,6 +453,13 @@ Source documents: DIFME PRD/FRD v1.0 and DiscountAI E2E Architecture v4.1. The f
   close (cluster run 13, twice in three). Their eligibility is now decided first and only the publishing spends the
   window. A partner on FIX still gets the whole window.
 
+**Amended 2026-12-25: unknown is not declined.** A payment has three ends: paid, declined, or not known yet. Failover to the
+next partner needs a decline. While an outcome is not known (a card flow still running, the payment hub unreachable, a
+partner's own agent that took the order and didn't answer) nobody else may buy: the exchange answers 503 with `Retry-After`,
+and the same call later finds the first attempt, because a purchase has one payment id per order and partner. A partner's own
+agent outside DIFME gets two minutes from the first sending, always under the same `Idempotency-Key`; after that its order
+counts as declined, and the agent must cancel whatever it could not confirm in time.
+
 ## ADR-019 — Temporal persists on the shared platform Postgres (owner-approved 2026-11-18)
 - **Why:** Temporal's visibility schema creates multi-column GIN indexes. YugabyteDB's `ybgin` doesn't support them (found live), and Temporal doesn't officially support YugabyteDB.
 - **Change:** the PostgreSQL 17 instance that already hosts FerretDB, Fluxnova and Keycloak moves into the core profile as the **shared platform Postgres**. It now also hosts Temporal's default and visibility stores, under a `temporal` role without CREATEDB.

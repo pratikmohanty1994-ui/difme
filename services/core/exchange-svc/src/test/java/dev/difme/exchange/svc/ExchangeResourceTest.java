@@ -497,6 +497,45 @@ class ExchangeResourceTest {
                 .body("artifacts.type", hasItem("fulfillment"));
     }
 
+    /** An order the winner's agent took but didn't answer: 503 and nobody else buys; asked again, the same order's answer counts. */
+    @Test
+    void anUnansweredPurchaseIsAskedForAgain() throws Exception {
+        java.util.List<String> keys = new java.util.concurrent.CopyOnWriteArrayList<>();
+        var agent = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        agent.createContext("/v1/purchases", ex -> {
+            ex.getRequestBody().readAllBytes();
+            keys.add(ex.getRequestHeaders().getFirst("Idempotency-Key"));
+            if (keys.size() > 1) {
+                byte[] out = "{\"responseCode\":\"00\",\"reference\":\"ord_2\"}".getBytes();
+                ex.sendResponseHeaders(200, out.length);
+                ex.getResponseBody().write(out);
+            }
+            ex.close();
+        });
+        agent.start();
+        exchange.registerPartnerAgent(64, java.net.URI.create("http://127.0.0.1:" + agent.getAddress().getPort()));
+        try {
+            long id = given().contentType(ContentType.JSON).body(intent(900, 9_500_000))
+                    .post("/v1/exchange/fr01-buy/intents").then().statusCode(202).extract().jsonPath().getLong("auctionId");
+            String path = "/v1/exchange/auctions/" + id;
+            expect(place(id, bid(64, 400_000, 95, 5_000, 6_000_000)), 202, null);
+            expect(place(id, bid(65, 450_000, 90, 5_000, 6_000_000)), 202, null);
+            long deadline = System.currentTimeMillis() + 10_000;
+            while (System.currentTimeMillis() < deadline && given().get(path).jsonPath().get("award") == null) Thread.sleep(20);
+            int winner = given().get(path).jsonPath().getInt("award.winner.nodeRef");
+            org.junit.jupiter.api.Assertions.assertEquals(64, winner);
+            given().contentType(ContentType.JSON).body("{\"merchantId\": \"m-9\"}").post(path + "/execute").then().statusCode(503)
+                    .header("Retry-After", equalTo("5")).body("error", org.hamcrest.Matchers.containsString("not finished"));
+            given().contentType(ContentType.JSON).body("{\"merchantId\": \"m-9\"}").post(path + "/execute").then().statusCode(200)
+                    .body("fulfilled", equalTo(true)).body("boughtBy", equalTo(64)).body("attempts.size()", equalTo(1));
+            org.junit.jupiter.api.Assertions.assertEquals(2, keys.size());
+            org.junit.jupiter.api.Assertions.assertEquals(keys.get(0), keys.get(1));
+        } finally {
+            exchange.registerPartnerAgent(64, null);
+            agent.stop(0);
+        }
+    }
+
     /** §11.1 FAIL path: raw features → server-side score replaces the client's; no scorer → RISK_UNSCORED (fails closed). */
     @Test
     void serverSideRiskScoring() throws Exception {

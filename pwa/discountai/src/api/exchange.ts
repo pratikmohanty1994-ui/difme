@@ -121,12 +121,25 @@ export interface MandateState {
   yieldByDay?: Record<string, number>;
 }
 
+/** A payment that hasn't finished is answered 503: the same call finds it, so it is asked again, for two minutes. */
+export async function untilFinished<T>(ask: () => Promise<T>, pauseMs = 5_000, patienceMs = 120_000): Promise<T> {
+  const end = Date.now() + patienceMs;
+  for (;;) {
+    try {
+      return await ask();
+    } catch (e) {
+      if (!(e instanceof ExchangeError) || e.status !== 503 || Date.now() + pauseMs > end) throw e;
+      await new Promise((r) => setTimeout(r, pauseMs));
+    }
+  }
+}
+
 export const exchange = {
   openIntent: (i: { riskScore: number; offerSanctioned: boolean; listMinor: number; discountBps: number; feeMinor: number; maxPriceMinor: number; order?: OrderInfo; attributes?: Record<string, string | number | boolean> }) =>
     call<IntentOpened>('POST', `/${PACK}/intents`, i),
   auction: (id: number) => call<AuctionResult>('GET', `/auctions/${id}`),
   /** shipTo: the shopper's delivery address; OME passes it only to the buying partner's agent that buys (ADR-030 6b). */
-  execute: (id: number, merchantId: string, shipTo?: ShipTo) => call<Execution>('POST', `/auctions/${id}/execute`, shipTo ? { merchantId, shipTo } : { merchantId }),
+  execute: (id: number, merchantId: string, shipTo?: ShipTo) => untilFinished(() => call<Execution>('POST', `/auctions/${id}/execute`, shipTo ? { merchantId, shipTo } : { merchantId })),
   evidence: (id: number) => call<EvidenceView>('GET', `/auctions/${id}/evidence`),
   /** Dev clusters: the simulated merchant and carrier deliver and submit their signed proof of delivery. */
   simDelivery: (id: number) => call<Fulfilment>('POST', `/auctions/${id}/sim/delivery`),

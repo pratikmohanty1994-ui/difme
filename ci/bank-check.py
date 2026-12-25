@@ -184,8 +184,10 @@ def main():
     if saga:
         procs.append(forward("core-platform", "svc/saga-orchestrator", SAGA, 8082))
     try:
-        if saga:
+        if saga and kubectl("-n", "vc", "get", "deploy", "vc-mandate-svc", "-o", "name"):
             apply_checks(esvc)
+        elif saga:
+            print("  bank: account application: skipped: needs the vc profile (the verifier)")
         auth = {"Authorization": admin_token(), "Fineract-Platform-TenantId": "default"}
         f = f"http://127.0.0.1:{FINERACT}/fineract-provider/api/v1"
         today = datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=5, minutes=30))).strftime("%d %B %Y")

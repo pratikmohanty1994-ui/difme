@@ -85,7 +85,15 @@ def run(attempt):
         step(f"awarded to node {r['award']['winner']['nodeRef']}: A {s['a']} Y {s['yield']} F {s['fee']} buyer pays {s['b']}")
         # with the rails profile, execute runs the card flow through PH-EE (charge, capture, and on the first buy opening
         # the settlement, escrow, merchant and partner accounts in Fineract): allow for that cold path
-        e = call("POST", f"/auctions/{aid}/execute", {"merchantId": "m-smoke"}, timeout=90)
+        for _ in range(12):   # 503: a payment has not finished yet; the same call finds it
+            try:
+                e = call("POST", f"/auctions/{aid}/execute", {"merchantId": "m-smoke"}, timeout=90)
+                break
+            except RuntimeError as x:
+                if "HTTP 503" not in str(x) or _ == 11:
+                    raise
+                step("a payment is still on its way: asking again")
+                time.sleep(5)
         if not e.get("fulfilled"):
             raise RuntimeError(f"not bought: {json.dumps(e)[:800]}")
         step(f"bought by node {e['boughtBy']}, escrow {e['escrow']['state']}")

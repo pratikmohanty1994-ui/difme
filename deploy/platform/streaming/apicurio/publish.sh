@@ -20,7 +20,7 @@ for f in "$1"/*; do
     *) echo "  $id: not a contract type"; failed=1; continue ;;
   esac
   { printf '{"artifactId":"%s","artifactType":"%s","firstVersion":{"content":{"contentType":"%s","content":"' "$id" "$type" "$mime"
-    awk '{ gsub(/\\/, "\\\\"); gsub(/"/, "\\\""); gsub(/\t/, "\\t"); gsub(/\r/, "\\r"); printf "%s\\n", $0 }' "$f"
+    awk '{ gsub(/[\\"]/, "\\\\&"); gsub(/\t/, "\\t"); gsub(/\r/, "\\r"); printf "%s\\n", $0 }' "$f"
     printf '"}}}'; } > "$out.body"
   code=$(curl -s -m 60 -o "$out" -w '%{http_code}' -H 'Content-Type: application/json' --data-binary "@$out.body" \
     "$api/groups/difme/artifacts?ifExists=FIND_OR_CREATE_VERSION") || code=000

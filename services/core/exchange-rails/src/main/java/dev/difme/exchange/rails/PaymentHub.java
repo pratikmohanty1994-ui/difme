@@ -16,6 +16,21 @@ public interface PaymentHub {
         @Override public String toString() { return "CardOnFile[****]"; }
     }
 
+    /**
+     * The hub has not said yet how a payment ended: it may still go through. Never a decline: whoever asked must ask again
+     * with the same id, which finds the first attempt, and must not let anybody else pay meanwhile.
+     */
+    final class Unfinished extends RuntimeException {
+        public Unfinished(String message) { super(message); }
+        public Unfinished(String message, Throwable cause) { super(message, cause); }
+    }
+
+    /**
+     * How a card payment asked for earlier under this id ended; null when none was started. Throws {@link Unfinished} while
+     * it runs or when the hub can't tell.
+     */
+    default Outcome cardPayment(String paymentId, String merchant, long amountMinor) { return null; }
+
     /** Money arriving from outside DIFME's books into a named CBS account. */
     Outcome deposit(String id, String account, long amountMinor);
 

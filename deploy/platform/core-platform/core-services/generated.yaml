@@ -259,6 +259,9 @@ spec:
         - secretRef:
             name: kyc-onboarding-oauth
             optional: true
+        - secretRef:
+            name: account-opening-oauth
+            optional: true
         volumeMounts:
         - name: tmp
           mountPath: /tmp

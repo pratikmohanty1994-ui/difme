@@ -188,7 +188,7 @@ public class LoanActivitiesImpl implements LoanActivities {
             return "Basic " + basic;
         }
         String clientId = setting("FINERACT_CLIENT_ID"), clientSecret = setting("FINERACT_CLIENT_SECRET");
-        if (clientId == null || clientSecret == null) throw new IOException("Fineract client credentials not configured (Secret loan-origination-oauth)");
+        if (clientId == null || clientSecret == null) throw new IOException("Fineract client credentials not configured (Secrets loan-origination-oauth, account-opening-oauth)");
         String form = "grant_type=client_credentials&client_id=" + URLEncoder.encode(clientId, StandardCharsets.UTF_8) + "&client_secret="
                 + URLEncoder.encode(clientSecret, StandardCharsets.UTF_8);
         HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create(tokenUrl)).timeout(Duration.ofSeconds(10)).header("content-type", "application/x-www-form-urlencoded")

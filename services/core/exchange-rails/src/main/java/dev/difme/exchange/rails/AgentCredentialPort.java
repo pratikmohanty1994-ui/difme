@@ -11,6 +11,16 @@ public interface AgentCredentialPort {
 
     record Token(String token, String cryptogram, Instruction instruction, long expiresAtMs) {}
 
+    /** No credential for this purchase: the partner's own controls, its mandate or the network refused it (nothing was charged). */
+    final class Refused extends IllegalStateException {
+        private final String responseCode;
+        public Refused(String responseCode, String message) {
+            super(message);
+            this.responseCode = responseCode;
+        }
+        public String responseCode() { return responseCode; }
+    }
+
     /** Issues a token for the instruction; idempotent per (mandate, partner, merchant). */
     Token issue(Instruction instruction, long nowMs);
 

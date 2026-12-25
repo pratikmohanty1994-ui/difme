@@ -38,6 +38,7 @@ spec:
             - { name: RAILS_WORKER_CLIENT_SECRET, valueFrom: { secretKeyRef: { name: keycloak-clients, key: rails-worker } } }
             - { name: CUSTOMER_BANK_CLIENT_SECRET, valueFrom: { secretKeyRef: { name: keycloak-clients, key: customer-bank } } }
             - { name: KYC_ONBOARDING_CLIENT_SECRET, valueFrom: { secretKeyRef: { name: keycloak-clients, key: kyc-onboarding } } }
+            - { name: ACCOUNT_OPENING_CLIENT_SECRET, valueFrom: { secretKeyRef: { name: keycloak-clients, key: account-opening } } }
             - { name: LOAN_ORIGINATION_CLIENT_SECRET, valueFrom: { secretKeyRef: { name: keycloak-clients, key: loan-origination } } }
             # own Secret, optional: a cluster set up before Warpgate had a sign-in still starts
             - { name: WARPGATE_CLIENT_SECRET, valueFrom: { secretKeyRef: { name: warpgate-oidc, key: client-secret, optional: true } } }

@@ -1,5 +1,6 @@
 package dev.difme.exchange.rails.partner;
 
+import dev.difme.exchange.rails.PaymentHub;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -16,11 +17,17 @@ import java.util.regex.Pattern;
  *
  * <p>Request: {@code {instruction, auctionId, partnerId, merchantId, amountMinor, currency, shipTo{recipient,
  * addressLine[], city, region, postalCode, country, phone}, items[{id, url, quantity}], discountCodes[]}} with {@code Idempotency-Key: <instruction>-<partner>}, so a
- * retried order is not bought twice. Answer: {@code {responseCode, reference}} ("00" bought). An unreachable agent or
- * any non-2xx answer is a decline ("91", issuer or switch inoperative), which the failover passes to the next partner.
+ * retried order is not bought twice. Answer: {@code {responseCode, reference}} ("00" bought). An agent that can't be
+ * connected to, or any non-2xx answer, is a decline ("91", issuer or switch inoperative), which the failover passes to the
+ * next partner. An order that was sent but not answered may have been bought: it is asked for again with the same key, and
+ * is a decline only {@link #PATIENCE_MS} after it was first sent. The agent must cancel what it could not confirm by then.
  */
 public final class HttpPartnerAgents implements PartnerAgentPort {
+    static final long PATIENCE_MS = 120_000;
+
     private final Map<Long, URI> agents = new ConcurrentHashMap<>();
+    /** Idempotency key -> when an order without an answer was first sent. */
+    private final Map<String, Long> unanswered = new ConcurrentHashMap<>();
     private final PartnerAgentPort fallback;
     private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build();
 
@@ -38,17 +45,31 @@ public final class HttpPartnerAgents implements PartnerAgentPort {
     public PurchaseResult buy(PurchaseOrder o, long nowMs) {
         URI base = agents.get(o.partnerId());
         if (base == null) return fallback.buy(o, nowMs);
+        String key = o.instruction() + "-" + o.partnerId();
         try {
             HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create(base + "/v1/purchases")).timeout(Duration.ofSeconds(30))
-                    .header("content-type", "application/json").header("Idempotency-Key", o.instruction() + "-" + o.partnerId())
+                    .header("content-type", "application/json").header("Idempotency-Key", key)
                     .POST(HttpRequest.BodyPublishers.ofString(json(o))).build(), HttpResponse.BodyHandlers.ofString());
+            unanswered.remove(key);
             if (r.statusCode() / 100 != 2) return new PurchaseResult("91", "partner agent HTTP " + r.statusCode());
             String rc = field(r.body(), "responseCode");
             return new PurchaseResult(rc == null ? "91" : rc, field(r.body(), "reference"));
-        } catch (java.io.IOException | InterruptedException e) {
-            if (e instanceof InterruptedException) Thread.currentThread().interrupt();
-            return new PurchaseResult("91", "partner agent unreachable: " + e.getMessage());
+        } catch (java.net.ConnectException | java.net.http.HttpConnectTimeoutException e) {
+            if (!unanswered.containsKey(key)) return new PurchaseResult("91", "partner agent unreachable: " + e.getMessage());   // it never got the order
+            return noAnswer(key, nowMs, e);
+        } catch (java.io.IOException e) {
+            return noAnswer(key, nowMs, e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return noAnswer(key, nowMs, e);
         }
+    }
+
+    private PurchaseResult noAnswer(String key, long nowMs, Exception e) {
+        long first = unanswered.computeIfAbsent(key, k -> nowMs);
+        if (nowMs - first < PATIENCE_MS) throw new PaymentHub.Unfinished("partner agent has not answered order " + key + " yet", e);
+        unanswered.remove(key);
+        return new PurchaseResult("91", "partner agent gave no answer in time: " + e.getMessage());
     }
 
     static String json(PurchaseOrder o) {

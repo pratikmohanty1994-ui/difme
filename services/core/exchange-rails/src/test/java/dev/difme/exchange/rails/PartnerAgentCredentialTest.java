@@ -54,6 +54,10 @@ class PartnerAgentCredentialTest {
             var ex = org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
                     () -> cred.issue(new AgentCredentialPort.Instruction(new UUID(44, 0), 1000011L, "HYPERSWITCH", 100, "INR"), 1000));
             assertTrue(ex.getMessage().contains("agent_paused"), ex.getMessage());
+            var rails = new dev.difme.exchange.rails.sim.SimRails();
+            rails.useAgentPsp(cred);
+            assertEquals("05", new dev.difme.exchange.rails.partner.InDifmePartnerAgents(rails).buy(new dev.difme.exchange.rails.partner.PartnerAgentPort.PurchaseOrder(
+                    new UUID(44, 0), 44, 1000011L, "HYPERSWITCH", 100, "INR", null, null), 1000).responseCode());
 
             List<PaymentHub.CardOnFile> charged = new CopyOnWriteArrayList<>();
             PaymentHub hub = new PaymentHub() {
