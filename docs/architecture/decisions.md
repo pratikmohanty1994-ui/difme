@@ -357,8 +357,13 @@ of the metrics that alerts and dashboards read were sent by nobody. The canary g
 through. Now the services' pods are scraped, payments report how they ended and how long they took (`PaymentMetrics`), Kafka
 reports consumer lag and Connect its dead tasks, and costs come from OpenCost's own metrics. The gate first asks whether
 the service is measured, and `MetricsMissing` fires when it isn't. `ci/alerts-check.py` fails when a metric has no sender.
-Dropped: the alert on schema breaks (CI and the registry refuse them), the one on fraud false positives (nobody labels
-them yet), and the QUIC and edge-to-lakehouse latency panels (neither is measured).
+Dropped: the alert on schema breaks (CI and the registry refuse them) and the one on fraud false positives (nobody labels
+stopped payments).
+Since 2026-12-25 three more things are measured. The hub times phones: opening a QUIC connection, the round trip, packets
+sent and lost, and a payment from its stream to its answer. The archive writes when each payment event reached the
+lakehouse (`marts.archive_daily`; an event can be queried up to 2 s after that). False alarms are counted where a person
+decides: account openings that the fraud screen stopped and an officer cleared. The back office used to show every alert in
+the review queue as a false positive, and an unmeasured cost as zero; both are corrected.
 A connector whose task dies is started again by the Kafka operator (a slow database once stopped the relay for good).
 Since 2026-12-25 the waypoints and the edge gateway are scraped too: requests, failures and times of every service behind
 them, in any language, with nothing in its code (`ServiceFailing`, `EdgeRouteFailing`). The hub's own counters, which it

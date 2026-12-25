@@ -80,4 +80,14 @@ async fn payments_round_trip_over_quic_and_are_counted() {
     assert_eq!(state.metrics.streams_total.load(Relaxed), 3);
     assert_eq!(state.metrics.errors_total.load(Relaxed), 1);
     assert!(state.metrics.render().contains("difme_hub_payments_total{outcome=\"accepted\"} 1"));
+
+    // What the connection was like is known once it has ended.
+    conn.close(0u32.into(), b"");
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    let seen = state.metrics.render();
+    for line in ["difme_hub_quic_handshake_seconds_count 1", "difme_hub_quic_round_trip_seconds_count 1", "difme_hub_payment_seconds_count 2",
+        "difme_hub_payment_seconds_bucket{le=\"5\"} 2", "difme_hub_payment_seconds_bucket{le=\"+Inf\"} 2", "# TYPE difme_hub_payment_seconds histogram"] {
+        assert!(seen.contains(&format!("{line}\n")), "{line}: {seen}");
+    }
+    assert!(state.metrics.packets_sent.load(Relaxed) > 0);
 }

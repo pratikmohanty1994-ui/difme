@@ -33,7 +33,7 @@ import org.jboss.resteasy.reactive.RestStreamElementType;
 public class BackofficeResource {
     public record Position(String bankPair, String currency, long reservedMinor, long releasedMinor, long open, long lagMs) {}
     public record AuditEntry(String eventId, String type, String at, String actor, String payload) {}
-    public record FraudDay(String day, long alerts, long hardBlocks, long falsePositives, double costPerTxnUsd) {}
+    public record FraudDay(String day, long alerts, long hardBlocks, long openingsReviewed, long openingsCleared, Double costPerTxnUsd) {}
 
     private static final Pattern UUID7 = Pattern.compile("^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$");
 
@@ -90,11 +90,11 @@ public class BackofficeResource {
     public List<FraudDay> fraudDaily(@QueryParam("days") Integer days) throws Exception {
         int n = days == null ? 30 : Math.min(Math.max(days, 1), 365);
         try (Connection c = trino.getConnection(); PreparedStatement ps = c.prepareStatement(
-                "SELECT CAST(day AS VARCHAR), alerts, hard_blocks, false_positives, COALESCE(cost_per_txn_usd, 0) FROM iceberg.marts.fraud_daily ORDER BY day DESC LIMIT ?")) {
+                "SELECT CAST(day AS VARCHAR), alerts, hard_blocks, openings_reviewed, openings_cleared, cost_per_txn_usd FROM iceberg.marts.fraud_daily ORDER BY day DESC LIMIT ?")) {
             ps.setInt(1, n);
             List<FraudDay> out = new ArrayList<>();
             try (ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) out.add(new FraudDay(rs.getString(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getDouble(5)));
+                while (rs.next()) out.add(new FraudDay(rs.getString(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getLong(5), rs.getObject(6, Double.class)));
             }
             return out.reversed();
         }

@@ -3,6 +3,7 @@ package dev.difme.flink.archive;
 import org.apache.flink.util.ParameterTool;
 import org.apache.flink.streaming.api.environment.StreamExecutionEnvironment;
 import org.apache.flink.table.api.StatementSet;
+import org.apache.flink.table.api.TableEnvironment;
 import org.apache.flink.table.api.bridge.java.StreamTableEnvironment;
 
 /**
@@ -17,6 +18,7 @@ public final class EventArchiveJob {
         StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
         env.enableCheckpointing(p.getLong("checkpoint-ms", 2_000));   // Iceberg commits per checkpoint → E2E < 3 s
         StreamTableEnvironment t = StreamTableEnvironment.create(env);
+        t.getConfig().setLocalTimeZone(java.time.ZoneOffset.UTC);     // LOCALTIMESTAMP beside the events' own UTC times
         String bootstrap = p.get("kafka-bootstrap", "difme-kafka-bootstrap.streaming.svc:9092");
 
         t.executeSql("""
@@ -31,8 +33,10 @@ public final class EventArchiveJob {
         t.executeSql("CREATE DATABASE IF NOT EXISTS lake.events");
         t.executeSql("""
             CREATE TABLE IF NOT EXISTS lake.events.payment_events (
-              event_id STRING, aggregate_id STRING, type STRING, event_timestamp TIMESTAMP(3), actor STRING, payload STRING)
+              event_id STRING, aggregate_id STRING, type STRING, event_timestamp TIMESTAMP(3), actor STRING, payload STRING,
+              archived_at TIMESTAMP(3))
             """);
+        addArchiveTime(t);
         t.executeSql("""
             CREATE TABLE IF NOT EXISTS lake.events.fraud_alerts (
               payment_id STRING, layer STRING, action STRING, score DOUBLE, rule STRING, archived_at TIMESTAMP(3))
@@ -100,7 +104,7 @@ public final class EventArchiveJob {
             INSERT INTO lake.events.payment_events
             SELECT CAST(headers['ce_id'] AS STRING), JSON_VALUE(payload, '$.paymentId'), CAST(headers['ce_type'] AS STRING),
                    TO_TIMESTAMP(REGEXP_REPLACE(REPLACE(JSON_VALUE(payload, '$.occurredAt'), 'T', ' '), 'Z$', '')),
-                   CAST(headers['actor'] AS STRING), payload
+                   CAST(headers['actor'] AS STRING), payload, LOCALTIMESTAMP
             FROM payments_src
             """);
         set.addInsertSql("""
@@ -129,5 +133,11 @@ public final class EventArchiveJob {
             FROM audit_src
             """);
         set.execute();
+    }
+
+    /** A table made before 2026-12-25 gets the column that says when an event reached it; older rows have none. */
+    static void addArchiveTime(TableEnvironment t) {
+        if (!t.from("lake.events.payment_events").getResolvedSchema().getColumnNames().contains("archived_at"))
+            t.executeSql("ALTER TABLE lake.events.payment_events ADD archived_at TIMESTAMP(3)");
     }
 }

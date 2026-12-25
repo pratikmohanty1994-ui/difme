@@ -10,5 +10,7 @@ sources:
           - { name: event_id, tests: [not_null, unique] }
       - name: fraud_alerts
         description: Archived fraud alerts from FraudCepJob and edge/server scoring.
+      - name: audit_events
+        description: Mandate and account-opening events, kept as they were sent (EventArchiveJob).
       - name: edge_scores
         description: On-device fraud scores per device (EdgeFraudScore on edge-scores.events.v1), archived by EventArchiveJob.

@@ -4,3 +4,7 @@ models:
     columns:
       - { name: day, tests: [not_null, unique] }
       - { name: alerts, tests: [not_null] }
+      - { name: openings_cleared, tests: [not_null] }
+  - name: archive_daily
+    columns:
+      - { name: day, tests: [not_null, unique] }

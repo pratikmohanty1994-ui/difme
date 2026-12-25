@@ -12,7 +12,7 @@ async function loadCharts() {
   return core;
 }
 
-type FraudDay = { day: string; alerts: number; hardBlocks: number; falsePositives: number; costPerTxnUsd: number };
+type FraudDay = { day: string; alerts: number; hardBlocks: number; openingsReviewed: number; openingsCleared: number; costPerTxnUsd: number | null };
 
 @Component({
   selector: "difme-fraud-analytics",
@@ -25,13 +25,14 @@ type FraudDay = { day: string; alerts: number; hardBlocks: number; falsePositive
       </header>
       <div #chart class="chart"></div>
       <table>
-        <thead><tr><th>Day</th><th>Alerts</th><th>Hard blocks</th><th>False positives</th><th>Cost / txn</th></tr></thead>
+        <thead><tr><th>Day</th><th>Alerts</th><th>Hard blocks</th><th>Openings reviewed</th><th>False alarms</th><th>Cost / txn</th></tr></thead>
         <tbody>
           @for (d of days(); track d.day) {
-            <tr><td>{{ d.day }}</td><td>{{ d.alerts }}</td><td>{{ d.hardBlocks }}</td><td>{{ d.falsePositives }}</td><td>{{ d.costPerTxnUsd.toFixed(5) }}</td></tr>
+            <tr><td>{{ d.day }}</td><td>{{ d.alerts }}</td><td>{{ d.hardBlocks }}</td><td>{{ d.openingsReviewed }}</td><td>{{ d.openingsCleared }}</td><td>{{ d.costPerTxnUsd === null ? "not measured" : d.costPerTxnUsd.toFixed(5) }}</td></tr>
           }
         </tbody>
       </table>
+      <p class="note">A false alarm is an account opening the fraud screen stopped and an officer then cleared. Stopped payments are not reviewed, so they are not counted.</p>
     </section>
   `,
   styles: [`
@@ -40,6 +41,7 @@ type FraudDay = { day: string; alerts: number; hardBlocks: number; falsePositive
     table { width: 100%; margin-top: 16px; border-collapse: collapse; font-size: 13px; }
     th, td { text-align: right; padding: 6px; border-bottom: 1px solid var(--difme-color-border); }
     th:first-child, td:first-child { text-align: left; }
+    .note { font-size: 13px; color: var(--difme-color-text-muted, inherit); }
     .err { color: var(--difme-color-danger); }
   `],
 })
@@ -66,13 +68,13 @@ export class FraudAnalyticsComponent {
       this.chart ??= echarts.init(el);
       this.chart.setOption({
         tooltip: { trigger: "axis" },
-        legend: { data: ["Alerts", "Hard blocks", "False positives"] },
+        legend: { data: ["Alerts", "Hard blocks", "False alarms"] },
         xAxis: { type: "category", data: d.map((x) => x.day) },
         yAxis: { type: "value" },
         series: [
           { name: "Alerts", type: "bar", data: d.map((x) => x.alerts) },
           { name: "Hard blocks", type: "bar", data: d.map((x) => x.hardBlocks) },
-          { name: "False positives", type: "line", data: d.map((x) => x.falsePositives) },
+          { name: "False alarms", type: "line", data: d.map((x) => x.openingsCleared) },
         ],
       });
       });

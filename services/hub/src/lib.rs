@@ -50,6 +50,38 @@ pub const ALPN: &[u8] = b"difme/1";
 /// Largest frame accepted from a device; a payment request is a few hundred bytes.
 pub const MAX_FRAME: usize = 64 * 1024;
 
+/// A Prometheus histogram of seconds over fixed bounds.
+#[derive(Default)]
+pub struct Times {
+    buckets: [AtomicU64; BOUNDS_MS.len()],
+    count: AtomicU64,
+    sum_us: AtomicU64,
+}
+
+/// From a phone beside the hub to a poor mobile network.
+const BOUNDS_MS: [u64; 10] = [5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000];
+
+impl Times {
+    pub fn record(&self, t: std::time::Duration) {
+        if let Some(i) = BOUNDS_MS.iter().position(|b| t <= std::time::Duration::from_millis(*b)) {
+            self.buckets[i].fetch_add(1, Relaxed);
+        }
+        self.count.fetch_add(1, Relaxed);
+        self.sum_us.fetch_add(t.as_micros() as u64, Relaxed);
+    }
+
+    fn render(&self, name: &str) -> String {
+        let mut out = format!("# TYPE {name} histogram\n");
+        let mut upto = 0;
+        for (b, n) in BOUNDS_MS.iter().zip(&self.buckets) {
+            upto += n.load(Relaxed);
+            out += &format!("{name}_bucket{{le=\"{}\"}} {upto}\n", *b as f64 / 1000.0);
+        }
+        let all = self.count.load(Relaxed).max(upto);
+        out + &format!("{name}_bucket{{le=\"+Inf\"}} {all}\n{name}_sum {}\n{name}_count {all}\n", self.sum_us.load(Relaxed) as f64 / 1e6)
+    }
+}
+
 /// Counters exported at /metrics. Hand-rolled atomics instead of a metrics crate: a few bytes, no allocation.
 #[derive(Default)]
 pub struct Metrics {
@@ -61,6 +93,14 @@ pub struct Metrics {
     pub errors_total: AtomicU64,
     pub catch_ups_total: AtomicU64,
     pub catch_ups_failed_total: AtomicU64,
+    /// From a phone's first packet to an open connection.
+    pub handshake: Times,
+    /// The way to the phone and back, as the connection knew it when it ended.
+    pub round_trip: Times,
+    /// From a payment's stream to the end of its answer, core included.
+    pub payment: Times,
+    pub packets_sent: AtomicU64,
+    pub packets_lost: AtomicU64,
 }
 
 impl Metrics {
@@ -75,7 +115,9 @@ impl Metrics {
              # TYPE difme_hub_errors_total counter\ndifme_hub_errors_total {}\n\
              # TYPE difme_hub_catch_ups_total counter\n\
              difme_hub_catch_ups_total{{outcome=\"answered\"}} {}\n\
-             difme_hub_catch_ups_total{{outcome=\"failed\"}} {}\n",
+             difme_hub_catch_ups_total{{outcome=\"failed\"}} {}\n\
+             # TYPE difme_hub_quic_packets_sent_total counter\ndifme_hub_quic_packets_sent_total {}\n\
+             # TYPE difme_hub_quic_packets_lost_total counter\ndifme_hub_quic_packets_lost_total {}\n{}{}{}",
             self.connections_open.load(Relaxed),
             self.streams_total.load(Relaxed),
             self.accepted_total.load(Relaxed),
@@ -83,7 +125,12 @@ impl Metrics {
             self.rejected_total.load(Relaxed),
             self.errors_total.load(Relaxed),
             self.catch_ups_total.load(Relaxed),
-            self.catch_ups_failed_total.load(Relaxed)
+            self.catch_ups_failed_total.load(Relaxed),
+            self.packets_sent.load(Relaxed),
+            self.packets_lost.load(Relaxed),
+            self.handshake.render("difme_hub_quic_handshake_seconds"),
+            self.round_trip.render("difme_hub_quic_round_trip_seconds"),
+            self.payment.render("difme_hub_payment_seconds")
         )
     }
 }
@@ -287,7 +334,9 @@ pub async fn serve_quic(endpoint: quinn::Endpoint, state: Arc<State>) {
     while let Some(incoming) = endpoint.accept().await {
         let state = state.clone();
         tokio::spawn(async move {
+            let began = std::time::Instant::now();
             let Ok(conn) = incoming.await else { return };
+            state.metrics.handshake.record(began.elapsed());
             let guard = match state.sessions.open(conn.remote_address()) {
                 Ok(g) => g,
                 Err(refused) => {
@@ -323,6 +372,10 @@ pub async fn serve_quic(endpoint: quinn::Endpoint, state: Arc<State>) {
                     }
                 }
             }
+            let path = conn.stats().path;
+            state.metrics.round_trip.record(path.rtt);
+            state.metrics.packets_sent.fetch_add(path.sent_packets, Relaxed);
+            state.metrics.packets_lost.fetch_add(path.lost_packets, Relaxed);
             state.metrics.connections_open.fetch_sub(1, Relaxed);
             state.dashboard.publish(TOPIC_SESSIONS, format!(r#"{{"session":{},"event":"close"}}"#, session.id));
             drop(guard);
@@ -341,6 +394,7 @@ async fn handle_stream(mut send: quinn::SendStream, mut recv: quinn::RecvStream,
         }
         return handle_challenge(send, &second, state).await;
     }
+    let began = std::time::Instant::now();
     let mut request = SubmitPaymentRequest::decode(first.as_slice())?;
     session.payments.fetch_add(1, Relaxed);
     // A retry of a payment that is still in flight (same idempotency key) waits for the first attempt's answer.
@@ -372,6 +426,7 @@ async fn handle_stream(mut send: quinn::SendStream, mut recv: quinn::RecvStream,
         Ok(body) => {
             write_frame(&mut send, &body).await?;
             send.finish()?;
+            state.metrics.payment.record(began.elapsed());
             Ok(())
         }
         Err(e) => {
