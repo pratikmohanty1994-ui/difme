@@ -222,6 +222,10 @@ class ConciergeTest {
         JsonNode made = p.json(p.post("/partner/mandates", m), 201);
         assertEquals("[\"shopping\",\"travel\"]", made.path("areas").toString());
         assertTrue(made.path("history").get(0).path("text").asText().startsWith("Mandate set up"), made.toString());
+        JsonNode onCard = world.partnerCardMandates.get(world.exchangeMandates.get(made.path("mandateId").asLong()).path("nodeRef").asInt());
+        assertEquals("5000.00", onCard.path("maxPerPurchase").asText(), "the card holds the same limit per order: " + onCard);
+        assertEquals("Shopping, Flights and buses", onCard.path("merchantCategory").asText());
+        assertEquals(1, onCard.path("quantity").asInt());
         JsonNode table = world.exchangeMandates.get(made.path("mandateId").asLong()).path("request").path("customRules");
         assertEquals("area", table.at("/fields/0/expr").asText());
         assertEquals("not(\"shopping\", \"travel\")", table.at("/rules/0/tests/earnIn").asText());

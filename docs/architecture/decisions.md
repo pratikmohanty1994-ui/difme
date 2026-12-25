@@ -4059,7 +4059,9 @@ stores, this one replaces it.
 4. **Areas.** Eight: `shopping`, `quick` (groceries, medicines), `travel`, `stay`, `outing` (movies, dining), `ride`,
    `recharge`, `bill`. A partner's card budget may name the ones it earns in. OfferMate puts them in front of the
    partner's own rules as one more rule on the new order attribute `area`, so the exchange holds it at every bid. An
-   auction that doesn't say its area is refused for such a partner.
+   auction that doesn't say its area is refused for such a partner. The partner's card mandate names the areas
+   too (`merchantCategory`), with the most one order may cost and one item an order, so the card's approval page, the
+   agent's payment service and the network all have the same limits; the app lists each by the networks' own names.
 5. **Reports.** What was spent, saved and earned a day, by store and by mandate, with a statement to download, worked out on
    the phone from the person's own orders. Every mandate shows its life: signed, card approved, in use, end.
 

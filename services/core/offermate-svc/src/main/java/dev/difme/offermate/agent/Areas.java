@@ -17,7 +17,15 @@ import java.util.stream.Collectors;
 final class Areas {
     static final List<String> ALL = List.of("shopping", "quick", "travel", "stay", "outing", "ride", "recharge", "bill");
 
+    private static final java.util.Map<String, String> NAMES = java.util.Map.of("shopping", "Shopping", "quick", "Groceries and medicines", "travel", "Flights and buses", "stay", "Hotels",
+            "outing", "Movies and dining", "ride", "Cabs", "recharge", "Recharges", "bill", "Bills");
+
     private Areas() {}
+
+    /** The areas in words, for the card's own approval page and the network; every one when none is chosen. */
+    static String names(List<String> areas) {
+        return (areas == null ? ALL : areas).stream().map(NAMES::get).collect(Collectors.joining(", "));
+    }
 
     static String of(Item p) {
         if (p.booking() != null) return switch (p.booking().sort()) {

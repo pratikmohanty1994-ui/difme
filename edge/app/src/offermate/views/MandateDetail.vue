@@ -5,6 +5,7 @@ import { Check, ChevronRight } from "@lucide/vue";
 import { useApp } from "../context";
 import { day, daysLeft, often, stars } from "../budgetRules";
 import type { AllowanceRecord, CardRef, Mandate } from "../model";
+import { DAY_MS } from "../dates";
 import { rupees } from "../money";
 import Sheet from "../ui/Sheet.vue";
 import NetworkFields from "./NetworkFields.vue";
@@ -79,6 +80,8 @@ function track(id: string) {
     </section>
     <NetworkFields v-if="a?.budget && record" class="mb-12" :per-order-minor="a.perOrderMaxMinor" :per-month-minor="a.monthlyMaxMinor" :total-minor="record.totalMaxMinor" :days="daysLeft(a.expiresAtMs, record.signedAtMs)" :ends-at-ms="a.expiresAtMs"
       :rules="a.budget.rules ?? {}" :min-save-minor="a.budget.minSaveMinor" :store-name="storeName" :sample="app.catalog.value?.sample" />
+    <NetworkFields v-if="partner" class="mb-12" :per-order-minor="partner.maxPerOrderMinor" :per-month-minor="null" :total-minor="partner.budgetTotalMinor" :days="partner.validityDays" :ends-at-ms="now + (partner.validityDays - partner.ageDays) * DAY_MS"
+      :rules="{}" :store-name="storeName" :sample="app.catalog.value?.sample" :partner="{ areas: partner.areas, minYieldPct: partner.minYieldPct }" />
     <p class="om-hint mb-0">Mandate reference: <code class="om-ref">{{ a?.mandateId ?? partner?.mandateId }}</code></p>
   </Sheet>
 </template>

@@ -75,7 +75,7 @@ function digitsOnly(v: string, n: number) {
         </div>
       </div>
       <h1 class="om-h1">Save on what you buy. Earn on what others buy.</h1>
-      <p class="om-lead">One AI concierge for everything you pay for. It finds the lowest price with every coupon and card offer, and pays inside the budget you set.</p>
+      <p class="om-lead">Your personal superagent for everything you pay for. You ask and set the limits. It finds the best offer and pays inside them.</p>
       <ul class="om-everything" aria-label="What it covers"><li v-for="a in AREAS" :key="a.id"><component :is="a.icon" :size="15" />{{ a.name }}</li></ul>
       <div class="om-stack mb-24">
         <div class="om-trust"><ShieldCheck :size="18" /> Your money stays in escrow until delivery and the 7-day dispute window</div>

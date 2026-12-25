@@ -10,8 +10,11 @@ import type { AreaId, CardRef, CustomAction, Mandate, PartnerNotice, RuleCheck, 
 import { parseRupees, rupees } from "../money";
 import { KEYS, sentence, toTable, type Condition, type Op } from "../rules";
 import { LIMITS } from "../limits";
+import { DAY_MS } from "../dates";
 import Sheet from "../ui/Sheet.vue";
+import NetworkFields from "./NetworkFields.vue";
 
+const now = Date.now();
 const props = defineProps<{ notice: PartnerNotice }>();
 const emit = defineEmits<{ close: []; created: [m: Mandate] }>();
 const app = useApp();
@@ -164,6 +167,9 @@ async function create() {
         <p v-else-if="check && !check.ok" class="om-error mt-10 mb-0">{{ (check.problems ?? []).join(" ") }}</p>
       </div>
     </template>
+
+    <NetworkFields class="mt-16" :per-order-minor="perOrderMinor" :per-month-minor="null" :total-minor="budgetMinor ?? undefined" :days="days" :ends-at-ms="now + days * DAY_MS" :rules="{}" :store-name="(id) => id"
+      :sample="app.catalog.value?.sample" :partner="{ areas: areas.length === AREAS.length ? undefined : areas, minYieldPct: minYield }" />
 
     <section class="om-card tint mt-16" aria-label="Before you start">
       <h3 class="om-h3 mb-8">Before you start</h3>

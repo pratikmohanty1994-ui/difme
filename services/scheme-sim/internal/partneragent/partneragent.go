@@ -166,6 +166,11 @@ type MandateRequest struct {
 	Limit        string   `json:"limit"`
 	Currency     string   `json:"currency"`
 	ValidDays    int      `json:"validDays"`
+	// what the PSP and the network check or show beside the limit: the most one purchase may cost, the most items in one
+	// order and what the merchants sell; left out when not said
+	MaxPerPurchase   string `json:"maxPerPurchase,omitempty"`
+	Quantity         int    `json:"quantity,omitempty"`
+	MerchantCategory string `json:"merchantCategory,omitempty"`
 }
 
 // RequestMandate asks the PSP for the partner's standing mandate; the partner approves it with the card's passkey on the
@@ -182,8 +187,10 @@ func (s *Service) RequestMandate(partnerID string, q MandateRequest) (map[string
 		q.Description = "orders for DIFME shoppers, shipped to each shopper"
 	}
 	var m map[string]any
-	if err := s.call("POST", "/v1/mandates", key, map[string]any{"cardholderId": q.CardholderID, "cardRef": q.CardRef, "merchants": q.Merchants,
-		"description": q.Description, "limit": q.Limit, "currency": q.Currency, "validDays": q.ValidDays, "autonomous": true}, &m); err != nil {
+	if err := s.call("POST", "/v1/mandates", key, struct {
+		MandateRequest
+		Autonomous bool `json:"autonomous"`
+	}{q, true}, &m); err != nil {
 		return nil, err
 	}
 	id, _ := m["mandateId"].(string)

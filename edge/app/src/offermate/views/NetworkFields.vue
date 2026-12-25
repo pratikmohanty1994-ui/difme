@@ -5,16 +5,35 @@
 import { computed } from "vue";
 import { ChevronDown } from "@lucide/vue";
 import type { BudgetRules } from "../model";
+import { areaName } from "../areas";
+import type { AreaId } from "../model";
 import { rupees } from "../money";
 import { day, often, stars, total } from "../budgetRules";
 
 const props = defineProps<{ perOrderMinor: number | null; perMonthMinor: number | null; days: number; endsAtMs: number; rules: BudgetRules; minSaveMinor?: number | null; totalMinor?: number;
-  storeName: (id: string) => string; sample?: boolean }>();
+  storeName: (id: string) => string; sample?: boolean;
+  /** Set for a buying partner's card budget: what it earns from, and the least it earns. */
+  partner?: { areas?: AreaId[]; minYieldPct: number } }>();
 interface Row { name: string; value: string; visa?: string; mc?: string; by: string }
 const money = (m: number | null | undefined) => (m === null || m === undefined ? "Not set" : rupees(m));
 const NETWORK = "The card network and OfferMate's mandate service", OURS = "OfferMate's mandate service", PSP = "Your agent's payment service and OfferMate's mandate service";
 const rows = computed<Row[]>(() => {
   const r = props.rules;
+  if (props.partner) return [
+    { name: "Who buys", value: "Your buying partner agent, on its own", visa: "purchaseType: PURCHASE_AUTONOMOUS", mc: "mode: autonomous · cnf (the agent's key)", by: "The card network" },
+    { name: "Stores", value: "OfferMate's orders only", visa: "preferredMerchantName", mc: "checkout.allowed_merchants · payment.allowed_payees", by: "The card network" },
+    { name: "What it earns from", value: props.partner.areas?.map(areaName).join(", ") ?? "Every area", visa: "merchantCategory", by: "The exchange, at every bid. The network only shows it" },
+    { name: "Products", value: "The order your agent won, nothing else", visa: "description", mc: "checkout.line_items: acceptable_items", by: "The exchange. The network only shows it" },
+    { name: "Items in one order", value: "1", visa: "quantity", mc: "checkout.line_items: quantity", by: "OfferMate, whose orders are for one item. The network only shows it" },
+    { name: "One order, at most", value: money(props.perOrderMinor), mc: "payment.amount_range: max", by: "Your agent's payment service and the exchange" },
+    { name: "All orders until it ends, at most", value: money(props.totalMinor), visa: "declineThreshold: amount", mc: "payment.budget: max", by: "The card network and the exchange" },
+    { name: "Currency", value: "Indian rupees", visa: "declineThreshold: currencyCode", mc: "currency", by: "The card network" },
+    { name: "How often, at most", value: "No limit but the budget", mc: "payment.agent_recurrence (not sent)", by: "Not set" },
+    { name: "Ends", value: day(props.endsAtMs), visa: "effectiveUntilTime", mc: "exp · payment.agent_recurrence: end_date", by: "The card network and the exchange" },
+    { name: "Earns at least", value: `${props.partner.minYieldPct}%`, by: "The exchange" },
+    { name: "Subscriptions", value: "Not allowed", visa: "recurringFrequency (not sent)", mc: "payment.recurrence (not used)", by: "Your agent can't start one" },
+    { name: "Store type code", value: "Not used: OfferMate is named instead", visa: "merchantCategoryCode (not sent)", by: "Not needed" },
+  ];
   return [
     { name: "Who buys", value: "Your OfferMate agent, on its own", visa: "purchaseType: PURCHASE_AUTONOMOUS", mc: "mode: autonomous · cnf (the agent's key)", by: "The card network" },
     { name: "Stores", value: r.stores?.map(props.storeName).join(", ") ?? "Any store OfferMate supports", visa: "preferredMerchantName", mc: "checkout.allowed_merchants · payment.allowed_payees", by: NETWORK },

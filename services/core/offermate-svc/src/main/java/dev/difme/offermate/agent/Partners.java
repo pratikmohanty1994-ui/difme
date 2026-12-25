@@ -207,7 +207,8 @@ public final class Partners {
             x.partnerAgents().enrol(node, "OfferMate buying partner agent");
             ObjectNode q = Jose.JSON.createObjectNode().put("cardholderId", people.cardholder(sub)).put("cardRef", card.ref())
                     .put("description", "Orders for OfferMate shoppers, shipped to each shopper").put("limit", Orders.major(in.limitMinor()))
-                    .put("currency", "INR").put("validDays", in.validityDays());
+                    .put("currency", "INR").put("validDays", in.validityDays())
+                    .put("maxPerPurchase", Orders.major(in.maxPerOrderMinor())).put("quantity", 1).put("merchantCategory", Areas.names(in.areas()));
             q.putArray("merchants").add(MERCHANT);
             cm = x.partnerAgents().requestMandate(node, q);
         } catch (RuntimeException e) {
