@@ -1,4 +1,23 @@
-# Next session: start here (updated 2026-12-24)
+# Next session: start here (updated 2026-12-25)
+
+## First: the OfferMate film, second cut (owner said yes, 2026-12-25)
+
+Add screens to the demo app (`edge/app/src/offermate`, `fake.ts`), then record again with `docs/film/` (voice, stage, recorder, mix).
+Paths in those scripts are the old scratch folder's; the voice model (Kokoro, Apache-2.0) must be downloaded again. Four new parts, 60 to 75 s:
+
+1. **Finding coupons:** the store's codes are collected, those that don't fit are dropped, the best mix with a bank offer is kept.
+2. **A store with no agent connection:** the agent's own browser fills in the checkout, inside the budget. No demo screen yet.
+3. **The store or bank asks for the person** (sign-in, one-time code): the agent stops before paying and never reads the code. The
+   shopper is notified and finishes it, or a buying partner does on their own phone (`PurchaseCard.vue` exists, not filmed).
+4. **How the store knows it was us:** tracked visit, pending, confirmed after the return period, cashback.
+
+Simulated parts stay labelled on screen. Don't commit the film or the app builds.
+
+Then, in order:
+- Send the owner the Android demo build with the plain-words budget (workflow `offermate-apk`, newest run on `main`, if its emulator job passed).
+- Cluster check `core,security,streaming,fraud,process,rails`: not started; needs a finished `images` run on `main`. Don't push to `main` while it runs.
+- ADR-016: open the push server (publisher rules, a read-only edge route for `/difme-<32 hex>/json`, `PUSH_URL` for `cmd-svc`); then ADR-024.
+- Small: while watching a price, the card shows the partner's price instead of the lower own-card one (`RunThread.vue`).
 
 ## Where things stand (2026-12-13)
 - **OfferMate (ADR-042) is built and green in CI** (272f7bdf onward): front end, `offermate-svc`, partner side, edge
