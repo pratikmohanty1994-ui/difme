@@ -596,4 +596,4 @@ kind: ReferenceGrant
 metadata: { name: allow-ingress-system, namespace: rails }
 spec:
   from: [{ group: gateway.networking.k8s.io, kind: HTTPRoute, namespace: ingress-system }]
-  to: [{ group: "", kind: Service, name: card-issuer }, { group: "", kind: Service, name: rails-worker }]   # rails-worker: the bank app's accounts facade
+  to: [{ group: "", kind: Service, name: card-issuer }, { group: "", kind: Service, name: rails-worker }, { group: "", kind: Service, name: ntfy }]   # rails-worker: the bank app's accounts facade; ntfy: a phone's own notices

@@ -753,7 +753,10 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
           m.yieldByDay[day] = (m.yieldByDay[day] ?? 0) + e.yieldMinor;
           m.perDay[day] = (m.perDay[day] ?? 0) + 1;
           did(m, t, `Won an order at ${storeName(p.store)}: ${p.name}, to ${city}`, e.yieldMinor);
-        } else misses++;
+        } else {
+          misses++; // not one its card can win: it looks at the next
+          continue;
+        }
         t += AWARD_MS;
       }
       m.nextAwardAtMs = t;

@@ -18,4 +18,5 @@ spec:
         - { matchLabels: { "k8s:io.kubernetes.pod.namespace": cache-tier } }
         - { matchLabels: { "k8s:io.kubernetes.pod.namespace": temporal } }
         - { matchLabels: { app: flagd } }
+        - { matchLabels: { "k8s:io.kubernetes.pod.namespace": rails, "k8s:gateway.networking.k8s.io/gateway-name": rails-waypoint } }   # the push server, through its waypoint
         - { matchLabels: { "k8s:io.kubernetes.pod.namespace": observability } }

@@ -1,7 +1,9 @@
 ---
-# ntfy (open source, Apache-2.0 / GPL-2.0, self-hosted): push to cardholders' phones (ntfy or UnifiedPush app,
-# subscribed to their topic difme-<cardholder>) for mandate approvals and risk step-ups (ADR-027 out-of-band), from the
-# agent PSP and the ACS. Messages are kept in memory for 12 h, so a phone that was offline still gets them.
+# ntfy (open source, Apache-2.0 / GPL-2.0, self-hosted): push to customers' phones: mandate approvals and risk
+# step-ups (ADR-027 out-of-band) from the agent PSP and the ACS, card notices from card-issuer, a new phone's approval from
+# cmd-svc (ADR-016). Messages are kept in memory for 12 h, so a phone that was offline still gets them.
+# Who may do what is the waypoint's to say (ntfy-callers below): those four publish, and the edge only reads, one phone's
+# topic at a time (gateway-config/push.yaml).
 apiVersion: v1
 kind: ServiceAccount
 metadata: { name: ntfy }
@@ -27,14 +29,51 @@ spec:
             - { name: NTFY_BASE_URL, value: "http://ntfy.rails.svc:8080" }
             - { name: NTFY_CACHE_DURATION, value: "12h" }
             - { name: NTFY_BEHIND_PROXY, value: "false" }
+            # ntfy limits by caller address, and here every phone and service arrives from the waypoint's: its limits per
+            # caller are set out of the way (the edge has its own), the one on topics in all stays
+            - { name: NTFY_VISITOR_SUBSCRIPTION_LIMIT, value: "20000" }
+            - { name: NTFY_VISITOR_REQUEST_LIMIT_BURST, value: "20000" }
+            - { name: NTFY_VISITOR_REQUEST_LIMIT_REPLENISH, value: "10ms" }
+            - { name: NTFY_VISITOR_MESSAGE_DAILY_LIMIT, value: "1000000" }
+            - { name: NTFY_GLOBAL_TOPIC_LIMIT, value: "50000" }
+            - { name: NTFY_WEB_ROOT, value: disable }
           ports: [{ name: http, containerPort: 8080 }]
           readinessProbe: { httpGet: { path: /v1/health, port: 8080 }, periodSeconds: 10 }
           securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }
-          resources: { requests: { cpu: 5m, memory: 16Mi }, limits: { memory: 64Mi } }
+          resources: { requests: { cpu: 5m, memory: 16Mi }, limits: { memory: 128Mi } }
 ---
 apiVersion: v1
 kind: Service
-metadata: { name: ntfy }
+metadata: { name: ntfy, labels: { istio.io/use-waypoint: rails-waypoint } }   # methods and paths below are L7
 spec:
   selector: { app: ntfy }
   ports: [{ name: http, port: 8080 }]
+---
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: ntfy-callers }
+spec:
+  targetRefs: [{ kind: Service, group: "", name: ntfy }]
+  action: ALLOW
+  rules:
+    - from:
+        - source:
+            principals:
+              - difme.local/ns/agent-psp/sa/agent-psp
+              - difme.local/ns/rails/sa/acs
+              - difme.local/ns/rails/sa/card-issuer
+              - difme.local/ns/core-platform/sa/quarkus-cmd-svc
+      to: [{ operation: { methods: ["POST"], paths: ["/{*}"] } }]
+    - from: [{ source: { namespaces: ["ingress-system"] } }]   # phones, on the edge's one path
+      to: [{ operation: { methods: ["GET"], paths: ["/{*}/json"] } }]
+---
+# ztunnel on its pod (L4): only through the waypoint
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata: { name: ntfy-pods }
+spec:
+  selector: { matchLabels: { app: ntfy } }
+  action: ALLOW
+  rules:
+    - from: [{ source: { principals: ["difme.local/ns/rails/sa/rails-waypoint"] } }]
+      to: [{ operation: { ports: ["8080"] } }]

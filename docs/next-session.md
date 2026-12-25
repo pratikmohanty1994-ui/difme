@@ -4,22 +4,14 @@
 
 Code, tests, contracts, demo and website. Not run on a cluster. The film must show both.
 
-## Then: the OfferMate film, second cut (owner said yes, 2026-12-25)
+## Done 2026-12-25: one concierge (ADR-047), the push server's rules (ADR-016), the film's second cut
 
-Add screens to the demo app (`edge/app/src/offermate`, `fake.ts`), then record again with `docs/film/` (voice, stage, recorder, mix).
-Paths in those scripts are the old scratch folder's; the voice model (Kokoro, Apache-2.0) must be downloaded again. Four new parts, 60 to 75 s:
-
-1. **Finding coupons:** the store's codes are collected, those that don't fit are dropped, the best mix with a bank offer is kept.
-2. **A store with no agent connection:** the agent's own browser fills in the checkout, inside the budget. No demo screen yet.
-3. **The store or bank asks for the person** (sign-in, one-time code): the agent stops before paying and never reads the code. The
-   shopper is notified and finishes it, or a buying partner does on their own phone (`PurchaseCard.vue` exists, not filmed).
-4. **How the store knows it was us:** tracked visit, pending, confirmed after the return period, cashback.
-
-Simulated parts stay labelled on screen. Don't commit the film or the app builds.
+`docs/film/` makes the film: `script.json` (the words), `tts.py` (the narrator, a synthetic Indian English voice), `record.cjs`
+(the screens), `mux.sh`, `check.py`. Needs a web build of the demo app on 127.0.0.1:5199. The film and the app builds are not in the repository.
 
 Then, in order:
 - Cluster check `core,security,streaming,fraud,process,rails`: not started; needs a finished `images` run on `main`. Don't push to `main` while it runs.
-- ADR-016: open the push server (publisher rules, a read-only edge route for `/difme-<32 hex>/json`, `PUSH_URL` for `cmd-svc`); then ADR-024.
+- ADR-016 and ADR-024: the push route on a cluster, then card notices in the bank app, the rest of 016.
 - Small: while watching a price, the card shows the partner's price instead of the lower own-card one (`RunThread.vue`).
 
 ## Where things stand (2026-12-13)

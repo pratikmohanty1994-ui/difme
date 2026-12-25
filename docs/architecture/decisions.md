@@ -295,7 +295,7 @@ Kept on purpose:
   - A phone's payment that ends refused is told to the account's phones the same way.
   - Payments, eSign and KYC keep their own checks.
 - **Remaining risks.** The time in a payment is the phone's own. Whoever can sign with a stolen phone after its removal can backdate a payment; the loss is limited to that phone's reserve and to the waiting time. A phone believes what the bank tells it about its balance. A wallet's document grows with its payments and one above about 12 MiB no longer syncs; nothing compacts it yet.
-- **Open.** The bank app shows a push while it is open, but no environment sends one yet: the push server has no edge route or publisher rules, so `PUSH_URL` is empty. An open app finds a waiting phone when it is looked at again. The phone has no fraud model yet, so it sends no score. Devices are not registered with the attestation verifier when they are linked. Nothing syncs while the app is closed. No cluster check sends a payment from a phone through the hub.
+- **Open.** The bank app shows a push while it is open (an app that is closed finds a waiting phone when it is opened). The push server is open to phones since 2026-12-25: at the edge a phone can only read, on `push.difme.local`, and only its own topic of 128 random bits; only the agent PSP, the ACS, card-issuer and `cmd-svc` can publish. That has not run on a cluster yet. The phone has no fraud model yet, so it sends no score. Devices are not registered with the attestation verifier when they are linked. Nothing syncs while the app is closed. No cluster check sends a payment from a phone through the hub.
 
 ## ADR-017 — Error-handling and resilience standard (owner-approved 2026-11-18)
 **Distributed transactions:** Temporal sagas only, no separate LRA coordinator. Temporal provides LRA semantics (start, complete, compensate) with durability.
@@ -757,8 +757,8 @@ where. The topic is now a random name (130 bits) that card-issuer draws with the
 nothing new is kept in a Secret, and no derivation has to be shared. The ACS gets it with the card it looks up by number; the
 cardholder's app gets it from `GET /v1/cards/{id}/push-topic`, which the back-office route and the mesh keep from operators; no
 log names it. Older cards get theirs at first use. A replacement keeps the topic, so the app goes on listening where it does.
-When the push can't be delivered the ACS now says so (ARes U) instead of waiting for an answer nobody was asked for. *Not
-done:* accounts and access rules on the push server; no DIFME app listens to card topics yet, only the checks do.
+When the push can't be delivered the ACS now says so (ARes U) instead of waiting for an answer nobody was asked for. Who may
+publish and read there: ADR-016 (2026-12-25). *Not done:* no DIFME app listens to card topics yet, only the checks do.
 
 ## ADR-025 — Lending: Fineract as LMS, loan origination on DIFME's process stack (owner 2026-11-22)
 **Survey (2026-11-22; licence files, size, activity and code checked, not READMEs):**

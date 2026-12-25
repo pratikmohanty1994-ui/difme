@@ -117,6 +117,8 @@ def manifests(s: dict) -> list[dict]:
     # The merge engine for phones' offline wallets (ADR-016, services/hub/wallet-replica): on the pod's loopback only, keeps
     # nothing. A binary of the hub's image.
     if s.get("wallets"):
+        # notices to customers' phones (core.push_notice): they wait when the rails profile isn't there, 12 hours at most
+        container["env"].append({"name": "PUSH_URL", "value": "http://ntfy.rails.svc:8080"})
         containers.append({
             "name": "wallet-replica", "image": "ghcr.io/pratikmohanty1994-ui/difme-quinn-hub:0.1.0",
             "command": ["/usr/local/bin/wallet-replica"],

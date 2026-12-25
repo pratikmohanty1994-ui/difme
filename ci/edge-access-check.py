@@ -21,6 +21,7 @@ NO_POLICY = {
     "identity": "Keycloak itself",
     "offermate-referrals": "an affiliate network's own key",
     "open-finance-agents": "FAPI: DPoP-bound tokens and signed requests, checked by open-finance-gw",
+    "phone-push": "a phone's own notices, read only: the topic in the path is 128 random bits",
     "sample-market": "simulated shops and banks: public pages that hold nothing (profile offermate-sim)",
     "task-market": "requests signed by a registered agent",
     "vc-wallet": "OpenID4VCI and OpenID4VP: codes, proofs and signed requests, checked by vc-mandate-svc",

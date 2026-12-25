@@ -45,6 +45,8 @@ spec:
           value: jdbc:postgresql://yb-tservers.database-tier.svc:5433/difme?service=yb
         - name: DB_USER
           value: ''
+        - name: PUSH_URL
+          value: http://ntfy.rails.svc:8080
         readinessProbe:
           httpGet:
             path: /q/health/ready

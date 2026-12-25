@@ -1,0 +1,32 @@
+---
+# Push to customers' phones (ADR-016): a phone listens to its own topic at the bank's push server, and does nothing else
+# there. The topic is 128 random bits only the bank and the phone know, and a notice says only that something waits in the
+# app. Publishing, other names, lists of topics and the server's own pages can't be reached from outside.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: phone-push, namespace: ingress-system }
+spec:
+  parentRefs: [{ name: difme-edge, sectionName: https }]
+  hostnames: [push.difme.local]
+  rules:
+    - matches:
+        - { path: { type: RegularExpression, value: "^/difme-[0-9a-f]{32}/json$" }, method: GET }
+      timeouts: { request: 0s }   # the answer stays open; ntfy writes a line at least every 45 seconds
+      filters:
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - { name: Strict-Transport-Security, value: "max-age=31536000; includeSubDomains" }
+              - { name: Cache-Control, value: no-store }
+            remove: [Access-Control-Allow-Origin]   # the app listens, never a web page
+      backendRefs: [{ name: ntfy, namespace: rails, port: 8080 }]
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata: { name: phone-push-limits, namespace: ingress-system }
+spec:
+  targetRefs: [{ group: gateway.networking.k8s.io, kind: HTTPRoute, name: phone-push }]
+  rateLimit:
+    type: Local
+    local: { rules: [{ limit: { requests: 200, unit: Second } }] }   # phones that all come back at once wait a little
+  circuitBreaker: { maxConnections: 20000, maxPendingRequests: 1024, maxParallelRequests: 20000 }
