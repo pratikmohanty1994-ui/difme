@@ -196,8 +196,8 @@ string that could carry one; only selectively disclosed claims and salted digest
 - **Ledger.** TigerBeetle handles double-entry transfers with two-phase pending and post.
 - **Sagas.** `saga-orchestrator` runs durable workflows on Temporal: payments, account provisioning and lending.
 - **Consistency.** `consistency-router` routes reads per consistency profile; `rate-limiter` keeps CRDT counters on
-  Valkey; `rehydration-svc` replays a wallet's own events to its phone (the
-  hub does not relay it yet).
+  Valkey; `rehydration-svc` gives a phone the payment events its account
+  missed, relayed by the hub (ADR-016).
 - **Replay.** `replay-engine` replays deterministically, inspects and replays dead letters, and runs a Semgrep purity
   gate on command handlers.
 

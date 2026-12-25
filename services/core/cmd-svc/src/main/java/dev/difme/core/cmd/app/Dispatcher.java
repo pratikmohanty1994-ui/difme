@@ -54,11 +54,11 @@ public class Dispatcher {
                 try {
                     String tb = calls.directTransfer(job.paymentId(), job.debit(), job.credit(), job.amountMinor());
                     record(new PaymentEvent.PaymentCompleted(eventId(job, "done"), job.paymentId(), now(),
-                            job.paymentId().toString(), tb), job.traceId());
+                            job.paymentId().toString(), tb, job.idempotencyKey(), job.debit(), job.credit()), job.traceId());
                     payments.ended(job.paymentId(), PaymentMetrics.End.COMPLETED, job.targetBank(), now());
                 } catch (LedgerClient.LedgerRejected rejected) {
                     record(new PaymentEvent.PaymentRejected(eventId(job, "rejected"), job.paymentId(), now(),
-                            rejected.getMessage()), job.traceId());
+                            rejected.getMessage(), job.idempotencyKey(), job.debit(), job.credit()), job.traceId());
                     payments.ended(job.paymentId(), PaymentMetrics.End.REJECTED, job.targetBank(), now());
                 }
             }

@@ -11,7 +11,18 @@ service PaymentCommandService {
   rpc SubmitPayment(SubmitPaymentRequest) returns (SubmitPaymentResponse);
 }
 
-// Served by rehydration-svc (PDF §7.3): device streams CRDT deltas up, missed events stream down.
+// Served by quarkus-cmd-svc for rehydration-svc: whether a phone's own request to catch up is really that phone's.
+service PaymentDeviceService {
+  // PERMISSION_DENIED: not signed by a phone registered for the account. FAILED_PRECONDITION: signed too long ago or ahead.
+  rpc CheckCatchUp(CheckCatchUpRequest) returns (CheckCatchUpResponse);
+}
+
+message CheckCatchUpRequest { RehydrateRequest request = 1; }
+message CheckCatchUpResponse { int64 registered_at_ms = 1; }
+
+// Served by rehydration-svc (PDF §7.3): a phone sends its wallet changes up and gets the payment events it missed. Each
+// request answers with events and then one message that carries `positions`; the phone sends those back in its next
+// request once it has applied the events, and nothing is taken as read before that.
 service RehydrationService {
   rpc Rehydrate(stream RehydrateRequest) returns (stream RehydrateResponse);
 }
@@ -70,16 +81,27 @@ message SubmitPaymentResponse {
   }
 }
 
+// Device to hub (QUIC, ALPN difme/1): a stream that starts with two empty frames carries this and is answered with
+// RehydrateResponse frames until the stream ends.
 message RehydrateRequest {
-  string client_id = 1;
-  map<string, uint64> vector_clock = 2;
-  bytes automerge_changes = 3;
-  int64 last_committed_offset = 4;
+  reserved 2, 4;
+  reserved "vector_clock", "last_committed_offset";
+  string client_id = 1;             // the wallet: its account id
+  bytes automerge_changes = 3;      // wallet changes the server has not confirmed yet
+  string device_id = 5;
+  map<int32, int64> positions = 6;  // per partition, the offset after the last event this phone has applied and kept
+  int64 client_timestamp_ms = 7;
+  // The device's ES256 signature (r || s): a COSE_Sign1 whose payload is the canonical CBOR map {1: client_id,
+  // 2: device_id, 3: client_timestamp_ms, 4: positions, 5: SHA-256 of automerge_changes}.
+  bytes signature = 8;
 }
 
 message RehydrateResponse {
   string event_id = 1;          // UUIDv7, CloudEvents id
   int64 offset = 2;
-  bytes cloudevent = 3;         // binary-mode CloudEvent
-  bool snapshot_complete = 4;
+  bytes cloudevent = 3;         // the event's data (JSON), without what only the bank should see
+  bool snapshot_complete = 4;   // on the last message: nothing more to read; otherwise ask again with `positions`
+  int32 partition = 5;
+  string event_type = 6;        // CloudEvents type
+  map<int32, int64> positions = 7;   // on the last message only
 }

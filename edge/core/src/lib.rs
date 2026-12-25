@@ -25,7 +25,7 @@ pub mod wallet;
 use rules::{RuleDecision, RuleEngine, RuleInput};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use sync::{HubEndpoint, SyncReport};
+use sync::{HubEndpoint, Progress, SyncReport};
 use tee::{PaymentIntent, SoftwareTee, Tee};
 use wallet::{PaymentRecord, Wallet};
 
@@ -49,10 +49,12 @@ pub enum Error {
     Vc(String),
     #[error("sync: {0}")]
     Sync(String),
-    #[error("the hub's core is unavailable; the payment stays pending")]
+    #[error("the hub's core is unavailable")]
     HubUnavailable,
     #[error("the bank does not know this phone for this account: link it, then sync again")]
     DeviceUnknown,
+    #[error("this phone's clock is more than five minutes off")]
+    Clock,
     #[error("storage: {0}")]
     Io(#[from] std::io::Error),
     #[error("crdt: {0}")]
@@ -69,7 +71,7 @@ pub struct EdgeConfig {
     pub data_dir: Option<PathBuf>,
     pub hub: Option<HubEndpoint>,
     /// On first start, provision the wallet from a simulated hub replica (balance and an escrow grant). Stands in for
-    /// the hub's state-sync extension, which does not exist yet (edge/README.md).
+    /// a server that holds the hub's side of the document, which does not exist yet (ADR-016).
     pub simulated_provisioning: bool,
 }
 
@@ -132,6 +134,7 @@ pub struct EdgeCore {
     rules: RuleEngine,
     fraud: Box<dyn ml::FraudModel>,
     last_sync: Option<SyncReport>,
+    progress: Progress,
     armed_intent: Option<Vec<u8>>,
     hce: hce::HceSession,
     credentials: vc::store::Store,
@@ -186,6 +189,7 @@ impl From<vc::oid4vci::Outcome> for Received {
 }
 
 const WALLET_FILE: &str = "wallet.am.sealed";
+const PROGRESS_FILE: &str = "progress.sealed";
 const KEY_FILE: &str = "keystore.sealed";
 /// The names of the hardware keys and the wrapped sealing key (hardware.rs).
 const HARDWARE_FILE: &str = "keystore.hardware";
@@ -258,6 +262,8 @@ impl EdgeCore {
             None => Self::provision(&cfg, &cfg.wallet_id, tee.device_id())?,
         };
         let credentials = vc::store::Store::load(tee.as_ref(), cfg.data_dir.as_deref())?;
+        // unreadable: read again from the start, which changes nothing that was already taken in
+        let progress = read(PROGRESS_FILE)?.and_then(|b| serde_json::from_slice(integrity::unseal(&b).ok()?).ok()).unwrap_or_default();
         let mut core = EdgeCore {
             credentials,
             offer: None,
@@ -267,6 +273,7 @@ impl EdgeCore {
             rules: RuleEngine::offline_limit()?,
             fraud: Box::new(ml::NoModel),
             last_sync: None,
+            progress,
             armed_intent: None,
             hce: hce::HceSession::default(),
             cfg,
@@ -288,13 +295,15 @@ impl EdgeCore {
     }
 
     fn persist(&mut self) -> Result<(), Error> {
-        if let Some(dir) = &self.cfg.data_dir {
-            std::fs::create_dir_all(dir)?;
-            let tmp = dir.join(format!("{WALLET_FILE}.tmp"));
-            std::fs::write(&tmp, self.wallet.save_sealed())?;
-            std::fs::rename(tmp, dir.join(WALLET_FILE))?;
-        }
-        Ok(())
+        Self::store(self.cfg.data_dir.as_deref(), WALLET_FILE, &self.wallet.save_sealed())
+    }
+
+    fn store(dir: Option<&Path>, name: &str, body: &[u8]) -> Result<(), Error> {
+        let Some(dir) = dir else { return Ok(()) };
+        std::fs::create_dir_all(dir)?;
+        let tmp = dir.join(format!("{name}.tmp"));
+        std::fs::write(&tmp, body)?;
+        Ok(std::fs::rename(tmp, dir.join(name))?)
     }
 
     pub fn wallet(&mut self) -> &mut Wallet {
@@ -380,13 +389,22 @@ impl EdgeCore {
         self.wallet.payment(&intent.id).ok_or_else(|| Error::Wallet("payment vanished".into()))
     }
 
-    /// Submits pending payments to the hub.
+    /// Submits pending payments to the hub, then takes in what the account missed (a linked phone only).
     pub async fn sync(&mut self) -> Result<SyncReport, Error> {
         let hub = self.cfg.hub.clone().ok_or_else(|| Error::Sync("no hub configured (set DIFME_HUB_ADDR and DIFME_HUB_CERT)".into()));
         let report = match hub {
             Ok(hub) => match sync::HubClient::connect(&hub).await {
                 Ok(client) => {
-                    let r = sync::sync_pending(&mut self.wallet, self.tee.as_ref(), &self.rules, self.fraud.as_ref(), &client).await;
+                    let mut r = sync::sync_pending(&mut self.wallet, self.tee.as_ref(), &self.rules, self.fraud.as_ref(), &client).await;
+                    if uuid::Uuid::parse_str(&self.wallet.wallet_id()).is_ok() {
+                        let dir = self.cfg.data_dir.clone();
+                        let keep = |w: &mut Wallet, p: &Progress| {
+                            Self::store(dir.as_deref(), WALLET_FILE, &w.save_sealed())?;
+                            Self::store(dir.as_deref(), PROGRESS_FILE, &integrity::seal(&serde_json::to_vec(p).expect("progress to JSON")))
+                        };
+                        let caught = sync::catch_up(&mut self.wallet, self.tee.as_ref(), &mut self.progress, &client, &mut r, keep).await;
+                        r.catch_up_error = caught.err().map(|e| e.to_string());
+                    }
                     client.close().await;
                     r
                 }

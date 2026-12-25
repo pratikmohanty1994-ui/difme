@@ -18,6 +18,7 @@ channels:
       PaymentInitiated: { $ref: "#/components/messages/PaymentInitiated" }
       PaymentCompleted: { $ref: "#/components/messages/PaymentCompleted" }
       PaymentCompensated: { $ref: "#/components/messages/PaymentCompensated" }
+      PaymentRejected: { $ref: "#/components/messages/PaymentRejected" }
   settlementsCdc:
     address: settlements.cdc.v1
     x-written-by: deploy/platform/streaming/debezium/connectors.yaml
@@ -97,10 +98,14 @@ components:
     PaymentInitiated:   { traits: [{ $ref: "#/components/messageTraits/cloudEvent" }], payload: { schemaFormat: "application/vnd.apache.avro;version=1.9.0", schema: { $ref: "../avro/PaymentInitiated.avsc" } } }
     PaymentCompleted:   { traits: [{ $ref: "#/components/messageTraits/cloudEvent" }], payload: { schemaFormat: "application/vnd.apache.avro;version=1.9.0", schema: { $ref: "../avro/PaymentCompleted.avsc" } } }
     PaymentCompensated: { traits: [{ $ref: "#/components/messageTraits/cloudEvent" }], payload: { schemaFormat: "application/vnd.apache.avro;version=1.9.0", schema: { $ref: "../avro/PaymentCompensated.avsc" } } }
+    PaymentRejected:    { traits: [{ $ref: "#/components/messageTraits/cloudEvent" }], payload: { schemaFormat: "application/vnd.apache.avro;version=1.9.0", schema: { $ref: "../avro/PaymentRejected.avsc" } } }
     SettlementReserved: { traits: [{ $ref: "#/components/messageTraits/cloudEvent" }], payload: { schemaFormat: "application/vnd.apache.avro;version=1.9.0", schema: { $ref: "../avro/SettlementReserved.avsc" } } }
     EdgeFraudScore:     { traits: [{ $ref: "#/components/messageTraits/cloudEvent" }], payload: { schemaFormat: "application/vnd.apache.avro;version=1.9.0", schema: { $ref: "../avro/EdgeFraudScore.avsc" } } }
     FraudAlert:         { traits: [{ $ref: "#/components/messageTraits/cloudEvent" }], payload: { schemaFormat: "application/vnd.apache.avro;version=1.9.0", schema: { $ref: "../avro/FraudAlert.avsc" } } }
-    CrdtDelta:          { traits: [{ $ref: "#/components/messageTraits/cloudEvent" }], payload: { schemaFormat: "application/vnd.apache.avro;version=1.9.0", schema: { $ref: "../avro/CrdtDelta.avsc" } } }
+    CrdtDelta:
+      description: "What one phone changed in its wallet document (automerge). Key = the account id; value = the phone's signed request, api/proto/difme/payments/v1/payments.proto RehydrateRequest."
+      contentType: application/x-protobuf
+      payload: { type: string, format: binary }
     FineractMessage:    { payload: { schemaFormat: "application/vnd.apache.avro;version=1.9.0", schema: { $ref: "../avro/FineractMessageV1.avsc" } } }
     MandateStatusChanged:
       traits: [{ $ref: "#/components/messageTraits/cloudEvent" }]

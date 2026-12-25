@@ -43,12 +43,26 @@ describe("wallet screen (offline pay)", () => {
   });
 
   it("says what a sync left waiting, and why", async () => {
-    const s = { ...(await standIn().status()), hubConfigured: true, lastSync: { attempted: 2, accepted: 1, duplicate: 0, rejected: 0, retryLater: 1, lastError: "the bank does not know this phone" } };
+    const s = { ...(await standIn().status()), hubConfigured: true, lastSync: { attempted: 2, accepted: 1, duplicate: 0, rejected: 0, retryLater: 1, lastError: "the bank does not know this phone", refusedLater: 0, catchUpError: null } };
     const w = mount(App, { props: { api: { ...standIn(), status: async () => s, sync: async () => s } } });
     await flushPromises();
     await w.findAll("button").find((b) => b.text().includes("Sync"))!.trigger("click");
     await flushPromises();
     expect(w.get("[role=alert]").text()).toBe("1 payment(s) still waiting: the bank does not know this phone");
+  });
+
+  it("says which earlier payments the bank refused since", async () => {
+    const base = await standIn().status();
+    const pay = (status: string) => ({ id: status, payee: "Shop", amountMinor: 100, currency: "INR", createdMs: 0, status });
+    const s = { ...base, hubConfigured: true, payments: [pay("REFUSED"), pay("SETTLED")],
+      lastSync: { attempted: 0, accepted: 0, duplicate: 0, rejected: 0, retryLater: 0, lastError: null, refusedLater: 1, catchUpError: "the hub's core is unavailable" } };
+    const w = mount(App, { props: { api: { ...standIn(), status: async () => s, sync: async () => s } } });
+    await flushPromises();
+    await w.findAll("button").find((b) => b.text().includes("Sync"))!.trigger("click");
+    await flushPromises();
+    expect(w.get("[role=status]").text()).toBe("Synced: 0 accepted, 0 refused. 1 payment(s) from before were refused by the bank and not paid. What became of earlier payments is not known yet: the hub's core is unavailable.");
+    expect(w.get("[aria-label=payments]").text()).toContain("refused by the bank, not paid");
+    expect(w.get("[aria-label=payments]").text()).toContain("(paid)");
   });
 
   it("shows the attestation result", async () => {

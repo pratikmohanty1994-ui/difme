@@ -6,15 +6,18 @@
 //!
 //! Before each payment the device asks the hub for the attestation verifier's nonce (a stream that starts with an empty
 //! frame). The request carries the EAT over that nonce for that payment (`attestation_token`), the automerge changes that recorded it
-//! (`crdt_delta`) and the on-device fraud score. Pulling state down (grants, balance) needs the hub extension
-//! described in edge/README.md; `Wallet::sync_with` is the exchange it would carry.
+//! (`crdt_delta`) and the on-device fraud score.
+//!
+//! Then it asks for the account's payment events it has not seen ([`catch_up`]; a stream that starts with two empty
+//! frames, relayed to rehydration-svc). Grants and the balance do not come down yet (ADR-016).
 
 use crate::rules::RuleEngine;
 use crate::tee::{self, Evidence, Tee};
-use crate::wallet::{PaymentStatus, Wallet};
+use crate::wallet::{PaymentStatus, Wallet, now_ms};
 use crate::{Error, ml::FraudModel};
 use prost::Message;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -22,7 +25,7 @@ pub mod proto {
     include!(concat!(env!("OUT_DIR"), "/difme.payments.v1.rs"));
 }
 
-use proto::{Channel, DeviceChallengeRequest, DeviceChallengeResponse, Money, SubmitPaymentRequest, SubmitPaymentResponse, submit_payment_response::Status};
+use proto::{Channel, DeviceChallengeRequest, DeviceChallengeResponse, Money, RehydrateRequest, RehydrateResponse, SubmitPaymentRequest, SubmitPaymentResponse, submit_payment_response::Status};
 
 pub const ALPN: &[u8] = b"difme/1";
 /// Same bound as the hub's.
@@ -31,6 +34,12 @@ pub const MAX_FRAME: usize = 64 * 1024;
 pub const RESET_CORE_UNAVAILABLE: u32 = 1;
 /// Hub reset code: core takes no payments for this account from this device.
 pub const RESET_DEVICE_UNKNOWN: u32 = 4;
+/// Hub reset code: the time in a signed request is too far from core's.
+pub const RESET_CLOCK: u32 = 5;
+/// Wallet changes per request: with the rest of it, well under a frame.
+const MAX_CHANGES: usize = 32 * 1024;
+/// Requests per sync: a phone that was away for long goes on at the next one.
+const MAX_PAGES: usize = 50;
 
 /// Where the hub is (host:port, looked up at each connect: the phone may start offline) and the certificate or CA to
 /// trust for it, and nothing else.
@@ -110,9 +119,24 @@ impl HubClient {
         Ok(DeviceChallengeResponse::decode(answer.as_slice()).map_err(|e| Error::Sync(e.to_string()))?.nonce)
     }
 
+    /// The answers to a request for missed events; the last one says how far they go.
+    async fn missed(&self, req: &RehydrateRequest) -> Result<Vec<RehydrateResponse>, Error> {
+        let mut recv = self.ask(&[&[], &[], &req.encode_to_vec()]).await?;
+        let mut out = Vec::new();
+        while let Some(frame) = Self::answer(&mut recv).await? {
+            out.push(RehydrateResponse::decode(frame.as_slice()).map_err(|e| Error::Sync(e.to_string()))?);
+        }
+        Ok(out)
+    }
+
     /// Sends the frames on a stream of their own and reads the one frame that answers them.
     async fn exchange(&self, frames: &[&[u8]]) -> Result<Vec<u8>, Error> {
-        let (mut send, mut recv) = self.conn.open_bi().await.map_err(|e| Error::Sync(e.to_string()))?;
+        let mut recv = self.ask(frames).await?;
+        Self::answer(&mut recv).await?.ok_or_else(|| Error::Sync("the hub gave no answer".into()))
+    }
+
+    async fn ask(&self, frames: &[&[u8]]) -> Result<quinn::RecvStream, Error> {
+        let (mut send, recv) = self.conn.open_bi().await.map_err(|e| Error::Sync(e.to_string()))?;
         for body in frames {
             if body.len() > MAX_FRAME {
                 return Err(Error::Sync(format!("request of {} bytes exceeds the hub frame limit", body.len())));
@@ -121,14 +145,22 @@ impl HubClient {
             send.write_all(body).await.map_err(|e| Error::Sync(e.to_string()))?;
         }
         send.finish().map_err(|e| Error::Sync(e.to_string()))?;
+        Ok(recv)
+    }
+
+    /// The next frame, or None at the end of the stream.
+    async fn answer(recv: &mut quinn::RecvStream) -> Result<Option<Vec<u8>>, Error> {
         let mut len = [0u8; 4];
         match recv.read_exact(&mut len).await {
             Ok(()) => {}
-            Err(quinn::ReadExactError::ReadError(quinn::ReadError::Reset(code))) if code.into_inner() == RESET_CORE_UNAVAILABLE as u64 => {
-                return Err(Error::HubUnavailable);
-            }
-            Err(quinn::ReadExactError::ReadError(quinn::ReadError::Reset(code))) if code.into_inner() == RESET_DEVICE_UNKNOWN as u64 => {
-                return Err(Error::DeviceUnknown);
+            Err(quinn::ReadExactError::FinishedEarly(0)) => return Ok(None),
+            Err(quinn::ReadExactError::ReadError(quinn::ReadError::Reset(code))) => {
+                return Err(match u32::try_from(code.into_inner()) {
+                    Ok(RESET_CORE_UNAVAILABLE) => Error::HubUnavailable,
+                    Ok(RESET_DEVICE_UNKNOWN) => Error::DeviceUnknown,
+                    Ok(RESET_CLOCK) => Error::Clock,
+                    _ => Error::Sync(format!("the hub ended the exchange (code {code})")),
+                });
             }
             Err(e) => return Err(Error::Sync(e.to_string())),
         }
@@ -138,7 +170,7 @@ impl HubClient {
         }
         let mut buf = vec![0u8; n];
         recv.read_exact(&mut buf).await.map_err(|e| Error::Sync(e.to_string()))?;
-        Ok(buf)
+        Ok(Some(buf))
     }
 
     pub async fn close(self) {
@@ -157,6 +189,10 @@ pub struct SyncReport {
     /// Left pending for the next sync (hub or core unavailable).
     pub retry_later: u32,
     pub last_error: Option<String>,
+    /// Payments the ledger has refused since they were taken, heard of in this sync.
+    pub refused_later: u32,
+    /// Why the account's missed events were not all read; the next sync goes on from there.
+    pub catch_up_error: Option<String>,
     pub finished_ms: i64,
 }
 
@@ -242,8 +278,58 @@ pub async fn sync_pending(
             }
         }
     }
-    report.finished_ms = crate::wallet::now_ms();
+    report.finished_ms = now_ms();
     report
+}
+
+/// How far this phone has read its account's events, and which of its wallet changes the server has. Kept next to the
+/// wallet and written after it: what was read counts only once its effect is stored.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Progress {
+    pub account: String,
+    pub positions: BTreeMap<i32, i64>,
+    pub sent: Vec<String>,
+}
+
+/// Sends the wallet's changes up and takes the account's missed events in, until there are none left. `keep` stores the
+/// wallet, then the progress, before the next request tells the server that those events have been applied.
+pub async fn catch_up(
+    wallet: &mut Wallet,
+    tee: &dyn Tee,
+    progress: &mut Progress,
+    hub: &HubClient,
+    report: &mut SyncReport,
+    mut keep: impl FnMut(&mut Wallet, &Progress) -> Result<(), Error>,
+) -> Result<(), Error> {
+    let account = wallet.wallet_id();
+    if progress.account != account {
+        *progress = Progress { account: account.clone(), ..Default::default() };
+    }
+    for _ in 0..MAX_PAGES {
+        let (changes, sent) = wallet.changes_after(&progress.sent, MAX_CHANGES);
+        let at = now_ms();
+        let mut answers = hub
+            .missed(&RehydrateRequest {
+                client_id: account.clone(),
+                device_id: tee.device_id().into(),
+                positions: progress.positions.clone().into_iter().collect(),
+                client_timestamp_ms: at,
+                signature: tee::sign_catch_up(tee, &account, at, &progress.positions, &changes)?,
+                automerge_changes: changes,
+            })
+            .await?;
+        let last = answers.pop().filter(|l| !l.positions.is_empty()).ok_or_else(|| Error::Sync("the answer has no end".into()))?;
+        for e in &answers {
+            report.refused_later += (wallet.take_event(&e.event_type, &e.cloudevent)? == Some(PaymentStatus::Refused)) as u32;
+        }
+        progress.positions = last.positions.into_iter().collect();
+        progress.sent = sent;
+        keep(wallet, progress)?;
+        if last.snapshot_complete && wallet.changes_after(&progress.sent, MAX_CHANGES).0.is_empty() {
+            return Ok(());
+        }
+    }
+    Err(Error::Sync("there is more to read: sync again".into()))
 }
 
 #[cfg(test)]

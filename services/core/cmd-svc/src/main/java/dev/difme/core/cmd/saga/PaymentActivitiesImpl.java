@@ -101,7 +101,9 @@ public class PaymentActivitiesImpl implements PaymentActivities {
     public void markCompleted(TransferInput in, String ledgerTransferId) {
         Instant now = clock.instant();
         repository.record(new PaymentEvent.PaymentCompleted(Uuid7.derived(now, stepId(in.paymentId(), "done").getLeastSignificantBits()),
-                UUID.fromString(in.paymentId()), now, in.paymentId(), ledgerTransferId), in.traceId());
+                UUID.fromString(in.paymentId()), now, in.paymentId(), ledgerTransferId,
+                // nosemgrep: difme-idempotency-key-must-be-uuid7 (checked when the payment was taken)
+                UUID.fromString(in.idempotencyKey()), UUID.fromString(in.debitAccountId()), UUID.fromString(in.creditAccountId())), in.traceId());
         payments.ended(UUID.fromString(in.paymentId()), PaymentMetrics.End.COMPLETED, in.targetBank(), now);
     }
 
@@ -146,7 +148,9 @@ public class PaymentActivitiesImpl implements PaymentActivities {
     public void markCompensated(TransferInput in, String failedStep, String reason) {
         Instant now = clock.instant();
         repository.record(new PaymentEvent.PaymentCompensated(Uuid7.derived(now, stepId(in.paymentId(), "comp").getLeastSignificantBits()),
-                UUID.fromString(in.paymentId()), now, in.paymentId(), failedStep, reason), in.traceId());
+                UUID.fromString(in.paymentId()), now, in.paymentId(), failedStep, reason,
+                // nosemgrep: difme-idempotency-key-must-be-uuid7 (checked when the payment was taken)
+                UUID.fromString(in.idempotencyKey()), UUID.fromString(in.debitAccountId()), UUID.fromString(in.creditAccountId())), in.traceId());
         // refused at the debit (no money, closed account): the customer's side, not a failure of ours; a switch is ours
         payments.ended(UUID.fromString(in.paymentId()), "debit".equals(failedStep) && !reason.contains(SWITCHED_OFF) ? PaymentMetrics.End.REJECTED : PaymentMetrics.End.COMPENSATED,
                 in.targetBank(), now);

@@ -18,7 +18,8 @@ class PaymentProjectorTest {
         return List.of(
                 new PaymentEvent.PaymentInitiated(Uuid7.derived(t0, 2), pay, t0, Uuid7.derived(t0, 3),
                         Uuid7.derived(t0, 4), Uuid7.derived(t0, 5), new Money(1500, "INR"), "MOBILE", 0.1, null),
-                new PaymentEvent.PaymentCompleted(Uuid7.derived(t0, 6), pay, t0.plusSeconds(2), pay.toString(), "tb-1"));
+                new PaymentEvent.PaymentCompleted(Uuid7.derived(t0, 6), pay, t0.plusSeconds(2), pay.toString(), "tb-1",
+                        Uuid7.derived(t0, 3), Uuid7.derived(t0, 4), Uuid7.derived(t0, 5)));
     }
 
     @Test

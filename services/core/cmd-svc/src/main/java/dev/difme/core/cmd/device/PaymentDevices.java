@@ -1,5 +1,6 @@
 package dev.difme.core.cmd.device;
 
+import dev.difme.grpc.payments.v1.RehydrateRequest;
 import dev.difme.grpc.payments.v1.SubmitPaymentRequest;
 import io.agroal.api.AgroalDataSource;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -9,6 +10,7 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
@@ -29,14 +31,26 @@ public class PaymentDevices {
         // the phone signs no bank, so one that comes along was put there by somebody else
         if (!r.getTargetBank().isEmpty()) why = "a phone's payment names no bank";
         else {
-            byte[] key = r.getIntentSignature().isEmpty() ? null : key(debitAccount, r.getDeviceId());
-            if (key == null || !SignedIntent.verify(key, r)) why = "not signed by a device registered for the account";
+            Key key = r.getIntentSignature().isEmpty() ? null : key(debitAccount, r.getDeviceId());
+            if (key == null || !SignedIntent.verify(key.sec1(), r)) why = "not signed by a device registered for the account";
         }
         if (why != null) metrics.counter("difme_device_payments_refused_total").increment();
         return why;
     }
 
+    /** When the phone that signed this request was registered for the account, or null when none did. */
+    public Instant registered(RehydrateRequest r, UUID account) {
+        Key key = r.getSignature().isEmpty() ? null : key(account, r.getDeviceId());
+        if (key != null && SignedIntent.verify(key.sec1(), r)) return key.registeredAt();
+        metrics.counter("difme_device_catch_ups_refused_total").increment();
+        return null;
+    }
+
+    private record Key(byte[] sec1, Instant registeredAt) {}
+
     public record Device(String device_id, String registered_at) {}
+
+    public record Removed(String device_id, String registered_at, String removed_at) {}
 
     /** Registers the phone, or its new key when it was registered before. */
     public void register(UUID account, String device, byte[] publicKey) {
@@ -50,12 +64,24 @@ public class PaymentDevices {
     }
 
     public List<Device> of(UUID account) {
-        try (Connection c = db.getConnection();
-             PreparedStatement q = c.prepareStatement("SELECT device_id, registered_at FROM core.payment_device WHERE account_id = ? AND revoked_at IS NULL ORDER BY registered_at")) {
+        return list("SELECT device_id, registered_at FROM core.payment_device WHERE account_id = ? AND revoked_at IS NULL ORDER BY registered_at", account,
+                r -> new Device(r.getString(1), r.getTimestamp(2).toInstant().toString()));
+    }
+
+    /** The phones removed in the last 90 days: one that was linked, paid and was removed again must not go unseen. */
+    public List<Removed> removed(UUID account) {
+        return list("SELECT device_id, registered_at, revoked_at FROM core.payment_device WHERE account_id = ? AND revoked_at > now() - interval '90 days' ORDER BY revoked_at", account,
+                r -> new Removed(r.getString(1), r.getTimestamp(2).toInstant().toString(), r.getTimestamp(3).toInstant().toString()));
+    }
+
+    private interface Row<T> { T read(ResultSet r) throws SQLException; }
+
+    private <T> List<T> list(String sql, UUID account, Row<T> row) {
+        try (Connection c = db.getConnection(); PreparedStatement q = c.prepareStatement(sql)) {
             q.setObject(1, account);
-            List<Device> out = new ArrayList<>();
+            List<T> out = new ArrayList<>();
             try (ResultSet r = q.executeQuery()) {
-                while (r.next()) out.add(new Device(r.getString(1), r.getTimestamp(2).toInstant().toString()));
+                while (r.next()) out.add(row.read(r));
             }
             return out;
         } catch (SQLException e) {
@@ -85,14 +111,14 @@ public class PaymentDevices {
         }
     }
 
-    byte[] key(UUID account, String device) {
+    private Key key(UUID account, String device) {
         if (device.isEmpty() || device.length() > 128 || device.indexOf(0) >= 0) return null;
         try (Connection c = db.getConnection();
-             PreparedStatement q = c.prepareStatement("SELECT public_key FROM core.payment_device WHERE account_id = ? AND device_id = ? AND revoked_at IS NULL")) {
+             PreparedStatement q = c.prepareStatement("SELECT public_key, registered_at FROM core.payment_device WHERE account_id = ? AND device_id = ? AND revoked_at IS NULL")) {
             q.setObject(1, account);
             q.setString(2, device);
             try (ResultSet r = q.executeQuery()) {
-                return r.next() ? r.getBytes(1) : null;
+                return r.next() ? new Key(r.getBytes(1), r.getTimestamp(2).toInstant()) : null;
             }
         } catch (SQLException e) {
             throw new IllegalStateException(e);   // unknown is not a yes: the hub reports an outage and the phone keeps the payment

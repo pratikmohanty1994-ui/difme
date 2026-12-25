@@ -57,8 +57,25 @@ class PaymentDevicesTest {
         assertFalse(devices.revoke(ACCOUNT, p.getDeviceId()));
         assertEquals(stranger, devices.refusal(p, ACCOUNT), "removed");
         assertTrue(devices.of(ACCOUNT).isEmpty());
+        assertEquals(p.getDeviceId(), devices.removed(ACCOUNT).getFirst().device_id());
+        assertTrue(devices.removed(OTHER).isEmpty());
         devices.register(ACCOUNT, p.getDeviceId(), SignedIntentTest.KEY);
         assertNull(devices.refusal(p, ACCOUNT), "registered again");
+        assertTrue(devices.removed(ACCOUNT).isEmpty());
+    }
+
+    @Test
+    void onlyTheAccountsOwnPhoneMayCatchUp() {
+        var r = SignedIntentTest.catchUp();
+        assertNull(devices.registered(r, ACCOUNT));
+        devices.register(OTHER, r.getDeviceId(), SignedIntentTest.KEY);
+        assertNull(devices.registered(r, ACCOUNT), "registered, but for another account");
+        devices.register(ACCOUNT, r.getDeviceId(), SignedIntentTest.KEY);
+        assertTrue(Math.abs(devices.registered(r, ACCOUNT).toEpochMilli() - System.currentTimeMillis()) < 60_000);
+        assertNull(devices.registered(r.toBuilder().putPositions(0, 1).build(), ACCOUNT), "not what the phone signed");
+        devices.revoke(ACCOUNT, r.getDeviceId());
+        assertNull(devices.registered(r, ACCOUNT), "removed");
+        assertEquals(4, devices.metrics.counter("difme_device_catch_ups_refused_total").count());
     }
 
     @Test

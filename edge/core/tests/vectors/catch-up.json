@@ -1,0 +1,13 @@
+{
+  "accountId": "0b5e1f3a-9d2c-3c4d-8e5f-6a7b8c9d0e1f",
+  "atMs": 1766620800123,
+  "changes": "77686174206368616e676564",
+  "deviceId": "phone-vector",
+  "positions": {
+    "0": 0,
+    "1": 23,
+    "11": 8589934592,
+    "2": 24
+  },
+  "signature": "ddca3c457e477c3823ac95ad55011c2c91389560bc96319fc917be0fdb57270a6e5a7162982dda52dc089a33984db57a9937c8e010d742f1495b067eb58d3dc2"
+}

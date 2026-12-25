@@ -1,5 +1,5 @@
-//! The payment signature core checks (services/core cmd-svc, SignedIntent.java), and the phone's name and account.
-//! `UPDATE_VECTORS=1` writes the shared vector again.
+//! The signatures core checks (services/core cmd-svc, SignedIntent.java): a payment and a request for missed events; and the phone's name and account.
+//! `UPDATE_VECTORS=1` writes the shared vectors again.
 
 use difme_edge_core::tee::{self, PaymentIntent, SoftwareTee, Tee};
 use difme_edge_core::{EdgeConfig, EdgeCore, integrity};
@@ -23,11 +23,23 @@ fn the_signature_is_the_one_core_checks() {
     let now = serde_json::to_string_pretty(&serde_json::json!({
         "publicKey": integrity::hex(&tee.public_key_sec1()), "signature": integrity::hex(&signature), "intent": intent,
     })).unwrap() + "\n";
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/vectors/payment-intent.json");
+    same("payment-intent", &now);
+
+    let changes = b"what changed".to_vec();
+    let positions = [(0, 0), (1, 23), (2, 24), (11, 1 << 33)].into(); // numbers of several lengths in CBOR
+    let signature = tee::sign_catch_up(&tee, ACCOUNT, 1_766_620_800_123, &positions, &changes).unwrap();
+    same("catch-up", &(serde_json::to_string_pretty(&serde_json::json!({
+        "accountId": ACCOUNT, "deviceId": "phone-vector", "atMs": 1_766_620_800_123i64, "positions": positions,
+        "changes": integrity::hex(&changes), "signature": integrity::hex(&signature),
+    })).unwrap() + "\n"));
+}
+
+fn same(name: &str, now: &str) {
+    let path = format!("{}/tests/vectors/{name}.json", env!("CARGO_MANIFEST_DIR"));
     if std::env::var_os("UPDATE_VECTORS").is_some() {
-        std::fs::write(path, &now).unwrap();
+        std::fs::write(&path, now).unwrap();
     }
-    assert_eq!(std::fs::read_to_string(path).unwrap(), now);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), now);
 }
 
 #[test]

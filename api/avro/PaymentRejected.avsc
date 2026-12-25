@@ -1,0 +1,6 @@
+{"type":"record","name":"PaymentRejected","namespace":"dev.difme.events","fields":[
+ {"name":"paymentId","type":{"type":"string","logicalType":"uuid"}},
+ {"name":"reason","type":"string"},
+ {"name":"idempotencyKey","type":["null",{"type":"string","logicalType":"uuid"}],"default":null},
+ {"name":"debitAccountId","type":["null",{"type":"string","logicalType":"uuid"}],"default":null},
+ {"name":"creditAccountId","type":["null",{"type":"string","logicalType":"uuid"}],"default":null}]}
