@@ -56,6 +56,9 @@ var schema = []string{
 		payee text NOT NULL, period text NOT NULL, amount_minor bigint NOT NULL CHECK (amount_minor > 0), currency text NOT NULL, due_on text NOT NULL,
 		state text NOT NULL, payment text NOT NULL DEFAULT '', receipt text NOT NULL DEFAULT '', reason text NOT NULL DEFAULT '',
 		settled boolean NOT NULL DEFAULT false, since timestamptz NOT NULL, UNIQUE (payee, period))`,
+	// the payment asked for under an assistant's token: its payee on the rail, then the payment, until the customer answers
+	`ALTER TABLE ace_bill ADD COLUMN IF NOT EXISTS asking text NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS mandate text NOT NULL DEFAULT '', ADD COLUMN IF NOT EXISTS rail_ref text NOT NULL DEFAULT ''`,
+	`CREATE INDEX IF NOT EXISTS ace_bill_asking ON ace_bill (since) WHERE asking <> '' AND state = 'DUE'`,
 	`CREATE INDEX IF NOT EXISTS ace_bill_open ON ace_bill (since) WHERE state = 'PAYING' OR state = 'PAID' AND NOT settled`,
 	// a rail payment pays one bill
 	`CREATE TABLE IF NOT EXISTS ace_bill_payment (id text PRIMARY KEY, bill text NOT NULL, mandate text NOT NULL, rail_ref text NOT NULL,

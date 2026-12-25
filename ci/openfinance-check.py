@@ -475,6 +475,18 @@ def assisting(customer, http, engine, line):
             break
         time.sleep(5)
     check("assistant: the order is placed without it asking again", r.get("state") == "PLACED", f"{s} {r}")
+    s, b = tool("bill_fetch", {"biller_id": "sim-water", "account": f"W{secrets.randbelow(90000) + 10000}11"}, token)
+    pay = {"bill_id": b.get("bill_id"), "payment": {"method": "account"}}
+    s, r = tool("bill_pay", pay, token)
+    if not check("assistant: a bill's payment waits for the customer too", b.get("simulated") is True and r.get("error") == "payment_waiting", f"{s} {b} {r}"):
+        return
+    s, r = customer.get("/of/v1/customer/holds")
+    hold = next((x for x in r.get("holds", []) if '"bill:' in json.dumps(x)), {})
+    st = hold.get("statement") or {}
+    s, r = customer.confirm(f"/of/v1/customer/holds/{st.get('hold_id')}/decision", hold.get("action"), st.get("hold_id"), hold.get("digest"))
+    check("assistant: the customer confirms the bill", s == 200 and r.get("state") == "SETTLED", f"{s} {r}")
+    s, r = tool("bill_pay", pay, token)
+    check("assistant: the bill is paid, with the biller's receipt", r.get("state") == "PAID" and bool(r.get("receipt")), f"{s} {r}")
 
 
 def main():

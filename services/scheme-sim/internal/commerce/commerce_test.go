@@ -914,6 +914,7 @@ type gateway struct {
 	w     *world
 	lose  bool // the payment is made and the answer is lost
 	asked map[string]string
+	limit int64 // for one payment
 }
 
 func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -935,7 +936,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(w, 401, map[string]any{"error": "invalid_token"})
 	case strings.HasSuffix(r.URL.Path, "/session"):
 		reply(w, 200, map[string]any{"session": who})
-	case b.Amount > 6000:
+	case b.Amount > g.limit:
 		reply(w, 422, map[string]any{"limit": "per_payment"})
 	default:
 		if g.asked[b.Payee] == "" {
@@ -953,7 +954,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func TestAnAssistantShopsForACustomerWhoSignedIn(t *testing.T) {
 	w := setup(t)
-	g := &gateway{w: w, asked: map[string]string{}}
+	g := &gateway{w: w, asked: map[string]string{}, limit: 6000}
 	gs := httptest.NewServer(g)
 	defer gs.Close()
 	w.e.as = &AssistantGateway{URL: gs.URL}

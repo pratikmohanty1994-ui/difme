@@ -135,14 +135,14 @@ public class AssistantResource {
         return Web.response(Web.run(() -> Web.json(200, Jwk.JSON.createObjectNode().put("session", Grants.session(grant(Web.body(body))))))).build();
     }
 
-    /** Asks for a basket's payment: 202, for the customer confirms it, or 422 beyond the budget. Repeating it is safe. */
+    /** Asks for a basket's or a bill's payment: 202, for the customer confirms it, or 422 beyond the budget. Repeating it is safe. */
     @POST
     @Path("/internal/assistant/payments")
     @Consumes(MediaType.APPLICATION_JSON)
     public Response pay(byte[] body) {
         return Web.response(Web.run(() -> {
             JsonNode b = Web.body(body);
-            Actions.Done d = actions.payBasket(grant(b), b.path("payee").asText(""), b.path("amount_minor").asLong(), b.path("currency").asText(""));
+            Actions.Done d = actions.payEngine(grant(b), b.path("payee").asText(""), b.path("amount_minor").asLong(), b.path("currency").asText(""));
             return Web.json(d.status(), d.body());
         })).build();
     }
@@ -150,6 +150,6 @@ public class AssistantResource {
     @GET
     @Path("/internal/assistant/payments/{session}/{payee}")
     public Response payment(@PathParam("session") String session, @PathParam("payee") String payee) {
-        return Web.response(Web.run(() -> Web.json(200, actions.basketPayment(session, payee)))).build();
+        return Web.response(Web.run(() -> Web.json(200, actions.enginePayment(session, payee)))).build();
     }
 }

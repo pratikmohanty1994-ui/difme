@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -205,8 +207,6 @@ func TestFetchingABillKeepsNoAccountNumber(t *testing.T) {
 	if err != nil || theirs.ID == b.ID || theirs.Payee == b.Payee {
 		t.Errorf("two agents share a bill: %+v %v", theirs, err)
 	}
-	_, err = w.e.billTools()[1].run(context.WithValue(ctx, bearerKey{}, "token"), "assistant:x", []byte(`{"biller_id":"sim-water","account":"W1234567"}`))
-	want(t, err, "agent_signature_required")
 }
 
 func TestAnAgentPaysABillOverMCP(t *testing.T) {
@@ -244,4 +244,134 @@ func TestAnAgentPaysABillOverMCP(t *testing.T) {
 	if m, bad := tool(true, "bill_status", map[string]any{"bill_id": b["bill_id"]}); bad || m["state"] != BillPaid {
 		t.Errorf("%v", m)
 	}
+}
+
+func TestAnAssistantPaysABillTheCustomerConfirms(t *testing.T) {
+	w, _ := billWorld(t)
+	g := &gateway{w: w, asked: map[string]string{}, limit: 100_000}
+	gs := httptest.NewServer(g)
+	defer gs.Close()
+	w.e.as = &AssistantGateway{URL: gs.URL}
+	who, in := "assistant:"+strings.Repeat("a", 32), context.WithValue(ctx, bearerKey{}, "tok")
+	tool := func(name, a string) (*Bill, error) {
+		t.Helper()
+		i := slices.IndexFunc(w.e.billTools(), func(x tool) bool { return x.name == name })
+		v, err := w.e.billTools()[i].run(in, who, []byte(a))
+		b, _ := v.(*Bill)
+		return b, err
+	}
+	fetch := func(account string) *Bill {
+		t.Helper()
+		b, err := w.e.FetchBill(ctx, who, "sim-water", account)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	pay := func(b *Bill) (*Bill, error) {
+		return tool("bill_pay", `{"bill_id":"`+b.ID+`","payment":{"method":"account"}}`)
+	}
+	asking := func(b *Bill) string {
+		t.Helper()
+		x, err := w.e.Bill(ctx, who, b.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return x.asking
+	}
+	decide := func(payee string, yes bool) {
+		t.Helper()
+		if _, err := w.rail.Decide("mandate-01", g.asked[payee], yes); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	b := fetch("W1234567")
+	for range 2 {
+		_, err := pay(b)
+		want(t, err, "payment_waiting")
+	}
+	first := asking(b)
+	if len(g.asked) != 1 || first == b.Payee {
+		t.Fatalf("%v", g.asked)
+	}
+	w.e.Sweep(ctx)
+	if x := fetch("W1234567"); x.State != BillDue || asking(b) != first {
+		t.Errorf("fetching it again changes nothing the customer is asked for: %+v", x)
+	}
+	decide(first, false)
+	_, err := pay(b)
+	want(t, err, "payment_refused")
+	_, err = pay(b)
+	want(t, err, "payment_waiting") // asked anew, as another payment
+	second := asking(b)
+	if second == first || len(g.asked) != 2 {
+		t.Fatalf("%v", g.asked)
+	}
+	decide(second, true)
+	w.e.Sweep(ctx) // the assistant never came back
+	if x, err := tool("bill_status", `{"bill_id":"`+b.ID+`"}`); err != nil || x.State != BillPaid || x.Receipt == "" || x.Payee != "" {
+		t.Errorf("%+v %v", x, err)
+	}
+	if x, err := pay(b); err != nil || x.State != BillPaid || len(g.asked) != 2 {
+		t.Errorf("%+v %v", x, err)
+	}
+
+	// the answer is lost after the payment was made, and before
+	lost := fetch("W1234568")
+	g.lose = true
+	if _, err := pay(lost); err == nil {
+		t.Error("no answer")
+	}
+	decide(asking(lost), true)
+	w.e.Sweep(ctx)
+	if x := fetch("W1234568"); x.State != BillPaid {
+		t.Errorf("%+v", x)
+	}
+	g.lose = false
+	never := fetch("W1234569")
+	gs.Close()
+	if _, err := pay(never); err == nil {
+		t.Error("no answer")
+	}
+	back := httptest.NewServer(g)
+	defer back.Close()
+	w.e.as = &AssistantGateway{URL: back.URL}
+	w.e.Sweep(ctx)
+	if asking(never) == "" {
+		t.Error("given up at once")
+	}
+	w.pass(quoteFor + time.Minute)
+	w.e.Sweep(ctx)
+	if asking(never) != "" {
+		t.Error("the bill waits for a payment that was never asked for")
+	}
+
+	// the biller refuses it: the money goes back, and the bill can be asked for again
+	no := fetch("W1234599")
+	_, err = pay(no)
+	want(t, err, "payment_waiting")
+	p := asking(no)
+	decide(p, true)
+	if x, err := pay(no); err != nil || x.State != BillRefused || w.refundedOnRail("mandate-01", g.asked[p]) != no.AmountMinor {
+		t.Errorf("%+v %v", x, err)
+	}
+	if x := fetch("W1234599"); x.State != BillDue || asking(no) != "" {
+		t.Errorf("%+v", x)
+	}
+
+	g.limit = 1
+	_, err = pay(never)
+	want(t, err, "over_budget")
+	if asking(never) != "" {
+		t.Error("beyond the budget nobody is asked")
+	}
+	g.limit = 100_000
+	in = context.WithValue(ctx, bearerKey{}, "stolen")
+	_, err = pay(never)
+	want(t, err, "invalid_token")
+	who = "assistant:" + strings.Repeat("b", 32)
+	_, err = pay(never)
+	want(t, err, "not_found")
+	w.ledger()
 }

@@ -3855,6 +3855,9 @@ one agent and one account with a biller, so the customer approves one monthly li
 the engine takes exactly the bill's amount. The payment is claimed before the biller is asked, under an id that follows
 from it: a lost answer is asked again, and a refused, wrong or second payment goes back. The biller's money leaves the
 escrow after its receipt. The account number is passed on and not kept, and one with 12 digits in a row is refused.
+An assistant that cannot sign pays bills too (2026-12-25), but without a monthly limit: its customer confirms each payment in
+the bank app, and the bill is then paid even if the assistant never comes back. The gateway makes one payment per payee for an
+assistant's session, so every attempt has a payee of its own; one that was declined, or not answered, can be asked for again.
 Tested locally with PostgreSQL and the race detector; `ci/openfinance-check.py` has the steps for a cluster, not yet run.
 
 **Bills in OfferMate** (2026-12-25, simulated billers and rail, labelled so on the screen). The shopper names a biller and their
@@ -3882,8 +3885,7 @@ is recorded with each payment but does not yet stop a credential of one at the o
 metadata documents are not taken, because the gateway would have to fetch an address that a stranger names. An assistant on the
 customer's computer may listen on 127.0.0.1, `[::1]` or localhost, on any port (RFC 8252), but the bank app must be on that same computer: an approval on
 the phone can't return to it.
-The engine's sellers have no pages of their own here, so only the shop's page has browser tools. Bills are for agents that sign their requests: an
-assistant's session makes one payment per payee, and a bill's payee is paid every month. Real billers need a licence and a member of the bill
+The engine's sellers have no pages of their own here, so only the shop's page has browser tools. Real billers need a licence and a member of the bill
 payment network. Real payouts need a licensed payment aggregator, whose escrow rules
 (settlement times, who may hold the money) then decide instead of our 7 days.
 

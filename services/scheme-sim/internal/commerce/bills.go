@@ -51,11 +51,13 @@ type Bill struct {
 	State       string `json:"state"`
 	Receipt     string `json:"receipt,omitempty"`
 	Reason      string `json:"reason,omitempty"`
-	Payee       string `json:"payee"`
+	Payee       string `json:"payee,omitempty"` // whom an agent that signs pays; an assistant's payment has a payee of its own
 	Simulated   bool   `json:"simulated"`
 	agent, ref  string
 	payment     string // the rail's mandate and instruction that paid it
 	settled     bool   // the biller has the money
+
+	asking, mandate, railRef string // an assistant's payment that its customer has not answered yet
 }
 
 // NetworkBill is a bill as the network answers it. Ref stands for the customer's account there: its number is not kept.
@@ -161,11 +163,11 @@ var (
 	digits12  = regexp.MustCompile(`[0-9]{12}`) // could be an identity number, which is never sent anywhere
 )
 
-const billColumns = `id, biller, biller_name, period, amount_minor, currency, due_on, state, receipt, reason, payee, agent, ref, payment, settled`
+const billColumns = `id, biller, biller_name, period, amount_minor, currency, due_on, state, receipt, reason, payee, agent, ref, payment, settled, asking, mandate, rail_ref`
 
 func scanBill(r pgx.Row) (*Bill, error) {
 	b := Bill{Simulated: true}
-	err := r.Scan(&b.ID, &b.Biller, &b.BillerName, &b.Period, &b.AmountMinor, &b.Currency, &b.DueOn, &b.State, &b.Receipt, &b.Reason, &b.Payee, &b.agent, &b.ref, &b.payment, &b.settled)
+	err := r.Scan(&b.ID, &b.Biller, &b.BillerName, &b.Period, &b.AmountMinor, &b.Currency, &b.DueOn, &b.State, &b.Receipt, &b.Reason, &b.Payee, &b.agent, &b.ref, &b.payment, &b.settled, &b.asking, &b.mandate, &b.railRef)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, errNotFound
 	}
@@ -188,7 +190,8 @@ func (e *Engine) FetchBill(ctx context.Context, agent, biller, account string) (
 	if !n.Paid {
 		if _, err := e.st.db.Exec(ctx, `INSERT INTO ace_bill (id, agent, biller, biller_name, ref, payee, period, amount_minor, currency, due_on, state, since)
 			VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'DUE',$11) ON CONFLICT (payee, period) DO UPDATE SET amount_minor = excluded.amount_minor, currency = excluded.currency,
-			due_on = excluded.due_on, state = 'DUE', reason = '', since = excluded.since WHERE ace_bill.state IN ('DUE','REFUSED')`,
+			due_on = excluded.due_on, state = 'DUE', reason = '', since = excluded.since, asking = '', mandate = '', rail_ref = ''
+			WHERE ace_bill.state = 'REFUSED' OR ace_bill.state = 'DUE' AND ace_bill.asking = ''`, // what a customer is asked for stays as it is
 			letters("bill_", 26), agent, biller, text(n.BillerName, 80), n.Ref, payee, n.Period, n.AmountMinor, n.Currency, text(n.DueOn, 10), e.now()); err != nil {
 			return nil, err
 		}
@@ -236,9 +239,13 @@ func (e *Engine) PayBill(ctx context.Context, agent, id string, p Payment) (*Bil
 	if err != nil {
 		return nil, err
 	}
+	payee := b.Payee
+	if b.asking != "" {
+		payee = b.asking
+	}
 	switch {
-	case x == nil || x.Payee != b.Payee:
-		return nil, problem(422, "payment_not_for_bill", "no such payment to %s", b.Payee)
+	case x == nil || x.Payee != payee:
+		return nil, problem(422, "payment_not_for_bill", "no such payment to %s", payee)
 	case x.State == "HELD":
 		return nil, problem(409, "payment_waiting", "the customer has not confirmed the payment yet")
 	case x.State != "SETTLED":
@@ -288,6 +295,93 @@ func (e *Engine) PayBill(ctx context.Context, agent, id string, p Payment) (*Bil
 		return nil, problem(422, "payment_returned", "the payment is not what the bill asks for, or the bill needed none; it goes back")
 	}
 	return e.Bill(ctx, agent, id)
+}
+
+// payAssistantBill asks the customer for a bill's payment and pays the bill once they have confirmed it. An assistant's
+// token makes one payment per payee, so every attempt has a payee of its own: a month's bill, and one that the customer
+// declined or did not answer in time, can be asked for anew.
+func (e *Engine) payAssistantBill(ctx context.Context, token, agent, id string) (*Bill, error) {
+	b, err := e.Bill(ctx, agent, id)
+	if err != nil || b.State != BillDue {
+		return b, err
+	}
+	if b.asking == "" {
+		// written first: if the answer is lost, the sweep looks for the payment
+		if _, err := e.st.db.Exec(ctx, `UPDATE ace_bill SET asking = $2, since = $3 WHERE id = $1 AND state = 'DUE' AND asking = ''`, id, letters("bill:", 32), e.now()); err != nil {
+			return nil, err
+		}
+		if b, err = e.Bill(ctx, agent, id); err != nil || b.State != BillDue || b.asking == "" {
+			return b, err
+		}
+	}
+	if b.mandate == "" {
+		mandate, payment, err := e.as.Pay(ctx, token, b.asking, b.AmountMinor, b.Currency)
+		if err != nil {
+			return nil, e.answered(ctx, b, err)
+		}
+		if err := e.askedBill(ctx, b, mandate, payment); err != nil {
+			return nil, err
+		}
+	}
+	return e.payAsked(ctx, b)
+}
+
+func (e *Engine) askedBill(ctx context.Context, b *Bill, mandate, payment string) error {
+	b.mandate, b.railRef = mandate, payment
+	_, err := e.st.db.Exec(ctx, `UPDATE ace_bill SET mandate = $3, rail_ref = $4 WHERE id = $1 AND asking = $2`, b.ID, b.asking, mandate, payment)
+	return err
+}
+
+func (e *Engine) payAsked(ctx context.Context, b *Bill) (*Bill, error) {
+	paid, err := e.PayBill(ctx, b.agent, b.ID, Payment{Method: "account", MandateID: b.mandate, PaymentID: b.railRef})
+	return paid, e.answered(ctx, b, err)
+}
+
+// answered lets a bill be asked for again after a definite no. The error is passed on.
+func (e *Engine) answered(ctx context.Context, b *Bill, err error) error {
+	var p *Problem
+	if !errors.As(err, &p) || p.Code == "payment_waiting" || p.Code == errNotSignedIn.Code {
+		return err
+	}
+	if failed := e.notAsking(ctx, b); failed != nil {
+		return failed
+	}
+	return err
+}
+
+func (e *Engine) notAsking(ctx context.Context, b *Bill) error {
+	_, err := e.st.db.Exec(ctx, `UPDATE ace_bill SET asking = '', mandate = '', rail_ref = '' WHERE id = $1 AND asking = $2 AND state = 'DUE'`, b.ID, b.asking)
+	return err
+}
+
+// confirmBill pays an assistant's bill that the customer confirmed meanwhile, whether or not the assistant comes back.
+func (e *Engine) confirmBill(ctx context.Context, id string) error {
+	b, err := scanBill(e.st.db.QueryRow(ctx, `SELECT `+billColumns+` FROM ace_bill WHERE id = $1`, id))
+	if err != nil {
+		return err
+	}
+	if b.mandate == "" {
+		m, p, err := e.as.Payment(ctx, b.agent, b.asking)
+		if err != nil {
+			return err
+		}
+		if m == "" {
+			var old bool
+			if err := e.st.db.QueryRow(ctx, `SELECT since < $2 FROM ace_bill WHERE id = $1`, id, e.now().Add(-quoteFor)).Scan(&old); err != nil || !old {
+				return err
+			}
+			return e.notAsking(ctx, b) // it never reached the bank
+		}
+		if err := e.askedBill(ctx, b, m, p); err != nil {
+			return err
+		}
+	}
+	_, err = e.payAsked(ctx, b)
+	var p *Problem
+	if errors.As(err, &p) {
+		return nil
+	}
+	return err
 }
 
 // billKey names a payment at the network, in payouts, refunds and the ledger.
@@ -374,21 +468,27 @@ func (e *Engine) bills(ctx context.Context) {
 	if e.bl == nil || e.rl == nil {
 		return
 	}
-	rows, err := e.st.db.Query(ctx, `SELECT id FROM ace_bill b WHERE state = 'PAYING' OR state = 'PAID' AND NOT settled
-		OR EXISTS (SELECT 1 FROM ace_bill_payment p WHERE p.bill = b.id AND p.state = 'RETURNING') ORDER BY since LIMIT 200`)
-	var l []string
-	if err == nil {
-		l, err = pgx.CollectRows(rows, pgx.RowTo[string])
-	}
-	if err != nil {
-		slog.Warn("commerce: bills", "err", err)
-		return
-	}
-	for _, id := range l {
-		if err := e.finishBill(ctx, id); err != nil {
-			slog.Warn("commerce: bill", "bill", id, "err", err)
+	each := func(which string, f func(context.Context, string) error) {
+		rows, err := e.st.db.Query(ctx, `SELECT id FROM ace_bill b WHERE `+which+` ORDER BY since LIMIT 200`)
+		var l []string
+		if err == nil {
+			l, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		}
+		if err != nil {
+			slog.Warn("commerce: bills", "err", err)
+			return
+		}
+		for _, id := range l {
+			if err := f(ctx, id); err != nil {
+				slog.Warn("commerce: bill", "bill", id, "err", err)
+			}
 		}
 	}
+	if e.as != nil {
+		each(`state = 'DUE' AND asking <> ''`, e.confirmBill)
+	}
+	each(`state = 'PAYING' OR state = 'PAID' AND NOT settled
+		OR EXISTS (SELECT 1 FROM ace_bill_payment p WHERE p.bill = b.id AND p.state = 'RETURNING')`, e.finishBill)
 }
 
 // ---------------------------------------------------------------------------------------------------- the tools
@@ -407,7 +507,7 @@ func (e *Engine) billTools() []tool {
 			}},
 		{name: "bill_fetch", title: "Fetch a bill", description: "What the customer owes a biller this month, and the payee that pays it. Only with an account number the customer gave you for this. Nothing is paid.",
 			schema: `{"type":"object","additionalProperties":false,"required":["biller_id","account"],"properties":{"biller_id":` + str + `,"account":{"type":"string","minLength":4,"maxLength":30}}}`,
-			run: signedOnly(func(ctx context.Context, agent string, raw json.RawMessage) (any, error) {
+			run: func(ctx context.Context, agent string, raw json.RawMessage) (any, error) {
 				a, err := args[struct {
 					Biller  string `json:"biller_id"`
 					Account string `json:"account"`
@@ -416,17 +516,26 @@ func (e *Engine) billTools() []tool {
 					return nil, err
 				}
 				b, err := e.FetchBill(ctx, agent, a.Biller, a.Account)
-				if err != nil || b.State != BillDue {
-					return b, err
+				if err != nil {
+					return nil, err
+				}
+				how := map[string]any{"method": "account", "amount_minor": b.AmountMinor, "currency": b.Currency, "simulated": true}
+				if byToken(ctx) {
+					b.Payee = ""
+				} else {
+					how["payee"], how["category"] = b.Payee, "bills"
+				}
+				if b.State != BillDue {
+					return b, nil
 				}
 				return struct {
 					*Bill
 					Options []any `json:"payment_options"`
-				}{b, []any{map[string]any{"method": "account", "payee": b.Payee, "category": "bills", "amount_minor": b.AmountMinor, "currency": b.Currency, "simulated": true}}}, nil
-			})},
-		{name: "bill_pay", title: "Pay a bill", destructive: true, description: "Pays the biller with an account payment of exactly the bill's amount to the bill's payee. Repeating it answers what became of the bill.",
-			schema: `{"type":"object","additionalProperties":false,"required":["bill_id","payment"],"properties":{"bill_id":` + str + `,"payment":{"type":"object","additionalProperties":false,"required":["method","mandate_id","payment_id"],"properties":{"method":{"enum":["account"]},"mandate_id":` + str + `,"payment_id":` + str + `}}}}`,
-			run: signedOnly(func(ctx context.Context, agent string, raw json.RawMessage) (any, error) {
+				}{b, []any{how}}, nil
+			}},
+		{name: "bill_pay", title: "Pay a bill", destructive: true, description: "Pays the biller with an account payment of exactly the bill's amount to the bill's payee. If the customer signed in to you: {\"method\":\"account\"} asks them for the payment in their bank app. Repeating it answers what became of the bill.",
+			schema: `{"type":"object","additionalProperties":false,"required":["bill_id","payment"],"properties":{"bill_id":` + str + `,"payment":{"type":"object","additionalProperties":false,"required":["method"],"properties":{"method":{"enum":["account"]},"mandate_id":` + str + `,"payment_id":` + str + `}}}}`,
+			run: func(ctx context.Context, agent string, raw json.RawMessage) (any, error) {
 				a, err := args[struct {
 					Bill    string  `json:"bill_id"`
 					Payment Payment `json:"payment"`
@@ -434,27 +543,38 @@ func (e *Engine) billTools() []tool {
 				if err != nil {
 					return nil, err
 				}
-				return e.PayBill(ctx, agent, a.Bill, a.Payment)
-			})},
+				if !byToken(ctx) {
+					return e.PayBill(ctx, agent, a.Bill, a.Payment)
+				}
+				if e.rl == nil || a.Payment.Method != "account" {
+					return nil, problem(422, "invalid_payment", "bills are paid from an account: method account")
+				}
+				b, err := e.payAssistantBill(ctx, ctx.Value(bearerKey{}).(string), agent, a.Bill)
+				if err != nil {
+					return nil, err
+				}
+				b.Payee = ""
+				return b, nil
+			}},
 		{name: "bill_status", title: "Follow a bill", readOnly: true, description: "The bill: due, being paid, paid with the biller's receipt, or refused with the money sent back.", schema: id,
-			run: signedOnly(func(ctx context.Context, agent string, raw json.RawMessage) (any, error) {
+			run: func(ctx context.Context, agent string, raw json.RawMessage) (any, error) {
 				a, err := args[struct {
 					Bill string `json:"bill_id"`
 				}](raw)
 				if err != nil {
 					return nil, err
 				}
-				return e.Bill(ctx, agent, a.Bill)
-			})},
+				b, err := e.Bill(ctx, agent, a.Bill)
+				if err != nil {
+					return nil, err
+				}
+				if byToken(ctx) {
+					b.Payee = ""
+				}
+				return b, nil
+			}},
 	}
 }
 
-// signedOnly: the gateway makes one payment per payee for an assistant's session, and a bill's payee is paid every month.
-func signedOnly(run func(context.Context, string, json.RawMessage) (any, error)) func(context.Context, string, json.RawMessage) (any, error) {
-	return func(ctx context.Context, agent string, raw json.RawMessage) (any, error) {
-		if ctx.Value(bearerKey{}) != nil {
-			return nil, problem(403, "agent_signature_required", "bills are for agents that sign their requests")
-		}
-		return run(ctx, agent, raw)
-	}
-}
+// byToken: the caller is an assistant whose customer signed in, not an agent that signed the request.
+func byToken(ctx context.Context) bool { return ctx.Value(bearerKey{}) != nil }

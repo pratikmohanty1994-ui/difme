@@ -538,6 +538,7 @@ class GatewayTest {
         assertEquals(422, inside("payments", pay.deepCopy().put("payee", "basket:toolarge").put("amount_minor", 500001)).statusCode());
         assertEquals(422, inside("payments", pay.deepCopy().put("payee", "basket:dollars0").put("currency", "USD")).statusCode());
         error(400, "invalid_request", inside("payments", pay.deepCopy().put("payee", "grocer-01")));
+        assertEquals(202, inside("payments", pay.deepCopy().put("payee", "bill:abcdefgh")).statusCode(), "a bill too");
         JsonNode found = json(given().get("/internal/assistant/payments/" + session + "/basket:abcdefgh"));
         assertEquals(json(held).path("payment_id"), found.path("payment_id"));
         assertEquals(404, given().get("/internal/assistant/payments/assistant:x/basket:abcdefgh").statusCode());
