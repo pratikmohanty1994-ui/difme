@@ -139,6 +139,48 @@ public class LoanActivitiesImpl implements LoanActivities {
         };
     }
 
+    /** How to ask for the KYC route of the customer whose core record has this external id; null: none is on record. */
+    private volatile java.util.function.Function<String, String> kycRoute = id -> null;
+
+    public LoanActivitiesImpl kycRoutes(java.util.function.Function<String, String> route) {
+        this.kycRoute = route;
+        return this;
+    }
+
+    @Override
+    public String kycLimit(LoanApplication a) {
+        try {
+            return overKycLimit(a, 0) ? "OVER" : "WITHIN";
+        } catch (IOException e) {
+            throw new IllegalStateException("Fineract: " + e.getMessage(), e); // Temporal retries
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * Whether the loan and the customer's others of the last 365 days pass the ceiling of OTP e-KYC. One that waits for its
+     * decision counts too, so two asked for at once can't both slip under it.
+     */
+    private boolean overKycLimit(LoanApplication a, long itself) throws IOException, InterruptedException {
+        String ext = call("GET", "clients/" + a.fineractClientId(), null).path("externalId").asText("");
+        if (!ext.startsWith("kyc-") || !dev.difme.core.saga.kyc.KycPolicy.Path.CAPPED_OTP_EKYC.name().equals(kycRoute.apply(ext))) return false;
+        LocalDate since = LocalDate.now(TENANT_ZONE).minusDays(365);
+        long sum = a.amountMinor();
+        for (JsonNode l : call("GET", "clients/" + a.fineractClientId() + "/accounts", null).path("loanAccounts")) {
+            long id = l.path("id").asLong();
+            int status = l.path("status").path("id").asInt();
+            if (id == itself || status == 400 || status == 500) continue; // withdrawn, rejected
+            JsonNode loan = call("GET", "loans/" + id, null), on = loan.path("timeline").path("approvedOnDate");
+            if (on.size() == 3 && LocalDate.of(on.path(0).asInt(), on.path(1).asInt(), on.path(2).asInt()).isBefore(since)) continue;
+            JsonNode principal = on.size() == 3 && loan.path("approvedPrincipal").isNumber() ? loan.path("approvedPrincipal") : loan.path("principal");
+            if (!principal.isNumber()) throw new IOException("loan " + id + " without a principal");
+            sum += principal.decimalValue().movePointRight(2).longValueExact();
+        }
+        return sum > dev.difme.core.saga.kyc.KycPolicy.CAPPED_ANNUAL_LOANS_MINOR;
+    }
+
     @Override
     public long book(LoanApplication a) {
         try {
@@ -165,6 +207,11 @@ public class LoanActivitiesImpl implements LoanActivities {
             }
             JsonNode loan = call("GET", "loans/" + loanId, null);
             String today = LocalDate.now(TENANT_ZONE).format(D);
+            if (loan.path("status").path("id").asInt() == 500) return 0; // refused below, and its answer was lost
+            if (loan.path("status").path("pendingApproval").asBoolean() && overKycLimit(a, loanId)) {
+                call("POST", "loans/" + loanId + "?command=reject", JSON.createObjectNode().put("rejectedOnDate", today).put("locale", "en").put("dateFormat", "dd MMMM yyyy"));
+                return 0;
+            }
             if (loan.path("status").path("pendingApproval").asBoolean())
                 call("POST", "loans/" + loanId + "?command=approve", JSON.createObjectNode().put("approvedOnDate", today).put("locale", "en").put("dateFormat", "dd MMMM yyyy"));
             loan = call("GET", "loans/" + loanId, null);

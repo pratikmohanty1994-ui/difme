@@ -2435,7 +2435,7 @@ figures were right; five rules around them were not kept, and are now:
   the time shorter than the rule allows.
 - *Confirming the address (44(3)).* A letter, a visit or a delivery. A document is proof of the address, not its
   confirmation, so the two document methods are gone.
-- *Not modelled:* term loans on such accounts (25(5)); the limits across several accounts of one person, since each
+- *Not modelled then, built 2026-12-25 (below):* term loans on such accounts (25(5)). Not modelled: the limits across several accounts of one person, since each
   application opens one account; the flag for OTP accounts in a real CKYCR upload (25(8)); PAN verification at the issuing
   authority and the lock to the mobile number used at opening (44(2) and (4)). A bank going live needs all of them.
   *(All but the term loans are built against simulators since 2026-12-25; see "The outside checks" below.)*
@@ -2556,8 +2556,21 @@ answer of 2026-12-11.
   row and client are deleted.
 - *Contract.* `pan`, `dateOfBirth` and `mobile` are required to start an application, so the API is version 4.0.0.
 - *Checks.* `KycOnboardingWorkflowTest`, `OutsideChecksTest`, the simulator's tests, and `ci/bank-check.py` on the cluster.
-- *Still not modelled:* the ceiling on term loans to OTP e-KYC customers (25(5)). The rule names and paragraph numbers are
+- *Then still missing, built 2026-12-25 (below):* the ceiling on term loans to OTP e-KYC customers (25(5)). The rule names and paragraph numbers are
   those read on 2026-12-24; the real interfaces of the three parties were not available to check against.
+
+**Loans to customers known by OTP e-KYC (25(5); built 2026-12-25):**
+
+- They get term loans only, at most ₹60,000 sanctioned in a year. The bank sells no other kind of loan in this process.
+- Whether a customer is on the capped route is asked of their KYC workflow, which runs for as long as they are, through the
+  `kyc-` external id of their Fineract client. Someone the KYC routes did not open is known in full or not DIFME's to judge.
+- Counted: this loan, those approved in the last 365 days, and those that still wait for a decision. The rule's year is read as
+  any 365 days, which is stricter than a financial year.
+- Checked twice. While screening: `credit-decision` declines it before anything else but fraud, so no underwriter can approve
+  it. And at booking, between the loan's record and its approval: two applications at once can't both slip under the ceiling.
+  The later one is rejected in Fineract and the process ends declined. If both are recorded at the same moment both may be
+  refused, never both approved.
+- When the KYC workflow or Fineract doesn't answer, the step is retried and nothing is lent meanwhile.
 
 ## ADR-036 — TaskSpec market and an independent verification clearinghouse (owner 2026-12-06)
 **Context.** The exchange (ADR-018/020/032) already matches, holds escrow, takes collateral, slashes and learns

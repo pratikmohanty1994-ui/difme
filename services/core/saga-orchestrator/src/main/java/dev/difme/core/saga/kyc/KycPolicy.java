@@ -30,6 +30,8 @@ public final class KycPolicy {
     public static final long CAPPED_BALANCE_MINOR = 100_000_00L;
     /** ₹2,00,000 in paise: aggregate credits in a financial year (para 25(4)). */
     public static final long CAPPED_ANNUAL_CREDITS_MINOR = 200_000_00L;
+    /** ₹60,000 in paise: the term loans sanctioned to such a customer in a year; they get no other kind of loan (para 25(5)). */
+    public static final long CAPPED_ANNUAL_LOANS_MINOR = 60_000_00L;
     /** How long a capped account may run without full KYC; it is then closed (para 25(6) and (7)). */
     public static final Duration UPGRADE_WINDOW = Duration.ofDays(365);
     /** The window for the officer and the customer to finish a full-KYC opening before it lapses (DIFME's). */

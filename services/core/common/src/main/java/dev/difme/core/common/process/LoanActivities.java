@@ -12,7 +12,14 @@ public interface LoanActivities {
     @ActivityMethod
     String screen(LoanApplication application);
 
-    /** Creates, approves and disburses the loan in Fineract; idempotent on the business key (externalId). Returns the loan id. */
+    /** Whether this loan would take a customer known by OTP e-KYC only over what they may borrow (ADR-035): OVER or WITHIN. */
+    @ActivityMethod
+    String kycLimit(LoanApplication application);
+
+    /**
+     * Creates, approves and disburses the loan in Fineract; idempotent on the business key (externalId). Returns the loan
+     * id, or 0 when the loan is refused: the customer's other loans have used up what they may borrow meanwhile.
+     */
     @ActivityMethod
     long book(LoanApplication application);
 }

@@ -49,8 +49,14 @@
       <bpmn:outgoing>f7</bpmn:outgoing>
       <bpmn:messageEventDefinition messageRef="msg-loan-booked" />
     </bpmn:intermediateCatchEvent>
-    <bpmn:endEvent id="disbursed" name="Disbursed"><bpmn:incoming>f7</bpmn:incoming></bpmn:endEvent>
-    <bpmn:endEvent id="declined" name="Declined"><bpmn:incoming>f-decline</bpmn:incoming><bpmn:incoming>f-rejected</bpmn:incoming></bpmn:endEvent>
+    <!-- loan 0: refused at booking, since the customer's other loans used up what OTP e-KYC lets them borrow (ADR-035) -->
+    <bpmn:exclusiveGateway id="booked-gw" name="Booked?" default="f8">
+      <bpmn:incoming>f7</bpmn:incoming>
+      <bpmn:outgoing>f8</bpmn:outgoing>
+      <bpmn:outgoing>f-over</bpmn:outgoing>
+    </bpmn:exclusiveGateway>
+    <bpmn:endEvent id="disbursed" name="Disbursed"><bpmn:incoming>f8</bpmn:incoming></bpmn:endEvent>
+    <bpmn:endEvent id="declined" name="Declined"><bpmn:incoming>f-decline</bpmn:incoming><bpmn:incoming>f-rejected</bpmn:incoming><bpmn:incoming>f-over</bpmn:incoming></bpmn:endEvent>
     <bpmn:sequenceFlow id="f1" sourceRef="start" targetRef="screen" />
     <bpmn:sequenceFlow id="f2" sourceRef="screen" targetRef="wait-screened" />
     <bpmn:sequenceFlow id="f3" sourceRef="wait-screened" targetRef="decide" />
@@ -68,6 +74,10 @@
     </bpmn:sequenceFlow>
     <bpmn:sequenceFlow id="f-rejected" name="no" sourceRef="approved-gw" targetRef="declined" />
     <bpmn:sequenceFlow id="f6" sourceRef="book" targetRef="wait-booked" />
-    <bpmn:sequenceFlow id="f7" sourceRef="wait-booked" targetRef="disbursed" />
+    <bpmn:sequenceFlow id="f7" sourceRef="wait-booked" targetRef="booked-gw" />
+    <bpmn:sequenceFlow id="f8" name="yes" sourceRef="booked-gw" targetRef="disbursed" />
+    <bpmn:sequenceFlow id="f-over" name="no" sourceRef="booked-gw" targetRef="declined">
+      <bpmn:conditionExpression>${loanId == 0}</bpmn:conditionExpression>
+    </bpmn:sequenceFlow>
   </bpmn:process>
 </bpmn:definitions>

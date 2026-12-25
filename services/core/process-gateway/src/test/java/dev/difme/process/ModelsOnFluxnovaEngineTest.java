@@ -181,6 +181,26 @@ class ModelsOnFluxnovaEngineTest {
         assertEquals(0, engine.getExternalTaskService().createExternalTaskQuery().topicName("temporal:LoanBookingWorkflow").count());
     }
 
+    /** ADR-035: nobody can approve a loan over what a customer known by OTP e-KYC may borrow, not even an underwriter. */
+    @Test
+    void aLoanOverTheKycCeilingIsDeclined() {
+        assertEquals("DECLINE", engine.getDecisionService().evaluateDecisionTableByKey("credit-decision", vars("fraudVerdict", "ALERT", "bureauScore", 760,
+                "dtiPercent", 10, "amountMinor", 6_000_001L, "kycLimit", "OVER")).getSingleResult().getSingleEntry());
+        assertEquals("APPROVE", engine.getDecisionService().evaluateDecisionTableByKey("credit-decision", vars("fraudVerdict", "NO_ALERT", "bureauScore", 760,
+                "dtiPercent", 10, "amountMinor", 6_000_000L, "kycLimit", "WITHIN")).getSingleResult().getSingleEntry());
+    }
+
+    @Test
+    void aLoanRefusedAtBookingEndsDeclined() {
+        ProcessInstance pi = applyForLoan("loan-late", "NO_ALERT", 760, 25, 5_000_000L);
+        LockedExternalTask book = engine.getExternalTaskService().fetchAndLock(50, "test").topic("temporal:LoanBookingWorkflow", 10_000).execute()
+                .stream().filter(t -> t.getProcessInstanceId().equals(pi.getId())).findFirst().orElseThrow();
+        engine.getExternalTaskService().complete(book.getId(), "test");
+        engine.getRuntimeService().createMessageCorrelation("loan-booked").processInstanceId(pi.getId()).setVariable("loanId", 0L).correlate();
+        assertFalse(running(pi));
+        assertEquals(1, engine.getHistoryService().createHistoricActivityInstanceQuery().processInstanceId(pi.getId()).activityId("declined").count());
+    }
+
     @Test
     void disputeCaseStarts() {
         var ci = engine.getCaseService().createCaseInstanceByKey("dispute-case");

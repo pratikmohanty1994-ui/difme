@@ -32,7 +32,11 @@ public final class LoanWorkflowsImpl {
         @Override
         public String screen(LoanApplication in) {
             String verdict = loans().screen(in);
-            process().correlate("loan-screened", in.processInstanceId(), Map.of("fraudVerdict", verdict));
+            if (Workflow.getVersion("loan-kyc-limit", Workflow.DEFAULT_VERSION, 1) == Workflow.DEFAULT_VERSION) {
+                process().correlate("loan-screened", in.processInstanceId(), Map.of("fraudVerdict", verdict));
+                return verdict;
+            }
+            process().correlate("loan-screened", in.processInstanceId(), Map.of("fraudVerdict", verdict, "kycLimit", loans().kycLimit(in)));
             return verdict;
         }
     }

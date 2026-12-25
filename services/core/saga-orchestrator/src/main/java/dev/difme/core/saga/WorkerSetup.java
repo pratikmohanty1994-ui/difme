@@ -91,7 +91,13 @@ public class WorkerSetup {
                 LoanWorkflowsImpl.Screening.class, LoanWorkflowsImpl.Booking.class);
         var env = System.getenv();
         LoanActivitiesImpl loans = new LoanActivitiesImpl(WorkerSetup::loanSetting, Long.parseLong(env.getOrDefault("LOAN_PRODUCT_ID", "0")))
-                .productNamed(env.getOrDefault("LOAN_PRODUCT_NAME", "DIFME term loan"));
+                .productNamed(env.getOrDefault("LOAN_PRODUCT_NAME", "DIFME term loan")).kycRoutes(id -> {
+                    try { // a capped customer's workflow runs for as long as they are capped
+                        return client.newWorkflowStub(dev.difme.core.common.process.KycOnboardingWorkflow.class, id).state().path();
+                    } catch (io.temporal.client.WorkflowNotFoundException e) {
+                        return null;
+                    }
+                });
         factory.newWorker(dev.difme.core.common.process.LoanActivities.TASK_QUEUE).registerActivitiesImplementations(loans);
         // Portfolio (ADR-025): the daily IRAC / provisioning / collections run over the Fineract book
         var policy = dev.difme.core.saga.lending.LendingPolicy.load();
