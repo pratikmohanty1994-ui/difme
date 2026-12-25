@@ -525,3 +525,16 @@ html.om-locked, html.om-locked body { overflow: hidden; }
 .om-net dt { font-size: 13px; color: var(--om-ink-3); }
 .om-net dd { margin: 0; overflow-wrap: anywhere; }
 .om-net code { font-size: 12px; }
+.om-hero-off { background: linear-gradient(135deg, #64748b 0%, #334155 60%); }
+.om-progress.on-dark { background: rgba(255, 255, 255, 0.22); }
+.om-progress.on-dark > span { background: #fff; }
+.om-acts { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+.om-acts button { display: grid; justify-items: center; gap: 6px; border: 0; background: none; font: inherit; font-size: 13px; font-weight: 600; color: var(--om-ink-2); cursor: pointer; padding: 4px 0; min-height: 44px; }
+.om-acts button > span { width: 48px; height: 48px; border-radius: 16px; display: grid; place-items: center; background: var(--om-surface); border: 1px solid var(--om-line); box-shadow: var(--om-shadow); color: var(--om-ink); }
+.om-acts button.on > span { background: var(--om-good); color: #fff; border-color: transparent; }
+.om-acts button.bad { color: var(--om-bad); }
+.om-acts button.bad > span { color: var(--om-bad); background: var(--om-bad-soft); border-color: transparent; box-shadow: none; }
+.om-acts button:disabled { opacity: 0.45; cursor: default; }
+.om-kv > .om-right:last-child { flex: 0 1 auto; min-width: 0; text-align: right; overflow-wrap: anywhere; }
+.om-kv > .om-muted:first-child { flex: none; }
+.om-ref { font-size: 12px; overflow-wrap: anywhere; }

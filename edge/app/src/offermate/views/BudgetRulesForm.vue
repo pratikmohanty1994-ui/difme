@@ -59,7 +59,7 @@ const text = (e: Event) => (e.target as HTMLInputElement).value;
     <p id="om-al-often" class="om-label mb-6" tabindex="-1">How often, at most</p>
     <div class="om-seg" role="radiogroup" aria-label="How often, at most">
       <button type="button" role="radio" :aria-checked="!rules.often" :aria-selected="!rules.often" @click="every(undefined)">No limit</button>
-      <button v-for="(name, e) in OFTEN" :key="e" type="button" role="radio" :aria-checked="rules.often?.every === e" :aria-selected="rules.often?.every === e" @click="every(e)">{{ name }}</button>
+      <button v-for="(_, e) in OFTEN" :key="e" type="button" role="radio" :aria-checked="rules.often?.every === e" :aria-selected="rules.often?.every === e" @click="every(e)">{{ { DAY: "Daily", WEEK: "Weekly", MONTH: "Monthly" }[e] }}</button>
     </div>
     <div v-if="rules.often" class="om-field">
       <label for="om-al-times">Purchases {{ OFTEN[rules.often.every] }}</label>

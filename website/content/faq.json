@@ -1,7 +1,9 @@
 [
   {"q": "Do I approve every purchase?", "a": "No. You approve a budget once, on your phone and with your card. Inside it {{agent}} buys what you ask for without asking again, and tells you each time. A purchase outside it waits for you."},
-  {"q": "What does the budget fix?", "a": "The most per order and per month, the least a purchase must save, the card, the delivery address and the end date. You can turn it off at any time. Orders already placed go on."},
-  {"q": "Can I set the budget in my own words?", "a": "Yes. Type or dictate it. Your phone turns it into separate limits, shows the words each came from, and never guesses. You sign the limits, not the sentence. A budget can't be limited to certain shops or brands yet."},
+  {"q": "What does the budget fix?", "a": "The most per order and per month, the least a purchase must save, the card, the delivery address and the end date. If you like, also the stores, the kinds of product, products by name, the least per order, the lowest rating, how often, and a start date."},
+  {"q": "Can I pause a budget or end it?", "a": "Yes, at any time. A paused budget buys nothing until you resume it. The app keeps the history of each one: when you signed it, paused it or ended it, and what was bought under it. Orders already placed go on."},
+  {"q": "I also buy for others. Is that a separate budget?", "a": "Yes. What your agent spends for you and what it spends as a buying partner have their own limits. Neither uses up the other."},
+  {"q": "Can I set the budget in my own words?", "a": "Yes. Type or dictate it. Your phone turns it into separate limits, shows the words each came from, and never guesses. You sign the limits, not the sentence."},
   {"q": "What if a shop asks for a one-time code?", "a": "{{agent}} stops before the order and tells you why. It never reads or enters a code. You can finish at the shop yourself."},
   {"q": "Can the agent wait for a lower price?", "a": "Yes. Say the most you want to pay. {{agent}} looks again every 30 minutes for up to 30 days and buys when the full price fits your budget. You can stop it at any time before it buys."},
   {"q": "Is someone sharing their card with me?", "a": "No. A buying partner buys the item with their own card and has it sent to you. You never see their card and they never see yours."},

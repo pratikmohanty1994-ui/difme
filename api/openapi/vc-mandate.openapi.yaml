@@ -418,6 +418,36 @@ paths:
         "200": { description: Revoked, content: { application/json: { schema: { $ref: "#/components/schemas/MandateView" } } } }
         "403": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/IdempotencyConflict" }
+  /v1/mandates/{mandateId}/pause:
+    post:
+      tags: [mandates]
+      operationId: pauseMandate
+      summary: "Pause: the status-list entry reads SUSPENDED (0x02)"
+      description: Accepted from the human's trusted surface only. Nothing is allowed under a paused mandate, with or without an approval. 409 once it is revoked or expired.
+      parameters: [{ $ref: "#/components/parameters/MandateId" }, { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/TraceParent" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/TrustedSurfaceEvent" } } }
+      responses:
+        "200": { description: "The mandate as it is now", content: { application/json: { schema: { $ref: "#/components/schemas/MandateView" } } } }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/IdempotencyConflict" }
+  /v1/mandates/{mandateId}/resume:
+    post:
+      tags: [mandates]
+      operationId: resumeMandate
+      summary: "Resume a paused mandate"
+      description: Accepted from the human's trusted surface only. 409 once it is revoked or expired.
+      parameters: [{ $ref: "#/components/parameters/MandateId" }, { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/TraceParent" }]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/TrustedSurfaceEvent" } } }
+      responses:
+        "200": { description: "The mandate as it is now", content: { application/json: { schema: { $ref: "#/components/schemas/MandateView" } } } }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/IdempotencyConflict" }
   /v1/ovse/presentations:
     post:
       tags: [ovse]
@@ -760,7 +790,7 @@ components:
       required: [mandate_id, state, status_idx, spent_minor, cap_minor, currency, max_order_minor, action_schema, needs_esign, exp]
       properties:
         mandate_id: { $ref: "#/components/schemas/Uuid7" }
-        state: { enum: [registered, signed, revoked, expired] }
+        state: { enum: [registered, signed, paused, revoked, expired] }
         status_idx: { type: integer, minimum: 0 }
         spent_minor: { type: integer, minimum: 0 }
         cap_minor: { type: integer, minimum: 0 }
@@ -825,7 +855,7 @@ components:
             required: [mandate_id, state, agent, vertical, action_schema, currency, max_order_minor, cap_minor, spent_minor, counterparties, step_ups, iat, exp]
             properties:
               mandate_id: { $ref: "#/components/schemas/Uuid7" }
-              state: { enum: [registered, signed, revoked, expired] }
+              state: { enum: [registered, signed, paused, revoked, expired] }
               agent: { type: string, description: the agent's workload identity as the mandate names it }
               vertical: { type: string }
               action_schema: { type: string }

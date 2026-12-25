@@ -86,6 +86,7 @@ public class World {
     public final Set<String> revoked = new HashSet<>();
     public final Map<String, Long> spent = new HashMap<>();
     public final Map<String, Integer> bought = new HashMap<>();
+    public final java.util.Set<String> paused = new java.util.HashSet<>();
     public final List<ObjectNode> closedMandates = new ArrayList<>();
     private final Set<String> nonces = new HashSet<>();
     /** The exchange's partner mandates: id -> {mandateId, partnerRef, nodeRef, status, budget…, awards, yieldEarnedMinor, request}. */
@@ -859,6 +860,12 @@ public class World {
                 return Jose.JSON.createObjectNode().put("state", "revoked");
             }
 
+            @Override public synchronized JsonNode pause(String id, boolean pause, String ev, String eat, String key) {
+                if (!confirm(pause ? "pause" : "resume", id, null).equals(ev)) throw new Ports.Refused(403, Jose.JSON.createObjectNode().put("error", "surface event"));
+                if (pause) paused.add(id); else paused.remove(id);
+                return Jose.JSON.createObjectNode().put("state", pause ? "paused" : "registered");
+            }
+
             @Override public synchronized JsonNode closed(String id, String jws, String ev, String eat, String key) {
                 if (vcDown) throw new Ports.Unavailable("mandate service: HTTP 503");
                 ObjectNode open = openMandates.get(id);
@@ -868,6 +875,7 @@ public class World {
                 if (!verifies(jws, agent)) reasons.add("bad_signature");
                 if (!id.equals(m.path("open_mandate_id").asText()) || !Jose.digest(open).equals(m.path("open_mandate_digest").asText())) reasons.add("other_mandate");
                 if (revoked.contains(id)) reasons.add("revoked");
+                if (paused.contains(id)) reasons.add("paused");
                 boolean allowed = false;
                 for (JsonNode c : open.path("policy_constraints").path("allowed_counterparties")) allowed |= c.asText().equals(m.path("counterparty").asText());
                 if (!allowed) reasons.add("counterparty_not_allowed");

@@ -22,8 +22,10 @@ export interface AppContext {
   go(tab: Tab): void;
   /** Hands a request to the shopper's agent (the Agent tab) from anywhere, e.g. a catalogue product. */
   ask(a: Ask): void;
-  /** Opens the allowance sheet (the shopper's open mandate for their agent). */
-  openAllowance(): void;
+  /** Opens the shopper's budget for their agent: the mandates page when there is one, else the sheet to set it. With {@code edit} always the sheet; {@code done} once it is closed. */
+  openAllowance(edit?: boolean, done?: () => void): void;
+  /** Every mandate the person gave, for their own shopping and as a buying partner. */
+  openMandates(): void;
   openOrder(id: string): void;
   /** Opens a product the shopper found at a store, as its page describes it. */
   look(p: PageSeen): Promise<void>;

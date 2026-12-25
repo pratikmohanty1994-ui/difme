@@ -9,7 +9,7 @@ import { live, liveOffers, startLive, trackedProducts } from "./live";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
   ApiError,
-  type Address, type AddressIn, type Allowance, type AllowanceDraft, type AllowanceIn, type ApprovalDraft, type Ask, type CardEnrolment, type CardRef,
+  type Address, type AddressIn, type Allowance, AllowanceRecord, type AllowanceDraft, type AllowanceIn, type ApprovalDraft, type Ask, type CardEnrolment, type CardRef,
   type Catalog, type CustomTable, type Evidence, type KycRequest, type Mandate, type MandateIn, type Notice, type Order, type Partner, type PartnerPurchase, type DeclineReason,
   type Bill, type BillApproval, type BillReturn, type Billers, type Cashback, type Profile, type Referral, type RuleCheck, type RuleOrder, type Run, type SurfaceProof,
 } from "./model";
@@ -80,6 +80,10 @@ export interface OfferMateApi {
   /** The device signed the draft (mandate JWS) and confirmed it on the trusted surface. */
   registerAllowance(mandateId: string, jws: string, proof: SurfaceProof): Promise<Allowance>;
   revokeAllowance(mandateId: string, proof: SurfaceProof): Promise<Allowance>;
+  pauseAllowance(mandateId: string, proof: SurfaceProof): Promise<Allowance>;
+  resumeAllowance(mandateId: string, proof: SurfaceProof): Promise<Allowance>;
+  /** Every allowance the shopper signed, newest first, with its history. */
+  allowances(): Promise<AllowanceRecord[]>;
 
   orders(): Promise<Order[]>;
   order(id: string): Promise<Order>;
@@ -178,6 +182,9 @@ export function client(send: Send, auth: Auth): OfferMateApi {
     draftAllowance: (a) => call("POST", "/allowance/drafts", a),
     registerAllowance: (mandateId, jws, proof) => call("POST", "/allowance", { mandateId, jws, proof }),
     revokeAllowance: (mandateId, proof) => call("POST", `/allowance/${enc(mandateId)}/revoke`, { proof }),
+    pauseAllowance: (mandateId, proof) => call("POST", `/allowance/${enc(mandateId)}/pause`, { proof }),
+    resumeAllowance: (mandateId, proof) => call("POST", `/allowance/${enc(mandateId)}/resume`, { proof }),
+    allowances: async () => (await call<{ allowances: AllowanceRecord[] }>("GET", "/allowances")).allowances,
     orders: () => call("GET", "/orders"),
     order: (id) => call("GET", `/orders/${enc(id)}`),
     evidence: (id) => call("GET", `/orders/${enc(id)}/evidence`),

@@ -10,7 +10,7 @@ import type { Address, BudgetRules, CardRef } from "../model";
 import { parseRupees, rupees } from "../money";
 import { LIMITS } from "../limits";
 import { readIntent, type Intent } from "../intent";
-import { day, daysLeft, kinds, often, problems, stars, total } from "../budgetRules";
+import { day, kinds, often, problems, stars, total } from "../budgetRules";
 import Sheet from "../ui/Sheet.vue";
 import AddressForm from "../ui/AddressForm.vue";
 import Protection from "./Protection.vue";
@@ -20,8 +20,9 @@ import NetworkFields from "./NetworkFields.vue";
 const emit = defineEmits<{ close: [] }>();
 const app = useApp();
 const { busy, error, run } = useAction();
-const current = computed(() => (app.allowance.value?.status === "ACTIVE" ? app.allowance.value : null));
-const editing = ref(!current.value);
+const current = computed(() => (app.allowance.value && ["ACTIVE", "PAUSED"].includes(app.allowance.value.status) ? app.allowance.value : null));
+/** Opened to set or change it; once signed, the sheet shows what is left to do with the card. */
+const editing = ref(true);
 const perOrder = ref(current.value ? String(current.value.perOrderMaxMinor / 100) : "15,000");
 const perMonth = ref(current.value ? String(current.value.monthlyMaxMinor / 100) : "75,000");
 const days = ref(90);
@@ -172,15 +173,6 @@ async function approveOnCard() {
   app.toast("Your budget is on. Tell your agents what to buy.");
   emit("close");
 }
-
-async function revoke() {
-  const id = current.value!.mandateId;
-  const a = await run(async () => app.api.revokeAllowance(id, await app.device.confirm("revoke", id)));
-  if (!a) return;
-  app.allowance.value = a;
-  app.toast("Budget ended. Your agents can't buy anything now.");
-  emit("close");
-}
 </script>
 
 <template>
@@ -204,10 +196,6 @@ async function revoke() {
         <button v-if="budget.approvalUrl" class="om-btn small mt-12" type="button" :disabled="busy" @click="approveOnCard"><CreditCard :size="18" />Approve with my card</button>
       </template>
       <p v-else-if="budget?.cardStatus === 'ENDED'" class="om-hint mt-12 mb-0">Your card's approval has ended. Change the budget to approve it again.</p>
-      <div class="om-grid2 mt-16">
-        <button class="om-btn small alt" type="button" @click="editing = true; step = 'say'">Change</button>
-        <button class="om-btn small danger" type="button" :disabled="busy || app.device.kind === 'none'" @click="revoke">Turn off</button>
-      </div>
       <p v-if="error" class="om-error" role="alert">{{ error }}</p>
     </div>
 
@@ -220,7 +208,7 @@ async function revoke() {
       <p class="om-hint">Next you see each limit on its own. Your agents are bound by those, not by the sentence. Your words stay on this phone.</p>
       <button class="om-btn" type="submit" :disabled="!words.trim() || cards === null || addresses === null"><Sparkles :size="18" />Show me my limits</button>
       <button class="om-btn ghost mt-4" type="button" @click="step = 'form'">Fill it in myself</button>
-      <button v-if="current" class="om-btn ghost mt-4" type="button" @click="editing = false">Keep the current one</button>
+      <button v-if="current" class="om-btn ghost mt-4" type="button" @click="emit('close')">Keep the current one</button>
       <p v-if="error" class="om-error" role="alert">{{ error }}</p>
     </form>
 
@@ -298,7 +286,7 @@ async function revoke() {
 
       <p id="om-al-days" class="om-label mt-12 mb-6" tabindex="-1">Keep it on for</p>
       <div class="om-seg" role="tablist" aria-label="Valid for">
-        <button v-for="d in DAYS.includes(days) ? DAYS : [...DAYS, days]" :key="d" type="button" role="tab" :aria-selected="days === d" @click="days = d">{{ d }} days</button>
+        <button v-for="d in DAYS.includes(days) ? DAYS : [...DAYS, days].sort((x, y) => x - y)" :key="d" type="button" role="tab" :aria-selected="days === d" @click="days = d">{{ d }} days</button>
       </div>
       <BudgetRulesForm v-model="rules" :catalog="app.catalog.value" />
       <NetworkFields class="mb-12" v-bind="shown" />
@@ -311,10 +299,8 @@ async function revoke() {
       <p v-if="app.device.kind === 'none'" class="om-sample">Set your budget in the OfferMate app on your phone: only your phone can confirm it.</p>
       <button class="om-btn" type="button" :disabled="!ok || busy" @click="sign"><Fingerprint :size="20" />Confirm my budget</button>
       <button class="om-btn ghost mt-4" type="button" @click="step = 'say'">Say it in my own words</button>
-      <button v-if="current" class="om-btn ghost mt-4" type="button" @click="editing = false">Keep the current one</button>
+      <button v-if="current" class="om-btn ghost mt-4" type="button" @click="emit('close')">Keep the current one</button>
     </div>
-    <NetworkFields v-if="current && budget && !editing" class="mt-12" :per-order-minor="current.perOrderMaxMinor" :per-month-minor="current.monthlyMaxMinor" :days="daysLeft(current.expiresAtMs, Date.now())" :ends-at-ms="current.expiresAtMs"
-      :rules="budget.rules ?? {}" :min-save-minor="budget.minSaveMinor" :store-name="storeName" :sample="app.catalog.value?.sample" />
     <Protection v-if="current && !editing" class="mt-12" :sample="app.catalog.value?.sample" />
   </Sheet>
 </template>

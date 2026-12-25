@@ -143,6 +143,7 @@ public final class Orders {
     }
 
     private static Problem refused(List<String> reasons) {
+        if (reasons.contains("paused")) return new Problem(409, "Your budget is paused. Resume it to go on.", reasons);
         if (reasons.contains("approval_required") && reasons.size() > 1)
             return new Problem(409, reasons.contains("too_often") ? "Your agent has bought as often as your budget allows, so this one needs your approval."
                     : "This is outside your budget, so it needs your approval.", reasons);

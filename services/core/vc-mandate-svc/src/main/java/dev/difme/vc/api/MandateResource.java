@@ -106,6 +106,26 @@ public class MandateResource {
     }
 
     @POST
+    @Path("/{id}/pause")
+    public Response pause(@PathParam("id") String id, @HeaderParam("Idempotency-Key") String key, String body) {
+        return pause(id, true, key, body);
+    }
+
+    @POST
+    @Path("/{id}/resume")
+    public Response resume(@PathParam("id") String id, @HeaderParam("Idempotency-Key") String key, String body) {
+        return pause(id, false, key, body);
+    }
+
+    private Response pause(String id, boolean paused, String key, String body) {
+        if (!id.matches(ID)) return Problems.of(404, "no mandate " + id);
+        return idem.run(key, (paused ? "pause:" : "resume:") + id, body, () -> handle(() -> {
+            JsonNode b = body(body);
+            return Response.ok(mandates.pause(id, paused, text(b, "event_jws"), text(b, "device_eat"))).build();
+        }));
+    }
+
+    @POST
     @Path("/{id}/esign")
     public Response startESign(@PathParam("id") String id, @HeaderParam("Idempotency-Key") String key,
                                @HeaderParam("X-Forwarded-Client-Cert") String xfcc, String body) {

@@ -49,6 +49,7 @@ public final class Runs {
     static final int LIST = 20;
     static final long DAY_MS = 86_400_000L;
     static final long LOOK_AGAIN_MS = 1_800_000L;              // how often a price that is waited for is looked at
+    private static final long PAUSED_LOOK_MS = 60_000L;
     static final long WAIT_MS = 30 * DAY_MS;                   // and for how long, at most (never past the allowance)
     /** Inside a budget the shopper sees the pick this long before the agent takes it, and can stop it or pick another way. */
     static final long STEP_IN_MS = 15_000;
@@ -189,6 +190,7 @@ public final class Runs {
             try {
                 switch (was) {
                     case "WAITING" -> {
+                        if (allowances.paused(sub)) return x.now() + PAUSED_LOOK_MS;   // it goes on waiting; it can't buy now
                         RunDoc now = lookAgain(sub, d);
                         if (!x.store().updateRun(sub, id, x.json(now), v.version())) return 0;
                         if ("WAITING".equals(now.run.state)) return x.now() + LOOK_AGAIN_MS;
@@ -287,8 +289,7 @@ public final class Runs {
     }
 
     private void buyInBudget(String sub, String id, RunDoc d) {
-        AllowanceRow a = allowances.active(sub).filter(t -> t.mandateId().equals(d.allowanceId))
-                .orElseThrow(() -> new Problem(409, "Your allowance changed. Please ask your agent again."));
+        AllowanceRow a = allowances.need(sub, d.allowanceId);
         Allowances.BudgetDoc b = allowances.budget(sub, a).filter(Allowances.BudgetDoc::ready)
                 .orElseThrow(() -> new Problem(409, "Your card's approval of the budget has ended, so this one waits for you."));
         draft(sub, id, b.addressId(), b.cardRef());
@@ -319,6 +320,11 @@ public final class Runs {
         Run r = d.run;
         Optional<AllowanceRow> active = allowances.active(sub);
         if (active.isEmpty()) {
+            if (allowances.paused(sub)) {
+                step(r, "agent", "Checked your budget", "You paused it.", false, null);
+                stop(r, "NEEDS_ALLOWANCE", "Your budget is paused. Resume it, then ask your agent again.");
+                return;
+            }
             step(r, "agent", "Checked your allowance", "Your agent has no allowance yet.", false, null);
             stop(r, "NEEDS_ALLOWANCE", "Set your agent's allowance first: the most it may spend per order and per month. You approve it once.");
             return;
@@ -534,8 +540,7 @@ public final class Runs {
         Run r = d.run;
         if (!"CHOOSE".equals(r.state)) throw Problem.movedOn();
         Route route = r.routes.stream().filter(t -> t.id().equals(routeId)).findFirst().orElseThrow(() -> Problem.notFound("way to buy"));
-        AllowanceRow a = allowances.active(sub).filter(t -> t.mandateId().equals(d.allowanceId))
-                .orElseThrow(() -> new Problem(409, "Your allowance changed. Please ask your agent again."));
+        AllowanceRow a = allowances.need(sub, d.allowanceId);
         r.goesAtMs = null;
         if ("own-card".equals(route.kind())) {
             chooseOwnCard(sub, d, route);
@@ -686,8 +691,7 @@ public final class Runs {
             // only a development cluster has a card of its own to hold the money on (the rails' simulated buyer card)
             if (!x.cfg().devCluster()) throw new Problem(422, "Choose the card to hold the money on.");
         } else if (people.cards(sub).stream().noneMatch(c -> c.ref().equals(cardRef))) throw Problem.notFound("card");
-        AllowanceRow a = allowances.active(sub).filter(t -> t.mandateId().equals(d.allowanceId))
-                .orElseThrow(() -> new Problem(409, "Your allowance changed. Please ask your agent again."));
+        AllowanceRow a = allowances.need(sub, d.allowanceId);
         long b = own ? route.payAtMostMinor() : r.deal.award().split().bMinor();
         if (allowances.spentThisMonth(sub, a.mandateId()) + b > a.monthly())
             throw new Problem(409, "This would take you past your monthly allowance of " + Pricing.rupees(a.monthly()) + ".");
@@ -732,8 +736,7 @@ public final class Runs {
         Pending p = d.pending;
         if (p == null || p.expiresAtMs() < x.now()) throw new Problem(409, "That approval has expired. Please review the deal again.");
         if (proof != null) Proofs.require(proof, "approve", d.allowanceId);
-        if (allowances.active(sub).filter(t -> t.mandateId().equals(d.allowanceId)).isEmpty())
-            throw new Problem(409, "Your allowance changed. Please ask your agent again.");
+        allowances.need(sub, d.allowanceId);
         Address to = people.address(sub, p.addressId());
         ObjectNode header = Jose.JSON.createObjectNode().put("typ", "mandate+jwt");
         String jws = Jose.signEs256(header, p.mandate(), x.keys()::signEs256);

@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import dev.difme.offermate.agent.Allowances;
 import dev.difme.offermate.agent.Catalogue;
 import dev.difme.offermate.agent.Model;
 import dev.difme.offermate.agent.Orders;
@@ -451,6 +452,53 @@ class BudgetTest {
                 Map.of("startsAtMs", world.now.get() + 91 * 86_400_000L)))
             assertEquals(422, s.post("/allowance/drafts", Map.of("perOrderMaxMinor", PER_ORDER, "monthlyMaxMinor", MONTHLY, "validDays", 90, "holder", s.holder(),
                     "budget", Map.of("addressId", b.home, "cardRef", b.card, "minSaveMinor", 1, "rules", bad))).statusCode(), bad.toString());
+    }
+
+    @Test
+    void aPausedBudgetBuysNothingAndKeepsItsHistory() throws Exception {
+        Set b = budget(PER_ORDER, 10_000, true);
+        String waits = wait(b, "p11", 400_000).path("id").asText();
+        String at = "/allowance/" + b.allowance;
+        assertEquals(403, b.s.post(at + "/pause", Map.of("proof", Shopper.proof("revoke", b.allowance, null))).statusCode(), "another confirmation");
+        world.now.addAndGet(1_000);
+        assertEquals("PAUSED", b.s.json(b.s.post(at + "/pause", Map.of("proof", Shopper.proof("pause", b.allowance, null))), 200).path("status").asText());
+        JsonNode run = ask(b.s, "p11");
+        assertTrue("NEEDS_ALLOWANCE".equals(run.path("state").asText()) && run.path("note").asText().contains("paused"), run.toString());
+        assertEquals(409, b.s.post("/allowance/drafts", Map.of("perOrderMaxMinor", PER_ORDER, "monthlyMaxMinor", MONTHLY, "validDays", 90, "holder", b.s.holder())).statusCode());
+        world.now.addAndGet(1_900_000);
+        runs.carry(b.s.sub, waits);
+        assertEquals("WAITING", s(b, "/runs/" + waits).path("state").asText(), "what it waits for goes on waiting");
+
+        assertEquals("ACTIVE", b.s.json(b.s.post(at + "/resume", Map.of("proof", Shopper.proof("resume", b.allowance, null))), 200).path("status").asText());
+        String order = asked(b, "p11").path("orderId").asText();
+        world.now.addAndGet(1_000);
+        b.s.post(at + "/revoke", Map.of("proof", Shopper.proof("revoke", b.allowance, null))).then().statusCode(200);
+        assertEquals(409, b.s.post(at + "/resume", Map.of("proof", Shopper.proof("resume", b.allowance, null))).statusCode());
+        JsonNode all = s(b, "/allowances").path("allowances"), r = all.path(0);
+        assertEquals(1, all.size());
+        assertEquals("REVOKED", r.path("allowance").path("status").asText());
+        assertEquals("[SIGNED, CARD_APPROVED, PAUSED, RESUMED, REVOKED]", r.path("events").findValuesAsText("kind").toString());
+        assertEquals(order, r.path("purchases").path(0).path("orderId").asText());
+        assertEquals(r.path("purchases").path(0).path("amountMinor").asLong(), r.path("totalUsedMinor").asLong());
+        assertEquals(3 * MONTHLY, r.path("totalMaxMinor").asLong());
+    }
+
+    @Inject Allowances allowances;
+
+    @Test
+    void theShopperIsToldOnceThatTheBudgetEndsSoonAndSeesItExpired() throws Exception {
+        Set b = budget(PER_ORDER, 10_000, true);
+        allowances.remind();
+        assertFalse(told(b.s, "Renew it"));
+        world.now.addAndGet(88 * 86_400_000L);
+        allowances.remind();
+        allowances.remind();
+        assertTrue(told(b.s, "Renew it"));
+        assertEquals(1, s(b, "/allowances").path("allowances").path(0).path("events").findValuesAsText("kind").stream().filter("REMINDED"::equals).count());
+        world.now.addAndGet(3 * 86_400_000L);
+        JsonNode r = s(b, "/allowances").path("allowances").path(0);
+        assertEquals("EXPIRED", r.path("allowance").path("status").asText());
+        assertEquals("EXPIRED", r.path("events").path(r.path("events").size() - 1).path("kind").asText());
     }
 
     @Test

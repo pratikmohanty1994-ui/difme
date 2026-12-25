@@ -345,7 +345,7 @@ paths:
     get:
       tags: [allowance]
       operationId: getAllowance
-      description: "The shopper's current allowance (active or revoked), or null when there is none or it has expired."
+      description: "The shopper's current allowance (active, paused or revoked), or null when there is none or it has expired."
       parameters: [{ $ref: "#/components/parameters/Customer" }]
       responses:
         "200":
@@ -409,6 +409,56 @@ paths:
         "422": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
 
+  /v1/offermate/allowance/{mandateId}/pause:
+    post:
+      tags: [allowance]
+      operationId: pauseAllowance
+      description: "The phone confirms it; vc-mandate-svc then allows nothing under the mandate, not even with an approval. What the agent waits for goes on waiting; orders already placed go on."
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/MandateId" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ProofIn" } } } }
+      responses:
+        "200": { description: "The allowance, paused", content: { application/json: { schema: { $ref: "#/components/schemas/Allowance" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+
+  /v1/offermate/allowance/{mandateId}/resume:
+    post:
+      tags: [allowance]
+      operationId: resumeAllowance
+      description: "The phone confirms it, and the agent may buy inside the budget again."
+      parameters: [{ $ref: "#/components/parameters/Customer" }, { $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/MandateId" }]
+      requestBody: { required: true, content: { application/json: { schema: { $ref: "#/components/schemas/ProofIn" } } } }
+      responses:
+        "200": { description: "The allowance, active again", content: { application/json: { schema: { $ref: "#/components/schemas/Allowance" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+
+  /v1/offermate/allowances:
+    get:
+      tags: [allowance]
+      operationId: listAllowances
+      description: "Every allowance the shopper signed (the last 20), newest first: its state, what happened to it and what was bought under it."
+      parameters: [{ $ref: "#/components/parameters/Customer" }]
+      responses:
+        "200":
+          description: The allowances
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [allowances]
+                properties: { allowances: { type: array, items: { $ref: "#/components/schemas/AllowanceRecord" } } }
+        "401": { $ref: "#/components/responses/Problem" }
   /v1/offermate/orders:
     get:
       tags: [orders]
@@ -1343,7 +1393,7 @@ components:
       required: [action, subject, eventJws, deviceEat, simulated]
       description: A trusted-surface confirmation signed in the phone's TEE (ADR-034 §5); simulated ones are refused.
       properties:
-        action: { enum: [register, revoke, approve] }
+        action: { enum: [register, revoke, pause, resume, approve] }
         subject: { type: string }
         eventJws: { type: string }
         deviceEat: { type: string }
@@ -1359,12 +1409,38 @@ components:
       required: [mandateId, status, perOrderMaxMinor, monthlyMaxMinor, spentMinor, expiresAtMs]
       properties:
         mandateId: { $ref: "#/components/schemas/Uuid7" }
-        status: { enum: [ACTIVE, REVOKED] }
+        status: { enum: [ACTIVE, PAUSED, REVOKED, EXPIRED] }
         perOrderMaxMinor: { $ref: "#/components/schemas/Minor" }
         monthlyMaxMinor: { $ref: "#/components/schemas/Minor" }
         spentMinor: { $ref: "#/components/schemas/Minor", description: Reserved this calendar month (India time) }
         expiresAtMs: { type: integer, format: int64 }
         budget: { oneOf: [{ $ref: "#/components/schemas/Budget" }, { type: "null" }] }
+    AllowanceRecord:
+      type: object
+      required: [allowance, signedAtMs, totalMaxMinor, totalUsedMinor, events, purchases]
+      properties:
+        allowance: { $ref: "#/components/schemas/Allowance" }
+        signedAtMs: { type: integer, format: int64 }
+        totalMaxMinor: { $ref: "#/components/schemas/Minor", description: The most it allows in all until it ends }
+        totalUsedMinor: { $ref: "#/components/schemas/Minor", description: What its purchases took and kept }
+        events: { type: array, items: { $ref: "#/components/schemas/AllowanceEvent" }, description: Oldest first }
+        purchases: { type: array, items: { $ref: "#/components/schemas/Bought" }, description: "Newest first, the last 50" }
+    AllowanceEvent:
+      type: object
+      required: [atMs, kind]
+      properties:
+        atMs: { type: integer, format: int64 }
+        kind: { enum: [SIGNED, CARD_APPROVED, CARD_ENDED, PAUSED, RESUMED, REMINDED, REVOKED, EXPIRED], description: "REMINDED: the shopper was told that it ends soon" }
+    Bought:
+      type: object
+      required: [orderId, name, store, state, amountMinor, atMs]
+      properties:
+        orderId: { type: string }
+        name: { type: string }
+        store: { type: string }
+        state: { type: string }
+        amountMinor: { $ref: "#/components/schemas/Minor" }
+        atMs: { type: integer, format: int64 }
     BudgetIn:
       type: object
       additionalProperties: false

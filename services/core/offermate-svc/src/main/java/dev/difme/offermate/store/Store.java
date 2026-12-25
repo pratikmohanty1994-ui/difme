@@ -235,19 +235,115 @@ public final class Store {
         return db.tx(c -> Optional.ofNullable(oneAllowance(c, ALLOWANCE + "WHERE customer = ? AND state <> 'DRAFT' ORDER BY created_at DESC, mandate_id DESC", sub)));
     }
 
-    /** Moves an allowance from one state to another; false when it was not in {@code from} (raced, or not the customer's). */
-    public boolean moveAllowance(String sub, String mandateId, String from, String to) {
-        return db.tx(c -> update(c, "UPDATE om_allowance SET state = ? WHERE customer = ? AND mandate_id = ? AND state = ?", to, sub, mandateId, from) == 1);
+    /** The customer's registered allowances, newest first. */
+    public List<AllowanceRow> allowances(String sub, int most) {
+        return db.tx(c -> {
+            List<AllowanceRow> out = new ArrayList<>();
+            try (PreparedStatement p = c.prepareStatement(ALLOWANCE + "WHERE customer = ? AND state <> 'DRAFT' ORDER BY created_at DESC, mandate_id DESC LIMIT ?")) {
+                p.setString(1, sub);
+                p.setInt(2, most);
+                try (ResultSet r = p.executeQuery()) {
+                    while (r.next()) out.add(allowanceRow(r));
+                }
+            }
+            return out;
+        });
+    }
+
+    /** Moves an allowance from one state to another and notes it as {@code event}; false when it was not in {@code from} (raced, or not the customer's). */
+    public boolean moveAllowance(String sub, String mandateId, String from, String to, String event, long at) {
+        return db.tx(c -> {
+            if (update(c, "UPDATE om_allowance SET state = ? WHERE customer = ? AND mandate_id = ? AND state = ?", to, sub, mandateId, from) != 1) return false;
+            noteEvent(c, mandateId, event, at);
+            return true;
+        });
+    }
+
+    public record AllowanceEvent(long atMs, String kind) {}
+
+    public void allowanceEvent(String mandateId, String kind, long at) {
+        db.tx(c -> {
+            noteEvent(c, mandateId, kind, at);
+            return null;
+        });
+    }
+
+    private static void noteEvent(Connection c, String mandateId, String kind, long at) throws SQLException {
+        try (PreparedStatement p = c.prepareStatement("""
+                INSERT INTO om_allowance_event (mandate_id, at, kind)
+                SELECT ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM om_allowance_event WHERE mandate_id = ? AND at = ? AND kind = ?)""")) {
+            p.setString(1, mandateId);
+            p.setLong(2, at);
+            p.setString(3, kind);
+            p.setString(4, mandateId);
+            p.setLong(5, at);
+            p.setString(6, kind);
+            p.executeUpdate();
+        }
+    }
+
+    /** What happened to an allowance, oldest first. */
+    public List<AllowanceEvent> allowanceEvents(String mandateId) {
+        return db.tx(c -> {
+            List<AllowanceEvent> out = new ArrayList<>();
+            try (PreparedStatement p = c.prepareStatement("SELECT at, kind FROM om_allowance_event WHERE mandate_id = ? ORDER BY at, CASE WHEN kind = 'SIGNED' THEN 0 ELSE 1 END, kind")) {
+                p.setString(1, mandateId);
+                try (ResultSet r = p.executeQuery()) {
+                    while (r.next()) out.add(new AllowanceEvent(r.getLong(1), r.getString(2)));
+                }
+            }
+            return out;
+        });
+    }
+
+    public record Ending(String customer, String mandateId, long expiresAt) {}
+
+    /** The allowances still in force that end by {@code before} and whose shopper was not told yet. */
+    public List<Ending> endingAllowances(long now, long before, int most) {
+        return db.tx(c -> {
+            List<Ending> out = new ArrayList<>();
+            try (PreparedStatement p = c.prepareStatement("""
+                    SELECT customer, mandate_id, expires_at FROM om_allowance a WHERE state IN ('ACTIVE', 'PAUSED') AND expires_at > ? AND expires_at <= ?
+                      AND NOT EXISTS (SELECT 1 FROM om_allowance_event e WHERE e.mandate_id = a.mandate_id AND e.kind = 'REMINDED')
+                    ORDER BY expires_at LIMIT ?""")) {
+                p.setLong(1, now);
+                p.setLong(2, before);
+                p.setInt(3, most);
+                try (ResultSet r = p.executeQuery()) {
+                    while (r.next()) out.add(new Ending(r.getString(1), r.getString(2), r.getLong(3)));
+                }
+            }
+            return out;
+        });
     }
 
     private static AllowanceRow oneAllowance(Connection c, String sql, String... args) throws SQLException {
         try (PreparedStatement p = c.prepareStatement(sql)) {
             for (int i = 0; i < args.length; i++) p.setString(i + 1, args[i]);
             try (ResultSet r = p.executeQuery()) {
-                if (!r.next()) return null;
-                return new AllowanceRow(r.getString(1), r.getString(2), r.getString(3), r.getString(4), r.getLong(5), r.getLong(6), r.getLong(7), r.getLong(8));
+                return r.next() ? allowanceRow(r) : null;
             }
         }
+    }
+
+    private static AllowanceRow allowanceRow(ResultSet r) throws SQLException {
+        return new AllowanceRow(r.getString(1), r.getString(2), r.getString(3), r.getString(4), r.getLong(5), r.getLong(6), r.getLong(7), r.getLong(8));
+    }
+
+    /** The customer's orders since {@code from}, newest first, each with what it holds of {@code allowanceId}; those under another are left out. */
+    public List<OrderRow> ordersUnder(String sub, String allowanceId, long from, int most) {
+        return db.tx(c -> {
+            List<OrderRow> out = new ArrayList<>();
+            try (PreparedStatement p = c.prepareStatement(ORDER + "WHERE customer = ? AND created_at >= ? ORDER BY created_at DESC")) {
+                p.setString(1, sub);
+                p.setLong(2, from);
+                try (ResultSet r = p.executeQuery()) {
+                    while (r.next() && out.size() < most) if (Work.read(r.getString(4)).allowanceId().equals(allowanceId))
+                        out.add(new OrderRow(r.getString(1), r.getString(2), r.getString(3), r.getString(4), r.getString(5), r.getBoolean(6), r.getLong(7), r.getLong(8)));
+                }
+            }
+            return out;
+        });
     }
 
     /** What an allowance lets the agent buy on its own, as JSON; empty for one whose every purchase the shopper approves. */

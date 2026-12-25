@@ -69,12 +69,12 @@ spec:
     - from: [{ source: { namespaces: ["ingress-system"] } }]
       to:
         - operation: { methods: ["GET", "POST"], paths: ["/oid4vci/*", "/uidai-sandbox/v1/credentials", "/uidai-sandbox/v1/credentials/*"] }
-        - operation: { methods: ["POST"], paths: ["/v1/mandates/open", "/v1/mandates/held", "/v1/mandates/{*}/revoke", "/v1/mandates/{*}/esign", "/v1/surface/challenges", "/oid4vp/response/*"] }   # ADR-039: OpenID4VP Response URI
+        - operation: { methods: ["POST"], paths: ["/v1/mandates/open", "/v1/mandates/held", "/v1/mandates/{*}/revoke", "/v1/mandates/{*}/pause", "/v1/mandates/{*}/resume", "/v1/mandates/{*}/esign", "/v1/surface/challenges", "/oid4vp/response/*"] }   # ADR-039: OpenID4VP Response URI
         - operation: { methods: ["GET"], paths: ["/v1/mandates/*"] }
-    # OfferMate (ADR-042) and the bank app's facade (ADR-038) register and revoke their customers' open mandates for them:
+    # OfferMate (ADR-042) and the bank app's facade (ADR-038) register, pause, resume and revoke their customers' open mandates for them:
     # each request carries the customer's own TEE-signed surface event and device EAT, which vc-mandate-svc checks
     - from: [{ source: { principals: ["difme.local/ns/core-platform/sa/offermate-svc", "difme.local/ns/rails/sa/rails-worker"] } }]
-      to: [{ operation: { methods: ["POST"], paths: ["/v1/mandates/open", "/v1/mandates/{*}/revoke"] } }]
+      to: [{ operation: { methods: ["POST"], paths: ["/v1/mandates/open", "/v1/mandates/{*}/revoke", "/v1/mandates/{*}/pause", "/v1/mandates/{*}/resume"] } }]
     # The open-finance gateway (ADR-040) has a customer's confirmation checked and spent; it learns only that it was given
     # (aa-confidential-svc: the same for a consent to share account data)
     - from: [{ source: { principals: ["difme.local/ns/open-finance/sa/open-finance-gw", "difme.local/ns/open-finance/sa/aa-confidential-svc"] } }]

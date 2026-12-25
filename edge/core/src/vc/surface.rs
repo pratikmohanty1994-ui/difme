@@ -11,7 +11,7 @@ use serde_json::{Map, Value, json};
 pub const HUMAN: &str = "human";
 pub const TYP: &str = "surface-event+jwt";
 /// approve: one purchase under an open mandate with the passkey step-up (the closed mandate's digest), OfferMate.
-pub const ACTIONS: [&str; 4] = ["register", "revoke", "esign", "approve"];
+pub const ACTIONS: [&str; 6] = ["register", "revoke", "pause", "resume", "esign", "approve"];
 const THUMB: &str = "urn:ietf:params:oauth:jwk-thumbprint:sha-256:";
 
 #[derive(Clone, Debug, serde::Serialize)]

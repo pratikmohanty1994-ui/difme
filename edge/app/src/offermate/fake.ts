@@ -4,7 +4,7 @@
 // no proof it makes is signed, and the app it feeds says it is a demo.
 import {
   ApiError,
-  type Address, type Allowance, type AgentStep, type Ask, type Bid, type CardRef, type Catalog, type Coupon, type CustomTable, type Deal, type Evidence,
+  type Address, type Allowance, type AllowanceEvent, type AllowanceRecord, type AgentStep, type Ask, type Bid, type CardRef, type Catalog, type Coupon, type CustomTable, type Deal, type Evidence,
   type Bill, type Biller, type Cashback, type Mandate, type Notice, type Offer, type Order, type OrderState, type Partner, type Product, type Profile, type Referral, type Route, type Run,
   type Store, type SurfaceProof,
   type PartnerNotice, type PartnerPurchase,
@@ -12,7 +12,7 @@ import {
 import { bestOffer, discount, due, exchangeBounds, rupees, splitOf } from "./money";
 import { bestWay, landed, offersFor } from "./best";
 import { decide } from "./rules";
-import { outside, periodStart, problems as ruleProblems } from "./budgetRules";
+import { daysLeft, outside, periodStart, problems as ruleProblems, total } from "./budgetRules";
 import { DAY_MS, istDay, nextIstDay } from "./dates";
 import { parseLink } from "./links";
 import { kindOf, pageKey } from "./live";
@@ -230,6 +230,11 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     if (!o) throw new ApiError(404, "We couldn't find that order.");
     return o;
   };
+  /** What each allowance signed here went through; the last entry's allowance is `allowance`. */
+  const signed: { allowance: Allowance; signedAtMs: number; totalMaxMinor: number; events: AllowanceEvent[] }[] = [];
+  const event = (kind: AllowanceEvent["kind"]) => signed[signed.length - 1]?.events.push({ atMs: now(), kind });
+  const paused = () => allowance?.status === "PAUSED" && allowance.expiresAtMs > now();
+  const ended = () => new ApiError(paused() ? 409 : 403, paused() ? "Your budget is paused. Resume it to go on." : "Your budget has ended. Set a new one in Account.");
   const activeAllowance = () => (allowance && allowance.status === "ACTIVE" && allowance.expiresAtMs > now() ? allowance : null);
   const requireProof = (p: SurfaceProof | undefined, action: string, subject: string) => {
     if (!p || p.action !== action || p.subject !== subject || !p.eventJws || !p.deviceEat) throw new ApiError(403, "This needs your approval on your phone.");
@@ -319,7 +324,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
   /** The sample's stand-in for a price that falls: once, to where the shopper's price is reached (half off at most). */
   function settleWait(run: Run) {
     const w = waiting.get(run.id);
-    if (!w || run.state !== "WAITING" || now() - w.since < PRICE_FALLS_AFTER_MS) return;
+    if (!w || run.state !== "WAITING" || now() - w.since < PRICE_FALLS_AFTER_MS || paused()) return;
     const p = run.product!, offers = offersFor({ ...p, category: w.category }, catalog().offers, emi(), now());
     run.watch!.checkedAtMs = now();
     for (let pct = 95; pct >= 50; pct -= 5) {
@@ -360,6 +365,24 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     if (rt.kind !== "exchange" && rt.card?.ref !== b.cardRef) return "it uses another card";
     const p = run.product!, f = found.get(run.id);
     return outside(b.rules, { store: p.store, category: f?.category ?? "Other", name: p.name, rating: f?.rating, payMinor: rt.payAtMostMinor }, boughtInPeriod(allow), now());
+  }
+
+  function cardSaysYes(a: Allowance) {
+    if (a.budget?.cardStatus !== "WAITING") return;
+    a.budget = { ...a.budget, cardStatus: "ACTIVE", approvalUrl: null };
+    event("CARD_APPROVED");
+  }
+
+  function pauseTo(to: "PAUSED" | "ACTIVE", mandateId: string, proof: SurfaceProof): Allowance {
+    need();
+    if (!allowance || allowance.mandateId !== mandateId) throw new ApiError(404, "We couldn't find that budget.");
+    if (allowance.status === "REVOKED" || allowance.expiresAtMs <= now()) throw new ApiError(409, "This budget has ended. Set a new one.");
+    if (allowance.status === to) return copy(allowance);
+    requireProof(proof, to === "PAUSED" ? "pause" : "resume", mandateId);
+    allowance.status = to;
+    event(to === "PAUSED" ? "PAUSED" : "RESUMED");
+    notify(to === "PAUSED" ? "Your budget is paused. Your agents buy nothing until you resume it." : "Your budget is on again. Your agents can buy inside it.");
+    return copy(allowance);
   }
 
   function goAhead(run: Run, allow: Allowance) {
@@ -429,7 +452,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
 
   function place(run: Run, addressId: string, cardRef: string, inBudget: boolean): Order {
     const allow = activeAllowance();
-    if (!allow) throw new ApiError(403, "Your budget has ended. Set a new one in Account.");
+    if (!allow) throw ended();
     const addr = addresses.find((a) => a.id === addressId);
     const card = cards.find((c) => c.ref === cardRef);
     if (!addr || !card) throw new ApiError(409, "Your address or card changed. Please approve again.");
@@ -743,7 +766,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     },
     async approve(url) {
       need();
-      if (url === "sample:budget-card" && allowance?.budget) allowance.budget = { ...allowance.budget, cardStatus: "ACTIVE", approvalUrl: null };
+      if (url === "sample:budget-card" && allowance?.budget) cardSaysYes(allowance);
       else if (url === "sample:card-mandate") partner.mandates.filter((m) => m.status === "AWAITING_CARD").forEach((m) => { approved.add(`mandate-${m.mandateId}`); m.createdAtMs = now() - STEP_MS; m.nextAwardAtMs = now() + AWARD_MS; });
       else if (url.startsWith("sample:bill:")) {
         const b = findBill(url.slice(12));
@@ -860,7 +883,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       run.steps.push(step("Front door", `Found it on ${storeName(u.product.store)}`, `${u.product.name}, ${rupees(u.product.listMinor)}.`, undefined, !!allow));
       if (!allow) {
         run.state = "NEEDS_ALLOWANCE";
-        run.note = "Set a budget first: how much your agents may spend. You confirm it once, on your phone.";
+        run.note = paused() ? "Your budget is paused. Resume it, then ask again." : "Set a budget first: how much your agents may spend. You confirm it once, on your phone.";
         return copy(run);
       }
       if (maxPay !== undefined) run.watch = { maxPayMinor: maxPay, untilMs: Math.min(now() + 30 * DAY, allow.expiresAtMs), checkedAtMs: now() };
@@ -917,7 +940,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       if (rt.kind === "own-card" && rt.card!.ref !== cardRef) throw new ApiError(422, `This offer needs your ${rt.card!.bank} card.`);
       const split = rt.kind === "exchange" ? run.deal!.award!.split : splitOf(due(run.product!), rt.discountMinor, 0, 0);
       const allow = activeAllowance();
-      if (!allow) throw new ApiError(403, "Your budget has ended. Set a new one in Account.");
+      if (!allow) throw ended();
       if (split.bMinor > allow.perOrderMaxMinor || allow.spentMinor + split.bMinor > allow.monthlyMaxMinor) throw new ApiError(403, "This would go over your budget.");
       const d = digest(`${run.id}|${addressId}|${cardRef}|${split.bMinor}|${++seq}`);
       prepared.set(run.id, { addressId, cardRef, digest: d, expiresAtMs: now() + 10 * 60_000 });
@@ -931,7 +954,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       const prep = prepared.get(run.id);
       if (!prep || prep.expiresAtMs <= now()) throw new ApiError(409, "That approval has timed out. Please approve again.");
       const allow = activeAllowance();
-      if (!allow) throw new ApiError(403, "Your budget has ended. Set a new one in Account.");
+      if (!allow) throw ended();
       requireProof(proof, "approve", allow.mandateId);
       prepared.delete(run.id);
       return copy(place(run, prep.addressId, prep.cardRef, false));
@@ -940,12 +963,29 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     async allowance() {
       need();
       // the sample stands in for the shopper approving the budget on the card's page
-      if (!opts.interactive && allowance?.budget?.cardStatus === "WAITING") allowance.budget = { ...allowance.budget, cardStatus: "ACTIVE", approvalUrl: null };
-      return copy(activeAllowance() ?? (allowance?.status === "REVOKED" ? allowance : null));
+      if (!opts.interactive && allowance?.budget?.cardStatus === "WAITING") cardSaysYes(allowance);
+      return copy(allowance && allowance.expiresAtMs > now() ? allowance : null);
     },
+    async allowances() {
+      need();
+      advanceOrders();
+      return signed.map((s): AllowanceRecord => {
+        const a = s.allowance.mandateId === allowance?.mandateId ? allowance : s.allowance;
+        const over = a.status !== "REVOKED" && a.expiresAtMs <= now();
+        const under = orders.filter((o) => boughtUnder.get(o.id) === a.mandateId);
+        return copy({
+          allowance: over ? { ...a, status: "EXPIRED" } : a, signedAtMs: s.signedAtMs, totalMaxMinor: s.totalMaxMinor,
+          totalUsedMinor: under.filter((o) => o.state !== "FAILED" && o.state !== "RETURNED").reduce((n, o) => n + o.split.bMinor, 0),
+          events: over ? [...s.events, { atMs: a.expiresAtMs, kind: "EXPIRED" as const }] : s.events,
+          purchases: under.map((o) => ({ orderId: o.id, name: o.product.name, store: o.product.store, state: o.state, amountMinor: o.split.bMinor, atMs: o.createdAtMs })).sort((x, y) => y.atMs - x.atMs),
+        });
+      }).reverse();
+    },
+    async pauseAllowance(mandateId, proof) { return pauseTo("PAUSED", mandateId, proof); },
+    async resumeAllowance(mandateId, proof) { return pauseTo("ACTIVE", mandateId, proof); },
     async draftAllowance(a) {
       need();
-      if (activeAllowance()) throw new ApiError(409, "You already have a budget. Turn it off first to set a new one.");
+      if (activeAllowance() || paused()) throw new ApiError(409, "You already have a budget. End it first to set a new one.");
       const problems: string[] = [];
       if (!a.holder || typeof a.holder.iss !== "string" || !a.holder.jwk) problems.push("This phone's key is missing");
       if (!Number.isSafeInteger(a.perOrderMaxMinor) || a.perOrderMaxMinor < LIMITS.allowance.perOrderMin) problems.push("Per order: at least ₹500");
@@ -978,6 +1018,8 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       requireProof(proof, "register", mandateId);
       drafts.delete(mandateId);
       allowance = { mandateId, status: "ACTIVE", spentMinor: 0, ...d };
+      signed.push({ allowance, signedAtMs: now(), totalMaxMinor: total(d.monthlyMaxMinor, daysLeft(d.expiresAtMs, now())), events: [] });
+      event("SIGNED");
       notify(`Your agent may now spend up to ${rupees(d.perOrderMaxMinor)} an order.`);
       return copy(allowance);
     },
@@ -985,7 +1027,9 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       need();
       if (!allowance || allowance.mandateId !== mandateId) throw new ApiError(404, "We couldn't find that budget.");
       requireProof(proof, "revoke", mandateId);
+      if (allowance.status !== "REVOKED") event("REVOKED");
       allowance.status = "REVOKED";
+      signed[signed.length - 1]!.allowance = copy(allowance);
       return copy(allowance);
     },
 
@@ -1232,6 +1276,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     const kept = {
       v: 1, seq, auctionSeq, session, profile, allowance, partner, lists,
       sets: { approved: [...approved], inBudgetOrders: [...inBudgetOrders] }, auctionsAt: [...auctionsAt], waiting: [...waiting],
+      signed, boughtUnder: [...boughtUnder], found: [...found],
     };
     try {
       opts.storage!.setItem(STORAGE_KEY, JSON.stringify(kept));
@@ -1247,6 +1292,11 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       k.sets.inBudgetOrders.forEach((x: string) => inBudgetOrders.add(x));
       k.auctionsAt.forEach(([a, b]: [string, number]) => auctionsAt.set(a, b));
       k.waiting.forEach(([a, b]: [string, { category: string; since: number }]) => waiting.set(a, b));
+      signed.push(...(k.signed ?? []));
+      // a budget set by an older version of the demo gets its history from here on
+      if (allowance && !signed.length) signed.push({ allowance, signedAtMs: now(), totalMaxMinor: total(allowance.monthlyMaxMinor, daysLeft(allowance.expiresAtMs, now())), events: [{ atMs: now(), kind: "SIGNED" }] });
+      (k.boughtUnder ?? []).forEach(([a, b]: [string, string]) => boughtUnder.set(a, b));
+      (k.found ?? []).forEach(([a, b]: [string, { category: string; rating?: number }]) => found.set(a, b));
       // the app was closed while the shopper could still step in: nothing is bought until they say so
       for (const run of runs) delete run.goesAtMs;
     }

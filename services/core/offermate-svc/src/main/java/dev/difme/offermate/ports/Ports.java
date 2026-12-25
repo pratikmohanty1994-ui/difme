@@ -153,6 +153,9 @@ public final class Ports {
 
         JsonNode revoke(String mandateId, String eventJws, String deviceEat, String idempotencyKey);
 
+        /** Pauses the mandate or resumes it, on the human's own confirmation. */
+        JsonNode pause(String mandateId, boolean paused, String eventJws, String deviceEat, String idempotencyKey);
+
         /** The check of a closed mandate: allowed or the reasons (both are answers, neither throws). */
         JsonNode closed(String mandateId, String jws, String eventJws, String deviceEat, String idempotencyKey);
 

@@ -172,7 +172,7 @@ const STATUS: Record<Mandate["status"], [string, string]> = {
       </div>
 
       <section class="om-section">
-        <div class="om-section-head"><h2 class="om-h3">Your cards at work</h2><button class="om-btn small" type="button" @click="making = true"><Plus :size="16" />New</button></div>
+        <div class="om-section-head"><h2 class="om-h3">Your cards at work</h2><span class="om-row gap-8"><button class="om-btn ghost small" type="button" @click="app.openMandates()">Manage</button><button class="om-btn small" type="button" @click="making = true"><Plus :size="16" />New</button></span></div>
         <div class="om-stack">
           <div v-for="m in partner.mandates" :key="m.mandateId" class="om-card" :class="{ 'u-off': m.status === 'REVOKED' }">
             <div class="om-row between">

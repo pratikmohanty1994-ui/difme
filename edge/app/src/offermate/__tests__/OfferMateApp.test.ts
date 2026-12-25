@@ -300,6 +300,42 @@ describe("OfferMate", () => {
     expect(body().textContent).toContain("Budget ₹20,000");
   });
 
+  it("follows a mandate through its life, apart from the one for other shoppers", async () => {
+    let t = Date.now();
+    const api = sampleApi({ now: () => t, signedIn: { name: "Priya" } });
+    await start(api);
+    await setBudget("70,000", "2,00,000");
+    await say("Approve with passkey");
+    await click("Budget ₹70,000");
+    await flushPromises();
+    const own = () => body().querySelector("[data-test=own-mandate]")?.textContent ?? body().textContent!;
+    expect(own()).toMatch(/Active.*₹2,00,000/s);
+    t += 1000;
+    await click("Pause");
+    await say("Use fingerprint");
+    expect(own()).toContain("Paused");
+    expect(await api.ask({ text: "Smartwatch with GPS" })).toMatchObject({ state: "NEEDS_ALLOWANCE", note: expect.stringContaining("paused") });
+    t += 1000;
+    await click("Resume");
+    await say("Use fingerprint");
+    expect(own()).toContain("Active");
+    await click("Details");
+    expect([...sheet().querySelectorAll("[aria-label=History] li b")].map((x) => x.textContent)).toEqual(["Signed", "Approved with your card", "Paused", "Resumed"]);
+    expect(sheet().textContent).toContain("Card network details");
+    sheet().querySelector<HTMLButtonElement>("[aria-label=Close]")!.click();
+    await flushPromises();
+    await click("For other shoppers");
+    expect(body().textContent).toContain("You aren't buying for others");
+    await click("For myself");
+    await click("End", body().querySelector(".om-acts")!);
+    expect((await api.allowance())!.status).toBe("ACTIVE");      // asked first, then confirmed on the phone
+    await click("End it now", sheet());
+    await say("Use fingerprint");
+    expect(body().textContent).toContain("No mandate for your own shopping");
+    expect(body().querySelector("[aria-label='Earlier mandates']")!.textContent).toContain("Ended");
+    expect((await api.allowances())[0]!.events.map((e) => e.kind)).toEqual(["SIGNED", "CARD_APPROVED", "PAUSED", "RESUMED", "REVOKED"]);
+  });
+
   it("can't approve or sign in a browser without the app", async () => {
     await start(sampleApi({ signedIn: { name: "Priya" } }), noDevice());
     await click("Set your budget");

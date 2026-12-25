@@ -246,6 +246,24 @@ public class OfferMateResource {
         return write(who, "allowance-revoke:" + id, raw, 200, () -> allowances.revoke(who.sub(), id, Api.body(raw, ProofIn.class).proof()));
     }
 
+    @POST
+    @Path("/allowance/{id}/pause")
+    public Response pauseAllowance(@BeanParam Api.Who who, @PathParam("id") String id, String raw) {
+        return write(who, "allowance-pause:" + id, raw, 200, () -> allowances.pause(who.sub(), id, true, Api.body(raw, ProofIn.class).proof()));
+    }
+
+    @POST
+    @Path("/allowance/{id}/resume")
+    public Response resumeAllowance(@BeanParam Api.Who who, @PathParam("id") String id, String raw) {
+        return write(who, "allowance-resume:" + id, raw, 200, () -> allowances.pause(who.sub(), id, false, Api.body(raw, ProofIn.class).proof()));
+    }
+
+    @GET
+    @Path("/allowances")
+    public Response allowances(@BeanParam Api.Who who) {
+        return Api.read(() -> Map.of("allowances", allowances.records(who.sub())));
+    }
+
     // ---- orders --------------------------------------------------------------------------------------------------
 
     @GET

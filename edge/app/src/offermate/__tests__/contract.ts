@@ -55,7 +55,7 @@ export function checked(api: OfferMateApi): OfferMateApi {
         if (asked) throw new Error(`${op.operationId} took what the service refuses: ${asked}`);
         const ok = Object.entries(op.responses).find(([s]) => s.startsWith("2"))![1].content?.["application/json"]?.schema;
         const plain = answer === undefined ? undefined : JSON.parse(JSON.stringify(answer));
-        const got = ok ? problems(ok, name === "allowance" ? { allowance: plain } : plain) : plain === undefined ? "" : "an answer where the contract has none";
+        const got = ok ? problems(ok, name === "allowance" || name === "allowances" ? { [name]: plain } : plain) : plain === undefined ? "" : "an answer where the contract has none";
         if (got) throw new Error(`${op.operationId} answered what the service never does: ${got}`);
         return answer;
       };

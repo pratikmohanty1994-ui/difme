@@ -96,7 +96,7 @@ const service = (s, i) => `<article class="service" id="service-${i}"${i ? " hid
 
 const questions = (list) => list.map((x) => `<details><summary>${t(x.q)}</summary><p>${t(x.a)}</p></details>`).join("\n");
 
-const LIMITS = [["Per order", "₹15,000"], ["Per month", "₹75,000"], ["Buys only if it saves", "₹100"], ["Pays with", "Your card •• 4417"], ["Sends to", "Home, Kolkata"], ["Valid for", "90 days"]];
+const LIMITS = [["Per order", "₹15,000"], ["Per month", "₹75,000"], ["Buys only if it saves", "₹100"], ["Only from", "Amazon, Flipkart, Croma"], ["Rated at least", "4 out of 5"], ["Pays with", "Your card •• 4417"], ["Sends to", "Home, Kolkata"], ["Valid for", "90 days"]];
 const mandate = `<figure class="mandate" aria-label="An example budget">
 <figcaption>Your budget for ${agent}</figcaption>
 <dl>${LIMITS.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>
@@ -152,11 +152,11 @@ ${mandate}</div></section>
 <li id="limits"><h2>You approve a budget</h2><p>Say it in your own words, such as "up to 15,000 an order, 75,000 a month, for 3 months". The app shows each limit it understood, and says so when something is unclear. You can change any of them. Then your phone signs it with a key that never leaves the phone, and your card approves it with your passkey. It names the limits, the card and one delivery address.</p></li>
 <li><h2>You ask</h2><p>In words, with a link from a shop, or from the catalogue. ${agent} finds the product and every card offer on it.</p></li>
 <li><h2>The cheaper way wins</h2><p>If your own card has the offer, ${agent} pays with that. If not, partners who hold the right card bid for 50 milliseconds. Price, record and speed decide.</p></li>
-<li><h2>The budget is checked</h2><p>A separate service compares this purchase with what you signed: amount, total, end date, address. Outside it, the purchase stops and comes to you.</p></li>
+<li><h2>The budget is checked</h2><p>A separate service compares this purchase with what you signed: amount, total, store, product, how often, dates, address. Outside it, the purchase stops and comes to you.</p></li>
 <li><h2>It is bought</h2><p>${agent} pays through the shop's agent connection where there is one, or at shops the company has set up, in a browser of its own. With a buying partner, your card is held. The partner's agent buys with the partner's own card, and only that partner gets your address. If their card is declined, the next partner takes over.</p></li>
 <li><h2>It arrives, then people are paid</h2><p>The proof of delivery is checked. After a 7-day dispute window, escrow pays the partner. If you return the item in time, the money comes back to you.</p></li>
 </ol>
-<h2>What stays with you</h2><ul class="plain"><li>If a shop asks you to sign in or for a one-time code, ${agent} stops before the order and tells you. It never reads the code.</li><li>Agents never sign legal documents or pass identity checks for you.</li><li>You can turn the budget off at any time.</li><li>Every order keeps a record that shows if anyone changed it.</li></ul>
+<h2>What stays with you</h2><ul class="plain"><li>If a shop asks you to sign in or for a one-time code, ${agent} stops before the order and tells you. It never reads the code.</li><li>Agents never sign legal documents or pass identity checks for you.</li><li>You can pause a budget or end it at any time.</li><li>Every order keeps a record that shows if anyone changed it.</li></ul>
 <p class="actions">${tryIt()}</p></section>`],
 
   "partners.html": [`Buying partners | ${brand.company}`, "Set your limits once. Your agent buys for shoppers with your card, and you earn on completed orders.", `

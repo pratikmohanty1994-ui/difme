@@ -262,6 +262,31 @@ class MandatesTest extends MandateFixture {
         assertTrue(mandates.check(id, sign(third, agent), null, yes[0], yes[1]).allowed());
     }
 
+    /** Only the human's phone pauses and resumes; while paused not even an approved purchase goes through. */
+    @Test
+    void aPausedMandateAllowsNothingUntilTheHumanResumesIt() {
+        ObjectNode o = open(Mandates.uuid7(), 50_000, 100_000, false);
+        String id = o.path("mandate_id").asText();
+        register(o);
+        String[] byAgent = surface(agent, "pause", id, null), p = surface(human, "pause", id, null);
+        assertEquals(403, assertThrows(Mandates.Problem.class, () -> mandates.pause(id, true, byAgent[0], byAgent[1])).status);
+        assertEquals("paused", mandates.pause(id, true, p[0], p[1]).state());
+        assertEquals(StatusList.SUSPENDED, mandates.statusList(1).get(mandates.get(id).status_idx()));
+        ObjectNode buy = closed(o, 1_000, "nonce-000000000001");
+        String[] yes = surface(human, "approve", id, B64.enc(Mandates.jcsHash(buy)));
+        assertEquals(List.of("paused"), mandates.check(id, sign(buy, agent), null, yes[0], yes[1]).reasons());
+        assertEquals(0, mandates.get(id).spent_minor());
+        assertEquals(403, assertThrows(Mandates.Problem.class, () -> mandates.pause(id, false, p[0], p[1])).status, "a pause is no resumption");
+        String[] r = surface(human, "resume", id, null);
+        assertEquals("registered", mandates.pause(id, false, r[0], r[1]).state());
+        assertTrue(mandates.check(id, sign(buy, agent), null).allowed());
+        String[] again = surface(human, "pause", id, null), end = surface(human, "revoke", id, null), late = surface(human, "resume", id, null);
+        mandates.pause(id, true, again[0], again[1]);
+        assertEquals("revoked", mandates.revoke(id, end[0], end[1]).state());
+        assertEquals(StatusList.INVALID, mandates.statusList(1).get(mandates.get(id).status_idx()));
+        assertEquals(409, assertThrows(Mandates.Problem.class, () -> mandates.pause(id, false, late[0], late[1])).status);
+    }
+
     @Test
     void periodsBeginOnTheDayTheMondayAndTheFirstInIndia() {
         long t = java.time.Instant.parse("2027-01-31T20:00:00Z").getEpochSecond();         // Monday 1 February, 01:30 in India

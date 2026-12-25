@@ -31,6 +31,7 @@ public class Worker {
     @Inject Context x;
     @Inject Orders orders;
     @Inject Runs runs;
+    @Inject dev.difme.offermate.agent.Allowances allowances;
     @Inject Bills bills;
     @Inject Cashbacks cashbacks;
     @Inject Ports.OfferFeed feed;
@@ -69,6 +70,11 @@ public class Worker {
                 LOG.errorf(e, "cashback %s: carried on at a later pass", id);
             }
         }
+    }
+
+    @Scheduled(every = "1h", concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
+    void remind() {
+        allowances.remind();
     }
 
     /** The banks' live offers; when the feed can't be read, those known stay until they end or are too old. */

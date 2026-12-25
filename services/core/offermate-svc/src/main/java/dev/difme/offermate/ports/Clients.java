@@ -184,6 +184,9 @@ public final class Clients {
             @Override public JsonNode revoke(String id, String ev, String eat, String key) {
                 return s.call("POST", "/v1/mandates/" + id + "/revoke", Jose.JSON.createObjectNode().put("event_jws", ev).put("device_eat", eat), key, FAST, 200);
             }
+            @Override public JsonNode pause(String id, boolean paused, String ev, String eat, String key) {
+                return s.call("POST", "/v1/mandates/" + id + (paused ? "/pause" : "/resume"), Jose.JSON.createObjectNode().put("event_jws", ev).put("device_eat", eat), key, FAST, 200);
+            }
             @Override public JsonNode closed(String id, String jws, String ev, String eat, String key) {
                 ObjectNode b = Jose.JSON.createObjectNode().put("jws", jws);
                 if (ev != null) b.putObject("surface_event").put("event_jws", ev).put("device_eat", eat);

@@ -28,6 +28,7 @@ import AccountView from "./views/AccountView.vue";
 import BillsView from "./views/BillsView.vue";
 import OrderDetail from "./views/OrderDetail.vue";
 import AllowanceSheet from "./views/AllowanceSheet.vue";
+import MandatesView from "./views/MandatesView.vue";
 import PromptSheet from "./ui/PromptSheet.vue";
 import Sheet from "./ui/Sheet.vue";
 
@@ -41,13 +42,19 @@ const allowance = ref<Allowance | null | undefined>(undefined);
 const tab = ref<Tab>("agent");
 const incoming = shallowRef<Ask | null>(null);
 /** Pages opened on top of a tab, in order; Back returns through them. */
-const pages = ref<{ kind: "order" | "product" | "store" | "bills"; id: string }[]>([]);
+const pages = ref<{ kind: "order" | "product" | "store" | "bills" | "mandates"; id: string }[]>([]);
 const page = computed(() => pages.value[pages.value.length - 1]);
 const runId = ref<string | null>(null);
 const prompting = shallowRef<{ prompt: Prompt; done(picked: string | null): void } | null>(null);
 const notices = ref<Notice[] | null>(null);
 const showNotices = ref(false);
 const showAllowance = ref(false);
+let allowanceDone: (() => void) | undefined;
+function closeAllowance() {
+  showAllowance.value = false;
+  allowanceDone?.();
+  allowanceDone = undefined;
+}
 const toastText = ref("");
 const unread = computed(() => (notices.value ?? []).filter((n) => !n.read).length);
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
@@ -56,7 +63,7 @@ let poll: ReturnType<typeof setInterval> | undefined;
 const prompt: AppContext["prompt"] = (p) => new Promise((done) => {
   prompting.value = { prompt: p, done(picked) { prompting.value = null; done(picked); } };
 });
-const open = (kind: "order" | "product" | "store" | "bills", id: string) => { pages.value = [...pages.value, { kind, id }]; };
+const open = (kind: "order" | "product" | "store" | "bills" | "mandates", id: string) => { pages.value = [...pages.value, { kind, id }]; };
 const back = () => { pages.value = pages.value.slice(0, -1); };
 // Android's Back: the page on top, then the first tab, then out of the app
 useLayer(() => (pages.value.length ? back() : ctx.go("agent")), () => phase.value === "app" && (pages.value.length > 0 || tab.value !== "agent"));
@@ -85,7 +92,12 @@ const ctx: AppContext = {
   openProduct(id) { open("product", id); },
   openStore(id) { open("store", id); },
   openBills() { open("bills", ""); },
-  openAllowance() { showAllowance.value = true; },
+  openAllowance(edit, done) {
+    if (!edit && allowance.value && ["ACTIVE", "PAUSED"].includes(allowance.value.status)) return ctx.openMandates();
+    allowanceDone = done;
+    showAllowance.value = true;
+  },
+  openMandates() { if (page.value?.kind !== "mandates") open("mandates", ""); },
   openOrder(id) { open("order", id); },
   openNotices() { showNotices.value = true; },
   toast(text) {
@@ -239,6 +251,7 @@ const TABS: { id: Tab; label: string; icon: unknown }[] = [
       <OrderDetail v-if="page?.kind === 'order'" :id="page.id" :key="page.id" @back="back" />
       <ProductView v-else-if="page?.kind === 'product'" :id="page.id" :key="page.id" @back="back" />
       <BillsView v-else-if="page?.kind === 'bills'" @back="back" />
+      <MandatesView v-else-if="page?.kind === 'mandates'" @back="back" />
       <StoreView v-else-if="page?.kind === 'store'" :id="page.id" :key="page.id" @back="back" />
       <template v-else>
         <AgentView v-if="tab === 'agent'" :incoming="incoming" :shared="shared" @taken="incoming = null; shared = ''" />
@@ -255,7 +268,7 @@ const TABS: { id: Tab; label: string; icon: unknown }[] = [
         </button>
       </nav>
 
-      <AllowanceSheet v-if="showAllowance" @close="showAllowance = false" />
+      <AllowanceSheet v-if="showAllowance" @close="closeAllowance" />
       <Sheet v-if="showNotices" label="Notifications" @close="showNotices = false">
         <h2 class="om-h2 mb-8">Notifications</h2>
         <div v-if="notices?.length" class="om-list">

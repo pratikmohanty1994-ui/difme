@@ -17,7 +17,9 @@ export type Ask = (p: Prompt) => Promise<string | null>;
 const CONFIRM: Record<SurfaceAction, Prompt> = {
   register: { title: "Confirm your budget", detail: "Your fingerprint signs these limits. Your agents can't change them.", yes: "Use fingerprint" },
   approve: { title: "Confirm this purchase", detail: "Your fingerprint approves this one order and nothing else.", yes: "Use fingerprint" },
-  revoke: { title: "Turn off your budget?", detail: "Your agents can't buy anything after this.", yes: "Use fingerprint" },
+  revoke: { title: "End your budget?", detail: "Your agents can't buy anything after this.", yes: "Use fingerprint" },
+  pause: { title: "Pause your budget?", detail: "Your agents buy nothing until you resume it.", yes: "Use fingerprint" },
+  resume: { title: "Resume your budget?", detail: "Your agents can buy again, inside the same limits.", yes: "Use fingerprint" },
 };
 const CANCELLED = "You closed it, so nothing was done.";
 

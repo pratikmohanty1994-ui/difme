@@ -76,7 +76,22 @@ public final class Allowances {
 
     /** The allowance purchases may be made under now, if any. */
     public Optional<AllowanceRow> active(String sub) {
-        return x.store().latestAllowance(sub).filter(a -> "ACTIVE".equals(a.state()) && a.expiresAt() > x.now());
+        return inForce(sub).filter(a -> "ACTIVE".equals(a.state()));
+    }
+
+    /** The allowance the shopper has now, also while they paused it. */
+    private Optional<AllowanceRow> inForce(String sub) {
+        return x.store().latestAllowance(sub).filter(a -> !"REVOKED".equals(a.state()) && a.expiresAt() > x.now());
+    }
+
+    public boolean paused(String sub) {
+        return inForce(sub).filter(a -> "PAUSED".equals(a.state())).isPresent();
+    }
+
+    /** The allowance {@code mandateId} a purchase was prepared under, still in force; else why it can't go on. */
+    AllowanceRow need(String sub, String mandateId) {
+        return active(sub).filter(a -> a.mandateId().equals(mandateId)).orElseThrow(() -> new Problem(409, paused(sub)
+                ? "Your budget is paused. Resume it to go on." : "Your allowance changed. Please ask your agent again."));
     }
 
     /** What the allowance has reserved this calendar month (India time): its monthly limit is OfferMate's to keep. */
@@ -116,7 +131,10 @@ public final class Allowances {
             now = new BudgetDoc(b.addressId(), b.cardRef(), b.minSaveMinor(), b.cardMandateId(), "ENDED", null, b.rules());
         }
         if (now.equals(b)) return Optional.of(b);
-        if (x.store().moveBudget(a.mandateId(), doc, x.json(now))) return Optional.of(now);
+        if (x.store().moveBudget(a.mandateId(), doc, x.json(now))) {
+            if (!now.cardStatus().equals(b.cardStatus())) x.store().allowanceEvent(a.mandateId(), now.ready() ? "CARD_APPROVED" : "CARD_ENDED", x.now());
+            return Optional.of(now);
+        }
         // another request moved it first; a card mandate this one opened is never approved, so it is withdrawn
         if (b.cardMandateId() == null && now.cardMandateId() != null) cancelCard(now.cardMandateId());
         return x.store().budget(a.mandateId()).map(d -> x.read(d, BudgetDoc.class));
@@ -173,7 +191,7 @@ public final class Allowances {
     }
 
     public AllowanceDraft draft(String sub, AllowanceIn in) {
-        if (active(sub).isPresent()) throw new Problem(409, "You already have an allowance. Revoke it first to set a new one.");
+        if (inForce(sub).isPresent()) throw new Problem(409, "You already have an allowance. Revoke it first to set a new one.");
         if (in == null) throw new Problem(422, "Please set the limits.");
         if (in.perOrderMaxMinor() < MIN_PER_ORDER_MINOR || in.perOrderMaxMinor() > MAX_MONTHLY_MINOR)
             throw new Problem(422, "The most per order is between " + Pricing.rupees(MIN_PER_ORDER_MINOR) + " and " + Pricing.rupees(MAX_MONTHLY_MINOR) + ".");
@@ -237,7 +255,7 @@ public final class Allowances {
         if ("ACTIVE".equals(a.state())) return view(sub, a);
         if (!"DRAFT".equals(a.state())) throw Problem.movedOn();
         if (a.createdAt() + DRAFT_TTL_MS < x.now()) throw new Problem(409, "That set-up has expired. Please start again.");
-        if (active(sub).isPresent()) throw new Problem(409, "You already have an allowance. Revoke it first to set a new one.");
+        if (inForce(sub).isPresent()) throw new Problem(409, "You already have an allowance. Revoke it first to set a new one.");
         Proofs.require(proof, "register", mandateId);
         JsonNode signed;
         try {
@@ -252,9 +270,55 @@ public final class Allowances {
         } catch (Ports.Refused e) {
             if (e.status != 409) throw Proofs.refusal(e, "DIFME's mandate service didn't accept the allowance");
         }
-        if (!x.store().moveAllowance(sub, mandateId, "DRAFT", "ACTIVE")) throw Problem.movedOn();
+        if (!x.store().moveAllowance(sub, mandateId, "DRAFT", "ACTIVE", "SIGNED", x.now())) throw Problem.movedOn();
         x.notify(sub, "Your agent's allowance is set: up to " + Pricing.rupees(a.perOrder()) + " an order, " + Pricing.rupees(a.monthly()) + " a month.");
         return view(sub, x.store().allowance(sub, mandateId).orElseThrow());
+    }
+
+    /**
+     * Pauses the allowance or resumes it, confirmed on the phone and enforced by vc-mandate-svc: while it is paused nothing is
+     * bought under it, not even with the shopper's approval. What the agent waits for goes on waiting; orders already placed go on.
+     */
+    public Allowance pause(String sub, String mandateId, boolean pause, Proof proof) {
+        String to = pause ? "PAUSED" : "ACTIVE";
+        AllowanceRow a = x.store().allowance(sub, mandateId).filter(r -> !"DRAFT".equals(r.state())).orElseThrow(() -> Problem.notFound("allowance"));
+        if ("REVOKED".equals(a.state()) || a.expiresAt() <= x.now()) throw new Problem(409, "This budget has ended. Set a new one.");
+        if (to.equals(a.state())) return view(sub, a);
+        Proofs.require(proof, pause ? "pause" : "resume", mandateId);
+        try {
+            x.mandates().pause(mandateId, pause, proof.eventJws(), proof.deviceEat(), "om-pause-" + Jose.digest(Jose.JSON.getNodeFactory().textNode(proof.eventJws())));
+        } catch (Ports.Refused e) {
+            throw Proofs.refusal(e, "DIFME's mandate service didn't accept the " + (pause ? "pause" : "resumption"));
+        }
+        if (!x.store().moveAllowance(sub, mandateId, a.state(), to, pause ? "PAUSED" : "RESUMED", x.now())) throw Problem.movedOn();
+        x.notify(sub, pause ? "Your budget is paused. Your agent buys nothing until you resume it." : "Your budget is on again. Your agent can buy inside it.");
+        return view(sub, x.store().allowance(sub, mandateId).orElseThrow());
+    }
+
+    /** Every allowance the shopper signed, newest first, with what happened to it and what was bought under it. */
+    public java.util.List<Model.AllowanceRecord> records(String sub) {
+        return x.store().allowances(sub, 20).stream().map(a -> {
+            Allowance v = view(sub, a);
+            boolean over = a.expiresAt() <= x.now() && !"REVOKED".equals(a.state());
+            java.util.List<Model.AllowanceEvent> events = new java.util.ArrayList<>(x.store().allowanceEvents(a.mandateId()).stream()
+                    .map(e -> new Model.AllowanceEvent(e.atMs(), e.kind())).toList());
+            if (over) events.add(new Model.AllowanceEvent(a.expiresAt(), "EXPIRED"));
+            java.util.List<Model.Bought> bought = x.store().ordersUnder(sub, a.mandateId(), a.createdAt(), 50).stream().map(o -> {
+                Model.Order d = x.read(o.doc(), Model.Order.class);
+                return new Model.Bought(o.id(), d.product.name(), d.product.store(), o.state(), dev.difme.offermate.store.Work.read(o.work()).amountMinor(), o.createdAt());
+            }).toList();
+            return new Model.AllowanceRecord(over ? new Allowance(v.mandateId(), "EXPIRED", v.perOrderMaxMinor(), v.monthlyMaxMinor(), v.spentMinor(), v.expiresAtMs(), v.budget()) : v,
+                    a.createdAt(), cap(a), x.store().reservedSince(sub, a.mandateId(), a.createdAt()), events, bought);
+        }).toList();
+    }
+
+    /** Tells each shopper whose allowance ends within three days, once. */
+    public void remind() {
+        for (var e : x.store().endingAllowances(x.now(), x.now() + 3 * 86_400_000L, 100)) {
+            x.store().allowanceEvent(e.mandateId(), "REMINDED", x.now());
+            x.notify(e.customer(), "Your budget ends on " + Instant.ofEpochMilli(e.expiresAt()).atZone(INDIA).format(java.time.format.DateTimeFormatter.ofPattern("d MMMM", java.util.Locale.ENGLISH))
+                    + ". Renew it to let your agent go on buying for you.");
+        }
     }
 
     public Allowance revoke(String sub, String mandateId, Proof proof) {
@@ -266,7 +330,10 @@ public final class Allowances {
         } catch (Ports.Refused e) {
             if (e.status != 409) throw Proofs.refusal(e, "DIFME's mandate service didn't accept the revocation");
         }
-        x.store().moveAllowance(sub, mandateId, "ACTIVE", "REVOKED");
+        if (!x.store().moveAllowance(sub, mandateId, a.state(), "REVOKED", "REVOKED", x.now())) {
+            // paused or resumed by another request since it was read: ended all the same
+            for (String from : new String[] {"ACTIVE", "PAUSED"}) if (x.store().moveAllowance(sub, mandateId, from, "REVOKED", "REVOKED", x.now())) break;
+        }
         x.store().budget(mandateId).map(d -> x.read(d, BudgetDoc.class).cardMandateId()).ifPresent(this::cancelCard);
         x.notify(sub, "Your agent's allowance is revoked. It can't prepare purchases until you set a new one.");
         return view(sub, x.store().allowance(sub, mandateId).orElseThrow());

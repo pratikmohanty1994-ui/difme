@@ -13,7 +13,7 @@ import { storeName } from "../stores";
 import PriceLines from "../ui/PriceLines.vue";
 import ProductArt from "../ui/ProductArt.vue";
 
-const props = defineProps<{ run: Run; busy: boolean; cards: CardRef[] }>();
+const props = defineProps<{ run: Run; busy: boolean; cards: CardRef[]; paused?: boolean }>();
 const emit = defineEmits<{
   choose: [routeId: string]; stop: []; approve: []; retry: []; allowance: []; track: [orderId: string];
   "add-card": [bank: string]; compare: [sort: "price" | "rating"]; watch: [bestMinor: number];
@@ -185,7 +185,7 @@ const said = computed(() => {
     <section v-else-if="run.state === 'NEEDS_ALLOWANCE'" class="om-card">
       <div class="om-row u-top"><ShieldCheck :size="20" class="u-brand" /><span>{{ run.note }}</span></div>
       <div class="om-grid2 mt-14">
-        <button class="om-btn small" type="button" @click="emit('allowance')">Set your budget</button>
+        <button class="om-btn small" type="button" @click="emit('allowance')">{{ paused ? "Resume your budget" : "Set your budget" }}</button>
         <button class="om-btn small alt" type="button" :disabled="busy" @click="emit('retry')">Continue</button>
       </div>
     </section>

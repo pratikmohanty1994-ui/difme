@@ -5,8 +5,8 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { ApiError, type Holder, type SurfaceProof } from "./model";
 
-/** What the trusted surface confirms: an allowance (open mandate), its revocation, or one purchase. */
-export type SurfaceAction = "register" | "revoke" | "approve";
+/** What the trusted surface confirms: an allowance (open mandate), its pause, resumption or revocation, or one purchase. */
+export type SurfaceAction = "register" | "revoke" | "pause" | "resume" | "approve";
 
 export interface Device {
   /** "tee": signed in the app; "simulated": the browser sample; "none": a browser with no device (web build). */

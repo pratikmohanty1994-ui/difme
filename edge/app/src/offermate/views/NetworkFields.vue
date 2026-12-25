@@ -8,7 +8,7 @@ import type { BudgetRules } from "../model";
 import { rupees } from "../money";
 import { day, often, stars, total } from "../budgetRules";
 
-const props = defineProps<{ perOrderMinor: number | null; perMonthMinor: number | null; days: number; endsAtMs: number; rules: BudgetRules; minSaveMinor?: number | null;
+const props = defineProps<{ perOrderMinor: number | null; perMonthMinor: number | null; days: number; endsAtMs: number; rules: BudgetRules; minSaveMinor?: number | null; totalMinor?: number;
   storeName: (id: string) => string; sample?: boolean }>();
 interface Row { name: string; value: string; visa?: string; mc?: string; by: string }
 const money = (m: number | null | undefined) => (m === null || m === undefined ? "Not set" : rupees(m));
@@ -23,7 +23,7 @@ const rows = computed<Row[]>(() => {
     { name: "Items in one order", value: "1", visa: "quantity", mc: "checkout.line_items: quantity", by: OURS },
     { name: "One order, at most", value: money(props.perOrderMinor), mc: "payment.amount_range: max", by: PSP },
     { name: "One order, at least", value: r.minOrderMinor ? money(r.minOrderMinor) : "No minimum", mc: "payment.amount_range: min", by: OURS },
-    { name: "All orders until it ends, at most", value: props.perMonthMinor === null ? "Not set" : money(total(props.perMonthMinor, props.days)), visa: "declineThreshold: amount", mc: "payment.budget: max", by: NETWORK },
+    { name: "All orders until it ends, at most", value: money(props.totalMinor ?? (props.perMonthMinor === null ? null : total(props.perMonthMinor, props.days))), visa: "declineThreshold: amount", mc: "payment.budget: max", by: NETWORK },
     { name: "Currency", value: "Indian rupees", visa: "declineThreshold: currencyCode", mc: "currency", by: NETWORK },
     { name: "How often, at most", value: r.often ? often(r.often) : "No limit", mc: "payment.agent_recurrence: frequency, max_occurrences", by: PSP },
     { name: "Starts", value: r.startsAtMs ? day(r.startsAtMs) : "Right away", mc: "payment.agent_recurrence: start_date", by: OURS },
@@ -33,7 +33,7 @@ const rows = computed<Row[]>(() => {
     { name: "Rated at least", value: r.minRatingTenths ? stars(r.minRatingTenths) : "Any rating", by: OURS },
     { name: "Delivery address", value: "Only the one you chose", by: OURS },
     { name: "Subscriptions", value: "Not allowed", visa: "recurringFrequency (not sent)", mc: "payment.recurrence (not used)", by: "Your agent can't start one" },
-    { name: "Store type code", value: "Not used: your stores are named instead", visa: "merchantCategoryCode (not sent)", by: "Nobody" },
+    { name: "Store type code", value: "Not used: your stores are named instead", visa: "merchantCategoryCode (not sent)", by: "Not needed" },
   ];
 });
 </script>

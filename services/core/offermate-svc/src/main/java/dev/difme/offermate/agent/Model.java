@@ -170,6 +170,14 @@ public final class Model {
     /** A confirmation the device signed in its TEE (ADR-034 §5). */
     public record Proof(String action, String subject, String eventJws, String deviceEat, Boolean simulated) {}
 
+    /** One allowance from its signing to its end: what it allowed in all, what was bought under it and what happened to it. */
+    public record AllowanceRecord(Allowance allowance, long signedAtMs, long totalMaxMinor, long totalUsedMinor, List<AllowanceEvent> events, List<Bought> purchases) {}
+
+    /** SIGNED, CARD_APPROVED, CARD_ENDED, PAUSED, RESUMED, REMINDED (it ends soon), REVOKED, EXPIRED. */
+    public record AllowanceEvent(long atMs, String kind) {}
+
+    public record Bought(String orderId, String name, String store, String state, long amountMinor, long atMs) {}
+
     public record Allowance(String mandateId, String status, long perOrderMaxMinor, long monthlyMaxMinor, long spentMinor, long expiresAtMs,
                             Budget budget) {}
 

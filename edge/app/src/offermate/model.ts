@@ -226,7 +226,7 @@ export interface Run {
 
 /** A confirmation the device signed (ADR-034 §5): the key is in the device's TEE; agents cannot make one. */
 export interface SurfaceProof {
-  action: "approve" | "register" | "revoke";
+  action: "approve" | "register" | "revoke" | "pause" | "resume";
   subject: string;
   eventJws: string;
   deviceEat: string;
@@ -237,13 +237,37 @@ export interface SurfaceProof {
 /** The shopper's open mandate for their agent (vc-mandate-svc): every purchase is checked against it first. */
 export interface Allowance {
   mandateId: string;
-  status: "ACTIVE" | "REVOKED";
+  status: "ACTIVE" | "PAUSED" | "REVOKED" | "EXPIRED";
   perOrderMaxMinor: number;
   monthlyMaxMinor: number;
   spentMinor: number;
   expiresAtMs: number;
   /** What the agent buys on its own; without one, the shopper approves every purchase. */
   budget?: Budget | null;
+}
+
+/** One allowance from its signing to its end: what it allowed in all, what was bought under it and what happened to it. */
+export interface AllowanceRecord {
+  allowance: Allowance;
+  signedAtMs: number;
+  totalMaxMinor: number;
+  totalUsedMinor: number;
+  /** Oldest first. */
+  events: AllowanceEvent[];
+  /** Newest first. */
+  purchases: Bought[];
+}
+export interface AllowanceEvent {
+  atMs: number;
+  kind: "SIGNED" | "CARD_APPROVED" | "CARD_ENDED" | "PAUSED" | "RESUMED" | "REMINDED" | "REVOKED" | "EXPIRED";
+}
+export interface Bought {
+  orderId: string;
+  name: string;
+  store: StoreId;
+  state: string;
+  amountMinor: number;
+  atMs: number;
 }
 
 /** Approved once, on the phone and with the card's passkey: inside it the agent buys without asking again. */

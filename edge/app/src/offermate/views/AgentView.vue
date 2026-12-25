@@ -49,6 +49,7 @@ const LIVE = new Set<Run["state"]>(["THINKING", "CHOOSE", "AUCTION", "APPROVE", 
 const live = computed(() => (runs.value ?? []).filter((r) => LIVE.has(r.state)).slice(0, 3));
 const earlier = computed(() => (runs.value ?? []).filter((r) => !LIVE.has(r.state)).slice(0, 4));
 const allowance = computed(() => (app.allowance.value?.status === "ACTIVE" ? app.allowance.value : null));
+const paused = computed(() => app.allowance.value?.status === "PAUSED");
 const first = computed(() => app.profile.value?.name.split(" ")[0] ?? "");
 const tracked = computed(() => (app.catalog.value ? compare({ ...app.catalog.value, products: app.catalog.value.products.filter((p) => p.url) }, cards.value.map((c) => c.bank)).map((g) => g.best).slice(0, 8) : []));
 const deals = computed(() => (app.catalog.value ? compare({ ...app.catalog.value, products: app.catalog.value.products.filter((p) => !p.url) }, cards.value.map((c) => c.bank)).map((g) => g.best).filter((b) => b.saveMinor > 0)
@@ -135,7 +136,7 @@ function shortcut(t: string): boolean {
   const store = open && stores.value.find((s) => s.name.toLowerCase().replace(/\s+/g, "") === open);
   if (store) app.openStore(store.id);
   else if (/^(my |show |track )*(orders?|deliver(y|ies))$/i.test(t)) app.go("orders");
-  else if (/^(my |set |change |show )*budget$/i.test(t)) app.openAllowance();
+  else if (/^(my |set |change |show |pause |resume |end )*(budget|mandates?)$/i.test(t)) app.openAllowance();
   else return false;
   text.value = "";
   return true;
@@ -230,7 +231,7 @@ const PILL: Record<Run["state"], [string, string]> = {
     </header>
 
     <RunThread v-if="current" :key="current.id" :run="current" :busy="busy" :cards="cards" @choose="choose" @stop="stop" @approve="approving = current" @retry="send(again(current))"
-               @allowance="app.openAllowance()" @track="app.openOrder" @add-card="addCard" @compare="(sort) => (comparing = { text: current!.product!.name, sort })"
+               @allowance="app.openAllowance()" :paused="paused" @track="app.openOrder" @add-card="addCard" @compare="(sort) => (comparing = { text: current!.product!.name, sort })"
                @watch="(bestMinor) => (watching = { run: current!, bestMinor })" />
     <p v-if="error" class="om-error mt-12" role="alert">{{ error }}</p>
 
@@ -267,6 +268,7 @@ const PILL: Record<Run["state"], [string, string]> = {
         <ShieldCheck :size="22" :class="allowance ? 'u-good' : ''" />
         <span class="u-grow u-min0">
           <template v-if="allowance"><b>Budget {{ rupees(allowance.perOrderMaxMinor) }}</b> an order<br /><span class="om-small om-muted">{{ allowance.budget?.cardStatus === "WAITING" ? "Approve it with your card to let your agents buy" : `${rupees(allowance.monthlyMaxMinor - allowance.spentMinor)} left this month` }}</span></template>
+          <template v-else-if="paused"><b>Your budget is paused</b><br /><span class="om-small">Resume it to let your agents buy</span></template>
           <template v-else><b>Set your budget</b><br /><span class="om-small">Once. Then your agents buy without asking each time</span></template>
         </span>
         <ChevronRight :size="18" />

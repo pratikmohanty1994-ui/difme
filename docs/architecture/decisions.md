@@ -3695,6 +3695,30 @@ the exchange accepts no answer that does not.
   lines, and a person's screen for mismatches (today the exchange's log names them). `ci/live-buy.py` follows a purchase
   through the report and has the simulator misreport one amount; it has not run on a cluster yet.
 
+**Amended 2026-12-25: the whole budget, two books, and a mandate's whole life.** The owner: every limit ADR-030 agreed and
+every parameter the public Visa and Mastercard documents allow must be shown; what a person buys for themselves is managed
+apart from what they buy as a partner; and a mandate can be followed and controlled from its signing to its end.
+
+- *Limits.* The budget now also names stores, kinds of product, products, the least per order, the lowest rating, how
+  often (a day, week or month) and a start date. Items in one order are always one. Each is in the signed
+  `policy_constraints`; offermate-svc offers only what fits, and vc-mandate-svc compares the purchase with it again.
+  Outside a limit the purchase needs the human's own approval. "Card network details" lists each limit
+  by the networks' public names and says who checks it. Kind, product, rating and least saving are ours: no network
+  checks them.
+- *Names.* This replaces ADR-030's list where they differ. Mastercard's public draft 0.1 puts `mandate.` before its
+  constraint names, has no constraint for a category and advises at most 30 days; our default stays 90. `recurringFrequency` isn't
+  sent, because a budget allows no subscriptions. A "preferred" store was dropped: nothing could enforce it. These are not Mastercard's
+  live agentic-token fields, which aren't public.
+- *Two books.* "For myself" is the open mandate that the phone signs. "For other shoppers" is one mandate per
+  partner card at the exchange. They are separate records with separate limits, so neither can use up the other.
+- *Life.* Signed, approved with the card, paused, resumed, reminded three days before the end, ended or expired. Pausing and resuming are new
+  signed surface actions (`pause`, `resume`): only the person's phone key can do either. While paused, vc-mandate-svc refuses every
+  purchase with `paused`, the status list says SUSPENDED, and requests already waiting go on waiting without buying. Changing or renewing means signing a
+  new mandate; a signed one is never edited. `GET /allowances` returns each one with its events and purchases.
+- *Not covered.* The card's own mandate at the agent PSP stands while ours is paused; no payment starts because ours is
+  checked first. The TLA+ model has no pause; a pause only takes permissions away. A partner's pause is a call from their signed-in session,
+  not a signature by the phone. A partner's mandate shows its state, limits and results, but no dated history. No cluster run yet.
+
 ## ADR-043 — Agentic commerce engine on Hyperswitch: one integration, many sellers, one approval (owner 2026-12-24)
 
 **Context.** The owner asked for an agentic commerce engine on our own Hyperswitch, after what Indian payment

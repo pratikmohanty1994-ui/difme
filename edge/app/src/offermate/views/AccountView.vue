@@ -66,10 +66,10 @@ function added(a: Address) {
     <p v-if="error" class="om-error mt-14" role="alert">{{ error }}</p>
 
     <section class="om-section">
-      <button type="button" class="om-strip" @click="app.openAllowance()">
+      <button type="button" class="om-strip" @click="app.openMandates()">
         <ShieldCheck :size="20" :class="app.allowance.value?.status === 'ACTIVE' ? 'u-good' : ''" />
-        <span class="u-grow"><b>Your budget</b><br /><span class="om-small om-muted">{{
-          app.allowance.value?.status === "ACTIVE" ? `${rupees(app.allowance.value.perOrderMaxMinor)} an order, ${rupees(app.allowance.value.monthlyMaxMinor)} a month` : "Not set: your agents can't buy yet" }}</span></span>
+        <span class="u-grow"><b>Mandates</b><br /><span class="om-small om-muted">{{
+          app.allowance.value?.status === "PAUSED" ? "Paused: your agents buy nothing" : app.allowance.value?.status === "ACTIVE" ? `${rupees(app.allowance.value.perOrderMaxMinor)} an order, ${rupees(app.allowance.value.monthlyMaxMinor)} a month` : "What your agents may buy, for you and for others" }}</span></span>
         <ChevronRight :size="18" class="om-muted" />
       </button>
       <button v-if="bills && (bills.available || bills.bills.length)" type="button" class="om-strip mt-8" @click="app.openBills()">

@@ -211,13 +211,13 @@ public final class Mandates {
             List<Held> out = new ArrayList<>();
             boolean more = false;
             try (PreparedStatement p = c.prepareStatement("""
-                    SELECT id, state, jws, spent, exp FROM vc_mandate WHERE holder_thumb = ? ORDER BY created_at DESC, id DESC LIMIT ?""")) {
+                    SELECT id, state, jws, spent, exp, paused FROM vc_mandate WHERE holder_thumb = ? ORDER BY created_at DESC, id DESC LIMIT ?""")) {
                 p.setString(1, thumb);
                 p.setInt(2, LIST_MAX + 1);
                 try (ResultSet r = p.executeQuery()) {
                     while (r.next()) {
                         if (out.size() == LIST_MAX) more = true;
-                        else out.add(held(r.getString(1), r.getString(2), Jws.parse(r.getString(3)).payload(), r.getLong(4), r.getLong(5)));
+                        else out.add(held(r.getString(1), liveState(r.getString(2), r.getLong(5), r.getBoolean(6)), Jws.parse(r.getString(3)).payload(), r.getLong(4), r.getLong(5)));
                     }
                 }
             }
@@ -230,17 +230,17 @@ public final class Mandates {
         List<String> to = new ArrayList<>(), steps = new ArrayList<>();
         pc.path("allowed_counterparties").forEach(x -> to.add(x.asText()));
         m.path("step_up_triggers").forEach(x -> steps.add(x.asText()));
-        return new Held(id, liveState(state, exp), m.path("principals").path("agent").path("workload").asText(), m.path("vertical").asText(),
+        return new Held(id, state, m.path("principals").path("agent").path("workload").asText(), m.path("vertical").asText(),
                 m.path("action_schema").asText(), pc.path("currency").asText(), pc.path("max_order_minor").asLong(), pc.path("cap_minor").asLong(),
                 pc.has("monthly_cap_minor") ? pc.path("monthly_cap_minor").asLong() : null, spent, to, steps, m.path("iat").asLong(), exp);
     }
 
-    private String liveState(String state, long exp) {
-        return state.equals("revoked") || now.getAsLong() <= exp ? state : "expired";
+    private String liveState(String state, long exp, boolean paused) {
+        return state.equals("revoked") ? state : now.getAsLong() > exp ? "expired" : paused ? "paused" : state;
     }
 
-    public View revoke(String id, String eventJws, String deviceEat) {
-        long t = now.getAsLong();
+    /** The mandate's human confirmed {@code action} on their trusted surface; anything else is refused. */
+    private SurfaceEvents.Event confirmed(String action, String id, String eventJws, String deviceEat, long t) {
         JsonNode holder = db.tx(c -> {
             try (PreparedStatement p = c.prepareStatement("SELECT holder_jwk FROM vc_mandate WHERE id = ?")) {
                 p.setString(1, id);
@@ -250,12 +250,40 @@ public final class Mandates {
                 }
             }
         });
-        SurfaceEvents.Event ev;
         try {
-            ev = surface.verify(eventJws, deviceEat, holder, "revoke", id, null, t);
+            return surface.verify(eventJws, deviceEat, holder, action, id, null, t);
         } catch (SurfaceEvents.Refused e) {
             throw new Problem(403, e.getMessage());
         }
+    }
+
+    /**
+     * The human pauses the mandate, or resumes it: while it is paused {@link #check} allows nothing under it, with or
+     * without an approval, and its status-list entry reads SUSPENDED. 409 once it is revoked or expired.
+     */
+    public View pause(String id, boolean paused, String eventJws, String deviceEat) {
+        long t = now.getAsLong();
+        SurfaceEvents.Event ev = confirmed(paused ? "pause" : "resume", id, eventJws, deviceEat, t);
+        return db.tx(c -> {
+            consume(c, ev, t);
+            int n;
+            try (PreparedStatement p = c.prepareStatement("UPDATE vc_mandate SET paused = ? WHERE id = ? AND state <> 'revoked' AND exp >= ? AND paused <> ?")) {
+                p.setBoolean(1, paused);
+                p.setString(2, id);
+                p.setLong(3, t);
+                p.setBoolean(4, paused);
+                n = p.executeUpdate();
+            }
+            View v = view(c, id);
+            if (v.state().equals("revoked") || v.state().equals("expired")) throw new Problem(409, "mandate is " + v.state());
+            if (n == 1) outbox(c, id, v.status_idx(), paused ? "SUSPENDED" : "VALID", paused ? "paused" : "resumed");
+            return v;
+        });
+    }
+
+    public View revoke(String id, String eventJws, String deviceEat) {
+        long t = now.getAsLong();
+        SurfaceEvents.Event ev = confirmed("revoke", id, eventJws, deviceEat, t);
         return db.tx(c -> {
             consume(c, ev, t);
             int n;
@@ -339,6 +367,7 @@ public final class Mandates {
             reasons.add("bad_signature");
         }
         if (o.state.equals("revoked")) reasons.add("revoked");
+        else if (o.paused) reasons.add("paused");
         if (t > o.exp) reasons.add("expired");
         if (o.needsEsign && !o.state.equals("signed") && !o.state.equals("revoked")) reasons.add("not_signed");
         if (!o.currency.equals(m.path("currency").asText())) reasons.add("currency_mismatch");
@@ -401,7 +430,7 @@ public final class Mandates {
             // the live re-check: state, expiry and cap in one conditional update (a revoke committed since the read wins)
             int n;
             try (PreparedStatement p = c.prepareStatement("""
-                    UPDATE vc_mandate SET spent = spent + ? WHERE id = ? AND exp >= ? AND spent + ? <= cap
+                    UPDATE vc_mandate SET spent = spent + ? WHERE id = ? AND exp >= ? AND spent + ? <= cap AND paused = FALSE
                       AND (state = 'signed' OR (state = 'registered' AND needs_esign = FALSE))""")) {
                 p.setLong(1, amount);
                 p.setString(2, id);
@@ -412,7 +441,7 @@ public final class Mandates {
             if (n != 1) {
                 c.rollback();
                 Row now2 = row(c, id);
-                return new Check(false, List.of(now2.state.equals("revoked") ? "revoked" : t > now2.exp ? "expired" : "over_cumulative_cap"),
+                return new Check(false, List.of(now2.state.equals("revoked") ? "revoked" : t > now2.exp ? "expired" : now2.paused ? "paused" : "over_cumulative_cap"),
                         Math.max(0, now2.cap - now2.spent));
             }
             if (o.monthlyCap != null && !reserveMonth(c, id, month, amount, o.monthlyCap)) {
@@ -524,15 +553,15 @@ public final class Mandates {
 
     // -------------------------------------------------------------------------------------------------------- status
 
-    /** The status list as it is now: every revoked mandate's bit set to INVALID. */
+    /** The status list as it is now: a revoked mandate's entry is INVALID, a paused one's SUSPENDED. */
     public StatusList statusList(int listId) {
         if (listId != cfg.statusListId()) throw new Problem(404, "no status list " + listId);
         return db.tx(c -> {
             StatusList l = new StatusList(cfg.statusListSize(), 2);
-            try (PreparedStatement p = c.prepareStatement("SELECT status_idx FROM vc_mandate WHERE status_list = ? AND state = 'revoked'")) {
+            try (PreparedStatement p = c.prepareStatement("SELECT status_idx, state FROM vc_mandate WHERE status_list = ? AND (state = 'revoked' OR paused = TRUE)")) {
                 p.setInt(1, listId);
                 try (ResultSet r = p.executeQuery()) {
-                    while (r.next()) l.set(r.getInt(1), StatusList.INVALID);
+                    while (r.next()) l.set(r.getInt(1), r.getString(2).equals("revoked") ? StatusList.INVALID : StatusList.SUSPENDED);
                 }
             }
             return l;
@@ -545,12 +574,12 @@ public final class Mandates {
 
     record Row(String state, String digest, JsonNode cnf, String currency, long maxOrder, long cap, long spent, Long monthlyCap,
                JsonNode counterparties, String actionSchema, int maxDepth, boolean needsEsign, int statusIdx, long exp, String esignTxn,
-               String holderThumb) {}
+               String holderThumb, boolean paused) {}
 
     private static Row row(Connection c, String id) throws SQLException {
         try (PreparedStatement p = c.prepareStatement("""
                 SELECT state, digest, cnf_jwk, currency, max_order, cap, spent, monthly_cap, counterparties, action_schema,
-                  max_depth, needs_esign, status_idx, exp, esign_txn, holder_thumb FROM vc_mandate WHERE id = ?""")) {
+                  max_depth, needs_esign, status_idx, exp, esign_txn, holder_thumb, paused FROM vc_mandate WHERE id = ?""")) {
             p.setString(1, id);
             try (ResultSet r = p.executeQuery()) {
                 if (!r.next()) throw new Problem(404, "no mandate " + id);
@@ -559,7 +588,7 @@ public final class Mandates {
                 String cps = r.getString(9);
                 return new Row(r.getString(1), r.getString(2), read(r.getString(3)), r.getString(4), r.getLong(5), r.getLong(6),
                         r.getLong(7), monthly, cps == null ? null : read(cps), r.getString(10), r.getInt(11), r.getBoolean(12),
-                        r.getInt(13), r.getLong(14), r.getString(15), r.getString(16));
+                        r.getInt(13), r.getLong(14), r.getString(15), r.getString(16), r.getBoolean(17));
             }
         }
     }
@@ -578,7 +607,7 @@ public final class Mandates {
     private View view(Connection c, String id) throws SQLException {
         Row r = row(c, id);
         // holder_jkt: the RFC 7638 thumbprint of the human's key, so a facade can check a mandate is its customer's
-        return new View(id, liveState(r.state, r.exp), r.statusIdx, r.spent, r.cap, r.esignTxn, r.currency, r.maxOrder, r.actionSchema, r.needsEsign, r.exp, r.holderThumb);
+        return new View(id, liveState(r.state, r.exp, r.paused), r.statusIdx, r.spent, r.cap, r.esignTxn, r.currency, r.maxOrder, r.actionSchema, r.needsEsign, r.exp, r.holderThumb);
     }
 
     /** Spends a trusted-surface event's jti inside the caller's transaction; a second use is 403. */

@@ -78,6 +78,11 @@ public final class Db implements AutoCloseable {
           digest VARCHAR(43) NOT NULL, per_order BIGINT NOT NULL, monthly BIGINT NOT NULL, expires_at BIGINT NOT NULL,
           created_at BIGINT NOT NULL)""",
         "CREATE INDEX IF NOT EXISTS om_allowance_customer ON om_allowance (customer, created_at)",
+        // what happened to an allowance, for the shopper's own record of it: signed, approved with the card, paused, ended
+        """
+        CREATE TABLE IF NOT EXISTS om_allowance_event (
+          mandate_id VARCHAR(36) NOT NULL, at BIGINT NOT NULL, kind VARCHAR(20) NOT NULL, PRIMARY KEY (mandate_id, at, kind))""",
+        "CREATE INDEX IF NOT EXISTS om_allowance_ending ON om_allowance (expires_at)",
         // what an allowance lets the agent buy on its own (address and card references, least saving) and its card mandate
         """
         CREATE TABLE IF NOT EXISTS om_budget (

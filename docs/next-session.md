@@ -1,35 +1,8 @@
 # Next session: start here (updated 2026-12-25)
 
-## First: the shopper's budget must carry every agreed parameter (owner, 2026-12-25)
+## Done 2026-12-25: the full budget and mandate management (ADR-042)
 
-ADR-030, "The mandate (one model, every vocabulary)", is the agreed list. OfferMate's budget has: most per order, per month, least saving, end
-date, card, address. Missing: **merchants** (allowed, preferred), **categories**, **goods and their conditions** (kind of product, quantity, ratings),
-**least per order**, **recurrence** (so many purchases a day, week or month), and the **purchase type** in words.
-
-Each one, end to end, or it isn't shown: `intent.ts` reads it with the words it came from; the confirmation page and form show it; it is in the signed
-`policy_constraints` (`difme.mandate.open.v1`); `offermate-svc` picks only offers inside it; `vc-mandate-svc` `check` refuses a purchase
-outside it; the card mandate at agent-psp carries it and the consent page shows it. Today `check` compares caps, date, address and counterparty only
-(the exchange or own card, not the shop). Then the demo, ADR-042, the website's FAQ ("can't be limited to certain shops") and the film.
-
-**The owner, 2026-12-25: show every mandate parameter that Visa and Mastercard allow.** The app shows each in plain words, with a "card network
-details" view that gives the network's own field name and value. Read both public references again before building.
-
-| Shown as | Visa (VIC mandate, `internal/vic/vic.go`) | Mastercard (Verifiable Intent, public draft 0.1) |
-|---|---|---|
-| Stores: allowed, preferred | `preferredMerchantName` | `checkout.allowed_merchants`, `payment.allowed_payees` |
-| Category | `merchantCategory`, `merchantCategoryCode` | not in ADR-030's list; check |
-| What to buy | `description` | `checkout.line_items` |
-| How many | `quantity` | `checkout.line_items` |
-| Most (and least) per order, currency | `declineThreshold` {`amount`, `currencyCode`} | `payment.amount_range` |
-| Total budget | none; ours | `payment.budget` |
-| Valid until, buy on | `effectiveUntilTime` | expiry, `payment.execution_date` |
-| How often | `recurringFrequency` | `payment.agent_recurrence` |
-| You are present, or not | `purchaseType` | open or closed mandate |
-| Which agent | registered agent, its key | `cnf` |
-| Which mandate | `mandateId` | the mandate's digest |
-
-A limit only one network has is still enforced by our mandate service on every card, and the app says who checks it. Mastercard's own fields for
-agentic tokens aren't public, so nothing may claim to be them.
+Code, tests, contracts, demo and website. Not run on a cluster. The film must show both.
 
 ## Then: the OfferMate film, second cut (owner said yes, 2026-12-25)
 
