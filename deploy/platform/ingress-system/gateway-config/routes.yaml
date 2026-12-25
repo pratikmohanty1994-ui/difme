@@ -485,6 +485,8 @@ spec:
   rules:
     - matches:
         - { path: { type: RegularExpression, value: "^/v1/exchange/auctions/[0-9]{1,18}/returns/decision$" }, method: POST }
+        # a payout the payment aggregator refused is sent again (ADR-042)
+        - { path: { type: Exact, value: /v1/exchange/escrow/retries }, method: POST }
       backendRefs: [{ name: exchange-svc, namespace: core-platform, port: 8089 }]
 ---
 apiVersion: gateway.envoyproxy.io/v1alpha1

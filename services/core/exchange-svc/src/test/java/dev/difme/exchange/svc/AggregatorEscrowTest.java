@@ -31,7 +31,7 @@ class AggregatorEscrowTest {
     private final Map<String, AggregatorEscrow.Line> lines = new ConcurrentHashMap<>();
     private final Map<String, AggregatorEscrow.Mismatch> mismatches = new ConcurrentHashMap<>();
     private volatile Instant now = Instant.parse("2026-12-24T12:00:00Z");
-    private volatile boolean simulated = true, down;
+    private volatile boolean simulated = true, down, willPay;
     private HttpServer server;
     private SimRails rails;
     private AggregatorEscrow books;
@@ -47,7 +47,7 @@ class AggregatorEscrowTest {
             else if (x.getRequestMethod().equals("GET")) report(last, a);
             else {
                 ObjectNode m = (ObjectNode) StateStore.JSON.readTree(x.getRequestBody());
-                if (m.path("party").asText().endsWith("-no-funds")) code = 422;
+                if (!willPay && m.path("party").asText().endsWith("-no-funds")) code = 422;
                 else {
                     m.put("kind", last.substring(0, last.length() - 1).toUpperCase()).put("settled_on", now.toString().substring(0, 10));
                     theirs.putIfAbsent(m.path("id").asText(), m);
@@ -172,6 +172,33 @@ class AggregatorEscrowTest {
         assertTrue(books.uncollected("deposit-3"));
         assertFalse(rails.settled("hold-deposit-3"));
         assertEquals(1, books.reconcile());
+    }
+
+    @Test
+    void aRefusedPayoutIsSentAgainOnceAndARefusedCollectionNever() {
+        rails.escrow.hold("deposit-6", "partner-7", 1_000);
+        rails.escrow.release("deposit-6", "slash-1", "buyer-5-no-funds", 300);
+        rails.escrow.hold("deposit-7", "partner-9-no-funds", 1_000);
+        sent();
+        assertEquals(2, books.reconcile());
+        assertEquals(List.of("hold-deposit-7 COLLECTION false", "rel-deposit-6-slash-1 PAYOUT true"),
+                books.shown().stream().map(m -> m.id() + " " + m.kind() + " " + m.retry()).toList());
+        assertEquals(null, books.refusedPayment("hold-deposit-7"));
+        var payout = books.refusedPayment("rel-deposit-6-slash-1");
+        restart();                                                 // refused before a restart: still a person's to send
+        assertTrue(rails.aggregator().retry(payout));              // refused once more
+        books.sentAgain(payout.id());
+        assertEquals(1, books.mismatches().size());
+        sent();
+        assertEquals(2, books.reconcile());
+        willPay = true;
+        assertTrue(rails.aggregator().retry(payout));
+        assertFalse(rails.aggregator().retry(payout), "once");
+        sent();
+        assertEquals(1, books.reconcile());
+        assertTrue(rails.settled(payout.id()));
+        assertFalse(rails.aggregator().retry(payout), "paid");
+        assertEquals(null, books.refusedPayment(payout.id()));
     }
 
     @Test

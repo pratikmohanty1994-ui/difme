@@ -12,6 +12,8 @@ import { retryTransient } from "./retry";
 interface ReturnView { request: { fractionBps: number; dispute: { carrier: string; trackingRef: string; openedAtMs: number } | null } | null }
 interface Reported { order_id: string; seller_name: string; state: string; amount_minor: number; refunded_minor: number; currency: string; tracking: string; reported: string }
 interface Catalog { stores: unknown[]; offers: unknown[]; products: unknown[]; coupons: unknown[]; sample: boolean }
+interface EscrowBooks { comparedSecondsAgo: number; pending: number; mismatches: Differs[] }
+interface Differs { id: string; day: string; reason: string; kind: string | null; party: string | null; amountMinor: number | null; retry: boolean }
 interface Total { store: string; network: string; state: string; count: number; saleMinor: number; commissionMinor: number }
 interface Statement { recorded: number; notOurs: number; problems: { line: number; order: string | null; problem: string }[] }
 
@@ -157,6 +159,38 @@ function Reports() {
   );
 }
 
+function Escrow() {
+  const q = useQuery({
+    queryKey: ["escrow"], refetchInterval: 15_000,
+    queryFn: () => api<EscrowBooks>("/api/exchange/escrow").catch((e: unknown) => { if ((e as { status?: number }).status === 404) return null; throw e; }),
+  });
+  const { busy, act, note } = useAct("escrow");
+  const again = (m: Differs) => (reason: string) => act(async () => {
+    await api("/v1/exchange/escrow/retries", { method: "POST", body: JSON.stringify({ id: m.id, reason }) });
+    return `${formatMinor(m.amountMinor)} to ${m.party} is on its way again.`;
+  });
+  return (
+    <div className="space-y-4">
+      <p className="text-sm text-muted">The payment aggregator holds the escrow's money. What its settlement report and our ledger disagree on is listed until they agree.</p>
+      {note}
+      <Listed q={q}>{(d) => d === null ? <p>No payment aggregator is connected.</p> : (
+        <>
+          <p className="text-sm">Last compared {Math.round(d.comparedSecondsAgo / 60)} minutes ago; {d.pending} movements on their way.</p>
+          {d.mismatches.length === 0 && <p>The books agree.</p>}
+          {d.mismatches.map((m) => (
+            <Card key={m.id} title={m.kind ? `${{ COLLECTION: "Collected from", PAYOUT: "Paid to", REFUND: "Refunded to" }[m.kind] ?? m.kind} ${m.party} · ${formatMinor(m.amountMinor)}` : m.id}>
+              <p className="text-sm">{m.reason}</p>
+              <p className="mb-2 text-xs text-muted">{m.id}, {m.day}</p>
+              {m.retry && <Decide busy={busy} label="What was done about it (kept with the movement)" choices={[
+                { text: "Send it again", sure: `Send ${formatMinor(m.amountMinor)} to ${m.party}?`, run: again(m) }]} />}
+            </Card>
+          ))}
+        </>
+      )}</Listed>
+    </div>
+  );
+}
+
 function Stores() {
   const q = useQuery({ queryKey: ["catalog"], queryFn: () => api<Catalog>(`${OPERATOR}/offermate/catalog`) });
   const { busy, act, note } = useAct("catalog");
@@ -235,7 +269,7 @@ function Affiliates() {
   );
 }
 
-const TABS = [["returns", "Returns", Returns], ["reports", "Reported orders", Reports], ["stores", "Stores", Stores], ["affiliates", "Affiliates", Affiliates]] as const;
+const TABS = [["returns", "Returns", Returns], ["reports", "Reported orders", Reports], ["escrow", "Escrow", Escrow], ["stores", "Stores", Stores], ["affiliates", "Affiliates", Affiliates]] as const;
 
 export function Desk() {
   const [tab, setTab] = useState<(typeof TABS)[number][0]>("returns");

@@ -781,6 +781,31 @@ public class ExchangeResource {
         }
     }
 
+    /** Operator: where the payment aggregator's books and the escrow ledger differ; 404 when no aggregator holds the money. */
+    @GET
+    @Path("/escrow")
+    public Response escrowBooks() {
+        Exchange.EscrowBooks b = exchange.escrowBooks();
+        return b == null ? Response.status(404).entity(Map.of("error", "no payment aggregator holds the escrow's money")).build() : Response.ok(b).build();
+    }
+
+    public record RetryIn(String id, String by, String reason) {}
+
+    /** Operator: a payout or refund the aggregator refused is sent again, once a person saw to why. Who may: as for a disputed return. */
+    @POST
+    @Path("/escrow/retries")
+    public Response retryEscrow(@HeaderParam("X-Difme-Operator") String operator, @HeaderParam("X-Difme-Acting") String acting, RetryIn in) {
+        if (acting != null && !acting.isBlank()) return Response.status(403).entity(Map.of("error", "only a person sends money again")).build();
+        String who = operator != null && !operator.isBlank() ? operator : simParties && in != null ? in.by() : null;
+        if (who == null && !simParties) return Response.status(401).entity(Map.of("error", "an operator's sign-in is required")).build();
+        if (in == null || in.id() == null || in.id().isBlank() || in.id().length() > 200 || who == null || who.isBlank() || who.length() > 80
+                || in.reason() == null || in.reason().isBlank() || in.reason().length() > 300) {
+            return Response.status(400).entity(Map.of("error", "id and reason (at most 300 characters) are required")).build();
+        }
+        return exchange.retryEscrowMovement(new Exchange.EscrowRetry(in.id(), who.strip(), in.reason().strip(), System.currentTimeMillis()))
+                ? Response.accepted(Map.of("id", in.id(), "state", "PENDING")).build() : Response.status(409).entity(Map.of("error", "no refused payout or refund has this id")).build();
+    }
+
     /** Dev only: the simulated store takes the goods back and signs its credit note, checked exactly like a real one. */
     @POST
     @Path("/auctions/{id}/sim/return")

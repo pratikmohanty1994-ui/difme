@@ -1,12 +1,13 @@
 <script setup lang="ts">
 // Sign-in. In the app and on the web the identity provider runs it (system browser + PKCE, or the edge's login): the
 // mobile number and the one-time code are entered there, never here. The sample asks for them on this screen.
-import { computed, nextTick, ref } from "vue";
+import { computed, nextTick, onUnmounted, ref, watchEffect } from "vue";
 import { ArrowRight, BadgeCheck, ChevronLeft, ShieldCheck, Sparkles } from "@lucide/vue";
 import type { Auth, DemoPerson } from "../api";
 import { AREAS } from "../areas";
 import { useAction } from "../context";
 import { useLayer } from "../layers";
+import { darkPage } from "../shell";
 import LegalSheet from "./LegalSheet.vue";
 
 const props = defineProps<{ auth: Auth; me?: DemoPerson }>();
@@ -17,6 +18,8 @@ const me = props.auth.kind === "sample" ? props.me : undefined;
 const phone = ref(me?.phone ?? "");
 const back = () => { step.value = step.value === "code" ? "phone" : "intro"; };
 useLayer(back, () => step.value !== "intro");
+watchEffect(() => darkPage(step.value === "intro"));
+onUnmounted(() => darkPage(false));
 const code = ref(me?.code ?? "");
 const legal = ref(false);
 const { busy, error, run } = useAction();

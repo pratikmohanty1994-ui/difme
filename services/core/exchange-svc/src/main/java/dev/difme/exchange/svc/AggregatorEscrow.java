@@ -183,6 +183,37 @@ final class AggregatorEscrow implements HubMirror.Books {
 
     Collection<Mismatch> mismatches() { return List.copyOf(open.values()); }
 
+    /** A mismatch as a person looks at it. {@code retry}: a payout or refund the aggregator refused, which can be sent again. */
+    record Shown(String id, String day, String reason, String kind, String party, Long amountMinor, boolean retry) {}
+
+    List<Shown> shown() {
+        return open.values().stream().sorted(java.util.Comparator.comparing(Mismatch::day).thenComparing(Mismatch::id)).map(m -> {
+            Line l = lines.get(m.id());
+            if (l == null) return new Shown(m.id(), m.day(), m.reason(), null, null, null, false);
+            Entry e = entry(l.move());
+            return new Shown(m.id(), m.day(), m.reason(), e.kind(), e.party(), e.amountMinor(), refusedPayment(l) != null);
+        }).toList();
+    }
+
+    /**
+     * The refused payout or refund with this id; null when there is none. A refused collection is never sent again: whoever
+     * was to pay was told that it failed, and pays anew.
+     */
+    HubMirror.Move refusedPayment(String id) {
+        Line l = lines.get(id);
+        return l == null ? null : refusedPayment(l);
+    }
+
+    private static HubMirror.Move refusedPayment(Line l) {
+        return "REFUSED".equals(l.state()) && !"COLLECTION".equals(entry(l.move()).kind()) ? l.move() : null;
+    }
+
+    /** It is on its way again: what was open about it is closed, until a later comparison finds something. */
+    void sentAgain(String id) {
+        Mismatch m = open.remove(id);
+        if (m != null) journal.mismatch(new Mismatch(m.id(), m.day(), m.reason(), false));
+    }
+
     /** How long ago the books were last compared (or this process started). */
     double comparedSecondsAgo() { return (clock.millis() - comparedAtMs) / 1000.0; }
 

@@ -3748,6 +3748,16 @@ apart from what they buy as a partner; and a mandate can be followed and control
   checked first. The TLA+ model has no pause; a pause only takes permissions away. A partner's pause is a call from their signed-in session,
   not a signature by the phone. A partner's mandate shows its state, limits and results, but no dated history. No cluster run yet.
 
+**What the aggregator's books and ours differ on (built 2026-12-25):** the operator console's Decisions page has an Escrow
+tab (`GET /v1/exchange/escrow`): when the books were last compared, how many movements are on their way, and each difference
+with whom it concerns and how much.
+
+- A payout or refund the aggregator refused can be sent again once a person saw to why (`POST /v1/exchange/escrow/retries`):
+  staff of the ops group, with a reason, after a second look; who and why is kept. It goes out under its own id, so it is paid
+  once however often it is sent. Until now a refused payout stayed unpaid with nothing anyone could do in DIFME.
+- A refused collection is not sent again: whoever was to pay was told that it failed, and pays anew.
+- Every other difference closes by itself when a later report agrees. Nothing lets a person declare the books equal.
+
 ## ADR-043 — Agentic commerce engine on Hyperswitch: one integration, many sellers, one approval (owner 2026-12-24)
 
 **Context.** The owner asked for an agentic commerce engine on our own Hyperswitch, after what Indian payment

@@ -31,7 +31,14 @@ mkdirSync(`${main}assets`, { recursive: true });
 for (const js of ["reader.js", "otp.js"]) copyFileSync(`${own}${js}`, `${main}assets/${js}`);
 copyFileSync(`${own}offermate.pro`, `${project}offermate.pro`);
 
+// androidx's emoji fonts come from Google Play services, and Android ends an app that uses them when those update themselves.
+// The app's own page draws all its text, so it does without.
 edit(`${main}AndroidManifest.xml`, [
+  ['<manifest xmlns:android="http://schemas.android.com/apk/res/android"', '<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools"'],
+  ["    </application>", `        <provider android:name="androidx.startup.InitializationProvider" android:authorities="\${applicationId}.androidx-startup" android:exported="false" tools:node="merge">
+            <meta-data android:name="androidx.emoji2.text.EmojiCompatInitializer" tools:node="remove" />
+        </provider>
+    </application>`],
   ["    <application\n", `    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />

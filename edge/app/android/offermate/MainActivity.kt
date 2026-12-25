@@ -32,6 +32,7 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import java.math.BigDecimal
 import java.text.NumberFormat
@@ -125,6 +126,11 @@ class MainActivity : TauriActivity() {
     @JavascriptInterface fun insets(): String {
       runOnUiThread { backFirst() }
       return this@MainActivity.insets
+    }
+
+    /** The page behind the status bar is dark: its clock and icons turn white. */
+    @JavascriptInterface fun darkPage(dark: Boolean) {
+      runOnUiThread { WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = !dark }
     }
 
     @JavascriptInterface fun takeShared(): String = shared.also { shared = "" }

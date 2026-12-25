@@ -527,6 +527,59 @@ paths:
         "200": { description: The decided request, content: { application/json: { schema: { $ref: "#/components/schemas/ReturnRequest" } } } }
         "400": { $ref: "#/components/responses/ExchangeError" }
         "409": { $ref: "#/components/responses/ExchangeError" }
+  /v1/exchange/escrow:
+    get:
+      operationId: escrowBooks
+      summary: Operator - where the payment aggregator's settlement reports and the escrow ledger differ
+      description: "A difference stays listed until a later report agrees. 404 when no payment aggregator holds the escrow's money."
+      security: [{ oauth2: [exchange:admin] }]
+      responses:
+        "200":
+          description: The comparison
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [comparedSecondsAgo, pending, mismatches]
+                properties:
+                  comparedSecondsAgo: { type: integer }
+                  pending: { type: integer, description: Movements the aggregator has not booked yet }
+                  mismatches:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, day, reason, retry]
+                      properties:
+                        id: { type: string, description: "The movement, or balance-<day> when a report does not add up" }
+                        day: { type: string, format: date }
+                        reason: { type: string }
+                        kind: { type: [string, "null"], enum: [COLLECTION, PAYOUT, REFUND, null] }
+                        party: { type: [string, "null"] }
+                        amountMinor: { type: [integer, "null"] }
+                        retry: { type: boolean, description: "A payout or refund the aggregator refused, which can be sent again" }
+        "404": { $ref: "#/components/responses/ExchangeError" }
+  /v1/exchange/escrow/retries:
+    post:
+      operationId: retryEscrowMovement
+      summary: Operator - a payout or refund the payment aggregator refused is sent again
+      description: "Staff of the ops group, under the name of their sign-in; something acting for them is refused (403). The movement keeps its id, so it is paid once. A refused collection is never sent again: whoever was to pay pays anew."
+      security: [{ oauth2: [exchange:admin] }]
+      parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, reason]
+              properties:
+                id: { type: string, minLength: 1, maxLength: 200, pattern: "\\S" }
+                by: { type: string, minLength: 1, maxLength: 80, pattern: "\\S", description: "Development only, as for a disputed return" }
+                reason: { type: string, minLength: 1, maxLength: 300, pattern: "\\S" }
+      responses:
+        "202": { description: On its way, content: { application/json: { schema: { type: object, required: [id, state], properties: { id: { type: string }, state: { type: string, enum: [PENDING] } } } } } }
+        "400": { $ref: "#/components/responses/ExchangeError" }
+        "409": { $ref: "#/components/responses/ExchangeError" }
   /v1/exchange/auctions/{auctionId}/returns/credit-note:
     post:
       operationId: confirmReturn

@@ -21,6 +21,8 @@ interface NativeShell {
   openStore(url: string, name: string, hosts: string): void;
   /** Opens a store for a partner to buy one order there; the shell compares each bank page with its amount. */
   buyAt(url: string, name: string, hosts: string, order: string): void;
+  /** The page is dark at the top. Not on iPhone yet. */
+  darkPage?(dark: boolean): void;
   /** Text another app shared with this one, once. */
   takeShared(): string;
   /** "top,bottom" in CSS pixels; empty where the page's own env(safe-area-inset-*) say it (iPhone). */
@@ -58,6 +60,8 @@ export const canOpenInside = (): boolean => !!w.OfferMateShell;
 export function openInside(url: string, name: string, hosts: string[]): void {
   w.OfferMateShell?.openStore(url, name, hosts.join(","));
 }
+
+export const darkPage = (dark: boolean): void => w.OfferMateShell?.darkPage?.(dark);
 
 /** What the partner has to pay, and where the store ships it: shown under the store's page, never typed into it. */
 export function buyInside(url: string, name: string, hosts: string[], order: { amountMinor: number; hint: string }): void {

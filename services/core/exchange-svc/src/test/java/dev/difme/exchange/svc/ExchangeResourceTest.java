@@ -168,6 +168,12 @@ class ExchangeResourceTest {
             org.junit.jupiter.api.Assertions.assertNull(exchange.payout(id), "a disputed return doesn't lapse");
             org.junit.jupiter.api.Assertions.assertTrue(given().get("/v1/exchange/orders?state=RETURN_DISPUTED&limit=500").jsonPath()
                     .getList("orders.auctionId", Long.class).contains(id), "listed for the operator");
+            given().get("/v1/exchange/escrow").then().statusCode(404);                  // no aggregator here
+            given().header("X-Difme-Operator", "ravi").header("X-Difme-Acting", "agent-1").contentType(ContentType.JSON)
+                    .body("{\"id\": \"rel-1\", \"reason\": \"new account\"}").post("/v1/exchange/escrow/retries").then().statusCode(403);
+            given().header("X-Difme-Operator", "ravi").contentType(ContentType.JSON).body("{\"id\": \"rel-1\"}").post("/v1/exchange/escrow/retries").then().statusCode(400);
+            given().header("X-Difme-Operator", "ravi").contentType(ContentType.JSON)
+                    .body("{\"id\": \"rel-1\", \"reason\": \"new account\"}").post("/v1/exchange/escrow/retries").then().statusCode(409);
             given().contentType(ContentType.JSON).body("{\"refund\": true, \"by\": \"asha\"}").post(path + "/returns/decision").then().statusCode(400);
             given().header("X-Difme-Operator", "ravi").header("X-Difme-Acting", "agent-1").contentType(ContentType.JSON).body(decision).post(path + "/returns/decision").then().statusCode(403);
             given().header("X-Difme-Operator", "ravi").contentType(ContentType.JSON).body(decision).post(path + "/returns/decision").then().statusCode(200)

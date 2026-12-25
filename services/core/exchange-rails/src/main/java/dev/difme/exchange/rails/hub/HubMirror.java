@@ -107,6 +107,14 @@ public final class HubMirror implements SimEscrow.Mirror, AutoCloseable {
         queue.add(m);
     }
 
+    /** Sends a refused movement again, under its own id; false when it is not refused (any more). */
+    public boolean retry(Move m) {
+        if (!unsettled.replace(m.id(), "REFUSED", "PENDING")) return false;
+        journal.record(m, "PENDING");
+        queue.add(m);
+        return true;
+    }
+
     @Override public void hold(String holdId, String payer, long amountMinor) {
         add(new Move("hold-" + holdId, holdId, books.source(payer), ESCROW, amountMinor, "escrow hold " + holdId + " from " + payer));
     }

@@ -2749,6 +2749,27 @@ public class Exchange {
         return accounts;
     }
 
+    /** What the aggregator's books and ours differ on, for the operator; null when no aggregator holds the money. */
+    record EscrowBooks(long comparedSecondsAgo, int pending, List<AggregatorEscrow.Shown> mismatches) {}
+
+    EscrowBooks escrowBooks() {
+        AggregatorEscrow a = aggregator;
+        return a == null ? null : new EscrowBooks((long) a.comparedSecondsAgo(), rails.aggregator().pending(), a.shown());
+    }
+
+    record EscrowRetry(String id, String by, String reason, long atMs) {}
+
+    /** A person has a refused payout or refund sent again; false when none with this id is refused. */
+    boolean retryEscrowMovement(EscrowRetry r) {
+        AggregatorEscrow a = aggregator;
+        var m = a == null ? null : a.refusedPayment(r.id());
+        if (m == null || !rails.aggregator().retry(m)) return false;
+        a.sentAgain(r.id());
+        store.put("paretry", r.id() + "@" + r.atMs(), r);
+        LOG.infof("escrow movement %s sent again by %s: %s", r.id(), r.by(), r.reason());
+        return true;
+    }
+
     /** The escrow's money at the payment aggregator, and the comparison of its settlement reports with our ledger. */
     private void connectAggregator() {
         String url = aggregatorUrl.filter(u -> !u.isBlank()).orElse(null);
