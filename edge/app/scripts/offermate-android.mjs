@@ -1,5 +1,5 @@
 // Puts OfferMate's shell into the Android project that `tauri android init` generated: the activity, the page reader,
-// the icon, light system bars, portrait, no cloud backup of the app's data, and product links shared from other apps.
+// the icon, light system bars, portrait, no cloud backup of the app's data, the microphone (ADR-048; asked for the first time the person taps it), and product links shared from other apps.
 // Every edit must find exactly what it expects, so a new Tauri template fails the build instead of dropping a piece.
 import { execFileSync } from "node:child_process";
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -32,6 +32,10 @@ for (const js of ["reader.js", "otp.js"]) copyFileSync(`${own}${js}`, `${main}as
 copyFileSync(`${own}offermate.pro`, `${project}offermate.pro`);
 
 edit(`${main}AndroidManifest.xml`, [
+  ["    <application\n", `    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <application\n`],
   ["<application\n", '<application\n        android:allowBackup="false"\n        android:fullBackupContent="false"\n'],
   ['            android:launchMode="singleTask"\n', '            android:launchMode="singleTask"\n            android:screenOrientation="portrait"\n            android:windowSoftInputMode="adjustResize"\n'],
   ["            </intent-filter>\n        </activity>", `            </intent-filter>

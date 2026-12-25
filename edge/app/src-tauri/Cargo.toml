@@ -28,5 +28,11 @@ tauri-plugin-deep-link = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-notification = "2"
 
+# whisper.cpp (MIT), built from source with the app: only OfferMate's builds ask for it (ADR-048)
+whisper-rs = { version = "0.16", default-features = false, optional = true }
+
+[features]
+voice = ["dep:whisper-rs"]
+
 [dev-dependencies]
 tokio = { version = "1.54", features = ["rt", "macros"] }

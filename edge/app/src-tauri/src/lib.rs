@@ -24,6 +24,7 @@ mod page;
 mod push;
 mod session;
 mod signin;
+mod voice;
 
 struct Core(Mutex<EdgeCore>);
 
@@ -891,13 +892,15 @@ pub fn run() {
             }
             app.manage(BankSession(Session::default()));
             app.manage(OfferMateState(OfferMate::from_settings()));
+            app.manage(voice::Voice::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             wallet_status, link_phone, answer_phone, pay_offline, give_back, sync, attestation, open_app, exchange_call, bank_call, holder_identity, credentials_list,
             credential_offer, credential_accept, credentials_poll, credential_delete, surface_confirm, mandate_sign, mandates_held, mandate_stop, task_sign, permission_confirm, approval_launch_link, agent_return, wallet_launch_link, bank_sign_in, bank_logout,
             presentation_open, presentation_answer, presentation_decline, offermate_sign_in, offermate_logout, offermate_session,
-            offermate_call, offermate_open, page::open_store, page::read_offers, page::read_page
+            offermate_call, offermate_open, page::open_store, page::read_offers, page::read_page,
+            voice::voice_status, voice::voice_fetch, voice::voice_forget, voice::voice_ready, voice::voice_hear
         ])
         .run(tauri::generate_context!())
         .expect("DIFME wallet failed to start");

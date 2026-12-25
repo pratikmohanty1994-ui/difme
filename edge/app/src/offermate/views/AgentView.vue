@@ -2,12 +2,11 @@
 // The agents' tab. At rest it is the shopper's start page: ask, today's best prices, the stores, requests under way.
 // A request opens as a chat: what was asked, what the agents found, the ways to buy, and what they do about it.
 import { type Component, computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { ArrowUp, ArrowRight, BadgeCheck, Bell, ChevronLeft, ChevronRight, Link2, Luggage, PiggyBank, Pill, Receipt, ShieldCheck, ShoppingBag, ShoppingBasket, Smartphone, Wallet } from "@lucide/vue";
+import { ArrowUp, ArrowRight, BadgeCheck, Bell, ChevronLeft, ChevronRight, Link2, Luggage, Mic, PiggyBank, Pill, Receipt, ShieldCheck, ShoppingBag, ShoppingBasket, Smartphone, Wallet } from "@lucide/vue";
 import { AGENTS } from "../agents";
 import { areaOf } from "../areas";
 import { compare } from "../best";
-import { readBill } from "../bills";
-import { readWish } from "../bookings";
+import { readCommand } from "../commands";
 import { KINDS } from "../concierge";
 import { greeting, startCardEnrolment, useAction, useApp } from "../context";
 import { useLayer } from "../layers";
@@ -25,7 +24,7 @@ import CompareSheet from "./CompareSheet.vue";
 import RunThread from "./RunThread.vue";
 import WatchSheet from "./WatchSheet.vue";
 
-const props = defineProps<{ incoming: Ask | null; shared: string }>();
+const props = defineProps<{ incoming: Ask | null; shared: string; aisle: "grocery" | "medicine" | null }>();
 const emit = defineEmits<{ taken: [] }>();
 const app = useApp();
 const { busy, error, run: act } = useAction();
@@ -152,17 +151,12 @@ async function readFromPage() {
   pageNote.value = found.rating ? `Rated ${found.rating} by ${found.ratings!.toLocaleString("en-IN")} people at the store.` : "Read from the store's page. Please check the price.";
 }
 
-/** What isn't a purchase goes straight to its screen: "my orders", "budget", "open Blinkit". */
+/** What isn't something to buy goes straight to its screen: "my orders", "budget", "open Blinkit". */
 function shortcut(t: string): boolean {
-  const open = /^(?:open|go to|visit)\s+(.+)$/i.exec(t)?.[1].toLowerCase().replace(/\s+/g, "");
-  const store = open && stores.value.find((s) => s.name.toLowerCase().replace(/\s+/g, "") === open);
-  const bill = store ? null : readBill(t), wish = store || bill ? null : readWish(t);
-  if (store) app.openStore(store.id);
-  else if (bill) app.openPay(bill);
-  else if (wish) app.openBooking(wish);
-  else if (/^(my |show |track )*(orders?|deliver(y|ies))$/i.test(t)) app.go("orders");
-  else if (/^(my |set |change |show |pause |resume |end )*(budget|mandates?)$/i.test(t)) app.openAllowance();
-  else return false;
+  const c = readCommand(t, stores.value);
+  if (!c || c.do === "ask") return false;
+  if (c.do === "yours" || c.do === "help") app.toast(c.do === "yours" ? "You approve it on its own page, with your finger." : "Type a product, a trip, a bill or a store's name.");
+  else app.follow(c);
   text.value = "";
   return true;
 }
@@ -231,6 +225,11 @@ watch(() => props.incoming, (a) => {
   emit("taken");
   void send(a);
 }, { immediate: true });
+watch(() => props.aisle, (a) => {
+  if (!a) return;
+  emit("taken");
+  minutesOf(a);
+}, { immediate: true });
 watch(() => props.shared, (url) => {
   if (!url) return;
   text.value = url;
@@ -267,7 +266,8 @@ const PILL: Record<Run["state"], [string, string]> = {
       <label for="om-ask" :class="current ? 'om-sr' : 'om-eyebrow'">What can we get for you?</label>
       <div class="om-row gap-8">
         <input id="om-ask" v-model="text" class="om-input u-grow u-min0" :placeholder="current ? 'Ask for something else' : 'A product, a trip or a link'" maxlength="300" autocomplete="off" enterkeyhint="send" />
-        <button class="om-send" type="submit" aria-label="Ask your agent" :disabled="!canSend"><ArrowUp :size="22" /></button>
+        <button v-if="app.hears.value && !text" class="om-send alt" type="button" aria-label="Speak to OfferMate" @click="app.openVoice()"><Mic :size="22" /></button>
+        <button v-else class="om-send" type="submit" aria-label="Ask your agent" :disabled="!canSend"><ArrowUp :size="22" /></button>
       </div>
       <template v-if="link">
         <div class="om-row gap-8 om-small"><Link2 :size="16" class="u-brand" />A product on <StoreMark :store="link.store" class="xs" /><b>{{ storeName(link.store) }}</b></div>

@@ -2,9 +2,10 @@
 // OfferMate's shell: sign-in, first run, the five tabs (the shopper's agents, stores, orders, earning with a
 // card, account) and the pages and sheets on top of them.
 import { computed, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from "vue";
-import { Bell, Package, Sparkles, Store, TrendingUp, User } from "@lucide/vue";
+import { Bell, Mic, Package, Sparkles, Store, TrendingUp, User } from "@lucide/vue";
 import type { OfferMateApi } from "./api";
 import { APP, ago, type AppContext, type Tab } from "./context";
+import { follow } from "./commands";
 import { demoDevice, type Prompt } from "./demo";
 import { defaultDevice, type Device } from "./device";
 import { useLayer } from "./layers";
@@ -15,6 +16,7 @@ import { kindOf, live, pageKey, track, type PageSeen } from "./live";
 import { pageOffers } from "./offers";
 import { rupees } from "./money";
 import { connectShell } from "./shell";
+import { ear } from "./voice";
 import { ApiError, type Allowance, type BillReturn, type Ask, type Catalog, type Notice, type Profile } from "./model";
 import Welcome from "./views/Welcome.vue";
 import Onboard from "./views/Onboard.vue";
@@ -34,6 +36,7 @@ import BookView from "./views/BookView.vue";
 import ReportsView from "./views/ReportsView.vue";
 import PromptSheet from "./ui/PromptSheet.vue";
 import Sheet from "./ui/Sheet.vue";
+import VoiceSheet from "./ui/VoiceSheet.vue";
 
 type Page = "order" | "product" | "store" | "bills" | "mandates" | "book" | "pay" | "reports";
 const props = defineProps<{ api: OfferMateApi; device?: Device }>();
@@ -53,6 +56,11 @@ const prompting = shallowRef<{ prompt: Prompt; done(picked: string | null): void
 const notices = ref<Notice[] | null>(null);
 const showNotices = ref(false);
 const showAllowance = ref(false);
+const limitsSaid = ref("");
+const hears = ref(false);
+const listening = ref(false);
+/** What comes in minutes that the start page should show. */
+const aisle = ref<"grocery" | "medicine" | null>(null);
 let allowanceDone: (() => void) | undefined;
 function closeAllowance() {
   showAllowance.value = false;
@@ -74,7 +82,7 @@ useLayer(() => (pages.value.length ? back() : ctx.go("agent")), () => phase.valu
 
 const device = props.device ?? defaultDevice(api.auth.kind === "sample");
 const ctx: AppContext = {
-  api, profile, catalog, allowance, tab, unread, runId, prompt,
+  api, profile, catalog, allowance, tab, unread, runId, prompt, hears,
   device: device.kind === "simulated" && api.demo ? demoDevice(device, api, prompt) : device,
   go(t) {
     if (t === "agent" && tab.value === "agent" && !pages.value.length) runId.value = null;
@@ -99,14 +107,22 @@ const ctx: AppContext = {
   openBooking(wish) { open("book", JSON.stringify(wish)); },
   openPay(sort) { open("pay", sort); },
   openReports(book) { open("reports", book); },
-  openAllowance(edit, done) {
+  openAllowance(edit, done, said) {
     if (!edit && allowance.value && ["ACTIVE", "PAUSED"].includes(allowance.value.status)) return ctx.openMandates();
     allowanceDone = done;
+    limitsSaid.value = said ?? "";
     showAllowance.value = true;
   },
   openMandates() { if (page.value?.kind !== "mandates") open("mandates", ""); },
   openOrder(id) { open("order", id); },
   openNotices() { showNotices.value = true; },
+  openVoice() { listening.value = true; },
+  follow(c) {
+    follow(c, ctx, {
+      minutes(a) { ctx.go("agent"); runId.value = null; aisle.value = a; },
+      back() { if (pages.value.length) back(); else if (runId.value) runId.value = null; else ctx.go("agent"); },
+    });
+  },
   toast(text) {
     toastText.value = text;
     clearTimeout(toastTimer);
@@ -129,7 +145,7 @@ function reset() {
   pages.value = [];
   runId.value = null;
   incoming.value = null;
-  showAllowance.value = false;
+  showAllowance.value = listening.value = false;
   tab.value = "agent";
 }
 
@@ -161,6 +177,7 @@ async function enter() {
 }
 
 onMounted(async () => {
+  void ear()?.status().then((s) => { hears.value = s.can; }, () => undefined);
   const answer = bankAnswer();
   if (await api.auth.session().catch(() => false)) await enter();
   else phase.value = "welcome";
@@ -264,7 +281,7 @@ const TABS: { id: Tab; label: string; icon: unknown }[] = [
       <ReportsView v-else-if="page?.kind === 'reports'" :key="page.id" :book="page.id === 'others' ? 'others' : 'own'" @back="back" />
       <StoreView v-else-if="page?.kind === 'store'" :id="page.id" :key="page.id" @back="back" />
       <template v-else>
-        <AgentView v-if="tab === 'agent'" :incoming="incoming" :shared="shared" @taken="incoming = null; shared = ''" />
+        <AgentView v-if="tab === 'agent'" :incoming="incoming" :shared="shared" :aisle="aisle" @taken="incoming = null; shared = ''; aisle = null" />
         <StoresView v-else-if="tab === 'stores'" />
         <OrdersView v-else-if="tab === 'orders'" />
         <PartnerView v-else-if="tab === 'partner'" />
@@ -278,7 +295,9 @@ const TABS: { id: Tab; label: string; icon: unknown }[] = [
         </button>
       </nav>
 
-      <AllowanceSheet v-if="showAllowance" @close="closeAllowance" />
+      <button v-if="hears && page?.kind !== 'product' && !(tab === 'agent' && !page)" class="om-mic-float" type="button" aria-label="Speak to OfferMate" @click="ctx.openVoice()"><Mic :size="24" /></button>
+      <VoiceSheet v-if="listening && ear()" :ear="ear()!" @close="listening = false" />
+      <AllowanceSheet v-if="showAllowance" :said="limitsSaid" @close="closeAllowance" />
       <Sheet v-if="showNotices" label="Notifications" @close="showNotices = false">
         <h2 class="om-h2 mb-8">Notifications</h2>
         <div v-if="notices?.length" class="om-list">

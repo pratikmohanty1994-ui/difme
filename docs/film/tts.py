@@ -35,7 +35,7 @@ def say(only):
         for n, l in enumerate(lines):
             i, f = f'{sid}-{n}', f'voice/{sid}-{n}.wav'
             if (only and i not in only) or (not only and os.path.exists(f)): continue
-            for a, b in [('OfferMate', 'Offer Mate'), ('masked ID', 'masked I.D.'), ('UPI', 'U.P.I.'), ('KYC', 'K.Y.C.'), ('GPS', 'G.P.S.'), ('AI ', 'A.I. '), ('AI.', 'A.I.'), ('...', ',')]: l = l.replace(a, b)
+            for a, b in [('OfferMate', 'Offer Mate'), ('masked ID', 'masked I.D.'), ('passkey', 'pass key'), ("that you're an adult", 'that you are an adult'), ('Pause it, and', 'Pause it. And'), ('UPI', 'U.P.I.'), ('KYC', 'K.Y.C.'), ('GPS', 'G.P.S.'), ('AI ', 'A.I. '), ('AI.', 'A.I.'), ('...', ',')]: l = l.replace(a, b)
             x = []
             for t in parts(l):
                 torch.manual_seed(seed)

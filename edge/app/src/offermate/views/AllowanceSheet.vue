@@ -17,6 +17,8 @@ import Protection from "./Protection.vue";
 import BudgetRulesForm from "./BudgetRulesForm.vue";
 import NetworkFields from "./NetworkFields.vue";
 
+/** {@code said}: the limits as the person spoke them, read into the page to check at once. */
+const props = defineProps<{ said?: string }>();
 const emit = defineEmits<{ close: [] }>();
 const app = useApp();
 const { busy, error, run } = useAction();
@@ -112,6 +114,7 @@ async function refresh() {
 const onFocus = () => void Promise.all([load(), refresh()]).catch(() => undefined);
 onMounted(async () => {
   await run(load);
+  if (props.said) { words.value = props.said; understand(); }
   window.addEventListener("focus", onFocus);
 });
 onBeforeUnmount(() => window.removeEventListener("focus", onFocus));

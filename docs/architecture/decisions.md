@@ -4070,3 +4070,32 @@ The FR-02 "book it for me" pack stays: it asks providers for quotes, while this 
 **Open.** The sites in the app are examples: a booking, recharge, bill or pharmacy site needs an agreement, and its checkout or
 API set up by the operator. Rides and food over ONDC need the operator to join the network as a buyer app. The cluster
 check does not cover bookings and bills yet.
+
+---
+
+## ADR-048 — Talking to OfferMate, heard on the phone (owner 2026-12-25)
+
+A person can speak to the app instead of typing. Their phone does all the listening: no server hears them, and no licence
+beyond the OSI ones is needed.
+
+**Decision.**
+
+1. **The engine is whisper.cpp (MIT), compiled from source into the Tauri shell** through `whisper-rs` (Unlicense), behind the
+   Cargo feature `voice`. OfferMate's Android build turns it on; every other build answers that it can't hear, and the app
+   then shows no microphone. A hosted speech service, or a kit made for another app framework, would send the voice away or not fit the shell.
+2. **One download, when the person turns voice on**, from a fixed revision, kept only if its SHA-256 is the one in the code, and
+   checked again each time it is loaded. English uses the `base` model (57 MB). Hindi, and Hindi mixed with English, uses `small`
+   (181 MB) and is written down in English. The person can remove it.
+3. **The sound stays in memory** until it is words, 15 seconds at most, and is never written to storage or sent. The page can
+   only hand over a recording and get text back.
+4. **Words become one of a fixed list of steps** (`commands.ts`), by rules, not by a model: open a store or a page, a booking, a
+   recharge or a bill, the budget with the limits as said, reports, or a product to look for.
+5. **Voice never approves.** Approving, paying, signing, codes, sharing an ID and raising a limit aren't in the list; asked for one,
+   the app says it needs their finger. Spoken limits fill the same page to check as typed ones, and are signed there.
+6. **It shows what it heard.** Going to a page happens by itself after a moment, and the person can change the words first. A
+   request the agents could buy waits for a tap, since inside a budget they may then buy without asking.
+7. The microphone is asked for the first time the person taps it, and only OfferMate's own page gets it: a store's or bank's page
+   opened in the app is refused.
+
+**Open.** The app doesn't speak back: the good open voices we found bring in a GPL library. Tested so far on clear synthetic
+speech; real voices, street noise and slower phones are still to be measured. iPhone builds don't have it yet.

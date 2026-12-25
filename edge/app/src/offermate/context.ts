@@ -1,5 +1,6 @@
 // What every OfferMate screen shares: the API, the device, the signed-in person, the catalogue, navigation, the toast.
 // Provided once by OfferMateApp and read with useApp(); screens never reach the transport any other way.
+import type { Command } from "./commands";
 import { inject, ref, type InjectionKey, type Ref } from "vue";
 import type { BillSort } from "./model";
 import type { OfferMateApi } from "./api";
@@ -24,8 +25,13 @@ export interface AppContext {
   go(tab: Tab): void;
   /** Hands a request to the shopper's agent (the Agent tab) from anywhere, e.g. a catalogue product. */
   ask(a: Ask): void;
-  /** Opens the shopper's budget for their agent: the mandates page when there is one, else the sheet to set it. With {@code edit} always the sheet; {@code done} once it is closed. */
-  openAllowance(edit?: boolean, done?: () => void): void;
+  /** Opens the shopper's budget for their agent: the mandates page when there is one, else the sheet to set it. With {@code edit} always the sheet; {@code done} once it is closed, {@code said} the limits in the person's own words, to check. */
+  openAllowance(edit?: boolean, done?: () => void, said?: string): void;
+  /** Whether this phone can hear the person (ADR-048), and the sheet that listens. */
+  hears: Ref<boolean>;
+  openVoice(): void;
+  /** Does what the person typed or said; see commands.ts for all it can be. */
+  follow(c: Command): void;
   /** Every mandate the person gave, for their own shopping and as a buying partner. */
   openMandates(): void;
   openOrder(id: string): void;

@@ -71,8 +71,11 @@ jobs:
           rustup target add aarch64-linux-android
           npx tauri android init --ci --skip-targets-install --config src-tauri/tauri.offermate.conf.json $DEMO_CONFIG
           npm run -s android:offermate   # our activity, page reader, icon and manifest
+          # whisper.cpp (feature voice, ADR-048) is compiled from source with the NDK's own compiler
+          { echo "CMAKE_TOOLCHAIN_FILE_aarch64_linux_android=$PWD/android/android.toolchain.cmake"
+            echo "BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android=--sysroot=$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot"; } >> "$GITHUB_ENV"
       - name: Build (arm64)
-        run: npx tauri android build --ci --apk --target aarch64 --config src-tauri/tauri.offermate.conf.json $DEMO_CONFIG
+        run: npx tauri android build --ci --apk --target aarch64 --features voice --config src-tauri/tauri.offermate.conf.json $DEMO_CONFIG
       # A key made here and gone with the runner: the APK installs for testing and proves nothing about its origin.
       - name: Sign with a throwaway test key
         run: |
