@@ -8,6 +8,7 @@ package main
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"io/fs"
 	"log"
@@ -49,6 +50,13 @@ func random(n int) string {
 	b := make([]byte, n)
 	_, _ = rand.Read(b)
 	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+// hexID is how the sample stores and the phones' topics name things.
+func hexID() string {
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
 }
 
 type request struct {
@@ -118,8 +126,9 @@ func allowed() []request {
 		{name: "the bank's answer to a monthly limit", host: "offermate", method: "POST", uri: "/v1/offermate/bills/return", json: `{"code":"` + random(32) + `","state":"` + random(32) + `","iss":"https://openfinance.difme.local"}`},
 		{name: "operator's catalogue", host: "ops", method: "PUT", uri: "/v1/operator/offermate/catalog", headers: bearer, json: `{"stores":[{"id":"s1","name":"Men's & Women's","url":"https://shop.example/"}],"offers":[],"products":[{"id":"p1","name":"27\" monitor (select a size), 100% new"}]}`},
 		{name: "an affiliate network's statement", host: "ops", method: "POST", uri: "/v1/operator/offermate/referrals/net-1/statement", json: "click,order,state,sale\nc1,O-1,approved,1200.00\n", headers: map[string]string{"Authorization": "Bearer " + jws, "Content-Type": "text/csv"}},
+		{name: "a phone listening for its notices", host: "push", method: "GET", uri: "/difme-" + hexID() + "/json?since=12h"},
 		{name: "a tracked link", host: "affiliate-sim", method: "GET", uri: "/go?pub=offermate&sub=0123456789abcdef0123456789abcdef&to=https%3A%2F%2Fmaple-sim.difme.local%2Fp%2Fmaple-kettle"},
-		{name: "a card typed at a sample store", host: "maple-sim", method: "POST", uri: "/checkout/pay", form: url.Values{"checkout": {random(32)}, "name": {"A. D'Souza"}, "line": {"Flat 12, St. Mary's Road"}, "city": {"Pune"}, "pin": {"411001"},
+		{name: "a card typed at a sample store", host: "maple-sim", method: "POST", uri: "/checkout/pay", form: url.Values{"checkout": {hexID()}, "name": {"A. D'Souza"}, "line": {"Flat 12, St. Mary's Road"}, "city": {"Pune"}, "pin": {"411001"},
 			"phone": {"+919800000001"}, "holder": {"A. D'Souza"}, "number": {"4111111111111111"}, "exp_month": {"12"}, "exp_year": {"2030"}, "cvc": {"123"}}},
 		{name: "an officer's note", host: "ops", method: "POST", uri: "/v1/kyc/applications/" + id + "/review", headers: bearer, json: `{"decision":"APPROVE","note":"Mrs O'Brien's address matches; proof seen"}`},
 		{name: "sign-in from an app", host: "id", method: "GET", uri: "/realms/offermate/protocol/openid-connect/auth?client_id=offermate&response_type=code&scope=openid&redirect_uri=http%3A%2F%2F127.0.0.1%3A43021%2Fcallback&state=" + random(16) + "&code_challenge=" + random(32) + "&code_challenge_method=S256"},
