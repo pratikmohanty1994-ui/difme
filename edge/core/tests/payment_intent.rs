@@ -2,6 +2,7 @@
 //! `UPDATE_VECTORS=1` writes the shared vectors again.
 
 use difme_edge_core::tee::{self, PaymentIntent, SoftwareTee, Tee};
+use difme_edge_core::wallet::replica::{Request, replicate};
 use difme_edge_core::{EdgeConfig, EdgeCore, integrity};
 
 const ACCOUNT: &str = "0b5e1f3a-9d2c-3c4d-8e5f-6a7b8c9d0e1f";
@@ -26,10 +27,10 @@ fn the_signature_is_the_one_core_checks() {
     same("payment-intent", &now);
 
     let changes = b"what changed".to_vec();
-    let positions = [(0, 0), (1, 23), (2, 24), (11, 1 << 33)].into(); // numbers of several lengths in CBOR
-    let signature = tee::sign_catch_up(&tee, ACCOUNT, 1_766_620_800_123, &positions, &changes).unwrap();
+    let (position, heads) = (1_766_620_800_123_456i64, [7u8; 64]);
+    let signature = tee::sign_catch_up(&tee, ACCOUNT, 1_766_620_800_123, position, &changes, &heads).unwrap();
     same("catch-up", &(serde_json::to_string_pretty(&serde_json::json!({
-        "accountId": ACCOUNT, "deviceId": "phone-vector", "atMs": 1_766_620_800_123i64, "positions": positions,
+        "accountId": ACCOUNT, "deviceId": "phone-vector", "atMs": 1_766_620_800_123i64, "position": position, "heads": integrity::hex(&heads),
         "changes": integrity::hex(&changes), "signature": integrity::hex(&signature),
     })).unwrap() + "\n"));
 }
@@ -48,9 +49,9 @@ fn a_phone_keeps_its_own_name_and_opens_the_account_it_was_linked_to() {
     let (a, b) = (dir("a"), dir("b"));
     let open = |d: &std::path::Path| EdgeCore::open(EdgeConfig { data_dir: Some(d.into()), ..Default::default() }).unwrap();
     let mut phone = open(&a);
-    let (name, key) = phone.registration();
+    let (name, key) = phone.registration().unwrap();
     assert!(name.starts_with("phone-") && key.starts_with("04") && key.len() == 130, "{name} {key}");
-    assert_ne!(name, open(&b).registration().0, "two phones, two names");
+    assert_ne!(name, open(&b).registration().unwrap().0, "two phones, two names");
 
     // the demonstration wallet goes, with what was tried in it
     phone.pay_offline("someone", 5_000).unwrap();
@@ -60,14 +61,28 @@ fn a_phone_keeps_its_own_name_and_opens_the_account_it_was_linked_to() {
     assert_eq!((s.wallet_id.as_str(), s.pending_count), (ACCOUNT, 0));
     assert!(a.join("wallet.am.sealed.wallet-demo").exists());
 
+    // nothing to spend until the bank has set something aside
+    assert_eq!((s.ledger_balance, s.rights_available, s.linked), (0, 0, true));
+    assert!(phone.pay_offline("someone", 5_000).is_err() && phone.give_back(1).is_err());
+    let bank = replicate(&Request {
+        wallet_id: ACCOUNT, currency: "INR", doc: None, device: &name, changes: &[], heads: &[], grants: &[(name.clone(), 20_000)].into(), balance: 0, max: 1 << 15,
+    }).unwrap();
+    phone.wallet().apply(&bank.changes).unwrap();
+    phone.give_back(1_000).unwrap();
+    assert_eq!(phone.status().rights_available, 19_000);
+
     // a real account's waiting payments are never left behind
-    phone.pay_offline("someone", 5_000).unwrap();
+    assert!(phone.pay_offline("someone", 5_000).unwrap_err().to_string().contains("sync"), "not before the bank has answered this phone itself");
+    let intent = PaymentIntent::new(ACCOUNT, &name, "someone", 5_000, "INR");
+    let cose = tee::sign_intent(phone.tee(), &intent).unwrap();
+    phone.wallet().record_payment(&intent, &cose).unwrap();
+    phone.give_back(1_000).unwrap(); // which also stores the wallet
     phone.link(ACCOUNT).unwrap();
     assert_eq!(phone.status().pending_count, 1, "linking again changes nothing");
     assert!(phone.link("1b5e1f3a-9d2c-3c4d-8e5f-6a7b8c9d0e1f").is_err());
     drop(phone);
-    let again = open(&a);
-    assert_eq!((again.registration(), again.status().wallet_id.as_str(), again.status().pending_count), ((name, key), ACCOUNT, 1));
+    let mut again = open(&a);
+    assert_eq!((again.registration().unwrap(), again.status().wallet_id.as_str(), again.status().pending_count), ((name, key), ACCOUNT, 1));
     for d in [a, b] {
         std::fs::remove_dir_all(d).unwrap();
     }

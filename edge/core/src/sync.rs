@@ -17,7 +17,6 @@ use crate::wallet::{PaymentStatus, Wallet, now_ms};
 use crate::{Error, ml::FraudModel};
 use prost::Message;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -119,14 +118,9 @@ impl HubClient {
         Ok(DeviceChallengeResponse::decode(answer.as_slice()).map_err(|e| Error::Sync(e.to_string()))?.nonce)
     }
 
-    /// The answers to a request for missed events; the last one says how far they go.
-    async fn missed(&self, req: &RehydrateRequest) -> Result<Vec<RehydrateResponse>, Error> {
-        let mut recv = self.ask(&[&[], &[], &req.encode_to_vec()]).await?;
-        let mut out = Vec::new();
-        while let Some(frame) = Self::answer(&mut recv).await? {
-            out.push(RehydrateResponse::decode(frame.as_slice()).map_err(|e| Error::Sync(e.to_string()))?);
-        }
-        Ok(out)
+    async fn missed(&self, req: &RehydrateRequest) -> Result<RehydrateResponse, Error> {
+        let answer = self.exchange(&[&[], &[], &req.encode_to_vec()]).await?;
+        RehydrateResponse::decode(answer.as_slice()).map_err(|e| Error::Sync(e.to_string()))
     }
 
     /// Sends the frames on a stream of their own and reads the one frame that answers them.
@@ -261,8 +255,8 @@ pub async fn sync_pending(
                     Status::Accepted => { report.accepted += 1; PaymentStatus::Accepted }
                     Status::Duplicate => { report.duplicate += 1; PaymentStatus::Duplicate }
                     Status::RejectedFraud => { report.rejected += 1; PaymentStatus::RejectedFraud }
-                    Status::RejectedRateLimit => { report.rejected += 1; PaymentStatus::RejectedRateLimit }
-                    Status::Unspecified => { report.retry_later += 1; continue; }
+                    // too many at once: core kept nothing of it, and the next sync tries again
+                    Status::RejectedRateLimit | Status::Unspecified => { report.retry_later += 1; continue; }
                 };
                 if let Err(e) = wallet.set_status(&id, status) {
                     report.last_error = Some(e.to_string());
@@ -282,17 +276,30 @@ pub async fn sync_pending(
     report
 }
 
-/// How far this phone has read its account's events, and which of its wallet changes the server has. Kept next to the
-/// wallet and written after it: what was read counts only once its effect is stored.
+/// How far this phone has heard of its account's payments, and the heads of the bank's wallet document. Kept next to the
+/// wallet and written after it: what was heard counts only once its effect is stored.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Progress {
     pub account: String,
-    pub positions: BTreeMap<i32, i64>,
-    pub sent: Vec<String>,
+    pub position: i64,
+    pub heads: Vec<String>,
+    /// This phone has heard its rights from the bank since it was last linked. Until then it pays nothing offline: what
+    /// it held when it was removed may have gone back to the account (specs/tla/OfflineReserve.tla).
+    pub current: bool,
 }
 
-/// Sends the wallet's changes up and takes the account's missed events in, until there are none left. `keep` stores the
-/// wallet, then the progress, before the next request tells the server that those events have been applied.
+fn outcome(status: &str) -> Option<PaymentStatus> {
+    match status {
+        "ACCEPTED" => Some(PaymentStatus::Accepted),
+        "COMPLETED" => Some(PaymentStatus::Settled),
+        "REJECTED" | "COMPENSATED" => Some(PaymentStatus::Refused),
+        _ => None,
+    }
+}
+
+/// Exchanges wallet changes with the bank's replica and takes in what became of the account's payments, until neither
+/// side lacks anything. `keep` stores the wallet, then the progress, before the next request says that they were applied.
 pub async fn catch_up(
     wallet: &mut Wallet,
     tee: &dyn Tee,
@@ -306,26 +313,33 @@ pub async fn catch_up(
         *progress = Progress { account: account.clone(), ..Default::default() };
     }
     for _ in 0..MAX_PAGES {
-        let (changes, sent) = wallet.changes_after(&progress.sent, MAX_CHANGES);
+        let (changes, sent) = wallet.changes_after(&progress.heads, MAX_CHANGES);
+        let heads = crate::integrity::unhex(&wallet.heads().concat()).unwrap_or_default();
         let at = now_ms();
-        let mut answers = hub
+        let answer = hub
             .missed(&RehydrateRequest {
                 client_id: account.clone(),
                 device_id: tee.device_id().into(),
-                positions: progress.positions.clone().into_iter().collect(),
+                position: progress.position,
                 client_timestamp_ms: at,
-                signature: tee::sign_catch_up(tee, &account, at, &progress.positions, &changes)?,
+                signature: tee::sign_catch_up(tee, &account, at, progress.position, &changes, &heads)?,
                 automerge_changes: changes,
+                wallet_heads: heads,
             })
             .await?;
-        let last = answers.pop().filter(|l| !l.positions.is_empty()).ok_or_else(|| Error::Sync("the answer has no end".into()))?;
-        for e in &answers {
-            report.refused_later += (wallet.take_event(&e.event_type, &e.cloudevent)? == Some(PaymentStatus::Refused)) as u32;
+        let theirs = answer.wallet.ok_or_else(|| Error::Sync("the answer has no wallet".into()))?;
+        wallet.apply(&theirs.changes)?;
+        for o in &answer.outcomes {
+            if let Some(status) = outcome(&o.status) {
+                report.refused_later += (wallet.take_outcome(&o.idempotency_key, status)? && status == PaymentStatus::Refused) as u32;
+            }
         }
-        progress.positions = last.positions.into_iter().collect();
-        progress.sent = sent;
+        progress.position = answer.position;
+        progress.heads = theirs.heads.chunks_exact(32).map(crate::integrity::hex).collect();
+        let done = answer.snapshot_complete && theirs.complete && sent && wallet.changes_after(&progress.heads, MAX_CHANGES).0.is_empty();
+        progress.current |= done;
         keep(wallet, progress)?;
-        if last.snapshot_complete && wallet.changes_after(&progress.sent, MAX_CHANGES).0.is_empty() {
+        if done {
             return Ok(());
         }
     }

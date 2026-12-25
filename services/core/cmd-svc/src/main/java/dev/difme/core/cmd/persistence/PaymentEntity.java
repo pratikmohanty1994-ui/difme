@@ -20,6 +20,7 @@ public class PaymentEntity extends PanacheEntityBase {
     @Id @Column(name = "payment_id") public UUID paymentId;
     @Column(name = "idempotency_key", nullable = false, unique = true) public UUID idempotencyKey;
     @Column(name = "debit_account_id", nullable = false) public UUID debitAccountId;
+    @Column(name = "source_account_id") public UUID sourceAccountId;   // a phone's reserve; null: the debited account itself
     @Column(name = "credit_account_id", nullable = false) public UUID creditAccountId;
     @Column(name = "amount_minor", nullable = false) public long amountMinor;
     @Column(nullable = false, length = 3) public String currency;

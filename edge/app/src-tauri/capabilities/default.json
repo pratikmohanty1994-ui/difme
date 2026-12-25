@@ -10,6 +10,7 @@
     "allow-wallet-status",
     "allow-link-phone",
     "allow-pay-offline",
+    "allow-give-back",
     "allow-sync",
     "allow-attestation",
     "allow-open-app",

@@ -32,7 +32,7 @@ class AsyncDispatcherTest {
 
     static Dispatcher.Job job(UUID id) {
         return new Dispatcher.Job(id, UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), 100, "INR", null,
-                Dispatcher.Mode.SAGA, "t");
+                Dispatcher.Mode.SAGA, "t", null);
     }
 
     static AsyncDispatcher async(FakeDispatcher d, int workers, int capacity) {

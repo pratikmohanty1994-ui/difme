@@ -11,18 +11,23 @@ service PaymentCommandService {
   rpc SubmitPayment(SubmitPaymentRequest) returns (SubmitPaymentResponse);
 }
 
-// Served by quarkus-cmd-svc for rehydration-svc: whether a phone's own request to catch up is really that phone's.
+// Served by quarkus-cmd-svc for rehydration-svc.
 service PaymentDeviceService {
-  // PERMISSION_DENIED: not signed by a phone registered for the account. FAILED_PRECONDITION: signed too long ago or ahead.
+  // Checks that a request to catch up is a registered phone's own, then merges the phone's wallet changes into the bank's
+  // replica and sets the phone's rights to what core holds in reserve for it. PERMISSION_DENIED: not signed by a phone
+  // registered for the account. FAILED_PRECONDITION: signed too long ago or ahead. INVALID_ARGUMENT: the phone changed
+  // something in the wallet that is not its own; nothing was merged.
   rpc CheckCatchUp(CheckCatchUpRequest) returns (CheckCatchUpResponse);
 }
 
 message CheckCatchUpRequest { RehydrateRequest request = 1; }
-message CheckCatchUpResponse { int64 registered_at_ms = 1; }
+message CheckCatchUpResponse {
+  int64 registered_at_ms = 1;
+  WalletUpdate wallet = 2;
+}
 
-// Served by rehydration-svc (PDF §7.3): a phone sends its wallet changes up and gets the payment events it missed. Each
-// request answers with events and then one message that carries `positions`; the phone sends those back in its next
-// request once it has applied the events, and nothing is taken as read before that.
+// Served by rehydration-svc (PDF §7.3): a phone sends its wallet changes up and gets the bank's, with what became of its
+// account's payments. One answer per request; the phone asks again until `snapshot_complete` and `wallet.complete`.
 service RehydrationService {
   rpc Rehydrate(stream RehydrateRequest) returns (stream RehydrateResponse);
 }
@@ -84,24 +89,37 @@ message SubmitPaymentResponse {
 // Device to hub (QUIC, ALPN difme/1): a stream that starts with two empty frames carries this and is answered with
 // RehydrateResponse frames until the stream ends.
 message RehydrateRequest {
-  reserved 2, 4;
-  reserved "vector_clock", "last_committed_offset";
+  reserved 2, 4, 6;
+  reserved "vector_clock", "last_committed_offset", "positions";
   string client_id = 1;             // the wallet: its account id
-  bytes automerge_changes = 3;      // wallet changes the server has not confirmed yet
+  bytes automerge_changes = 3;      // wallet changes the bank has not confirmed yet
   string device_id = 5;
-  map<int32, int64> positions = 6;  // per partition, the offset after the last event this phone has applied and kept
   int64 client_timestamp_ms = 7;
   // The device's ES256 signature (r || s): a COSE_Sign1 whose payload is the canonical CBOR map {1: client_id,
-  // 2: device_id, 3: client_timestamp_ms, 4: positions, 5: SHA-256 of automerge_changes}.
+  // 2: device_id, 3: client_timestamp_ms, 4: position, 5: SHA-256 of automerge_changes, 6: SHA-256 of wallet_heads}.
   bytes signature = 8;
+  bytes wallet_heads = 9;           // the heads of the phone's wallet document, 32 bytes each
+  int64 position = 10;              // from the last answer this phone has applied and kept; 0: none
 }
 
 message RehydrateResponse {
-  string event_id = 1;          // UUIDv7, CloudEvents id
-  int64 offset = 2;
-  bytes cloudevent = 3;         // the event's data (JSON), without what only the bank should see
-  bool snapshot_complete = 4;   // on the last message: nothing more to read; otherwise ask again with `positions`
-  int32 partition = 5;
-  string event_type = 6;        // CloudEvents type
-  map<int32, int64> positions = 7;   // on the last message only
+  reserved 1, 2, 3, 5, 6, 7;
+  reserved "event_id", "offset", "cloudevent", "partition", "event_type", "positions";
+  bool snapshot_complete = 4;       // no more outcomes for now
+  repeated PaymentOutcome outcomes = 8;   // the same one may come again
+  int64 position = 9;               // for the next request
+  WalletUpdate wallet = 10;
+}
+
+// Where a payment of the account has got to.
+message PaymentOutcome {
+  string idempotency_key = 1;
+  string status = 2;                // ACCEPTED, COMPLETED, COMPENSATED or REJECTED
+}
+
+// What a phone's wallet document lacks of the bank's.
+message WalletUpdate {
+  bytes changes = 1;                // automerge changes
+  bytes heads = 2;                  // of the bank's document, 32 bytes each: the phone need not send what they cover
+  bool complete = 3;
 }

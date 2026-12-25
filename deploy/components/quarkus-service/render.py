@@ -113,11 +113,19 @@ def manifests(s: dict) -> list[dict]:
             {"name": "DIFME_EXCHANGE_CLUSTER_EGRESS_ENDPOINT", "value": "$(POD_IP):9020"},
         ])
         container["ports"].append({"name": "udp-egress", "containerPort": 9020, "protocol": "UDP"})
+    containers = [container]
+    # The merge engine for phones' offline wallets (ADR-016, services/hub/wallet-replica): on the pod's loopback only, keeps
+    # nothing. A binary of the hub's image.
+    if s.get("wallets"):
+        containers.append({
+            "name": "wallet-replica", "image": "ghcr.io/pratikmohanty1994-ui/difme-quinn-hub:0.1.0",
+            "command": ["/usr/local/bin/wallet-replica"],
+            "resources": {"requests": {"cpu": "5m", "memory": "32Mi"}, "limits": {"memory": "96Mi"}}})
     if mounts:
         container["volumeMounts"] = mounts
     # No service-link env (KUBERNETES-style <SVC>_PORT=tcp://...): our services resolve by DNS, and those variables
     # collided with an image's own config once (flagd, 2026-11-19).
-    spec = {"serviceAccountName": s["name"], "enableServiceLinks": False, "containers": [container]}
+    spec = {"serviceAccountName": s["name"], "enableServiceLinks": False, "containers": containers}
     if s.get("fixlog"):
         spec["securityContext"] = {"fsGroup": 185}   # the image's user writes the claim
     if volumes:

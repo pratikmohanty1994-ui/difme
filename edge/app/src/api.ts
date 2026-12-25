@@ -41,6 +41,8 @@ export interface WalletApi {
   status(): Promise<WalletStatus>;
   payOffline(payee: string, amountMinor: number): Promise<Payment>;
   sync(): Promise<WalletStatus>;
+  /** Gives up rights to spend offline; the bank puts the money back into the account. */
+  giveBack(amountMinor: number): Promise<WalletStatus>;
   /** Registers this phone for the signed-in customer's account; until then the bank takes no payment from it. */
   link(): Promise<WalletStatus>;
   attestation(): Promise<Attestation>;
@@ -59,6 +61,7 @@ const tauri: WalletApi = {
   status: () => invoke("wallet_status"),
   payOffline: (payee, amountMinor) => invoke("pay_offline", { payee, amountMinor }),
   sync: () => invoke("sync"),
+  giveBack: (amountMinor) => invoke("give_back", { amountMinor }),
   link: () => invoke("link_phone"),
   attestation: () => invoke("attestation"),
   openApp: (name) => invoke("open_app", { name }),
@@ -86,6 +89,9 @@ export function standIn(): WalletApi {
     sync: async () => {
       throw new Error("no hub configured (stand-in)");
     },
+    giveBack: async () => {
+      throw new Error("not in the stand-in");
+    },
     link: async () => {
       throw new Error("a phone is linked in the DIFME wallet app");
     },
@@ -98,6 +104,26 @@ export function standIn(): WalletApi {
 
 /** A wallet belongs to an account once the bank has named one (a UUID); before that it only shows how it works. */
 export const linked = (s: WalletStatus): boolean => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(s.walletId);
+
+/** Keeps a linked phone up to date while the app is open: at the start, when the network is back, when the app is looked at
+ * again. A sync that fails is tried at the next of these. Returns how to stop. */
+export function keepSynced(w: WalletApi, everyMs = 30_000): () => void {
+  let last = -Infinity;
+  const go = async () => {
+    if (document.visibilityState === "hidden" || Date.now() - last < everyMs) return;
+    last = Date.now();
+    const s = await w.status();
+    if (s.hubConfigured && linked(s)) await w.sync();
+  };
+  const on = () => void go().catch(() => {});
+  window.addEventListener("online", on);
+  document.addEventListener("visibilitychange", on);
+  on();
+  return () => {
+    window.removeEventListener("online", on);
+    document.removeEventListener("visibilitychange", on);
+  };
+}
 
 export const api: WalletApi = isTauri() ? tauri : standIn();
 

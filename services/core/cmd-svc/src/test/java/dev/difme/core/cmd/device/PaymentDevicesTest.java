@@ -14,6 +14,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -22,19 +24,30 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 @EnabledIfEnvironmentVariable(named = "BULK_TEST_DB", matches = ".+", disabledReason = "needs a PostgreSQL: BULK_TEST_DB=jdbc:postgresql://…?user=…")
 class PaymentDevicesTest {
     static final UUID ACCOUNT = UUID.fromString(SignedIntentTest.payment().getDebitAccountId()), OTHER = UUID.randomUUID();
+    static final String SCHEMA = schema();
     final PaymentDevices devices = new PaymentDevices();
     String url = System.getenv("BULK_TEST_DB");
+
+    static String schema() {
+        try {
+            return "CREATE SCHEMA IF NOT EXISTS core; DROP TABLE IF EXISTS core.payment_device, core.offline_move, core.wallet_replica, core.payment; "
+                    + "CREATE TABLE core.payment (payment_id uuid PRIMARY KEY, status varchar(20) NOT NULL); "
+                    + Files.readString(Path.of("src/main/resources/db/migration/V7__payment_device.sql")) + Files.readString(Path.of("src/main/resources/db/migration/V8__offline_reserve.sql"));
+        } catch (java.io.IOException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 
     @BeforeEach
     void setUp() throws Exception {
         devices.metrics = new SimpleMeterRegistry();
+        devices.releaseAfter = Duration.ofDays(7);
         devices.db = (AgroalDataSource) Proxy.newProxyInstance(getClass().getClassLoader(), new Class<?>[] {AgroalDataSource.class}, (p, m, a) -> {
             if (m.getName().equals("getConnection")) return DriverManager.getConnection(url);
             throw new UnsupportedOperationException(m.getName());
         });
         try (Connection c = DriverManager.getConnection(url); var s = c.createStatement()) {
-            s.execute("CREATE SCHEMA IF NOT EXISTS core; DROP TABLE IF EXISTS core.payment_device; "
-                    + Files.readString(Path.of("src/main/resources/db/migration/V7__payment_device.sql")));
+            s.execute(SCHEMA);
         }
     }
 
@@ -55,13 +68,28 @@ class PaymentDevicesTest {
 
         assertTrue(devices.revoke(ACCOUNT, p.getDeviceId()));
         assertFalse(devices.revoke(ACCOUNT, p.getDeviceId()));
-        assertEquals(stranger, devices.refusal(p, ACCOUNT), "removed");
+        assertNull(devices.refusal(p, ACCOUNT), "removed, but signed before that");
+        removedAt(Instant.ofEpochMilli(p.getClientTimestampMs() - 1));
+        assertEquals(stranger, devices.refusal(p, ACCOUNT), "signed after it was removed");
+        removedAt(Instant.now().minus(Duration.ofDays(8)));
+        assertEquals(stranger, devices.refusal(p, ACCOUNT), "too late");
+        removedAt(Instant.now());
         assertTrue(devices.of(ACCOUNT).isEmpty());
         assertEquals(p.getDeviceId(), devices.removed(ACCOUNT).getFirst().device_id());
         assertTrue(devices.removed(OTHER).isEmpty());
         devices.register(ACCOUNT, p.getDeviceId(), SignedIntentTest.KEY);
         assertNull(devices.refusal(p, ACCOUNT), "registered again");
         assertTrue(devices.removed(ACCOUNT).isEmpty());
+    }
+
+    private void removedAt(Instant at) {
+        try (Connection c = DriverManager.getConnection(url); var s = c.prepareStatement("UPDATE core.payment_device SET revoked_at = ? WHERE account_id = ?")) {
+            s.setTimestamp(1, java.sql.Timestamp.from(at));
+            s.setObject(2, ACCOUNT);
+            s.execute();
+        } catch (java.sql.SQLException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     @Test
@@ -72,7 +100,7 @@ class PaymentDevicesTest {
         assertNull(devices.registered(r, ACCOUNT), "registered, but for another account");
         devices.register(ACCOUNT, r.getDeviceId(), SignedIntentTest.KEY);
         assertTrue(Math.abs(devices.registered(r, ACCOUNT).toEpochMilli() - System.currentTimeMillis()) < 60_000);
-        assertNull(devices.registered(r.toBuilder().putPositions(0, 1).build(), ACCOUNT), "not what the phone signed");
+        assertNull(devices.registered(r.toBuilder().setPosition(1).build(), ACCOUNT), "not what the phone signed");
         devices.revoke(ACCOUNT, r.getDeviceId());
         assertNull(devices.registered(r, ACCOUNT), "removed");
         assertEquals(4, devices.metrics.counter("difme_device_catch_ups_refused_total").count());

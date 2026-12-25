@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { simulatedBank, type BankApi } from "./bank";
-import { api as walletDefault, type WalletApi } from "./api";
+import { api as walletDefault, keepSynced, type WalletApi } from "./api";
 import HomeView from "./views/HomeView.vue";
 import PayView from "./views/PayView.vue";
 import AskView from "./views/AskView.vue";
@@ -99,11 +99,13 @@ function takeApproval(link: string | null) {
   mandatePart.value = "apps";
   tab.value = "mandates";
 }
+let stopSync: (() => void) | undefined;
 onMounted(async () => {
+  stopSync = keepSynced(wallet);
   stop = await approvals.watch(takeApproval);
   takeApproval(await approvals.initial());
 });
-onBeforeUnmount(() => stop?.());
+onBeforeUnmount(() => { stop?.(); stopSync?.(); });
 
 function openMandate(id: string) {
   mandatePart.value = "mandates";

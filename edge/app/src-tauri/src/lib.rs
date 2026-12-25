@@ -704,7 +704,7 @@ async fn sync(core: State<'_, Core>) -> Result<WalletStatus, String> {
 async fn link_phone(gw: State<'_, Gateway>, session: State<'_, BankSession>, core: State<'_, Core>) -> Result<WalletStatus, String> {
     let (base, client) = gw.0.as_ref().ok_or("no gateway configured (DIFME_GATEWAY)")?;
     let token = session.0.token(client, &idp_url()?, signin::BANK_CLIENT).await?;
-    let (device, key) = core.0.lock().await.registration();
+    let (device, key) = core.0.lock().await.registration().map_err(err)?;
     let body = serde_json::json!({ "device_id": device, "public_key": key }).to_string();
     let r = send_as(base, client, "POST", "/bank/v1/wallet/devices", Some(body), None, token.as_deref()).await?;
     let answer: serde_json::Value = serde_json::from_str(&r.body).unwrap_or_default();
@@ -716,6 +716,17 @@ async fn link_phone(gw: State<'_, Gateway>, session: State<'_, BankSession>, cor
     }
     let mut c = core.0.lock().await;
     c.link(answer["account_id"].as_str().unwrap_or_default()).map_err(err)?;
+    let _ = c.sync().await; // what the phone may spend; without a network the status says that it has not synced
+    Ok(c.status())
+}
+
+/// Gives up rights to spend offline, then tells the bank, which puts the money back into the account. Without a network the
+/// rights are gone here already and the bank hears of it at the next sync.
+#[tauri::command]
+async fn give_back(amount_minor: i64, core: State<'_, Core>) -> Result<WalletStatus, String> {
+    let mut c = core.0.lock().await;
+    c.give_back(amount_minor).map_err(err)?;
+    c.sync().await.map_err(err)?;
     Ok(c.status())
 }
 
@@ -800,7 +811,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            wallet_status, link_phone, pay_offline, sync, attestation, open_app, exchange_call, bank_call, holder_identity, credentials_list,
+            wallet_status, link_phone, pay_offline, give_back, sync, attestation, open_app, exchange_call, bank_call, holder_identity, credentials_list,
             credential_offer, credential_accept, credentials_poll, credential_delete, surface_confirm, mandate_sign, task_sign, permission_confirm, approval_launch_link, agent_return, wallet_launch_link, bank_sign_in, bank_logout,
             presentation_open, presentation_answer, presentation_decline, offermate_sign_in, offermate_logout, offermate_session,
             offermate_call, offermate_open, page::open_store, page::read_offers, page::read_page

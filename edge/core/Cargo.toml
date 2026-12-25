@@ -8,7 +8,7 @@ rust-version.workspace = true
 description = "Edge wallet core: automerge escrow CRDT, Blake3 integrity, simulated TEE (EAT/COSE), Wasmtime WASI P2 rule host, QUIC sync with the hub."
 
 [dependencies]
-automerge = "0.12"
+difme-wallet = { path = "../../services/hub/wallet" }
 blake3 = "1"
 sha2 = "0.10"
 p256 = { version = "0.13", features = ["ecdsa"] }

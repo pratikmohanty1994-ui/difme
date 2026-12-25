@@ -44,7 +44,7 @@ public class PaymentResource {
         try {
             cmd = new SubmitPayment(UUID.fromString(key), UUID.fromString(b.debitAccountId()),
                     UUID.fromString(b.creditAccountId()), new Money(b.amount().amountMinor(), b.amount().currency()),
-                    b.channel(), null, b.targetBank());
+                    b.channel(), null, b.targetBank(), null);
         } catch (IllegalArgumentException | NullPointerException e) {
             return problem(422, e.getMessage());
         }

@@ -267,17 +267,17 @@ pub fn intent_signature(cose: &[u8]) -> Result<Vec<u8>, Error> {
     Ok(CoseSign1::from_tagged_slice(cose).map_err(|e| Error::Tee(format!("signed intent: {e:?}")))?.signature)
 }
 
-/// Signs a request for the events an account missed: from which positions, and with which wallet changes. The signature
+/// Signs a request to catch up: from which position, and with which wallet changes and heads. The signature
 /// alone goes with it, as for a payment.
-pub fn sign_catch_up(tee: &dyn Tee, account_id: &str, at_ms: i64, positions: &std::collections::BTreeMap<i32, i64>, changes: &[u8]) -> Result<Vec<u8>, Error> {
+pub fn sign_catch_up(tee: &dyn Tee, account_id: &str, at_ms: i64, position: i64, changes: &[u8], heads: &[u8]) -> Result<Vec<u8>, Error> {
     use sha2::Digest;
-    let positions = positions.iter().map(|(p, o)| (Cbor::Integer((*p).into()), Cbor::Integer((*o).into()))).collect();
     let map = Cbor::Map(vec![
         (Cbor::Integer(1.into()), Cbor::Text(account_id.into())),
         (Cbor::Integer(2.into()), Cbor::Text(tee.device_id().into())),
         (Cbor::Integer(3.into()), Cbor::Integer(at_ms.into())),
-        (Cbor::Integer(4.into()), Cbor::Map(positions)),
+        (Cbor::Integer(4.into()), Cbor::Integer(position.into())),
         (Cbor::Integer(5.into()), Cbor::Bytes(sha2::Sha256::digest(changes).to_vec())),
+        (Cbor::Integer(6.into()), Cbor::Bytes(sha2::Sha256::digest(heads).to_vec())),
     ]);
     let mut payload = Vec::new();
     coset::cbor::into_writer(&map, &mut payload).expect("CBOR to a Vec");

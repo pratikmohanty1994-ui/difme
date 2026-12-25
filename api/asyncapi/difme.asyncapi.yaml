@@ -35,11 +35,6 @@ channels:
     x-written-by: analytics/flink-jobs/src/main/java/dev/difme/flink/fraud/FraudCepJob.java
     x-read-by: analytics/flink-jobs/src/main/java/dev/difme/flink/archive/EventArchiveJob.java
     messages: { FraudAlert: { $ref: "#/components/messages/FraudAlert" } }
-  crdtDeltas:
-    address: crdt.deltas.v1
-    x-written-by: services/core/rehydration-svc/src/main/resources/application.properties
-    x-read-by: "none: the merge of wallet deltas on the server is not built (ADR-016)"
-    messages: { CrdtDelta: { $ref: "#/components/messages/CrdtDelta" } }
   fineractLoanEvents:
     address: fineract.loan-events.v1
     x-written-by: deploy/platform/rails/fineract/fineract.yaml
@@ -71,7 +66,6 @@ operations:
   publishEdgeScores: { action: send, channel: { $ref: "#/channels/edgeScores" } }
   consumeEdgeScores: { action: receive, channel: { $ref: "#/channels/edgeScores" } }
   publishFraudAlerts: { action: send, channel: { $ref: "#/channels/fraudAlerts" } }
-  consumeCrdtDeltas: { action: receive, channel: { $ref: "#/channels/crdtDeltas" } }
   publishFineractLoanEvents: { action: send, channel: { $ref: "#/channels/fineractLoanEvents" } }
   consumeFineractLoanEvents: { action: receive, channel: { $ref: "#/channels/fineractLoanEvents" } }
   publishMandateStatus: { action: send, channel: { $ref: "#/channels/mandateStatus" } }
@@ -102,10 +96,6 @@ components:
     SettlementReserved: { traits: [{ $ref: "#/components/messageTraits/cloudEvent" }], payload: { schemaFormat: "application/vnd.apache.avro;version=1.9.0", schema: { $ref: "../avro/SettlementReserved.avsc" } } }
     EdgeFraudScore:     { traits: [{ $ref: "#/components/messageTraits/cloudEvent" }], payload: { schemaFormat: "application/vnd.apache.avro;version=1.9.0", schema: { $ref: "../avro/EdgeFraudScore.avsc" } } }
     FraudAlert:         { traits: [{ $ref: "#/components/messageTraits/cloudEvent" }], payload: { schemaFormat: "application/vnd.apache.avro;version=1.9.0", schema: { $ref: "../avro/FraudAlert.avsc" } } }
-    CrdtDelta:
-      description: "What one phone changed in its wallet document (automerge). Key = the account id; value = the phone's signed request, api/proto/difme/payments/v1/payments.proto RehydrateRequest."
-      contentType: application/x-protobuf
-      payload: { type: string, format: binary }
     FineractMessage:    { payload: { schemaFormat: "application/vnd.apache.avro;version=1.9.0", schema: { $ref: "../avro/FineractMessageV1.avsc" } } }
     MandateStatusChanged:
       traits: [{ $ref: "#/components/messageTraits/cloudEvent" }]

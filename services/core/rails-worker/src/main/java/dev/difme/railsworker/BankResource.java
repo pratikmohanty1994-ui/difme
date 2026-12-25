@@ -248,33 +248,53 @@ public class BankResource {
     @POST @Path("/wallet/devices") @Consumes(MediaType.APPLICATION_JSON)
     public Response addDevice(@HeaderParam("X-Difme-Account") String account, NewDevice d) {
         if (d == null || d.device_id() == null || d.public_key() == null) return error(400, "invalid_request", "device_id and public_key are required");
-        return core(account, "POST", "", Delegation.JSON.createObjectNode().put("device_id", d.device_id()).put("public_key", d.public_key()).toString());
+        return core(account, "POST", "", Delegation.JSON.createObjectNode().put("device_id", d.device_id()).put("public_key", d.public_key()).toString(), null);
     }
 
     @GET @Path("/wallet/devices")
     public Response devices(@HeaderParam("X-Difme-Account") String account) {
-        return core(account, "GET", "", null);
+        return core(account, "GET", "", null, null);
     }
 
     @jakarta.ws.rs.DELETE @Path("/wallet/devices/{id}")
     public Response removeDevice(@HeaderParam("X-Difme-Account") String account, @PathParam("id") String id) {
         if (!id.matches("[A-Za-z0-9._-]{8,64}")) return error(404, "not_found", "no such phone");
-        return core(account, "DELETE", "/" + id, null);
+        return core(account, "DELETE", "/" + id, null, null);
+    }
+
+    public record SetAside(Long amount_minor) {}
+
+    /** Moves money from the wallet account into what this phone may spend offline. */
+    @POST @Path("/wallet/devices/{id}/offline") @Consumes(MediaType.APPLICATION_JSON)
+    public Response setAside(@HeaderParam("X-Difme-Account") String account, @HeaderParam("Idempotency-Key") String key, @PathParam("id") String id, SetAside s) {
+        if (!id.matches("[A-Za-z0-9._-]{8,64}")) return error(404, "not_found", "no such phone");
+        if (key == null || s == null || s.amount_minor() == null || s.amount_minor() <= 0) return error(400, "invalid_request", "an Idempotency-Key and amount_minor are required");
+        return core(account, "POST", "/" + id + "/offline", Delegation.JSON.createObjectNode().put("amount_minor", s.amount_minor()).toString(), key);
     }
 
     /** Core's answer about the signed-in customer's phones; the customer comes from the gateway, never from the body. */
-    private Response core(String account, String method, String path, String body) {
+    private Response core(String account, String method, String path, String body, String key) {
         Response me = run(account, b -> b.self(account));
         if (me.getStatus() != 200) return me;
-        Delegation.Reply r = mesh.call(method, coreUrl + "/internal/wallets/" + account + "/devices" + path, body, null);
+        Delegation.Reply r = mesh.call(method, coreUrl + "/internal/wallets/" + account + "/devices" + path, body, key);
         if (r.status() == 204) return Response.noContent().build();
         if (r.status() / 100 == 2) return Response.status(r.status()).entity(r.body()).build();
         return switch (r.status()) {
             case 400 -> error(400, "invalid_request", "not a phone's name and key");
+            case 422 -> error(400, "invalid_request", "Idempotency-Key: a UUIDv7, a new one for each request");
             case 404 -> error(404, "not_found", "no such phone");
-            case 409 -> error(409, "refused", "your account can't take a phone now; ask the bank");
+            case 409 -> error(409, "refused", key == null ? "your account can't take a phone now; ask the bank" : detail(r.body()));
             default -> error(503, "unavailable", "payments are unavailable; try again");
         };
+    }
+
+    /** Why core set nothing aside, in its words. */
+    private static String detail(String problem) {
+        try {
+            return Delegation.JSON.readTree(problem).path("detail").asText("the amount can't be set aside");
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            return "the amount can't be set aside";
+        }
     }
 
     @GET @Path("/me")

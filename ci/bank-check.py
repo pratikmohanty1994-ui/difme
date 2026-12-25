@@ -271,6 +271,8 @@ def main():
             check("phone: A sees it", s == 200 and [x["device_id"] for x in (r or {}).get("devices", [])] == [phone["device_id"]], f"{s} {r}")
             s, r = call("POST", d, {**phone, "public_key": "04" + "11" * 64}, A)
             check("phone: a key that is no key is 400", s == 400, f"{s} {r}")
+            s, r = call("POST", f"{d}/{phone['device_id']}/offline", {"amount_minor": 100}, {**A, "Idempotency-Key": "not-a-uuid"})
+            check("phone: setting aside needs a UUIDv7 key", s == 400, f"{s} {r}")
             s, r = call("DELETE", f"{d}/{phone['device_id']}", headers=B)
             s2, r2 = call("DELETE", f"{d}/{phone['device_id']}", headers=A)
             check("phone: only A can remove it", s == 404 and s2 == 204, f"{s} {r} / {s2} {r2}")
