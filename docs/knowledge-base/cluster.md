@@ -271,3 +271,10 @@
 - **Cause:** istio-cni sends every mesh pod's traffic to ztunnel from the moment it runs. It was in wave -4 with OpenBao and SPIRE, ztunnel in wave -3, two minutes later. Until then every health check failed.
 - **Fix:** both in wave -3.
 - **Also:** when the kubelet restarts Envoy Gateway's `shutdown-manager`, its shutdown hook makes Envoy fail its own health check for good (Envoy Gateway 1.4.0 source). The kubelet no longer restarts it (`gateway-config/gateway.yaml`). Not proven to be what kept the pod at 1/2: the run kept no logs of it. The report now has the state and logs of pods that run but are not ready.
+
+### The read side set every payment event aside (cluster run 23, 2026-12-25)
+- **Symptom:** the change feed delivered events to Kafka, nothing appeared in `read.payment_view`, no error in any log.
+- **Cause:** `projection-svc` is a native binary and reads events with its own ObjectMapper. The event records were not registered for reflection, so each one failed to decode, counted as poison and went to the DLQ. Tests on the JVM pass.
+- **Fix:** `@RegisterForReflection` on `PaymentEvent` (also for `replay-engine`), and an error line for every event set aside.
+- **Checked:** old and fixed native binaries on the same six events, through PostgreSQL, Debezium in Kafka Connect and Kafka: 0 stored and 6 set aside before; stored and none set aside after.
+- **Rule:** a native service that calls `readValue` or `writeValueAsString` on a type no REST endpoint uses must register that type.

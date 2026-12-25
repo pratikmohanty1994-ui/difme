@@ -62,6 +62,10 @@ def main():
     print(kubectl("-n", "streaming", "get", "kafkaconnectors").stdout)
     log = kubectl("-n", "streaming", "logs", "debezium-connect-0", "--tail=4000").stdout
     print("\n".join(line[:300] for line in log.splitlines() if "Caused by" in line or " ERROR " in line)[-1500:])
+    for topic in ("payments.events.v1", "projection-svc.payments.dlq"):   # did it reach Kafka, did the reader set it aside?
+        print(kubectl("-n", "streaming", "exec", "difme-dual-0", "--", "/opt/kafka/bin/kafka-get-offsets.sh", "--bootstrap-server",
+                      "localhost:9092", "--topic", topic).stdout.strip())
+    print(kubectl("-n", "core-platform", "logs", "-l", "app=projection-svc", "--tail=300", "--prefix").stdout[-3000:])
     # where the feed started reading, and whether the write side itself keeps restarting (cluster run 21: both at once)
     print("\n".join(line[:260] for line in log.splitlines() if "replication stream from LSN" in line or "First LSN" in line)[-800:])
     print(kubectl("-n", "core-platform", "get", "pods").stdout)

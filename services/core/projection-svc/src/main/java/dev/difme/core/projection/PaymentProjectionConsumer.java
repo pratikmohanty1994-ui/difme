@@ -26,6 +26,7 @@ import org.eclipse.microprofile.reactive.messaging.Channel;
 import org.eclipse.microprofile.reactive.messaging.Emitter;
 import org.eclipse.microprofile.reactive.messaging.Incoming;
 import org.eclipse.microprofile.reactive.messaging.Message;
+import org.jboss.logging.Logger;
 
 /**
  * PDF §7.1 steps 9–11: consume CDC CloudEvent → inbox check (skip duplicates) → update read model.
@@ -36,6 +37,7 @@ import org.eclipse.microprofile.reactive.messaging.Message;
 @ApplicationScoped
 public class PaymentProjectionConsumer {
     static final String CONSUMER = "projection-svc";
+    private static final Logger LOG = Logger.getLogger(PaymentProjectionConsumer.class);
 
     @Inject AgroalDataSource db;
     @Inject ObjectMapper json;
@@ -81,6 +83,7 @@ public class PaymentProjectionConsumer {
         headers.add("dead-letter-offset", String.valueOf(meta.getOffset()).getBytes(StandardCharsets.UTF_8));
         headers.add("dead-letter-retryable", "false".getBytes(StandardCharsets.UTF_8));
         metrics.counter("difme_dlq_total", "consumer", CONSUMER, "reason", "poison").increment();
+        LOG.errorf("event %s/%d at %d cannot be read, set aside: %s", meta.getTopic(), meta.getPartition(), meta.getOffset(), cause.getClass().getName());
         // The source offset is committed only once the DLQ write is acknowledged (no message is ever lost).
         CompletableFuture<Void> done = new CompletableFuture<>();
         dlq.send(Message.of(msg.getPayload())
