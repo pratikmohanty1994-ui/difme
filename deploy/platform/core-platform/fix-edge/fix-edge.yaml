@@ -3,7 +3,8 @@
 # handshake and forwards the plain FIX stream to exchange-svc's Artio acceptor over the mesh. Its EC P-256 key and
 # self-signed certificate (fix.difme.local) are generated inside it on the first start and stored create-only, then
 # released only to this module's attested measurement (svn 12). The certificate is public: partners pin it from
-# GET /v1/tls-edge/certificate. In the security profile because it needs Trustee and OpenBao.
+# https://fix.difme.local/v1/tls-edge/certificate. 30 days before it expires the module makes the next key and certificate
+# itself (key-g2, cert-g2, ...) and publishes both; it changes over 7 days before the end, with open sessions going on. In the security profile because it needs Trustee and OpenBao.
 apiVersion: v1
 kind: ServiceAccount
 metadata: { name: fix-edge }
@@ -16,7 +17,7 @@ spec:
   replicas: 1
   selector: { matchLabels: { app: fix-edge } }
   template:
-    metadata: { labels: { app: fix-edge, difme/team: exchange, business.metric: security-module } }
+    metadata: { labels: { app: fix-edge, difme/team: exchange, business.metric: security-module, difme/metrics: "true" } }
     spec:
       serviceAccountName: fix-edge
       securityContext: { runAsNonRoot: true, runAsUser: 185, runAsGroup: 185, seccompProfile: { type: RuntimeDefault } }
@@ -44,7 +45,7 @@ spec:
           resources: { requests: { cpu: 10m, memory: 96Mi }, limits: { memory: 192Mi } }
       volumes:
         - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 16Mi } }
-        - name: openbao-token   # used only on the first start (create-only role fix-edge-bootstrap)
+        - name: openbao-token   # used when a key is made: the first start, then once a year (create-only role fix-edge-bootstrap)
           projected: { sources: [{ serviceAccountToken: { audience: vault, expirationSeconds: 600, path: token } }] }
 ---
 apiVersion: v1
@@ -67,6 +68,17 @@ spec:
       to: [{ operation: { ports: ["9878"] } }]
     - from: [{ source: { namespaces: ["ingress-system", "observability"] } }]
       to: [{ operation: { ports: ["8700"] } }]
+---
+# The public certificate, over the edge's own HTTPS (which partners already trust): nothing else of this port is routed.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: fix-edge-certificate }
+spec:
+  parentRefs: [{ name: difme-edge, namespace: ingress-system, sectionName: https }]
+  hostnames: [fix.difme.local]
+  rules:
+    - matches: [{ path: { type: Exact, value: /v1/tls-edge/certificate }, method: GET }]
+      backendRefs: [{ name: fix-edge, port: 8700 }]
 ---
 # The edge's FIX listener (TLS passthrough, ingress-system/gateway-config) to this module.
 apiVersion: gateway.networking.k8s.io/v1alpha2

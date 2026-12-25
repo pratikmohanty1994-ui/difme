@@ -82,7 +82,7 @@ spec:
   replicas: 1                       # pending challenges live in this process (durable store: ADR-027 open item)
   selector: { matchLabels: { app: acs } }
   template:
-    metadata: { labels: { app: acs, difme/team: rails, business.metric: acs-3ds } }
+    metadata: { labels: { app: acs, difme/team: rails, business.metric: acs-3ds, difme/metrics: "true" } }   # /metrics: its ports pass no waypoint
     spec:
       serviceAccountName: acs
       securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
@@ -181,7 +181,7 @@ spec:
   selector: { app: mailpit }
   ports: [{ name: smtp, port: 1025 }, { name: http, port: 8025 }]
 ---
-# Only the ACS may send mail; the inbox (8025) is open inside the mesh for developers.
+# Only the ACS (passcodes) and the card issuer (new cards) may send mail; the inbox (8025) is open inside the mesh for developers.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata: { name: mailpit-senders }
@@ -189,7 +189,7 @@ spec:
   selector: { matchLabels: { app: mailpit } }
   action: ALLOW
   rules:
-    - from: [{ source: { principals: ["difme.local/ns/rails/sa/acs"] } }]
+    - from: [{ source: { principals: ["difme.local/ns/rails/sa/acs", "difme.local/ns/rails/sa/card-issuer"] } }]
       to: [{ operation: { ports: ["1025"] } }]
     - to: [{ operation: { ports: ["8025"] } }]
 ---
@@ -251,6 +251,9 @@ spec:
             - { name: CARD_PERSO_EMV_CA, value: "true" }
             - { name: NETWORK_HSM_URL, value: "http://hsm-network.card-network.svc:8700" }   # the scheme's EMV CA certifies the issuer key there (ADR-031)
             - { name: NETWORK_ISSUERS_URL, value: "http://scheme-sim.card-network.svc:8093" }   # a replaced card's tokens move to the new one
+            # cardholders are told about a renewed or replaced card where the ACS reaches them: push topic, mail, SMS gateway
+            - { name: NTFY_URL, value: "http://ntfy.rails.svc:8080" }
+            - { name: CARD_SMTP_ADDR, value: "mailpit.rails.svc:1025" }
             - { name: CARD_VAULT_URL, value: "http://hsm-issuervault.rails.svc:8700" }   # the issuer's own card vault (ADR-024)   # issuer key certified by the scheme EMV CA at start (bureau files)
             - { name: FINERACT_URL, value: "http://fineract.rails.svc:8080/fineract-provider" }
             - { name: FINERACT_TOKEN_URL, value: "http://keycloak.security.svc:8080/realms/difme/protocol/openid-connect/token" }

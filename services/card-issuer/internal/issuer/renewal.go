@@ -25,7 +25,8 @@ import (
 //   - RunRenewals renews every active card DefaultLeadDays before it expires. A new or renewed card is BureauDue until a
 //     bureau file with it has been made (perso.go).
 //   - Tokens the network issued for the old PAN (cards on file, agents' cards) move to the new one: SyncTokens asks the
-//     network until it has done so. A lost card's too: the thief has the plastic, not the merchants' tokens.
+//     network until it has done so, and tells it a kept PAN's new expiry. A lost card's too: the thief has the plastic, not the merchants' tokens.
+//   - The cardholder is told (notice.go): NoticeDue until a message went out.
 //   - Both cards are found by PAN (scheme-sim routes the BIN's cards to card-issuer; the ACS looks them up here).
 
 // Renewal reasons.
@@ -106,8 +107,9 @@ func (i *Issuer) Renew(ctx context.Context, id string, r RenewRequest) (Renewed,
 		}
 		if expiry != c.Expiry { // else a card made this month got damaged: the same card is made again
 			c.PrevExpiry, c.PrevValidUntil, c.Expiry, c.FirstUsedAt = c.Expiry, &until, expiry, nil
+			c.TokensDue = c.TokensDue || i.MoveTokens != nil // the network learns the new expiry
 		}
-		c.BureauDue = true
+		c.BureauDue, c.NoticeDue = true, i.noticeDue(c)
 		if err := i.store.PutCard(ctx, c); err != nil {
 			return Renewed{}, err
 		}
@@ -119,7 +121,7 @@ func (i *Issuer) Renew(ctx context.Context, id string, r RenewRequest) (Renewed,
 		return Renewed{}, fmt.Errorf("security module: %w", err)
 	}
 	n := Card{ID: "card-" + randomDigits(12), PAN: pan, MaskedPAN: Mask(pan), Expiry: expiry, Product: c.Product, Account: c.Account,
-		LimitMinor: c.LimitMinor, Status: "ACTIVE", Holder: c.Holder, Channels: c.Channels, Email: c.Email, Mobile: c.Mobile, CreatedAt: i.now(), Replaces: c.ID, BureauDue: true, TokensDue: i.MoveTokens != nil,
+		LimitMinor: c.LimitMinor, Status: "ACTIVE", Holder: c.Holder, Channels: c.Channels, Email: c.Email, Mobile: c.Mobile, CreatedAt: i.now(), Replaces: c.ID, BureauDue: true, TokensDue: i.MoveTokens != nil, NoticeDue: i.noticeDue(c),
 		// the cardholder's limits, and what is already spent of them today, go on with the new card
 		Agent: c.Agent, AgentDay: c.AgentDay, AgentDayMinor: c.AgentDayMinor, Controls: c.Controls, Day: c.Day, DayMinor: c.DayMinor}
 	if err := i.store.PutCard(ctx, n); err != nil {
@@ -135,7 +137,7 @@ func (i *Issuer) Renew(ctx context.Context, id string, r RenewRequest) (Renewed,
 			return Renewed{}, err
 		}
 	}
-	c.ReplacedBy, c.BureauDue = n.ID, false
+	c.ReplacedBy, c.BureauDue, c.NoticeDue = n.ID, false, "" // the next card's notice says it all
 	if r.Reason == LostStolen {
 		c.Status = "BLOCKED"
 	} else {
@@ -172,7 +174,7 @@ func (i *Issuer) RunRenewals(ctx context.Context, leadDays int) (renewed, failed
 	return renewed, failed, nil
 }
 
-// SyncTokens moves the tokens of replaced cards that the network hasn't moved yet, oldest replacement first.
+// SyncTokens tells the network about the replaced and renewed cards it doesn't know yet, oldest card first.
 func (i *Issuer) SyncTokens(ctx context.Context) error {
 	if i.MoveTokens == nil {
 		return nil
@@ -186,36 +188,43 @@ func (i *Issuer) SyncTokens(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		old, err := i.store.Card(ctx, n.Replaces)
-		if err != nil {
-			return err
+		from := n.PAN
+		if n.Replaces != "" { // moved already, and only the expiry is new since: asking twice is fine
+			old, err := i.store.Card(ctx, n.Replaces)
+			if err != nil {
+				return err
+			}
+			from = old.PAN
 		}
-		if err := i.MoveTokens(ctx, old.PAN, n.PAN); err != nil {
+		if err := i.MoveTokens(ctx, from, n.PAN, n.Expiry); err != nil {
 			return fmt.Errorf("card %s: %w", id, err) // in order: a later replacement of the same card waits for this one
 		}
-		if err := i.tokensMoved(ctx, id); err != nil {
+		if err := i.tokensMoved(ctx, id, n.Expiry); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (i *Issuer) tokensMoved(ctx context.Context, id string) error {
+func (i *Issuer) tokensMoved(ctx context.Context, id, expiry string) error {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	c, err := i.store.Card(ctx, id)
 	if err != nil {
 		return err
 	}
+	if c.Expiry != expiry {
+		return nil // renewed meanwhile: the next pass says so
+	}
 	c.TokensDue = false
 	return i.store.PutCard(ctx, c)
 }
 
 // NetworkTokens is MoveTokens over the network's port for issuers (scheme-sim ISSUERS_LISTEN).
-func NetworkTokens(url string) func(ctx context.Context, oldPAN, newPAN string) error {
+func NetworkTokens(url string) func(ctx context.Context, oldPAN, newPAN, expiry string) error {
 	client := &http.Client{Timeout: 5 * time.Second}
-	return func(ctx context.Context, oldPAN, newPAN string) error {
-		body, _ := json.Marshal(map[string]string{"oldPan": oldPAN, "newPan": newPAN})
+	return func(ctx context.Context, oldPAN, newPAN, expiry string) error {
+		body, _ := json.Marshal(map[string]string{"oldPan": oldPAN, "newPan": newPAN, "expiry": expiry})
 		req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(url, "/")+"/issuers/tokens/move", bytes.NewReader(body))
 		if err != nil {
 			return err

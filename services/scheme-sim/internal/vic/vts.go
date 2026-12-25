@@ -81,6 +81,7 @@ type panEnrollment struct {
 type provisionedToken struct {
 	ID, EnrollmentID, Token, Requestor, ConsumerID string
 	Last4, ExpMonth, ExpYear                       string
+	PrevExpiry                                     string // YYMM before the card was renewed: credentials given out then carry it
 	Status                                         string // ACTIVE | INACTIVE
 	Bound                                          bool   // device binding approved (step-up passed)
 	VICEnrolled                                    bool   // enrolled in VIC (v1 POST /vacp/v1/cards; v2 enrols inline)
@@ -152,6 +153,10 @@ func (s *Service) ProvisionToken(enrollmentID, requestor, consumerID string) (*p
 	s.mu.Lock()
 	e, ok := s.enroll[enrollmentID]
 	n := len(s.cons[consumerID])
+	var card panEnrollment
+	if ok {
+		card = *e // the issuer may replace the card meanwhile (ReplaceCard)
+	}
 	s.mu.Unlock()
 	if !ok {
 		return nil, notFound("vPanEnrollmentID not found")
@@ -159,22 +164,59 @@ func (s *Service) ProvisionToken(enrollmentID, requestor, consumerID string) (*p
 	if n >= MaxTokensPerConsumer {
 		return nil, &Error{HTTP: 400, Reason: "INVALID_ARGUMENT", Message: fmt.Sprintf("consumer already holds %d tokens", MaxTokensPerConsumer), Code: "DECLINED", Category: "LIMIT_ERROR", DetailCode: "TOKEN_LIMIT_EXCEEDED"}
 	}
-	t, err := s.vault.Provision(e.PAN, requestor)
+	t, err := s.vault.Provision(card.PAN, requestor)
 	if err != nil {
 		return nil, invalid(err.Error())
 	}
-	year := e.ExpYear
+	year := card.ExpYear
 	if len(year) == 2 {
 		year = "20" + year
 	}
-	pt := &provisionedToken{ID: newID("vpt_"), EnrollmentID: e.ID, Token: t.Number, Requestor: requestor, ConsumerID: consumerID,
-		Last4: e.PAN[len(e.PAN)-4:], ExpMonth: e.ExpMonth, ExpYear: year, Status: "ACTIVE", challenges: map[string]challenge{}}
+	pt := &provisionedToken{ID: newID("vpt_"), EnrollmentID: card.ID, Token: t.Number, Requestor: requestor, ConsumerID: consumerID,
+		Last4: last4(card.PAN), ExpMonth: card.ExpMonth, ExpYear: year, Status: "ACTIVE", challenges: map[string]challenge{}}
 	s.mu.Lock()
 	s.tokens[pt.ID] = pt
 	s.cons[consumerID] = append(s.cons[consumerID], pt.ID)
 	s.mu.Unlock()
 	log.Printf("vic: token provisioned for card ...%s, consumer %s, requestor %s", pt.Last4, consumerID, requestor)
 	return pt, nil
+}
+
+// ReplaceCard follows what a card's issuer reports: its cards of oldPAN are newPAN now, valid to expiry (YYMM). The
+// consumers' tokens, passkeys, instructions and the payment account reference stay as they are. oldPAN = newPAN: the
+// same card with a new expiry. Returns how many enrollments follow; asking again changes nothing.
+func (s *Service) ReplaceCard(oldPAN, newPAN, expiry string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if p, ok := s.pars[oldPAN]; ok && oldPAN != newPAN {
+		if _, taken := s.pars[newPAN]; !taken {
+			s.pars[newPAN] = p
+		}
+		delete(s.pars, oldPAN)
+	}
+	n := 0
+	for _, e := range s.enroll {
+		if e.PAN != oldPAN && e.PAN != newPAN {
+			continue
+		}
+		e.PAN, n = newPAN, n+1
+		if len(expiry) == 4 {
+			e.ExpMonth, e.ExpYear = expiry[2:], "20"+expiry[:2]
+		}
+		for _, t := range s.tokens {
+			if t.EnrollmentID != e.ID {
+				continue
+			}
+			t.Last4 = newPAN[len(newPAN)-4:]
+			if was := yymm(t.ExpMonth, t.ExpYear); len(expiry) == 4 && was != expiry {
+				t.PrevExpiry, t.ExpMonth, t.ExpYear = was, expiry[2:], "20"+expiry[:2]
+			}
+		}
+	}
+	if n > 0 {
+		log.Printf("vic: %d enrollment(s) follow card ...%s to ...%s", n, last4(oldPAN), last4(newPAN))
+	}
+	return n
 }
 
 func (s *Service) token(id string) (*provisionedToken, *Error) {

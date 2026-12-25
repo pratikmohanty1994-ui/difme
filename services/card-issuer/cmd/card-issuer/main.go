@@ -4,6 +4,7 @@
 //	FINERACT_PAYMENT_TYPE (Fineract payment type id for card withdrawals),
 //	CARD_RENEWAL_NEW_PAN (products renewed with a new PAN, e.g. "CREDIT,DEBIT"; default keep the PAN), CARD_RENEWAL_GRACE_DAYS (45),
 //	NETWORK_ISSUERS_URL (the network's port for issuers: a replaced card's tokens move to the new one; without it they don't),
+//	NTFY_URL (push to the card's topic) and CARD_SMTP_ADDR, CARD_SMTP_FROM, CARD_SMS_DOMAIN (mail, email-to-SMS): tell cardholders about new cards,
 //	CARD_RENEWAL_LEAD_DAYS (45: cards are renewed that long before they expire; 0 turns the job off),
 //	CARD_PERSO_ISSUER_CERT (scheme CA's issuer certificate for bureau files, "8F:90:92:9F32" hex; public data),
 //	FINERACT_TOKEN_URL + FINERACT_CLIENT_ID + FINERACT_CLIENT_SECRET (Keycloak, cluster) or FINERACT_USER + FINERACT_PASSWORD (local)
@@ -107,6 +108,17 @@ func main() {
 			for ; ; time.Sleep(15 * time.Second) {
 				if err := i.SyncTokens(context.Background()); err != nil {
 					log.Printf("tokens of replaced cards: %v", err)
+				}
+			}
+		}()
+	}
+	if push, mail := os.Getenv("NTFY_URL"), os.Getenv("CARD_SMTP_ADDR"); push+mail != "" {
+		i.Notify = issuer.Channels{NtfyURL: push, SMTPAddr: mail, From: env("CARD_SMTP_FROM", "cards@difme.local"),
+			SMSDomain: env("CARD_SMS_DOMAIN", "sms.difme.local")}.Notify
+		go func() {
+			for ; ; time.Sleep(time.Minute) {
+				if err := i.SendNotices(context.Background()); err != nil {
+					log.Printf("notices of new cards: %v", err)
 				}
 			}
 		}()

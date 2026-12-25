@@ -48,7 +48,7 @@ func startISO(t *testing.T, n *scheme.Network) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { l.Close() })
-	go server.ServeISO(l, n)
+	go server.ServeISO(l, n, nil)
 	isoAddr = l.Addr().String()
 	return isoAddr
 }

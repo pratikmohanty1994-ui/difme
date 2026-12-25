@@ -38,6 +38,8 @@ type IssuerRequest struct {
 	InstructionID      string `json:"agentInstructionId,omitempty"`
 	// PreAuth: a pre-authorisation (field 25 = 06), held until completed, reversed or lapsed
 	PreAuth bool `json:"preAuth,omitempty"`
+	// NetworkToken: paid with a token of the card (at a merchant, by an agent), not with the card itself
+	NetworkToken bool `json:"networkToken,omitempty"`
 }
 
 // Issuer is an issuer host (services/card-issuer).

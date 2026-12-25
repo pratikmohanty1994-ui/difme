@@ -662,13 +662,16 @@ if [ "$rc" -eq 0 ] && [ "$P" = security ] && kubectl -n core-platform get deploy
   esvc=$(kubectl -n ingress-system get svc -l gateway.envoyproxy.io/owning-gateway-name=difme-edge -o name 2>/dev/null | head -1)
   kubectl -n core-platform port-forward deploy/fix-edge 18700:8700 >/dev/null 2>&1 & cpf=$!
   kubectl -n core-platform port-forward svc/exchange-svc 18489:8089 >/dev/null 2>&1 & fpf=$!
-  kubectl -n ingress-system port-forward "$esvc" 29878:9878 >/dev/null 2>&1 & tpf=$!; sleep 3
+  kubectl -n ingress-system port-forward "$esvc" 29878:9878 29443:443 >/dev/null 2>&1 & tpf=$!; sleep 3
   if [ -z "$esvc" ]; then
     echo "  fix/tls: FAILED (informational): no edge proxy service for difme-edge in ingress-system"
   elif curl -sf -m 10 http://127.0.0.1:18700/v1/tls-edge/certificate -o /tmp/fix-edge.crt; then   # public certificate only
     openssl x509 -in /tmp/fix-edge.crt -noout -subject -ext subjectAltName -enddate 2>/dev/null | tr '\n' ' ' | cut -c1-220; echo
     timeout 120 python3 ci/fix-check.py --exchange http://127.0.0.1:18489 --fix 127.0.0.1:29878 --tls-ca /tmp/fix-edge.crt --sni fix.difme.local \
       || echo "  fix/tls: FAILED (informational)"
+    # partners get the same certificate, and before a renewal the next one with it, from the edge itself
+    curl -sk -m 10 --resolve fix.difme.local:29443:127.0.0.1 https://fix.difme.local:29443/v1/tls-edge/certificate | cmp -s - /tmp/fix-edge.crt \
+      && echo "  fix/tls: certificate published at the edge: ok" || echo "  fix/tls: certificate not published at the edge: FAILED (informational)"
   else
     echo "  fix/tls: FAILED (informational): no certificate from fix-edge"
   fi

@@ -161,7 +161,7 @@ spec:
 ---
 apiVersion: v1
 kind: Service
-metadata: { name: hyperswitch }
+metadata: { name: hyperswitch, labels: { istio.io/use-waypoint: acquirer-waypoint } }   # measured there (ADR-017)
 spec: { selector: { app: hyperswitch }, ports: [{ name: http, port: 8080 }] }
 ---
 # Puts Hyperswitch's bootstrap values (Kubernetes Secret "hyperswitch", made by dev-secrets.sh) into OpenBao once,

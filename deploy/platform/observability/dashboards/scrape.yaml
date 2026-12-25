@@ -21,7 +21,8 @@ spec:
 ---
 # Requests, failures and times of every service behind a waypoint, whatever it is written in and with nothing in its code:
 # the waypoints (istio_*, by destination service) and the edge gateway (envoy_cluster_*, by route; OfferMate, the partners).
-# Calls that pass neither, such as a pod calling a Service without a waypoint, aren't counted.
+# The card network's ISO 8583 port, and the ports of the network and the ACS whose callers are checked by identity, can
+# pass no waypoint: those programs count what they answer themselves (services/scheme-sim/internal/meter, difme-pods above).
 apiVersion: operator.victoriametrics.com/v1beta1
 kind: VMPodScrape
 metadata: { name: waypoints }

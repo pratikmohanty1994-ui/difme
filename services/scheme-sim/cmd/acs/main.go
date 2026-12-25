@@ -48,6 +48,7 @@ import (
 	"time"
 
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/acs"
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/meter"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/threeds"
 )
 
@@ -151,13 +152,17 @@ func main() {
 			a.Expire(context.Background())
 		}
 	}()
+	m := &meter.Meter{} // these listeners pass no waypoint, so nothing else counts what they answer (ADR-017)
 	if addr := os.Getenv("ACS_DS_LISTEN"); addr != "" {
 		go func() {
-			log.Fatal((&http.Server{Addr: addr, Handler: a.DirectoryHandler(), ReadHeaderTimeout: 5 * time.Second}).ListenAndServe())
+			log.Fatal((&http.Server{Addr: addr, Handler: m.HTTP("http-ds", a.DirectoryHandler()), ReadHeaderTimeout: 5 * time.Second}).ListenAndServe())
 		}()
 		log.Printf("AReqs from the directory server on %s (agent mandates accepted: %v)", addr, cfg.AcceptAgentMandates)
 	}
 	addr := env("ACS_ADDR", ":8090")
 	log.Printf("acs listening on %s", addr)
-	log.Fatal((&http.Server{Addr: addr, Handler: a.Handler(), ReadHeaderTimeout: 5 * time.Second}).ListenAndServe())
+	top := http.NewServeMux()
+	top.Handle("GET /metrics", m)
+	top.Handle("/", m.HTTP("http", a.Handler()))
+	log.Fatal((&http.Server{Addr: addr, Handler: top, ReadHeaderTimeout: 5 * time.Second}).ListenAndServe())
 }

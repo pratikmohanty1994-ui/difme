@@ -33,7 +33,7 @@ spec:
 ---
 apiVersion: v1
 kind: Service
-metadata: { name: iso-adapter }
+metadata: { name: iso-adapter, labels: { istio.io/use-waypoint: acquirer-waypoint } }   # measured there (ADR-017)
 spec: { selector: { app: iso-adapter }, ports: [{ name: http, port: 8080 }] }
 ---
 # DIFME's 3DS Server (ADR-027, cmd/threeds-server: the merchant side; browser and 3RI authentications, the challenge
@@ -71,7 +71,7 @@ spec:
 ---
 apiVersion: v1
 kind: Service
-metadata: { name: threeds-server }
+metadata: { name: threeds-server, labels: { istio.io/use-waypoint: acquirer-waypoint } }
 spec:
   selector: { app: threeds-server }
   ports: [{ name: http, port: 8080 }]

@@ -17,6 +17,7 @@ NO_POLICY = {
     "back-office-flags": "which parts the console shows; nothing secret",
     "commerce": "requests signed by a registered agent, a seller's token, or an assistant's",
     "device-challenge": "a nonce for the device's attestation",
+    "fix-edge-certificate": "the FIX edge's public certificate, for partners to pin",
     "identity": "Keycloak itself",
     "offermate-referrals": "an affiliate network's own key",
     "open-finance-agents": "FAPI: DPoP-bound tokens and signed requests, checked by open-finance-gw",

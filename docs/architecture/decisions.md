@@ -317,7 +317,13 @@ them yet), and the QUIC and edge-to-lakehouse latency panels (neither is measure
 A connector whose task dies is started again by the Kafka operator (a slow database once stopped the relay for good).
 Since 2026-12-25 the waypoints and the edge gateway are scraped too: requests, failures and times of every service behind
 them, in any language, with nothing in its code (`ServiceFailing`, `EdgeRouteFailing`). The hub's own counters, which it
-always published, are collected as well. Calls between two pods without a waypoint are not counted.
+always published, are collected as well.
+The card network and the acquirer passed no waypoint and were not counted. The directory server, the ISO adapter, the
+3DS Server and Hyperswitch now sit behind their entity's waypoint. The network's switch and the ACS can't: ISO 8583 is not
+HTTP, and ztunnel checks who calls their other ports, which a waypoint would hide. They count their own answers
+(`services/scheme-sim/internal/meter`: ISO 8583 by response code, HTTP by status, with times), for `ListenerFailing` and
+the same two dashboard panels. An issuer or network that can't decide (91, 96, no answer) is a failure; a decline is not.
+Still not counted: other calls between two pods without a waypoint, such as to the shop, Tazama or the databases.
 
 **Lifecycle:** 20 s graceful shutdown. Outbound HTTP clients have connect and read timeouts.
 
@@ -675,6 +681,15 @@ that a replaced card's tokens follow it had code that nothing called: the issuer
 may use, and repeats it until done, so cards on file and agents' cards keep working. A blocked card needs no call: the
 issuer declines it, by number or by token. A lost card can't be opened again once replaced, and a block can no longer be
 overwritten by a payment at the same moment.
+
+**What follows a new card (built 2026-12-25):** the issuer also tells the network a kept number's new expiry. Agents'
+card enrollments (ADR-030) move with the tokens, so 3-D Secure asks the issuer about the card that exists now; the token,
+passkey, mandates and payment account reference stay, and a credential given out before still authenticates with the
+expiry it carries. The cardholder is told where the ACS already reaches them: mail, or SMS through the gateway, and the
+push topic of the card they hold (`NTFY_URL`, `CARD_SMTP_ADDR`). The message names cards by their last four digits, is
+kept with the card (`noticeDue`) until it went out, and a card replaced twice before that gives one message. A payment
+with a network token no longer counts as the new card's first use: it ended the old card's validity while the
+cardholder was still waiting for the new one in the post.
 
 ## ADR-025 — Lending: Fineract as LMS, loan origination on DIFME's process stack (owner 2026-11-22)
 **Survey (2026-11-22; licence files, size, activity and code checked, not READMEs):**
@@ -1716,7 +1731,16 @@ over HTTP/JSON (`POST /v1/exchange/auctions/{id}/bids`). Owner: buying partners 
    envoy-gateway-system. Tests: `TlsEdgeTest` (TLS 1.3 round trip through to a stand-in acceptor; TLS 1.2, another
    server name and another pinned certificate refused; key/certificate mismatch refused; no key endpoint). The cluster
    check moved to the security profile (`fix-check.py --tls-ca` with the pinned certificate; informational until its
-   first pass). Open: certificate renewal before its 365 days (a new key generation, as the LMK rotation does).
+   first pass).
+   **Certificate renewal (2026-12-25).** 30 days before the certificate expires the module generates the next key pair,
+   issues its certificate and stores both create-only as the next generation (`key-g2`, `cert-g2`, …), as the LMK
+   rotation does; the key is made and used inside the module only. Both certificates are published together, with the
+   moment of the change (`X-Next-Certificate-From`), and new handshakes get the next one 7 days before the old one
+   expires, so partners have 23 days to pin it. No restart and no session is closed: TLS looks at the certificate in the
+   handshake only. Two instances, or a renewal cut short, end up with one certificate. Partners had no way to fetch the
+   certificate from outside; it is now at `https://fix.difme.local/v1/tls-edge/certificate` (route
+   `fix-edge-certificate`, that path only). A renewal that keeps failing raises `FixEdgeCertificateNotRenewed` at 25 days.
+   Tests: `TlsEdgeTest` (an open session goes on through the change).
    Tests: `QuoteCodecTest`; `FixGatewayTest` (a real Artio initiator over TCP: wrong password refused, QuoteRequest with
    A, another partner's mandate refused, quote accepted, second quote refused, WON at close, resting bids again after
    logout); `ci/fix-check.py` (stdlib FIX client) passed against the production jar and runs in cluster-verify's core

@@ -70,7 +70,7 @@ func (s *Service) Authentication(q AuthenticationQuery) (AuthenticationAnswer, e
 		return AuthenticationAnswer{}, ErrNotAgentToken
 	}
 	e := s.enroll[t.EnrollmentID]
-	if q.Expiry != "" && q.Expiry != yymm(t.ExpMonth, t.ExpYear) {
+	if q.Expiry != "" && q.Expiry != yymm(t.ExpMonth, t.ExpYear) && q.Expiry != t.PrevExpiry {
 		return AuthenticationAnswer{}, fmt.Errorf("%w: wrong expiry date", ErrNotAgentToken)
 	}
 	out := AuthenticationAnswer{PAN: e.PAN, Expiry: yymm(e.ExpMonth, e.ExpYear)}

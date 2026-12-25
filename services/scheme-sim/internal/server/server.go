@@ -13,13 +13,14 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/meter"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/scheme"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/tokens"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/wire"
 )
 
-// ServeISO accepts connections and answers framed messages until the listener closes.
-func ServeISO(l net.Listener, n *scheme.Network) error {
+// ServeISO accepts connections and answers framed messages until the listener closes; m counts them by response code.
+func ServeISO(l net.Listener, n *scheme.Network, m *meter.Meter) error {
 	for {
 		c, err := l.Accept()
 		if err != nil {
@@ -28,11 +29,11 @@ func ServeISO(l net.Listener, n *scheme.Network) error {
 			}
 			return err
 		}
-		go handleConn(c, n)
+		go handleConn(c, n, m)
 	}
 }
 
-func handleConn(c net.Conn, n *scheme.Network) {
+func handleConn(c net.Conn, n *scheme.Network, m *meter.Meter) {
 	defer c.Close()
 	for {
 		_ = c.SetReadDeadline(time.Now().Add(5 * time.Minute)) // idle links are dropped; echo tests keep them alive
@@ -43,10 +44,16 @@ func handleConn(c net.Conn, n *scheme.Network) {
 			}
 			return
 		}
+		start := time.Now()
 		resp, err := n.Handle(req)
 		if err != nil {
+			m.Observe("iso8583", "none", true, time.Since(start)) // no answer: the acquirer times out
 			log.Printf("iso: %v", err)
 			continue
+		}
+		code := strings.TrimSpace(wire.Get(resp, 39))
+		if code != "00" || wire.GetMTI(req) != "0800" { // echo tests are the link's health check, not requests
+			m.Observe("iso8583", code, code == "91" || code == "96", time.Since(start)) // issuer or network could not decide
 		}
 		if err := wire.Write(c, resp); err != nil {
 			return
@@ -152,16 +159,31 @@ func Admin(n *scheme.Network) http.Handler {
 func Issuers(n *scheme.Network) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /issuers/tokens/move", func(w http.ResponseWriter, r *http.Request) {
-		var b struct{ OldPAN, NewPAN string }
-		if json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&b) != nil || !isCard(b.OldPAN) || !isCard(b.NewPAN) || b.OldPAN[:6] != b.NewPAN[:6] {
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "oldPan and newPan, cards of one issuer, are required"})
+		var b struct{ OldPAN, NewPAN, Expiry string }
+		if json.NewDecoder(io.LimitReader(r.Body, 1024)).Decode(&b) != nil || !isCard(b.OldPAN) || !isCard(b.NewPAN) || b.OldPAN[:6] != b.NewPAN[:6] ||
+			(b.Expiry != "" && !isExpiry(b.Expiry)) {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "oldPan and newPan, cards of one issuer, are required; expiry is YYMM"})
 			return
 		}
-		moved := n.Tokens.ReplaceCard(b.OldPAN, b.NewPAN)
+		moved := 0
+		if b.OldPAN != b.NewPAN { // the same card with a new expiry: its tokens stay where they are
+			moved = n.Tokens.ReplaceCard(b.OldPAN, b.NewPAN)
+		}
+		enrolled := 0
+		if v, ok := n.VIC.(interface {
+			ReplaceCard(oldPAN, newPAN, expiry string) int
+		}); ok {
+			enrolled = v.ReplaceCard(b.OldPAN, b.NewPAN, b.Expiry) // cards agents pay with (ADR-030)
+		}
 		log.Printf("tokens: %d moved from %s to %s", moved, scheme.Mask(b.OldPAN), scheme.Mask(b.NewPAN))
-		writeJSON(w, http.StatusOK, map[string]int{"moved": moved})
+		writeJSON(w, http.StatusOK, map[string]int{"moved": moved, "enrollments": enrolled})
 	})
 	return mux
+}
+
+func isExpiry(s string) bool { // YYMM
+	_, err := time.Parse("0601", s)
+	return err == nil && len(s) == 4
 }
 
 func isCard(s string) bool {

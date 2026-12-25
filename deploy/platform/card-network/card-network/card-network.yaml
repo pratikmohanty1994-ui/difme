@@ -12,7 +12,7 @@ spec:
   replicas: 1                       # the card ledger lives in this process
   selector: { matchLabels: { app: scheme-sim } }
   template:
-    metadata: { labels: { app: scheme-sim, difme/team: rails, business.metric: card-network-sim } }
+    metadata: { labels: { app: scheme-sim, difme/team: rails, business.metric: card-network-sim, difme/metrics: "true" } }   # /metrics: its ports pass no waypoint
     spec:
       serviceAccountName: scheme-sim
       securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
@@ -116,7 +116,7 @@ spec:
 ---
 apiVersion: v1
 kind: Service
-metadata: { name: ds }
+metadata: { name: ds, labels: { istio.io/use-waypoint: card-network-waypoint } }   # measured there (ADR-017)
 spec:
   selector: { app: ds }
   ports: [{ name: http, port: 8091 }]

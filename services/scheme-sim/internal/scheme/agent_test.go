@@ -67,7 +67,7 @@ func TestIssuerSeesTheAgentTransaction(t *testing.T) {
 	if code, _ := send(t, n, authReq(t, tok.Number, "MERCHANT02", 25_000, cg)); code != Approved {
 		t.Fatalf("agent payment via the issuer: %s", code)
 	}
-	if len(f.got) != 1 || f.got[0].TokenRequestorType != TokenRequestorAIAgent || f.got[0].AgentTransaction != "HUMAN_NOT_PRESENT" ||
+	if len(f.got) != 1 || !f.got[0].NetworkToken || f.got[0].TokenRequestorType != TokenRequestorAIAgent || f.got[0].AgentTransaction != "HUMAN_NOT_PRESENT" ||
 		f.got[0].OrderIntent != "running shoes at Nike" || f.got[0].PAN != "5299990000000017" || f.got[0].TokenRequestorID != "AGENTPSP01" ||
 		f.got[0].AgentID != "agent-7" || f.got[0].AgentProviderID != "Acme Agents" || f.got[0].OrderID != "ord-1" || f.got[0].InstructionID != "vin_test" {
 		t.Fatalf("issuer request %+v", f.got)

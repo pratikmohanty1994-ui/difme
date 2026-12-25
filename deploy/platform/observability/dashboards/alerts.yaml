@@ -73,6 +73,12 @@ spec:
           expr: sum by (job_name) (increase(flink_jobmanager_job_numRestarts[15m])) > 3
           labels: { severity: P2 }
           annotations: { summary: "Flink job {{ $labels.job_name }} keeps restarting" }
+        - alert: FixEdgeCertificateNotRenewed
+          # made 30 days before the end and tried every hour, so 25 days left means that it has failed for five
+          expr: min(difme_tls_edge_certificate_expires_seconds) - time() < 25 * 86400
+          for: 10m
+          labels: { severity: P2 }
+          annotations: { summary: "The FIX edge could not make its next certificate; buying partners lose FIX in {{ $value | humanizeDuration }}" }
         - alert: OutboxRelayDown
           expr: (max(kafka_connect_connector_tasks{connector="core-outbox", state="running"}) or vector(0)) < 1
           for: 2m
@@ -88,6 +94,14 @@ spec:
           for: 5m
           labels: { severity: P2 }
           annotations: { summary: "{{ $labels.destination_service_name }} ({{ $labels.destination_service_namespace }}) fails {{ $value | humanizePercentage }} of its requests" }
+        # the same for listeners that pass no waypoint: the card network and the ACS (services/scheme-sim/internal/meter)
+        - alert: ListenerFailing
+          expr: >-
+            sum by (namespace, service, listener) (rate(difme_requests_total{failed="true"}[5m]))
+            / (sum by (namespace, service, listener) (rate(difme_requests_total[5m])) > 0.05) > 0.05
+          for: 5m
+          labels: { severity: P2 }
+          annotations: { summary: "{{ $labels.service }} ({{ $labels.namespace }}, {{ $labels.listener }}) could not decide {{ $value | humanizePercentage }} of its requests" }
         - alert: EdgeRouteFailing
           expr: >-
             sum by (envoy_cluster_name) (rate(envoy_cluster_upstream_rq_xx{envoy_response_code_class="5"}[5m]))
