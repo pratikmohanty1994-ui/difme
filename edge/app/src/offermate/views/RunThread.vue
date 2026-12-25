@@ -8,7 +8,7 @@ import { bestWay, landed } from "../best";
 import { ago, useApp } from "../context";
 import { day } from "../dates";
 import type { CardRef, Route, Run } from "../model";
-import { due, rupees, savesOn } from "../money";
+import { bankCard, due, rupees, savesOn } from "../money";
 import { storeName } from "../stores";
 import PriceLines from "../ui/PriceLines.vue";
 import ProductArt from "../ui/ProductArt.vue";
@@ -42,7 +42,7 @@ const shown = computed(() => chosen.value ?? props.run.routes.find((r) => r.id =
 const nowMinor = computed(() => award.value?.split.bMinor ?? chosen.value?.payAtMostMinor ?? (props.run.routes.length ? bestMinor.value : quoteMinor.value ?? due(props.run.product!)));
 const pickedName = computed(() => {
   const r = props.run.routes.find((x) => x.id === props.run.recommended);
-  return r?.kind === "own-card" ? `your ${r.card?.bank} card` : `a buying partner's ${r?.offer.bank} card`;
+  return r?.kind === "own-card" ? `your ${bankCard(r.card?.bank)}` : `a buying partner's ${bankCard(r?.offer.bank)}`;
 });
 
 /** The same product at the other stores, everything counted: why the agents went with this one. */
@@ -112,13 +112,13 @@ const said = computed(() => {
           </div>
           <div v-if="partner" class="om-way" :class="{ best: partner.id === run.recommended }">
             <span class="ic"><Users :size="17" /></span><b>Buying partner's card</b>
-            <span class="t">Someone with an {{ partner.offer.bank }} card buys it for you. You pay at most:</span>
+            <span class="t">Someone with the {{ bankCard(partner.offer.bank) }} buys it for you. You pay at most:</span>
             <b class="p">{{ rupees(partner.payAtMostMinor) }}</b>
             <button type="button" class="om-btn small" :disabled="busy" @click="emit('choose', partner.id)">Get offers</button>
           </div>
           <div v-if="toAdd" class="om-way">
             <span class="ic"><Plus :size="17" /></span><b>I have this card</b>
-            <span class="t">Add your {{ toAdd.bank }} card and save {{ rupees(toAdd.saveMinor) }}.</span>
+            <span class="t">Add your {{ bankCard(toAdd.bank) }} and save {{ rupees(toAdd.saveMinor) }}.</span>
             <b class="p">{{ rupees(toAdd.payMinor) }}</b>
             <button type="button" class="om-btn small alt" :disabled="busy" @click="emit('add-card', toAdd.bank)">Add card</button>
           </div>

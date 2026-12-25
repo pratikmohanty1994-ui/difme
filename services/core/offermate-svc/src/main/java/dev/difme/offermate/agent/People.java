@@ -169,7 +169,7 @@ public final class People {
                         continue;
                     }
                     String bank = x.catalogue().bankOf(bin).orElse("Other bank");
-                    if (x.store().addCard(sub, new Store.Card(ref, bank, net, bin, last4), now)) x.notify(sub, bank + " card ending " + last4 + " added.");
+                    if (x.store().addCard(sub, new Store.Card(ref, bank, net, bin, last4), now)) x.notify(sub, Pricing.bankCard(bank) + " ending " + last4 + " added.");
                     x.store().removeEnrolment(sub, e.id());
                 }
                 case "EXPIRED" -> x.store().removeEnrolment(sub, e.id());

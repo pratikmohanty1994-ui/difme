@@ -182,7 +182,7 @@ describe("OfferMate", () => {
     await closeSheet();
     await click("Orders");
     await flushPromises();
-    expect(body().textContent).toContain("Order reported");
+    expect(body().querySelector(".om-track")!.getAttribute("aria-label")).toBe("Order reported");
   });
 
   it("shows cashback only once the store has confirmed the order", async () => {
@@ -298,6 +298,26 @@ describe("OfferMate", () => {
     await click("Confirm my budget", sheet());
     await say("Use fingerprint");
     expect(body().textContent).toContain("Budget ₹20,000");
+  });
+
+  it("shows where the agent checks out by itself, and where it stops for the person", async () => {
+    let t = Date.now();
+    const api = sampleApi({ now: () => t, signedIn: { name: "Priya" } });
+    await start(api);
+    await setBudget("70,000", "2,00,000");
+    await say("Approve with passkey");
+    const mine = (await api.cards())[0]!.bank;
+    for (const [what, left] of [["Smartwatch with GPS", null], ["Air purifier with HEPA filter", "ONE_TIME_CODE"]] as const) {
+      const run = await api.ask({ text: what });
+      const rt = run.routes.find((r) => r.kind === "own-card");
+      if (!rt) { expect(mine).not.toBe("SBI Card"); continue; }
+      t += 60_000;
+      await api.runs();
+      t += 60_000;
+      const o = (await api.orders()).find((x) => x.product.name === what)!;
+      expect(o).toMatchObject({ browserCheckout: true, state: left ? "FAILED" : "PLACED" });
+      expect(o.needsYou ?? null).toBe(left);
+    }
   });
 
   it("follows a mandate through its life, apart from the one for other shoppers", async () => {

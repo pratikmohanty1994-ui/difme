@@ -3715,6 +3715,9 @@ apart from what they buy as a partner; and a mandate can be followed and control
   signed surface actions (`pause`, `resume`): only the person's phone key can do either. While paused, vc-mandate-svc refuses every
   purchase with `paused`, the status list says SUSPENDED, and requests already waiting go on waiting without buying. Changing or renewing means signing a
   new mandate; a signed one is never edited. `GET /allowances` returns each one with its events and purchases.
+- *Said plainly in the app.* A request lists the store's coupons and why each was or wasn't used. An order bought through the agent's
+  browser says so (`browserCheckout`). One the agent had to leave to the person names what is needed (`needsYou`: sign-in, one-time
+  code or bank) and opens the store. A visit through our link shows its way: opened, reported, confirmed.
 - *Not covered.* The card's own mandate at the agent PSP stands while ours is paused; no payment starts because ours is
   checked first. The TLA+ model has no pause; a pause only takes permissions away. A partner's pause is a call from their signed-in session,
   not a signature by the phone. A partner's mandate shows its state, limits and results, but no dated history. No cluster run yet.

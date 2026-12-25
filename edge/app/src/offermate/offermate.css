@@ -538,3 +538,10 @@ html.om-locked, html.om-locked body { overflow: hidden; }
 .om-kv > .om-right:last-child { flex: 0 1 auto; min-width: 0; text-align: right; overflow-wrap: anywhere; }
 .om-kv > .om-muted:first-child { flex: none; }
 .om-ref { font-size: 12px; overflow-wrap: anywhere; }
+.om-browser { padding: 0; overflow: hidden; }
+.om-browser .bar { display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: var(--om-bg); border-bottom: 1px solid var(--om-line); font-size: 13px; color: var(--om-ink-2); }
+.om-browser .page { padding: 8px 18px; }
+.om-browser > .om-hint { padding: 0 18px 16px; }
+.om-track { list-style: none; display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin: 10px 0 2px; padding: 0; }
+.om-track li { border-top: 3px solid var(--om-line); padding-top: 6px; font-size: 12px; line-height: 1.3; color: var(--om-ink-3); }
+.om-track li.on { border-color: var(--om-good); color: var(--om-ink); }

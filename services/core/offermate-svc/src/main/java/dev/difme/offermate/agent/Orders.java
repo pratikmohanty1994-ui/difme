@@ -421,7 +421,7 @@ public final class Orders {
             if (st == null) { fail(row, o, w, "The store no longer takes orders from your agent."); return; }
             if (card == null) { fail(row, o, w, "The card was removed before it could pay."); return; }
             if (w.standing()) {                                 // the card's passkey approved the budget: nothing more to ask
-                event(o, "BUYING", "Your agent is buying it with your " + card.bank() + " card, inside your budget.");
+                event(o, "BUYING", "Your agent is buying it with your " + Pricing.bankCard(card.bank()) + ", inside your budget.");
                 save(row, o, w, true);
                 checkout(row, o, w, st, card);
                 return;
@@ -461,9 +461,9 @@ public final class Orders {
         String url = m.path("consentUrl").asText("");
         if (!m.path("mandateId").isTextual() || !consentPage(url)) throw new Ports.Unavailable("agent PSP: no mandate or consent page in its answer");
         o.cardApproval = new CardApproval(url, x.now() + CARD_APPROVAL_TTL_MS);
-        event(o, "CARD_APPROVAL", "Approve " + (OWN_CARD.equals(o.route) ? "the payment of " : "the hold of ") + Pricing.rupees(w.amountMinor()) + " with your " + card.bank() + " card's passkey.");
+        event(o, "CARD_APPROVAL", "Approve " + (OWN_CARD.equals(o.route) ? "the payment of " : "the hold of ") + Pricing.rupees(w.amountMinor()) + " with your " + Pricing.bankCard(card.bank()) + "'s passkey.");
         save(row, o, w.withCardMandate(m.path("mandateId").asText()), true);
-        x.notify(sub, "Approve the payment for " + o.product.name() + " with your " + card.bank() + " card's passkey.");
+        x.notify(sub, "Approve the payment for " + o.product.name() + " with your " + Pricing.bankCard(card.bank()) + "'s passkey.");
     }
 
     /** CARD_APPROVAL: true once the card's holder approved on the PSP's page; false while waiting, or when it ended there. */
@@ -552,7 +552,7 @@ public final class Orders {
     private void placed(OrderRow row, Order o, Work w, String store, Store.Card card, String storeOrderId) {
         o.cardApproval = null;
         o.storeOrderId = storeOrderId;
-        event(o, "PLACED", "Bought at " + store + " with your " + (card == null ? "card" : card.bank() + " card ending " + card.last4())
+        event(o, "PLACED", "Bought at " + store + " with your " + (card == null ? "card" : Pricing.bankCard(card.bank()) + " ending " + card.last4())
                 + (storeOrderId == null ? ". The store showed no order number: look for its message to you." : " (order " + storeOrderId + "). It ships to you."));
         save(row, o, w, true);
         x.notify(row.customer(), "Your agent bought " + o.product.name() + " at " + store + ". It ships to " + o.deliverTo.city() + ".");
@@ -595,6 +595,8 @@ public final class Orders {
         job.putObject("shipTo").put("name", to.name()).put("line", to.line()).put("city", to.city()).put("pincode", to.pincode()).put("phone", to.phone());
         job.putObject("card").put("name", to.name()).put("number", c.path("token").asText()).put("expMonth", c.path("tokenExpirationMonth").asText())
                 .put("expYear", c.path("tokenExpirationYear").asText()).put("code", c.path("oneTimeCode").asText());
+        o.browserCheckout = true;
+        event(o, "BUYING", st.name() + " has no connection for agents, so your agent fills in its checkout page. It pays only if the total there is " + Pricing.rupees(w.amountMinor()) + ".");
         save(row, o, paying, true);
         try {
             x.browser().start(job);
@@ -637,12 +639,15 @@ public final class Orders {
             return;
         }
         cancelCardMandate(w);
+        String needs = r == null ? "" : r.path("needs").asText();
+        if ("refused".equals(status) || "challenge".equals(status))
+            o.needsYou = "sign-in".equals(needs) ? "SIGN_IN" : "one-time-code".equals(needs) ? "ONE_TIME_CODE" : "challenge".equals(status) ? "BANK" : null;
         fail(row, o, w, switch (status) {
-            case "refused" -> "sign-in".equals(r.path("needs").asText()) ? sentence(store) + " sells to signed-in customers only, and your agent never signs in for you. Nothing was bought; you can buy it there yourself."
-                    : "one-time-code".equals(r.path("needs").asText()) ? sentence(store) + " asks for a one-time code first, which is only for you to type. Nothing was bought; you can buy it there yourself."
+            case "refused" -> "sign-in".equals(needs) ? sentence(store) + " sells to signed-in customers only, and your agent never signs in for you. Nothing was bought; you can buy it there yourself."
+                    : "one-time-code".equals(needs) ? sentence(store) + " asks for a one-time code first, which is only for you to type. Nothing was bought; you can buy it there yourself."
                     : sentence(store) + "'s checkout didn't show the " + Pricing.rupees(w.amountMinor()) + " you approved, so your agent didn't pay.";
             case "declined" -> "Your card declined the payment at " + store + ", so nothing was bought.";
-            case "challenge" -> r != null && "one-time-code".equals(r.path("needs").asText())
+            case "challenge" -> "one-time-code".equals(needs)
                     ? sentence(store) + " asked for a one-time code, which is only for you to type: your agent never reads or enters one. Nothing was charged; you can buy it there yourself."
                     : "Your bank wanted to check with you in person, which your agent can't do for you. Nothing was charged; you can buy it at " + store + " yourself.";
             default -> sentence(store) + " didn't take the payment, so nothing was bought.";

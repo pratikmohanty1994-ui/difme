@@ -425,6 +425,8 @@ class OwnCardTest {
             JsonNode o = order(s, oid);
             assertEquals("FAILED", o.path("state").asText());
             assertTrue(o.path("events").toString().contains(e[2]), o.toString());
+            assertEquals("sign-in".equals(e[1]) ? "SIGN_IN" : "ONE_TIME_CODE", o.path("needsYou").asText());
+            assertTrue(o.path("browserCheckout").asBoolean() && o.path("events").toString().contains("no connection for agents"), o.toString());
         }
     }
 

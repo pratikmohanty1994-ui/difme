@@ -221,7 +221,7 @@ public final class Partners {
         Terms waiting = new Terms(t.cardRef(), t.bank(), t.network(), t.last4(), t.limitMinor(), t.maxPerOrderMinor(), t.minYieldPct(), t.depositMinor(),
                 t.validityDays(), cardMandateId, url, now + CARD_APPROVAL_TTL_MS, t.noticeVersion(), t.noticeAcceptedAtMs());
         x.store().savePartnerMandate(sub, id, "AWAITING_CARD", x.json(waiting), "AWAITING_CARD", 0, 0);
-        event(sub, "Mandate set up for " + Pricing.rupees(in.limitMinor()) + ". Approve it with your " + card.bank() + " card's passkey to start.", null);
+        event(sub, "Mandate set up for " + Pricing.rupees(in.limitMinor()) + ". Approve it with your " + Pricing.bankCard(card.bank()) + "'s passkey to start.", null);
         return view(new Store.PartnerMandateRow(id, x.json(waiting), "AWAITING_CARD", 0, 0, now), exchangeMandate(id));
     }
 
@@ -315,15 +315,15 @@ public final class Partners {
         long earned = ex.path("yieldEarnedMinor").asLong(row.yieldMinor());
         if (awards > row.awards()) {
             int n = awards - row.awards();
-            event(sub, "Your agent won " + n + (n == 1 ? " order" : " orders") + " with your " + t.bank() + " card.", Math.max(0, earned - row.yieldMinor()));
+            event(sub, "Your agent won " + n + (n == 1 ? " order" : " orders") + " with your " + Pricing.bankCard(t.bank()) + ".", Math.max(0, earned - row.yieldMinor()));
         }
         if ("AWAITING_CARD".equals(row.state())) {
             if ("ACTIVE".equals(card)) {
                 x.exchange().mandateStatus(Context.PACK, row.id(), "ACTIVE");
                 Terms done = t.approved();
                 if (!x.store().savePartnerMandate(sub, row.id(), row.state(), x.json(done), "ACTIVE", awards, earned)) return row;
-                event(sub, "Approved with your " + t.bank() + " card's passkey: your agent is bidding.", null);
-                x.notify(sub, "Your buying agent is live with your " + t.bank() + " card.");
+                event(sub, "Approved with your " + Pricing.bankCard(t.bank()) + "'s passkey: your agent is bidding.", null);
+                x.notify(sub, "Your buying agent is live with your " + Pricing.bankCard(t.bank()) + ".");
                 return new Store.PartnerMandateRow(row.id(), x.json(done), "ACTIVE", awards, earned, row.createdAt());
             }
             if (CARD_ENDED.contains(card) || "GONE".equals(card) || x.now() > t.approvalExpiresAtMs()) {

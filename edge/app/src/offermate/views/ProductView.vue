@@ -72,7 +72,7 @@ const store = computed(() => app.catalog.value?.stores.find((s) => s.id === way.
   <main v-if="way" class="om-page paybar">
     <button class="om-back" type="button" @click="emit('back')"><ChevronLeft :size="20" />Back</button>
     <ProductArt :kind="way.product.kind" class="wide mt-8" />
-    <div class="om-row gap-6 om-small om-muted mt-16">{{ way.product.category }}<template v-if="way.product.rating">·<Star :size="13" class="u-star" /><b class="u-ink">{{ way.product.rating }}</b> from {{ way.product.ratings!.toLocaleString("en-IN") }} people</template></div>
+    <div class="om-row gap-6 om-small om-muted mt-16">{{ way.product.category }}<template v-if="way.product.rating"><span>·</span><Star :size="13" class="u-star" /><b class="u-ink">{{ way.product.rating }}</b> from {{ way.product.ratings!.toLocaleString("en-IN") }} people</template></div>
     <h1 class="om-h1 u-f26 mt-4">{{ way.product.name }}</h1>
     <p v-if="way.product.example" class="om-hint m-0"><span class="om-pill">Example</span> A made-up product with made-up offers, to try the whole flow.</p>
     <p v-else-if="past" class="om-hint m-0">{{ storeName(way.product.store) }} showed {{ rupees(way.product.listMinor) }} {{ ago(seenAt!) }}.

@@ -3,7 +3,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { ChevronRight, Package } from "@lucide/vue";
 import { ago, useAction, useApp } from "../context";
-import { parseRupees, rupees, savesOn } from "../money";
+import { bankCard, parseRupees, rupees, savesOn } from "../money";
 import Sheet from "../ui/Sheet.vue";
 import { ACTIVE, type Cashback, type Order, type Referral } from "../model";
 import { label, TONE, progress } from "../status";
@@ -51,6 +51,8 @@ async function send() {
 }
 
 const VISIT = { OPENED: "Opened", PENDING: "Order reported", CONFIRMED: "Order confirmed", REJECTED: "Cancelled or returned" } as const;
+/** How the store comes to know the order was ours: our link, its report, its confirmation. */
+const TRACK = ["Opened with our link", "Store saw your order", "Confirmed after returns"] as const;
 const ENTRY = { EARNED: "Added", ADJUSTED: "Changed by the store", REVERSED: "Taken back: returned" } as const;
 const shown = computed(() => (orders.value ?? []).filter((o) => ACTIVE.has(o.state) === (view.value === "active")));
 const saved = computed(() => (orders.value ?? []).filter((o) => o.state === "SETTLED").reduce((s, o) => s + savesOn(o.split, o.product), 0));
@@ -80,7 +82,7 @@ const saved = computed(() => (orders.value ?? []).filter((o) => o.state === "SET
         </div>
         <div class="om-row between mt-14">
           <span class="om-pill" :class="TONE[o.state]">{{ label(o) }}</span>
-          <span class="om-small om-muted">{{ o.route === "exchange" ? `Partner #${o.boughtBy ?? o.attempts[0]?.nodeRef}` : `Your ${o.bank} card` }} · save {{ rupees(savesOn(o.split, o.product)) }}</span>
+          <span class="om-small om-muted">{{ o.route === "exchange" ? `Partner #${o.boughtBy ?? o.attempts[0]?.nodeRef}` : `Your ${bankCard(o.bank)}` }} · save {{ rupees(savesOn(o.split, o.product)) }}</span>
         </div>
         <div v-if="ACTIVE.has(o.state)" class="om-progress mt-12"><span :style="{ width: `${progress(o) * 100}%` }" /></div>
       </button>
@@ -94,12 +96,13 @@ const saved = computed(() => (orders.value ?? []).filter((o) => o.state === "SET
     <section v-if="visits.length" class="mt-14" aria-label="Bought at the store yourself">
       <h2 class="om-h3 mb-12">Bought at the store yourself</h2>
       <div class="om-card flat om-list">
-        <div v-for="(v, i) in visits" :key="i" class="om-row between gap-8 om-small">
-          <span class="om-row gap-6 u-min0"><StoreMark :store="v.store" class="xs" /><span class="u-ellipsis">{{ v.item }}</span></span>
-          <span class="om-muted u-none">{{ VISIT[v.state] }} · {{ ago(v.atMs) }}</span>
+        <div v-for="(v, i) in visits" :key="i" class="om-small">
+          <div class="om-row between gap-8"><span class="om-row gap-6 u-min0"><StoreMark :store="v.store" class="xs" /><b class="u-ellipsis">{{ v.item }}</b></span><span class="om-muted u-none">{{ ago(v.atMs) }}</span></div>
+          <p v-if="v.state === 'REJECTED'" class="om-hint mb-0">Cancelled or returned, so there's no cashback.</p>
+          <ol v-else class="om-track" :aria-label="VISIT[v.state]"><li v-for="(t, n) in TRACK" :key="t" :class="{ on: n <= Object.keys(VISIT).indexOf(v.state) }">{{ t }}</li></ol>
         </div>
       </div>
-      <p class="om-hint">The store tells us about orders from these visits. Delivery, returns and refunds are with the store.</p>
+      <p class="om-hint">Our link carries a random number, never your name. The store sends it back with your order: that is how it knows we sent you. Delivery and refunds are with the store.</p>
     </section>
     <section v-if="cashback?.entries.length" class="mt-14" aria-label="Cashback">
       <div class="om-row between mb-12"><h2 class="om-h3 m-0">Cashback</h2><span class="om-pill good">{{ rupees(cashback.balanceMinor) }}</span></div>

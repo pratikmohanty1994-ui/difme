@@ -202,6 +202,11 @@ public final class Catalogue {
         return out;
     }
 
+    /** Every coupon the operator lists for a store, also those that don't fit this product or a bank offer. */
+    public List<Coupon> coupons(String store) {
+        return get().coupons().stream().filter(k -> k.store().equals(store)).toList();
+    }
+
     /** The store's coupons that take something off this product together with a bank offer: the agent only buys with one. */
     public List<Coupon> coupons(Item item, String category) {
         return get().coupons().stream().filter(k -> k.store().equals(item.store()) && k.withBankOffer() && Pricing.couponOff(k, item.listMinor(), category) > 0).toList();

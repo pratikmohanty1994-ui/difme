@@ -5,9 +5,10 @@
 // deliver it or take it back. Bought with the shopper's own card: approve
 // the one purchase with the card's passkey on its agent payment page; the store then sells and delivers it.
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { Check, ChevronLeft, CircleCheck, CircleMinus, Clock, CreditCard, FileCheck2, Truck, Undo2 } from "@lucide/vue";
+import { Check, ChevronLeft, CircleCheck, ExternalLink, Hand, Lock, X, CircleMinus, Clock, CreditCard, FileCheck2, Truck, Undo2 } from "@lucide/vue";
+import { visit } from "../buying";
 import { ago, useAction, useApp } from "../context";
-import { rupees, savesOn } from "../money";
+import { bankCard, rupees, savesOn } from "../money";
 import { ACTIVE, type Evidence, type Order, type OrderState } from "../model";
 import { TONE, label, path, stepText } from "../status";
 import PriceLines from "../ui/PriceLines.vue";
@@ -69,6 +70,14 @@ async function approveOnCard() {
   if (!url) return;
   if ((await run(async () => { await app.device.open(url); return true; }))) await load();
 }
+/** What the agent leaves to the person, and why. */
+const TURN: Record<NonNullable<Order["needsYou"]>, [string, string]> = {
+  SIGN_IN: ["This store wants you to sign in", "Your agent never signs in as you, so it stopped before paying."],
+  ONE_TIME_CODE: ["This one needs your code", "The code is for you alone. Your agent stopped there: it never reads or types one."],
+  BANK: ["Your bank wants to check it's you", "Only you can answer your bank, so your agent stopped."],
+};
+const host = computed(() => app.catalog.value?.stores.find((s) => s.id === order.value?.product.store)?.hosts[0] ?? "");
+const finish = () => run(() => visit(app, { store: order.value!.product.store, search: order.value!.product.name }));
 async function deliver() {
   const o = await run(() => app.api.simulateDelivery(props.id));
   if (o) order.value = o;
@@ -122,7 +131,7 @@ async function openProof() {
       <section class="om-card">
         <ol class="om-steps">
           <li v-for="(s, i) in steps" :key="s" :class="{ done: i <= at || !ACTIVE.has(order.state), now: i === at + 1 && ACTIVE.has(order.state) }">
-            <span class="bullet"><Check v-if="i <= at || !ACTIVE.has(order.state)" :size="15" /><Clock v-else :size="14" /></span>
+            <span class="bullet"><X v-if="s === 'FAILED'" :size="15" /><Check v-else-if="i <= at || !ACTIVE.has(order.state)" :size="15" /><Clock v-else :size="14" /></span>
             <span><b>{{ stepText(order, s) }}</b><br /><span class="om-small om-muted">{{ when(s) ? ago(when(s)!) : i === at + 1 ? "Next" : "" }}</span></span>
           </li>
         </ol>
@@ -133,6 +142,21 @@ async function openProof() {
         <div class="om-row u-top"><CreditCard :size="20" class="u-brand" /><span class="om-small">Approve {{ exchange ? "the hold" : "this one purchase" }} of <b>{{ rupees(order.split.bMinor) }}</b> with your {{ exchange ? "" : `${order.bank} ` }}card's passkey. Your agent can't approve it for you. Open until {{ clock(order.cardApproval.expiresAtMs) }}.</span></div>
         <button class="om-btn small mt-12" type="button" :disabled="busy" @click="approveOnCard">Approve on your card</button>
       </div>
+      <section v-if="order.browserCheckout && !order.needsYou" class="om-card mt-12 om-browser" aria-label="Your agent at the checkout">
+        <div class="bar"><Lock :size="13" /><span class="u-grow u-ellipsis">{{ host }}</span><span class="om-pill" :class="order.state === 'BUYING' ? 'warn' : order.state === 'FAILED' ? '' : 'good'">{{ order.state === "BUYING" ? "Your agent is here" : order.state === "FAILED" ? "Stopped" : "Paid" }}</span></div>
+        <div class="page">
+          <div class="om-kv"><span>Deliver to</span><b>{{ order.deliverTo.name }}, {{ order.deliverTo.city }}</b></div>
+          <div v-if="order.product.coupon" class="om-kv"><span>Coupon</span><b>{{ order.product.coupon.code }}</b></div>
+          <div class="om-kv"><span>Card</span><b>A number for this order only</b></div>
+          <div class="om-kv"><span>Pays only if the total is</span><b>{{ rupees(order.split.bMinor) }}</b></div>
+        </div>
+        <p class="om-hint m-0">{{ storeName(order.product.store) }} has no connection for agents, so yours fills in the checkout page like a person would.</p>
+      </section>
+      <section v-if="order.needsYou" class="om-card tint mt-12" aria-label="Your turn">
+        <div class="om-row u-top"><Hand :size="22" class="u-brand" /><span><b>{{ TURN[order.needsYou][0] }}</b><br /><span class="om-small">{{ TURN[order.needsYou][1] }}</span></span></div>
+        <button class="om-btn mt-14" type="button" :disabled="busy" @click="finish"><ExternalLink :size="18" />Finish it at {{ storeName(order.product.store) }}</button>
+        <p class="om-hint mt-8 mb-0">Nothing was charged. Your budget has the {{ rupees(order.split.bMinor) }} back.</p>
+      </section>
       <div v-if="order.storeOrderId" class="om-card mt-12">
         <div class="om-kv"><span>Store order</span><span class="om-mono">{{ order.storeOrderId }}</span></div>
       </div>
@@ -164,8 +188,8 @@ async function openProof() {
             <div class="om-kv"><span>Buying partner earns</span><span>+{{ rupees(order.split.yieldMinor) }}</span></div>
             <div class="om-kv"><span>OfferMate fee</span><span>+{{ rupees(order.split.feeMinor) }}</span></div>
           </template>
-          <div class="om-kv total"><span>You pay</span><span>{{ rupees(order.split.bMinor) }}</span></div>
-          <div class="om-kv"><span>You save</span><span class="good">{{ rupees(savesOn(order.split, order.product)) }}</span></div>
+          <div class="om-kv total"><span>{{ order.state === "FAILED" ? "You would have paid" : "You pay" }}</span><span>{{ rupees(order.split.bMinor) }}</span></div>
+          <div v-if="order.state !== 'FAILED'" class="om-kv"><span>You save</span><span class="good">{{ rupees(savesOn(order.split, order.product)) }}</span></div>
           <template v-if="order.hold">
             <hr class="om-divider" />
             <div class="om-kv"><span>Held on your card</span><span>{{ rupees(order.hold.heldMinor) }}</span></div>
@@ -183,9 +207,9 @@ async function openProof() {
       </section>
 
       <section class="om-section">
-        <h2 class="om-h3 mb-12">Who bought it</h2>
+        <h2 class="om-h3 mb-12">{{ order.state === "FAILED" ? "Who tried" : "Who bought it" }}</h2>
         <div class="om-card">
-          <div v-if="!exchange" class="om-small">Your agents, with your own {{ order.bank }} card. The store delivers it.</div>
+          <div v-if="!exchange" class="om-small">Your agents, with your own {{ bankCard(order.bank) }}.{{ order.state === "FAILED" ? " Nothing was bought." : " The store delivers it." }}</div>
           <template v-else>
             <div v-for="a in order.attempts" :key="a.nodeRef" class="om-row between pb-8">
               <span><b>Partner #{{ a.nodeRef }}</b><br /><span class="om-small om-muted">{{ a.responseCode === "00" ? (order.boughtBy === a.nodeRef ? "Bought it with its own card" : "Buying") : `Card declined (${a.responseCode})` }}</span></span>

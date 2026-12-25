@@ -285,7 +285,7 @@ describe("the sample service", () => {
     const placed = await api.order(o.id);
     expect(placed.state).toBe("PLACED");
     expect(placed.cardApproval).toBeUndefined();
-    expect(placed.storeOrderId).toMatch(/^ord_/);
+    expect(placed.storeOrderId).toMatch(/^OD\d{9}$/);
     await expect(api.returnOrder(o.id, 10_000)).rejects.toMatchObject({ status: 409 });
   });
 

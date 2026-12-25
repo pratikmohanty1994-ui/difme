@@ -1,5 +1,6 @@
 // The demo's stand-in for the phone's own screens: the fingerprint prompt, the card company's page and the wallet.
 // Each asks the person, as the real ones do, and says it is a demo; saying no does nothing.
+import { bankCard } from "./money";
 import type { OfferMateApi } from "./api";
 import type { Device, SurfaceAction } from "./device";
 import { ApiError } from "./model";
@@ -53,7 +54,7 @@ export async function addDemoCard(api: OfferMateApi, ask: Ask, bank?: string): P
   const cards = api.demo!.cards().filter((c) => !bank || c.bank === bank);
   if (!cards.length) throw new ApiError(409, "All the sample cards are already added.");
   const last4 = await ask({
-    title: bank ? `Add your ${bank} card` : "Add a card", detail: "The card company takes the number on its own page. OfferMate only gets the bank and the last four digits.",
+    title: bank ? `Add your ${bankCard(bank)}` : "Add a card", detail: "The card company takes the number on its own page. OfferMate only gets the bank and the last four digits.",
     choices: cards.map((c) => ({ id: c.last4, label: `${c.bank} ${c.network}`, note: `•• ${c.last4}` })), yes: "Add this card",
   });
   if (!last4) return false;

@@ -240,6 +240,10 @@ public final class Model {
         public Refund refund;
         public CardApproval cardApproval;
         public String storeOrderId;
+        /** The store has no connection for agents: the agent's own browser fills in its checkout page. */
+        public Boolean browserCheckout;
+        /** FAILED: what only the shopper can do there: SIGN_IN, ONE_TIME_CODE or BANK. */
+        public String needsYou;
         public List<OrderEvent> events = new ArrayList<>();
         public long createdAtMs;
     }

@@ -36,6 +36,18 @@ public final class Pricing {
         return off < listMinor ? off : 0;
     }
 
+    /** "HDFC Bank card", and "SBI Card" for a bank whose name already says it. */
+    static String bankCard(String bank) {
+        return bank.endsWith(" Card") ? bank : bank + " card";
+    }
+
+    /** Why a coupon isn't the one used, in a few words. */
+    static String whyNot(Coupon c, long listMinor, String category) {
+        if (c.category() != null && !c.category().equals(category)) return "only for " + c.category();
+        if (listMinor < c.minOrderMinor()) return "from " + rupees(c.minOrderMinor());
+        return c.withBankOffer() ? "saves less" : "not with a bank offer";
+    }
+
     /** "10% off, up to ₹1,500" or "₹500 off". */
     public static String terms(Offer o) {
         return o.pct() == 0 ? rupees(o.capMinor()) + " off" : o.pct() + "% off, up to " + rupees(o.capMinor());

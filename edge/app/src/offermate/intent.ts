@@ -2,7 +2,7 @@
 // the phone into the limits the mandate has. It only reads: the shopper sees each limit with the words it came from and
 // signs those limits, never the sentence. What it can't place, or what a budget can't promise, it says; it never guesses.
 import type { Address, BudgetRules, CardRef, Store } from "./model";
-import { rupees } from "./money";
+import { bankCard, rupees } from "./money";
 
 export interface Heard<T> {
   value: T;
@@ -180,7 +180,7 @@ export function readIntent(raw: string, cards: CardRef[], addresses: Address[], 
     const exact = named.filter((k) => new RegExp(`\\b${k.last4}\\b`).test(c) || low.includes(k.network.toLowerCase()));
     const card = exact.length === 1 ? exact[0] : named.length === 1 ? named[0] : undefined;
     if (card) { it.cardRef = { value: card.ref, said: c }; used = true; }
-    else if (named.length > 1) { it.notes.push(`You have more than one ${named[0]!.bank} card. Please choose below.`); used = true; }
+    else if (named.length > 1) { it.notes.push(`You have more than one ${bankCard(named[0]!.bank)}. Please choose below.`); used = true; }
     else if (/\bcards?\b/i.test(c)) { it.notes.push(`“${c}”: please choose the card below.`); used = true; }
     const place = /\b(home|house|work|office)\b/i.exec(c)?.[1]?.toLowerCase();
     const label = place && (place === "home" || place === "house" ? "Home" : "Work");

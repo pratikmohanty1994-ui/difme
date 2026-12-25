@@ -393,6 +393,10 @@ export interface Order {
   refund?: Refund;
   /** CARD_APPROVAL: the page where the shopper approves with the card's passkey. */
   cardApproval?: { url: string; expiresAtMs: number };
+  /** The store has no connection for agents: the agent's own browser fills in its checkout page. */
+  browserCheckout?: boolean;
+  /** FAILED: what only the shopper can do at the store or their bank. */
+  needsYou?: "SIGN_IN" | "ONE_TIME_CODE" | "BANK";
   /** own card: the store's order id, once placed. */
   storeOrderId?: string;
   events: OrderEvent[];

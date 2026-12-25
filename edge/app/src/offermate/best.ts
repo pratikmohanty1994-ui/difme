@@ -2,7 +2,7 @@
 // that may be combined there, and what the shopper asked for besides price (rating, how many people rated it, a price
 // limit). It tries each combination the store allows and keeps the cheapest; nothing leaves the phone.
 import type { Catalog, Coupon, Offer, Product } from "./model";
-import { discount, exchangeBounds } from "./money";
+import { discount, exchangeBounds, rupees } from "./money";
 import { SELECTED } from "./offers";
 
 export interface Criteria {
@@ -78,6 +78,13 @@ export function trusted(p: Pick<Product, "rating" | "ratings">): number {
 export function couponOff(c: Coupon, listMinor: number, category: string): number {
   if (listMinor < c.minOrderMinor || (c.category && c.category !== category)) return 0;
   return Math.min(c.capMinor, c.pct ? Math.floor((listMinor * c.pct) / 100) : c.capMinor, listMinor);
+}
+
+/** Why a coupon isn't the one used, in a few words. */
+export function whyNotCoupon(c: Coupon, listMinor: number, category: string): string {
+  if (c.category && c.category !== category) return `only for ${c.category}`;
+  if (listMinor < c.minOrderMinor) return `from ${rupees(c.minOrderMinor)}`;
+  return c.withBankOffer ? "saves less" : "not with a bank offer";
 }
 
 export function bestWay(p: Product, catalog: Catalog, banks: string[]): Best {

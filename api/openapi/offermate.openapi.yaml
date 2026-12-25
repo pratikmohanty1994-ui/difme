@@ -1574,6 +1574,8 @@ components:
           required: [url, expiresAtMs]
           description: "CARD_APPROVAL: the agent PSP's page where the shopper approves the payment with the card's passkey"
           properties: { url: { type: string, format: uri }, expiresAtMs: { type: integer, format: int64 } }
+        browserCheckout: { type: boolean, description: "The store has no connection for agents: the agent's own browser fills in its checkout page" }
+        needsYou: { enum: [SIGN_IN, ONE_TIME_CODE, BANK], description: "FAILED: what only the shopper can do at the store or their bank. The agent stopped before that and never reads a code" }
         storeOrderId: { type: string, description: "Own-card: the store's order id; absent when the store took the payment and showed none" }
         events:
           type: array

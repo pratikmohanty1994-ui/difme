@@ -4,7 +4,7 @@ import { onMounted, ref } from "vue";
 import { Bell, ChevronRight, ReceiptText, CreditCard, Fingerprint, Info, LogOut, MapPin, Plus, ShieldCheck, Trash2 } from "@lucide/vue";
 import { startCardEnrolment, useAction, useApp } from "../context";
 import type { Address, Billers, CardRef } from "../model";
-import { rupees } from "../money";
+import { bankCard, rupees } from "../money";
 import AddressForm from "../ui/AddressForm.vue";
 import LegalSheet from "./LegalSheet.vue";
 
@@ -88,7 +88,7 @@ function added(a: Address) {
         <div v-for="c in cards ?? []" :key="c.ref" class="om-li">
           <span class="om-mark u-cardart"><CreditCard :size="18" /></span>
           <span class="grow"><span class="title">{{ c.bank }}</span><br /><span class="sub">{{ c.network }} •• {{ c.last4 }}</span></span>
-          <button class="om-icon-btn" type="button" :aria-label="`Remove ${c.bank} card ending ${c.last4}`" @click="removeCard(c.ref)"><Trash2 :size="16" /></button>
+          <button class="om-icon-btn" type="button" :aria-label="`Remove ${bankCard(c.bank)} ending ${c.last4}`" @click="removeCard(c.ref)"><Trash2 :size="16" /></button>
         </div>
         <p v-if="cards && !cards.length" class="om-small om-muted pt-14 pb-14 m-0">No cards yet. They're added on the card network's own page, with your passkey.</p>
       </div>

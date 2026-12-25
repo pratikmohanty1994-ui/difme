@@ -367,7 +367,7 @@ public final class Runs {
             step(r, "catalogue", "Checked bank offers", "No bank offer at " + store + " applies at this price.", false, null);
         } else {
             Pricing.Bounds b = Pricing.bounds(best, list, r.product.delivery());
-            step(r, "catalogue", "Found the best bank offer", best.bank() + " cards: " + Pricing.terms(best) + (best.source() == null ? "." : ", from the bank's own offer page."),
+            step(r, "catalogue", "Found the best bank offer", Pricing.bankCard(best.bank()) + "s: " + Pricing.terms(best) + (best.source() == null ? "." : ", from the bank's own offer page."),
                     b != null, List.of(List.of("Offer", best.bank() + ": " + Pricing.terms(best)), List.of("Discount", Pricing.rupees(Pricing.discount(best, list)))));
             if (b != null)
                 exchange = new Route("exchange", "exchange-" + best.id(), best, b.discountMinor(), b.feeMinor(), b.maxYieldMinor(), b.payAtMostMinor(),
@@ -412,11 +412,11 @@ public final class Runs {
         r.routes = fit;
         r.recommended = pick.id();
         if ("own-card".equals(pick.kind()))
-            step(r, "agent", "Recommended a way to buy", "Buy it at " + store + " with your own " + pick.offer().bank() + " card: you pay "
+            step(r, "agent", "Recommended a way to buy", "Buy it at " + store + " with your own " + Pricing.bankCard(pick.offer().bank()) + ": you pay "
                     + Pricing.rupees(pick.payAtMostMinor()) + " and save " + Pricing.rupees(pick.saveAtLeastMinor()) + ", with no OfferMate fee.", true,
                     List.of(List.of("You pay", Pricing.rupees(pick.payAtMostMinor())), List.of("OfferMate fee", Pricing.rupees(0))));
         else
-            step(r, "agent", "Recommended a way to buy", "Partners holding a " + pick.offer().bank() + " card bid to buy it for you. You pay at most "
+            step(r, "agent", "Recommended a way to buy", "Partners holding a " + Pricing.bankCard(pick.offer().bank()) + " bid to buy it for you. You pay at most "
                     + Pricing.rupees(pick.payAtMostMinor()) + " and save at least " + Pricing.rupees(pick.saveAtLeastMinor()) + ".", true,
                     List.of(List.of("You pay at most", Pricing.rupees(pick.payAtMostMinor())), List.of("OfferMate fee", Pricing.rupees(pick.feeMinor()))));
         if (budget != null)
@@ -438,6 +438,9 @@ public final class Runs {
                 allowances.boughtInPeriod(sub, a, budget.rules()), x.now());
     }
 
+    /** So many of a store's coupons are named in the step that checked them. */
+    private static final int SHOWN_COUPONS = 6;
+
     /**
      * The coupon that makes the cheapest way to buy cheaper still, taken off the product's price. Each one is tried with
      * the ways it would be bought: a smaller price can also fall below a bank offer's minimum, so the largest coupon is
@@ -453,6 +456,14 @@ public final class Runs {
                 least = pay;
                 best = with;
             }
+        }
+        List<Model.Coupon> all = x.catalogue().coupons(p.store());
+        if (!all.isEmpty()) {
+            String used = best == p ? null : best.coupon().code();
+            step(d.run, "catalogue", "Checked " + all.size() + (all.size() == 1 ? " coupon" : " coupons") + " of " + storeName(p.store()),
+                    used == null ? "None of them makes the cheapest way cheaper." : used + " with a bank offer comes out cheapest.", used != null,
+                    all.stream().sorted(java.util.Comparator.comparing((Model.Coupon k) -> !k.code().equals(used))).limit(SHOWN_COUPONS)
+                            .map(k -> List.of(k.code(), k.code().equals(used) ? "used" : Pricing.whyNot(k, p.listMinor(), d.category))).toList());
         }
         if (best == p) return;
         d.run.product = best;
@@ -499,11 +510,11 @@ public final class Runs {
             }
         if (pick == null) {
             if (best != null)
-                step(r, "agent-psp", "Checked your cards", "Add a " + best.bank() + " card to buy it at " + store + " yourself and save "
+                step(r, "agent-psp", "Checked your cards", "Add a " + Pricing.bankCard(best.bank()) + " to buy it at " + store + " yourself and save "
                         + Pricing.rupees(Pricing.discount(best, list)) + ".", false, null);
             return null;
         }
-        step(r, "agent-psp", "Checked your cards", "Your " + card.bank() + " card ending " + card.last4() + " gets " + Pricing.terms(pick.offer()) + ", at "
+        step(r, "agent-psp", "Checked your cards", "Your " + Pricing.bankCard(card.bank()) + " ending " + card.last4() + " gets " + Pricing.terms(pick.offer()) + ", at "
                 + store + ".", true, List.of(List.of("Card", card.bank() + " •••• " + card.last4()), List.of("You pay", Pricing.rupees(pick.payAtMostMinor()))));
         return pick;
     }
@@ -563,7 +574,7 @@ public final class Runs {
         try {
             JsonNode opened = x.exchange().openIntent(Context.PACK, in);
             d.auctionId = opened.path("auctionId").asLong();
-            step(r, "exchange", "Opened the auction", "Partners with a " + route.offer().bank() + " card are bidding to buy it for you.", true,
+            step(r, "exchange", "Opened the auction", "Partners with a " + Pricing.bankCard(route.offer().bank()) + " are bidding to buy it for you.", true,
                     List.of(List.of("Auction", "#" + d.auctionId), List.of("Most a partner may earn", Pricing.rupees(opened.path("maxYieldMinor").asLong())),
                             List.of("Risk check", opened.path("riskSource").asText("server"))));
             r.state = "AUCTION";
@@ -586,7 +597,7 @@ public final class Runs {
         if (st.isEmpty() || !st.get().ownCard() || card == null || x.catalogue().offers(r.product.store()).stream().noneMatch(o -> o.id().equals(route.offer().id()) && o.bank().equals(route.offer().bank()))
                 || Pricing.discount(route.offer(), r.product.listMinor()) != route.discountMinor()) throw Problem.movedOn();
         r.chosen = route.id();
-        step(r, "agent", "Chose your own card", "Your agent buys it at " + st.get().name() + " with your " + card.bank() + " card ending " + card.last4()
+        step(r, "agent", "Chose your own card", "Your agent buys it at " + st.get().name() + " with your " + Pricing.bankCard(card.bank()) + " ending " + card.last4()
                 + (d.auto ? ", inside your budget." : ", once you approve it on this phone and with your card's passkey."), true, List.of(List.of("You pay", Pricing.rupees(route.payAtMostMinor()))));
         r.state = "APPROVE";
     }
@@ -646,7 +657,7 @@ public final class Runs {
         r.deal = new Deal(d.auctionId, res.path("closedAtMs").asLong(), bids, award);
         if (award == null) {
             step(r, "exchange", "The auction closed", bids.size() + " bid" + (bids.size() == 1 ? "" : "s") + "; no partner qualified this time.", false, null);
-            stop(r, "NO_DEAL", "No partner with a " + route.offer().bank() + " card could take it this time. Please try again later.");
+            stop(r, "NO_DEAL", "No partner with a " + Pricing.bankCard(route.offer().bank()) + " could take it this time. Please try again later.");
             return true;
         }
         Split s = award.split();
@@ -655,7 +666,7 @@ public final class Runs {
             stop(r, "NO_DEAL", "The deal came back above the price agreed. Please ask again.");
             return true;
         }
-        step(r, "exchange", "Found your deal", "Partner #" + award.winner().nodeRef() + " buys it with a " + route.offer().bank() + " card. You pay "
+        step(r, "exchange", "Found your deal", "Partner #" + award.winner().nodeRef() + " buys it with a " + Pricing.bankCard(route.offer().bank()) + ". You pay "
                 + Pricing.rupees(s.bMinor()) + " and save " + Pricing.rupees(s.buyerSavesMinor()) + ".", true,
                 List.of(List.of("You pay", Pricing.rupees(s.bMinor())), List.of("You save", Pricing.rupees(s.buyerSavesMinor())),
                         List.of("Partner earns", Pricing.rupees(s.yieldMinor())), List.of("Bids", Integer.toString(bids.size()))));

@@ -6,6 +6,9 @@ const INR = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR",
 const INR2 = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 /** ₹69,999 — whole rupees when the amount is whole, else with paise. */
+/** "HDFC Bank card", and "SBI Card" for a bank whose name already says it. */
+export const bankCard = (bank: string | undefined): string => (!bank ? "card" : bank.endsWith(" Card") ? bank : `${bank} card`);
+
 export function rupees(minor: number): string {
   return minor % 100 === 0 ? INR.format(minor / 100) : INR2.format(minor / 100);
 }

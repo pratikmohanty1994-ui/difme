@@ -80,6 +80,9 @@ class PricingTest {
         assertEquals(0, Pricing.couponOff(pct, 150_000, "Mobiles"));
         assertEquals(20_000, Pricing.couponOff(flat, 150_000, "Mobiles"));
         assertEquals(0, Pricing.couponOff(flat, 20_000, "Mobiles"), "never the whole price");
+        assertEquals("only for Audio", Pricing.whyNot(pct, 200_000, "Home"));
+        assertEquals("from ₹1,000", Pricing.whyNot(pct, 50_000, "Audio"));
+        assertEquals("saves less", Pricing.whyNot(pct, 200_000, "Audio"));
     }
 
     /** Delivery is paid in full: it never earns a discount, and the shopper saves no more than without it. */

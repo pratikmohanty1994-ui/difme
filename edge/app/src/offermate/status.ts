@@ -52,7 +52,8 @@ export function stepText(o: Pick<Order, "route">, s: OrderState): string {
 /** The happy path of an order bought through the exchange or with the shopper's own card, in order. */
 export function path(o: Pick<Order, "route" | "state" | "events">): OrderState[] {
   // inside a budget the card approved once, so an order goes past CARD_APPROVAL unless the card's service asks again
-  const card = o.events.some((e) => e.state === "CARD_APPROVAL") || (o.route === "own-card" && o.state === "HELD");
+  const card = o.events.some((e) => e.state === "CARD_APPROVAL");
+  if (o.state === "FAILED") return [...new Set(o.events.map((e) => e.state))];
   return ["HELD", ...(card ? (["CARD_APPROVAL"] as const) : []), "BUYING", "PLACED", ...(o.route === "exchange" ? (["DELIVERED", "SETTLED"] as const) : [])];
 }
 

@@ -9,8 +9,8 @@ import {
   type Store, type SurfaceProof,
   type PartnerNotice, type PartnerPurchase,
 } from "./model";
-import { bestOffer, discount, due, exchangeBounds, rupees, splitOf } from "./money";
-import { bestWay, landed, offersFor } from "./best";
+import { bankCard, bestOffer, discount, due, exchangeBounds, rupees, splitOf } from "./money";
+import { bestWay, landed, offersFor, whyNotCoupon } from "./best";
 import { decide } from "./rules";
 import { daysLeft, outside, periodStart, problems as ruleProblems, total } from "./budgetRules";
 import { DAY_MS, istDay, nextIstDay } from "./dates";
@@ -35,6 +35,7 @@ export const OFFERS = (<Offer[]>[
   { id: "o10", store: "meesho", bank: "Axis Bank", pct: 10, capMinor: r(200), minOrderMinor: r(999) },
   { id: "o11", store: "nykaa", bank: "Kotak Bank", pct: 10, capMinor: r(300), minOrderMinor: r(1500) },
   { id: "o12", store: "croma", bank: "ICICI Bank", pct: 10, capMinor: r(3000), minOrderMinor: r(15000) },
+  { id: "o18", store: "croma", bank: "SBI Card", pct: 10, capMinor: r(1500), minOrderMinor: r(10000) },
   { id: "o13", store: "jiomart", bank: "SBI Card", pct: 10, capMinor: r(1500), minOrderMinor: r(5000) },
   { id: "o14", store: "blinkit", bank: "HDFC Bank", pct: 10, capMinor: r(100), minOrderMinor: r(599) },
   { id: "o15", store: "zepto", bank: "Axis Bank", pct: 10, capMinor: r(100), minOrderMinor: r(499) },
@@ -67,11 +68,18 @@ export const PRODUCTS = (<Product[]>[
   { id: "p17", name: "Studio headphones, wired", category: "Audio", store: "amazon", listMinor: r(6990), kind: "headphones", rating: 4.6, ratings: 3275 },
   { id: "p18", name: "55-inch 4K smart TV", category: "Appliances", store: "croma", listMinor: r(47490), kind: "tv", model: "tv-55", rating: 4.2, ratings: 1180 },
   { id: "p19", name: "14-inch thin laptop", category: "Laptops", store: "croma", listMinor: r(83490), kind: "laptop", model: "laptop-14", rating: 4.4, ratings: 640 },
+  { id: "p21", name: "Air purifier with HEPA filter", category: "Appliances", store: "croma", listMinor: r(17990), kind: "other", rating: 4.4, ratings: 2260 },
   { id: "p20", name: "Front-load washing machine, 8 kg", category: "Appliances", store: "jiomart", listMinor: r(32990), kind: "washer", model: "washer-8", rating: 4.1, ratings: 870 },
 ]).map((x) => ({ ...x, example: true }));
 
+/** The sample store whose checkout wants the shopper's own code, to show where the agent stops. */
+const ASKS_FOR_A_CODE = new Set(["croma"]);
+
 export const COUPONS = (<Coupon[]>[
   { id: "c1", store: "flipkart", code: "AUDIO1500", capMinor: r(1500), minOrderMinor: r(15000), category: "Audio", withBankOffer: true },
+  { id: "c4", store: "flipkart", code: "FIRST10", pct: 10, capMinor: r(500), minOrderMinor: r(1000), withBankOffer: false },
+  { id: "c5", store: "flipkart", code: "BIG5000", capMinor: r(5000), minOrderMinor: r(100000), withBankOffer: true },
+  { id: "c6", store: "flipkart", code: "STYLE300", capMinor: r(300), minOrderMinor: r(1500), category: "Fashion", withBankOffer: true },
   { id: "c2", store: "amazon", code: "FIRST5", pct: 5, capMinor: r(400), minOrderMinor: r(2000), withBankOffer: false },
   { id: "c3", store: "myntra", code: "RUN300", capMinor: r(300), minOrderMinor: r(4000), category: "Fashion", withBankOffer: true },
 ]).map((x) => ({ ...x, example: true }));
@@ -294,6 +302,12 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
   function useCoupon(run: Run, category: string) {
     const p = run.product!;
     const w = bestWay({ ...p, id: "", category }, catalog(), cards.map((c) => c.bank));
+    const used = w.offer && w.coupon?.code;
+    const all = COUPONS.filter((c) => c.store === p.store && !!c.example === !!p.example).sort((a, b) => Number(b.code === used) - Number(a.code === used));
+    if (all.length) {
+      run.steps.push(step("Catalogue", `Checked ${all.length} ${all.length === 1 ? "coupon" : "coupons"} of ${storeName(p.store)}`, used ? `${used} with a bank offer comes out cheapest.` : "None of them makes the cheapest way cheaper.",
+        all.slice(0, 6).map((c): [string, string] => [c.code, c.code === used ? "used" : whyNotCoupon(c, p.listMinor, category)]), !!used));
+    }
     if (!w.coupon || !w.offer) return;
     run.product = { ...p, listMinor: p.listMinor - w.couponMinor, coupon: { code: w.coupon.code, offMinor: w.couponMinor } };
     run.steps.push(step("Catalogue", `Coupon ${w.coupon.code} applied`, `${storeName(p.store)} takes it together with a bank offer: ${rupees(p.listMinor)} becomes ${rupees(run.product.listMinor)}.`,
@@ -434,7 +448,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
   function take(run: Run, rt: Route) {
     run.chosen = rt.id;
     if (rt.kind === "own-card") {
-      run.steps.push(step("Agent PSP", `Ready to pay with your ${rt.card!.bank} card`, autoRuns.has(run.id) ? `${rupees(rt.payAtMostMinor)}, which your card already approved with your budget.`
+      run.steps.push(step("Agent PSP", `Ready to pay with your ${bankCard(rt.card!.bank)}`, autoRuns.has(run.id) ? `${rupees(rt.payAtMostMinor)}, which your card already approved with your budget.`
         : `${rupees(rt.payAtMostMinor)} for this one order, once you approve with your passkey.`, [["Card", `${rt.card!.network} •• ${rt.card!.last4}`]]));
       run.state = "APPROVE";
     } else {
@@ -479,11 +493,11 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
         : [{ nodeRef: deal.bids[0].nodeRef, responseCode: "00" }];
       if (inBudget) {
         order.hold = holdOf(order);
-        order.events.push({ state: "HELD", atMs: at, note: `${rupees(split.bMinor)} held on your ${card.bank} card; your address went to partner #${deal.bids[0].nodeRef} only` });
-        run.steps.push(step("Escrow", "Card hold placed", `${rupees(split.bMinor)} held on your ${card.bank} card ending ${card.last4}, charged when the shop takes payment.`));
-      } else order.events.push({ state: "HELD", atMs: at, note: `You approved it on your phone. Next, your ${card.bank} card approves the hold of ${rupees(split.bMinor)}` });
+        order.events.push({ state: "HELD", atMs: at, note: `${rupees(split.bMinor)} held on your ${bankCard(card.bank)}; your address went to partner #${deal.bids[0].nodeRef} only` });
+        run.steps.push(step("Escrow", "Card hold placed", `${rupees(split.bMinor)} held on your ${bankCard(card.bank)} ending ${card.last4}, charged when the shop takes payment.`));
+      } else order.events.push({ state: "HELD", atMs: at, note: `You approved it on your phone. Next, your ${bankCard(card.bank)} approves the hold of ${rupees(split.bMinor)}` });
     } else {
-      order.events.push({ state: "HELD", atMs: at, note: inBudget ? `Inside the budget you approved, so your agent pays with your ${card.bank} card` : `Your agent asked your ${card.bank} card to approve ${rupees(split.bMinor)} for this one order` });
+      order.events.push({ state: "HELD", atMs: at, note: inBudget ? `Inside the budget you approved, so your agent pays with your ${bankCard(card.bank)}` : `Your agent asked your ${bankCard(card.bank)} to approve ${rupees(split.bMinor)} for this one order` });
     }
     if (inBudget) inBudgetOrders.add(order.id);
     orders.unshift(order);
@@ -572,14 +586,22 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     o.events.push({ state, atMs: at, note });
   };
 
+  /** The sample stores have no connection for agents, so an own-card purchase goes through the agent's browser. */
+  function openCheckout(o: Order, at: number) {
+    if (o.route !== "own-card" || STORES.find((s) => s.id === o.product.store)?.ucp) return;
+    o.browserCheckout = true;
+    o.events.push({ state: "BUYING", atMs: at, note: `${storeName(o.product.store)} has no connection for agents, so your agent fills in its checkout page. It pays only if the total there is ${rupees(o.split.bMinor)}.` });
+  }
+
   /** Orders move on with the clock, as the exchange, the partner's agent and the store would move them. */
   function advanceOrders() {
     for (const o of orders) {
       for (;;) {
         const due = o.events[o.events.length - 1].atMs + STEP_MS;
-        const partners = `Partner #${o.attempts[0]?.nodeRef}'s agent is buying it with its own ${o.bank} card`;
+        const partners = `Partner #${o.attempts[0]?.nodeRef}'s agent is buying it with its own ${bankCard(o.bank)}`;
         if (o.state === "HELD" && inBudgetOrders.has(o.id) && now() >= due) {
           move(o, "BUYING", o.route === "exchange" ? partners : `Your agent is checking out at ${storeName(o.product.store)}, inside your budget`, due);
+          openCheckout(o, due);
         } else if (o.state === "HELD" && now() >= due) {
           o.cardApproval = { url: opts.interactive ? `sample:order:${o.id}` : "sample:card-approval", expiresAtMs: due + 15 * 60_000 };
           move(o, "CARD_APPROVAL", `Your ${o.route === "exchange" ? "" : `${o.bank} `}card's agent payment page is waiting for your passkey`, due);
@@ -588,6 +610,13 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
           delete o.cardApproval;
           if (o.route === "exchange") o.hold = holdOf(o);
           move(o, "BUYING", o.route === "exchange" ? `Approved with your passkey; ${rupees(o.split.bMinor)} is held. ${partners}` : `Approved with your passkey; your agent is checking out at ${storeName(o.product.store)}`, opts.interactive ? now() : due);
+          openCheckout(o, o.events[o.events.length - 1].atMs);
+        } else if (o.state === "BUYING" && now() >= due && o.browserCheckout && ASKS_FOR_A_CODE.has(o.product.store)) {
+          o.needsYou = "ONE_TIME_CODE";
+          const why = `${storeName(o.product.store)} asked for a one-time code, which is only for you to type: your agent never reads or enters one. Nothing was charged; you can buy it there yourself.`;
+          move(o, "FAILED", why, due);
+          if (allowance && allowance.mandateId === boughtUnder.get(o.id)) allowance.spentMinor = Math.max(0, allowance.spentMinor - o.split.bMinor);
+          notify(`Your purchase of ${o.product.name} didn't go through. ${why}`, due);
         } else if (o.state === "BUYING" && now() >= due) {
           if (o.route === "exchange") {
             const ok = o.attempts.find((a) => a.responseCode === "00")!;
@@ -598,8 +627,8 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
               o.events.push({ state: "BUYING", atMs: due, note: `Partner #${declined.nodeRef}'s card was declined (${declined.responseCode}); partner #${ok.nodeRef} took over and #${declined.nodeRef} lost ${rupees(o.slashedMinor)} of its deposit` });
             }
           }
-          if (o.route === "own-card") o.storeOrderId = `ord_${o.id.slice(-8)}`;
-          move(o, "PLACED", o.route === "exchange" ? `Bought on ${storeName(o.product.store)} by partner #${o.boughtBy}, shipping to you` : `Your agent bought it on ${storeName(o.product.store)} with your ${o.bank} card`, due);
+          if (o.route === "own-card") o.storeOrderId = `OD${118_400_000 + Number(o.id.replace(/\D/g, "")) * 37}`;
+          move(o, "PLACED", o.route === "exchange" ? `Bought on ${storeName(o.product.store)} by partner #${o.boughtBy}, shipping to you` : `Your agent bought it on ${storeName(o.product.store)} with your ${bankCard(o.bank)}`, due);
           notify(`Your ${o.product.name} has been ordered.`, due);
         } else if (o.returning && !o.returning.disputedAtMs && now() >= o.returning.confirmByMs) {
           const lapsed = o.returning.confirmByMs;
@@ -937,7 +966,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       if (!addresses.some((a) => a.id === addressId)) throw new ApiError(422, "Choose where it should be delivered.");
       if (!cards.some((c) => c.ref === cardRef)) throw new ApiError(422, "Choose a card for the payment.");
       const rt = run.routes.find((x) => x.id === run.chosen)!;
-      if (rt.kind === "own-card" && rt.card!.ref !== cardRef) throw new ApiError(422, `This offer needs your ${rt.card!.bank} card.`);
+      if (rt.kind === "own-card" && rt.card!.ref !== cardRef) throw new ApiError(422, `This offer needs your ${bankCard(rt.card!.bank)}.`);
       const split = rt.kind === "exchange" ? run.deal!.award!.split : splitOf(due(run.product!), rt.discountMinor, 0, 0);
       const allow = activeAllowance();
       if (!allow) throw ended();
@@ -1221,7 +1250,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
         createdAtMs: at, nextAwardAtMs: at + STEP_MS + AWARD_MS, inflight: [], perDay: {}, seq: 0, rules: m.customRules && copy(m.customRules),
       };
       partner.mandates.unshift(mandate);
-      partner.activity.unshift({ atMs: at, text: `${rupees(m.limitMinor)} set on your ${card.bank} card, waiting for you to confirm the card` });
+      partner.activity.unshift({ atMs: at, text: `${rupees(m.limitMinor)} set on your ${bankCard(card.bank)}, waiting for you to confirm the card` });
       return copy(mandateView(mandate, istDay(at - 29 * DAY)));
     },
     async setMandateStatus(mid, status) {
