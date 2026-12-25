@@ -7,7 +7,7 @@
 name: bank-apk
 on:
   push:
-    branches: [main, "claude/**"]
+    branches: [main]
     paths: ["edge/app/src-tauri/**", "edge/app/src/*", "edge/app/src/views/**", "edge/app/src/components/**", "edge/app/index.html", "edge/app/android/bank/**", "edge/app/scripts/*android.mjs", "edge/app/package-lock.json", "edge/core/**", "edge/Cargo.lock", "ci/*apk*walk.py", ".github/workflows/bank-apk.yml"]
   workflow_dispatch:
     inputs:

@@ -2,11 +2,9 @@
 # Android. The Xcode project is generated in the run (`tauri ios init`). Two results, neither signed: the app for an iPhone
 # simulator, which a UI test then walks through, and an .ipa for a device. Apple lets no unsigned app onto a phone: the
 # owner signs the .ipa, or builds with their own team, with a certificate in their own custody, never in this repo.
+# Started by hand only (owner, 2026-12-25: Android first): the few macOS runners held up the other builds.
 name: offermate-ios
 on:
-  push:
-    branches: [main, "claude/**"]   # work branches too: nothing here can be built on Linux
-    paths: ["edge/app/src-tauri/**", "edge/app/src/offermate/**", "edge/app/offermate.html", "edge/app/ios/**", "edge/app/android/offermate/*.js", "edge/app/scripts/offermate-ios.mjs", "edge/app/package-lock.json", "edge/core/**", "edge/Cargo.lock", ".github/workflows/offermate-ios.yml"]
   workflow_dispatch:
     inputs:
       demo:    { description: "Demo on built-in sample data (no server, nothing real happens)", default: true, type: boolean }
