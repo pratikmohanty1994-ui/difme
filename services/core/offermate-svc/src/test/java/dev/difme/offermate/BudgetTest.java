@@ -246,7 +246,7 @@ class BudgetTest {
         assertEquals("CARD_APPROVAL", order.path("state").asText(), order.toString());
         String mdt = page(order);
         JsonNode m = world.cardMandates.get(mdt);
-        assertEquals("OfferMate", m.path("merchant").asText(), "only for the hold");
+        assertEquals("DIFME marketplace", m.path("merchant").asText(), "only for the hold");
         assertEquals("67499.03", m.path("limit").asText(), "exactly the approved amount");
         assertEquals(1, m.path("maxPurchases").asInt());
         assertFalse(m.path("autonomous").asBoolean());

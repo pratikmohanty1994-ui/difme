@@ -1314,7 +1314,8 @@ func (s *Service) Authorize(token, cryptogram, merchantName, merchantID string, 
 		return nil, fmt.Errorf("amount %d above the credential's %d", amountMinor, b.AmountMinor)
 	case b.MerchantID != "" && merchantID != "" && b.MerchantID != merchantID:
 		return nil, fmt.Errorf("merchant %s is not the credential's %s", merchantID, b.MerchantID)
-	case b.MerchantID == "" && merchantName != "" && !strings.EqualFold(strings.TrimSpace(merchantName), strings.TrimSpace(b.MerchantName)):
+	// sellers behind one processor share a merchant id, so the name counts with it, unless the credential names nobody
+	case (b.MerchantName != "" || b.MerchantID == "") && merchantName != "" && !strings.EqualFold(strings.TrimSpace(merchantName), strings.TrimSpace(b.MerchantName)):
 		return nil, fmt.Errorf("merchant %q is not the credential's %q", merchantName, b.MerchantName)
 	}
 	b.Used = true

@@ -52,7 +52,7 @@ public final class Orders {
     /** How long the shopper has to approve an own-card payment with the card's passkey. */
     static final long CARD_APPROVAL_TTL_MS = 15 * 60_000;
     /** Who holds an exchange purchase's money on the shopper's card: the name a budget's card mandate lists for it. */
-    static final String HOLDS_AS = "OfferMate";
+    static final String HOLDS_AS = Partners.MERCHANT;
     /** DIFME's card acceptor id at its acquirer (the exchange's rails), which the hold's credential is bound to. */
     static final String ACCEPTOR = "HYPERSWITCH";
     static final int LIST = 50;

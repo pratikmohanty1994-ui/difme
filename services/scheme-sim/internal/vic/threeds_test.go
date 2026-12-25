@@ -58,6 +58,10 @@ func TestThreeDSecureOnAnAgentsToken(t *testing.T) {
 		t.Fatalf("the charge after 3-D Secure: %v", err)
 	}
 	c2 := more("t2")
+	// another seller behind the same processor has the same merchant id: its name tells them apart
+	if _, err := w.svc.Authorize(token, c2, "DIFME marketplace", "HYPERSWITCH", 4000); err == nil {
+		t.Fatal("a credential for one seller paid another")
+	}
 	if _, err := w.svc.Authorize(token, c2, "DIFME shop", "HYPERSWITCH", 4000); err != nil {
 		t.Fatal(err)
 	}
