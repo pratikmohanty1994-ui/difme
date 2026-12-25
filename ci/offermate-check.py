@@ -13,6 +13,13 @@ Native app (host offermate-api.difme.local, bearer tokens):
   - the shopper's agent asks the front door (spec-compiler, through core-platform's waypoint, the caller's mesh
     identity in X-Forwarded-Client-Cert) and is routed to Buy It For Me;
   - the address is sealed: its line never appears in offermate-svc's log.
+Simulated market (profile offermate-sim, ADR-045/046/042; skipped without it): made-up stores, banks and an affiliate network.
+  - the operator loads its catalogue; the stores' own feeds set prices and codes, the banks' pages the offers, except where
+    robots.txt refuses; a price changes with the market's clock and an ended offer is gone;
+  - a shopper opens a tracked link, buys at the store and sees nothing paid until the network confirms it, then a share,
+    and none after a return; a repeated report changes nothing, a forged one is refused, and a statement that disagrees is
+    pointed out;
+  - the agent's browser buys at each kind of checkout, and stops where the store wants a sign-in or a one-time code.
 Web build (host offermate.difme.local, the edge's OIDC session):
   - without a session the edge starts the code flow at the realm (client offermate-web);
   - after sign-in the session is in HttpOnly, Secure cookies only (no token a script could read), the page carries the
@@ -23,6 +30,7 @@ import hashlib
 import html.parser
 import http.cookiejar
 import json
+import re
 import secrets
 import socket
 import ssl
@@ -34,7 +42,9 @@ import urllib.parse
 import urllib.request
 import uuid
 
-KEYCLOAK, EDGE = 18591, 18592
+from edge_staff import Staff, open_edge
+
+KEYCLOAK, EDGE, CONTROL, BROWSER = 18591, 18592, 18593, 18594
 API, WEB, ID = "offermate-api.difme.local", "offermate.difme.local", "id.difme.local"
 NATIVE_REDIRECT = "http://127.0.0.1/offermate-check"
 
@@ -45,6 +55,7 @@ def check(name, ok, detail=""):
     print(f"  offermate: {name}: {'ok' if ok else 'FAILED'}{(' (' + str(detail)[:240] + ')') if detail and not ok else ''}")
     if not ok:
         fails.append(name)
+    return ok
 
 
 def kubectl(*args):
@@ -87,6 +98,7 @@ class Browser:
     """A cookie jar and TLS checked against the cluster's own CA (the public certificate only)."""
 
     def __init__(self, ca_pem):
+        self.ca = ca_pem
         self.jar = http.cookiejar.CookieJar()
         ctx = ssl.create_default_context(cadata=ca_pem)
         self.opener = urllib.request.build_opener(NoRedirect, urllib.request.HTTPSHandler(context=ctx), urllib.request.HTTPCookieProcessor(self.jar))
@@ -202,6 +214,161 @@ def shopper(token, tag):
     return email, password
 
 
+def local(port, path, body=None):
+    """A port-forwarded service's answer: (status, text)."""
+    req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=None if body is None else json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return r.status, r.read().decode()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read().decode()
+    except OSError as e:
+        return 0, str(e)
+
+
+def wait(what, seconds=90):
+    """What `what` answers once it is true, or its last answer."""
+    end = time.time() + seconds
+    while not (got := what()) and time.time() < end:
+        time.sleep(3)
+    return got
+
+
+def forward_clock(seconds):
+    return local(CONTROL, "/v1/clock", {"add_s": seconds})[0] == 200
+
+
+def market(b, A):
+    """The simulated market as the shopper's app sees it, once an operator has loaded its stores."""
+    doc = json.loads(local(CONTROL, "/v1/catalogue")[1])
+    staff = Staff(open_edge(**{"id.difme.local:443": f"127.0.0.1:{EDGE}", "ops.difme.local:443": f"127.0.0.1:{EDGE}"}), "ops")
+    try:
+        ops = {"Authorization": "Bearer " + staff.console_token()}
+        s, _, r = b.send("PUT", url("ops.difme.local", "/v1/operator/offermate/catalog"), doc, ops)
+        if check("sim: an operator loads the simulated stores", s == 200, f"{s} {r}"):
+            stores(b, A)
+            referral(b, A, ops)
+            checkouts(doc)
+    finally:
+        staff.delete()
+
+
+def stores(b, A):
+    def catalogue():
+        s, _, r = b.send("GET", url(API, "/v1/offermate/catalog"), headers=A)
+        return json.loads(r) if s == 200 else {}
+
+    def price(c, pid):
+        return next((p["listMinor"] for p in c.get("products", []) if p["id"] == pid), None)
+
+    def fed():
+        c = catalogue()
+        return c if {o["bank"] for o in c.get("offers", []) if o.get("source")} >= {"Sample Bank North", "Sample Bank South"} else None
+
+    c = wait(fed, 150) or {}
+    offers = [o for o in c.get("offers", []) if o.get("source")]
+    check("sim: the banks' offers are read from their pages, linked and plain", bool(offers), "no offer with a source")
+    check("sim: a bank whose robots.txt refuses is not read, and an ended offer doesn't count",
+          offers and all(o["bank"] != "Sample Bank West" and o.get("untilMs", 0) > time.time() * 1000 for o in offers), offers)
+    check("sim: a shopper never sees the operator's terms", "affiliate" not in json.dumps(c.get("stores")) and "cardForm" not in json.dumps(c.get("stores")))
+    before = price(c, "maple-kettle")
+    forward_clock(3600)   # a price stands for an hour
+    after = wait(lambda: (p := price(catalogue(), "maple-kettle")) != before and p, 150)
+    check("sim: a store's new price arrives through its feed", bool(before and after), f"{before} -> {after}")
+
+
+def field(page, pattern):
+    m = re.search(pattern, page)
+    return m[1] if m else ""
+
+
+def referral(b, A, ops):
+    """One purchase through a tracked link, from the visit to the return."""
+    W = Browser(b.ca)   # the shopper's own browser, not the app
+    s, _, r = b.send("POST", url(API, "/v1/offermate/referrals"), {"productId": "maple-kettle"}, {**A, "Idempotency-Key": str(uuid.uuid4())})
+    opened = json.loads(r) if s == 201 else {}
+    if not check("sim: the app opens a tracked link", opened.get("tracked") is True and opened["url"].startswith("https://affiliate-sim.difme.local/go?"), f"{s} {r}"):
+        return
+    s, h, r = W.send("GET", opened["url"], headers={"Accept": "text/html"})
+    s, _, page = W.send("GET", h.get("Location", "") or url("maple-sim.difme.local", "/"), headers={"Accept": "text/html"})
+    visit = field(page, r'name="aff" value="(v[0-9a-f]{32})"')
+    at = lambda path: url("maple-sim.difme.local", path)
+    s, _, page = W.send("GET", at("/checkout?" + urllib.parse.urlencode({"item": "maple-kettle", "aff": visit})), headers={"Accept": "text/html"})
+    cid = field(page, r'name="checkout" value="([0-9a-f]+)"')
+    W.send("POST", at("/checkout/guest"), form={"checkout": cid})
+    s, _, page = W.send("POST", at("/checkout/pay"), form={
+        "checkout": cid, "name": "Check Alpha", "line": "Flat 1, Check Residency", "city": "Bengaluru", "pin": "560001", "phone": "9876543210",
+        "holder": "Check Alpha", "number": "4111111111111111", "exp_month": "12", "exp_year": "2030", "cvc": "123"})
+    order = field(page, r'id="order">([^<]+)<')
+    if not check("sim: the shopper buys at the store the link leads to", bool(visit and order), f"{s} {page[-300:]}"):
+        return
+
+    def reports():
+        return [p for p in json.loads(local(CONTROL, "/v1/postbacks")[1])["postbacks"] if p["order"] == order]
+
+    def told(n):
+        return wait(lambda: (p := reports()) and len(p) >= n and p[-1]["delivered"] and p[-1])
+
+    def share():
+        s, _, r = b.send("GET", url(API, "/v1/offermate/cashback"), headers=A)
+        return json.loads(r) if s == 200 else {"status": s, "error": r}
+
+    first = told(1)
+    check("sim: the network reports the order, signed, inside the mesh", bool(first), reports())
+    check("sim: no share before the order is confirmed", share().get("balanceMinor") == 0, share())
+    edge = lambda query: b.send("GET", url(API, "/v1/referrals/sample-affiliate/postback?" + query))[0]
+    if first:
+        forged = first["query"].replace("state=Tracked", "state=Validated")
+        check("sim: a forged report is refused", edge(forged) == 401 and edge(forged.split("&sig=")[0]) == 401 and share().get("balanceMinor") == 0, share())
+    forward_clock(8 * 86400)
+    second = told(2)
+    earned = share()
+    check("sim: a confirmed order gives the shopper their share", bool(second) and earned.get("balanceMinor", 0) > 0, earned)
+    if second:
+        check("sim: a repeated report changes nothing", edge(second["query"]) == 200 and share() == earned, share())
+
+    def statement(query):
+        _, csv = local(CONTROL, "/v1/statement" + query)
+        s, _, r = b.send("POST", url("ops.difme.local", "/v1/operator/offermate/referrals/sample-affiliate/statement"), csv, {**ops, "Content-Type": "text/csv"})
+        return s, json.loads(r) if s == 200 else r
+
+    s, good = statement(f"?order={order}")
+    check("sim: the network's statement agrees", s == 200 and good["recorded"] >= 1 and not any(p.get("order") == order for p in good["problems"]), f"{s} {good}")
+    s, odd = statement(f"?order={order}&contradict={order}")
+    check("sim: a statement that disagrees is pointed out, and changes nothing", s == 200 and any(p.get("order") == order for p in odd["problems"]) and share() == earned, f"{s} {odd}")
+    W.send("POST", at(f"/orders/{order}/return"), form={})
+    check("sim: after a return the share is taken back", bool(told(3)) and share().get("balanceMinor") == 0, share())
+    if second:
+        check("sim: a late repeat of the confirmation doesn't bring it back", edge(second["query"]) == 200 and share().get("balanceMinor") == 0, share())
+
+
+def checkouts(doc):
+    """The agent's browser (ADR-042, decision 16) at each kind of checkout, with a test card number the stores only look at."""
+    recipes = {s["id"]: s["cardForm"] for s in doc["stores"]}
+
+    def buy(store, product, total, coupon=None):
+        ref = "check-" + uuid.uuid4().hex
+        s, r = local(BROWSER, "/v1/checkouts", {
+            "reference": ref, "recipe": recipes[store], "product": product, "coupon": coupon, "bin": "437551", "totalMinor": total,
+            "shipTo": {"name": "Check Alpha", "line": "Flat 1, Check Residency", "city": "Bengaluru", "pincode": "560001", "phone": "9876543210"},
+            "card": {"name": "Check Alpha", "number": "4111111111111111", "expMonth": "12", "expYear": "2030", "code": "123"}})
+        if s != 202:
+            return {"status": f"{s} {r}"}
+        return wait(lambda: (o := json.loads(local(BROWSER, f"/v1/checkouts/{ref}")[1])).get("status") != "running" and o, 100) or {"status": "running"}
+
+    for store, product, coupon, how in (("maple", "maple-kettle", "MAPLE100", "guest"), ("harbour", "harbour-watch", "DOCK10", "discount code")):
+        r = buy(store, product, 1, coupon)
+        shown = field(r.get("reason", ""), r"^total (\d+),")
+        check(f"sim: {how} checkout: another total than the approved one is not paid", r["status"] == "refused" and shown, r)
+        r = buy(store, product, int(shown or 1), coupon)
+        check(f"sim: {how} checkout: bought at exactly the approved total", r["status"] == "placed" and bool(r.get("storeOrderId")), r)
+    r = buy("cedar", "cedar-headset", 100)
+    check("sim: a sign-in wall is left to the person", (r["status"], r.get("needs")) == ("refused", "sign-in"), r)
+    shown = field(buy("quartz", "quartz-kurta", 1).get("reason", ""), r"^total (\d+),")
+    r = buy("quartz", "quartz-kurta", int(shown or 1))
+    check("sim: a one-time code is left to the person, and nothing is bought", (r["status"], r.get("needs")) == ("challenge", "one-time-code"), r)
+
+
 def main():
     procs = [forward("security", "svc/keycloak", KEYCLOAK, 8080)]
     esvc = kubectl("-n", "ingress-system", "get", "svc", "-l", "gateway.envoyproxy.io/owning-gateway-name=difme-edge", "-o", "name").split("\n")[0]
@@ -293,6 +460,11 @@ def main():
 
         logs = kubectl("-n", "core-platform", "logs", "deploy/offermate-svc", "--tail=5000")
         check("the address line is not in offermate-svc's log", bool(logs) and line not in logs, "no log" if not logs else "found")
+        if kubectl("-n", "core-platform", "get", "configmap", "offermate-sim", "--ignore-not-found", "-o", "name"):
+            procs += [forward("sample-market", "deploy/sample-market", CONTROL, 8081), forward("core-platform", "deploy/checkout-browser", BROWSER, 8098)]
+            market(b, A)
+        else:
+            print("  offermate: simulated market: skipped (profile offermate-sim is not deployed)")
         return 1 if fails else 0
     finally:
         for p in procs:

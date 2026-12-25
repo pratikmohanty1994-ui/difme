@@ -26,7 +26,7 @@ spec:
             # characters and matches shell and SQL fragments in prose, so it refused an apostrophe in a name ("men's
             # shoes", "D'Souza"), every signed token and every redirect_uri. ci/waf shows both sides: what must pass and
             # what must still be refused.
-            - SecRule REQUEST_HEADERS:Host "@rx ^(?:api|agent-psp|openfinance|aa-enclave|commerce|market|offermate|offermate-api|bank|vc|id)\.difme\.local(?::[0-9]+)?$" "id:900001,phase:1,t:none,t:lowercase,pass,nolog,setvar:tx.blocking_paranoia_level=1"
+            - SecRule REQUEST_HEADERS:Host "@rx ^(?:api|agent-psp|openfinance|aa-enclave|commerce|market|offermate|offermate-api|bank|vc|id|(?:affiliate|maple|harbour|cedar|quartz|(?:north|south|west)-bank)-sim)\.difme\.local(?::[0-9]+)?$" "id:900001,phase:1,t:none,t:lowercase,pass,nolog,setvar:tx.blocking_paranoia_level=1"
             # The confidential runtime takes compact JWS bodies (application/jose), which must be nothing but token characters.
             - 'SecRule REQUEST_HEADERS:Host "@rx ^aa-enclave\.difme\.local(?::[0-9]+)?$" "id:900003,phase:1,t:none,t:lowercase,pass,nolog,ctl:forceRequestBodyVariable=On,setvar:''tx.allowed_request_content_type=|application/jose|''"'
             - 'SecRule REQUEST_HEADERS:Content-Type "@beginsWith application/jose" "id:900004,phase:2,deny,status:403,t:none,t:lowercase,log,msg:''Not a signed request'',chain"'

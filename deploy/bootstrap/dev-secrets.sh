@@ -102,7 +102,10 @@ secret agent-psp     agent-psp admin-token="$PSP_ADMIN"
 secret partner-agent partner-agent partner-app-token="$PARTNER_APP"
 # OfferMate (ADR-042): the agent PSP's owner token (it stands for the cardholder's session in the PSP's app) and the
 # partner app's token at partner-agent. API tokens only: every private key of OfferMate is made in hsm-offermate.
-secret core-platform offermate-svc agent-psp-token="$PSP_ADMIN" partner-agent-token="$PARTNER_APP"
+# The affiliate key is the simulated network's (profile offermate-sim), which signs its reports with it.
+SAMPLE_AFFILIATE=$(rand 40)
+secret core-platform offermate-svc agent-psp-token="$PSP_ADMIN" partner-agent-token="$PARTNER_APP" affiliate-postback-keys="sample-affiliate=$SAMPLE_AFFILIATE"
+secret sample-market sample-market postback-key="$SAMPLE_AFFILIATE"
 # the ACS's issuer endpoints (out-of-band answer, passkey enrolment links): a bearer token besides the mesh identity
 secret rails         acs issuer-token="$(rand 32)"
 secret database-tier hyperswitch-db password="$HYPERSWITCH_PG"

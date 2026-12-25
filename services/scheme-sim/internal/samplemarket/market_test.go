@@ -174,7 +174,7 @@ func TestAVisitAnOrderAndItsReports(t *testing.T) {
 	if !strings.Contains(csv, o+","+sub+",10/12/2026,Declined,") {
 		t.Fatal(csv)
 	}
-	if _, csv, _ = w.do(w.control, "GET", "/v1/statement?month=2026-12&contradict="+o, nil); !strings.Contains(csv, ",Validated,") {
+	if _, csv, _ = w.do(w.control, "GET", "/v1/statement?order="+o+"&contradict="+o, nil); !strings.Contains(csv, ",Validated,") {
 		t.Fatal(csv)
 	}
 	if _, csv, _ = w.do(w.control, "GET", "/v1/statement?month=2026-11", nil); strings.Count(csv, "\n") != 1 {

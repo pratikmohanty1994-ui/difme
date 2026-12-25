@@ -1,8 +1,8 @@
 """Staff members for the checks that go through the edge the way people do: made in Keycloak, signed in over its own login
 form, deleted after. Needs kubectl and curl."""
-import base64, html, json, os, re, secrets, subprocess, tempfile, uuid
+import base64, hashlib, html, json, os, re, secrets, subprocess, tempfile, urllib.parse, uuid
 
-ID = "https://id.difme.local"
+ID, OPS = "https://id.difme.local", "https://ops.difme.local"
 TMP = tempfile.mkdtemp()
 CA = f"{TMP}/ca.crt"
 EDGE = {}   # "name:port" -> the forwarded address it is reached at
@@ -61,6 +61,20 @@ class Staff:
         form = re.search(r'action="([^"]+)"', page)
         if not form: return s, url, f"no sign-in page: {page[:160]}"
         return curl(html.unescape(form[1]), jar=self.jar, follow=follow, form={"username": self.name, "password": self.password})
+
+    def console_token(self):
+        """The back office's own sign-in: authorization code with PKCE."""
+        b64 = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+        verifier = b64(secrets.token_bytes(32))
+        q = urllib.parse.urlencode({"client_id": "backoffice", "response_type": "code", "scope": "openid", "redirect_uri": f"{OPS}/", "state": "s",
+                                    "code_challenge": b64(hashlib.sha256(verifier.encode()).digest()), "code_challenge_method": "S256"})
+        s, back, t = self.sign_in_at(f"{ID}/realms/difme/protocol/openid-connect/auth?{q}", follow=False)
+        code = urllib.parse.parse_qs(urllib.parse.urlsplit(back).query).get("code")
+        if not code: raise SystemExit(f"  staff sign-in: FAILED ({s} {back[:100]} {t[:160]})")
+        s, _, t = curl(f"{ID}/realms/difme/protocol/openid-connect/token", form={
+            "grant_type": "authorization_code", "client_id": "backoffice", "code": code[0], "redirect_uri": f"{OPS}/", "code_verifier": verifier})
+        if s != 200: raise SystemExit(f"  staff sign-in: FAILED (token: {s} {t[:200]})")
+        return json.loads(t)["access_token"]
 
     def delete(self):
         curl(f"{ID}/admin/realms/difme/users/{self.uid}", token=self.admin, method="DELETE")

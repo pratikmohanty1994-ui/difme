@@ -1,0 +1,30 @@
+# Made-up stores, banks and an affiliate network, their own entity (ADR-031 rule 4). Only the edge (shoppers' browsers),
+# OfferMate (core-platform), the mesh and metrics open connections into it.
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata: { name: entity-callers }
+spec:
+  endpointSelector: {}
+  ingressDeny:
+    - fromEndpoints:
+        - matchExpressions:
+            - { key: "k8s:io.cilium.k8s.namespace.labels.difme/workload-type", operator: Exists }
+            - { key: "k8s:io.kubernetes.pod.namespace", operator: NotIn, values: [sample-market, core-platform, ingress-system, observability, istio-system] }
+---
+# The pages, for a shopper's own browser. They hold nothing: no account, no money, no card is kept.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: { name: sample-market }
+spec:
+  parentRefs: [{ name: difme-edge, namespace: ingress-system, sectionName: https }]
+  hostnames:
+    - maple-sim.difme.local
+    - harbour-sim.difme.local
+    - cedar-sim.difme.local
+    - quartz-sim.difme.local
+    - north-bank-sim.difme.local
+    - south-bank-sim.difme.local
+    - west-bank-sim.difme.local
+    - affiliate-sim.difme.local
+  rules:
+    - backendRefs: [{ name: maple-sim, port: 8080 }]   # one process answers for every host

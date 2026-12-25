@@ -282,15 +282,22 @@ func (n *Network) control(mux *http.ServeMux) {
 		n.mu.Unlock()
 		writeJSON(w, map[string]any{"simulated": true, "postbacks": out})
 	})
+	// ?month=2026-12, or the month of ?order=; ?contradict= names an order to state wrongly
 	mux.HandleFunc("GET /v1/statement", func(w http.ResponseWriter, r *http.Request) {
-		month := r.URL.Query().Get("month")
+		q := r.URL.Query()
+		month, at := q.Get("month"), n.now()
+		n.mu.Lock()
+		if x := n.sales[q.Get("order")]; x != nil {
+			at = x.at
+		}
+		n.mu.Unlock()
 		if month == "" {
-			month = n.now().In(ist).Format("2006-01")
+			month = at.In(ist).Format("2006-01")
 		}
 		if !monthForm.MatchString(month) {
 			http.Error(w, "month: 2026-12", http.StatusBadRequest)
 			return
 		}
-		n.statement(w, month, r.URL.Query().Get("contradict"))
+		n.statement(w, month, q.Get("contradict"))
 	})
 }

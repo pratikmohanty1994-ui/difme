@@ -4,8 +4,8 @@
 // here is checked for its form and forgotten.
 //
 // One process answers for every host, by the first label of the Host header ("maple-sim.difme.local" at the edge,
-// "maple-sim.sample-market.svc" in the cluster). Prices, codes and offers follow its clock, which the control port can move
-// forward, so a check sees a price change, an offer end and a return window close without waiting.
+// "maple-sim.sample-market.svc" in the cluster). Prices, terms and return windows follow its clock, which the control port
+// can move forward, so a check sees a price change and an order become final without waiting. Dates stay calendar dates.
 package samplemarket
 
 import (
@@ -163,9 +163,10 @@ func (m *Market) running(s *store) []shop.Offer {
 
 var ist = time.FixedZone("IST", 19800)
 
-func (m *Market) day(days int) string {
-	return m.now().In(ist).AddDate(0, 0, days).Format("2 January 2006")
-}
+// date is a day from today, as calendars have it: readers compare it with their own clock, so the control port doesn't move it.
+func (m *Market) date(days int) time.Time { return m.cfg.Now().In(ist).AddDate(0, 0, days) }
+
+func (m *Market) day(days int) string { return m.date(days).Format("2 January 2006") }
 
 func rupees(minor int64) string {
 	s := fmt.Sprintf("%d", minor/100)

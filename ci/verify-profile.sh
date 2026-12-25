@@ -484,13 +484,14 @@ if [ "$rc" -eq 0 ] && [ "$P" = vc ] && kubectl -n vc get deploy vc-mandate-svc >
 fi
 # OfferMate (ADR-042, gating): through the edge only. Two shoppers sign in (code flow + PKCE at the realm offermate);
 # a forged X-Difme-Customer is ignored, one shopper never reaches the other's objects, the agent asks the front door
-# (spec-compiler through core-platform's waypoint), the web build's session is HttpOnly cookies under the strict CSP.
-if [ "$rc" -eq 0 ] && [ "$P" = offermate ] && kubectl -n core-platform get deploy offermate-svc >/dev/null 2>&1; then
+# (spec-compiler through core-platform's waypoint), the web build's session is HttpOnly cookies under the strict CSP. With
+# offermate-sim also the simulated stores, banks and affiliate network, and the agent's browser at each kind of checkout.
+if [ "$rc" -eq 0 ] && [[ "$P" == offermate || "$P" == offermate-sim ]] && kubectl -n core-platform get deploy offermate-svc >/dev/null 2>&1; then
   echo "== offermate"
-  kubectl -n core-platform rollout status deploy/offermate-svc deploy/hsm-offermate deploy/spec-compiler deploy/offermate-web --timeout=300s 2>&1 | tail -4
-  timeout 300 python3 ci/offermate-check.py 2>&1 | cut -c1-300
+  kubectl -n core-platform rollout status deploy/offermate-svc deploy/hsm-offermate deploy/spec-compiler deploy/offermate-web deploy/checkout-browser --timeout=300s 2>&1 | tail -5
+  timeout 900 python3 ci/offermate-check.py 2>&1 | cut -c1-300
   [ "${PIPESTATUS[0]}" -eq 0 ] || { rc=1; echo "  offermate: FAILED (gating)"
-    for d in offermate-svc spec-compiler hsm-offermate; do kubectl -n core-platform logs deploy/$d --tail=300 2>&1 | grep -E 'ERROR|WARN|Caused by' | tail -6 | sed "s/^/    $d: /" | cut -c1-300; done; }
+    for d in offermate-svc spec-compiler hsm-offermate checkout-browser; do kubectl -n core-platform logs deploy/$d --tail=300 2>&1 | grep -E 'ERROR|WARN|Caused by' | tail -6 | sed "s/^/    $d: /" | cut -c1-300; done; }
 fi
 # The task market to its settlement (ADR-036/037, gating): two outside agents deal through the edge, the verifier node
 # judges their work, the exchange pays or slashes on its receipt; needs rails for the card network's agent directory.

@@ -1,0 +1,59 @@
+# Points OfferMate at the simulated stores, banks and affiliate network (namespace sample-market; ADR-045, ADR-046). Without
+# this profile neither ConfigMap exists, and OfferMate reads what its own settings say. The simulated stores count once an
+# operator loads their catalogue (docs/architecture/decisions.md, ADR-045 amendment 2026-12-25).
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: offermate-sim, annotations: { argocd.argoproj.io/sync-wave: "0" } }
+data:
+  OFFERMATE_OFFERS_URL: "http://offer-feed.sample-market.svc:8096"
+---
+# How the simulated affiliate network words its reports; its key is in Secret offermate-svc (affiliate-postback-keys).
+apiVersion: v1
+kind: ConfigMap
+metadata: { name: offermate-affiliate-networks, annotations: { argocd.argoproj.io/sync-wave: "0" } }
+data:
+  networks.json: |
+    {"sample-affiliate": {
+      "params": {"click": "subid", "order": "txn", "status": "state", "sale": "amount", "commission": "payout"},
+      "columns": {"click": "Sub ID", "order": "Order ID", "status": "State", "sale": "Order value", "commission": "Payout"},
+      "statuses": {"validated": "approved", "declined": "rejected"},
+      "signature": "sig"}}
+---
+# offermate-svc reads its environment at start: restart it once after the ConfigMaps exist (as exchange-rails-restart).
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: offermate-sim-restart, namespace: security }
+automountServiceAccountToken: true
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: { name: offermate-sim-restart }
+rules:
+  - { apiGroups: [apps], resources: [deployments], resourceNames: [offermate-svc], verbs: [get, patch] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: { name: offermate-sim-restart }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: offermate-sim-restart }
+subjects: [{ kind: ServiceAccount, name: offermate-sim-restart, namespace: security }]
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: offermate-sim-restart
+  namespace: security
+  annotations: { argocd.argoproj.io/sync-wave: "1" }   # after the ConfigMaps; applied once, the completed Job is the record
+spec:
+  backoffLimit: 3
+  template:
+    metadata: { labels: { difme/team: exchange, business.metric: exchange-matching } }   # cost attribution (Kyverno)
+    spec:
+      serviceAccountName: offermate-sim-restart
+      restartPolicy: Never
+      containers:
+        - name: restart
+          image: registry.k8s.io/kubectl:v1.32.3
+          command: [kubectl, --cache-dir=/tmp/kube, -n, core-platform, rollout, restart, deployment/offermate-svc]
+          volumeMounts: [{ name: tmp, mountPath: /tmp }]
+          resources: { requests: { cpu: 10m, memory: 32Mi }, limits: { memory: 96Mi } }
+      volumes: [{ name: tmp, emptyDir: { sizeLimit: 16Mi } }]

@@ -385,11 +385,11 @@ func (m *Market) jsonFeed(s *store) map[string]any {
 			"shipping": amount(it.Delivery), "availability": "in stock", "rating": map[string]any{"value": p.Rating, "count": p.Ratings}, "link": m.page(s, p)})
 	}
 	for _, c := range s.Coupons {
-		d := map[string]any{"code": c.Code, "off": amount(c.CapMinor), "min_order": amount(c.MinOrderMinor), "ends": m.now().In(ist).AddDate(0, 0, 2).Format("2006-01-02"), "with_card_offer": c.WithBankOffer}
+		d := map[string]any{"code": c.Code, "off": amount(c.CapMinor), "min_order": amount(c.MinOrderMinor), "ends": m.date(2).Format("2006-01-02"), "with_card_offer": c.WithBankOffer}
 		if c.Pct > 0 {
 			d["percent"] = c.Pct
 		}
-		codes = append(codes, d, map[string]any{"code": "LASTWEEK", "off": "2000.00", "min_order": "0.00", "ends": m.now().In(ist).AddDate(0, 0, -7).Format("2006-01-02"), "with_card_offer": true})
+		codes = append(codes, d, map[string]any{"code": "LASTWEEK", "off": "2000.00", "min_order": "0.00", "ends": m.date(-7).Format("2006-01-02"), "with_card_offer": true})
 	}
 	return map[string]any{"simulated": true, "store": s.Name, "items": items, "codes": codes}
 }
