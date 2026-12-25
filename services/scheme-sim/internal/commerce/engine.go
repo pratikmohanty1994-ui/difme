@@ -18,8 +18,9 @@ import (
 type Config struct {
 	DatabaseURL string
 	PSP         PSP
-	Rail        Rail       // nil: no account-to-account payments
-	Assistants  Assistants // nil: every agent signs its requests
+	Rail        Rail        // nil: no account-to-account payments
+	Bills       BillNetwork // nil: no bills; needs Rail
+	Assistants  Assistants  // nil: every agent signs its requests
 	Sealer      Sealer
 	Now         func() time.Time
 }
@@ -28,6 +29,7 @@ type Engine struct {
 	st  *store
 	psp PSP
 	rl  Rail
+	bl  BillNetwork
 	as  Assistants
 	sl  Sealer
 	now func() time.Time
@@ -37,6 +39,9 @@ func New(ctx context.Context, c Config) (*Engine, error) {
 	if c.PSP == nil || c.Sealer == nil {
 		return nil, errors.New("commerce: a PSP and a sealer are required")
 	}
+	if c.Bills != nil && c.Rail == nil {
+		return nil, errors.New("commerce: bills are paid over the account-to-account rail")
+	}
 	st, err := openStore(ctx, c.DatabaseURL)
 	if err != nil {
 		return nil, err
@@ -44,7 +49,7 @@ func New(ctx context.Context, c Config) (*Engine, error) {
 	if c.Now == nil {
 		c.Now = time.Now
 	}
-	return &Engine{st: st, psp: c.PSP, rl: c.Rail, as: c.Assistants, sl: c.Sealer, now: c.Now}, nil
+	return &Engine{st: st, psp: c.PSP, rl: c.Rail, bl: c.Bills, as: c.Assistants, sl: c.Sealer, now: c.Now}, nil
 }
 
 func (e *Engine) Close() { e.st.db.Close() }
@@ -669,6 +674,7 @@ func (e *Engine) Sweep(ctx context.Context) {
 	each(Voiding, now, "since", again)
 	e.refunds(ctx)
 	e.payouts(ctx)
+	e.bills(ctx)
 }
 
 // ---------------------------------------------------------------------------------------------- the seller's view

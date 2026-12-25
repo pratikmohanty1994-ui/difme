@@ -3515,13 +3515,24 @@ page can't be framed and runs only the shop's own script. Browsers offer the int
 localhost), so the demo's plain-http address shows no tools. Checked in Chromium 159 through its own API and a stand-in
 for `window.toolManager` (`ci/browser/shop-tools.mjs`); no browser we have implements the current draft yet.
 
+**Bills** (2026-12-25, simulated billers). `biller_list`, `bill_fetch`, `bill_pay` and `bill_status` pay a biller from the
+customer's account over the simulated rail. The billers (`internal/billsim`, served by `upi-sim`) are DIFME's own: every
+answer says `simulated: true` and none of it is NPCI's or Bharat Connect's behaviour. The payee is the same every month for
+one agent and one account with a biller, so the customer approves one monthly limit and the rail holds the agent to it;
+the engine takes exactly the bill's amount. The payment is claimed before the biller is asked, under an id that follows
+from it: a lost answer is asked again, and a refused, wrong or second payment goes back. The biller's money leaves the
+escrow after its receipt. The account number is passed on and not kept, and one with 12 digits in a row is refused.
+Tested locally with PostgreSQL and the race detector; `ci/openfinance-check.py` has the steps for a cluster, not yet run.
+
 **Open.** The network compares the name only for a credential that carries no merchant id. The shop's and the
 marketplace's credentials carry the platform's id (`HYPERSWITCH`), which is the same for both, so between those two the name
 is recorded with each payment but does not yet stop a credential of one at the other. Assistants register through an operator; client
 metadata documents are not taken, because the gateway would have to fetch an address that a stranger names. An assistant on the
 customer's computer may listen on 127.0.0.1, `[::1]` or localhost, on any port (RFC 8252), but the bank app must be on that same computer: an approval on
 the phone can't return to it.
-The engine's sellers have no pages of their own here, so only the shop's page has browser tools. Bill payments. Real payouts need a licensed payment aggregator, whose escrow rules
+The engine's sellers have no pages of their own here, so only the shop's page has browser tools. Bills are for agents that sign their requests: an
+assistant's session makes one payment per payee, and a bill's payee is paid every month. Real billers need a licence and a member of the bill
+payment network. Real payouts need a licensed payment aggregator, whose escrow rules
 (settlement times, who may hold the money) then decide instead of our 7 days.
 
 ## ADR-044 — A website any company can put its name on (owner 2026-12-24)

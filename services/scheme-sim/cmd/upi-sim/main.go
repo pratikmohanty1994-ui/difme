@@ -1,6 +1,7 @@
 // upi-sim simulates the payer bank's rail for agent-initiated account-to-account mandates (ADR-040 C3, internal/upisim):
 // variable recurring payments under limits and a single block debited in parts. Every answer says "simulated": true;
-// nothing here is NPCI's behaviour.
+// nothing here is NPCI's behaviour. Under /bills/v1 it also serves the simulated billers whose bills the commerce engine
+// pays (ADR-043, internal/billsim).
 //
 //	TAZAMA_TMS_URL + TAZAMA_ADMIN_URL   rule D05 scores each instruction; without them only an instruction identical to
 //	                                    the signed intent settles and everything else waits for the customer
@@ -17,6 +18,7 @@ import (
 	"time"
 
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/acs"
+	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/billsim"
 	"github.com/pratikmohanty1294/difme/services/scheme-sim/internal/upisim"
 )
 
@@ -49,7 +51,10 @@ func main() {
 			rail.Sweep()
 		}
 	}()
-	srv := &http.Server{Addr: env("HTTP_LISTEN", ":8080"), Handler: rail.Handler(), ReadHeaderTimeout: 5 * time.Second}
+	mux := http.NewServeMux()
+	mux.Handle("/", rail.Handler())
+	mux.Handle("/bills/v1/", billsim.New().Handler())
+	srv := &http.Server{Addr: env("HTTP_LISTEN", ":8080"), Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	log.Printf("upi-sim: listening on %s (simulated rail)", srv.Addr)
 	log.Fatal(srv.ListenAndServe())
 }

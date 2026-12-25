@@ -335,6 +335,35 @@ def buying(agent, customer, http, engine, line):
     check("end: the agent's next call is refused", s == 401, f"{s} {r}")
 
 
+def billing(agent, customer):
+    """A bill at a simulated biller: the customer approves one monthly limit for its payee, and the agent pays inside it."""
+    ok, r = agent.tool("biller_list", {}, signed=False)
+    check("bill: the billers are labelled simulated", ok and r.get("simulated") is True and len(r.get("billers", [])) > 0, r)
+    ask = {"biller_id": "sim-water", "account": f"W{secrets.randbelow(90000) + 10000}11"}
+    ok, b = agent.tool("bill_fetch", ask)
+    if not check("bill: fetched, and labelled simulated", ok and b.get("state") == "DUE" and b.get("simulated") is True, b):
+        return
+    amount, payee = b["amount_minor"], b["payee"]
+    grant = [{"type": "payment_initiation", "mode": "user_consented", "rail": "recurring", "payee": payee, "category": "bills", "currency": "INR", "per_payment_minor": 60000,
+              "per_period_minor": 60000, "period": "month", "period_count": 1, "total_minor": 120000, "not_after": int(time.time()) + 86400}]
+    if not agent.obtain(customer, grant, "bill"):
+        return
+    s, m = agent.get("/of/v1/mandates")
+    mid = next((x.get("mandate_id") for x in m.get("mandates") or [] if x.get("payee") == payee), None)
+    pay = {"mandate_id": mid, "amount_minor": amount, "payee": payee, "category": "bills"}
+    s, p = agent.pay(pay, str(uuid.uuid4()))
+    check("bill: the payment settles inside the approved limit", s == 201 and p.get("simulated") is True, f"{s} {p}")
+    s, more = agent.pay(pay, str(uuid.uuid4()))
+    check("bill: a second one this month is refused", s != 201, f"{s} {more}")
+    done = {"bill_id": b["bill_id"], "payment": {"method": "account", "mandate_id": mid, "payment_id": p.get("payment_id")}}
+    ok, r = agent.tool("bill_pay", done)
+    check("bill: paid, with the biller's receipt", ok and r.get("state") == "PAID" and bool(r.get("receipt")), r)
+    ok, again = agent.tool("bill_pay", done)
+    check("bill: paying it again changes nothing", ok and again.get("receipt") == r.get("receipt"), again)
+    ok, r = agent.tool("bill_fetch", ask)
+    check("bill: nothing more is due", ok and r.get("state") == "PAID", r)
+
+
 def assisting(customer, http, engine, line):
     """A chat assistant with no key: the customer signs in for it, it asks, and the customer's word in the bank app buys."""
     made = sellers(engine, http)
@@ -424,6 +453,7 @@ def main():
         agent.register(f"http://127.0.0.1:{GATEWAY}", f"http://127.0.0.1:{NETWORK}")
         reading(agent, customer, http)
         buying(agent, customer, http, f"http://127.0.0.1:{ENGINE}", line)
+        billing(agent, customer)
         assisting(customer, http, f"http://127.0.0.1:{ENGINE}", line)
         s, _ = http.send("POST", OF, "/aa/v1/consents", {})
         out = [http.send(m, LENDERS, p, "eyJ.a.b", {"Content-Type": "application/jose"})[0] for m, p in

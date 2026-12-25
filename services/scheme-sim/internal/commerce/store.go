@@ -51,6 +51,16 @@ var schema = []string{
 		amount_minor bigint NOT NULL CHECK (amount_minor > 0), state text NOT NULL, since timestamptz NOT NULL)`,
 	`CREATE INDEX IF NOT EXISTS ace_payout_seller ON ace_payout (seller, since)`,
 	`CREATE INDEX IF NOT EXISTS ace_payout_state ON ace_payout (state)`,
+	// one agent's view of one account's bill for one month; the account's number is not here
+	`CREATE TABLE IF NOT EXISTS ace_bill (id text PRIMARY KEY, agent text NOT NULL, biller text NOT NULL, biller_name text NOT NULL, ref text NOT NULL,
+		payee text NOT NULL, period text NOT NULL, amount_minor bigint NOT NULL CHECK (amount_minor > 0), currency text NOT NULL, due_on text NOT NULL,
+		state text NOT NULL, payment text NOT NULL DEFAULT '', receipt text NOT NULL DEFAULT '', reason text NOT NULL DEFAULT '',
+		settled boolean NOT NULL DEFAULT false, since timestamptz NOT NULL, UNIQUE (payee, period))`,
+	`CREATE INDEX IF NOT EXISTS ace_bill_open ON ace_bill (since) WHERE state = 'PAYING' OR state = 'PAID' AND NOT settled`,
+	// a rail payment pays one bill
+	`CREATE TABLE IF NOT EXISTS ace_bill_payment (id text PRIMARY KEY, bill text NOT NULL, mandate text NOT NULL, rail_ref text NOT NULL,
+		amount_minor bigint NOT NULL, state text NOT NULL, since timestamptz NOT NULL)`,
+	`CREATE INDEX IF NOT EXISTS ace_bill_payment_bill ON ace_bill_payment (bill)`,
 	// double entry: the entries of one event sum to zero
 	`CREATE TABLE IF NOT EXISTS ace_entry (event text NOT NULL, account text NOT NULL, amount_minor bigint NOT NULL, currency text NOT NULL,
 		at timestamptz NOT NULL, PRIMARY KEY (event, account))`,

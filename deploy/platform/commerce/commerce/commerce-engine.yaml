@@ -29,6 +29,7 @@ spec:
             - { name: HYPERSWITCH_ADMIN_KEY, valueFrom: { secretKeyRef: { name: commerce-engine, key: hyperswitch-admin-key } } }
             - { name: ACQUIRER_API_KEY, valueFrom: { secretKeyRef: { name: commerce-engine, key: acquirer-api-key } } }
             - { name: A2A_RAIL_URL, value: "http://upi-sim.open-finance.svc:8080" }
+            - { name: BILLERS_URL, value: "http://upi-sim.open-finance.svc:8080" }   # simulated billers, in the same process
             - { name: ASSISTANT_GATEWAY_URL, value: "http://open-finance-gw.open-finance.svc:8096" }
             - { name: ASSISTANT_ISSUER, value: "https://openfinance.difme.local/assistant" }
             - { name: MCP_RESOURCE, value: "https://commerce.difme.local/mcp" }
