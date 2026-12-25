@@ -37,7 +37,7 @@ public class LedgerClient implements OfflineReserve.Ledger {
     public LedgerClient(@ConfigProperty(name = "difme.tigerbeetle.cluster-id") long clusterId,
                         @ConfigProperty(name = "difme.tigerbeetle.addresses") String addresses,
                         @ConfigProperty(name = "difme.tigerbeetle.ledger") int ledger) {
-        this.client = new Client(UInt128.asBytes(clusterId), addresses.split(","));
+        this.client = new Client(UInt128.asBytes(clusterId), dev.difme.core.common.LedgerAddress.resolve(addresses));
         this.ledger = ledger;
     }
 

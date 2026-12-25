@@ -20,7 +20,7 @@ public class BalanceReader {
 
     public BalanceReader(@ConfigProperty(name = "difme.tigerbeetle.cluster-id") long clusterId,
                          @ConfigProperty(name = "difme.tigerbeetle.addresses") String addresses) {
-        this.client = new Client(UInt128.asBytes(clusterId), addresses.split(","));
+        this.client = new Client(UInt128.asBytes(clusterId), dev.difme.core.common.LedgerAddress.resolve(addresses));
     }
 
     @ConsistencyProfile(Consistency.STRICT)

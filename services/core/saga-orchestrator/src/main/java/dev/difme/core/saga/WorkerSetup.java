@@ -61,6 +61,23 @@ public class WorkerSetup {
     static final java.nio.file.Path[] LOAN_SETTINGS = { java.nio.file.Path.of("/etc/difme/loan-origination/config"),
             java.nio.file.Path.of("/etc/difme/loan-origination/oauth") };
 
+    /** The rails profile, and Kafka's address with it, may come after this service: `made` from the first setting there is, until then `before`. */
+    static <T> java.util.function.Consumer<T> whenSet(java.util.function.Supplier<String> setting, java.util.function.Consumer<T> before,
+                                                      java.util.function.Function<String, java.util.function.Consumer<T>> made) {
+        var now = new java.util.concurrent.atomic.AtomicReference<java.util.function.Consumer<T>>();
+        return x -> {
+            var c = now.get();
+            if (c == null) {
+                synchronized (now) {
+                    String v = now.get() == null ? setting.get() : null;
+                    if (v != null && !v.isBlank()) now.set(made.apply(v));
+                    c = now.get();
+                }
+            }
+            (c == null ? before : c).accept(x);
+        };
+    }
+
     /** A loan-origination setting: the start-up environment first, then the mounted files (read on every call). */
     static String loanSetting(String name) {
         String v = System.getenv(name);
@@ -115,10 +132,8 @@ public class WorkerSetup {
                 .registerWorkflowImplementationTypes(dev.difme.core.saga.verification.PhysicalVerificationWorkflowImpl.class);
         factory.newWorker(dev.difme.core.common.process.PhysicalVerificationActivities.TASK_QUEUE)
                 .registerActivitiesImplementations(new dev.difme.core.saga.verification.UnwiredPhysicalActivities());
-        String kafkaBootstrap = env.get("KAFKA_BOOTSTRAP");
-        java.util.function.Consumer<java.util.Map<String, Object>> stepUps = kafkaBootstrap == null || kafkaBootstrap.isBlank()
-                ? dev.difme.core.saga.kyc.KycActivitiesImpl::log
-                : new dev.difme.core.saga.kyc.StepUpPublisher(kafkaBootstrap, env.getOrDefault("KYC_STEPUP_TOPIC", "kyc.stepup.v1"));
+        var stepUps = whenSet(() -> loanSetting("KAFKA_BOOTSTRAP"), dev.difme.core.saga.kyc.KycActivitiesImpl::log,
+                kafka -> new dev.difme.core.saga.kyc.StepUpPublisher(kafka, env.getOrDefault("KYC_STEPUP_TOPIC", "kyc.stepup.v1")));
         // its own user in Fineract: the lending one may not open, freeze or close customers' accounts
         accounts = new LoanActivitiesImpl(WorkerSetup::accountSetting, 0);
         factory.newWorker(dev.difme.core.common.process.KycActivities.TASK_QUEUE).registerActivitiesImplementations(
@@ -135,12 +150,9 @@ public class WorkerSetup {
                                         env.get("KYC_KEYCLOAK_CLIENT_SECRET"))));
         factory.start();
         // Fineract's loan events (ADR-025): changed loans refresh the collections queue between daily runs
-        String kafka = env.get("KAFKA_BOOTSTRAP");
-        if (kafka != null && !kafka.isBlank()) {
-            loanEvents = new dev.difme.core.saga.lending.LoanEventsConsumer(kafka, env.getOrDefault("LOAN_EVENTS_TOPIC", "fineract.loan-events.v1"), this::client,
-                    account -> deposited(accounts, client, account));
-            Thread.ofPlatform().daemon().name("loan-events").start(loanEvents);
-        }
+        loanEvents = new dev.difme.core.saga.lending.LoanEventsConsumer(() -> loanSetting("KAFKA_BOOTSTRAP"), () -> loanSetting("LOAN_EVENTS_TOPIC"), this::client,
+                account -> deposited(accounts, client, account));
+        Thread.ofPlatform().daemon().name("loan-events").start(loanEvents);
         try { // the registry's updates, daily; one schedule per namespace
             WorkflowClient.start(client.newWorkflowStub(dev.difme.core.saga.kyc.KycRegistryWorkflow.class, io.temporal.client.WorkflowOptions.newBuilder()
                     .setTaskQueue(dev.difme.core.common.process.KycOnboardingWorkflow.TASK_QUEUE).setWorkflowId(dev.difme.core.saga.kyc.KycRegistryWorkflow.ID)
