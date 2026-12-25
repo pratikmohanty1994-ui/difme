@@ -24,7 +24,7 @@
   },
   "guaranteeFundBps": 1000,
   "id": "fr01-buy",
-  "latencyMaxMicros": 50000,
+  "latencyMaxMicros": 500000,
   "reputation": {
     "alphaBase": 0.1,
     "referenceMinor": 5000000
