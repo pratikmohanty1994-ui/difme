@@ -76,7 +76,7 @@ export interface Offer {
   example?: boolean;
 }
 
-export type ProductKind = "phone" | "laptop" | "washer" | "headphones" | "tv" | "shoe" | "watch" | "tablet" | "kurta" | "home" | "other";
+export type ProductKind = "phone" | "laptop" | "washer" | "headphones" | "tv" | "shoe" | "watch" | "tablet" | "kurta" | "home" | "grocery" | "plane" | "train" | "bus" | "bed" | "film" | "dining" | "cab" | "medicine" | "bill" | "other";
 
 export interface Product {
   id: string;
@@ -96,7 +96,46 @@ export interface Product {
   url?: string;
   /** The demo's: its price is made up, and only the example offers apply. */
   example?: boolean;
+  /** It is booked for a day, not delivered: `listMinor` is then for one person, a room for a night, or the ride. */
+  booking?: Booking;
+  bill?: Payable;
 }
+
+export type BillSort = "mobile" | "dth" | "broadband" | "electricity" | "gas" | "water";
+/** A recharge plan, or a biller whose bill can be paid (ADR-047). */
+export interface Payable {
+  sort: BillSort;
+  /** What the number is called, in the shopper's words, and what it looks like. */
+  account: string;
+  min: number;
+  max: number;
+  digits?: boolean;
+  /** The amount is the one on the bill, not listMinor. */
+  open?: boolean;
+  detail?: string;
+}
+/** Only the number's last four characters are kept with the purchase. */
+export type Billed = Payable & { ending: string; productId: string };
+export type AreaId = "shopping" | "quick" | "travel" | "stay" | "outing" | "ride" | "recharge" | "bill";
+
+export type BookingSort = "flight" | "train" | "bus" | "stay" | "movie" | "dining" | "ride";
+/** A departure, room, show, table or ride a site sells every day (ADR-047). */
+export interface Booking {
+  sort: BookingSort;
+  from?: string;
+  to?: string;
+  /** The city, for what doesn't travel. */
+  place?: string;
+  /** HH:mm at the place, and how long it takes. */
+  time?: string;
+  minutes?: number;
+  detail?: string;
+  /** What the site says about cancelling. */
+  refund?: string;
+}
+/** What the shopper adds: the day (yyyy-MM-dd), how many people, and nights for a stay. */
+export interface When { date: string; people: number; nights?: number }
+export type Booked = Booking & When & { /** The catalogue's product. */ productId: string };
 
 /** A code the store takes off the price: pct up to capMinor, or capMinor flat. */
 export interface Coupon {
@@ -133,7 +172,7 @@ export interface Catalog {
 /** What the shopper asked for: words, a catalogue product, or a pasted store link with the price they see. */
 export type Ask =
   | { text: string; maxPayMinor?: number }                     // buy only when they pay at most this; the agent waits for it
-  | { productId: string; maxPayMinor?: number }
+  | ({ productId: string; maxPayMinor?: number; /** A recharge or bill: the number it is for. */ account?: string; /** The amount on an open bill. */ amountMinor?: number } & Partial<When>)    // a booking comes with its day and people
   | { link: string; title: string; listMinor: number; deliveryMinor?: number };
 
 /** One thing the agent did, shown as a card: which service it asked and what came back. */
@@ -206,7 +245,7 @@ export type RunState =
 export interface Run {
   id: string;
   ask: string;
-  product?: { name: string; store: StoreId; kind: ProductKind; listMinor: number; url?: string; example?: boolean; /** Already taken off listMinor. */ coupon?: CouponUse; /** On top of listMinor. */ deliveryMinor?: number };
+  product?: { name: string; store: StoreId; kind: ProductKind; listMinor: number; url?: string; example?: boolean; /** Already taken off listMinor. */ coupon?: CouponUse; /** On top of listMinor. */ deliveryMinor?: number; booking?: Booked; bill?: Billed };
   state: RunState;
   steps: AgentStep[];
   routes: Route[];
@@ -376,7 +415,7 @@ export interface Order {
   id: string;
   auctionId?: number;
   route: "exchange" | "own-card";
-  product: { name: string; store: StoreId; kind: ProductKind; coupon?: CouponUse; deliveryMinor?: number };
+  product: { name: string; store: StoreId; kind: ProductKind; coupon?: CouponUse; deliveryMinor?: number; booking?: Booked; bill?: Billed };
   bank: string;
   state: OrderState;
   split: Split;
@@ -488,6 +527,8 @@ export interface MandateIn {
   validityDays: number;
   /** The version of the partner's notice they accepted; the service refuses any but the current one. */
   noticeVersion: string;
+  /** What the card may earn in; all of it when left out. */
+  areas?: AreaId[];
   customRules?: CustomTable;
 }
 
@@ -509,10 +550,16 @@ export interface Mandate {
   ageDays: number;
   validityDays: number;
   /** Net yield per IST day (yyyy-MM-dd → paise), last 30 days. */
+  /** Left out: every area. */
+  areas?: AreaId[];
   yieldByDay: Record<string, number>;
+  /** What happened to it, oldest first; an order won adds what it earned. */
+  history: MandateStep[];
   /** While AWAITING_CARD: the page where the partner approves the card mandate, and when that request lapses. */
   cardApproval?: { url: string; expiresAtMs: number };
 }
+
+export interface MandateStep { atMs: number; text: string; yieldMinor?: number }
 
 /**
  * An order the partner won at a store with no agent protocol whose checkout wants the cardholder: they buy it on their own
@@ -532,6 +579,8 @@ export interface PartnerPurchase {
   expiresAtMs: number;
   /** Where the store ships it: only once started. */
   address?: { name: string; line: string; city: string; pincode: string; phone: string };
+  /** A recharge or bill: the number to pay for, only once started. */
+  account?: string;
 }
 
 /** CARD: the bank declined; STORE: the price or stock changed there (costs nothing); OTHER: the partner won't. */

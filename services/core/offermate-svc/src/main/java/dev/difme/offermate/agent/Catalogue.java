@@ -33,7 +33,8 @@ import java.util.regex.Pattern;
  */
 public final class Catalogue {
     static final long TTL_MS = 30_000;
-    public static final Set<String> KINDS = Set.of("phone", "laptop", "washer", "headphones", "tv", "shoe", "watch", "tablet", "kurta", "home", "other");
+    public static final Set<String> KINDS = Set.of("phone", "laptop", "washer", "headphones", "tv", "shoe", "watch", "tablet", "kurta", "home", "other",
+            "grocery", "plane", "train", "bus", "bed", "film", "dining", "cab", "medicine", "bill");
     /** The highest price the agent takes (₹10,00,000), as the exchange's sample merchants do. */
     public static final long MAX_LIST_MINOR = 100_000_000L;
 
@@ -45,11 +46,11 @@ public final class Catalogue {
     static final Pattern WORDS = Pattern.compile("^[\\p{L}\\p{N} .,&'()/+-]{2,80}$");
     /** Other kinds of purchase, in the order they are checked (the first that matches names it). */
     private static final List<Map.Entry<Pattern, String>> OTHER_PACKS = List.of(
-            Map.entry(Pattern.compile("\\b(flights?|hotels?|trains?|bus|travel|trip)\\b", Pattern.CASE_INSENSITIVE), "Travel bookings"),
             Map.entry(Pattern.compile("\\b(loans?|emi|credit line)\\b", Pattern.CASE_INSENSITIVE), "Loans"),
             Map.entry(Pattern.compile("\\b(mutual funds?|invest\\w*|sip|stocks?|gold)\\b", Pattern.CASE_INSENSITIVE), "Investments"),
-            Map.entry(Pattern.compile("\\b(insurance|policy)\\b", Pattern.CASE_INSENSITIVE), "Insurance"),
-            Map.entry(Pattern.compile("\\b(bills?|recharge|electricity)\\b", Pattern.CASE_INSENSITIVE), "Bills and recharges"));
+            Map.entry(Pattern.compile("\\b(insurance|policy)\\b", Pattern.CASE_INSENSITIVE), "Insurance"));
+    private static final Pattern TRIP = Pattern.compile("\\b(flights?|fly|trains?|bus(es)?|hotels?|movies?|dinner|cabs?|taxi)\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PAY = Pattern.compile("\\b(bills?|recharge|electricity)\\b", Pattern.CASE_INSENSITIVE);
 
     private final dev.difme.offermate.store.Store store;
     private final LiveOffers live;
@@ -157,6 +158,8 @@ public final class Catalogue {
             if (x.url() != null && !parseLink(x.url(), c.stores()).map(l -> l[0].equals(x.store())).orElse(false)) p.add("product " + x.id() + ": url is its https page at the store");
             if (x.deliveryMinor() != null && (x.deliveryMinor() < 0 || x.deliveryMinor() > MAX_LIST_MINOR)) p.add("product " + x.id() + ": deliveryMinor ₹0 to ₹10,00,000");
             if (!KINDS.contains(x.kind())) p.add("product " + x.id() + ": kind one of " + new java.util.TreeSet<>(KINDS));
+            if (x.bill() != null) for (String bad : Payables.check(x)) p.add("product " + x.id() + ": " + bad);
+            if (x.booking() != null) for (String bad : Bookings.check(x)) p.add("product " + x.id() + ": " + bad);
         }
         Set<String> coupons = new HashSet<>();
         for (Coupon k : c.coupons()) {
@@ -247,13 +250,22 @@ public final class Catalogue {
     public record Unknown(String note) implements Understood {}
 
     public Understood product(String id) {
+        return product(id, null, null, null, null, null);
+    }
+
+    /** A booking comes with its day and people, a recharge or bill with its number; goods come without. */
+    public Understood product(String id, String date, Integer people, Integer nights, String account, Long amountMinor) {
         Product p = get().products().stream().filter(x -> x.id().equals(id)).findFirst()
                 .orElseThrow(() -> new Problem(404, "That product isn't in the catalogue any more."));
+        if (p.bill() == null && (account != null || amountMinor != null)) throw new Problem(422, "Only a recharge or bill has a number.");
+        if (p.booking() != null) return new Found(Bookings.on(p, date, people, nights, clock.getAsLong()), p.category(), p.id());
+        if (date != null || people != null || nights != null) throw new Problem(422, "Only a booking has a day and people.");
+        if (p.bill() != null) return new Found(Payables.to(p, account, amountMinor), p.category(), p.id());
         return found(p);
     }
 
     private static Item item(Product p) {
-        return new Item(p.name(), p.store(), p.kind(), p.listMinor(), null, null, p.deliveryMinor());
+        return new Item(p.name(), p.store(), p.kind(), p.listMinor(), null, null, p.deliveryMinor(), null, null);
     }
 
     private static Found found(Product p) {
@@ -278,7 +290,7 @@ public final class Catalogue {
         if (f.hosts() != null && (f.hosts().size() > 10 || !f.hosts().stream().allMatch(h -> h != null && HOST.matcher(h).matches()))) return false;
         if (f.cart() == null || f.cart().length() > 500 || !f.cart().contains("{product}")) return false;
         try {
-            java.net.URI u = new java.net.URI(f.cart().replaceAll("\\{(product|coupon|bin|click)}", "x"));
+            java.net.URI u = new java.net.URI(f.cart().replaceAll("\\{(product|coupon|bin|click|date|people|nights|account|amount)}", "x"));
             // the host is the operator's, never the product's: a placeholder may only be in the path or the query
             return ("https".equals(u.getScheme()) || "http".equals(u.getScheme())) && u.getHost() != null && u.getUserInfo() == null && u.getRawFragment() == null
                     && f.cart().startsWith(u.getScheme() + "://" + u.getRawAuthority() + "/");
@@ -319,7 +331,7 @@ public final class Catalogue {
         if (t.isEmpty()) t = l.get()[2];
         if (t.isEmpty()) t = "Product from your link";
         if (t.length() > 80) t = t.substring(0, 80);
-        return new Found(new Item(t, l.get()[0], "other", listMinor, l.get()[1], null, deliveryMinor), "Other", null);
+        return new Found(new Item(t, l.get()[0], "other", listMinor, l.get()[1], null, deliveryMinor, null, null), "Other", null);
     }
 
     public Understood text(String text) {
@@ -330,16 +342,19 @@ public final class Catalogue {
     public Understood text(String text, List<String> only) {
         String t = text.strip();
         for (var e : OTHER_PACKS) if (e.getKey().matcher(t).find()) return new Other(e.getValue());
+        if (PAY.matcher(t).find()) return new Unknown("Open Recharges and bills and enter the number it is for.");
         List<String> words = new ArrayList<>();
         for (String w : t.toLowerCase(Locale.ROOT).split("[^\\p{L}\\p{N}]+")) if (w.length() >= 3) words.add(w);
         Product best = null;
         int bestScore = 0;
         for (Product p : get().products()) {
+            if (p.booking() != null || p.bill() != null) continue;           // it needs a day or a number: the app asks for one
             String hay = (p.name() + " " + p.category() + " " + p.kind()).toLowerCase(Locale.ROOT);
             int score = 0;
             for (String w : words) if (hay.contains(w) || w.endsWith("s") && hay.contains(w.substring(0, w.length() - 1))) score++;
             if (score > bestScore) { best = p; bestScore = score; }
         }
+        if (best == null && TRIP.matcher(t).find()) return new Unknown("Open the bookings and choose the day and how many people.");
         if (best == null) return new Unknown("I couldn't find that in the catalogue. Paste the product's link from the store, with the price you see.");
         if (best.model() != null) best = cheapest(best.model(), only);
         return found(best);

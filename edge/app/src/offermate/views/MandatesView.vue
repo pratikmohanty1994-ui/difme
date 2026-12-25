@@ -3,15 +3,16 @@
 // buying agent may buy for other shoppers with their card. Each is followed from its signing to its end: approve with the
 // card, pause, resume, change, renew, end, and what was bought under it. Every step is confirmed on this phone.
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { BadgeCheck, ChevronLeft, ChevronRight, CreditCard, Pause, Pencil, Play, Plus, ReceiptText, RefreshCw, ShieldCheck, UsersRound, XCircle } from "@lucide/vue";
+import { BadgeCheck, ChartColumn, ChevronLeft, ChevronRight, CreditCard, Pause, Pencil, Play, Plus, ReceiptText, RefreshCw, ShieldCheck, UsersRound, XCircle } from "@lucide/vue";
 import { useAction, useApp } from "../context";
 import { day, daysLeft } from "../budgetRules";
 import type { AllowanceRecord, CardRef, Mandate, Partner } from "../model";
 import { rupees } from "../money";
 import Sheet from "../ui/Sheet.vue";
+import LifeLine from "../ui/LifeLine.vue";
 import MandateDetail from "./MandateDetail.vue";
 import MandateSheet from "./MandateSheet.vue";
-import { ownState, PARTNER_STATE, SOON_DAYS } from "./mandateState";
+import { ownLife, ownState, PARTNER_STATE, partnerLife, SOON_DAYS } from "./mandateState";
 
 const emit = defineEmits<{ back: [] }>();
 const app = useApp();
@@ -101,7 +102,7 @@ function made() {
 <template>
   <main class="om-page">
     <button type="button" class="om-back" @click="emit('back')"><ChevronLeft :size="18" />Back</button>
-    <header class="mt-8 mb-16"><h1 class="om-h1 u-f26 m-0">Mandates</h1><span class="om-small om-muted">What your agents may buy, and how long for</span></header>
+    <header class="om-row between mt-8 mb-16"><div><h1 class="om-h1 u-f26 m-0">Mandates</h1><span class="om-small om-muted">What your agents may buy, and how long for</span></div><button type="button" class="om-btn small alt fit" @click="app.openReports(book)"><ChartColumn :size="16" />Reports</button></header>
 
     <div class="om-seg" role="tablist" aria-label="Whose purchases">
       <button type="button" role="tab" :aria-selected="book === 'own'" @click="book = 'own'">For myself</button>
@@ -123,6 +124,7 @@ function made() {
         </div>
       </article>
       <template v-if="current">
+        <div class="om-card mt-12"><LifeLine v-bind="ownLife(current)" /></div>
         <p v-if="state(current).next" class="om-strip mt-12" :class="{ warn: state(current).warn }" role="status">
           <ShieldCheck :size="20" /><span class="u-grow">{{ state(current).next }}</span>
           <button v-if="current.allowance.budget?.approvalUrl" type="button" class="om-btn small fit" :disabled="busy" @click="approveOnCard(current.allowance.budget.approvalUrl)">Approve</button>
@@ -164,6 +166,7 @@ function made() {
           </div>
           <div class="om-stat mt-14"><span class="v u-f26">{{ rupees(m.budgetLeftMinor) }}</span><span class="k">left of {{ rupees(m.budgetTotalMinor) }} to buy for others</span></div>
           <div class="om-progress mt-8" role="img" :aria-label="`${rupees(m.budgetTotalMinor - m.budgetLeftMinor)} of ${rupees(m.budgetTotalMinor)} used`"><span :style="pct(m.budgetTotalMinor - m.budgetLeftMinor, m.budgetTotalMinor)" /></div>
+          <LifeLine class="mt-16" v-bind="partnerLife(m, now)" />
           <button v-if="m.status === 'AWAITING_CARD' && m.cardApproval" type="button" class="om-btn mt-14" :disabled="busy" @click="approveOnCard(m.cardApproval.url)"><BadgeCheck :size="18" />Confirm the card</button>
           <div class="om-acts mt-14">
             <button v-if="m.status === 'PAUSED'" type="button" class="on" :disabled="busy" @click="setStatus(m, 'ACTIVE')"><span><Play :size="20" /></span>Resume</button>

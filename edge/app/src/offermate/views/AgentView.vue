@@ -1,10 +1,14 @@
 <script setup lang="ts">
 // The agents' tab. At rest it is the shopper's start page: ask, today's best prices, the stores, requests under way.
 // A request opens as a chat: what was asked, what the agents found, the ways to buy, and what they do about it.
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
-import { ArrowUp, BadgeCheck, Bell, ChevronLeft, ChevronRight, Link2, ShieldCheck } from "@lucide/vue";
+import { type Component, computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { ArrowUp, ArrowRight, BadgeCheck, Bell, ChevronLeft, ChevronRight, Link2, Luggage, PiggyBank, Pill, Receipt, ShieldCheck, ShoppingBag, ShoppingBasket, Smartphone, Wallet } from "@lucide/vue";
 import { AGENTS } from "../agents";
+import { areaOf } from "../areas";
 import { compare } from "../best";
+import { readBill } from "../bills";
+import { readWish } from "../bookings";
+import { KINDS } from "../concierge";
 import { greeting, startCardEnrolment, useAction, useApp } from "../context";
 import { useLayer } from "../layers";
 import { live as known } from "../live";
@@ -12,7 +16,7 @@ import { looksLikeLink, parseLink } from "../links";
 import type { Ask, CardRef, Order, Run } from "../model";
 import { parseRupees, rupees } from "../money";
 import { canReadPages, readPage, type PageProduct } from "../page";
-import { QUICK, storeName } from "../stores";
+import { BOOKING_SITES, PAY_SITES, PHARMACIES, QUICK, storeName } from "../stores";
 import DealCard from "../ui/DealCard.vue";
 import ProductArt from "../ui/ProductArt.vue";
 import StoreMark from "../ui/StoreMark.vue";
@@ -38,7 +42,7 @@ const asks = new Map<string, Ask>();
 let poll: ReturnType<typeof setInterval> | undefined;
 
 const stores = computed(() => app.catalog.value?.stores ?? []);
-const shopping = computed(() => stores.value.filter((s) => !QUICK.has(s.id)));
+const shopping = computed(() => stores.value.filter((s) => !QUICK.has(s.id) && !BOOKING_SITES.has(s.id) && !PHARMACIES.has(s.id) && !PAY_SITES.has(s.id)));
 const quick = computed(() => stores.value.filter((s) => QUICK.has(s.id)));
 const link = computed(() => (looksLikeLink(text.value) ? parseLink(text.value, stores.value) : null));
 const badLink = computed(() => looksLikeLink(text.value) && !link.value);
@@ -52,10 +56,28 @@ const allowance = computed(() => (app.allowance.value?.status === "ACTIVE" ? app
 const paused = computed(() => app.allowance.value?.status === "PAUSED");
 const first = computed(() => app.profile.value?.name.split(" ")[0] ?? "");
 const tracked = computed(() => (app.catalog.value ? compare({ ...app.catalog.value, products: app.catalog.value.products.filter((p) => p.url) }, cards.value.map((c) => c.bank)).map((g) => g.best).slice(0, 8) : []));
-const deals = computed(() => (app.catalog.value ? compare({ ...app.catalog.value, products: app.catalog.value.products.filter((p) => !p.url) }, cards.value.map((c) => c.bank)).map((g) => g.best).filter((b) => b.saveMinor > 0)
+const deals = computed(() => (app.catalog.value ? compare({ ...app.catalog.value, products: app.catalog.value.products.filter((p) => !p.url && areaOf(p) === "shopping") }, cards.value.map((c) => c.bank)).map((g) => g.best).filter((b) => b.saveMinor > 0)
   .sort((a, b) => b.saveMinor / b.product.listMinor - a.saveMinor / a.product.listMinor).slice(0, 8) : []));
 
-const SUGGEST = ["Noise-cancelling headphones", "Smartphone, 256 GB", "Running shoes", "Smart TV"];
+/** What comes in minutes, each at its best price. */
+const aisle = ref<"grocery" | "medicine">("grocery");
+const AISLES = [["grocery", "Groceries"], ["medicine", "Medicines"]] as const;
+const nearby = computed(() => (aisle.value === "grocery" ? quick.value : stores.value.filter((s) => PHARMACIES.has(s.id))));
+const minutes = computed(() => (app.catalog.value ? compare({ ...app.catalog.value, products: app.catalog.value.products.filter((p) => areaOf(p) === "quick" && p.kind === aisle.value) }, cards.value.map((c) => c.bank)).map((g) => g.best).slice(0, 8) : []));
+
+function minutesOf(kind: "grocery" | "medicine") {
+  aisle.value = kind;
+  void nextTick(() => document.getElementById("om-minutes")?.scrollIntoView({ behavior: "smooth" }));
+}
+const TILES: { name: string; icon: Component; open: () => void }[] = [
+  { name: "Shopping", icon: ShoppingBag, open: () => app.go("stores") },
+  { name: "Groceries", icon: ShoppingBasket, open: () => minutesOf("grocery") },
+  { name: "Medicines", icon: Pill, open: () => minutesOf("medicine") },
+  ...KINDS.filter((k) => k.id !== "trip").map((k) => ({ name: k.name, icon: k.icon, open: () => app.openBooking({ sort: k.id }) })),
+  { name: "Recharges", icon: Smartphone, open: () => app.openPay("mobile") },
+  { name: "Bills", icon: Receipt, open: () => app.openPay("electricity") },
+];
+const SUGGEST = ["Fly to Goa on Saturday for 2", "Dinner tonight for 2", "Recharge my mobile", "Noise-cancelling headphones", "Smartphone, 256 GB", "Running shoes", "Smart TV"];
 
 const close = () => { app.runId.value = null; error.value = ""; };
 useLayer(close, () => !!current.value);
@@ -134,7 +156,10 @@ async function readFromPage() {
 function shortcut(t: string): boolean {
   const open = /^(?:open|go to|visit)\s+(.+)$/i.exec(t)?.[1].toLowerCase().replace(/\s+/g, "");
   const store = open && stores.value.find((s) => s.name.toLowerCase().replace(/\s+/g, "") === open);
+  const bill = store ? null : readBill(t), wish = store || bill ? null : readWish(t);
   if (store) app.openStore(store.id);
+  else if (bill) app.openPay(bill);
+  else if (wish) app.openBooking(wish);
   else if (/^(my |show |track )*(orders?|deliver(y|ies))$/i.test(t)) app.go("orders");
   else if (/^(my |set |change |show |pause |resume |end )*(budget|mandates?)$/i.test(t)) app.openAllowance();
   else return false;
@@ -163,7 +188,10 @@ async function choose(routeId: string) {
   if (r) put(r);
 }
 
-const again = (r: Run): Ask => asks.get(r.id) ?? { text: r.ask };
+function again(r: Run): Ask {
+  const b = r.product?.booking;
+  return b ? { productId: b.productId, date: b.date, people: b.people, ...(b.nights && { nights: b.nights }) } : asks.get(r.id) ?? { text: r.ask };
+}
 
 /** "I have this card": it is added on the card company's page, then the request starts again with it. */
 async function addCard(bank: string) {
@@ -236,9 +264,9 @@ const PILL: Record<Run["state"], [string, string]> = {
     <p v-if="error" class="om-error mt-12" role="alert">{{ error }}</p>
 
     <form class="om-composer" :class="current ? 'docked' : 'om-card'" @submit.prevent="submit">
-      <label for="om-ask" :class="current ? 'om-sr' : 'om-eyebrow'">What should we buy for you?</label>
+      <label for="om-ask" :class="current ? 'om-sr' : 'om-eyebrow'">What can we get for you?</label>
       <div class="om-row gap-8">
-        <input id="om-ask" v-model="text" class="om-input u-grow u-min0" :placeholder="current ? 'Ask for something else' : 'Product or store link'" maxlength="300" autocomplete="off" enterkeyhint="send" />
+        <input id="om-ask" v-model="text" class="om-input u-grow u-min0" :placeholder="current ? 'Ask for something else' : 'A product, a trip or a link'" maxlength="300" autocomplete="off" enterkeyhint="send" />
         <button class="om-send" type="submit" aria-label="Ask your agent" :disabled="!canSend"><ArrowUp :size="22" /></button>
       </div>
       <template v-if="link">
@@ -259,7 +287,7 @@ const PILL: Record<Run["state"], [string, string]> = {
       <p v-else-if="badLink" class="om-hint m-0">We don't know that store yet. Paste a link from one of the stores below.</p>
       <div v-else-if="!current" class="om-scroll-x inset pb-0">
         <button type="button" class="om-chip" @click="comparing = { text }">Compare prices</button>
-        <button v-for="s in SUGGEST" :key="s" type="button" class="om-chip" @click="send({ text: s })">{{ s }}</button>
+        <button v-for="s in SUGGEST" :key="s" type="button" class="om-chip" @click="text = s; submit()">{{ s }}</button>
       </div>
     </form>
 
@@ -289,17 +317,37 @@ const PILL: Record<Run["state"], [string, string]> = {
         <div class="om-scroll-x"><DealCard v-for="b in tracked" :key="b.product.id" :best="b" @open="app.openProduct(b.product.id)" /></div>
       </section>
 
+      <section class="om-section om-card" aria-label="Concierge">
+        <h2 class="om-h3">One concierge for everything you pay for</h2>
+        <p class="om-hint mt-4 mb-14">Pick one, or just say it above. Every coupon and card offer is counted.</p>
+        <div class="om-tiles">
+          <button v-for="t in TILES" :key="t.name" type="button" class="om-tile" @click="t.open()"><span class="om-mark lg book"><component :is="t.icon" :size="24" /></span>{{ t.name }}</button>
+        </div>
+        <button type="button" class="om-strip mt-16" @click="app.openBooking({ sort: 'trip' })"><Luggage :size="22" class="u-brand" /><span class="u-grow"><b>Plan a whole trip</b><br /><span class="om-small om-muted">Travel, hotel, dinner and cabs in one go, inside your budget</span></span><ChevronRight :size="18" /></button>
+      </section>
+
+      <section class="om-section om-dual" aria-label="Two ways to gain">
+        <button type="button" class="save" @click="app.openReports('own')"><PiggyBank :size="22" /><b>Save on what you buy</b><span>Your agents find the lowest price and pay it for you</span><i>See your savings<ArrowRight :size="14" /></i></button>
+        <button type="button" class="earn" @click="app.go('partner')"><Wallet :size="22" /><b>Earn on what others buy</b><span>Your card's unused offers save someone money. You get a share</span><i>Start earning<ArrowRight :size="14" /></i></button>
+      </section>
+
       <section v-if="deals.length" class="om-section" :aria-label="app.catalog.value?.sample ? 'Try it with an example' : 'Best prices today'">
         <div class="om-section-head"><h2 class="om-h3">{{ app.catalog.value?.sample ? "Try it with an example" : "Best prices today" }}</h2><button type="button" class="om-link" @click="comparing = { text: '' }">See all</button></div>
         <div class="om-scroll-x"><DealCard v-for="b in deals" :key="b.product.id" :best="b" @open="app.openProduct(b.product.id)" /></div>
+      </section>
+
+      <section v-if="quick.length" class="om-section" aria-label="In minutes">
+        <div id="om-minutes" class="om-section-head"><h2 class="om-h3">In minutes</h2><button type="button" class="om-link" @click="comparing = { text: aisle === 'grocery' ? 'Groceries' : 'Medicines' }">Compare all</button></div>
+        <div class="om-row gap-8 mb-12" role="group" aria-label="What"><button v-for="[id, name] in AISLES" :key="id" type="button" class="om-chip" :aria-pressed="aisle === id" @click="aisle = id">{{ name }}</button></div>
+        <div class="om-scroll-x"><DealCard v-for="b in minutes" :key="b.product.id" :best="b" @open="app.openProduct(b.product.id)" /></div>
+        <div class="om-tiles mt-16"><button v-for="s in nearby" :key="s.id" type="button" class="om-tile" @click="app.openStore(s.id)"><StoreMark :store="s.id" size="lg" />{{ s.name }}</button></div>
+        <p v-if="aisle === 'medicine'" class="om-hint mt-12 mb-0">Health goods anyone may buy. Prescription medicines need your prescription, so you order those at the pharmacy yourself.</p>
       </section>
 
       <section class="om-section om-card" aria-label="Shop in the real store">
         <h2 class="om-h3">Shop in the real store</h2>
         <p class="om-hint mt-4 mb-14">Your agents follow along and show what they can save.</p>
         <div class="om-tiles"><button v-for="s in shopping" :key="s.id" type="button" class="om-tile" @click="app.openStore(s.id)"><StoreMark :store="s.id" size="lg" />{{ s.name }}</button></div>
-        <template v-if="quick.length"><h3 class="om-label mt-16 mb-12">Delivered in minutes</h3>
-          <div class="om-tiles"><button v-for="s in quick" :key="s.id" type="button" class="om-tile" @click="app.openStore(s.id)"><StoreMark :store="s.id" size="lg" />{{ s.name }}</button></div></template>
       </section>
 
       <section v-if="runs && !runs.length" class="om-section om-card" aria-label="How it works">

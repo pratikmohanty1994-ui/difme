@@ -8,11 +8,14 @@ import type { AllowanceRecord, CardRef, Mandate } from "../model";
 import { rupees } from "../money";
 import Sheet from "../ui/Sheet.vue";
 import NetworkFields from "./NetworkFields.vue";
-import { EVENT, ownState, PARTNER_STATE } from "./mandateState";
+import { areaName } from "../areas";
+import LifeLine from "../ui/LifeLine.vue";
+import { EVENT, ownState, PARTNER_STATE, partnerLife } from "./mandateState";
 
 const props = defineProps<{ record?: AllowanceRecord; partner?: Mandate; cards: CardRef[] }>();
 const emit = defineEmits<{ close: [] }>();
 const app = useApp();
+const now = Date.now();
 const a = computed(() => props.record?.allowance);
 const state = computed(() => (a.value ? ownState(a.value, Date.now()) : PARTNER_STATE[props.partner!.status]));
 const card = computed(() => props.partner?.card ?? props.cards.find((c) => c.ref === a.value?.budget?.cardRef));
@@ -22,7 +25,7 @@ const pct = (p: number) => `${p}%`;
 const limits = computed<[string, string][]>(() => {
   if (props.partner) {
     const m = props.partner;
-    return [["In all, at most", rupees(m.budgetTotalMinor)], ["One order, at most", rupees(m.maxPerOrderMinor)], ["Earns at least", pct(m.minYieldPct)], ["Lasts", `${m.validityDays} ${m.validityDays === 1 ? "day" : "days"}`],
+    return [["In all, at most", rupees(m.budgetTotalMinor)], ["One order, at most", rupees(m.maxPerOrderMinor)], ["Earns at least", pct(m.minYieldPct)], ["Earns from", m.areas ? m.areas.map(areaName).join(", ") : "Every area"], ["Lasts", `${m.validityDays} ${m.validityDays === 1 ? "day" : "days"}`],
       ["Deposit held", rupees(m.depositHeldMinor)], ["Orders won", String(m.awards)], ["Earned", rupees(m.yieldEarnedMinor)]];
   }
   const v = a.value!, b = v.budget, r = b?.rules ?? {};
@@ -47,6 +50,15 @@ function track(id: string) {
       <ol class="om-steps">
         <li v-for="e in record.events" :key="e.kind + e.atMs" class="done"><span class="bullet"><Check :size="15" /></span>
           <span><b>{{ EVENT[e.kind][0] }}</b><br /><span class="om-small om-muted">{{ when(e.atMs) }} · {{ EVENT[e.kind][1] }}</span></span></li>
+      </ol>
+    </section>
+
+    <LifeLine v-if="partner" class="mb-16" v-bind="partnerLife(partner, now)" />
+    <section v-if="partner?.history.length" aria-label="History" class="mb-16">
+      <h3 class="om-h3 mb-12">History</h3>
+      <ol class="om-steps">
+        <li v-for="(e, i) in [...partner.history].reverse().slice(0, 20)" :key="i" class="done"><span class="bullet"><Check :size="15" /></span>
+          <span class="u-grow"><b class="om-small">{{ e.text }}</b><br /><span class="om-small om-muted">{{ when(e.atMs) }}</span></span><span v-if="e.yieldMinor" class="u-good u-bold om-num">+{{ rupees(e.yieldMinor) }}</span></li>
       </ol>
     </section>
 

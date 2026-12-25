@@ -96,7 +96,7 @@ public final class Orders {
         o.id = p.closedMandateId();
         o.auctionId = own ? null : d.auctionId;
         o.route = route.kind();
-        o.product = new OrderItem(r.product.name(), r.product.store(), r.product.kind(), r.product.coupon(), r.product.deliveryMinor());
+        o.product = new OrderItem(r.product.name(), r.product.store(), r.product.kind(), r.product.coupon(), r.product.deliveryMinor(), r.product.booking(), r.product.bill());
         o.bank = route.offer().bank();
         o.state = "HELD";
         long list = r.product.due(), pay = route.payAtMostMinor();
@@ -108,7 +108,7 @@ public final class Orders {
         Work w = new Work(r.id, d.allowanceId, o.id, jws, proof == null ? null : proof.eventJws(), proof == null ? null : proof.deviceEat(), p.addressId(), p.cardRef(), r.product.store(),
                 o.split.bMinor(), false, d.productId,
                 standingCardMandate, null, standingCardMandate != null, own ? referrals.attribution(sub, o.id, r.product) : null, null,
-                tracked != null ? tracked : d.productId == null ? asciiPage(r.product.url()) : null, null);
+                tracked != null ? tracked : d.productId == null ? asciiPage(r.product.url()) : null, null, d.account);
         try {
             x.store().insertOrder(sub, o.id, x.json(o), w.write(), o.state, x.now());
         } catch (RuntimeException e) {
@@ -214,8 +214,10 @@ public final class Orders {
                     o.hold = hold(f.path("escrow"), o.hold);
                     o.yieldReleaseAtMs = f.path("yieldReleaseAtMs").asLong();
                     if ("PLACED".equals(o.state)) {
-                        event(o, "DELIVERED", "Delivered. The proof of delivery checked out; the return window is open.");
-                        x.notify(row.customer(), o.product.name() + " was delivered.");
+                        boolean booked = o.product.booking() != null, bill = o.product.bill() != null;
+                        event(o, "DELIVERED", bill ? "The biller confirmed it; the proof checked out. Tell us within 7 days if something is wrong." : booked ? "It took place as booked; the proof checked out. Tell us within 7 days if something was wrong."
+                                : "Delivered. The proof of delivery checked out; the return window is open.");
+                        x.notify(row.customer(), booked || bill ? o.product.name() + ": all done. Tell us within 7 days if something was wrong." : o.product.name() + " was delivered.");
                     }
                     boolean refunded = o.returning != null && returned(row, o);
                     if (!refunded && o.returning == null && now >= o.yieldReleaseAtMs && paidOut(o.auctionId)) {
@@ -552,10 +554,24 @@ public final class Orders {
     private void placed(OrderRow row, Order o, Work w, String store, Store.Card card, String storeOrderId) {
         o.cardApproval = null;
         o.storeOrderId = storeOrderId;
-        event(o, "PLACED", "Bought at " + store + " with your " + (card == null ? "card" : Pricing.bankCard(card.bank()) + " ending " + card.last4())
-                + (storeOrderId == null ? ". The store showed no order number: look for its message to you." : " (order " + storeOrderId + "). It ships to you."));
+        boolean booked = o.product.booking() != null;
+        if (o.product.bill() != null) {
+            event(o, "PLACED", "Paid at " + store + " with your " + (card == null ? "card" : Pricing.bankCard(card.bank()) + " ending " + card.last4())
+                    + (storeOrderId == null ? ". The site showed no payment number: look for its message to you." : " (payment " + storeOrderId + ")."));
+            save(row, o, w, true);
+            x.notify(row.customer(), o.product.name() + " is paid at " + store + ".");
+            return;
+        }
+        event(o, "PLACED", (booked ? "Booked" : "Bought") + " at " + store + " with your " + (card == null ? "card" : Pricing.bankCard(card.bank()) + " ending " + card.last4())
+                + (storeOrderId == null ? ". The store showed no order number: look for its message to you." : (booked ? " (booking " + storeOrderId + "), in your name." : " (order " + storeOrderId + "). It ships to you.")));
         save(row, o, w, true);
-        x.notify(row.customer(), "Your agent bought " + o.product.name() + " at " + store + ". It ships to " + o.deliverTo.city() + ".");
+        x.notify(row.customer(), booked ? o.product.name() + " is booked at " + store + "." : "Your agent bought " + o.product.name() + " at " + store + ". It ships to " + o.deliverTo.city() + ".");
+    }
+
+    /** The amount on the bill as its form takes it, in rupees: the price before any code. */
+    private static String rupeesPlain(OrderItem p, Split s) {
+        long bill = s.listMinor() + (p.coupon() == null ? 0 : p.coupon().offMinor());
+        return java.math.BigDecimal.valueOf(bill, 2).stripTrailingZeros().toPlainString();
     }
 
     /** The browser gives up well before this; what it or the network hasn't said by then never happened. */
@@ -589,6 +605,14 @@ public final class Orders {
         }
         Work paying = w.withCardForm(c.path("credentialRef").asText(), x.now());
         ObjectNode job = Jose.JSON.createObjectNode().put("reference", o.id).put("product", w.productId()).put("bin", card.bin()).put("totalMinor", w.amountMinor());
+        if (o.product.booking() instanceof Model.Booked b) {
+            job.put("date", b.date()).put("people", b.people());
+            if (b.nights() != null) job.put("nights", b.nights());
+        }
+        if (o.product.bill() instanceof Model.Billed b) {
+            job.put("account", people.account(row.customer(), w.runId(), w.account()));
+            if (Boolean.TRUE.equals(b.open())) job.put("amount", rupeesPlain(o.product, o.split));
+        }
         if (o.product.coupon() != null) job.put("coupon", o.product.coupon().code());
         if (w.attribution() != null) job.put("click", w.attribution().get("click_id"));
         job.set("recipe", Jose.JSON.valueToTree(st.cardForm()));
@@ -750,7 +774,8 @@ public final class Orders {
         }
         ObjectNode body = Jose.JSON.createObjectNode().put("merchantId", w.merchant());
         ObjectNode ship = body.putObject("shipTo").put("recipient", to.name());
-        ship.putArray("addressLine").add(to.line());
+        // nothing is shipped for a booking: the partner needs the name and phone, not where the shopper lives
+        ship.putArray("addressLine").add(o.product.bill() != null ? "A bill, nothing is shipped" : o.product.booking() == null ? to.line() : "A booking, nothing is shipped");
         ship.put("city", to.city()).put("postalCode", to.pincode()).put("country", "IN").put("phone", "+91" + to.phone());
         if (w.productId() != null || w.productUrl() != null) {  // and the code its price counts on, or the store asks for more
             ObjectNode item = body.putArray("items").addObject().put("quantity", 1);
@@ -851,9 +876,9 @@ public final class Orders {
         o.boughtBy = e.path("boughtBy").asLong();
         o.cardApproval = null;
         if (w.cardCredentialRef() != null) confirmed(w.cardCredentialRef());
-        event(o, "PLACED", "Partner #" + o.boughtBy + " bought it with their card. It ships to you.");
+        event(o, "PLACED", "Partner #" + o.boughtBy + " " + (o.product.bill() != null ? "paid it with their card." : o.product.booking() != null ? "booked it with their card, in your name." : "bought it with their card. It ships to you."));
         save(row, o, w, true);
-        x.notify(row.customer(), "Your agent bought " + o.product.name() + ". It ships to " + o.deliverTo.city() + ".");
+        x.notify(row.customer(), o.product.bill() != null ? o.product.name() + " is paid." : o.product.booking() != null ? o.product.name() + " is booked." : "Your agent bought " + o.product.name() + ". It ships to " + o.deliverTo.city() + ".");
     }
 
     /** Best effort: the PSP already counts the amount against the budget; this only tells the network it went through. */

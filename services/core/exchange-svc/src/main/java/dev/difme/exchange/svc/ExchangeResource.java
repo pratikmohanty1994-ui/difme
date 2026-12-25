@@ -32,7 +32,8 @@ public class ExchangeResource {
                          Long maxYieldMinor) {}
 
     /** What the buyer's agent knows about the item, for buying partners' custom rules (all optional). */
-    public record Order(String merchant, String category, String brand, String mcc, Integer quantity, String city, String pincode) {}
+    public record Order(String merchant, String category, String brand, String mcc, Integer quantity, String city, String pincode,
+                        String area) {}
 
     /**
      * The buying partner's facts for bid-time eligibility (FR-01 investor_eligibility). Minor units; the rule tables
@@ -254,6 +255,7 @@ public class ExchangeResource {
             if (o.merchant() != null) evidence.put("merchant", o.merchant());
         }
         attrs.forEach(facts::put);                                  // explicit attributes win over the order block
+        facts.put("area", in.order() == null || in.order().area() == null ? "" : in.order().area());   // "" when not said: a rule for some areas only then refuses
         if (bookTif != null) {
             long order = exchange.openBook(packId, maxYield, new Exchange.Terms(in.listMinor(), in.discountBps(), in.feeMinor()), evidence,
                     facts, "IOC".equals(bookTif));

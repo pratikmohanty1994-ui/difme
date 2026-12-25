@@ -69,9 +69,12 @@ public final class Runs {
         this.risk = new Risk(x);
     }
 
-    /** What the shopper asked: words, a catalogue product, or a store link with the price they see. Exactly one.
+    /** What the shopper asked: words, a catalogue product (a booking with its day, people and, for a stay, nights;
+     * a recharge or bill with its number and, for a bill, its amount), or a
+     * store link with the price they see. Exactly one.
      * {@code maxPayMinor}: buy only when they pay at most this; the agent waits for it. */
-    public record AskIn(String text, String productId, String link, String title, Long listMinor, Long maxPayMinor, Long deliveryMinor) {}
+    public record AskIn(String text, String productId, String link, String title, Long listMinor, Long maxPayMinor, Long deliveryMinor,
+                        String date, Integer people, Integer nights, String account, Long amountMinor) {}
 
     /** What the service keeps of a run: the run as shown, and what the agent needs to carry it on. */
     public static final class RunDoc {
@@ -81,6 +84,7 @@ public final class Runs {
         public String category;
         public Integer ratingTenths;                            // what its store's customers give it; null when not known
         public String productId;                                // the catalogue's (and its store's) id; null for a link
+        public String account;                                  // a recharge's or bill's whole number, sealed; the order takes it over
         public Long auctionId;
         public Pending pending;
         public boolean auto;                                   // the agent goes on by itself, inside the budget
@@ -97,6 +101,7 @@ public final class Runs {
         if (maxPay != null) {
             if (maxPay < 100 || maxPay > 100_000_000) throw new Problem(422, "Wait for a price between ₹1 and ₹10,00,000.");
             if (u instanceof Found f && f.productId() == null) throw new Problem(422, "Your agent can wait for a price on catalogue products only; it can't see a link's price change.");
+            if (u instanceof Found f && f.item().bill() != null) throw new Problem(422, "A recharge or bill has one price, so there is nothing to wait for.");
             if (x.store().autoRuns(sub) >= MAX_CARRIED) throw new Problem(409, "Your agent is already on " + MAX_CARRIED + " requests. Stop one first.");
         }
         RunDoc d = new RunDoc();
@@ -118,6 +123,7 @@ public final class Runs {
                 r.ask = in.text() != null ? in.text().strip() : f.item().name();
                 r.product = f.item();
                 if (maxPay != null) r.watch = new Watch(maxPay, x.now() + WAIT_MS, x.now());
+                if (f.item().bill() != null) d.account = people.sealAccount(sub, r.id, in.account().strip());
                 found(d, f);
                 plan(sub, d);
                 if (r.watch != null && "NO_DEAL".equals(r.state)) {
@@ -255,7 +261,8 @@ public final class Runs {
         Watch looked = new Watch(w.maxPayMinor(), w.untilMs(), x.now());
         Understood u;
         try {
-            u = x.catalogue().product(d.productId);
+            Model.Booked b = d.run.product.booking();
+            u = b == null ? x.catalogue().product(d.productId) : x.catalogue().product(d.productId, b.date(), b.people(), b.nights(), null, null);
         } catch (Problem e) {
             d.run.watch = null;
             stop(d.run, "NO_DEAL", e.getMessage());
@@ -300,6 +307,7 @@ public final class Runs {
         if (in == null) throw new Problem(422, "Tell your agent what to buy.");
         int given = (in.text() != null ? 1 : 0) + (in.productId() != null ? 1 : 0) + (in.link() != null ? 1 : 0);
         if (given != 1) throw new Problem(422, "Ask with words, a product or a link: one of them.");
+        if (in.productId() == null && (in.date() != null || in.people() != null || in.nights() != null)) throw new Problem(422, "A day and people go with a booking.");
         if (in.text() != null) {
             if (in.title() != null || in.listMinor() != null || in.deliveryMinor() != null) throw new Problem(422, "A title and price go with a link.");
             String t = in.text().strip();
@@ -309,7 +317,10 @@ public final class Runs {
         }
         if (in.productId() != null) {
             if (in.title() != null || in.listMinor() != null || in.deliveryMinor() != null) throw new Problem(422, "A title and price go with a link.");
-            return x.catalogue().product(in.productId());
+            Understood u = x.catalogue().product(in.productId(), in.date(), in.people(), in.nights(), in.account(), in.amountMinor());
+            if (u instanceof Found f && f.item().booking() != null && Bookings.selfOnly(f.item().booking()))
+                throw new Problem(422, "Train tickets need your own railway account, so you book them yourself. Your agent finds the best price and the card to use.");
+            return u;
         }
         if (in.listMinor() == null) throw new Problem(422, "Enter the price the store shows.");
         return x.catalogue().link(in.link(), in.title(), in.listMinor(), in.deliveryMinor());
@@ -334,7 +345,7 @@ public final class Runs {
         ObjectNode intent = Jose.JSON.createObjectNode()
                 .put("intent_id", Ids.uuid7(x.now()))
                 .put("open_mandate_id", a.mandateId())
-                .put("objective", "Buy " + r.product.name() + " from " + storeName(r.product.store()) + " with the best bank offer")
+                .put("objective", (r.product.bill() != null ? "Pay " : r.product.booking() == null ? "Buy " : "Book ") + r.product.name() + " from " + storeName(r.product.store()) + " with the best bank offer")
                 .put("pack", Context.PACK)
                 .put("collateral_bond_minor", 0)
                 .put("expires_at", Math.min(x.now() / 1000 + INTENT_TTL_S, a.expiresAt() / 1000))
@@ -369,13 +380,17 @@ public final class Runs {
             Pricing.Bounds b = Pricing.bounds(best, list, r.product.delivery());
             step(r, "catalogue", "Found the best bank offer", Pricing.bankCard(best.bank()) + "s: " + Pricing.terms(best) + (best.source() == null ? "." : ", from the bank's own offer page."),
                     b != null, List.of(List.of("Offer", best.bank() + ": " + Pricing.terms(best)), List.of("Discount", Pricing.rupees(Pricing.discount(best, list)))));
-            if (b != null)
+            String alone = noPartner(r.product);
+            if (b != null && alone != null) step(r, "agent", "Buying partners can't take this one", alone, false, null);
+            if (b != null && alone == null)
                 exchange = new Route("exchange", "exchange-" + best.id(), best, b.discountMinor(), b.feeMinor(), b.maxYieldMinor(), b.payAtMostMinor(),
                         b.saveAtLeastMinor(), null);
         }
         Route own = cards == null ? null : ownCard(d, cards, offers, best);
         if (own == null && exchange == null) {
-            stop(r, "NO_DEAL", best == null ? "No bank offer applies to this at " + store + " right now."
+            stop(r, "NO_DEAL", best != null && noPartner(r.product) != null
+                    ? noPartner(r.product) + " None of your cards has an offer here that your agent can use, so " + (r.product.bill() != null ? "pay" : "book") + " it yourself."
+                    : best == null ? "No bank offer applies to this at " + store + " right now."
                     : "The bank offer saves too little to share after OfferMate's fee.");
             return;
         }
@@ -428,6 +443,14 @@ public final class Runs {
         r.state = "CHOOSE";
     }
 
+    /** Why no buying partner can take it, for a booking or bill: also when the store's checkout can't carry the day or number to one. Null when one can. */
+    private String noPartner(Model.Item p) {
+        if (p.booking() == null && p.bill() == null) return null;
+        String why = p.booking() == null ? null : Bookings.noPartner(p.booking(), x.now());
+        return why != null || x.catalogue().store(p.store()).filter(s -> Boolean.TRUE.equals(s.phoneCheckout())).isPresent() ? why
+                : storeName(p.store()) + (p.bill() != null ? " takes no payment for this from a partner." : " takes no bookings from a partner.");
+    }
+
     /** Why the agent may not take this way by itself, for the shopper; null when the budget covers it. */
     private String whyNot(String sub, AllowanceRow a, Allowances.BudgetDoc budget, RunDoc d, Route t) {
         if (budget == null || !budget.ready()) return "your card hasn't approved it";
@@ -448,10 +471,11 @@ public final class Runs {
      */
     private void useCoupon(RunDoc d, List<Offer> offers, List<Store.Card> cards) {
         Model.Item p = d.run.product, best = p;
-        long least = atMost(p, offers, cards);
+        boolean alone = noPartner(p) != null;
+        long least = atMost(p, offers, cards, alone);
         for (Model.Coupon k : x.catalogue().coupons(p, d.category)) {
             Model.Item with = p.with(new Model.CouponUse(k.code(), Pricing.couponOff(k, p.listMinor(), d.category)));
-            long pay = atMost(with, offers, cards);
+            long pay = atMost(with, offers, cards, alone);
             if (pay < least) {
                 least = pay;
                 best = with;
@@ -472,7 +496,7 @@ public final class Runs {
     }
 
     /** The most the shopper would pay the cheapest way, or no limit when there is no way. */
-    private static long atMost(Model.Item p, List<Offer> offers, List<Store.Card> cards) {
+    private static long atMost(Model.Item p, List<Offer> offers, List<Store.Card> cards, boolean alone) {
         long least = Long.MAX_VALUE;
         for (Store.Card c : cards)
             for (Offer o : offers) {
@@ -480,7 +504,7 @@ public final class Runs {
                 if (dm > 0) least = Math.min(least, p.due() - dm);
             }
         Offer best = Pricing.best(offers, p.listMinor());
-        Pricing.Bounds b = best == null ? null : Pricing.bounds(best, p.listMinor(), p.delivery());
+        Pricing.Bounds b = best == null || alone ? null : Pricing.bounds(best, p.listMinor(), p.delivery());
         return b == null ? least : Math.min(least, b.payAtMostMinor());
     }
 
@@ -490,7 +514,14 @@ public final class Runs {
      */
     private List<Store.Card> ownCards(String sub, RunDoc d, AllowanceRow a) {
         Optional<Model.Store> st = x.catalogue().store(d.run.product.store());
-        return st.isEmpty() || !st.get().ownCard() || d.productId == null || !allows(a, Context.OWN_CARD) ? null : people.enrolledCards(sub);
+        return st.isEmpty() || !carries(st.get(), d.run.product) || d.productId == null || !allows(a, Context.OWN_CARD) ? null : people.enrolledCards(sub);
+    }
+
+    /** Whether the agent can pay there itself: a booking needs a cart that takes its day, a bill one that takes its number (and amount). */
+    private static boolean carries(Model.Store s, Model.Item p) {
+        if (p.booking() != null) return s.ownCardBooks();
+        if (p.bill() == null) return s.ownCard();
+        return s.cardForm() != null && s.cardForm().cart().contains("{account}") && (!Boolean.TRUE.equals(p.bill().open()) || s.cardForm().cart().contains("{amount}"));
     }
 
     /** The shopper's card whose bank's offer here saves the most; null when none has one (with a hint which card would). */
@@ -569,7 +600,7 @@ public final class Runs {
                 .put("maxPriceMinor", b.payAtMostMinor())
                 .put("maxYieldMinor", b.maxYieldMinor());
         in.set("fraudFeatures", risk.features(sub, a, b.payAtMostMinor()));
-        in.putObject("order").put("merchant", r.product.store()).put("category", d.category).put("quantity", 1);
+        in.putObject("order").put("merchant", r.product.store()).put("category", d.category).put("area", Areas.of(r.product)).put("quantity", 1);
         r.chosen = routeId;
         try {
             JsonNode opened = x.exchange().openIntent(Context.PACK, in);

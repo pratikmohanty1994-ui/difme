@@ -99,4 +99,15 @@ class CustomRulesTest {
             assertTrue(compileError.getMessage().startsWith("The rules don't compile"), compileError.getMessage());
         }
     }
+
+    /** What offermate-svc puts in front of a partner's own rules when they earn in some areas only (ADR-047). */
+    @Test
+    void aPartnerWhoEarnsInSomeAreasIsLeftOutOfTheOthersAndOfTheUnsaid() {
+        Table t = new Table(List.of(new Field("earnIn", "Area", "string", "area")),
+                List.of(new Rule(Map.of("earnIn", "not(\"shopping\", \"travel\")"), Action.REJECT, "Outside the areas you chose")), Action.APPROVE);
+        CustomRules r = CustomRules.compile(t, "areas");
+        org.junit.jupiter.api.Assertions.assertTrue(r.compiled(), "no interpreter on the bid path");
+        for (var e : Map.of("shopping", Action.APPROVE, "travel", Action.APPROVE, "ride", Action.REJECT, "", Action.REJECT).entrySet())
+            org.junit.jupiter.api.Assertions.assertEquals(e.getValue(), r.evaluate(Map.of("area", e.getKey())).action(), e.getKey());
+    }
 }

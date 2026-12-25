@@ -70,7 +70,7 @@ describe("the sample service", () => {
   it("understands what it can buy, and says what isn't served yet", async () => {
     const api = sampleApi({ signedIn: { name: "Priya" } });
     await allow(api);
-    expect(await api.ask({ text: "Book a flight to Goa" })).toMatchObject({ state: "UNSUPPORTED" });
+    expect(await api.ask({ text: "I need a personal loan" })).toMatchObject({ state: "UNSUPPORTED" });
     expect((await api.ask({ text: "noise cancelling headphones" })).product?.name).toBe("Noise-cancelling headphones");
     expect(await api.ask({ text: "xyzzy plugh" })).toMatchObject({ state: "NO_DEAL" });
     const linked = await api.ask({ link: "https://www.amazon.in/Some-Laptop-14/dp/B0X", title: "", listMinor: 60_000_00 });

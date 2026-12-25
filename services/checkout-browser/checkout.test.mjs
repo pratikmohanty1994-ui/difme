@@ -143,6 +143,7 @@ test('amounts', () => {
   assert.equal(rupees('Rs. 25.00'), 2_500);
   for (const t of ['', '4,499.10', '$25.00', '₹10 ₹20', '₹1.234.567']) assert.equal(rupees(t), null, t);
   assert.deepEqual(['411001', '560001', '403001', '396210', '248001', '737101'].map(stateOf), ['Maharashtra', 'Karnataka', null, null, null, null]);
+  assert.equal(cartUrl({ cart: 'https://a/{product}?d={date}&n={people}&no={account}&rs={amount}' }, { product: 'p', date: '2026-12-26', people: 2, account: 'A&B', amount: '64000.5' }), 'https://a/p?d=2026-12-26&n=2&no=A%26B&rs=64000.5');
   assert.equal(cartUrl({ cart: 'https://a/{product}?c={coupon}' }, { product: 'a/b?c' }), 'https://a/a%2Fb%3Fc?c=');
 });
 

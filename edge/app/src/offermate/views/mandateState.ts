@@ -1,6 +1,7 @@
 // Where a mandate is in its life, in the person's words, with what they can do next.
 import { day } from "../budgetRules";
-import type { Allowance, AllowanceEvent, Mandate } from "../model";
+import { DAY_MS } from "../dates";
+import type { Allowance, AllowanceEvent, AllowanceRecord, Mandate } from "../model";
 
 /** From here a mandate is shown as ending soon; offermate-svc sends its reminder three days before the end. */
 export const SOON_DAYS = 7;
@@ -33,3 +34,23 @@ export const EVENT: Record<AllowanceEvent["kind"], [string, string]> = {
   REVOKED: ["Ended by you", "Your agents and your card were told at once"],
   EXPIRED: ["Expired", "It reached its last day"],
 };
+
+/** Where it stands on the line Signed, Card approved, In use, Ends. */
+export interface Life { at: 0 | 1 | 2 | 3; paused?: boolean; dates: (string | undefined)[] }
+export function ownLife(r: AllowanceRecord, now = Date.now()): Life {
+  const a = r.allowance, on = (k: AllowanceEvent["kind"]) => r.events.find((e) => e.kind === k)?.atMs;
+  const over = a.status === "REVOKED" || a.status === "EXPIRED" || a.expiresAtMs <= now;
+  const card = on("CARD_APPROVED"), first = r.purchases.length ? Math.min(...r.purchases.map((p) => p.atMs)) : undefined;
+  const waits = a.budget && a.budget.cardStatus !== "ACTIVE";
+  return {
+    at: over ? 3 : waits ? 1 : 2, paused: !over && a.status === "PAUSED",
+    dates: [day(r.signedAtMs), card ? day(card) : a.budget ? "Waiting" : "Each time", first ? `Since ${day(first)}` : "", day(over ? on("REVOKED") ?? a.expiresAtMs : a.expiresAtMs)],
+  };
+}
+export function partnerLife(m: Mandate, now = Date.now()): Life {
+  const over = m.status === "REVOKED", first = m.history[0]?.atMs, end = (first ?? now - m.ageDays * DAY_MS) + m.validityDays * DAY_MS, won = m.history.find((h) => h.yieldMinor !== undefined)?.atMs;
+  return {
+    at: over ? 3 : m.status === "AWAITING_CARD" ? 1 : 2, paused: !over && m.status === "PAUSED",
+    dates: [first ? day(first) : "", m.status === "AWAITING_CARD" ? "Waiting" : `•• ${m.card.last4}`, won ? `Earning since ${day(won)}` : "", day(over ? Math.min(m.history.at(-1)?.atMs ?? end, end) : end)],
+  };
+}

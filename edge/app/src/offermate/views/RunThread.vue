@@ -5,7 +5,9 @@ import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { AlertTriangle, BellRing, CheckCircle2, ChevronDown, Clock, CreditCard, Lock, Plus, ShieldCheck, Sparkles, Users } from "@lucide/vue";
 import { AGENTS, agentOf, progressOf } from "../agents";
 import { bestWay, landed } from "../best";
-import { ago, useApp } from "../context";
+import { elsewhere, listing } from "../bookings";
+import { visit } from "../buying";
+import { ago, useAction, useApp } from "../context";
 import { day } from "../dates";
 import type { CardRef, Route, Run } from "../model";
 import { bankCard, due, rupees, savesOn } from "../money";
@@ -19,6 +21,12 @@ const emit = defineEmits<{
   "add-card": [bank: string]; compare: [sort: "price" | "rating"]; watch: [bestMinor: number];
 }>();
 const app = useApp();
+const { run: go } = useAction();
+/** The shopper books it at the site themselves. */
+function bookThere() {
+  const me = app.catalog.value && listing(app.catalog.value, props.run.product!);
+  if (me) void go(() => visit(app, { product: me }));
+}
 
 const now = ref(Date.now());
 let tick: ReturnType<typeof setInterval> | undefined;
@@ -48,9 +56,9 @@ const pickedName = computed(() => {
 /** The same product at the other stores, everything counted: why the agents went with this one. */
 const why = computed(() => {
   const c = app.catalog.value, p = props.run.product, banks = props.cards.map((x) => x.bank);
-  const me = c?.products.find((x) => x.store === p?.store && (p?.url ? x.url === p.url : x.name === p?.name));
+  const me = c && p && listing(c, p);
   if (!c || !me) return "";
-  const rest = me.model ? c.products.filter((x) => x.model === me.model && x.id !== me.id).map((x) => bestWay(x, c, banks)).sort((x, y) => landed(x) - landed(y)) : [];
+  const rest = me.model ? elsewhere(c, me, p!.booking).map((x) => bestWay(x, c, banks)).sort((x, y) => landed(x) - landed(y)) : [];
   const rated = me.rating ? `Rated ${me.rating} by ${me.ratings!.toLocaleString("en-IN")} people. ` : "";
   const mine = landed(bestWay(me, c, banks));
   return rated + (rest[0] && landed(rest[0]) >= mine ? `Cheapest of ${rest.length + 1} stores: ${storeName(rest[0].product.store)} comes to ${rupees(landed(rest[0]))}.` : "");
@@ -59,7 +67,7 @@ const why = computed(() => {
 /** Before the agents may buy: the best price anyway, so the shopper sees what a budget would get them. */
 const quoteMinor = computed(() => {
   const c = app.catalog.value, p = props.run.product;
-  return c && p && !props.run.routes.length ? landed(bestWay({ ...p, listMinor: p.listMinor + (p.coupon?.offMinor ?? 0), id: "", category: c.products.find((x) => x.store === p.store && x.name === p.name)?.category ?? "Other" }, c, props.cards.map((x) => x.bank))) : null;
+  return c && p && !props.run.routes.length ? landed(bestWay({ ...p, listMinor: p.listMinor + (p.coupon?.offMinor ?? 0), id: "", category: listing(c, p)?.category ?? "Other" }, c, props.cards.map((x) => x.bank))) : null;
 });
 
 const said = computed(() => {
@@ -70,7 +78,7 @@ const said = computed(() => {
     case "AUCTION": return `Buying partners with the right card are making offers for ${name}.`;
     case "APPROVE": return `The best deal for ${name} is ready. It needs your yes.`;
     case "WAITING": return `I'm watching ${name} for you.`;
-    case "DONE": return `Done. We're buying ${name}. You can follow the order.`;
+    case "DONE": return `Done. We're ${p?.booking ? "booking" : p?.bill ? "paying" : "buying"} ${name}. You can follow the order.`;
     case "NEEDS_ALLOWANCE": return p ? quoteMinor.value! < due(p) ? `Found ${name} on ${storeName(p.store)}. Your agents can get it for ${rupees(quoteMinor.value!)} at most.` : `Found ${name} on ${storeName(p.store)} at ${rupees(p.listMinor)}.` : "Almost there.";
     default: return r.note ?? "I couldn't do that one.";
   }
@@ -100,7 +108,7 @@ const said = computed(() => {
 
       <template v-if="run.state === 'CHOOSE'">
         <div v-if="seconds !== null" class="om-count" role="status">
-          <span><b>Buying with {{ pickedName }} in {{ seconds }}s</b><br /><span class="om-small">Inside your budget. Pick another way to change it.</span></span>
+          <span><b>{{ run.product.booking ? "Booking" : run.product.bill ? "Paying" : "Buying" }} with {{ pickedName }} in {{ seconds }}s</b><br /><span class="om-small">Inside your budget. Pick another way to change it.</span></span>
           <button type="button" class="om-btn small alt" :disabled="busy" @click="emit('stop')">Stop</button>
         </div>
         <div class="om-ways">
@@ -108,11 +116,11 @@ const said = computed(() => {
             <span class="ic"><CreditCard :size="17" /></span><b>Use my card</b>
             <span class="t">{{ rt.card?.bank }} •• {{ rt.card?.last4 }}. Saves {{ rupees(rt.discountMinor) }}.</span>
             <b class="p">{{ rupees(rt.payAtMostMinor) }}</b>
-            <button type="button" class="om-btn small" :disabled="busy" @click="emit('choose', rt.id)">Buy with it</button>
+            <button type="button" class="om-btn small" :disabled="busy" @click="emit('choose', rt.id)">{{ run.product.booking ? "Book" : run.product.bill ? "Pay" : "Buy" }} with it</button>
           </div>
           <div v-if="partner" class="om-way" :class="{ best: partner.id === run.recommended }">
             <span class="ic"><Users :size="17" /></span><b>Buying partner's card</b>
-            <span class="t">Someone with the {{ bankCard(partner.offer.bank) }} buys it for you. You pay at most:</span>
+            <span class="t">Someone with the {{ bankCard(partner.offer.bank) }} {{ run.product.booking ? "books it in your name" : run.product.bill ? "pays it for you" : "buys it for you" }}. You pay at most:</span>
             <b class="p">{{ rupees(partner.payAtMostMinor) }}</b>
             <button type="button" class="om-btn small" :disabled="busy" @click="emit('choose', partner.id)">Get offers</button>
           </div>
@@ -122,13 +130,13 @@ const said = computed(() => {
             <b class="p">{{ rupees(toAdd.payMinor) }}</b>
             <button type="button" class="om-btn small alt" :disabled="busy" @click="emit('add-card', toAdd.bank)">Add card</button>
           </div>
-          <div class="om-way">
+          <div v-if="!run.product.bill" class="om-way">
             <span class="ic"><BellRing :size="17" /></span><b>Watch the price</b>
             <span class="t">Name your price. We buy it or tell you when it gets there.</span>
             <button type="button" class="om-btn small alt end" :disabled="busy || !!run.product.url" @click="emit('watch', bestMinor)">Set my price</button>
           </div>
         </div>
-        <div class="om-row gap-8 mt-14 u-wrap">
+        <div v-if="!run.product.booking && !run.product.bill" class="om-row gap-8 mt-14 u-wrap">
           <button type="button" class="om-chip" @click="emit('compare', 'price')">Compare stores</button>
           <button type="button" class="om-chip" @click="emit('compare', 'rating')">Better rated</button>
         </div>
@@ -166,7 +174,7 @@ const said = computed(() => {
         <div class="om-kv"><span>OfferMate fee</span><span>+{{ rupees(award.split.feeMinor) }}</span></div>
         <div class="om-kv total"><span>You pay</span><span>{{ rupees(award.split.bMinor) }}</span></div>
         <div class="om-kv"><span>You save</span><span class="good">{{ rupees(savesOn(award.split, run.product!)) }}</span></div>
-        <p class="om-hint mt-8 mb-0">If this partner's card is declined, the next one buys it and you pay the same. The shop's bill will be in the partner's name.</p>
+        <p class="om-hint mt-8 mb-0">If this partner's card is declined, the next one buys it and you pay the same. {{ run.product!.booking ? "The booking is in your name, and can't be changed later." : run.product!.bill ? "Only the partner who pays sees the number it is for." : "The shop's bill will be in the partner's name." }}</p>
       </template>
       <template v-else-if="chosen.kind === 'own-card'">
         <h3 class="om-h3 mb-6">Ready to buy</h3>
@@ -191,6 +199,9 @@ const said = computed(() => {
     </section>
 
     <section v-else-if="run.state === 'UNSUPPORTED'"><span class="om-pill brand">Coming soon</span></section>
+    <div v-else-if="run.state === 'NO_DEAL' && (run.product?.booking || run.product?.bill)" class="om-grid2">
+      <button class="om-btn small" type="button" @click="bookThere">{{ run.product.booking ? 'Book' : 'Pay' }} it myself</button><button class="om-btn small alt" type="button" :disabled="busy" @click="emit('retry')">Try again</button>
+    </div>
     <button v-else-if="run.state === 'NO_DEAL' && run.product" class="om-btn alt" type="button" :disabled="busy" @click="emit('retry')"><AlertTriangle :size="16" />Try again</button>
 
     <details v-if="run.steps.length" class="om-details">

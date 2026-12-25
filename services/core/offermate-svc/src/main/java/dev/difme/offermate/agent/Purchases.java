@@ -70,7 +70,7 @@ public final class Purchases {
 
     private List<PartnerPurchase> answer(String sub, Store.PurchaseRow t, String code, String ref, String event) {
         if (!x.store().answerPurchase(t.id(), code, ref, x.now())) throw over();
-        x.store().partnerEvent(sub, Ids.uuid7(x.now()), event, null, x.now());
+        x.store().partnerEvent(sub, x.store().partnerMandates(sub).stream().findFirst().map(Store.PartnerMandateRow::id).orElse(null), Ids.uuid7(x.now()), event, null, x.now());
         orders.kick(t.orderId());
         return open(sub);
     }
@@ -102,6 +102,7 @@ public final class Purchases {
         Address a = "STARTED".equals(t.state()) ? address(t) : null;
         return new PartnerPurchase(t.id(), t.state(), o.product.name(), st == null ? o.product.store() : st.name(), url, t.amountMinor(),
                 o.product.coupon() == null ? null : o.product.coupon().code(), card, t.expiresAt(),
-                a == null ? null : new ShipTo(a.name(), a.line(), a.city(), a.pincode(), a.phone()));
+                a == null || o.product.bill() != null ? null : o.product.booking() == null ? new ShipTo(a.name(), a.line(), a.city(), a.pincode(), a.phone()) : new ShipTo(a.name(), "", "", "", a.phone()),
+                w.account() != null && "STARTED".equals(t.state()) ? people.account(row.customer(), w.runId(), w.account()) : null);
     }
 }

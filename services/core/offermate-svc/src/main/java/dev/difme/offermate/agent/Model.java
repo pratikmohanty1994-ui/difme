@@ -27,12 +27,18 @@ public final class Model {
         boolean ownCard() {
             return ucp != null || cardForm != null;
         }
+
+        /** Whether it can also book there: the day has to reach the store, which only a cart page with {date} can take. */
+        boolean ownCardBooks() {
+            return cardForm != null && cardForm.cart().contains("{date}");
+        }
     }
 
     /**
      * How the agent's browser buys at a store, written and tested by the operator. {@code cart}: the checkout page of a
      * product, with {product} and, where the store takes them, {coupon}, {bin} (the card's first six digits, for the
-     * bank's offer) and {click} (the affiliate click id, when the agreement covers the agent's orders). {@code hosts}: further hosts the page needs, such as its payment frame's; the browser reaches no
+     * bank's offer), {click} (the affiliate click id, when the agreement covers the agent's orders) and, for bookings, {date},
+     * {people} and {nights}: without {date} the agent can't book there with the shopper's card. {@code hosts}: further hosts the page needs, such as its payment frame's; the browser reaches no
      * other. CSS selectors: {@code total} (the amount to pay), {@code pay} (the button), {@code done} (the order number),
      * {@code failed} and {@code bank} (the bank wants its cardholder); {@code guest}, the choice to go on without an
      * account, when the store asks first; {@code codeField} and {@code codeApply}, where the discount code is typed when
@@ -82,7 +88,31 @@ public final class Model {
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Product(String id, String name, String category, String store, long listMinor, String kind, String model, Double rating, Integer ratings,
-                          String url, Long deliveryMinor) {}
+                          String url, Long deliveryMinor, Booking booking, Payable bill) {}
+
+    /**
+     * What makes a product a booking (ADR-047): a departure, room, show, table or ride its store sells every day.
+     * {@code from} and {@code to} for what travels, {@code place} (the city) for the rest; {@code time} is HH:mm there.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Booking(String sort, String from, String to, String place, String time, Integer minutes, String detail, String refund) {}
+
+    /** A booking with the shopper's day and people; {@code productId} is the catalogue's. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Booked(String sort, String from, String to, String place, String time, Integer minutes, String detail, String refund,
+                         String date, int people, Integer nights, String productId) {}
+
+    /**
+     * What makes a product a recharge or bill (ADR-047): {@code sort} mobile, dth, broadband, electricity, gas or water;
+     * {@code account} what its number is called, {@code min} to {@code max} characters long (only digits when {@code digits}).
+     * {@code open}: the amount is the one on the shopper's bill, not {@code listMinor}.
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Payable(String sort, String account, int min, int max, Boolean digits, Boolean open, String detail) {}
+
+    /** A {@link Payable} for one number, of which only the last four characters are here; the whole number is kept sealed. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Billed(String sort, String account, int min, int max, Boolean digits, Boolean open, String detail, String ending, String productId) {}
 
     /**
      * A code a store takes off the price: pct of it, at most capMinor (no pct: capMinor off flat), from minOrderMinor on,
@@ -108,7 +138,7 @@ public final class Model {
 
     /** What is bought. {@code listMinor}: the store's price, with {@code coupon} already off; delivery comes on top. */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record Item(String name, String store, String kind, long listMinor, String url, CouponUse coupon, Long deliveryMinor) {
+    public record Item(String name, String store, String kind, long listMinor, String url, CouponUse coupon, Long deliveryMinor, Booked booking, Billed bill) {
         long delivery() {
             return deliveryMinor == null ? 0 : deliveryMinor;
         }
@@ -119,7 +149,7 @@ public final class Model {
         }
 
         Item with(CouponUse c) {
-            return new Item(name, store, kind, listMinor - c.offMinor(), url, c, deliveryMinor);
+            return new Item(name, store, kind, listMinor - c.offMinor(), url, c, deliveryMinor, booking, bill);
         }
     }
 
@@ -212,7 +242,7 @@ public final class Model {
     public record OrderEvent(String state, long atMs, String note) {}
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record OrderItem(String name, String store, String kind, CouponUse coupon, Long deliveryMinor) {}
+    public record OrderItem(String name, String store, String kind, CouponUse coupon, Long deliveryMinor, Booked booking, Billed bill) {}
 
     public record DeliverTo(String name, String city, String pincode) {}
 
@@ -276,16 +306,17 @@ public final class Model {
 
     /** noticeVersion: the notice the partner accepted. customRules: the exchange's custom rules table (fields, rules, defaultAction), checked there. */
     public record MandateIn(String cardRef, long limitMinor, long maxPerOrderMinor, double minYieldPct, int validityDays, String noticeVersion,
-                            com.fasterxml.jackson.databind.JsonNode customRules) {}
+                            com.fasterxml.jackson.databind.JsonNode customRules, List<String> areas) {}
 
     /**
+     * {@code areas}: the only areas of spending it earns in; null when it is every one.
      * A partner's mandate. AWAITING_CARD: registered at the exchange but paused until the partner approves the standing
      * card mandate with the card's passkey on the agent PSP's page (cardApproval); then ACTIVE, PAUSED or REVOKED.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record PartnerMandate(long mandateId, CardRef card, String status, long budgetTotalMinor, long budgetLeftMinor, long maxPerOrderMinor,
                                  double minYieldPct, long depositMinor, long depositHeldMinor, int awards, long yieldEarnedMinor, int ageDays, int validityDays,
-                                 java.util.Map<String, Long> yieldByDay, CardApproval cardApproval) {}
+                                 java.util.Map<String, Long> yieldByDay, CardApproval cardApproval, List<Activity> history, List<String> areas) {}
 
     public record Kyc(boolean verified, List<String> claims) {}
 
@@ -302,8 +333,9 @@ public final class Model {
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record PartnerPurchase(String id, String state, String name, String store, String url, long amountMinor, String couponCode, CardRef card,
-                                  long expiresAtMs, ShipTo address) {}
+                                  long expiresAtMs, ShipTo address, String account) {}
 
+    /** For a booking line, city and pincode are empty: nothing is shipped, so the partner gets the name and phone only. A bill has no address but an {@code account}. */
     public record ShipTo(String name, String line, String city, String pincode, String phone) {}
 
     public record PlacedIn(String storeOrderId) {}

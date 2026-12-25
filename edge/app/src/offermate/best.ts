@@ -1,9 +1,10 @@
 // The best way to buy, worked out on the phone: every listing of a product at every store, every coupon and bank offer
 // that may be combined there, and what the shopper asked for besides price (rating, how many people rated it, a price
 // limit). It tries each combination the store allows and keeps the cheapest; nothing leaves the phone.
-import type { Catalog, Coupon, Offer, Product } from "./model";
+import type { Booked, Catalog, Coupon, Offer, Product } from "./model";
 import { discount, exchangeBounds, rupees } from "./money";
 import { SELECTED } from "./offers";
+import { noPartner, selfOnly } from "./bookings";
 
 export interface Criteria {
   text?: string;
@@ -87,7 +88,8 @@ export function whyNotCoupon(c: Coupon, listMinor: number, category: string): st
   return c.withBankOffer ? "saves less" : "not with a bank offer";
 }
 
-export function bestWay(p: Product, catalog: Catalog, banks: string[]): Best {
+export function bestWay(p: Product, catalog: Catalog, banks: string[], now = Date.now()): Best {
+  const b = p.booking as Partial<Booked> | undefined, alone = !!b && (selfOnly(p.booking!) || (!!b.date && !!noPartner(b as Booked, now)));
   const offers = offersFor(p, catalog.offers, catalog.emi);
   let best: Best = { product: p, payMinor: p.listMinor, saveMinor: 0, couponMinor: 0, how: "none" };
   const consider = (b: Omit<Best, "product" | "saveMinor">) => {
@@ -101,7 +103,7 @@ export function bestWay(p: Product, catalog: Catalog, banks: string[]): Best {
     if (coupon && !coupon.withBankOffer) continue;
     for (const offer of offers) {
       const own = banks.includes(offer.bank);
-      if (!own && offer.emi) continue;                       // a partner won't take instalments for someone else
+      if (!own && (offer.emi || alone)) continue;            // a partner won't take instalments for someone else
       const pay = own ? price - discount(offer, price) : exchangeBounds(offer, price)?.payAtMostMinor;
       if (pay !== undefined && pay < price) consider({ payMinor: pay, coupon, couponMinor, offer, how: own ? "own" : "partner" });
     }
@@ -118,9 +120,10 @@ export function matches(p: Product, text: string): number {
 export function compare(catalog: Catalog, banks: string[], c: Criteria = {}): Compared[] {
   const groups = new Map<string, Best[]>();
   const text = c.text?.trim() ?? "";
-  const most = text ? Math.max(0, ...catalog.products.map((p) => matches(p, text))) : 0;
+  const most = text ? Math.max(0, ...catalog.products.map((p) => (p.booking || p.bill ? 0 : matches(p, text)))) : 0;
   if (text && !most) return [];
   for (const p of catalog.products) {
+    if (p.booking || p.bill) continue;                                 // its price needs a day: the concierge compares those
     if (text && matches(p, text) < most) continue;
     if (c.minRating && trusted(p) < c.minRating) continue;
     if (c.minRatings && (p.ratings ?? 0) < c.minRatings) continue;

@@ -1056,7 +1056,7 @@ components:
           description: "Operator's catalogue only, never with ucp: how the agent's browser buys on the store's own card form (ADR-042, decision 16). total, pay, done, failed and bank are CSS selectors"
           required: [cart, total, pay, done, failed]
           properties:
-            cart: { type: string, maxLength: 500, description: "The checkout page of a product, with {product} and, where the store takes them, {coupon}, {bin} (the card's first six digits) and {click} (the affiliate click id)" }
+            cart: { type: string, maxLength: 500, description: "The checkout page of a product, with {product} and, where the store takes them, {coupon}, {bin} (the card's first six digits) {click} (the affiliate click id), {date}, {people} and {nights}, {account} (a bill's number) and {amount} (its rupees); bookings need {date}" }
             hosts: { type: array, maxItems: 10, items: { type: string }, description: Further hosts the page needs; the browser reaches no other }
             total: { type: string, maxLength: 200, description: The amount to pay; it must equal what was approved }
             pay: { type: string, maxLength: 200, description: "The button, pressed at most once" }
@@ -1111,6 +1111,8 @@ components:
         ratings: { type: integer, format: int32, minimum: 1, description: How many people rated it }
         url: { type: string, format: uri, maxLength: 2000, description: "Its https page at the store" }
         deliveryMinor: { type: integer, format: int64, minimum: 0, maximum: 100000000, description: "What the store charges to deliver it, on top; 0 is free, absent when not stated" }
+        booking: { $ref: "#/components/schemas/Booking" }
+        bill: { $ref: "#/components/schemas/Payable" }
     Coupon:
       type: object
       required: [id, store, code, capMinor, minOrderMinor, withBankOffer]
@@ -1123,7 +1125,64 @@ components:
         minOrderMinor: { $ref: "#/components/schemas/Minor" }
         category: { type: string, description: Only for products of this category }
         withBankOffer: { type: boolean, description: "Whether the store takes it together with a card offer; the agent uses only such coupons" }
-    ProductKind: { enum: [phone, laptop, washer, headphones, tv, shoe, watch, tablet, kurta, home, other] }
+    ProductKind: { enum: [phone, laptop, washer, headphones, tv, shoe, watch, tablet, kurta, home, other, grocery, plane, train, bus, bed, film, dining, cab, medicine, bill] }
+    Booking:
+      type: object
+      description: "What makes a product a booking (ADR-047): a departure, room, show, table or ride sold every day. listMinor is then for one person, for a room (two people) for a night, or for the whole ride"
+      required: [sort]
+      properties:
+        sort: { enum: [flight, train, bus, stay, movie, dining, ride], description: "train: compared only, the shopper books with their own railway account" }
+        from: { type: string }
+        to: { type: string }
+        place: { type: string, description: "The city, for what doesn't travel" }
+        time: { type: string, pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$", description: Local time there }
+        minutes: { type: integer, format: int32, minimum: 1, maximum: 7200, description: How long it takes }
+        detail: { type: string, maxLength: 120 }
+        refund: { type: string, maxLength: 120, description: What the store says about cancelling }
+    Booked:
+      type: object
+      description: A booking for the shopper's day and people
+      required: [sort, date, people, productId]
+      properties:
+        sort: { enum: [flight, train, bus, stay, movie, dining, ride], description: "train: compared only, the shopper books with their own railway account" }
+        from: { type: string }
+        to: { type: string }
+        place: { type: string, description: "The city, for what doesn't travel" }
+        time: { type: string, pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$", description: Local time there }
+        minutes: { type: integer, format: int32, minimum: 1, maximum: 7200, description: How long it takes }
+        detail: { type: string, maxLength: 120 }
+        refund: { type: string, maxLength: 120, description: What the store says about cancelling }
+        date: { type: string, format: date, description: The day it starts }
+        people: { type: integer, format: int32, minimum: 1, maximum: 9 }
+        nights: { type: integer, format: int32, minimum: 1, maximum: 30, description: Stays only }
+        productId: { type: string, description: "The catalogue's product" }
+    Payable:
+      type: object
+      description: "What makes a product a recharge or bill (ADR-047): the shopper adds the number it is for"
+      required: [sort, account, min, max]
+      properties:
+        sort: { enum: [mobile, dth, broadband, electricity, gas, water] }
+        account: { type: string, description: "What its number is called, e.g. consumer number" }
+        min: { type: integer, format: int32, minimum: 4, maximum: 30, description: The number's shortest length }
+        max: { type: integer, format: int32, minimum: 4, maximum: 30 }
+        digits: { type: boolean, description: The number has only digits }
+        open: { type: boolean, description: "The amount is the one on the shopper's bill, not listMinor" }
+        detail: { type: string, maxLength: 120 }
+    Billed:
+      type: object
+      description: "A recharge or bill for one number, of which only the last four characters are shown"
+      required: [sort, account, min, max, ending, productId]
+      properties:
+        sort: { enum: [mobile, dth, broadband, electricity, gas, water] }
+        account: { type: string, description: "What its number is called, e.g. consumer number" }
+        min: { type: integer, format: int32, minimum: 4, maximum: 30, description: The number's shortest length }
+        max: { type: integer, format: int32, minimum: 4, maximum: 30 }
+        digits: { type: boolean, description: The number has only digits }
+        open: { type: boolean, description: "The amount is the one on the shopper's bill, not listMinor" }
+        detail: { type: string, maxLength: 120 }
+        ending: { type: string, minLength: 4, maxLength: 4 }
+        productId: { type: string, description: "The catalogue's product" }
+    Area: { enum: [shopping, quick, travel, stay, outing, ride, recharge, bill], description: "An area of spending (ADR-047): quick is groceries and medicines, travel flights and buses, outing movies and dining" }
     CouponUse:
       type: object
       description: The code a purchase uses and what it takes off the store's price
@@ -1264,7 +1323,7 @@ components:
     AskIn:
       type: object
       additionalProperties: false
-      description: "Exactly one of: text; productId; link with title, listMinor (the price the store shows) and, when it charges for delivery, deliveryMinor."
+      description: "Exactly one of: text; productId (with date and people when it is a booking, and nights for a stay; with account when it is a recharge or bill, and amountMinor when the amount is the bill's); link with title, listMinor (the price the store shows) and, when it charges for delivery, deliveryMinor."
       properties:
         text: { type: string, minLength: 1, maxLength: 300 }
         productId: { type: string, maxLength: 64 }
@@ -1273,6 +1332,11 @@ components:
         listMinor: { type: integer, format: int64, minimum: 100, maximum: 100000000 }
         deliveryMinor: { type: integer, format: int64, minimum: 0, maximum: 100000000 }
         maxPayMinor: { type: integer, format: int64, minimum: 100, maximum: 100000000, description: "Buy only when the shopper pays at most this, all in. Catalogue products only: a link's price can't be watched" }
+        date: { type: string, format: date, description: "Bookings only: the day it starts, up to 330 days ahead" }
+        people: { type: integer, format: int32, minimum: 1, maximum: 9, description: Bookings only }
+        nights: { type: integer, format: int32, minimum: 1, maximum: 30, description: Stays only }
+        account: { type: string, minLength: 4, maxLength: 30, pattern: "^[A-Za-z0-9-]+$", description: "Kept sealed; a 12-digit number is refused (422), so that no Aadhaar number is taken" }
+        amountMinor: { type: integer, format: int64, minimum: 1000, maximum: 10000000 }
     Step:
       type: object
       required: [id, service, title, detail, ok, atMs]
@@ -1350,6 +1414,8 @@ components:
             url: { type: string }
             coupon: { $ref: "#/components/schemas/CouponUse" }
             deliveryMinor: { $ref: "#/components/schemas/Minor" }
+            booking: { $ref: "#/components/schemas/Booked" }
+            bill: { $ref: "#/components/schemas/Billed" }
         state: { enum: [THINKING, WAITING, CHOOSE, AUCTION, APPROVE, DONE, NEEDS_ALLOWANCE, NO_DEAL, UNSUPPORTED] }
         steps: { type: array, items: { $ref: "#/components/schemas/Step" } }
         routes: { type: array, items: { $ref: "#/components/schemas/Route" } }
@@ -1552,7 +1618,7 @@ components:
         id: { $ref: "#/components/schemas/Uuid7" }
         auctionId: { type: integer, format: int64 }
         route: { enum: [exchange, own-card] }
-        product: { type: object, required: [name, store, kind], properties: { name: { type: string }, store: { type: string }, kind: { $ref: "#/components/schemas/ProductKind" }, coupon: { $ref: "#/components/schemas/CouponUse" }, deliveryMinor: { $ref: "#/components/schemas/Minor" } } }
+        product: { type: object, required: [name, store, kind], properties: { name: { type: string }, store: { type: string }, kind: { $ref: "#/components/schemas/ProductKind" }, coupon: { $ref: "#/components/schemas/CouponUse" }, deliveryMinor: { $ref: "#/components/schemas/Minor" }, booking: { $ref: "#/components/schemas/Booked" }, bill: { $ref: "#/components/schemas/Billed" } } }
         bank: { type: string }
         state: { $ref: "#/components/schemas/OrderState" }
         split: { $ref: "#/components/schemas/Split" }
@@ -1715,13 +1781,14 @@ components:
         validityDays: { type: integer, minimum: 1, maximum: 7 }
         noticeVersion: { type: string, maxLength: 20, description: "The version of the partner's notice (Partner.notice) the partner read and accepted; any other is refused (422)" }
         customRules: { $ref: "#/components/schemas/CustomTable" }
+        areas: { type: array, minItems: 1, maxItems: 8, uniqueItems: true, items: { $ref: "#/components/schemas/Area" }, description: "The only areas of spending the card earns in, held by the exchange at every bid; every one when absent" }
     StatusIn:
       type: object
       required: [status]
       properties: { status: { enum: [ACTIVE, PAUSED, REVOKED] } }
     PartnerMandate:
       type: object
-      required: [mandateId, card, status, budgetTotalMinor, budgetLeftMinor, maxPerOrderMinor, minYieldPct, depositMinor, depositHeldMinor, awards, yieldEarnedMinor, ageDays, validityDays, yieldByDay]
+      required: [mandateId, card, status, budgetTotalMinor, budgetLeftMinor, maxPerOrderMinor, minYieldPct, depositMinor, depositHeldMinor, awards, yieldEarnedMinor, ageDays, validityDays, yieldByDay, history]
       properties:
         mandateId: { type: integer, format: int64 }
         card: { $ref: "#/components/schemas/CardRef" }
@@ -1737,6 +1804,15 @@ components:
         ageDays: { type: integer }
         validityDays: { type: integer }
         yieldByDay: { type: object, additionalProperties: { type: integer, format: int64 }, description: "Net yield per IST day (yyyy-MM-dd → paise), last 30 days" }
+        areas: { type: array, items: { $ref: "#/components/schemas/Area" }, description: "The only areas it earns in; every one when absent" }
+        history:
+          type: array
+          maxItems: 50
+          description: "What happened to it, oldest first: set up, approved with the card, orders won, paused, resumed, ended"
+          items:
+            type: object
+            required: [atMs, text]
+            properties: { atMs: { type: integer, format: int64 }, text: { type: string }, yieldMinor: { type: integer, format: int64 } }
         cardApproval:
           type: object
           required: [url, expiresAtMs]
@@ -1762,9 +1838,10 @@ components:
         expiresAtMs: { type: integer, format: int64 }
         address:
           type: object
-          description: "Where the store ships it: only once started"
+          description: "Where the store ships it, or for a booking whose name it is in (line, city and pincode are empty then): only once started"
           required: [name, line, city, pincode, phone]
           properties: { name: { type: string }, line: { type: string }, city: { type: string }, pincode: { type: string }, phone: { type: string } }
+        account: { type: string, description: "For a recharge or bill, the number to pay for: only once started. There is no address then" }
     PlacedIn:
       type: object
       additionalProperties: false

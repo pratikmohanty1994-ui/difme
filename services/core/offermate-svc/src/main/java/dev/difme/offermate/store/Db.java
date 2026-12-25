@@ -150,6 +150,9 @@ public final class Db implements AutoCloseable {
         CREATE TABLE IF NOT EXISTS om_partner_event (
           id VARCHAR(36) PRIMARY KEY, customer VARCHAR(128) NOT NULL, text VARCHAR(200) NOT NULL, yield_minor BIGINT, at BIGINT NOT NULL)""",
         "CREATE INDEX IF NOT EXISTS om_partner_event_customer ON om_partner_event (customer, at)",
+        // the card budget an event belongs to; null for the partner's own (their check) and for events from before it was kept
+        "ALTER TABLE om_partner_event ADD COLUMN IF NOT EXISTS mandate_id BIGINT",
+        "CREATE INDEX IF NOT EXISTS om_partner_event_mandate ON om_partner_event (mandate_id, at)",
         // a purchase sent to a store that pays for it: the random click id the store reports back; order_id: the agent's
         // own order it stands for, null when the shopper went to the store
         """

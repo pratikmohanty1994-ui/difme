@@ -49,9 +49,10 @@ async function pass(reason: DeclineReason) {
 
     <button v-if="purchase.state === 'WAITING'" class="om-btn small mt-14" type="button" :disabled="busy" @click="start">Start buying</button>
     <template v-else>
+      <div v-if="purchase.account" class="om-small mt-12"><span class="om-muted">Pay it for this number, for this order only</span><br /><b class="om-mono">{{ purchase.account }}</b></div>
       <div v-if="purchase.address" class="om-small mt-12">
-        <span class="om-muted">Ship it to, for this order only</span><br />
-        <b>{{ purchase.address.name }}</b>, {{ purchase.address.line }}, {{ purchase.address.city }} {{ purchase.address.pincode }}, {{ purchase.address.phone }}
+        <span class="om-muted">{{ purchase.address.line ? "Ship it to" : "Book it in this name" }}, for this order only</span><br />
+        <b>{{ purchase.address.name }}</b>,<template v-if="purchase.address.line"> {{ purchase.address.line }}, {{ purchase.address.city }} {{ purchase.address.pincode }},</template> {{ purchase.address.phone }}
       </div>
       <button class="om-btn small alt mt-12" type="button" :disabled="busy" @click="run(() => buyFor(app, purchase))"><ExternalLink :size="16" />Open {{ purchase.store }}</button>
       <form class="om-field mt-14 mb-0" @submit.prevent="placed">

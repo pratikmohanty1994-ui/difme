@@ -249,8 +249,13 @@ class ShopperFlowTest {
         Shopper s = new Shopper();
         JsonNode none = s.json(s.post("/runs", Map.of("productId", "p1")), 201);
         assertEquals("NEEDS_ALLOWANCE", none.path("state").asText());
-        JsonNode travel = s.json(s.post("/runs", Map.of("text", "book a flight to Goa")), 201);
-        assertEquals("UNSUPPORTED", travel.path("state").asText());
+        JsonNode loan = s.json(s.post("/runs", Map.of("text", "get me a personal loan")), 201);
+        assertEquals("UNSUPPORTED", loan.path("state").asText());
+        for (String later : new String[] {"book a flight to Goa", "recharge my mobile"}) {      // served, but it needs a day or a number
+            JsonNode more = s.json(s.post("/runs", Map.of("text", later)), 201);
+            assertEquals("NO_DEAL", more.path("state").asText());
+            assertTrue(more.path("note").asText().contains("Open "), more.toString());
+        }
         JsonNode unknown = s.json(s.post("/runs", Map.of("text", "zzqx")), 201);
         assertEquals("NO_DEAL", unknown.path("state").asText());
 

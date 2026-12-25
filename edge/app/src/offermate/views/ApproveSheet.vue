@@ -84,15 +84,15 @@ async function approve() {
     <div class="om-card tint mb-16">
       <div class="om-kv total pt-0"><span>{{ exchange ? "Held on your card" : "You pay" }}</span><span>{{ rupees(amount) }}</span></div>
       <div class="om-trust mt-6"><Lock :size="16" />{{ exchange ? "Charged when the shop takes payment, then kept in escrow until delivery and the 7-day dispute window. Released if it isn't bought." : "Paid now, with one-time card details made for this order." }}</div>
-      <div v-if="exchange && winner" class="om-trust mt-6"><MapPin :size="16" />Your address goes to partner #{{ winner }} only, and only after you approve.</div>
-      <div v-if="exchange" class="om-trust mt-6"><ReceiptText :size="16" />The shop's bill will be in the partner's name, not yours. That can affect warranty claims and GST credit. Returns go through OfferMate.</div>
+      <div v-if="exchange && winner" class="om-trust mt-6"><MapPin :size="16" />Your {{ run.product?.booking ? "name and phone number go" : run.product?.bill ? "number for this bill goes" : "address goes" }} to partner #{{ winner }} only, and only after you approve.</div>
+      <div v-if="exchange" class="om-trust mt-6"><ReceiptText :size="16" />{{ run.product?.booking ? "It is booked in your name with the partner's card. It can't be changed or cancelled afterwards. If it isn't as booked, ask for your money back within 7 days." : run.product?.bill ? "The partner's card pays the biller. If the biller doesn't confirm it, your money comes back." : "The shop's bill will be in the partner's name, not yours. That can affect warranty claims and GST credit. Returns go through OfferMate." }}</div>
       <div class="om-trust mt-6"><ShieldCheck :size="16" />
         <span v-if="allowance && within">Inside your limits: {{ rupees(allowance.perOrderMaxMinor) }} an order, {{ rupees(monthLeft) }} left this month.</span>
         <span v-else>This is over your budget. <button class="om-btn ghost small p-0" type="button" @click="app.openAllowance()">Change it</button></span>
       </div>
     </div>
 
-    <h3 class="om-h3 mb-8">Deliver to</h3>
+    <h3 class="om-h3 mb-8">{{ run.product?.booking || run.product?.bill ? "In this name" : "Deliver to" }}</h3>
     <div v-if="addresses === null" class="om-skel h-72" />
     <template v-else>
       <div class="om-stack" role="radiogroup" aria-label="Deliver to">

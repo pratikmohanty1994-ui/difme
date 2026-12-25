@@ -105,6 +105,15 @@ public final class People {
         return !t.isEmpty() && t.length() <= max && TEXT.matcher(t).matches();
     }
 
+    /** The number of a recharge or bill, sealed for this shopper and request: only its order opens it. */
+    String sealAccount(String sub, String runId, String account) {
+        return Jose.b64(x.keys().seal(account.getBytes(StandardCharsets.UTF_8), aad(sub, "account:" + runId)));
+    }
+
+    String account(String sub, String runId, String sealed) {
+        return new String(x.keys().open(Jose.unb64(sealed), aad(sub, "account:" + runId)), StandardCharsets.UTF_8);
+    }
+
     private Address open(String sub, Store.SealedAddress s) {
         AddressIn a = x.read(new String(x.keys().open(Jose.unb64(s.sealed()), aad(sub, s.id())), StandardCharsets.UTF_8), AddressIn.class);
         return new Address(s.id(), a.label(), a.name(), a.line(), a.city(), a.pincode(), a.phone(), s.isDefault());

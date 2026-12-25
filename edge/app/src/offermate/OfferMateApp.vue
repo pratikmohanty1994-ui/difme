@@ -29,9 +29,13 @@ import BillsView from "./views/BillsView.vue";
 import OrderDetail from "./views/OrderDetail.vue";
 import AllowanceSheet from "./views/AllowanceSheet.vue";
 import MandatesView from "./views/MandatesView.vue";
+import PayView from "./views/PayView.vue";
+import BookView from "./views/BookView.vue";
+import ReportsView from "./views/ReportsView.vue";
 import PromptSheet from "./ui/PromptSheet.vue";
 import Sheet from "./ui/Sheet.vue";
 
+type Page = "order" | "product" | "store" | "bills" | "mandates" | "book" | "pay" | "reports";
 const props = defineProps<{ api: OfferMateApi; device?: Device }>();
 const api = props.api;
 
@@ -42,7 +46,7 @@ const allowance = ref<Allowance | null | undefined>(undefined);
 const tab = ref<Tab>("agent");
 const incoming = shallowRef<Ask | null>(null);
 /** Pages opened on top of a tab, in order; Back returns through them. */
-const pages = ref<{ kind: "order" | "product" | "store" | "bills" | "mandates"; id: string }[]>([]);
+const pages = ref<{ kind: Page; id: string }[]>([]);
 const page = computed(() => pages.value[pages.value.length - 1]);
 const runId = ref<string | null>(null);
 const prompting = shallowRef<{ prompt: Prompt; done(picked: string | null): void } | null>(null);
@@ -63,7 +67,7 @@ let poll: ReturnType<typeof setInterval> | undefined;
 const prompt: AppContext["prompt"] = (p) => new Promise((done) => {
   prompting.value = { prompt: p, done(picked) { prompting.value = null; done(picked); } };
 });
-const open = (kind: "order" | "product" | "store" | "bills" | "mandates", id: string) => { pages.value = [...pages.value, { kind, id }]; };
+const open = (kind: Page, id: string) => { pages.value = [...pages.value, { kind, id }]; };
 const back = () => { pages.value = pages.value.slice(0, -1); };
 // Android's Back: the page on top, then the first tab, then out of the app
 useLayer(() => (pages.value.length ? back() : ctx.go("agent")), () => phase.value === "app" && (pages.value.length > 0 || tab.value !== "agent"));
@@ -92,6 +96,9 @@ const ctx: AppContext = {
   openProduct(id) { open("product", id); },
   openStore(id) { open("store", id); },
   openBills() { open("bills", ""); },
+  openBooking(wish) { open("book", JSON.stringify(wish)); },
+  openPay(sort) { open("pay", sort); },
+  openReports(book) { open("reports", book); },
   openAllowance(edit, done) {
     if (!edit && allowance.value && ["ACTIVE", "PAUSED"].includes(allowance.value.status)) return ctx.openMandates();
     allowanceDone = done;
@@ -252,6 +259,9 @@ const TABS: { id: Tab; label: string; icon: unknown }[] = [
       <ProductView v-else-if="page?.kind === 'product'" :id="page.id" :key="page.id" @back="back" />
       <BillsView v-else-if="page?.kind === 'bills'" @back="back" />
       <MandatesView v-else-if="page?.kind === 'mandates'" @back="back" />
+      <BookView v-else-if="page?.kind === 'book'" :key="page.id" :wish="JSON.parse(page.id)" @back="back" />
+      <PayView v-else-if="page?.kind === 'pay'" :key="page.id" :sort="page.id as never" @back="back" />
+      <ReportsView v-else-if="page?.kind === 'reports'" :key="page.id" :book="page.id === 'others' ? 'others' : 'own'" @back="back" />
       <StoreView v-else-if="page?.kind === 'store'" :id="page.id" :key="page.id" @back="back" />
       <template v-else>
         <AgentView v-if="tab === 'agent'" :incoming="incoming" :shared="shared" @taken="incoming = null; shared = ''" />

@@ -4,6 +4,7 @@
 import { computed, nextTick, ref } from "vue";
 import { ArrowRight, BadgeCheck, ChevronLeft, Lock, ShieldCheck, Sparkles } from "@lucide/vue";
 import type { Auth } from "../api";
+import { AREAS } from "../areas";
 import { useAction } from "../context";
 import { useLayer } from "../layers";
 import LegalSheet from "./LegalSheet.vue";
@@ -73,8 +74,9 @@ function digitsOnly(v: string, n: number) {
           <div class="om-saving-badge"><BadgeCheck :size="18" /> You saved ₹3,099</div>
         </div>
       </div>
-      <h1 class="om-h1">AI agents shop. You save.</h1>
-      <p class="om-lead">Set a budget once. Four AI agents find the best price across stores, coupons and card offers, and buy it for you.</p>
+      <h1 class="om-h1">Save on what you buy. Earn on what others buy.</h1>
+      <p class="om-lead">One AI concierge for everything you pay for. It finds the lowest price with every coupon and card offer, and pays inside the budget you set.</p>
+      <ul class="om-everything" aria-label="What it covers"><li v-for="a in AREAS" :key="a.id"><component :is="a.icon" :size="15" />{{ a.name }}</li></ul>
       <div class="om-stack mb-24">
         <div class="om-trust"><ShieldCheck :size="18" /> Your money stays in escrow until delivery and the 7-day dispute window</div>
         <div class="om-trust"><Lock :size="18" /> We never ask for card numbers or your Aadhaar</div>

@@ -86,7 +86,7 @@ async function setBudget(perOrder: string, perMonth: string, minSave = "100") {
 describe("OfferMate", () => {
   it("signs in with a mobile number and a code, then asks for a name", async () => {
     await start();
-    expect(body().textContent).toContain("AI agents shop. You save.");
+    expect(body().textContent).toContain("Save on what you buy. Earn on what others buy.");
     await click("Continue with mobile number");
     await type("#om-phone", "98765abc43210");
     expect((body().querySelector("#om-phone") as HTMLInputElement).value).toBe("9876543210");
@@ -214,11 +214,49 @@ describe("OfferMate", () => {
     await start(sampleApi({ signedIn: { name: "Priya" } }));
     await setBudget("25,000", "75,000");
     await say("Approve with passkey");
-    await type("#om-ask", "Book a flight to Goa");
+    await type("#om-ask", "Get me a personal loan");
     (body().querySelector("button[aria-label='Ask your agent']") as HTMLButtonElement).click();
     await flushPromises();
     expect(body().textContent).toContain("Coming soon");
-    expect(body().textContent).toContain("Travel bookings are coming to OfferMate");
+    expect(body().textContent).toMatch(/loans are coming/i);
+  });
+
+  it("takes a booking and a recharge from plain words, each with only the ways to pay that fit it", async () => {
+    const api = sampleApi({ signedIn: { name: "Priya" } });
+    await start(api);
+    await setBudget("25,000", "75,000");
+    await say("Approve with passkey");
+    await ask("Fly from Mumbai to Goa for 2");
+    expect(body().textContent).toContain("Flights");
+    body().querySelector<HTMLButtonElement>(".om-trip")!.click();
+    await flushPromises();
+    expect(sheet().textContent).toContain("Four ways to pay");
+    await closeSheet();
+    await tab("Agents");
+    body().querySelector<HTMLButtonElement>(".om-back")?.click();
+    await flushPromises();
+    await ask("Recharge my mobile");
+    await type("#om-pay-account", "123456789012");
+    body().querySelector<HTMLButtonElement>(".om-trip")!.click();
+    await flushPromises();
+    expect(body().textContent).toContain("identity number");
+    await type("#om-pay-account", "9876543210");
+    [...body().querySelectorAll<HTMLButtonElement>(".om-trip")].find((b) => b.textContent!.includes("full year"))!.click();
+    await flushPromises();
+    expect(sheet().textContent).toContain("Three ways to pay");
+    expect(sheet().textContent).toContain("ending 3210");
+    await click("Pay it for me", sheet());
+    expect(body().textContent).toContain("ending 3210");
+    expect(body().textContent).not.toContain("Watch the price");
+    expect(body().textContent).not.toContain("9876543210");
+  });
+
+  it("shows both sides, saving and earning, and every area on the first screen", async () => {
+    await start(sampleApi({ signedIn: { name: "Priya" } }));
+    const page = body().textContent!;
+    for (const t of ["Save on what you buy", "Earn on what others buy", "Medicines", "Flights", "Trains", "Hotels", "Movies", "Dining", "Cabs", "Recharges", "Bills", "Plan a whole trip"]) expect(page).toContain(t);
+    await click("Earn on what others buy");
+    expect(body().textContent).toContain("Earn from what people already pay for");
   });
 
   it("reads a pasted store link and wants the price shown there", async () => {
@@ -399,7 +437,7 @@ describe("OfferMate", () => {
     expect(sheet().textContent).toContain("The shop's bill is in the partner's name");
     expect(sheet().textContent).toContain("the grievance contact are not set yet");
     await click("Log out");
-    expect(body().textContent).toContain("AI agents shop. You save.");
+    expect(body().textContent).toContain("Save on what you buy. Earn on what others buy.");
   });
 });
 

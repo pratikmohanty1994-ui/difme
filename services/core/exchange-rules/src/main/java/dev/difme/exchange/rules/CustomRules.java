@@ -41,7 +41,7 @@ public final class CustomRules {
     /** Computed by the exchange for every bid; always available, can't be redefined by an uploaded catalog. */
     public static final Map<String, String> BUILT_IN = ordered(
             "amount", "number", "listPrice", "number", "discountPct", "number", "yieldPct", "number",
-            "hour", "number", "weekday", "string", "buyerRiskScore", "number");
+            "hour", "number", "weekday", "string", "buyerRiskScore", "number", "area", "string");
     /** Order attributes a vertical starts with until the operator uploads its own master list. */
     public static final Map<String, String> DEFAULT_ORDER_ATTRIBUTES = ordered(
             "merchant", "string", "category", "string", "brand", "string", "mcc", "string",

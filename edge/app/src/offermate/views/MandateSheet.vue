@@ -4,8 +4,9 @@
 // they would decide for a sample order before the mandate goes live; the deposit is held in escrow while it runs.
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from "vue";
 import { Plus, Trash2 } from "@lucide/vue";
+import { AREAS } from "../areas";
 import { startCardEnrolment, useAction, useApp } from "../context";
-import type { CardRef, CustomAction, Mandate, PartnerNotice, RuleCheck, RuleOrder } from "../model";
+import type { AreaId, CardRef, CustomAction, Mandate, PartnerNotice, RuleCheck, RuleOrder } from "../model";
 import { parseRupees, rupees } from "../money";
 import { KEYS, sentence, toTable, type Condition, type Op } from "../rules";
 import { LIMITS } from "../limits";
@@ -30,6 +31,8 @@ const cardRef = ref<string>();
 const budget = ref("1,00,000");
 const perOrder = ref("25,000");
 const minYield = ref(2);
+const areas = ref<AreaId[]>(AREAS.map((a) => a.id));
+const toggle = (id: AreaId) => { areas.value = areas.value.includes(id) ? areas.value.filter((x) => x !== id) : AREAS.map((a) => a.id).filter((x) => x === id || areas.value.includes(x)); };
 const days = ref(7);
 const conds = ref<Condition[]>([]);
 const otherwise = ref<CustomAction>("APPROVE");
@@ -43,7 +46,7 @@ const deposit = computed(() => (budgetMinor.value ? Math.ceil((budgetMinor.value
 const table = computed(() => (conds.value.length ? toTable(conds.value, otherwise.value) : null));
 const budgetOk = computed(() => !!budgetMinor.value && budgetMinor.value >= L.budgetMin && budgetMinor.value <= L.budgetMax);
 const perOrderOk = computed(() => !!perOrderMinor.value && perOrderMinor.value >= L.perOrderMin && perOrderMinor.value <= Math.min(budgetMinor.value ?? 0, L.perOrderMax));
-const ok = computed(() => accepted.value && !!cardRef.value && budgetOk.value && perOrderOk.value && !(table.value && "problems" in table.value));
+const ok = computed(() => accepted.value && !!areas.value.length && !!cardRef.value && budgetOk.value && perOrderOk.value && !(table.value && "problems" in table.value));
 
 async function loadCards() {
   cards.value = await app.api.cards();
@@ -76,7 +79,7 @@ async function preview() {
 async function create() {
   const t = table.value && "table" in table.value ? table.value.table : undefined;
   const m = await run(() => app.api.createMandate({
-    cardRef: cardRef.value!, limitMinor: budgetMinor.value!, maxPerOrderMinor: perOrderMinor.value!, minYieldPct: minYield.value, validityDays: days.value, noticeVersion: props.notice.version, customRules: t,
+    cardRef: cardRef.value!, limitMinor: budgetMinor.value!, maxPerOrderMinor: perOrderMinor.value!, minYieldPct: minYield.value, validityDays: days.value, noticeVersion: props.notice.version, customRules: t, ...(areas.value.length < AREAS.length && { areas: areas.value }),
   }));
   if (m) emit("created", m);
 }
@@ -96,6 +99,9 @@ async function create() {
     </div>
     <button class="om-btn ghost mt-4" type="button" :disabled="busy" @click="addCard"><Plus :size="18" />Add a card</button>
 
+    <div class="om-section-head mt-16"><h3 class="om-h3">What to earn from</h3><button type="button" class="om-link" @click="areas = areas.length === AREAS.length ? [] : AREAS.map((a) => a.id)">{{ areas.length === AREAS.length ? "None" : "All" }}</button></div>
+    <div class="om-areas" role="group" aria-label="What to earn from"><button v-for="a in AREAS" :key="a.id" type="button" class="om-chip om-row gap-6" :aria-pressed="areas.includes(a.id)" @click="toggle(a.id)"><component :is="a.icon" :size="16" />{{ a.name }}</button></div>
+    <p class="om-hint mt-8" :class="{ 'om-error': !areas.length }">{{ areas.length ? "Your agent bids only for these. More areas, more chances to win." : "Pick at least one." }}</p>
     <div class="om-grid2 mt-12">
       <div class="om-field">
         <label for="om-m-budget">Budget (₹)</label>

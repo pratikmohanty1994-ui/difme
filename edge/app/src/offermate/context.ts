@@ -1,10 +1,12 @@
 // What every OfferMate screen shares: the API, the device, the signed-in person, the catalogue, navigation, the toast.
 // Provided once by OfferMateApp and read with useApp(); screens never reach the transport any other way.
 import { inject, ref, type InjectionKey, type Ref } from "vue";
+import type { BillSort } from "./model";
 import type { OfferMateApi } from "./api";
 import type { Device } from "./device";
 import { ApiError, type Allowance, type Ask, type Catalog, type Profile, type StoreId } from "./model";
 import type { PageSeen } from "./live";
+import type { Wish } from "./bookings";
 import { addDemoCard, type Ask as PromptPerson } from "./demo";
 
 export type Tab = "agent" | "stores" | "orders" | "partner" | "account";
@@ -32,6 +34,12 @@ export interface AppContext {
   openProduct(id: string): void;
   openStore(id: StoreId): void;
   openBills(): void;
+  /** The concierge, with whatever the person already said. */
+  openBooking(wish: Wish): void;
+  /** Recharges and bills. */
+  openPay(sort: BillSort): void;
+  /** What was spent, saved and earned over time. */
+  openReports(book: "own" | "others"): void;
   /** The request open as a chat in the Agents tab. */
   runId: Ref<string | null>;
   /** The demo's fingerprint, card and wallet screens. */

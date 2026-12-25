@@ -959,6 +959,7 @@ components:
             quantity: { type: integer }
             city: { type: string }
             pincode: { type: string }
+            area: { type: string, description: "The area of spending the purchase is in, for partners who earn in some areas only" }
         fraudFeatures:
           description: "PDF §11.1 FAIL path: edge attestation failed, so the exchange scores these server-side (services/fraud-scorer) and that score replaces riskScore. When the scorer can't answer, 422 with finding RISK_UNSCORED (fails closed)."
           type: object
@@ -1016,7 +1017,7 @@ components:
         cardJurisdiction: { type: string }
         customRules: { $ref: "#/components/schemas/CustomRules" }
     CustomRules:
-      description: "A buying partner's own rules on top of the mandate's limits. FEEL expressions over the order attributes (amount, listPrice, discountPct, yieldPct, quantity, hour, buyerRiskScore, merchant, category, brand, mcc, city, pincode, weekday); hit policy FIRST. Functions, loops and Java calls are refused."
+      description: "A buying partner's own rules on top of the mandate's limits. FEEL expressions over the order attributes (amount, listPrice, discountPct, yieldPct, quantity, hour, buyerRiskScore, area, merchant, category, brand, mcc, city, pincode, weekday); hit policy FIRST. Functions, loops and Java calls are refused."
       type: object
       required: [fields, rules, defaultAction]
       properties:

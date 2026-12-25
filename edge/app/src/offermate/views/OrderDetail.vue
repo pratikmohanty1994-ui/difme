@@ -7,6 +7,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { Check, ChevronLeft, CircleCheck, ExternalLink, Hand, Lock, X, CircleMinus, Clock, CreditCard, FileCheck2, Truck, Undo2 } from "@lucide/vue";
 import { visit } from "../buying";
+import { arrives, dayText, nightsText, peopleText, takes } from "../bookings";
 import { ago, useAction, useApp } from "../context";
 import { bankCard, rupees, savesOn } from "../money";
 import { ACTIVE, type Evidence, type Order, type OrderState } from "../model";
@@ -63,6 +64,8 @@ const refundFor = (bps: number) => {
   const part = (v: number) => Math.round((v * bps) / 10_000);
   return part(s.aMinor) + part(s.yieldMinor) + part(s.feeMinor);
 };
+const booking = computed(() => order.value?.product.booking);
+const bill = computed(() => order.value?.product.bill);
 const back = computed(() => refundFor(fraction.value));
 
 async function approveOnCard() {
@@ -145,7 +148,7 @@ async function openProof() {
       <section v-if="order.browserCheckout && !order.needsYou" class="om-card mt-12 om-browser" aria-label="Your agent at the checkout">
         <div class="bar"><Lock :size="13" /><span class="u-grow u-ellipsis">{{ host }}</span><span class="om-pill" :class="order.state === 'BUYING' ? 'warn' : order.state === 'FAILED' ? '' : 'good'">{{ order.state === "BUYING" ? "Your agent is here" : order.state === "FAILED" ? "Stopped" : "Paid" }}</span></div>
         <div class="page">
-          <div class="om-kv"><span>Deliver to</span><b>{{ order.deliverTo.name }}, {{ order.deliverTo.city }}</b></div>
+          <div class="om-kv"><span>{{ booking || bill ? "For" : "Deliver to" }}</span><b>{{ bill ? `the ${bill.account} ending ${bill.ending}` : order.deliverTo.name + (booking ? `, ${peopleText(booking.people)}` : `, ${order.deliverTo.city}`) }}</b></div>
           <div v-if="order.product.coupon" class="om-kv"><span>Coupon</span><b>{{ order.product.coupon.code }}</b></div>
           <div class="om-kv"><span>Card</span><b>A number for this order only</b></div>
           <div class="om-kv"><span>Pays only if the total is</span><b>{{ rupees(order.split.bMinor) }}</b></div>
@@ -157,12 +160,28 @@ async function openProof() {
         <button class="om-btn mt-14" type="button" :disabled="busy" @click="finish"><ExternalLink :size="18" />Finish it at {{ storeName(order.product.store) }}</button>
         <p class="om-hint mt-8 mb-0">Nothing was charged. Your budget has the {{ rupees(order.split.bMinor) }} back.</p>
       </section>
-      <div v-if="order.storeOrderId" class="om-card mt-12">
+      <section v-if="booking && order.state !== 'FAILED'" class="om-ticket mt-12" aria-label="Your booking">
+        <div class="om-row between"><span class="om-eyebrow">{{ booking.from ? "Ticket" : booking.sort === "stay" ? "Room" : booking.sort === "dining" ? "Table" : booking.sort === "movie" ? "Seats" : "Ride" }}</span><span class="om-small">{{ storeName(order.product.store) }}</span></div>
+        <div v-if="booking.from" class="om-row between mt-8"><span><b class="big">{{ booking.time }}</b><br />{{ booking.from }}</span><span class="om-small om-muted u-center">{{ takes(booking.minutes!) }}</span><span class="u-right"><b class="big">{{ arrives(booking) }}</b><br />{{ booking.to }}</span></div>
+        <div v-else class="mt-8"><b class="big">{{ booking.time }}</b><br />{{ booking.place }}</div>
+        <p class="om-small om-muted mt-8 mb-0">{{ booking.detail }}</p>
+        <hr />
+        <div class="om-grid3"><div class="om-stat"><span class="k">Day</span><b>{{ dayText(booking.date) }}</b></div><div class="om-stat"><span class="k">{{ booking.nights ? "Stay" : "For" }}</span><b>{{ booking.nights ? nightsText(booking.nights) : peopleText(booking.people) }}</b></div><div class="om-stat"><span class="k">Name</span><b>{{ order.deliverTo.name }}</b></div></div>
+        <div class="om-kv mt-12"><span>Booking number</span><b class="om-mono">{{ order.storeOrderId ?? "On its way" }}</b></div>
+        <p v-if="booking.refund" class="om-hint mt-4 mb-0">{{ booking.refund }}.{{ exchange ? " A partner's booking can't be changed." : ` To change it, use ${storeName(order.product.store)}.` }}</p>
+      </section>
+      <section v-if="bill && order.storeOrderId" class="om-ticket mt-12" aria-label="Your receipt">
+        <div class="om-row between"><span class="om-eyebrow">Receipt</span><span class="om-small">{{ storeName(order.product.store) }}</span></div>
+        <div class="mt-8"><b class="big">{{ rupees(order.split.listMinor) }}</b><br />paid to the biller</div><hr />
+        <div class="om-kv"><span>{{ bill.account[0].toUpperCase() + bill.account.slice(1) }}</span><b>ending {{ bill.ending }}</b></div>
+        <div class="om-kv"><span>Payment number</span><b class="om-mono">{{ order.storeOrderId }}</b></div>
+      </section>
+      <div v-if="order.storeOrderId && !booking && !bill" class="om-card mt-12">
         <div class="om-kv"><span>Store order</span><span class="om-mono">{{ order.storeOrderId }}</span></div>
       </div>
       <div v-if="exchange && order.state === 'PLACED' && app.profile.value?.devCluster" class="om-card tint dashed mt-12">
-        <div class="om-row u-top"><Truck :size="20" class="u-brand" /><span class="om-small">{{ app.api.demo ? "Demo: no courier is on the way. Skip ahead to see delivery and returns." : "Test system: the store and the courier are simulated." }}</span></div>
-        <button class="om-btn small alt mt-12" type="button" :disabled="busy" @click="deliver">Skip to delivery</button>
+        <div class="om-row u-top"><Truck :size="20" class="u-brand" /><span class="om-small">{{ app.api.demo ? booking ? "Demo: no seat, room or table was really booked. Skip ahead to the day itself." : bill ? "Demo: no bill was really paid. Skip ahead to the biller's answer." : "Demo: no courier is on the way. Skip ahead to see delivery and returns." : "Test system: the store and the courier are simulated." }}</span></div>
+        <button class="om-btn small alt mt-12" type="button" :disabled="busy" @click="deliver">{{ booking ? "Skip to the day" : bill ? "Skip to the receipt" : "Skip to delivery" }}</button>
       </div>
       <template v-if="exchange && order.state === 'DELIVERED' && order.returning">
         <div class="om-card mt-12">
@@ -176,8 +195,8 @@ async function openProof() {
         </div>
       </template>
       <div v-else-if="exchange && order.state === 'DELIVERED'" class="om-card mt-12">
-        <div class="om-row u-top"><Clock :size="20" class="u-brand" /><span class="om-small">Return window open until <b>{{ until(order.yieldReleaseAtMs!) }}</b>. Then the partner is paid.</span></div>
-        <button class="om-btn small alt mt-12" type="button" @click="returning = true"><Undo2 :size="16" />Return it</button>
+        <div class="om-row u-top"><Clock :size="20" class="u-brand" /><span class="om-small">{{ booking || bill ? "Something wrong? Tell us by" : "Return window open until" }} <b>{{ until(order.yieldReleaseAtMs!) }}</b>. Then the partner is paid.</span></div>
+        <button class="om-btn small alt mt-12" type="button" @click="returning = true"><Undo2 :size="16" />{{ booking || bill ? "Ask for my money back" : "Return it" }}</button>
       </div>
 
       <section class="om-section">
@@ -209,7 +228,7 @@ async function openProof() {
       <section class="om-section">
         <h2 class="om-h3 mb-12">{{ order.state === "FAILED" ? "Who tried" : "Who bought it" }}</h2>
         <div class="om-card">
-          <div v-if="!exchange" class="om-small">Your agents, with your own {{ bankCard(order.bank) }}.{{ order.state === "FAILED" ? " Nothing was bought." : " The store delivers it." }}</div>
+          <div v-if="!exchange" class="om-small">Your agents, with your own {{ bankCard(order.bank) }}.{{ order.state === "FAILED" ? " Nothing was bought." : booking || bill ? "" : " The store delivers it." }}</div>
           <template v-else>
             <div v-for="a in order.attempts" :key="a.nodeRef" class="om-row between pb-8">
               <span><b>Partner #{{ a.nodeRef }}</b><br /><span class="om-small om-muted">{{ a.responseCode === "00" ? (order.boughtBy === a.nodeRef ? "Bought it with its own card" : "Buying") : `Card declined (${a.responseCode})` }}</span></span>
@@ -220,7 +239,7 @@ async function openProof() {
             <p v-else-if="declined.length" class="om-hint m-0">A declined partner loses part of its deposit to the partner who buys it instead. You lose nothing.</p>
           </template>
           <hr class="om-divider" />
-          <div class="om-small"><b>Deliver to</b> {{ order.deliverTo.name }}, {{ order.deliverTo.city }} {{ order.deliverTo.pincode }}</div>
+          <div class="om-small"><template v-if="booking"><b>Booked for</b> {{ order.deliverTo.name }}</template><template v-else-if="bill"><b>For the {{ bill.account }}</b> ending {{ bill.ending }}</template><template v-else><b>Deliver to</b> {{ order.deliverTo.name }}, {{ order.deliverTo.city }} {{ order.deliverTo.pincode }}</template></div>
         </div>
         <button v-if="exchange" class="om-btn alt mt-12" type="button" @click="openProof"><FileCheck2 :size="18" />Proof of purchase</button>
       </section>

@@ -62,10 +62,10 @@ public final class Partners {
     /** What OfferMate keeps of a mandate beside the exchange's record. */
     record Terms(String cardRef, String bank, String network, String last4, long limitMinor, long maxPerOrderMinor, double minYieldPct,
                  long depositMinor, int validityDays, String cardMandateId, String approvalUrl, long approvalExpiresAtMs,
-                 String noticeVersion, long noticeAcceptedAtMs) {
+                 String noticeVersion, long noticeAcceptedAtMs, List<String> areas) {
         Terms approved() {
             return new Terms(cardRef, bank, network, last4, limitMinor, maxPerOrderMinor, minYieldPct, depositMinor, validityDays, cardMandateId, null, 0,
-                    noticeVersion, noticeAcceptedAtMs);
+                    noticeVersion, noticeAcceptedAtMs, areas);
         }
     }
 
@@ -122,7 +122,7 @@ public final class Partners {
                     throw new Problem(422, "Your credential didn't show an adult with a verified ID, so you can't be a partner with it.");
                 if (!x.store().verifyPartner(sub, digest, String.join(",", KYC_CLAIMS), x.now()))
                     throw new Problem(409, "This person is already a buying partner on another OfferMate account.");
-                event(sub, "Verified with your wallet credential: adult, ID checked. No ID number was shared.", null);
+                event(sub, null, "Verified with your wallet credential: adult, ID checked. No ID number was shared.", null);
                 return partner(sub);
             }
             default -> {
@@ -181,7 +181,8 @@ public final class Partners {
                 .put("budgetTotalMinor", in.limitMinor()).put("merchantCount", cat.stores().size())
                 .put("goodsCount", (int) cat.products().stream().map(Model.Product::category).distinct().count())
                 .put("validityDays", in.validityDays()).put("cardJurisdiction", "IN_DOMESTIC_AFA");
-        if (in.customRules() != null && !in.customRules().isNull()) m.set("customRules", in.customRules());
+        JsonNode rules = Areas.rules(in.areas(), in.customRules());
+        if (rules != null) m.set("customRules", rules);
         JsonNode reg;
         try {
             reg = x.exchange().registerMandate(Context.PACK, m, true);
@@ -197,7 +198,8 @@ public final class Partners {
         if (id <= 0 || node <= 0) throw new Ports.Unavailable("exchange: no mandate id or node in its answer");
         x.store().setNodeRef(sub, node);
         Terms t = new Terms(card.ref(), card.bank(), card.network(), card.last4(), in.limitMinor(), in.maxPerOrderMinor(), in.minYieldPct(),
-                reg.path("depositMinor").asLong(0), in.validityDays(), null, null, 0, in.noticeVersion(), now);
+                reg.path("depositMinor").asLong(0), in.validityDays(), null, null, 0, in.noticeVersion(), now,
+                in.areas() == null || in.areas().size() == Areas.ALL.size() ? null : List.copyOf(in.areas()));
         x.store().insertPartnerMandate(sub, id, x.json(t), "AWAITING_CARD", now);
         // the partner's own agent at the PSP asks for the standing card mandate; on any failure the exchange mandate goes
         JsonNode cm;
@@ -219,9 +221,9 @@ public final class Partners {
             throw new Ports.Unavailable("partner agent: no mandate or consent page in its answer");
         }
         Terms waiting = new Terms(t.cardRef(), t.bank(), t.network(), t.last4(), t.limitMinor(), t.maxPerOrderMinor(), t.minYieldPct(), t.depositMinor(),
-                t.validityDays(), cardMandateId, url, now + CARD_APPROVAL_TTL_MS, t.noticeVersion(), t.noticeAcceptedAtMs());
+                t.validityDays(), cardMandateId, url, now + CARD_APPROVAL_TTL_MS, t.noticeVersion(), t.noticeAcceptedAtMs(), t.areas());
         x.store().savePartnerMandate(sub, id, "AWAITING_CARD", x.json(waiting), "AWAITING_CARD", 0, 0);
-        event(sub, "Mandate set up for " + Pricing.rupees(in.limitMinor()) + ". Approve it with your " + Pricing.bankCard(card.bank()) + "'s passkey to start.", null);
+        event(sub, id, "Mandate set up for " + Pricing.rupees(in.limitMinor()) + ". Approve it with your " + Pricing.bankCard(card.bank()) + "'s passkey to start.", null);
         return view(new Store.PartnerMandateRow(id, x.json(waiting), "AWAITING_CARD", 0, 0, now), exchangeMandate(id));
     }
 
@@ -233,6 +235,7 @@ public final class Partners {
         if (in.maxPerOrderMinor() < 10_000 || in.maxPerOrderMinor() > Math.min(in.limitMinor(), MAX_PER_ORDER_MINOR))
             bad.add("Set a per-order maximum between ₹100 and the smaller of your budget and ₹25,000.");
         if (!(in.minYieldPct() >= 2 && in.minYieldPct() <= 50)) bad.add("Set a minimum yield between 2% and 50%.");
+        if (Areas.problem(in.areas()) != null) bad.add(Areas.problem(in.areas()));
         if (in.validityDays() < 1 || in.validityDays() > MAX_VALIDITY_DAYS) bad.add("A mandate lasts 1 to 7 days; then you approve a new one.");
         if (!NOTICE.version().equals(in.noticeVersion())) bad.add("Read and accept what buying for others means for you and your card.");
         return bad;
@@ -259,12 +262,12 @@ public final class Partners {
         }
         if ("REVOKED".equals(status)) {
             end(sub, mandateId, row.state(), t, row.awards(), row.yieldMinor(), true);
-            event(sub, "Mandate revoked. Your agent stopped bidding and your card mandate was cancelled.", null);
+            event(sub, mandateId, "Mandate revoked. Your agent stopped bidding and your card mandate was cancelled.", null);
         } else {
             if ("ACTIVE".equals(status) && !cardMandateActive(node)) throw new Problem(409, "Your card mandate has ended. Set up a new mandate.");
             x.exchange().mandateStatus(Context.PACK, mandateId, status);
             if (!x.store().savePartnerMandate(sub, mandateId, row.state(), row.doc(), status, row.awards(), row.yieldMinor())) throw Problem.movedOn();
-            event(sub, "ACTIVE".equals(status) ? "Resumed: your agent is bidding again." : "Paused: your agent stopped bidding.", null);
+            event(sub, mandateId, "ACTIVE".equals(status) ? "Resumed: your agent is bidding again." : "Paused: your agent stopped bidding.", null);
         }
         Store.PartnerMandateRow now = x.store().partnerMandates(sub).stream().filter(m -> m.id() == mandateId).findFirst().orElseThrow();
         return view(now, exchangeMandate(mandateId));
@@ -315,20 +318,20 @@ public final class Partners {
         long earned = ex.path("yieldEarnedMinor").asLong(row.yieldMinor());
         if (awards > row.awards()) {
             int n = awards - row.awards();
-            event(sub, "Your agent won " + n + (n == 1 ? " order" : " orders") + " with your " + Pricing.bankCard(t.bank()) + ".", Math.max(0, earned - row.yieldMinor()));
+            event(sub, row.id(), "Your agent won " + n + (n == 1 ? " order" : " orders") + " with your " + Pricing.bankCard(t.bank()) + ".", Math.max(0, earned - row.yieldMinor()));
         }
         if ("AWAITING_CARD".equals(row.state())) {
             if ("ACTIVE".equals(card)) {
                 x.exchange().mandateStatus(Context.PACK, row.id(), "ACTIVE");
                 Terms done = t.approved();
                 if (!x.store().savePartnerMandate(sub, row.id(), row.state(), x.json(done), "ACTIVE", awards, earned)) return row;
-                event(sub, "Approved with your " + Pricing.bankCard(t.bank()) + "'s passkey: your agent is bidding.", null);
+                event(sub, row.id(), "Approved with your " + Pricing.bankCard(t.bank()) + "'s passkey: your agent is bidding.", null);
                 x.notify(sub, "Your buying agent is live with your " + Pricing.bankCard(t.bank()) + ".");
                 return new Store.PartnerMandateRow(row.id(), x.json(done), "ACTIVE", awards, earned, row.createdAt());
             }
             if (CARD_ENDED.contains(card) || "GONE".equals(card) || x.now() > t.approvalExpiresAtMs()) {
                 end(sub, row.id(), row.state(), t, awards, earned, !CARD_ENDED.contains(card) && !"GONE".equals(card));
-                event(sub, "The mandate wasn't approved in time, so it was dropped. Set up a new one when you're ready.", null);
+                event(sub, row.id(), "The mandate wasn't approved in time, so it was dropped. Set up a new one when you're ready.", null);
                 return new Store.PartnerMandateRow(row.id(), row.doc(), "REVOKED", awards, earned, row.createdAt());
             }
             return row;
@@ -336,7 +339,7 @@ public final class Partners {
         String exStatus = ex.path("status").asText(row.state());
         if (!"ACTIVE".equals(card) || "REVOKED".equals(exStatus)) {
             end(sub, row.id(), row.state(), t, awards, earned, "ACTIVE".equals(card));
-            event(sub, "Your mandate has ended" + (row.state().equals("ACTIVE") ? "; your agent stopped bidding." : "."), null);
+            event(sub, row.id(), "Your mandate has ended" + (row.state().equals("ACTIVE") ? "; your agent stopped bidding." : "."), null);
             x.notify(sub, "Your buying agent's mandate has ended. Set up a new one to keep earning.");
             return new Store.PartnerMandateRow(row.id(), row.doc(), "REVOKED", awards, earned, row.createdAt());
         }
@@ -384,6 +387,9 @@ public final class Partners {
         }
     }
 
+    /** So many of a mandate's last events are shown, oldest first. */
+    private static final int HISTORY = 50;
+
     private PartnerMandate view(Store.PartnerMandateRow row, JsonNode ex) {
         Terms t = x.read(row.doc(), Terms.class);
         Map<String, Long> byDay = new LinkedHashMap<>();
@@ -392,11 +398,12 @@ public final class Partners {
         return new PartnerMandate(row.id(), new CardRef(t.cardRef(), t.bank(), t.network(), t.last4()), row.state(),
                 ex.path("budgetTotalMinor").asLong(t.limitMinor()), ex.path("budgetLeftMinor").asLong(t.limitMinor()), t.maxPerOrderMinor(),
                 t.minYieldPct(), t.depositMinor(), ex.path("depositLeftMinor").asLong(0), ex.path("awards").asInt(row.awards()), ex.path("yieldEarnedMinor").asLong(row.yieldMinor()),
-                ex.path("ageDays").asInt((int) ((x.now() - row.createdAt()) / 86_400_000L)), t.validityDays(), byDay, approval);
+                ex.path("ageDays").asInt((int) ((x.now() - row.createdAt()) / 86_400_000L)), t.validityDays(), byDay, approval,
+                x.store().mandateEvents(row.id(), HISTORY).reversed().stream().map(e -> new Activity(e.at(), e.text(), e.yieldMinor())).toList(), t.areas());
     }
 
-    private void event(String sub, String text, Long yieldMinor) {
-        x.store().partnerEvent(sub, Ids.uuid7(x.now()), text, yieldMinor, x.now());
+    private void event(String sub, Long mandateId, String text, Long yieldMinor) {
+        x.store().partnerEvent(sub, mandateId, Ids.uuid7(x.now()), text, yieldMinor, x.now());
     }
 
     /** The partner's name at the exchange: a keyed pseudonym of the subject, never who they are. */

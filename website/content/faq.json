@@ -1,5 +1,8 @@
 [
   {"q": "Do I approve every purchase?", "a": "No. You approve a budget once, on your phone and with your card. Inside it {{agent}} buys what you ask for without asking again, and tells you each time. A purchase outside it waits for you."},
+  {"q": "What can {{agent}} pay for?", "a": "Shopping, groceries and medicines that need no prescription, flights, buses, hotels, movies, dinner, cabs, recharges and household bills, at the sites the company running {{product}} has set up. It compares train tickets too, but you book those yourself, because railway rules ask for your own account."},
+  {"q": "Who sees my phone or bill number?", "a": "Only the one who pays: {{agent}}, or the buying partner who has started that payment. Everywhere else {{product}} shows the last four characters."},
+  {"q": "Can I choose what my card earns from?", "a": "Yes. A buying partner picks the areas, such as shopping, travel or bills. The exchange leaves your card out of everything else."},
   {"q": "What does the budget fix?", "a": "The most per order and per month, the least a purchase must save, the card, the delivery address and the end date. If you like, also the stores, the kinds of product, products by name, the least per order, the lowest rating, how often, and a start date."},
   {"q": "Can I pause a budget or end it?", "a": "Yes, at any time. A paused budget buys nothing until you resume it. The app keeps the history of each one: when you signed it, paused it or ended it, and what was bought under it. Orders already placed go on."},
   {"q": "I also buy for others. Is that a separate budget?", "a": "Yes. What your agent spends for you and what it spends as a buying partner have their own limits. Neither uses up the other."},

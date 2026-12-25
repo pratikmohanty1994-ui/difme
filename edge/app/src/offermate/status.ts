@@ -41,12 +41,30 @@ const OWN_CARD: Partial<Record<OrderState, [label: string, step: string]>> = {
   FAILED: ["Not bought", "Not bought, nothing charged"],
 };
 
-export function label(o: Pick<Order, "route" | "state">): string {
-  return (o.route === "own-card" && OWN_CARD[o.state]?.[0]) || LABEL[o.state];
+/** A booking (ADR-047): nothing is shipped, it takes place. */
+const BOOKED: Partial<Record<OrderState, [label: string, step: string]>> = {
+  BUYING: ["Booking", "Being booked"],
+  PLACED: ["Booked", "Booked, in your name"],
+  DELIVERED: ["Done", "It took place"],
+  SETTLED: ["Completed", "7 days over, partner paid"],
+  FAILED: ["Not booked", "Not booked, nothing charged"],
+};
+
+const PAID: typeof BOOKED = {
+  BUYING: ["Paying", "Being paid"],
+  PLACED: ["Paid", "Paid at the site"],
+  DELIVERED: ["Confirmed", "The biller has it"],
+  SETTLED: ["Completed", "7 days over, partner paid"],
+  FAILED: ["Not paid", "Not paid, nothing charged"],
+};
+type Named = Pick<Order, "route"> & { product?: Pick<Order["product"], "booking" | "bill"> };
+const words = (o: Named) => (o.product?.booking ? BOOKED : o.product?.bill ? PAID : {});
+export function label(o: Named & Pick<Order, "state">): string {
+  return words(o)[o.state]?.[0] || (o.route === "own-card" && OWN_CARD[o.state]?.[0]) || LABEL[o.state];
 }
 
-export function stepText(o: Pick<Order, "route">, s: OrderState): string {
-  return (o.route === "own-card" && OWN_CARD[s]?.[1]) || STEP_TEXT[s];
+export function stepText(o: Named, s: OrderState): string {
+  return words(o)[s]?.[1] || (o.route === "own-card" && OWN_CARD[s]?.[1]) || STEP_TEXT[s];
 }
 
 /** The happy path of an order bought through the exchange or with the shopper's own card, in order. */

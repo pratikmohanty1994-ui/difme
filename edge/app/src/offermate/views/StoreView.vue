@@ -7,7 +7,9 @@ import { visit } from "../buying";
 import { useAction, useApp } from "../context";
 import type { CardRef, Offer } from "../model";
 import { live } from "../live";
+import { KINDS } from "../concierge";
 import { rupees } from "../money";
+import { PAY_SITES } from "../stores";
 import OfferRow from "../ui/OfferRow.vue";
 import DealCard from "../ui/DealCard.vue";
 import StoreMark from "../ui/StoreMark.vue";
@@ -20,10 +22,12 @@ const cards = ref<CardRef[]>([]);
 onMounted(async () => { cards.value = await app.api.cards().catch(() => []); });
 const banks = computed(() => cards.value.map((c) => c.bank));
 const store = computed(() => app.catalog.value?.stores.find((s) => s.id === props.id));
+/** What a booking site sells, to search in the concierge. */
+const sorts = computed(() => KINDS.filter((k) => app.catalog.value?.products.some((p) => p.store === props.id && p.booking?.sort === k.id)));
 const why = (o: Offer) => [o.needs, o.emi && !live.emi && "Only when you pay by card EMI"].filter(Boolean).join(". ") || undefined;
 const offers = computed(() => (app.catalog.value?.offers ?? []).filter((o) => o.store === props.id && !o.page && !(live.feed && o.example)).sort((a, b) => Number(!!why(a)) - Number(!!why(b)) || b.capMinor - a.capMinor));
 const coupons = computed(() => (app.catalog.value?.coupons ?? []).filter((c) => c.store === props.id && !(live.feed && c.example)));
-const products = computed(() => (app.catalog.value?.products ?? []).filter((p) => p.store === props.id).map((p) => bestWay(p, app.catalog.value!, banks.value)).sort((a, b) => b.saveMinor - a.saveMinor));
+const products = computed(() => (app.catalog.value?.products ?? []).filter((p) => p.store === props.id && !p.booking && !p.bill).map((p) => bestWay(p, app.catalog.value!, banks.value)).sort((a, b) => b.saveMinor - a.saveMinor));
 </script>
 
 <template>
@@ -34,6 +38,9 @@ const products = computed(() => (app.catalog.value?.products ?? []).filter((p) =
     <p class="om-hint mt-8 mb-0">Open a product there and your agents show what they can save. They read the product, its price and the offers on its page, never sign-in or payment pages.</p>
     <p v-if="store.ucp || store.agentPays" class="om-hint mt-8 mb-0">Your agent can also buy here with your own card, after you approve.</p>
     <p v-if="error" class="om-error mt-12" role="alert">{{ error }}</p>
+
+    <div v-if="sorts.length" class="om-row gap-8 mt-16 u-wrap"><button v-for="k in sorts" :key="k.id" type="button" class="om-chip om-row gap-6" @click="app.openBooking({ sort: k.id })"><component :is="k.icon" :size="16" />{{ k.name }}</button></div>
+    <button v-if="PAY_SITES.has(store.id)" type="button" class="om-btn alt mt-16" @click="app.openPay('mobile')">Recharges and bills</button>
 
     <section v-if="coupons.length || offers.length" class="om-section">
       <h2 class="om-h3 mb-12">Offers here</h2>

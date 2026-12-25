@@ -4031,3 +4031,40 @@ network that signs in another way than decision 7 needs a small addition. Where 
 its key is in the URL and so in the access logs. If the store's own app opens instead of the browser, tracking depends on
 the store.
 Consumer-protection wording for the disclosure needs a lawyer's look.
+
+## ADR-047 — One concierge for every payment, and partners who earn in the areas they choose (owner 2026-12-25)
+
+**Context.** The owner: the shopper's agent should find the best offer across shopping, groceries and medicines, tickets,
+dining, trips, rides, recharges and bills, with the four ways to pay ADR-042 has (own card, a buying partner's card, a card
+to add, a price to wait for) wherever they fit; and a buying partner should be able to earn from the same areas.
+
+**Decision.** Everything stays one purchase: a catalogue product, offers, the budget, the exchange, escrow, a signed proof.
+What differs is what the shopper adds and which ways fit. Where an older decision says OfferMate only buys goods from
+stores, this one replaces it.
+1. **Bookings** (flight, train, bus, stay, movie, dining, ride). A product with `booking`; the request adds the day, the
+   people and, for a stay, the nights, and the whole price is worked out before offers are compared.
+   - A buying partner books only when the money can still be held at the end of it: it starts at least 3 hours and at
+     most 6 days from now, and the store can take the booking on the partner's phone. The partner sees the name and phone
+     number, never the home address.
+   - **Trains are compared only.** Railway rules don't let one person's account sell to others, so the shopper books.
+   - The proof is the site's signed record that it took place, through the same signed event port as a delivery.
+   - A trip plan is several purchases, each inside the budget by itself. If one can't be booked, the others stay.
+2. **Recharges and bills** (mobile, DTH, broadband; electricity, gas, water). A product with `bill`; the request adds the
+   number and, for a bill, its amount. There are three ways to pay: a bill has one price, so the agent refuses to wait.
+   - The number is sealed for its shopper and request. Runs, orders and notices show its last four characters. The buying partner who
+     has started the payment sees it, and the agent's browser when it pays; the exchange never does.
+   - A 12-digit number is refused, so that nobody can leave an Aadhaar number here.
+   - Card bills, loans and rent are left out. Monthly bills from the bank account stay with the open finance rail (ADR-040).
+3. **Medicines** are health goods anyone may buy. Prescription medicines are never in the catalogue.
+4. **Areas.** Eight: `shopping`, `quick` (groceries, medicines), `travel`, `stay`, `outing` (movies, dining), `ride`,
+   `recharge`, `bill`. A partner's card budget may name the ones it earns in. OfferMate puts them in front of the
+   partner's own rules as one more rule on the new order attribute `area`, so the exchange holds it at every bid. An
+   auction that doesn't say its area is refused for such a partner.
+5. **Reports.** What was spent, saved and earned a day, by store and by mandate, with a statement to download, worked out on
+   the phone from the person's own orders. Every mandate shows its life: signed, card approved, in use, end.
+
+The FR-02 "book it for me" pack stays: it asks providers for quotes, while this buys a published price.
+
+**Open.** The sites in the app are examples: a booking, recharge, bill or pharmacy site needs an agreement, and its checkout or
+API set up by the operator. Rides and food over ONDC need the operator to join the network as a buyer app. The cluster
+check does not cover bookings and bills yet.

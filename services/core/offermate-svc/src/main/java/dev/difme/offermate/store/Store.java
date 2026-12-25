@@ -1215,25 +1215,36 @@ public final class Store {
 
     public record PartnerEvent(String text, Long yieldMinor, long at) {}
 
-    public void partnerEvent(String sub, String id, String text, Long yieldMinor, long at) {
+    public void partnerEvent(String sub, Long mandateId, String id, String text, Long yieldMinor, long at) {
         db.tx(c -> {
-            try (PreparedStatement p = c.prepareStatement("INSERT INTO om_partner_event (id, customer, text, yield_minor, at) VALUES (?,?,?,?,?)")) {
+            try (PreparedStatement p = c.prepareStatement("INSERT INTO om_partner_event (id, customer, text, yield_minor, at, mandate_id) VALUES (?,?,?,?,?,?)")) {
                 p.setString(1, id);
                 p.setString(2, sub);
                 p.setString(3, text.length() > 200 ? text.substring(0, 200) : text);
                 if (yieldMinor == null) p.setNull(4, java.sql.Types.BIGINT);
                 else p.setLong(4, yieldMinor);
                 p.setLong(5, at);
+                if (mandateId == null) p.setNull(6, java.sql.Types.BIGINT);
+                else p.setLong(6, mandateId);
                 return p.executeUpdate();
             }
         });
     }
 
     public List<PartnerEvent> partnerEvents(String sub, int limit) {
+        return events("customer", sub, limit);
+    }
+
+    /** What happened to one card budget, the newest first. */
+    public List<PartnerEvent> mandateEvents(long mandateId, int limit) {
+        return events("mandate_id", mandateId, limit);
+    }
+
+    private List<PartnerEvent> events(String column, Object value, int limit) {
         return db.tx(c -> {
             List<PartnerEvent> out = new ArrayList<>();
-            try (PreparedStatement p = c.prepareStatement("SELECT text, yield_minor, at FROM om_partner_event WHERE customer = ? ORDER BY at DESC, id DESC")) {
-                p.setString(1, sub);
+            try (PreparedStatement p = c.prepareStatement("SELECT text, yield_minor, at FROM om_partner_event WHERE " + column + " = ? ORDER BY at DESC, id DESC")) {
+                p.setObject(1, value);
                 p.setMaxRows(limit);
                 try (ResultSet r = p.executeQuery()) {
                     while (r.next()) {

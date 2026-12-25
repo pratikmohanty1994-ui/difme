@@ -26,7 +26,7 @@ export function rupees(text) {
 }
 
 export function cartUrl(recipe, values) {
-  return recipe.cart.replace(/\{(product|coupon|bin|click)\}/g, (_, k) => encodeURIComponent(values[k] ?? ''));
+  return recipe.cart.replace(/\{(product|coupon|bin|click|date|people|nights|account|amount)\}/g, (_, k) => encodeURIComponent(values[k] ?? ''));
 }
 
 class Refused extends Error {

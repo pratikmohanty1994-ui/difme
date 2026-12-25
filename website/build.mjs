@@ -105,8 +105,8 @@ const mandate = `<figure class="mandate" aria-label="An example budget">
 const pages = {
   "index.html": [`${brand.company}: approve it once, your agent does the rest`, fill(`Approve a budget once. {{agent}} finds the card offer, buys inside your limits and tells you. No card for the offer? A buying partner has it.`), `
 <section class="hero"><div class="wrap split">
-<div><h1>Approve it once. Your agent does the rest.</h1>
-<p class="lead">Set a budget. ${agent} finds the best card offer and buys inside your limits, even while your phone is in your pocket. No card for that offer? A buying partner has one.</p>
+<div><h1>Save on what you buy. Earn on what others buy.</h1>
+<p class="lead">One agent for everything you pay for: shopping, groceries, tickets, trips, cabs, recharges and bills. ${agent} finds the best price and pays inside a budget you approve once. No card for that offer? A buying partner has one.</p>
 <p class="actions">${tryIt()}<a class="btn ghost" href="how-it-works.html">How it works</a></p></div>
 ${mandate}</div></section>
 
@@ -118,7 +118,7 @@ ${mandate}</div></section>
 
 <section class="wrap rule"><h2>Four ways to buy, side by side</h2>
 <p class="lead">${agent} checks the coupons and card offers it can read, then shows what each way costs. Pick one, or leave it to take the best one inside your budget.</p>
-<ul class="plain"><li><b>Use my card.</b> Your own card has the offer, so it pays.</li><li><b>Buying partner's card.</b> Someone who holds the right card buys it for you.</li><li><b>I have this card.</b> Add the card that has the offer and save more.</li><li><b>Watch the price.</b> Name your price. ${agent} buys when it gets there.</li></ul></section>
+<ul class="plain"><li><b>Use my card.</b> Your own card has the offer, so it pays.</li><li><b>Buying partner's card.</b> Someone who holds the right card buys it for you.</li><li><b>I have this card.</b> Add the card that has the offer and save more.</li><li><b>Watch the price.</b> Name your price. ${agent} buys when it gets there.</li></ul><p>A recharge or bill has one price, so it has the first three.</p></section>
 
 <section class="band" id="savings"><div class="wrap split">
 <div><h2>See what you'd save</h2><p>Move the price and the card offer. You always keep at least half of the discount. The rest pays the partner who buys it and our fee.</p>
@@ -140,8 +140,8 @@ ${mandate}</div></section>
 <ul class="plain"><li><b>Your phone signs them.</b> If anyone changes even one rupee, the signature no longer matches and nothing is bought.</li><li><b>Your card's passkey approves them.</b> Only you can do that.</li><li><b>The card network checks twice.</b> It compares the purchase with what you approved, then checks the one-time credential again when the payment is made.</li><li><b>Agents have to be known.</b> Each is registered with its own key, much like KYC for people. One that isn't registered can't pay.</li><li><b>Your bank can still say no.</b> It is told that an agent is paying.</li></ul>
 <p class="note">The card network in this preview is a simulator. These checks work with a real one only once that network has approved the company.</p><p><a href="how-it-works.html#limits">See it step by step</a></p></section>
 
-<section class="wrap sides"><div class="side"><h2>I want to pay less</h2><p>Ask for any product. ${agent} compares your own cards with what buying partners offer and takes the cheaper way inside your budget.</p><a href="how-it-works.html">Follow one order</a></div>
-<div class="side alt"><h2>I have cards with good offers</h2><p>Set your limits once. Your own agent bids and buys for shoppers, and you earn on every completed order.</p><a href="partners.html">What to know first</a></div></section>
+<section class="wrap sides"><div class="side"><h2>I want to pay less</h2><p>Ask for a product, a ticket, a table or a bill to be paid. ${agent} compares your own cards with what buying partners offer and takes the cheaper way inside your budget.</p><a href="how-it-works.html">Follow one order</a></div>
+<div class="side alt"><h2>I have cards with good offers</h2><p>Set your limits once and pick what to earn from: shopping, travel, dining, bills and more. Your own agent bids and buys for shoppers, and you earn on every completed order.</p><a href="partners.html">What to know first</a></div></section>
 
 <section class="wrap narrow"><h2>Common questions</h2>${questions(faq.slice(0, 5))}<p><a href="faq.html">All questions</a></p></section>`],
 
@@ -150,7 +150,7 @@ ${mandate}</div></section>
 <p class="lead">You take part once, at the start. Each later step is checked by a part of the system that cannot skip it.</p>
 <ol class="journey">
 <li id="limits"><h2>You approve a budget</h2><p>Say it in your own words, such as "up to 15,000 an order, 75,000 a month, for 3 months". The app shows each limit it understood, and says so when something is unclear. You can change any of them. Then your phone signs it with a key that never leaves the phone, and your card approves it with your passkey. It names the limits, the card and one delivery address.</p></li>
-<li><h2>You ask</h2><p>In words, with a link from a shop, or from the catalogue. ${agent} finds the product and every card offer on it.</p></li>
+<li><h2>You ask</h2><p>In words, with a link from a shop, or from the catalogue. A booking needs a day and people, a bill its number. ${agent} finds the product and every card offer on it.</p></li>
 <li><h2>The cheaper way wins</h2><p>If your own card has the offer, ${agent} pays with that. If not, partners who hold the right card bid for 50 milliseconds. Price, record and speed decide.</p></li>
 <li><h2>The budget is checked</h2><p>A separate service compares this purchase with what you signed: amount, total, store, product, how often, dates, address. Outside it, the purchase stops and comes to you.</p></li>
 <li><h2>It is bought</h2><p>${agent} pays through the shop's agent connection where there is one, or at shops the company has set up, in a browser of its own. With a buying partner, your card is held. The partner's agent buys with the partner's own card, and only that partner gets your address. If their card is declined, the next partner takes over.</p></li>
@@ -162,7 +162,7 @@ ${mandate}</div></section>
   "partners.html": [`Buying partners | ${brand.company}`, "Set your limits once. Your agent buys for shoppers with your card, and you earn on completed orders.", `
 <section class="wrap page"><h1>Your card offers, earning while you do something else</h1>
 <p class="lead">You approve one budget for your own agent. It bids for orders your card has an offer on, and buys inside your limits. You are not asked for each order.</p>
-<div class="edges"><div class="in"><h2>What you set</h2><ul><li>Your total budget and the most per order</li><li>The least you want to earn</li><li>Your own rules, such as shops or products to skip</li><li>How many days it runs</li></ul></div>
+<div class="edges"><div class="in"><h2>What you set</h2><ul><li>Your total budget and the most per order</li><li>What to earn from: shopping, groceries, travel, hotels, outings, cabs, recharges or bills</li><li>The least you want to earn</li><li>Your own rules, such as shops or products to skip</li><li>How many days it runs</li></ul></div>
 <div class="out"><h2>What to know first</h2><ul><li>Many banks issue cards for personal use only. Yours may refuse an offer or block the card if it buys often for others.</li><li>The shop's bill is in your name.</li><li>What you earn may be taxable.</li><li>You are repaid after delivery and the dispute window.</li><li>A deposit stands behind your bids, and part of it is lost if your card is declined.</li></ul></div></div>
 <p>You confirm that you have read this before your agent starts.</p></section>`],
 
@@ -182,7 +182,7 @@ ${mandate}</div></section>
 }</code></pre></div>
 <p>The build stops if a colour is hard to read or a link is unsafe.</p>
 <h2>What you bring</h2><ul class="plain"><li>Your payment licences, or a partner that holds them. Escrow and card payments are regulated.</li><li>Agreements with card networks, banks and shops. The platform includes simulators so you can build before you have them.</li><li>Your own terms, privacy policy and grievance officer, reviewed by a lawyer.</li><li>A security review before real money moves.</li></ul>
-<h2>What you get</h2><ul class="plain"><li>A matching engine, budgets that agents cannot exceed, and evidence for every order.</li><li>Apps for Android, desktop and web.</li><li>Eleven service descriptions, from shopping to storage.</li><li>Apache License 2.0: use it, change it, sell it.</li></ul>
+<h2>What you get</h2><ul class="plain"><li>A matching engine, budgets that agents cannot exceed, and evidence for every order.</li><li>Apps for Android, desktop and web.</li><li>Twelve service descriptions, from shopping to storage.</li><li>Apache License 2.0: use it, change it, sell it.</li></ul>
 ${links.source ? `<p class="actions">${ext(links.source, "Get the source", "btn")}</p>` : ""}</section>`],
 
   "faq.html": [`Questions | ${brand.company}`, "Budgets, cards, bills, returns and what is stored.", `

@@ -5,7 +5,9 @@
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
 import { BadgeCheck, CreditCard, Gavel, Pause, Play, Plus, ShieldCheck, Wallet, XCircle } from "@lucide/vue";
 import { ago, startCardEnrolment, useAction, useApp } from "../context";
-import { DAY_MS, istDay } from "../dates";
+import { AREAS } from "../areas";
+import DayBars from "../ui/DayBars.vue";
+import { earnedByDay } from "../reports";
 import type { CardRef, Mandate, Partner, PartnerPurchase } from "../model";
 import { rupees } from "../money";
 import MandateSheet from "./MandateSheet.vue";
@@ -18,7 +20,6 @@ const cards = ref<CardRef[]>([]);
 const purchases = ref<PartnerPurchase[]>([]);
 const making = ref(false);
 const DAYS = 14;
-const BAR_PX = 92;
 let timer: ReturnType<typeof setInterval> | undefined;
 
 async function load() {
@@ -78,14 +79,7 @@ const totals = computed(() => {
     deposit: live.value.reduce((s, m) => s + m.depositHeldMinor, 0),
   };
 });
-/** Net yield per IST day, the last DAYS days, oldest first; bar heights in px (CSSOM, no inline style text). */
-const chart = computed(() => {
-  const by: Record<string, number> = {};
-  for (const m of partner.value?.mandates ?? []) for (const [d, v] of Object.entries(m.yieldByDay)) by[d] = (by[d] ?? 0) + v;
-  const days = Array.from({ length: DAYS }, (_, i) => istDay(Date.now() - (DAYS - 1 - i) * DAY_MS));
-  const max = Math.max(1, ...days.map((d) => by[d] ?? 0));
-  return days.map((d) => ({ d, v: by[d] ?? 0, h: { height: `${Math.max(4, Math.round(((by[d] ?? 0) / max) * BAR_PX))}px` }, label: d.slice(8) }));
-});
+const chart = computed(() => earnedByDay(partner.value?.mandates ?? [], DAYS));
 const share = (m: Mandate) => ({ width: `${Math.round((m.budgetLeftMinor / m.budgetTotalMinor) * 100)}%` });
 const STATUS: Record<Mandate["status"], [string, string]> = {
   AWAITING_CARD: ["Confirm your card", "warn"], ACTIVE: ["Looking for orders", "good"], PAUSED: ["Paused", "warn"], REVOKED: ["Ended", ""],
@@ -105,9 +99,14 @@ const STATUS: Record<Mandate["status"], [string, string]> = {
     <template v-else-if="!partner.kyc.verified || !partner.mandates.length">
       <div class="om-hero mb-16">
         <div class="label">Buying Partner AI</div>
-        <div class="big u-f28 mt-6">Earn on every order your agent wins</div>
-        <p class="u-dim om-small mt-8 mb-0">Shoppers without your bank's card want its discount. Your agent buys for them with your card. After delivery you get your money back, plus your earning.</p>
+        <div class="big u-f28 mt-6">Your card has offers you never use. Earn from them.</div>
+        <p class="u-dim om-small mt-8 mb-0">Someone without your bank's card wants its discount. Your agent pays with your card, they save, and you get your money back plus a share of the discount.</p>
       </div>
+      <section class="om-card mb-12" aria-label="What you can earn from">
+        <h2 class="om-h3 mb-12">Earn from what people already pay for</h2>
+        <div class="om-tiles"><span v-for="a in AREAS" :key="a.id" class="om-tile"><span class="om-mark lg book"><component :is="a.icon" :size="22" /></span>{{ a.name }}</span></div>
+        <p class="om-hint mt-14 mb-0">You choose the areas, the most you'd spend and the least you'd earn. Train tickets are left out: railway rules don't allow it.</p>
+      </section>
       <div class="om-card">
         <ol class="om-steps">
           <li :class="{ done: partner.kyc.verified, now: !partner.kyc.verified }">
@@ -158,11 +157,9 @@ const STATUS: Record<Mandate["status"], [string, string]> = {
       </section>
 
       <section class="om-section">
-        <div class="om-section-head"><h2 class="om-h3">Last {{ DAYS }} days</h2><span class="om-small om-muted">earned per day</span></div>
+        <div class="om-section-head"><h2 class="om-h3">Last {{ DAYS }} days</h2><button class="om-link" type="button" @click="app.openReports('others')">Reports</button></div>
         <div class="om-card">
-          <div class="om-bars" role="img" :aria-label="`Earned over the last ${DAYS} days`">
-            <div v-for="b in chart" :key="b.d"><div class="bar" :class="{ soft: !b.v }" :style="b.h" /><span>{{ b.label }}</span></div>
-          </div>
+          <DayBars :bars="chart" :label="`Earned each day, the last ${DAYS} days`" tone="good" />
         </div>
       </section>
 
