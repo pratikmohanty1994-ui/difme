@@ -107,6 +107,12 @@ public class OfferMateResource {
         return Api.read(() -> referrals.list(who.sub()));
     }
 
+    @GET
+    @Path("/cashback")
+    public Response cashback(@BeanParam Api.Who who) {
+        return Api.read(() -> referrals.cashback(who.sub()));
+    }
+
     // ---- the agent -----------------------------------------------------------------------------------------------
 
     @POST

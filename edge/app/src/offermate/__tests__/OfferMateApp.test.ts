@@ -182,6 +182,22 @@ describe("OfferMate", () => {
     expect(body().textContent).toContain("Order reported");
   });
 
+  it("shows cashback only once the store has confirmed the order", async () => {
+    let t = Date.now();
+    const api = sampleApi({ now: () => t, signedIn: { name: "Priya Sharma" } });
+    const c = await api.catalog(), pays = c.stores.find((s) => s.cashback)!, p = c.products.find((x) => x.store === pays.id)!;
+    await api.refer({ productId: p.id });
+    t += 10_000;
+    expect(await api.referrals()).toMatchObject([{ state: "PENDING" }]);
+    expect(await api.cashback()).toEqual({ balanceMinor: 0, entries: [] });
+    t += 15_000;
+    expect(await api.cashback()).toMatchObject({ balanceMinor: Math.floor(p.listMinor * 0.03), entries: [{ kind: "EARNED" }] });
+    await start(api);
+    await click("Orders");
+    await flushPromises();
+    expect(body().textContent).toContain("Your share of what stores pay us");
+  });
+
   it("says when a request is for something not served yet", async () => {
     await start(sampleApi({ signedIn: { name: "Priya" } }));
     await setBudget("25,000", "75,000");

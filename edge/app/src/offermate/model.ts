@@ -22,6 +22,8 @@ export interface Store {
   phoneCheckout?: boolean;
   /** The store may pay OfferMate for sales it sends (ADR-046); shown to the shopper, never used to rank. */
   earns?: boolean;
+  /** The shopper gets a share of that as cashback, once the store confirms the order. */
+  cashback?: boolean;
 }
 
 /** A visit to a store where the shopper buys by themselves; OPENED until the store reports an order. */
@@ -30,6 +32,12 @@ export interface Referral {
   item: string;
   state: "OPENED" | "PENDING" | "CONFIRMED" | "REJECTED";
   atMs: number;
+}
+
+/** The shopper's share of the commissions their purchases brought: an entry when the store confirms, another when it goes back. */
+export interface Cashback {
+  balanceMinor: number;
+  entries: { store: StoreId; item: string; kind: "EARNED" | "ADJUSTED" | "REVERSED"; amountMinor: number; atMs: number }[];
 }
 
 /** A card offer a store runs with a bank: pct off, at most capMinor, on orders of at least minOrderMinor. */

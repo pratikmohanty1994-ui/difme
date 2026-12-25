@@ -104,10 +104,11 @@ public final class Orders {
         o.deliverTo = new DeliverTo(to.name(), to.city(), to.pincode());
         o.createdAtMs = x.now();
         event(o, "HELD", proof != null ? "You approved it on your phone." : "Inside the budget you approved, so your agent went ahead.");
+        String tracked = own ? null : asciiPage(referrals.partnerLink(sub, o.id, r.product, d.productId));
         Work w = new Work(r.id, d.allowanceId, o.id, jws, proof == null ? null : proof.eventJws(), proof == null ? null : proof.deviceEat(), p.addressId(), p.cardRef(), r.product.store(),
                 o.split.bMinor(), false, d.productId,
                 standingCardMandate, null, standingCardMandate != null, own ? referrals.attribution(sub, o.id, r.product) : null, null,
-                d.productId == null ? asciiPage(r.product.url()) : null, null);
+                tracked != null ? tracked : d.productId == null ? asciiPage(r.product.url()) : null, null);
         try {
             x.store().insertOrder(sub, o.id, x.json(o), w.write(), o.state, x.now());
         } catch (RuntimeException e) {
@@ -740,7 +741,7 @@ public final class Orders {
         if (w.productId() != null || w.productUrl() != null) {  // and the code its price counts on, or the store asks for more
             ObjectNode item = body.putArray("items").addObject().put("quantity", 1);
             if (w.productId() != null) item.put("id", w.productId());
-            else item.put("url", w.productUrl());
+            if (w.productUrl() != null) item.put("url", w.productUrl());
             if (o.product.coupon() != null) body.putArray("discountCodes").add(o.product.coupon().code());
         }
         if (x.catalogue().store(o.product.store()).filter(s -> Boolean.TRUE.equals(s.phoneCheckout())).isPresent()) body.put("inPerson", true);

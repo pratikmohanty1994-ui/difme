@@ -10,7 +10,8 @@ import java.util.Map;
  * same one). The address is kept as its id; it is unsealed only for the moment it is handed to whoever buys the item
  * (the winning partner's agent, or the store).
  *
- * <p>{@code productId} is the store's own id for what is bought, or {@code productUrl} its page when the shopper gave a link.
+ * <p>{@code productId} is the store's own id for what is bought, or {@code productUrl} its page when the shopper gave a link
+ * (or, for a partner's purchase the store pays for, its tracked page: {@code Referrals.partnerLink}).
  * An own-card order also keeps the mandate the agent PSP holds on the shopper's card and,
  * when the PSP asked the cardholder to approve the purchase itself, that approval's id. {@code standing}: the card
  * mandate is the budget's, for many purchases, so an order that fails never cancels it.

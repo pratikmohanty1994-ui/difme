@@ -43,9 +43,16 @@ public final class Model {
     /**
      * The operator's agreement to be paid for purchases it sends to a store: the network that reports them, the
      * operator's id there, its tracked link ({@link Referrals#trackedLink}), and whether the agreement also covers orders
-     * the agent places itself. Operator only: the shopper's catalogue says {@code earns} instead.
+     * the agent places itself, and ({@code exchangeOrders}) orders a buying partner places for the shopper.
+     * {@code cashbackPct}: the share of a confirmed commission the shopper gets; null or 0 where the store's programme
+     * doesn't allow it. Operator only: the shopper's catalogue says {@code earns} and {@code cashback} instead.
      */
-    public record Affiliate(String network, String publisherId, String link, boolean agentOrders) {}
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record Affiliate(String network, String publisherId, String link, boolean agentOrders, Boolean exchangeOrders, Integer cashbackPct) {
+        int cashback() {
+            return cashbackPct == null ? 0 : cashbackPct;
+        }
+    }
 
     /**
      * A card offer a store runs with a bank: pct off, at most capMinor (pct 0: capMinor off flat), on orders of at least

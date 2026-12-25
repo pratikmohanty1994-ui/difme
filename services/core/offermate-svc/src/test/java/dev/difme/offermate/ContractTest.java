@@ -82,7 +82,7 @@ class ContractTest {
             type(f.getValue(), theirs, where, out);
         }
         s.path("properties").fieldNames().forEachRemaining(n -> {
-            if (!mine.containsKey(n) && !(at.equals("Store") && Set.of("earns", "agentPays").contains(n))) out.add(at + "." + n + ": the service doesn't have it");
+            if (!mine.containsKey(n) && !(at.equals("Store") && Set.of("earns", "cashback", "agentPays").contains(n))) out.add(at + "." + n + ": the service doesn't have it");
         });
     }
 

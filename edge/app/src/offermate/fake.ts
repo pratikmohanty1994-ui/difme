@@ -268,7 +268,10 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
   const waiting = new Map<string, { category: string; since: number }>();
   const PRICE_FALLS_AFTER_MS = 6_000;
 
-  const visits: Omit<Referral, "state">[] = [];
+  const visits: (Omit<Referral, "state"> & { listMinor?: number })[] = [];
+  /** The sample store reports an order after a few seconds, and confirms it a little later where it gives cashback. */
+  const PAYS_BACK = new Set(STORES.filter((s) => s.cashback).map((s) => s.id));
+  const visitState = (v: { store: string; atMs: number }) => (now() - v.atMs > 20_000 && PAYS_BACK.has(v.store) ? "CONFIRMED" : now() - v.atMs > 6_000 ? "PENDING" : "OPENED");
 
   /** A coupon the store takes together with a bank offer comes off first, when that is the cheapest way. */
   function useCoupon(run: Run, category: string) {
@@ -715,13 +718,19 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       const l = "url" in what ? parseLink(what.url, STORES) : undefined;
       const store = STORES.find((x) => x.id === (p?.store ?? l?.store));
       if (!store) throw new ApiError(404, "That product isn't in the catalogue any more.");
-      if (store.earns) visits.unshift({ store: store.id, item: p?.name ?? (l?.title || "Product from your link"), atMs: now() });
+      if (store.earns) visits.unshift({ store: store.id, item: p?.name ?? (l?.title || "Product from your link"), atMs: now(), ...(p && { listMinor: p.listMinor }) });
       return { url: p?.url ?? l?.url ?? `https://${store.hosts[0]}/`, tracked: !!store.earns };
     },
-    /** The sample store reports an order after a few seconds. */
     async referrals() {
       need();
-      return visits.map((v): Referral => ({ ...v, state: now() - v.atMs > 6_000 ? "PENDING" : "OPENED" }));
+      return visits.map((v): Referral => ({ store: v.store, item: v.item, atMs: v.atMs, state: visitState(v) }));
+    },
+    /** A sample share: 3% of the price. */
+    async cashback() {
+      need();
+      const entries = visits.filter((v) => v.listMinor && visitState(v) === "CONFIRMED")
+        .map((v) => ({ store: v.store, item: v.item, kind: "EARNED" as const, amountMinor: Math.floor(v.listMinor! * 0.03), atMs: v.atMs + 20_000 }));
+      return { balanceMinor: entries.reduce((s, e) => s + e.amountMinor, 0), entries };
     },
 
     async ask(a) {

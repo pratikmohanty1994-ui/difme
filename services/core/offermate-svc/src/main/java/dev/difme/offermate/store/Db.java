@@ -152,12 +152,22 @@ public final class Db implements AutoCloseable {
           click VARCHAR(32) PRIMARY KEY, customer VARCHAR(128) NOT NULL, store VARCHAR(24) NOT NULL, network VARCHAR(24) NOT NULL,
           item VARCHAR(80) NOT NULL, order_id VARCHAR(36) UNIQUE, created_at BIGINT NOT NULL)""",
         "CREATE INDEX IF NOT EXISTS om_referral_customer ON om_referral (customer, created_at)",
+        // the shopper's share of the commission, in percent, as it was agreed when they went (a later change isn't theirs)
+        "ALTER TABLE om_referral ADD COLUMN IF NOT EXISTS cashback_pct INT NOT NULL DEFAULT 0",
         // what the network said about an order of that visit (a visit can bring several orders)
         """
         CREATE TABLE IF NOT EXISTS om_conversion (
           network VARCHAR(24) NOT NULL, order_ref VARCHAR(64) NOT NULL, click VARCHAR(32) NOT NULL, state VARCHAR(10) NOT NULL,
           sale_minor BIGINT NOT NULL, commission_minor BIGINT NOT NULL, updated_at BIGINT NOT NULL, PRIMARY KEY (network, order_ref))""",
         "CREATE INDEX IF NOT EXISTS om_conversion_click ON om_conversion (click)",
+        // cashback, append only: an order's entries add up to the shopper's share of its commission while it is confirmed,
+        // and to nothing otherwise. seq counts an order's entries under the lock on its om_conversion row
+        """
+        CREATE TABLE IF NOT EXISTS om_cashback (
+          network VARCHAR(24) NOT NULL, order_ref VARCHAR(64) NOT NULL, seq INT NOT NULL, customer VARCHAR(128) NOT NULL,
+          click VARCHAR(32) NOT NULL, kind VARCHAR(10) NOT NULL, amount_minor BIGINT NOT NULL, created_at BIGINT NOT NULL,
+          PRIMARY KEY (network, order_ref, seq))""",
+        "CREATE INDEX IF NOT EXISTS om_cashback_customer ON om_cashback (customer, created_at)",
     };
 
     /** Runs {@code tx} in one transaction: commits on return, rolls back on any exception. */

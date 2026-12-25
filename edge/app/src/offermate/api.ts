@@ -11,7 +11,7 @@ import {
   ApiError,
   type Address, type AddressIn, type Allowance, type AllowanceDraft, type AllowanceIn, type ApprovalDraft, type Ask, type CardEnrolment, type CardRef,
   type Catalog, type CustomTable, type Evidence, type KycRequest, type Mandate, type MandateIn, type Notice, type Order, type Partner, type PartnerPurchase, type DeclineReason,
-  type Profile, type Referral, type RuleCheck, type RuleOrder, type Run, type SurfaceProof,
+  type Cashback, type Profile, type Referral, type RuleCheck, type RuleOrder, type Run, type SurfaceProof,
 } from "./model";
 
 export type AuthKind = "shell" | "web" | "sample";
@@ -44,6 +44,7 @@ export interface OfferMateApi {
   /** The store's page, for a shopper who buys there by themselves; tracked where the store pays OfferMate. */
   refer(what: { productId: string } | { url: string }): Promise<{ url: string; tracked: boolean }>;
   referrals(): Promise<Referral[]>;
+  cashback(): Promise<Cashback>;
 
   /** The shopper's agent: understands the ask (front door), finds offers, checks own cards, proposes routes. */
   ask(a: Ask): Promise<Run>;
@@ -145,6 +146,7 @@ export function client(send: Send, auth: Auth): OfferMateApi {
     catalog: () => call("GET", "/catalog"),
     refer: (what) => call("POST", "/referrals", what),
     referrals: () => call("GET", "/referrals"),
+    cashback: () => call("GET", "/cashback"),
     ask: (a) => call("POST", "/runs", a),
     stop: (id) => call("POST", `/runs/${enc(id)}/stop`, {}),
     run: (id) => call("GET", `/runs/${enc(id)}`),

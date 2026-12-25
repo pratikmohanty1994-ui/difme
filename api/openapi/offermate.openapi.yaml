@@ -107,6 +107,19 @@ paths:
         "200": { description: "The visits", content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Referral" } } } } }
         "401": { $ref: "#/components/responses/Problem" }
 
+  /v1/offermate/cashback:
+    get:
+      tags: [profile]
+      operationId: getCashback
+      description: >-
+        The shopper's share of the commissions stores paid for their purchases (ADR-046), newest entry first. An entry is
+        written only when the store has confirmed the order, and another takes it back when the order is returned. It is a
+        record: no payout exists yet.
+      parameters: [{ $ref: "#/components/parameters/Customer" }]
+      responses:
+        "200": { description: "The balance and its newest entries", content: { application/json: { schema: { $ref: "#/components/schemas/Cashback" } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+
   /v1/offermate/runs:
     post:
       tags: [agent]
@@ -713,7 +726,7 @@ paths:
                 type: array
                 items:
                   type: object
-                  required: [store, network, state, count, saleMinor, commissionMinor]
+                  required: [store, network, state, count, saleMinor, commissionMinor, cashbackMinor]
                   properties:
                     store: { type: string }
                     network: { type: string }
@@ -721,6 +734,7 @@ paths:
                     count: { type: integer, format: int64 }
                     saleMinor: { $ref: "#/components/schemas/Minor" }
                     commissionMinor: { $ref: "#/components/schemas/Minor" }
+                    cashbackMinor: { $ref: "#/components/schemas/Minor" }
         "401": { $ref: "#/components/responses/Problem" }
 
   /v1/operator/offermate/referrals/{network}/statement:
@@ -847,6 +861,7 @@ components:
             bank: { type: string, maxLength: 200, description: The bank asks for its cardholder }
             merchantId: { type: string, pattern: "^[A-Za-z0-9-]{1,24}$", description: "The store's id at its acquirer, when the network doesn't match it by name" }
         earns: { type: boolean, description: "Shopper's catalogue: the store may pay OfferMate for sales it sends (ADR-046)" }
+        cashback: { type: boolean, description: "Shopper's catalogue: the shopper gets a share of that once the store confirms the order" }
         affiliate:
           type: object
           description: "Operator's catalogue only: the agreement to be paid for sales sent to the store"
@@ -856,6 +871,8 @@ components:
             publisherId: { type: string, pattern: "^[A-Za-z0-9-]{1,24}$" }
             link: { type: string, maxLength: 300, description: "The network's https deep link with {url} and {click}, or ?name=value&… with {click} to add to the product's page" }
             agentOrders: { type: boolean, description: The agreement also covers orders the agent places itself }
+            exchangeOrders: { type: boolean, description: "The agreement also covers orders a buying partner places for the shopper; they then get the tracked page" }
+            cashbackPct: { type: integer, format: int32, minimum: 0, maximum: 100, description: "The shopper's share of a confirmed commission, where the store's programme allows it" }
     Offer:
       type: object
       required: [id, store, bank, pct, capMinor, minOrderMinor]
@@ -915,6 +932,23 @@ components:
         item: { type: string }
         state: { enum: [OPENED, PENDING, CONFIRMED, REJECTED], description: "OPENED until the store reports an order" }
         atMs: { type: integer, format: int64 }
+    Cashback:
+      type: object
+      required: [balanceMinor, entries]
+      properties:
+        balanceMinor: { $ref: "#/components/schemas/Minor" }
+        entries:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            required: [store, item, kind, amountMinor, atMs]
+            properties:
+              store: { type: string }
+              item: { type: string }
+              kind: { enum: [EARNED, ADJUSTED, REVERSED] }
+              amountMinor: { type: integer, format: int64, description: "Negative when it takes back" }
+              atMs: { type: integer, format: int64 }
     Catalog:
       type: object
       required: [stores, offers, products]

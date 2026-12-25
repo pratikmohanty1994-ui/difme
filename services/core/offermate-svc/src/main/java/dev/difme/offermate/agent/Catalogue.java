@@ -115,6 +115,7 @@ public final class Catalogue {
             if (a != null && (a.network() == null || !STORE_ID.matcher(a.network()).matches() || a.publisherId() == null || !ID.matcher(a.publisherId()).matches()
                     || !Referrals.linkTemplate(a.link())))
                 p.add("store " + s.id() + ": affiliate has a network, a publisherId and a link with {click}: an https deep link with {url}, or ?name=value to add to the page");
+            if (a != null && (a.cashback() < 0 || a.cashback() > 100)) p.add("store " + s.id() + ": affiliate cashbackPct 0 to 100");
         }
         for (Offer o : c.offers()) {
             if (o == null || o.id() == null || !ID.matcher(o.id()).matches() || !offers.add(o.id())) { p.add("offer id: letters, digits and -, unique"); continue; }
@@ -268,14 +269,16 @@ public final class Catalogue {
         return new Page(stores.stream().filter(s -> s.id().equals(l[0])).findFirst().orElseThrow(), l[1], n);
     }
 
-    /** What a shopper sees: {@code earns} says the store may pay OfferMate, without the terms; {@code agentPays}, that it has a card form. */
+    /** What a shopper sees: {@code earns} says the store may pay OfferMate, without the terms, and {@code cashback} that the shopper gets a share; {@code agentPays}, that it has a card form. */
     public com.fasterxml.jackson.databind.JsonNode shoppers() {
         Catalog all = get();
         com.fasterxml.jackson.databind.node.ObjectNode c = Jose.JSON.valueToTree(all);
         c.set("offers", Jose.JSON.valueToTree(all.stores().stream().flatMap(s -> offers(s.id()).stream()).toList()));
         for (var n : c.path("stores")) {
             var s = (com.fasterxml.jackson.databind.node.ObjectNode) n;
-            if (s.remove("affiliate") != null) s.put("earns", true);
+            var affiliate = s.remove("affiliate");
+            if (affiliate != null) s.put("earns", true);
+            if (affiliate != null && affiliate.path("cashbackPct").asInt() > 0) s.put("cashback", true);
             if (s.remove("cardForm") != null) s.put("agentPays", true);
         }
         return c;
