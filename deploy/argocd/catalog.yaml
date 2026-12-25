@@ -28,7 +28,7 @@ components:
   - { name: warpgate,          ns: ingress-system,  kind: path, profile: security, wave: 1,  pdf: "5.8" }   # after Keycloak (sign-in) and db-init (its two logins)
   - { name: istio-base,        ns: istio-system,    kind: helm, profile: security, wave: -5, pdf: "4.4", repo: https://blob.istio.io/istio-release/charts, chart: base, version: 1.32.0 }
   - { name: istiod,            ns: istio-system,    kind: helm, profile: security, wave: -4, pdf: "4.4", repo: https://blob.istio.io/istio-release/charts, chart: istiod, version: 1.32.0 }
-  - { name: istio-cni,         ns: istio-system,    kind: helm, profile: security, wave: -4, pdf: "4.4", repo: https://blob.istio.io/istio-release/charts, chart: cni, version: 1.32.0 }
+  - { name: istio-cni,         ns: istio-system,    kind: helm, profile: security, wave: -3, pdf: "4.4", repo: https://blob.istio.io/istio-release/charts, chart: cni, version: 1.32.0 }   # with ztunnel: from istio-cni on, every mesh pod's traffic goes to ztunnel, so a gap between them cuts all of them off
   - { name: ztunnel,           ns: istio-system,    kind: helm, profile: security, wave: -3, pdf: "4.4", repo: https://blob.istio.io/istio-release/charts, chart: ztunnel, version: 1.32.0 }
   - { name: istio-config,      ns: istio-system,    kind: path, profile: security, wave: -2, pdf: "4.4" }
   - { name: attestation,       ns: security,        kind: path, profile: security, wave: 2,  pdf: "11.1" }

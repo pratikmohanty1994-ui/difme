@@ -17,6 +17,11 @@ spec:
         replicas: 1
         pod: { labels: { istio.io/dataplane-mode: ambient } }
         container: { resources: { requests: { cpu: 100m, memory: 128Mi } } }
+        # The kubelet may not restart the drain helper: its shutdown hook tells Envoy to fail its own health check, and nothing
+        # takes that back, so the edge would run on without traffic. A dead helper only costs a graceful drain.
+        patch:
+          type: StrategicMerge
+          value: { spec: { template: { spec: { containers: [{ name: shutdown-manager, livenessProbe: { failureThreshold: 8640 } }] } } } }   # a day
   telemetry:
     tracing: { provider: { type: OpenTelemetry, host: alloy.observability.svc, port: 4317 }, samplingRate: 10 }
     metrics: { prometheus: {} }

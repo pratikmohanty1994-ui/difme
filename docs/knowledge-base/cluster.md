@@ -265,3 +265,9 @@
 - **Cause 2:** after its first snapshot, Debezium stores the server's log position (`0/1000118`). YugabyteDB counts a slot's changes from 1, so every later change was dropped, without an error.
 - **Fix 2:** `snapshot.mode: no_data` for both connectors. YugabyteDB 2.25.1 can't give Debezium an exported snapshot: the flag for it makes Debezium's `CREATE_REPLICATION_SLOT` fail.
 - **On a feed that already ran with a snapshot:** delete the connector's stored offset as well, or it keeps the wrong position.
+
+### Installing the mesh cut every mesh pod off for two minutes (cluster run 22, 2026-12-25)
+- **Symptom:** about 15 pods (temporal, KEDA, core-platform, the edge proxy) restarted together during the security profile; afterwards the edge pod stayed at 1/2 ready and nothing inside the cluster reached `id.difme.local`.
+- **Cause:** istio-cni sends every mesh pod's traffic to ztunnel from the moment it runs. It was in wave -4 with OpenBao and SPIRE, ztunnel in wave -3, two minutes later. Until then every health check failed.
+- **Fix:** both in wave -3.
+- **Also:** when the kubelet restarts Envoy Gateway's `shutdown-manager`, its shutdown hook makes Envoy fail its own health check for good (Envoy Gateway 1.4.0 source). The kubelet no longer restarts it (`gateway-config/gateway.yaml`). Not proven to be what kept the pod at 1/2: the run kept no logs of it. The report now has the state and logs of pods that run but are not ready.
