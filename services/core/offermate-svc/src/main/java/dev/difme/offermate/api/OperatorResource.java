@@ -39,7 +39,7 @@ public class OperatorResource {
     public Response get(@HeaderParam(OPERATOR) String operator) {
         return Api.read(() -> {
             operator(operator);
-            return catalogue.get();
+            return catalogue.operators();
         });
     }
 

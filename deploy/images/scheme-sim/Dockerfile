@@ -9,6 +9,6 @@ WORKDIR /src/services/scheme-sim
 RUN go mod download && CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -trimpath -ldflags="-s -w" -o /out/ ./cmd/...
 
 FROM gcr.io/distroless/static-debian12:nonroot
-COPY --from=build /out/scheme-sim /out/iso-adapter /out/acs /out/ds /out/vic-agent /out/agent-psp /out/threeds-server /out/shop /out/shop-agent /out/partner-agent /out/mf-sim /out/upi-sim /out/aa-sim /out/commerce-engine /usr/local/bin/
+COPY --from=build /out/scheme-sim /out/iso-adapter /out/acs /out/ds /out/vic-agent /out/agent-psp /out/threeds-server /out/shop /out/shop-agent /out/partner-agent /out/mf-sim /out/upi-sim /out/aa-sim /out/commerce-engine /out/sample-market /usr/local/bin/
 EXPOSE 8583 8080 8090 8091
 ENTRYPOINT ["/usr/local/bin/scheme-sim"]

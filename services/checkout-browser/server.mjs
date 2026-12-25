@@ -1,8 +1,8 @@
 // checkout-browser (ADR-042, decision 16, route 2): buys at a store that has no agent protocol, on its own card form, with
 // the network token and one-time code of an approved mandate. Only offermate-svc may call it (mesh policy).
 //
-//   POST /v1/checkouts            {reference, recipe, product, coupon?, bin?, totalMinor, shipTo, card}  202 {status: running}
-//   GET  /v1/checkouts/{reference}  {status: running | placed | declined | challenge | refused | unknown, storeOrderId?, reason?}
+//   POST /v1/checkouts            {reference, recipe, product, coupon?, bin?, click?, totalMinor, shipTo, card}  202 {status: running}
+//   GET  /v1/checkouts/{reference}  {status: running | placed | declined | challenge | refused | unknown, storeOrderId?, reason?, needs?}
 //
 // A reference is bought once: posted again, it answers what became of it. Jobs live in memory only: the address and the
 // card are dropped when the job ends and never logged. After a restart a reference is unknown here (404), and the caller
@@ -20,9 +20,9 @@ const optional = (v, max) => v == null || text(v, max);
 export function problem(j) {
   const r = j?.recipe, c = j?.card, a = j?.shipTo;
   if (!text(j?.reference, 80) || !/^[A-Za-z0-9_-]+$/.test(j.reference)) return 'reference';
-  if (!r || !text(r.cart, 500) || !/^https?:\/\/[^/{}?#@]+\//.test(r.cart) || !['total', 'pay', 'done', 'failed'].every(k => text(r[k], 200)) || !optional(r.bank, 200)
+  if (!r || !text(r.cart, 500) || !/^https?:\/\/[^/{}?#@]+\//.test(r.cart) || !['total', 'pay', 'done', 'failed'].every(k => text(r[k], 200)) || !['bank', 'guest', 'codeField', 'codeApply'].every(k => optional(r[k], 200)) || !r.codeField !== !r.codeApply
     || !(r.hosts ?? []).every(h => typeof h === 'string' && /^[a-z0-9.-]{3,253}$/.test(h))) return 'recipe';
-  if (!text(j.product, 100) || !optional(j.coupon, 40) || !(j.bin == null || /^\d{6}$/.test(j.bin))) return 'product';
+  if (!text(j.product, 100) || !optional(j.coupon, 40) || !(j.bin == null || /^\d{6}$/.test(j.bin)) || !(j.click == null || /^[0-9a-f]{32}$/.test(j.click))) return 'product';
   if (!Number.isSafeInteger(j.totalMinor) || j.totalMinor <= 0) return 'totalMinor';
   if (!a || !text(a.name, 100) || !text(a.line, 300) || !text(a.city, 100) || !/^\d{6}$/.test(a.pincode) || !/^\d{10}$/.test(a.phone)) return 'shipTo';
   if (!c || !text(c.name, 100) || !/^\d{12,19}$/.test(c.number) || !/^(0[1-9]|1[0-2])$/.test(c.expMonth) || !/^20\d\d$/.test(c.expYear) || !/^\d{3,4}$/.test(c.code)) return 'card';

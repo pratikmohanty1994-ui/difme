@@ -586,6 +586,7 @@ public final class Orders {
         Work paying = w.withCardForm(c.path("credentialRef").asText(), x.now());
         ObjectNode job = Jose.JSON.createObjectNode().put("reference", o.id).put("product", w.productId()).put("bin", card.bin()).put("totalMinor", w.amountMinor());
         if (o.product.coupon() != null) job.put("coupon", o.product.coupon().code());
+        if (w.attribution() != null) job.put("click", w.attribution().get("click_id"));
         job.set("recipe", Jose.JSON.valueToTree(st.cardForm()));
         job.putObject("shipTo").put("name", to.name()).put("line", to.line()).put("city", to.city()).put("pincode", to.pincode()).put("phone", to.phone());
         job.putObject("card").put("name", to.name()).put("number", c.path("token").asText()).put("expMonth", c.path("tokenExpirationMonth").asText())
@@ -633,9 +634,13 @@ public final class Orders {
         }
         cancelCardMandate(w);
         fail(row, o, w, switch (status) {
-            case "refused" -> sentence(store) + "'s checkout didn't show the " + Pricing.rupees(w.amountMinor()) + " you approved, so your agent didn't pay.";
+            case "refused" -> "sign-in".equals(r.path("needs").asText()) ? sentence(store) + " sells to signed-in customers only, and your agent never signs in for you. Nothing was bought; you can buy it there yourself."
+                    : "one-time-code".equals(r.path("needs").asText()) ? sentence(store) + " asks for a one-time code first, which is only for you to type. Nothing was bought; you can buy it there yourself."
+                    : sentence(store) + "'s checkout didn't show the " + Pricing.rupees(w.amountMinor()) + " you approved, so your agent didn't pay.";
             case "declined" -> "Your card declined the payment at " + store + ", so nothing was bought.";
-            case "challenge" -> "Your bank wanted to check with you in person, which your agent can't do for you. Nothing was charged; you can buy it at " + store + " yourself.";
+            case "challenge" -> r != null && "one-time-code".equals(r.path("needs").asText())
+                    ? sentence(store) + " asked for a one-time code, which is only for you to type: your agent never reads or enters one. Nothing was charged; you can buy it there yourself."
+                    : "Your bank wanted to check with you in person, which your agent can't do for you. Nothing was charged; you can buy it at " + store + " yourself.";
             default -> sentence(store) + " didn't take the payment, so nothing was bought.";
         });
     }

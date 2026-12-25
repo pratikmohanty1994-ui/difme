@@ -56,6 +56,10 @@ public final class Catalogue {
     private final LongSupplier clock;
     private volatile Catalog cached;
     private volatile long cachedAt;
+    private volatile Merged merged;
+
+    /** The operator's catalogue with the stores' feeds in it, as of one feed and one moment. */
+    private record Merged(Catalog base, Object feed, long atMs, Catalog all) {}
 
     public Catalogue(dev.difme.offermate.store.Store store, LiveOffers live, LongSupplier clock) {
         this.store = store;
@@ -64,7 +68,22 @@ public final class Catalogue {
         store.putCatalogue(write(sample()), true, clock.getAsLong());
     }
 
+    /**
+     * The catalogue that counts now: the operator's, with the prices and codes its stores publish in their own feeds
+     * ({@link LiveOffers#over}). The sample stays as it is.
+     */
     public Catalog get() {
+        Catalog base = operators();
+        if (base.sample()) return base;
+        long now = clock.getAsLong();
+        Object feed = live.stores();
+        Merged m = merged;
+        if (m == null || m.base() != base || m.feed() != feed || now - m.atMs() >= TTL_MS) merged = m = new Merged(base, feed, now, live.over(base));
+        return m.all();
+    }
+
+    /** The operator's own catalogue, as they wrote it. */
+    public Catalog operators() {
         long now = clock.getAsLong();
         Catalog c = cached;
         if (c != null && now - cachedAt < TTL_MS) return c;
@@ -110,7 +129,7 @@ public final class Catalogue {
             if (s.ucp() != null && !ucpEndpoint(s.ucp())) p.add("store " + s.id() + ": ucp is the store's UCP REST endpoint, an http(s) URL without query or fragment");
             if (s.ucp() != null && s.cardForm() != null) p.add("store " + s.id() + ": cardForm is for stores without ucp");
             if (s.cardForm() != null && !cardForm(s.cardForm()))
-                p.add("store " + s.id() + ": cardForm has a cart page (http(s), with {product}), up to 10 further hosts, and the selectors total, pay, done, failed and maybe bank");
+                p.add("store " + s.id() + ": cardForm has a cart page (http(s), with {product}), up to 10 further hosts, and the selectors total, pay, done, failed and maybe bank, guest, codeField with codeApply");
             Model.Affiliate a = s.affiliate();
             if (a != null && (a.network() == null || !STORE_ID.matcher(a.network()).matches() || a.publisherId() == null || !ID.matcher(a.publisherId()).matches()
                     || !Referrals.linkTemplate(a.link())))
@@ -249,11 +268,12 @@ public final class Catalogue {
 
     private static boolean cardForm(Model.CardForm f) {
         for (String s : new String[] {f.total(), f.pay(), f.done(), f.failed()}) if (s == null || s.isBlank() || s.length() > 200) return false;
-        if (f.bank() != null && (f.bank().isBlank() || f.bank().length() > 200) || f.merchantId() != null && !ID.matcher(f.merchantId()).matches()) return false;
+        for (String s : new String[] {f.bank(), f.guest(), f.codeField(), f.codeApply()}) if (s != null && (s.isBlank() || s.length() > 200)) return false;
+        if ((f.codeField() == null) != (f.codeApply() == null) || f.merchantId() != null && !ID.matcher(f.merchantId()).matches()) return false;
         if (f.hosts() != null && (f.hosts().size() > 10 || !f.hosts().stream().allMatch(h -> h != null && HOST.matcher(h).matches()))) return false;
         if (f.cart() == null || f.cart().length() > 500 || !f.cart().contains("{product}")) return false;
         try {
-            java.net.URI u = new java.net.URI(f.cart().replaceAll("\\{(product|coupon|bin)}", "x"));
+            java.net.URI u = new java.net.URI(f.cart().replaceAll("\\{(product|coupon|bin|click)}", "x"));
             // the host is the operator's, never the product's: a placeholder may only be in the path or the query
             return ("https".equals(u.getScheme()) || "http".equals(u.getScheme())) && u.getHost() != null && u.getUserInfo() == null && u.getRawFragment() == null
                     && f.cart().startsWith(u.getScheme() + "://" + u.getRawAuthority() + "/");

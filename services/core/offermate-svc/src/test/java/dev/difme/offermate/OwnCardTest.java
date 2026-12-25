@@ -415,6 +415,20 @@ class OwnCardTest {
     }
 
     @Test
+    void whatOnlyThePersonCanDoIsLeftToThem() throws Exception {
+        for (String[] e : new String[][] {{"refused", "sign-in", "signed-in customers only"}, {"refused", "one-time-code", "one-time code first"}, {"challenge", "one-time-code", "never reads or enters"}}) {
+            reset();
+            Shopper s = new Shopper();
+            String oid = paying(s);
+            world.browserOutcomes.put(oid, Jose.JSON.createObjectNode().put("status", e[0]).put("needs", e[1]));
+            orders.carry(oid);
+            JsonNode o = order(s, oid);
+            assertEquals("FAILED", o.path("state").asText());
+            assertTrue(o.path("events").toString().contains(e[2]), o.toString());
+        }
+    }
+
+    @Test
     void theOperatorsCardFormIsChecked() {
         for (String cart : new String[] {"https://{product}.example/x", "ftp://a.example/{product}", "https://a.example/cart", "https://u@a.example/{product}"}) {
             var c = Jose.JSON.createObjectNode();
@@ -424,6 +438,8 @@ class OwnCardTest {
             st.putArray("hosts").add("a.example");
             st.putObject("cardForm").put("cart", cart).put("total", "#t").put("pay", "#p").put("done", "#d").put("failed", "#f");
             assertEquals(422, org.junit.jupiter.api.Assertions.assertThrows(dev.difme.offermate.agent.Problem.class, () -> catalogue.replace(c.toString())).status, cart);
+            ((com.fasterxml.jackson.databind.node.ObjectNode) st.at("/cardForm")).put("cart", "https://a.example/{product}?c={click}").put("codeField", "#c");
+            assertEquals(422, org.junit.jupiter.api.Assertions.assertThrows(dev.difme.offermate.agent.Problem.class, () -> catalogue.replace(c.toString())).status, "a code field without its button");
         }
     }
 }

@@ -118,6 +118,63 @@ class LiveOffersTest {
         assertTrue(!operator.contains("live-"), "the operator's document stays the operator's");
     }
 
+    /** The simulated stores (services/scheme-sim/internal/samplemarket), as the operator loads them. */
+    private static String sampleMarket() throws Exception {
+        return java.nio.file.Files.readString(java.nio.file.Path.of("../../scheme-sim/internal/samplemarket/testdata/catalogue.json"));
+    }
+
+    private static ObjectNode shelf(String store, long seenAtMs) {
+        ObjectNode f = feed();
+        ObjectNode s = f.putArray("stores").addObject().put("store", store).put("seenAtMs", seenAtMs);
+        s.putArray("products");
+        s.putArray("coupons");
+        return f;
+    }
+
+    private List<String> sold(String store) {
+        return catalogue.get().products().stream().filter(p -> p.store().equals(store)).map(p -> p.id() + " " + p.listMinor()).toList();
+    }
+
+    @Test
+    void aStoresOwnFeedSetsItsPricesAndCodes() throws Exception {
+        put(sampleMarket());
+        List<String> own = sold("maple"), harbour = sold("harbour");
+        String document = given().header("X-Difme-Operator", "ops-1").get("/v1/operator/offermate/catalog").asString();
+        ObjectNode f = shelf("maple", World.T0);
+        ArrayNode products = (ArrayNode) f.at("/stores/0/products"), codes = (ArrayNode) f.at("/stores/0/coupons");
+        ObjectNode kettle = products.addObject().put("id", "maple-kettle").put("name", "Steel kettle 1.5 L").put("category", "Home").put("kind", "home").put("listMinor", 199_900)
+                .put("deliveryMinor", 0).put("url", "https://maple-sim.difme.local/p/maple-kettle").put("store", "harbour");
+        products.add(kettle.deepCopy().put("id", "elsewhere").put("url", "https://evil.example/p/1"));
+        products.add(kettle.deepCopy().put("id", "harbour-watch"));
+        products.add(kettle.deepCopy().put("id", "free").put("listMinor", 0));
+        products.add(kettle.deepCopy().put("id", "odd").put("surprise", true));
+        products.add("text");
+        codes.addObject().put("code", "NEWCODE").put("capMinor", 20_000).put("minOrderMinor", 0).put("withBankOffer", true).put("untilMs", World.T0 + 60_000);
+        codes.addObject().put("code", "OVER").put("capMinor", 20_000).put("minOrderMinor", 0).put("withBankOffer", true).put("untilMs", World.T0 - 1);
+        codes.addObject().put("code", "no code").put("capMinor", 20_000).put("minOrderMinor", 0).put("withBankOffer", true).put("untilMs", World.T0 + 60_000);
+        live.accept(f);
+        List<String> now = sold("maple");
+        assertEquals("maple-kettle 199900", now.get(0));
+        assertTrue(now.stream().noneMatch(p -> p.startsWith("elsewhere") || p.startsWith("harbour") || p.startsWith("free")), now.toString());
+        assertEquals(harbour, sold("harbour"), "a store's feed speaks for that store only");
+        assertEquals(List.of("NEWCODE"), catalogue.get().coupons().stream().filter(k -> k.store().equals("maple")).map(k -> k.code()).toList());
+        assertEquals(document, given().header("X-Difme-Operator", "ops-1").get("/v1/operator/offermate/catalog").asString(), "the operator's document stays the operator's");
+
+        world.now.set(World.T0 + 120_000);
+        assertTrue(catalogue.get().coupons().stream().noneMatch(k -> k.store().equals("maple")), "a code ends on its time");
+        world.now.set(World.T0 + DAY);
+        assertEquals(own, sold("maple"), "a price nobody read for a day no longer counts");
+        world.now.set(World.T0);
+        live.accept(shelf("maple", World.T0));
+        assertEquals(own, sold("maple"), "an empty feed says nothing");
+
+        put(before);
+        if (catalogue.get().sample()) {
+            live.accept(f);
+            assertTrue(sold("maple").isEmpty(), "never in the sample");
+        }
+    }
+
     @Test
     void theAgentBuysWithABanksOwnOffer() throws Exception {
         withoutOffersAt("flipkart");

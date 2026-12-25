@@ -31,14 +31,17 @@ public final class Model {
 
     /**
      * How the agent's browser buys at a store, written and tested by the operator. {@code cart}: the checkout page of a
-     * product, with {product} and, where the store takes them, {coupon} and {bin} (the card's first six digits, for the
-     * bank's offer). {@code hosts}: further hosts the page needs, such as its payment frame's; the browser reaches no
+     * product, with {product} and, where the store takes them, {coupon}, {bin} (the card's first six digits, for the
+     * bank's offer) and {click} (the affiliate click id, when the agreement covers the agent's orders). {@code hosts}: further hosts the page needs, such as its payment frame's; the browser reaches no
      * other. CSS selectors: {@code total} (the amount to pay), {@code pay} (the button), {@code done} (the order number),
-     * {@code failed} and {@code bank} (the bank wants its cardholder). {@code merchantId}: the store's id at its acquirer,
+     * {@code failed} and {@code bank} (the bank wants its cardholder); {@code guest}, the choice to go on without an
+     * account, when the store asks first; {@code codeField} and {@code codeApply}, where the discount code is typed when
+     * the cart page doesn't take it. {@code merchantId}: the store's id at its acquirer,
      * when the network matches by it rather than by name. Operator only: a shopper sees that the store has one.
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record CardForm(String cart, List<String> hosts, String total, String pay, String done, String failed, String bank, String merchantId) {}
+    public record CardForm(String cart, List<String> hosts, String total, String pay, String done, String failed, String bank, String merchantId,
+                           String guest, String codeField, String codeApply) {}
 
     /**
      * The operator's agreement to be paid for purchases it sends to a store: the network that reports them, the

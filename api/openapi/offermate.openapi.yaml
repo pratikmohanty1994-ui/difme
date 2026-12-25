@@ -852,13 +852,16 @@ components:
           description: "Operator's catalogue only, never with ucp: how the agent's browser buys on the store's own card form (ADR-042, decision 16). total, pay, done, failed and bank are CSS selectors"
           required: [cart, total, pay, done, failed]
           properties:
-            cart: { type: string, maxLength: 500, description: "The checkout page of a product, with {product} and, where the store takes them, {coupon} and {bin} (the card's first six digits)" }
+            cart: { type: string, maxLength: 500, description: "The checkout page of a product, with {product} and, where the store takes them, {coupon}, {bin} (the card's first six digits) and {click} (the affiliate click id)" }
             hosts: { type: array, maxItems: 10, items: { type: string }, description: Further hosts the page needs; the browser reaches no other }
             total: { type: string, maxLength: 200, description: The amount to pay; it must equal what was approved }
             pay: { type: string, maxLength: 200, description: "The button, pressed at most once" }
             done: { type: string, maxLength: 200, description: The order number after paying }
             failed: { type: string, maxLength: 200, description: The payment failed }
             bank: { type: string, maxLength: 200, description: The bank asks for its cardholder }
+            guest: { type: string, maxLength: 200, description: "The choice to go on without an account, when the store asks first" }
+            codeField: { type: string, maxLength: 200, description: "Where the discount code is typed, when the cart page doesn't take it; with codeApply" }
+            codeApply: { type: string, maxLength: 200, description: The button that applies the code }
             merchantId: { type: string, pattern: "^[A-Za-z0-9-]{1,24}$", description: "The store's id at its acquirer, when the network doesn't match it by name" }
         earns: { type: boolean, description: "Shopper's catalogue: the store may pay OfferMate for sales it sends (ADR-046)" }
         cashback: { type: boolean, description: "Shopper's catalogue: the shopper gets a share of that once the store confirms the order" }
