@@ -82,6 +82,8 @@ type Mandate struct {
 	LimitMinor                         int64
 	PerPurchaseMinor                   int64       // the most one purchase may cost (0: only the limit)
 	Recurrence                         *Recurrence // how often it may buy (nil: no rule)
+	Quantity                           int         // the most items in one order (0: not said)
+	MerchantCategory                   string      // what the merchants sell, in words ("": not said)
 	Currency, PurchaseType             string
 	Category                           string // RBI category (rbi.go)
 	Until                              time.Time
@@ -438,12 +440,15 @@ type MandateRequest struct {
 	Limit        string      `json:"limit"`                    // major units, e.g. "500.00"
 	PerPurchase  string      `json:"maxPerPurchase,omitempty"` // the most one purchase may cost, major units
 	Recurrence   *Recurrence `json:"recurrence,omitempty"`
-	Currency     string      `json:"currency"`
-	ValidDays    int         `json:"validDays"`
-	MaxPurchases int         `json:"maxPurchases,omitempty"` // purchases the mandate covers (default DefaultMaxPurchases, at most 1000)
-	Category     string      `json:"category,omitempty"`     // RBI: insurance | mutual_fund | credit_card_bill (higher AFA-free limit)
-	Autonomous   bool        `json:"autonomous"`             // the agent asks to pay on its own inside the mandate (the cardholder sees and approves that)
-	Attended     bool        `json:"attended"`               // kept for older callers: attended is the default anyway
+	// Quantity is the most items in one order, MerchantCategory what the merchants sell: both go to the network as they are
+	Quantity         int    `json:"quantity,omitempty"`
+	MerchantCategory string `json:"merchantCategory,omitempty"`
+	Currency         string `json:"currency"`
+	ValidDays        int    `json:"validDays"`
+	MaxPurchases     int    `json:"maxPurchases,omitempty"` // purchases the mandate covers (default DefaultMaxPurchases, at most 1000)
+	Category         string `json:"category,omitempty"`     // RBI: insurance | mutual_fund | credit_card_bill (higher AFA-free limit)
+	Autonomous       bool   `json:"autonomous"`             // the agent asks to pay on its own inside the mandate (the cardholder sees and approves that)
+	Attended         bool   `json:"attended"`               // kept for older callers: attended is the default anyway
 }
 
 // Recurrence is how often a mandate may buy: at most Purchases in a calendar DAY, WEEK (from Monday) or MONTH.
@@ -489,6 +494,9 @@ func (p *PSP) RequestMandate(agentID string, q MandateRequest) (*Mandate, error)
 	if r := q.Recurrence; r != nil && (r.Purchases < 1 || r.Purchases > 1000 || r.Every != "DAY" && r.Every != "WEEK" && r.Every != "MONTH") {
 		return nil, fmt.Errorf("%w: recurrence is every DAY, WEEK or MONTH and 1..1000 purchases", ErrInvalidInput)
 	}
+	if q.Quantity < 0 || q.Quantity > 10000 || len(q.MerchantCategory) > 255 {
+		return nil, fmt.Errorf("%w: quantity 1..10000, merchantCategory at most 255 characters", ErrInvalidInput)
+	}
 	if q.ValidDays <= 0 || q.ValidDays > 365 {
 		q.ValidDays = 7
 	}
@@ -503,7 +511,7 @@ func (p *PSP) RequestMandate(agentID string, q MandateRequest) (*Mandate, error)
 		pt = "PURCHASE_AUTONOMOUS"
 	}
 	m := &Mandate{ID: newID("mdt_"), AgentID: agentID, CardholderID: q.CardholderID, CardRef: q.CardRef, Merchant: strings.Join(merchants, ", "),
-		Merchants: merchants, MaxPurchases: q.MaxPurchases, MerchantID: q.MerchantID, Description: q.Description, LimitMinor: limit, PerPurchaseMinor: perPurchase, Recurrence: q.Recurrence, Currency: strings.ToUpper(q.Currency), PurchaseType: pt, Category: q.Category,
+		Merchants: merchants, MaxPurchases: q.MaxPurchases, MerchantID: q.MerchantID, Description: q.Description, LimitMinor: limit, PerPurchaseMinor: perPurchase, Recurrence: q.Recurrence, Quantity: q.Quantity, MerchantCategory: q.MerchantCategory, Currency: strings.ToUpper(q.Currency), PurchaseType: pt, Category: q.Category,
 		Until: p.cfg.Now().AddDate(0, 0, q.ValidDays), Status: "PENDING_APPROVAL"}
 	p.mu.Lock()
 	p.mand[m.ID] = m
@@ -714,8 +722,15 @@ func vicMandates(m *Mandate, network []netMandate, leftMinor int64) []any {
 	}
 	out := make([]any, 0, len(network))
 	for _, n := range network {
-		out = append(out, map[string]any{"mandateId": n.ID, "preferredMerchantName": strings.Join(n.Merchants, ","), "description": what,
-			"effectiveUntilTime": epoch(m.Until), "declineThreshold": map[string]string{"amount": money(leftMinor), "currencyCode": m.Currency}})
+		v := map[string]any{"mandateId": n.ID, "preferredMerchantName": strings.Join(n.Merchants, ","), "description": what,
+			"effectiveUntilTime": epoch(m.Until), "declineThreshold": map[string]string{"amount": money(leftMinor), "currencyCode": m.Currency}}
+		if m.Quantity > 0 {
+			v["quantity"] = strconv.Itoa(m.Quantity)
+		}
+		if m.MerchantCategory != "" {
+			v["merchantCategory"] = m.MerchantCategory
+		}
+		out = append(out, v)
 	}
 	return out
 }
@@ -736,6 +751,12 @@ func (p *PSP) mandateToken(m *Mandate, approved time.Time) (string, error) {
 	}
 	if m.Recurrence != nil {
 		terms = append(terms, [2]any{"recurrence", m.Recurrence})
+	}
+	if m.Quantity > 0 {
+		terms = append(terms, [2]any{"quantity", m.Quantity})
+	}
+	if m.MerchantCategory != "" {
+		terms = append(terms, [2]any{"merchant_category", m.MerchantCategory})
 	}
 	for _, c := range terms {
 		salt := make([]byte, 16)

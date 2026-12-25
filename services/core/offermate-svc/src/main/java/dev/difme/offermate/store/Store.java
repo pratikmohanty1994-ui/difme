@@ -503,16 +503,28 @@ public final class Store {
 
     /** What the allowance has reserved since {@code fromMs}: orders reserved and not failed or fully returned. */
     public long reservedSince(String sub, String allowanceId, long fromMs) {
+        return held(sub, allowanceId, fromMs).stream().mapToLong(Long::longValue).sum();
+    }
+
+    public int purchasesSince(String sub, String allowanceId, long fromMs) {
+        return held(sub, allowanceId, fromMs).size();
+    }
+
+    /** What each order since then holds of the allowance; one whose reservation was given back is not in it. */
+    private List<Long> held(String sub, String allowanceId, long fromMs) {
         return db.tx(c -> {
-            long sum = 0;
+            List<Long> out = new ArrayList<>();
             try (PreparedStatement p = c.prepareStatement("SELECT work FROM om_order WHERE customer = ? AND reserved = TRUE AND created_at >= ?")) {
                 p.setString(1, sub);
                 p.setLong(2, fromMs);
                 try (ResultSet r = p.executeQuery()) {
-                    while (r.next()) sum += Work.read(r.getString(1)).heldAgainst(allowanceId);
+                    while (r.next()) {
+                        long amount = Work.read(r.getString(1)).heldAgainst(allowanceId);
+                        if (amount > 0) out.add(amount);
+                    }
                 }
             }
-            return sum;
+            return out;
         });
     }
 

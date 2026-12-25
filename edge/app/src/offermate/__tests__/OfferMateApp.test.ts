@@ -270,7 +270,7 @@ describe("OfferMate", () => {
     await start(sampleApi({ signedIn: { name: "Priya" } }));
     await click("Set your budget");
     const words = body().querySelector<HTMLTextAreaElement>("#om-al-words")!;
-    words.value = "Spend up to twenty thousand an order, 60k a month. Only from Amazon please";
+    words.value = "Spend up to twenty thousand an order, 60k a month. Only from Amazon, rated 4 or more, once a month";
     words.dispatchEvent(new Event("input"));
     await flushPromises();
     await click("Show me my limits", sheet());
@@ -278,7 +278,13 @@ describe("OfferMate", () => {
     expect(row("om-al-order")).toMatch(/₹20,000.*You said “Spend up to 20000 an order”/s);
     expect(row("om-al-month")).toMatch(/₹60,000.*You said “60k a month”/s);
     expect(row("om-al-save")).toMatch(/₹100.*our suggestion/s);
-    expect(sheet().textContent).toContain("can't be limited to a store yet");
+    expect(row("om-al-stores")).toMatch(/Amazon.*You said “Only from Amazon”/s);
+    expect(row("om-al-rating")).toMatch(/4\.0 out of 5.*You said/s);
+    expect(row("om-al-often")).toMatch(/Once a month.*You said “once a month”/s);
+    expect(row("om-al-goods")).toMatch(/Any product.*You set no limit here/s);
+    const net = (name: string) => sheet().querySelector(`[data-net="${name}"]`)!.textContent!;
+    expect(net("Stores")).toMatch(/Amazon.*Visa preferredMerchantName.*Mastercard checkout\.allowed_merchants/s);
+    expect(net("All orders until it ends, at most")).toMatch(/₹1,80,000.*declineThreshold/s);
     expect(sheet().textContent).toContain("Know Your Agent");
     expect(button("Confirm my budget", sheet()).disabled).toBe(true); // no card or address yet
     await click("Add an address", sheet());

@@ -177,9 +177,9 @@ public final class Model {
      * What the shopper lets their agent buy on its own, approved once: where to, with which card, and the least a purchase
      * must save. cardStatus: WAITING until the card's passkey approves the budget (at approvalUrl), ACTIVE, or ENDED.
      */
-    public record Budget(String addressId, String cardRef, long minSaveMinor, String cardStatus, String approvalUrl) {}
+    public record Budget(String addressId, String cardRef, long minSaveMinor, String cardStatus, String approvalUrl, Rules rules) {}
 
-    public record BudgetIn(String addressId, String cardRef, long minSaveMinor) {}
+    public record BudgetIn(String addressId, String cardRef, long minSaveMinor, Rules rules) {}
 
     /** The device's holder key (edge holder_identity): the open mandate names it as the human principal and its issuer. */
     public record Holder(com.fasterxml.jackson.databind.JsonNode jwk, String iss) {}

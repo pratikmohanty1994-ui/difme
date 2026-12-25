@@ -78,6 +78,7 @@ public final class Runs {
         public String allowanceId;
         public long limitMinor;
         public String category;
+        public Integer ratingTenths;                            // what its store's customers give it; null when not known
         public String productId;                                // the catalogue's (and its store's) id; null for a link
         public Long auctionId;
         public Pending pending;
@@ -90,7 +91,7 @@ public final class Runs {
     // ---- ask ---------------------------------------------------------------------------------------------------------
 
     public Run ask(String sub, AskIn in) {
-        Understood u = understand(in);
+        Understood u = understand(sub, in);
         Long maxPay = in.maxPayMinor();
         if (maxPay != null) {
             if (maxPay < 100 || maxPay > 100_000_000) throw new Problem(422, "Wait for a price between ₹1 and ₹10,00,000.");
@@ -136,6 +137,8 @@ public final class Runs {
     private void found(RunDoc d, Found f) {
         d.category = f.category();
         d.productId = f.productId();
+        d.ratingTenths = f.productId() == null ? null : x.catalogue().get().products().stream().filter(p -> p.id().equals(f.productId()))
+                .map(Model.Product::rating).filter(java.util.Objects::nonNull).map(t -> (int) Math.round(t * 10)).findFirst().orElse(null);
         List<List<String>> facts = new ArrayList<>(List.of(List.of("Store", storeName(f.item().store())), List.of("Price", Pricing.rupees(f.item().listMinor()))));
         if (f.item().deliveryMinor() != null) facts.add(List.of("Delivery", f.item().delivery() == 0 ? "Free" : Pricing.rupees(f.item().delivery())));
         step(d.run, "catalogue", "Found the product", f.item().name() + " at " + storeName(f.item().store()) + ".", true, facts);
@@ -292,7 +295,7 @@ public final class Runs {
         place(sub, id, null, b.cardMandateId());
     }
 
-    private Understood understand(AskIn in) {
+    private Understood understand(String sub, AskIn in) {
         if (in == null) throw new Problem(422, "Tell your agent what to buy.");
         int given = (in.text() != null ? 1 : 0) + (in.productId() != null ? 1 : 0) + (in.link() != null ? 1 : 0);
         if (given != 1) throw new Problem(422, "Ask with words, a product or a link: one of them.");
@@ -301,7 +304,7 @@ public final class Runs {
             String t = in.text().strip();
             if (t.isEmpty() || t.length() > MAX_ASK || t.codePoints().anyMatch(c -> Character.isISOControl(c)))
                 throw new Problem(422, "Ask in up to " + MAX_ASK + " characters.");
-            return x.catalogue().text(t);
+            return x.catalogue().text(t, allowances.active(sub).flatMap(a -> allowances.budget(sub, a)).map(Allowances.BudgetDoc::rules).map(Rules::stores).orElse(null));
         }
         if (in.productId() != null) {
             if (in.title() != null || in.listMinor() != null || in.deliveryMinor() != null) throw new Problem(422, "A title and price go with a link.");
@@ -394,7 +397,7 @@ public final class Runs {
         fit.sort(Comparator.comparingLong(Route::payAtMostMinor));   // stable: your own card first on a tie
         Route pick = fit.get(0);
         Allowances.BudgetDoc budget = allowances.budget(sub, a).orElse(null);
-        Route auto = fit.stream().filter(t -> covers(budget, t)).findFirst().orElse(null);
+        Route auto = fit.stream().filter(t -> whyNot(sub, a, budget, d, t) == null).findFirst().orElse(null);
         if (auto != null) {
             pick = auto;
             d.auto = true;
@@ -414,15 +417,19 @@ public final class Runs {
             step(r, "agent", auto != null ? "Inside your budget" : "Needs your choice", auto != null
                     ? "You approved this budget, so your agent buys it " + (r.goesAtMs == null ? "now" : "in " + STEP_IN_MS / 1000 + " seconds unless you stop it") + ". You'll get a notice."
                     : !budget.ready() ? "Your card hasn't approved the budget, so you approve this one yourself."
-                    : "It isn't covered by your budget (it saves less than " + Pricing.rupees(budget.minSaveMinor()) + ", or uses another card), so you decide.",
+                    : "It isn't covered by your budget (" + whyNot(sub, a, budget, d, pick) + "), so you decide.",
                     auto != null, null);
         r.state = "CHOOSE";
     }
 
-    /** Whether the agent may take this way by itself: the card approved the budget, it saves enough, and it is paid with that card. */
-    private static boolean covers(Allowances.BudgetDoc budget, Route t) {
-        return budget != null && budget.ready() && t.saveAtLeastMinor() >= budget.minSaveMinor()
-                && (t.card() == null || t.card().ref().equals(budget.cardRef()));
+    /** Why the agent may not take this way by itself, for the shopper; null when the budget covers it. */
+    private String whyNot(String sub, AllowanceRow a, Allowances.BudgetDoc budget, RunDoc d, Route t) {
+        if (budget == null || !budget.ready()) return "your card hasn't approved it";
+        if (t.saveAtLeastMinor() < budget.minSaveMinor()) return "it saves less than " + Pricing.rupees(budget.minSaveMinor());
+        if (t.card() != null && !t.card().ref().equals(budget.cardRef())) return "it uses another card";
+        Model.Item p = d.run.product;
+        return budget.rules() == null ? null : budget.rules().outside(new Rules.Buying(p.store(), d.category, p.name(), d.ratingTenths, t.payAtMostMinor()),
+                allowances.boughtInPeriod(sub, a, budget.rules()), x.now());
     }
 
     /**
@@ -513,8 +520,9 @@ public final class Runs {
         Long heldUntil = d.run.goesAtMs;
         boolean carried = d.auto;
         if (carried) {
-            Allowances.BudgetDoc budget = allowances.active(sub).filter(a -> a.mandateId().equals(d.allowanceId)).flatMap(a -> allowances.budget(sub, a)).orElse(null);
-            d.auto = d.run.routes.stream().anyMatch(t -> t.id().equals(routeId) && covers(budget, t));
+            AllowanceRow a = allowances.active(sub).filter(t -> t.mandateId().equals(d.allowanceId)).orElse(null);
+            Allowances.BudgetDoc budget = a == null ? null : allowances.budget(sub, a).orElse(null);
+            d.auto = d.run.routes.stream().anyMatch(t -> t.id().equals(routeId) && whyNot(sub, a, budget, d, t) == null);
         }
         Run r = take(sub, id, v, d, routeId);
         if (carried && !d.auto) x.store().endAutoRun(id);
@@ -656,6 +664,10 @@ public final class Runs {
 
     // ---- approval: prepared by the agent, approved only by the shopper ----------------------------------------------
 
+    private static String clip(String s, int most) {
+        return s.length() <= most ? s : s.substring(0, s.offsetByCodePoints(0, s.codePointCount(0, most) - 1));
+    }
+
     /** The closed mandate for this deal, to this address, for the shopper's phone to confirm by its digest. */
     public ApprovalDraft draft(String sub, String id, String addressId, String cardRef) {
         Store.Versioned v = load(sub, id);
@@ -685,8 +697,11 @@ public final class Runs {
         ObjectNode m = Jose.JSON.createObjectNode();
         m.put("type", "difme.mandate.closed.v1").put("mandate_id", closedId).put("open_mandate_id", a.mandateId())
                 .put("open_mandate_digest", a.digest()).put("nonce", Ids.token(24));
-        m.putObject("action").put("kind", "purchase").put("item_ref", own ? "ucp:" + r.product.store() + ":" + d.productId : Context.PACK + ":auction:" + d.auctionId)
-                .put("quantity", 1).put("order_ref", r.id);
+        ObjectNode action = m.putObject("action").put("kind", "purchase").put("item_ref", own ? "ucp:" + r.product.store() + ":" + d.productId : Context.PACK + ":auction:" + d.auctionId)
+                .put("quantity", 1).put("order_ref", r.id).put("merchant", r.product.store()).put("title", clip(r.product.name(), 200))
+                .put("saving_minor", own ? route.discountMinor() : r.deal.award().split().buyerSavesMinor());
+        if (d.category != null && !d.category.isBlank()) action.put("category", d.category);
+        if (d.ratingTenths != null) action.put("rating_tenths", d.ratingTenths);
         m.put("amount_minor", b).put("currency", "INR").put("counterparty", own ? Context.OWN_CARD : Context.COUNTERPARTY);
         m.putObject("document_hashes")
                 .put(own ? "route" : "deal", Jose.digest(Jose.JSON.valueToTree(own ? route : r.deal)))

@@ -85,6 +85,8 @@ public class World {
     public final Map<String, ObjectNode> openMandates = new HashMap<>();
     public final Set<String> revoked = new HashSet<>();
     public final Map<String, Long> spent = new HashMap<>();
+    public final Map<String, Integer> bought = new HashMap<>();
+    public final List<ObjectNode> closedMandates = new ArrayList<>();
     private final Set<String> nonces = new HashSet<>();
     /** The exchange's partner mandates: id -> {mandateId, partnerRef, nodeRef, status, budget…, awards, yieldEarnedMinor, request}. */
     public final Map<Long, ObjectNode> exchangeMandates = new HashMap<>();
@@ -104,6 +106,8 @@ public class World {
     private final byte[] hmac = new SecureRandom().generateSeed(32);
 
     public void reset() {
+        bought.clear();
+        closedMandates.clear();
         now.set(T0);
         route = "in_house";
         headroom = 10_000_000_000L;
@@ -873,9 +877,20 @@ public class World {
                 for (JsonNode u : open.path("step_up_triggers")) asks |= "passkey".equals(u.asText());
                 JsonNode shipTo = open.path("policy_constraints").path("ship_to");
                 if (!shipTo.isMissingNode()) asks |= !shipTo.equals(m.path("document_hashes").path("ship_to"));
+                JsonNode only = open.path("policy_constraints").path("allowed_merchants"), often = open.path("policy_constraints").path("recurrence");
+                boolean named = only.isMissingNode();
+                for (JsonNode s : only) named |= s.equals(m.path("action").path("merchant"));
+                boolean tooOften = often.isObject() && bought.getOrDefault(id, 0) >= often.path("purchases").asInt();
+                if (ev == null && !named) reasons.add("merchant_not_allowed");
+                if (ev == null && tooOften) reasons.add("too_often");
+                asks |= !named || tooOften;
                 if ((asks || ev != null) && !confirm("approve", id, Jose.digest(m)).equals(ev)) reasons.add(ev == null ? "approval_required" : "approval_refused");
                 if (reasons.isEmpty() && !nonces.add(m.path("nonce").asText())) reasons.add("nonce_reused");
-                if (reasons.isEmpty()) spent.merge(id, amount, Long::sum);
+                if (reasons.isEmpty()) {
+                    spent.merge(id, amount, Long::sum);
+                    bought.merge(id, 1, Integer::sum);
+                    closedMandates.add(m);
+                }
                 ObjectNode r = Jose.JSON.createObjectNode().put("allowed", reasons.isEmpty());
                 ArrayNode a = r.putArray("reasons");
                 reasons.forEach(a::add);

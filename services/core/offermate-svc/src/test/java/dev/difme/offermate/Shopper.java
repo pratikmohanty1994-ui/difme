@@ -67,8 +67,12 @@ final class Shopper {
 
     /** The same with a budget: the agent buys on its own inside it, once the card's passkey approved it. */
     String budget(long perOrder, long monthly, String addressId, String cardRef, long minSave) throws Exception {
+        return budget(perOrder, monthly, addressId, cardRef, minSave, Map.of());
+    }
+
+    String budget(long perOrder, long monthly, String addressId, String cardRef, long minSave, Map<String, Object> rules) throws Exception {
         JsonNode d = json(post("/allowance/drafts", Map.of("perOrderMaxMinor", perOrder, "monthlyMaxMinor", monthly, "validDays", 90, "holder", holder(),
-                "budget", Map.of("addressId", addressId, "cardRef", cardRef, "minSaveMinor", minSave))), 201);
+                "budget", Map.of("addressId", addressId, "cardRef", cardRef, "minSaveMinor", minSave, "rules", rules))), 201);
         String id = d.path("mandateId").asText();
         JsonNode m = d.path("mandate");
         post("/allowance", Map.of("mandateId", id, "jws", sign(m), "proof", proof("register", id, Jose.digest(m)))).then().statusCode(200);

@@ -7,11 +7,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import dev.difme.offermate.agent.Catalogue;
+import dev.difme.offermate.agent.Model;
 import dev.difme.offermate.agent.Orders;
 import dev.difme.offermate.agent.Runs;
 import dev.difme.offermate.jose.Jose;
 import io.quarkus.test.junit.QuarkusTest;
 import jakarta.inject.Inject;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -27,6 +30,7 @@ class BudgetTest {
     @Inject World world;
     @Inject Orders orders;
     @Inject Runs runs;
+    @Inject Catalogue catalogue;
 
     @BeforeEach
     void reset() {
@@ -37,12 +41,16 @@ class BudgetTest {
     private record Set(Shopper s, String allowance, String home, String card, String cardMandate) {}
 
     private Set budget(long perOrder, long minSave, boolean cardApproves) throws Exception {
+        return budget(perOrder, minSave, cardApproves, Map.of());
+    }
+
+    private Set budget(long perOrder, long minSave, boolean cardApproves, Map<String, Object> rules) throws Exception {
         Shopper s = new Shopper();
         String home = s.address();
         String url = s.json(s.post("/cards/enrolments", null), 201).path("consentUrl").asText();
         world.finishEnrolment(url.substring(url.lastIndexOf('/') + 1), "437551", "0015", "Visa");
         String card = s.json(s.get("/cards"), 200).get(0).path("ref").asText();
-        String id = s.budget(perOrder, MONTHLY, home, card, minSave);
+        String id = s.budget(perOrder, MONTHLY, home, card, minSave, rules);
         JsonNode b = allowance(s).path("budget");
         assertEquals("WAITING", b.path("cardStatus").asText(), b.toString());
         String page = b.path("approvalUrl").asText();
@@ -400,6 +408,49 @@ class BudgetTest {
         assertTrue(!world.spent.containsKey(picky.allowance) && !world.spent.containsKey(waiting.allowance) && world.storeOrders.isEmpty());
         Set small = budget(50_000, 10_000, true);
         assertEquals("NEEDS_ALLOWANCE", ask(small.s, "p11").path("state").asText(), "over the budget's most per order");
+    }
+
+    /** p11 is sold at a store with its own-card checkout; the budget's other limits are signed, told to the card and kept. */
+    @Test
+    void theAgentKeepsToTheStoresTheGoodsAndHowOften() throws Exception {
+        Model.Product p = catalogue.get().products().stream().filter(x -> x.id().equals("p11")).findFirst().orElseThrow();
+        String word = p.name().split(" ")[0];
+        Set b = budget(PER_ORDER, 10_000, true, Map.of("stores", List.of(p.store()), "categories", List.of(p.category()), "goods", List.of(word),
+                "minOrderMinor", 100_000, "often", Map.of("every", "MONTH", "purchases", 1)));
+        JsonNode pc = world.openMandates.get(b.allowance).path("policy_constraints");
+        assertEquals(p.store(), pc.path("allowed_merchants").path(0).asText());
+        assertEquals(p.category(), pc.path("allowed_goods_categories").path(0).asText());
+        assertEquals("{\"every\":\"MONTH\",\"purchases\":1}", pc.path("recurrence").toString());
+        assertEquals(1, pc.path("max_quantity").asInt());
+        ObjectNode card = world.cardMandates.get(b.cardMandate);
+        assertEquals(2, card.path("merchants").size(), "the exchange's hold and the one store: " + card);
+        assertEquals("MONTH", card.path("recurrence").path("every").asText());
+        assertEquals(p.category(), card.path("merchantCategory").asText());
+        assertEquals(1, card.path("quantity").asInt());
+        assertEquals(p.store(), allowance(b.s).path("budget").path("rules").path("stores").path(0).asText());
+
+        assertTrue(asked(b, "p11").has("orderId"), "inside every limit the agent buys it");
+        JsonNode action = world.closedMandates.get(world.closedMandates.size() - 1).path("action");
+        assertEquals(p.store(), action.path("merchant").asText());
+        assertEquals(p.name(), action.path("title").asText());
+        JsonNode again = ask(b.s, "p11");
+        assertTrue(!again.has("goesAtMs") && again.toString().contains("allows a purchase once a month"), again.toString());
+
+        String other = catalogue.get().stores().stream().map(Model.Store::id).filter(x -> !x.equals(p.store())).findFirst().orElseThrow();
+        for (Map.Entry<Map<String, Object>, String> c : Map.<Map<String, Object>, String>of(Map.of("stores", List.of(other)), "other stores",
+                Map.of("goods", List.of("submarine")), "is for submarine", Map.of("minOrderMinor", 600_000), "costs less than",
+                Map.of("startsAtMs", world.now.get() + 86_400_000L), "hasn't started").entrySet()) {
+            Set o = budget(PER_ORDER, 10_000, true, c.getKey());
+            JsonNode run = ask(o.s, "p11");
+            assertTrue(!run.has("goesAtMs") && run.toString().contains(c.getValue()), c + ": " + run);
+        }
+        Shopper s = b.s;
+        s.post("/allowance/" + b.allowance + "/revoke", Map.of("proof", Shopper.proof("revoke", b.allowance, null))).then().statusCode(200);
+        for (Map<String, Object> bad : List.<Map<String, Object>>of(Map.of("stores", List.of("nowhere")), Map.of("categories", List.of("Boats")), Map.of("goods", List.of("--")),
+                Map.of("minOrderMinor", PER_ORDER + 1), Map.of("minRatingTenths", 51), Map.of("often", Map.of("every", "YEAR", "purchases", 1)),
+                Map.of("startsAtMs", world.now.get() + 91 * 86_400_000L)))
+            assertEquals(422, s.post("/allowance/drafts", Map.of("perOrderMaxMinor", PER_ORDER, "monthlyMaxMinor", MONTHLY, "validDays", 90, "holder", s.holder(),
+                    "budget", Map.of("addressId", b.home, "cardRef", b.card, "minSaveMinor", 1, "rules", bad))).statusCode(), bad.toString());
     }
 
     @Test

@@ -251,6 +251,20 @@ export interface BudgetIn {
   addressId: string;
   cardRef: string;
   minSaveMinor: number;
+  rules?: BudgetRules | null;
+}
+/** What else the agent keeps to when it buys on its own; a limit left out isn't set. */
+export interface BudgetRules {
+  stores?: StoreId[];
+  /** The catalogue's kinds of product. */
+  categories?: string[];
+  /** Words of which one phrase is in the product's name. */
+  goods?: string[];
+  minOrderMinor?: number;
+  /** The least the store's customers rate it, out of 50. */
+  minRatingTenths?: number;
+  often?: { every: "DAY" | "WEEK" | "MONTH"; purchases: number };
+  startsAtMs?: number;
 }
 export interface Budget extends BudgetIn {
   /** WAITING until the card's passkey approves the budget, on the page at approvalUrl. */

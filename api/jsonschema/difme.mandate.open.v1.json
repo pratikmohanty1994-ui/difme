@@ -51,7 +51,22 @@
           "$ref": "defs.v1.json#/$defs/sha256",
           "description": "keyed digest of the one delivery address; a closed mandate whose document_hashes.ship_to differs needs the human's approval"
         },
-        "allowed_counterparties": { "type": "array", "items": { "type": "string" }, "uniqueItems": true }
+        "allowed_counterparties": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+        "min_order_minor": { "$ref": "defs.v1.json#/$defs/minor", "description": "this and the bounds below say what the agent may buy on its own; a purchase outside one needs the human's approval of it" },
+        "allowed_merchants": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 100 }, "minItems": 1, "maxItems": 20, "uniqueItems": true, "description": "the action's merchant is one of these" },
+        "allowed_goods_categories": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 100 }, "minItems": 1, "maxItems": 20, "uniqueItems": true, "description": "the action's category is one of these" },
+        "allowed_goods": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 100 }, "minItems": 1, "maxItems": 20, "uniqueItems": true, "description": "every word of one of these is in the action's title" },
+        "max_quantity": { "type": "integer", "minimum": 1, "maximum": 10000 },
+        "min_rating_tenths": { "type": "integer", "minimum": 10, "maximum": 50 },
+        "min_saving_minor": { "$ref": "defs.v1.json#/$defs/minor" },
+        "recurrence": {
+          "type": "object",
+          "description": "at most so many purchases in a calendar day, week (from Monday) or month, India time",
+          "required": ["every", "purchases"],
+          "additionalProperties": false,
+          "properties": { "every": { "enum": ["DAY", "WEEK", "MONTH"] }, "purchases": { "type": "integer", "minimum": 1, "maximum": 1000 } }
+        },
+        "not_before": { "$ref": "defs.v1.json#/$defs/epochSeconds" }
       },
       "additionalProperties": { "$ref": "defs.v1.json#/$defs/noAadhaarNumber" }
     },

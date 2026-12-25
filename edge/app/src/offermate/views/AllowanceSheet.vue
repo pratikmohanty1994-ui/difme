@@ -6,13 +6,16 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { CreditCard, Fingerprint, Plus, ShieldCheck, Sparkles } from "@lucide/vue";
 import { startCardEnrolment, useAction, useApp } from "../context";
-import type { Address, CardRef } from "../model";
+import type { Address, BudgetRules, CardRef } from "../model";
 import { parseRupees, rupees } from "../money";
 import { LIMITS } from "../limits";
 import { readIntent, type Intent } from "../intent";
+import { day, daysLeft, kinds, often, problems, stars, total } from "../budgetRules";
 import Sheet from "../ui/Sheet.vue";
 import AddressForm from "../ui/AddressForm.vue";
 import Protection from "./Protection.vue";
+import BudgetRulesForm from "./BudgetRulesForm.vue";
+import NetworkFields from "./NetworkFields.vue";
 
 const emit = defineEmits<{ close: [] }>();
 const app = useApp();
@@ -24,6 +27,8 @@ const perMonth = ref(current.value ? String(current.value.monthlyMaxMinor / 100)
 const days = ref(90);
 const DAYS = [30, 90, 180];
 const minSave = ref(current.value?.budget ? String(current.value.budget.minSaveMinor / 100) : "100");
+const rules = ref<BudgetRules>({ ...current.value?.budget?.rules });
+const storeName = (id: string) => app.catalog.value?.stores.find((s) => s.id === id)?.name ?? id;
 const addresses = ref<Address[] | null>(null);
 const cards = ref<CardRef[] | null>(null);
 const addressId = ref(current.value?.budget?.addressId);
@@ -34,8 +39,8 @@ const adding = ref(false);
 const step = ref<"say" | "check" | "form">("say");
 const words = ref("");
 const heard = ref<Intent | null>(null);
-const EXAMPLE = "Up to 25,000 an order and 75,000 a month, for the next 3 months. Only buy if I save at least 500.";
-const read = () => readIntent(words.value, cards.value ?? [], addresses.value ?? [], app.catalog.value?.stores);
+const EXAMPLE = "Up to 25,000 an order and 75,000 a month, for the next 3 months. Only from Amazon and Flipkart, rated 4 or more, at most twice a week. Only buy if I save at least 500.";
+const read = () => readIntent(words.value, cards.value ?? [], addresses.value ?? [], app.catalog.value?.stores, kinds(app.catalog.value));
 const show = (minor: number) => (minor / 100).toLocaleString("en-IN");
 function understand() {
   const h = read();
@@ -45,6 +50,8 @@ function understand() {
   else if (perOrderMinor.value && perMonthMinor.value && perMonthMinor.value < perOrderMinor.value) perMonth.value = perOrder.value;
   if (h.minSaveMinor) minSave.value = show(h.minSaveMinor.value);
   if (h.days) days.value = h.days.value;
+  const { stores, categories, goods, minOrderMinor, minRatingTenths, often: freq, startsAtMs } = h;
+  rules.value = { ...rules.value, ...Object.fromEntries(Object.entries({ stores, categories, goods, minOrderMinor, minRatingTenths, often: freq, startsAtMs }).filter(([, v]) => v).map(([k, v]) => [k, v!.value])) };
   pick(h);
   error.value = "";
   step.value = "check";
@@ -59,14 +66,33 @@ async function change(id: string) {
   await nextTick();
   document.getElementById(id)?.focus();
 }
-const ends = computed(() => new Date(Date.now() + days.value * 86_400_000).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }));
+const endsAt = computed(() => Date.now() + days.value * 86_400_000);
+const ends = computed(() => day(endsAt.value));
 const amount = (minor: number | null) => (minor === null ? "Not set" : rupees(minor));
 const limits = computed(() => [
   { id: "om-al-order", label: "One order, at most", value: amount(perOrderMinor.value), said: heard.value?.perOrderMinor?.said },
   { id: "om-al-month", label: "One month, at most", value: amount(perMonthMinor.value), said: heard.value?.perMonthMinor?.said },
   { id: "om-al-save", label: "Buys only if you save", value: `${amount(minSaveMinor.value)} or more`, said: heard.value?.minSaveMinor?.said },
   { id: "om-al-days", label: "Ends on", value: `${ends.value}, in ${days.value} days`, said: heard.value?.days?.said },
+  ...also(rules.value, heard.value),
 ]);
+/** The limits a budget may have too; one that isn't set is shown as that. */
+function also(r: BudgetRules, h: Intent | null) {
+  const row = (id: string, label: string, value: string | undefined, none: string, said?: { said: string }) => ({ id, label, value: value ?? none, said: value === undefined ? undefined : said?.said, open: value === undefined });
+  return [
+    row("om-al-stores", "Only from", r.stores?.map(storeName).join(", "), "Any store", h?.stores),
+    row("om-al-categories", "Only these kinds of product", r.categories?.join(", "), "Any kind", h?.categories),
+    row("om-al-goods", "Only products named", r.goods?.join(", "), "Any product", h?.goods),
+    row("om-al-least", "One order, at least", r.minOrderMinor ? rupees(r.minOrderMinor) : undefined, "No minimum", h?.minOrderMinor),
+    row("om-al-rating", "Rated at least", r.minRatingTenths ? `${stars(r.minRatingTenths)} out of 5` : undefined, "Any rating", h?.minRatingTenths),
+    row("om-al-often", "How often, at most", r.often && often(r.often), "No limit", h?.often),
+    row("om-al-start", "Starts", r.startsAtMs ? day(r.startsAtMs) : undefined, "Right away", h?.startsAtMs),
+  ];
+}
+/** The same for every budget: what the agent is, and what it can't do. */
+const FIXED = [["Items in one order", "One"], ["Who buys", "Your OfferMate agent, on its own"], ["Subscriptions", "Not allowed"]] as const;
+const shown = computed(() => ({ perOrderMinor: perOrderMinor.value, perMonthMinor: perMonthMinor.value, days: days.value, endsAtMs: endsAt.value, rules: rules.value, minSaveMinor: minSaveMinor.value,
+  storeName, sample: app.catalog.value?.sample }));
 const chosenCard = computed(() => cards.value?.find((c) => c.ref === cardRef.value));
 const chosenAddress = computed(() => addresses.value?.find((a) => a.id === addressId.value));
 
@@ -107,15 +133,16 @@ const budget = computed(() => current.value?.budget ?? null);
 const payCard = computed(() => cards.value?.find((c) => c.ref === budget.value?.cardRef));
 const sendTo = computed(() => addresses.value?.find((a) => a.id === budget.value?.addressId));
 const L = LIMITS.allowance;
+const ruleProblem = computed(() => problems(rules.value, perOrderMinor.value, endsAt.value)[0] ?? "");
 // checked before the budget in force is ended, so a new one is never refused after that
 const ok = computed(() => !!perOrderMinor.value && !!perMonthMinor.value && perOrderMinor.value >= L.perOrderMin && perMonthMinor.value >= perOrderMinor.value && perMonthMinor.value <= L.max
-  && minSaveMinor.value !== null && minSaveMinor.value < perOrderMinor.value && !!addressId.value && !!cardRef.value && app.device.kind !== "none");
+  && minSaveMinor.value !== null && minSaveMinor.value < perOrderMinor.value && !!addressId.value && !!cardRef.value && !ruleProblem.value && app.device.kind !== "none");
 const wrong = computed(() => {
   const o = perOrderMinor.value, m = perMonthMinor.value, s = minSaveMinor.value;
   if (o && o < L.perOrderMin) return `One order: at least ${rupees(L.perOrderMin)}.`;
   if (o && m && m < o) return "One month is at least the most for one order.";
   if (m && m > L.max) return `One month: at most ${rupees(L.max)}.`;
-  return o && s !== null && s >= o ? "The least saving is less than the most for one order." : "";
+  return o && s !== null && s >= o ? "The least saving is less than the most for one order." : ruleProblem.value;
 });
 const spentShare = computed(() => (current.value ? { width: `${Math.min(100, Math.round((current.value.spentMinor / current.value.monthlyMaxMinor) * 100))}%` } : {}));
 
@@ -124,7 +151,7 @@ async function sign() {
     // a new budget replaces the one in force, which the shopper ends with the same key
     if (current.value) app.allowance.value = await app.api.revokeAllowance(current.value.mandateId, await app.device.confirm("revoke", current.value.mandateId));
     const draft = await app.api.draftAllowance({ perOrderMaxMinor: perOrderMinor.value!, monthlyMaxMinor: perMonthMinor.value!, validDays: days.value, holder: await app.device.holder(),
-      budget: { addressId: addressId.value!, cardRef: cardRef.value!, minSaveMinor: minSaveMinor.value! } });
+      budget: { addressId: addressId.value!, cardRef: cardRef.value!, minSaveMinor: minSaveMinor.value!, ...(Object.keys(rules.value).length && { rules: JSON.parse(JSON.stringify(rules.value)) as BudgetRules }) } });
     const signed = await app.device.signMandate(draft.mandate);
     const proof = await app.device.confirm("register", draft.mandateId, signed.digest);
     return app.api.registerAllowance(draft.mandateId, signed.jws, proof);
@@ -168,6 +195,7 @@ async function revoke() {
         <div class="om-kv"><span>Buys only if it saves</span><b>{{ rupees(budget.minSaveMinor) }}</b></div>
         <div v-if="payCard" class="om-kv"><span>Pays with</span><b>{{ payCard.bank }} •• {{ payCard.last4 }}</b></div>
         <div v-if="sendTo" class="om-kv"><span>Sends to</span><b>{{ sendTo.label }}, {{ sendTo.city }}</b></div>
+        <template v-for="l in also(budget.rules ?? {}, null)" :key="l.id"><div v-if="!l.open" class="om-kv" :data-test="l.id"><span>{{ l.label }}</span><b>{{ l.value }}</b></div></template>
       </template>
       <div class="om-progress mt-8" role="img" :aria-label="`${rupees(current.spentMinor)} used this month`"><span :style="spentShare" /></div>
       <div class="om-small om-muted mt-6">{{ rupees(current.spentMinor) }} used · until {{ new Date(current.expiresAtMs).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) }}</div>
@@ -202,7 +230,7 @@ async function revoke() {
       <div class="om-card om-list pt-4 pb-4 mb-12" aria-label="Your limits">
         <div v-for="l in limits" :key="l.id" class="om-li" :data-test="l.id">
           <span class="grow"><span class="sub">{{ l.label }}</span><br /><b>{{ l.value }}</b><br />
-            <span class="om-small" :class="l.said ? 'u-good' : 'om-muted'">{{ l.said ? `You said “${l.said}”` : "You didn't say, so this is our suggestion" }}</span></span>
+            <span class="om-small" :class="l.said ? 'u-good' : 'om-muted'">{{ l.said ? `You said “${l.said}”` : "open" in l ? (l.open ? "You set no limit here" : "You chose this") : "You didn't say, so this is our suggestion" }}</span></span>
           <button type="button" class="om-link" :aria-label="`Change: ${l.label}`" @click="change(l.id)">Change</button>
         </div>
         <div class="om-li">
@@ -216,7 +244,10 @@ async function revoke() {
           <button v-else-if="!adding" type="button" class="om-btn small alt fit" @click="adding = true">Add an address</button>
         </div>
         <AddressForm v-if="adding" class="mt-12" @saved="saved" @cancel="adding = false" />
+        <div v-for="[label, value] in FIXED" :key="label" class="om-li"><span class="grow"><span class="sub">{{ label }}</span><br /><b>{{ value }}</b></span></div>
+        <div v-if="perMonthMinor" class="om-li"><span class="grow"><span class="sub">All orders until it ends, at most</span><br /><b>{{ rupees(total(perMonthMinor, days)) }}</b></span></div>
       </div>
+      <NetworkFields class="mb-12" v-bind="shown" />
       <p v-if="wrong" class="om-error" role="alert">{{ wrong }}</p>
       <Protection :sample="app.catalog.value?.sample" />
       <p v-if="error" class="om-error" role="alert">{{ error }}</p>
@@ -269,6 +300,8 @@ async function revoke() {
       <div class="om-seg" role="tablist" aria-label="Valid for">
         <button v-for="d in DAYS.includes(days) ? DAYS : [...DAYS, days]" :key="d" type="button" role="tab" :aria-selected="days === d" @click="days = d">{{ d }} days</button>
       </div>
+      <BudgetRulesForm v-model="rules" :catalog="app.catalog.value" />
+      <NetworkFields class="mb-12" v-bind="shown" />
       <ul class="om-hint">
         <li>With a partner's card, the shop's bill is in the partner's name, not yours.</li>
         <li>Your bank may still ask you to approve a payment, more often above ₹15,000.</li>
@@ -280,6 +313,8 @@ async function revoke() {
       <button class="om-btn ghost mt-4" type="button" @click="step = 'say'">Say it in my own words</button>
       <button v-if="current" class="om-btn ghost mt-4" type="button" @click="editing = false">Keep the current one</button>
     </div>
+    <NetworkFields v-if="current && budget && !editing" class="mt-12" :per-order-minor="current.perOrderMaxMinor" :per-month-minor="current.monthlyMaxMinor" :days="daysLeft(current.expiresAtMs, Date.now())" :ends-at-ms="current.expiresAtMs"
+      :rules="budget.rules ?? {}" :min-save-minor="budget.minSaveMinor" :store-name="storeName" :sample="app.catalog.value?.sample" />
     <Protection v-if="current && !editing" class="mt-12" :sample="app.catalog.value?.sample" />
   </Sheet>
 </template>

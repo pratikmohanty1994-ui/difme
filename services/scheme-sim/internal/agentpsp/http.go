@@ -276,9 +276,16 @@ func (p *PSP) Handler() http.Handler {
 		if m.Recurrence != nil {
 			upTo += ", " + m.Recurrence.text()
 		}
+		if m.Quantity > 0 {
+			upTo += fmt.Sprintf(", items in one order: %d", m.Quantity)
+		}
+		what := "For: " + m.Description
+		if m.MerchantCategory != "" {
+			what += " (only " + m.MerchantCategory + ")"
+		}
 		page(w, pageData{Kind: "mandate", ID: m.ID, Title: title, Button: "Approve with passkey", Lines: []string{
 			"Agent: " + agentName(p, m.AgentID), "Merchants: " + m.Merchant, upTo,
-			"For: " + m.Description, "Delivery address: not part of this approval (the agent gives it to the merchant at each purchase)", "Until: " + m.Until.Format("2 Jan 2006"), "Each purchase: " + map[string]string{"PURCHASE_HITL": "you approve it with your passkey", "PURCHASE_AUTONOMOUS": "the agent pays on its own within these limits, without asking you"}[m.PurchaseType]}})
+			what, "Delivery address: not part of this approval (the agent gives it to the merchant at each purchase)", "Until: " + m.Until.Format("2 Jan 2006"), "Each purchase: " + map[string]string{"PURCHASE_HITL": "you approve it with your passkey", "PURCHASE_AUTONOMOUS": "the agent pays on its own within these limits, without asking you"}[m.PurchaseType]}})
 	})
 	mux.HandleFunc("GET /consent/purchase/{id}", func(w http.ResponseWriter, r *http.Request) {
 		a, m, err := p.Approval(r.PathValue("id"))
@@ -382,6 +389,12 @@ func mandateView(p *PSP, m *Mandate) map[string]any {
 	}
 	if m.Recurrence != nil {
 		v["recurrence"] = m.Recurrence
+	}
+	if m.Quantity > 0 {
+		v["quantity"] = m.Quantity
+	}
+	if m.MerchantCategory != "" {
+		v["merchantCategory"] = m.MerchantCategory
 	}
 	if m.InstructionID != "" {
 		v["instructionId"] = m.InstructionID

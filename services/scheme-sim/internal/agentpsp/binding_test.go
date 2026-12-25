@@ -77,7 +77,8 @@ func TestMandateBoundToTheAgentsKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	ask := map[string]any{"cardholderId": "ch-9", "cardRef": card.Ref, "merchant": "Shop", "description": "groceries", "limit": "500.00", "maxPerPurchase": "100.00",
-		"recurrence": map[string]any{"every": "WEEK", "purchases": 2}, "currency": "INR", "validDays": 30, "autonomous": true}
+		"recurrence": map[string]any{"every": "WEEK", "purchases": 2}, "currency": "INR", "validDays": 30, "autonomous": true,
+		"quantity": 1, "merchantCategory": "Audio, Mobiles"}
 	if code, r := send("POST", "/v1/mandates", api, nil, ask); code != 401 || r["code"] != webbotauth.CodeRequired {
 		t.Fatalf("a copied API key alone: %d %v", code, r)
 	}
@@ -96,7 +97,8 @@ func TestMandateBoundToTheAgentsKey(t *testing.T) {
 	var page bytes.Buffer
 	_, _ = page.ReadFrom(resp.Body)
 	resp.Body.Close()
-	if !strings.Contains(page.String(), "500.00 INR, at most 100.00 a purchase, at most 2 times a week") {
+	if !strings.Contains(page.String(), "500.00 INR, at most 100.00 a purchase, at most 2 times a week, items in one order: 1") ||
+		!strings.Contains(page.String(), "groceries (only Audio, Mobiles)") {
 		t.Fatalf("the cardholder does not see the limits: %s", page.String())
 	}
 	ao, _ := p.ApprovalOptions(id)
@@ -110,7 +112,7 @@ func TestMandateBoundToTheAgentsKey(t *testing.T) {
 		Cnf struct{ Jwk map[string]string }
 		SD  []string `json:"_sd"`
 	}
-	if err := json.Unmarshal(raw, &claims); err != nil || claims.Cnf.Jwk["x"] != jwk["x"] || len(claims.SD) != 6 {
+	if err := json.Unmarshal(raw, &claims); err != nil || claims.Cnf.Jwk["x"] != jwk["x"] || len(claims.SD) != 8 {
 		t.Fatalf("mandate token: %v %s", err, raw)
 	}
 

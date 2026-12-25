@@ -49,13 +49,13 @@ public final class Allowances {
     public static final String BUDGET_TERMS = """
             Inside this budget OfferMate's shopping agent buys what you ask for without asking you again: on the DIFME \
             exchange, where a partner buys it and the shop's bill is in the partner's name, or at a store with your own card. It \
-            keeps to the limits, the least saving, the card, the delivery address and the end date you set here, and tells you of \
+            keeps to every limit you set here: the amounts, the stores, the products, how often, the least saving, the card, the delivery address and the dates. It tells you of \
             every purchase. You approve the budget once, on this phone and with your card's passkey. Anything outside it waits \
             for you, and your bank may still ask you to approve a payment. Your address goes only to whoever buys the item. You \
             can revoke this at any time; orders already placed go on.""";
 
     /** A budget as kept: the shopper's choices, and the standing card mandate once the agent PSP opened it. */
-    record BudgetDoc(String addressId, String cardRef, long minSaveMinor, String cardMandateId, String cardStatus, String approvalUrl) {
+    record BudgetDoc(String addressId, String cardRef, long minSaveMinor, String cardMandateId, String cardStatus, String approvalUrl, Rules rules) {
         boolean ready() {
             return "ACTIVE".equals(cardStatus);
         }
@@ -85,10 +85,15 @@ public final class Allowances {
         return x.store().reservedSince(sub, mandateId, from);
     }
 
+    /** The purchases kept under the allowance in the period its budget counts them in; 0 when it doesn't. */
+    int boughtInPeriod(String sub, AllowanceRow a, Rules rules) {
+        return rules == null || rules.often() == null ? 0 : x.store().purchasesSince(sub, a.mandateId(), rules.periodStart(x.now()));
+    }
+
     private Allowance view(String sub, AllowanceRow a) {
         BudgetDoc b = budget(sub, a).orElse(null);
         return new Allowance(a.mandateId(), a.state(), a.perOrder(), a.monthly(), spentThisMonth(sub, a.mandateId()), a.expiresAt(),
-                b == null ? null : new Model.Budget(b.addressId(), b.cardRef(), b.minSaveMinor(), b.cardStatus(), b.approvalUrl()));
+                b == null ? null : new Model.Budget(b.addressId(), b.cardRef(), b.minSaveMinor(), b.cardStatus(), b.approvalUrl(), b.rules()));
     }
 
     // ---- the budget: what the agent may buy on its own ------------------------------------------------------------------
@@ -108,7 +113,7 @@ public final class Allowances {
         } catch (Ports.Unavailable e) {
             return Optional.of(b);
         } catch (Ports.Refused e) {
-            now = new BudgetDoc(b.addressId(), b.cardRef(), b.minSaveMinor(), b.cardMandateId(), "ENDED", null);
+            now = new BudgetDoc(b.addressId(), b.cardRef(), b.minSaveMinor(), b.cardMandateId(), "ENDED", null, b.rules());
         }
         if (now.equals(b)) return Optional.of(b);
         if (x.store().moveBudget(a.mandateId(), doc, x.json(now))) return Optional.of(now);
@@ -121,14 +126,19 @@ public final class Allowances {
     private BudgetDoc askCard(String sub, AllowanceRow a, BudgetDoc b) {
         long days = Math.max(1, (a.expiresAt() - x.now()) / 86_400_000L);
         ObjectNode q = Jose.JSON.createObjectNode().put("cardholderId", people.cardholder(sub)).put("cardRef", b.cardRef())
-                .put("description", "Your OfferMate budget: up to " + Pricing.rupees(a.perOrder()) + " an order")
-                .put("limit", Orders.major(cap(a))).put("currency", "INR").put("validDays", days).put("autonomous", true);
+                .put("description", "Your OfferMate budget: up to " + Pricing.rupees(a.perOrder()) + " an order" + (b.rules() == null ? "" : b.rules().text()))
+                .put("limit", Orders.major(cap(a))).put("currency", "INR").put("validDays", days).put("autonomous", true)
+                .put("maxPerPurchase", Orders.major(a.perOrder())).put("quantity", 1);
+        Rules rules = b.rules();
+        if (rules != null && rules.often() != null) q.putObject("recurrence").put("every", rules.often().every()).put("purchases", rules.often().purchases());
+        if (rules != null && rules.categories() != null) q.put("merchantCategory", String.join(", ", rules.categories()));
         ArrayNode merchants = q.putArray("merchants").add(Orders.HOLDS_AS);
-        x.catalogue().get().stores().stream().filter(Model.Store::ownCard).limit(MAX_STORES).forEach(s -> merchants.add(s.name()));
+        x.catalogue().get().stores().stream().filter(Model.Store::ownCard)
+                .filter(s -> rules == null || rules.stores() == null || rules.stores().contains(s.id())).limit(MAX_STORES).forEach(s -> merchants.add(s.name()));
         JsonNode m = x.cardAgent().requestMandate(q);
         String id = m.path("mandateId").asText(""), url = m.path("consentUrl").asText("");
         if (id.isEmpty() || !Orders.consentPage(url)) throw new Ports.Unavailable("agent PSP: no mandate or consent page in its answer");
-        return new BudgetDoc(b.addressId(), b.cardRef(), b.minSaveMinor(), id, "WAITING", url);
+        return new BudgetDoc(b.addressId(), b.cardRef(), b.minSaveMinor(), id, "WAITING", url, b.rules());
     }
 
     private static BudgetDoc withStatus(BudgetDoc b, JsonNode m) {
@@ -139,7 +149,7 @@ public final class Allowances {
         };
         String url = m.path("consentUrl").asText("");
         return new BudgetDoc(b.addressId(), b.cardRef(), b.minSaveMinor(), b.cardMandateId(), status,
-                !"WAITING".equals(status) ? null : Orders.consentPage(url) ? url : b.approvalUrl());
+                !"WAITING".equals(status) ? null : Orders.consentPage(url) ? url : b.approvalUrl(), b.rules());
     }
 
     private long cap(AllowanceRow a) {
@@ -171,6 +181,7 @@ public final class Allowances {
             throw new Problem(422, "The most per month is at least the most per order, and at most " + Pricing.rupees(MAX_MONTHLY_MINOR) + ".");
         if (in.validDays() < 1 || in.validDays() > MAX_DAYS) throw new Problem(422, "An allowance lasts between 1 and " + MAX_DAYS + " days.");
         Address to = null;
+        Rules rules = null;
         if (in.budget() != null) {
             if (in.budget().minSaveMinor() < 0 || in.budget().minSaveMinor() >= in.perOrderMaxMinor())
                 throw new Problem(422, "The least a purchase must save is less than the most per order.");
@@ -178,6 +189,7 @@ public final class Allowances {
                 throw new Problem(422, "Choose the card and the delivery address your agent may use.");
             to = people.address(sub, in.budget().addressId());
             if (people.cards(sub).stream().noneMatch(c -> c.ref().equals(in.budget().cardRef()))) throw Problem.notFound("card");
+            rules = Rules.checked(in.budget().rules(), in.perOrderMaxMinor(), x.now(), x.now() + 86_400_000L * in.validDays(), x.catalogue().get());
         }
         ObjectNode holder;
         try {
@@ -207,13 +219,15 @@ public final class Allowances {
                 .put("monthly_cap_minor", in.monthlyMaxMinor());
         pc.putArray("allowed_counterparties").add(Context.COUNTERPARTY).add(Context.OWN_CARD);
         if (to != null) pc.put("ship_to", shipTo(to)).put("min_saving_minor", in.budget().minSaveMinor()).put("payment_card", in.budget().cardRef());
+        if (to != null) pc.put("max_quantity", 1);
+        if (rules != null) rules.sign(pc);
         m.putObject("disclosure_hashes").put("offermate-terms", Jose.b64(Jose.sha256((to == null ? TERMS : BUDGET_TERMS).getBytes(StandardCharsets.UTF_8))));
         ArrayNode stepUp = m.putArray("step_up_triggers");
         if (to == null) stepUp.add("passkey");
         m.put("iat", iat).put("exp", exp);
         m.putObject("status").putObject("status_list").put("idx", Ids.below(x.cfg().statusSize())).put("uri", x.cfg().statusUri());
         x.store().draft(sub, new AllowanceRow(id, "DRAFT", x.json(m), Jose.digest(m), in.perOrderMaxMinor(), in.monthlyMaxMinor(), exp * 1000, now));
-        if (to != null) x.store().addBudget(id, x.json(new BudgetDoc(in.budget().addressId(), in.budget().cardRef(), in.budget().minSaveMinor(), null, "WAITING", null)));
+        if (to != null) x.store().addBudget(id, x.json(new BudgetDoc(in.budget().addressId(), in.budget().cardRef(), in.budget().minSaveMinor(), null, "WAITING", null, rules)));
         return new AllowanceDraft(id, m);
     }
 

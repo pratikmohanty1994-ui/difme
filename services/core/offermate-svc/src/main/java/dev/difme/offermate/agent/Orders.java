@@ -143,6 +143,9 @@ public final class Orders {
     }
 
     private static Problem refused(List<String> reasons) {
+        if (reasons.contains("approval_required") && reasons.size() > 1)
+            return new Problem(409, reasons.contains("too_often") ? "Your agent has bought as often as your budget allows, so this one needs your approval."
+                    : "This is outside your budget, so it needs your approval.", reasons);
         if (reasons.contains("approval_required") || reasons.contains("approval_refused") || reasons.contains("bad_signature"))
             return new Problem(403, "Your phone's approval wasn't accepted. Please approve again.", reasons);
         if (reasons.contains("revoked") || reasons.contains("expired"))

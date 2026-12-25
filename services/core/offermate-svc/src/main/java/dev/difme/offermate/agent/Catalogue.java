@@ -318,6 +318,11 @@ public final class Catalogue {
     }
 
     public Understood text(String text) {
+        return text(text, null);
+    }
+
+    /** {@code only}: the stores the shopper's budget names, looked in first; null for any. */
+    public Understood text(String text, List<String> only) {
         String t = text.strip();
         for (var e : OTHER_PACKS) if (e.getKey().matcher(t).find()) return new Other(e.getValue());
         List<String> words = new ArrayList<>();
@@ -331,13 +336,15 @@ public final class Catalogue {
             if (score > bestScore) { best = p; bestScore = score; }
         }
         if (best == null) return new Unknown("I couldn't find that in the catalogue. Paste the product's link from the store, with the price you see.");
-        if (best.model() != null) best = cheapest(best.model());
+        if (best.model() != null) best = cheapest(best.model(), only);
         return found(best);
     }
 
     /** The listing of a model that costs least, delivered, after its store's best coupon and bank offer. */
-    private Product cheapest(String model) {
-        return get().products().stream().filter(p -> model.equals(p.model())).min(java.util.Comparator.comparingLong(p -> least(item(p), p.category()))).orElseThrow();
+    private Product cheapest(String model, List<String> only) {
+        List<Product> all = get().products().stream().filter(p -> model.equals(p.model())).toList();
+        List<Product> allowed = only == null ? all : all.stream().filter(p -> only.contains(p.store())).toList();
+        return (allowed.isEmpty() ? all : allowed).stream().min(java.util.Comparator.comparingLong(p -> least(item(p), p.category()))).orElseThrow();
     }
 
     /** {store, url without its fragment, a title from the path} for an https link to a catalogue store's host. */

@@ -121,6 +121,7 @@ public final class Mandates {
             throw new Problem(422, "open mandate: an AccountOpenMandate needs policy_constraints." + ProductMatch.boundsProblem(pc));
         long maxOrder = pc.path("max_order_minor").asLong(), cap = pc.path("cap_minor").asLong();
         if (maxOrder > cap) throw new Problem(422, "open mandate: max_order_minor above cap_minor");
+        if (PurchaseMatch.boundsProblem(pc, exp) != null) throw new Problem(422, "open mandate: " + PurchaseMatch.boundsProblem(pc, exp));
         String id = m.path("mandate_id").asText();
         String digest = B64.enc(jcsHash(m));
         SurfaceEvents.Event ev;
@@ -306,8 +307,8 @@ public final class Mandates {
     /**
      * {@code eventJws}/{@code deviceEat}: the human's "approve" event for this one purchase, signed on the trusted
      * surface over the closed mandate's JCS digest. Required when the open mandate lists the passkey step-up (OfferMate:
-     * the shopping agent prepares, only the shopper approves), and when the open mandate names the one place purchases
-     * are sent to ({@code policy_constraints.ship_to}) and this one goes elsewhere: buying on its own never moves the
+     * the shopping agent prepares, only the shopper approves), when the purchase is outside what the agent may buy on its own
+     * ({@link PurchaseMatch}, and {@code recurrence}), and when the open mandate names the one place purchases are sent to ({@code policy_constraints.ship_to}) and this one goes elsewhere: buying on its own never moves the
      * delivery address. Verified whenever one is sent, and spent with the reservation, so it approves exactly one closed
      * mandate, once.
      */
@@ -353,11 +354,16 @@ public final class Mandates {
         else if (ProductMatch.ACTION.equals(o.actionSchema)) reasons.addAll(products.check(open.path("policy_constraints"), m.path("action")));
         boolean approvalNeeded = false;
         for (JsonNode s : open.path("step_up_triggers")) approvalNeeded |= "passkey".equals(s.asText());
+        List<String> outside = PurchaseMatch.outside(open.path("policy_constraints"), m, t);
+        approvalNeeded |= !outside.isEmpty();
         JsonNode shipTo = open.path("policy_constraints").path("ship_to");
         if (!shipTo.isMissingNode()) approvalNeeded |= !shipTo.equals(m.path("document_hashes").path("ship_to"));
         SurfaceEvents.Event approval = null;
         if (eventJws != null || deviceEat != null || approvalNeeded) {
-            if (eventJws == null || deviceEat == null) reasons.add("approval_required");
+            if (eventJws == null || deviceEat == null) {
+                reasons.addAll(outside);
+                reasons.add("approval_required");
+            }
             else {
                 try {
                     approval = surface.verify(eventJws, deviceEat, open.path("principals").path("human").path("holder_jwk"), "approve", id,
@@ -413,9 +419,30 @@ public final class Mandates {
                 c.rollback();
                 return new Check(false, List.of("over_cumulative_cap"), Math.max(0, o.cap - o.spent));
             }
+            JsonNode often = open.path("policy_constraints").path("recurrence");
+            // counted with this one, after the update above took the mandate's row: two at once can't both be the last
+            if (approved == null && often.isObject()
+                    && kept(c, id, PurchaseMatch.periodStart(often.path("every").asText(), t)) > often.path("purchases").asInt()) {
+                c.rollback();
+                return new Check(false, List.of("too_often", "approval_required"), Math.max(0, o.cap - o.spent));
+            }
             Row after = row(c, id);
             return new Check(true, List.of(), after.cap - after.spent);
         });
+    }
+
+    /** The purchases allowed since {@code from} whose reservation was not given back. */
+    private static int kept(Connection c, String id, long from) throws SQLException {
+        try (PreparedStatement p = c.prepareStatement("""
+                SELECT count(*) FROM vc_nonce n WHERE n.mandate_id = ? AND n.at >= ?
+                  AND NOT EXISTS (SELECT 1 FROM vc_release r WHERE r.mandate_id = n.mandate_id AND r.closed_id = n.closed_id)""")) {
+            p.setString(1, id);
+            p.setLong(2, from);
+            try (ResultSet r = p.executeQuery()) {
+                r.next();
+                return r.getInt(1);
+            }
+        }
     }
 
     private static boolean reserveMonth(Connection c, String id, String month, long amount, long monthlyCap) throws SQLException {

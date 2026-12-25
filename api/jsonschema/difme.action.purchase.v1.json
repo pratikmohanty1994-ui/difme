@@ -10,6 +10,11 @@
     "kind": { "const": "purchase" },
     "item_ref": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[A-Za-z0-9._:/-]+$" },
     "quantity": { "type": "integer", "minimum": 1, "maximum": 10000 },
+    "merchant": { "type": "string", "minLength": 1, "maxLength": 100, "description": "the store the goods come from" },
+    "category": { "type": "string", "minLength": 1, "maxLength": 100 },
+    "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "rating_tenths": { "type": "integer", "minimum": 0, "maximum": 50, "description": "the store's customers' rating, out of 50" },
+    "saving_minor": { "type": "integer", "minimum": 0, "description": "what the buyer saves on the store's price" },
     "order_ref": { "type": "string", "maxLength": 64, "pattern": "^[A-Za-z0-9._:-]+$" }
   }
 }

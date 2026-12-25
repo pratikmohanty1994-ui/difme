@@ -12,6 +12,7 @@ import {
 import { bestOffer, discount, due, exchangeBounds, rupees, splitOf } from "./money";
 import { bestWay, landed, offersFor } from "./best";
 import { decide } from "./rules";
+import { outside, periodStart, problems as ruleProblems } from "./budgetRules";
 import { DAY_MS, istDay, nextIstDay } from "./dates";
 import { parseLink } from "./links";
 import { kindOf, pageKey } from "./live";
@@ -263,7 +264,9 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     }
     if (!best) return { none: "I couldn't find that in the catalogue. Paste the product's link from the store, with the price you see." };
     if (best.model) {
-      const c = catalog(), same = c.products.filter((p) => p.model === best!.model).map((p) => bestWay(p, c, cards.map((x) => x.bank)));
+      const c = catalog(), all = c.products.filter((p) => p.model === best!.model), only = activeAllowance()?.budget?.rules?.stores;
+      const allowed = only ? all.filter((p) => only.includes(p.store)) : [];   // the budget's stores first, when one of them has it
+      const same = (allowed.length ? allowed : all).map((p) => bestWay(p, c, cards.map((x) => x.bank)));
       best = same.reduce((x, y) => (landed(y) < landed(x) ? y : x)).product;
     }
     return { product: { name: best.name, store: best.store, kind: best.kind, listMinor: best.listMinor, ...(best.deliveryMinor !== undefined && { deliveryMinor: best.deliveryMinor }), ...(best.url && { url: best.url }), ...(best.example && { example: true }) }, category: best.category };
@@ -337,14 +340,26 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
   }
 
   /** The cheapest route the budget covers, or null when the shopper decides. */
-  function covered(run: Run, allow: Allowance): Route | null {
-    const b = allow.budget;
-    if (!b || b.cardStatus !== "ACTIVE") return null;
-    return run.routes.find((rt) => coveredBy(b, rt)) ?? null;
+  const covered = (run: Run, allow: Allowance): Route | null => run.routes.find((rt) => whyNot(run, allow, rt) === null) ?? null;
+
+  /** What the budget's rules look at besides the route: the product's kind and rating, and each order's budget. */
+  const found = new Map<string, { category: string; rating?: number }>();
+  const boughtUnder = new Map<string, string>();
+  function boughtInPeriod(allow: Allowance): number {
+    const often = allow.budget?.rules?.often;
+    if (!often) return 0;
+    const from = periodStart(often.every, now());
+    return orders.filter((o) => boughtUnder.get(o.id) === allow.mandateId && o.createdAtMs >= from && o.state !== "FAILED").length;
   }
 
-  function coveredBy(b: NonNullable<Allowance["budget"]>, rt: Route): boolean {
-    return b.cardStatus === "ACTIVE" && rt.saveAtLeastMinor >= b.minSaveMinor && (rt.kind === "exchange" || rt.card?.ref === b.cardRef);
+  /** Why the budget doesn't cover this way to buy, for the shopper; null when it does. */
+  function whyNot(run: Run, allow: Allowance, rt: Route): string | null {
+    const b = allow.budget;
+    if (!b || b.cardStatus !== "ACTIVE") return "your card hasn't approved it";
+    if (rt.saveAtLeastMinor < b.minSaveMinor) return `it saves less than ${rupees(b.minSaveMinor)}`;
+    if (rt.kind !== "exchange" && rt.card?.ref !== b.cardRef) return "it uses another card";
+    const p = run.product!, f = found.get(run.id);
+    return outside(b.rules, { store: p.store, category: f?.category ?? "Other", name: p.name, rating: f?.rating, payMinor: rt.payAtMostMinor }, boughtInPeriod(allow), now());
   }
 
   function goAhead(run: Run, allow: Allowance) {
@@ -352,7 +367,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
     const rt = covered(run, allow);
     if (!rt) {
       run.steps.push(step("Agent", "Needs your choice", allow.budget.cardStatus !== "ACTIVE" ? "Your card hasn't approved the budget, so you approve this one yourself."
-        : `It isn't covered by your budget (it saves less than ${rupees(allow.budget.minSaveMinor)}, or uses another card), so you decide.`, undefined, false));
+        : `It isn't covered by your budget (${whyNot(run, allow, run.routes[0]!)}), so you decide.`, undefined, false));
       return;
     }
     run.recommended = rt.id;
@@ -430,6 +445,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       state: "HELD", attempts: [], slashedMinor: 0,
       deliverTo: { name: addr.name, city: addr.city, pincode: addr.pincode }, events: [], createdAtMs: at,
     };
+    boughtUnder.set(order.id, allow.mandateId);
     if (rt.kind === "exchange") {
       const deal = run.deal!;
       order.auctionId = deal.auctionId;
@@ -840,6 +856,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       }
       const allow = activeAllowance();
       run.product = u.product;
+      found.set(run.id, { category: u.category, rating: catalog().products.find((p) => p.name === u.product.name && p.store === u.product.store)?.rating });
       run.steps.push(step("Front door", `Found it on ${storeName(u.product.store)}`, `${u.product.name}, ${rupees(u.product.listMinor)}.`, undefined, !!allow));
       if (!allow) {
         run.state = "NEEDS_ALLOWANCE";
@@ -883,9 +900,9 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       const rt = run.routes.find((x) => x.id === routeId);
       if (!rt) throw new ApiError(404, "That option isn't available any more.");
       // picked while the agent held back: bought like its own pick if the budget covers it, else the shopper's to approve
-      const b = run.goesAtMs ? activeAllowance()?.budget : undefined;
+      const allow = run.goesAtMs ? activeAllowance() : undefined;
       delete run.goesAtMs;
-      if (b && coveredBy(b, rt)) goInBudget(run, rt);
+      if (allow && whyNot(run, allow, rt) === null) goInBudget(run, rt);
       else take(run, rt);
       return copy(run);
     },
@@ -940,6 +957,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
         if (!Number.isSafeInteger(b.minSaveMinor) || b.minSaveMinor < 0 || b.minSaveMinor >= a.perOrderMaxMinor) problems.push("Least saving: less than the per-order amount");
         if (!addresses.some((x) => x.id === b.addressId)) problems.push("Choose where it should be delivered");
         if (!cards.some((x) => x.ref === b.cardRef)) problems.push("Choose the card to pay with");
+        if (b.rules) problems.push(...ruleProblems(b.rules, a.perOrderMaxMinor, now() + a.validDays * DAY).map((x) => x.replace(/\.$/, "")));
       }
       if (problems.length) throw new ApiError(422, "Please check: " + problems.join(", ") + ".", problems);
       const mandateId = `om-${digest(`${now()}|${++seq}`).slice(0, 12)}`;
@@ -949,7 +967,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       return {
         mandateId,
         mandate: { mandate_id: mandateId, kind: "open", purpose: "fr01-buy", payee: "offermate", currency: "INR", max_per_txn_minor: a.perOrderMaxMinor,
-          max_per_month_minor: a.monthlyMaxMinor, expires_at: new Date(expiresAtMs).toISOString(), agent_may_buy: !!b },
+          max_per_month_minor: a.monthlyMaxMinor, expires_at: new Date(expiresAtMs).toISOString(), agent_may_buy: !!b, ...(b?.rules && { rules: b.rules }) },
       };
     },
     async registerAllowance(mandateId, jws, proof) {

@@ -226,6 +226,78 @@ class MandatesTest extends MandateFixture {
         assertEquals(20_000L, mandates.get(id).spent_minor());
     }
 
+    /** Each bound says what the agent may buy on its own; outside any of them the human's approval of that purchase is needed. */
+    @Test
+    void outsideWhatTheMandateAllowsAPurchaseNeedsTheHumansApproval() throws Exception {
+        now.set(java.time.Instant.parse("2027-01-13T06:00:00Z").getEpochSecond());      // a Wednesday
+        ObjectNode o = open(Mandates.uuid7(), 50_000, 500_000, false);
+        ((ObjectNode) o.path("policy_constraints")).setAll((ObjectNode) M.readTree("""
+                {"min_order_minor": 1000, "allowed_merchants": ["amazon", "myntra"], "allowed_goods_categories": ["Fashion"],
+                 "allowed_goods": ["running shoes", "socks"], "max_quantity": 1, "min_rating_tenths": 40, "min_saving_minor": 500,
+                 "recurrence": {"every": "WEEK", "purchases": 2}}"""));
+        String id = o.path("mandate_id").asText();
+        register(o);
+        assertTrue(mandates.check(id, sign(shoes(o, "nonce-in-0000000001", "{}"), agent), null).allowed());
+        String[][] outside = {{"{\"merchant\": \"croma\"}", "merchant_not_allowed"}, {"{\"category\": \"Audio\"}", "category_not_allowed"},
+                {"{\"title\": \"Office shoes\"}", "goods_not_allowed"},
+                {"{\"quantity\": 2}", "over_quantity"}, {"{\"rating_tenths\": 39}", "below_rating"}, {"{\"saving_minor\": 499}", "saves_too_little"},
+                {"{\"merchant\": null}", "merchant_not_allowed"}, {"{\"rating_tenths\": null}", "below_rating"}};
+        int n = 0;
+        for (String[] c : outside) {
+            assertEquals(List.of(c[1], "approval_required"), mandates.check(id, sign(shoes(o, "nonce-out-000000000" + n++, c[0]), agent), null).reasons(), c[0]);
+        }
+        ObjectNode cheap = shoes(o, "nonce-cheap-000000001", "{}").put("amount_minor", 999);
+        assertEquals(List.of("under_order_minimum", "approval_required"), mandates.check(id, sign(cheap, agent), null).reasons());
+        assertEquals(10_000L, mandates.get(id).spent_minor(), "a refused purchase takes nothing");
+
+        // the second of this week, then none until one is given back or the next week begins; the human may still approve one
+        ObjectNode second = shoes(o, "nonce-in-0000000002", "{}");
+        assertTrue(mandates.check(id, sign(second, agent), null).allowed());
+        assertEquals(List.of("too_often", "approval_required"), mandates.check(id, sign(shoes(o, "nonce-in-0000000003", "{}"), agent), null).reasons());
+        assertEquals(20_000L, mandates.get(id).spent_minor());
+        mandates.release(id, second.path("mandate_id").asText(), "payment_failed");
+        assertTrue(mandates.check(id, sign(shoes(o, "nonce-in-0000000004", "{}"), agent), null).allowed());
+        ObjectNode third = shoes(o, "nonce-in-0000000005", "{\"merchant\": \"croma\"}");
+        String[] yes = surface(human, "approve", id, B64.enc(Mandates.jcsHash(third)));
+        assertTrue(mandates.check(id, sign(third, agent), null, yes[0], yes[1]).allowed());
+    }
+
+    @Test
+    void periodsBeginOnTheDayTheMondayAndTheFirstInIndia() {
+        long t = java.time.Instant.parse("2027-01-31T20:00:00Z").getEpochSecond();         // Monday 1 February, 01:30 in India
+        long day = java.time.Instant.parse("2027-01-31T18:30:00Z").getEpochSecond();
+        for (String every : List.of("DAY", "WEEK", "MONTH")) assertEquals(day, PurchaseMatch.periodStart(every, t), every);
+        assertEquals(java.time.Instant.parse("2027-01-24T18:30:00Z").getEpochSecond(), PurchaseMatch.periodStart("WEEK", t - 86_400));
+    }
+
+    @Test
+    void aMandateThatStartsLaterBuysNothingBeforeAndImpossibleBoundsAreRefused() {
+        ObjectNode o = open(Mandates.uuid7(), 50_000, 500_000, false);
+        ((ObjectNode) o.path("policy_constraints")).put("not_before", now.get() + 3_600);
+        String id = o.path("mandate_id").asText();
+        register(o);
+        assertEquals(List.of("not_started", "approval_required"), mandates.check(id, sign(closed(o, 1_000, "nonce-000000000001"), agent), null).reasons());
+        now.addAndGet(3_600);
+        assertTrue(mandates.check(id, sign(closed(o, 1_000, "nonce-000000000002"), agent), null).allowed());
+        for (String bad : List.of("min_order_minor", "not_before")) {
+            ObjectNode x = open(Mandates.uuid7(), 50_000, 500_000, false);
+            ((ObjectNode) x.path("policy_constraints")).put(bad, bad.equals("not_before") ? x.path("exp").asLong() : 50_001);
+            assertEquals(422, assertThrows(Mandates.Problem.class, () -> register(x)).status, bad);
+        }
+    }
+
+    /** A closed mandate for running shoes at 100.00, with some of what it says changed (null: not said). */
+    private ObjectNode shoes(ObjectNode open, String nonce, String change) throws Exception {
+        ObjectNode m = closed(open, 10_000, nonce);
+        ObjectNode a = (ObjectNode) m.path("action");
+        a.put("quantity", 1).put("merchant", "myntra").put("category", "Fashion").put("title", "Men's Running Shoe, blue").put("rating_tenths", 43).put("saving_minor", 900);
+        M.readTree(change).fields().forEachRemaining(f -> {
+            if (f.getValue().isNull()) a.remove(f.getKey());
+            else a.set(f.getKey(), f.getValue());
+        });
+        return m;
+    }
+
     @Test
     void aPasskeyMandateNeedsTheHumansApprovalOfEachPurchase() {
         ObjectNode o = open(Mandates.uuid7(), 50_000, 100_000, false);

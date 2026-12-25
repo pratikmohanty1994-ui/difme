@@ -516,3 +516,12 @@ html.om-locked, html.om-locked body { overflow: hidden; }
 .om-splash { min-height: 100dvh; display: grid; place-items: center; }
 .om-logo { width: 72px; height: 72px; border-radius: 20px; display: grid; place-items: center; background: var(--om-brand); color: #fff; }
 .om-close { float: right; width: 44px; height: 44px; margin: -8px -10px 0 8px; border: 0; border-radius: 12px; background: none; color: var(--om-ink-3); display: grid; place-items: center; cursor: pointer; }
+.om-wrap { display: flex; flex-wrap: wrap; gap: 8px; }
+.om-net summary { display: flex; justify-content: space-between; align-items: center; cursor: pointer; list-style: none; min-height: 32px; }
+.om-net summary::-webkit-details-marker { display: none; }
+.om-net[open] summary svg { transform: rotate(180deg); }
+.om-net dl { margin: 8px 0; }
+.om-net dl > div { padding: 10px 0; border-top: 1px solid var(--om-line); }
+.om-net dt { font-size: 13px; color: var(--om-ink-3); }
+.om-net dd { margin: 0; overflow-wrap: anywhere; }
+.om-net code { font-size: 12px; }

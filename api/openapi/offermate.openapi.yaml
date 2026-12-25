@@ -1374,6 +1374,26 @@ components:
         addressId: { type: string, minLength: 1, maxLength: 36 }
         cardRef: { type: string, minLength: 1, maxLength: 64 }
         minSaveMinor: { type: integer, format: int64, minimum: 0, maximum: 50000000, description: The least a purchase must save }
+        rules: { oneOf: [{ $ref: "#/components/schemas/BudgetRules" }, { type: "null" }] }
+    BudgetRules:
+      type: object
+      additionalProperties: false
+      description: >-
+        What else the agent keeps to when it buys by itself. A limit that is left out isn't set. The shopper signs them in the
+        open mandate (`policy_constraints`); a purchase outside one waits for the shopper.
+      properties:
+        stores: { type: array, minItems: 1, maxItems: 19, uniqueItems: true, items: { type: string, minLength: 1, maxLength: 60 }, description: The only stores (catalogue ids) }
+        categories: { type: array, minItems: 1, maxItems: 20, uniqueItems: true, items: { type: string, minLength: 1, maxLength: 60 }, description: "The only kinds of product, as the catalogue names them" }
+        goods: { type: array, minItems: 1, maxItems: 10, uniqueItems: true, items: { type: string, minLength: 1, maxLength: 60 }, description: Every word of one of these is in the product's name }
+        minOrderMinor: { type: integer, format: int64, minimum: 100, maximum: 50000000, description: The least one order costs }
+        minRatingTenths: { type: integer, minimum: 10, maximum: 50, description: "The least the store's customers rate it, out of 50" }
+        often:
+          type: object
+          additionalProperties: false
+          required: [every, purchases]
+          description: At most so many purchases in a day, a week (from Monday) or a month, India time
+          properties: { every: { enum: [DAY, WEEK, MONTH] }, purchases: { type: integer, minimum: 1, maximum: 100 } }
+        startsAtMs: { type: integer, format: int64, minimum: 0, description: The agent buys nothing by itself before this }
     Budget:
       type: object
       required: [addressId, cardRef, minSaveMinor, cardStatus]
@@ -1383,6 +1403,7 @@ components:
         minSaveMinor: { $ref: "#/components/schemas/Minor" }
         cardStatus: { enum: [WAITING, ACTIVE, ENDED], description: "WAITING until the card's passkey approves the budget; the agent buys by itself only while ACTIVE" }
         approvalUrl: { type: [string, "null"], description: The agent PSP's page for that approval }
+        rules: { oneOf: [{ $ref: "#/components/schemas/BudgetRules" }, { type: "null" }] }
     Holder:
       type: object
       additionalProperties: false
