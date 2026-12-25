@@ -7,6 +7,7 @@
   {"q": "Can I pause a budget or end it?", "a": "Yes, at any time. A paused budget buys nothing until you resume it. The app keeps the history of each one: when you signed it, paused it or ended it, and what was bought under it. Orders already placed go on."},
   {"q": "I also buy for others. Is that a separate budget?", "a": "Yes. What your agent spends for you and what it spends as a buying partner have their own limits. Neither uses up the other."},
   {"q": "Can I set the budget in my own words?", "a": "Yes. Type or dictate it. Your phone turns it into separate limits, shows the words each came from, and never guesses. You sign the limits, not the sentence."},
+  {"q": "Can I talk to the app?", "a": "On Android, yes. Your phone turns what you say into words by itself, after one download, and the sound is never stored or sent. It shows what it heard first. Your voice can't approve, pay or change a limit."},
   {"q": "What if a shop asks for a one-time code?", "a": "{{agent}} stops before the order and tells you why. It never reads or enters a code. You can finish at the shop yourself."},
   {"q": "Can the agent wait for a lower price?", "a": "Yes. Say the most you want to pay. {{agent}} looks again every 30 minutes for up to 30 days and buys when the full price fits your budget. You can stop it at any time before it buys."},
   {"q": "Is someone sharing their card with me?", "a": "No. A buying partner buys the item with their own card and has it sent to you. You never see their card and they never see yours."},

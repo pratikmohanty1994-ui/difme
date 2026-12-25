@@ -9,6 +9,9 @@ Code, tests, contracts, demo and website. Not run on a cluster. The film must sh
 `docs/film/` makes the film: `script.json` (the words), `tts.py` (the narrator, a synthetic Indian English voice), `record.cjs`
 (the screens), `mux.sh`, `check.py`. Needs a web build of the demo app on 127.0.0.1:5199. The film and the app builds are not in the repository.
 
+Voice (ADR-048) is in the Android build. Still to measure on real phones: how well it hears real voices and noise, and how long an
+older phone takes. The engine is built for every 64-bit phone, without the faster instructions newer ones have.
+
 Then, in order:
 - Cluster check `core,security,streaming,fraud,process,rails`: not started; needs a finished `images` run on `main`. Don't push to `main` while it runs.
 - ADR-016 and ADR-024: the push route on a cluster, then card notices in the bank app, the rest of 016.
