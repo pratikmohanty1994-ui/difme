@@ -123,6 +123,7 @@ func allowed() []request {
 			headers: map[string]string{"Cookie": "KEYCLOAK_IDENTITY=eyJ.NSRa; AUTH_SESSION_ID=a.NSRa; KC_RESTART=eyJ.NSRa"}},
 		{name: "bulk payment file", host: "ops", method: "POST", uri: "/api/process/v1/bulk/files?format=csv&name=march%20salaries.csv", headers: bearer,
 			file: strings.Repeat("REF-1; DROP,"+id+","+id+",100,INR,WEB\n<script>alert(1)</script>,' OR 1=1--\n", 2000)},
+		{name: "wallet reads a verifier's request", host: "vc", method: "GET", uri: "/oid4vp/request/" + id, headers: map[string]string{"Accept": "application/json, application/oauth-authz-req+jwt"}},
 		{name: "wallet's presentation", host: "vc", method: "POST", uri: "/oid4vp/response/" + random(24), form: url.Values{"vp_token": {`{"id":["` + jws + "~" + random(80) + "~" + random(80) + "~" + jws + `"]}`}, "state": {random(16)}}},
 	}
 }

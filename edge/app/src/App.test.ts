@@ -104,7 +104,7 @@ describe("mobile bank app", () => {
     const w = app();
     await w.get("[data-test=tab-wallet]").trigger("click");
     await flushPromises();
-    await w.get("input[name=link]").setValue("openid4vp://?client_id=redirect_uri%3Ahttps%3A%2F%2Fvc.difme.local%2Foid4vp%2Fresponse%2F1&dcql_query=BankAccountVC");
+    await w.get("input[name=link]").setValue("openid4vp://?client_id=decentralized_identifier%3Adid%3Aweb%3Avc.difme.local&request_uri=https%3A%2F%2Fvc.difme.local%2Foid4vp%2Frequest%2F1&dcql_query=BankAccountVC");
     await w.get("form").trigger("submit");
     await flushPromises();
     const consent = w.get("[data-test=consent]");

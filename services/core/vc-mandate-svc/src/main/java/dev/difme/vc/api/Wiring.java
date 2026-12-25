@@ -86,10 +86,13 @@ public class Wiring {
         return new Ovse(db, trust, keys, platform, () -> System.currentTimeMillis() / 1000, new Ovse.Config(ovseVerifierId, 60, 300));
     }
 
-    /** OpenID4VP 1.0 requests in front of the OVSE checks (ADR-039). */
+    @ConfigProperty(name = "difme.vc.request-key", defaultValue = "vp-request") String requestKey;
+
+    /** OpenID4VP 1.0 requests in front of the OVSE checks (ADR-039), signed by their own key in the security module. */
     @Produces @Singleton
     dev.difme.vc.ovse.Oid4vp oid4vp(Db db, Ovse ovse) {
-        return new dev.difme.vc.ovse.Oid4vp(db, ovse, publicBase, () -> System.currentTimeMillis() / 1000);
+        HsmSigner requests = new HsmSigner(hsmUrl, requestKey, "ES256");
+        return new dev.difme.vc.ovse.Oid4vp(db, ovse, publicBase, platformDid, requests, requests::publicKey, () -> System.currentTimeMillis() / 1000);
     }
 
     @Produces @Singleton

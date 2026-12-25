@@ -2998,7 +2998,7 @@ native apps, and the app never sees the customer's password.
   open: the KYC workflow does not yet create the Fineract self-service user the bank sign-in needs.
 - ~~The standalone shell with deep-link and QR intake~~ built in Phase 2 (above).
 - ~~Presenting to a relying party's OpenID4VP request~~ built 2026-12-11 (below), with the bank app's screens
-  (below). Still open: signed requests and the other client identifier prefixes, `credential_sets`,
+  (below); signed requests built 2026-12-25 (below). Still open: the other client identifier prefixes, `credential_sets`,
   `transaction_data`, `direct_post.jwt` (encrypted responses), and `openid4vp://` deep links from the OS (the
   standalone wallet still takes only credential offers that way).
 
@@ -3030,6 +3030,30 @@ native apps, and the app never sees the customer's password.
   (wallet against the running service on PostgreSQL: request → DCQL match → direct_post → result; a second answer
   refused). Schemathesis on the whole contract: no server errors.
 - Hardware keys: built 2026-12-24 (ADR-042, "Open"); a verifier does not see their attestation certificates yet.
+
+**Signed OpenID4VP requests (built 2026-12-25; replaces the unsigned request and the `redirect_uri` prefix above).**
+Read first: sections 5, 5.8, 5.9.3 and 5.10 of the same specification, and RFC 9101 for `request_uri`. Until now nobody
+could tell who had made a request: the consent screen showed the host the answer would go to, and that was all.
+- *Verifier.* The Client Identifier is `decentralized_identifier:did:web:vc.difme.local`, the DID mandates already name
+  as the platform. The link carries `client_id` and `request_uri` only. `GET /oid4vp/request/{id}` gives a JWT
+  (`typ` `oauth-authz-req+jwt`, ES256, `aud` `https://self-issued.me/v2`, `iat`, `exp`) with the parameters the link used
+  to carry; it is served until the request is answered, declined or 300 s old. `GET /.well-known/did.json` publishes
+  the key. The key (`vp-request`) is made in the entity's security module and signs nothing else. The request is signed
+  once, when the relying party creates it, so the public address never reaches the security module; without the module
+  there is no request (503), never an unsigned one. The Key Binding JWT's `aud` is the new Client Identifier.
+- *Wallet.* `resolve` fetches the request and the DID document and checks: the `typ`; that `kid` is a key the DID itself
+  controls and lists for `authentication`; the signature; that the signed `client_id` is the link's; `aud`, `iat`, `exp`;
+  and that both the request and the Response URI are on the DID's own host. Anything else in the link is ignored, as it
+  is not signed. Unsigned requests are refused: this is DIFME's rule, stricter than the specification, and possible
+  because the wallet answers only the platform's verifier. A `did:web` with a path and other DID methods are refused.
+- *Why this prefix.* It needs no certificate authority: whoever controls the host's TLS controls its DID document, and
+  that host is the name the human sees. `x509_san_dns` would need a CA the wallet trusts for one verifier.
+- *Also fixed.* The wallet took any address that began with `http://localhost` as this machine, so also
+  `http://localhost.example`; the host is now compared whole (credential offers and the verifier's redirect).
+- *Checked.* `Oid4vpTest`, `Oid4vpResourceTest`; core: changed after signing, `alg` none, another DID's key or document,
+  a key not listed for authentication, another token type by the same key, each signed parameter. `ci/vc-check.py`
+  verifies a request as an independent wallet does and answers it; with `vc_wallet` it was run against the service on
+  PostgreSQL with the development security module.
 
 **OpenID4VP screens in the bank app (built 2026-12-11).**
 - *Core (`EdgeCore`).* `open_presentation` parses the request and runs `select`, and keeps the request. A request the

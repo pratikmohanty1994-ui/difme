@@ -5,11 +5,15 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import dev.difme.vc.jose.B64;
 import dev.difme.vc.jose.Jwk;
+import dev.difme.vc.jose.Jws;
+import dev.difme.vc.jose.Signer;
 import dev.difme.vc.mandate.Mandates;
 import dev.difme.vc.store.Db;
+import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.PublicKey;
 import java.security.SecureRandom;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -18,16 +22,20 @@ import java.util.List;
 import java.util.Map;
 import java.util.TreeSet;
 import java.util.function.LongSupplier;
+import java.util.function.Supplier;
 
 /**
  * OpenID for Verifiable Presentations 1.0 (final, 9 July 2025) in front of the OVSE checks: a relying party inside DIFME
  * (account opening, MF KYC) asks for a presentation for one {@link Ovse#PURPOSES purpose}; the holder's wallet answers
  * at the response URI; the relying party collects the verified claims.
  *
- * <p>As the specification has it (sections cited): Client Identifier Prefix {@code redirect_uri} (5.9.3), so the
- * request is not signed and the Client Identifier is the Response URI; {@code response_type=vp_token} and
- * {@code response_mode=direct_post} with {@code response_uri} (8.2); a fresh {@code nonce} and a {@code state} (5.2,
- * 5.3); a DCQL query (6) for one {@code dc+sd-jwt} credential with {@code claims} by {@code path} and {@code claim_sets}
+ * <p>As the specification has it (sections cited): Client Identifier Prefix {@code decentralized_identifier} (5.9.3)
+ * with the platform's own {@code did:web}, so every request is signed: the link carries only {@code client_id} and
+ * {@code request_uri}, and the wallet fetches a JWT with {@code typ} {@code oauth-authz-req+jwt} (5, 5.10) whose
+ * {@code kid} names a key in the platform's DID document ({@code /.well-known/did.json}). That key is made in the
+ * security module and never leaves it. Inside the request: {@code aud} {@code https://self-issued.me/v2} (5.8);
+ * {@code response_type=vp_token} and {@code response_mode=direct_post} with {@code response_uri} (8.2); a fresh
+ * {@code nonce} and a {@code state} (5.2, 5.3); a DCQL query (6) for one {@code dc+sd-jwt} credential with {@code claims} by {@code path} and {@code claim_sets}
  * (the purpose's required and optional claims first, the required ones alone second). The response is form-encoded
  * {@code vp_token} (a JSON object keyed by the credential query id, one presentation in its array, 8.1) and
  * {@code state}; the verifier answers 200 {@code application/json}, with {@code redirect_uri} carrying a fresh
@@ -42,19 +50,32 @@ public final class Oid4vp {
     public static final String QUERY_ID = "aadhaar";
     public static final String AADHAAR_VCT = "in.gov.uidai.aadhaar.1";
     public static final long TTL_SECONDS = 300;
+    /** {@code typ} of a signed request (OpenID4VP 5) and the media type it is served with (RFC 9101 10.2). */
+    public static final String REQUEST_TYP = "oauth-authz-req+jwt", REQUEST_MEDIA_TYPE = "application/" + REQUEST_TYP;
+    /** {@code aud} of a request to a wallet found by its link and not by its metadata (OpenID4VP 5.8). */
+    static final String WALLET_AUD = "https://self-issued.me/v2";
 
     public record Created(String request_id, String client_id, String authorization_request, long expires_at) {}
 
     private final Db db;
     private final Ovse ovse;
-    private final String publicBase;
+    private final String publicBase, did;
+    private final Signer signer;
+    private final Supplier<PublicKey> publicKey;
     private final LongSupplier now;
     private final SecureRandom random = new SecureRandom();
 
-    public Oid4vp(Db db, Ovse ovse, String publicBase, LongSupplier nowSeconds) {
+    /** {@code did} is the did:web of {@code publicBase}'s host; {@code signer} signs requests, {@code publicKey} is its public half. */
+    public Oid4vp(Db db, Ovse ovse, String publicBase, String did, Signer signer, Supplier<PublicKey> publicKey, LongSupplier nowSeconds) {
         this.db = db;
         this.ovse = ovse;
         this.publicBase = publicBase.endsWith("/") ? publicBase.substring(0, publicBase.length() - 1) : publicBase;
+        // a wallet resolves the DID at its own host: with any other host it would refuse every request
+        if (!did.equals("did:web:" + URI.create(this.publicBase + "/").getRawAuthority().replace(":", "%3A")))
+            throw new IllegalArgumentException("the platform DID " + did + " is not the did:web of " + publicBase);
+        this.did = did;
+        this.signer = signer;
+        this.publicKey = publicKey;
         this.now = nowSeconds;
         db.tx(c -> {
             try (var s = c.createStatement()) {
@@ -63,6 +84,7 @@ public final class Oid4vp {
                           id VARCHAR(36) PRIMARY KEY, purpose VARCHAR(32) NOT NULL, nonce VARCHAR(64) NOT NULL, state VARCHAR(64) NOT NULL,
                           redirect_uri VARCHAR(500), created_at BIGINT NOT NULL, status VARCHAR(16) NOT NULL,
                           response_code_hash VARCHAR(64), result TEXT, error VARCHAR(300))""");
+                s.execute("ALTER TABLE vc_oid4vp ADD COLUMN IF NOT EXISTS request TEXT");   // the signed request the wallet fetches
             }
             return null;
         });
@@ -70,7 +92,23 @@ public final class Oid4vp {
 
     String responseUri(String id) { return publicBase + "/oid4vp/response/" + id; }
 
-    static String clientId(String responseUri) { return "redirect_uri:" + responseUri; }
+    String requestUri(String id) { return publicBase + "/oid4vp/request/" + id; }
+
+    /** The Client Identifier with its prefix; also the {@code aud} of the holder's Key Binding JWT (14.1.2). */
+    String clientId() { return "decentralized_identifier:" + did; }
+
+    private String keyId() { return did + "#" + signer.kid(); }
+
+    /** The platform's DID document (did:web): the public key its presentation requests are signed with. */
+    public ObjectNode didDocument() {
+        ObjectNode d = Jwk.JSON.createObjectNode();
+        d.putArray("@context").add("https://www.w3.org/ns/did/v1").add("https://w3id.org/security/suites/jws-2020/v1");
+        d.put("id", did);
+        ObjectNode m = d.putArray("verificationMethod").addObject().put("id", keyId()).put("type", "JsonWebKey2020").put("controller", did);
+        m.set("publicKeyJwk", Jwk.fromKey(publicKey.get()).put("alg", signer.alg()).put("use", "sig"));
+        d.putArray("authentication").add(keyId());
+        return d;
+    }
 
     private String token() {
         byte[] b = new byte[32];
@@ -108,25 +146,46 @@ public final class Oid4vp {
             throw new Mandates.Problem(400, "redirect_uri: an https URI without a fragment, at most 400 characters");
         String id = Mandates.uuid7(), nonce = token(), state = token();
         long t = now.getAsLong();
+        ObjectNode claims = Jwk.JSON.createObjectNode().put("client_id", clientId()).put("aud", WALLET_AUD).put("iat", t).put("exp", t + TTL_SECONDS)
+                .put("response_type", "vp_token").put("response_mode", "direct_post").put("response_uri", responseUri(id))
+                .put("nonce", nonce).put("state", state);
+        claims.set("dcql_query", dcql(p));
+        claims.putObject("client_metadata").putObject("vp_formats_supported").putObject("dc+sd-jwt");
+        // signed once, here: fetching it is open to anyone who has the link and must not reach the security module
+        String request;
+        try {
+            request = Jws.sign(Jwk.JSON.createObjectNode().put("typ", REQUEST_TYP).put("kid", keyId()), claims, signer);
+        } catch (IllegalStateException e) {   // the security module: there are no unsigned requests to fall back to
+            throw new Mandates.Problem(503, "the request cannot be signed now");
+        }
         db.tx(c -> {
-            try (PreparedStatement s = c.prepareStatement("INSERT INTO vc_oid4vp (id, purpose, nonce, state, redirect_uri, created_at, status) VALUES (?,?,?,?,?,?,'pending')")) {
+            try (PreparedStatement s = c.prepareStatement("INSERT INTO vc_oid4vp (id, purpose, nonce, state, redirect_uri, created_at, request, status) VALUES (?,?,?,?,?,?,?,'pending')")) {
                 s.setString(1, id);
                 s.setString(2, purposeName);
                 s.setString(3, nonce);
                 s.setString(4, state);
                 s.setString(5, redirectUri == null || redirectUri.isEmpty() ? null : redirectUri);
                 s.setLong(6, t);
+                s.setString(7, request);
                 s.executeUpdate();
             }
             return null;
         });
-        String ru = responseUri(id), cid = clientId(ru);
-        ObjectNode meta = Jwk.JSON.createObjectNode();
-        meta.putObject("vp_formats_supported").putObject("dc+sd-jwt");
-        String link = "openid4vp://?" + String.join("&", List.of(
-                q("client_id", cid), q("response_type", "vp_token"), q("response_mode", "direct_post"), q("response_uri", ru),
-                q("nonce", nonce), q("state", state), q("dcql_query", dcql(p).toString()), q("client_metadata", meta.toString())));
-        return new Created(id, cid, link, t + TTL_SECONDS);
+        return new Created(id, clientId(), "openid4vp://?" + q("client_id", clientId()) + "&" + q("request_uri", requestUri(id)), t + TTL_SECONDS);
+    }
+
+    /** The signed request behind {@code request_uri} (5.10), while it can still be answered. */
+    public String requestObject(String id) {
+        long t = now.getAsLong();
+        String jwt = db.tx(c -> {
+            try (PreparedStatement s = c.prepareStatement("SELECT request FROM vc_oid4vp WHERE id = ? AND status = 'pending' AND created_at >= ?")) {
+                s.setString(1, id);
+                s.setLong(2, t - TTL_SECONDS);
+                try (ResultSet r = s.executeQuery()) { return r.next() ? r.getString(1) : null; }
+            }
+        });
+        if (jwt == null) throw new WalletError(404, "invalid_request", "no open request " + id);
+        return jwt;
     }
 
     private static String q(String k, String v) { return k + "=" + URLEncoder.encode(v, StandardCharsets.UTF_8); }
@@ -184,7 +243,7 @@ public final class Oid4vp {
             error = trim(form.get("error") + (form.get("error_description") == null ? "" : ": " + form.get("error_description")));
         } else {
             try {
-                Ovse.Result v = ovse.verify("dc+sd-jwt", single(form.get("vp_token")), r.purpose(), r.nonce(), clientId(responseUri(id)));
+                Ovse.Result v = ovse.verify("dc+sd-jwt", single(form.get("vp_token")), r.purpose(), r.nonce(), clientId());
                 outcome = "verified";
                 result = Jwk.JSON.valueToTree(v).toString();
             } catch (Mandates.Problem e) {

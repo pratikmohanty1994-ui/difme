@@ -37,7 +37,7 @@ class CustomerApplicationsTest {
             seen.add(x.getRequestMethod() + " " + x.getRequestURI() + " key=" + x.getRequestHeaders().getFirst("Idempotency-Key")
                     + " body=" + new String(x.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             String b = x.getRequestMethod().equals("POST")
-                    ? "{\"request_id\":\"" + REQ + "\",\"client_id\":\"redirect_uri:x\",\"authorization_request\":\"openid4vp://?x=1\",\"expires_at\":99}"
+                    ? "{\"request_id\":\"" + REQ + "\",\"client_id\":\"decentralized_identifier:did:web:x\",\"authorization_request\":\"openid4vp://?x=1\",\"expires_at\":99}"
                     : result;
             if (answer != null) b = answer;
             byte[] bytes = b.getBytes(StandardCharsets.UTF_8);

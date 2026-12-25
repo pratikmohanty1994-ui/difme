@@ -79,7 +79,7 @@ pub fn parse_offer_link(link: &str) -> Result<OfferRef, Error> {
         let v = percent_decode(v)?;
         match k {
             "credential_offer_uri" => {
-                if !v.starts_with("https://") && !v.starts_with("http://127.0.0.1") && !v.starts_with("http://localhost") {
+                if !url_ok(&v) {
                     return Err(vc("credential_offer_uri must be https"));
                 }
                 return Ok(OfferRef::ByReference(v));
@@ -89,6 +89,18 @@ pub fn parse_offer_link(link: &str) -> Result<OfferRef, Error> {
         }
     }
     Err(vc("the link has neither credential_offer nor credential_offer_uri"))
+}
+
+/// https, or http to this machine only (host compared whole, so `localhost.example` is not local); no user name in it.
+pub(crate) fn url_ok(u: &str) -> bool {
+    let (tls, rest) = match (u.strip_prefix("https://"), u.strip_prefix("http://")) {
+        (Some(r), _) => (true, r),
+        (_, Some(r)) => (false, r),
+        _ => return false,
+    };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let name = host.rsplit_once(':').map_or(host, |(n, _)| n);
+    !name.is_empty() && !host.contains('@') && (tls || matches!(name, "127.0.0.1" | "localhost"))
 }
 
 pub(crate) fn percent_decode(s: &str) -> Result<String, Error> {

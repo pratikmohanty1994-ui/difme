@@ -129,7 +129,7 @@ export function simulatedCredentials(now = () => Date.now()): CredentialApi {
       const kind = aadhaar ? "AadhaarVC" : "BankAccountVC";
       const claims = aadhaar ? ["ResidentName", "DateOfBirth", "Gender", "Address", "MaskedUID"] : ["account_ref", "ifsc"];
       const c = held.find((x) => x.kind === kind);
-      asked = { verifier: "vc.difme.local", clientId: "redirect_uri:https://vc.difme.local/oid4vp/response/sim", queries: [{ queryId: "q0", credentialId: c?.id ?? "sim-aadhaar", kind, claims, simulated: true }] };
+      asked = { verifier: "vc.difme.local", clientId: "decentralized_identifier:did:web:vc.difme.local", queries: [{ queryId: "q0", credentialId: c?.id ?? "sim-aadhaar", kind, claims, simulated: true }] };
       return structuredClone(asked);
     },
     answerRequest: async () => {

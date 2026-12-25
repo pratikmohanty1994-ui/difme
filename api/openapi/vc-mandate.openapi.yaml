@@ -15,7 +15,7 @@ tags:
   - { name: status, description: Token Status List }
   - { name: mandates, description: "Open and closed mandates, eSign, kill switch" }
   - { name: ovse, description: Offline verification of Aadhaar VCs }
-  - { name: oid4vp, description: "OpenID4VP 1.0 (final, 2025-07-09) verifier in front of the OVSE checks: redirect_uri client prefix, direct_post, DCQL" }
+  - { name: oid4vp, description: "OpenID4VP 1.0 (final, 2025-07-09) verifier in front of the OVSE checks: signed requests (decentralized_identifier client prefix), direct_post, DCQL" }
   - { name: uidai-sandbox, description: "UIDAI sandbox: a simulated Aadhaar credential issuer for CI and the cluster (not UIDAI)" }
 paths:
   /.well-known/openid-credential-issuer:
@@ -424,7 +424,7 @@ paths:
       operationId: createPresentationRequest
       security: [{ oauth2: [ovse:verify] }]
       summary: Create an OpenID4VP authorization request for an OVSE purpose (ADR-039)
-      description: "The request is not signed (Client Identifier Prefix redirect_uri, OpenID4VP 5.9.3); the client_id is the Response URI with that prefix. The authorization_request is an openid4vp:// link for the holder's wallet. Lives 300 s, answered once."
+      description: "The request is a JWT signed by the platform's request key (Client Identifier Prefix decentralized_identifier, OpenID4VP 5.9.3; the key is in /.well-known/did.json and never leaves the security module). The authorization_request is an openid4vp:// link for the holder's wallet with client_id and request_uri only. Lives 300 s, answered once."
       parameters: [{ $ref: "#/components/parameters/IdempotencyKey" }, { $ref: "#/components/parameters/TraceParent" }]
       requestBody:
         required: true
@@ -440,6 +440,7 @@ paths:
         "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/PresentationRequest" } } } }
         "400": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/IdempotencyConflict" }
+        "503": { $ref: "#/components/responses/Problem" }
   /v1/oid4vp/requests/{requestId}:
     get:
       tags: [oid4vp]
@@ -454,13 +455,33 @@ paths:
         "403": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
         "410": { $ref: "#/components/responses/Problem" }
+  /oid4vp/request/{requestId}:
+    get:
+      tags: [oid4vp]
+      operationId: getPresentationRequestObject
+      security: []
+      summary: The signed request (OpenID4VP 5.10, request_uri) for the holder's wallet
+      description: "A JWT with typ oauth-authz-req+jwt, ES256, whose kid names a key in /.well-known/did.json. Claims: client_id, aud (https://self-issued.me/v2), iat, exp, response_type=vp_token, response_mode=direct_post, response_uri, nonce, state, dcql_query, client_metadata. Served while the request can still be answered."
+      parameters: [{ name: requestId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }]
+      responses:
+        "200": { description: The signed request, content: { application/oauth-authz-req+jwt: { schema: { type: string } } } }
+        "404": { description: "Unknown, answered or expired", content: { application/json: { schema: { $ref: "#/components/schemas/WalletError" } } } }
+  /.well-known/did.json:
+    get:
+      tags: [oid4vp]
+      operationId: getPlatformDidDocument
+      security: []
+      summary: The platform's did:web document, with the public key its presentation requests are signed with
+      responses:
+        "200": { description: DID document, content: { application/json: { schema: { $ref: "#/components/schemas/DidDocument" } } } }
+        "503": { $ref: "#/components/responses/Problem" }
   /oid4vp/response/{requestId}:
     post:
       tags: [oid4vp]
       operationId: postPresentationResponse
       security: []
       summary: Response URI (OpenID4VP 8.2, direct_post) for the holder's wallet
-      description: "vp_token is a JSON object keyed by the credential query id (aadhaar) holding one SD-JWT+KB presentation; the Key Binding JWT's aud is the request's client_id (with its redirect_uri: prefix) and its nonce the request's (B.3.6)."
+      description: "vp_token is a JSON object keyed by the credential query id (aadhaar) holding one SD-JWT+KB presentation; the Key Binding JWT's aud is the request's client_id (with its decentralized_identifier: prefix) and its nonce the request's (B.3.6)."
       parameters: [{ name: requestId, in: path, required: true, schema: { $ref: "#/components/schemas/Uuid7" } }]
       requestBody:
         required: true
@@ -765,8 +786,8 @@ components:
       required: [request_id, client_id, authorization_request, expires_at]
       properties:
         request_id: { $ref: "#/components/schemas/Uuid7" }
-        client_id: { type: string, pattern: "^redirect_uri:https://" }
-        authorization_request: { type: string, pattern: "^openid4vp://\\?", description: "client_id, response_type=vp_token, response_mode=direct_post, response_uri, nonce, state, dcql_query, client_metadata" }
+        client_id: { type: string, pattern: "^decentralized_identifier:did:web:" }
+        authorization_request: { type: string, pattern: "^openid4vp://\\?", description: "client_id and request_uri; the wallet fetches the signed request there" }
         expires_at: { type: integer, format: int64 }
     PresentationResult:
       type: object
@@ -777,6 +798,23 @@ components:
         status: { enum: [pending, answered, verified, failed, declined, expired] }
         error: { type: string }
         result: { $ref: "#/components/schemas/OvseResult" }
+    DidDocument:
+      type: object
+      required: [id, verificationMethod, authentication]
+      properties:
+        "@context": { type: array, items: { type: string } }
+        id: { type: string, pattern: "^did:web:" }
+        verificationMethod:
+          type: array
+          items:
+            type: object
+            required: [id, type, controller, publicKeyJwk]
+            properties:
+              id: { type: string }
+              type: { type: string }
+              controller: { type: string }
+              publicKeyJwk: { type: object }
+        authentication: { type: array, items: { type: string } }
     WalletError:
       type: object
       required: [error]
