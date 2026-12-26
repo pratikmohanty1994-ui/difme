@@ -46,7 +46,7 @@ spec:
               "description":"Term deposit paid from the customer account","currencyCode":"INR","digitsAfterDecimal":2,"inMultiplesOf":0,"locale":"en",
               "interestCompoundingPeriodType":1,"interestPostingPeriodType":4,"interestCalculationType":1,"interestCalculationDaysInYearType":365,"accountingRule":1,
               "preClosurePenalApplicable":true,"preClosurePenalInterest":1,"preClosurePenalInterestOnTypeId":2,
-              "minDepositTerm":1,"minDepositTermTypeId":2,"maxDepositTerm":120,"maxDepositTermTypeId":2,"depositAmount":10000,"depositMinAmount":100,"depositMaxAmount":10000000,
+              "minDepositTerm":1,"minDepositTermTypeId":2,"maxDepositTerm":120,"maxDepositTermTypeId":2,"depositAmount":10000,"minDepositAmount":100,"maxDepositAmount":10000000,
               "charts":[{"fromDate":"01 January 2026","dateFormat":"dd MMMM yyyy","locale":"en","isPrimaryGroupingByAmount":false,
               "chartSlabs":[{"description":"any term","periodType":2,"fromPeriod":0,"annualInterestRate":6.5,"locale":"en"}]}]}'
               fi

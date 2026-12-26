@@ -279,6 +279,14 @@
 - **Checked:** old and fixed native binaries on the same six events, through PostgreSQL, Debezium in Kafka Connect and Kafka: 0 stored and 6 set aside before; stored and none set aside after.
 - **Rule:** a native service that calls `readValue` or `writeValueAsString` on a type no REST endpoint uses must register that type.
 
+### All seven profiles on one runner; three faults behind them (cluster run 29, 2026-12-26)
+
+- **Seen:** core, security, streaming, hub, fraud, process and rails converged together for the first time (run 51874267816). Staff sign-in, the bulk file and the read side after it passed. Three things did not.
+- **A deposit above the limit did not freeze a capped account.** Fineract writes its events in Avro's single-object encoding: a marker (`C3 01`) and the schema's 8-byte fingerprint come before the record. `LoanEvents` read from the first byte, so it recognised no event at all, neither deposits nor the loan events that refresh the collections queue. The daily runs hid it. The test had made its messages without the marker; it has it now.
+- **The term deposit product was refused**, so `fineract-service-requests` kept restarting: Fineract's names are `minDepositAmount` and `maxDepositAmount`.
+- **A live buy was declined as suspected fraud, and the partner lost part of its deposit**, because Tazama had not answered within 3 s on a full runner. No verdict is this side's fault: the answer is 96 now, so the next partner is asked and nothing is taken. The wait is 8 s; the money is only authorised meanwhile.
+- **Rule:** a test of a reader uses bytes the real writer made, or its exact framing.
+
 ### A staff sign-in was refused at random (cluster run 28, 2026-12-26)
 
 - **Seen:** `ci/bulk-check.py` signed the same person in twice within five seconds; the second time, posting the login form got a 403 with no body, which is how the edge's firewall refuses.

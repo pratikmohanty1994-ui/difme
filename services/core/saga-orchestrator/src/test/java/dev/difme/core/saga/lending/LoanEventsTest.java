@@ -31,6 +31,7 @@ class LoanEventsTest {
     /** A MessageV1 as Fineract's Avro writer encodes it. */
     static byte[] message(long id, String type, String category) {
         var o = new ByteArrayOutputStream();
+        o.writeBytes(new byte[] {(byte) 0xC3, 1, 11, 12, 13, 14, 15, 16, 17, 18});   // the marker and the schema's fingerprint
         varlong(o, id);
         string(o, "fineract");
         string(o, type);
@@ -58,6 +59,8 @@ class LoanEventsTest {
         assertEquals("7", LoanEvents.deposited(key(7), message(1, "SavingsDepositBusinessEvent", "Savings")));
         assertNull(LoanEvents.deposited(key(7), message(1, "SavingsWithdrawalBusinessEvent", "Savings")));
         assertNull(LoanEvents.refreshes(key(7), message(1, "SavingsDepositBusinessEvent", "Savings")));
+        byte[] framed = message(5, "SavingsDepositBusinessEvent", "Savings");
+        assertEquals(5, LoanEvents.envelope(java.util.Arrays.copyOfRange(framed, 10, framed.length)).id(), "without the marker too");
         assertNull(LoanEvents.envelope(new byte[] {(byte) 0xff, (byte) 0xff}), "not a message");
         assertNull(LoanEvents.envelope(new byte[] {2, 100, 65}), "a string longer than the bytes");
     }

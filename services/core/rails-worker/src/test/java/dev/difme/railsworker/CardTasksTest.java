@@ -256,6 +256,12 @@ class CardTasksTest {
         assertEquals("declined", completed.get("x2").at("/chargeStatus/value").asText());
         assertTrue(completed.get("x2").at("/declineMessage/value").asText().endsWith("(authorisation refunded)"));
         assertEquals("refund pf fraud-pf 1", psp.get(psp.size() - 1));
+
+        state.put("pg", "requires_capture");
+        task("x3", CardTasks.CANCEL, Map.of("paymentId", "pg", "fraudVerdict", "UNKNOWN", "fraudDetail", "no evaluation within 8000 ms"));
+        Worker.runOnce(fx, tasks, 100);
+        assertEquals("96", completed.get("x3").at("/declineCode/value").asText(), "no verdict is not the partner's fault");
+        assertEquals("cancel pg", psp.get(psp.size() - 1));
     }
 
     @Test

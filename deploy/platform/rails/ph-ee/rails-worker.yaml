@@ -52,12 +52,13 @@ spec:
             # by the bank's agent key in its own security module (hsm-difmefsp, key bank-agent).
             - { name: DIFME_RAILSWORKER_DELEGATION_ENABLED, value: "true" }
             # Fraud check before capture on Tazama (fraud profile, ADR-023), as the interim hub did: no alert -> capture,
-            # alert -> hold for review, interdiction -> cancel the authorisation. No verdict within the budget -> review
-            # (fail closed). Without the fraud profile the check answers "no verdict" and payments are held: set
+            # alert or interdiction -> cancel the authorisation (59). No verdict within the budget -> cancel too, as this
+            # side's fault (96: the next partner is asked, no deposit is taken). The money is only authorised while it
+            # waits, so the budget is generous. Without the fraud profile every payment ends that way: set
             # TAZAMA_TMS_URL empty to capture without a check.
             - { name: TAZAMA_TMS_URL, value: "http://tazama-tms.fraud.svc:3000" }
             - { name: TAZAMA_ADMIN_URL, value: "http://tazama-admin-service.fraud.svc:3100" }
-            - { name: TAZAMA_BUDGET_MS, value: "3000" }
+            - { name: TAZAMA_BUDGET_MS, value: "8000" }
             - { name: TAZAMA_FAIL_OPEN, value: "false" }
             # The image's entrypoint selects G1 already (services/core/Dockerfile.jvm): no GC flag here.
             - { name: JAVA_TOOL_OPTIONS, value: "-XX:MaxRAMPercentage=60 -Xss512k" }

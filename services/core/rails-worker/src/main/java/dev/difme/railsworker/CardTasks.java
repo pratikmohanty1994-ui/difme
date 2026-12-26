@@ -126,8 +126,11 @@ final class CardTasks implements Tasks {
         Hyperswitch.Outcome o = psp.cancel(t.str("paymentId"), "fraud");
         Logger.getLogger(CardTasks.class).warnf("payment %s not captured, no clean fraud verdict: %s", t.str("paymentId"), t.str("fraudDetail"));
         out.put("chargeStatus", "declined");
-        out.put("declineCode", "59");   // ISO 8583: suspected fraud
-        out.put("declineMessage", "FRAUD: " + t.str("fraudDetail") + " (authorisation " + o.status() + ")");
+        // ISO 8583: 59 suspected fraud. No verdict in time is this side's fault, so 96: the exchange then asks the next
+        // partner and takes nothing from this one's deposit (Iso8583.Outcome.RETRYABLE).
+        boolean noVerdict = Tazama.Verdict.UNKNOWN.name().equals(t.str("fraudVerdict"));
+        out.put("declineCode", noVerdict ? "96" : "59");
+        out.put("declineMessage", (noVerdict ? "no fraud verdict: " : "FRAUD: ") + t.str("fraudDetail") + " (authorisation " + o.status() + ")");
         return out;
     }
 
