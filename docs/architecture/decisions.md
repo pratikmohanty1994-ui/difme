@@ -2306,6 +2306,10 @@ Issuance 1.0* (Final, 16 September 2025).
   Idempotency-Key each), so no key reaches k6 or the disk. It runs through the port-forward, so the p99 is an
   upper bound for a caller inside the mesh. k6 runs locally if installed, else as the `grafana/k6` image on the
   runner. Checked locally against a stand-in server: 175 requests, every token used once, none dropped.
+  Amended 2026-12-26 after run 36 (895 of 896 allowed, p50 29 ms, p99 1,164 ms): the one refusal was the script using a
+  token twice, and all the load was on one person's mandate, whose purchases wait for each other to keep its cap. The
+  load is now spread over 8 mandates; plain reads run beside it to tell a stalled machine from a slow check. Many
+  purchases of one mandate at once stay covered by `MandatesAtOnceTest` on YugabyteDB (caps exact).
 
 ## ADR-035 — Regulated step-ups: RBI KYC paths and SEBI execution-only investing (owner 2026-12-06)
 **Decision.**

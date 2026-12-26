@@ -360,6 +360,9 @@ def jcs(o):
     return json.dumps(o, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
 
 
+LOAD_MANDATES = 8   # people buying at once in the load below
+
+
 def surface_event(vc, dev, human, action, mandate_id, digest):
     st, t, _ = call("POST", f"{vc}/v1/surface/challenges", {"device_id": dev.id})
     if st != 200:
@@ -373,9 +376,12 @@ def surface_event(vc, dev, human, action, mandate_id, digest):
     return {"event_jws": human.sign({"alg": "ES256", "typ": "surface-event+jwt"}, p), "device_eat": b64u(eat)}, ""
 
 
-def closed_load(vc, mid, digest, agent, rate, seconds, warmup=5):
+def closed_load(vc, opened, agent, rate, seconds, warmup=5):
     """k6 (tests/perf/closed-mandates.js, open model) at `rate` checks/s for `seconds`, through the port-forward.
 
+    The checks are spread over the opened mandates ((id, digest) each): purchases of one mandate wait for each other by
+    design (its cap), so a burst at one mandate would measure that queue instead of the service. A few plain reads run
+    beside them: when those are slow in the same seconds, the machine or the database stalled, not the check.
     The closed mandates are signed here with the agent key this process holds; k6 gets only the single-use tokens.
     The port-forward adds its own latency under concurrency, so the p99 is an upper bound for an in-mesh caller."""
     import os
@@ -385,18 +391,19 @@ def closed_load(vc, mid, digest, agent, rate, seconds, warmup=5):
     if not local and not shutil.which("docker"):
         print("  · k6 closed-mandate load: skipped (neither k6 nor docker on this host)")
         return
-    n = max(1, rate // 4) * warmup + rate * seconds + rate  # a second's slack
+    n = max(1, rate // 4) * (warmup + 1) + rate * seconds + rate  # a second's slack in each phase
     toks = []
-    for _ in range(n):
+    for i in range(n):
+        mid, digest = opened[i % len(opened)]
         c = {"type": "difme.mandate.closed.v1", "mandate_id": uuid7(), "open_mandate_id": mid, "open_mandate_digest": digest,
              "nonce": "k6-" + secrets.token_hex(12), "amount_minor": 100, "currency": "INR", "counterparty": "m-ci", "iat": int(time.time()),
              "action": {"kind": "purchase", "item_ref": "sku:ci", "quantity": 1}, "document_hashes": {"cart": b64u(hashlib.sha256(b"cart").digest())}}
-        toks.append({"jws": agent.sign({"alg": "ES256", "typ": "mandate+jwt"}, c), "key": uuid7()})
+        toks.append({"mandate": mid, "jws": agent.sign({"alg": "ES256", "typ": "mandate+jwt"}, c), "key": uuid7()})
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     with tempfile.TemporaryDirectory() as d:
         with open(os.path.join(d, "tokens.json"), "w") as f:
             json.dump(toks, f)
-        env = {"TARGET": vc, "MANDATE": mid, "RATE": str(rate), "SECONDS": str(seconds), "WARMUP": str(warmup)}
+        env = {"TARGET": vc, "RATE": str(rate), "SECONDS": str(seconds), "WARMUP": str(warmup)}
         if local:
             cmd = [local, "run", "--quiet", "--summary-export", f"{d}/summary.json", f"{root}/tests/perf/closed-mandates.js"]
             env["TOKENS"] = f"{d}/tokens.json"
@@ -414,9 +421,10 @@ def closed_load(vc, mid, digest, agent, rate, seconds, warmup=5):
         except (OSError, ValueError):
             step("k6 closed-mandate load ran", False, (r.stderr or r.stdout)[-300:])
             return
-    for line in [x for x in r.stderr.splitlines() if "closed mandate " in x][:5]:
+    for line in [x for x in r.stderr.splitlines() if "closed mandate " in x][:5] + [x for x in r.stderr.splitlines() if "slow " in x][:20]:
         print("  · k6:", line[-260:])
     dur = summ["metrics"].get("http_req_duration{phase:steady}") or summ["metrics"]["http_req_duration"]
+    look = summ["metrics"].get("http_req_duration{phase:reads}", {})
     chk = summ["metrics"].get("checks{phase:steady}") or summ["metrics"].get("checks", {})
     reqs = summ["metrics"].get("http_reqs", {}).get("count", 0)
     dropped = summ["metrics"].get("dropped_iterations", {}).get("count", 0)
@@ -424,7 +432,8 @@ def closed_load(vc, mid, digest, agent, rate, seconds, warmup=5):
     step(f"k6: closed-mandate checks at {rate}/s for {seconds} s all allowed", chk.get("value", chk.get("rate", 0)) == 1 and dropped == 0,
          f"{reqs} requests, checks {chk.get('passes', '?')}/{chk.get('passes', 0) + chk.get('fails', 0)}, dropped {dropped}")
     step(f"k6: closed-mandate check p99 <= 400 ms at {rate}/s (through the port-forward)", p99 <= 400,
-         f"p50 {dur.get('p(50)', 0):.1f} ms, p95 {dur.get('p(95)', 0):.1f} ms, p99 {p99:.1f} ms, max {dur.get('max', 0):.1f} ms")
+         f"p50 {dur.get('p(50)', 0):.1f} ms, p95 {dur.get('p(95)', 0):.1f} ms, p99 {p99:.1f} ms, max {dur.get('max', 0):.1f} ms; "
+         f"plain reads beside them: p50 {look.get('p(50)', 0):.1f} ms, p99 {look.get('p(99)', 0):.1f} ms, max {look.get('max', 0):.1f} ms")
 
 
 def mandate_positive(vc, status_uri="https://vc.difme.local/status/1", platform="did:web:vc.difme.local", k6=None):
@@ -514,7 +523,20 @@ def mandate_positive(vc, status_uri="https://vc.difme.local/status/1", platform=
         step("closed-mandate checks within bounds allowed", refused == 0, f"{refused} of {len(times)} refused {why_refused}")
         step("closed-mandate check p99 <= 400 ms (through the port-forward)", p99 <= 400, f"p50 {p50:.1f} ms, p99 {p99:.1f} ms")
         if k6:
-            closed_load(vc, mid, digest, agent, *k6)
+            opened = []
+            for _ in range(LOAD_MANDATES):
+                one = {**m, "mandate_id": uuid7(), "step_up_triggers": [],
+                       "status": {"status_list": {"idx": secrets.randbelow(100_000) + 1000, "uri": status_uri}}}
+                d1 = b64u(hashlib.sha256(jcs(one)).digest())
+                ev, why = surface_event(vc, dev, human, "register", one["mandate_id"], d1)
+                st, t, _ = call("POST", f"{vc}/v1/mandates/open", {"jws": human.sign({"alg": "ES256", "typ": "mandate+jwt"}, one), "surface_event": ev},
+                                {"Idempotency-Key": uuid7()})
+                if st == 201:
+                    opened.append((one["mandate_id"], d1))
+                else:
+                    why = f"{st} {t[:160]} {why}"
+            if step(f"{LOAD_MANDATES} more mandates opened for the load", len(opened) == LOAD_MANDATES, why):
+                closed_load(vc, opened, agent, *k6)
         ev, why = surface_event(vc, dev, human, "revoke", mid, None)
         st, t, _ = call("POST", f"{vc}/v1/mandates/{mid}/revoke", ev or {}, {"Idempotency-Key": uuid7()})
         step("revoked on the trusted surface", st == 200 and js(t).get("state") == "revoked", f"{st} {t[:120]} {why}")
