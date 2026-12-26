@@ -96,11 +96,11 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
 .band .mandate .signed { color: var(--primary); }
 .btn.light { background: var(--paper); color: var(--ink); }
 .btn.light:hover { background: #fff; color: var(--ink); }
-.jobs { list-style: none; margin: 28px 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
-.jobs li { background: #fff; border-radius: 20px; padding: 26px; }
+.jobs { list-style: none; margin: 28px 0; padding: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+.jobs > li { display: flex; flex-direction: column; background: #fff; border-radius: 20px; padding: 26px; }
 .jobs h3 { font-size: 1.45rem; }
 .jobs p { margin: 0 0 .8em; }
-.jobs .ask { margin: 0; }
+.jobs .ask { margin: auto 0 0; }
 .names { list-style: none; margin: 28px 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; column-gap: 48px; }
 .names li { border-top: 1px solid var(--line); padding: 16px 0; }
 .names b, .names li > span { display: block; }
@@ -115,7 +115,7 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
 .solution dd { text-align: left; font-weight: 500; }
 .solutions + .note { margin-top: 2.4em; }
 .covers { list-style: none; display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 1em; padding: 0; }
-.covers li, .jobs .covers li { background: none; border: 1px solid var(--line); border-radius: 999px; padding: 4px 13px; font-size: .95rem; }
+.covers li { background: none; border: 1px solid var(--line); border-radius: 999px; padding: 4px 13px; font-size: .95rem; }
 
 details { border-top: 1px solid var(--line); }
 details:last-of-type { border-bottom: 1px solid var(--line); margin-bottom: 1.5em; }

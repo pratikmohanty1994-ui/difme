@@ -86,7 +86,7 @@ function digitsOnly(v: string, n: number) {
         Continue with mobile number <ArrowRight :size="18" />
       </button>
       <div class="om-trust u-jcenter mt-14"><ShieldCheck :size="16" />Your money is held until delivery</div>
-      <p class="om-small om-muted u-center mt-8 mb-0">{{ auth.kind === "sample" ? "Demo: live bank offers, example orders, no money moves" : "A Kaveq DIFME Solutions service · Buy it for Me" }}</p>
+      <p class="om-small om-muted u-center mt-8 mb-0">{{ auth.kind === "sample" ? "Demo: live bank offers, example orders, no money moves" : "A Kaveq DIFME Solutions service · Buy, book and pay it for me" }}</p>
       <button class="om-link u-center" type="button" @click="legal = true">Terms, privacy and help</button>
       <LegalSheet v-if="legal" @close="legal = false" />
     </template>

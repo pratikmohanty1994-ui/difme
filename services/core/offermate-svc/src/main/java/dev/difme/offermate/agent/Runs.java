@@ -364,7 +364,8 @@ public final class Runs {
         long headroom = fd.path("in_house").path("headroom_minor").asLong(0);
         long monthLeft = Math.max(0, a.monthly() - allowances.spentThisMonth(sub, a.mandateId()));
         d.limitMinor = Math.min(Math.min(headroom, a.perOrder()), monthLeft);
-        step(r, "front door", "Routed to Buy It For Me", "DIFME's own agent buys this for you under your allowance (fr01-buy).", true,
+        String verb = r.product.bill() != null ? "pay" : r.product.booking() != null ? "book" : "buy";
+        step(r, "front door", "Routed to " + Character.toUpperCase(verb.charAt(0)) + verb.substring(1) + " It For Me", "DIFME's own agent " + verb + "s this for you under your allowance (fr01-buy).", true,
                 List.of(List.of("Route", "in-house agent"), List.of("Allowance left", Pricing.rupees(d.limitMinor))));
 
         String store = storeName(r.product.store());

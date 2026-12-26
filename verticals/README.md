@@ -46,6 +46,9 @@ fulfilment proof differ. The **kernel** (`services/core/exchange-kernel`) implem
 2026-12-26). They are mandate packs (`kind: mandate`, ADR-035): the customer signs limits and DIFME's agent acts inside
 them, with no auction.
 
+**Pay It For Me** (recharges and household bills, ADR-052) is the tenth product and has no pack yet: OfferMate runs a
+one-off payment under `fr01-buy`, and a monthly bill over the bank-account rail (ADR-040).
+
 ## Market templates (ADR-037 §3, ADR-038)
 
 A pack may list `templates:` in its `vertical.yaml`: TaskSpec templates the spec compiler

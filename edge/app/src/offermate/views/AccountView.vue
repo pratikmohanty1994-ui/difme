@@ -138,7 +138,7 @@ function added(a: Address) {
 
     <button class="om-btn ghost om-section" type="button" @click="legal = true">Terms, privacy and help</button>
     <button class="om-btn alt mt-8" type="button" @click="app.signOut()"><LogOut :size="18" /> Log out</button>
-    <p class="om-small om-muted om-row u-jcenter gap-6 mt-16"><Info :size="14" /> OfferMate by Kaveq DIFME Solutions · Buy it for Me</p>
+    <p class="om-small om-muted om-row u-jcenter gap-6 mt-16"><Info :size="14" /> OfferMate by Kaveq DIFME Solutions · Buy, book and pay it for me</p>
     <section v-if="app.api.demo" class="om-card tint mt-16 u-center">
       <b>This is a demo</b><p class="om-small om-muted mt-4 mb-0">Bank offers are read live from the banks. Orders, cards, buying partners and products marked Example are made up, and no money moves. What you enter stays on this phone.</p>
       <button class="om-btn ghost small" type="button" @click="startOver">Start the demo over</button>

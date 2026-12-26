@@ -3941,7 +3941,7 @@ artifact. **Open.** It is not hosted anywhere; the operator publishes `website/d
 
 **Amended 2026-12-26.** The site opens with the platform as a discovery and verification engine, which is also the execution
 engine when it runs the agent itself. `solutions.html` lists the platform's own packs (`verticals/`) by where they are
-offered: OfferMate has buy (with recharges and bills) and book (with trip plans); the other seven run on the exchange. Investing
+offered: OfferMate has buy, book (with trip plans) and pay (recharges and bills, ADR-052); the others run on the exchange. Investing
 and account opening are part of grow, in GrowMate (owner 2026-12-26, ADR-051). Before, grow, hold, check and others were described as something the packs don't do.
 The consumer app has its own page (`app.html`). Eight pages.
 
@@ -4271,3 +4271,23 @@ mutual funds, account opening and work given to the exchange.
 4. The website takes the name from `brand.json` (`growProduct`), so another company sets its own.
 
 **Open.** A trademark search in class 36 (finance) and class 9 (apps) before the name is used in public.
+
+## ADR-052 — "Pay it for me" is a solution of its own (owner 2026-12-26)
+
+Recharges and household bills were counted under "buy it for me". They differ where it matters:
+
+| | Buy | Pay |
+|---|---|---|
+| What the person gets | An item, delivered | A debt or a plan settled |
+| Price | Compared, and worth waiting for | One price, often with a due date |
+| Proof | Delivery | The biller's confirmation |
+| Afterwards | It can be returned | Nothing to return |
+| Repeats | Seldom | Every month, inside a limit agreed once |
+
+**Decision.** "Pay it for me" is the tenth solution, solved by OfferMate: mobile, DTH and broadband recharges; electricity,
+gas and water bills; monthly bills from the bank account (ADR-040, ADR-043). Card bills, loans and rent stay out (ADR-047).
+The run's own steps, the app and the website name it so. This replaces ADR-044's amendment where that put them under buy.
+
+**Open.** It has no pack of its own. A one-off payment by a buying partner runs under `fr01-buy`, so the partner's earning waits
+10 days for a return that a bill can't have, and the repayment 7 days for a dispute about delivery. Its own pack would set
+both from the biller's confirmation; the times are the owner's to decide.

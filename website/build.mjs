@@ -130,7 +130,7 @@ ${trace}</div></section>
 </div></section>
 
 <section class="band"><div class="wrap split">
-<div><h2>First on the engine: ${product}</h2><p>It began with "buy it for me". Now it books too: tickets, stays, dining, cabs and whole trips. Recharges and bills are in it as well. It finds the best price and pays inside a budget you approve once. If you have good cards, you can earn by buying for others.</p>
+<div><h2>First on the engine: ${product}</h2><p>It began with "buy it for me". Now it books too: tickets, stays, dining, cabs and whole trips. And it pays: recharges and household bills. It finds the best price and pays inside a budget you approve once. If you have good cards, you can earn by buying for others.</p>
 <p class="actions"><a class="btn light" href="app.html">See ${product}</a></p></div>
 ${mandate}</div></section>
 
@@ -151,7 +151,7 @@ ${GROUPS.map(([g, title, about]) => `<h2 id="${g}">${title}</h2><p>${about}</p><
 
   "app.html": [`${brand.product} | ${brand.company}`, fill(`Approve a budget once. {{agent}} finds the card offer, buys inside your limits and tells you. No card for the offer? A buying partner has it.`), `
 <section class="hero"><div class="wrap split">
-<div><h1>Buy it for me. Book it for me.</h1>
+<div><h1>Buy it, book it, pay it for me.</h1>
 <p class="lead">One agent for everything you pay for. ${agent} finds the best price and pays inside a budget you approve once. No card for that offer? A buying partner has one.</p>
 <p class="actions">${tryIt()}<a class="btn ghost" href="how-it-works.html">How it works</a></p></div>
 ${mandate}</div></section>
