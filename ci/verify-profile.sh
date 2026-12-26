@@ -359,7 +359,9 @@ print(json.dumps({"spec":{"securityContext":{"runAsNonRoot":True,"runAsUser":100
     fi
     kubectl delete -f ci/own-agent.yaml --wait=false >/dev/null 2>&1
     # ADR-018: the same agent and cardholder with a card on the second, simulated network
-    if kubectl -n card-network-b get deploy scheme-sim >/dev/null 2>&1; then
+    if ! kubectl -n fraud get svc tazama-tms >/dev/null 2>&1; then
+      echo "  second network: skipped: needs the fraud profile (a card network without a risk verdict fails closed)"
+    elif kubectl -n card-network-b get deploy scheme-sim >/dev/null 2>&1; then
       kubectl -n card-network port-forward svc/scheme-sim 18583:8583 >/dev/null 2>&1 & isoa=$!
       kubectl -n card-network-b port-forward svc/scheme-sim 18289:8080 18584:8583 >/dev/null 2>&1 & netb=$!
       kubectl -n acquirer port-forward svc/threeds-server 18311:8080 >/dev/null 2>&1 & tdsb=$!

@@ -294,6 +294,13 @@
 - **Fix:** `vendor/patches/fineract/0003-resume-interrupted-first-migration.patch`: with nothing recorded after those two files, the first migration is resumed. A migration lock older than 15 minutes, left by a dead instance, is released.
 - **Checked:** Fineract's real tenant change sets on PostgreSQL 16, connection cut at change set 205: resumed to 1,019, then on to 2,068. A fresh lock is left alone.
 
+### Rails without fraud failed on the second card network (cluster run 33, 2026-12-26)
+
+- **Seen:** `core,security,streaming,process,rails,vc,ome` (run 51924376061): `ci/second-network-check.py` got no card credential (`no risk verdict (fail closed)`) and ended with an exception; rails failed, so `vc` and `ome` were not started. The other gating checks of rails passed.
+- **Cause:** both card networks ask Tazama and refuse without an answer, by design. The live buy is skipped without fraud for that reason; this newer check was not.
+- **Fix:** it is skipped too, and says so. Nothing in the product changed. A run that must cover cards has the fraud profile.
+- **Rule:** a new check in a profile says which other profiles it needs, and is skipped without them.
+
 ### Rails without process: every purchase answered 500 (cluster run 32, 2026-12-26)
 
 - **Seen:** `core,security,streaming,fraud,rails,ome` (run 51915491900): `ph-ee-deploy-flows` crash-looped, every `execute` of an auction answered 500 (`Fluxnova unreachable`), rails did not converge, and `ome` was never started.
