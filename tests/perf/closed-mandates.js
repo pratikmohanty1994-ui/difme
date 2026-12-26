@@ -35,6 +35,7 @@ export default function () {
   const t = tokens[i];
   if (!t) return;
   const res = http.post(`${TARGET}/v1/mandates/${MANDATE}/closed`, JSON.stringify({ jws: t.jws }),
-    { headers: { 'Content-Type': 'application/json', 'Idempotency-Key': t.key } });
+    { headers: { 'Content-Type': 'application/json', 'Idempotency-Key': t.key }, responseType: 'text' });
   check(res, { 'allowed (200)': (r) => r.status === 200 });
+  if (res.status !== 200) console.error(`closed mandate ${i}: HTTP ${res.status} ${res.error || ''} ${(res.body || '').slice(0, 200)}`);
 }

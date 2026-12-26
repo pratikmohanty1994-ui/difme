@@ -1,5 +1,13 @@
 # Cluster: k3d in Codespaces
 
+### Purchases of one mandate queued for its row (cluster run 35, 2026-12-26)
+
+- **Seen:** after the deadlock fix of run 34, 1 of 892 checks under load was not allowed, 9 were not sent in time, and p99 was 1,670 ms (limit 400). One check at a time took 141 ms at p99.
+- **Cause:** the load is 20 checks a second on a single mandate, and they go one after the other. Each held the mandate's row for six or more round trips to the database. The waiting ones held a connection each, and the service has eight.
+- **Fix:** the first statement is the conditional update itself, which takes the row and returns what is left; one look-up before it, not two. Purchases of one mandate wait for their turn before they take a connection.
+- **Measured** on YugabyteDB 2.25.1, 16 callers on one mandate: 400 checks took 11 to 13 s before, 2.2 s now; 160 purchases with their releases 13 s before, 2.1 s now.
+- **Not known:** why that one check was not allowed; the run kept no answer. The load test now prints the status and body of the first five.
+
 ### Pods can't reach the API service (`10.43.0.1`), CoreDNS / local-path / metrics-server crash
 - **Root cause:** Cilium's full eBPF kube-proxy replacement doesn't work reliably inside Kubernetes-in-Docker. Host-network pods in particular can't reach ClusterIPs.
 - **Fix:** Codespace runs Cilium **alongside k3s kube-proxy** with iptables masquerade (`deploy/platform/kube-system/cilium/values.yaml`, ADR-013). RKE2 clusters keep full kube-proxy replacement.

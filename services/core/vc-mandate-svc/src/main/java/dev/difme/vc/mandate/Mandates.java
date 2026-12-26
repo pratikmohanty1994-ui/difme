@@ -23,7 +23,9 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.LongSupplier;
+import java.util.stream.Stream;
 
 /**
  * Open and closed mandates (ADR-034 §3). An open mandate is the human's signed bounds, registered from the edge trusted
@@ -63,6 +65,8 @@ public final class Mandates {
     private final Config cfg;
 
     private final ProductMatch products = ProductMatch.fromClasspath();
+    /** Where purchases of one mandate wait for each other ({@link #inTurn}); two mandates may share a queue. */
+    private final ReentrantLock[] turns = Stream.generate(() -> new ReentrantLock(true)).limit(64).toArray(ReentrantLock[]::new);
 
     public Mandates(Db db, Schemas schemas, SurfaceEvents surface, LongSupplier nowSeconds, Config cfg) {
         this.db = db;
@@ -341,7 +345,10 @@ public final class Mandates {
      */
     public Check check(String id, String jws, List<String> chain, String eventJws, String deviceEat) {
         long t = now.getAsLong();
-        Row o = db.read(c -> row(c, id));
+        record Stored(Row row, JsonNode open) {}
+        Stored stored = db.read(c -> new Stored(row(c, id), openPayload(c, id)));
+        Row o = stored.row;
+        JsonNode open = stored.open;
         Jws.Parsed parsed;
         try {
             parsed = Jws.parse(jws);
@@ -354,7 +361,6 @@ public final class Mandates {
         List<String> links = chain != null ? chain : new ArrayList<>();
         if (chain == null) m.path("delegation_chain").forEach(l -> links.add(l.asText()));
         List<String> reasons = new ArrayList<>();
-        JsonNode open = db.read(c -> openPayload(c, id));
         long limit = o.maxOrder;
         try {
             DelegationChain.Result d = DelegationChain.verify(links, id, o.cnf, o.maxOrder, o.maxDepth, t);
@@ -405,8 +411,29 @@ public final class Mandates {
         SurfaceEvents.Event approved = approval;
         String nonce = m.path("nonce").asText(), closedId = m.path("mandate_id").asText();
         String month = Instant.ofEpochSecond(t).atOffset(ZoneOffset.ofHoursMinutes(5, 30)).toLocalDate().toString().substring(0, 7);
-        return db.tx(c -> {
-            lock(c, id);
+        return inTurn(id, c -> {
+            // First the mandate's row: the live re-check of state, expiry and cap, and the reservation, in one conditional
+            // update (a revoke committed since the read wins). It also holds back other purchases of this mandate; writing
+            // the nonce first deadlocked them, for the database is serializable and a mandate's nonces share a lock.
+            long remaining;
+            try (PreparedStatement p = c.prepareStatement("""
+                    UPDATE vc_mandate SET spent = spent + ? WHERE id = ? AND exp >= ? AND spent + ? <= cap AND paused = FALSE
+                      AND (state = 'signed' OR (state = 'registered' AND needs_esign = FALSE))""", new String[] {"cap", "spent"})) {
+                p.setLong(1, amount);
+                p.setString(2, id);
+                p.setLong(3, t);
+                p.setLong(4, amount);
+                if (p.executeUpdate() != 1) {
+                    c.rollback();
+                    Row now2 = row(c, id);
+                    return new Check(false, List.of(now2.state.equals("revoked") ? "revoked" : t > now2.exp ? "expired" : now2.paused ? "paused" : "over_cumulative_cap"),
+                            Math.max(0, now2.cap - now2.spent));
+                }
+                try (ResultSet r = p.getGeneratedKeys()) {
+                    r.next();
+                    remaining = r.getLong(1) - r.getLong(2);
+                }
+            }
             try (PreparedStatement p = c.prepareStatement("INSERT INTO vc_nonce (mandate_id, nonce, closed_id, amount, at) VALUES (?,?,?,?,?)")) {
                 p.setString(1, id);
                 p.setString(2, nonce);
@@ -427,23 +454,6 @@ public final class Mandates {
                     return refuse("approval_refused");     // the same approval a second time
                 }
             }
-            // the live re-check: state, expiry and cap in one conditional update (a revoke committed since the read wins)
-            int n;
-            try (PreparedStatement p = c.prepareStatement("""
-                    UPDATE vc_mandate SET spent = spent + ? WHERE id = ? AND exp >= ? AND spent + ? <= cap AND paused = FALSE
-                      AND (state = 'signed' OR (state = 'registered' AND needs_esign = FALSE))""")) {
-                p.setLong(1, amount);
-                p.setString(2, id);
-                p.setLong(3, t);
-                p.setLong(4, amount);
-                n = p.executeUpdate();
-            }
-            if (n != 1) {
-                c.rollback();
-                Row now2 = row(c, id);
-                return new Check(false, List.of(now2.state.equals("revoked") ? "revoked" : t > now2.exp ? "expired" : now2.paused ? "paused" : "over_cumulative_cap"),
-                        Math.max(0, now2.cap - now2.spent));
-            }
             if (o.monthlyCap != null && !reserveMonth(c, id, month, amount, o.monthlyCap)) {
                 c.rollback();
                 return new Check(false, List.of("over_cumulative_cap"), Math.max(0, o.cap - o.spent));
@@ -455,15 +465,26 @@ public final class Mandates {
                 c.rollback();
                 return new Check(false, List.of("too_often", "approval_required"), Math.max(0, o.cap - o.spent));
             }
-            Row after = row(c, id);
-            return new Check(true, List.of(), after.cap - after.spent);
+            return new Check(true, List.of(), remaining);
         });
     }
 
     /**
-     * Takes the mandate's row before anything is written under it, so purchases of one mandate wait for each other here.
-     * Writing the nonce first deadlocked them: the database is serializable, and the nonces of a mandate share a lock.
+     * One transaction that spends from or gives back to a mandate, after the ones before it in this process. They would
+     * wait for the mandate's row in any case; waiting here, in order, they hold no database connection, so one busy
+     * mandate doesn't keep the others from theirs. The row's lock still decides between processes.
      */
+    private <T> T inTurn(String id, Db.Tx<T> tx) {
+        ReentrantLock turn = turns[Math.floorMod(id.hashCode(), turns.length)];
+        turn.lock();
+        try {
+            return db.tx(tx);
+        } finally {
+            turn.unlock();
+        }
+    }
+
+    /** Takes the mandate's row before anything is written under it (see {@link #check}). */
     private static void lock(Connection c, String id) throws SQLException {
         try (PreparedStatement p = c.prepareStatement("SELECT id FROM vc_mandate WHERE id = ? FOR UPDATE")) {
             p.setString(1, id);
@@ -487,7 +508,7 @@ public final class Mandates {
         }
     }
 
-    /** Adds to the month's spending unless that passes the limit; the caller holds the mandate's row ({@link #lock}). */
+    /** Adds to the month's spending unless that passes the limit; the caller holds the mandate's row. */
     private static boolean reserveMonth(Connection c, String id, String month, long amount, long monthlyCap) throws SQLException {
         try (PreparedStatement p = c.prepareStatement("UPDATE vc_spend_month SET spent = spent + ? WHERE mandate_id = ? AND period = ? AND spent + ? <= ?")) {
             p.setLong(1, amount);
@@ -519,7 +540,7 @@ public final class Mandates {
      */
     public Release release(String id, String closedId, String reason) {
         long t = now.getAsLong();
-        return db.tx(c -> {
+        return inTurn(id, c -> {
             lock(c, id);
             long amount, at;
             try (PreparedStatement p = c.prepareStatement("SELECT amount, at FROM vc_nonce WHERE mandate_id = ? AND closed_id = ?")) {

@@ -414,6 +414,8 @@ def closed_load(vc, mid, digest, agent, rate, seconds, warmup=5):
         except (OSError, ValueError):
             step("k6 closed-mandate load ran", False, (r.stderr or r.stdout)[-300:])
             return
+    for line in [x for x in r.stderr.splitlines() if "closed mandate " in x][:5]:
+        print("  · k6:", line[-260:])
     dur = summ["metrics"].get("http_req_duration{phase:steady}") or summ["metrics"]["http_req_duration"]
     chk = summ["metrics"].get("checks{phase:steady}") or summ["metrics"].get("checks", {})
     reqs = summ["metrics"].get("http_reqs", {}).get("count", 0)
