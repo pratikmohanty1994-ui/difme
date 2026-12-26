@@ -121,6 +121,8 @@ button.primary + button:not(.link), button.danger + button:not(.link) { width: 1
 .signed { text-align: center; }
 .tick { display: grid; place-items: center; width: 60px; height: 60px; margin: 4px auto 12px; border-radius: 50%; background: var(--good-bg); color: var(--good); }
 .tick svg { width: 30px; height: 30px; fill: none; stroke: currentColor; stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.tick.wait { background: var(--accent); color: var(--brand); }
+.tick.no { background: var(--danger-bg); color: var(--danger); }
 .empty { text-align: center; padding: 30px 22px; }
 .empty .dot { width: 72px; height: 72px; border-radius: 24px; margin: 0 auto 16px; }
 .empty .dot svg { width: 34px; height: 34px; }

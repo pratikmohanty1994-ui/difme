@@ -88,6 +88,14 @@ const prove = () => run(async () => {
   }
 });
 
+/** Where the application stands, in the customer's words. */
+const STAGE: Record<string, string> = {
+  STARTED: "We have your application", AWAITING_NUMBER: "Is this your number?", AWAITING_EVIDENCE: "We are checking your details",
+  AWAITING_REVIEW: "A bank officer is looking", AWAITING_VCIP: "One short video call to go", AWAITING_FIRST_CREDIT: "Add your first money",
+  CAPPED: "Your account is open", ACTIVE: "Your account is open", INACTIVE: "This account is not active", REJECTED: "We could not open this account",
+};
+const OPEN = new Set(["CAPPED", "ACTIVE"]);
+
 const documents = ref<Documents | null>(null);
 /** The transaction of a signature the eSign provider has not finished. */
 const pending = ref("");
@@ -123,16 +131,17 @@ const sign = () => run(async () => {
       <FormioForm :definition="form" :busy="busy" :filled="shared?.simulated ? SAMPLE : undefined" @submit="submit" />
     </template>
     <template v-else-if="status">
-      <div class="card" data-test="application">
-        <div class="muted">Application {{ status.applicationId }}{{ status.simulated ? " (simulated)" : "" }}</div>
-        <div class="big">{{ status.status }}</div>
+      <div class="card signed" data-test="application" :data-status="status.status">
+        <span class="tick" :class="{ wait: !OPEN.has(status.status), no: status.status === 'REJECTED' }" aria-hidden="true"><svg viewBox="0 0 24 24"><path :d="status.status === 'REJECTED' ? 'M7 7l10 10M17 7 7 17' : OPEN.has(status.status) ? 'm5 13 4 4L19 7' : 'M12 7v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18'" /></svg></span>
+        <h2>{{ STAGE[status.status] ?? "We have your application" }}</h2>
         <p v-if="status.message" data-test="message">Prove your mobile number: this phone sends “{{ status.message.text }}” to {{ status.message.to }} from the SIM of the number you gave. In this demo the phone network is simulated and no message leaves your phone.</p>
         <p v-else-if="status.status === 'AWAITING_REVIEW'">A bank officer is looking at your application.</p>
         <p v-else-if="status.status === 'AWAITING_VCIP'">A bank officer will call you for video KYC.</p>
-        <p v-else-if="status.status === 'CAPPED'">Your account is open with limits until you complete video KYC within a year. Sign the account documents to ask for the call.</p>
+        <p v-else-if="status.status === 'CAPPED'">It has limits until you complete video KYC within a year. Sign the account documents to ask for the call.</p>
         <p v-if="status.reason" class="error">{{ status.reason }}</p>
         <p v-if="pending" data-test="signing">Your signature is on its way. Refresh in a moment.</p>
         <p v-else-if="status.toSign === false && status.status === 'AWAITING_VCIP'" data-test="signed">You have signed the account documents.</p>
+        <p class="hash">Reference {{ status.applicationId }}{{ status.simulated ? " (simulated)" : "" }}</p>
       </div>
       <div v-if="documents" class="card" data-test="documents">
         <pre class="wrap">{{ documents.text }}</pre>

@@ -35,7 +35,8 @@ describe("open an account (ADR-035 §1)", () => {
     await w.get("[data-test=send-message]").trigger("click");
     await flushPromises();
     expect(w.find("[data-test=message]").exists()).toBe(false);
-    expect(w.get("[data-test=application]").text()).toContain("CAPPED");
+    expect(w.get("[data-test=application]").text()).toContain("Your account is open");
+    expect(w.get("[data-test=application]").attributes("data-status")).toBe("CAPPED");
     await w.get("[data-test=read-documents]").trigger("click");
     await flushPromises();
     expect(w.get("[data-test=documents]").text()).toContain("DOCUMENTS TO SIGN");
