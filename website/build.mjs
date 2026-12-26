@@ -15,7 +15,7 @@ const fail = (m) => { throw new Error(`${basename(brandFile)}: ${m}`); };
 
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const link = (u, what) => (!u || /^(https:\/\/|mailto:)[^\s"'<>]+$/.test(u) ? u : fail(`${what}: an https or mailto link`));
-for (const k of ["company", "tagline", "product", "agent", "logo", "language"]) if (typeof brand[k] !== "string" || !brand[k].trim()) fail(`${k} is missing`);
+for (const k of ["company", "tagline", "product", "growProduct", "agent", "logo", "language"]) if (typeof brand[k] !== "string" || !brand[k].trim()) fail(`${k} is missing`);
 if (!/^[\w.-]+\.(svg|png|webp)$/.test(brand.logo)) fail("logo: a file name in assets/ (svg, png or webp)");
 const links = { app: link(brand.links?.app, "links.app"), source: link(brand.links?.source, "links.source"), social: (brand.links?.social ?? []).map((s) => ({ name: s.name, url: link(s.url, s.name) })) };
 const legal = brand.legal ?? {};
@@ -38,7 +38,7 @@ const fill = (s) => s.replace(/\{\{(\w+)\}\}/g, (_, k) => (typeof brand[k] === "
 const t = (s) => esc(fill(s));
 const read = (f) => JSON.parse(readFileSync(join(here, "content", f), "utf8"));
 const faq = read("faq.json"), services = read("services.json");
-const { company, product, agent } = Object.fromEntries(["company", "product", "agent"].map((k) => [k, esc(brand[k])]));
+const { company, product, growProduct, agent } = Object.fromEntries(["company", "product", "growProduct", "agent"].map((k) => [k, esc(brand[k])]));
 
 const NAV = [["solutions.html", "Solutions"], ["app.html", esc(brand.product)], ["how-it-works.html", "How it works"], ["partners.html", "Buying partners"], ["companies.html", "For companies"], ["faq.html", "FAQ"]];
 const ext = (u, text, cls = "") => `<a${cls && ` class="${cls}"`} href="${esc(u)}" rel="noopener">${text}</a>`;
@@ -104,8 +104,8 @@ const trace = `<figure class="mandate trace" aria-label="An example request">
 <ol>${TRACE.map(([k, v]) => `<li><b>${k}</b><span>${v}</span></li>`).join("")}</ol></figure>`;
 
 const at = (where) => services.filter((s) => s.where === where);
-const GROUPS = [["app", `Solved by ${product} today`, `Open the app and ask. The app and its agent, ${agent}, do the rest.`], ["exchange", `On the ${company} exchange`, `Providers send quotes, and the result is checked before they are paid. ${product} doesn't offer these yet.`]];
-for (const s of services) if (!GROUPS.some(([g]) => g === s.where)) fail(`services.json: ${s.name}: where is app or exchange`);
+const GROUPS = [["app", `Solved by ${product} today`, `Open the app and ask. The app and its agent, ${agent}, do the rest.`], ["grow", `Solved by ${growProduct} today`, "The app for your money. You sign the limits, and it works inside them."], ["exchange", `On the ${company} exchange`, `Providers send quotes, and the result is checked before they are paid. Our apps don't offer these yet.`]];
+for (const s of services) if (!GROUPS.some(([g]) => g === s.where)) fail(`services.json: ${s.name}: where is app, grow or exchange`);
 const covers = (s) => (s.covers ? `<ul class="covers" aria-label="What it covers">${s.covers.map((c) => `<li>${t(c)}</li>`).join("")}</ul>` : "");
 const solution = (s) => `<article class="solution"><h3>${t(s.name)}</h3><p>${t(s.gives)}</p>${covers(s)}
 <dl><div><dt>Finds</dt><dd>${t(s.finds)}</dd></div><div><dt>Checks</dt><dd>${t(s.checks)}</dd></div><div><dt>Carried out by</dt><dd>${t(s.does)}</dd></div></dl></article>`;
@@ -134,14 +134,18 @@ ${trace}</div></section>
 <p class="actions"><a class="btn light" href="app.html">See ${product}</a></p></div>
 ${mandate}</div></section>
 
-<section class="wrap"><h2>What people can ask for</h2>
-<ul class="names">${services.map((s) => `<li><b>${t(s.name)}${s.where === "app" ? ` <span class="tag ready">In ${product}</span>` : ""}</b><span>${t(s.gives)}</span></li>`).join("")}</ul>
+<section class="wrap rule"><h2>For your money: ${growProduct}</h2>
+<p class="lead">Mutual funds, monthly plans and new accounts, inside limits you sign. ${growProduct} prepares and places the orders. It gives no advice, and only you can sign.</p>
+<p><a href="solutions.html#grow">What ${growProduct} finds and checks</a></p></section>
+
+<section class="wrap rule"><h2>What people can ask for</h2>
+<ul class="names">${services.map((s) => `<li><b>${t(s.name)}${s.where === "exchange" ? "" : ` <span class="tag ready">In ${s.where === "app" ? product : growProduct}</span>`}</b><span>${t(s.gives)}</span></li>`).join("")}</ul>
 <p><a href="solutions.html">What each one finds, checks and carries out</a></p></section>`],
 
   "solutions.html": [`Solutions | ${brand.company}`, "What each solution finds, what it checks, and who carries out the job.", `
 <section class="wrap page"><h1>Ask for it. Get it done, and checked.</h1>
 <p class="lead">Every solution runs on the same engine. They differ in what is found, what is checked, and who does the job.</p>
-${GROUPS.map(([g, title, about]) => `<h2>${title}</h2><p>${about}</p><div class="solutions">${at(g).map(solution).join("\n")}</div>`).join("\n")}
+${GROUPS.map(([g, title, about]) => `<h2 id="${g}">${title}</h2><p>${about}</p><div class="solutions">${at(g).map(solution).join("\n")}</div>`).join("\n")}
 <p class="note">Shops, banks, card networks and providers in this preview are simulators. Real ones need their approval and the licences that go with them.</p>
 <p class="actions"><a class="btn" href="app.html">See ${product}</a><a class="btn ghost" href="companies.html">Run it at your company</a></p></section>`],
 
@@ -183,7 +187,7 @@ ${mandate}</div></section>
 <section class="wrap sides"><div class="side"><h2>I want to pay less</h2><p>Ask for a product, a ticket, a table or a bill to be paid. ${agent} compares your own cards with what buying partners offer and takes the cheaper way inside your budget.</p><a href="how-it-works.html">Follow one order</a></div>
 <div class="side alt"><h2>I have cards with good offers</h2><p>Set your limits once and pick what to earn from: shopping, travel, dining, bills and more. Your own agent bids and buys for shoppers, and you earn on every completed order.</p><a href="partners.html">What to know first</a></div></section>
 
-<section class="wrap narrow"><h2>Common questions</h2>${questions([faq[1], ...faq.slice(3, 7)])}<p><a href="faq.html">All questions</a></p></section>`],
+<section class="wrap narrow"><h2>Common questions</h2>${questions([faq[1], ...faq.slice(4, 8)])}<p><a href="faq.html">All questions</a></p></section>`],
 
   "how-it-works.html": [`How it works | ${brand.company}`, "One order from the budget you approve to the money being released.", `
 <section class="wrap page"><h1>One order, start to finish</h1>

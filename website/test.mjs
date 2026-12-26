@@ -33,10 +33,10 @@ test("links lead somewhere and nothing loads from another site", () => {
 });
 
 test("another company's name replaces ours everywhere but the platform credit", () => {
-  const all = pages(build({ company: "Acme <Pay>", product: "AcmeBuy", agent: "Ace", links: {}, preview: "" }));
+  const all = pages(build({ company: "Acme <Pay>", product: "AcmeBuy", growProduct: "AcmeGrow", agent: "Ace", links: {}, preview: "" }));
   for (const [file, html] of all) {
     assert.ok(html.includes("Acme &lt;Pay&gt;") && !html.includes("Acme <Pay>"), file);
-    assert.ok(!/OfferMate|ShopBot|\{\{/.test(html), file);
+    assert.ok(!/OfferMate|GrowMate|ShopBot|\{\{/.test(html), file);
     assert.equal(html.replace("the open source DIFME platform", "").includes("DIFME"), false, file);
   }
 });

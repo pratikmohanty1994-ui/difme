@@ -127,7 +127,7 @@ function openMandate(id: string) {
 <template>
   <div v-if="!signedIn" class="app">
     <section class="view">
-      <h1>Sign in to DIFME Bank</h1>
+      <h1>Sign in to GrowMate</h1>
       <p>You sign in on the bank's own page in your browser; this app never sees your password.</p>
       <button class="primary" type="button" data-test="sign-in" :disabled="signingIn" @click="doSignIn">
         {{ signingIn ? "Waiting for the browser…" : "Sign in" }}

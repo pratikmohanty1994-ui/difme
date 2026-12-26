@@ -10,7 +10,7 @@ Plain HTML, CSS and a little script: no framework, no packages, no cookies, noth
 
 | Field | What it is |
 |---|---|
-| `company`, `tagline`, `product`, `agent` | Names used across the site |
+| `company`, `tagline`, `product`, `growProduct`, `agent` | Names used across the site: `product` is the shopping app, `growProduct` the money app |
 | `logo` | File name in `assets/` |
 | `siteUrl` | Your address, for canonical links and the sitemap; empty leaves them out |
 | `colors` | `ink` (text), `primary` (buttons), `accent`, `paper` (background), as `#rrggbb` |
@@ -20,7 +20,7 @@ Plain HTML, CSS and a little script: no framework, no packages, no cookies, noth
 | `legal` | Your legal entity, address, email, grievance officer, terms and privacy links |
 
 3. Change the words in `content/` if yours differ: `services.json` (each solution: what it finds, checks and who carries it
-   out, and `where` it is offered: `app` or `exchange`) and `faq.json`. `{{agent}}`, `{{product}}` and `{{company}}` are filled in.
+   out, and `where` it is offered: `app`, `grow` or `exchange`) and `faq.json`. `{{agent}}`, `{{product}}`, `{{growProduct}}` and `{{company}}` are filled in.
 4. Build with Node 22 and publish the folder on any web host:
 
 ```bash

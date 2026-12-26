@@ -152,9 +152,9 @@ pub fn request_target(head: &str) -> Option<&str> {
 /// What the browser shows after the redirect (no script, nothing from the request echoed back).
 pub fn browser_reply(ok: bool) -> String {
     let body = if ok {
-        "<!doctype html><meta charset=utf-8><title>DIFME Bank</title><p>Signed in. You can close this tab and return to the app.</p>"
+        "<!doctype html><meta charset=utf-8><title>GrowMate</title><p>Signed in. You can close this tab and return to the app.</p>"
     } else {
-        "<!doctype html><meta charset=utf-8><title>DIFME Bank</title><p>Sign-in did not complete. Return to the app and try again.</p>"
+        "<!doctype html><meta charset=utf-8><title>GrowMate</title><p>Sign-in did not complete. Return to the app and try again.</p>"
     };
     format!("HTTP/1.1 200 OK\r\ncontent-type: text/html; charset=utf-8\r\ncache-control: no-store\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len())
 }

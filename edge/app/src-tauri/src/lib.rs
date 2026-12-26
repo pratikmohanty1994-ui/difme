@@ -938,7 +938,7 @@ pub fn run() {
             voice::voice_status, voice::voice_fetch, voice::voice_forget, voice::voice_ready, voice::voice_hear
         ])
         .build(tauri::generate_context!())
-        .expect("DIFME wallet failed to start")
+        .expect("the app failed to start")
         .run(
             #[cfg(target_os = "android")]
             nudge(),

@@ -86,6 +86,6 @@ describe("wallet screen (offline pay)", () => {
     await flushPromises();
     await b.get("[data-test=open-shopbot]").trigger("click");
     await flushPromises();
-    expect(b.get("[role=alert]").text()).toContain("inside the DIFME wallet app");
+    expect(b.get("[role=alert]").text()).toContain("inside the GrowMate app");
   });
 });

@@ -73,6 +73,7 @@ ADR-002's three regions (`regions-verify` run 51511396539 passed. With one of th
 | 048 | Decided and built 2026-12-25: speech turned into words on the phone (whisper.cpp, feature `voice`), a fixed list of steps that never approves, what was heard shown first. Tested on synthetic speech and in the app's tests. Open: real voices, noise and slow phones; its spoken answers on a real phone; iPhone |
 | 049 | Decided and built 2026-12-25: partners get 500 ms to bid instead of 50, in line with exchange price auctions, ad auctions and quote networks; operators may set 100 to 1,000 ms. Unit tests pass. Live buys passed with it on a cluster (runs 29 to 31) |
 | 050 | Decided and built 2026-12-25: OfferMate's screens redone so that everything starts chosen and the demo needs no typing; one typeface and one set of controls; checked at larger text. Open: real phones and real users |
+| 051 | Decided and built 2026-12-26: the bank app is named GrowMate on its screens, app label and the website; ids unchanged. Open: a trademark search | `ci/bank-apk-walk.py`, `website/test.mjs` |
 
 Done 2026-12-05: ADR-018 SBE codecs on the matching path; ADR-020 back-office Exchange screens (REST lookups plus a live
 WebSocket blotter, `OpsStream`) — audit was already in the compliance remote (`AuditExplorer`).
