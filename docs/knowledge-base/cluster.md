@@ -279,6 +279,13 @@
 - **Checked:** old and fixed native binaries on the same six events, through PostgreSQL, Debezium in Kafka Connect and Kafka: 0 stored and 6 set aside before; stored and none set aside after.
 - **Rule:** a native service that calls `readValue` or `writeValueAsString` on a type no REST endpoint uses must register that type.
 
+### A staff sign-in was refused at random (cluster run 28, 2026-12-26)
+
+- **Seen:** `ci/bulk-check.py` signed the same person in twice within five seconds; the second time, posting the login form got a 403 with no body, which is how the edge's firewall refuses.
+- **Found:** Keycloak's cookie `KC_AUTH_SESSION_HASH` was not among the random values the firewall's rules skip. Plain base64 between quotes reads as a command now and then: 8 of 60,000 sign-ins were refused (rules 932250, 932260). The other random fields of the form: none in 40,000 each.
+- **Fix:** `waf.yaml` accepts only base64 in that cookie and takes it out of the rules that misread it: 0 of 160,000 refused. `ci/waf` has the cookie now, and an attack in it.
+- **Not proven:** that this was the refusal in the run. The run kept no firewall log, and one in 7,500 is rare for one failure. A failed sign-in now prints what the firewall and Keycloak wrote in the last minute.
+
 ### The read side locked itself out after a bulk file (cluster run 27, 2026-12-25)
 
 - **Seen:** the bulk file was released and paid. Then `projection-svc` restarted again and again, `yb-tserver-0` stopped once, `exchange-svc` did not come back within 3 minutes, and rails did not converge. Half an hour later the tablet server had 1,025 request threads, used two CPUs, and answered 6,900 `ProbeTransactionDeadlock` calls a second.

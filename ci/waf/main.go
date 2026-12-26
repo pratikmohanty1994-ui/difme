@@ -52,6 +52,13 @@ func random(n int) string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
+// hash is a SHA-256 the way Keycloak writes it in a cookie: plain base64, no padding.
+func hash() string {
+	b := make([]byte, 32)
+	_, _ = rand.Read(b)
+	return base64.RawStdEncoding.EncodeToString(b)
+}
+
 // hexID is how the sample stores and the phones' topics name things.
 func hexID() string {
 	b := make([]byte, 16)
@@ -133,9 +140,13 @@ func allowed() []request {
 		{name: "an officer's note", host: "ops", method: "POST", uri: "/v1/kyc/applications/" + id + "/review", headers: bearer, json: `{"decision":"APPROVE","note":"Mrs O'Brien's address matches; proof seen"}`},
 		{name: "sign-in from an app", host: "id", method: "GET", uri: "/realms/offermate/protocol/openid-connect/auth?client_id=offermate&response_type=code&scope=openid&redirect_uri=http%3A%2F%2F127.0.0.1%3A43021%2Fcallback&state=" + random(16) + "&code_challenge=" + random(32) + "&code_challenge_method=S256"},
 		{name: "password", host: "id", method: "POST", uri: "/realms/offermate/login-actions/authenticate?session_code=" + random(32) + "&execution=" + id + "&client_id=offermate&tab_id=" + random(8),
-			form: url.Values{"username": {"a@example.org"}, "password": {"Ck-" + random(18)}}, headers: map[string]string{"Cookie": "AUTH_SESSION_ID=" + random(32) + "; KC_RESTART=" + jws}},
+			form: url.Values{"username": {"a@example.org"}, "password": {"Ck-" + random(18)}}, headers: map[string]string{"Cookie": "AUTH_SESSION_ID=" + random(32) + "; KC_RESTART=" + jws + `; KC_AUTH_SESSION_HASH="` + hash() + `"`}},
 		{name: "sign-in cookies that spell a file name", host: "id", method: "GET", uri: "/realms/offermate/account",
 			headers: map[string]string{"Cookie": "KEYCLOAK_IDENTITY=eyJ.NSRa; AUTH_SESSION_ID=a.NSRa; KC_RESTART=eyJ.NSRa"}},
+		{name: "sign-in with a hash that reads as a command", host: "id", method: "GET", uri: "/realms/difme/protocol/openid-connect/auth?client_id=backoffice",
+			headers: map[string]string{"Cookie": `AUTH_SESSION_ID=a; KC_AUTH_SESSION_HASH="rc+9JpBmRNzpp"`}},
+		{name: "sign-in with a hash that reads as SQL", host: "id", method: "GET", uri: "/realms/difme/protocol/openid-connect/auth?client_id=backoffice",
+			headers: map[string]string{"Cookie": "AUTH_SESSION_ID=a; KC_AUTH_SESSION_HASH=3-hpeJv--5o"}},
 		{name: "bulk payment file", host: "ops", method: "POST", uri: "/api/process/v1/bulk/files?format=csv&name=march%20salaries.csv", headers: bearer,
 			file: strings.Repeat("REF-1; DROP,"+id+","+id+",100,INR,WEB\n<script>alert(1)</script>,' OR 1=1--\n", 2000)},
 		{name: "wallet lists the mandates it gave", host: "vc", method: "POST", uri: "/v1/mandates/held", json: `{"proof":"` + jws + `"}`},
@@ -170,6 +181,7 @@ func refused() []request {
 		{name: "path traversal beside a token", host: "vc", method: "POST", uri: "/oid4vp/response/x", form: url.Values{"state": {random(16)}, "error": {"../../../../etc/passwd"}}},
 		{name: "script in a presentation", host: "vc", method: "POST", uri: "/oid4vp/response/x", form: url.Values{"vp_token": {`{"id":["<script>alert(1)</script>"]}`}}},
 		{name: "command in a later sign-in cookie", host: "id", method: "GET", uri: "/realms/offermate/account", headers: map[string]string{"Cookie": "AUTH_SESSION_ID=a; KC_RESTART=$(cat /etc/passwd)"}},
+		{name: "command in the sign-in's hash cookie", host: "id", method: "GET", uri: "/realms/difme/account", headers: map[string]string{"Cookie": "AUTH_SESSION_ID=a; KC_AUTH_SESSION_HASH=$(cat /etc/passwd)"}},
 		{name: "command in a sign-in cookie", host: "id", method: "GET", uri: "/realms/offermate/account", headers: map[string]string{"Cookie": "KC_RESTART=$(cat /etc/passwd)"}},
 		{name: "method outside the list", host: "bank", method: "TRACE", uri: "/bank/v1/me"},
 		{name: "loopback address outside sign-in", host: "openfinance", method: "GET", uri: "/of/oauth/authorize?next=http%3A%2F%2F127.0.0.1%2Fadmin"},

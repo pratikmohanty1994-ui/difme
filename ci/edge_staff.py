@@ -33,6 +33,13 @@ def curl(url, jar=None, form=None, body=None, method=None, token=None, follow=Fa
     return int(status or 0), final, text or r.stderr
 
 
+def refused():
+    """What the edge's firewall and Keycloak wrote in the last minute: a refusal at the edge has no body."""
+    for ns, what, words in (("ingress-system", "gateway.envoyproxy.io/owning-gateway-name=difme-edge", "Coraza|wasm"), ("security", "app=keycloak", "WARN|ERROR")):
+        r = subprocess.run(["kubectl", "-n", ns, "logs", "-l", what, "--all-containers", "--since=60s", "--tail=2000"], capture_output=True, text=True, timeout=60)
+        for line in [l for l in (r.stdout or r.stderr).splitlines() if re.search(words, l) or r.returncode][-5:]: print(f"  {ns}: {line[:700]}")
+
+
 def open_edge(**at):
     """Where the edge is forwarded to; returns Keycloak's admin token."""
     EDGE.update(at)
@@ -70,7 +77,9 @@ class Staff:
                                     "code_challenge": b64(hashlib.sha256(verifier.encode()).digest()), "code_challenge_method": "S256"})
         s, back, t = self.sign_in_at(f"{ID}/realms/difme/protocol/openid-connect/auth?{q}", follow=False)
         code = urllib.parse.parse_qs(urllib.parse.urlsplit(back).query).get("code")
-        if not code: raise SystemExit(f"  staff sign-in: FAILED ({s} {back[:100]} {t[:160]})")
+        if not code:
+            refused()
+            raise SystemExit(f"  staff sign-in: FAILED ({s} {back[:100]} {t[:160]})")
         s, _, t = curl(f"{ID}/realms/difme/protocol/openid-connect/token", form={
             "grant_type": "authorization_code", "client_id": "backoffice", "code": code[0], "redirect_uri": f"{OPS}/", "code_verifier": verifier})
         if s != 200: raise SystemExit(f"  staff sign-in: FAILED (token: {s} {t[:200]})")
