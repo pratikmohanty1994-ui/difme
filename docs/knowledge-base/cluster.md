@@ -294,6 +294,16 @@
 - **Fix:** `vendor/patches/fineract/0003-resume-interrupted-first-migration.patch`: with nothing recorded after those two files, the first migration is resumed. A migration lock older than 15 minutes, left by a dead instance, is released.
 - **Checked:** Fineract's real tenant change sets on PostgreSQL 16, connection cut at change set 205: resumed to 1,019, then on to 2,068. A fresh lock is left alone.
 
+### Purchases under one mandate deadlocked each other (cluster run 34, 2026-12-26)
+
+- **Seen:** `core,security,streaming,process,rails,vc,ome` (run 51931913788): all of rails passed; then 66 of 901 closed-mandate checks at 20 a second answered 500 (`deadlock detected`), the slowest 1% took 638 ms, and `ome` was not started.
+- **Cause:** `Mandates.check` wrote the nonce first and took the mandate's row second. The database is serializable, and nonces of one mandate share a lock there, so two checks at once each held what the other needed. `Db`, the small connection pool of five services, never tried a transaction again.
+- **Reproduced** on YugabyteDB 2.25.1 with `MandatesAtOnceTest` (16 callers): 8 of 400 allowed, the rest deadlocks. H2, which the other tests use, has neither.
+- **Fix:** `check` and `release` take the mandate's row first, so they queue on it. Looks are read-only transactions and take no locks. `Db.tx` runs a transaction again after a conflict or a deadlock, in vc-mandate, account aggregator, open finance, OfferMate and spec compiler. The month's row is updated first and inserted only when missing; the insert had failed on every purchase but the month's first.
+- **Measured** after it: 400 of 400 allowed, the cap exact, and the slowest 1% at 20 a second took 15 ms (this machine, database idle otherwise).
+- **Found next to it:** the check that no Aadhaar-shaped value is logged stopped on Kafka's build id (`c5e942859576203e`). Hex ids of 16 digits or more and UUIDs are left out now; twelve digits anywhere else still count.
+- **Rule:** a transaction takes the row everyone shares before it writes anything of its own, and it can be run again.
+
 ### Rails without fraud failed on the second card network (cluster run 33, 2026-12-26)
 
 - **Seen:** `core,security,streaming,process,rails,vc,ome` (run 51924376061): `ci/second-network-check.py` got no card credential (`no risk verdict (fail closed)`) and ended with an exception; rails failed, so `vc` and `ome` were not started. The other gating checks of rails passed.

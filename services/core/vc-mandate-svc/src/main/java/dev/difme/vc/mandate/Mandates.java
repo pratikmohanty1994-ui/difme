@@ -17,7 +17,6 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Savepoint;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -174,7 +173,7 @@ public final class Mandates {
     }
 
     public View get(String id) {
-        return db.tx(c -> view(c, id));
+        return db.read(c -> view(c, id));
     }
 
     /** {@code typ} of the proof a holder lists their mandates with. */
@@ -207,7 +206,7 @@ public final class Mandates {
         } catch (IllegalArgumentException e) {
             throw new Problem(403, "proof: " + e.getMessage());
         }
-        return db.tx(c -> {
+        return db.read(c -> {
             List<Held> out = new ArrayList<>();
             boolean more = false;
             try (PreparedStatement p = c.prepareStatement("""
@@ -241,7 +240,7 @@ public final class Mandates {
 
     /** The mandate's human confirmed {@code action} on their trusted surface; anything else is refused. */
     private SurfaceEvents.Event confirmed(String action, String id, String eventJws, String deviceEat, long t) {
-        JsonNode holder = db.tx(c -> {
+        JsonNode holder = db.read(c -> {
             try (PreparedStatement p = c.prepareStatement("SELECT holder_jwk FROM vc_mandate WHERE id = ?")) {
                 p.setString(1, id);
                 try (ResultSet r = p.executeQuery()) {
@@ -313,7 +312,7 @@ public final class Mandates {
     public record Registered(JsonNode holderJwk, ObjectNode mandate, String digest, String state) {}
 
     public Registered registered(String id) {
-        return db.tx(c -> {
+        return db.read(c -> {
             try (PreparedStatement p = c.prepareStatement("SELECT holder_jwk, jws, digest, state, exp FROM vc_mandate WHERE id = ?")) {
                 p.setString(1, id);
                 try (ResultSet r = p.executeQuery()) {
@@ -342,7 +341,7 @@ public final class Mandates {
      */
     public Check check(String id, String jws, List<String> chain, String eventJws, String deviceEat) {
         long t = now.getAsLong();
-        Row o = db.tx(c -> row(c, id));
+        Row o = db.read(c -> row(c, id));
         Jws.Parsed parsed;
         try {
             parsed = Jws.parse(jws);
@@ -355,7 +354,7 @@ public final class Mandates {
         List<String> links = chain != null ? chain : new ArrayList<>();
         if (chain == null) m.path("delegation_chain").forEach(l -> links.add(l.asText()));
         List<String> reasons = new ArrayList<>();
-        JsonNode open = db.tx(c -> openPayload(c, id));
+        JsonNode open = db.read(c -> openPayload(c, id));
         long limit = o.maxOrder;
         try {
             DelegationChain.Result d = DelegationChain.verify(links, id, o.cnf, o.maxOrder, o.maxDepth, t);
@@ -407,6 +406,7 @@ public final class Mandates {
         String nonce = m.path("nonce").asText(), closedId = m.path("mandate_id").asText();
         String month = Instant.ofEpochSecond(t).atOffset(ZoneOffset.ofHoursMinutes(5, 30)).toLocalDate().toString().substring(0, 7);
         return db.tx(c -> {
+            lock(c, id);
             try (PreparedStatement p = c.prepareStatement("INSERT INTO vc_nonce (mandate_id, nonce, closed_id, amount, at) VALUES (?,?,?,?,?)")) {
                 p.setString(1, id);
                 p.setString(2, nonce);
@@ -460,6 +460,19 @@ public final class Mandates {
         });
     }
 
+    /**
+     * Takes the mandate's row before anything is written under it, so purchases of one mandate wait for each other here.
+     * Writing the nonce first deadlocked them: the database is serializable, and the nonces of a mandate share a lock.
+     */
+    private static void lock(Connection c, String id) throws SQLException {
+        try (PreparedStatement p = c.prepareStatement("SELECT id FROM vc_mandate WHERE id = ? FOR UPDATE")) {
+            p.setString(1, id);
+            try (ResultSet r = p.executeQuery()) {
+                if (!r.next()) throw new Problem(404, "no mandate " + id);
+            }
+        }
+    }
+
     /** The purchases allowed since {@code from} whose reservation was not given back. */
     private static int kept(Connection c, String id, long from) throws SQLException {
         try (PreparedStatement p = c.prepareStatement("""
@@ -474,23 +487,25 @@ public final class Mandates {
         }
     }
 
+    /** Adds to the month's spending unless that passes the limit; the caller holds the mandate's row ({@link #lock}). */
     private static boolean reserveMonth(Connection c, String id, String month, long amount, long monthlyCap) throws SQLException {
-        Savepoint sp = c.setSavepoint();
-        try (PreparedStatement p = c.prepareStatement("INSERT INTO vc_spend_month (mandate_id, period, spent) VALUES (?,?,0)")) {
-            p.setString(1, id);
-            p.setString(2, month);
-            p.executeUpdate();
-        } catch (SQLException e) {
-            if (!Db.duplicate(e)) throw e;
-            c.rollback(sp);
-        }
         try (PreparedStatement p = c.prepareStatement("UPDATE vc_spend_month SET spent = spent + ? WHERE mandate_id = ? AND period = ? AND spent + ? <= ?")) {
             p.setLong(1, amount);
             p.setString(2, id);
             p.setString(3, month);
             p.setLong(4, amount);
             p.setLong(5, monthlyCap);
+            if (p.executeUpdate() == 1) return true;
+        }
+        if (amount > monthlyCap) return false;
+        try (PreparedStatement p = c.prepareStatement("INSERT INTO vc_spend_month (mandate_id, period, spent) VALUES (?,?,?)")) {
+            p.setString(1, id);
+            p.setString(2, month);
+            p.setLong(3, amount);
             return p.executeUpdate() == 1;
+        } catch (SQLException e) {
+            if (!Db.duplicate(e)) throw e;
+            return false;       // the month has its row, so it was the limit that stopped the update
         }
     }
 
@@ -505,6 +520,7 @@ public final class Mandates {
     public Release release(String id, String closedId, String reason) {
         long t = now.getAsLong();
         return db.tx(c -> {
+            lock(c, id);
             long amount, at;
             try (PreparedStatement p = c.prepareStatement("SELECT amount, at FROM vc_nonce WHERE mandate_id = ? AND closed_id = ?")) {
                 p.setString(1, id);
@@ -556,7 +572,7 @@ public final class Mandates {
     /** The status list as it is now: a revoked mandate's entry is INVALID, a paused one's SUSPENDED. */
     public StatusList statusList(int listId) {
         if (listId != cfg.statusListId()) throw new Problem(404, "no status list " + listId);
-        return db.tx(c -> {
+        return db.read(c -> {
             StatusList l = new StatusList(cfg.statusListSize(), 2);
             try (PreparedStatement p = c.prepareStatement("SELECT status_idx, state FROM vc_mandate WHERE status_list = ? AND (state = 'revoked' OR paused = TRUE)")) {
                 p.setInt(1, listId);

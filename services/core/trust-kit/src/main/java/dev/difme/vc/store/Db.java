@@ -17,6 +17,8 @@ public final class Db implements AutoCloseable {
     @FunctionalInterface
     public interface Tx<T> { T run(Connection c) throws SQLException; }
 
+    private static final int ATTEMPTS = 6;
+
     private final BlockingQueue<Connection> idle;
     private final java.util.concurrent.Semaphore slots;
     private final String url, user, password;
@@ -50,8 +52,32 @@ public final class Db implements AutoCloseable {
         return c;
     }
 
-    /** Runs {@code tx} in one transaction: commits on return, rolls back on any exception. */
-    public <T> T tx(Tx<T> tx) {
+    /**
+     * Runs {@code tx} in one transaction: commits on return, rolls back on any exception. A transaction the database gave
+     * up for a conflict or a deadlock runs again from the start, so {@code tx} does nothing but its database work.
+     */
+    public <T> T tx(Tx<T> tx) { return retried(tx, false); }
+
+    /** The same for a look that writes nothing: it takes no locks, so it neither waits for a writer nor holds one up. */
+    public <T> T read(Tx<T> tx) { return retried(tx, true); }
+
+    private <T> T retried(Tx<T> tx, boolean readOnly) {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return once(tx, readOnly);
+            } catch (IllegalStateException e) {
+                if (attempt == ATTEMPTS || !conflict(e)) throw e;
+            }
+            try {
+                Thread.sleep(java.util.concurrent.ThreadLocalRandom.current().nextLong(5L << attempt) + 1);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("interrupted");
+            }
+        }
+    }
+
+    private <T> T once(Tx<T> tx, boolean readOnly) {
         try {
             if (!slots.tryAcquire(5, TimeUnit.SECONDS)) throw new IllegalStateException("database: no free connection");
         } catch (InterruptedException e) {
@@ -67,8 +93,10 @@ public final class Db implements AutoCloseable {
         }
         boolean healthy = true;
         try {
+            if (readOnly) c.setReadOnly(true);
             T r = tx.run(c);
             c.commit();
+            if (readOnly) c.setReadOnly(false);
             return r;
         } catch (SQLException e) {
             healthy = rollback(c);
@@ -92,10 +120,18 @@ public final class Db implements AutoCloseable {
     private static boolean rollback(Connection c) {
         try {
             c.rollback();
+            if (c.isReadOnly()) c.setReadOnly(false);
             return c.isValid(1);
         } catch (SQLException e) {
             return false;
         }
+    }
+
+    /** SQLSTATE 40001: a conflict with another transaction; 40P01: a deadlock. YugabyteDB expects the client to try again. */
+    private static boolean conflict(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause())
+            if (t instanceof SQLException s && ("40001".equals(s.getSQLState()) || "40P01".equals(s.getSQLState()))) return true;
+        return false;
     }
 
     /** SQLSTATE 23505: a unique or primary key already holds this value. */

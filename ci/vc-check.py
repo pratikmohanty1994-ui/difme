@@ -51,6 +51,8 @@ from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature, encode_dss_signature
 
 AADHAAR = re.compile(r"(^|\D)[2-9]\d{3}[ -]?\d{4}[ -]?\d{4}(\D|$)")
+# twelve digits inside a UUID or a longer hex id (a build's commit id, a trace id) are not a number someone wrote
+HEX_ID = re.compile(r"\b(?:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|(?=[0-9]*[a-f])[0-9a-f]{16,})\b")
 FAILS = []
 
 
@@ -554,7 +556,7 @@ def main():
     elif a.log_cmd:
         lines = subprocess.run(a.log_cmd, shell=True, capture_output=True, text=True, errors="replace").stdout.splitlines()
     if lines is not None:
-        hits = [l for l in lines if AADHAAR.search(l)]
+        hits = [l for l in lines if AADHAAR.search(HEX_ID.sub("#", l))]
         step("no Aadhaar-shaped value in the service log", not hits, hits[0][:160] if hits else "")
     print("vc: ok" if not FAILS else f"vc: FAILED ({', '.join(FAILS)})")
     return 1 if FAILS else 0
