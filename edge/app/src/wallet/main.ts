@@ -1,4 +1,5 @@
 import { createApp } from "vue";
+import "@fontsource-variable/inter";
 import "../style.css";
 import WalletApp from "./WalletApp.vue";
 import { simulatedCredentials } from "../credentials";

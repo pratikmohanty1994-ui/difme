@@ -3,6 +3,7 @@
 // account_opening purpose asks for), then the Form.io application from the account-open pack. The bank takes your
 // verified name and identity from the presentation; the form never asks for an Aadhaar number.
 import { ref } from "vue";
+import { startAtTop } from "../scroll";
 import definition from "../../../../verticals/account-open/forms/application.form.json";
 import FormioForm from "../forms/FormioForm.vue";
 import PresentationConsent from "../components/PresentationConsent.vue";
@@ -15,7 +16,10 @@ const emit = defineEmits<{ back: [] }>();
 
 const form = definition as FormioDefinition;
 const step = ref<"identity" | "consent" | "form" | "done">("identity");
+startAtTop(step);
 const asked = ref<PresentationRequest | null>(null);
+/** The demo's made-up person, so nobody has to type. Every consent is left for the person to give. */
+const SAMPLE: Submission = { holderName: "Priya Sharma", pan: "ABCPS1201K", dateOfBirth: "1990-01-31", mobile: "9876543210", productCode: "difme-sb-plus", path: "CAPPED_OTP_EKYC" };
 const notice = ref("");
 const request = ref<Presentation | null>(null);
 const responseCode = ref("");
@@ -106,14 +110,17 @@ const sign = () => run(async () => {
     <button type="button" class="link" @click="emit('back')">‹ Back</button>
     <h1>Open a savings account</h1>
     <template v-if="step === 'identity'">
-      <p>First share who you are from your wallet: your name, date of birth, gender, address and masked UID from your Aadhaar credential. Nothing else is shared.</p>
+      <div class="card list">
+        <div v-for="(s, i) in ['Share who you are', 'Answer a few questions', 'Sign on this phone']" :key="s" class="item"><span class="dot">{{ i + 1 }}</span><strong class="grow">{{ s }}</strong></div>
+      </div>
+      <p class="muted">First share who you are from your wallet: your name, date of birth, gender, address and masked UID from your Aadhaar credential. Nothing else is shared.</p>
       <button type="button" class="primary" data-test="share-identity" :disabled="busy" @click="share">Share from my wallet</button>
       <p v-if="notice" class="muted" data-test="declined">{{ notice }}</p>
     </template>
     <PresentationConsent v-else-if="step === 'consent' && asked" :request="asked" :busy="busy" @approve="approve" @decline="decline" />
     <template v-else-if="step === 'form'">
       <p class="muted" data-test="shared">Identity shared{{ shared?.simulated ? " (simulated)" : "" }}.</p>
-      <FormioForm :definition="form" :busy="busy" @submit="submit" />
+      <FormioForm :definition="form" :busy="busy" :filled="shared?.simulated ? SAMPLE : undefined" @submit="submit" />
     </template>
     <template v-else-if="status">
       <div class="card" data-test="application">

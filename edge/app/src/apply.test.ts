@@ -18,6 +18,9 @@ describe("open an account (ADR-035 §1)", () => {
     await w.get("[data-test=consent-approve]").trigger("click");
     await flushPromises();
     expect(w.get("[data-test=shared]").text()).toContain("simulated");
+    // the demo fills in its made-up person, and gives no consent for them
+    expect((w.get("input[name=pan]").element as HTMLInputElement).value).toBe("ABCPS1201K");
+    expect(w.findAll("input[type=checkbox]").every((b) => !(b.element as HTMLInputElement).checked)).toBe(true);
     await w.get("input[name=holderName]").setValue("Priya Sharma");
     await w.get("select[name=productCode]").setValue("difme-sb-basic");
     await w.get("input[name=path][value=CAPPED_OTP_EKYC]").setValue(true);

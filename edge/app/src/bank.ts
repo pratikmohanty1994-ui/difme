@@ -178,6 +178,13 @@ export function surfaceEvent(action: SurfaceEvent["action"], subject: string, no
   return { action, subject, at: now, signature: `sim-${hex(subject.length * 31 + now, 32)}`, simulated: true };
 }
 
+/** 2027-01-17 as "17 Jan 2027"; anything else as it came. */
+export function niceDate(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!m) return iso;
+  return new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+}
+
 /** The day `days` after `today` (ISO dates), so the sample accounts are never out of date. */
 export function daysFrom(today: string, days: number): string {
   const [y, m, d] = today.split("-").map(Number) as [number, number, number];
@@ -253,7 +260,7 @@ export function simulatedBank(today = localToday()): BankApi {
       agent: { name: c.agent, workload: `spiffe://difme.local/ns/agents/sa/${c.id}-agent` }, platform: "did:web:difme.local",
       state: "proposed",
       bounds: mf
-        ? { currency: "INR", maxOrder: 500_000, cap: 6_000_000, monthlyCap: 500_000, counterparties: ["amc-sim"], extra: { allowed_categories: "index funds", max_sebi_riskometer: "moderately high", max_expense_ratio_bps: "50", plan: "direct" } }
+        ? { currency: "INR", maxOrder: 500_000, cap: 6_000_000, monthlyCap: 500_000, counterparties: ["amc-sim"], extra: { allowed_categories: "index funds", max_sebi_riskometer: "very high", max_expense_ratio_bps: "50", plan: "direct" } }
         : { currency: "INR", maxOrder: 250_000, cap: 1_000_000, monthlyCap: 250_000, counterparties: [], extra: {} },
       spent: 0,
       documents: mf

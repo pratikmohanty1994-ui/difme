@@ -15,7 +15,7 @@ describe("mobile bank app", () => {
     const w = app();
     await flushPromises();
     expect(w.get("[data-test=total]").text()).toContain("1,07,350.50");
-    expect(w.get("[data-test=deposit-501]").text()).toMatch(/matures \d{4}-\d{2}-\d{2}/);   // apart: a deposit isn't spendable
+    expect(w.get("[data-test=deposit-501]").text()).toMatch(/matures \d{1,2} \w+ \d{4}/);   // apart: a deposit isn't spendable
     await w.get("[data-test=account-101]").trigger("click");
     await flushPromises();
     expect(w.get("[data-test=txns]").text()).toContain("Salary Account");
@@ -26,7 +26,7 @@ describe("mobile bank app", () => {
     await flushPromises();
     await w.get("[data-test=tab-pay]").trigger("click");
     await flushPromises();
-    await w.get("select[name=to]").setValue("1");
+    await w.get("[data-test=to-1]").trigger("click");
     await w.get("input[name=amount]").setValue("15000");
     await w.get("input[name=note]").setValue("December rent");
     await w.get("form").trigger("submit");
@@ -171,7 +171,7 @@ describe("invest, KYC and sign-in", () => {
     await flushPromises();
     expect(w.get("[data-test=kyc]").text()).toContain("OTP e-KYC, limits apply");
     expect(w.get("[data-test=kyc-upgrade]").text()).toContain("₹1,00,000.00");
-    expect(w.get("[data-test=kyc-upgrade]").text()).toContain("2027-12-06");
+    expect(w.get("[data-test=kyc-upgrade]").text()).toContain("6 Dec 2027");
   });
 
   it("buys a fund, then takes the folio credential into the wallet with the offer link filled in", async () => {

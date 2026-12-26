@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { money, type BankApi, type Disclosure, type Mandate } from "../bank";
+import { startAtTop } from "../scroll";
+import { money, niceDate, type BankApi, type Disclosure, type Mandate } from "../bank";
 import { confirmOnSurface, type Confirm } from "../trusted";
 
 const props = defineProps<{ bank: BankApi; confirm?: Confirm; focus: string | null }>();
@@ -30,6 +31,7 @@ async function load() {
     ...(there.status === "rejected" ? ["We couldn't check for mandates given outside this app. Try again in a moment."] : []),
   ];
 }
+startAtTop(openId, message);
 onMounted(load);
 watch(open, (m) => { toggles.value = m ? m.disclosures.map((d) => ({ ...d })) : []; confirmRevoke.value = false; }, { immediate: true });
 watch(() => props.focus, (f) => { openId.value = f; });
@@ -52,6 +54,12 @@ async function act(fn: () => Promise<Mandate>, done: string) {
 const sign = (m: Mandate) => act(async () => props.bank.signMandate(m.id, toggles.value, await confirm("sign-mandate", m.id)), "Signed. The agent can act within these bounds; you can stop it at any time.");
 const revoke = (m: Mandate) => act(async () => props.bank.revokeMandate(m.id, await confirm("revoke-mandate", m.id)), "Stopped. Every rail checks this before acting, so the agent can't use it again.");
 const pct = (m: Mandate) => Math.min(100, Math.round((100 * m.spent) / m.bounds.cap));
+/** A bound in plain words; a rule we have no words for is shown as it is written. */
+const bound = (k: string, v: string): [string, string] =>
+  k === "max_expense_ratio_bps" ? ["Yearly cost", `up to ${(Number(v) / 100).toFixed(2)}%`]
+  : k === "max_sebi_riskometer" ? ["Risk", `up to ${v}`]
+  : k === "allowed_categories" ? ["Only", v]
+  : [k.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()), v];
 const STATE: Record<Mandate["state"], string> = { proposed: "waiting for you", signed: "active", revoked: "stopped", expired: "expired" };
 </script>
 
@@ -60,6 +68,10 @@ const STATE: Record<Mandate["state"], string> = { proposed: "waiting for you", s
     <template v-if="open">
       <div class="topbar"><button class="link" type="button" @click="back">‹ Mandates</button><span v-if="open.simulated" class="badge">simulated</span></div>
       <h1>{{ open.title }}</h1>
+      <div v-if="message && open.state === 'signed'" class="card signed">
+        <span class="tick" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="m5 13 4 4L19 7" /></svg></span>
+        <p role="status">{{ message }}</p>
+      </div>
 
       <div v-if="open.state === 'proposed'" class="trusted" data-test="trusted-surface">
         <strong>Trusted surface</strong>
@@ -78,8 +90,8 @@ const STATE: Record<Mandate["state"], string> = { proposed: "waiting for you", s
           <dt>Per order</dt><dd class="num">up to {{ money(open.bounds.maxOrder) }}</dd>
           <dt v-if="open.bounds.monthlyCap">Per month</dt><dd v-if="open.bounds.monthlyCap" class="num">{{ money(open.bounds.monthlyCap) }}</dd>
           <dt>Overall cap</dt><dd class="num">{{ money(open.bounds.cap) }}</dd>
-          <template v-for="(v, k) in open.bounds.extra" :key="k"><dt>{{ String(k).replace(/_/g, " ") }}</dt><dd>{{ v }}</dd></template>
-          <dt>Expires</dt><dd>{{ open.expires }}</dd>
+          <template v-for="(v, k) in open.bounds.extra" :key="k"><dt>{{ bound(String(k), v)[0] }}</dt><dd>{{ bound(String(k), v)[1] }}</dd></template>
+          <dt>Ends</dt><dd>{{ niceDate(open.expires) }}</dd>
         </dl>
         <div class="muted" style="margin-top: 10px">Used {{ money(open.spent) }} of {{ money(open.bounds.cap) }}</div>
         <div class="bar"><span :style="{ width: `${pct(open)}%` }" /></div>
@@ -87,10 +99,11 @@ const STATE: Record<Mandate["state"], string> = { proposed: "waiting for you", s
 
       <h2 v-if="open.documents.length">Documents you agree to</h2>
       <div v-if="open.documents.length" class="card">
-        <ul class="plain"><li v-for="d in open.documents" :key="d.name">{{ d.name }}<div class="hash">SHA-256 {{ d.sha256 }}</div></li></ul>
+        <ul class="plain"><li v-for="d in open.documents" :key="d.name">{{ d.name }}</li></ul>
+        <details class="paste"><summary>Fingerprints of these documents</summary><p v-for="d in open.documents" :key="d.name" class="hash">{{ d.name }}: SHA-256 {{ d.sha256 }}</p></details>
       </div>
       <p v-if="open.stepUps.length" class="muted">You'll be asked again for: {{ open.stepUps.join(", ").replace(/_/g, " ") }}.</p>
-      <div v-if="open.esign" class="card"><div class="muted">e-signature (mock signing service)</div><div class="hash">input hash {{ open.esign.inputHash }}</div></div>
+      <details v-if="open.esign" class="paste"><summary>e-signature (mock signing service)</summary><p class="hash">input hash {{ open.esign.inputHash }}</p></details>
 
       <button v-if="open.state === 'proposed'" class="primary" type="button" data-test="sign" @click="sign(open)">Confirm and sign</button>
       <template v-if="open.state === 'signed'">
@@ -101,7 +114,7 @@ const STATE: Record<Mandate["state"], string> = { proposed: "waiting for you", s
           <button class="link" type="button" @click="confirmRevoke = false">Keep it</button>
         </div>
       </template>
-      <p v-if="message" role="status">{{ message }}</p>
+      <p v-if="message && open.state !== 'signed'" role="status">{{ message }}</p>
       <p v-if="error" role="alert" class="error">{{ error }}</p>
     </template>
 

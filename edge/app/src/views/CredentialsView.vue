@@ -131,7 +131,11 @@ defineExpose({ take, back });
 
     <template v-else>
       <div class="topbar"><h1>Credentials</h1></div>
-      <p v-if="!held.length" class="muted" data-test="empty">No credentials yet. When the bank opens an account or you sign a mandate, it sends you a link to add the credential here.</p>
+      <div v-if="!held.length" class="card empty" data-test="empty">
+        <span class="dot"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v13H4zM8 11h4M8 15h7M16 11h.01" /></svg></span>
+        <strong>No credentials yet</strong>
+        <p class="muted">When the bank opens an account or you sign a mandate, it sends you a link to add the credential here.</p>
+      </div>
       <button v-for="c in held" :key="c.id" class="card tap" type="button" :data-test="`cred-${c.kind}`" @click="openId = c.id; message = error = ''">
         <div class="row"><strong>{{ kindLabel(c.kind) }}</strong><span v-if="c.simulated" class="badge">simulated</span></div>
         <div class="muted">{{ c.claims.length }} details · issued {{ date(c.issuedAt) }}</div>

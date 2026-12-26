@@ -2,6 +2,7 @@
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { simulatedBank, type BankApi } from "./bank";
 import { api as walletDefault, keepSynced, type WalletApi } from "./api";
+import CrestMark from "./components/CrestMark.vue";
 import HomeView from "./views/HomeView.vue";
 import PayView from "./views/PayView.vue";
 import AskView from "./views/AskView.vue";
@@ -23,6 +24,7 @@ import { credentials as credentialsDefault, type CredentialApi } from "./credent
 import { simulatedInvest, type InvestApi } from "./invest";
 import { simulatedApply, type ApplyApi } from "./apply";
 import type { Confirm } from "./trusted";
+import { startAtTop } from "./scroll";
 
 /** signIn: given when the app talks to the real bank. The shell opens the identity provider in the system browser
  * (authorization code + PKCE) and keeps the token; the page never sees a password or a token. sessionEnded: how the app
@@ -84,6 +86,9 @@ function takeOffer(link: string) {
 type Tab = "home" | "pay" | "ask" | "mandates" | "wallet" | "invest" | "apply";
 const tab = ref<Tab>("home");
 const focusMandate = ref<string | null>(null);
+/** An account is open on Home: only it is shown. */
+const inAccount = ref(false);
+startAtTop(tab, mandatePart, walletPart);
 
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: "home", label: "Home", icon: "M3 11 12 3l9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z" },
@@ -126,7 +131,8 @@ function openMandate(id: string) {
 
 <template>
   <div v-if="!signedIn" class="app">
-    <section class="view">
+    <section class="view welcome">
+      <CrestMark />
       <h1>Sign in to CrestMate</h1>
       <p>You sign in on the bank's own page in your browser; this app never sees your password.</p>
       <button class="primary" type="button" data-test="sign-in" :disabled="signingIn" @click="doSignIn">
@@ -138,16 +144,16 @@ function openMandate(id: string) {
   <div v-else class="app">
     <template v-if="tab === 'home'">
       <PhoneNotice v-if="phones" :phones="phones" :wallet="wallet" />
-      <HomeView :bank="bank" :credentials="credentials" @go="(t: Tab) => (tab = t)" />
-      <BankCards :api="cards" />
-      <button v-if="signOut" class="link" type="button" data-test="sign-out" @click="doSignOut">Sign out</button>
+      <HomeView :bank="bank" :credentials="credentials" @go="(t: Tab) => (tab = t)" @account="(o: boolean) => (inAccount = o)" />
+      <BankCards v-if="!inAccount" :api="cards" />
+      <button v-if="signOut && !inAccount" class="link" type="button" data-test="sign-out" @click="doSignOut">Sign out</button>
     </template>
     <InvestView v-else-if="tab === 'invest'" :invest="invest" @back="tab = 'home'" @offer="takeOffer" />
     <ApplyView v-else-if="tab === 'apply'" :apply="apply" :credentials="credentials" @back="tab = 'home'" />
     <PayView v-else-if="tab === 'pay'" :bank="bank" />
     <AskView v-else-if="tab === 'ask'" :bank="bank" :confirm="confirm" :delegation="delegation" @review="openMandate" />
     <template v-else-if="tab === 'mandates'">
-      <div class="chips" role="tablist" aria-label="who may act for you" style="padding-top: 14px">
+      <div class="seg" role="tablist" aria-label="who may act for you">
         <button type="button" role="tab" data-test="part-mandates" :aria-selected="mandatePart === 'mandates'" @click="mandatePart = 'mandates'">Mandates</button>
         <button type="button" role="tab" data-test="part-apps" :aria-selected="mandatePart === 'apps'" @click="mandatePart = 'apps'">Connected apps</button>
         <button type="button" role="tab" data-test="part-data" :aria-selected="mandatePart === 'data'" @click="mandatePart = 'data'">Shared data</button>
@@ -157,7 +163,7 @@ function openMandate(id: string) {
       <PermissionsView v-else :api="permissions" :link="approval" @answered="approval = null" />
     </template>
     <template v-else>
-      <div class="chips" role="tablist" aria-label="wallet" style="padding-top: 14px">
+      <div class="seg" role="tablist" aria-label="wallet">
         <button type="button" role="tab" data-test="wallet-credentials" :aria-selected="walletPart === 'credentials'" @click="walletPart = 'credentials'">Credentials</button>
         <button type="button" role="tab" data-test="wallet-cash" :aria-selected="walletPart === 'cash'" @click="walletPart = 'cash'">Offline pay</button>
       </div>
@@ -174,3 +180,8 @@ function openMandate(id: string) {
     </nav>
   </footer>
 </template>
+
+<style scoped>
+.welcome { min-height: 80dvh; display: flex; flex-direction: column; justify-content: center; }
+.welcome svg { width: 72px; height: 72px; }
+</style>

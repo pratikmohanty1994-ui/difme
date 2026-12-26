@@ -1,5 +1,6 @@
 import { createApp } from "vue";
 import { isTauri } from "@tauri-apps/api/core";
+import "@fontsource-variable/inter";
 import "./style.css";
 import App from "./App.vue";
 import { simulatedBank } from "./bank";

@@ -15,12 +15,12 @@ const outcome = ref<AskOutcome | null>(null);
 const funded = ref<{ taskId: string; locked: number } | null>(null);
 const error = ref("");
 const busy = ref(false);
-const EXAMPLES = [
-  "Start a ₹5,000 monthly SIP in an index fund",
-  "Pay my electricity bill every month",
-  "Build a small app that tracks my shop's stock",
-  "Make a steel bracket to this drawing",
-  "Prove my sorting function always terminates",
+const EXAMPLES: { say: string; icon: string; tone?: string }[] = [
+  { say: "Start a ₹5,000 monthly SIP in an index fund", icon: "M4 19h16M6 15l4-4 4 3 5-7" },
+  { say: "Pay my electricity bill every month", icon: "M13 3 5 14h6l-1 7 8-11h-6z", tone: "gold" },
+  { say: "Build a small app that tracks my shop's stock", icon: "M8 7l-5 5 5 5M16 7l5 5-5 5" },
+  { say: "Make a steel bracket to this drawing", icon: "M4 20V4h5v11h11v5z", tone: "gold" },
+  { say: "Prove my sorting function always terminates", icon: "m5 13 4 4L19 7", tone: "good" },
 ];
 
 async function ask(text = intent.value) {
@@ -57,12 +57,9 @@ async function fund() {
     <template v-else>
     <form class="card" aria-label="ask" @submit.prevent="ask()">
       <label for="intent">What should be done?</label>
-      <textarea id="intent" v-model="intent" name="intent" rows="3" required />
+      <textarea id="intent" v-model="intent" name="intent" rows="2" placeholder="Say it in your own words" required />
       <button class="primary" type="submit" :disabled="busy">Ask</button>
     </form>
-    <div class="chips" aria-label="examples">
-      <button v-for="e in EXAMPLES" :key="e" type="button" @click="ask(e)">{{ e }}</button>
-    </div>
     <p v-if="error" role="alert" class="error">{{ error }}</p>
 
     <div v-if="outcome" class="card" data-test="outcome">
@@ -101,6 +98,15 @@ async function fund() {
         <p class="muted">Add: {{ outcome.missing.join(", ") }}.</p>
       </template>
     </div>
+    <template v-if="!outcome">
+      <h2>Or tap one</h2>
+      <div class="card list" aria-label="examples">
+        <button v-for="e in EXAMPLES" :key="e.say" type="button" class="item" @click="ask(e.say)">
+          <span class="dot" :class="e.tone"><svg viewBox="0 0 24 24" aria-hidden="true"><path :d="e.icon" /></svg></span><span class="grow">{{ e.say }}</span>
+        </button>
+      </div>
+    </template>
+    <button v-else class="link" type="button" @click="outcome = null; intent = ''">‹ Ask for something else</button>
     </template>
   </section>
 </template>

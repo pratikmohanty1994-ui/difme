@@ -3,10 +3,10 @@
 import { computed, reactive, ref } from "vue";
 import { contentText, initial, options, submission, unsupported, validate, type FormioDefinition, type Submission } from "./formio";
 
-const props = defineProps<{ definition: FormioDefinition; busy?: boolean }>();
+const props = defineProps<{ definition: FormioDefinition; busy?: boolean; filled?: Submission }>();
 const emit = defineEmits<{ submit: [data: Submission] }>();
 
-const data = reactive<Submission>(initial(props.definition));
+const data = reactive<Submission>({ ...initial(props.definition), ...props.filled });
 const errors = ref<Record<string, string>>({});
 const missing = computed(() => unsupported(props.definition));
 
@@ -19,12 +19,12 @@ function send() {
 <template>
   <div class="formio-host">
   <p v-if="missing.length" class="error" role="alert">This form uses components the app cannot show: {{ missing.join(", ") }}</p>
-  <form v-else class="formio" data-test="formio" novalidate @submit.prevent="send">
+  <form v-else class="card formio" data-test="formio" novalidate @submit.prevent="send">
     <template v-for="c in definition.components" :key="c.key">
       <p v-if="c.type === 'content'" class="muted">{{ contentText(c) }}</p>
       <div v-else-if="c.type === 'textfield'" class="field">
         <label :for="`f-${c.key}`">{{ c.label }}</label>
-        <input :id="`f-${c.key}`" v-model="data[c.key] as string" :name="c.key" :maxlength="c.validate?.maxLength" :aria-invalid="!!errors[c.key]" />
+        <input :id="`f-${c.key}`" v-model="data[c.key] as string" :name="c.key" :maxlength="c.validate?.maxLength" :inputmode="c.key === 'mobile' ? 'numeric' : undefined" :aria-invalid="!!errors[c.key]" />
       </div>
       <div v-else-if="c.type === 'select'" class="field">
         <label :for="`f-${c.key}`">{{ c.label }}</label>
