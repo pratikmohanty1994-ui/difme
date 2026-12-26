@@ -8,6 +8,8 @@ COPY vendor/fineract /src
 # Upstream derives the version from git tags; the vendored tree has none, so turn that off (the jar reports
 # 0.0.0-SNAPSHOT; the real version, 1.16.1, is in vendor/VENDORED.json).
 ENV VERSIONING_DISABLE=true
+# The manual isn't part of the jar, and its Asciidoctor plugins are missing from the mirror (429 from Maven Central).
+RUN sed -i "/^include ':fineract-doc'$/d" settings.gradle
 RUN ./gradlew --no-daemon -q :fineract-provider:bootJar -x test -x javadoc \
     && cp fineract-provider/build/libs/fineract-provider.jar /fineract.jar
 
