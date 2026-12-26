@@ -294,6 +294,13 @@
 - **Fix:** `vendor/patches/fineract/0003-resume-interrupted-first-migration.patch`: with nothing recorded after those two files, the first migration is resumed. A migration lock older than 15 minutes, left by a dead instance, is released.
 - **Checked:** Fineract's real tenant change sets on PostgreSQL 16, connection cut at change set 205: resumed to 1,019, then on to 2,068. A fresh lock is left alone.
 
+### Rails without process: every purchase answered 500 (cluster run 32, 2026-12-26)
+
+- **Seen:** `core,security,streaming,fraud,rails,ome` (run 51915491900): `ph-ee-deploy-flows` crash-looped, every `execute` of an auction answered 500 (`Fluxnova unreachable`), rails did not converge, and `ome` was never started.
+- **Cause:** the run's own list. Fluxnova is in the process profile; the payment flows and the exchange's purchases run on it.
+- **Fix:** `cluster-verify` refuses `rails` without `process` before it, in its first minute instead of after 80.
+- **Seen working:** the engine's projector stopped when its archive client was closed, and its restarted container went on (all three members), as changed after run 31.
+
 ### All seven profiles on one runner; three faults behind them (cluster run 29, 2026-12-26)
 
 - **Seen:** core, security, streaming, hub, fraud, process and rails converged together for the first time (run 51874267816). Staff sign-in, the bulk file and the read side after it passed. Three things did not.

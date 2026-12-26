@@ -43,6 +43,7 @@ jobs:
         run: |
           before() { case ",$P," in *",$2,"*) case "${P%%"$2"*}," in *"$1,"*) ;; *) echo "::error::the $2 profile needs $1 before it"; exit 1;; esac;; esac; }
           before streaming fraud    # Tazama talks to Kafka (run 51609218111)
+          before process rails      # PH-EE's flows and the exchange's purchases run on Fluxnova (run 51915491900)
         env: { P: "${{ inputs.profiles }}" }
       - name: Free disk (preinstalled SDKs the cluster never uses)
         run: |

@@ -29,7 +29,7 @@ Then, in order:
 ## Where things stand (2026-12-13)
 - **OfferMate (ADR-042) is built and green in CI** (272f7bdf onward): front end, `offermate-svc`, partner side, edge
   auth, deploy profile `offermate`, web image, test-signed arm64 APK (`offermate-apk` artifact). Not yet run on a
-  cluster: dispatch `cluster-verify` with profiles `core,security,vc,rails,offermate` (one cluster at a time);
+  cluster: dispatch `cluster-verify` with profiles `core,security,process,rails,vc,offermate` (one cluster at a time);
   `ci/offermate-check.py` gates it. For an APK that reaches a dev cluster, dispatch `offermate-apk` with that
   cluster's CA (`kubectl -n ingress-system get secret difme-ca -o jsonpath='{.data.ca\.crt}'`).
 - **Architecture on one page:** [`architecture/context-diagram.md`](architecture/context-diagram.md).
@@ -56,7 +56,7 @@ Then, in order:
    facade has none yet (a facade key made in the emulated TEE, as offermate-svc's agent key); (2) the escrow account
    starts empty, so a slashed-bond credit waits (row PAYING, retried) until fees have reached it.
    - B7d built 2026-12-24: `ci/ome-check.py` (offer → bid → award → fund → submit → receipt with EAT → settle or slash,
-     and 20 jobs each settled within 400 ms); passed locally. Left: the run `core,security,rails,ome`.
+     and 20 jobs each settled within 400 ms); passed locally. Left: the run `core,security,process,rails,vc,ome`.
    Earlier text: bank app Ask wired to the front door (`spec-compiler`, now deployed in core-platform: admit the bank app's
    caller in `spec-compiler-callers`), task status, bids, receipts; `ome` profile run with `ci/ome-check.py`.
    The front door asks the exchange for its verifier's kernels since 2026-12-24 (`GET /v1/tasks/kernels`).
@@ -73,7 +73,7 @@ Then, in order:
    lending reports and penal charge currency (1cedad13); 3-D Secure frictionless and live buy fail closed without the
    fraud profile, so the checks now say so (71004fb6); the pos-sim card gets its own funded savings account (96 came
    from a missing account 1); the engine snapshot check waits for every member's start line. Read that run's report,
-   fix what is left, then run `core,security,vc,rails,offermate` for item 1.
+   fix what is left, then run `core,security,process,rails,vc,offermate` for item 1.
 
 Standing rules: no raw Aadhaar number anywhere; no AI-triggered eSign; every private key in the emulated TEE; OSI
 licences only; agents never approve a payment, release an address or sign.
