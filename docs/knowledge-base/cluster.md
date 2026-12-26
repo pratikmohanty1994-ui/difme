@@ -294,6 +294,18 @@
 - **Fix:** `vendor/patches/fineract/0003-resume-interrupted-first-migration.patch`: with nothing recorded after those two files, the first migration is resumed. A migration lock older than 15 minutes, left by a dead instance, is released.
 - **Checked:** Fineract's real tenant change sets on PostgreSQL 16, connection cut at change set 205: resumed to 1,019, then on to 2,068. A fresh lock is left alone.
 
+### The mandate load test replayed one of its own tokens (cluster run 36, 2026-12-26)
+
+- **Seen:** core, security, streaming, process and rails converged; `vc` failed on its load test only: 895 of 896 checks
+  allowed (`nonce_reused`), 5 not sent in time, p50 29 ms, p99 1,164 ms (limit 400; run 35: 1,670 ms).
+- **Cause of the refusal:** k6 ran one warm-up iteration more than planned and spent the load's first token. The service
+  was right to refuse it.
+- **The slow answers:** all the load was on one mandate, whose purchases wait for each other to keep its cap, so any stall
+  was multiplied. Where the stall itself came from is not known.
+- **Fix:** no shared token between the phases; the load is spread over 8 mandates; plain reads run beside it and slow
+  answers are printed with their time, to tell a stalled machine from a slow check.
+- `ome` was not reached: a run stops at the first gating failure. It needs only `rails`, so list it before `vc`.
+
 ### Purchases of one mandate queued for its row (cluster run 35, 2026-12-26)
 
 - **Seen:** after the deadlock fix of run 34, 1 of 892 checks under load was not allowed, 9 were not sent in time, and p99 was 1,670 ms (limit 400). One check at a time took 141 ms at p99.
