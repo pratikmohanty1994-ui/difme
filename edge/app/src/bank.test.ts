@@ -12,6 +12,16 @@ describe("amounts", () => {
 });
 
 describe("simulated bank", () => {
+  it("keeps its sample dates around today, whatever today is", async () => {
+    const b = simulatedBank("2028-02-20");
+    expect((await b.loans())[0]!.nextDueDate).toBe("2028-03-13");          // over a leap day
+    expect((await b.deposits())[0]!.maturesOn > "2028-02-20").toBe(true);
+    expect((await b.transactions(101)).every((t) => t.date < "2028-02-20")).toBe(true);
+    expect((await b.mandates()).every((m) => m.expires > "2028-02-20")).toBe(true);
+    const now = simulatedBank();
+    expect((await now.loans())[0]!.nextDueDate > new Date().toISOString().slice(0, 10)).toBe(true);
+  });
+
   it("transfers within balance and beneficiary limit", async () => {
     const b = simulatedBank();
     const t = await b.transfer(101, 2, 100_000, "lunch");

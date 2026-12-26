@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Walks GrowMate's demo APK (the bank app) on a running emulator: bank-apk-walk.py <apk> <screens dir>.
+"""Walks CrestMate's demo APK (the bank app) on a running emulator: bank-apk-walk.py <apk> <screens dir>.
 Pays offline with the phone's own core, leaves the app, and runs the sync Android does while it is closed (ADR-016)."""
 import re, time
 from apkwalk import adb, back, begin, crashed, find, front, sh, snap, steps, tap
@@ -9,7 +9,7 @@ REGULAR = "1602"  # SyncJob.kt
 
 begin(PKG)
 find("Total in savings", 120)
-find("GrowMate", exact=True)
+find("CrestMate", exact=True)
 snap("home")
 for tab, says in (("Pay", "Send money"), ("Ask DIFME", "What should be done?"), ("Mandates", "What your agents may do"), ("Wallet", "Credentials")):
     tap(tab, cls="Button", exact=True)

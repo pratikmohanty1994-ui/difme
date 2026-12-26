@@ -32,7 +32,7 @@ flow) · **Context:** [docs/architecture/context-diagram.md](docs/architecture/c
 | **OME exchange** | Sealed-bid auctions, request-for-quotes and a limit order book. Buying partners quote over FIX. Escrow, collateral, slashing and reputation. Matching runs on Aeron Cluster with Raft replication. | `services/core/exchange-*` |
 | **Mandates and credentials** | Human-signed open mandates and agent-signed closed mandates, SD-JWT credentials, a status list and a kill switch | `services/core/vc-mandate-svc` |
 | **Task market and verifier** | Buyers fund TaskSpecs; providers bid sealed; an isolated verifier checks the work (SMT/SAT proofs, TLA+ models, WASI sandbox, Rego policies, physical-inspection saga) and signs EAT-bound receipts that are appraised before escrow settles. The front door drafts and audits each spec with Z3 and cvc5. | `services/core/exchange-svc` (task), `services/core/spec-compiler`, `services/verifier` |
-| **GrowMate and wallet** | The bank app for "grow it for me" (FR-05): accounts, mutual funds, account opening, work given to the exchange. Vue 3 + Tauri 2 app with a Rust wallet core: TEE keys, CRDT sync, WASI rules, credentials, task delegation signed on the device | `edge/` |
+| **CrestMate and wallet** | The bank app for "grow it for me" (FR-05): accounts, mutual funds, account opening, work given to the exchange. Vue 3 + Tauri 2 app with a Rust wallet core: TEE keys, CRDT sync, WASI rules, credentials, task delegation signed on the device | `edge/` |
 | **OfferMate** | The consumer app: "buy it for me" (FR-01), "book it for me" (travel, stays, movies, dining, cabs, trips) and "pay it for me" (recharges and bills; ADR-047, ADR-052). The shopper's agent and the buying partner's agent on the whole backend (desktop, Android, iPhone, web) | `services/core/offermate-svc`, `edge/app/src/offermate` |
 | **Website** | Public site any company can run under its own name and logo by changing one file (ADR-044) | `website` |
 | **Payments core** | CQRS with event sourcing, an outbox to Kafka, a TigerBeetle ledger and Temporal sagas | `services/core/` |
@@ -97,7 +97,7 @@ config/          feature flags, consistency profiles
 deploy/          Argo CD catalog and apps, manifests per entity, profiles, overlays (scenarios A–D)
 docs/            architecture, decisions, plan, knowledge base
 website/         The public website; any company puts its own name on it (one brand file)
-edge/            Tauri 2 + Vue shell (GrowMate the bank app, standalone wallet, OfferMate) and the Rust wallet core
+edge/            Tauri 2 + Vue shell (CrestMate the bank app, standalone wallet, OfferMate) and the Rust wallet core
 forms/, processes/  Form.io forms, BPMN/DMN processes (Fluxnova, PH-EE)
 infra/           OpenTofu modules
 ml/              fraud model training → ONNX

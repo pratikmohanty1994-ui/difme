@@ -99,14 +99,14 @@ export function standIn(): WalletApi {
       throw new Error("not in the stand-in");
     },
     link: async () => {
-      throw new Error("a phone is linked in the GrowMate app");
+      throw new Error("a phone is linked in the CrestMate app");
     },
     answerPhone: async () => {
       throw new Error("only a linked phone can answer");
     },
     attestation: async () => ({ deviceId: "browser", securityLevel: "none", eatProfile: "stand-in", ruleSha256: "", selfCheck: false, caveats: ["not running in the app: no key store"] }),
     openApp: async () => {
-      throw new Error("the shopping apps open inside the GrowMate app");
+      throw new Error("the shopping apps open inside the CrestMate app");
     },
   };
 }

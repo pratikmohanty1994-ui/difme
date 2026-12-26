@@ -178,22 +178,34 @@ export function surfaceEvent(action: SurfaceEvent["action"], subject: string, no
   return { action, subject, at: now, signature: `sim-${hex(subject.length * 31 + now, 32)}`, simulated: true };
 }
 
-export function simulatedBank(today = "2026-12-06"): BankApi {
+/** The day `days` after `today` (ISO dates), so the sample accounts are never out of date. */
+export function daysFrom(today: string, days: number): string {
+  const [y, m, d] = today.split("-").map(Number) as [number, number, number];
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
+/** Today where the person is. */
+function localToday(now = new Date()): string {
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
+export function simulatedBank(today = localToday()): BankApi {
+  const day = (n: number): string => daysFrom(today, n);
   const savings: SavingsAccount[] = [
     { id: 101, accountNo: "000000101", productName: "DIFME Savings", balance: 8_425_050, currency: "INR", active: true },
     { id: 102, accountNo: "000000102", productName: "Salary Account", balance: 2_310_000, currency: "INR", active: true },
   ];
   const loans: LoanAccount[] = [
-    { id: 201, accountNo: "000000201", productName: "Personal Loan (co-lent)", principal: 30_000_000, outstanding: 21_480_000, nextDueDate: "2026-12-15", nextDue: 1_125_000, currency: "INR" },
+    { id: 201, accountNo: "000000201", productName: "Personal Loan (co-lent)", principal: 30_000_000, outstanding: 21_480_000, nextDueDate: day(22), nextDue: 1_125_000, currency: "INR" },
   ];
   const txns = new Map<number, Txn[]>([
     [101, [
-      { id: 5, date: "2026-12-04", type: "withdrawal", amount: 149_900, runningBalance: 8_425_050, description: "Card: grocery store" },
-      { id: 4, date: "2026-12-02", type: "transfer-in", amount: 2_500_000, runningBalance: 8_574_950, description: "From Salary Account" },
-      { id: 3, date: "2026-11-28", type: "withdrawal", amount: 1_125_000, runningBalance: 6_074_950, description: "Loan EMI 000000201" },
-      { id: 2, date: "2026-11-20", type: "deposit", amount: 50_000, runningBalance: 7_199_950, description: "Interest" },
+      { id: 5, date: day(-2), type: "withdrawal", amount: 149_900, runningBalance: 8_425_050, description: "Card: grocery store" },
+      { id: 4, date: day(-4), type: "transfer-in", amount: 2_500_000, runningBalance: 8_574_950, description: "From Salary Account" },
+      { id: 3, date: day(-8), type: "withdrawal", amount: 1_125_000, runningBalance: 6_074_950, description: "Loan EMI 000000201" },
+      { id: 2, date: day(-16), type: "deposit", amount: 50_000, runningBalance: 7_199_950, description: "Interest" },
     ]],
-    [102, [{ id: 1, date: "2026-12-01", type: "deposit", amount: 4_810_000, runningBalance: 4_810_000, description: "Salary" }]],
+    [102, [{ id: 1, date: day(-5), type: "deposit", amount: 4_810_000, runningBalance: 4_810_000, description: "Salary" }]],
   ]);
   const beneficiaries: Beneficiary[] = [
     { id: 1, name: "Asha (landlord)", accountNo: "000000377", bank: "Payee Bank", transferLimit: 5_000_000 },
@@ -205,7 +217,7 @@ export function simulatedBank(today = "2026-12-06"): BankApi {
       agent: { name: "DIFME bills agent", workload: "spiffe://difme.local/ns/agents/sa/bills-agent" }, platform: "did:web:difme.local",
       state: "signed", bounds: { currency: "INR", maxOrder: 150_000, cap: 1_800_000, monthlyCap: 150_000, counterparties: ["broadband-provider"], extra: {} },
       spent: 299_800, documents: [{ name: "Biller terms", sha256: hex(11) }], disclosures: [], stepUps: ["cap_breach"],
-      expires: "2027-12-06", statusIdx: 3, esign: { txnId: "01938f2e-7c00-7000-8000-0000000000e1", inputHash: hex(12), esp: "mock" }, simulated: true,
+      expires: day(365), statusIdx: 3, esign: { txnId: "01938f2e-7c00-7000-8000-0000000000e1", inputHash: hex(12), esp: "mock" }, simulated: true,
     },
   ];
   const outside: Mandate[] = [
@@ -213,7 +225,7 @@ export function simulatedBank(today = "2026-12-06"): BankApi {
       id: "01938f2e-7c00-7000-8000-0000000000a2", title: "Shopping", vertical: "retail",
       agent: { name: "shop-agent (partner.example)", workload: "spiffe://partner.example/ns/agents/sa/shop-agent" }, platform: "did:web:difme.local",
       state: "signed", bounds: { currency: "INR", maxOrder: 200_000, cap: 500_000, counterparties: ["example-store"], extra: {} },
-      spent: 125_000, documents: [], disclosures: [], stepUps: [], expires: "2027-03-31", statusIdx: 4, simulated: true,
+      spent: 125_000, documents: [], disclosures: [], stepUps: [], expires: day(115), statusIdx: 4, simulated: true,
     },
   ];
   let nextTxn = 100;
@@ -254,14 +266,14 @@ export function simulatedBank(today = "2026-12-06"): BankApi {
         { claim: "Address", label: "Address", value: "Bengaluru", required: false, shared: false },
       ],
       stepUps: mf ? ["esign", "cap_breach", "nominee_change"] : ["esign", "cap_breach"],
-      expires: "2027-12-06", statusIdx: nextIdx++, simulated: true,
+      expires: day(365), statusIdx: nextIdx++, simulated: true,
     };
   }
 
   return {
     profile: async () => ({ name: "Priya S.", clientId: 1, kyc: "Aadhaar VC verified (masked)", simulated: true }),
     savings: async () => structuredClone(savings),
-    deposits: async () => [{ id: 501, accountNo: "000000501", productName: "DIFME term deposit", amount: 5_000_000, currency: "INR", maturesOn: "2027-06-30" }],
+    deposits: async () => [{ id: 501, accountNo: "000000501", productName: "DIFME term deposit", amount: 5_000_000, currency: "INR", maturesOn: day(206) }],
     loans: async () => structuredClone(loans),
     transactions: async (id) => structuredClone(txns.get(id) ?? []),
     beneficiaries: async () => structuredClone(beneficiaries),

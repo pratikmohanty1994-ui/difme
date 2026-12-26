@@ -56,7 +56,7 @@ const signed = (t: Txn) => (t.type === "deposit" || t.type === "transfer-in" ? "
     </template>
     <template v-else>
       <div class="topbar">
-        <div><strong class="muted" data-test="brand">GrowMate</strong><h1 v-if="profile">Hello, {{ profile.name.split(" ")[0] }}</h1></div>
+        <div><strong class="muted" data-test="brand">CrestMate</strong><h1 v-if="profile">Hello, {{ profile.name.split(" ")[0] }}</h1></div>
         <span v-if="profile?.simulated" class="badge" title="A simulation answers until the gateway is wired">simulated</span>
       </div>
       <p v-if="notice" class="muted" data-test="notice">{{ notice }}. To open an account, choose “Open an account”.</p>

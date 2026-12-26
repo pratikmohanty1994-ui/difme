@@ -3946,7 +3946,7 @@ artifact. **Open.** It is not hosted anywhere; the operator publishes `website/d
 **Amended 2026-12-26.** The site opens with the platform as a discovery and verification engine, which is also the execution
 engine when it runs the agent itself. `solutions.html` lists the platform's own packs (`verticals/`) by where they are
 offered: OfferMate has buy, book (with trip plans) and pay (recharges and bills, ADR-052); the others run on the exchange. Investing
-and account opening are part of grow, in GrowMate (owner 2026-12-26, ADR-051). Before, grow, hold, check and others were described as something the packs don't do.
+and account opening are part of grow, in CrestMate (owner 2026-12-26, ADR-051). Before, grow, hold, check and others were described as something the packs don't do.
 The consumer app has its own page (`app.html`). Eight pages.
 
 ## ADR-045 — The best price for a good product, worked out on the phone (owner 2026-12-24)
@@ -4260,21 +4260,27 @@ phones use, our tiles and buttons ran out of their cards.
 5. **It holds at larger text.** No row may run out of its card at 125 % on a 360-pixel phone; the emulator walk also takes a
    picture at 130 %.
 
-## ADR-051 — The bank app is called GrowMate (owner 2026-12-26)
+## ADR-051 — The bank app is called CrestMate (owner 2026-12-26)
+
+Renamed the same day: it was first called GrowMate, which others already use and have registered.
 
 The app that carries out "grow it for me" (FR-05) needed a name of its own beside OfferMate. The bank app has accounts,
 mutual funds, account opening and work given to the exchange.
 
 **Decision.**
 
-1. **GrowMate is the product name** a person sees: the app's label, window, home and sign-in screens, and the website. Older
-   ADRs say "the bank app"; that is GrowMate.
+1. **CrestMate is the product name** a person sees: the app's label, window, home and sign-in screens, and the website. Older
+   ADRs say "the bank app"; that is CrestMate.
 2. **Nothing technical changes.** The app ids (`dev.difme.edge`), the sign-in client `difme-bank-app`, its redirect, `/bank/v1`
    and the `bank-apk` workflow keep their names, so installed apps update and sign-in still works.
 3. **The bank is not the app.** The simulated bank that holds the accounts stays "DIFME Bank", and the engine stays DIFME ("Ask DIFME").
 4. The website takes the name from `brand.json` (`growProduct`), so another company sets its own.
 
-**Open.** A trademark search in class 36 (finance) and class 9 (apps) before the name is used in public.
+**Checked.** No CrestMate in a public copy of the Indian trademark listing, the Indian app stores or a web search. The word
+"Crest" alone is used by several firms, some in investment.
+
+**Open.** A lawyer's clearance of both names, OfferMate and CrestMate, and their filing (classes 9, 35, 36, 42), before
+either is used in public.
 
 ## ADR-052 — "Pay it for me" is a solution of its own (owner 2026-12-26)
 

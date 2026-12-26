@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "GrowMate",
+  "productName": "CrestMate",
   "build": { "beforeBuildCommand": "npm run build" },
   "bundle": { "active": true }
 }
