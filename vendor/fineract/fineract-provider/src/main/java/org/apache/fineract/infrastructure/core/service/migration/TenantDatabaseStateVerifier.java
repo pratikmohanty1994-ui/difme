@@ -25,6 +25,7 @@ import lombok.RequiredArgsConstructor;
 import org.apache.fineract.infrastructure.core.service.database.DatabaseIndependentQueryService;
 import org.apache.fineract.infrastructure.core.service.database.DatabaseTypeResolver;
 import org.springframework.boot.liquibase.autoconfigure.LiquibaseProperties;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.stereotype.Component;
 
@@ -44,8 +45,31 @@ public class TenantDatabaseStateVerifier {
     private final DatabaseTypeResolver databaseTypeResolver;
 
     public boolean isFirstLiquibaseMigration(DataSource dataSource) {
-        String tableName = "DATABASECHANGELOG";
-        return !dbQueryService.isTablePresent(dataSource, databaseTypeResolver.isPostgreSQL() ? tableName.toLowerCase() : tableName);
+        return !isLiquibaseTablePresent(dataSource, "DATABASECHANGELOG") || isInitialMigrationUnfinished(dataSource);
+    }
+
+    /**
+     * An instance that dies in a migration leaves Liquibase's lock taken, and every later start gives up waiting for
+     * it. A lock held for longer than a migration may take is released.
+     */
+    public boolean releaseAbandonedLock(DataSource dataSource) {
+        return isLiquibaseTablePresent(dataSource, "DATABASECHANGELOGLOCK")
+                && new JdbcTemplate(dataSource).update("UPDATE DATABASECHANGELOGLOCK SET LOCKED = FALSE, LOCKGRANTED = NULL, LOCKEDBY = NULL"
+                        + " WHERE LOCKED = TRUE AND LOCKGRANTED < CURRENT_TIMESTAMP - INTERVAL '15' MINUTE") > 0;
+    }
+
+    private boolean isLiquibaseTablePresent(DataSource dataSource, String tableName) {
+        return dbQueryService.isTablePresent(dataSource, databaseTypeResolver.isPostgreSQL() ? tableName.toLowerCase() : tableName);
+    }
+
+    /**
+     * The first migration stopped before its end: nothing after the two initial changelog files is recorded. It needs
+     * the initial context again, and Liquibase then goes on from the last change set it recorded.
+     */
+    private boolean isInitialMigrationUnfinished(DataSource dataSource) {
+        Integer later = new JdbcTemplate(dataSource).queryForObject("SELECT COUNT(*) FROM DATABASECHANGELOG"
+                + " WHERE FILENAME NOT LIKE '%/0001_initial_schema.xml' AND FILENAME NOT LIKE '%/0002_initial_data.xml'", Integer.class);
+        return Objects.equals(later, 0);
     }
 
     public boolean isFlywayPresent(DataSource dataSource) {

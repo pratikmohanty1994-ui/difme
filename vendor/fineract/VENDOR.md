@@ -19,5 +19,8 @@ Local changes (patch files in `vendor/patches/fineract/`, re-applied by `ci/vend
   is `CHAR(1)` there, truncating Portfolio at Risk's percentages. Both changesets are idempotent.
 - `0002-spring-boot-4.1.4-security.patch` (2026-12-24): Spring Boot 4.1.1 to 4.1.4, for critical CVEs in Spring Boot, Tomcat and
   kafka-clients. The version pins the newer BOM has overtaken (Tomcat, Jackson 3, Log4j, HttpClient) are gone.
+- `0003-resume-interrupted-first-migration.patch` (2026-12-26): a first start interrupted while creating the tables is resumed.
+  Upstream took the half-made database for a finished one and failed on every later start (cluster run 30).
+  Liquibase's lock, left behind by the same interruption, is released after 15 minutes.
 
 Infrastructure it expects and the DIFME component used instead: `docs/architecture/component-reuse.md`.

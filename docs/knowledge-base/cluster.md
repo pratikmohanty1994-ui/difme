@@ -279,6 +279,15 @@
 - **Checked:** old and fixed native binaries on the same six events, through PostgreSQL, Debezium in Kafka Connect and Kafka: 0 stored and 6 set aside before; stored and none set aside after.
 - **Rule:** a native service that calls `readValue` or `writeValueAsString` on a type no REST endpoint uses must register that type.
 
+### The core bank never started again after one interrupted start (cluster run 30, 2026-12-26)
+
+- **Seen:** six profiles converged with their live buys; `rails` failed. `fineract` restarted seven times with `relation "public.stretchy_parameter" does not exist`.
+- **Around it:** at 04:29 most controllers in the cluster restarted within half a minute (the runner stalled), about three minutes into Fineract's first start, while it was creating its tables.
+- **Cause:** Fineract runs its first two migration files only when the database has no change log. After an interrupted first start the log exists, so it skipped the rest of those files and failed on the next one, on every start.
+- **Fix:** `vendor/patches/fineract/0003-resume-interrupted-first-migration.patch`: with nothing recorded after those two files, the first migration is resumed. A migration lock older than 15 minutes, left by a dead instance, is released.
+- **Checked:** Fineract's real tenant change sets on PostgreSQL 16, connection cut at change set 205: resumed to 1,019, then on to 2,068. A fresh lock is left alone.
+- **Not confirmed there:** the three fixes of run 29, which only `rails` exercises.
+
 ### All seven profiles on one runner; three faults behind them (cluster run 29, 2026-12-26)
 
 - **Seen:** core, security, streaming, hub, fraud, process and rails converged together for the first time (run 51874267816). Staff sign-in, the bulk file and the read side after it passed. Three things did not.

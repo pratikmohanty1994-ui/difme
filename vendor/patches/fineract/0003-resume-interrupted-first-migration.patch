@@ -1,0 +1,83 @@
+DIFME patch (2026-12-26): a first start that was interrupted while creating the tables is resumed. Upstream runs the
+initial change sets only when no change log exists, so a half-made database failed on every later start; and the lock
+that the dead instance held was never released.
+
+diff --git a/fineract-provider/src/main/java/org/apache/fineract/infrastructure/core/service/migration/TenantDatabaseStateVerifier.java b/fineract-provider/src/main/java/org/apache/fineract/infrastructure/core/service/migration/TenantDatabaseStateVerifier.java
+index d12a66df..b2425060 100644
+--- a/fineract-provider/src/main/java/org/apache/fineract/infrastructure/core/service/migration/TenantDatabaseStateVerifier.java
++++ b/fineract-provider/src/main/java/org/apache/fineract/infrastructure/core/service/migration/TenantDatabaseStateVerifier.java
+@@ -25,6 +25,7 @@ import lombok.RequiredArgsConstructor;
+ import org.apache.fineract.infrastructure.core.service.database.DatabaseIndependentQueryService;
+ import org.apache.fineract.infrastructure.core.service.database.DatabaseTypeResolver;
+ import org.springframework.boot.liquibase.autoconfigure.LiquibaseProperties;
++import org.springframework.jdbc.core.JdbcTemplate;
+ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
+ import org.springframework.stereotype.Component;
+ 
+@@ -44,8 +45,31 @@ public class TenantDatabaseStateVerifier {
+     private final DatabaseTypeResolver databaseTypeResolver;
+ 
+     public boolean isFirstLiquibaseMigration(DataSource dataSource) {
+-        String tableName = "DATABASECHANGELOG";
+-        return !dbQueryService.isTablePresent(dataSource, databaseTypeResolver.isPostgreSQL() ? tableName.toLowerCase() : tableName);
++        return !isLiquibaseTablePresent(dataSource, "DATABASECHANGELOG") || isInitialMigrationUnfinished(dataSource);
++    }
++
++    /**
++     * An instance that dies in a migration leaves Liquibase's lock taken, and every later start gives up waiting for
++     * it. A lock held for longer than a migration may take is released.
++     */
++    public boolean releaseAbandonedLock(DataSource dataSource) {
++        return isLiquibaseTablePresent(dataSource, "DATABASECHANGELOGLOCK")
++                && new JdbcTemplate(dataSource).update("UPDATE DATABASECHANGELOGLOCK SET LOCKED = FALSE, LOCKGRANTED = NULL, LOCKEDBY = NULL"
++                        + " WHERE LOCKED = TRUE AND LOCKGRANTED < CURRENT_TIMESTAMP - INTERVAL '15' MINUTE") > 0;
++    }
++
++    private boolean isLiquibaseTablePresent(DataSource dataSource, String tableName) {
++        return dbQueryService.isTablePresent(dataSource, databaseTypeResolver.isPostgreSQL() ? tableName.toLowerCase() : tableName);
++    }
++
++    /**
++     * The first migration stopped before its end: nothing after the two initial changelog files is recorded. It needs
++     * the initial context again, and Liquibase then goes on from the last change set it recorded.
++     */
++    private boolean isInitialMigrationUnfinished(DataSource dataSource) {
++        Integer later = new JdbcTemplate(dataSource).queryForObject("SELECT COUNT(*) FROM DATABASECHANGELOG"
++                + " WHERE FILENAME NOT LIKE '%/0001_initial_schema.xml' AND FILENAME NOT LIKE '%/0002_initial_data.xml'", Integer.class);
++        return Objects.equals(later, 0);
+     }
+ 
+     public boolean isFlywayPresent(DataSource dataSource) {
+diff --git a/fineract-provider/src/main/java/org/apache/fineract/infrastructure/core/service/migration/TenantDatabaseUpgradeService.java b/fineract-provider/src/main/java/org/apache/fineract/infrastructure/core/service/migration/TenantDatabaseUpgradeService.java
+index 9f4e8103..558e7f91 100644
+--- a/fineract-provider/src/main/java/org/apache/fineract/infrastructure/core/service/migration/TenantDatabaseUpgradeService.java
++++ b/fineract-provider/src/main/java/org/apache/fineract/infrastructure/core/service/migration/TenantDatabaseUpgradeService.java
+@@ -104,6 +104,7 @@ public class TenantDatabaseUpgradeService implements InitializingBean {
+     private void upgradeTenantStore() throws LiquibaseException {
+         log.info("Upgrading tenant store DB at {}:{}", fineractProperties.getTenant().getHost(), fineractProperties.getTenant().getPort());
+         logTenantStoreDetails();
++        releaseAbandonedLock(tenantDataSource, "tenant store");
+         if (databaseStateVerifier.isFirstLiquibaseMigration(tenantDataSource)) {
+             ExtendedSpringLiquibase liquibase = liquibaseFactory.create(tenantDataSource, TENANT_STORE_DB_CONTEXT, INITIAL_SWITCH_CONTEXT);
+             applyInitialLiquibase(tenantDataSource, liquibase, "tenant store",
+@@ -114,6 +115,12 @@ public class TenantDatabaseUpgradeService implements InitializingBean {
+         log.info("Tenant store upgrade finished");
+     }
+ 
++    private void releaseAbandonedLock(DataSource dataSource, String id) {
++        if (databaseStateVerifier.releaseAbandonedLock(dataSource)) {
++            log.warn("An earlier migration of {} was interrupted; its lock is released", id);
++        }
++    }
++
+     private void logTenantStoreDetails() {
+         FineractProperties.FineractTenantProperties tenant = fineractProperties.getTenant();
+         log.info("- fineract.tenant.username: {}", tenant.getUsername());
+@@ -191,6 +198,7 @@ public class TenantDatabaseUpgradeService implements InitializingBean {
+             ThreadLocalContextUtil.setTenant(tenant);
+             log.info("Upgrade for tenant {} has started", tenant.getTenantIdentifier());
+             try (HikariDataSource tenantDataSource = tenantDataSourceFactory.create(tenant)) {
++                releaseAbandonedLock(tenantDataSource, tenant.getTenantIdentifier());
+                 // 'initial_switch' and 'custom_changelog' contexts should be controlled by the application
+                 // configuration
+                 // settings, and we should not use them to control the script order

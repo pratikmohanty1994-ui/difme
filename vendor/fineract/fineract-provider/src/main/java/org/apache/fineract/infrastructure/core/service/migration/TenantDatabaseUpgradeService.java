@@ -104,6 +104,7 @@ public class TenantDatabaseUpgradeService implements InitializingBean {
     private void upgradeTenantStore() throws LiquibaseException {
         log.info("Upgrading tenant store DB at {}:{}", fineractProperties.getTenant().getHost(), fineractProperties.getTenant().getPort());
         logTenantStoreDetails();
+        releaseAbandonedLock(tenantDataSource, "tenant store");
         if (databaseStateVerifier.isFirstLiquibaseMigration(tenantDataSource)) {
             ExtendedSpringLiquibase liquibase = liquibaseFactory.create(tenantDataSource, TENANT_STORE_DB_CONTEXT, INITIAL_SWITCH_CONTEXT);
             applyInitialLiquibase(tenantDataSource, liquibase, "tenant store",
@@ -112,6 +113,12 @@ public class TenantDatabaseUpgradeService implements InitializingBean {
         SpringLiquibase liquibase = liquibaseFactory.create(tenantDataSource, TENANT_STORE_DB_CONTEXT);
         liquibase.afterPropertiesSet();
         log.info("Tenant store upgrade finished");
+    }
+
+    private void releaseAbandonedLock(DataSource dataSource, String id) {
+        if (databaseStateVerifier.releaseAbandonedLock(dataSource)) {
+            log.warn("An earlier migration of {} was interrupted; its lock is released", id);
+        }
     }
 
     private void logTenantStoreDetails() {
@@ -191,6 +198,7 @@ public class TenantDatabaseUpgradeService implements InitializingBean {
             ThreadLocalContextUtil.setTenant(tenant);
             log.info("Upgrade for tenant {} has started", tenant.getTenantIdentifier());
             try (HikariDataSource tenantDataSource = tenantDataSourceFactory.create(tenant)) {
+                releaseAbandonedLock(tenantDataSource, tenant.getTenantIdentifier());
                 // 'initial_switch' and 'custom_changelog' contexts should be controlled by the application
                 // configuration
                 // settings, and we should not use them to control the script order
