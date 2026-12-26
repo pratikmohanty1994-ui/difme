@@ -37,7 +37,7 @@ if (contrast(C.primary, C.paper) < 4.5) fail("primary on paper is hard to read (
 const fill = (s) => s.replace(/\{\{(\w+)\}\}/g, (_, k) => (typeof brand[k] === "string" ? brand[k] : fail(`{{${k}}} is not in the brand`)));
 const t = (s) => esc(fill(s));
 const read = (f) => JSON.parse(readFileSync(join(here, "content", f), "utf8"));
-const faq = read("faq.json"), services = read("services.json"), solutions = read("solutions.json");
+const faq = read("faq.json"), services = read("services.json");
 const { company, product, agent } = Object.fromEntries(["company", "product", "agent"].map((k) => [k, esc(brand[k])]));
 
 const NAV = [["solutions.html", "Solutions"], ["app.html", esc(brand.product)], ["how-it-works.html", "How it works"], ["partners.html", "Buying partners"], ["companies.html", "For companies"], ["faq.html", "FAQ"]];
@@ -89,11 +89,6 @@ ${body}
 
 // ── pages ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-const service = (s, i) => `<article class="service" id="service-${i}"${i ? " hidden" : ""}>
-<header><h3>${t(s.name)}</h3><span class="tag${s.ready ? " ready" : ""}">${s.ready ? "Preview ready" : "Coming later"}</span></header>
-<p>${t(s.gives)}</p><p class="ask"><span>You ask</span>${t(s.ask)}</p>
-<ol class="steps">${s.steps.map((x) => `<li>${check}<span>${t(x)}</span></li>`).join("")}</ol></article>`;
-
 const questions = (list) => list.map((x) => `<details><summary>${t(x.q)}</summary><p>${t(x.a)}</p></details>`).join("\n");
 
 const LIMITS = [["Per order", "₹15,000"], ["Per month", "₹75,000"], ["Buys only if it saves", "₹100"], ["Only from", "3 shops you picked"], ["Rated at least", "4 out of 5"], ["Pays with", "Your card •• 4417"], ["Sends to", "Home, Kolkata"], ["Valid for", "90 days"]];
@@ -108,11 +103,12 @@ const trace = `<figure class="mandate trace" aria-label="An example request">
 <figcaption>One request, start to finish</figcaption>
 <ol>${TRACE.map(([k, v]) => `<li><b>${k}</b><span>${v}</span></li>`).join("")}</ol></figure>`;
 
-const ready = services.filter((s) => s.ready), later = services.filter((s) => !s.ready);
-
-const solution = (s) => `<article class="solution"><header><h2>${t(s.name)}</h2><span class="tag${s.tested ? " ready" : ""}">${s.tested ? "Tested as a whole" : "Built, whole test under way"}</span></header>
-<p class="who">${t(s.for)}</p>
-<dl><div><dt>Finds</dt><dd>${s.finds ? t(s.finds) : "Nothing. This one only checks."}</dd></div><div><dt>Checks</dt><dd>${t(s.checks)}</dd></div><div><dt>Carried out by</dt><dd>${t(s.does)}</dd></div></dl></article>`;
+const at = (where) => services.filter((s) => s.where === where);
+const GROUPS = [["app", `Solved by ${product} today`, `Open the app and ask. The app and its agent, ${agent}, do the rest.`], ["exchange", `On the ${company} exchange`, `Providers send quotes, and the result is checked before they are paid. ${product} doesn't offer these yet.`], ["bank", "In the bank app", "For banks and their customers, inside limits the customer signed."]];
+for (const s of services) if (!GROUPS.some(([g]) => g === s.where)) fail(`services.json: ${s.name}: where is app, exchange or bank`);
+const covers = (s) => (s.covers ? `<ul class="covers" aria-label="What it covers">${s.covers.map((c) => `<li>${t(c)}</li>`).join("")}</ul>` : "");
+const solution = (s) => `<article class="solution"><h3>${t(s.name)}</h3><p>${t(s.gives)}</p>${covers(s)}
+<dl><div><dt>Finds</dt><dd>${t(s.finds)}</dd></div><div><dt>Checks</dt><dd>${t(s.checks)}</dd></div><div><dt>Carried out by</dt><dd>${t(s.does)}</dd></div></dl></article>`;
 
 const pages = {
   "index.html": [`${brand.company}: find who can do it, prove it was done`, fill(`{{company}} finds the best offer or provider for what you ask, keeps agents inside limits you signed, and checks the result. When it also runs the agent, it carries out the job.`), `
@@ -134,31 +130,30 @@ ${trace}</div></section>
 </div></section>
 
 <section class="band"><div class="wrap split">
-<div><h2>First on the engine: ${product}</h2><p>Buy it, book it, plan it or pay it for me: one agent for shopping, tickets, stays, dining, cabs, whole trips, recharges and bills. It finds the best price and pays inside a budget you approve once. If you have good cards, you can earn by buying for others.</p>
+<div><h2>First on the engine: ${product}</h2><p>It began with "buy it for me". Now it books too: tickets, stays, dining, cabs and whole trips. Recharges and bills are in it as well. It finds the best price and pays inside a budget you approve once. If you have good cards, you can earn by buying for others.</p>
 <p class="actions"><a class="btn light" href="app.html">See ${product}</a></p></div>
 ${mandate}</div></section>
 
-<section class="wrap"><h2>${solutions.length} solutions on one engine</h2>
-<ul class="names">${solutions.map((s) => `<li><b>${t(s.name)}</b><span>${t(s.for)}</span></li>`).join("")}</ul>
+<section class="wrap"><h2>What people can ask for</h2>
+<ul class="names">${services.map((s) => `<li><b>${t(s.name)}${s.where === "app" ? ` <span class="tag ready">In ${product}</span>` : ""}</b><span>${t(s.gives)}</span></li>`).join("")}</ul>
 <p><a href="solutions.html">What each one finds, checks and carries out</a></p></section>`],
 
   "solutions.html": [`Solutions | ${brand.company}`, "What each solution finds, what it checks, and who carries out the job.", `
-<section class="wrap page"><h1>What you can build on it</h1>
-<p class="lead">Each solution uses the same engine. They differ in what is found, what is checked, and who does the job.</p>
-<div class="solutions">${solutions.map(solution).join("\n")}</div>
-<h2>How far each one is</h2><ul class="plain"><li><b>Tested as a whole:</b> it has run from end to end with the rest of the platform.</li><li><b>Built, whole test under way:</b> its parts are built and tested. The run with everything together is not finished.</li></ul>
-<p class="note">Banks, card networks, shops and registrars in these tests are simulators. Real ones need their approval and the licences that go with them.</p>
-<p class="actions"><a class="btn" href="companies.html">Run it at your company</a></p></section>`],
+<section class="wrap page"><h1>Ask for it. Get it done, and checked.</h1>
+<p class="lead">Every solution runs on the same engine. They differ in what is found, what is checked, and who does the job.</p>
+${GROUPS.map(([g, title, about]) => `<h2>${title}</h2><p>${about}</p><div class="solutions">${at(g).map(solution).join("\n")}</div>`).join("\n")}
+<p class="note">Shops, banks, card networks and providers in this preview are simulators. Real ones need their approval and the licences that go with them.</p>
+<p class="actions"><a class="btn" href="app.html">See ${product}</a><a class="btn ghost" href="companies.html">Run it at your company</a></p></section>`],
 
   "app.html": [`${brand.product} | ${brand.company}`, fill(`Approve a budget once. {{agent}} finds the card offer, buys inside your limits and tells you. No card for the offer? A buying partner has it.`), `
 <section class="hero"><div class="wrap split">
-<div><h1>Buy it, book it, plan it, pay it. For me.</h1>
+<div><h1>Buy it for me. Book it for me.</h1>
 <p class="lead">One agent for everything you pay for. ${agent} finds the best price and pays inside a budget you approve once. No card for that offer? A buying partner has one.</p>
 <p class="actions">${tryIt()}<a class="btn ghost" href="how-it-works.html">How it works</a></p></div>
 ${mandate}</div></section>
 
-<section class="wrap rule"><h2>${ready.length} jobs it does today</h2>
-<ul class="jobs">${ready.map((s) => `<li><h3>${t(s.name)}</h3><p>${t(s.gives)}</p><p class="ask"><span>You ask</span>${t(s.ask)}</p></li>`).join("")}</ul></section>
+<section class="wrap rule"><h2>What it does today</h2>
+<ul class="jobs">${at("app").map((s) => `<li><h3>${t(s.name)}</h3><p>${t(s.gives)}</p>${covers(s)}<p class="ask"><span>You ask</span>${t(s.ask)}</p></li>`).join("")}</ul></section>
 
 <section class="wrap rule"><h2>One approval, with edges you can see</h2>
 <div class="edges">
@@ -180,11 +175,6 @@ ${mandate}</div></section>
 <div><dt>Partner earns, at most</dt><dd id="r-yield">₹400</dd></div><div><dt>Our fee</dt><dd id="r-fee">₹100</dd></div>
 <div class="total"><dt>You pay, at most</dt><dd id="r-pay">₹9,500</dd></div><div class="save"><dt>You save, at least</dt><dd id="r-save">₹500</dd></div></dl></div>
 </div></section>
-
-<section class="wrap"><h2>Each job, step by step</h2>
-<p class="lead">${ready.length} are ready to try with sample orders. The other ${later.length} run on the same engine and are not in the app yet.</p>
-<div class="picker"><div class="chips" role="group" aria-label="Choose a job">${services.map((s, i) => `<button type="button" aria-pressed="${!i}" data-service="${i}">${t(s.name)}</button>`).join("")}</div>
-<div class="shown" aria-live="polite">${services.map(service).join("\n")}</div></div></section>
 
 <section class="wrap rule"><h2>Why an agent can't go past your limits</h2>
 <ul class="plain"><li><b>Your phone signs them.</b> If anyone changes even one rupee, the signature no longer matches and nothing is bought.</li><li><b>Your card's passkey approves them.</b> Only you can do that.</li><li><b>The card network checks twice.</b> It compares the purchase with what you approved, then checks the one-time credential again when the payment is made.</li><li><b>Agents have to be known.</b> Each is registered with its own key, much like KYC for people. One that isn't registered can't pay.</li><li><b>Your bank can still say no.</b> It is told that an agent is paying.</li></ul>
@@ -232,7 +222,7 @@ ${mandate}</div></section>
 }</code></pre></div>
 <p>The build stops if a colour is hard to read or a link is unsafe.</p>
 <h2>What you bring</h2><ul class="plain"><li>Your payment licences, or a partner that holds them. Escrow and card payments are regulated.</li><li>Agreements with card networks, banks and shops. The platform includes simulators so you can build before you have them.</li><li>Your own terms, privacy policy and grievance officer, reviewed by a lawyer.</li><li>A security review before real money moves.</li></ul>
-<h2>What you get</h2><ul class="plain"><li>A matching engine, budgets that agents cannot exceed, and evidence for every order.</li><li>Apps for Android, desktop and web.</li><li><a href="solutions.html">${solutions.length} solutions</a> on one engine, from shopping to bank operations.</li><li>Apache License 2.0: use it, change it, sell it.</li></ul>
+<h2>What you get</h2><ul class="plain"><li>A matching engine, budgets that agents cannot exceed, and evidence for every order.</li><li>Apps for Android, desktop and web.</li><li><a href="solutions.html">${services.length} solutions</a> on one engine, from buying to custody.</li><li>Apache License 2.0: use it, change it, sell it.</li></ul>
 ${links.source ? `<p class="actions">${ext(links.source, "Get the source", "btn")}</p>` : ""}</section>`],
 
   "faq.html": [`Questions | ${brand.company}`, "Budgets, cards, bills, returns and what is stored.", `

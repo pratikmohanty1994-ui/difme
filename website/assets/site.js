@@ -1,4 +1,4 @@
-// The savings example and the job picker. The money rule is the app's (edge/app/src/offermate/money.ts): our fee is
+// The savings example. The money rule is the app's (edge/app/src/offermate/money.ts): our fee is
 // 10% of the discount, at least ₹49; the shopper keeps at least half; the partner's yield is capped at what is left.
 "use strict";
 const $ = (id) => document.getElementById(id);
@@ -27,11 +27,3 @@ if ($("price")) {
   $("offer").addEventListener("input", show);
   show();
 }
-
-const jobs = [...document.querySelectorAll("[data-service]")];
-for (const b of jobs) b.addEventListener("click", () => {
-  for (const o of jobs) {
-    o.setAttribute("aria-pressed", String(o === b));
-    $("service-" + o.dataset.service).hidden = o !== b;
-  }
-});

@@ -19,8 +19,8 @@ Plain HTML, CSS and a little script: no framework, no packages, no cookies, noth
 | `preview` | The banner. Leave it on until you can take real orders; empty removes it |
 | `legal` | Your legal entity, address, email, grievance officer, terms and privacy links |
 
-3. Change the words in `content/` if yours differ: `solutions.json` (what each one finds, checks and carries out; set `tested`
-   once it has passed a whole run), `services.json` (the jobs the app does) and `faq.json`. `{{agent}}`, `{{product}}` and `{{company}}` are filled in.
+3. Change the words in `content/` if yours differ: `services.json` (each solution: what it finds, checks and who carries it
+   out, and `where` it is offered: `app`, `exchange` or `bank`) and `faq.json`. `{{agent}}`, `{{product}}` and `{{company}}` are filled in.
 4. Build with Node 22 and publish the folder on any web host:
 
 ```bash
