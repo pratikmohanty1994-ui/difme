@@ -24,7 +24,14 @@ jobs:
           rel=(); [ "$GITHUB_REF" = refs/heads/main ] && rel=(-t "${IMAGE}:${{ inputs.version }}")
           docker buildx imagetools create "${rel[@]}" -t "${IMAGE}:sha-${{ github.sha }}" \
             "${IMAGE}:sha-${{ github.sha }}-amd64" "${IMAGE}:sha-${{ github.sha }}-arm64"
-          digest=$(docker buildx imagetools inspect "${IMAGE}:sha-${{ github.sha }}" --format '{{json .Manifest}}' | jq -r .digest)
+          # The registry can answer "not found" for some seconds after it took the push (images run 51970915774).
+          digest=
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            digest=$(docker buildx imagetools inspect "${IMAGE}:sha-${{ github.sha }}" --format '{{json .Manifest}}' | jq -r .digest) || digest=
+            [[ $digest == sha256:* ]] && break
+            sleep 6
+          done
+          [[ $digest == sha256:* ]] || { echo "::error::${IMAGE}:sha-${{ github.sha }} is not readable a minute after its push"; exit 1; }
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
           docker buildx imagetools inspect "${IMAGE}:sha-${{ github.sha }}" | grep -E "Platform" || true
       - name: Syft SBOM
