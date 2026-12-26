@@ -37,12 +37,12 @@ if (contrast(C.primary, C.paper) < 4.5) fail("primary on paper is hard to read (
 const fill = (s) => s.replace(/\{\{(\w+)\}\}/g, (_, k) => (typeof brand[k] === "string" ? brand[k] : fail(`{{${k}}} is not in the brand`)));
 const t = (s) => esc(fill(s));
 const read = (f) => JSON.parse(readFileSync(join(here, "content", f), "utf8"));
-const faq = read("faq.json"), services = read("services.json");
+const faq = read("faq.json"), services = read("services.json"), solutions = read("solutions.json");
 const { company, product, agent } = Object.fromEntries(["company", "product", "agent"].map((k) => [k, esc(brand[k])]));
 
-const NAV = [["how-it-works.html", "How it works"], ["partners.html", "Buying partners"], ["companies.html", "For companies"], ["faq.html", "FAQ"]];
+const NAV = [["solutions.html", "Solutions"], ["app.html", esc(brand.product)], ["how-it-works.html", "How it works"], ["partners.html", "Buying partners"], ["companies.html", "For companies"], ["faq.html", "FAQ"]];
 const ext = (u, text, cls = "") => `<a${cls && ` class="${cls}"`} href="${esc(u)}" rel="noopener">${text}</a>`;
-const tryIt = (cls = "btn") => (links.app ? ext(links.app, `Try ${product}`, cls) : `<a class="${cls}" href="index.html#savings">See what you'd save</a>`);
+const tryIt = (cls = "btn") => (links.app ? ext(links.app, `Try ${product}`, cls) : `<a class="${cls}" href="app.html#savings">See what you'd save</a>`);
 const check = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4.5 10.5l3.6 3.6 7.4-8"/></svg>';
 
 function page(file, title, description, body) {
@@ -102,13 +102,63 @@ const mandate = `<figure class="mandate" aria-label="An example budget">
 <dl>${LIMITS.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl>
 <p class="signed">${check}Approved once, on your phone and with your card</p></figure>`;
 
+// one request, as the engine sees it: found, checked, and who did it
+const TRACE = [["Asked", "Headphones, at least 5% off, delivered home"], ["Found", "A buying partner whose card takes 10% off"], ["Checked", "Inside the budget you signed. Partner known, deposit held."], ["Carried out by", "The partner's agent"], ["Checked again", "Delivered. The partner is paid after the return window."]];
+const trace = `<figure class="mandate trace" aria-label="An example request">
+<figcaption>One request, start to finish</figcaption>
+<ol>${TRACE.map(([k, v]) => `<li><b>${k}</b><span>${v}</span></li>`).join("")}</ol></figure>`;
+
+const ready = services.filter((s) => s.ready), later = services.filter((s) => !s.ready);
+
+const solution = (s) => `<article class="solution"><header><h2>${t(s.name)}</h2><span class="tag${s.tested ? " ready" : ""}">${s.tested ? "Tested as a whole" : "Built, whole test under way"}</span></header>
+<p class="who">${t(s.for)}</p>
+<dl><div><dt>Finds</dt><dd>${s.finds ? t(s.finds) : "Nothing. This one only checks."}</dd></div><div><dt>Checks</dt><dd>${t(s.checks)}</dd></div><div><dt>Carried out by</dt><dd>${t(s.does)}</dd></div></dl></article>`;
+
 const pages = {
-  "index.html": [`${brand.company}: approve it once, your agent does the rest`, fill(`Approve a budget once. {{agent}} finds the card offer, buys inside your limits and tells you. No card for the offer? A buying partner has it.`), `
+  "index.html": [`${brand.company}: find who can do it, prove it was done`, fill(`{{company}} finds the best offer or provider for what you ask, keeps agents inside limits you signed, and checks the result. When it also runs the agent, it carries out the job.`), `
 <section class="hero"><div class="wrap split">
-<div><h1>Save on what you buy. Earn on what others buy.</h1>
-<p class="lead">One agent for everything you pay for: shopping, groceries, tickets, trips, cabs, recharges and bills. ${agent} finds the best price and pays inside a budget you approve once. No card for that offer? A buying partner has one.</p>
+<div><h1>Find who can do it. Prove it was done.</h1>
+<p class="lead">${company} is a discovery and verification engine for work done by AI agents. It finds the best offer or provider for what you ask, keeps the agent inside limits you signed, and checks the result.</p>
+<p class="actions"><a class="btn" href="solutions.html">See the solutions</a><a class="btn ghost" href="app.html">Meet ${product}</a></p></div>
+${trace}</div></section>
+
+<section class="wrap rule"><h2>What the engine does</h2>
+<div class="parts"><div><h3>Discover</h3><p>Compares prices, coupons and card offers. When someone else can do it better, their agents compete with sealed bids, quotes or standing offers.</p></div>
+<div><h3>Verify</h3><p>Checks who the agent is, what you allowed it to do, and whether the job was really done. The checking is separate from the agent that does the work.</p></div>
+<div class="some"><h3>Carry out, when we run the agent</h3><p>Sometimes the agent is ours. Then the engine also buys, books or pays, under the same checks as everyone else's.</p></div></div></section>
+
+<section class="wrap rule"><h2>Who does the work</h2>
+<div class="edges">
+<div class="out"><h3>Another agent does it</h3><p>We find it and check it.</p><ul><li>A buying partner's agent with the right card</li><li>A provider who won the task</li><li>A seller's own agent</li></ul><p class="then">It is paid once the result is checked.</p></div>
+<div class="in"><h3>Our agent does it</h3><p>We find, check and carry out.</p><ul><li>${agent} buys with your own card</li><li>It pays a bill inside your limit</li><li>It prepares an account or investment for you to sign</li></ul><p class="then">It has no way around your limits.</p></div>
+</div></section>
+
+<section class="band"><div class="wrap split">
+<div><h2>First on the engine: ${product}</h2><p>Buy it, book it, plan it or pay it for me: one agent for shopping, tickets, stays, dining, cabs, whole trips, recharges and bills. It finds the best price and pays inside a budget you approve once. If you have good cards, you can earn by buying for others.</p>
+<p class="actions"><a class="btn light" href="app.html">See ${product}</a></p></div>
+${mandate}</div></section>
+
+<section class="wrap"><h2>${solutions.length} solutions on one engine</h2>
+<ul class="names">${solutions.map((s) => `<li><b>${t(s.name)}</b><span>${t(s.for)}</span></li>`).join("")}</ul>
+<p><a href="solutions.html">What each one finds, checks and carries out</a></p></section>`],
+
+  "solutions.html": [`Solutions | ${brand.company}`, "What each solution finds, what it checks, and who carries out the job.", `
+<section class="wrap page"><h1>What you can build on it</h1>
+<p class="lead">Each solution uses the same engine. They differ in what is found, what is checked, and who does the job.</p>
+<div class="solutions">${solutions.map(solution).join("\n")}</div>
+<h2>How far each one is</h2><ul class="plain"><li><b>Tested as a whole:</b> it has run from end to end with the rest of the platform.</li><li><b>Built, whole test under way:</b> its parts are built and tested. The run with everything together is not finished.</li></ul>
+<p class="note">Banks, card networks, shops and registrars in these tests are simulators. Real ones need their approval and the licences that go with them.</p>
+<p class="actions"><a class="btn" href="companies.html">Run it at your company</a></p></section>`],
+
+  "app.html": [`${brand.product} | ${brand.company}`, fill(`Approve a budget once. {{agent}} finds the card offer, buys inside your limits and tells you. No card for the offer? A buying partner has it.`), `
+<section class="hero"><div class="wrap split">
+<div><h1>Buy it, book it, plan it, pay it. For me.</h1>
+<p class="lead">One agent for everything you pay for. ${agent} finds the best price and pays inside a budget you approve once. No card for that offer? A buying partner has one.</p>
 <p class="actions">${tryIt()}<a class="btn ghost" href="how-it-works.html">How it works</a></p></div>
 ${mandate}</div></section>
+
+<section class="wrap rule"><h2>${ready.length} jobs it does today</h2>
+<ul class="jobs">${ready.map((s) => `<li><h3>${t(s.name)}</h3><p>${t(s.gives)}</p><p class="ask"><span>You ask</span>${t(s.ask)}</p></li>`).join("")}</ul></section>
 
 <section class="wrap rule"><h2>One approval, with edges you can see</h2>
 <div class="edges">
@@ -116,7 +166,7 @@ ${mandate}</div></section>
 <div class="out"><h3>Outside it</h3><p>${agent} stops and asks.</p><ul><li>A phone at ₹32,000</li><li>A saving of only ₹40</li><li>A different address or card</li></ul><p class="then">Nothing happens until you say yes.</p></div>
 </div></section>
 
-<section class="wrap rule"><h2>Four ways to buy, side by side</h2>
+<section class="wrap rule"><h2>Four ways to pay less, side by side</h2>
 <p class="lead">${agent} checks the coupons and card offers it can read, then shows what each way costs. Pick one, or leave it to take the best one inside your budget.</p>
 <ul class="plain"><li><b>Use my card.</b> Your own card has the offer, so it pays.</li><li><b>Buying partner's card.</b> Someone who holds the right card buys it for you.</li><li><b>I have this card.</b> Add the card that has the offer and save more.</li><li><b>Watch the price.</b> Name your price. ${agent} buys when it gets there.</li></ul><p>A recharge or bill has one price, so it has the first three.</p></section>
 
@@ -131,8 +181,8 @@ ${mandate}</div></section>
 <div class="total"><dt>You pay, at most</dt><dd id="r-pay">₹9,500</dd></div><div class="save"><dt>You save, at least</dt><dd id="r-save">₹500</dd></div></dl></div>
 </div></section>
 
-<section class="wrap"><h2>What should an agent do for you?</h2>
-<p class="lead">Shopping comes first. The same engine already describes ten more jobs.</p>
+<section class="wrap"><h2>Each job, step by step</h2>
+<p class="lead">${ready.length} are ready to try with sample orders. The other ${later.length} run on the same engine and are not in the app yet.</p>
 <div class="picker"><div class="chips" role="group" aria-label="Choose a job">${services.map((s, i) => `<button type="button" aria-pressed="${!i}" data-service="${i}">${t(s.name)}</button>`).join("")}</div>
 <div class="shown" aria-live="polite">${services.map(service).join("\n")}</div></div></section>
 
@@ -143,7 +193,7 @@ ${mandate}</div></section>
 <section class="wrap sides"><div class="side"><h2>I want to pay less</h2><p>Ask for a product, a ticket, a table or a bill to be paid. ${agent} compares your own cards with what buying partners offer and takes the cheaper way inside your budget.</p><a href="how-it-works.html">Follow one order</a></div>
 <div class="side alt"><h2>I have cards with good offers</h2><p>Set your limits once and pick what to earn from: shopping, travel, dining, bills and more. Your own agent bids and buys for shoppers, and you earn on every completed order.</p><a href="partners.html">What to know first</a></div></section>
 
-<section class="wrap narrow"><h2>Common questions</h2>${questions(faq.slice(0, 5))}<p><a href="faq.html">All questions</a></p></section>`],
+<section class="wrap narrow"><h2>Common questions</h2>${questions([faq[1], ...faq.slice(3, 7)])}<p><a href="faq.html">All questions</a></p></section>`],
 
   "how-it-works.html": [`How it works | ${brand.company}`, "One order from the budget you approve to the money being released.", `
 <section class="wrap page"><h1>One order, start to finish</h1>
@@ -168,7 +218,7 @@ ${mandate}</div></section>
 
   "companies.html": [`For companies | ${brand.company}`, "Run the platform under your own name: open source, one brand file, your own licences and payment partners.", `
 <section class="wrap page"><h1>Run it under your own name</h1>
-<p class="lead">The exchange, the budget checks, the agents, the apps and this website are open source. Put your name on them.</p>
+<p class="lead">The discovery and verification engine, the agents, the apps and this website are open source. Put your name on them.</p>
 <h2>This website takes one file</h2>
 <div class="split top-align"><ol class="plain numbered"><li>Put your logo in <code>website/assets</code>.</li><li>Change <code>website/brand.json</code>: name, colours, links, legal details.</li><li>Run <code>node website/build.mjs</code> and publish <code>website/dist</code> on any web host.</li></ol>
 <pre><code>{
@@ -182,7 +232,7 @@ ${mandate}</div></section>
 }</code></pre></div>
 <p>The build stops if a colour is hard to read or a link is unsafe.</p>
 <h2>What you bring</h2><ul class="plain"><li>Your payment licences, or a partner that holds them. Escrow and card payments are regulated.</li><li>Agreements with card networks, banks and shops. The platform includes simulators so you can build before you have them.</li><li>Your own terms, privacy policy and grievance officer, reviewed by a lawyer.</li><li>A security review before real money moves.</li></ul>
-<h2>What you get</h2><ul class="plain"><li>A matching engine, budgets that agents cannot exceed, and evidence for every order.</li><li>Apps for Android, desktop and web.</li><li>Twelve service descriptions, from shopping to storage.</li><li>Apache License 2.0: use it, change it, sell it.</li></ul>
+<h2>What you get</h2><ul class="plain"><li>A matching engine, budgets that agents cannot exceed, and evidence for every order.</li><li>Apps for Android, desktop and web.</li><li><a href="solutions.html">${solutions.length} solutions</a> on one engine, from shopping to bank operations.</li><li>Apache License 2.0: use it, change it, sell it.</li></ul>
 ${links.source ? `<p class="actions">${ext(links.source, "Get the source", "btn")}</p>` : ""}</section>`],
 
   "faq.html": [`Questions | ${brand.company}`, "Budgets, cards, bills, returns and what is stored.", `

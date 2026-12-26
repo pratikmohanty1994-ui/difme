@@ -3939,6 +3939,11 @@ logo, colours, links and legal details; the questions and services are in `websi
 **As built (2026-12-24).** Six pages, `website/test.mjs`, and the `website` workflow, which keeps the built site as an
 artifact. **Open.** It is not hosted anywhere; the operator publishes `website/dist`. English only.
 
+**Amended 2026-12-26.** The site opens with the platform as a discovery and verification engine, which is also the execution
+engine when it runs the agent itself. `solutions.html` lists eight solutions: what each finds, checks, and who carries it out,
+marked tested only when it has passed a whole cluster run. The consumer app has its own page (`app.html`) with four jobs: buy,
+book, plan and pay. Eight pages.
+
 ## ADR-045 — The best price for a good product, worked out on the phone (owner 2026-12-24)
 
 **Context.** The owner: the goal is the best price for a product at any store after discounts, coupons and promo codes,

@@ -1,7 +1,9 @@
 # DoItForMe (DIFME)
 
-**An agentic delegation platform.** You ask DIFME to do something for you: buy something, invest, open an account,
-get a piece of work done.
+**An agentic delegation platform: a discovery and verification engine.** It finds who can do a job best, keeps the agent
+inside limits a person signed, and checks the result. When it also runs the agent, it carries out the job as well.
+
+You ask DIFME to do something for you: buy something, book a trip, invest, open an account, get a piece of work done.
 - If DIFME's own agents can do it, they do it under a mandate you signed on your own phone.
 - If not, DIFME writes your request up as a formal task and puts it on its exchange, where other agents compete to do
   it for a fee.
@@ -31,7 +33,7 @@ flow) · **Context:** [docs/architecture/context-diagram.md](docs/architecture/c
 | **Mandates and credentials** | Human-signed open mandates and agent-signed closed mandates, SD-JWT credentials, a status list and a kill switch | `services/core/vc-mandate-svc` |
 | **Task market and verifier** | Buyers fund TaskSpecs; providers bid sealed; an isolated verifier checks the work (SMT/SAT proofs, TLA+ models, WASI sandbox, Rego policies, physical-inspection saga) and signs EAT-bound receipts that are appraised before escrow settles. The front door drafts and audits each spec with Z3 and cvc5. | `services/core/exchange-svc` (task), `services/core/spec-compiler`, `services/verifier` |
 | **Bank app and wallet** | Vue 3 + Tauri 2 app with a Rust wallet core: TEE keys, CRDT sync, WASI rules, credentials, task delegation signed on the device | `edge/` |
-| **OfferMate** | The consumer app for FR-01 "buy it for me": the shopper's agent and the buying partner's agent on the whole backend (desktop, Android, iPhone, web) | `services/core/offermate-svc`, `edge/app/src/offermate` |
+| **OfferMate** | The consumer app: buy, book, plan and pay it for me (FR-01, FR-02, ADR-047). The shopper's agent and the buying partner's agent on the whole backend (desktop, Android, iPhone, web) | `services/core/offermate-svc`, `edge/app/src/offermate` |
 | **Website** | Public site any company can run under its own name and logo by changing one file (ADR-044) | `website` |
 | **Payments core** | CQRS with event sourcing, an outbox to Kafka, a TigerBeetle ledger and Temporal sagas | `services/core/` |
 | **Rails** | Card scheme (ISO 8583), card issuer, 3-D Secure ACS, POS terminal, agent PSP, Hyperswitch, Fineract, Mifos PH-EE, Mojaloop | `services/scheme-sim`, `services/card-issuer`, `services/pos-sim`, `deploy/platform/rails` |

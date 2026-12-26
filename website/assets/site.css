@@ -90,6 +90,44 @@ svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; s
 .side.alt a { color: var(--ink); }
 .side a { font-weight: 600; }
 
+/* the engine's parts and its solutions; dashed is what happens only sometimes */
+.trace ol { list-style: none; margin: 0; padding: 0; }
+.trace li { position: relative; padding: 0 0 18px 28px; }
+.trace li::before { content: ""; position: absolute; left: 0; top: 7px; width: 12px; height: 12px; border-radius: 50%; background: var(--primary); }
+.trace li:not(:last-child)::after { content: ""; position: absolute; left: 5px; top: 19px; bottom: -7px; width: 2px; background: var(--line); }
+.trace li:last-child { padding-bottom: 0; }
+.trace b, .trace span { display: block; }
+.trace b { font-weight: 500; font-size: .92rem; color: var(--soft); }
+.trace span { font-weight: 600; }
+.parts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; margin-top: 28px; }
+.parts > div { background: #fff; border: 2px solid transparent; border-radius: 20px; padding: 26px; }
+.parts > .some { background: none; border: 2px dashed color-mix(in srgb, var(--ink) 45%, transparent); }
+.parts h3 { font-size: 1.45rem; }
+.parts p { margin: 0; }
+.band .mandate { color: var(--ink); }
+.band .mandate .signed { color: var(--primary); }
+.btn.light { background: var(--paper); color: var(--ink); }
+.btn.light:hover { background: #fff; color: var(--ink); }
+.jobs { list-style: none; margin: 28px 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+.jobs li { background: #fff; border-radius: 20px; padding: 26px; }
+.jobs h3 { font-size: 1.45rem; }
+.jobs p { margin: 0 0 .8em; }
+.jobs .ask { margin: 0; }
+.names { list-style: none; margin: 28px 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; column-gap: 48px; }
+.names li { border-top: 1px solid var(--line); padding: 16px 0; }
+.names b, .names span { display: block; }
+.names b { font-weight: 650; }
+.names span { color: var(--soft); }
+.solutions { display: grid; gap: 20px; margin-top: 36px; }
+.solution { background: #fff; border-radius: 20px; padding: clamp(22px, 3vw, 32px); }
+.solution header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px 16px; align-items: start; }
+.page .solution h2 { margin: 0; font-size: 1.45rem; }
+.solution .who { color: var(--soft); margin: .4em 0 1.2em; }
+.solution dl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; }
+.solution dl > div { display: block; padding: 0; border: 0; }
+.solution dt { font-size: .92rem; }
+.solution dd { text-align: left; font-weight: 500; }
+
 details { border-top: 1px solid var(--line); }
 details:last-of-type { border-bottom: 1px solid var(--line); margin-bottom: 1.5em; }
 summary { cursor: pointer; font-weight: 600; font-size: 1.1rem; padding: 18px 0; }
@@ -114,7 +152,7 @@ footer { border-top: 1px solid var(--line); padding-block: 44px 28px; }
 .fine { margin-top: 28px; font-size: .92rem; color: var(--soft); }
 
 @media (max-width: 860px) {
-  .split, .edges, .picker, .sides { grid-template-columns: 1fr; }
+  .split, .edges, .picker, .sides, .parts, .names, .jobs, .solution dl { grid-template-columns: 1fr; }
   .top nav.wide { display: none; }
   .bar { gap: 14px; }
   .menu { display: block; border: 0; }
