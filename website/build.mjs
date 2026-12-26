@@ -104,8 +104,8 @@ const trace = `<figure class="mandate trace" aria-label="An example request">
 <ol>${TRACE.map(([k, v]) => `<li><b>${k}</b><span>${v}</span></li>`).join("")}</ol></figure>`;
 
 const at = (where) => services.filter((s) => s.where === where);
-const GROUPS = [["app", `Solved by ${product} today`, `Open the app and ask. The app and its agent, ${agent}, do the rest.`], ["exchange", `On the ${company} exchange`, `Providers send quotes, and the result is checked before they are paid. ${product} doesn't offer these yet.`], ["bank", "In the bank app", "For banks and their customers, inside limits the customer signed."]];
-for (const s of services) if (!GROUPS.some(([g]) => g === s.where)) fail(`services.json: ${s.name}: where is app, exchange or bank`);
+const GROUPS = [["app", `Solved by ${product} today`, `Open the app and ask. The app and its agent, ${agent}, do the rest.`], ["exchange", `On the ${company} exchange`, `Providers send quotes, and the result is checked before they are paid. ${product} doesn't offer these yet.`]];
+for (const s of services) if (!GROUPS.some(([g]) => g === s.where)) fail(`services.json: ${s.name}: where is app or exchange`);
 const covers = (s) => (s.covers ? `<ul class="covers" aria-label="What it covers">${s.covers.map((c) => `<li>${t(c)}</li>`).join("")}</ul>` : "");
 const solution = (s) => `<article class="solution"><h3>${t(s.name)}</h3><p>${t(s.gives)}</p>${covers(s)}
 <dl><div><dt>Finds</dt><dd>${t(s.finds)}</dd></div><div><dt>Checks</dt><dd>${t(s.checks)}</dd></div><div><dt>Carried out by</dt><dd>${t(s.does)}</dd></div></dl></article>`;

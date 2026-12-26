@@ -3941,8 +3941,8 @@ artifact. **Open.** It is not hosted anywhere; the operator publishes `website/d
 
 **Amended 2026-12-26.** The site opens with the platform as a discovery and verification engine, which is also the execution
 engine when it runs the agent itself. `solutions.html` lists the platform's own packs (`verticals/`) by where they are
-offered: OfferMate has buy (with recharges and bills) and book (with trip plans); the other seven run on the exchange; invest
-and account opening are in the bank app. Before, grow, hold, check and others were described as something the packs don't do.
+offered: OfferMate has buy (with recharges and bills) and book (with trip plans); the other seven run on the exchange. Investing
+and account opening are part of grow, in the bank app (owner 2026-12-26). Before, grow, hold, check and others were described as something the packs don't do.
 The consumer app has its own page (`app.html`). Eight pages.
 
 ## ADR-045 — The best price for a good product, worked out on the phone (owner 2026-12-24)

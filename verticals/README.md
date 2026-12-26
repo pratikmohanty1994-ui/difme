@@ -42,6 +42,10 @@ fulfilment proof differ. The **kernel** (`services/core/exchange-kernel`) implem
 | [fr08-hold](fr08-hold/vertical.yaml) | **live** (RFQ) | finance | .10 / .85 / .05 | .05 | 2.5 | dual-sign / time-lock / condition proof |
 | [fr09-check](fr09-check/vertical.yaml) | **live** (RFQ) | identity | .20 / .70 / .10 | .10 | 1.0 | verifiable presentation |
 
+`mf-invest` and `account-open` are not further products: they are the bank app's side of FR-05 Grow It For Me (owner
+2026-12-26). They are mandate packs (`kind: mandate`, ADR-035): the customer signs limits and DIFME's agent acts inside
+them, with no auction.
+
 ## Market templates (ADR-037 §3, ADR-038)
 
 A pack may list `templates:` in its `vertical.yaml`: TaskSpec templates the spec compiler
