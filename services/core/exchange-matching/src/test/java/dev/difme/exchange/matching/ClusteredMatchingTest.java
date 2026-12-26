@@ -665,6 +665,24 @@ class ClusteredMatchingTest {
         return end;
     }
 
+    /** Cluster run 31: a projector whose archive client was closed asked it again every second, for ever. */
+    @Test
+    void aProjectorWithoutItsArchiveStops() {
+        start();
+        int[] stops = {0};
+        try (AeronArchive archive = AeronArchive.connect(new AeronArchive.Context().aeronDirectoryName(clientDriver.aeronDirectoryName())
+                .controlRequestChannel("aeron:udp?endpoint=localhost:" + (port + 4))
+                .controlResponseChannel("aeron:udp?endpoint=localhost:0"))) {
+            var onError = ProjectorMain.stopWithoutArchive(archive, () -> stops[0]++);
+            onError.onError(new IllegalStateException("anything else"));
+            assertEquals(0, stops[0], "the archive still answers");
+            archive.close();
+            onError.onError(org.junit.jupiter.api.Assertions.assertThrows(io.aeron.archive.client.ArchiveException.class,
+                    () -> LogProjector.logRecording(archive)));
+            assertEquals(1, stops[0]);
+        }
+    }
+
     /** Waits until a recording newer than {@code after} holds the log up to {@code position} (and has stopped). */
     private static long awaitRecorded(AeronArchive archive, long after, long position, boolean stopped) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);

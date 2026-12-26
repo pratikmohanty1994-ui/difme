@@ -279,6 +279,13 @@
 - **Checked:** old and fixed native binaries on the same six events, through PostgreSQL, Debezium in Kafka Connect and Kafka: 0 stored and 6 set aside before; stored and none set aside after.
 - **Rule:** a native service that calls `readValue` or `writeValueAsString` on a type no REST endpoint uses must register that type.
 
+### The engine's projector kept asking a closed client (cluster run 31, 2026-12-26)
+
+- **Seen:** all six profiles converged and every check passed, `rails` with run 29's deposit freeze and term deposit product included. In the logs, two of three `projector` containers repeated `ArchiveException: client is closed` every second.
+- **Cause:** the archive's client closes for good when it loses its session. `LogProjector` caught the error and tried again with the same client. The third member's projector still wrote the rows, so nothing was missing.
+- **Fix:** `ProjectorMain` ends when its archive client is closed, and the container starts again (`aProjectorWithoutItsArchiveStops`).
+- **Not exercised:** a fraud answer that comes too late (response code 96); every answer came in time.
+
 ### The core bank never started again after one interrupted start (cluster run 30, 2026-12-26)
 
 - **Seen:** six profiles converged with their live buys; `rails` failed. `fineract` restarted seven times with `relation "public.stretchy_parameter" does not exist`.
@@ -286,7 +293,6 @@
 - **Cause:** Fineract runs its first two migration files only when the database has no change log. After an interrupted first start the log exists, so it skipped the rest of those files and failed on the next one, on every start.
 - **Fix:** `vendor/patches/fineract/0003-resume-interrupted-first-migration.patch`: with nothing recorded after those two files, the first migration is resumed. A migration lock older than 15 minutes, left by a dead instance, is released.
 - **Checked:** Fineract's real tenant change sets on PostgreSQL 16, connection cut at change set 205: resumed to 1,019, then on to 2,068. A fresh lock is left alone.
-- **Not confirmed there:** the three fixes of run 29, which only `rails` exercises.
 
 ### All seven profiles on one runner; three faults behind them (cluster run 29, 2026-12-26)
 

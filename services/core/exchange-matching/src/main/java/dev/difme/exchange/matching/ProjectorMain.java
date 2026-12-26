@@ -56,7 +56,7 @@ public final class ProjectorMain {
             egress.attach(cluster);
             closes.start();
             var idle = new BackoffIdleStrategy(100, 10, 1_000, 10_000_000);
-            AgentRunner logRunner = new AgentRunner(idle, e -> System.out.println("projector: " + e), null, log);
+            AgentRunner logRunner = new AgentRunner(idle, stopWithoutArchive(archive, barrier::signal), null, log);
             AgentRunner closeRunner = new AgentRunner(new BackoffIdleStrategy(100, 10, 1_000, 10_000_000),
                     e -> System.out.println("close projector: " + e), null, closes);
             AgentRunner.startOnThread(logRunner);
@@ -67,6 +67,17 @@ public final class ProjectorMain {
             logRunner.close();
             cluster.close();
         }
+    }
+
+    /**
+     * The archive's client closes for good when it loses its session (a stall longer than the session's timeout, an
+     * archive that restarted): every later request fails, so the process ends and starts again with a new one.
+     */
+    static org.agrona.ErrorHandler stopWithoutArchive(AeronArchive archive, Runnable stop) {
+        return e -> {
+            System.out.println("projector: " + e);
+            if (archive.state() == AeronArchive.State.CLOSED) stop.run();
+        };
     }
 
     /**
