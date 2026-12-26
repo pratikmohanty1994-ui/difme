@@ -54,7 +54,7 @@ const PAID: typeof BOOKED = {
   BUYING: ["Paying", "Being paid"],
   PLACED: ["Paid", "Paid at the site"],
   DELIVERED: ["Confirmed", "The biller has it"],
-  SETTLED: ["Completed", "7 days over, partner paid"],
+  SETTLED: ["Completed", "Partner paid, a day after the biller confirmed"],
   FAILED: ["Not paid", "Not paid, nothing charged"],
 };
 type Named = Pick<Order, "route"> & { product?: Pick<Order["product"], "booking" | "bill"> };

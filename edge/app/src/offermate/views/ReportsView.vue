@@ -118,7 +118,7 @@ async function statement() {
           <div class="om-stat"><span class="v">{{ rupees(ready) }}</span><span class="k">ready to use</span></div>
           <div class="om-stat"><span class="v">{{ rupees(deposit) }}</span><span class="k">deposit held</span></div>
         </div>
-        <p class="om-hint mt-12 mb-0">What you spend on an order comes back with your earning after delivery and the 7-day window.</p>
+        <p class="om-hint mt-12 mb-0">What you spend on an order comes back with your earning after delivery and the 7-day window; for a recharge or a bill, a day after the biller confirms it.</p>
       </div>
       <section v-if="mandates.length" class="om-section" aria-label="Each card budget">
         <div class="om-section-head"><h2 class="om-h3">Each card budget</h2><button type="button" class="om-link" @click="app.openMandates()">Manage</button></div>

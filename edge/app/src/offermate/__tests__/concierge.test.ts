@@ -5,7 +5,7 @@ import { booked, noPartner, readWish, startsAt, whenProblem } from "../bookings"
 import { planTrip } from "../concierge";
 import { istDay } from "../dates";
 import { BOOKABLE, HEALTH_GOODS, PAYABLES, QUICK_GOODS } from "../demoBookings";
-import { AUCTION_MS, sampleApi } from "../fake";
+import { AUCTION_MS, sampleApi, STEP_MS } from "../fake";
 import type { Catalog, Order, Payable } from "../model";
 import { byDay, earnStatement, ownReport, ownStatement } from "../reports";
 import { simulatedDevice } from "../device";
@@ -88,6 +88,18 @@ describe("recharges and bills", () => {
     await api.choose(run.id, run.routes.find((r) => r.kind === "exchange")!.id);
     t += AUCTION_MS;
     expect((await api.run(run.id)).state).toBe("APPROVE");
+    // One day after the biller confirms it, the partner is repaid (ADR-052): not the 10 days of something returnable.
+    const home = await api.addAddress({ label: "Home", name: "Asha", phone: "9876543210", line: "1, Lake Road", city: "Kolkata", pincode: "700016" });
+    await api.enrolCard();
+    const paid = await api.draftApproval(run.id, home.id, (await api.cards())[0].ref);
+    let o = await api.approve(run.id, await dev.confirm("approve", paid.mandateId, paid.digest));
+    for (let i = 0; i < 9 && o.state !== "PLACED"; i++) { t += STEP_MS; o = await api.order(o.id); }
+    o = await api.simulateDelivery(o.id);
+    expect(o.yieldReleaseAtMs).toBe(t + DAY);
+    t += DAY - 1;
+    expect((await api.order(o.id)).state).toBe("DELIVERED");
+    t += 1;
+    expect((await api.order(o.id)).state).toBe("SETTLED");
   });
 });
 

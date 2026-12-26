@@ -2055,7 +2055,7 @@ public class Exchange {
 
     /**
      * Checks the fulfilment proof of an executed auction. On success the fee F goes to the exchange, the yield Y is
-     * scheduled after the pack's return window, and a fulfillment artifact joins the evidence chain. Null when the
+     * scheduled after the return window (the pack's, or that of the order's area), and a fulfillment artifact joins the evidence chain. Null when the
      * auction has no successful execution; a failed check returns the problems and changes nothing.
      */
     public Fulfilment fulfil(long auctionId, ProofOfDelivery.Proof proof) {
@@ -2070,8 +2070,9 @@ public class Exchange {
             List<String> problems = ProofOfDelivery.check(proof, auctionId, e.merchantId(), s.a(), partyKeys);
             if (!problems.isEmpty()) return new Fulfilment(auctionId, false, problems, rails.escrow.get(holdId), 0, 0);
             EscrowPort.Hold hold = rails.escrow.get(holdId);   // fee F is paid with principal A, after capture
-            long window = returnWindowOverrideMs >= 0 ? returnWindowOverrideMs : settings(r.pack()).returnWindowDays() * 86_400_000L;
-            long tat = disputeTatOverrideMs >= 0 ? disputeTatOverrideMs : packs.get(r.pack()).disputeTatDays() * 86_400_000L;
+            VerticalPack.Waits waits = waits(auctionId, r.pack());
+            long window = returnWindowOverrideMs >= 0 ? returnWindowOverrideMs : waits.returnWindowDays() * 86_400_000L;
+            long tat = disputeTatOverrideMs >= 0 ? disputeTatOverrideMs : waits.disputeTatDays() * 86_400_000L;
             long payoutAt = proof.delivery().deliveredAtMs() + tat;
             long yieldAt = Math.max(proof.delivery().deliveredAtMs() + window, payoutAt);
             EvidenceChain chain = chains.get(auctionId);
@@ -2097,6 +2098,17 @@ public class Exchange {
             metrics.counter("difme_exchange_fulfilments_total", "pack", r.pack()).increment();
             return ok;
         }
+    }
+
+    /**
+     * How long an order's money waits after its proof: as its area says (pay it for me, ADR-052), else as the pack says.
+     * The area is the one in the recorded intent, so it can't change after the auction opened and outlives a restart.
+     */
+    VerticalPack.Waits waits(long auctionId, String pack) {
+        EvidenceChain chain = chains.get(auctionId);
+        Object area = chain == null || chain.artifacts().isEmpty() ? null : chain.artifacts().getFirst().payload().get("area");
+        VerticalPack.Waits own = packs.get(pack).waits(area);
+        return own != null ? own : new VerticalPack.Waits(settings(pack).returnWindowDays(), packs.get(pack).disputeTatDays());
     }
 
     /**

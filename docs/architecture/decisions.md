@@ -4288,6 +4288,12 @@ Recharges and household bills were counted under "buy it for me". They differ wh
 gas and water bills; monthly bills from the bank account (ADR-040, ADR-043). Card bills, loans and rent stay out (ADR-047).
 The run's own steps, the app and the website name it so. This replaces ADR-044's amendment where that put them under buy.
 
-**Open.** It has no pack of its own. A one-off payment by a buying partner runs under `fr01-buy`, so the partner's earning waits
-10 days for a return that a bill can't have, and the repayment 7 days for a dispute about delivery. Its own pack would set
-both from the biller's confirmation; the times are the owner's to decide.
+**Its own waits (owner 2026-12-26).** A buying partner is repaid, and their earning released, one day after the biller
+confirms the payment. `verticals/fr01-buy/vertical.yaml` states it under `settlement.areas` for `recharge` and `bill`. The
+exchange takes the area from the intent recorded when the auction opened, so nobody can change it later and it survives a
+restart. The day starts at a signed proof, as a delivery does. Everything bought keeps 7 days for a dispute and 10 for a
+return, and the operator's return-window setting applies to those only. The partner notice says so (a new version, so it is
+accepted again).
+
+**Not a separate pack.** A partner approves one card budget for every area they choose. A second pack would ask for a
+second budget and deposit, for the sake of two numbers.

@@ -198,7 +198,7 @@ ${mandate}</div></section>
 <li><h2>The cheaper way wins</h2><p>If your own card has the offer, ${agent} pays with that. If not, partners who hold the right card bid for half a second. Price, record and speed decide.</p></li>
 <li><h2>The budget is checked</h2><p>A separate service compares this purchase with what you signed: amount, total, store, product, how often, dates, address. Outside it, the purchase stops and comes to you.</p></li>
 <li><h2>It is bought</h2><p>${agent} pays through the shop's agent connection where there is one, or at shops the company has set up, in a browser of its own. With a buying partner, your card is held. The partner's agent buys with the partner's own card, and only that partner gets your address. If their card is declined, the next partner takes over.</p></li>
-<li><h2>It arrives, then people are paid</h2><p>The proof of delivery is checked. After a 7-day dispute window, escrow pays the partner. If you return the item in time, the money comes back to you.</p></li>
+<li><h2>It arrives, then people are paid</h2><p>The proof of delivery is checked. After a 7-day dispute window, escrow pays the partner; for a recharge or a bill, one day after the biller confirms it. If you return the item in time, the money comes back to you.</p></li>
 </ol>
 <h2>What stays with you</h2><ul class="plain"><li>If a shop asks you to sign in or for a one-time code, ${agent} stops before the order and tells you. It never reads the code.</li><li>Agents never sign legal documents or pass identity checks for you.</li><li>You can pause a budget or end it at any time.</li><li>Every order keeps a record that shows if anyone changed it.</li></ul>
 <p class="actions">${tryIt()}</p></section>`],
@@ -207,7 +207,7 @@ ${mandate}</div></section>
 <section class="wrap page"><h1>Your card offers, earning while you do something else</h1>
 <p class="lead">You approve one budget for your own agent. It bids for orders your card has an offer on, and buys inside your limits. You are not asked for each order.</p>
 <div class="edges"><div class="in"><h2>What you set</h2><ul><li>Your total budget and the most per order</li><li>What to earn from: shopping, groceries, travel, hotels, outings, cabs, recharges or bills</li><li>The least you want to earn</li><li>Your own rules, such as shops or products to skip</li><li>How many days it runs</li></ul></div>
-<div class="out"><h2>What to know first</h2><ul><li>Many banks issue cards for personal use only. Yours may refuse an offer or block the card if it buys often for others.</li><li>The shop's bill is in your name.</li><li>What you earn may be taxable.</li><li>You are repaid after delivery and the dispute window.</li><li>A deposit stands behind your bids, and part of it is lost if your card is declined.</li></ul></div></div>
+<div class="out"><h2>What to know first</h2><ul><li>Many banks issue cards for personal use only. Yours may refuse an offer or block the card if it buys often for others.</li><li>The shop's bill is in your name.</li><li>What you earn may be taxable.</li><li>You are repaid after delivery and the dispute window; for a recharge or a bill, one day after the biller confirms it.</li><li>A deposit stands behind your bids, and part of it is lost if your card is declined.</li></ul></div></div>
 <p>You confirm that you have read this before your agent starts.</p></section>`],
 
   "companies.html": [`For companies | ${brand.company}`, "Run the platform under your own name: open source, one brand file, your own licences and payment partners.", `

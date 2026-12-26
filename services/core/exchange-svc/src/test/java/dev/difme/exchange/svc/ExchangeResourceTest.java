@@ -1201,5 +1201,20 @@ class ExchangeResourceTest {
         org.junit.jupiter.api.Assertions.assertTrue(((Number) p.get("awards")).intValue() >= 1);
         org.junit.jupiter.api.Assertions.assertTrue(((Number) p.get("yieldEarnedMinor")).longValue() >= 64_000);
     }
-}
 
+    /** ADR-052: a recharge or a bill waits one day for both; anything bought, or an unknown area, waits as the pack says. */
+    @Test
+    void aBillsMoneyWaitsOneDayAndAPurchasesAsThePackSays() {
+        String intent = """
+                {"riskScore": 900, "offerSanctioned": true, "listMinor": 2000000, "discountBps": 2000, "feeMinor": 20000,
+                 "maxPriceMinor": 1900000, "order": {"merchant": "Shop A"%s}}""";
+        var oneDay = new VerticalPack.Waits(1, 1);
+        var purchase = new VerticalPack.Waits(exchange.settings("fr01-buy").returnWindowDays(), 7);
+        java.util.Map.of(", \"area\": \"bill\"", oneDay, ", \"area\": \"recharge\"", oneDay, ", \"area\": \"shopping\"", purchase,
+                ", \"area\": \"other\"", purchase, "", purchase).forEach((area, waits) -> {
+            long id = given().contentType(ContentType.JSON).body(intent.formatted(area)).post("/v1/exchange/fr01-buy/intents")
+                    .then().statusCode(202).extract().jsonPath().getLong("auctionId");
+            org.junit.jupiter.api.Assertions.assertEquals(waits, exchange.waits(id, "fr01-buy"), area);
+        });
+    }
+}

@@ -253,6 +253,7 @@ public class ExchangeResource {
             facts.put("city", o.city());
             facts.put("pincode", o.pincode());
             if (o.merchant() != null) evidence.put("merchant", o.merchant());
+            if (o.area() != null && !o.area().isBlank()) evidence.put("area", o.area());   // decides how long the money waits (ADR-052)
         }
         attrs.forEach(facts::put);                                  // explicit attributes win over the order block
         facts.put("area", in.order() == null || in.order().area() == null ? "" : in.order().area());   // "" when not said: a rule for some areas only then refuses

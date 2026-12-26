@@ -125,12 +125,12 @@ const WEIGHTS = { price: 0.6, reputation: 0.25, latency: 0.15 };
 const DEPOSIT_BPS = 500;
 /** The sample's copy of offermate-svc's notice (Partners.NOTICE). */
 export const PARTNER_NOTICE: PartnerNotice = {
-  version: "2026-12-24.6",
+  version: "2026-12-26.7",
   points: [
     "Your bank decides how your card may be used. Many card terms allow personal use only, and some offers exclude buying for others. Your bank may block the card, or take back rewards and discounts.",
     "The shop's bill is in your name, because your card pays. You may be asked for it if the shopper needs a repair or a return.",
     "What you earn may be taxable, and tax may be deducted before it is paid to you. Large card spending is reported to the tax department, so keep records of these orders.",
-    "You are repaid only after delivery and the 7-day dispute window. If the shopper asks to return it, you wait up to 14 more days for the shop to confirm. If they prove they sent it back and the shop still says nothing, we may refund them; you then claim your money back from the shop or your bank. Your card bill may fall due before that, and it stays yours to pay.",
+    "You are repaid only after delivery and the 7-day dispute window; for a recharge or a bill, one day after the biller confirms it. If the shopper asks to return it, you wait up to 14 more days for the shop to confirm. If they prove they sent it back and the shop still says nothing, we may refund them; you then claim your money back from the shop or your bank. Your card bill may fall due before that, and it stays yours to pay.",
     "Some stores only take a payment from the cardholder in person. You then get 30 minutes to start the order on your own phone, see the shopper's name, address and phone number for that order only, and confirm the payment to your bank yourself. Use them for nothing else.",
     "If your card is declined on an order you won, or you don't buy one you were asked to, part of your deposit goes to the partner who buys it instead, or to the shopper if nobody does. The rest comes back when your card budget has ended and none of your orders is waiting.",
   ],
@@ -141,6 +141,8 @@ const SLASH_BPS = 50;
 const ANSWER_MS = 30 * 60_000;
 const BUY_MS = 20 * 60_000;
 const RETURN_WINDOW_MS = 10 * 86_400_000;
+/** A recharge or a bill has nothing to return: one day after the biller confirms it (settlement.areas, ADR-052). */
+const BILL_WINDOW_MS = 86_400_000;
 /** How long the store has to confirm a return, as on the exchange. */
 const RETURN_CONFIRM_MS = 14 * 86_400_000;
 
@@ -686,7 +688,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
           notify(`The store didn't confirm your return of ${o.product.name} in time.`, lapsed);
         } else if (o.state === "DELIVERED" && !o.returning && o.yieldReleaseAtMs && now() >= o.yieldReleaseAtMs) {
           if (o.hold) o.hold = { ...o.hold, releasedMinor: o.hold.heldMinor, state: "CAPTURED" };
-          move(o, "SETTLED", o.route === "exchange" ? "Return window closed; escrow paid the partner" : "Return window closed", o.yieldReleaseAtMs);
+          move(o, "SETTLED", `${o.product.bill ? "The day to report a problem is over" : "Return window closed"}${o.route === "exchange" ? "; escrow paid the partner" : ""}`, o.yieldReleaseAtMs);
         } else break;
       }
     }
@@ -759,7 +761,7 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
             t += AWARD_MS;
             continue;
           }
-          m.inflight.push({ aMinor: e.aMinor, releaseAtMs: t + RETURN_WINDOW_MS + 2 * STEP_MS });
+          m.inflight.push({ aMinor: e.aMinor, releaseAtMs: t + (p.bill ? BILL_WINDOW_MS : RETURN_WINDOW_MS) + 2 * STEP_MS });
           m.awards++;
           m.yieldEarnedMinor += e.yieldMinor;
           m.yieldByDay[day] = (m.yieldByDay[day] ?? 0) + e.yieldMinor;
@@ -1165,9 +1167,9 @@ export function sampleApi(opts: SampleOptions = {}): OfferMateApi {
       if (o.route === "own-card") throw new ApiError(409, "The store delivers orders bought with your own card.");
       if (o.state !== "PLACED") throw new ApiError(409, "It can be delivered once it has been ordered.");
       const at = now();
-      o.yieldReleaseAtMs = at + RETURN_WINDOW_MS;
+      o.yieldReleaseAtMs = at + (o.product.bill ? BILL_WINDOW_MS : RETURN_WINDOW_MS);
       move(o, "DELIVERED", o.product.bill ? "The biller confirmed it; its receipt was checked" : o.product.booking ? "It took place as booked; the site confirmed it" : "Delivered; the carrier's signed proof was checked", at);
-      notify(o.product.booking || o.product.bill ? `${o.product.name}: all done. Tell us within 7 days if something was wrong.` : `Your ${o.product.name} was delivered.`, at);
+      notify(o.product.booking || o.product.bill ? `${o.product.name}: all done. Tell us within ${o.product.bill ? "a day" : "7 days"} if something was wrong.` : `Your ${o.product.name} was delivered.`, at);
       return copy(o);
     },
     async returnOrder(oid, fractionBps) {

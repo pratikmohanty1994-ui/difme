@@ -14,7 +14,15 @@ import org.yaml.snakeyaml.constructor.SafeConstructor;
 public record VerticalPack(String id, Weights weights, long windowNanos, long latencyMaxMicros, int backups, PackRules rules,
                            Collateral collateral, int guaranteeFundBps, List<String> rails, Slashing slashing, int returnWindowDays,
                            double reputationAlphaBase, long reputationReferenceMinor, int establishedAfterDeliveries,
-                           int disputeTatDays) {
+                           int disputeTatDays, Map<String, Waits> areas) {
+    /** How long after the proof the money waits: the yield for a return, the repayment for a dispute. */
+    public record Waits(int returnWindowDays, int disputeTatDays) {}
+
+    /** An area of spending with waits of its own (vertical.yaml {@code settlement.areas}); null when it has none. */
+    public Waits waits(Object area) {
+        return area instanceof String a ? areas.get(a) : null;
+    }
+
     /** FR-15 per-code bases from vertical.yaml {@code slashing:} (basis points of A). */
     public record Slashing(int fundsBps, int otherDeclineBps) {}
 
@@ -57,7 +65,14 @@ public record VerticalPack(String id, Weights weights, long windowNanos, long la
                 rep.get("established_after_deliveries") instanceof Number ea ? ea.intValue() : 3,
                 // ADR-018 (owner 2026-12-05): the merchant dispute window, from the delivery confirmation; the buyer's
                 // card hold is captured once it closes
-                st.get("dispute_tat_days") instanceof Number dt ? dt.intValue() : 7);
+                st.get("dispute_tat_days") instanceof Number dt ? dt.intValue() : 7,
+                areas((Map<String, Map<String, Object>>) st.getOrDefault("areas", Map.of())));
+    }
+
+    private static Map<String, Waits> areas(Map<String, Map<String, Object>> given) {
+        Map<String, Waits> out = new java.util.HashMap<>();
+        given.forEach((area, w) -> out.put(area, new Waits((int) num(w, "return_window_days"), (int) num(w, "dispute_tat_days"))));
+        return Map.copyOf(out);
     }
 
     /** γ_rev; a pack with several (FR-03: software / manufacturing) collateralises at the highest. */

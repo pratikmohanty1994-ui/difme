@@ -215,13 +215,13 @@ public final class Orders {
                     o.yieldReleaseAtMs = f.path("yieldReleaseAtMs").asLong();
                     if ("PLACED".equals(o.state)) {
                         boolean booked = o.product.booking() != null, bill = o.product.bill() != null;
-                        event(o, "DELIVERED", bill ? "The biller confirmed it; the proof checked out. Tell us within 7 days if something is wrong." : booked ? "It took place as booked; the proof checked out. Tell us within 7 days if something was wrong."
+                        event(o, "DELIVERED", bill ? "The biller confirmed it; the proof checked out. Tell us within a day if something is wrong." : booked ? "It took place as booked; the proof checked out. Tell us within 7 days if something was wrong."
                                 : "Delivered. The proof of delivery checked out; the return window is open.");
-                        x.notify(row.customer(), booked || bill ? o.product.name() + ": all done. Tell us within 7 days if something was wrong." : o.product.name() + " was delivered.");
+                        x.notify(row.customer(), booked || bill ? o.product.name() + ": all done. Tell us within " + (bill ? "a day" : "7 days") + " if something was wrong." : o.product.name() + " was delivered.");
                     }
                     boolean refunded = o.returning != null && returned(row, o);
                     if (!refunded && o.returning == null && now >= o.yieldReleaseAtMs && paidOut(o.auctionId)) {
-                        event(o, "SETTLED", "The return window is over. The partner is paid and your deal is closed.");
+                        event(o, "SETTLED", (o.product.bill() != null ? "The day to report a problem is over." : "The return window is over.") + " The partner is paid and your deal is closed.");
                         x.notify(row.customer(), "Your deal for " + o.product.name() + " is settled.");
                     }
                 }

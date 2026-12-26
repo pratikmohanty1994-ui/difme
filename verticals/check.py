@@ -47,6 +47,10 @@ def check(pack: pathlib.Path, errs: list[str], seen: set[str]) -> None:
     gammas = c["gamma_rev"].values() if isinstance(c["gamma_rev"], dict) else [c["gamma_rev"]]
     if any(float(g) < 1 for g in gammas): errs.append(f"{where}: collateral.gamma_rev must be >= 1")
     if int(c["min_minor"]) < 0: errs.append(f"{where}: collateral.min_minor must be >= 0")
+    for area, waits in (v["settlement"].get("areas") or {}).items():
+        for k in ("return_window_days", "dispute_tat_days"):
+            if not isinstance(waits.get(k), int) or not 0 <= waits[k] <= 60:
+                errs.append(f"{where}: settlement.areas.{area}.{k} must be 0-60 days")
     a = v["auction"]
     if a["mode"] not in AUCTIONS: errs.append(f"{where}: auction.mode must be one of {AUCTIONS}")
     if int(a["window_ms"]) <= 0 or int(a["latency_max_ms"]) <= 0 or int(a["backups"]) < 0:

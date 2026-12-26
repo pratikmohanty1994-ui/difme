@@ -30,7 +30,7 @@ async function start() {
 async function placed() {
   const done = await run(() => app.api.purchasePlaced(props.purchase.id, number.value.trim()));
   if (!done) return;
-  app.toast("Thank you. You're repaid after delivery and the return window.");
+  app.toast("Thank you. You're repaid once it is confirmed and the waiting time is over.");
   emit("changed");
 }
 async function pass(reason: DeclineReason) {
