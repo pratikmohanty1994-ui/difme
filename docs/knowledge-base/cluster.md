@@ -294,6 +294,18 @@
 - **Fix:** `vendor/patches/fineract/0003-resume-interrupted-first-migration.patch`: with nothing recorded after those two files, the first migration is resumed. A migration lock older than 15 minutes, left by a dead instance, is released.
 - **Checked:** Fineract's real tenant change sets on PostgreSQL 16, connection cut at change set 205: resumed to 1,019, then on to 2,068. A fresh lock is left alone.
 
+### An image without its provenance was refused, and rails with it (cluster run 37, 2026-12-26)
+
+- **Seen:** core, security, streaming and process converged; rails failed because `payee-bank` never had its simulator:
+  Kyverno found no SLSA provenance on `mojaloop-simulator`. `ome` and `vc` were not reached.
+- **Cause:** `cosign attest` reads the attestations at the registry, adds one and writes them all back. The registry showed
+  the provenance late, so writing the SBOM right after it replaced it. 1 of 65 images; the admission policy was right.
+- **Fix:** `_image.yml` and `_manifest.yml` wait until each attestation shows, add a lost one again, and fail the image's
+  own job when both are not there after three rounds.
+- **Checked:** against a stand-in registry that answers late, loses a write, or loses them all. Not yet on the real one.
+- **Also:** the `metallb-speaker` restarts of runs 36 and 37 are frr's liveness check timing out after 1 s on a node at
+  about 90% CPU; the limit is now 5 s.
+
 ### The mandate load test replayed one of its own tokens (cluster run 36, 2026-12-26)
 
 - **Seen:** core, security, streaming, process and rails converged; `vc` failed on its load test only: 895 of 896 checks

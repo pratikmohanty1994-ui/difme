@@ -51,5 +51,17 @@ jobs:
         run: |
           REF="${IMAGE}@${{ steps.join.outputs.digest }}"
           jq -r '.dsseEnvelope.payload' "${{ steps.provenance.outputs.bundle-path }}" | base64 -d | jq '.predicate' > provenance.json
+          # cosign adds to the attestations already at the registry: read before the last write shows there, it starts afresh
+          # and that one is lost (mojaloop-simulator, images run 51970915774). So each is waited for, and a lost one added again.
+          has() { cosign download attestation "$REF" 2>/dev/null | jq -r '.payload | @base64d | fromjson | .predicateType' | grep -cx "$1" >/dev/null; }
+          shown() { for _ in 1 2 3 4 5 6 7 8 9 10; do has "$1" && return 0; sleep 3; done; return 1; }
+          SLSA=https://slsa.dev/provenance/v1 SPDX=https://spdx.dev/Document
           cosign attest --yes --type slsaprovenance1 --predicate provenance.json "$REF"
+          shown "$SLSA" || true
           cosign attest --yes --type spdxjson --predicate sbom.spdx.json "$REF"
+          for _ in 1 2 3; do
+            shown "$SLSA" || { cosign attest --yes --type slsaprovenance1 --predicate provenance.json "$REF"; shown "$SLSA" || continue; }
+            shown "$SPDX" || { cosign attest --yes --type spdxjson --predicate sbom.spdx.json "$REF"; shown "$SPDX" || continue; }
+            has "$SLSA" && has "$SPDX" && exit 0
+          done
+          echo "::error::$REF does not show both attestations"; exit 1

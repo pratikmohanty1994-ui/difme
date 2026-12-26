@@ -1,2 +1,3 @@
 # PDF §4.3 — L4 NLB. BGP in production (scenario A); L2 inside the Codespace.
-speaker: { frr: { enabled: true } }
+# The chart's 1 s limit on the liveness answer restarted frr, and with it the BGP sessions, on a busy node (cluster run 37).
+speaker: { frr: { enabled: true }, livenessProbe: { timeoutSeconds: 5 } }
