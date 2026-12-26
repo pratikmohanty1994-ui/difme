@@ -22,10 +22,10 @@ for i,(id,s,d,l) in enumerate(t['cues']):
     a,_=sf.read(f'voice/{id}.wav');k=int((s-t0+.12)*sr);x[k:k+len(a)]+=a
     srt.write(f"{i+1}\n{f(s-t0)} --> {f(s-t0+d+.2)}\n{l.replace('asha:','Asha: ')}\n\n")
 # one chapter per part, so that the team can jump to it
-S=json.load(open('script.json'));at={i:s-t0 for i,s,_,_ in t['cues']};c=[(max(0,at[x['id']+'-0']-.6),x) for x in S]
+S=json.load(open('script.json'));at={i:s-t0 for i,s,_,_ in t['cues']};c=[(max(0,at[p['id']+'-0']-.6),p) for p in S]
 with open('chapters.txt','w') as o:
     o.write(';FFMETADATA1\ntitle=OfferMate by Kaveq: the whole journey\n')
-    for (a,x),b in zip(c,[a for a,_ in c[1:]]+[T]):o.write(f"[CHAPTER]\nTIMEBASE=1/1000\nSTART={int(a*1000)}\nEND={int(b*1000)}\ntitle={x['kick'].split('· ')[-1] or 'OfferMate by Kaveq'}\n")
+    for (a,p),b in zip(c,[a for a,_ in c[1:]]+[T]):o.write(f"[CHAPTER]\nTIMEBASE=1/1000\nSTART={int(a*1000)}\nEND={int(b*1000)}\ntitle={p['kick'].split('· ')[-1] or 'OfferMate by Kaveq'}\n")
 sf.write('voice.wav',x/np.abs(x).max()*.9,sr);open('T','w').write(str(T))
 P
 T=$(cat T); ${PY:-python3} ../music.py $T
